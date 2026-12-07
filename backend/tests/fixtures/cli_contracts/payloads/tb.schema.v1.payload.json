@@ -501,6 +501,20 @@
           "label": "未知"
         }
       ],
+      "episode_stats_status": [
+        {
+          "code": "insufficient_episodes",
+          "label": "样本不足"
+        },
+        {
+          "code": "not_significant",
+          "label": "未达显著"
+        },
+        {
+          "code": "notable",
+          "label": "历史偏离显著"
+        }
+      ],
       "event_control_mode": [
         {
           "code": "non_triggered",

@@ -650,6 +650,8 @@ export interface components {
             note: string;
             /** Since */
             since: string | null;
+            /** Duration Days */
+            duration_days?: number | null;
         };
         /** CotRow */
         CotRow: {
@@ -1016,6 +1018,32 @@ export interface components {
             appetite: string;
             /** Concentration */
             concentration: string;
+        };
+        /** EpisodeHorizonStats */
+        EpisodeHorizonStats: {
+            /** Horizon Days */
+            horizon_days: number;
+            /** Episodes */
+            episodes: number;
+            /** Median Return Pct */
+            median_return_pct?: number | null;
+            /** Unconditional Median Return Pct */
+            unconditional_median_return_pct?: number | null;
+            /** Excess Median Return Pp */
+            excess_median_return_pp?: number | null;
+            /** Median Drawdown Pct */
+            median_drawdown_pct?: number | null;
+            /** Unconditional Median Drawdown Pct */
+            unconditional_median_drawdown_pct?: number | null;
+            /** Excess Median Drawdown Pp */
+            excess_median_drawdown_pp?: number | null;
+            /** Same Sign Rate Pct */
+            same_sign_rate_pct?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "insufficient_episodes" | "not_significant" | "notable";
         };
         /** EpsRevisionSummaryModel */
         EpsRevisionSummaryModel: {
@@ -2796,6 +2824,8 @@ export interface components {
             median_return_63?: number | null;
             /** Median Drawdown 63 */
             median_drawdown_63?: number | null;
+            episode_stats_21?: components["schemas"]["EpisodeHorizonStats"] | null;
+            episode_stats_63?: components["schemas"]["EpisodeHorizonStats"] | null;
         };
         /** SummaryCard */
         SummaryCard: {

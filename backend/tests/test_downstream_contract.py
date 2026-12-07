@@ -207,7 +207,8 @@ def test_market_screen_downstream_contract(contract_env):
         summary
     )
     assert summary["previous_date"] == PREV_DAY
-    assert {"key", "name", "level", "note", "since"} <= set(summary["conclusion"])
+    assert {"key", "name", "level", "note", "since", "duration_days"} <= set(summary["conclusion"])
+    assert {"episode_stats_21", "episode_stats_63"} <= set(summary)
     assert [c["key"] for c in summary["channels"]] == ["trend", "volatility", "credit"]
     for ch in summary["channels"]:
         assert {"key", "title", "state", "readings"} <= set(ch)
@@ -1266,6 +1267,7 @@ def test_all_domain_and_screen_enums_map_deterministically_without_fallback():
 
     # Exhaustive Literal checks across all domain modules.
     literal_checks: tuple[tuple[str, tuple[Any, ...]], ...] = (
+        ("episode_stats_status", get_args(risk_domain.EpisodeStatus)),
         ("rrg_quadrant", get_args(rrg_domain.Quadrant)),
         ("positioning_crowd", get_args(positioning_domain.Crowd)),
         ("funding_state", get_args(plumbing_domain.FundingState)),

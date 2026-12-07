@@ -143,6 +143,7 @@ def test_conclusion_and_changes_since_the_previous_session(client):
         "level": "alert",
         "note": "波动先行，价格和信用尚未确认",
         "since": dates(260)[-1],
+        "duration_days": 1,
     }
     assert summary["previous_conclusion"] == "顺势"
     assert summary["previous_date"] == dates(260)[-2]

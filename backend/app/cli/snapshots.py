@@ -359,20 +359,45 @@ def _change(card: dict[str, Any], key: str) -> str:
     return num(card[key], suffix=suffix)
 
 
+def _episode_status_label(ep: dict[str, Any] | None) -> str:
+    if not isinstance(ep, dict):
+        return "样本不足"
+    else:
+        pass
+    status_enum = ep.get("status_enum")
+    if isinstance(status_enum, dict) and isinstance(status_enum.get("label"), str):
+        return status_enum["label"]
+    else:
+        return {
+            "insufficient_episodes": "样本不足",
+            "not_significant": "未达显著",
+            "notable": "历史偏离显著",
+        }.get(str(ep.get("status") or ""), "样本不足")
+
+
+def _signed_pp(value: float | None) -> str:
+    if value is None:
+        return "—"
+    else:
+        return f"{value:+.1f}pp"
+
+
 def market_markdown(payload: dict[str, Any]) -> str:
     d = payload["data"]
     env, s = d["environment"], d["summary"]
     c = s["conclusion"]
-    since = f"，自 {c['since']}" if c["since"] else ""
+    dur = f"第 {c['duration_days']} 日 · " if c.get("duration_days") is not None else ""
+    since = f"{dur}自 {c['since']}" if c["since"] else ""
+    meta = f"（{_state(env['level'])}{'，' + since if since else ''}）"
+    channel_line = " · ".join(f"{ch['title']} {_state(ch['state'])}" for ch in s["channels"])
     lines = markdown_header("市场快照", payload)
     lines += [
         f"- 风险规则版本：{d['risk_version']}",
         "",
         "## 今日",
         "",
-        f"- 态度：{text(env['stance'])}",
-        f"- 结论：{env['conclusion']}（{_state(env['level'])}{since}）：{c['note']}",
-        f"- 情绪：{env['sentiment']}；风险偏好：{env['appetite']}；上涨：{env['concentration']}",
+        f"- 市场状态：{env['conclusion']}{meta} —— {c['note']}",
+        f"- 三渠道：{channel_line}",
         f"- 上一交易日（{text(s['previous_date'])}）：{text(s['previous_conclusion'])}",
         "",
         "## 渠道",
@@ -417,18 +442,37 @@ def market_markdown(payload: dict[str, Any]) -> str:
             or ["无变化"]
         ),
         "",
-        "## 同类结论历史前瞻（SPX）",
+        "## 同类状态独立轮次历史参照（SPX，相对无条件基准）",
         "",
         *table(
-            ["窗口", "样本", "中位收益", "中位最大回撤"],
+            ["窗口", "独立样本", "相对基准超额", "中位收益 / 基准", "回撤超额", "同向占比", "判定"],
             [
                 [
                     f"{n} 日",
-                    text(s[f"sample_{n}"]),
-                    num(s[f"median_return_{n}"], suffix="%"),
-                    num(s[f"median_drawdown_{n}"], suffix="%"),
+                    (
+                        f"{ep['episodes']} 轮"
+                        if isinstance(ep, dict) and ep.get("episodes") is not None
+                        else "—"
+                    ),
+                    _signed_pp(ep.get("excess_median_return_pp") if isinstance(ep, dict) else None),
+                    (
+                        f"{num(ep.get('median_return_pct'), digits=1, suffix='%')} / "
+                        f"{num(ep.get('unconditional_median_return_pct'), digits=1, suffix='%')}"
+                        if isinstance(ep, dict)
+                        else "—"
+                    ),
+                    _signed_pp(
+                        ep.get("excess_median_drawdown_pp") if isinstance(ep, dict) else None
+                    ),
+                    (
+                        num(ep.get("same_sign_rate_pct"), digits=0, suffix="%")
+                        if isinstance(ep, dict)
+                        else "—"
+                    ),
+                    _episode_status_label(ep),
                 ]
                 for n in (21, 63)
+                for ep in (s.get(f"episode_stats_{n}"),)
             ],
         ),
     ]

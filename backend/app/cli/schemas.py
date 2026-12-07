@@ -169,6 +169,22 @@ def _market_data_schema(used: set[str]) -> dict[str, Any]:
             "concentration_enum": _enum_ref("market_concentration", used),
         }
     )
+    episode_horizon_stats = _obj(
+        {
+            "horizon_days": _int(),
+            "episodes": _int(),
+            "median_return_pct": _num(nullable=True),
+            "unconditional_median_return_pct": _num(nullable=True),
+            "excess_median_return_pp": _num(nullable=True),
+            "median_drawdown_pct": _num(nullable=True),
+            "unconditional_median_drawdown_pct": _num(nullable=True),
+            "excess_median_drawdown_pp": _num(nullable=True),
+            "same_sign_rate_pct": _num(nullable=True),
+            "status": _str(enum=enum_codes("episode_stats_status")),
+            "status_enum": _enum_ref("episode_stats_status", used),
+        },
+        nullable=True,
+    )
     summary = _obj(
         {
             "conclusion": _obj(
@@ -180,6 +196,7 @@ def _market_data_schema(used: set[str]) -> dict[str, Any]:
                     "conclusion_enum": _enum_ref("risk_conclusion", used),
                     "note": _str(),
                     "since": _str(nullable=True),
+                    "duration_days": _int(nullable=True),
                 }
             ),
             "previous_conclusion": _str(nullable=True),
@@ -213,6 +230,8 @@ def _market_data_schema(used: set[str]) -> dict[str, Any]:
             "sample_63": _int(nullable=True, **exp),
             "median_return_63": _num(nullable=True, **exp),
             "median_drawdown_63": _num(nullable=True, **exp),
+            "episode_stats_21": episode_horizon_stats,
+            "episode_stats_63": episode_horizon_stats,
         }
     )
     card = _obj(

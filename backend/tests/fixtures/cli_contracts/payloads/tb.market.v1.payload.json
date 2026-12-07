@@ -46,6 +46,7 @@
         "level": "alert",
         "note": "波动先行，价格和信用尚未确认",
         "since": "2025-09-17",
+        "duration_days": 1,
         "conclusion_enum": {
           "code": "vol_shock",
           "label": "情绪性波动"
@@ -132,6 +133,8 @@
       "sample_63": null,
       "median_return_63": null,
       "median_drawdown_63": null,
+      "episode_stats_21": null,
+      "episode_stats_63": null,
       "previous_conclusion_enum": {
         "code": "calm",
         "label": "顺势"

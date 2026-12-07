@@ -52,6 +52,7 @@ const market: MarketScreen = {
       level: 'high',
       note: '信用渠道异常；当前已出现同步压力（非前瞻降仓信号）',
       since: '2026-11-05',
+      duration_days: 3,
     },
     previous_conclusion: '顺势',
     previous_date: '2026-11-04',
@@ -67,6 +68,30 @@ const market: MarketScreen = {
     sample_63: 8,
     median_return_63: 3.2,
     median_drawdown_63: -4.1,
+    episode_stats_21: {
+      horizon_days: 21,
+      episodes: 6,
+      median_return_pct: 1.5,
+      unconditional_median_return_pct: 1.8,
+      excess_median_return_pp: -0.3,
+      median_drawdown_pct: -2.2,
+      unconditional_median_drawdown_pct: -1.6,
+      excess_median_drawdown_pp: -0.6,
+      same_sign_rate_pct: 50.0,
+      status: 'insufficient_episodes',
+    },
+    episode_stats_63: {
+      horizon_days: 63,
+      episodes: 9,
+      median_return_pct: 3.2,
+      unconditional_median_return_pct: 2.1,
+      excess_median_return_pp: 1.1,
+      median_drawdown_pct: -4.1,
+      unconditional_median_drawdown_pct: -3.5,
+      excess_median_drawdown_pp: -0.6,
+      same_sign_rate_pct: 55.6,
+      status: 'not_significant',
+    },
   },
   trend_benchmarks: [
     { symbol: 'SPY', label: '标普500 ETF', as_of: '2026-11-05', close: 602.4, vs_ma200: 4.85, above_ma200: true },
@@ -211,17 +236,21 @@ function renderAt(path: string) {
   )
 }
 
-test('the overview page leads with objective stance, four clickable regime lights, and hides empty event box', async () => {
+test('the overview page leads with a 3-line pure-fact header, independent episodes excess, and four clickable regime lights', async () => {
   renderAt('/')
   const today = await screen.findByRole('region', { name: '今日' })
-  expect(within(today).getByRole('heading', { level: 1 })).toHaveTextContent('保持保守')
-  expect(today).toHaveTextContent('情绪 偏紧')
-  expect(today).toHaveTextContent('风险偏好 下降')
-  expect(today).toHaveTextContent('上涨 集中在权重股')
-  expect(today).toHaveTextContent('信用压力 · 自 2026-11-05')
+  expect(within(today).getByRole('heading', { level: 1 })).toHaveTextContent('信用压力')
+  expect(today).toHaveTextContent('第 3 日（自 2026-11-05）')
+  expect(today).not.toHaveTextContent('保持保守')
+  expect(today).not.toHaveTextContent('可以主动做')
+  expect(today).not.toHaveTextContent('情绪 偏紧')
+  expect(today).not.toHaveTextContent('风险偏好 下降')
+  expect(today).not.toHaveTextContent('上涨 集中在权重股')
+  expect(today).not.toHaveTextContent('之后 63 日样本')
   expect(today).not.toHaveTextContent('待确认')
   expect(today).not.toHaveTextContent('现金')
-  expect(today).toHaveTextContent('之后 63 日样本 8，收益中位数 3.2%，回撤中位数 -4.1%')
+  expect(today).toHaveTextContent('趋势 正常 · 波动 高 · 信用 高')
+  expect(today).toHaveTextContent('历史参照（63日）：9 轮独立样本，相对基准中位超额 +1.1pp（未达显著）')
   expect(today).toHaveTextContent('宏观事件：无挂出规则')
   // A6: no dashed empty macro event section when there are zero published events
   expect(screen.queryByRole('region', { name: '宏观事件提示' })).toBeNull()
@@ -337,10 +366,11 @@ test('A9: stale daily anchor renders neutral desaturated cells with zero red/gre
   }
 })
 
-test('today names the posture once and XL bar strip links with canonical group+symbol query', async () => {
+test('today names the pure-fact regime once and XL bar strip links with canonical group+symbol query', async () => {
   renderAt('/overview')
   const today = await screen.findByRole('region', { name: '今日' })
-  expect(within(today).getByRole('heading', { level: 1 })).toHaveTextContent('保持保守')
+  expect(within(today).getByRole('heading', { level: 1 })).toHaveTextContent('信用压力')
+  expect(today).not.toHaveTextContent('保持保守')
   expect(today).not.toHaveTextContent('期权')
   expect(within(today).queryAllByRole('link')).toHaveLength(0)
   const strip = screen.getByRole('region', { name: 'XL 板块涨跌' })

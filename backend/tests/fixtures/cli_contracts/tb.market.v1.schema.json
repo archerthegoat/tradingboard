@@ -178,7 +178,9 @@
             "median_drawdown_21",
             "sample_63",
             "median_return_63",
-            "median_drawdown_63"
+            "median_drawdown_63",
+            "episode_stats_21",
+            "episode_stats_63"
           ],
           "properties": {
             "conclusion": {
@@ -190,7 +192,8 @@
                 "level_enum",
                 "conclusion_enum",
                 "note",
-                "since"
+                "since",
+                "duration_days"
               ],
               "properties": {
                 "key": {
@@ -229,6 +232,12 @@
                 "since": {
                   "type": [
                     "string",
+                    "null"
+                  ]
+                },
+                "duration_days": {
+                  "type": [
+                    "integer",
                     "null"
                   ]
                 }
@@ -386,6 +395,168 @@
                 "null"
               ],
               "x-stability": "experimental"
+            },
+            "episode_stats_21": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "horizon_days",
+                "episodes",
+                "median_return_pct",
+                "unconditional_median_return_pct",
+                "excess_median_return_pp",
+                "median_drawdown_pct",
+                "unconditional_median_drawdown_pct",
+                "excess_median_drawdown_pp",
+                "same_sign_rate_pct",
+                "status",
+                "status_enum"
+              ],
+              "properties": {
+                "horizon_days": {
+                  "type": "integer"
+                },
+                "episodes": {
+                  "type": "integer"
+                },
+                "median_return_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "unconditional_median_return_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "excess_median_return_pp": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "median_drawdown_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "unconditional_median_drawdown_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "excess_median_drawdown_pp": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "same_sign_rate_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "insufficient_episodes",
+                    "not_significant",
+                    "notable"
+                  ]
+                },
+                "status_enum": {
+                  "$ref": "#/$defs/EpisodeStatsStatusEnum"
+                }
+              },
+              "additionalProperties": true
+            },
+            "episode_stats_63": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "horizon_days",
+                "episodes",
+                "median_return_pct",
+                "unconditional_median_return_pct",
+                "excess_median_return_pp",
+                "median_drawdown_pct",
+                "unconditional_median_drawdown_pct",
+                "excess_median_drawdown_pp",
+                "same_sign_rate_pct",
+                "status",
+                "status_enum"
+              ],
+              "properties": {
+                "horizon_days": {
+                  "type": "integer"
+                },
+                "episodes": {
+                  "type": "integer"
+                },
+                "median_return_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "unconditional_median_return_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "excess_median_return_pp": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "median_drawdown_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "unconditional_median_drawdown_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "excess_median_drawdown_pp": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "same_sign_rate_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "insufficient_episodes",
+                    "not_significant",
+                    "notable"
+                  ]
+                },
+                "status_enum": {
+                  "$ref": "#/$defs/EpisodeStatsStatusEnum"
+                }
+              },
+              "additionalProperties": true
             }
           },
           "additionalProperties": true
@@ -1032,6 +1203,43 @@
           "minLength": 1
         }
       }
+    },
+    "EpisodeStatsStatusEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "insufficient_episodes",
+            "not_significant",
+            "notable"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "episode_stats_status",
+      "x-enum-entries": [
+        {
+          "code": "insufficient_episodes",
+          "label": "样本不足"
+        },
+        {
+          "code": "not_significant",
+          "label": "未达显著"
+        },
+        {
+          "code": "notable",
+          "label": "历史偏离显著"
+        }
+      ]
     },
     "EventPromptStatusEnum": {
       "type": "object",
