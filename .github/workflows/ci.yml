@@ -62,7 +62,7 @@ jobs:
         run: cd frontend && npm run build
       - name: Upload built frontend dist
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
           path: frontend/dist
