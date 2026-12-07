@@ -121,6 +121,17 @@ PROXY_ENV_KEYS: tuple[str, ...] = (
     "https_proxy",
     "all_proxy",
 )
+SCRUBBED_ENV_KEYS: tuple[str, ...] = (
+    "FMP_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "MASSIVE_API_KEY",
+    "POLYGON_API_KEY",
+    "FRED_API_KEY",
+    "SEC_USER_AGENT",
+    "TB_WRITE_TOKEN",
+    "TB_ENABLE_YAHOO_ESTIMATES",
+    "LONGBRIDGE",
+)
 
 
 def _validate_run_id(run_id: str) -> str:
@@ -133,29 +144,50 @@ def _validate_run_id(run_id: str) -> str:
         return run_id
 
 
+def _samefile_safe(left: Path, right: Path) -> bool:
+    try:
+        return left.exists() and right.exists() and os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
 def _assert_isolated_db_path(raw_path: str | Path) -> Path:
-    text = str(raw_path).strip()
-    if not text:
+    raw_text = str(raw_path)
+    stripped = raw_text.strip()
+    if not stripped:
         raise ValueError("empty --db path is not allowed")
     else:
         pass
-    p = Path(text).expanduser()
-    resolved_for_tb = p.resolve() if p.is_absolute() else (BACKEND_DIR / p).resolve()
-    candidates = (
-        [resolved_for_tb]
-        if p.is_absolute()
-        else [
-            resolved_for_tb,
-            p.resolve(),
-            (REPO_ROOT / p).resolve(),
-        ]
-    )
+    raw_p = Path(raw_text)
+    expanded_p = Path(stripped).expanduser()
+    resolved_for_tb = raw_p.resolve() if raw_p.is_absolute() else (BACKEND_DIR / raw_p).resolve()
+
+    candidates: list[Path] = []
+    for p in (raw_p, expanded_p):
+        if p.is_absolute():
+            candidates.append(p.resolve())
+        else:
+            candidates.extend(
+                [
+                    (BACKEND_DIR / p).resolve(),
+                    p.resolve(),
+                    (REPO_ROOT / p).resolve(),
+                ]
+            )
+
+    data_parts = tuple(part.casefold() for part in DATA_DIR.parts)
+    prod_name_cf = PROD_DB_NAME.casefold()
+    prod_db_path = DATA_DIR / PROD_DB_NAME
     for cand in candidates:
-        in_data_dir = cand == DATA_DIR or DATA_DIR in cand.parents
-        is_prod_name = cand.name == PROD_DB_NAME or cand.name.startswith(f"{PROD_DB_NAME}-")
-        if in_data_dir or is_prod_name:
+        cand_parts = tuple(part.casefold() for part in cand.parts)
+        in_data_dir = cand_parts[: len(data_parts)] == data_parts
+        name_cf = cand.name.casefold()
+        is_prod_name = name_cf == prod_name_cf or name_cf.startswith(f"{prod_name_cf}-")
+        same_as_prod = _samefile_safe(cand, prod_db_path)
+        same_dir_ancestor = any(_samefile_safe(anc, DATA_DIR) for anc in (cand, *cand.parents))
+        if in_data_dir or is_prod_name or same_as_prod or same_dir_ancestor:
             raise ValueError(
-                f"refused non-isolated database path {text!r}: "
+                f"refused non-isolated database path {raw_text!r}: "
                 "verify-tradingboard never touches data/ or tradingboard.sqlite"
             )
         else:
@@ -171,7 +203,7 @@ def _extract_db_args(tb_args: list[str]) -> tuple[list[Path], bool]:
     while i < len(tb_args):
         tok = tb_args[i]
         if tok == "--":
-            break
+            raise ValueError("embedded '--' separator is not allowed in tb arguments")
         else:
             pass
         opt, has_eq, inline_val = tok.partition("=")
@@ -261,7 +293,7 @@ def _extract_base_args(tb_args: list[str], *, expected_url: str) -> bool:
     while i < len(tb_args):
         tok = tb_args[i]
         if tok == "--":
-            break
+            raise ValueError("embedded '--' separator is not allowed in tb arguments")
         else:
             pass
         opt, has_eq, inline_val = tok.partition("=")
@@ -297,14 +329,19 @@ def _isolated_env(db_path: Path) -> dict[str, str]:
     env = os.environ.copy()
     for key in PROXY_ENV_KEYS:
         env.pop(key, None)
+    for key in list(env):
+        if key.startswith("LONGBRIDGE"):
+            env.pop(key, None)
+        else:
+            pass
+    for key in SCRUBBED_ENV_KEYS:
+        env[key] = ""
     env["NO_PROXY"] = "127.0.0.1,localhost,::1"
     env["no_proxy"] = "127.0.0.1,localhost,::1"
     env["TRADINGBOARD_DB"] = str(db_path)
     env["TRADINGBOARD_LEGACY_DIR"] = str(db_path.parent / "absent-legacy")
     env["TRADINGBOARD_LEGACY_PANEL"] = ""
     env["TRADINGBOARD_LEGACY_WORKSTATION"] = ""
-    env["FMP_API_KEY"] = ""
-    env["DEEPSEEK_API_KEY"] = ""
     return env
 
 

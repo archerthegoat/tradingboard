@@ -6,7 +6,7 @@ Momentum scanner (Page 5) is a v2.7 6-column weekly candidate finder built on to
 
 - `momentum-load` renders `section[aria-label="动量候选发现"]` (with `口径` `MethodNote` titled `动量候选发现器口径（v2.7 精简视图）`), scope toggle (`div[role="group"][aria-label="候选范围"]`: `本周新进` / `全部前 30`), `select[aria-label="行业筛选"]`, `input[aria-label="代码搜索"]`, `div[role="status"]` warnings (when aligned coverage `<80%`), and the 6-column `section[aria-label="动量候选列表"]` table at `/momentum`.
 - `momentum-filter-sort` switches between `本周新进` and `全部前 30`, filters by GICS sector (`select[aria-label="行业筛选"]`) and ticker (`input[aria-label="代码搜索"]` + `button[aria-label="清除搜索"]`), and sorts by `动量排名`, `回调深度`, or `财报日`.
-- `momentum-row-actions` lets the user click `观察池` (posts to `POST /api/watchlist` and switches button state to `已加池`) or click `估值` to jump directly to `/valuation?symbol=<SYM>` (or `?symbols=<SYM>` when ad-hoc).
+- `momentum-row-actions` lets the user click `观察池` (posts to `POST /api/watchlist` and switches button state to `已加池`) or click `估值` to jump directly to `/valuation?symbols=<SYM>&symbol=<SYM>`.
 - `momentum-api-cli` exports v4 momentum + v5 screener + `weekly_delta` via `GET /api/screens/momentum` and `tb momentum scan` (`schema_version == "tb.momentum.scan/1"`, `stability == "experimental"`) with strict read-only DB semantics.
 
 ## How to get to it (user POV)
