@@ -548,6 +548,7 @@ function useInvalidateScreens() {
             'dossiers',
             'dossier',
             'dossier-versions',
+            'dossier-version',
             'events',
             'status-stale',
           ].includes(q.queryKey[0] as string),

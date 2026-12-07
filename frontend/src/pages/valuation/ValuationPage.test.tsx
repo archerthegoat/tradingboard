@@ -1469,6 +1469,22 @@ test('valuation pure helpers: evaluateAttention & diffDossierVersions handle met
   expect(aboveBull.needsAttention).toBe(true)
   expect(aboveBull.badges[0]?.label).toBe('高于 Bull')
 
+  // Lexicographic tier dominance: a single re-rate trigger MUST strictly outrank stacked lower-priority flags.
+  const singleFired = evaluateAttention(calmRow, { ...freshSum, fired_trigger_count: 1 })
+  const stackedLower = evaluateAttention(
+    makeRow('STACKED', { days_to_earnings: 2, earnings_status: 'blackout', peak_low_pe_trap: true }),
+    {
+      ...freshSum,
+      earnings_since_research: true,
+      range_position_pct: -10,
+      price_drifted: true,
+      price_drift_pct: 32,
+      freshness_state: 'stale',
+      manual_review_due_count: 2,
+    },
+  )
+  expect(singleFired.score).toBeGreaterThan(stackedLower.score)
+
   const prev = makeDossierView('STOCK_X')
   prev.dossier.version = 1
   prev.dossier.valuation.method = 'forward_pe'
@@ -1484,4 +1500,63 @@ test('valuation pure helpers: evaluateAttention & diffDossierVersions handle met
   expect(baseDiff?.prevUnit).toBe('x')
   expect(baseDiff?.currUnit).toBe('%')
   expect(baseDiff?.changed).toBe(true)
+})
+
+test('v2.7-p1c regression: generation bump invalidates cached dossier-version so v{N-1} -> v{N} diff refreshes', async () => {
+  let gen = 1
+  let v2Target = 130.0
+  const v3View = makeDossierView('STOCK_GROWTH')
+  const buildV2 = () => {
+    const v2 = makeDossierView('STOCK_GROWTH')
+    v2.dossier.version = 2
+    v2.live.targets.base.target_price = v2Target
+    return v2
+  }
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/status') {
+        return json({
+          generation: gen,
+          as_of: '2026-11-30',
+          generated_at: '2026-11-30T18:00:00Z',
+          cache_entries: 1,
+          cache_bytes: 1000,
+          freshness: { expected_session: '2026-11-30', groups: [], stale: [], stale_total: 0, stale_truncated: false },
+        })
+      }
+      if (url.pathname === '/api/screens/valuation') return json(screenPayload)
+      if (url.pathname === '/api/valuation/dossiers') {
+        return json({ dossier_version: 'v1.0', as_of: '2026-11-30', items: [makeDossierSummary('STOCK_GROWTH')] })
+      }
+      if (url.pathname === '/api/valuation/dossiers/STOCK_GROWTH') return json(v3View)
+      if (url.pathname === '/api/valuation/dossiers/STOCK_GROWTH/versions') return json({ symbol: 'STOCK_GROWTH', versions: [] })
+      if (url.pathname === '/api/valuation/dossiers/STOCK_GROWTH/versions/2') return json(buildV2())
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/valuation?symbol=STOCK_GROWTH']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  await waitFor(() => {
+    expect(screen.getByRole('region', { name: '版本差异' })).toHaveTextContent('130.00 → 147.00')
+  })
+
+  // Simulate background refresh bumping generation & updating v2 live target from 130 -> 136.
+  gen = 2
+  v2Target = 136.0
+  await qc.invalidateQueries({ queryKey: ['status'] })
+
+  await waitFor(() => {
+    expect(screen.getByRole('region', { name: '版本差异' })).toHaveTextContent('136.00 → 147.00')
+  })
 })

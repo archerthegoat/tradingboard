@@ -100,19 +100,23 @@ export function evaluateAttention(
   dossier: DossierSummaryItem | undefined,
 ): AttentionSummary {
   const badges: AttentionBadge[] = []
-  let score = 0
+  let maxTier = 0
+  let bonus = 0
+  const mark = (tier: number, subBonus: number, badge: AttentionBadge) => {
+    if (tier > maxTier) maxTier = tier
+    bonus += subBonus
+    badges.push(badge)
+  }
 
   if (dossier && dossier.status === 'active') {
     if (dossier.invalidate_fired_count > 0) {
-      score += 1000 + dossier.invalidate_fired_count * 10
-      badges.push({
+      mark(80_000, 100 + Math.min(90, dossier.invalidate_fired_count * 10), {
         key: 'invalidate',
         label: `失效触发 ×${dossier.invalidate_fired_count}`,
         tone: 'red',
       })
     } else if (dossier.fired_trigger_count > 0) {
-      score += 600 + dossier.fired_trigger_count * 10
-      badges.push({
+      mark(70_000, 100 + Math.min(90, dossier.fired_trigger_count * 10), {
         key: 'fired',
         label: `触发 ×${dossier.fired_trigger_count}`,
         tone: 'red',
@@ -121,8 +125,7 @@ export function evaluateAttention(
   }
 
   if (row.days_to_earnings != null && row.days_to_earnings >= 0 && row.days_to_earnings <= 7) {
-    score += 450
-    badges.push({
+    mark(60_000, 50 + (7 - row.days_to_earnings) * 5, {
       key: 'earnings_7d',
       label: row.days_to_earnings === 0 ? '今日财报' : `财报 ${row.days_to_earnings}天`,
       tone: 'red',
@@ -131,35 +134,28 @@ export function evaluateAttention(
 
   if (dossier && dossier.status === 'active') {
     if (dossier.earnings_since_research) {
-      score += 350
-      badges.push({ key: 'post_earnings', label: '财报后未复核', tone: 'amber' })
+      mark(50_000, 40, { key: 'post_earnings', label: '财报后未复核', tone: 'amber' })
     }
 
     if (dossier.range_position_pct != null && dossier.range_position_pct < 0) {
-      score += 300
-      badges.push({ key: 'below_bear', label: '低于 Bear', tone: 'emerald' })
+      mark(40_000, 35, { key: 'below_bear', label: '低于 Bear', tone: 'emerald' })
     } else if (dossier.range_position_pct != null && dossier.range_position_pct > 100) {
-      score += 300
-      badges.push({ key: 'above_bull', label: '高于 Bull', tone: 'red' })
+      mark(40_000, 35, { key: 'above_bull', label: '高于 Bull', tone: 'red' })
     }
 
     if (dossier.price_drifted) {
-      score += 220
       const driftTxt = dossier.price_drift_pct != null ? ` ${fmtSignedPct(dossier.price_drift_pct, 0)}` : ''
-      badges.push({ key: 'drift', label: `漂移${driftTxt}`, tone: 'amber' })
+      mark(30_000, 30, { key: 'drift', label: `漂移${driftTxt}`, tone: 'amber' })
     }
 
     if (dossier.freshness_state === 'stale') {
-      score += 180
-      badges.push({ key: 'stale', label: '已过期 (>180d)', tone: 'red' })
+      mark(20_000, 25, { key: 'stale', label: '已过期 (>180d)', tone: 'red' })
     } else if (dossier.review_overdue) {
-      score += 140
-      badges.push({ key: 'overdue', label: '超复核期', tone: 'amber' })
+      mark(20_000, 20, { key: 'overdue', label: '超复核期', tone: 'amber' })
     }
 
     if (dossier.manual_review_due_count > 0) {
-      score += 100
-      badges.push({
+      mark(20_000, 15, {
         key: 'manual',
         label: `人工复核 ×${dossier.manual_review_due_count}`,
         tone: 'amber',
@@ -168,17 +164,13 @@ export function evaluateAttention(
   }
 
   if (row.peak_low_pe_trap) {
-    score += 90
-    badges.push({ key: 'trap', label: '高峰低PE陷阱', tone: 'red' })
+    mark(10_000, 15, { key: 'trap', label: '高峰低PE陷阱', tone: 'red' })
   } else if (row.quality_4q.cfo_quality_warning || row.quality_4q.ar_outpacing_revenue_warning) {
-    score += 50
-    badges.push({ key: 'quality', label: '财报质检', tone: 'amber' })
+    mark(10_000, 10, { key: 'quality', label: '财报质检', tone: 'amber' })
   }
 
   const needsAttention = badges.length > 0
-  if (!needsAttention) {
-    score = dossier && dossier.status === 'active' ? 10 : 0
-  }
+  const score = needsAttention ? maxTier + bonus : dossier && dossier.status === 'active' ? 10 : 0
 
   return { score, needsAttention, badges }
 }

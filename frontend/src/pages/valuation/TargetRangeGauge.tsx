@@ -22,13 +22,12 @@ export function TargetRangeMiniGauge({
   if (!summary) {
     return <span className="text-[11px] text-muted-foreground">—</span>
   }
-  const { bear_target: bear, base_target: base, bull_target: bull, range_position_pct: pos, freshness_state } = summary
+  const { bear_target: bear, base_target: base, bull_target: bull, range_position_pct: pos } = summary
   const hasRange = bear != null && bull != null && bull > bear && pos != null
   const basePct = baseTickPct(bear, base, bull)
   const clampedPos = pos != null ? clamp(pos, 0, 100) : null
   const belowBear = pos != null && pos < 0
   const aboveBull = pos != null && pos > 100
-  const fresh = freshnessLabel(freshness_state)
   const tooltip = hasRange
     ? `Bear ${price(bear)} · 现价 ${price(summary.price)} · Base ${price(base)} · Bull ${price(bull)}（区间位置 ${pos.toFixed(0)}%）`
     : '目标价区间不可用（缺少实时现价或股本数据）'
@@ -73,11 +72,6 @@ export function TargetRangeMiniGauge({
         </div>
       ) : (
         <span className="text-[11px] text-muted-foreground">数据缺</span>
-      )}
-      {freshness_state !== 'fresh' && (
-        <span className={cn('rounded border px-1 py-0 text-[10px] whitespace-nowrap', fresh.cls)}>
-          {fresh.text}
-        </span>
       )}
     </div>
   )
