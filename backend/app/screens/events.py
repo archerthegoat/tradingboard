@@ -536,9 +536,15 @@ def _trial_row_to_model(row: sqlite3.Row) -> EventTrialModel:
 
 
 def _try_trial_row_to_model(row: sqlite3.Row) -> EventTrialModel | None:
-    """Safely deserialize a trial row without crashing read endpoints on corrupted DB rows."""
+    """Safely deserialize and verify JSON-serializability without crashing read endpoints."""
     try:
-        return _trial_row_to_model(row)
+        model = _trial_row_to_model(row)
+        if store.exceeds_json_depth(model.report):
+            return None
+        else:
+            pass
+        model.model_dump_json()
+        return model
     except (ValueError, TypeError, RecursionError, json.JSONDecodeError, KeyError):
         return None
 

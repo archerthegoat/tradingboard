@@ -986,3 +986,94 @@ def test_sqlite_typeof_checks_and_exception_safe_chain_verifier_prevent_dos(
             assert r_post.status_code == 409
     finally:
         app.dependency_overrides.clear()
+
+
+def test_deep_dict_report_json_depth_bound_prevents_serialization_500(tmp_path: Path, monkeypatch):
+    """Round-3 F1 regression: 450-level dict-root report_json (even on a real Migration #18 table
+    with valid recomputed SHA-256 hash matching an existing event) MUST be flagged by
+    verify_event_trial_chain and never cause PydanticSerializationError HTTP 500 on read routes."""
+    db_path = tmp_path / "deep_dict.sqlite"
+    _seed_17y_db(db_path)
+    monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
+    app.dependency_overrides[get_now] = lambda: NOW
+
+    try:
+        with TestClient(app) as client:
+            ev_obj = client.post("/api/events", json=_spec_payload(key="deep_evt")).json()
+            spec_hash = ev_obj["spec_hash"]
+            assert isinstance(spec_hash, str) and len(spec_hash) == 64
+
+            # Build a 450-level dict-root JSON matching all top-level metadata fields
+            nested = '{"a":' * 450 + "1" + "}" * 450
+            deep_report_json = (
+                f'{{"verdict":"fail_dev","spec_hash":"{spec_hash}",'
+                f'"mode":"explore","hypothesis_family":"deep_fam","nest":{nested}}}'
+            )
+            conn = connect(db_path)
+            fields = {
+                "created_at": "2026-11-30T00:00:00+00:00",
+                "events_version": "v2.0",
+                "spec_hash": spec_hash,
+                "spec_json": "{}",
+                "hypothesis_family": "deep_fam",
+                "mode": "explore",
+                "actor": "human",
+                "actor_id": None,
+                "event_id": ev_obj["id"],
+                "data_fingerprint": "fp",
+                "dev_start": "2010-01-04",
+                "dev_end": "2022-11-30",
+                "oos_start": "2022-12-01",
+                "oos_end": None,
+                "primary_horizon": 63,
+                "direction": 1,
+                "n_episodes_dev": 0,
+                "n_episodes_oos": None,
+                "stat_obs": None,
+                "p_value": None,
+                "n_perm": None,
+                "perm_seed": None,
+                "is_first_for_hash": 0,
+                "fdr_m": None,
+                "fdr_threshold": None,
+                "fdr_pass": None,
+                "dev_pass": 0,
+                "oos_pass": None,
+                "oos_peek_count": 0,
+                "verdict": "fail_dev",
+                "report_json": deep_report_json,
+            }
+            store.insert_event_trial(conn, fields=fields)
+            conn.commit()
+            ok, errs = store.verify_event_trial_chain(conn)
+            conn.close()
+
+            assert ok is False
+            assert any("嵌套深度超过上限" in e for e in errs)
+
+            # Read endpoints MUST return HTTP 200 (never PydanticSerializationError 500)
+            r_trials = client.get("/api/events/trials")
+            assert r_trials.status_code == 200
+            assert r_trials.json()["chain_valid"] is False
+            assert r_trials.json()["trials"] == []
+
+            r_events = client.get("/api/events")
+            assert r_events.status_code == 200
+            ev_after = next(e for e in r_events.json()["events"] if e["id"] == ev_obj["id"])
+            assert ev_after["promotable_trial_id"] is None
+            assert ev_after["latest_trial"] is None
+
+            r_mkt = client.get("/api/screens/market")
+            assert r_mkt.status_code == 200
+
+            # Write/publish endpoints fail-closed with 409
+            assert (
+                client.post(
+                    "/api/events/trials",
+                    json={"spec": _spec_payload(), "hypothesis_family": "f2", "mode": "explore"},
+                ).status_code
+                == 409
+            )
+            assert client.post(f"/api/events/{ev_obj['id']}/publish").status_code == 409
+    finally:
+        app.dependency_overrides.clear()

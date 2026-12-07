@@ -1332,6 +1332,33 @@ _TRIAL_HASH_COLUMNS: tuple[str, ...] = (
 
 
 _TRIAL_REAL_COLUMNS: frozenset[str] = frozenset({"stat_obs", "p_value", "fdr_threshold"})
+MAX_TRIAL_REPORT_JSON_DEPTH = 64
+
+
+def exceeds_json_depth(obj: Any, max_depth: int = MAX_TRIAL_REPORT_JSON_DEPTH) -> bool:
+    """Iteratively check whether a decoded JSON value exceeds `max_depth` nesting levels."""
+    stack: list[tuple[Any, int]] = [(obj, 0)]
+    while stack:
+        cur, depth = stack.pop()
+        if depth > max_depth:
+            return True
+        else:
+            pass
+        if isinstance(cur, dict):
+            for val in cur.values():
+                if isinstance(val, (dict, list)):
+                    stack.append((val, depth + 1))
+                else:
+                    pass
+        elif isinstance(cur, list):
+            for item in cur:
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth + 1))
+                else:
+                    pass
+        else:
+            pass
+    return False
 
 
 def _norm_trial_field(col: str, value: Any) -> Any:
@@ -1727,6 +1754,12 @@ def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]
                 rep_obj = None
             else:
                 rep_obj = json.loads(raw_rep_json)
+            if rep_obj is not None and exceeds_json_depth(rep_obj):
+                errors.append(
+                    f"trial #{row_id} report_json 嵌套深度超过上限 {MAX_TRIAL_REPORT_JSON_DEPTH}"
+                )
+            else:
+                pass
             if isinstance(rep_obj, dict):
                 if (
                     rep_obj.get("verdict") != verdict
