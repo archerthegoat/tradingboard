@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "resistance",
+    "label": "压力",
+    "confirmed": "2024-01-29",
+    "valid": true,
+    "points": [
+      {"time": "2024-01-15", "price": 20},
+      {"time": "2024-02-05", "price": 20}
+    ]
+  }
+]

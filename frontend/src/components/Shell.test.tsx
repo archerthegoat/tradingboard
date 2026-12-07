@@ -1,0 +1,662 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useLocation } from 'react-router'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { MomentumScreen, SectorDetail, SectorsScreen, ValuationScreen } from '@/api/queries'
+import App from '@/App'
+import {
+  WARM_CACHE_KEY,
+  WARM_CACHE_SCHEMA,
+  attachWarmCachePersistence,
+  hydrateWarmCache,
+  markWarmCacheVerified,
+  resetWarmCacheState,
+} from '@/lib/warmCache'
+
+vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
+vi.mock('@/components/SectorChart', () => ({ SectorChart: () => <div data-testid="sector-chart" /> }))
+vi.mock('@/components/SyncedLineCharts', () => ({ SyncedLineCharts: () => <div data-testid="synced-charts" /> }))
+
+function LocationProbe() {
+  const loc = useLocation()
+  return <output data-testid="location">{`${loc.pathname}${loc.search}`}</output>
+}
+
+const sectorsPayload: SectorsScreen = {
+  as_of: '2026-11-06',
+  rrg_version: 'v1',
+  stretch_version: 'stretch-v1',
+  stretch_min_obs: 252,
+  evidence_status: 'descriptive_only',
+  flows_connected: true,
+  summary: [],
+  groups: [
+    {
+      key: 'themes',
+      title: '科技细分',
+      computed: 1,
+      rows: [
+        {
+          symbol: 'SMH',
+          label: '半导体',
+          rel_1d: 1.0,
+          rel_1w: 4.5,
+          rel_1m: 10.2,
+          rel_3m: 15.0,
+          rel_6m: 20.0,
+          trend: '上升',
+          drawdown: -2.0,
+          rvol_1d: 1.3,
+          rvol_5d: 1.1,
+          large_net: 12_000_000,
+          large_net_5d: 40_000_000,
+          flow_date: '2026-11-06',
+          quadrant: '领先',
+          as_of: '2026-11-06',
+          gap: null,
+        },
+      ],
+    },
+  ],
+  trails: [],
+}
+
+const momentumPayload: MomentumScreen = {
+  as_of: '2026-11-06',
+  version: 'v4',
+  screener_version: 'v5',
+  sector_scope: 'all',
+  only_pullback: false,
+  sector: null,
+  params: {
+    min_bars: 253,
+    strong_xl_top_k: 3,
+    strong_theme_top_k: 3,
+    strong_sector_min_rel_1m: 0,
+    w_63: 0.3,
+    w_126: 0.4,
+    w_252: 0.3,
+    sector_scope: 'all',
+    only_pullback: false,
+    top_n: 0,
+    streak_top_n: 20,
+    streak_window: 20,
+    pick_top_pool: 10,
+    pick_count: 2,
+    min_rel_1m: 0,
+    high_window: 20,
+    min_pullback_pct: 2,
+    max_pullback_pct: 10,
+    max_ema_gap_pct: 3.5,
+    max_pullback_rvol: 1.05,
+    require_volume_contraction: true,
+    min_price: 10,
+    min_avg_dollar_volume: 20_000_000,
+    earnings_blackout_days: 14,
+    min_adr20_pct: 0,
+    min_market_cap: null,
+    max_ann_vol: null,
+    max_single_day_gap_pct: null,
+    max_atr_pct: null,
+    min_ttm_revenue: null,
+    require_positive_ocf: false,
+    exclude_sectors: [],
+    exclude_subindustries: [],
+    per_sector_cap: null,
+    delta_lookback_sessions: 5,
+    with_valuation_brief: false,
+  },
+  strong_xl: [],
+  strong_themes: [],
+  featured_picks: [],
+  streak_window_days: 20,
+  sector_options: [],
+  coverage: {
+    universe_count: 500,
+    evaluated_count: 498,
+    insufficient_history_count: 2,
+    tagged_count: 500,
+    untagged_count: 0,
+    pullback_ready_count: 1,
+    strong_xl_count: 1,
+    strong_theme_count: 1,
+    uptrend_count: 1,
+    broken_count: 0,
+    new_entry_count: 0,
+    featured_pick_count: 1,
+    excluded_by_market_cap: 0,
+    excluded_by_vol_or_gap: 0,
+    excluded_by_fundamental: 0,
+    excluded_by_missing_data: 0,
+    excluded_by_sector_or_subindustry: 0,
+    excluded_by_sector_cap: 0,
+    survivorship_bias_disclosed: true,
+  },
+  weekly_delta: {
+    lookback_sessions: 5,
+    as_of: '2026-11-06',
+    prior_as_of: '2026-10-30',
+    effective_top_n: 20,
+    insufficient_history: false,
+    new_weekly_entrants: [],
+    sustained_leaders: [],
+    pullback_ready: [],
+    dropped_from_top: [],
+  },
+  earnings_coverage: { start: '2026-11-06', end: '2026-11-27' },
+  warnings: [],
+  candidates: [
+    {
+      symbol: 'NVDA',
+      as_of: '2026-11-06',
+      rank: 1,
+      close: 140.0,
+      primary_sector: 'XLK',
+      primary_sector_label: '科技',
+      sector_rank: 1,
+      sector_total: 65,
+      theme_tags: [],
+      theme_labels: [],
+      strong_xl: 'XLK',
+      strong_themes: [],
+      strong_sectors: ['XLK'],
+      in_strong_xl: true,
+      in_strong_theme: false,
+      in_strong_sector: true,
+      trend_state: '多头',
+      ema10: 138.0,
+      ema20: 135.0,
+      ema50: 128.0,
+      ma200: 112.0,
+      rel_1m: 12.0,
+      rel_3m: 25.0,
+      pullback_pct: -3.4,
+      ema_gap_pct: 1.5,
+      rvol_5d: 0.9,
+      avg_dollar_volume_20d: 4_000_000_000,
+      next_earnings: null,
+      days_to_earnings: null,
+      earnings_status: 'clear',
+      z_63d: 2.0,
+      z_126d: 2.1,
+      z_252d: 2.2,
+      r2_126d: 0.9,
+      downside_vol: 18.0,
+      z_composite: 2.1,
+      momentum_rank_pct: 99.8,
+      score: 2.1,
+      rank_change_1d: 0,
+      rank_change_5d: 0,
+      streak_days: 15,
+      days_in_top_20d: 15,
+      is_new_entry: false,
+      pullback_ready: true,
+      pullback_reasons: [],
+      is_featured: true,
+      featured_rank: 1,
+      featured_reason: null,
+      adr20_pct: 4.2,
+      atr14_pct: 3.8,
+    },
+  ],
+}
+
+const valuationPayload: ValuationScreen = {
+  as_of: '2026-11-06',
+  version: 'v2',
+  risk_free: 4.2,
+  earnings_coverage: null,
+  rows: [],
+  warnings: [],
+}
+
+const detailPayload: SectorDetail = {
+  symbol: 'SMH',
+  label: '半导体',
+  period: 'day',
+  candles: [],
+  ma_short: [],
+  ma_long: [],
+  ma_labels: ['50 日线', '200 日线'],
+  volume: [],
+  volume_ma20: [],
+  ratio: [],
+  holdings: [],
+  holdings_as_of: '2026-11-06',
+  as_of: '2026-11-06',
+}
+
+const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
+
+beforeEach(() => {
+  window.localStorage.clear()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
+      if (url.pathname === '/api/screens/sector') return json(detailPayload)
+      if (url.pathname === '/api/screens/momentum') return json(momentumPayload)
+      if (url.pathname === '/api/screens/valuation') return json(valuationPayload)
+      if (url.pathname === '/api/events') return json({ events_version: 'v1.0', catalog: [], events: [] })
+      if (url.pathname === '/api/status') {
+        return json({
+          generation: 7,
+          as_of: '2026-11-06',
+          generated_at: '2026-11-07T07:06:12+08:00',
+          cache_entries: 6,
+          cache_bytes: 120_000,
+          freshness: {
+            expected_session: '2026-11-06',
+            groups: [
+              { key: 'bars', label: '日线', fresh: 40, total: 40, state: 'ok' },
+              { key: 'macro', label: '宏观', fresh: 17, total: 17, state: 'ok' },
+              { key: 'iv', label: '期权IV', fresh: 6, total: 6, state: 'ok' },
+              { key: 'positioning', label: '持仓', fresh: 5, total: 5, state: 'ok' },
+              { key: 'fundamentals', label: '财报', fresh: 0, total: 0, state: 'ok' },
+            ],
+            stale: [],
+          },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  resetWarmCacheState()
+  window.localStorage.clear()
+})
+
+function renderShell(path = '/sectors') {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[path]}>
+        <LocationProbe />
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+test('A7: ⌘K navigates to sectors/momentum/valuation and Esc closes only the top layer', async () => {
+  renderShell('/sectors?group=themes&symbol=SMH')
+  expect(await screen.findByRole('complementary', { name: 'SMH 详情' })).toBeInTheDocument()
+
+  // Open CommandPalette on top of docked Inspector, then press Esc -> ONLY palette closes, Inspector stays open!
+  await userEvent.keyboard('{Control>}k{/Control}')
+  const palette = await screen.findByRole('dialog', { name: '命令面板' })
+  expect(palette).toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
+  expect(screen.getByRole('complementary', { name: 'SMH 详情' })).toBeInTheDocument()
+
+  // Click the header ⌘K button, type 'smh' + Enter -> must close palette cleanly (no re-open!) and open SMH detail
+  await userEvent.click(screen.getByRole('button', { name: '打开命令面板' }))
+  const searchSmh = await screen.findByLabelText('命令搜索')
+  await userEvent.type(searchSmh, 'smh')
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
+    expect(screen.getByTestId('location')).toHaveTextContent('/sectors?group=themes&symbol=SMH')
+  })
+
+  // Re-open palette, search 'nvda' + Enter -> /momentum?symbol=NVDA
+  await userEvent.keyboard('{Control>}k{/Control}')
+  const searchInput = await screen.findByLabelText('命令搜索')
+  await userEvent.type(searchInput, 'nvda')
+  expect(await screen.findByText('动量 #1')).toBeInTheDocument()
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
+    expect(screen.getByTestId('location')).toHaveTextContent('/momentum?symbol=NVDA')
+  })
+
+  // Re-open palette, search 'nvda' + Ctrl+Enter -> /valuation?symbols=NVDA&symbol=NVDA
+  await userEvent.keyboard('{Control>}k{/Control}')
+  const searchInput2 = await screen.findByLabelText('命令搜索')
+  await userEvent.type(searchInput2, 'nvda')
+  await userEvent.keyboard('{Control>}{Enter}{/Control}')
+  await waitFor(() => {
+    expect(screen.getByTestId('location')).toHaveTextContent('/valuation?symbols=NVDA&symbol=NVDA')
+  })
+})
+
+test('A8: grouped pill nav hides leading digits, exposes aria-keyshortcuts/title/? button, and 1-7 hotkeys switch pages unless typing inside an input', async () => {
+  renderShell('/sectors')
+  await screen.findByRole('region', { name: '强弱排名' })
+  expect(await screen.findByRole('button', { name: '数据新鲜度与更新' })).toHaveTextContent('收盘 11-06')
+
+  // Grouped pill nav renders 市场环境 / 选股 / 规则实验 groups with zero visible leading digits, while preserving title & aria-keyshortcuts.
+  const nav = screen.getByRole('navigation', { name: '主导航' })
+  expect(within(nav).getByRole('group', { name: '市场环境' })).toBeInTheDocument()
+  expect(within(nav).getByRole('group', { name: '选股' })).toBeInTheDocument()
+  expect(within(nav).getByRole('group', { name: '规则实验' })).toBeInTheDocument()
+  const navLinks = within(nav).getAllByRole('link')
+  expect(navLinks).toHaveLength(7)
+  for (const link of navLinks) {
+    expect(link.textContent ?? '').not.toMatch(/^[1-7]\b/)
+  }
+  const valuationLink = within(nav).getByRole('link', { name: '估值研究台' })
+  expect(valuationLink).toHaveAttribute('aria-keyshortcuts', '6')
+  expect(valuationLink).toHaveAttribute('title', '估值研究台 · 6')
+  const eventsLink = within(nav).getByRole('link', { name: '事件实验室' })
+  expect(eventsLink).toHaveAttribute('aria-keyshortcuts', '7')
+  expect(eventsLink).toHaveAttribute('title', '事件实验室 · 7')
+
+  // Press '3' -> switches to /volatility
+  await userEvent.keyboard('3')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/volatility'))
+
+  // Press '7' -> switches to /events
+  await userEvent.keyboard('7')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/events'))
+
+  // Press '4' -> switches back to /sectors
+  await userEvent.keyboard('4')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/sectors'))
+
+  // Focus inside command palette search input and type '3' -> must NOT navigate away!
+  await userEvent.keyboard('{Control>}k{/Control}')
+  const input = await screen.findByLabelText('命令搜索')
+  await userEvent.type(input, '3')
+  expect(input).toHaveValue('3')
+  expect(screen.getByTestId('location')).toHaveTextContent('/sectors')
+  const list = within(screen.getByRole('dialog', { name: '命令面板' })).getByRole('listbox')
+  expect(list).toHaveTextContent('波动与信用')
+
+  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with per-page mappings.
+  await userEvent.keyboard('{Escape}')
+  await userEvent.keyboard('?')
+  const shortcutDialog = await screen.findByRole('dialog', { name: '键盘快捷键' })
+  expect(shortcutDialog).toBeInTheDocument()
+  expect(shortcutDialog).toHaveTextContent('6 估值研究台')
+  expect(shortcutDialog).toHaveTextContent('7 事件实验室')
+  await userEvent.keyboard('?')
+  expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
+
+  await userEvent.click(screen.getByRole('button', { name: '快捷键速查表' }))
+  expect(await screen.findByRole('dialog', { name: '键盘快捷键' })).toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
+})
+
+test('Tier-2 FreshnessIndicator shows only late groups neutrally, opens ledger popover with stale & quarantined rows, and handles status failure', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
+      if (url.pathname === '/api/status') {
+        return json({
+          generation: 15,
+          as_of: '2026-11-06',
+          generated_at: '2026-11-07T07:06:12+08:00',
+          cache_entries: 6,
+          cache_bytes: 120_000,
+          freshness: {
+            expected_session: '2026-11-06',
+            groups: [
+              { key: 'bars', label: '日线', fresh: 39, total: 40, state: 'late' },
+              { key: 'macro', label: '宏观', fresh: 10, total: 12, state: 'late' },
+              { key: 'iv', label: '期权IV', fresh: 6, total: 6, state: 'ok' },
+              { key: 'positioning', label: '持仓', fresh: 5, total: 5, state: 'ok' },
+              { key: 'fundamentals', label: '财报', fresh: 0, total: 0, state: 'ok' },
+            ],
+            stale: [
+              {
+                key: 'HY_OAS',
+                group: 'macro',
+                as_of: '2026-10-20',
+                lag_sessions: 10,
+                sla_sessions: 2,
+                state: 'stale',
+                source: 'fred',
+                last_error: 'FRED timeout',
+              },
+              {
+                key: 'SNDK',
+                group: 'bars',
+                as_of: '2026-11-04',
+                lag_sessions: 2,
+                sla_sessions: 1,
+                state: 'quarantined',
+                source: 'yahoo',
+                last_error: '未解释的价格尺度断点',
+              },
+            ],
+          },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderShell('/sectors')
+  const trigger = await screen.findByRole('button', { name: '数据新鲜度与更新' })
+  await waitFor(() => {
+    expect(trigger).toHaveTextContent('日线 39/40')
+    expect(trigger).toHaveTextContent('宏观 10/12')
+  })
+  // Normal groups must NOT clutter the header, and no red/green/amber colors are used.
+  expect(trigger).not.toHaveTextContent('全部最新')
+  expect(trigger).not.toHaveTextContent('期权IV')
+  expect(trigger.innerHTML).not.toMatch(/text-(emerald|red|amber)-/)
+
+  await userEvent.click(trigger)
+  const ledger = await screen.findByRole('table', { name: '异常数据集列表' })
+  expect(ledger).toHaveTextContent('HY_OAS')
+  expect(ledger).toHaveTextContent('10日 / 2日')
+  expect(ledger).toHaveTextContent('滞后')
+  expect(ledger).toHaveTextContent('SNDK')
+  expect(ledger).toHaveTextContent('隔离')
+  expect(screen.getByRole('button', { name: '立即补拉' })).toBeInTheDocument()
+
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('table', { name: '异常数据集列表' })).toBeNull())
+})
+
+test('FreshnessIndicator renders 状态未知 without checkmark when /api/status returns HTTP 500', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
+      if (url.pathname === '/api/status') return new Response('Internal Server Error', { status: 500 })
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderShell('/sectors')
+  const trigger = await screen.findByRole('button', { name: '数据新鲜度与更新' })
+  await waitFor(() => {
+    expect(trigger).toHaveTextContent('状态未知')
+  })
+  expect(trigger).not.toHaveTextContent('✓')
+})
+
+test('FreshnessIndicator lazily loads /api/status/stale only when popover opens on truncated status and clears stale rows after recovery', async () => {
+  let staleEndpointCalls = 0
+  let recovered = false
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
+      if (url.pathname === '/api/data/refresh' && request.method === 'POST') {
+        recovered = true
+        return json({ results: [{ symbol: 'SPY', status: 'updated', new_bars: 1, message: null }] })
+      }
+      if (url.pathname === '/api/status') {
+        if (recovered) {
+          return json({
+            generation: 23,
+            as_of: '2026-11-06',
+            generated_at: '2026-11-07T07:10:00+08:00',
+            cache_entries: 6,
+            cache_bytes: 120_000,
+            freshness: {
+              expected_session: '2026-11-06',
+              groups: [
+                { key: 'bars', label: '日线', fresh: 35, total: 35, state: 'ok', has_quarantined: false },
+                { key: 'macro', label: '宏观', fresh: 12, total: 12, state: 'ok', has_quarantined: false },
+                { key: 'iv', label: '期权IV', fresh: 6, total: 6, state: 'ok', has_quarantined: false },
+                { key: 'positioning', label: '持仓', fresh: 5, total: 5, state: 'ok', has_quarantined: false },
+                { key: 'fundamentals', label: '财报', fresh: 0, total: 0, state: 'ok', has_quarantined: false },
+              ],
+              stale: [],
+              stale_total: 0,
+              stale_truncated: false,
+            },
+          })
+        }
+        return json({
+          generation: 22,
+          as_of: '2026-11-06',
+          generated_at: '2026-11-07T07:06:12+08:00',
+          cache_entries: 6,
+          cache_bytes: 120_000,
+          freshness: {
+            expected_session: '2026-11-06',
+            groups: [
+              { key: 'bars', label: '日线', fresh: 10, total: 35, state: 'late', has_quarantined: true },
+              { key: 'macro', label: '宏观', fresh: 12, total: 12, state: 'ok', has_quarantined: false },
+              { key: 'iv', label: '期权IV', fresh: 6, total: 6, state: 'ok', has_quarantined: false },
+              { key: 'positioning', label: '持仓', fresh: 5, total: 5, state: 'ok', has_quarantined: false },
+              { key: 'fundamentals', label: '财报', fresh: 0, total: 0, state: 'ok', has_quarantined: false },
+            ],
+            stale: [
+              {
+                key: 'PREVIEW_01',
+                group: 'bars',
+                as_of: '2026-11-01',
+                lag_sessions: 4,
+                sla_sessions: 1,
+                state: 'stale',
+                source: 'yahoo',
+                last_error: 'timeout',
+              },
+            ],
+            stale_total: 25,
+            stale_truncated: true,
+          },
+        })
+      }
+      if (url.pathname === '/api/status/stale') {
+        staleEndpointCalls += 1
+        return json({
+          generation: 22,
+          expected_session: '2026-11-06',
+          total: 25,
+          items: [
+            {
+              key: 'Q_HIDDEN',
+              group: 'bars',
+              as_of: '2026-11-01',
+              lag_sessions: 4,
+              sla_sessions: 1,
+              state: 'quarantined',
+              source: 'yahoo',
+              last_error: '未解释的价格尺度断点',
+            },
+            {
+              key: 'EXPANDED_25',
+              group: 'bars',
+              as_of: '2026-11-01',
+              lag_sessions: 4,
+              sla_sessions: 1,
+              state: 'stale',
+              source: 'yahoo',
+              last_error: 'rate limit',
+            },
+          ],
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderShell('/sectors')
+  const trigger = await screen.findByRole('button', { name: '数据新鲜度与更新' })
+  await waitFor(() => expect(trigger).toHaveTextContent('日线 10/35'))
+  // Before opening the popover, `/api/status/stale` must NOT be fetched.
+  expect(staleEndpointCalls).toBe(0)
+
+  await userEvent.click(trigger)
+  const ledger = await screen.findByRole('table', { name: '异常数据集列表' })
+  await waitFor(() => {
+    expect(staleEndpointCalls).toBe(1)
+    expect(ledger).toHaveTextContent('Q_HIDDEN')
+    expect(ledger).toHaveTextContent('EXPANDED_25')
+  })
+  expect(screen.getByText('已展开全部 25 项异常数据集')).toBeInTheDocument()
+
+  // Trigger refresh -> gen advances 22 -> 23 and stale_truncated flips true -> false:
+  // stale gen-22 rows MUST disappear immediately!
+  await userEvent.click(screen.getByRole('button', { name: '立即补拉' }))
+  await waitFor(() => {
+    expect(trigger).toHaveTextContent('全部最新')
+    expect(screen.queryByRole('table', { name: '异常数据集列表' })).toBeNull()
+    expect(screen.getByText('全部受控数据集均在新鲜度 SLA 内。')).toBeInTheDocument()
+  })
+})
+
+test('warmCache hydrates stored screen snapshot, verifies generation mismatch, and avoids poisoning storage', async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  // Stale schema v1 payloads from older releases must be evicted on boot.
+  window.localStorage.setItem(
+    WARM_CACHE_KEY,
+    JSON.stringify({
+      schema: 1,
+      generation: 10,
+      savedAt: Date.now(),
+      entries: { sectors: sectorsPayload },
+    }),
+  )
+  expect(hydrateWarmCache(qc, window.localStorage)).toBeNull()
+  expect(window.localStorage.getItem(WARM_CACHE_KEY)).toBeNull()
+
+  window.localStorage.setItem(
+    WARM_CACHE_KEY,
+    JSON.stringify({
+      schema: WARM_CACHE_SCHEMA,
+      generation: 10,
+      savedAt: Date.now(),
+      entries: { sectors: sectorsPayload },
+    }),
+  )
+
+  const restoredGen = hydrateWarmCache(qc, window.localStorage)
+  expect(restoredGen).toBe(10)
+  expect(qc.getQueryData(['sectors'])).toEqual(sectorsPayload)
+
+  // Generation match returns false (no invalidation needed).
+  expect(markWarmCacheVerified(10)).toBe(false)
+
+  // Re-hydrate from old generation 10 and simulate server advancing to generation 11.
+  resetWarmCacheState()
+  hydrateWarmCache(qc, window.localStorage)
+  const detach = attachWarmCachePersistence(qc, window.localStorage, 0)
+  expect(markWarmCacheVerified(11)).toBe(true)
+  // Subsequent status polls at generation 11 (or StrictMode double-effect) must NOT re-fire mismatch.
+  expect(markWarmCacheVerified(11)).toBe(false)
+  await qc.invalidateQueries({ queryKey: ['sectors'] })
+  qc.setQueryData(['status'], { generation: 11 })
+  await new Promise((r) => setTimeout(r, 20))
+  // Invalidated gen-10 sectors payload must NOT be rewritten under gen 11!
+  const storedAfterMismatch = JSON.parse(window.localStorage.getItem(WARM_CACHE_KEY) ?? '{}')
+  expect(storedAfterMismatch.generation).toBe(10)
+  detach()
+
+  // Malformed array entry payload must be ignored and cleaned up from localStorage.
+  resetWarmCacheState()
+  window.localStorage.setItem(
+    WARM_CACHE_KEY,
+    JSON.stringify({ schema: WARM_CACHE_SCHEMA, generation: 12, savedAt: Date.now(), entries: { market: [] } }),
+  )
+  expect(hydrateWarmCache(qc, window.localStorage)).toBeNull()
+  expect(window.localStorage.getItem(WARM_CACHE_KEY)).toBeNull()
+})

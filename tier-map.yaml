@@ -1,0 +1,58 @@
+# Mechanical risk tiering map for `make land` (docs/GOVERNANCE.md §5.3).
+# Final tier = max(path_tier, author_tier, auditor_tier, anti_self_grade_tier).
+# Gate infrastructure is permanently T1 + human hash approval; it never self-approves.
+
+default_tier: T2
+
+limits:
+  max_auto_lands_per_day: 5
+  max_auto_lands_per_stage: 10
+  freeze_lock: .git/land-freeze.lock
+  ledger: .git/land-ledger.jsonl
+
+gate_infra:
+  - tier-map.yaml
+  - Makefile
+  - scripts/land.py
+  - scripts/check_bot_pr_guard.py
+  - scripts/check_workflows_yaml.mjs
+  - scripts/check_workflows_yaml.test.mjs
+  - scripts/verify-smoke.sh
+  - .agents/skills/verify-*/**
+  - .github/workflows/**
+  - AGENTS.md
+  - backend/tests/test_style.py
+  - backend/tests/test_land_gate.py
+  - backend/tests/test_bot_pr_guard.py
+  - backend/tests/test_downstream_contract.py
+
+tiers:
+  T1:
+    - backend/app/db.py
+    - backend/app/schema.sql
+    - backend/app/deps.py
+    - backend/app/data/**
+    - backend/app/domain/**
+    - backend/app/actions/refresh.py
+    - backend/scripts/refresh.py
+    - backend/scripts/import_legacy.py
+    - backend/app/screens/valuation.py
+    - backend/app/screens/dossier.py
+    - ops/launchd/**
+    - ops/systemd/**
+    - scripts/deploy-linux.sh
+    - .env.example
+    - .gitignore
+  T2:
+    - backend/app/**
+    - backend/scripts/**
+    - backend/tests/**
+    - backend/pyproject.toml
+    - backend/uv.lock
+    - frontend/**
+    - openapi.json
+  T3:
+    - docs/**
+    - README.md
+    - .github/PULL_REQUEST_TEMPLATE.md
+    - .agents/skills/tradingboard-operator/**

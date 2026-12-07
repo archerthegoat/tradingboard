@@ -1,0 +1,532 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tradingboard:cli:tb.breadth:v1",
+  "title": "TradingBoard CLI: snapshot breadth (tb.breadth/1)",
+  "description": "SP500 内部市场广度（>=95% 门禁）、核心宽基与大小盘/攻防结构比值",
+  "x-schema-version": "tb.breadth/1",
+  "x-envelope-version": "1.0",
+  "x-stability": "stable",
+  "x-command": "snapshot breadth",
+  "x-aliases": [
+    "breadth",
+    "snapshot breadth"
+  ],
+  "x-compatibility-policy": {
+    "envelope_version": "1.0",
+    "additive_changes": "allowed_in_same_major_version",
+    "breaking_changes": "require_major_version_bump",
+    "deprecation_retention_major_versions": 1,
+    "stability_levels": {
+      "stable": "Fields and enum codes are locked by golden schema fixtures; breaking changes require a major schema_version bump (/2) and 1 major version deprecation window.",
+      "experimental": "Validates against its own `tb schema <cmd>` contract, but volatile fields may evolve before promotion to stable without locking rigid payload fixtures."
+    },
+    "enum_representation": {
+      "shape": {
+        "code": "ascii_snake_case",
+        "label": "display_label"
+      },
+      "null_semantics": "Null scalar values map strictly to null (never fabricated codes).",
+      "legacy_scalars": "Retained unchanged for at least 1 major version."
+    }
+  },
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "envelope_version",
+    "stability",
+    "command",
+    "as_of",
+    "generated_at",
+    "data",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "tb.breadth/1"
+    },
+    "envelope_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "stability": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "experimental"
+      ],
+      "const": "stable"
+    },
+    "command": {
+      "type": "string",
+      "const": "snapshot breadth"
+    },
+    "as_of": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "breadth_version",
+        "survivor_bias_warning",
+        "internal",
+        "indices",
+        "divergence_ratios",
+        "offense_defense"
+      ],
+      "properties": {
+        "breadth_version": {
+          "type": "string"
+        },
+        "survivor_bias_warning": {
+          "type": "string"
+        },
+        "internal": {
+          "type": "object",
+          "required": [
+            "as_of",
+            "coverage",
+            "above_ema20_pct",
+            "above_ma50_pct",
+            "above_ma200_pct",
+            "new_high_52w",
+            "new_low_52w",
+            "net_new_high_52w",
+            "eligible_ema20",
+            "eligible_ma50",
+            "eligible_ma200",
+            "eligible_52w",
+            "survivor_bias_warning"
+          ],
+          "properties": {
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "coverage": {
+              "type": "object",
+              "required": [
+                "total",
+                "aligned",
+                "coverage_pct",
+                "gate_pct",
+                "gate_passed",
+                "gate_status_enum",
+                "gate_reason"
+              ],
+              "properties": {
+                "total": {
+                  "type": "integer"
+                },
+                "aligned": {
+                  "type": "integer"
+                },
+                "coverage_pct": {
+                  "type": "number"
+                },
+                "gate_pct": {
+                  "type": "number"
+                },
+                "gate_passed": {
+                  "type": "boolean"
+                },
+                "gate_status_enum": {
+                  "$ref": "#/$defs/BreadthGateStatusEnum"
+                },
+                "gate_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            },
+            "above_ema20_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "above_ma50_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "above_ma200_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "new_high_52w": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "new_low_52w": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "net_new_high_52w": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "eligible_ema20": {
+              "type": "integer"
+            },
+            "eligible_ma50": {
+              "type": "integer"
+            },
+            "eligible_ma200": {
+              "type": "integer"
+            },
+            "eligible_52w": {
+              "type": "integer"
+            },
+            "survivor_bias_warning": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "indices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "symbol",
+              "label",
+              "as_of",
+              "close",
+              "change_1d",
+              "change_1w",
+              "change_1m",
+              "vs_ma50",
+              "vs_ma200"
+            ],
+            "properties": {
+              "symbol": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "as_of": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "close": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1d": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1w": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1m": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "vs_ma50": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "vs_ma200": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "divergence_ratios": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "label",
+              "group",
+              "group_enum",
+              "as_of",
+              "value",
+              "change_1d",
+              "change_1w",
+              "change_1m",
+              "above_ma50",
+              "pct_1y"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "group": {
+                "type": "string",
+                "enum": [
+                  "divergence",
+                  "offense_defense"
+                ]
+              },
+              "group_enum": {
+                "$ref": "#/$defs/RatioGroupEnum"
+              },
+              "as_of": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1d": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1w": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1m": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "above_ma50": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "pct_1y": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "offense_defense": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "label",
+              "group",
+              "group_enum",
+              "as_of",
+              "value",
+              "change_1d",
+              "change_1w",
+              "change_1m",
+              "above_ma50",
+              "pct_1y"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "group": {
+                "type": "string",
+                "enum": [
+                  "divergence",
+                  "offense_defense"
+                ]
+              },
+              "group_enum": {
+                "$ref": "#/$defs/RatioGroupEnum"
+              },
+              "as_of": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1d": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1w": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1m": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "above_ma50": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "pct_1y": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "CodedLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "BreadthGateStatusEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "blocked"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "breadth_gate_status",
+      "x-enum-entries": [
+        {
+          "code": "passed",
+          "label": "达标"
+        },
+        {
+          "code": "blocked",
+          "label": "阻断"
+        }
+      ]
+    },
+    "RatioGroupEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "divergence",
+            "offense_defense"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "ratio_group",
+      "x-enum-entries": [
+        {
+          "code": "divergence",
+          "label": "大小盘与等权背离"
+        },
+        {
+          "code": "offense_defense",
+          "label": "进攻/防守比"
+        }
+      ]
+    }
+  }
+}

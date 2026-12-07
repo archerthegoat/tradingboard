@@ -1,0 +1,10 @@
+[Unit]
+Description=Run TradingBoard daily refresh after US close (Tue-Sat 07:00 Asia/Shanghai)
+
+[Timer]
+OnCalendar=Tue..Sat 07:00:00 Asia/Shanghai
+Persistent=true
+Unit=tradingboard-refresh.service
+
+[Install]
+WantedBy=timers.target

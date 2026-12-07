@@ -1,0 +1,649 @@
+"""Unit tests for `tier-map.yaml`, `scripts/land.py`, and `verify-tradingboard` isolation guards."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    import sys
+
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+land = _load_module("tb_land_gate", REPO_ROOT / "scripts" / "land.py")
+control_tb = _load_module(
+    "tb_control_tb",
+    REPO_ROOT / ".agents" / "skills" / "verify-tradingboard" / "scripts" / "control_tb.py",
+)
+
+
+def _git(repo: Path, *args: str) -> str:
+    res = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return res.stdout.strip()
+
+
+def _init_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test Bot")
+    (repo / "tier-map.yaml").write_text((REPO_ROOT / "tier-map.yaml").read_text(), encoding="utf-8")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "note.md").write_text("base\n", encoding="utf-8")
+    (repo / "backend" / "tests").mkdir(parents=True)
+    (repo / "backend" / "tests" / "test_sample.py").write_text(
+        "def test_ok():\n    assert 1 == 1\n    assert 2 == 2\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "chore: init")
+    return repo
+
+
+def _write_audit(repo: Path, branch: str, **overrides) -> Path:
+    base_sha = _git(repo, "merge-base", "main", branch)
+    head_sha = _git(repo, "rev-parse", branch)
+    tree_sha = _git(repo, "rev-parse", f"{branch}^{{tree}}")
+    patch_id8 = land.compute_patch_id8(repo, "main", branch)
+    payload = {
+        "branch": branch,
+        "base_sha": base_sha,
+        "head_sha": head_sha,
+        "tree_sha": tree_sha,
+        "patch_id8": patch_id8,
+        "author_model": "gemini-4-neon-xhigh",
+        "auditor_model": "gemini-4-hydrogen-xhigh",
+        "open_act_on": 0,
+        "verify_rerun": True,
+        "verdict": "PASS",
+    }
+    payload.update(overrides)
+    out = repo.parent / f"audit-{branch.replace('/', '_')}.json"
+    out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return out
+
+
+def test_tier_map_parses_and_classifies_paths():
+    tmap = land.parse_tier_map(REPO_ROOT / "tier-map.yaml")
+    assert tmap.default_tier == "T2"
+    assert tmap.max_auto_lands_per_day == 5
+    assert tmap.max_auto_lands_per_stage == 10
+
+    assert land.classify_paths(["tier-map.yaml"], tmap) == ("T1", True)
+    assert land.classify_paths(["scripts/land.py"], tmap) == ("T1", True)
+    assert land.classify_paths(["scripts/check_bot_pr_guard.py"], tmap) == ("T1", True)
+    assert land.classify_paths(["scripts/check_workflows_yaml.mjs"], tmap) == ("T1", True)
+    assert land.classify_paths(["scripts/check_workflows_yaml.test.mjs"], tmap) == ("T1", True)
+    assert land.classify_paths([".agents/skills/verify-tradingboard/SKILL.md"], tmap) == (
+        "T1",
+        True,
+    )
+    assert land.classify_paths([".github/workflows/ci.yml"], tmap) == ("T1", True)
+    assert land.classify_paths(["backend/tests/test_style.py"], tmap) == ("T1", True)
+    assert land.classify_paths(["backend/tests/test_land_gate.py"], tmap) == ("T1", True)
+    assert land.classify_paths(["backend/tests/test_bot_pr_guard.py"], tmap) == ("T1", True)
+    assert land.classify_paths(["backend/tests/test_downstream_contract.py"], tmap) == (
+        "T1",
+        True,
+    )
+    assert land.classify_paths([".env.example"], tmap) == ("T1", False)
+    assert land.classify_paths([".gitignore"], tmap) == ("T1", False)
+    assert land.classify_paths(["backend/app/data/fmp.py"], tmap) == ("T1", False)
+    assert land.classify_paths(["backend/app/domain/valuation.py"], tmap) == ("T1", False)
+    assert land.classify_paths(["backend/app/domain/new_module.py"], tmap) == ("T1", False)
+    assert land.classify_paths(["backend/app/domain/sub/new_module.py"], tmap) == ("T1", False)
+    assert land.classify_paths(["frontend/src/App.tsx"], tmap) == ("T2", False)
+    assert land.classify_paths(["backend/tests/test_refresh.py"], tmap) == ("T2", False)
+    assert land.classify_paths(["docs/PRD.md"], tmap) == ("T3", False)
+    assert land.classify_paths([".github/PULL_REQUEST_TEMPLATE.md"], tmap) == ("T3", False)
+    assert land.classify_paths([".agents/skills/tradingboard-operator/SKILL.md"], tmap) == (
+        "T3",
+        False,
+    )
+    assert land.classify_paths(["unmapped/new_file.txt"], tmap) == ("T2", False)
+
+
+def test_anti_self_grading_escalates_assert_drop_skip_and_deleted_test(tmp_path):
+    repo = _init_repo(tmp_path)
+
+    # 1. Lowered assertion count
+    _git(repo, "checkout", "-b", "feat/drop-assert", "main")
+    (repo / "backend" / "tests" / "test_sample.py").write_text(
+        "def test_ok():\n    assert 1 == 1\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "backend/tests/test_sample.py")
+    _git(repo, "commit", "-m", "test: drop assertion")
+    reasons = land.detect_anti_self_grading(repo, "main", "feat/drop-assert")
+    assert any("assertion count decreased" in r for r in reasons)
+
+    # 2. Added pytest.mark.skip
+    _git(repo, "checkout", "-b", "feat/add-skip", "main")
+    (repo / "backend" / "tests" / "test_sample.py").write_text(
+        "import pytest\n\n@pytest.mark.skip(reason='later')\n"
+        "def test_ok():\n    assert 1 == 1\n    assert 2 == 2\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "backend/tests/test_sample.py")
+    _git(repo, "commit", "-m", "test: add skip")
+    reasons_skip = land.detect_anti_self_grading(repo, "main", "feat/add-skip")
+    assert any("skip/xfail" in r for r in reasons_skip)
+
+    # 3. Deleted test file
+    _git(repo, "checkout", "-b", "feat/del-test", "main")
+    (repo / "backend" / "tests" / "test_sample.py").unlink()
+    _git(repo, "add", "-u")
+    _git(repo, "commit", "-m", "test: delete file")
+    reasons_del = land.detect_anti_self_grading(repo, "main", "feat/del-test")
+    assert any("deleted test file" in r for r in reasons_del)
+
+
+def test_audit_validation_rejects_mismatched_hash_same_model_and_unapproved_claude(tmp_path):
+    repo = _init_repo(tmp_path)
+    _git(repo, "checkout", "-b", "feat/t2-ui", "main")
+    (repo / "frontend" / "src").mkdir(parents=True)
+    (repo / "frontend" / "src" / "Demo.tsx").write_text("export const x = 1\n", encoding="utf-8")
+    _git(repo, "add", "frontend/src/Demo.tsx")
+    _git(repo, "commit", "-m", "feat: demo")
+
+    bad_patch = _write_audit(repo, "feat/t2-ui", patch_id8="00000000")
+    with pytest.raises(land.GateError, match="patch_id8"):
+        land.land_branch(repo, branch="feat/t2-ui", audit_path=bad_patch, dry_run=True)
+
+    same_model = _write_audit(repo, "feat/t2-ui", auditor_model="gemini-4-neon-xhigh")
+    with pytest.raises(land.GateError, match="heterogeneous audit"):
+        land.land_branch(repo, branch="feat/t2-ui", audit_path=same_model, dry_run=True)
+
+    claude_audit = _write_audit(repo, "feat/t2-ui", auditor_model="claude-opus-4")
+    with pytest.raises(land.GateError, match="Claude model forbidden"):
+        land.land_branch(repo, branch="feat/t2-ui", audit_path=claude_audit, dry_run=True)
+
+    open_item = _write_audit(repo, "feat/t2-ui", open_act_on=1)
+    with pytest.raises(land.GateError, match="open_act_on"):
+        land.land_branch(repo, branch="feat/t2-ui", audit_path=open_item, dry_run=True)
+
+    no_rerun = _write_audit(repo, "feat/t2-ui", verify_rerun=False)
+    with pytest.raises(land.GateError, match="verify_rerun"):
+        land.land_branch(repo, branch="feat/t2-ui", audit_path=no_rerun, dry_run=True)
+
+
+def test_t1_requires_human_hash_and_merges_no_ff_with_pre_tag(tmp_path):
+    repo = _init_repo(tmp_path)
+    _git(repo, "checkout", "-b", "feat/t1-data", "main")
+    (repo / "backend" / "app" / "data").mkdir(parents=True)
+    (repo / "backend" / "app" / "data" / "cboe.py").write_text("X = 1\n", encoding="utf-8")
+    _git(repo, "add", "backend/app/data/cboe.py")
+    _git(repo, "commit", "-m", "feat: cboe")
+
+    audit = _write_audit(repo, "feat/t1-data")
+    pid8 = land.compute_patch_id8(repo, "main", "feat/t1-data")
+
+    with pytest.raises(land.GateError, match="explicit human hash approval"):
+        land.land_branch(
+            repo,
+            branch="feat/t1-data",
+            audit_path=audit,
+            check_cmd="true",
+            smoke_cmd="true",
+        )
+
+    res = land.land_branch(
+        repo,
+        branch="feat/t1-data",
+        audit_path=audit,
+        approve_patch_id=pid8,
+        check_cmd="true",
+        smoke_cmd="true",
+    )
+    assert res["final_tier"] == "T1"
+    assert res["pre_tag"] == "land/pre-1"
+    assert "land/pre-1" in _git(repo, "tag", "-l")
+    # Merge commit must have 2 parents (--no-ff).
+    parents = _git(repo, "rev-list", "--parents", "-n", "1", "main").split()
+    assert len(parents) == 3
+
+
+def test_post_land_smoke_failure_auto_reverts_and_freezes_subsequent_lands(tmp_path):
+    repo = _init_repo(tmp_path)
+    _git(repo, "checkout", "-b", "docs/bad-post", "main")
+    (repo / "docs" / "note.md").write_text("updated\n", encoding="utf-8")
+    _git(repo, "add", "docs/note.md")
+    _git(repo, "commit", "-m", "docs: update")
+
+    # Pre-land check passes on branch; post-land check fails on main.
+    check_cmd = 'test "$(git rev-parse --abbrev-ref HEAD)" != "main"'
+    with pytest.raises(land.GateError, match="auto-reverted"):
+        land.land_branch(
+            repo,
+            branch="docs/bad-post",
+            stage="TB-P0",
+            check_cmd=check_cmd,
+            smoke_cmd="true",
+        )
+
+    freeze_file = repo / ".git" / "land-freeze.lock"
+    assert freeze_file.is_file()
+    assert (repo / "docs" / "note.md").read_text(encoding="utf-8") == "base\n"
+    assert _git(repo, "log", "-n", "1", "--pretty=%s", "main").startswith("Revert ")
+
+    # Any subsequent land must stay blocked while freeze lock exists.
+    _git(repo, "checkout", "-b", "docs/next", "main")
+    (repo / "docs" / "note2.md").write_text("hello\n", encoding="utf-8")
+    _git(repo, "add", "docs/note2.md")
+    _git(repo, "commit", "-m", "docs: next")
+    with pytest.raises(land.GateError, match="FROZEN"):
+        land.land_branch(
+            repo, branch="docs/next", stage="TB-P0", check_cmd="true", smoke_cmd="true"
+        )
+
+
+def test_autonomous_daily_rate_cap_blocks_sixth_land(tmp_path):
+    repo = _init_repo(tmp_path)
+    for idx in range(5):
+        br = f"docs/cap-{idx}"
+        _git(repo, "checkout", "-b", br, "main")
+        (repo / "docs" / f"f{idx}.md").write_text(f"{idx}\n", encoding="utf-8")
+        _git(repo, "add", f"docs/f{idx}.md")
+        _git(repo, "commit", "-m", f"docs: {idx}")
+        res = land.land_branch(
+            repo,
+            branch=br,
+            stage="TB-P1",
+            check_cmd="true",
+            smoke_cmd="true",
+        )
+        assert res["autonomous"] is True
+
+    _git(repo, "checkout", "-b", "docs/cap-5", "main")
+    (repo / "docs" / "f5.md").write_text("5\n", encoding="utf-8")
+    _git(repo, "add", "docs/f5.md")
+    _git(repo, "commit", "-m", "docs: 5")
+    with pytest.raises(land.GateError, match="daily autonomous land cap"):
+        land.land_branch(
+            repo,
+            branch="docs/cap-5",
+            stage="TB-P1",
+            check_cmd="true",
+            smoke_cmd="true",
+        )
+
+
+def test_verify_control_tb_refuses_port_4200_and_nested_evidence_dir(capsys):
+    rc_port = control_tb.main(["launch", "--run-id", "guard-test", "--port", "4200"])
+    assert rc_port == 1
+    assert "4200" in capsys.readouterr().err
+
+    rc_dir = control_tb.main(
+        [
+            "launch",
+            "--run-id",
+            "guard-test",
+            "--port",
+            "4299",
+            "--evidence-dir",
+            "/tmp/tb-verify-guard-test/inside",
+        ]
+    )
+    assert rc_dir == 1
+    assert "evidence-dir" in capsys.readouterr().err
+
+
+def test_branch_modifying_tier_map_cannot_self_downgrade(tmp_path):
+    repo = _init_repo(tmp_path)
+    _git(repo, "checkout", "-b", "feat/downgrade-tier-map", "main")
+    (repo / "tier-map.yaml").write_text(
+        "default_tier: T3\n"
+        "limits:\n"
+        "  max_auto_lands_per_day: 50\n"
+        "  max_auto_lands_per_stage: 50\n"
+        "gate_infra:\n"
+        "  - nonexistent-only\n"
+        "tiers:\n"
+        "  T1:\n"
+        "    - nonexistent-t1\n"
+        "  T2:\n"
+        "    - nonexistent-t2\n"
+        "  T3:\n"
+        "    - tier-map.yaml\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "tier-map.yaml")
+    _git(repo, "commit", "-m", "chore: attempt self-downgrade")
+
+    # Even while checked out on the branch, classification MUST use main:tier-map.yaml.
+    with pytest.raises(land.GateError, match="T1 landing requires --audit"):
+        land.land_branch(
+            repo,
+            branch="feat/downgrade-tier-map",
+            stage="TB-P1",
+            dry_run=True,
+        )
+
+    audit = _write_audit(repo, "feat/downgrade-tier-map")
+    pid8 = land.compute_patch_id8(repo, "main", "feat/downgrade-tier-map")
+    summary = land.land_branch(
+        repo,
+        branch="feat/downgrade-tier-map",
+        audit_path=audit,
+        approve_patch_id=pid8,
+        dry_run=True,
+    )
+    assert summary["final_tier"] == "T1"
+    assert summary["touches_gate_infra"] is True
+    assert summary["autonomous"] is False
+
+
+def test_anti_self_grading_catches_renamed_test_out_of_suite_and_non_decorator_skip(tmp_path):
+    repo = _init_repo(tmp_path)
+
+    _git(repo, "checkout", "-b", "feat/rename-test-out", "main")
+    _git(repo, "mv", "backend/tests/test_sample.py", "docs/moved_sample.txt")
+    _git(repo, "commit", "-m", "chore: move test out")
+    reasons_mv = land.detect_anti_self_grading(repo, "main", "feat/rename-test-out")
+    assert any("moved test file out of test suite" in r for r in reasons_mv)
+
+    _git(repo, "checkout", "-b", "feat/pytestmark-skip", "main")
+    (repo / "backend" / "tests" / "test_sample.py").write_text(
+        "import pytest\n"
+        "pytestmark = pytest.mark.skip(reason='bypass')\n"
+        "def test_ok():\n    assert 1 == 1\n    assert 2 == 2\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "backend/tests/test_sample.py")
+    _git(repo, "commit", "-m", "test: add pytestmark skip")
+    reasons_pm = land.detect_anti_self_grading(repo, "main", "feat/pytestmark-skip")
+    assert any("skip/xfail" in r for r in reasons_pm)
+
+    _git(repo, "checkout", "-b", "feat/param-xfail", "main")
+    (repo / "backend" / "tests" / "test_sample.py").write_text(
+        "import pytest\n"
+        "@pytest.mark.parametrize('x', [pytest.param(1, marks=pytest.mark.xfail)])\n"
+        "def test_ok(x):\n    assert x == 1\n    assert 2 == 2\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "backend/tests/test_sample.py")
+    _git(repo, "commit", "-m", "test: add param xfail")
+    reasons_px = land.detect_anti_self_grading(repo, "main", "feat/param-xfail")
+    assert any("skip/xfail" in r for r in reasons_px)
+
+
+def test_autonomous_stage_required_and_stage_cap_blocks_eleventh_land(tmp_path):
+    repo = _init_repo(tmp_path)
+    _git(repo, "checkout", "-b", "docs/no-stage", "main")
+    (repo / "docs" / "ns.md").write_text("x\n", encoding="utf-8")
+    _git(repo, "add", "docs/ns.md")
+    _git(repo, "commit", "-m", "docs: no stage")
+
+    with pytest.raises(land.GateError, match="requires non-empty --stage"):
+        land.land_branch(repo, branch="docs/no-stage", dry_run=True)
+
+    ledger = repo / ".git" / "land-ledger.jsonl"
+    prior_rows = [
+        json.dumps(
+            {
+                "date_utc": f"2026-10-{10 + i:02d}",
+                "stage": "TB-P1",
+                "autonomous": True,
+                "branch": f"docs/old-{i}",
+            }
+        )
+        for i in range(10)
+    ]
+    ledger.write_text("\n".join(prior_rows) + "\n", encoding="utf-8")
+
+    with pytest.raises(land.GateError, match="stage autonomous land cap"):
+        land.land_branch(repo, branch="docs/no-stage", stage="TB-P1", dry_run=True)
+
+    ok = land.land_branch(repo, branch="docs/no-stage", stage="TB-P2", dry_run=True)
+    assert ok["autonomous"] is True
+    assert ok["final_tier"] == "T3"
+
+
+def test_malformed_tier_map_and_corrupted_ledger_fail_closed_with_gate_error(tmp_path):
+    bad_colon = "default_tier: T2\nlimits:\n  max_auto_lands_per_day 5\ngate_infra:\n  - Makefile\n"
+    with pytest.raises(land.GateError, match="malformed limits"):
+        land.parse_tier_map_text(bad_colon)
+
+    bad_int = (
+        "default_tier: T2\nlimits:\n  max_auto_lands_per_day: nope\ngate_infra:\n  - Makefile\n"
+    )
+    with pytest.raises(land.GateError, match="invalid integer"):
+        land.parse_tier_map_text(bad_int)
+
+    bad_quote = 'default_tier: T2\ngate_infra:\n  - "tier-map.yaml\n'
+    with pytest.raises(land.GateError, match="unterminated quote"):
+        land.parse_tier_map_text(bad_quote)
+
+    quoted_ok = (
+        'default_tier: "T2"\n'
+        "gate_infra:\n"
+        '  - "tier-map.yaml"\n'
+        "tiers:\n"
+        "  T1:\n"
+        "    - 'backend/app/db.py'\n"
+    )
+    tmap = land.parse_tier_map_text(quoted_ok)
+    assert land.classify_paths(["tier-map.yaml"], tmap) == ("T1", True)
+    assert land.classify_paths(["backend/app/db.py"], tmap) == ("T1", False)
+
+    corrupt_ledger = tmp_path / "ledger.jsonl"
+    corrupt_ledger.write_text("{not-valid-json\n", encoding="utf-8")
+    with pytest.raises(land.GateError, match="corrupted land ledger"):
+        land.check_rate_caps(corrupt_ledger, tmap, "TB-P1", "2026-11-29")
+
+
+def test_post_land_revert_failure_still_writes_freeze_lock(tmp_path, monkeypatch):
+    repo = _init_repo(tmp_path)
+    _git(repo, "checkout", "-b", "docs/bad-revert", "main")
+    (repo / "docs" / "note.md").write_text("broken\n", encoding="utf-8")
+    _git(repo, "add", "docs/note.md")
+    _git(repo, "commit", "-m", "docs: bad revert")
+
+    real_git = land._git
+
+    def fake_git(r: Path, *args: str, check: bool = True):
+        if args and args[0] == "revert":
+            return subprocess.CompletedProcess(
+                args=["git", *args], returncode=1, stdout="", stderr="simulated revert conflict"
+            )
+        else:
+            return real_git(r, *args, check=check)
+
+    monkeypatch.setattr(land, "_git", fake_git)
+
+    check_cmd = 'test "$(git rev-parse --abbrev-ref HEAD)" != "main"'
+    with pytest.raises(land.GateError, match="auto-revert FAILED"):
+        land.land_branch(
+            repo,
+            branch="docs/bad-revert",
+            stage="TB-P1",
+            check_cmd=check_cmd,
+            smoke_cmd="true",
+        )
+
+    freeze_file = repo / ".git" / "land-freeze.lock"
+    assert freeze_file.is_file()
+    payload = json.loads(freeze_file.read_text(encoding="utf-8"))
+    assert payload["revert_status"] == "revert_failed"
+
+
+def test_verify_control_tb_refuses_bad_run_id_and_prod_db_in_cli(tmp_path, capsys):
+    assert control_tb.main(["cleanup", "--run-id", "../escape"]) == 1
+    assert "invalid --run-id" in capsys.readouterr().err
+
+    assert control_tb.main(["launch", "--run-id", "foo/bar", "--port", "4299"]) == 1
+    assert "invalid --run-id" in capsys.readouterr().err
+
+    run_id = f"cli-guard-{os.getpid()}"
+    sdir = control_tb._state_dir(run_id)
+    sdir.mkdir(parents=True, exist_ok=True)
+    iso_db = tmp_path / "isolated.sqlite"
+    iso_db.write_bytes(b"")
+    (sdir / "state.json").write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "pid": 0,
+                "port": 4299,
+                "url": "http://127.0.0.1:4299",
+                "db_path": str(iso_db),
+                "evidence_dir": str(tmp_path / "evidence"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    try:
+        for bad_args in (
+            ["--db", "data/tradingboard.sqlite"],
+            ["--db=data/tradingboard.sqlite"],
+            ["--db", "../data/tradingboard.sqlite"],
+            ["--db", "/tmp/tradingboard.sqlite"],
+            ["--db=data/other.sqlite"],
+        ):
+            rc = control_tb.main(["cli", "--run-id", run_id, "--", "snapshot", "market", *bad_args])
+            assert rc == 1
+            assert "refused non-isolated database path" in capsys.readouterr().err
+
+        # pid <= 0 in state.json must be refused before os.killpg(0, ...)
+        rc_clean = control_tb.main(["cleanup", "--run-id", run_id])
+        assert rc_clean == 1
+        assert "invalid pid" in capsys.readouterr().err
+    finally:
+        shutil.rmtree(sdir, ignore_errors=True)
+
+
+def test_invalid_approve_patch_id_non_branch_ref_and_binary_audit_fail_closed(tmp_path):
+    repo = _init_repo(tmp_path)
+    _git(repo, "checkout", "-b", "docs/approve-guard", "main")
+    (repo / "docs" / "ag.md").write_text("hello\n", encoding="utf-8")
+    _git(repo, "add", "docs/ag.md")
+    _git(repo, "commit", "-m", "docs: approve guard")
+
+    # Passing an arbitrary APPROVE value on T3 must fail closed rather than bypassing rate caps.
+    with pytest.raises(land.GateError, match="approval patch-id mismatch"):
+        land.land_branch(
+            repo,
+            branch="docs/approve-guard",
+            approve_patch_id="bypass",
+            dry_run=True,
+        )
+    with pytest.raises(land.GateError, match="approval patch-id mismatch"):
+        land.land_branch(
+            repo,
+            branch="docs/approve-guard",
+            approve_patch_id="",
+            dry_run=True,
+        )
+
+    # Matching patch-id8 is accepted as explicit human approval.
+    pid8 = land.compute_patch_id8(repo, "main", "docs/approve-guard")
+    approved = land.land_branch(
+        repo,
+        branch="docs/approve-guard",
+        approve_patch_id=pid8,
+        dry_run=True,
+    )
+    assert approved["autonomous"] is False
+    assert approved["final_tier"] == "T3"
+
+    # Non-local-branch refs like HEAD must be rejected before checkout/merge.
+    with pytest.raises(land.GateError, match="must be a local branch"):
+        land.land_branch(repo, branch="HEAD", stage="TB-P1", dry_run=True)
+
+    # Non-UTF-8 binary audit file must raise GateError, not UnicodeDecodeError.
+    bad_audit = tmp_path / "binary-audit.json"
+    bad_audit.write_bytes(b"\xff\xfe\x00\x01")
+    with pytest.raises(land.GateError, match="unable to read/parse audit JSON"):
+        land.land_branch(
+            repo,
+            branch="docs/approve-guard",
+            audit_path=bad_audit,
+            stage="TB-P1",
+            dry_run=True,
+        )
+
+
+def test_new_domain_module_and_downstream_contract_test_are_forced_t1(tmp_path):
+    repo = _init_repo(tmp_path)
+
+    # 1. Brand-new file under backend/app/domain/ MUST classify as T1 and block autonomous land.
+    _git(repo, "checkout", "-b", "feat/new-domain", "main")
+    (repo / "backend" / "app" / "domain").mkdir(parents=True)
+    (repo / "backend" / "app" / "domain" / "new_module.py").write_text(
+        "def calc(x: float) -> float:\n    return x * 2.0\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "backend/app/domain/new_module.py")
+    _git(repo, "commit", "-m", "feat: add new domain module")
+
+    audit_domain = _write_audit(repo, "feat/new-domain")
+    with pytest.raises(land.GateError, match="explicit human hash approval"):
+        land.land_branch(
+            repo,
+            branch="feat/new-domain",
+            audit_path=audit_domain,
+            stage="v2.5",
+            dry_run=True,
+        )
+    pid8_domain = land.compute_patch_id8(repo, "main", "feat/new-domain")
+    summary_domain = land.land_branch(
+        repo,
+        branch="feat/new-domain",
+        audit_path=audit_domain,
+        approve_patch_id=pid8_domain,
+        dry_run=True,
+    )
+    assert summary_domain["path_tier"] == "T1"
+    assert summary_domain["final_tier"] == "T1"
+    assert summary_domain["autonomous"] is False
+
+    # 2. Editing backend/tests/test_downstream_contract.py alone MUST stay T1 (never T2 downgrade).
+    _git(repo, "checkout", "-b", "test/edit-downstream-contract", "main")
+    (repo / "backend" / "tests" / "test_downstream_contract.py").write_text(
+        "def test_contract():\n    assert True\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "backend/tests/test_downstream_contract.py")
+    _git(repo, "commit", "-m", "test: edit downstream contract")
+
+    audit_contract = _write_audit(repo, "test/edit-downstream-contract")
+    with pytest.raises(land.GateError, match="explicit human hash approval"):
+        land.land_branch(
+            repo,
+            branch="test/edit-downstream-contract",
+            audit_path=audit_contract,
+            stage="v2.5",
+            dry_run=True,
+        )
+    pid8_contract = land.compute_patch_id8(repo, "main", "test/edit-downstream-contract")
+    summary_contract = land.land_branch(
+        repo,
+        branch="test/edit-downstream-contract",
+        audit_path=audit_contract,
+        approve_patch_id=pid8_contract,
+        dry_run=True,
+    )
+    assert summary_contract["final_tier"] == "T1"
+    assert summary_contract["touches_gate_infra"] is True
+    assert summary_contract["autonomous"] is False

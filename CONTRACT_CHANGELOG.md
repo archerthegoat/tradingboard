@@ -1,0 +1,177 @@
+# `tb` CLI Contract Changelog & Compatibility Policy
+
+This document is the authoritative versioned contract specification and changelog for the
+read-only `tb` CLI (`backend/app/cli/`). Machine-readable Draft 2020-12 JSON Schemas for every
+command can be inspected completely offline (no database required) via:
+
+```bash
+tb schema list            # tb.schema/1 catalog envelope (JSON)
+tb schema list --format md
+tb schema <command>       # Pure Draft 2020-12 JSON Schema document (e.g. `tb schema market`)
+tb schema <command> --format md
+```
+
+---
+
+## 1. Versioning & Compatibility Policy
+
+1. **Per-Command `schema_version` + Shared `envelope_version`**:
+   - Every `tb ... --format json` command returns a standard JSON envelope with:
+     - `schema_version`: per-command versioned contract ID (`tb.<name>/<major>`, e.g. `tb.market/1`)
+     - `envelope_version`: shared envelope container version (currently `"1.0"`)
+     - `stability`: `"stable"` or `"experimental"`
+     - `command`, `as_of`, `generated_at`, `data`, `warnings`
+   - `tb schema <command> --format json` is intentionally an **unwrapped Draft 2020-12 JSON Schema
+     document** (`$schema`, `$id`, `x-schema-version`, `x-envelope-version`, `x-stability`,
+     `x-command`, `x-compatibility-policy`, `properties`, `$defs`) so standard schema validators
+     can consume stdout directly without unwrapping. `tb schema list` (or `tb schema --list`) uses
+     the standard `tb.schema/1` envelope.
+2. **Additive vs. Breaking Changes**:
+   - **Additive changes stay in the same major version (`/1`)**: adding new optional or additive
+     fields, new `*_enum` companions, new warnings, or new CLI subcommands does not bump the major
+     version. Consumers MUST ignore unknown additional fields.
+   - **Breaking changes require a major version bump (`/2`)**: removing or renaming fields,
+     changing field types or semantics, or renaming/removing an existing enum `code` MUST bump the
+     command's major version (`tb.<name>/2`) and retain deprecated fields unchanged for **at least
+     1 major version**.
+3. **Stability Lifecycle (`stable` vs. `experimental`)**:
+   - **`stable`**: Contract schema is locked byte-for-byte in
+     `backend/tests/fixtures/cli_contracts/*.schema.json` and enforced by CI. Core `stable`
+     commands also lock deterministic synthetic payload fixtures in
+     `backend/tests/fixtures/cli_contracts/payloads/`.
+   - **`experimental`**: Every output validates against its own emitted `tb schema <command>`
+     schema, but volatile fields may evolve prior to promotion to `stable` without locking rigid
+     payload fixtures.
+   - **Field-level `x-stability: "experimental"`**: Individual fields inside a `stable` command
+     that are scheduled for upcoming redesign carry `"x-stability": "experimental"` in the emitted
+     JSON Schema so consumers avoid hard dependencies on them while relying on the rest of the
+     stable payload.
+4. **Dual `{code, label}` Machine-Readable Enums**:
+   - Every status, quadrant, trend, regime, stance, sentiment, appetite, concentration, funding
+     state, crowding flag, business model, calculation method, review/freshness/trigger status,
+     coverage/gate status, and drop reason is emitted as a closed two-key object:
+     ```json
+     {"code": "<ascii_snake_case>", "label": "<display_label>"}
+     ```
+   - Companion naming rule: `<field>_enum` (e.g. `quadrant` -> `quadrant_enum`, `level` ->
+     `level_enum`, `funding_state` -> `funding_state_enum`; for boolean flags without a scalar
+     status string, `gate_status_enum`, `coverage_status_enum`, `status_enum`; for `Card.trend`
+     objects, `trend.trend_enum`).
+   - **Null semantics**: When a nullable scalar field is `null`, its companion `*_enum` field is
+     strictly `null` (codes are never fabricated).
+   - **Backward compatibility**: All legacy scalar string fields (including Chinese display labels)
+     are preserved unchanged for at least 1 major version. Downstream parsers MUST switch to
+     `<field>_enum.code` and never match Chinese display strings.
+
+---
+
+## 2. Command Contract Registry
+
+| Command (`command`) | `schema_version` | `stability` | `tb schema` Aliases | Golden Schema Fixture |
+| --- | --- | :---: | --- | --- |
+| `snapshot market` | `tb.market/1` | `stable` | `market`, `snapshot market` | `tb.market.v1.schema.json` |
+| `snapshot breadth` | `tb.breadth/1` | `stable` | `breadth`, `snapshot breadth` | `tb.breadth.v1.schema.json` |
+| `snapshot volatility` | `tb.volatility/1` | `stable` | `volatility`, `snapshot volatility` | `tb.volatility.v1.schema.json` |
+| `snapshot sectors` | `tb.sectors/1` | `stable` | `sectors`, `snapshot sectors` | `tb.sectors.v1.schema.json` |
+| `snapshot holdings` | `tb.holdings/1` | `stable` | `holdings`, `snapshot holdings` | `tb.holdings.v1.schema.json` |
+| `valuation facts` | `tb.valuation.facts/1` | `stable` | `valuation facts`, `facts` | `tb.valuation.facts.v1.schema.json` |
+| `valuation calc` | `tb.valuation.calc/1` | `stable` | `valuation calc`, `calc` | `tb.valuation.calc.v1.schema.json` |
+| `valuation dossier list` | `tb.valuation.dossier.list/1` | `stable` | `valuation dossier list`, `dossier list` | `tb.valuation.dossier.list.v1.schema.json` |
+| `valuation dossier get` | `tb.valuation.dossier.get/1` | `stable` | `valuation dossier get`, `dossier get` | `tb.valuation.dossier.get.v1.schema.json` |
+| `valuation dossier history` | `tb.valuation.dossier.history/1` | `stable` | `valuation dossier history`, `dossier history` | `tb.valuation.dossier.history.v1.schema.json` |
+| `valuation dossier validate` | `tb.valuation.dossier.validate/1` | `stable` | `valuation dossier validate`, `dossier validate` | `tb.valuation.dossier.validate.v1.schema.json` |
+| `legacy check` | `tb.legacy.check/1` | `stable` | `legacy check`, `legacy` | `tb.legacy.check.v1.schema.json` |
+| `warm` | `tb.warm/1` | `stable` | `warm` | `tb.warm.v1.schema.json` |
+| `schema` | `tb.schema/1` | `stable` | `schema`, `schema list` | `tb.schema.v1.schema.json` |
+| `momentum scan` | `tb.momentum.scan/1` | `experimental` | `momentum`, `momentum scan` | — (self-validated via `tb schema momentum`) |
+| `event-backtest` | `tb.event_backtest/1` | `experimental` | `event-backtest`, `events` | — (self-validated via `tb schema event-backtest`) |
+
+> Every command also resolves by its exact `schema_version` ID (e.g. `tb schema tb.market/1`).
+
+### Field-Level Experimental Annotations in `tb.market/1`
+
+The following fields in `tb.market/1` are explicitly annotated `"x-stability": "experimental"` in
+its JSON Schema because the Overview verdict and historical forward-stats summary block are slated
+for redesign while objective channel & reading facts remain stable:
+
+- `data.environment.stance`
+- `data.environment.stance_enum`
+- `data.summary.sample_21`, `data.summary.median_return_21`, `data.summary.median_drawdown_21`
+- `data.summary.sample_63`, `data.summary.median_return_63`, `data.summary.median_drawdown_63`
+
+---
+
+## 3. Canonical `{code, label}` Enum Registry Reference
+
+| Registry | Codes (`code`) | Used By |
+| --- | --- | --- |
+| `risk_state` | `normal`, `alert`, `high`, `unknown` | `snapshot market` (`level_enum`, `state_enum`, `before_enum`, `after_enum`) |
+| `risk_conclusion` | `calm`, `vol_shock`, `trend_weak`, `correction`, `credit_stress`, `risk_off`, `unknown` | `snapshot market` (`conclusion_enum`, `previous_conclusion_enum`) |
+| `market_stance` | `active`, `defensive` | `snapshot market` (`environment.stance_enum`, `x-stability: experimental`) |
+| `market_sentiment` | `calm`, `alert`, `tight`, `unknown` | `snapshot market` (`environment.sentiment_enum`) |
+| `market_appetite` | `steady`, `weakening`, `declining`, `unknown` | `snapshot market` (`environment.appetite_enum`) |
+| `market_concentration` | `mega_cap_concentrated`, `broadening_equal_weight`, `balanced`, `unknown` | `snapshot market` (`environment.concentration_enum`) |
+| `market_trend` | `uptrend`, `downtrend`, `sideways`, `insufficient_history`, `not_applicable` | `snapshot market` (`trend.trend_enum`), `snapshot sectors` (`trend_enum`), `momentum scan` (`trend_enum`) |
+| `rrg_quadrant` | `leading`, `weakening`, `lagging`, `improving` | `snapshot sectors` (`quadrant_enum`), `momentum scan` (`quadrant_enum`) |
+| `positioning_crowd` | `crowded_long`, `crowded_short` | `snapshot market` (`positioning.rows[].crowd_enum`) |
+| `funding_state` | `ample`, `tightening`, `stressed`, `unknown` | `snapshot market` (`plumbing.funding_state_enum`), `snapshot volatility` (`funding_credit_leverage.summary.funding_state_enum`) |
+| `iv_curve_regime` | `contango`, `flat`, `backwardation`, `unknown` | `snapshot volatility` (`iv_curve.regime_enum`) |
+| `event_prompt_status` | `triggered`, `not_triggered`, `data_incomplete` | `snapshot market` (`event_prompts[].status_enum`), `event-backtest` (`live.status_enum`) |
+| `breadth_gate_status` | `passed`, `blocked` | `snapshot breadth` (`internal.coverage.gate_status_enum`) |
+| `ratio_group` | `divergence`, `offense_defense` | `snapshot breadth` (`divergence_ratios[].group_enum`, `offense_defense[].group_enum`) |
+| `plumbing_percentile_status` | `ok`, `insufficient_history`, `not_applicable` | `snapshot volatility` (`series[].percentile_status_enum`) |
+| `plumbing_freshness_status` | `ok`, `stale`, `missing` | `snapshot volatility` (`series[].freshness_status_enum`) |
+| `leverage_sign_state` | `tight_stress`, `loose_expansion`, `neutral`, `unknown` | `snapshot volatility` (`leverage_legend.sign_state_enum`) |
+| `stretch_null_reason` | `insufficient_obs`, `stale`, `invalid_price`, `incomplete_basket_membership` | `snapshot sectors` (`stretch.rank_null_reason_enum`) |
+| `holdings_coverage_status` | `partial_top_holdings`, `full_holdings` | `snapshot holdings` (`etfs[].coverage_status_enum`) |
+| `business_model` | `growth`, `cycle`, `saas_capex`, `new` | `valuation facts` (`suggested_model_enum`, `active_model_enum`), `valuation dossier *` (`business_model_enum`), `momentum scan` (`valuation_brief.business_model_enum`) |
+| `earnings_status` | `clear`, `blackout`, `unknown` | `valuation facts` (`earnings_status_enum`), `momentum scan` (`earnings_status_enum`) |
+| `revision_direction` | `up`, `flat`, `down` | `valuation facts` (`eps_revisions.rev_{30d,90d}.direction_enum`) |
+| `margin_trend` | `improving`, `stable`, `pressured` | `valuation facts` (`quality_4q.gross_margin_trend_enum`) |
+| `calc_method` | `forward_pe`, `ev_sales`, `ev_ebitda`, `pb`, `faded_dcf` | `valuation calc` (`method_enum`), `valuation dossier *` (`method_enum`, `basis_enum`) |
+| `scenario_case` | `bear`, `base`, `bull` | `valuation calc` (`scenarios[].case_enum`) |
+| `dossier_status` | `active`, `superseded`, `archived` | `valuation dossier {list,get,history}` (`status_enum`) |
+| `dossier_freshness_state` | `fresh`, `review_due`, `stale` | `valuation dossier {list,get,validate}` (`freshness_state_enum`, `freshness.state_enum`) |
+| `dossier_trigger_effect` | `rerate_up`, `rerate_down`, `invalidate` | `valuation dossier {get,validate}` (`effect_enum`) |
+| `dossier_trigger_state` | `fired`, `armed`, `unknown`, `review_due`, `manual` | `valuation dossier {get,validate}` (`live.triggers[].state_enum`) |
+| `dossier_peer_role` | `direct`, `adjacent`, `aspirational` | `valuation dossier {get,validate}` (`role_enum`) |
+| `dossier_peer_metric_source` | `live`, `authored`, `missing` | `valuation dossier {get,validate}` (`resolved_metrics[].source_enum`) |
+| `dossier_evidence_kind` | `filing`, `transcript`, `dataset`, `article`, `model` | `valuation dossier {get,validate}` (`evidence[].kind_enum`) |
+| `dossier_capital_structure` | `live`, `pinned` | `valuation dossier {get,validate}` (`valuation.capital_structure_enum`) |
+| `dossier_catalyst_skew` | `up`, `down`, `binary` | `valuation dossier {get,validate}` (`runway.catalysts[].skew_enum`) |
+| `legacy_source_status` | `ready`, `unreadable`, `missing` | `legacy check` (`panel`, `workstation`, `extra_sqlite_files[].status_enum`) |
+| `warm_overall_status` | `ok`, `degraded` | `warm` (`data.status_enum`) |
+| `warm_screen_status` | `ok`, `failed` | `warm` (`screens[].status_enum`) |
+| `sector_scope` | `all`, `strong_xl`, `strong_themes`, `strong_any` | `momentum scan` (`sector_scope_enum`) |
+| `momentum_trend_state` | `uptrend`, `consolidation`, `broken` | `momentum scan` (`trend_state_enum`) |
+| `weekly_status` | `new_entrant`, `sustained_leader` | `momentum scan` (`weekly_status_enum`) |
+| `drop_reason` | `excluded_by_v4_filter`, `excluded_by_sector_or_subindustry`, `excluded_by_missing_data`, `excluded_by_market_cap`, `excluded_by_vol_or_gap`, `excluded_by_fundamental`, `excluded_by_sector_cap`, `rank_below_top`, `not_scored` | `momentum scan` (`weekly_delta.dropped_from_top[].drop_reason_enum`) |
+| `event_control_mode` | `non_triggered`, `condition_subset` | `event-backtest` (`report.control_mode_enum`) |
+| `event_gate_metric` | `return`, `drawdown` | `event-backtest` (`report.gate.metric_enum`) |
+| `event_gate_direction` | `better`, `worse` | `event-backtest` (`report.gate.direction_enum`) |
+| `event_gate_status` | `passed`, `failed` | `event-backtest` (`report.gate.status_enum`) |
+| `contract_stability` | `stable`, `experimental` | `schema` (`commands[].stability_enum`) |
+
+---
+
+## 4. Changelog
+
+### `tb.*/1` (Envelope `"1.0"`) — Initial Versioned CLI Contract Release
+
+- **Migrated from legacy envelope `schema_version: "1.0"`** to explicit per-command versioned
+  contract identifiers (`tb.market/1`, `tb.breadth/1`, `tb.volatility/1`, `tb.sectors/1`,
+  `tb.holdings/1`, `tb.valuation.facts/1`, `tb.valuation.calc/1`, `tb.valuation.dossier.{list,get,history,validate}/1`,
+  `tb.legacy.check/1`, `tb.warm/1`, `tb.schema/1`, plus `experimental` contracts
+  `tb.momentum.scan/1` and `tb.event_backtest/1`).
+- **Added top-level envelope metadata**: `envelope_version: "1.0"` and `stability: "stable" | "experimental"`,
+  preserving existing `command`, `as_of`, `generated_at`, `data`, and `warnings` fields.
+- **Added dual `{code, label}` machine-readable enum fields (`<field>_enum`)** across all 16
+  commands while preserving every existing scalar string field untouched for 1 major version.
+- **Added offline `tb schema` subcommand** (`tb schema list`, `tb schema --list`, `tb schema <cmd>`)
+  emitting Draft 2020-12 JSON Schemas (and `--format md` views) with zero database dependency.
+- **Annotated experimental Overview fields in `tb.market/1`**: marked `data.environment.stance`,
+  `data.environment.stance_enum`, and `data.summary.{sample_21,median_return_21,median_drawdown_21,sample_63,median_return_63,median_drawdown_63}`
+  with `"x-stability": "experimental"`.
+- **Locked golden fixtures in CI**: committed 14 `stable` JSON Schema fixtures and 7 core
+  synthetic payload fixtures under `backend/tests/fixtures/cli_contracts/` validated by
+  `backend/tests/test_downstream_contract.py`.

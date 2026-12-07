@@ -1,0 +1,701 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tradingboard:cli:tb.sectors:v1",
+  "title": "TradingBoard CLI: snapshot sectors (tb.sectors/1)",
+  "description": "标准 11 板块、13 科技细分与 7 风格相对强弱、RRG 象限轨迹与伸展分位",
+  "x-schema-version": "tb.sectors/1",
+  "x-envelope-version": "1.0",
+  "x-stability": "stable",
+  "x-command": "snapshot sectors",
+  "x-aliases": [
+    "sectors",
+    "snapshot sectors"
+  ],
+  "x-compatibility-policy": {
+    "envelope_version": "1.0",
+    "additive_changes": "allowed_in_same_major_version",
+    "breaking_changes": "require_major_version_bump",
+    "deprecation_retention_major_versions": 1,
+    "stability_levels": {
+      "stable": "Fields and enum codes are locked by golden schema fixtures; breaking changes require a major schema_version bump (/2) and 1 major version deprecation window.",
+      "experimental": "Validates against its own `tb schema <cmd>` contract, but volatile fields may evolve before promotion to stable without locking rigid payload fixtures."
+    },
+    "enum_representation": {
+      "shape": {
+        "code": "ascii_snake_case",
+        "label": "display_label"
+      },
+      "null_semantics": "Null scalar values map strictly to null (never fabricated codes).",
+      "legacy_scalars": "Retained unchanged for at least 1 major version."
+    }
+  },
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "envelope_version",
+    "stability",
+    "command",
+    "as_of",
+    "generated_at",
+    "data",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "tb.sectors/1"
+    },
+    "envelope_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "stability": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "experimental"
+      ],
+      "const": "stable"
+    },
+    "command": {
+      "type": "string",
+      "const": "snapshot sectors"
+    },
+    "as_of": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "rrg_version",
+        "stretch_version",
+        "stretch_min_obs",
+        "evidence_status",
+        "flows_connected",
+        "summary",
+        "groups",
+        "trails"
+      ],
+      "properties": {
+        "rrg_version": {
+          "type": "string"
+        },
+        "stretch_version": {
+          "type": "string"
+        },
+        "stretch_min_obs": {
+          "type": "integer"
+        },
+        "evidence_status": {
+          "type": "string",
+          "const": "descriptive_only"
+        },
+        "flows_connected": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "label",
+              "note",
+              "change_1w",
+              "above_ma50"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              },
+              "change_1w": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "above_ma50": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "title",
+              "computed",
+              "rows"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "computed": {
+                "type": "integer"
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "symbol",
+                    "label",
+                    "rel_1d",
+                    "rel_1w",
+                    "rel_1m",
+                    "rel_3m",
+                    "rel_6m",
+                    "trend",
+                    "trend_enum",
+                    "drawdown",
+                    "rvol_1d",
+                    "rvol_5d",
+                    "large_net",
+                    "large_net_5d",
+                    "flow_date",
+                    "quadrant",
+                    "quadrant_enum",
+                    "as_of",
+                    "gap",
+                    "stretch"
+                  ],
+                  "properties": {
+                    "symbol": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "rel_1d": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "rel_1w": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "rel_1m": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "rel_3m": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "rel_6m": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "trend": {
+                      "type": "string"
+                    },
+                    "trend_enum": {
+                      "$ref": "#/$defs/MarketTrendEnum"
+                    },
+                    "drawdown": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "rvol_1d": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "rvol_5d": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "large_net": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "large_net_5d": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "flow_date": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "quadrant": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "quadrant_enum": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/RrgQuadrantEnum"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "as_of": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "gap": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "stretch": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "as_of",
+                        "stale",
+                        "obs_days",
+                        "history_start",
+                        "rank_basis_start",
+                        "ext50_pct",
+                        "ext50_pct_rank",
+                        "ext50_obs",
+                        "ext200_pct",
+                        "ext200_pct_rank",
+                        "ext200_obs",
+                        "sigma_200d",
+                        "sigma_200d_pct_rank",
+                        "sigma_200d_obs",
+                        "rv20_pct",
+                        "rv20_pct_rank",
+                        "rv20_obs",
+                        "rv20_rv60_ratio",
+                        "rel63_pct",
+                        "rel63_as_of",
+                        "rank_null_reason",
+                        "rank_null_reason_enum",
+                        "is_custom_basket",
+                        "basket_caveat",
+                        "evidence_status"
+                      ],
+                      "properties": {
+                        "as_of": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "stale": {
+                          "type": "boolean"
+                        },
+                        "obs_days": {
+                          "type": "integer"
+                        },
+                        "history_start": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "rank_basis_start": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "ext50_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "ext50_pct_rank": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "ext50_obs": {
+                          "type": "integer"
+                        },
+                        "ext200_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "ext200_pct_rank": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "ext200_obs": {
+                          "type": "integer"
+                        },
+                        "sigma_200d": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "sigma_200d_pct_rank": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "sigma_200d_obs": {
+                          "type": "integer"
+                        },
+                        "rv20_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "rv20_pct_rank": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "rv20_obs": {
+                          "type": "integer"
+                        },
+                        "rv20_rv60_ratio": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "rel63_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "rel63_as_of": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "rank_null_reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "insufficient_obs",
+                            "stale",
+                            "invalid_price",
+                            "incomplete_basket_membership",
+                            null
+                          ]
+                        },
+                        "rank_null_reason_enum": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/StretchNullReasonEnum"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "is_custom_basket": {
+                          "type": "boolean"
+                        },
+                        "basket_caveat": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "evidence_status": {
+                          "type": "string",
+                          "const": "descriptive_only"
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "trails": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "symbol",
+              "label",
+              "group",
+              "period",
+              "quadrant",
+              "quadrant_enum",
+              "points"
+            ],
+            "properties": {
+              "symbol": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "group": {
+                "type": "string"
+              },
+              "period": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "week"
+                ]
+              },
+              "quadrant": {
+                "type": "string"
+              },
+              "quadrant_enum": {
+                "$ref": "#/$defs/RrgQuadrantEnum"
+              },
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "date",
+                    "ratio",
+                    "momentum"
+                  ],
+                  "properties": {
+                    "date": {
+                      "type": "string"
+                    },
+                    "ratio": {
+                      "type": "number"
+                    },
+                    "momentum": {
+                      "type": "number"
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "CodedLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "MarketTrendEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "uptrend",
+            "downtrend",
+            "sideways",
+            "insufficient_history",
+            "not_applicable"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "market_trend",
+      "x-enum-entries": [
+        {
+          "code": "uptrend",
+          "label": "上升"
+        },
+        {
+          "code": "downtrend",
+          "label": "下降"
+        },
+        {
+          "code": "sideways",
+          "label": "震荡"
+        },
+        {
+          "code": "insufficient_history",
+          "label": "历史不足"
+        },
+        {
+          "code": "not_applicable",
+          "label": "—"
+        }
+      ]
+    },
+    "RrgQuadrantEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "leading",
+            "weakening",
+            "lagging",
+            "improving"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "rrg_quadrant",
+      "x-enum-entries": [
+        {
+          "code": "leading",
+          "label": "领先"
+        },
+        {
+          "code": "weakening",
+          "label": "转弱"
+        },
+        {
+          "code": "lagging",
+          "label": "落后"
+        },
+        {
+          "code": "improving",
+          "label": "改善"
+        }
+      ]
+    },
+    "StretchNullReasonEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "insufficient_obs",
+            "stale",
+            "invalid_price",
+            "incomplete_basket_membership"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "stretch_null_reason",
+      "x-enum-entries": [
+        {
+          "code": "insufficient_obs",
+          "label": "有效观测不足"
+        },
+        {
+          "code": "stale",
+          "label": "数据滞后"
+        },
+        {
+          "code": "invalid_price",
+          "label": "价格异常"
+        },
+        {
+          "code": "incomplete_basket_membership",
+          "label": "篮子成分未全员上市"
+        }
+      ]
+    }
+  }
+}

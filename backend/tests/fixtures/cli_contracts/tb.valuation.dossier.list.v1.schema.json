@@ -1,0 +1,464 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tradingboard:cli:tb.valuation.dossier.list:v1",
+  "title": "TradingBoard CLI: valuation dossier list (tb.valuation.dossier.list/1)",
+  "description": "已发布估值研究档案列表与实时空间/触发状态",
+  "x-schema-version": "tb.valuation.dossier.list/1",
+  "x-envelope-version": "1.0",
+  "x-stability": "stable",
+  "x-command": "valuation dossier list",
+  "x-aliases": [
+    "valuation dossier list",
+    "dossier list"
+  ],
+  "x-compatibility-policy": {
+    "envelope_version": "1.0",
+    "additive_changes": "allowed_in_same_major_version",
+    "breaking_changes": "require_major_version_bump",
+    "deprecation_retention_major_versions": 1,
+    "stability_levels": {
+      "stable": "Fields and enum codes are locked by golden schema fixtures; breaking changes require a major schema_version bump (/2) and 1 major version deprecation window.",
+      "experimental": "Validates against its own `tb schema <cmd>` contract, but volatile fields may evolve before promotion to stable without locking rigid payload fixtures."
+    },
+    "enum_representation": {
+      "shape": {
+        "code": "ascii_snake_case",
+        "label": "display_label"
+      },
+      "null_semantics": "Null scalar values map strictly to null (never fabricated codes).",
+      "legacy_scalars": "Retained unchanged for at least 1 major version."
+    }
+  },
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "envelope_version",
+    "stability",
+    "command",
+    "as_of",
+    "generated_at",
+    "data",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "tb.valuation.dossier.list/1"
+    },
+    "envelope_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "stability": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "experimental"
+      ],
+      "const": "stable"
+    },
+    "command": {
+      "type": "string",
+      "const": "valuation dossier list"
+    },
+    "as_of": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "dossier_version",
+        "items"
+      ],
+      "properties": {
+        "dossier_version": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "symbol",
+              "version",
+              "status",
+              "status_enum",
+              "title",
+              "source_label",
+              "business_model",
+              "business_model_enum",
+              "method",
+              "method_enum",
+              "research_as_of",
+              "review_by",
+              "published_at",
+              "price",
+              "bear_target",
+              "base_target",
+              "bull_target",
+              "base_upside_pct",
+              "prob_weighted_target",
+              "prob_weighted_upside_pct",
+              "range_position_pct",
+              "fired_trigger_count",
+              "invalidate_fired_count",
+              "unknown_trigger_count",
+              "manual_review_due_count",
+              "freshness_state",
+              "freshness_state_enum",
+              "earnings_since_research",
+              "review_overdue",
+              "price_drift_pct",
+              "price_drifted"
+            ],
+            "properties": {
+              "symbol": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "superseded",
+                  "archived"
+                ]
+              },
+              "status_enum": {
+                "$ref": "#/$defs/DossierStatusEnum"
+              },
+              "title": {
+                "type": "string"
+              },
+              "source_label": {
+                "type": "string"
+              },
+              "business_model": {
+                "type": "string",
+                "enum": [
+                  "growth",
+                  "cycle",
+                  "saas_capex",
+                  "new"
+                ]
+              },
+              "business_model_enum": {
+                "$ref": "#/$defs/BusinessModelEnum"
+              },
+              "method": {
+                "type": "string",
+                "enum": [
+                  "forward_pe",
+                  "ev_sales",
+                  "ev_ebitda",
+                  "pb",
+                  "faded_dcf"
+                ]
+              },
+              "method_enum": {
+                "$ref": "#/$defs/CalcMethodEnum"
+              },
+              "research_as_of": {
+                "type": "string"
+              },
+              "review_by": {
+                "type": "string"
+              },
+              "published_at": {
+                "type": "string"
+              },
+              "price": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "bear_target": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "base_target": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "bull_target": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "base_upside_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "prob_weighted_target": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "prob_weighted_upside_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "range_position_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fired_trigger_count": {
+                "type": "integer"
+              },
+              "invalidate_fired_count": {
+                "type": "integer"
+              },
+              "unknown_trigger_count": {
+                "type": "integer"
+              },
+              "manual_review_due_count": {
+                "type": "integer"
+              },
+              "freshness_state": {
+                "type": "string",
+                "enum": [
+                  "fresh",
+                  "review_due",
+                  "stale"
+                ]
+              },
+              "freshness_state_enum": {
+                "$ref": "#/$defs/DossierFreshnessStateEnum"
+              },
+              "earnings_since_research": {
+                "type": "boolean"
+              },
+              "review_overdue": {
+                "type": "boolean"
+              },
+              "price_drift_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "price_drifted": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "CodedLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "BusinessModelEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "growth",
+            "cycle",
+            "saas_capex",
+            "new"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "business_model",
+      "x-enum-entries": [
+        {
+          "code": "growth",
+          "label": "成熟盈利成长"
+        },
+        {
+          "code": "cycle",
+          "label": "强周期"
+        },
+        {
+          "code": "saas_capex",
+          "label": "高增软件/高CapEx"
+        },
+        {
+          "code": "new",
+          "label": "新股/前瞻成长"
+        }
+      ]
+    },
+    "CalcMethodEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "forward_pe",
+            "ev_sales",
+            "ev_ebitda",
+            "pb",
+            "faded_dcf"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "calc_method",
+      "x-enum-entries": [
+        {
+          "code": "forward_pe",
+          "label": "远期市盈率"
+        },
+        {
+          "code": "ev_sales",
+          "label": "EV/营收"
+        },
+        {
+          "code": "ev_ebitda",
+          "label": "EV/EBITDA"
+        },
+        {
+          "code": "pb",
+          "label": "市净率"
+        },
+        {
+          "code": "faded_dcf",
+          "label": "衰减DCF"
+        }
+      ]
+    },
+    "DossierFreshnessStateEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "fresh",
+            "review_due",
+            "stale"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "dossier_freshness_state",
+      "x-enum-entries": [
+        {
+          "code": "fresh",
+          "label": "新鲜"
+        },
+        {
+          "code": "review_due",
+          "label": "待复核"
+        },
+        {
+          "code": "stale",
+          "label": "过期"
+        }
+      ]
+    },
+    "DossierStatusEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "active",
+            "superseded",
+            "archived"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "dossier_status",
+      "x-enum-entries": [
+        {
+          "code": "active",
+          "label": "生效"
+        },
+        {
+          "code": "superseded",
+          "label": "已替代"
+        },
+        {
+          "code": "archived",
+          "label": "已归档"
+        }
+      ]
+    }
+  }
+}

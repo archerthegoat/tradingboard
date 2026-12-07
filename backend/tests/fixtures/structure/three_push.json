@@ -1,0 +1,43 @@
+[
+  {
+    "kind": "support",
+    "label": "支撑",
+    "confirmed": "2024-01-29",
+    "valid": true,
+    "points": [
+      {"time": "2024-01-15", "price": 10},
+      {"time": "2024-04-22", "price": 10}
+    ]
+  },
+  {
+    "kind": "resistance",
+    "label": "压力",
+    "confirmed": "2024-03-25",
+    "valid": true,
+    "points": [
+      {"time": "2024-03-11", "price": 26},
+      {"time": "2024-04-22", "price": 26}
+    ]
+  },
+  {
+    "kind": "resistance",
+    "label": "压力",
+    "confirmed": "2024-04-22",
+    "valid": true,
+    "points": [
+      {"time": "2024-04-08", "price": 30},
+      {"time": "2024-04-22", "price": 30}
+    ]
+  },
+  {
+    "kind": "three_push",
+    "label": "上涨三推",
+    "confirmed": "2024-04-22",
+    "valid": true,
+    "points": [
+      {"time": "2024-02-12", "price": 20},
+      {"time": "2024-03-11", "price": 26},
+      {"time": "2024-04-08", "price": 30}
+    ]
+  }
+]

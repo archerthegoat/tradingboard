@@ -1,0 +1,22 @@
+# Template: `make systemd-render` / `make systemd-install` replaces __REPO__, __USER__, and __PATH__.
+[Unit]
+Description=TradingBoard Web & API Server (loopback only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__REPO__/backend
+Environment=PATH=__PATH__
+Environment=UV_PYTHON_PREFERENCE=managed
+Environment=LONGBRIDGE_REGION=global
+EnvironmentFile=-__REPO__/.env
+ExecStart=/usr/bin/env uv run uvicorn app.main:app --host 127.0.0.1 --port 4200 --timeout-keep-alive 75
+Restart=always
+RestartSec=5
+StandardOutput=append:__REPO__/data/logs/server.log
+StandardError=append:__REPO__/data/logs/server.log
+
+[Install]
+WantedBy=multi-user.target

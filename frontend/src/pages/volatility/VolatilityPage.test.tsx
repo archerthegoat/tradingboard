@@ -1,0 +1,368 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { StatusResponse, VolatilityScreen } from '@/api/queries'
+import App from '@/App'
+import type { SyncedPaneSpec } from '@/components/SyncedLineCharts'
+
+vi.mock('@/components/SyncedLineCharts', () => ({
+  SyncedLineCharts: ({ panes, range }: { panes: SyncedPaneSpec[]; range: string }) => (
+    <div data-testid="synced-charts" data-range={range}>
+      {panes.map((p) => {
+        const hasPoints = p.series.some((s) => s.points.length > 0)
+        return (
+          <div key={p.id} data-testid={hasPoints ? 'line-chart' : 'empty-chart'}>
+            <span>{p.title}</span>
+            {hasPoints ? (
+              p.series.map((s) => <span key={s.name}>● {s.name}</span>)
+            ) : (
+              <span>{p.emptyMessage ?? '暂无历史序列'}</span>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  ),
+}))
+
+const volScreen: VolatilityScreen = {
+  as_of: '2026-11-27',
+  volatility_version: 'volatility-v1',
+  iv_curve: {
+    regime: 'flat',
+    regime_note: '期限结构趋平（Flat）：VIX ÷ VIX3M 处于 0.95–1.00 过渡警戒区',
+    points: [
+      { key: 'VIX9D', label: 'VIX9D（9日隐含波动）', source: 'cboe', as_of: '2026-11-27', value: 24.1, change_1d: 0.4, change_1w: 2.1, change_1m: 5.3, pct_1y: 89.3, pct_5y: 82.3, obs_count: 3999 },
+      { key: 'VIX', label: 'VIX（30日隐含波动）', source: 'cboe', as_of: '2026-11-27', value: 23.81, change_1d: 0.2, change_1w: 1.8, change_1m: 4.5, pct_1y: 88.1, pct_5y: 81.8, obs_count: 9326 },
+      { key: 'VIX3M', label: 'VIX3M（3个月隐含波动）', source: 'cboe', as_of: '2026-11-27', value: 23.82, change_1d: 0.1, change_1w: 1.2, change_1m: 3.1, pct_1y: 87.3, pct_5y: 74.7, obs_count: 4325 },
+      { key: 'VIX6M', label: 'VIX6M（6个月隐含波动）', source: 'cboe', as_of: '2026-11-27', value: 25.02, change_1d: 0.05, change_1w: 0.9, change_1m: 2.4, pct_1y: 88.5, pct_5y: 72.4, obs_count: 4757 },
+      { key: 'VXN', label: 'VXN（纳斯达克100波动）', source: 'cboe', as_of: '2026-11-27', value: 33.34, change_1d: 0.9, change_1w: 3.1, change_1m: 7.2, pct_1y: 96.4, pct_5y: 91.4, obs_count: 4331 },
+      { key: 'SKEW', label: 'SKEW（尾部偏度指数）', source: 'cboe', as_of: '2026-11-27', value: 145.9, change_1d: -1.1, change_1w: 2.3, change_1m: 4.0, pct_1y: 57.5, pct_5y: 66.5, obs_count: 9279 },
+    ],
+    ratios: [
+      { key: 'VIX9D_VIX', label: 'VIX9D ÷ VIX', as_of: '2026-11-27', ratio: 1.0122, spread: 0.29, inverted: true, pct_1y: 89.7, pct_5y: 79.5, obs_count: 3999 },
+      { key: 'VIX_VIX3M', label: 'VIX ÷ VIX3M', as_of: '2026-11-27', ratio: 0.9996, spread: -0.01, inverted: false, pct_1y: 92.5, pct_5y: 94.2, obs_count: 4325 },
+      { key: 'VIX3M_VIX6M', label: 'VIX3M ÷ VIX6M', as_of: '2026-11-27', ratio: 0.952, spread: -1.2, inverted: false, pct_1y: 87.3, pct_5y: 78.2, obs_count: 4325 },
+    ],
+    history: [
+      { key: 'VIX', label: 'VIX', source: 'cboe', points: [{ date: '2026-11-26', value: 23.6 }, { date: '2026-11-27', value: 23.81 }] },
+      { key: 'VIX3M', label: 'VIX3M', source: 'cboe', points: [{ date: '2026-11-26', value: 23.7 }, { date: '2026-11-27', value: 23.82 }] },
+      { key: 'VXN', label: 'VXN', source: 'cboe', points: [{ date: '2026-11-26', value: 32.4 }, { date: '2026-11-27', value: 33.34 }] },
+      { key: 'SKEW', label: 'SKEW', source: 'cboe', points: [{ date: '2026-11-26', value: 147.0 }, { date: '2026-11-27', value: 145.9 }] },
+    ],
+  },
+  gex: {
+    available: false,
+    value: null,
+    as_of: null,
+    note: '当前无稳定免费公开 SPX Gamma 敞口（GEX）数据源，按数据诚实原则暂不估算填充，仅预留扩展槽。',
+  },
+  credit_liquidity: [
+    { key: 'MOVE', label: 'MOVE（美债波动率）', unit: '', source: 'daily_bars', cadence: 'daily', change_mode: 'pct', as_of: '2026-11-27', value: 98.4, change_1d: 1.2, change_1w: 4.5, change_1m: -2.1, pct_1y: 52.0 },
+    { key: 'NFCI', label: '金融条件指数（NFCI）', unit: '', source: 'fred', cadence: 'weekly', change_mode: 'diff', as_of: '2026-11-20', value: -0.42, change_1d: null, change_1w: 0.03, change_1m: 0.08, pct_1y: 35.0 },
+    { key: 'SOFR', label: '担保隔夜融资利率（SOFR）', unit: '%', source: 'fred', cadence: 'daily', change_mode: 'diff', as_of: '2026-11-26', value: 3.85, change_1d: 0.01, change_1w: -0.02, change_1m: -0.25, pct_1y: 12.0 },
+  ],
+  funding_credit_leverage: {
+    as_of: '2026-11-27',
+    methodology_version: 'plumbing-v1',
+    evidence_status: 'descriptive_only',
+    predictive_validity: 'NO-GO',
+    summary: {
+      as_of: '2026-11-27',
+      funding_state: 'ample',
+      sofr_iorb_bp: -2.0,
+      sofr_iorb_5d_median_bp: -1.5,
+      is_period_end_window: false,
+      srf_takeup_bn: 0.0,
+      rrp_buffer_bn: 85.5,
+      reserves_tn: 3.25,
+      baa10y_pct: 1.62,
+      anfci: -0.35,
+      nfci_leverage: -0.45,
+      evidence_status: 'descriptive_only',
+      predictive_validity: 'NO-GO',
+      methodology_version: 'plumbing-v1',
+      admin_rate_source: 'IORB',
+      period_end_ref_date: '2026-11-26',
+      period_end_reason: null,
+      obs_dates: { SOFR_IORB_BP: '2026-11-26', BAA10Y: '2026-11-26', NFCILEVERAGE: '2026-11-20' },
+      reasons: ['sofr_iorb_5d_median_le_0bp', 'srf_zero', 'buffers_intact'],
+      missing_inputs: [],
+      stale_inputs: [],
+    },
+    reserves_4w_change_tn: 0.02,
+    reserves_13w_change_tn: 0.05,
+    srf_takeup_days_252: 0,
+    sofr_iorb_5d_median_history: [
+      { date: '2026-11-25', value: -1.5 },
+      { date: '2026-11-26', value: -1.5 },
+    ],
+    series: [
+      {
+        key: 'SOFR_IORB_BP',
+        label: 'SOFR − IORB 隔夜融资利差',
+        unit: 'bp',
+        cadence: 'daily',
+        source_ids: ['SOFR', 'IORB', 'IOER'],
+        avail_rule: 't1',
+        events_eligible: false,
+        obs_date: '2026-11-26',
+        available_date: '2026-11-27',
+        value: -2.0,
+        change_1w: 0.5,
+        change_1m: -1.0,
+        expanding_percentile: 24.0,
+        n_obs: 1800,
+        history_start_observed: '2018-04-03',
+        percentile_status: 'ok',
+        freshness_status: 'ok',
+        expected_obs: '2026-11-26',
+        caveats: [],
+        history: [
+          { date: '2026-11-25', value: -1.0 },
+          { date: '2026-11-26', value: -2.0 },
+        ],
+      },
+      {
+        key: 'BAA10Y',
+        label: '穆迪 Baa 投资级信用利差（BAA10Y）',
+        unit: '%',
+        cadence: 'daily',
+        source_ids: ['BAA10Y'],
+        avail_rule: 't1',
+        events_eligible: true,
+        obs_date: '2026-11-26',
+        available_date: '2026-11-27',
+        value: 1.62,
+        change_1w: 0.02,
+        change_1m: -0.05,
+        expanding_percentile: 18.0,
+        n_obs: 10000,
+        history_start_observed: '1986-01-02',
+        percentile_status: 'ok',
+        freshness_status: 'ok',
+        expected_obs: '2026-11-26',
+        caveats: [],
+        history: [
+          { date: '2026-11-25', value: 1.6 },
+          { date: '2026-11-26', value: 1.62 },
+        ],
+      },
+      {
+        key: 'ANFCI',
+        label: '调整后金融条件指数（ANFCI）',
+        unit: 'z_score',
+        cadence: 'weekly',
+        source_ids: ['ANFCI'],
+        avail_rule: 'nfci_fri_to_wed',
+        events_eligible: false,
+        obs_date: '2026-11-20',
+        available_date: '2026-11-25',
+        value: -0.35,
+        change_1w: 0.01,
+        change_1m: -0.02,
+        expanding_percentile: 28.0,
+        n_obs: 2800,
+        history_start_observed: '1971-01-08',
+        percentile_status: 'ok',
+        freshness_status: 'ok',
+        expected_obs: '2026-11-20',
+        caveats: [],
+        history: [{ date: '2026-11-20', value: -0.35 }],
+      },
+      {
+        key: 'NFCILEVERAGE',
+        label: '金融杠杆子指数（NFCILEVERAGE）',
+        unit: 'z_score',
+        cadence: 'weekly',
+        source_ids: ['NFCILEVERAGE'],
+        avail_rule: 'nfci_fri_to_wed',
+        events_eligible: false,
+        obs_date: '2026-11-20',
+        available_date: '2026-11-25',
+        value: -0.45,
+        change_1w: -0.02,
+        change_1m: -0.04,
+        expanding_percentile: 22.0,
+        n_obs: 2800,
+        history_start_observed: '1971-01-08',
+        percentile_status: 'ok',
+        freshness_status: 'ok',
+        expected_obs: '2026-11-20',
+        caveats: [],
+        history: [{ date: '2026-11-20', value: -0.45 }],
+      },
+    ],
+    balance_sheet_obs_date: '2026-11-25',
+    balance_sheet_note: '分项展示美联储总资产（WALCL 周三水平）、TGA（WDTGAL 周三水平）与银行准备金（WRESBAL H.4.1 周均），不做加减合成净流动性。',
+    balance_sheet_components: [
+      { key: 'WALCL', label: '美联储总资产（WALCL，周三水平）', basis: 'wednesday_level', unit: 'tn_usd', obs_date: '2026-11-25', value: 6.8, history: [{ date: '2026-11-25', value: 6.8 }] },
+      { key: 'WDTGAL', label: '财政部账户 TGA（WDTGAL，周三水平）', basis: 'wednesday_level', unit: 'tn_usd', obs_date: '2026-11-25', value: 0.72, history: [{ date: '2026-11-25', value: 0.72 }] },
+      { key: 'WRESBAL', label: '银行准备金（WRESBAL，H.4.1 周均）', basis: 'week_average', unit: 'tn_usd', obs_date: '2026-11-25', value: 3.25, history: [{ date: '2026-11-25', value: 3.25 }] },
+    ],
+    leverage_legend: {
+      series: 'NFCILEVERAGE',
+      sign_state: 'loose_expansion',
+      positive_meaning: '正值（> 0）：杠杆紧绷 / 去杠杆压力态（如 2008-11 +3.00、2020-03 +0.76）',
+      negative_meaning: '负值（< 0）：杠杆宽松 / 债务扩张态（如 2006-06 -0.53、2021-11 -0.45）',
+      zero_meaning: '0 轴：1971 年以来历史均值',
+      methodology_caveat: '芝加哥联储杠杆子指数（NFCILEVERAGE）偏重季频金融账户 Z.1 数据且每周重估全历史，仅作现状描述，严禁用于无 vintage 历史回测或择时预测。',
+    },
+    caveats: ['纯描述性宏观资金管道水位，非卖出/逃顶信号。'],
+  },
+  etf_flow_proxy: {
+    flow_kind: 'block_active_flow_proxy',
+    label: '盘中大单/主动流向（ETF Block/Active Flow Proxy）',
+    disclaimer: '基于长桥证券盘中成交金额分档统计的大单净流向代理指标，不代表 ETF 一级市场官方申赎净流入（Creation/Redemption Flow）。',
+    connected: true,
+    rows: [],
+  },
+}
+
+const statusPayload: StatusResponse = {
+  generation: 14,
+  as_of: '2026-11-27',
+  generated_at: '2026-11-28T07:06:00+08:00',
+  cache_entries: 6,
+  cache_bytes: 120_000,
+  freshness: {
+    expected_session: '2026-11-27',
+    groups: [
+      { key: 'bars', label: '日线', fresh: 40, total: 40, state: 'ok', has_quarantined: false },
+      { key: 'macro', label: '宏观', fresh: 11, total: 12, state: 'late', has_quarantined: false },
+      { key: 'iv', label: '期权IV', fresh: 6, total: 6, state: 'ok', has_quarantined: false },
+      { key: 'positioning', label: '持仓', fresh: 5, total: 5, state: 'ok', has_quarantined: false },
+      { key: 'fundamentals', label: '财报', fresh: 0, total: 0, state: 'ok', has_quarantined: false },
+    ],
+    stale: [
+      {
+        key: 'SOFR',
+        group: 'macro',
+        as_of: '2026-11-26',
+        lag_sessions: 1,
+        sla_sessions: 2,
+        state: 'stale',
+        source: 'fred',
+        last_error: 'FRED T+1 延迟',
+      },
+    ],
+    stale_total: 1,
+    stale_truncated: false,
+  },
+}
+
+function renderVol(payload: VolatilityScreen) {
+  window.localStorage.clear()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/volatility') {
+        return new Response(JSON.stringify(payload), { headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/status') {
+        return new Response(JSON.stringify(statusPayload), { headers: { 'content-type': 'application/json' } })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/volatility']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+test('volatility page renders 3-curve IV term structure, inline ratios, desaturated stale credit rows, collapsed IV nodes, and honest GEX footnote', async () => {
+  renderVol(volScreen)
+  const header = await screen.findByRole('region', { name: '波动顶部' })
+  expect(header).toHaveTextContent('波动、信用与期权 IV 曲线')
+  expect(header).toHaveTextContent('趋平（Flat）')
+
+  // Term-structure SVG renders today (solid), 1W-ago (dashed, value - change_1w), and 1M-ago (dotted, value - change_1m).
+  const curveSvg = screen.getByRole('img', { name: 'CBOE IV 期限结构图' })
+  expect(curveSvg).toHaveTextContent('24.10')
+  expect(curveSvg).toHaveTextContent('VIX9D')
+  expect(curveSvg).toHaveTextContent('VIX6M')
+  expect(curveSvg.querySelector('[data-curve="today"]')).not.toBeNull()
+  expect(curveSvg.querySelector('[data-curve="1w"]')).not.toBeNull()
+  expect(curveSvg.querySelector('[data-curve="1m"]')).not.toBeNull()
+
+  const vxnCard = screen.getByRole('article', { name: 'VXN' })
+  expect(vxnCard).toHaveTextContent('33.34')
+  expect(vxnCard).toHaveTextContent('96%')
+
+  const ratioSection = screen.getByRole('region', { name: '期限比值判定' })
+  expect(within(ratioSection).getByRole('article', { name: 'VIX9D ÷ VIX' })).toHaveTextContent('倒挂 (>1)')
+  expect(within(ratioSection).getByRole('article', { name: 'VIX ÷ VIX3M' })).toHaveTextContent('正向 (≤1)')
+
+  // IV nodes table is collapsed by default and expands on click.
+  const nodesDisclosure = screen.getByRole('region', { name: 'CBOE IV 节点明细' })
+  expect(within(nodesDisclosure).queryByText('9,326')).toBeNull()
+  await userEvent.click(within(nodesDisclosure).getByRole('button', { name: /CBOE IV 节点明细/ }))
+  expect(within(nodesDisclosure).getByText('9,326')).toBeInTheDocument()
+  expect(within(nodesDisclosure).getByText('SKEW')).toBeInTheDocument()
+
+  expect(screen.getAllByTestId('line-chart')).toHaveLength(6)
+
+  // Funding, Credit & Leverage Context panel renders descriptive watermarks, KPIs, and NFCILEVERAGE sign legend.
+  const plumbing = screen.getByRole('region', { name: 'Funding, Credit & Leverage Context' })
+  expect(plumbing).toHaveTextContent('充裕（ample）')
+  expect(plumbing).toHaveTextContent('纯描述性管道水位')
+  expect(plumbing).toHaveTextContent('NO-GO')
+  expect(within(plumbing).getByRole('article', { name: 'SOFR − IORB 利差' })).toHaveTextContent('-1.5 bp')
+  expect(within(plumbing).getByRole('article', { name: 'SRF 动用' })).toHaveTextContent('$0.000B')
+  expect(within(plumbing).getByRole('article', { name: 'ON RRP 缓冲' })).toHaveTextContent('$85.50B')
+  expect(within(plumbing).getByRole('article', { name: '银行准备金' })).toHaveTextContent('$3.250T')
+  expect(within(plumbing).getByRole('article', { name: 'BAA10Y 投资级利差' })).toHaveTextContent('1.62%')
+  const signLegend = within(plumbing).getByRole('region', { name: 'NFCILEVERAGE 符号图例' })
+  expect(signLegend).toHaveTextContent('正值（> 0）：杠杆紧绷 / 去杠杆压力态')
+  expect(signLegend).toHaveTextContent('负值（< 0）：杠杆宽松 / 债务扩张态')
+  expect(signLegend).toHaveTextContent('每周重估全历史')
+
+  const gex = screen.getByRole('region', { name: 'SPX GEX 扩展槽' })
+  expect(gex).toHaveTextContent('暂未接入 · 预留扩展槽')
+  expect(gex).toHaveTextContent('暂不估算填充')
+
+  // Credit table above the fold: MOVE fresh, NFCI weekly (never falsely daily-stale), SOFR stale & desaturated (A9).
+  const credit = screen.getByRole('region', { name: '信用与跨资产流动性' })
+  const moveRow = within(credit).getByRole('row', { name: 'MOVE（美债波动率）' })
+  expect(moveRow).toHaveTextContent('98.40')
+  expect(moveRow).toHaveAttribute('data-stale', 'false')
+
+  const nfciRow = within(credit).getByRole('row', { name: '金融条件指数（NFCI）' })
+  expect(nfciRow).toHaveTextContent('周度')
+  expect(nfciRow).toHaveAttribute('data-stale', 'false')
+
+  const sofrRow = within(credit).getByRole('row', { name: '担保隔夜融资利率（SOFR）' })
+  expect(sofrRow).toHaveTextContent('3.850%')
+  expect(sofrRow).toHaveAttribute('data-stale', 'true')
+  expect(sofrRow).toHaveTextContent('截至 11-26')
+  expect(sofrRow.innerHTML).not.toMatch(/text-(emerald|red|amber)-/)
+
+  // Clicking a credit row expands inline source & cadence details.
+  await userEvent.click(sofrRow)
+  expect(within(credit).getByText(/FRED T\+1 延迟/)).toBeInTheDocument()
+})
+
+test('volatility page handles empty CBOE history gracefully without crashing', async () => {
+  renderVol({
+    ...volScreen,
+    iv_curve: {
+      ...volScreen.iv_curve,
+      regime: 'unknown',
+      points: volScreen.iv_curve.points.map((p) => ({ ...p, value: null, pct_1y: null, pct_5y: null, obs_count: 0 })),
+      history: [],
+    },
+  })
+  expect(await screen.findByText('CBOE 期限节点数据不足')).toBeInTheDocument()
+  expect(screen.getByText('暂无 CBOE 历史序列')).toBeInTheDocument()
+  expect(screen.getByText('暂无 SKEW 历史序列')).toBeInTheDocument()
+  expect(screen.queryByText('● SKEW')).toBeNull()
+})

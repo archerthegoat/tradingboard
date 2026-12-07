@@ -1,0 +1,967 @@
+"""Stateless Valuation Studio API & read-only facts builder (docs/modules/valuation.md).
+
+Zero personal strategy fields (`play / ladder / decision / role / BANDS`), zero local
+assumptions files, and zero database writes on read or scenario calculation.
+"""
+
+import re
+import sqlite3
+from dataclasses import asdict
+from datetime import date, datetime
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+
+from app.data import store
+from app.deps import Now, ReadConn
+from app.domain import edgar_facts as ef
+from app.domain import share_basis as sb
+from app.domain import valuation as v
+from app.domain.bars import Bar
+from app.screens import memo
+from app.screens.momentum import EarningsCoverage, earnings_coverage
+
+router = APIRouter()
+MAX_CACHED_VALUATION_SYMBOLS = 30
+_HISTORY_SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9._\-]{0,23}$")
+
+
+class HistoryStatsModel(BaseModel):
+    current: float | None
+    p20: float | None
+    median: float | None
+    p80: float | None
+    percentile_5y: float | None
+    sample_days: int
+
+
+class NaReasonCountsModel(BaseModel):
+    non_positive_denominator: int
+    missing_data: int
+    basis_unverified: int
+    stale: int
+
+
+class MultipleBandStatsModel(BaseModel):
+    current: float | None
+    p20: float | None
+    median: float | None
+    p80: float | None
+    percentile_5y: float | None
+    sample_days: int
+    independent_quarters: int
+    na_days: int
+    na_reasons: NaReasonCountsModel
+
+
+class MultipleBandSeriesModel(BaseModel):
+    metric: v.MultipleMetricKey
+    label: str
+    stats: MultipleBandStatsModel
+    values: list[float | None]
+
+
+class SplitBasisEventModel(BaseModel):
+    known_from: str
+    ratio: float
+    ratio_label: str
+    supporting_periods: int
+
+
+class ShareBasisReportModel(BaseModel):
+    status: sb.ShareBasisStatus
+    events: list[SplitBasisEventModel]
+    last_share_filed: str | None
+    conflict_notes: list[str]
+
+
+class QuarterMarkModel(BaseModel):
+    date: str
+    period: str | None
+    filing_date: str
+
+
+class ValuationMultipleHistoryResponse(BaseModel):
+    version: str
+    symbol: str
+    name: str | None
+    as_of: str | None
+    data_date: str | None
+    facts_source: str | None
+    currency: str | None
+    adr_note: str | None
+    window_years: int
+    dates: list[str]
+    pe: MultipleBandSeriesModel
+    pb: MultipleBandSeriesModel
+    ps: MultipleBandSeriesModel
+    ev_sales: MultipleBandSeriesModel
+    quarter_marks: list[QuarterMarkModel]
+    share_basis: ShareBasisReportModel
+    limitations: list[str]
+
+
+class EpsRevisionWindowModel(BaseModel):
+    window_days: int
+    baseline_date: str | None
+    baseline_eps: float | None
+    current_eps: float | None
+    change_pct: float | None
+    direction: v.RevisionDirection | None
+
+
+class EpsRevisionSummaryModel(BaseModel):
+    fiscal_year_end: str | None
+    rev_30d: EpsRevisionWindowModel
+    rev_90d: EpsRevisionWindowModel
+    note: str | None
+
+
+class QuarterQualityModel(BaseModel):
+    date: str
+    period: str | None
+    revenue: float | None
+    gross_margin_pct: float | None
+    operating_cash_flow: float | None
+    net_income: float | None
+    cfo_to_net_income: float | None
+    accounts_receivable: float | None
+    revenue_yoy_pct: float | None
+    ar_yoy_pct: float | None
+
+
+class FinancialQualitySummaryModel(BaseModel):
+    quarters: list[QuarterQualityModel]
+    gross_margin_trend: v.MarginTrend | None
+    ttm_cfo_to_net_income: float | None
+    cfo_quality_warning: bool
+    ar_outpacing_revenue_warning: bool
+    notes: list[str]
+
+
+class ValuationFactsRow(BaseModel):
+    symbol: str
+    name: str | None
+    sector: str | None
+    industry: str | None
+    as_of: str | None
+    data_date: str | None
+    currency: str | None
+    adr_note: str | None
+    suggested_model: v.BusinessModel
+    active_model: v.BusinessModel
+    model_label: str
+    model_reason: str
+    model_overridden: bool
+    price: float | None
+    market_cap: float | None
+    enterprise_value: float | None
+    shares: float | None
+    net_debt: float | None
+    net_cash: float | None
+    fiscal_years: list[str]
+    eps_ttm: float | None
+    eps_fy1: float | None
+    eps_fy2: float | None
+    revenue_ttm: float | None
+    revenue_fy1: float | None
+    revenue_fy2: float | None
+    analysts_eps: int | None
+    analyst_target_low: float | None
+    analyst_target_median: float | None
+    analyst_target_high: float | None
+    eps_revisions: EpsRevisionSummaryModel
+    next_earnings: str | None
+    days_to_earnings: int | None
+    earnings_status: v.EarningsStatus
+    ttm_pe: float | None
+    forward_pe_fy1: float | None
+    forward_pe_fy2: float | None
+    pe_5y: HistoryStatsModel
+    reverse_dcf_growth_pct: float | None
+    discount_rate_pct: float | None
+    fcf_ttm: float | None
+    fcf_yield_pct: float | None
+    sbc_ttm: float | None
+    sbc_to_mcap_pct: float | None
+    sbc_to_fcf_pct: float | None
+    pb_now: float | None
+    book_value_per_share: float | None
+    pb_5y: HistoryStatsModel
+    ps_now: float | None
+    ps_5y: HistoryStatsModel
+    gross_margin_ttm_pct: float | None
+    gross_margin_5y_pct: float | None
+    normalized_net_margin_pct: float | None
+    normalized_pe: float | None
+    peak_low_pe_trap: bool
+    peak_low_pe_trap_reason: str | None
+    ev_ntm_sales: float | None
+    ev_sales_ttm: float | None
+    revenue_yoy_pct: float | None
+    fcf_margin_pct: float | None
+    rule_of_40: float | None
+    ebitda_ttm: float | None
+    ev_ebitda_ttm: float | None
+    ocf_ttm: float | None
+    p_ocf_ttm: float | None
+    capex_to_revenue_pct: float | None
+    cash_and_st_investments: float | None
+    cash_runway_quarters: float | None
+    cash_runway_months: float | None
+    cash_runway_note: str | None
+    quality_4q: FinancialQualitySummaryModel
+    limitations: list[str]
+    facts_source: str | None = None
+    estimates_source: str | None = None
+
+
+class ValuationScreen(BaseModel):
+    version: str
+    as_of: str | None
+    risk_free: float | None
+    earnings_coverage: EarningsCoverage | None
+    warnings: list[str]
+    rows: list[ValuationFactsRow]
+
+
+class ValuationCalcRequest(BaseModel):
+    method: v.CalcMethod
+    symbol: str | None = None
+    as_of: str | None = None
+    price: float | None = None
+    bear: float
+    base: float
+    bull: float
+    eps: float | None = None
+    revenue: float | None = None
+    ebitda: float | None = None
+    book_value_per_share: float | None = None
+    fcf: float | None = None
+    net_debt: float | None = None
+    shares: float | None = None
+    discount_rate: float | None = None
+    terminal_growth: float = Field(default=v.TERMINAL_GROWTH)
+    years: int = Field(default=5)
+    bear_fcf_haircut: float = Field(default=0.85)
+
+
+class ScenarioOutputModel(BaseModel):
+    case: str
+    label: str
+    assumption: float
+    assumption_unit: str
+    target_price: float
+    upside_pct: float
+
+
+class SensitivityRowModel(BaseModel):
+    row_label: str
+    row_value: float
+    bear_price: float
+    base_price: float
+    bull_price: float
+
+
+class ValuationCalcResponse(BaseModel):
+    version: str
+    symbol: str | None
+    as_of: str | None
+    method: v.CalcMethod
+    price: float
+    implied_metric_name: str
+    implied_metric_value: float | None
+    implied_metric_unit: str
+    scenarios: list[ScenarioOutputModel]
+    sensitivity_row_axis: str
+    sensitivity_col_axis: str
+    sensitivity: list[SensitivityRowModel]
+    stateless_notice: str
+
+
+def _validate_iso_day(value: str | None) -> str | None:
+    if value is None:
+        return None
+    else:
+        pass
+    cleaned = value.strip()
+    if len(cleaned) != 10 or cleaned[4] != "-" or cleaned[7] != "-":
+        raise ValueError(f"无效截断日期 {value!r}：应为 YYYY-MM-DD")
+    else:
+        pass
+    try:
+        date.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise ValueError(f"无效截断日期 {value!r}：应为 YYYY-MM-DD") from exc
+    return cleaned
+
+
+def _validate_history_symbol(value: str) -> str:
+    cleaned = value.strip().upper()
+    if not cleaned or not _HISTORY_SYMBOL_RE.match(cleaned):
+        raise ValueError(f"无效股票代码 {value!r}")
+    else:
+        return cleaned
+
+
+def parse_symbol_list(raw: str | None) -> list[str] | None:
+    if raw is None:
+        return None
+    else:
+        pass
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in raw.replace("\n", ",").split(","):
+        sym = part.strip().upper()
+        if sym and sym not in seen:
+            seen.add(sym)
+            out.append(sym)
+        else:
+            pass
+    return out
+
+
+def parse_model_overrides(raw: str | None) -> dict[str, v.BusinessModel]:
+    """Parse `SYM1=cycle,SYM2=saas_capex` query/CLI override specs."""
+    if raw is None or not raw.strip():
+        return {}
+    else:
+        pass
+    overrides: dict[str, v.BusinessModel] = {}
+    for entry in raw.split(","):
+        item = entry.strip()
+        if not item:
+            continue
+        else:
+            pass
+        if "=" not in item:
+            raise ValueError(f"无效模型覆盖格式 {item!r}：应为 SYMBOL=growth|cycle|saas_capex|new")
+        else:
+            pass
+        sym_raw, model_raw = item.split("=", 1)
+        sym = sym_raw.strip().upper()
+        model = model_raw.strip().lower()
+        if not sym or model not in v.VALID_BUSINESS_MODELS:
+            raise ValueError(
+                f"无效模型覆盖 {item!r}：仅支持 {', '.join(sorted(v.VALID_BUSINESS_MODELS))}"
+            )
+        else:
+            overrides[sym] = model  # type: ignore[assignment]
+    return overrides
+
+
+def _risk_free_as_of(conn: sqlite3.Connection, as_of: str | None) -> float | None:
+    bars = store.get_bars(conn, "US10Y")
+    filtered = [b for b in bars if as_of is None or b.date <= as_of]
+    return filtered[-1].close if filtered else None
+
+
+def _fx_map(conn: sqlite3.Connection) -> dict[str, list[Bar]]:
+    pairs = sorted(set(v.FX_PAIR_BY_CURRENCY.values()))
+    return {pair: store.get_bars(conn, pair) for pair in pairs}
+
+
+def _facts_row(
+    facts: v.SymbolValuationFacts,
+    *,
+    facts_source: str | None = None,
+    estimates_source: str | None = None,
+    extra_limitations: list[str] | None = None,
+) -> ValuationFactsRow:
+    raw = asdict(facts)
+    raw["fiscal_years"] = list(facts.fiscal_years)
+    lims = list(facts.limitations)
+    for note in extra_limitations or ():
+        if note not in lims:
+            lims.append(note)
+        else:
+            pass
+    raw["limitations"] = lims
+    raw["quality_4q"]["quarters"] = [asdict(q) for q in facts.quality_4q.quarters]
+    raw["quality_4q"]["notes"] = list(facts.quality_4q.notes)
+    raw["facts_source"] = facts_source
+    raw["estimates_source"] = estimates_source
+    return ValuationFactsRow(**raw)
+
+
+def _estimates_from_snapshots(
+    snapshots: list[dict],
+) -> tuple[list[dict[str, object]], str | None]:
+    """Synthesize latest point-in-time consensus rows per fiscal year from `estimate_snapshots`."""
+    if not snapshots:
+        return [], None
+    else:
+        pass
+    latest_by_fy: dict[str, dict] = {}
+    latest_rev_by_fy: dict[str, float] = {}
+    latest_analysts_by_fy: dict[str, int] = {}
+    latest_source_pair: tuple[str, str] | None = None
+    for snap in snapshots:
+        fy = str(snap["fiscal_year_end"])[:10]
+        day = str(snap["snapshot_date"])[:10]
+        src = str(snap.get("source") or "fmp")
+        if snap.get("revenue_avg") is not None:
+            latest_rev_by_fy[fy] = float(snap["revenue_avg"])
+        else:
+            pass
+        if snap.get("num_analysts_eps") is not None:
+            latest_analysts_by_fy[fy] = int(snap["num_analysts_eps"])
+        else:
+            pass
+        prev = latest_by_fy.get(fy)
+        if prev is None or day >= str(prev["snapshot_date"]):
+            latest_by_fy[fy] = snap
+        else:
+            pass
+        if latest_source_pair is None or day >= latest_source_pair[0]:
+            latest_source_pair = (day, src)
+        else:
+            pass
+
+    rows: list[dict[str, object]] = []
+    for fy in sorted(latest_by_fy):
+        snap = latest_by_fy[fy]
+        rows.append(
+            {
+                "date": fy,
+                "epsAvg": snap.get("eps_avg"),
+                "revenueAvg": snap.get("revenue_avg")
+                if snap.get("revenue_avg") is not None
+                else latest_rev_by_fy.get(fy),
+                "numAnalystsEps": snap.get("num_analysts_eps")
+                if snap.get("num_analysts_eps") is not None
+                else latest_analysts_by_fy.get(fy),
+            }
+        )
+    if latest_source_pair is None:
+        return rows, None
+    elif latest_source_pair[1] == "yahoo":
+        return rows, "yahoo · 非官方"
+    else:
+        return rows, f"{latest_source_pair[1]} · 历史快照"
+
+
+def _load_symbol_valuation_inputs(
+    conn: sqlite3.Connection,
+    sym: str,
+    *,
+    cutoff: str | None,
+    names: dict[str, str | None],
+    include_estimate_limitation: bool,
+) -> tuple[
+    str | None,
+    list[Bar],
+    dict,
+    list[dict],
+    str | None,
+    str | None,
+    list[str],
+    sb.ShareBasisReport,
+    bool,
+]:
+    """Load read-only bars, SEC EDGAR / legacy fundamentals, estimates, and split share basis."""
+    inst = store.instrument(conn, sym)
+    display_name = names.get(sym) or (inst["name"] if inst is not None else None)
+    bars = store.get_bars(conn, sym)
+    eligible_bars = [b for b in bars if cutoff is None or b.date <= cutoff]
+    latest_bar_date = eligible_bars[-1].date if eligible_bars else cutoff
+
+    all_edgar_rows = store.get_financial_facts(conn, sym, as_of=None)
+    basis = sb.infer_share_basis(all_edgar_rows, latest_bar_date=latest_bar_date)
+    edgar_rows = [r for r in all_edgar_rows if cutoff is None or r.filed <= cutoff]
+
+    submission = store.get_edgar_submission(conn, sym)
+    legacy_f = store.get_fundamentals(conn, sym)
+    snaps = store.get_estimate_snapshots(conn, sym, as_of=cutoff)
+    snap_estimates, snap_source = _estimates_from_snapshots(snaps)
+
+    facts_source: str | None = None
+    estimates_source: str | None = None
+    extra_limitations: list[str] = []
+    missing_fundamentals = False
+
+    if edgar_rows:
+        bundle = ef.facts_to_valuation_fundamentals(
+            edgar_rows,
+            as_of=cutoff,
+            submission=dict(submission) if submission is not None else None,
+            legacy_profile=legacy_f.get("profile") if legacy_f else None,
+            estimates=snap_estimates,
+            price_target=legacy_f.get("price_target") if legacy_f else None,
+            share_basis=basis,
+        )
+        f: dict = bundle.fundamentals
+        facts_source = bundle.facts_source_label
+        estimates_source = snap_source
+        extra_limitations.extend(bundle.limitations)
+        if include_estimate_limitation and estimates_source is None:
+            extra_limitations.append(
+                "未启用非官方一致预期（可配置 TB_ENABLE_YAHOO_ESTIMATES=1 "
+                "或在情景沙箱手动输入前瞻假设）"
+            )
+        else:
+            pass
+    elif submission is not None and bool(submission["is_ifrs_20f"]):
+        ifrs_note = "该标的为外国私募发行人（SEC 20-F / IFRS 财报），暂不支持自动解析 XBRL 财报事实"
+        extra_limitations.append(ifrs_note)
+        if legacy_f:
+            f = dict(legacy_f)
+            facts_source = "FMP 历史快照（SEC 20-F IFRS 暂不支持）"
+            estimates_source = snap_source or (
+                "fmp · 历史快照" if legacy_f.get("estimates") else None
+            )
+        else:
+            f = {}
+            facts_source = "20-F · IFRS（暂不支持）"
+            estimates_source = snap_source
+    elif legacy_f:
+        f = dict(legacy_f)
+        facts_source = "FMP 历史快照"
+        if snap_estimates and snap_source == "yahoo · 非官方":
+            f["estimates"] = snap_estimates
+            estimates_source = snap_source
+        else:
+            estimates_source = snap_source or (
+                "fmp · 历史快照" if legacy_f.get("estimates") else None
+            )
+    else:
+        f = {}
+        missing_fundamentals = True
+        estimates_source = snap_source
+
+    return (
+        display_name,
+        bars,
+        f,
+        snaps,
+        facts_source,
+        estimates_source,
+        extra_limitations,
+        basis,
+        missing_fundamentals,
+    )
+
+
+def _series_to_model(series: v.MultipleBandSeries) -> MultipleBandSeriesModel:
+    st = series.stats
+    return MultipleBandSeriesModel(
+        metric=series.metric,
+        label=series.label,
+        stats=MultipleBandStatsModel(
+            current=st.current,
+            p20=st.p20,
+            median=st.median,
+            p80=st.p80,
+            percentile_5y=st.percentile_5y,
+            sample_days=st.sample_days,
+            independent_quarters=st.independent_quarters,
+            na_days=st.na_days,
+            na_reasons=NaReasonCountsModel(
+                non_positive_denominator=st.na_reasons.non_positive_denominator,
+                missing_data=st.na_reasons.missing_data,
+                basis_unverified=st.na_reasons.basis_unverified,
+                stale=st.na_reasons.stale,
+            ),
+        ),
+        values=list(series.values),
+    )
+
+
+def read_valuation_multiple_history(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    symbol: str,
+    as_of: str | None = None,
+) -> ValuationMultipleHistoryResponse:
+    """Strictly read-only 5Y aggregate-basis valuation multiple band history for one symbol."""
+    del now
+    sym = _validate_history_symbol(symbol)
+    cutoff = _validate_iso_day(as_of)
+    names = {r["symbol"]: r["name"] for r in store.watchlist_rows(conn)}
+    (
+        display_name,
+        bars,
+        f,
+        _,
+        facts_source,
+        _,
+        extra_limitations,
+        basis,
+        _,
+    ) = _load_symbol_valuation_inputs(
+        conn,
+        sym,
+        cutoff=cutoff,
+        names=names,
+        include_estimate_limitation=False,
+    )
+    res = v.build_multiple_history(
+        symbol=sym,
+        name=display_name,
+        bars=bars,
+        fundamentals=f,
+        as_of=cutoff,
+        share_basis=basis,
+    )
+    lims = list(res.limitations)
+    for note in extra_limitations:
+        if note not in lims:
+            lims.append(note)
+        else:
+            pass
+    return ValuationMultipleHistoryResponse(
+        version=res.version,
+        symbol=res.symbol,
+        name=res.name,
+        as_of=res.as_of,
+        data_date=res.data_date,
+        facts_source=facts_source,
+        currency=res.currency,
+        adr_note=res.adr_note,
+        window_years=res.window_years,
+        dates=list(res.dates),
+        pe=_series_to_model(res.pe),
+        pb=_series_to_model(res.pb),
+        ps=_series_to_model(res.ps),
+        ev_sales=_series_to_model(res.ev_sales),
+        quarter_marks=[
+            QuarterMarkModel(date=m.date, period=m.period, filing_date=m.filing_date)
+            for m in res.quarter_marks
+        ],
+        share_basis=ShareBasisReportModel(
+            status=res.share_basis.status,
+            events=[
+                SplitBasisEventModel(
+                    known_from=e.known_from,
+                    ratio=e.ratio,
+                    ratio_label=e.ratio_label,
+                    supporting_periods=e.supporting_periods,
+                )
+                for e in res.share_basis.events
+            ],
+            last_share_filed=res.share_basis.last_share_filed,
+            conflict_notes=list(res.share_basis.conflict_notes),
+        ),
+        limitations=lims,
+    )
+
+
+def read_valuation_facts(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    symbols: list[str] | None = None,
+    model_overrides: dict[str, v.BusinessModel] | None = None,
+    as_of: str | None = None,
+) -> ValuationScreen:
+    """Strictly read-only objective valuation facts for watchlist or explicit symbol list."""
+    del now
+    cutoff = _validate_iso_day(as_of)
+    overrides = dict(model_overrides or {})
+    for sym, mod in overrides.items():
+        if mod not in v.VALID_BUSINESS_MODELS:
+            raise ValueError(f"无效模型 {mod!r}（标的 {sym}）")
+        else:
+            pass
+
+    target_symbols = symbols if symbols is not None else store.watchlist_stocks(conn)
+    names = {r["symbol"]: r["name"] for r in store.watchlist_rows(conn)}
+    risk_free = _risk_free_as_of(conn, cutoff)
+    fx_bars = _fx_map(conn)
+
+    earn_rows, fetched_at = store.earnings_with_fetched_at(conn)
+    earn_by_sym: dict[str, list[str]] = {}
+    for sym, day in earn_rows:
+        earn_by_sym.setdefault(sym, []).append(day)
+    earn_cov = earnings_coverage(earn_rows, fetched_at)
+
+    rows: list[ValuationFactsRow] = []
+    latest_dates: list[str] = []
+    any_missing_fundamentals = False
+    for sym in target_symbols:
+        (
+            display_name,
+            bars,
+            f,
+            snaps,
+            facts_source,
+            estimates_source,
+            extra_limitations,
+            basis,
+            missing_f,
+        ) = _load_symbol_valuation_inputs(
+            conn,
+            sym,
+            cutoff=cutoff,
+            names=names,
+            include_estimate_limitation=True,
+        )
+        if missing_f:
+            any_missing_fundamentals = True
+        else:
+            pass
+
+        facts = v.analyze_symbol(
+            symbol=sym,
+            name=display_name,
+            bars=bars,
+            fundamentals=f,
+            estimate_snapshots=snaps,
+            risk_free=risk_free,
+            fx_bars_by_pair=fx_bars,
+            earnings_dates=earn_by_sym.get(sym, ()),
+            earnings_coverage=earn_cov,
+            as_of=cutoff,
+            model_override=overrides.get(sym),
+            share_basis=basis,
+        )
+        if facts.as_of is not None:
+            latest_dates.append(facts.as_of)
+        else:
+            pass
+        rows.append(
+            _facts_row(
+                facts,
+                facts_source=facts_source,
+                estimates_source=estimates_source,
+                extra_limitations=extra_limitations,
+            )
+        )
+
+    effective_as_of = max(latest_dates) if latest_dates else cutoff
+    warnings: list[str] = []
+    if not target_symbols:
+        warnings.append("观察池股票为空（可通过 --symbols / ?symbols= 指定研究标的）")
+    else:
+        pass
+    if any_missing_fundamentals:
+        warnings.append("部分标的尚无财报快照，可运行 make refresh-fundamentals 拉取最新财报")
+    else:
+        pass
+    if earn_cov is None:
+        warnings.append("财报日历数据为空，财报倒计时与黑窗状态标为未知")
+    else:
+        pass
+    spy_latest = store.last_closes(conn, "SPY", 1)
+    if cutoff is not None and spy_latest and spy_latest[0][0] > cutoff:
+        warnings.append(
+            "历史回放提示：行情、季度财报与历史预期快照已按截断日点时过滤；"
+            "当前一致预期与分析师目标价仍为最新库内快照"
+        )
+    else:
+        pass
+
+    return ValuationScreen(
+        version=v.VALUATION_VERSION,
+        as_of=effective_as_of,
+        risk_free=risk_free,
+        earnings_coverage=EarningsCoverage(start=earn_cov[0], end=earn_cov[1])
+        if earn_cov
+        else None,
+        warnings=warnings,
+        rows=rows,
+    )
+
+
+def needs_db_hydration(req: ValuationCalcRequest) -> bool:
+    """True when the request relies on `symbol` to hydrate missing numeric inputs from SQLite."""
+    if not req.symbol:
+        return False
+    else:
+        pass
+    if req.price is None:
+        return True
+    else:
+        pass
+    if req.method == "forward_pe":
+        return req.eps is None
+    elif req.method == "pb":
+        return req.book_value_per_share is None
+    elif req.method == "ev_sales":
+        return req.revenue is None or req.shares is None or req.net_debt is None
+    elif req.method == "ev_ebitda":
+        return req.ebitda is None or req.shares is None or req.net_debt is None
+    else:
+        return (
+            req.fcf is None
+            or req.shares is None
+            or req.discount_rate is None
+            or req.net_debt is None
+        )
+
+
+def run_stateless_calc(
+    req: ValuationCalcRequest,
+    conn: sqlite3.Connection | None = None,
+    now: datetime | None = None,
+) -> ValuationCalcResponse:
+    """Pure stateless calculation; optionally hydrates omitted inputs read-only from SQLite."""
+    cutoff = _validate_iso_day(req.as_of)
+    sym = req.symbol.strip().upper() if req.symbol else None
+    price = req.price
+    eps = req.eps
+    revenue = req.revenue
+    ebitda = req.ebitda
+    bvps = req.book_value_per_share
+    fcf = req.fcf
+    net_debt = req.net_debt
+    shares = req.shares
+    disc_rate = req.discount_rate
+
+    hydrated_as_of: str | None = cutoff
+    if sym and conn is not None and needs_db_hydration(req):
+        screen = read_valuation_facts(conn, now or datetime.now(), symbols=[sym], as_of=cutoff)
+        row = screen.rows[0] if screen.rows else None
+        if row is not None:
+            hydrated_as_of = row.as_of or cutoff
+            if price is None:
+                price = row.price
+            else:
+                pass
+            if eps is None:
+                eps = row.eps_fy1 if row.eps_fy1 is not None else (row.eps_fy2 or row.eps_ttm)
+            else:
+                pass
+            if revenue is None:
+                revenue = row.revenue_fy1 if row.revenue_fy1 is not None else row.revenue_ttm
+            else:
+                pass
+            if ebitda is None:
+                ebitda = row.ebitda_ttm
+            else:
+                pass
+            if bvps is None:
+                bvps = row.book_value_per_share
+            else:
+                pass
+            if fcf is None:
+                fcf = row.fcf_ttm
+            else:
+                pass
+            if net_debt is None and row.net_debt is not None:
+                net_debt = row.net_debt
+            else:
+                pass
+            if shares is None:
+                shares = row.shares
+            else:
+                pass
+            if disc_rate is None:
+                disc_rate = row.discount_rate_pct
+            else:
+                pass
+        else:
+            pass
+    else:
+        pass
+
+    spec = v.CalcSpec(
+        method=req.method,
+        symbol=sym,
+        price=price if price is not None else -1.0,
+        bear=req.bear,
+        base=req.base,
+        bull=req.bull,
+        eps=eps,
+        revenue=revenue,
+        ebitda=ebitda,
+        book_value_per_share=bvps,
+        fcf=fcf,
+        net_debt=net_debt if net_debt is not None else 0.0,
+        shares=shares,
+        discount_rate=disc_rate,
+        terminal_growth=req.terminal_growth,
+        years=req.years,
+        bear_fcf_haircut=req.bear_fcf_haircut,
+    )
+    res = v.calculate_scenarios(spec)
+    return ValuationCalcResponse(
+        version=res.version,
+        symbol=res.symbol,
+        as_of=hydrated_as_of,
+        method=res.method,
+        price=res.price,
+        implied_metric_name=res.implied_metric_name,
+        implied_metric_value=res.implied_metric_value,
+        implied_metric_unit=res.implied_metric_unit,
+        scenarios=[ScenarioOutputModel(**asdict(s)) for s in res.scenarios],
+        sensitivity_row_axis=res.sensitivity_row_axis,
+        sensitivity_col_axis=res.sensitivity_col_axis,
+        sensitivity=[SensitivityRowModel(**asdict(r)) for r in res.sensitivity],
+        stateless_notice=res.stateless_notice,
+    )
+
+
+@router.get(
+    "/api/screens/valuation", operation_id="getValuationScreen", response_model=ValuationScreen
+)
+def valuation_screen(
+    request: Request,
+    conn: ReadConn,
+    now: Now,
+    symbols: str | None = None,
+    model_overrides: str | None = None,
+    as_of: str | None = None,
+) -> Response:
+    try:
+        sym_list = parse_symbol_list(symbols)
+        overrides = parse_model_overrides(model_overrides)
+        validated_as_of = _validate_iso_day(as_of)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    canon_syms = ",".join(sym_list) if sym_list is not None else "*"
+    canon_ov = ",".join(f"{k}={overrides[k]}" for k in sorted(overrides))
+    cacheable = sym_list is None or len(sym_list) <= MAX_CACHED_VALUATION_SYMBOLS
+    cache_key = f"valuation:s={canon_syms}:o={canon_ov}:a={validated_as_of or ''}"
+    try:
+        return memo.cached_response(
+            request,
+            conn,
+            cache_key,
+            lambda: read_valuation_facts(
+                conn, now, symbols=sym_list, model_overrides=overrides, as_of=validated_as_of
+            ),
+            session_day=memo.ny_session_day(now),
+            cacheable=cacheable,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get(
+    "/api/valuation/history/{symbol}",
+    operation_id="getValuationMultipleHistory",
+    response_model=ValuationMultipleHistoryResponse,
+)
+def valuation_multiple_history(
+    symbol: str,
+    request: Request,
+    conn: ReadConn,
+    now: Now,
+    as_of: str | None = None,
+) -> Response:
+    try:
+        sym = _validate_history_symbol(symbol)
+        validated_as_of = _validate_iso_day(as_of)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    cache_key = f"valuation:history:{sym}:a={validated_as_of or 'latest'}"
+    try:
+        return memo.cached_response(
+            request,
+            conn,
+            cache_key,
+            lambda: read_valuation_multiple_history(conn, now, symbol=sym, as_of=validated_as_of),
+            session_day=memo.ny_session_day(now),
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/api/valuation/calc", operation_id="calcValuationScenarios")
+def calc_valuation(req: ValuationCalcRequest, conn: ReadConn, now: Now) -> ValuationCalcResponse:
+    try:
+        return run_stateless_calc(req, conn=conn, now=now)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc

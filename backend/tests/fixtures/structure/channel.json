@@ -1,0 +1,52 @@
+[
+  {
+    "kind": "support",
+    "label": "支撑",
+    "confirmed": "2024-01-29",
+    "valid": true,
+    "points": [
+      {"time": "2024-01-15", "price": 10},
+      {"time": "2024-04-08", "price": 10}
+    ]
+  },
+  {
+    "kind": "support",
+    "label": "支撑",
+    "confirmed": "2024-03-11",
+    "valid": true,
+    "points": [
+      {"time": "2024-02-26", "price": 16},
+      {"time": "2024-04-08", "price": 16}
+    ]
+  },
+  {
+    "kind": "resistance",
+    "label": "压力",
+    "confirmed": "2024-04-01",
+    "valid": true,
+    "points": [
+      {"time": "2024-03-18", "price": 26},
+      {"time": "2024-04-08", "price": 26}
+    ]
+  },
+  {
+    "kind": "channel",
+    "label": "上行宽通道",
+    "confirmed": "2024-04-01",
+    "valid": true,
+    "points": [
+      {"time": "2024-01-15", "price": 10},
+      {"time": "2024-04-08", "price": 22}
+    ]
+  },
+  {
+    "kind": "channel",
+    "label": "上行宽通道",
+    "confirmed": "2024-04-01",
+    "valid": true,
+    "points": [
+      {"time": "2024-02-05", "price": 20},
+      {"time": "2024-04-08", "price": 29}
+    ]
+  }
+]

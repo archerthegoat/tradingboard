@@ -1,0 +1,86 @@
+{
+  "schema_version": "tb.valuation.calc/1",
+  "envelope_version": "1.0",
+  "stability": "stable",
+  "command": "valuation calc",
+  "as_of": null,
+  "generated_at": "2026-11-06T15:00:00+00:00",
+  "data": {
+    "version": "v2.0",
+    "symbol": "STOCK_SAAS",
+    "method": "ev_sales",
+    "price": 100.0,
+    "implied_metric_name": "现价隐含 EV/Sales",
+    "implied_metric_value": 4.75,
+    "implied_metric_unit": "x",
+    "scenarios": [
+      {
+        "case": "bear",
+        "label": "悲观",
+        "assumption": 4.0,
+        "assumption_unit": "x",
+        "target_price": 85.0,
+        "upside_pct": -15.0,
+        "case_enum": {
+          "code": "bear",
+          "label": "悲观"
+        }
+      },
+      {
+        "case": "base",
+        "label": "基准",
+        "assumption": 6.0,
+        "assumption_unit": "x",
+        "target_price": 125.0,
+        "upside_pct": 25.0,
+        "case_enum": {
+          "code": "base",
+          "label": "基准"
+        }
+      },
+      {
+        "case": "bull",
+        "label": "乐观",
+        "assumption": 8.0,
+        "assumption_unit": "x",
+        "target_price": 165.0,
+        "upside_pct": 65.0,
+        "case_enum": {
+          "code": "bull",
+          "label": "乐观"
+        }
+      }
+    ],
+    "sensitivity_row_axis": "营收变动",
+    "sensitivity_col_axis": "目标 EV/Sales 倍数",
+    "sensitivity": [
+      {
+        "row_label": "营收变动 -10%",
+        "row_value": 18000000000.0,
+        "bear_price": 77.0,
+        "base_price": 113.0,
+        "bull_price": 149.0
+      },
+      {
+        "row_label": "营收变动 基准",
+        "row_value": 20000000000.0,
+        "bear_price": 85.0,
+        "base_price": 125.0,
+        "bull_price": 165.0
+      },
+      {
+        "row_label": "营收变动 +10%",
+        "row_value": 22000000000.0,
+        "bear_price": 93.0,
+        "base_price": 137.0,
+        "bull_price": 181.0
+      }
+    ],
+    "stateless_notice": "纯函数无状态计算结果，未写入数据库或个人策略配置",
+    "method_enum": {
+      "code": "ev_sales",
+      "label": "EV/营收"
+    }
+  },
+  "warnings": []
+}

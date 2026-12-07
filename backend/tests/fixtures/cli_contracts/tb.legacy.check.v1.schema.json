@@ -1,0 +1,428 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tradingboard:cli:tb.legacy.check:v1",
+  "title": "TradingBoard CLI: legacy check (tb.legacy.check/1)",
+  "description": "严格只读（mode=ro）核查本地可选历史数据源覆盖率与重叠一致性",
+  "x-schema-version": "tb.legacy.check/1",
+  "x-envelope-version": "1.0",
+  "x-stability": "stable",
+  "x-command": "legacy check",
+  "x-aliases": [
+    "legacy check",
+    "legacy"
+  ],
+  "x-compatibility-policy": {
+    "envelope_version": "1.0",
+    "additive_changes": "allowed_in_same_major_version",
+    "breaking_changes": "require_major_version_bump",
+    "deprecation_retention_major_versions": 1,
+    "stability_levels": {
+      "stable": "Fields and enum codes are locked by golden schema fixtures; breaking changes require a major schema_version bump (/2) and 1 major version deprecation window.",
+      "experimental": "Validates against its own `tb schema <cmd>` contract, but volatile fields may evolve before promotion to stable without locking rigid payload fixtures."
+    },
+    "enum_representation": {
+      "shape": {
+        "code": "ascii_snake_case",
+        "label": "display_label"
+      },
+      "null_semantics": "Null scalar values map strictly to null (never fabricated codes).",
+      "legacy_scalars": "Retained unchanged for at least 1 major version."
+    }
+  },
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "envelope_version",
+    "stability",
+    "command",
+    "as_of",
+    "generated_at",
+    "data",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "tb.legacy.check/1"
+    },
+    "envelope_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "stability": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "experimental"
+      ],
+      "const": "stable"
+    },
+    "command": {
+      "type": "string",
+      "const": "legacy check"
+    },
+    "as_of": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "read_only",
+        "legacy_dir",
+        "panel",
+        "workstation",
+        "extra_sqlite_files",
+        "overlap"
+      ],
+      "properties": {
+        "read_only": {
+          "type": "boolean",
+          "const": true
+        },
+        "legacy_dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "panel": {
+          "type": "object",
+          "required": [
+            "kind",
+            "path",
+            "exists",
+            "readable",
+            "status_enum",
+            "symbols",
+            "bars",
+            "invalid_rows",
+            "date_range",
+            "error"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "panel",
+                "workstation",
+                "sqlite"
+              ]
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "exists": {
+              "type": "boolean"
+            },
+            "readable": {
+              "type": "boolean"
+            },
+            "status_enum": {
+              "$ref": "#/$defs/LegacySourceStatusEnum"
+            },
+            "symbols": {
+              "type": "integer"
+            },
+            "bars": {
+              "type": "integer"
+            },
+            "invalid_rows": {
+              "type": "integer"
+            },
+            "date_range": {
+              "type": "object",
+              "required": [
+                "start",
+                "end"
+              ],
+              "properties": {
+                "start": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "end": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "workstation": {
+          "type": "object",
+          "required": [
+            "kind",
+            "path",
+            "exists",
+            "readable",
+            "status_enum",
+            "symbols",
+            "bars",
+            "invalid_rows",
+            "date_range",
+            "error"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "panel",
+                "workstation",
+                "sqlite"
+              ]
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "exists": {
+              "type": "boolean"
+            },
+            "readable": {
+              "type": "boolean"
+            },
+            "status_enum": {
+              "$ref": "#/$defs/LegacySourceStatusEnum"
+            },
+            "symbols": {
+              "type": "integer"
+            },
+            "bars": {
+              "type": "integer"
+            },
+            "invalid_rows": {
+              "type": "integer"
+            },
+            "date_range": {
+              "type": "object",
+              "required": [
+                "start",
+                "end"
+              ],
+              "properties": {
+                "start": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "end": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "extra_sqlite_files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "path",
+              "exists",
+              "readable",
+              "status_enum",
+              "symbols",
+              "bars",
+              "invalid_rows",
+              "date_range",
+              "error"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "panel",
+                  "workstation",
+                  "sqlite"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "exists": {
+                "type": "boolean"
+              },
+              "readable": {
+                "type": "boolean"
+              },
+              "status_enum": {
+                "$ref": "#/$defs/LegacySourceStatusEnum"
+              },
+              "symbols": {
+                "type": "integer"
+              },
+              "bars": {
+                "type": "integer"
+              },
+              "invalid_rows": {
+                "type": "integer"
+              },
+              "date_range": {
+                "type": "object",
+                "required": [
+                  "start",
+                  "end"
+                ],
+                "properties": {
+                  "start": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "end": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": true
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "overlap": {
+          "type": "object",
+          "required": [
+            "symbols",
+            "checked_bars",
+            "mismatch_symbols",
+            "mismatches"
+          ],
+          "properties": {
+            "symbols": {
+              "type": "integer"
+            },
+            "checked_bars": {
+              "type": "integer"
+            },
+            "mismatch_symbols": {
+              "type": "integer"
+            },
+            "mismatches": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer"
+              }
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "CodedLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "LegacySourceStatusEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "unreadable",
+            "missing"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "legacy_source_status",
+      "x-enum-entries": [
+        {
+          "code": "ready",
+          "label": "可读"
+        },
+        {
+          "code": "unreadable",
+          "label": "不可读"
+        },
+        {
+          "code": "missing",
+          "label": "缺失"
+        }
+      ]
+    }
+  }
+}

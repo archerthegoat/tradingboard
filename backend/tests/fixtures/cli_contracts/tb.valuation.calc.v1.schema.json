@@ -1,0 +1,329 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tradingboard:cli:tb.valuation.calc:v1",
+  "title": "TradingBoard CLI: valuation calc (tb.valuation.calc/1)",
+  "description": "纯函数无状态估值三情景与敏感性矩阵反算",
+  "x-schema-version": "tb.valuation.calc/1",
+  "x-envelope-version": "1.0",
+  "x-stability": "stable",
+  "x-command": "valuation calc",
+  "x-aliases": [
+    "valuation calc",
+    "calc"
+  ],
+  "x-compatibility-policy": {
+    "envelope_version": "1.0",
+    "additive_changes": "allowed_in_same_major_version",
+    "breaking_changes": "require_major_version_bump",
+    "deprecation_retention_major_versions": 1,
+    "stability_levels": {
+      "stable": "Fields and enum codes are locked by golden schema fixtures; breaking changes require a major schema_version bump (/2) and 1 major version deprecation window.",
+      "experimental": "Validates against its own `tb schema <cmd>` contract, but volatile fields may evolve before promotion to stable without locking rigid payload fixtures."
+    },
+    "enum_representation": {
+      "shape": {
+        "code": "ascii_snake_case",
+        "label": "display_label"
+      },
+      "null_semantics": "Null scalar values map strictly to null (never fabricated codes).",
+      "legacy_scalars": "Retained unchanged for at least 1 major version."
+    }
+  },
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "envelope_version",
+    "stability",
+    "command",
+    "as_of",
+    "generated_at",
+    "data",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "tb.valuation.calc/1"
+    },
+    "envelope_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "stability": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "experimental"
+      ],
+      "const": "stable"
+    },
+    "command": {
+      "type": "string",
+      "const": "valuation calc"
+    },
+    "as_of": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "version",
+        "symbol",
+        "method",
+        "method_enum",
+        "price",
+        "implied_metric_name",
+        "implied_metric_value",
+        "implied_metric_unit",
+        "scenarios",
+        "sensitivity_row_axis",
+        "sensitivity_col_axis",
+        "sensitivity",
+        "stateless_notice"
+      ],
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "forward_pe",
+            "ev_sales",
+            "ev_ebitda",
+            "pb",
+            "faded_dcf"
+          ]
+        },
+        "method_enum": {
+          "$ref": "#/$defs/CalcMethodEnum"
+        },
+        "price": {
+          "type": "number"
+        },
+        "implied_metric_name": {
+          "type": "string"
+        },
+        "implied_metric_value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "implied_metric_unit": {
+          "type": "string"
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "case",
+              "case_enum",
+              "label",
+              "assumption",
+              "assumption_unit",
+              "target_price",
+              "upside_pct"
+            ],
+            "properties": {
+              "case": {
+                "type": "string",
+                "enum": [
+                  "bear",
+                  "base",
+                  "bull"
+                ]
+              },
+              "case_enum": {
+                "$ref": "#/$defs/ScenarioCaseEnum"
+              },
+              "label": {
+                "type": "string"
+              },
+              "assumption": {
+                "type": "number"
+              },
+              "assumption_unit": {
+                "type": "string"
+              },
+              "target_price": {
+                "type": "number"
+              },
+              "upside_pct": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "sensitivity_row_axis": {
+          "type": "string"
+        },
+        "sensitivity_col_axis": {
+          "type": "string"
+        },
+        "sensitivity": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "row_label",
+              "row_value",
+              "bear_price",
+              "base_price",
+              "bull_price"
+            ],
+            "properties": {
+              "row_label": {
+                "type": "string"
+              },
+              "row_value": {
+                "type": "number"
+              },
+              "bear_price": {
+                "type": "number"
+              },
+              "base_price": {
+                "type": "number"
+              },
+              "bull_price": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "stateless_notice": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "CodedLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "CalcMethodEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "forward_pe",
+            "ev_sales",
+            "ev_ebitda",
+            "pb",
+            "faded_dcf"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "calc_method",
+      "x-enum-entries": [
+        {
+          "code": "forward_pe",
+          "label": "远期市盈率"
+        },
+        {
+          "code": "ev_sales",
+          "label": "EV/营收"
+        },
+        {
+          "code": "ev_ebitda",
+          "label": "EV/EBITDA"
+        },
+        {
+          "code": "pb",
+          "label": "市净率"
+        },
+        {
+          "code": "faded_dcf",
+          "label": "衰减DCF"
+        }
+      ]
+    },
+    "ScenarioCaseEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "bear",
+            "base",
+            "bull"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "scenario_case",
+      "x-enum-entries": [
+        {
+          "code": "bear",
+          "label": "悲观"
+        },
+        {
+          "code": "base",
+          "label": "基准"
+        },
+        {
+          "code": "bull",
+          "label": "乐观"
+        }
+      ]
+    }
+  }
+}

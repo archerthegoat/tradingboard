@@ -1,0 +1,25 @@
+name: Feature / Factor Proposal
+description: Propose a pure-software market/sector/momentum/event factor, CLI flag, or UI enhancement
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        TradingBoard is a pure-software deterministic US equity engine. Personal holdings, broker credentials, and position-sizing rules belong outside this repository.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Problem & user-visible outcome
+    validations:
+      required: true
+  - type: textarea
+    id: formula
+    attributes:
+      label: Deterministic rule / formula & missing-data semantics
+      description: Specify exact math, point-in-time boundaries, and how missing history/data should be handled.
+    validations:
+      required: true
+  - type: textarea
+    id: interface
+    attributes:
+      label: Expected CLI / API / UI surface

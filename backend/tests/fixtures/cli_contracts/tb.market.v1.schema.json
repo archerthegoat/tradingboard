@@ -1,0 +1,1452 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tradingboard:cli:tb.market:v1",
+  "title": "TradingBoard CLI: snapshot market (tb.market/1)",
+  "description": "客观市场状态、风险三渠道、管道摘要、读数、XL 板块与期货持仓快照",
+  "x-schema-version": "tb.market/1",
+  "x-envelope-version": "1.0",
+  "x-stability": "stable",
+  "x-command": "snapshot market",
+  "x-aliases": [
+    "market",
+    "snapshot market"
+  ],
+  "x-compatibility-policy": {
+    "envelope_version": "1.0",
+    "additive_changes": "allowed_in_same_major_version",
+    "breaking_changes": "require_major_version_bump",
+    "deprecation_retention_major_versions": 1,
+    "stability_levels": {
+      "stable": "Fields and enum codes are locked by golden schema fixtures; breaking changes require a major schema_version bump (/2) and 1 major version deprecation window.",
+      "experimental": "Validates against its own `tb schema <cmd>` contract, but volatile fields may evolve before promotion to stable without locking rigid payload fixtures."
+    },
+    "enum_representation": {
+      "shape": {
+        "code": "ascii_snake_case",
+        "label": "display_label"
+      },
+      "null_semantics": "Null scalar values map strictly to null (never fabricated codes).",
+      "legacy_scalars": "Retained unchanged for at least 1 major version."
+    }
+  },
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "envelope_version",
+    "stability",
+    "command",
+    "as_of",
+    "generated_at",
+    "data",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "tb.market/1"
+    },
+    "envelope_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "stability": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "experimental"
+      ],
+      "const": "stable"
+    },
+    "command": {
+      "type": "string",
+      "const": "snapshot market"
+    },
+    "as_of": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "risk_version",
+        "environment",
+        "summary",
+        "trend_benchmarks",
+        "plumbing",
+        "event_prompts",
+        "groups",
+        "sectors",
+        "positioning"
+      ],
+      "properties": {
+        "risk_version": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "object",
+          "required": [
+            "conclusion",
+            "conclusion_enum",
+            "level",
+            "level_enum",
+            "stance",
+            "stance_enum",
+            "sentiment",
+            "sentiment_enum",
+            "appetite",
+            "appetite_enum",
+            "concentration",
+            "concentration_enum"
+          ],
+          "properties": {
+            "conclusion": {
+              "type": "string"
+            },
+            "conclusion_enum": {
+              "$ref": "#/$defs/RiskConclusionEnum"
+            },
+            "level": {
+              "type": "string",
+              "enum": [
+                "normal",
+                "alert",
+                "high",
+                "unknown"
+              ]
+            },
+            "level_enum": {
+              "$ref": "#/$defs/RiskStateEnum"
+            },
+            "stance": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-stability": "experimental"
+            },
+            "stance_enum": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MarketStanceEnum"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-stability": "experimental"
+            },
+            "sentiment": {
+              "type": "string"
+            },
+            "sentiment_enum": {
+              "$ref": "#/$defs/MarketSentimentEnum"
+            },
+            "appetite": {
+              "type": "string"
+            },
+            "appetite_enum": {
+              "$ref": "#/$defs/MarketAppetiteEnum"
+            },
+            "concentration": {
+              "type": "string"
+            },
+            "concentration_enum": {
+              "$ref": "#/$defs/MarketConcentrationEnum"
+            }
+          },
+          "additionalProperties": true
+        },
+        "summary": {
+          "type": "object",
+          "required": [
+            "conclusion",
+            "previous_conclusion",
+            "previous_conclusion_enum",
+            "channels",
+            "previous_date",
+            "changes",
+            "sample_21",
+            "median_return_21",
+            "median_drawdown_21",
+            "sample_63",
+            "median_return_63",
+            "median_drawdown_63"
+          ],
+          "properties": {
+            "conclusion": {
+              "type": "object",
+              "required": [
+                "key",
+                "name",
+                "level",
+                "level_enum",
+                "conclusion_enum",
+                "note",
+                "since"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "enum": [
+                    "calm",
+                    "vol_shock",
+                    "trend_weak",
+                    "correction",
+                    "credit_stress",
+                    "risk_off",
+                    "unknown"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "normal",
+                    "alert",
+                    "high",
+                    "unknown"
+                  ]
+                },
+                "level_enum": {
+                  "$ref": "#/$defs/RiskStateEnum"
+                },
+                "conclusion_enum": {
+                  "$ref": "#/$defs/RiskConclusionEnum"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "since": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            },
+            "previous_conclusion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "previous_conclusion_enum": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RiskConclusionEnum"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "channels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "key",
+                  "title",
+                  "state",
+                  "state_enum",
+                  "readings"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "enum": [
+                      "trend",
+                      "volatility",
+                      "credit"
+                    ]
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "normal",
+                      "alert",
+                      "high",
+                      "unknown"
+                    ]
+                  },
+                  "state_enum": {
+                    "$ref": "#/$defs/RiskStateEnum"
+                  },
+                  "readings": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "previous_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "changes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "label",
+                  "before",
+                  "before_enum",
+                  "after",
+                  "after_enum"
+                ],
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "before": {
+                    "type": "string",
+                    "enum": [
+                      "normal",
+                      "alert",
+                      "high",
+                      "unknown"
+                    ]
+                  },
+                  "before_enum": {
+                    "$ref": "#/$defs/RiskStateEnum"
+                  },
+                  "after": {
+                    "type": "string",
+                    "enum": [
+                      "normal",
+                      "alert",
+                      "high",
+                      "unknown"
+                    ]
+                  },
+                  "after_enum": {
+                    "$ref": "#/$defs/RiskStateEnum"
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "sample_21": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-stability": "experimental"
+            },
+            "median_return_21": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "x-stability": "experimental"
+            },
+            "median_drawdown_21": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "x-stability": "experimental"
+            },
+            "sample_63": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-stability": "experimental"
+            },
+            "median_return_63": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "x-stability": "experimental"
+            },
+            "median_drawdown_63": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "x-stability": "experimental"
+            }
+          },
+          "additionalProperties": true
+        },
+        "trend_benchmarks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "symbol",
+              "label",
+              "as_of",
+              "close",
+              "vs_ma200",
+              "above_ma200"
+            ],
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "enum": [
+                  "SPY",
+                  "QQQ"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "as_of": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "close": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "vs_ma200": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "above_ma200": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "plumbing": {
+          "type": "object",
+          "required": [
+            "as_of",
+            "funding_state",
+            "funding_state_enum",
+            "sofr_iorb_bp",
+            "sofr_iorb_5d_median_bp",
+            "is_period_end_window",
+            "srf_takeup_bn",
+            "rrp_buffer_bn",
+            "reserves_tn",
+            "baa10y_pct",
+            "anfci",
+            "nfci_leverage",
+            "evidence_status",
+            "predictive_validity",
+            "methodology_version",
+            "admin_rate_source",
+            "period_end_ref_date",
+            "period_end_reason",
+            "obs_dates",
+            "reasons",
+            "missing_inputs",
+            "stale_inputs"
+          ],
+          "properties": {
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "funding_state": {
+              "type": "string",
+              "enum": [
+                "ample",
+                "tightening",
+                "stressed",
+                "unknown"
+              ]
+            },
+            "funding_state_enum": {
+              "$ref": "#/$defs/FundingStateEnum"
+            },
+            "sofr_iorb_bp": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "sofr_iorb_5d_median_bp": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "is_period_end_window": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "srf_takeup_bn": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "rrp_buffer_bn": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "reserves_tn": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "baa10y_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "anfci": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "nfci_leverage": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "evidence_status": {
+              "type": "string",
+              "const": "descriptive_only"
+            },
+            "predictive_validity": {
+              "type": "string",
+              "const": "NO-GO"
+            },
+            "methodology_version": {
+              "type": "string"
+            },
+            "admin_rate_source": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "IORB",
+                "IOER",
+                null
+              ]
+            },
+            "period_end_ref_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "period_end_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "obs_dates": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "missing_inputs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "stale_inputs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "event_prompts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "key",
+              "version",
+              "name",
+              "status",
+              "status_enum",
+              "triggered",
+              "prompt",
+              "as_of",
+              "data_as_of",
+              "lagging_readings",
+              "sample_63",
+              "median_return_63",
+              "median_drawdown_63",
+              "control_median_return_63",
+              "control_median_drawdown_63",
+              "invalidation_conditions"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "key": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "triggered",
+                  "not_triggered",
+                  "data_incomplete"
+                ]
+              },
+              "status_enum": {
+                "$ref": "#/$defs/EventPromptStatusEnum"
+              },
+              "triggered": {
+                "type": "boolean"
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "as_of": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "data_as_of": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lagging_readings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "sample_63": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "median_return_63": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "median_drawdown_63": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "control_median_return_63": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "control_median_drawdown_63": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "invalidation_conditions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "title",
+              "cards"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "cards": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "label",
+                    "note",
+                    "risk_off",
+                    "unit",
+                    "value",
+                    "as_of",
+                    "change_mode",
+                    "cadence",
+                    "change_1d",
+                    "change_1w",
+                    "change_1m",
+                    "state",
+                    "state_enum",
+                    "state_since",
+                    "trend"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "risk_off": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "up",
+                        "down",
+                        null
+                      ]
+                    },
+                    "unit": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "%",
+                        "pp"
+                      ]
+                    },
+                    "value": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "as_of": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "change_mode": {
+                      "type": "string",
+                      "enum": [
+                        "pct",
+                        "diff"
+                      ]
+                    },
+                    "cadence": {
+                      "type": "string",
+                      "enum": [
+                        "daily",
+                        "weekly"
+                      ]
+                    },
+                    "change_1d": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "change_1w": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "change_1m": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "state": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "normal",
+                        "alert",
+                        "high",
+                        "unknown",
+                        null
+                      ]
+                    },
+                    "state_enum": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/RiskStateEnum"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "state_since": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "trend": {
+                      "type": "object",
+                      "required": [
+                        "label",
+                        "trend_enum",
+                        "vs_ma50",
+                        "vs_ma200",
+                        "drawdown"
+                      ],
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "trend_enum": {
+                          "$ref": "#/$defs/MarketTrendEnum"
+                        },
+                        "vs_ma50": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "vs_ma200": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "drawdown": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "sectors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "symbol",
+              "label",
+              "change_1w",
+              "change_1m"
+            ],
+            "properties": {
+              "symbol": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "change_1w": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1m": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "positioning": {
+          "type": "object",
+          "required": [
+            "note",
+            "rows"
+          ],
+          "properties": {
+            "note": {
+              "type": "string"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "symbol",
+                  "label",
+                  "net",
+                  "percentile",
+                  "crowd",
+                  "crowd_enum",
+                  "as_of"
+                ],
+                "properties": {
+                  "symbol": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "net": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "percentile": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "crowd": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "crowd_enum": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/PositioningCrowdEnum"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "as_of": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "CodedLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "EventPromptStatusEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "triggered",
+            "not_triggered",
+            "data_incomplete"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "event_prompt_status",
+      "x-enum-entries": [
+        {
+          "code": "triggered",
+          "label": "已触发"
+        },
+        {
+          "code": "not_triggered",
+          "label": "未触发"
+        },
+        {
+          "code": "data_incomplete",
+          "label": "数据未齐"
+        }
+      ]
+    },
+    "FundingStateEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "ample",
+            "tightening",
+            "stressed",
+            "unknown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "funding_state",
+      "x-enum-entries": [
+        {
+          "code": "ample",
+          "label": "充裕"
+        },
+        {
+          "code": "tightening",
+          "label": "边际收紧"
+        },
+        {
+          "code": "stressed",
+          "label": "承压"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ]
+    },
+    "MarketAppetiteEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "steady",
+            "weakening",
+            "declining",
+            "unknown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "market_appetite",
+      "x-enum-entries": [
+        {
+          "code": "steady",
+          "label": "稳定"
+        },
+        {
+          "code": "weakening",
+          "label": "转弱"
+        },
+        {
+          "code": "declining",
+          "label": "下降"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ]
+    },
+    "MarketConcentrationEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "mega_cap_concentrated",
+            "broadening_equal_weight",
+            "balanced",
+            "unknown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "market_concentration",
+      "x-enum-entries": [
+        {
+          "code": "mega_cap_concentrated",
+          "label": "集中在权重股"
+        },
+        {
+          "code": "broadening_equal_weight",
+          "label": "扩散到等权"
+        },
+        {
+          "code": "balanced",
+          "label": "无明显集中"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ]
+    },
+    "MarketSentimentEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "calm",
+            "alert",
+            "tight",
+            "unknown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "market_sentiment",
+      "x-enum-entries": [
+        {
+          "code": "calm",
+          "label": "平稳"
+        },
+        {
+          "code": "alert",
+          "label": "偏警戒"
+        },
+        {
+          "code": "tight",
+          "label": "偏紧"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ]
+    },
+    "MarketStanceEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "active",
+            "defensive"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "market_stance",
+      "x-enum-entries": [
+        {
+          "code": "active",
+          "label": "可以主动做"
+        },
+        {
+          "code": "defensive",
+          "label": "保持保守"
+        }
+      ]
+    },
+    "MarketTrendEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "uptrend",
+            "downtrend",
+            "sideways",
+            "insufficient_history",
+            "not_applicable"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "market_trend",
+      "x-enum-entries": [
+        {
+          "code": "uptrend",
+          "label": "上升"
+        },
+        {
+          "code": "downtrend",
+          "label": "下降"
+        },
+        {
+          "code": "sideways",
+          "label": "震荡"
+        },
+        {
+          "code": "insufficient_history",
+          "label": "历史不足"
+        },
+        {
+          "code": "not_applicable",
+          "label": "—"
+        }
+      ]
+    },
+    "PositioningCrowdEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "crowded_long",
+            "crowded_short"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "positioning_crowd",
+      "x-enum-entries": [
+        {
+          "code": "crowded_long",
+          "label": "多头拥挤"
+        },
+        {
+          "code": "crowded_short",
+          "label": "空头拥挤"
+        }
+      ]
+    },
+    "RiskConclusionEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "calm",
+            "vol_shock",
+            "trend_weak",
+            "correction",
+            "credit_stress",
+            "risk_off",
+            "unknown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "risk_conclusion",
+      "x-enum-entries": [
+        {
+          "code": "calm",
+          "label": "顺势"
+        },
+        {
+          "code": "vol_shock",
+          "label": "情绪性波动"
+        },
+        {
+          "code": "trend_weak",
+          "label": "趋势转弱"
+        },
+        {
+          "code": "correction",
+          "label": "调整进行中"
+        },
+        {
+          "code": "credit_stress",
+          "label": "信用压力"
+        },
+        {
+          "code": "risk_off",
+          "label": "全面避险"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ]
+    },
+    "RiskStateEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "alert",
+            "high",
+            "unknown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "risk_state",
+      "x-enum-entries": [
+        {
+          "code": "normal",
+          "label": "正常"
+        },
+        {
+          "code": "alert",
+          "label": "警戒"
+        },
+        {
+          "code": "high",
+          "label": "高"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ]
+    }
+  }
+}

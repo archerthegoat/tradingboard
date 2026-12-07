@@ -1,0 +1,40 @@
+{
+  "schema_version": "tb.holdings/1",
+  "envelope_version": "1.0",
+  "stability": "stable",
+  "command": "snapshot holdings",
+  "as_of": "2025-09-17",
+  "generated_at": "2026-11-06T15:00:00+00:00",
+  "data": {
+    "contains_personal_weights": false,
+    "etf_count": 1,
+    "etfs": [
+      {
+        "etf": "ETF_BROAD",
+        "as_of": "2025-09-17",
+        "fetched_at": "2026-11-06T15:00:00+00:00",
+        "constituent_count": 2,
+        "weight_sum_pct": 100.0,
+        "is_top_holdings_snapshot": false,
+        "coverage_note": "公开成分权重汇总达到 95% 以上",
+        "holdings": [
+          {
+            "asset": "STOCK_ALPHA",
+            "name": "Synth Alpha",
+            "weight": 60.0
+          },
+          {
+            "asset": "STOCK_BETA",
+            "name": "Synth Beta",
+            "weight": 40.0
+          }
+        ],
+        "coverage_status_enum": {
+          "code": "full_holdings",
+          "label": "完整成分"
+        }
+      }
+    ]
+  },
+  "warnings": []
+}

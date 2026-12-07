@@ -1,0 +1,418 @@
+import os
+import sqlite3
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+
+SCHEMA = Path(__file__).with_name("schema.sql")
+DEFAULT_PATH = Path(__file__).resolve().parents[2] / "data" / "tradingboard.sqlite"
+# Applied in order on top of schema.sql; PRAGMA user_version records how many have run.
+MIGRATIONS = [
+    "ALTER TABLE instruments ADD COLUMN full_history_at TEXT;",
+    # Two lists (index / watch) with a holding flag replace the four sections; XL leaves the list.
+    """
+    CREATE TABLE watchlist_new (
+        symbol TEXT PRIMARY KEY REFERENCES instruments (symbol),
+        list TEXT NOT NULL CHECK (list IN ('index', 'watch')),
+        holding INTEGER NOT NULL DEFAULT 0,
+        starred INTEGER NOT NULL DEFAULT 0,
+        added_at TEXT NOT NULL
+    );
+    INSERT INTO watchlist_new (symbol, list, holding, starred, added_at)
+        SELECT symbol, CASE section WHEN 'index' THEN 'index' ELSE 'watch' END,
+               section = 'holding', starred, added_at
+        FROM watchlist WHERE section != 'sector' ORDER BY rowid;
+    DROP TABLE watchlist;
+    ALTER TABLE watchlist_new RENAME TO watchlist;
+    """,
+    # Futures and rates for the market dashboard; FRED observations.
+    """
+    CREATE TABLE instruments_new (
+        symbol TEXT PRIMARY KEY,
+        name TEXT,
+        kind TEXT NOT NULL CHECK (kind IN ('stock', 'etf', 'index', 'future', 'rate')),
+        full_history_at TEXT
+    );
+    INSERT INTO instruments_new (symbol, name, kind, full_history_at)
+        SELECT symbol, name, kind, full_history_at FROM instruments;
+    DROP TABLE instruments;
+    ALTER TABLE instruments_new RENAME TO instruments;
+    CREATE TABLE series_points (
+        series TEXT NOT NULL,
+        date TEXT NOT NULL,
+        value REAL NOT NULL,
+        source TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (series, date)
+    );
+    """,
+    # Currency pairs (USDJPY) for the market dashboard.
+    """
+    CREATE TABLE instruments_new (
+        symbol TEXT PRIMARY KEY,
+        name TEXT,
+        kind TEXT NOT NULL CHECK (kind IN ('stock', 'etf', 'index', 'future', 'rate', 'fx')),
+        full_history_at TEXT
+    );
+    INSERT INTO instruments_new (symbol, name, kind, full_history_at)
+        SELECT symbol, name, kind, full_history_at FROM instruments;
+    DROP TABLE instruments;
+    ALTER TABLE instruments_new RENAME TO instruments;
+    """,
+    # Sector page: ETF top holdings (latest snapshot), Longbridge capital distribution per session.
+    """
+    CREATE TABLE etf_holdings (
+        etf TEXT NOT NULL,
+        asset TEXT NOT NULL,
+        name TEXT,
+        weight REAL NOT NULL,
+        as_of TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (etf, asset)
+    );
+    CREATE TABLE flow_snapshots (
+        symbol TEXT NOT NULL,
+        date TEXT NOT NULL,
+        large_in REAL NOT NULL,
+        large_out REAL NOT NULL,
+        medium_in REAL NOT NULL,
+        medium_out REAL NOT NULL,
+        small_in REAL NOT NULL,
+        small_out REAL NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, date)
+    );
+    """,
+    # Valuation: raw FMP fundamentals per symbol and kind (latest snapshot).
+    """
+    CREATE TABLE fundamentals (
+        symbol TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, kind)
+    );
+    """,
+    # Event-study runs. A new rule version is a new row; daily refresh does not write here.
+    """
+    CREATE TABLE backtest_runs (
+        id INTEGER PRIMARY KEY,
+        rule TEXT NOT NULL,
+        version TEXT NOT NULL,
+        params TEXT NOT NULL,
+        universe TEXT NOT NULL,
+        passed INTEGER NOT NULL,
+        summary TEXT NOT NULL,
+        samples TEXT NOT NULL,
+        ran_at TEXT NOT NULL
+    );
+    """,
+    # Saved and draft structure analyses. Status is recomputed from later bars.
+    """
+    CREATE TABLE analyses (
+        id INTEGER PRIMARY KEY,
+        subject TEXT NOT NULL,
+        as_of TEXT,
+        model TEXT NOT NULL,
+        prompt_version TEXT NOT NULL,
+        result TEXT NOT NULL,
+        raw TEXT NOT NULL,
+        checks TEXT NOT NULL,
+        tokens INTEGER,
+        status TEXT,
+        status_date TEXT,
+        saved_at TEXT,
+        created_at TEXT NOT NULL
+    );
+    """,
+    # Futures crowding, quarterly 13F totals and insider prints. A failed fetch leaves the old rows.
+    """
+    CREATE TABLE cot_snapshots (
+        symbol TEXT NOT NULL,
+        date TEXT NOT NULL,
+        long_qty REAL NOT NULL,
+        short_qty REAL NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, date)
+    );
+    CREATE TABLE holder_snapshots (
+        symbol TEXT NOT NULL,
+        quarter TEXT NOT NULL,
+        shares REAL NOT NULL,
+        holders INTEGER NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, quarter)
+    );
+    CREATE TABLE insider_prints (
+        symbol TEXT NOT NULL,
+        date TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        shares REAL NOT NULL,
+        price REAL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, date, name, kind, shares)
+    );
+    """,
+    # One valuation snapshot per rebuild. Daily prices do not overwrite the band.
+    """
+    CREATE TABLE valuation_snapshots (
+        id INTEGER PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        version TEXT NOT NULL,
+        reported_date TEXT,
+        payload TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    """,
+    # Upcoming earnings for the holdings page. A failed fetch leaves the previous rows.
+    """
+    CREATE TABLE earnings_calendar (
+        symbol TEXT NOT NULL,
+        report_date TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, report_date)
+    );
+    """,
+    # Historical consensus estimate snapshots for 30/90-day EPS revision direction (TB-P3).
+    """
+    CREATE TABLE IF NOT EXISTS estimate_snapshots (
+        symbol TEXT NOT NULL,
+        fiscal_year_end TEXT NOT NULL,
+        snapshot_date TEXT NOT NULL,
+        eps_avg REAL,
+        revenue_avg REAL,
+        num_analysts_eps INTEGER,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, fiscal_year_end, snapshot_date)
+    );
+    """,
+    # Declarative macro/micro event definitions & backtest reports (TB-P4).
+    """
+    CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY,
+        key TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('draft', 'backtested', 'published', 'unpublished')),
+        definition TEXT NOT NULL,
+        report TEXT,
+        updated_at TEXT NOT NULL,
+        UNIQUE (key, version)
+    );
+    """,
+    # Explicit monotonic generation counter for reliable screen cache invalidation (v2.4.1).
+    """
+    CREATE TABLE IF NOT EXISTS meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO meta (key, value) VALUES ('generation', '1');
+    """,
+    # Per-dataset freshness SLA ledger and Longbridge rolling symbol budget (v2.4.2a).
+    """
+    CREATE TABLE IF NOT EXISTS dataset_freshness (
+        dataset_key TEXT PRIMARY KEY,
+        dataset_group TEXT NOT NULL CHECK (
+            dataset_group IN ('bars', 'macro', 'iv', 'positioning', 'fundamentals')
+        ),
+        source TEXT NOT NULL,
+        as_of TEXT,
+        sla_sessions INTEGER NOT NULL DEFAULT 1,
+        state TEXT NOT NULL CHECK (state IN ('ok', 'stale', 'quarantined', 'missing')),
+        last_error TEXT,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS longbridge_symbol_budget (
+        symbol TEXT PRIMARY KEY,
+        last_used_date TEXT NOT NULL
+    );
+    """,
+    # Normalized point-in-time SEC EDGAR facts, submissions tracker, and unofficial
+    # calendar/estimates provenance columns (v2.4.2b).
+    """
+    CREATE TABLE IF NOT EXISTS financial_facts (
+        symbol TEXT NOT NULL,
+        cik TEXT NOT NULL,
+        taxonomy TEXT NOT NULL DEFAULT 'us-gaap',
+        concept TEXT NOT NULL,
+        start_date TEXT NOT NULL DEFAULT '',
+        end_date TEXT NOT NULL,
+        value REAL NOT NULL,
+        unit TEXT NOT NULL,
+        form TEXT NOT NULL,
+        accn TEXT NOT NULL,
+        filed TEXT NOT NULL,
+        PRIMARY KEY (symbol, taxonomy, concept, start_date, end_date, unit, accn)
+    );
+    CREATE INDEX IF NOT EXISTS idx_financial_facts_symbol_filed
+        ON financial_facts (symbol, filed);
+    CREATE TABLE IF NOT EXISTS edgar_submissions (
+        symbol TEXT PRIMARY KEY,
+        cik TEXT NOT NULL,
+        entity_name TEXT,
+        sic TEXT,
+        sic_description TEXT,
+        latest_form TEXT,
+        latest_accn TEXT,
+        latest_filed TEXT,
+        is_ifrs_20f INTEGER NOT NULL DEFAULT 0,
+        checked_at TEXT NOT NULL,
+        facts_synced_accn TEXT,
+        facts_synced_at TEXT
+    );
+    ALTER TABLE estimate_snapshots ADD COLUMN source TEXT NOT NULL DEFAULT 'fmp';
+    ALTER TABLE earnings_calendar ADD COLUMN timing TEXT;
+    ALTER TABLE earnings_calendar ADD COLUMN status TEXT;
+    ALTER TABLE earnings_calendar ADD COLUMN source TEXT NOT NULL DEFAULT 'fmp';
+    """,
+    # Published Valuation Research Dossiers (dossier/1) with append-only versioning (v2.5-3a).
+    """
+    CREATE TABLE IF NOT EXISTS valuation_dossiers (
+        id INTEGER PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('active', 'superseded', 'archived')),
+        schema_version TEXT NOT NULL,
+        content_json TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        source_label TEXT NOT NULL,
+        research_as_of TEXT NOT NULL,
+        published_at TEXT NOT NULL,
+        price_at_publish REAL,
+        price_as_of_at_publish TEXT,
+        UNIQUE (symbol, version)
+    );
+    CREATE INDEX IF NOT EXISTS idx_valuation_dossiers_symbol_status
+        ON valuation_dossiers (symbol, status);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_valuation_dossiers_one_active
+        ON valuation_dossiers (symbol) WHERE status = 'active';
+    """,
+]
+
+_INIT_LOCK = threading.Lock()
+_INITIALIZED_FILES: set[tuple[str, int, int]] = set()
+READ_CACHE_KIB = -131072  # 128 MiB SQLite page cache
+READ_MMAP_BYTES = 536870912  # 512 MiB memory-mapped I/O
+BUSY_TIMEOUT_MS = 5000
+
+
+def db_path() -> Path:
+    return Path(os.environ.get("TRADINGBOARD_DB", DEFAULT_PATH))
+
+
+def _file_identity(path: Path) -> tuple[str, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return str(path), st.st_dev, st.st_ino
+
+
+def _apply_pragmas(conn: sqlite3.Connection, *, readonly: bool, memory: bool) -> None:
+    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    if not memory:
+        conn.execute(f"PRAGMA cache_size = {READ_CACHE_KIB}")
+        conn.execute(f"PRAGMA mmap_size = {READ_MMAP_BYTES}")
+    else:
+        pass
+    if readonly:
+        conn.execute("PRAGMA query_only = ON")
+    else:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
+def _ensure_schema(conn: sqlite3.Connection, *, memory: bool) -> None:
+    if not memory:
+        # Readers (the page) keep working while the daily refresh writes.
+        conn.execute("PRAGMA journal_mode = WAL")
+    else:
+        pass
+    conn.executescript(SCHEMA.read_text())
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    # Foreign keys stay off while migrations rebuild referenced tables (SQLite's documented way).
+    for i, script in enumerate(MIGRATIONS[version:], start=version + 1):
+        conn.executescript(f"BEGIN; {script} PRAGMA user_version = {i}; COMMIT;")
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.commit()
+
+
+def init_db(path: Path | str | None = None) -> Path | None:
+    """Initialize schema and migrations once per file inode without writing if already current."""
+    target = str(path if path is not None else db_path())
+    if target == ":memory:":
+        return None
+    else:
+        pass
+    resolved = Path(target).resolve()
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    with _INIT_LOCK:
+        ident = _file_identity(resolved)
+        if ident is not None and ident in _INITIALIZED_FILES:
+            return resolved
+        else:
+            pass
+        existed = resolved.is_file() and resolved.stat().st_size > 0
+        conn = sqlite3.connect(str(resolved), check_same_thread=False)
+        try:
+            conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+            version = conn.execute("PRAGMA user_version").fetchone()[0] if existed else 0
+            if not existed or version < len(MIGRATIONS):
+                _ensure_schema(conn, memory=False)
+            else:
+                pass
+        finally:
+            conn.close()
+        new_ident = _file_identity(resolved)
+        if new_ident is not None:
+            _INITIALIZED_FILES.add(new_ident)
+        else:
+            pass
+    return resolved
+
+
+def reset_init_cache() -> None:
+    """Clear the per-inode initialization cache (primarily for tests)."""
+    with _INIT_LOCK:
+        _INITIALIZED_FILES.clear()
+
+
+def connect(path: Path | str | None = None, *, readonly: bool = False) -> sqlite3.Connection:
+    target = str(path if path is not None else db_path())
+    if target == ":memory:":
+        conn = sqlite3.connect(target, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        _ensure_schema(conn, memory=True)
+        _apply_pragmas(conn, readonly=readonly, memory=True)
+        return conn
+    else:
+        pass
+    resolved = Path(target).resolve()
+    ident = _file_identity(resolved)
+    if ident is None or ident not in _INITIALIZED_FILES:
+        init_db(resolved)
+    else:
+        pass
+    # Each request owns its connection and uses it sequentially, possibly on another pool thread.
+    conn = sqlite3.connect(str(resolved), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    _apply_pragmas(conn, readonly=readonly, memory=False)
+    return conn
+
+
+def get_conn() -> Iterator[sqlite3.Connection]:
+    """FastAPI write dependency: one read-write connection per mutating request."""
+    conn = connect(readonly=False)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def get_read_conn() -> Iterator[sqlite3.Connection]:
+    """FastAPI read-only dependency: enforces PRAGMA query_only = ON with fast read pragmas."""
+    conn = connect(readonly=True)
+    try:
+        yield conn
+    finally:
+        conn.close()

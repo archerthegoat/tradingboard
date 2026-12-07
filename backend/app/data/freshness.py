@@ -1,0 +1,662 @@
+"""Per-dataset freshness SLA evaluator, quarantine ledger, and FRED rate cross-check.
+
+Matches the `/api/status` `freshness` contract (`expected_session`, fixed 5 `groups`,
+and `stale[]` listing only out-of-SLA, quarantined, or missing items).
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Literal
+
+import httpx
+
+from app.data import cboe, cftc, fred, holdings_free, store, yahoo
+from app.domain.bars import NEW_YORK, is_session_complete
+from app.domain.calendar import (
+    expected_obs_date,
+    is_nyse_trading_day,
+    nyse_holidays,
+)
+from app.domain.calendar import (
+    previous_trading_day as _previous_trading_day,
+)
+from app.universe import BASKET_MEMBERS, INDEX, TRACKED
+
+SPX_MEMBERS = Path(__file__).resolve().parent / "spx_members.json"
+
+GroupKey = Literal["bars", "macro", "iv", "positioning", "fundamentals"]
+ItemState = Literal["ok", "stale", "quarantined", "missing"]
+GroupState = Literal["ok", "late"]
+
+GROUP_LABELS: dict[GroupKey, str] = {
+    "bars": "日线",
+    "macro": "宏观",
+    "iv": "期权IV",
+    "positioning": "持仓",
+    "fundamentals": "财报",
+}
+
+SLA_BARS_DAILY = 1
+SLA_FRED_DAILY = 2
+SLA_FRED_WEEKLY = 7
+SLA_CBOE_IV = 1
+SLA_CFTC_WEEKLY = 8
+SLA_HOLDINGS_WEEKLY = 10
+SLA_FUNDAMENTALS_EDGAR = 1
+# Legacy FMP or pre-EDGAR fundamentals stay informational so unconfigured SEC doesn't fail EOD.
+SLA_FUNDAMENTALS_LEGACY = 100
+
+RATE_BASIS_ALERT_BP = 15.0
+RATE_CROSSCHECK_FRED: dict[str, str] = {
+    "US3M": "DGS3MO",
+    "US10Y": "DGS10",
+    "US30Y": "DGS30",
+}
+
+FRED_WEEKLY_KEYS = fred.WEEKLY_KEYS
+
+
+def _nyse_holidays(year: int) -> frozenset[date]:
+    return nyse_holidays(year)
+
+
+FRED_DISCONTINUED_KEYS = fred.DISCONTINUED_KEYS
+CORE_BAR_SYMBOLS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        [sym for sym, _, _ in INDEX]
+        + [sym for sym, _, _ in TRACKED if sym not in yahoo.MACRO_BAR_SYMBOLS]
+    )
+)
+MACRO_BAR_LIST: tuple[str, ...] = tuple(
+    sym for sym, _, _ in TRACKED if sym in yahoo.MACRO_BAR_SYMBOLS
+)
+
+
+@dataclass(frozen=True)
+class FreshnessGroup:
+    key: GroupKey
+    label: str
+    fresh: int
+    total: int
+    state: GroupState
+
+
+@dataclass(frozen=True)
+class FreshnessItem:
+    key: str
+    group: GroupKey
+    as_of: str | None
+    lag_sessions: int | None
+    sla_sessions: int
+    state: ItemState
+    source: str
+    last_error: str | None
+
+
+@dataclass(frozen=True)
+class FreshnessSnapshot:
+    expected_session: str | None
+    groups: list[FreshnessGroup]
+    stale: list[FreshnessItem]
+    all_items: list[FreshnessItem]
+    includes_spx: bool = True
+
+
+def _active_spx_universe() -> frozenset[str]:
+    """Return active SPX constituents plus custom basket members (excludes retired tickers)."""
+    members: set[str] = {
+        member for group_members in BASKET_MEMBERS.values() for member in group_members
+    }
+    if SPX_MEMBERS.is_file():
+        loaded = json.loads(SPX_MEMBERS.read_text())
+        for raw in loaded:
+            if isinstance(raw, str) and raw.strip():
+                members.add(raw.strip().upper())
+            else:
+                pass
+    else:
+        pass
+    return frozenset(members)
+
+
+def sla_for_bar_symbol(symbol: str, source: str | None) -> int:
+    """Return expected SLA in NYSE trading sessions for a `daily_bars` symbol and source."""
+    upper = symbol.strip().upper()
+    if source == "fred" and upper in fred.MACRO_BAR_SERIES:
+        if upper in fred.MACRO_BAR_WEEKLY_SYMBOLS:
+            return SLA_FRED_WEEKLY
+        else:
+            return SLA_FRED_DAILY
+    else:
+        return SLA_BARS_DAILY
+
+
+def check_rate_basis_divergence(
+    yahoo_rate: float | None, fred_rate: float | None, *, max_bp: float = RATE_BASIS_ALERT_BP
+) -> float | None:
+    """Return divergence in basis points when Yahoo yield differs from FRED DGS by > `max_bp`."""
+    if yahoo_rate is None or fred_rate is None:
+        return None
+    else:
+        pass
+    diff_bp = abs(yahoo_rate - fred_rate) * 100.0
+    if diff_bp > max_bp:
+        return round(diff_bp, 2)
+    else:
+        return None
+
+
+def latest_us_session(now: datetime) -> str:
+    """Latest completed regular NYSE session date (`YYYY-MM-DD`) as of `now`."""
+    ny_today = now.astimezone(NEW_YORK).date()
+    candidate = _previous_trading_day(ny_today)
+    if is_session_complete(candidate.isoformat(), now):
+        return candidate.isoformat()
+    else:
+        return _previous_trading_day(candidate - timedelta(days=1)).isoformat()
+
+
+def _calendar_session_lag(older_iso: str, expected_iso: str) -> int:
+    older = date.fromisoformat(older_iso)
+    expected = date.fromisoformat(expected_iso)
+    if older >= expected:
+        return 0
+    else:
+        pass
+    count = 0
+    cur = older + timedelta(days=1)
+    while cur <= expected:
+        if is_nyse_trading_day(cur):
+            count += 1
+        else:
+            pass
+        cur += timedelta(days=1)
+    return count
+
+
+def compute_session_lag(
+    as_of: str | None, expected_session: str | None, spy_sessions: list[str]
+) -> int | None:
+    """Count completed NYSE trading sessions strictly between `as_of` and `expected_session`."""
+    _ = spy_sessions
+    if as_of is None or expected_session is None:
+        return None
+    else:
+        pass
+    if as_of >= expected_session:
+        return 0
+    else:
+        return _calendar_session_lag(as_of, expected_session)
+
+
+def _expected_session(spy_sessions: list[str], now: datetime) -> str:
+    calendar_expected = latest_us_session(now)
+    if spy_sessions and spy_sessions[-1] > calendar_expected:
+        return spy_sessions[-1]
+    else:
+        return calendar_expected
+
+
+def _classify_item(
+    *,
+    key: str,
+    group: GroupKey,
+    as_of: str | None,
+    source: str,
+    sla_sessions: int,
+    expected: str,
+    spy_sessions: list[str],
+    recorded: dict[str, dict[str, object]],
+    keep_error_at_zero_lag: bool = False,
+    within_expected_release: bool = False,
+) -> FreshnessItem:
+    rec = recorded.get(key)
+    rec_state = str(rec["state"]) if rec and rec.get("state") else None
+    rec_err = str(rec["last_error"]) if rec and rec.get("last_error") else None
+    rec_source = str(rec["source"]) if rec and rec.get("source") else source
+
+    lag = compute_session_lag(as_of, expected, spy_sessions)
+    if rec_state == "quarantined":
+        return FreshnessItem(
+            key=key,
+            group=group,
+            as_of=as_of,
+            lag_sessions=lag,
+            sla_sessions=sla_sessions,
+            state="quarantined",
+            source=rec_source,
+            last_error=rec_err,
+        )
+    elif as_of is None:
+        return FreshnessItem(
+            key=key,
+            group=group,
+            as_of=None,
+            lag_sessions=None,
+            sla_sessions=sla_sessions,
+            state="missing",
+            source=rec_source,
+            last_error=rec_err,
+        )
+    else:
+        assert lag is not None
+        if lag > sla_sessions and not within_expected_release:
+            return FreshnessItem(
+                key=key,
+                group=group,
+                as_of=as_of,
+                lag_sessions=lag,
+                sla_sessions=sla_sessions,
+                state="stale",
+                source=source,
+                last_error=rec_err,
+            )
+        else:
+            return FreshnessItem(
+                key=key,
+                group=group,
+                as_of=as_of,
+                lag_sessions=lag,
+                sla_sessions=sla_sessions,
+                state="ok",
+                source=source,
+                last_error=rec_err if (lag > 0 or keep_error_at_zero_lag) else None,
+            )
+
+
+def evaluate_freshness(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    include_spx: bool = True,
+) -> FreshnessSnapshot:
+    """Evaluate freshness across all 5 canonical groups using actual DB contents and ledger."""
+    spy_bars = store.get_bars(conn, "SPY")
+    spy_sessions = [b.date for b in spy_bars if is_session_complete(b.date, now)]
+    expected = _expected_session(spy_sessions, now)
+    recorded = store.list_freshness(conn)
+
+    # 1. Daily bars (core tracked equities/ETFs/indices + watchlist + stored SPX symbols).
+    bar_symbols: list[str] = list(CORE_BAR_SYMBOLS)
+    for row in store.watchlist_rows(conn):
+        sym = str(row["symbol"])
+        if sym not in yahoo.MACRO_BAR_SYMBOLS and sym not in bar_symbols:
+            bar_symbols.append(sym)
+        else:
+            pass
+    if include_spx:
+        active_spx = _active_spx_universe()
+        stored_stock_rows = conn.execute(
+            "SELECT DISTINCT symbol FROM daily_bars WHERE source != 'basket'"
+        ).fetchall()
+        seen_bars = set(bar_symbols)
+        for row in stored_stock_rows:
+            sym = str(row[0])
+            if sym in active_spx and sym not in yahoo.MACRO_BAR_SYMBOLS and sym not in seen_bars:
+                bar_symbols.append(sym)
+                seen_bars.add(sym)
+            else:
+                pass
+    else:
+        pass
+
+    bar_meta = store.bars_as_of_map(conn, bar_symbols)
+    macro_bar_meta = store.bars_as_of_map(conn, list(MACRO_BAR_LIST))
+    fred_meta = store.series_as_of_map(conn, list(fred.SERIES))
+    cboe_meta = store.series_as_of_map(conn, list(cboe.SERIES))
+    cot_meta = store.cot_as_of_map(conn)
+    holdings_meta = store.etf_holdings_as_of_map(conn, list(holdings_free.SUPPORTED_ETFS))
+    watch_stocks = store.watchlist_stocks(conn)
+    fund_meta = store.fundamentals_as_of_map(conn, watch_stocks)
+    edgar_subs = store.list_edgar_submissions(conn, watch_stocks)
+    edgar_filed = store.financial_facts_max_filed_map(conn, watch_stocks)
+
+    items: list[FreshnessItem] = []
+
+    for sym in bar_symbols:
+        as_of, src = bar_meta.get(sym, (None, None))
+        items.append(
+            _classify_item(
+                key=sym,
+                group="bars",
+                as_of=as_of,
+                source=src or "yahoo",
+                sla_sessions=SLA_BARS_DAILY,
+                expected=expected,
+                spy_sessions=spy_sessions,
+                recorded=recorded,
+            )
+        )
+
+    for sym in MACRO_BAR_LIST:
+        as_of, src = macro_bar_meta.get(sym, (None, None))
+        items.append(
+            _classify_item(
+                key=sym,
+                group="macro",
+                as_of=as_of,
+                source=src or "yahoo",
+                sla_sessions=sla_for_bar_symbol(sym, src),
+                expected=expected,
+                spy_sessions=spy_sessions,
+                recorded=recorded,
+            )
+        )
+
+    for key in fred.SERIES:
+        spec = fred.SPECS[key]
+        as_of, src = fred_meta.get(key, (None, None))
+        if spec.discontinued_after is not None:
+            if as_of is not None and as_of >= spec.discontinued_after:
+                items.append(
+                    FreshnessItem(
+                        key=key,
+                        group="macro",
+                        as_of=as_of,
+                        lag_sessions=0,
+                        sla_sessions=SLA_FRED_DAILY,
+                        state="ok",
+                        source=src or "fred",
+                        last_error=None,
+                    )
+                )
+            else:
+                items.append(
+                    _classify_item(
+                        key=key,
+                        group="macro",
+                        as_of=None,
+                        source=src or "fred",
+                        sla_sessions=SLA_FRED_DAILY,
+                        expected=expected,
+                        spy_sessions=spy_sessions,
+                        recorded=recorded,
+                    )
+                )
+            continue
+        else:
+            pass
+        if key in FRED_WEEKLY_KEYS:
+            sla = SLA_FRED_WEEKLY
+            exp_obs = expected_obs_date(expected, spec.avail_rule)
+            within_release = as_of is not None and as_of >= exp_obs
+        elif src == "cnbc":
+            sla = SLA_BARS_DAILY
+            within_release = False
+        else:
+            sla = SLA_FRED_DAILY
+            exp_obs = expected_obs_date(expected, spec.avail_rule)
+            within_release = as_of is not None and as_of >= exp_obs
+        items.append(
+            _classify_item(
+                key=key,
+                group="macro",
+                as_of=as_of,
+                source=src or "fred",
+                sla_sessions=sla,
+                expected=expected,
+                spy_sessions=spy_sessions,
+                recorded=recorded,
+                within_expected_release=within_release,
+            )
+        )
+
+    for key in cboe.SERIES:
+        as_of, src = cboe_meta.get(key, (None, None))
+        items.append(
+            _classify_item(
+                key=key,
+                group="iv",
+                as_of=as_of,
+                source=src or "cboe",
+                sla_sessions=SLA_CBOE_IV,
+                expected=expected,
+                spy_sessions=spy_sessions,
+                recorded=recorded,
+            )
+        )
+
+    for contract in cftc.CONTRACTS:
+        as_of = cot_meta.get(contract)
+        items.append(
+            _classify_item(
+                key=f"COT_{contract}",
+                group="positioning",
+                as_of=as_of,
+                source="cftc",
+                sla_sessions=SLA_CFTC_WEEKLY,
+                expected=expected,
+                spy_sessions=spy_sessions,
+                recorded=recorded,
+            )
+        )
+
+    for etf in holdings_free.SUPPORTED_ETFS:
+        h_key = f"HOLDINGS_{etf}"
+        if etf not in holdings_meta and h_key not in recorded:
+            continue
+        else:
+            pass
+        items.append(
+            _classify_item(
+                key=h_key,
+                group="positioning",
+                as_of=holdings_meta.get(etf),
+                source=holdings_free.issuer_source(etf) or "issuer",
+                sla_sessions=SLA_HOLDINGS_WEEKLY,
+                expected=expected,
+                spy_sessions=spy_sessions,
+                recorded=recorded,
+            )
+        )
+
+    for sym in watch_stocks:
+        unsynced_edgar = False
+        if sym in edgar_subs:
+            sub = edgar_subs[sym]
+            checked_day = str(sub["checked_at"])[:10] if sub.get("checked_at") else None
+            if sub.get("is_ifrs_20f"):
+                f_as_of = checked_day
+                f_src = "edgar"
+                f_sla = SLA_FUNDAMENTALS_LEGACY
+            elif sub.get("latest_accn") and sub.get("facts_synced_accn") != sub.get("latest_accn"):
+                f_as_of = str(sub["latest_filed"])[:10] if sub.get("latest_filed") else None
+                f_src = "edgar"
+                f_sla = SLA_FUNDAMENTALS_EDGAR
+                unsynced_edgar = True
+            else:
+                f_as_of = checked_day
+                f_src = "edgar"
+                f_sla = SLA_FUNDAMENTALS_EDGAR
+        elif sym in edgar_filed:
+            f_as_of = edgar_filed[sym]
+            f_src = "edgar"
+            f_sla = SLA_FUNDAMENTALS_LEGACY
+        else:
+            f_as_of = fund_meta.get(sym)
+            f_src = "fmp"
+            f_sla = SLA_FUNDAMENTALS_LEGACY
+        items.append(
+            _classify_item(
+                key=f"FUND_{sym}",
+                group="fundamentals",
+                as_of=f_as_of,
+                source=f_src,
+                sla_sessions=f_sla,
+                expected=expected,
+                spy_sessions=spy_sessions,
+                recorded=recorded,
+                keep_error_at_zero_lag=unsynced_edgar,
+            )
+        )
+
+    groups: list[FreshnessGroup] = []
+    for gkey in ("bars", "macro", "iv", "positioning", "fundamentals"):
+        g_items = [it for it in items if it.group == gkey]
+        total = len(g_items)
+        fresh = sum(1 for it in g_items if it.state == "ok")
+        state: GroupState = "ok" if fresh == total else "late"
+        groups.append(
+            FreshnessGroup(
+                key=gkey,
+                label=GROUP_LABELS[gkey],
+                fresh=fresh,
+                total=total,
+                state=state,
+            )
+        )
+
+    stale = [it for it in items if it.state != "ok"]
+    return FreshnessSnapshot(
+        expected_session=expected,
+        groups=groups,
+        stale=stale,
+        all_items=items,
+        includes_spx=include_spx,
+    )
+
+
+def has_sla_breach(
+    snapshot: FreshnessSnapshot,
+    *,
+    check_groups: tuple[GroupKey, ...] = ("bars", "macro", "iv", "positioning"),
+    exclude_keys: frozenset[str] = frozenset(),
+) -> bool:
+    """True when any dataset in `check_groups` (excluding `exclude_keys`) is out of SLA."""
+    allowed = set(check_groups)
+    return any(item.group in allowed and item.key not in exclude_keys for item in snapshot.stale)
+
+
+def persist_freshness(
+    conn: sqlite3.Connection,
+    snapshot: FreshnessSnapshot,
+    now: datetime,
+    *,
+    prune_stale_keys: bool = False,
+) -> None:
+    """Write all evaluated freshness items into `dataset_freshness` in the current transaction.
+
+    When `prune_stale_keys=True` on a full (`includes_spx=True`) snapshot, removes obsolete
+    ledger entries for retired symbols without touching historical `daily_bars`.
+    """
+    updated_at = now.isoformat(timespec="seconds")
+    for item in snapshot.all_items:
+        store.upsert_freshness(
+            conn,
+            dataset_key=item.key,
+            dataset_group=item.group,
+            source=item.source,
+            as_of=item.as_of,
+            sla_sessions=item.sla_sessions,
+            state=item.state,
+            last_error=item.last_error,
+            updated_at=updated_at,
+        )
+    if prune_stale_keys and snapshot.includes_spx:
+        store.prune_freshness_except(conn, {item.key for item in snapshot.all_items})
+    else:
+        pass
+
+
+def _group_for_key(key: str) -> GroupKey:
+    if key in yahoo.MACRO_BAR_SYMBOLS or key in fred.SERIES:
+        return "macro"
+    elif key in cboe.SERIES:
+        return "iv"
+    elif key.startswith("COT_") or key.startswith("HOLDINGS_"):
+        return "positioning"
+    elif key.startswith("FUND_"):
+        return "fundamentals"
+    else:
+        return "bars"
+
+
+def record_fetch_errors(
+    conn: sqlite3.Connection,
+    results: list,
+    now: datetime,
+) -> None:
+    """Persist fetch error messages into `dataset_freshness` without clobbering quarantines."""
+    existing = store.list_freshness(conn)
+    updated_at = now.isoformat(timespec="seconds")
+    for res in results:
+        key = str(res.symbol)
+        rec = existing.get(key)
+        if rec and rec.get("state") == "quarantined":
+            continue
+        else:
+            pass
+        if res.status == "failed" and res.message:
+            store.upsert_freshness(
+                conn,
+                dataset_key=key,
+                dataset_group=str(rec["dataset_group"]) if rec else _group_for_key(key),
+                source=str(rec["source"]) if rec and rec.get("source") else "yahoo",
+                as_of=str(rec["as_of"]) if rec and rec.get("as_of") else None,
+                sla_sessions=int(rec["sla_sessions"]) if rec else SLA_BARS_DAILY,
+                state=str(rec["state"]) if rec and rec.get("state") else "stale",
+                last_error=str(res.message),
+                updated_at=updated_at,
+            )
+        elif res.status in {"updated", "revised", "unchanged"} and rec and rec.get("last_error"):
+            store.upsert_freshness(
+                conn,
+                dataset_key=key,
+                dataset_group=str(rec["dataset_group"]),
+                source=str(rec["source"]) if rec.get("source") else "yahoo",
+                as_of=str(rec["as_of"]) if rec.get("as_of") else None,
+                sla_sessions=int(rec["sla_sessions"]),
+                state="ok",
+                last_error=None,
+                updated_at=updated_at,
+            )
+        else:
+            pass
+
+
+def cross_check_fred_rates(
+    conn: sqlite3.Connection,
+    fred_http: httpx.Client,
+    *,
+    max_bp: float = RATE_BASIS_ALERT_BP,
+) -> list[dict[str, object]]:
+    """Compare stored Yahoo yields (`US3M/US10Y/US30Y`) against FRED `DGS*` on the same date."""
+    alerts: list[dict[str, object]] = []
+    for sym, series_id in RATE_CROSSCHECK_FRED.items():
+        bars = store.get_bars(conn, sym)
+        if not bars:
+            continue
+        else:
+            pass
+        start = (date.fromisoformat(bars[-1].date) - timedelta(days=10)).isoformat()
+        try:
+            points = fred.fetch_series(fred_http, series_id, start)
+        except (httpx.HTTPError, ValueError):
+            continue
+        by_day = {b.date: b.close for b in bars[-15:]}
+        matched = [(d, by_day[d], v) for d, v in points if d in by_day]
+        if not matched:
+            continue
+        else:
+            pass
+        day, y_val, f_val = max(matched, key=lambda item: item[0])
+        div_bp = check_rate_basis_divergence(y_val, f_val, max_bp=max_bp)
+        if div_bp is not None:
+            alerts.append(
+                {
+                    "symbol": sym,
+                    "fred_series": series_id,
+                    "date": day,
+                    "yahoo_yield": y_val,
+                    "fred_yield": f_val,
+                    "divergence_bp": div_bp,
+                }
+            )
+        else:
+            pass
+    return alerts

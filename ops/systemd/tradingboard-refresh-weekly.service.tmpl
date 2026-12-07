@@ -1,0 +1,16 @@
+# Template: renders alongside tradingboard-refresh.service for Saturday 10:00 weekly refresh.
+[Unit]
+Description=TradingBoard Weekly Refresh (CFTC, Issuer ETF Holdings, SEC EDGAR Sweep)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USER__
+WorkingDirectory=__REPO__
+Environment=PATH=__PATH__
+Environment=UV_PYTHON_PREFERENCE=managed
+Environment=LONGBRIDGE_REGION=global
+Environment=TB_REFRESH_MODE=weekly
+EnvironmentFile=-__REPO__/.env
+ExecStart=/bin/bash __REPO__/ops/systemd/refresh-job.sh

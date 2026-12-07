@@ -1,0 +1,229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tradingboard:cli:tb.holdings:v1",
+  "title": "TradingBoard CLI: snapshot holdings (tb.holdings/1)",
+  "description": "公开 ETF 成分权重只读快照导出（不含任何个人持仓权重）",
+  "x-schema-version": "tb.holdings/1",
+  "x-envelope-version": "1.0",
+  "x-stability": "stable",
+  "x-command": "snapshot holdings",
+  "x-aliases": [
+    "holdings",
+    "snapshot holdings"
+  ],
+  "x-compatibility-policy": {
+    "envelope_version": "1.0",
+    "additive_changes": "allowed_in_same_major_version",
+    "breaking_changes": "require_major_version_bump",
+    "deprecation_retention_major_versions": 1,
+    "stability_levels": {
+      "stable": "Fields and enum codes are locked by golden schema fixtures; breaking changes require a major schema_version bump (/2) and 1 major version deprecation window.",
+      "experimental": "Validates against its own `tb schema <cmd>` contract, but volatile fields may evolve before promotion to stable without locking rigid payload fixtures."
+    },
+    "enum_representation": {
+      "shape": {
+        "code": "ascii_snake_case",
+        "label": "display_label"
+      },
+      "null_semantics": "Null scalar values map strictly to null (never fabricated codes).",
+      "legacy_scalars": "Retained unchanged for at least 1 major version."
+    }
+  },
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "envelope_version",
+    "stability",
+    "command",
+    "as_of",
+    "generated_at",
+    "data",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "tb.holdings/1"
+    },
+    "envelope_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "stability": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "experimental"
+      ],
+      "const": "stable"
+    },
+    "command": {
+      "type": "string",
+      "const": "snapshot holdings"
+    },
+    "as_of": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "contains_personal_weights",
+        "etf_count",
+        "etfs"
+      ],
+      "properties": {
+        "contains_personal_weights": {
+          "type": "boolean",
+          "const": false
+        },
+        "etf_count": {
+          "type": "integer"
+        },
+        "etfs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "etf",
+              "as_of",
+              "fetched_at",
+              "constituent_count",
+              "weight_sum_pct",
+              "is_top_holdings_snapshot",
+              "coverage_status_enum",
+              "coverage_note",
+              "holdings"
+            ],
+            "properties": {
+              "etf": {
+                "type": "string"
+              },
+              "as_of": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fetched_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "constituent_count": {
+                "type": "integer"
+              },
+              "weight_sum_pct": {
+                "type": "number"
+              },
+              "is_top_holdings_snapshot": {
+                "type": "boolean"
+              },
+              "coverage_status_enum": {
+                "$ref": "#/$defs/HoldingsCoverageStatusEnum"
+              },
+              "coverage_note": {
+                "type": "string"
+              },
+              "holdings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "asset",
+                    "name",
+                    "weight"
+                  ],
+                  "properties": {
+                    "asset": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "weight": {
+                      "type": "number"
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "CodedLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "HoldingsCoverageStatusEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "partial_top_holdings",
+            "full_holdings"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "holdings_coverage_status",
+      "x-enum-entries": [
+        {
+          "code": "partial_top_holdings",
+          "label": "部分前N大成分"
+        },
+        {
+          "code": "full_holdings",
+          "label": "完整成分"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run TradingBoard SLA catch-up refresh (Tue-Sat 08:15 & 13:15 Asia/Shanghai)
+
+[Timer]
+OnCalendar=Tue..Sat 08:15:00 Asia/Shanghai
+OnCalendar=Tue..Sat 13:15:00 Asia/Shanghai
+Persistent=true
+Unit=tradingboard-refresh-catchup.service
+
+[Install]
+WantedBy=timers.target

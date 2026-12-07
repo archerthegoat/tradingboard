@@ -1,0 +1,961 @@
+{
+  "schema_version": "tb.schema/1",
+  "envelope_version": "1.0",
+  "stability": "stable",
+  "command": "schema",
+  "as_of": null,
+  "generated_at": "2026-11-06T15:00:00+00:00",
+  "data": {
+    "envelope_version": "1.0",
+    "compatibility_policy": {
+      "envelope_version": "1.0",
+      "additive_changes": "allowed_in_same_major_version",
+      "breaking_changes": "require_major_version_bump",
+      "deprecation_retention_major_versions": 1,
+      "stability_levels": {
+        "stable": "Fields and enum codes are locked by golden schema fixtures; breaking changes require a major schema_version bump (/2) and 1 major version deprecation window.",
+        "experimental": "Validates against its own `tb schema <cmd>` contract, but volatile fields may evolve before promotion to stable without locking rigid payload fixtures."
+      },
+      "enum_representation": {
+        "shape": {
+          "code": "ascii_snake_case",
+          "label": "display_label"
+        },
+        "null_semantics": "Null scalar values map strictly to null (never fabricated codes).",
+        "legacy_scalars": "Retained unchanged for at least 1 major version."
+      }
+    },
+    "commands": [
+      {
+        "command": "snapshot market",
+        "schema_version": "tb.market/1",
+        "stability": "stable",
+        "aliases": [
+          "market",
+          "snapshot market"
+        ],
+        "summary": "客观市场状态、风险三渠道、管道摘要、读数、XL 板块与期货持仓快照",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "snapshot breadth",
+        "schema_version": "tb.breadth/1",
+        "stability": "stable",
+        "aliases": [
+          "breadth",
+          "snapshot breadth"
+        ],
+        "summary": "SP500 内部市场广度（>=95% 门禁）、核心宽基与大小盘/攻防结构比值",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "snapshot volatility",
+        "schema_version": "tb.volatility/1",
+        "stability": "stable",
+        "aliases": [
+          "volatility",
+          "snapshot volatility"
+        ],
+        "summary": "CBOE 期权 IV 曲线与分位、信用流动性、资金管道与核心 ETF 大单代理",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "snapshot sectors",
+        "schema_version": "tb.sectors/1",
+        "stability": "stable",
+        "aliases": [
+          "sectors",
+          "snapshot sectors"
+        ],
+        "summary": "标准 11 板块、13 科技细分与 7 风格相对强弱、RRG 象限轨迹与伸展分位",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "snapshot holdings",
+        "schema_version": "tb.holdings/1",
+        "stability": "stable",
+        "aliases": [
+          "holdings",
+          "snapshot holdings"
+        ],
+        "summary": "公开 ETF 成分权重只读快照导出（不含任何个人持仓权重）",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "valuation facts",
+        "schema_version": "tb.valuation.facts/1",
+        "stability": "stable",
+        "aliases": [
+          "valuation facts",
+          "facts"
+        ],
+        "summary": "无状态观察池估值事实、4 类商业模式倍数分位、财务质检与 EPS 修正",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "valuation calc",
+        "schema_version": "tb.valuation.calc/1",
+        "stability": "stable",
+        "aliases": [
+          "valuation calc",
+          "calc"
+        ],
+        "summary": "纯函数无状态估值三情景与敏感性矩阵反算",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "valuation dossier list",
+        "schema_version": "tb.valuation.dossier.list/1",
+        "stability": "stable",
+        "aliases": [
+          "valuation dossier list",
+          "dossier list"
+        ],
+        "summary": "已发布估值研究档案列表与实时空间/触发状态",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "valuation dossier get",
+        "schema_version": "tb.valuation.dossier.get/1",
+        "stability": "stable",
+        "aliases": [
+          "valuation dossier get",
+          "dossier get"
+        ],
+        "summary": "指定个股估值研究档案全文与实时重算视图",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "valuation dossier history",
+        "schema_version": "tb.valuation.dossier.history/1",
+        "stability": "stable",
+        "aliases": [
+          "valuation dossier history",
+          "dossier history"
+        ],
+        "summary": "指定个股估值研究档案历史版本索引",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "valuation dossier validate",
+        "schema_version": "tb.valuation.dossier.validate/1",
+        "stability": "stable",
+        "aliases": [
+          "valuation dossier validate",
+          "dossier validate"
+        ],
+        "summary": "无状态校验并试算本地 dossier/1 JSON 文件",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "legacy check",
+        "schema_version": "tb.legacy.check/1",
+        "stability": "stable",
+        "aliases": [
+          "legacy check",
+          "legacy"
+        ],
+        "summary": "严格只读（mode=ro）核查本地可选历史数据源覆盖率与重叠一致性",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "warm",
+        "schema_version": "tb.warm/1",
+        "stability": "stable",
+        "aliases": [
+          "warm"
+        ],
+        "summary": "通过本机回环 HTTP 串行预热全站页面与状态缓存",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      },
+      {
+        "command": "momentum scan",
+        "schema_version": "tb.momentum.scan/1",
+        "stability": "experimental",
+        "aliases": [
+          "momentum",
+          "momentum scan"
+        ],
+        "summary": "v4/v5 质量动量榜、机构卫生过滤与周度增量发现（实验契约）",
+        "stability_enum": {
+          "code": "experimental",
+          "label": "实验契约"
+        }
+      },
+      {
+        "command": "event-backtest",
+        "schema_version": "tb.event_backtest/1",
+        "stability": "experimental",
+        "aliases": [
+          "event-backtest",
+          "events"
+        ],
+        "summary": "声明式点时事件流前瞻回测与实时判定（实验契约）",
+        "stability_enum": {
+          "code": "experimental",
+          "label": "实验契约"
+        }
+      },
+      {
+        "command": "schema",
+        "schema_version": "tb.schema/1",
+        "stability": "stable",
+        "aliases": [
+          "schema",
+          "schema list"
+        ],
+        "summary": "离线查询全部 tb CLI 命令契约目录、版本与稳定性级别",
+        "stability_enum": {
+          "code": "stable",
+          "label": "稳定契约"
+        }
+      }
+    ],
+    "enum_registries": {
+      "breadth_gate_status": [
+        {
+          "code": "passed",
+          "label": "达标"
+        },
+        {
+          "code": "blocked",
+          "label": "阻断"
+        }
+      ],
+      "business_model": [
+        {
+          "code": "growth",
+          "label": "成熟盈利成长"
+        },
+        {
+          "code": "cycle",
+          "label": "强周期"
+        },
+        {
+          "code": "saas_capex",
+          "label": "高增软件/高CapEx"
+        },
+        {
+          "code": "new",
+          "label": "新股/前瞻成长"
+        }
+      ],
+      "calc_method": [
+        {
+          "code": "forward_pe",
+          "label": "远期市盈率"
+        },
+        {
+          "code": "ev_sales",
+          "label": "EV/营收"
+        },
+        {
+          "code": "ev_ebitda",
+          "label": "EV/EBITDA"
+        },
+        {
+          "code": "pb",
+          "label": "市净率"
+        },
+        {
+          "code": "faded_dcf",
+          "label": "衰减DCF"
+        }
+      ],
+      "contract_stability": [
+        {
+          "code": "stable",
+          "label": "稳定契约"
+        },
+        {
+          "code": "experimental",
+          "label": "实验契约"
+        }
+      ],
+      "dossier_capital_structure": [
+        {
+          "code": "live",
+          "label": "实时资本结构"
+        },
+        {
+          "code": "pinned",
+          "label": "锁定资本结构"
+        }
+      ],
+      "dossier_catalyst_skew": [
+        {
+          "code": "up",
+          "label": "偏上行"
+        },
+        {
+          "code": "down",
+          "label": "偏下行"
+        },
+        {
+          "code": "binary",
+          "label": "双向事件"
+        }
+      ],
+      "dossier_evidence_kind": [
+        {
+          "code": "filing",
+          "label": "监管披露"
+        },
+        {
+          "code": "transcript",
+          "label": "业绩会纪要"
+        },
+        {
+          "code": "dataset",
+          "label": "数据集"
+        },
+        {
+          "code": "article",
+          "label": "研究文章"
+        },
+        {
+          "code": "model",
+          "label": "测算模型"
+        }
+      ],
+      "dossier_freshness_state": [
+        {
+          "code": "fresh",
+          "label": "新鲜"
+        },
+        {
+          "code": "review_due",
+          "label": "待复核"
+        },
+        {
+          "code": "stale",
+          "label": "过期"
+        }
+      ],
+      "dossier_peer_metric_source": [
+        {
+          "code": "live",
+          "label": "实时库内"
+        },
+        {
+          "code": "authored",
+          "label": "研究引用"
+        },
+        {
+          "code": "missing",
+          "label": "缺失"
+        }
+      ],
+      "dossier_peer_role": [
+        {
+          "code": "direct",
+          "label": "直接对标"
+        },
+        {
+          "code": "adjacent",
+          "label": "相邻赛道"
+        },
+        {
+          "code": "aspirational",
+          "label": "标杆参照"
+        }
+      ],
+      "dossier_status": [
+        {
+          "code": "active",
+          "label": "生效"
+        },
+        {
+          "code": "superseded",
+          "label": "已替代"
+        },
+        {
+          "code": "archived",
+          "label": "已归档"
+        }
+      ],
+      "dossier_trigger_effect": [
+        {
+          "code": "rerate_up",
+          "label": "上修"
+        },
+        {
+          "code": "rerate_down",
+          "label": "下修"
+        },
+        {
+          "code": "invalidate",
+          "label": "失效"
+        }
+      ],
+      "dossier_trigger_state": [
+        {
+          "code": "fired",
+          "label": "已触发"
+        },
+        {
+          "code": "armed",
+          "label": "待命"
+        },
+        {
+          "code": "unknown",
+          "label": "未知"
+        },
+        {
+          "code": "review_due",
+          "label": "待复核"
+        },
+        {
+          "code": "manual",
+          "label": "人工"
+        }
+      ],
+      "drop_reason": [
+        {
+          "code": "excluded_by_v4_filter",
+          "label": "未过基础过滤"
+        },
+        {
+          "code": "excluded_by_sector_or_subindustry",
+          "label": "板块/子行业排除"
+        },
+        {
+          "code": "excluded_by_missing_data",
+          "label": "数据缺失剔除"
+        },
+        {
+          "code": "excluded_by_market_cap",
+          "label": "市值低于门槛"
+        },
+        {
+          "code": "excluded_by_vol_or_gap",
+          "label": "波动/跳空/ATR超限"
+        },
+        {
+          "code": "excluded_by_fundamental",
+          "label": "SEC基本面未达标"
+        },
+        {
+          "code": "excluded_by_sector_cap",
+          "label": "单板块席位上限"
+        },
+        {
+          "code": "rank_below_top",
+          "label": "排名跌出前N"
+        },
+        {
+          "code": "not_scored",
+          "label": "未入围评分池"
+        }
+      ],
+      "earnings_status": [
+        {
+          "code": "clear",
+          "label": "安全"
+        },
+        {
+          "code": "blackout",
+          "label": "黑窗"
+        },
+        {
+          "code": "unknown",
+          "label": "未知"
+        }
+      ],
+      "event_control_mode": [
+        {
+          "code": "non_triggered",
+          "label": "非触发日全样本"
+        },
+        {
+          "code": "condition_subset",
+          "label": "条件子集对照"
+        }
+      ],
+      "event_gate_direction": [
+        {
+          "code": "better",
+          "label": "优于对照"
+        },
+        {
+          "code": "worse",
+          "label": "差于对照"
+        }
+      ],
+      "event_gate_metric": [
+        {
+          "code": "return",
+          "label": "收益中位数"
+        },
+        {
+          "code": "drawdown",
+          "label": "回撤中位数"
+        }
+      ],
+      "event_gate_status": [
+        {
+          "code": "passed",
+          "label": "通过"
+        },
+        {
+          "code": "failed",
+          "label": "未通过"
+        }
+      ],
+      "event_prompt_status": [
+        {
+          "code": "triggered",
+          "label": "已触发"
+        },
+        {
+          "code": "not_triggered",
+          "label": "未触发"
+        },
+        {
+          "code": "data_incomplete",
+          "label": "数据未齐"
+        }
+      ],
+      "funding_state": [
+        {
+          "code": "ample",
+          "label": "充裕"
+        },
+        {
+          "code": "tightening",
+          "label": "边际收紧"
+        },
+        {
+          "code": "stressed",
+          "label": "承压"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ],
+      "holdings_coverage_status": [
+        {
+          "code": "partial_top_holdings",
+          "label": "部分前N大成分"
+        },
+        {
+          "code": "full_holdings",
+          "label": "完整成分"
+        }
+      ],
+      "iv_curve_regime": [
+        {
+          "code": "contango",
+          "label": "正向升水"
+        },
+        {
+          "code": "flat",
+          "label": "平坦"
+        },
+        {
+          "code": "backwardation",
+          "label": "倒挂"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ],
+      "legacy_source_status": [
+        {
+          "code": "ready",
+          "label": "可读"
+        },
+        {
+          "code": "unreadable",
+          "label": "不可读"
+        },
+        {
+          "code": "missing",
+          "label": "缺失"
+        }
+      ],
+      "leverage_sign_state": [
+        {
+          "code": "tight_stress",
+          "label": "杠杆紧绷"
+        },
+        {
+          "code": "loose_expansion",
+          "label": "杠杆宽松"
+        },
+        {
+          "code": "neutral",
+          "label": "中性"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ],
+      "margin_trend": [
+        {
+          "code": "improving",
+          "label": "改善"
+        },
+        {
+          "code": "stable",
+          "label": "稳定"
+        },
+        {
+          "code": "pressured",
+          "label": "承压"
+        }
+      ],
+      "market_appetite": [
+        {
+          "code": "steady",
+          "label": "稳定"
+        },
+        {
+          "code": "weakening",
+          "label": "转弱"
+        },
+        {
+          "code": "declining",
+          "label": "下降"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ],
+      "market_concentration": [
+        {
+          "code": "mega_cap_concentrated",
+          "label": "集中在权重股"
+        },
+        {
+          "code": "broadening_equal_weight",
+          "label": "扩散到等权"
+        },
+        {
+          "code": "balanced",
+          "label": "无明显集中"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ],
+      "market_sentiment": [
+        {
+          "code": "calm",
+          "label": "平稳"
+        },
+        {
+          "code": "alert",
+          "label": "偏警戒"
+        },
+        {
+          "code": "tight",
+          "label": "偏紧"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ],
+      "market_stance": [
+        {
+          "code": "active",
+          "label": "可以主动做"
+        },
+        {
+          "code": "defensive",
+          "label": "保持保守"
+        }
+      ],
+      "market_trend": [
+        {
+          "code": "uptrend",
+          "label": "上升"
+        },
+        {
+          "code": "downtrend",
+          "label": "下降"
+        },
+        {
+          "code": "sideways",
+          "label": "震荡"
+        },
+        {
+          "code": "insufficient_history",
+          "label": "历史不足"
+        },
+        {
+          "code": "not_applicable",
+          "label": "—"
+        }
+      ],
+      "momentum_trend_state": [
+        {
+          "code": "uptrend",
+          "label": "多头"
+        },
+        {
+          "code": "consolidation",
+          "label": "震荡"
+        },
+        {
+          "code": "broken",
+          "label": "破位"
+        }
+      ],
+      "plumbing_freshness_status": [
+        {
+          "code": "ok",
+          "label": "新鲜"
+        },
+        {
+          "code": "stale",
+          "label": "滞后"
+        },
+        {
+          "code": "missing",
+          "label": "缺失"
+        }
+      ],
+      "plumbing_percentile_status": [
+        {
+          "code": "ok",
+          "label": "有效"
+        },
+        {
+          "code": "insufficient_history",
+          "label": "历史样本不足"
+        },
+        {
+          "code": "not_applicable",
+          "label": "不适用"
+        }
+      ],
+      "positioning_crowd": [
+        {
+          "code": "crowded_long",
+          "label": "多头拥挤"
+        },
+        {
+          "code": "crowded_short",
+          "label": "空头拥挤"
+        }
+      ],
+      "ratio_group": [
+        {
+          "code": "divergence",
+          "label": "大小盘与等权背离"
+        },
+        {
+          "code": "offense_defense",
+          "label": "进攻/防守比"
+        }
+      ],
+      "revision_direction": [
+        {
+          "code": "up",
+          "label": "上修"
+        },
+        {
+          "code": "flat",
+          "label": "持平"
+        },
+        {
+          "code": "down",
+          "label": "下修"
+        }
+      ],
+      "risk_conclusion": [
+        {
+          "code": "calm",
+          "label": "顺势"
+        },
+        {
+          "code": "vol_shock",
+          "label": "情绪性波动"
+        },
+        {
+          "code": "trend_weak",
+          "label": "趋势转弱"
+        },
+        {
+          "code": "correction",
+          "label": "调整进行中"
+        },
+        {
+          "code": "credit_stress",
+          "label": "信用压力"
+        },
+        {
+          "code": "risk_off",
+          "label": "全面避险"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ],
+      "risk_state": [
+        {
+          "code": "normal",
+          "label": "正常"
+        },
+        {
+          "code": "alert",
+          "label": "警戒"
+        },
+        {
+          "code": "high",
+          "label": "高"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ],
+      "rrg_quadrant": [
+        {
+          "code": "leading",
+          "label": "领先"
+        },
+        {
+          "code": "weakening",
+          "label": "转弱"
+        },
+        {
+          "code": "lagging",
+          "label": "落后"
+        },
+        {
+          "code": "improving",
+          "label": "改善"
+        }
+      ],
+      "scenario_case": [
+        {
+          "code": "bear",
+          "label": "悲观"
+        },
+        {
+          "code": "base",
+          "label": "基准"
+        },
+        {
+          "code": "bull",
+          "label": "乐观"
+        }
+      ],
+      "sector_scope": [
+        {
+          "code": "all",
+          "label": "全市场"
+        },
+        {
+          "code": "strong_xl",
+          "label": "仅强行业"
+        },
+        {
+          "code": "strong_themes",
+          "label": "仅强主题"
+        },
+        {
+          "code": "strong_any",
+          "label": "强行业或强主题"
+        }
+      ],
+      "stretch_null_reason": [
+        {
+          "code": "insufficient_obs",
+          "label": "有效观测不足"
+        },
+        {
+          "code": "stale",
+          "label": "数据滞后"
+        },
+        {
+          "code": "invalid_price",
+          "label": "价格异常"
+        },
+        {
+          "code": "incomplete_basket_membership",
+          "label": "篮子成分未全员上市"
+        }
+      ],
+      "warm_overall_status": [
+        {
+          "code": "ok",
+          "label": "全部预热成功"
+        },
+        {
+          "code": "degraded",
+          "label": "部分预热失败"
+        }
+      ],
+      "warm_screen_status": [
+        {
+          "code": "ok",
+          "label": "成功"
+        },
+        {
+          "code": "failed",
+          "label": "失败"
+        }
+      ],
+      "weekly_status": [
+        {
+          "code": "new_entrant",
+          "label": "本周新进"
+        },
+        {
+          "code": "sustained_leader",
+          "label": "持续领涨"
+        }
+      ]
+    }
+  },
+  "warnings": []
+}

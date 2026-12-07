@@ -1,0 +1,1208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tradingboard:cli:tb.valuation.facts:v1",
+  "title": "TradingBoard CLI: valuation facts (tb.valuation.facts/1)",
+  "description": "无状态观察池估值事实、4 类商业模式倍数分位、财务质检与 EPS 修正",
+  "x-schema-version": "tb.valuation.facts/1",
+  "x-envelope-version": "1.0",
+  "x-stability": "stable",
+  "x-command": "valuation facts",
+  "x-aliases": [
+    "valuation facts",
+    "facts"
+  ],
+  "x-compatibility-policy": {
+    "envelope_version": "1.0",
+    "additive_changes": "allowed_in_same_major_version",
+    "breaking_changes": "require_major_version_bump",
+    "deprecation_retention_major_versions": 1,
+    "stability_levels": {
+      "stable": "Fields and enum codes are locked by golden schema fixtures; breaking changes require a major schema_version bump (/2) and 1 major version deprecation window.",
+      "experimental": "Validates against its own `tb schema <cmd>` contract, but volatile fields may evolve before promotion to stable without locking rigid payload fixtures."
+    },
+    "enum_representation": {
+      "shape": {
+        "code": "ascii_snake_case",
+        "label": "display_label"
+      },
+      "null_semantics": "Null scalar values map strictly to null (never fabricated codes).",
+      "legacy_scalars": "Retained unchanged for at least 1 major version."
+    }
+  },
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "envelope_version",
+    "stability",
+    "command",
+    "as_of",
+    "generated_at",
+    "data",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "tb.valuation.facts/1"
+    },
+    "envelope_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "stability": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "experimental"
+      ],
+      "const": "stable"
+    },
+    "command": {
+      "type": "string",
+      "const": "valuation facts"
+    },
+    "as_of": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "version",
+        "risk_free",
+        "earnings_coverage",
+        "rows"
+      ],
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "risk_free": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "earnings_coverage": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "start",
+            "end"
+          ],
+          "properties": {
+            "start": {
+              "type": "string"
+            },
+            "end": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "symbol",
+              "name",
+              "sector",
+              "industry",
+              "as_of",
+              "data_date",
+              "currency",
+              "adr_note",
+              "suggested_model",
+              "suggested_model_enum",
+              "active_model",
+              "active_model_enum",
+              "model_label",
+              "model_reason",
+              "model_overridden",
+              "price",
+              "market_cap",
+              "enterprise_value",
+              "shares",
+              "net_debt",
+              "net_cash",
+              "fiscal_years",
+              "eps_ttm",
+              "eps_fy1",
+              "eps_fy2",
+              "revenue_ttm",
+              "revenue_fy1",
+              "revenue_fy2",
+              "analysts_eps",
+              "analyst_target_low",
+              "analyst_target_median",
+              "analyst_target_high",
+              "eps_revisions",
+              "next_earnings",
+              "days_to_earnings",
+              "earnings_status",
+              "earnings_status_enum",
+              "ttm_pe",
+              "forward_pe_fy1",
+              "forward_pe_fy2",
+              "pe_5y",
+              "reverse_dcf_growth_pct",
+              "discount_rate_pct",
+              "fcf_ttm",
+              "fcf_yield_pct",
+              "sbc_ttm",
+              "sbc_to_mcap_pct",
+              "sbc_to_fcf_pct",
+              "pb_now",
+              "book_value_per_share",
+              "pb_5y",
+              "ps_now",
+              "ps_5y",
+              "gross_margin_ttm_pct",
+              "gross_margin_5y_pct",
+              "normalized_net_margin_pct",
+              "normalized_pe",
+              "peak_low_pe_trap",
+              "peak_low_pe_trap_reason",
+              "ev_ntm_sales",
+              "ev_sales_ttm",
+              "revenue_yoy_pct",
+              "fcf_margin_pct",
+              "rule_of_40",
+              "ebitda_ttm",
+              "ev_ebitda_ttm",
+              "ocf_ttm",
+              "p_ocf_ttm",
+              "capex_to_revenue_pct",
+              "cash_and_st_investments",
+              "cash_runway_quarters",
+              "cash_runway_months",
+              "cash_runway_note",
+              "quality_4q",
+              "limitations",
+              "facts_source",
+              "estimates_source"
+            ],
+            "properties": {
+              "symbol": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sector": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "industry": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "as_of": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "data_date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "currency": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "adr_note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "suggested_model": {
+                "type": "string",
+                "enum": [
+                  "growth",
+                  "cycle",
+                  "saas_capex",
+                  "new"
+                ]
+              },
+              "suggested_model_enum": {
+                "$ref": "#/$defs/BusinessModelEnum"
+              },
+              "active_model": {
+                "type": "string",
+                "enum": [
+                  "growth",
+                  "cycle",
+                  "saas_capex",
+                  "new"
+                ]
+              },
+              "active_model_enum": {
+                "$ref": "#/$defs/BusinessModelEnum"
+              },
+              "model_label": {
+                "type": "string"
+              },
+              "model_reason": {
+                "type": "string"
+              },
+              "model_overridden": {
+                "type": "boolean"
+              },
+              "price": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "market_cap": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "enterprise_value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "shares": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "net_debt": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "net_cash": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fiscal_years": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "eps_ttm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "eps_fy1": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "eps_fy2": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "revenue_ttm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "revenue_fy1": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "revenue_fy2": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "analysts_eps": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "analyst_target_low": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "analyst_target_median": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "analyst_target_high": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "eps_revisions": {
+                "type": "object",
+                "required": [
+                  "fiscal_year_end",
+                  "rev_30d",
+                  "rev_90d",
+                  "note"
+                ],
+                "properties": {
+                  "fiscal_year_end": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "rev_30d": {
+                    "type": "object",
+                    "required": [
+                      "window_days",
+                      "baseline_date",
+                      "baseline_eps",
+                      "current_eps",
+                      "change_pct",
+                      "direction",
+                      "direction_enum"
+                    ],
+                    "properties": {
+                      "window_days": {
+                        "type": "integer"
+                      },
+                      "baseline_date": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "baseline_eps": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "current_eps": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "change_pct": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "direction": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "direction_enum": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/RevisionDirectionEnum"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": true
+                  },
+                  "rev_90d": {
+                    "type": "object",
+                    "required": [
+                      "window_days",
+                      "baseline_date",
+                      "baseline_eps",
+                      "current_eps",
+                      "change_pct",
+                      "direction",
+                      "direction_enum"
+                    ],
+                    "properties": {
+                      "window_days": {
+                        "type": "integer"
+                      },
+                      "baseline_date": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "baseline_eps": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "current_eps": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "change_pct": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "direction": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "direction_enum": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/RevisionDirectionEnum"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": true
+                  },
+                  "note": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": true
+              },
+              "next_earnings": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "days_to_earnings": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "earnings_status": {
+                "type": "string",
+                "enum": [
+                  "clear",
+                  "blackout",
+                  "unknown"
+                ]
+              },
+              "earnings_status_enum": {
+                "$ref": "#/$defs/EarningsStatusEnum"
+              },
+              "ttm_pe": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "forward_pe_fy1": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "forward_pe_fy2": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pe_5y": {
+                "type": "object",
+                "required": [
+                  "current",
+                  "p20",
+                  "median",
+                  "p80",
+                  "percentile_5y",
+                  "sample_days"
+                ],
+                "properties": {
+                  "current": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "p20": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "median": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "p80": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "percentile_5y": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "sample_days": {
+                    "type": "integer"
+                  }
+                },
+                "additionalProperties": true
+              },
+              "reverse_dcf_growth_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "discount_rate_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fcf_ttm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fcf_yield_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "sbc_ttm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "sbc_to_mcap_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "sbc_to_fcf_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pb_now": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "book_value_per_share": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pb_5y": {
+                "type": "object",
+                "required": [
+                  "current",
+                  "p20",
+                  "median",
+                  "p80",
+                  "percentile_5y",
+                  "sample_days"
+                ],
+                "properties": {
+                  "current": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "p20": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "median": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "p80": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "percentile_5y": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "sample_days": {
+                    "type": "integer"
+                  }
+                },
+                "additionalProperties": true
+              },
+              "ps_now": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ps_5y": {
+                "type": "object",
+                "required": [
+                  "current",
+                  "p20",
+                  "median",
+                  "p80",
+                  "percentile_5y",
+                  "sample_days"
+                ],
+                "properties": {
+                  "current": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "p20": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "median": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "p80": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "percentile_5y": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "sample_days": {
+                    "type": "integer"
+                  }
+                },
+                "additionalProperties": true
+              },
+              "gross_margin_ttm_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "gross_margin_5y_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "normalized_net_margin_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "normalized_pe": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "peak_low_pe_trap": {
+                "type": "boolean"
+              },
+              "peak_low_pe_trap_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ev_ntm_sales": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ev_sales_ttm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "revenue_yoy_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fcf_margin_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "rule_of_40": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ebitda_ttm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ev_ebitda_ttm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ocf_ttm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "p_ocf_ttm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "capex_to_revenue_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "cash_and_st_investments": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "cash_runway_quarters": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "cash_runway_months": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "cash_runway_note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "quality_4q": {
+                "type": "object",
+                "required": [
+                  "quarters",
+                  "gross_margin_trend",
+                  "gross_margin_trend_enum",
+                  "ttm_cfo_to_net_income",
+                  "cfo_quality_warning",
+                  "ar_outpacing_revenue_warning",
+                  "notes"
+                ],
+                "properties": {
+                  "quarters": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "date",
+                        "period",
+                        "revenue",
+                        "gross_margin_pct",
+                        "operating_cash_flow",
+                        "net_income",
+                        "cfo_to_net_income",
+                        "accounts_receivable",
+                        "revenue_yoy_pct",
+                        "ar_yoy_pct"
+                      ],
+                      "properties": {
+                        "date": {
+                          "type": "string"
+                        },
+                        "period": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "revenue": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "gross_margin_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "operating_cash_flow": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "net_income": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "cfo_to_net_income": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "accounts_receivable": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "revenue_yoy_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "ar_yoy_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  },
+                  "gross_margin_trend": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "gross_margin_trend_enum": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/MarginTrendEnum"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "ttm_cfo_to_net_income": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "cfo_quality_warning": {
+                    "type": "boolean"
+                  },
+                  "ar_outpacing_revenue_warning": {
+                    "type": "boolean"
+                  },
+                  "notes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": true
+              },
+              "limitations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "facts_source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "estimates_source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "CodedLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "BusinessModelEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "growth",
+            "cycle",
+            "saas_capex",
+            "new"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "business_model",
+      "x-enum-entries": [
+        {
+          "code": "growth",
+          "label": "成熟盈利成长"
+        },
+        {
+          "code": "cycle",
+          "label": "强周期"
+        },
+        {
+          "code": "saas_capex",
+          "label": "高增软件/高CapEx"
+        },
+        {
+          "code": "new",
+          "label": "新股/前瞻成长"
+        }
+      ]
+    },
+    "EarningsStatusEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "clear",
+            "blackout",
+            "unknown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "earnings_status",
+      "x-enum-entries": [
+        {
+          "code": "clear",
+          "label": "安全"
+        },
+        {
+          "code": "blackout",
+          "label": "黑窗"
+        },
+        {
+          "code": "unknown",
+          "label": "未知"
+        }
+      ]
+    },
+    "MarginTrendEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "improving",
+            "stable",
+            "pressured"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "margin_trend",
+      "x-enum-entries": [
+        {
+          "code": "improving",
+          "label": "改善"
+        },
+        {
+          "code": "stable",
+          "label": "稳定"
+        },
+        {
+          "code": "pressured",
+          "label": "承压"
+        }
+      ]
+    },
+    "RevisionDirectionEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "up",
+            "flat",
+            "down"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "revision_direction",
+      "x-enum-entries": [
+        {
+          "code": "up",
+          "label": "上修"
+        },
+        {
+          "code": "flat",
+          "label": "持平"
+        },
+        {
+          "code": "down",
+          "label": "下修"
+        }
+      ]
+    }
+  }
+}

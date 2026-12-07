@@ -1,0 +1,1349 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="B" data-mode="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TradingBoard v2.4 — UI 设计风格对比预览（A / B / C）</title>
+  <style>
+    /* =====================================================================
+       TradingBoard v2.4 Design Token System (Preview — 100% Synthetic Data)
+       Three genuinely distinct visual directions via CSS custom properties:
+         A: Research Paper (FT / Stripe Press — warm archival paper + serif)
+         B: Compact Terminal Light (Koyfin — cool slate + max data density)
+         C: Soft Graphite (Linear / Fiscal.ai — airy neutral + dark mode)
+       ===================================================================== */
+    :root {
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", sans-serif;
+      --font-serif: "Iowan Old Style", "Georgia", "Songti SC", "Noto Serif SC", serif;
+      --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace;
+
+      --signal-pos: #059669;
+      --signal-pos-bg: #ecfdf5;
+      --signal-pos-border: #a7f3d0;
+      --signal-neg: #dc2626;
+      --signal-neg-bg: #fef2f2;
+      --signal-neg-border: #fecaca;
+      --signal-warn: #b45309;
+      --signal-warn-bg: #fffbeb;
+      --signal-warn-border: #fde68a;
+
+      /* Neutral staleness palette — NEVER red or green */
+      --stale-ink: #64748b;
+      --stale-bg: #f1f5f9;
+      --stale-border: #cbd5e1;
+      --stale-accent: #7c3aed;
+      --stale-hatch: repeating-linear-gradient(
+        -45deg,
+        transparent,
+        transparent 5px,
+        rgba(100, 116, 139, 0.06) 5px,
+        rgba(100, 116, 139, 0.06) 10px
+      );
+    }
+
+    /* ---------- STYLE A: Research Paper (Warm Editorial) ---------- */
+    [data-theme="A"] {
+      --bg-canvas: #faf8f3;
+      --bg-surface: #fffdf9;
+      --bg-subtle: #f3efe6;
+      --bg-hover: #f7f3ea;
+      --bg-header: #fffdf9;
+      --bg-freshness: #f2ede2;
+      --border: #e5dfd3;
+      --border-strong: #cfc6b5;
+      --ink-primary: #1c1917;
+      --ink-secondary: #44403c;
+      --ink-muted: #78716c;
+      --accent: #1c1917;
+      --accent-soft: #ede7da;
+      --accent-ink: #faf8f3;
+      --radius-card: 4px;
+      --radius-pill: 3px;
+      --shadow-card: none;
+      --font-display: var(--font-serif);
+      --row-py: 7px;
+      --card-pad: 14px 16px;
+      --gap-grid: 14px;
+      --max-w: 1360px;
+      --fs-table: 12.5px;
+      --fs-kpi: 22px;
+      --rrg-lead: #f0f7f2;
+      --rrg-weak: #fbf6e8;
+      --rrg-lag: #fbf1f0;
+      --rrg-imp: #eff4fb;
+    }
+
+    /* ---------- STYLE B: Compact Terminal Light (Koyfin) ---------- */
+    [data-theme="B"] {
+      --bg-canvas: #f3f5f8;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f8fafc;
+      --bg-hover: #f1f5f9;
+      --bg-header: #ffffff;
+      --bg-freshness: #eef2f6;
+      --border: #dfe4ec;
+      --border-strong: #cbd5e1;
+      --ink-primary: #0f172a;
+      --ink-secondary: #334155;
+      --ink-muted: #64748b;
+      --accent: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --accent-ink: #ffffff;
+      --radius-card: 6px;
+      --radius-pill: 4px;
+      --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03);
+      --font-display: var(--font-sans);
+      --row-py: 5px;
+      --card-pad: 11px 13px;
+      --gap-grid: 10px;
+      --max-w: 1420px;
+      --fs-table: 12px;
+      --fs-kpi: 20px;
+      --rrg-lead: #ecfdf5;
+      --rrg-weak: #fffbeb;
+      --rrg-lag: #fef2f2;
+      --rrg-imp: #eff6ff;
+    }
+
+    /* ---------- STYLE C: Soft Graphite Light (Linear / Fiscal.ai) ---------- */
+    [data-theme="C"][data-mode="light"] {
+      --bg-canvas: #f5f5f7;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f4f4f6;
+      --bg-hover: #f4f4f8;
+      --bg-header: rgba(255, 255, 255, 0.92);
+      --bg-freshness: #eceef2;
+      --border: #e4e4e7;
+      --border-strong: #d4d4d8;
+      --ink-primary: #18181b;
+      --ink-secondary: #3f3f46;
+      --ink-muted: #71717a;
+      --accent: #4f46e5;
+      --accent-soft: #eef2ff;
+      --accent-ink: #ffffff;
+      --radius-card: 10px;
+      --radius-pill: 999px;
+      --shadow-card: 0 1px 3px rgba(24, 24, 27, 0.04), 0 4px 12px rgba(24, 24, 27, 0.02);
+      --font-display: var(--font-sans);
+      --row-py: 7px;
+      --card-pad: 14px 16px;
+      --gap-grid: 14px;
+      --max-w: 1400px;
+      --fs-table: 12.5px;
+      --fs-kpi: 22px;
+      --rrg-lead: #ecfdf5;
+      --rrg-weak: #fffbeb;
+      --rrg-lag: #fef2f2;
+      --rrg-imp: #eef2ff;
+    }
+
+    /* ---------- STYLE C: Soft Graphite Dark ---------- */
+    [data-theme="C"][data-mode="dark"] {
+      --bg-canvas: #0e1015;
+      --bg-surface: #151821;
+      --bg-subtle: #1c202c;
+      --bg-hover: #212636;
+      --bg-header: rgba(21, 24, 33, 0.92);
+      --bg-freshness: #12151d;
+      --border: #262b3b;
+      --border-strong: #373f54;
+      --ink-primary: #f1f5f9;
+      --ink-secondary: #cbd5e1;
+      --ink-muted: #8b95ab;
+      --accent: #818cf8;
+      --accent-soft: rgba(129, 140, 248, 0.16);
+      --accent-ink: #0e1015;
+      --signal-pos: #34d399;
+      --signal-pos-bg: rgba(16, 185, 129, 0.14);
+      --signal-pos-border: rgba(52, 211, 153, 0.35);
+      --signal-neg: #f87171;
+      --signal-neg-bg: rgba(239, 68, 68, 0.15);
+      --signal-neg-border: rgba(248, 113, 113, 0.35);
+      --signal-warn: #fbbf24;
+      --signal-warn-bg: rgba(245, 158, 11, 0.14);
+      --signal-warn-border: rgba(251, 191, 36, 0.35);
+      --stale-ink: #94a3b8;
+      --stale-bg: #1e2433;
+      --stale-border: #334155;
+      --stale-accent: #a78bfa;
+      --stale-hatch: repeating-linear-gradient(
+        -45deg,
+        transparent,
+        transparent 5px,
+        rgba(148, 163, 184, 0.08) 5px,
+        rgba(148, 163, 184, 0.08) 10px
+      );
+      --radius-card: 10px;
+      --radius-pill: 999px;
+      --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.25);
+      --font-display: var(--font-sans);
+      --row-py: 7px;
+      --card-pad: 14px 16px;
+      --gap-grid: 14px;
+      --max-w: 1400px;
+      --fs-table: 12.5px;
+      --fs-kpi: 22px;
+      --rrg-lead: rgba(16, 185, 129, 0.09);
+      --rrg-weak: rgba(245, 158, 11, 0.09);
+      --rrg-lag: rgba(239, 68, 68, 0.09);
+      --rrg-imp: rgba(99, 102, 241, 0.10);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg-canvas);
+      color: var(--ink-primary);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+    .num { font-variant-numeric: tabular-nums; }
+    button { font-family: inherit; cursor: pointer; border: none; background: transparent; color: inherit; }
+
+    /* ---------- Preview Control Dock (Only for style comparison) ---------- */
+    .preview-dock {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 7px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      border-bottom: 1px solid #1e293b;
+    }
+    .preview-dock-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .preview-badge {
+      background: #1e293b;
+      color: #93c5fd;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-weight: 600;
+      font-size: 11px;
+      letter-spacing: 0.02em;
+    }
+    .style-pills, .page-pills { display: inline-flex; background: #1e293b; border-radius: 6px; padding: 2px; gap: 2px; }
+    .style-pill, .page-pill {
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 11.5px;
+      color: #cbd5e1;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .style-pill:hover, .page-pill:hover { color: #ffffff; }
+    .style-pill[aria-pressed="true"] { background: #3b82f6; color: #ffffff; font-weight: 600; }
+    .page-pill[aria-pressed="true"] { background: #f8fafc; color: #0f172a; font-weight: 600; }
+    .dark-toggle {
+      padding: 4px 9px;
+      border-radius: 4px;
+      border: 1px solid #334155;
+      color: #e2e8f0;
+      font-size: 11px;
+    }
+    .dark-toggle:hover { background: #1e293b; }
+    .dark-toggle[hidden] { display: none; }
+
+    /* ---------- Global Freshness Strip (28px sticky) ---------- */
+    .freshness-strip {
+      background: var(--bg-freshness);
+      border-bottom: 1px solid var(--border);
+      min-height: 28px;
+      padding: 4px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 11px;
+      color: var(--ink-muted);
+      position: relative;
+    }
+    .freshness-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .f-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 7px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--ink-secondary);
+      font-size: 11px;
+    }
+    .f-chip:hover { border-color: var(--border-strong); color: var(--ink-primary); }
+    .f-chip.warn {
+      border-color: var(--stale-border);
+      background: var(--stale-bg);
+      color: var(--stale-ink);
+      font-weight: 500;
+    }
+    .f-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-muted); display: inline-block; }
+    .f-dot.ok { background: #0ea5e9; }
+    .f-dot.lag { background: var(--stale-accent); }
+    .freshness-popover {
+      position: absolute;
+      top: 30px;
+      left: 16px;
+      z-index: 30;
+      width: 340px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-card);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+      padding: 12px;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+    }
+    .freshness-popover[hidden] { display: none; }
+
+    /* ---------- App Top Navigation ---------- */
+    .app-header {
+      background: var(--bg-header);
+      border-bottom: 1px solid var(--border);
+      padding: 0 16px;
+      height: 46px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .app-nav-wrap { display: flex; align-items: center; gap: 20px; overflow-x: auto; }
+    .brand {
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+    }
+    .brand-mark {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+    .nav-links { display: flex; align-items: center; gap: 4px; }
+    .nav-item {
+      padding: 6px 10px;
+      border-radius: var(--radius-pill);
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      position: relative;
+      transition: color 120ms ease, background 120ms ease;
+    }
+    .nav-item:hover { color: var(--ink-primary); background: var(--bg-hover); }
+    .nav-item.active {
+      color: var(--accent);
+      background: var(--accent-soft);
+      font-weight: 600;
+    }
+    [data-theme="A"] .nav-item.active {
+      background: transparent;
+      color: var(--ink-primary);
+      border-bottom: 2px solid var(--ink-primary);
+      border-radius: 0;
+      padding-bottom: 11px;
+      padding-top: 13px;
+    }
+    .nav-kbd { font-size: 10px; opacity: 0.55; margin-left: 3px; font-family: var(--font-mono); }
+    .header-actions { display: flex; align-items: center; gap: 8px; }
+    .cmd-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--ink-muted);
+      font-size: 11.5px;
+    }
+    .cmd-btn:hover { border-color: var(--border-strong); color: var(--ink-primary); }
+    .kbd-box {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 1px 4px;
+      border-radius: 3px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+    }
+    .refresh-btn {
+      padding: 5px 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      font-weight: 500;
+    }
+    .refresh-btn:hover { background: var(--bg-hover); color: var(--ink-primary); }
+
+    /* ---------- Page Container ---------- */
+    .page-shell {
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 14px 16px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: var(--gap-grid);
+    }
+    .view-panel[hidden] { display: none; }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-card);
+      padding: var(--card-pad);
+    }
+    .card-flush { padding: 0; overflow: hidden; }
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .section-title {
+      font-family: var(--font-display);
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+    .section-sub { font-size: 11px; color: var(--ink-muted); }
+
+    /* ---------- Semantic Badges ---------- */
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: var(--radius-pill);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .chip-pos { background: var(--signal-pos-bg); color: var(--signal-pos); border: 1px solid var(--signal-pos-border); }
+    .chip-neg { background: var(--signal-neg-bg); color: var(--signal-neg); border: 1px solid var(--signal-neg-border); }
+    .chip-warn { background: var(--signal-warn-bg); color: var(--signal-warn); border: 1px solid var(--signal-warn-border); }
+    .chip-muted { background: var(--bg-subtle); color: var(--ink-secondary); border: 1px solid var(--border); }
+    .chip-stale {
+      background: var(--stale-bg);
+      color: var(--stale-ink);
+      border: 1px dashed var(--stale-border);
+      font-weight: 500;
+    }
+    .pos { color: var(--signal-pos); }
+    .neg { color: var(--signal-neg); }
+    .muted { color: var(--ink-muted); }
+
+    /* ---------- PAGE 1: Regime Overview ---------- */
+    .hero-stance {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.85fr);
+      gap: var(--gap-grid);
+      align-items: stretch;
+    }
+    .stance-box { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
+    .stance-kicker {
+      font-size: 11px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+    }
+    .stance-title {
+      font-family: var(--font-display);
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 2px;
+    }
+    .diff-line {
+      border-top: 1px solid var(--border);
+      padding-top: 9px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+    .regime-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: var(--gap-grid);
+    }
+    .regime-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-card);
+      padding: var(--card-pad);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .regime-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .regime-label { font-size: 11.5px; color: var(--ink-muted); font-weight: 500; }
+    .regime-val { font-size: var(--fs-kpi); font-weight: 700; letter-spacing: -0.02em; }
+    .regime-meta { font-size: 11px; color: var(--ink-muted); }
+
+    .event-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-left: 3px solid var(--accent);
+    }
+    .event-stats { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 11.5px; }
+
+    .xl-strip-grid {
+      display: grid;
+      grid-template-columns: repeat(11, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .xl-tile {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-pill);
+      padding: 7px 6px;
+      text-align: center;
+      background: var(--bg-subtle);
+      transition: transform 100ms ease, border-color 100ms ease;
+    }
+    .xl-tile:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .xl-sym { font-weight: 700; font-size: 11.5px; }
+    .xl-name { font-size: 10px; color: var(--ink-muted); margin-top: 1px; }
+    .xl-ret { font-size: 12px; font-weight: 600; margin-top: 3px; }
+
+    .seg-group {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-pill);
+      background: var(--bg-subtle);
+      padding: 2px;
+      gap: 2px;
+    }
+    .seg-btn {
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+    }
+    .seg-btn[aria-pressed="true"] {
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 600;
+    }
+
+    .anchors-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: var(--gap-grid);
+    }
+    .anchor-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-card);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .anchor-card.is-stale {
+      background-image: var(--stale-hatch);
+      border-style: dashed;
+      border-color: var(--stale-border);
+    }
+    .anchor-card.is-stale .anchor-val { color: var(--stale-ink); }
+    .anchor-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+    .anchor-name { font-size: 11.5px; color: var(--ink-muted); }
+    .anchor-val-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; }
+    .anchor-val { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+    .anchor-foot { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: var(--ink-muted); }
+
+    /* ---------- PAGE 4: Smart Money & Sectors (ABOVE THE FOLD) ---------- */
+    .smart-strip {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      gap: var(--gap-grid);
+    }
+    .strip-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-card);
+      padding: 9px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .strip-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .strip-title { font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .proxy-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: var(--radius-pill);
+      background: var(--signal-warn-bg);
+      color: var(--signal-warn);
+      border: 1px solid var(--signal-warn-border);
+    }
+    .chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .mini-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      font-size: 11.5px;
+    }
+    .mini-chip strong { font-weight: 600; color: var(--ink-primary); }
+
+    .sectors-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .sectors-main {
+      display: grid;
+      grid-template-columns: minmax(0, 1.48fr) minmax(380px, 1fr);
+      gap: var(--gap-grid);
+      align-items: start;
+    }
+
+    table.data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: var(--fs-table);
+    }
+    table.data-table th {
+      text-align: right;
+      font-weight: 500;
+      font-size: 11px;
+      color: var(--ink-muted);
+      padding: 7px 7px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+      background: var(--bg-subtle);
+    }
+    table.data-table th:first-child,
+    table.data-table td:first-child { text-align: left; padding-left: 12px; }
+    table.data-table th:last-child,
+    table.data-table td:last-child { padding-right: 12px; }
+    table.data-table td {
+      padding: var(--row-py) 7px;
+      border-bottom: 1px solid var(--border);
+      text-align: right;
+      white-space: nowrap;
+    }
+    table.data-table tbody tr { transition: background 80ms ease; cursor: pointer; }
+    table.data-table tbody tr:last-child td { border-bottom: none; }
+    table.data-table tbody tr:hover,
+    table.data-table tbody tr.is-highlighted {
+      background: var(--accent-soft) !important;
+    }
+    .sym-code { font-weight: 700; color: var(--ink-primary); }
+    .sym-label { color: var(--ink-muted); margin-left: 6px; font-size: 11.5px; }
+    .sort-btn { font-size: 11px; color: inherit; font-weight: inherit; }
+    .sort-btn.active { color: var(--accent); font-weight: 700; }
+
+    .rrg-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .rrg-svg { width: 100%; height: auto; display: block; }
+    .rrg-trail { transition: opacity 100ms ease; cursor: pointer; }
+    .rrg-svg.has-hover .rrg-trail { opacity: 0.22; }
+    .rrg-svg.has-hover .rrg-trail.is-highlighted { opacity: 1; }
+    .table-foot {
+      padding: 8px 12px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--ink-muted);
+      background: var(--bg-subtle);
+    }
+
+    /* ---------- Command Palette Modal ---------- */
+    .cmd-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(15, 23, 42, 0.45);
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding-top: 11vh;
+    }
+    .cmd-backdrop[hidden] { display: none; }
+    .cmd-dialog {
+      width: 480px;
+      max-width: calc(100vw - 32px);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-card);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+      overflow: hidden;
+    }
+    .cmd-input {
+      width: 100%;
+      padding: 12px 14px;
+      border: none;
+      border-bottom: 1px solid var(--border);
+      background: transparent;
+      color: var(--ink-primary);
+      font-size: 13.5px;
+      outline: none;
+    }
+    .cmd-list { max-height: 280px; overflow-y: auto; padding: 6px; }
+    .cmd-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 10px;
+      border-radius: 5px;
+      font-size: 12.5px;
+      text-align: left;
+    }
+    .cmd-row:hover { background: var(--bg-hover); }
+
+    /* ---------- Style Note Footer ---------- */
+    .style-note {
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--ink-muted);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Preview Switcher Dock (only in design preview) -->
+  <div class="preview-dock" role="region" aria-label="设计风格预览控制栏">
+    <div class="preview-dock-left">
+      <span class="preview-badge">v2.4.0 视觉预览 · 100% 合成数据</span>
+      <div class="style-pills" role="group" aria-label="选择视觉方向">
+        <button class="style-pill" data-set-theme="A" aria-pressed="false">A · 研报纸张 (FT)</button>
+        <button class="style-pill" data-set-theme="B" aria-pressed="true">B · 高密度终端 (Koyfin)</button>
+        <button class="style-pill" data-set-theme="C" aria-pressed="false">C · 柔灰线性 (Linear)</button>
+      </div>
+      <button class="dark-toggle" id="darkToggle" hidden>深色</button>
+    </div>
+    <div class="page-pills" role="group" aria-label="切换预览页面">
+      <button class="page-pill" data-set-page="sectors" aria-pressed="true">页 4：聪明钱与板块轮动（核心重排）</button>
+      <button class="page-pill" data-set-page="overview" aria-pressed="false">页 1：总览（Regime 驾驶舱）</button>
+    </div>
+  </div>
+
+  <!-- Global 28px Freshness Strip -->
+  <div class="freshness-strip" aria-label="全局数据新鲜度状态条">
+    <div class="freshness-chips">
+      <strong class="num" style="color:var(--ink-primary);">收盘 2026-12-01 (二)</strong>
+      <span>· 预热 07:06</span>
+      <button class="f-chip" data-popover="bars"><span class="f-dot ok"></span>日线 <span class="num">562/562</span></button>
+      <button class="f-chip warn" data-popover="macro"><span class="f-dot lag"></span>宏观 <span class="num">11/12</span> · 1 滞后</button>
+      <button class="f-chip" data-popover="edgar"><span class="f-dot ok"></span>财报 SEC 10-Q</button>
+      <button class="f-chip" data-popover="holdings"><span class="f-dot ok"></span>持仓 <span class="num">22/25</span></button>
+    </div>
+    <span class="num">generation #148 · 状态每 5 分钟轻轮询（零外部请求）</span>
+    <div class="freshness-popover" id="freshnessPopover" hidden></div>
+  </div>
+
+  <!-- Main App Header -->
+  <header class="app-header">
+    <div class="app-nav-wrap">
+      <div class="brand"><span class="brand-mark"></span>tradingboard</div>
+      <nav class="nav-links" aria-label="主导航">
+        <button class="nav-item" data-nav="overview">总览<span class="nav-kbd">1</span></button>
+        <button class="nav-item" data-nav="breadth">广度<span class="nav-kbd">2</span></button>
+        <button class="nav-item" data-nav="volatility">波动与信用<span class="nav-kbd">3</span></button>
+        <button class="nav-item active" data-nav="sectors">聪明钱与板块<span class="nav-kbd">4</span></button>
+        <button class="nav-item" data-nav="momentum">动量榜<span class="nav-kbd">5</span></button>
+        <button class="nav-item" data-nav="valuation">估值研究台<span class="nav-kbd">6</span></button>
+      </nav>
+    </div>
+    <div class="header-actions">
+      <button class="cmd-btn" id="openCmdBtn">快速跳转 <span class="kbd-box">⌘K</span></button>
+      <button class="refresh-btn">更新数据</button>
+    </div>
+  </header>
+
+  <main class="page-shell">
+
+    <!-- ==================== VIEW 1: PAGE 4 SMART MONEY & SECTORS ==================== -->
+    <div class="view-panel" id="view-sectors">
+      <!-- Compact Smart Money Strip (keeps Ranking + RRG strictly above the fold) -->
+      <section class="smart-strip" aria-label="聪明钱紧凑条">
+        <div class="strip-card">
+          <div class="strip-header">
+            <div class="strip-title">
+              <span>CFTC COT 机构周度分位</span>
+              <span class="section-sub num">截至 11-24</span>
+            </div>
+            <button class="section-sub" id="toggleCotDetail" style="text-decoration:underline;">展开明细 ▾</button>
+          </div>
+          <div class="chip-row num">
+            <span class="mini-chip"><strong>ES</strong> 标普 <span class="chip chip-warn">多头拥挤 87%</span></span>
+            <span class="mini-chip"><strong>NQ</strong> 纳指 <span class="muted">54% 中性</span></span>
+            <span class="mini-chip"><strong>GC</strong> 黄金 <span class="muted">76% 偏多</span></span>
+            <span class="mini-chip"><strong>ZN</strong> 10Y债 <span class="muted">31% 中性</span></span>
+            <span class="mini-chip"><strong>DX</strong> 美元 <span class="chip chip-neg">空头拥挤 14%</span></span>
+          </div>
+          <div id="cotExpanded" hidden style="border-top:1px solid var(--border);padding-top:7px;font-size:11.5px;color:var(--ink-secondary);">
+            非商业净头寸（合约数）：ES +142,800（3Y 87%）· NQ +24,150（54%）· GC +218,400（76%）· ZN -84,200（31%）· DX -19,600（14%）
+          </div>
+        </div>
+
+        <div class="strip-card">
+          <div class="strip-header">
+            <div class="strip-title">
+              <span>核心指数 ETF 盘中流向</span>
+              <span class="proxy-badge">大单代理 · 非申赎</span>
+            </div>
+            <span class="section-sub num">长桥 · 12-01</span>
+          </div>
+          <div class="chip-row num">
+            <span class="mini-chip"><strong>SPY</strong> <span class="pos">+$142M</span> <span class="muted">5日 +$410M</span></span>
+            <span class="mini-chip"><strong>QQQ</strong> <span class="pos">+$98M</span> <span class="muted">5日 +$265M</span></span>
+            <span class="mini-chip"><strong>IWM</strong> <span class="neg">-$34M</span></span>
+            <span class="mini-chip"><strong>RSP</strong> <span class="pos">+$21M</span></span>
+            <span class="mini-chip"><strong>HYG</strong> <span class="pos">+$18M</span></span>
+            <span class="mini-chip"><strong>TLT</strong> <span class="neg">-$29M</span></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Toolbar: Group Tabs + Compact Risk-Appetite Pills -->
+      <div class="sectors-toolbar">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div class="seg-group" role="group" aria-label="板块组">
+            <button class="seg-btn" data-group="xl" aria-pressed="true">标准 11</button>
+            <button class="seg-btn" data-group="themes" aria-pressed="false">科技细分 (13)</button>
+            <button class="seg-btn" data-group="styles" aria-pressed="false">风格 (7)</button>
+          </div>
+          <span class="section-sub">悬停表格行或 RRG 圆点可双向联动高亮</span>
+        </div>
+        <div class="chip-row num" style="font-size:11.5px;">
+          <span class="mini-chip">进攻/防守 <span class="pos">+1.8%</span> <span class="muted">50MA上</span></span>
+          <span class="mini-chip">等权 RSP/SPY <span class="pos">+0.6%</span></span>
+          <span class="mini-chip">小盘 IWM/QQQ <span class="neg">-0.9%</span></span>
+          <span class="mini-chip">周期/防御 <span class="pos">+1.2%</span></span>
+        </div>
+      </div>
+
+      <!-- Main Workspace: Ranking (60%) + RRG (40%) ABOVE THE FOLD -->
+      <section class="sectors-main" aria-label="强弱排名与 RRG 四象限">
+        <div class="card card-flush">
+          <div style="overflow-x:auto;">
+            <table class="data-table num" id="sectorsTable">
+              <thead>
+                <tr>
+                  <th>板块</th>
+                  <th><button class="sort-btn" data-sort="r1d">1日</button></th>
+                  <th><button class="sort-btn active" data-sort="r1w">1周 ↓</button></th>
+                  <th><button class="sort-btn" data-sort="r1m">1月</button></th>
+                  <th><button class="sort-btn" data-sort="r3m">3月</button></th>
+                  <th><button class="sort-btn" data-sort="dd">距52周高</button></th>
+                  <th>量比5日</th>
+                  <th>大单净额</th>
+                  <th style="text-align:left;">趋势</th>
+                  <th style="text-align:left;">RRG</th>
+                </tr>
+              </thead>
+              <tbody id="sectorsTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot">
+            相对强弱 = ETF 区间涨跌幅 − SPY 区间涨跌幅（百分点）。大单净额按盘中单笔规模估算，不代表一级市场申赎净流入。点击行打开 K 线与前 15 大持仓抽屉。
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="rrg-card-head">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="section-title" id="rrgTitle">标准 11 · RRG 轮动</span>
+              <div class="seg-group" role="group" aria-label="四象限周期">
+                <button class="seg-btn" data-rrg-period="day" aria-pressed="false">日线</button>
+                <button class="seg-btn" data-rrg-period="week" aria-pressed="true">周线</button>
+              </div>
+            </div>
+            <label class="section-sub num" style="display:flex;align-items:center;gap:6px;">
+              轨迹 <span id="trailLenLabel">4 周</span>
+              <input id="trailSlider" type="range" min="2" max="6" value="4" style="width:74px;" />
+            </label>
+          </div>
+          <svg id="rrgSvg" class="rrg-svg" viewBox="0 0 440 410" role="img" aria-label="RRG 轮动图"></svg>
+          <p class="section-sub" style="margin-top:6px;">
+            基准 SPY · 规则 v1.0 · 悬停圆点联动左侧排名行，点击打开抽屉。
+          </p>
+        </div>
+      </section>
+    </div>
+
+    <!-- ==================== VIEW 2: PAGE 1 REGIME OVERVIEW ==================== -->
+    <div class="view-panel" id="view-overview" hidden>
+      <!-- Hero Stance + 4 Regime Lights -->
+      <section class="hero-stance" aria-label="今日总览与四维 Regime">
+        <div class="card stance-box">
+          <div>
+            <div class="stance-kicker">REGIME 驾驶舱 · 截至 2026-12-01</div>
+            <div class="stance-title">
+              <span>可以主动做</span>
+              <span class="chip chip-pos">顺势 · 正常</span>
+            </div>
+            <p class="section-sub" style="margin-top:4px;">
+              趋势多头、内部广度达标且信用利差处于低位；仅短端波动温和抬升，未现系统性失衡。
+            </p>
+          </div>
+          <div class="diff-line">
+            <span><strong>较上日变化：</strong></span>
+            <span>广度 <span class="pos">中性 → 扩散</span></span>
+            <span>波动 <span class="muted">平稳（VIX +0.4）</span></span>
+            <span>信用 <span class="muted">无变化</span></span>
+          </div>
+        </div>
+
+        <div class="regime-grid">
+          <article class="regime-card">
+            <div class="regime-card-top"><span class="regime-label">趋势灯号</span><span class="chip chip-pos">正常</span></div>
+            <div class="regime-val num">SPX +3.8%</div>
+            <div class="regime-meta">高于 50MA / 200MA · 多头排列</div>
+          </article>
+          <article class="regime-card">
+            <div class="regime-card-top"><span class="regime-label">广度灯号</span><span class="chip chip-pos">正常</span></div>
+            <div class="regime-val num">64.2%</div>
+            <div class="regime-meta">站上 50MA · 覆盖 507/510 (≥95%)</div>
+          </article>
+          <article class="regime-card">
+            <div class="regime-card-top"><span class="regime-label">波动灯号</span><span class="chip chip-warn">警戒</span></div>
+            <div class="regime-val num">VIX 19.4</div>
+            <div class="regime-meta">VIX / VIX3M = 0.96（趋平）</div>
+          </article>
+          <article class="regime-card">
+            <div class="regime-card-top"><span class="regime-label">信用灯号</span><span class="chip chip-pos">正常</span></div>
+            <div class="regime-val num">HY 2.98%</div>
+            <div class="regime-meta">OAS 低位 · HYG/IEF 稳定</div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Published Macro Event Prompt -->
+      <section class="card event-banner" aria-label="宏观事件提示">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="chip chip-pos">触发中</span>
+            <strong style="font-size:13px;">等权扩散 + 信用宽松共振（<code style="font-family:var(--font-mono);font-size:11.5px;background:var(--bg-subtle);padding:1px 5px;border-radius:3px;">breadth_credit_align</code> v2）</strong>
+          </div>
+          <p class="section-sub" style="margin-top:3px;">
+            SP500 站上 50MA ≥60% 且 HY OAS 位于 3 年 35% 分位下方；失效条件：广度回落至 50% 下方或 HY OAS 突破 3.80%。
+          </p>
+        </div>
+        <div class="event-stats num">
+          <span class="chip chip-muted">样本 n=142</span>
+          <span class="chip chip-muted">63日胜率 71%</span>
+          <span class="chip chip-pos">中位超额 +3.4pp</span>
+        </div>
+      </section>
+
+      <!-- XL Sector Strip -->
+      <section class="card" aria-label="XL 板块涨跌">
+        <div class="section-head">
+          <div>
+            <span class="section-title" id="xlStripTitle">XL 板块近一周涨跌</span>
+            <span class="section-sub" style="margin-left:8px;">点击任意板块跳至页 4 详情抽屉</span>
+          </div>
+          <div class="seg-group" role="group" aria-label="窗口">
+            <button class="seg-btn" data-xl-span="1w" aria-pressed="true">1周</button>
+            <button class="seg-btn" data-xl-span="1m" aria-pressed="false">1月</button>
+          </div>
+        </div>
+        <div class="xl-strip-grid num" id="xlStripGrid"></div>
+      </section>
+
+      <!-- Core Risk & Rate Anchors (demonstrating honest stale badge on MOVE) -->
+      <section aria-label="核心风险与利率锚">
+        <div class="section-head">
+          <span class="section-title">核心风险、信用与利率锚（演示单卡陈旧角标：中性色，不抢涨跌红绿）</span>
+          <span class="section-sub">完整曲线见「波动与信用」→</span>
+        </div>
+        <div class="anchors-grid num" id="anchorsGrid"></div>
+      </section>
+    </div>
+
+    <!-- Bottom Style Comparison Summary -->
+    <footer class="style-note">
+      <span id="styleDesc">当前预览：<strong>B · 高密度浅色终端（Koyfin）</strong> — 冷灰画布 + 1px 极细线框 + 28px 紧凑表格行 + 单钴蓝强调，单屏信息吞吐量最高。</span>
+      <span>快捷键：按 <strong>1 / 4</strong> 切页 · 按 <strong>⌘K</strong> 或 <strong>/</strong> 打开快速跳转 · <strong>Esc</strong> 关闭</span>
+    </footer>
+  </main>
+
+  <!-- Command Palette Modal -->
+  <div class="cmd-backdrop" id="cmdBackdrop" hidden>
+    <div class="cmd-dialog" role="dialog" aria-label="快速跳转命令面板">
+      <input class="cmd-input" id="cmdInput" type="text" placeholder="输入页面名称或 ETF 代码（如 XLK、SMH、总览、动量榜）…" />
+      <div class="cmd-list" id="cmdList"></div>
+    </div>
+  </div>
+
+  <script>
+    // 100% synthetic preview data — zero personal holdings or live secrets
+    const GROUPS = {
+      xl: {
+        title: "标准 11",
+        rows: [
+          { sym: "XLK", label: "科技", r1d: 0.9, r1w: 2.8, r1m: 4.9, r3m: 8.6, dd: -1.4, rvol: 1.28, flow: 148, trend: "上升", quad: "领先", trail: [[100.8,100.6],[101.4,101.0],[102.1,101.4],[102.8,101.7],[103.3,101.5],[103.9,101.9]] },
+          { sym: "XLC", label: "通信", r1d: 0.5, r1w: 1.9, r1m: 3.4, r3m: 6.2, dd: -2.1, rvol: 1.12, flow: 64, trend: "上升", quad: "领先", trail: [[100.2,100.4],[100.6,100.8],[101.1,101.0],[101.5,101.2],[101.9,101.1],[102.3,101.3]] },
+          { sym: "XLI", label: "工业", r1d: 0.3, r1w: 1.4, r1m: 2.2, r3m: 4.5, dd: -2.9, rvol: 1.05, flow: 42, trend: "上升", quad: "改善", trail: [[98.4,99.6],[98.9,100.2],[99.3,100.7],[99.7,101.1],[100.1,101.3],[100.6,101.4]] },
+          { sym: "XLF", label: "金融", r1d: 0.2, r1w: 0.9, r1m: 1.8, r3m: 5.1, dd: -3.2, rvol: 0.96, flow: 29, trend: "上升", quad: "转弱", trail: [[102.1,100.8],[102.0,100.3],[101.8,99.8],[101.5,99.5],[101.2,99.3],[101.0,99.2]] },
+          { sym: "XLY", label: "可选消费", r1d: 0.4, r1w: 0.7, r1m: 1.1, r3m: 2.9, dd: -4.8, rvol: 1.02, flow: 19, trend: "震荡", quad: "改善", trail: [[97.9,99.4],[98.2,99.9],[98.6,100.3],[99.0,100.6],[99.4,100.8],[99.7,100.9]] },
+          { sym: "XLU", label: "公用事业", r1d: -0.2, r1w: 0.2, r1m: -0.4, r3m: 1.8, dd: -5.4, rvol: 0.88, flow: -11, trend: "震荡", quad: "转弱", trail: [[101.4,100.1],[101.1,99.7],[100.9,99.4],[100.6,99.1],[100.4,99.0],[100.2,98.9]] },
+          { sym: "XLV", label: "医疗", r1d: -0.3, r1w: -0.5, r1m: -1.1, r3m: -1.9, dd: -6.7, rvol: 0.91, flow: -22, trend: "震荡", quad: "落后", trail: [[99.4,99.5],[99.1,99.2],[98.9,99.0],[98.7,98.8],[98.5,98.9],[98.4,99.1]] },
+          { sym: "XLB", label: "材料", r1d: -0.4, r1w: -0.8, r1m: -1.6, r3m: -2.4, dd: -7.5, rvol: 0.94, flow: -16, trend: "震荡", quad: "落后", trail: [[98.9,99.3],[98.6,99.1],[98.4,98.8],[98.2,98.6],[98.0,98.5],[97.8,98.6]] },
+          { sym: "XLP", label: "必选消费", r1d: -0.5, r1w: -1.3, r1m: -2.5, r3m: -3.8, dd: -8.1, rvol: 0.85, flow: -31, trend: "下降", quad: "落后", trail: [[99.2,99.0],[98.8,98.7],[98.4,98.4],[98.0,98.2],[97.7,98.1],[97.4,98.0]] },
+          { sym: "XLRE", label: "房地产", r1d: -0.6, r1w: -1.7, r1m: -3.1, r3m: -4.9, dd: -9.6, rvol: 0.89, flow: -27, trend: "下降", quad: "落后", trail: [[98.5,99.1],[98.1,98.7],[97.7,98.3],[97.4,98.0],[97.1,97.9],[96.9,97.8]] },
+          { sym: "XLE", label: "能源", r1d: -0.8, r1w: -2.1, r1m: -3.9, r3m: -6.1, dd: -11.4, rvol: 1.18, flow: -54, trend: "下降", quad: "落后", trail: [[99.1,98.9],[98.6,98.4],[98.1,98.0],[97.6,97.7],[97.1,97.5],[96.7,97.6]] }
+        ]
+      },
+      themes: {
+        title: "科技细分",
+        rows: [
+          { sym: "SMH", label: "半导体龙头", r1d: 1.4, r1w: 4.1, r1m: 7.8, r3m: 14.2, dd: -2.2, rvol: 1.42, flow: 192, trend: "上升", quad: "领先", trail: [[101.2,101.0],[102.0,101.5],[102.8,101.9],[103.5,102.2],[104.1,102.4],[104.8,102.7]] },
+          { sym: "OPTX", label: "光通信篮子", r1d: 1.1, r1w: 3.3, r1m: 6.4, r3m: 11.8, dd: -3.1, rvol: 1.35, flow: 84, trend: "上升", quad: "领先", trail: [[100.4,100.8],[101.1,101.3],[101.8,101.7],[102.5,102.0],[103.0,102.1],[103.6,102.3]] },
+          { sym: "DTCR", label: "数据中心", r1d: 0.7, r1w: 2.2, r1m: 4.1, r3m: 7.4, dd: -2.8, rvol: 1.14, flow: 45, trend: "上升", quad: "领先", trail: [[100.1,100.3],[100.6,100.7],[101.0,101.0],[101.4,101.2],[101.8,101.3],[102.1,101.5]] },
+          { sym: "GRID", label: "电网电力", r1d: 0.4, r1w: 1.5, r1m: 2.9, r3m: 6.1, dd: -3.5, rvol: 1.08, flow: 31, trend: "上升", quad: "改善", trail: [[98.8,100.1],[99.2,100.6],[99.6,101.0],[100.1,101.3],[100.5,101.4],[100.9,101.5]] },
+          { sym: "CIBR", label: "网络安全", r1d: 0.2, r1w: 0.8, r1m: 1.5, r3m: 3.4, dd: -4.4, rvol: 0.98, flow: 14, trend: "震荡", quad: "改善", trail: [[98.3,99.7],[98.7,100.0],[99.1,100.3],[99.4,100.5],[99.8,100.6],[100.0,100.8]] },
+          { sym: "IGV", label: "软件 SaaS", r1d: -0.3, r1w: -0.6, r1m: -1.4, r3m: 0.9, dd: -6.9, rvol: 0.92, flow: -18, trend: "震荡", quad: "转弱", trail: [[101.3,100.4],[101.0,99.9],[100.7,99.5],[100.4,99.2],[100.1,99.0],[99.8,98.9]] },
+          { sym: "MEM", label: "存储芯片篮子", r1d: -0.7, r1w: -1.9, r1m: -3.8, r3m: -5.2, dd: -12.6, rvol: 1.24, flow: -41, trend: "下降", quad: "落后", trail: [[98.7,99.1],[98.2,98.6],[97.8,98.2],[97.4,97.9],[97.0,97.7],[96.8,97.6]] }
+        ]
+      },
+      styles: {
+        title: "风格",
+        rows: [
+          { sym: "MTUM", label: "动量因子", r1d: 0.7, r1w: 2.1, r1m: 3.8, r3m: 7.9, dd: -1.8, rvol: 1.19, flow: 76, trend: "上升", quad: "领先", trail: [[100.6,100.7],[101.1,101.1],[101.6,101.4],[102.1,101.5],[102.5,101.6],[102.9,101.8]] },
+          { sym: "QQQ", label: "大盘成长", r1d: 0.6, r1w: 1.7, r1m: 3.1, r3m: 6.4, dd: -2.0, rvol: 1.11, flow: 98, trend: "上升", quad: "领先", trail: [[100.3,100.5],[100.8,100.8],[101.2,101.0],[101.6,101.2],[101.9,101.2],[102.2,101.4]] },
+          { sym: "RSP", label: "标普等权", r1d: 0.2, r1w: 0.6, r1m: 1.0, r3m: 2.1, dd: -3.4, rvol: 1.03, flow: 21, trend: "上升", quad: "改善", trail: [[98.9,99.8],[99.2,100.2],[99.5,100.5],[99.8,100.7],[100.1,100.9],[100.4,101.0]] },
+          { sym: "IWM", label: "小盘罗素", r1d: -0.3, r1w: -0.9, r1m: -1.7, r3m: -0.6, dd: -6.2, rvol: 0.95, flow: -34, trend: "震荡", quad: "落后", trail: [[99.4,99.5],[99.1,99.1],[98.8,98.8],[98.5,98.7],[98.3,98.6],[98.1,98.7]] },
+          { sym: "USMV", label: "低波防御", r1d: -0.4, r1w: -1.2, r1m: -2.2, r3m: -3.1, dd: -5.9, rvol: 0.87, flow: -19, trend: "下降", quad: "落后", trail: [[99.1,99.2],[98.7,98.8],[98.3,98.5],[97.9,98.2],[97.6,98.1],[97.3,98.0]] }
+        ]
+      }
+    };
+
+    const ANCHORS = [
+      { sym: "VIX", name: "标普隐波", val: "19.41", chg: "+0.42", pos: false, asOf: "12-01", stale: false, pts: [16.2,16.8,17.4,17.1,18.0,18.9,19.4] },
+      { sym: "US10Y", name: "10Y 美债", val: "4.18%", chg: "-0.04", pos: true, asOf: "12-01", stale: false, pts: [4.32,4.30,4.27,4.25,4.21,4.22,4.18] },
+      { sym: "HY_OAS", name: "高收益利差", val: "2.98%", chg: "-0.05", pos: true, asOf: "12-01", stale: false, pts: [3.22,3.18,3.14,3.10,3.05,3.03,2.98] },
+      { sym: "DXY", name: "美元指数", val: "103.4", chg: "-0.3%", pos: true, asOf: "12-01", stale: false, pts: [104.8,104.5,104.3,104.0,103.8,103.7,103.4] },
+      { sym: "MOVE", name: "债市波动（演示滞后）", val: "96.2", chg: "滞后 10 交易日", pos: null, asOf: "11-17", stale: true, pts: [99.1,98.4,97.8,97.5,96.9,96.5,96.2] }
+    ];
+
+    const FRESHNESS_DETAILS = {
+      bars: "<strong>日线行情（Yahoo v8 主源）</strong><br/>覆盖 562/562 标的 · as_of 2026-12-01 · SLA ≤ 1 交易日 · 上次主刷 07:04（耗时 5m42s），0 失败。",
+      macro: "<strong>宏观与跨资产锚点</strong><br/>11/12 正常（as_of 12-01）；演示项 <code>MOVE</code> 停留在 11-17（超出 1 交易日 SLA），卡片自动降饱和度并加中性滞后角标。",
+      edgar: "<strong>SEC EDGAR 季报财务</strong><br/>自选观察池全部同步至最新 10-Q/10-K（filed 2026-10-30），支持点时防前瞻。",
+      holdings: "<strong>发行商官方 ETF 持仓</strong><br/>SSGA (14只) + iShares (8只) 已于周六 10:00 更新；其余 3 只诚实标注「暂无免费持仓源」。"
+    };
+
+    const STYLE_NOTES = {
+      A: "当前预览：<strong>A · 研报纸张风（FT / Stripe Press）</strong> — 暖米纸底 #FAF8F3 + 衬线大标题 + 极细分隔线 + 克制信号用墨，适合深度研读。",
+      B: "当前预览：<strong>B · 高密度浅色终端（Koyfin）</strong> — 冷灰画布 + 1px 极细线框 + 28px 紧凑表格行 + 单钴蓝强调，单屏信息吞吐量最高。",
+      C: "当前预览：<strong>C · 柔灰线性风（Linear / Fiscal.ai）</strong> — 柔灰层次卡片 + 宽裕呼吸感 + 靛蓝强调 + 原生深浅双色切换，现代感与快捷键体验最强。"
+    };
+
+    const TRAIL_COLORS = ["#2563eb","#d97706","#059669","#7c3aed","#dc2626","#0891b2","#4f46e5","#ca8a04","#db2777","#0d9488","#64748b"];
+
+    let state = { theme: "B", mode: "light", page: "sectors", group: "xl", sort: "r1w", rrgPeriod: "week", trailLen: 4, xlSpan: "1w", hoverSym: null };
+
+    function heatStyle(v) {
+      const alpha = Math.min(1, Math.abs(v) / 8) * 0.28;
+      return v >= 0 ? `background:rgba(5,150,105,${alpha.toFixed(2)});` : `background:rgba(220,38,38,${alpha.toFixed(2)});`;
+    }
+    function fmtPct(v) { return (v > 0 ? "+" : "") + v.toFixed(1) + "%"; }
+    function quadChip(q) {
+      if (q === "领先") return `<span class="chip chip-pos">领先</span>`;
+      if (q === "转弱") return `<span class="chip chip-warn">转弱</span>`;
+      if (q === "落后") return `<span class="chip chip-neg">落后</span>`;
+      return `<span class="chip chip-muted" style="color:var(--accent);border-color:var(--border-strong);">改善</span>`;
+    }
+    function sparkSvg(pts, stale, pos) {
+      const w = 68, h = 22, min = Math.min(...pts), max = Math.max(...pts), span = max - min || 1;
+      const coords = pts.map((v, i) => [2 + (i / (pts.length - 1)) * (w - 6), h - 3 - ((v - min) / span) * (h - 6)]);
+      const d = coords.map(c => `${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(" ");
+      const last = coords[coords.length - 1];
+      const stroke = stale ? "var(--stale-ink)" : (pos ? "var(--signal-pos)" : "var(--signal-neg)");
+      const dot = stale
+        ? `<circle cx="${last[0]}" cy="${last[1]}" r="2.8" fill="var(--bg-surface)" stroke="${stroke}" stroke-width="1.5"/>`
+        : `<circle cx="${last[0]}" cy="${last[1]}" r="2.5" fill="${stroke}"/>`;
+      return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><polyline fill="none" stroke="${stroke}" stroke-width="1.5" points="${d}"/>${dot}</svg>`;
+    }
+
+    function renderSectors() {
+      const g = GROUPS[state.group];
+      document.getElementById("rrgTitle").textContent = `${g.title} · RRG 轮动`;
+      const rows = [...g.rows].sort((a, b) => b[state.sort] - a[state.sort]);
+      const tbody = document.getElementById("sectorsTbody");
+      tbody.innerHTML = rows.map(r => `
+        <tr data-sym="${r.sym}" class="${state.hoverSym === r.sym ? "is-highlighted" : ""}">
+          <td><span class="sym-code">${r.sym}</span><span class="sym-label">${r.label}</span></td>
+          <td style="${heatStyle(r.r1d)}">${fmtPct(r.r1d)}</td>
+          <td style="${heatStyle(r.r1w)}font-weight:600;">${fmtPct(r.r1w)}</td>
+          <td style="${heatStyle(r.r1m)}">${fmtPct(r.r1m)}</td>
+          <td style="${heatStyle(r.r3m)}">${fmtPct(r.r3m)}</td>
+          <td class="muted">${r.dd.toFixed(1)}%</td>
+          <td class="muted">${r.rvol.toFixed(2)}x</td>
+          <td class="${r.flow >= 0 ? "pos" : "neg"}">${r.flow >= 0 ? "+$" : "-$"}${Math.abs(r.flow)}M</td>
+          <td style="text-align:left;" class="${r.trend === "上升" ? "pos" : r.trend === "下降" ? "neg" : "muted"}">${r.trend}</td>
+          <td style="text-align:left;">${quadChip(r.quad)}</td>
+        </tr>
+      `).join("");
+
+      tbody.querySelectorAll("tr").forEach(tr => {
+        tr.addEventListener("mouseenter", () => setHover(tr.dataset.sym));
+        tr.addEventListener("mouseleave", () => setHover(null));
+      });
+      renderRrg(rows);
+    }
+
+    function renderRrg(rows) {
+      const svg = document.getElementById("rrgSvg");
+      const W = 440, H = 410, PAD = 28;
+      const sliced = rows.map((r, idx) => ({ ...r, color: TRAIL_COLORS[idx % TRAIL_COLORS.length], pts: r.trail.slice(-state.trailLen) }));
+      const all = sliced.flatMap(t => t.pts);
+      const spanX = Math.max(1.5, ...all.map(p => Math.abs(p[0] - 100))) * 1.18;
+      const spanY = Math.max(1.0, ...all.map(p => Math.abs(p[1] - 100))) * 1.18;
+      const x = v => PAD + ((v - 100 + spanX) / (2 * spanX)) * (W - 2 * PAD);
+      const y = v => H - PAD - ((v - 100 + spanY) / (2 * spanY)) * (H - 2 * PAD);
+      const hw = (W - 2 * PAD) / 2, hh = (H - 2 * PAD) / 2;
+
+      svg.classList.toggle("has-hover", Boolean(state.hoverSym));
+      svg.innerHTML = `
+        <rect x="${PAD + hw}" y="${PAD}" width="${hw}" height="${hh}" fill="var(--rrg-lead)"/>
+        <rect x="${PAD + hw}" y="${PAD + hh}" width="${hw}" height="${hh}" fill="var(--rrg-weak)"/>
+        <rect x="${PAD}" y="${PAD + hh}" width="${hw}" height="${hh}" fill="var(--rrg-lag)"/>
+        <rect x="${PAD}" y="${PAD}" width="${hw}" height="${hh}" fill="var(--rrg-imp)"/>
+        <text x="${W - PAD - 6}" y="${PAD + 14}" text-anchor="end" font-size="11" fill="var(--signal-pos)" font-weight="600">领先</text>
+        <text x="${W - PAD - 6}" y="${H - PAD - 6}" text-anchor="end" font-size="11" fill="var(--signal-warn)" font-weight="600">转弱</text>
+        <text x="${PAD + 6}" y="${H - PAD - 6}" text-anchor="start" font-size="11" fill="var(--signal-neg)" font-weight="600">落后</text>
+        <text x="${PAD + 6}" y="${PAD + 14}" text-anchor="start" font-size="11" fill="var(--accent)" font-weight="600">改善</text>
+        <line x1="${x(100)}" x2="${x(100)}" y1="${PAD}" y2="${H - PAD}" stroke="var(--border-strong)" stroke-width="1"/>
+        <line x1="${PAD}" x2="${W - PAD}" y1="${y(100)}" y2="${y(100)}" stroke="var(--border-strong)" stroke-width="1"/>
+        <text x="${W - PAD}" y="${H - 8}" text-anchor="end" font-size="10" fill="var(--ink-muted)">RS-Ratio →</text>
+        <text x="${PAD}" y="${PAD - 10}" font-size="10" fill="var(--ink-muted)">↑ RS-Momentum</text>
+        ${sliced.map(t => {
+          const last = t.pts[t.pts.length - 1];
+          const hl = state.hoverSym === t.sym ? "is-highlighted" : "";
+          const ptsStr = t.pts.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(" ");
+          return `
+            <g class="rrg-trail ${hl}" data-sym="${t.sym}">
+              <polyline points="${ptsStr}" fill="none" stroke="${t.color}" stroke-width="${hl ? 2.4 : 1.4}" stroke-opacity="0.8"/>
+              ${t.pts.slice(0,-1).map(p => `<circle cx="${x(p[0]).toFixed(1)}" cy="${y(p[1]).toFixed(1)}" r="2" fill="${t.color}" fill-opacity="0.45"/>`).join("")}
+              <circle cx="${x(last[0]).toFixed(1)}" cy="${y(last[1]).toFixed(1)}" r="${hl ? 5.5 : 4.2}" fill="${t.color}"/>
+              <text x="${(x(last[0]) + 7).toFixed(1)}" y="${(y(last[1]) + 3.5).toFixed(1)}" font-size="10.5" font-weight="${hl ? 700 : 500}" fill="${t.color}">${t.sym} ${t.label}</text>
+            </g>`;
+        }).join("")}
+      `;
+      svg.querySelectorAll(".rrg-trail").forEach(el => {
+        el.addEventListener("mouseenter", () => setHover(el.dataset.sym));
+        el.addEventListener("mouseleave", () => setHover(null));
+      });
+    }
+
+    function setHover(sym) {
+      state.hoverSym = sym;
+      document.querySelectorAll("#sectorsTbody tr").forEach(tr => tr.classList.toggle("is-highlighted", tr.dataset.sym === sym));
+      const svg = document.getElementById("rrgSvg");
+      svg.classList.toggle("has-hover", Boolean(sym));
+      svg.querySelectorAll(".rrg-trail").forEach(el => el.classList.toggle("is-highlighted", el.dataset.sym === sym));
+    }
+
+    function renderOverview() {
+      const grid = document.getElementById("xlStripGrid");
+      document.getElementById("xlStripTitle").textContent = state.xlSpan === "1w" ? "XL 板块近一周涨跌" : "XL 板块近一月涨跌";
+      const key = state.xlSpan === "1w" ? "r1w" : "r1m";
+      grid.innerHTML = GROUPS.xl.rows.map(r => {
+        const v = r[key];
+        return `
+          <button class="xl-tile" onclick="switchPage('sectors')" style="${heatStyle(v)}">
+            <div class="xl-sym">${r.sym}</div>
+            <div class="xl-name">${r.label}</div>
+            <div class="xl-ret ${v >= 0 ? "pos" : "neg"}">${fmtPct(v)}</div>
+          </button>`;
+      }).join("");
+
+      const aGrid = document.getElementById("anchorsGrid");
+      aGrid.innerHTML = ANCHORS.map(a => `
+        <article class="anchor-card ${a.stale ? "is-stale" : ""}">
+          <div class="anchor-top">
+            <span class="anchor-name">${a.sym} · ${a.name}</span>
+            ${a.stale ? `<span class="chip chip-stale">截至 ${a.asOf}</span>` : `<span class="section-sub">${a.asOf}</span>`}
+          </div>
+          <div class="anchor-val-row">
+            <span class="anchor-val">${a.val}</span>
+            ${sparkSvg(a.pts, a.stale, a.pos)}
+          </div>
+          <div class="anchor-foot">
+            <span class="${a.stale ? "" : (a.pos ? "pos" : "neg")}">${a.chg}</span>
+            <span>${a.stale ? "超期已标灰" : "正常同步"}</span>
+          </div>
+        </article>
+      `).join("");
+    }
+
+    function switchTheme(theme) {
+      state.theme = theme;
+      if (theme !== "C") state.mode = "light";
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.mode = state.mode;
+      document.querySelectorAll("[data-set-theme]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.setTheme === theme)));
+      const dt = document.getElementById("darkToggle");
+      dt.hidden = theme !== "C";
+      dt.textContent = state.mode === "dark" ? "浅色" : "深色";
+      document.getElementById("styleDesc").innerHTML = STYLE_NOTES[theme];
+    }
+
+    function switchPage(page) {
+      state.page = page;
+      document.getElementById("view-sectors").hidden = page !== "sectors";
+      document.getElementById("view-overview").hidden = page !== "overview";
+      document.querySelectorAll("[data-set-page]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.setPage === page)));
+      document.querySelectorAll(".nav-item").forEach(n => n.classList.toggle("active", n.dataset.nav === page));
+    }
+
+    // Wire interactions
+    document.querySelectorAll("[data-set-theme]").forEach(b => b.addEventListener("click", () => switchTheme(b.dataset.setTheme)));
+    document.getElementById("darkToggle").addEventListener("click", () => {
+      state.mode = state.mode === "dark" ? "light" : "dark";
+      switchTheme("C");
+    });
+    document.querySelectorAll("[data-set-page]").forEach(b => b.addEventListener("click", () => switchPage(b.dataset.setPage)));
+    document.querySelectorAll(".nav-item").forEach(n => n.addEventListener("click", () => {
+      if (n.dataset.nav === "overview" || n.dataset.nav === "sectors") switchPage(n.dataset.nav);
+    }));
+
+    document.querySelectorAll("[data-group]").forEach(b => b.addEventListener("click", () => {
+      state.group = b.dataset.group;
+      state.rrgPeriod = state.group === "xl" ? "week" : "day";
+      document.querySelectorAll("[data-group]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.group === state.group)));
+      document.querySelectorAll("[data-rrg-period]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.rrgPeriod === state.rrgPeriod)));
+      document.getElementById("trailLenLabel").textContent = `${state.trailLen} ${state.rrgPeriod === "week" ? "周" : "日"}`;
+      renderSectors();
+    }));
+
+    document.querySelectorAll(".sort-btn").forEach(b => b.addEventListener("click", () => {
+      state.sort = b.dataset.sort;
+      document.querySelectorAll(".sort-btn").forEach(x => {
+        const on = x.dataset.sort === state.sort;
+        x.classList.toggle("active", on);
+        x.textContent = x.textContent.replace(" ↓", "") + (on ? " ↓" : "");
+      });
+      renderSectors();
+    }));
+
+    document.querySelectorAll("[data-rrg-period]").forEach(b => b.addEventListener("click", () => {
+      state.rrgPeriod = b.dataset.rrgPeriod;
+      document.querySelectorAll("[data-rrg-period]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.rrgPeriod === state.rrgPeriod)));
+      document.getElementById("trailLenLabel").textContent = `${state.trailLen} ${state.rrgPeriod === "week" ? "周" : "日"}`;
+      renderSectors();
+    }));
+
+    document.getElementById("trailSlider").addEventListener("input", e => {
+      state.trailLen = Number(e.target.value);
+      document.getElementById("trailLenLabel").textContent = `${state.trailLen} ${state.rrgPeriod === "week" ? "周" : "日"}`;
+      renderSectors();
+    });
+
+    document.querySelectorAll("[data-xl-span]").forEach(b => b.addEventListener("click", () => {
+      state.xlSpan = b.dataset.xlSpan;
+      document.querySelectorAll("[data-xl-span]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.xlSpan === state.xlSpan)));
+      renderOverview();
+    }));
+
+    document.getElementById("toggleCotDetail").addEventListener("click", e => {
+      const box = document.getElementById("cotExpanded");
+      box.hidden = !box.hidden;
+      e.target.textContent = box.hidden ? "展开明细 ▾" : "收起明细 ▴";
+    });
+
+    const pop = document.getElementById("freshnessPopover");
+    document.querySelectorAll("[data-popover]").forEach(btn => btn.addEventListener("click", e => {
+      e.stopPropagation();
+      const key = btn.dataset.popover;
+      if (!pop.hidden && pop.dataset.active === key) { pop.hidden = true; return; }
+      pop.dataset.active = key;
+      pop.innerHTML = FRESHNESS_DETAILS[key];
+      pop.hidden = false;
+    }));
+    document.addEventListener("click", () => { pop.hidden = true; });
+
+    // Command palette
+    const CMD_ITEMS = [
+      { label: "页 1 · 总览（Regime 驾驶舱）", tag: "页面 · 快捷键 1", action: () => switchPage("overview") },
+      { label: "页 4 · 聪明钱与板块轮动", tag: "页面 · 快捷键 4", action: () => switchPage("sectors") },
+      { label: "切换风格 A · 研报纸张（FT / Stripe Press）", tag: "主题", action: () => switchTheme("A") },
+      { label: "切换风格 B · 高密度浅色终端（Koyfin）", tag: "主题", action: () => switchTheme("B") },
+      { label: "切换风格 C · 柔灰线性（Linear / Fiscal.ai）", tag: "主题", action: () => switchTheme("C") },
+      { label: "XLK · 科技板块（领先）", tag: "标准 11", action: () => { switchPage("sectors"); setHover("XLK"); } },
+      { label: "SMH · 半导体龙头（领先）", tag: "科技细分", action: () => { switchPage("sectors"); document.querySelector("[data-group='themes']").click(); } }
+    ];
+    const backdrop = document.getElementById("cmdBackdrop");
+    const cmdInput = document.getElementById("cmdInput");
+    const cmdList = document.getElementById("cmdList");
+    function renderCmd(q = "") {
+      const lq = q.trim().toLowerCase();
+      const list = CMD_ITEMS.filter(i => !lq || i.label.toLowerCase().includes(lq) || i.tag.toLowerCase().includes(lq));
+      cmdList.innerHTML = list.map((it, idx) => `<button class="cmd-row" data-idx="${idx}"><span>${it.label}</span><span class="section-sub">${it.tag}</span></button>`).join("");
+      cmdList.querySelectorAll(".cmd-row").forEach(btn => btn.addEventListener("click", () => {
+        list[Number(btn.dataset.idx)].action();
+        backdrop.hidden = true;
+      }));
+    }
+    function openCmd() { backdrop.hidden = false; cmdInput.value = ""; renderCmd(""); setTimeout(() => cmdInput.focus(), 10); }
+    document.getElementById("openCmdBtn").addEventListener("click", openCmd);
+    cmdInput.addEventListener("input", e => renderCmd(e.target.value));
+    backdrop.addEventListener("click", e => { if (e.target === backdrop) backdrop.hidden = true; });
+
+    window.addEventListener("keydown", e => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmd(); return; }
+      if (e.key === "Escape") { backdrop.hidden = true; pop.hidden = true; return; }
+      if (document.activeElement === cmdInput) return;
+      if (e.key === "/") { e.preventDefault(); openCmd(); }
+      if (e.key === "1") switchPage("overview");
+      if (e.key === "4") switchPage("sectors");
+    });
+
+    // URL query helper for automated screenshot capture (?theme=A|B|C&mode=light|dark&page=sectors|overview)
+    const usp = new URLSearchParams(window.location.search);
+    if (usp.get("mode") === "dark") state.mode = "dark";
+    switchTheme(usp.get("theme") || "B");
+    switchPage(usp.get("page") || "sectors");
+    renderSectors();
+    renderOverview();
+  </script>
+</body>
+</html>

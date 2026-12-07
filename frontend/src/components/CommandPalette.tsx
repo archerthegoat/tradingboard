@@ -1,0 +1,337 @@
+import { Dialog } from '@base-ui/react/dialog'
+import { useQueryClient } from '@tanstack/react-query'
+import { Search, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
+import {
+  type MomentumScreen,
+  momentumQuery,
+  type SectorsScreen,
+  sectorsQuery,
+  type ValuationScreen,
+  valuationQuery,
+} from '@/api/queries'
+import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
+import { cn } from '@/lib/utils'
+
+type PaletteEntry = {
+  id: string
+  kind: 'page' | 'sector' | 'stock'
+  code: string
+  label: string
+  subtitle: string
+  badges: string[]
+  defaultTo: string
+  altTo?: string
+}
+
+const PAGES: PaletteEntry[] = [
+  { id: 'page:/overview', kind: 'page', code: '1', label: '总览', subtitle: '市场裁决 · 四维灯号 · 核心锚点', badges: ['页面'], defaultTo: '/overview' },
+  { id: 'page:/breadth', kind: 'page', code: '2', label: '广度', subtitle: '标普 500 内部广度与等权背离', badges: ['页面'], defaultTo: '/breadth' },
+  { id: 'page:/volatility', kind: 'page', code: '3', label: '波动与信用', subtitle: 'CBOE IV 期限结构与跨资产流动性', badges: ['页面'], defaultTo: '/volatility' },
+  { id: 'page:/sectors', kind: 'page', code: '4', label: '聪明钱与板块', subtitle: '板块强弱排名 · RRG 轮动 · COT/大单', badges: ['页面'], defaultTo: '/sectors' },
+  { id: 'page:/momentum', kind: 'page', code: '5', label: '动量榜', subtitle: '动量质量排行与回调买点扫描', badges: ['页面'], defaultTo: '/momentum' },
+  { id: 'page:/valuation', kind: 'page', code: '6', label: '估值研究台', subtitle: '财务事实与无状态估值情景对比', badges: ['页面'], defaultTo: '/valuation' },
+  { id: 'page:/events', kind: 'page', code: '7', label: '事件实验室', subtitle: '声明式宏观事件回测、硬门槛与总览挂出', badges: ['页面'], defaultTo: '/events' },
+]
+
+const GROUP_LABELS: Record<string, string> = {
+  xl: '标准 11',
+  themes: '科技细分',
+  styles: '风格',
+}
+
+function rankEntries(entries: PaletteEntry[], rawQuery: string): PaletteEntry[] {
+  const q = rawQuery.trim()
+  if (!q) return entries.slice(0, 20)
+  const upper = q.toUpperCase()
+  const lower = q.toLowerCase()
+
+  const scored: { entry: PaletteEntry; score: number }[] = []
+  for (const entry of entries) {
+    const codeUpper = entry.code.toUpperCase()
+    const labelLower = entry.label.toLowerCase()
+    const subLower = entry.subtitle.toLowerCase()
+    let score = -1
+    if (codeUpper === upper) score = 100
+    else if (codeUpper.startsWith(upper)) score = 80
+    else if (labelLower.startsWith(lower)) score = 60
+    else if (codeUpper.includes(upper)) score = 50
+    else if (labelLower.includes(lower)) score = 40
+    else if (subLower.includes(lower)) score = 20
+    if (score >= 0) scored.push({ entry, score })
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.entry.code.localeCompare(b.entry.code))
+  return scored.slice(0, 20).map((s) => s.entry)
+}
+
+export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (next: boolean) => void }) {
+  useEscHandler(ESC_PRIORITY.PALETTE, open, () => onOpenChange(false))
+
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next, details) => {
+        if (!next && details?.reason === 'escape-key') return
+        onOpenChange(next)
+      }}
+    >
+      {open && <CommandPaletteDialog onClose={() => onOpenChange(false)} />}
+    </Dialog.Root>
+  )
+}
+
+function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const [query, setQuery] = useState('')
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [loadingSources, setLoadingSources] = useState(false)
+  const [, setTick] = useState(0)
+
+  // Focus input and lazily warm missing index sources when opened.
+  useEffect(() => {
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 0)
+
+    const missing: Promise<unknown>[] = []
+    if (!queryClient.getQueryData(sectorsQuery.queryKey)) {
+      missing.push(queryClient.ensureQueryData(sectorsQuery).catch(() => undefined))
+    }
+    if (!queryClient.getQueryData(momentumQuery.queryKey)) {
+      missing.push(queryClient.ensureQueryData(momentumQuery).catch(() => undefined))
+    }
+    if (!queryClient.getQueryData(valuationQuery().queryKey)) {
+      missing.push(queryClient.ensureQueryData(valuationQuery()).catch(() => undefined))
+    }
+    if (missing.length > 0) {
+      let active = true
+      const markLoading = window.setTimeout(() => {
+        if (active) setLoadingSources(true)
+      }, 0)
+      void Promise.all(missing).finally(() => {
+        window.clearTimeout(markLoading)
+        if (!active) return
+        setLoadingSources(false)
+        setTick((n) => n + 1)
+      })
+      return () => {
+        active = false
+        window.clearTimeout(markLoading)
+        window.clearTimeout(timer)
+      }
+    }
+    return () => window.clearTimeout(timer)
+  }, [queryClient])
+
+  const sectorsData = queryClient.getQueryData<SectorsScreen>(sectorsQuery.queryKey)
+  const momentumData = queryClient.getQueryData<MomentumScreen>(momentumQuery.queryKey)
+  const valuationData = queryClient.getQueryData<ValuationScreen>(valuationQuery().queryKey)
+
+  const allEntries = useMemo<PaletteEntry[]>(() => {
+    const out: PaletteEntry[] = [...PAGES]
+
+    if (sectorsData) {
+      for (const group of sectorsData.groups) {
+        const groupLabel = GROUP_LABELS[group.key] ?? group.title
+        for (const row of group.rows) {
+          out.push({
+            id: `sector:${group.key}:${row.symbol}`,
+            kind: 'sector',
+            code: row.symbol,
+            label: row.label,
+            subtitle: groupLabel,
+            badges: ['板块'],
+            defaultTo: `/sectors?group=${group.key}&symbol=${encodeURIComponent(row.symbol)}`,
+          })
+        }
+      }
+    }
+
+    const watchlistSet = new Set((valuationData?.rows ?? []).map((r) => r.symbol.toUpperCase()))
+    const momentumMap = new Map<string, { rank: number; sectorLabel: string }>()
+    for (const c of momentumData?.candidates ?? []) {
+      momentumMap.set(c.symbol.toUpperCase(), {
+        rank: c.rank,
+        sectorLabel: c.primary_sector_label ?? c.primary_sector ?? '',
+      })
+    }
+
+    const stockSymbols = new Set<string>([...momentumMap.keys(), ...watchlistSet])
+    for (const sym of stockSymbols) {
+      const m = momentumMap.get(sym)
+      const inWatchlist = watchlistSet.has(sym)
+      const valRow = valuationData?.rows.find((r) => r.symbol.toUpperCase() === sym)
+      const badges: string[] = []
+      if (m) badges.push(`动量 #${m.rank}`)
+      if (inWatchlist) badges.push('自选')
+      const valuationTarget = inWatchlist
+        ? `/valuation?symbol=${encodeURIComponent(sym)}`
+        : `/valuation?symbols=${encodeURIComponent(sym)}&symbol=${encodeURIComponent(sym)}`
+      const defaultTo = m ? `/momentum?symbol=${encodeURIComponent(sym)}` : valuationTarget
+      out.push({
+        id: `stock:${sym}`,
+        kind: 'stock',
+        code: sym,
+        label: valRow?.name ?? sym,
+        subtitle: m?.sectorLabel || (inWatchlist ? '自选观察池' : '美股'),
+        badges,
+        defaultTo,
+        altTo: valuationTarget,
+      })
+    }
+
+    return out
+  }, [momentumData, sectorsData, valuationData])
+
+  const filtered = useMemo(() => rankEntries(allEntries, query), [allEntries, query])
+  const clampedActiveIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1)
+
+  const commit = (entry: PaletteEntry | undefined, useAlt: boolean) => {
+    if (!entry) return
+    const target = useAlt && entry.altTo ? entry.altTo : entry.defaultTo
+    onClose()
+    navigate(target)
+  }
+
+  return (
+    <Dialog.Portal>
+      <Dialog.Backdrop className="fixed inset-0 z-50 bg-neutral-950/25" />
+      <Dialog.Popup
+        aria-label="命令面板"
+        finalFocus={false}
+        className="fixed top-[14%] left-1/2 z-50 flex w-full max-w-lg -translate-x-1/2 flex-col overflow-hidden rounded-lg border bg-background shadow-xl"
+      >
+        <Dialog.Title className="sr-only">命令面板</Dialog.Title>
+        <div className="flex items-center gap-2 border-b px-3 py-2">
+          <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setActiveIndex(0)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                setActiveIndex((i) => (filtered.length === 0 ? 0 : (i + 1) % filtered.length))
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                setActiveIndex((i) => (filtered.length === 0 ? 0 : (i - 1 + filtered.length) % filtered.length))
+              } else if (e.key === 'Enter') {
+                e.preventDefault()
+                e.stopPropagation()
+                commit(filtered[clampedActiveIndex], e.metaKey || e.ctrlKey)
+              }
+            }}
+            placeholder="跳转页面、板块 ETF（如 SMH）或个股（如 NVDA）…"
+            aria-label="命令搜索"
+            className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭命令面板"
+            className="rounded p-1 text-muted-foreground hover:bg-neutral-100 hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+        {loadingSources && (
+          <p className="border-b bg-neutral-50 px-3 py-1 text-[11px] text-muted-foreground">动量与估值索引加载中…</p>
+        )}
+        <ul role="listbox" aria-label="搜索结果" className="max-h-80 overflow-y-auto py-1 text-xs">
+          {filtered.length === 0 ? (
+            <li className="px-3 py-6 text-center text-muted-foreground">无匹配项</li>
+          ) : (
+            filtered.map((item, idx) => (
+              <li key={item.id} role="option" aria-selected={idx === clampedActiveIndex}>
+                <button
+                  type="button"
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onClick={(e) => commit(item, e.metaKey || e.ctrlKey)}
+                  className={cn(
+                    'flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left',
+                    idx === clampedActiveIndex ? 'bg-neutral-100 text-foreground' : 'text-foreground hover:bg-neutral-50',
+                  )}
+                >
+                  <div className="flex min-w-0 items-baseline gap-2">
+                    <span className="shrink-0 font-mono font-medium">{item.code}</span>
+                    <span className="truncate">{item.label}</span>
+                    <span className="truncate text-[11px] text-muted-foreground">{item.subtitle}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {item.badges.map((b) => (
+                      <span key={b} className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        {b}
+                      </span>
+                    ))}
+                  </div>
+                </button>
+              </li>
+            ))
+          )}
+        </ul>
+        <footer className="flex items-center justify-between border-t bg-neutral-50/70 px-3 py-1.5 text-[11px] text-muted-foreground">
+          <span>Enter 打开 · ⌘Enter 在估值研究台打开个股</span>
+          <span>Esc 关闭</span>
+        </footer>
+      </Dialog.Popup>
+    </Dialog.Portal>
+  )
+}
+
+const SHORTCUTS = [
+  ['⌘K / Ctrl+K', '打开或关闭命令面板'],
+  ['1 – 7', '直达页面：1 总览 · 2 广度 · 3 波动与信用 · 4 聪明钱与板块 · 5 动量榜 · 6 估值研究台 · 7 事件实验室'],
+  ['/', '聚焦页内搜索（其他页打开命令面板）'],
+  ['↑ / ↓ 或 j / k', '在主表中移动行光标（检视器打开时联动切换）'],
+  ['Enter', '打开当前光标行详情'],
+  ['Esc', '按层关闭：命令面板 → 快捷键表 → 弹层 → 检视器 → 行光标'],
+  ['?', '显示或关闭此快捷键速查表'],
+] as const
+
+export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (next: boolean) => void }) {
+  useEscHandler(ESC_PRIORITY.SHORTCUTS, open, () => onOpenChange(false))
+
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next, details) => {
+        if (!next && details?.reason === 'escape-key') return
+        onOpenChange(next)
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-neutral-950/25" />
+        <Dialog.Popup
+          aria-label="快捷键速查表"
+          className="fixed top-[18%] left-1/2 z-50 w-full max-w-md -translate-x-1/2 rounded-lg border bg-background p-4 text-xs shadow-xl"
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <Dialog.Title className="text-sm font-medium text-foreground">键盘快捷键</Dialog.Title>
+            <button
+              type="button"
+              onClick={() => onOpenChange(false)}
+              aria-label="关闭快捷键速查表"
+              className="rounded p-1 text-muted-foreground hover:bg-neutral-100 hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <dl className="space-y-2">
+            {SHORTCUTS.map(([keys, desc]) => (
+              <div key={keys} className="flex items-baseline justify-between gap-4 border-b pb-1.5 last:border-0 last:pb-0">
+                <dt className="shrink-0 rounded border bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px] text-foreground">{keys}</dt>
+                <dd className="text-right text-muted-foreground">{desc}</dd>
+              </div>
+            ))}
+          </dl>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}

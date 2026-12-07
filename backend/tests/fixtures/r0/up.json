@@ -1,0 +1,14 @@
+{
+  "pivots": [
+    {"date": "2024-01-04", "kind": "low", "price": 10},
+    {"date": "2024-01-08", "kind": "high", "price": 20},
+    {"date": "2024-01-12", "kind": "low", "price": 12},
+    {"date": "2024-01-15", "kind": "high", "price": 22}
+  ],
+  "breakout": {
+    "date": "2024-01-15",
+    "level": 20,
+    "direction": "up",
+    "pivots": ["2024-01-04", "2024-01-08", "2024-01-12"]
+  }
+}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run TradingBoard weekly refresh (Sat 10:00 Asia/Shanghai)
+
+[Timer]
+OnCalendar=Sat 10:00:00 Asia/Shanghai
+Persistent=true
+Unit=tradingboard-refresh-weekly.service
+
+[Install]
+WantedBy=timers.target

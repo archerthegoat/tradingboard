@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: `make schedule-install` replaces __REPO__ and __PATH__ and installs it. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.tradingboard.refresh</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-c</string>
+        <string>cd "__REPO__" &amp;&amp; mkdir -p data/logs &amp;&amp; { rc=0; make refresh || rc=$?; make refresh-spx SOURCE=yahoo || rc=$?; uv run --project backend tb warm --base http://127.0.0.1:4200 || true; exit "$rc"; } &gt;&gt; data/logs/refresh.log 2&gt;&amp;1</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>__PATH__</string>
+        <key>LONGBRIDGE_REGION</key>
+        <string>global</string>
+    </dict>
+    <!-- Tuesday to Saturday 07:00 local time (Asia/Shanghai): after each US session's final bars. -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>6</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
+    </array>
+</dict>
+</plist>

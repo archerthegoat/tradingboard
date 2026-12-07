@@ -1,0 +1,225 @@
+# TradingBoard 2.0 / v2.3 工程治理与交付准则
+
+本文档是 **`AGENTS.md` 与代码风格门控之外，独属于本仓库演进期的工程治理与交付总纲**。它管辖范围边界、模块化分层、PR 序列与分支编号、并发与 Worktree 规则、Gemini 执行与异构盲审政策，以及基于 `tier-map.yaml` 与 `make land` 的风险分层门控。
+
+---
+
+## 1. 项目边界与开源纯净铁律
+
+1. **纯软件、零个人私密数据、独立可用、可插拔解耦**：
+   - 本仓库是 100% 独立可用的个人美股多空研究看板 + 确定性事实/广度/期权 IV/动量/无状态估值/事件回测引擎，仅包含公共行情与因子管道、计算引擎、只读 CLI / HTTP API、6 页研究界面与通用操作 Skill。
+   - **明确排除在外（严禁在本仓实现或托管）**：个人持仓、券商/IBKR 账号与同步快照、个人仓位比例/目标权重/现金下限、含个人资金的双穿透风控、个人计划卡、自动下单、盘中高频行情、新闻爬虫与 X 舆情。
+   - 观察池所需标的列表仅通过 CLI 参数或 `.gitignore` 隔离的 `.local/` 读取；文档与测试中的个股/ETF 示例一律采用 **100% 合成代号**（如 `STOCK_GROWTH`、`STOCK_CYCLE`、`STOCK_SAAS`、`STOCK_NEW`、`ETF_BROAD`）及公开市场指数/宏观/行业基准。
+   - **1.0 历史遗留收口状态（已全部完成）**：
+     - 本地路径清理切片 `V2-00d`（`.cursor/permissions.json`、`.cursor/sandbox.json` 取消追踪及 `import_legacy.py` 参数化）已合入 `main`。
+     - 市场页 1.0 `tiers.py`（`TIERS` / `cash_floor`）与遗留现金下限字段已在 `TB-P2`（前端）与 `V2-99`（后端 `Environment` 与模块退役）彻底解耦移除。
+     - 遗留 `valuation.py` 个人策略字段（`play / ladder / decision / role / latest_plan` 与预设 `BANDS`）已在 `TB-P3a`/`TB-P3b` 彻底剥离并重构为无状态研究台；其余 1.0 冻结未路由后端模块（`plan`、`news`、`chart`、`backtest`、`analysis`、`decisions`）于 `V2-99` 一次性退役。
+2. **跨项目只读隔离**：
+   - 外部私有消费工作区对本仓库具有**严格只读边界**，仅通过只读快照、标准 `tb` CLI 或本地 HTTP API 消费本仓输出；禁止从消费会话直接修改本仓库源码。
+3. **数据与隐私红线**：
+   - 新增代码、测试与文档严禁包含真实持仓、券商快照、API Key、个人本地绝对路径、`.local/`、`data/` 或 `.env`。
+   - 所有历史外部数据源（包括 `data/legacy/` 与 `make import-legacy` 读取的源目录）一律**只读访问**（SQLite 必须 `mode=ro`），严禁写入源目录。
+   - 测试一律使用合成或脱敏 fixture，且 `make check` 严格不联网、不调用本机实盘/外部 CLI。
+
+---
+
+## 2. v2.3 覆盖范围与模块化设计
+
+### 2.1 6 页精细体系、底层引擎与数据诚实不变量
+
+| 模块 / 页面 | 交付阶段 | 核心职责与边界 |
+| --- | --- | --- |
+| **页 1：总览（Regime 驾驶舱）** | `TB-P2`（事件联动 `TB-P4`） | 趋势 / 广度 / 波动 / 信用四维客观状态灯号（标出相对前一日状态切换与 `as_of`）+ 与事件回测引擎共用判定函数的过硬门槛宏观事件提示 |
+| **页 2：市场广度与结构** | `TB-P1` / `TB-P2` | 大小盘与等权背离（`SPY/QQQ/IWM`、`RSP ÷ SPY`、`QQQ ÷ SPY`、`RUT ÷ NDX`）+ SP500 内部广度（`20EMA / 50MA / 200MA` 占比、52 周新高-新低、进攻/防守比） |
+| **页 3：波动、信用与期权 IV 曲线** | `TB-P1` / `TB-P2` | CBOE 官方免费每日 CSV（`VIX9D / VIX / VIX3M / VIX6M / VXN / SKEW` 期限结构倒挂判定与 1Y/5Y 分位；SPX GEX 仅预留扩展槽）+ 信用与跨资产流动性（`MOVE`、`HY_OAS`、`HYG ÷ IEF`、`NFCI`、`SOFR`、`DXY`、`USDJPY`、收益率曲线、铜金比、原油、黄金） |
+| **页 4：聪明钱与板块轮动** | 已含底座 + `TB-P1` / `TB-P2` | CFTC COT 机构持仓分位独立面板（`ES / NQ / 黄金 / 美债 / 美元`）+ 长桥核心指数 ETF 大单资金分布（`SPY/QQQ/IWM/RSP/HYG/TLT`）+ 11 SPDR 与 13 科技/AI 细分 RRG 轮动 |
+| **页 5：动量与扫描（Screener）** | `V2-02`～`V2-03h` 已落地，`TB-P2` 纳入 6 页导航 | SP500 + 自建科技篮子双标签自动归类与 SPMO v3 强趋势 + 回调 + 流动性/财报窗口过滤（`tb momentum scan` + `GET /api/screens/momentum`） |
+| **页 6：观察池估值研究台（无状态）** | `TB-P3` | 先剥离 `valuation.py` 个人策略字段；提供观察池横向对比（财务质量、5 年关键倍数分位、30/90 天 EPS 一致预期修正方向、财报倒计时）+ 按商业模式分类型（成熟盈利 / 强周期 / 高增速或高 CapEx / 新股前瞻期）客观估值详情、无状态情景计算器及公开 ETF 成分权重只读导出 CLI |
+| **数据管道与事件流回测** | `TB-P0a`、`TB-P0.5`、`TB-P1`、`TB-P4` | FMP + 长桥 `global` 回退与限流熔断 + FRED + CBOE + 只读历史索引（`tb legacy check`）；声明式事件流回测引擎（`tb event-backtest --spec`） |
+
+**强制数据诚实与质量门禁不变量**：
+1. **SP500 内部广度覆盖率门禁**：广度聚合强制 **≥95% 成分覆盖率门禁**（不足则阻断出数或标为不可用），并在界面与 CLI 中显式标明静态成分列表可能存在的幸存者偏差。
+2. **SPX GEX 诚实缺省**：当前无可靠免费稳定公开源，**严禁以脆弱爬虫或估算充数**，仅在 schema 中预留可选扩展槽。
+3. **ETF 资金流命名边界**：长桥接口拉取的 `SPY / QQQ / IWM / RSP / HYG / TLT` 资金流必须诚实标注为「**盘中大单/主动流向（ETF Block/Active Flow Proxy）**」，**严禁冒充 ETF 一级市场官方申赎净流入（Creation/Redemption Flow）**。
+4. **估值事实 / 无状态情景 / 已发布研究档案分离（v2.5 修订）**：
+   - `tb valuation facts` 仅输出客观财务质量、历史倍数分位、EPS 修正与财报日历；
+   - `tb valuation calc --spec` 与 `POST /api/valuation/calc` 保持 100% 纯函数无状态反算，绝不写库；
+   - **已发布估值研究档案（`valuation_dossiers` / `dossier/1`）** 仅保存在 gitignored 的本地运行库 `data/tradingboard.sqlite` 中按版本只增不改存档，仓库内严禁存放真实个股档案种子；明确区分 **「估值研究目标价」≠「个人挂单价格梯」**，Pydantic 全层 `extra="forbid"` + 仓位/交易指令词黑名单直接返回 `422` 拒收任何持仓、股数、成本、仓位或买卖指令；TradingBoard 永不调用 LLM；`tb` CLI 保持严格只读，写入仅走 HTTP `PUT/DELETE`。
+5. **公开 ETF 权重只读导出**：导出如 `ETF_BROAD` 等公开成分权重与 `as_of` 时间戳，不含任何个人组合权重。
+
+### 2.2 分层依赖与代码约束
+
+- **无环分层依赖**：
+  - `app/cli`、`app/screens`、`app/actions` 可依赖 `app/data` 与 `app/domain`（必要时经 `app/analysis`）；
+  - `app/data` 仅可依赖 `app/domain`；
+  - `app/domain` **不依赖任何其他层**。
+- **`backend/app/domain/`**：100% 纯函数、零 I/O、零全局可变状态、延续纯 Python 计算（不引入 `pandas` / `numpy`）；可调参数的算法必须声明模块版本号与默认参数，改动规则即升级版本号并同步更新标准答案测试。
+- **`backend/app/cli/`**：提供 `cd backend && uv run python -m app.cli ...` 与 `tb` 入口；默认输出结构化 JSON，强制包含标准信封字段：
+  - `schema_version`、`command`、`as_of`（最新完整交易日）、`generated_at`（UTC ISO-8601）、`data`、`warnings`（数组，无告警时为 `[]`），并支持 `--format md`。
+- **数据缺失语义**：缺失即缺失，不补零、不沿用前值、不静默吞错；外部 CLI/API 认证过期必须返回明确可操作提示且不中断批次中其余标的。
+
+### 2.3 历史遗留未路由后端代码策略（`FROZEN`）
+
+- 1.0 时期已下线前端入口的后端模块中，**`valuation` 将在 `TB-P3` 解除冻结**，先行剥离 `play / ladder / decision / role / latest_plan` 等个人策略耦合后再重构为无状态估值研究台。
+- 其余 1.0 未路由遗留模块（`plan`、`news`、`chart`、`backtest`、`analysis`、`decisions`、`memo`、`positioning` 旧路由）在 v2.3 开发期继续标记为 **`FROZEN`**（不扩展、不与新模块耦合），待核心功能稳定交付后在 **`V2-99`** 一次性安全退役清理。
+
+---
+
+## 3. PR 序列注册表、Slice 编号与分支规范
+
+### 3.1 命名与切片粒度规则
+
+- **Slice / PR 编号**：v2.0 已合入切片沿用 `V2-<NN>`（含 `V2-00a/b/c/d`、`V2-01`～`V2-03h`）；v2.3 新切片统一采用 `TB-P<X>`（其中 `TB-P0` 拆为可审计的 `TB-P0a` 与 `TB-P0b`）；收尾清理沿用 `V2-99`。
+- **分支命名**：v2.3 新切片采用 `<type>/tb-p<x>-<short-slug>`（`<type>` 为 `feat`、`fix`、`docs`、`chore`），兼容历史 `v2-*` 分支与已立项分支 `feat/tb2-slice-a-refresh-slim`。
+- **PR 标题**：`[<Slice ID>] <type>(<scope>): <imperative summary>`。
+- **Commit 信息**：小步原子提交，`<type>(<scope>): <imperative summary>`，一次提交只做一件事。
+- **单 PR 体积控制**：严格一切片一目标，建议单个 PR 净增代码控制在 **300–600 行**内（不含自动生成的 `openapi.json` / `schema.d.ts` 与测试 fixture），确保独立审计可逐行深挖。
+
+### 3.2 已完成历史基线（v2.0，`V2-00a`～`V2-03h`）
+
+| Slice ID | 分支名 | 核心交付与模块范围 | 前置依赖 | 默认执行方 | 审计 / 验收 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **V2-00a** | `fix/structure-support-test` | 恢复 `structure_signal.confirmed_on` 对经典转折点结构的路由与单周去重，使 `main` `make check` 恢复全绿 | 无 | Gemini 4 Neon | Claude Opus 审计 PASS | **已合入 `main`** |
+| **V2-00b** | `feat/longbridge-daily-fallback` | FMP 返回空数组或 `HTTP 404/402/429` 时自动回退 `longbridge.fetch_daily`，Token 过期输出 `longbridge_auth_required` 提示且不中断批次 | V2-00a | Gemini 4 Neon | Claude Opus 审计 PASS | **已合入 `main`** |
+| **V2-00c** | `docs/v2-init` | 落盘 `docs/GOVERNANCE.md`，对齐精简版 2.0 `PRD.md`、`architecture-v2-roadmap.md`、`conventions.md`、`AGENTS.md`、`README.md` 与 `tradingboard-operator` Skill | V2-00a, V2-00b | Gemini 4 Neon | Claude Opus 审计 PASS | **已合入 `main`** |
+| **V2-00d** | `chore/v2-00-clean-local-paths` | 取消追踪并 `.gitignore` 历史 `.cursor/permissions.json` 与 `.cursor/sandbox.json`；将 `backend/scripts/import_legacy.py` 路径改为环境变量/命令行参数（零本机路径默认值） | V2-00c | Claude | Gemini 4 Neon XHigh 审计 PASS | **已合入 `main`** |
+| **V2-01** | `feat/v2-01-cli-snapshots` | 建立 `backend/app/cli/` 底座、在 `pyproject.toml` 注册 `tb` 入口与标准 JSON/MD 信封；交付 `tb snapshot market`（纯客观态与读数，不含遗留现金下限）与 `tb snapshot sectors` | V2-00c | Claude | Gemini 4 Neon XHigh 审计 PASS | **已合入 `main`** |
+| **V2-02** | `feat/v2-02-momentum-core` | 编写 `docs/modules/momentum.md`；实现 SPX+自建科技篮子双标签自动归类、数据覆盖核验与 `domain/momentum.py`（v1 回调扫描引擎 + 基准测试） | V2-01 | Gemini 4 Neon XHigh | Claude Opus 审计 PASS | **已合入 `main`** |
+| **V2-03** | `feat/v2-03-momentum-surface` | 交付 `tb momentum scan` CLI、`GET /api/screens/momentum` 接口（同步 `make api`）与前端动量榜第 3 页 | V2-02 | Claude | Gemini 4 Neon XHigh 审计 PASS | **已合入 `main`** |
+| **V2-03b** | `feat/v2-03b-momentum-v2-spmo` | 升级动量榜至规则 `v2`：SPMO 风险调整 × 三周期（20/60/250 剔 21）加权横截面 Z-Score、标准 11 板块与科技/AI 细分独立 Top 3、动量总榜与回调买点解耦 | V2-03 | Gemini 4 Neon | `make check` + 人工确认 | **已合入 `main`** |
+| **V2-03c** | `feat/v2-03c-spx-longbridge-refresh` | 修复长桥美股连字符代码（`BRK-B`/`BF-B`），新增 FMP 429 批次熔断、`refresh_spx_bars` 并行长桥增量刷新与 `make refresh-spx` | V2-03b | Gemini 4 Neon | `make check` + 人工确认 | **已合入 `main`** |
+| **V2-03d** | `chore/v2-03d-ci-docs-polish` | 升级 GitHub Actions CI/CD（分层门控 + 隐私卫生校验 + Tag Release + Dependabot）、完善 README 与仓库模板、更新治理文档执行分工政策 | V2-03c | Gemini 4 Neon | `make check` + 人工确认 | **已合入 `main`** |
+| **V2-03e** | `feat/v2-03e-momentum-gics-xl-only` | 补齐 510 只标的官方 GICS 11 行业映射（`spx_sectors.json`，零未归类），动量榜页面与 CLI 彻底收口为纯标准 11 行业展示 | V2-03d | Gemini 4 Neon | `make check` + 人工确认 | **已合入 `main`** |
+| **V2-03f** | `fix/v2-03f-flows-backoff-and-spx-catchup` | 修复长桥大单资金流并发超限（降并发 + 指数退避 + 跳过当日已入库 + 核心板块 ETF 优先） | V2-03e | Gemini 4 Neon | `make check` + 人工确认 | **已合入 `main`** |
+| **V2-03g** | `feat/v2-03g-momentum-v2-1-ranks-streak-picks` | 动量榜 `v2.1`：点时 O(1) 1/5 日排名变动、连续在榜/新进标记、趋势状态与过滤破位、行业内排名、代码搜索、点击排序与前 10 精选买点（最多 2 只） | V2-03f | Gemini 4 Neon | `make check` + 人工确认 | **已合入 `main`** |
+| **V2-03h** | `feat/v2-03h-momentum-v3-60-126-250-top20` | 动量榜升级规则 `v3`：剔除 20 日短线反转噪音，改用 `60d 40% / 126d 35% / 250d剔21 25%` 三周期中线阶梯权重，默认聚焦 Top 20 与 Top 20 在榜口径 | V2-03g | Gemini 4 Neon | `make check` + 人工确认 | **已合入 `main`** |
+
+### 3.3 v2.3 阶段 PR 序列注册表
+
+| Slice ID | 分支名 | Tier | 核心交付与模块范围 | 前置依赖 | 审计与放行门控 | 状态 |
+| --- | --- | :---: | --- | --- | --- | --- |
+| **前置对齐** | `docs/v2-3-roadmap-align` | **T3** | 对齐 `PRD.md`、`GOVERNANCE.md`、`architecture-v2-roadmap.md`、`conventions.md` 与 `.github/PULL_REQUEST_TEMPLATE.md` 至 v2.3 6 页规划、无状态边界与风险分层门控 | `V2-03h` | `make check` + 人工确认合入（自举期） | **已合入 `main`** |
+| **TB-P0a** | `feat/tb2-slice-a-refresh-slim` | **T1** | 收口 Slice A：`LONGBRIDGE_REGION=global`、FMP HTTP 200 空日线自动回退长桥、`_scale_break` 跨源重叠日 >8% 阻断、`AuthError` 引导、日刷瘦身、FMP 402/429 降级与 `--spx`/`symbols` 无 key 防护 | 前置对齐 | 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **TB-P0b** | `feat/tb-p0-verify-and-land-gate` | **T1** | 先加载 `pstack-antigravity` 再调用 `create-verification-skill`，基于实证生成 `.agents/skills/verify-tradingboard/`；落盘 `tier-map.yaml`、`scripts/verify-smoke.sh`（`make verify-smoke`）与机械 `make land` 门控底座 | `TB-P0a` | `verify-tradingboard` 实测 + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **TB-P0.5** | `fix/tb-p0-5-spx-rate-limit` | **T1** | 根治 500 股日刷 429 级联雪崩：FMP `/eod-bulk` 探测 + 全局令牌桶限速 + 增量 `OVERLAP_DAYS` + 首次回补限额分批 + 长桥单 worker 串行熔断 | `TB-P0b` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **TB-P1** | `feat/tb-p1-core-data-cli` | **T1** | CBOE 官方免费 CSV IV 曲线与 1Y/5Y 分位（GEX 预留槽）+ 长桥核心指数 ETF 大单资金代理 + SP500 内部广度（≥95% 覆盖率门禁与幸存者偏差标注）+ 公开 ETF 成分权重只读导出 CLI | `TB-P0.5` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **TB-P2** | `feat/tb-p2-six-page-split` | **T2** | 前端页面 1–5 精细拆分（拆分 `MarketPage`，前端解耦旧 `cash_floor` 展示）；真实浏览器零报错 + 截图验收 | `TB-P1` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + `make land` | **已合入 `main`** |
+| **TB-P2.5** | `feat/tb-p2-5-momentum-v4-swing-quality` | **T1** | 动量榜升级 `v4`：63/126/252 对数斜率 × $R^2$ ÷ $\sqrt{\text{下行波动}}$、1%/99% 缩尾、253 日准入与 Stage-2 趋势判定 | `TB-P2` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **TB-P2.6** | `fix/tb-p2-6-momentum-alignment-and-launchd` | **T1** | 动量宇宙 80% 对齐回退保护 + `launchd` 定时串联 `make refresh-spx SOURCE=longbridge` | `TB-P2.5` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **TB-P2.7** | `feat/tb-p2-7-linux-systemd-deploy` | **T1** | Linux `systemd` 模板、三层护栏 `scripts/deploy-linux.sh`、`Makefile` `systemd-*`/`deploy` 目标与 `docs/deployment.md` | `TB-P2.6` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **TB-P3a** | `feat/tb-p3a-stateless-valuation-engine` | **T1** | 剥离旧 `valuation.py` 个人策略字段与 `BANDS`；交付 `v2.0` 无状态估值引擎、Migration #12 `estimate_snapshots` 与 `tb valuation facts/calc` CLI | `TB-P2.7` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **TB-P3b** | `feat/tb-p3b-valuation-studio-ui` | **T2** | 交付页 6 无状态观察池估值研究台（横向对比、4 类商业模式视角、高峰低 PE 陷阱标红、近 4 季财务质检与无状态情景计算器）；孤立真机浏览器验收通过 | `TB-P3a` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + `make land` | **已合入 `main`** |
+| **TB-P4** | `feat/tb-p4-event-backtest` | **T1** | 编写 `docs/modules/events.md`；交付纯函数 `domain/events.py`（`v1.0`）、Migration #13 `events` 表、`/api/events` 硬门槛与 `event_ref` 版本绑定、`tb event-backtest --spec`、`tb legacy check`（`mode=ro`）与页 1 总览过门槛事件提示 | `TB-P3b` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **V2-99** | `chore/v2-99-retire-legacy-routes` | **T1** | 一次性退役剩余冻结 1.0 未路由后端模块（`plan`/`decisions`/`news`/`backtest`/`analysis`/`chart`/`tiers`/`risk_book`/`structure`）、清理旧单测与 `/api/screens/market` 遗留 `cash_floor` 并同步 OpenAPI 契约（因删除旧单测文件与 `tiers.py` 机械升级 T1 人工放行） | `TB-P4` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **v2.4.0** | `docs/v2-4-0-design-preview` | **T3** | `docs/design/v2.4-preview.html` 三风格交互视觉预览（研报纸张 / 高密度浅色终端 / 柔灰线性含暗色、页 1 + 页 4 首屏重排） | `V2-99` | `make check` + T3 `make land` | **已合入 `main`** |
+| **v2.4.1** | `perf/v2-4-1-read-path-cache` | **T1** | 极速读路径与零卡顿缓存：Migration #14 `meta.generation`、`ReadConn`（`query_only=ON`/`mmap`/`cache`）、Memo v2（无死锁单飞/LRU/ETag/GZip）、移除 `GET /sectors` 写盘、`sector_detail` 尾段限窗、`GET /api/status`、`tb warm` 刷后预热与前端防闪烁/预取 | `v2.4.0` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **v2.4.3a** | `feat/v2-4-3a-shell-sectors-market` | **T2** | 全局壳层（44px 顶栏新鲜度指示器 + 立即补拉 Popover、`⌘K` 命令面板、`?` 快捷键表、捕获阶段热键与 Esc 栈、路由懒加载、公共组件）+ 页 4 板块首屏 58/42 停靠检视/双向联动/11 列对齐 + 页 1 总览结论条与 16 行紧凑表（配色 `index.css` 零改动） | `v2.4.1` | `make check` + `verify-smoke` + `1440×900` 浏览器验收 + 异构 Gemini 盲审 + `make land` | **已合入 `main`** |
+| **v2.4.2a** | `feat/v2-4-2a-yahoo-bars-macro` | **T1** | 零付费 FMP 日线/宏观刷新与新鲜度账本：原生 `httpx` Yahoo v8 适配器（1.5 req/s 抖动 + 429/999 退避与 5 次熔断）、固定代码映射与商品前月期货全量切换、拆股自愈与未解释断点隔离、长桥 30 日 120 标的预算制不复权备用、Migration #15 `dataset_freshness` + `longbridge_symbol_budget`、完整 `/api/status.freshness`、`--catchup` / `--rebackfill-yahoo`、NYSE 交易日历 SLA 退出码与 `08:15` 补拉定时任务 | `v2.4.3a` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **v2.4.3b** | `feat/v2-4-3b-pages-freshness` | **T2** | Tier-2 顶栏新鲜度账本与 `useStale`、`SyncedLineCharts` 联动图原语 + 广度 / 波动与信用（三线期限曲线 + 首屏信用表去饱和）/ 动量榜（URL 筛选 + 480px 检视抽屉）/ 估值研究台（对比/检视双模 + 事实/情景边框区分与非官方标注），配色 `index.css` 零改动 | `v2.4.2a` | `make check` + `verify-smoke` + `1440×900` 浏览器验收 + 异构 Gemini 盲审 + `make land` | **已合入 `main`** |
+| **v2.4.2b** | `feat/v2-4-2b-edgar-calendar-holdings` | **T1** | 零 FMP 财报/日历/持仓收官：Migration #16（`financial_facts` 点时表、`edgar_submissions`、`estimate_snapshots.source`、`earnings_calendar` 时段/状态/来源）、纯域 `domain/edgar_facts.py`（概念回退链、YTD 差分、`Q4=FY−9M`、`filed<=as_of` 点时重述、推导 Q4 EPS 标注、TTM ±1% 对账）、SEC EDGAR 适配器（`SEC_USER_AGENT` 环境变量门控、≤8 req/s、共享 CIK、`20-F` IFRS 诚实标注）、Nasdaq 21 天日历、纯标准库 SSGA `.xlsx`/iShares `.csv` 持仓与不支持发行方诚实提示、可选 `TB_ENABLE_YAHOO_ESTIMATES=1`（默认关、严格隔离）、周六 `10:00` 定时器与估值页来源芯片 | `v2.4.3b` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **v2.4-hotfix** | `fix/v2-4-live-hotfix` | **T1** | 线上回归热修：长桥 `--adjust none`、周度刷盘补齐与 `IGV` 诚实说明 | `v2.4.2b` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **v2.4-massive** | `feat/v2-4-massive-source` | **T1** | 免费 Massive（Stocks/FX Basic）+ FRED 宏观日线（`US3M/US10Y/US30Y/WTI`）+ ICE DXY 纯域 6 货币对公式 + 5 桶编排与 `13:15` 午后补拉定时任务 | `v2.4-hotfix` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **v2.5-1** | `perf/v2-5-1-latency-cache` | **T1** | 交互延迟根治：`uvicorn --timeout-keep-alive 75`、`/assets/*` `immutable` 强缓存、路由 chunk 空闲/悬停预热、零新增依赖 `localStorage` 暖快照（`tb:warm-cache:v1` + 单次 `generation` 核对）与 `/api/status` 瘦身 + `GET /api/status/stale` | `v2.4-massive` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **v2.5-2** | `feat/v2-5-2-nav-momentum-hierarchy` | **T2** | 顶栏去数字分组胶囊导航（`index.css` 零改动，保留 `1–6` 热键与 `?` 速查表、窄屏容器查询短标签）+ 动量榜单条吸顶工具栏、7 列精简 / 15 列分组专家视图（`?view=expert`）与 ≥1440px 右侧 40% 停靠 5 段检视面板 | `v2.5-1` | `make check` + `verify-smoke` + 1440/1280/1100 浏览器验收 + 异构 Gemini 盲审 + `make land` | **已合入 `main`** |
+| **v2.5-3a** | `feat/v2-5-3a-valuation-dossier-core` | **T1** | 修订 `PRD.md`/`GOVERNANCE.md` 不变量 4 + `tier-map.yaml` T1 覆盖 + Migration #17 `valuation_dossiers` + 纯域 `domain/dossier.py`（`v1.0`）+ `screens/dossier.py` 全套 `GET/PUT/DELETE/validate` HTTP 接口 + 只读 `tb valuation dossier` CLI | `v2.5-2` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **v2.5-3b** | `feat/v2-5-3b-watchlist-symbol-refresh` | **T1** | `POST /api/watchlist` 仅收个股 409 门禁 + `POST /api/data/refresh/symbols` 单/小批量个股补拉（优先 Massive `/v3/reference/tickers/{sym}` 校验，无 Key 时回退 Yahoo） | `v2.5-3a` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
+| **v2.5-4** | `feat/v2-5-4-valuation-studio-ui` | **T2** | 页 6 升级：Bear–现价–Bull 实时目标价轨道、四 Tab（研究档案/事实/同业对标/情景草稿）、重定价触发器账本、页内观察池增删与研究归档、动量检视「档案 →」直达 | `v2.5-3b` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + `make land` | **已合入 `main`** |
+| **v2.5-5** | `feat/v2-5-5-event-lab-ui` | **T2** | 纯前端事件实验室 `/events`（热键 7）：声明式规则表单、突出独立触发段防过拟合提示的回测记分卡、一键挂出/撤下与总览事件卡跳转 | `v2.5-2` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + `make land` | **已合入 `main`** |
+
+---
+
+## 4. 并行开发规则与热点文件串行锁
+
+1. **默认串行，优先用“开发 ∥ 审计”提升吞吐**：
+   - 最稳妥、零冲突的常态并行是：**开发切片 N+1 ∥ 异构会话独立盲审切片 N**。
+2. **代码并行硬上限**：
+   - 同一时间最多 **2 个活跃代码开发分支**。
+   - 并行开发**强制使用独立 `git worktree`**（`git worktree add ../tradingboard-wt/<branch> <branch>`），严禁两个 Agent 共用同一工作目录；分支合入后立即 `git worktree remove`，保留分支名。
+   - 开启新并行切片前，须先用 `git status` 与 `git worktree list` 核查无遗留脏改或废弃工作树（包含清理已废弃的历史 worktree，避免触及 2 路上限）。
+3. **热点文件串行锁（以下文件严禁两路分支同时修改）**：
+   - `backend/app/db.py`（`MIGRATIONS` 与 `PRAGMA user_version` 顺序强耦合）与 `backend/app/schema.sql`
+   - `backend/app/main.py`、`openapi.json`、`frontend/src/api/schema.d.ts`（OpenAPI 契约链）
+   - `backend/app/data/store.py` 公共读写函数签名与表访问契约
+   - `backend/app/cli/` 顶层命令注册入口与 `backend/pyproject.toml`
+   - 同一个 `backend/app/domain/*.py` 核心模块文件
+   - 门控基础设施文件：`tier-map.yaml`、`Makefile`、`scripts/verify-smoke.sh`、`.agents/skills/verify-tradingboard/**`
+4. **合入同步规则**：
+   - 任何分支合入 `main` 必须采用 `git merge --no-ff`（由 `make land` 或人工放行执行），**禁止对 `main` 执行 squash、rebase、reset 或 force-push**。
+   - 若并行开发的两路分支中一路先合入 `main`，另一路必须在合入前同步最新 `main` 并重跑完整 `make check` 与 `verify-tradingboard` 后再送审或合并。
+
+---
+
+## 5. 模型分工、`pstack` 技能铁律与风险分层自治门控
+
+### 5.1 模型执行与异构盲审政策
+
+- **默认执行模型**：日常研发、编码、单测、契约同步与运行态验证统一使用 **Gemini 4 Neon（High/XHigh）**。
+- **Claude 禁用铁律**：**严禁在未获人工本轮明确点名的情况下调用任何 Claude 模型（Opus / Sonnet）**参与编码、建议或审计。
+- **独立只读盲审（T1 与 T2 均强制要求）**：
+  - 使用**全新独立会话 + 异构非 Claude 高推理 Gemini 变体**（`auditor_model != author_model`，例如作者为 `gemini-4-neon-xhigh`，审计用 `gemini-4-hydrogen-xhigh`）。
+  - 第一遍**严格盲审**：不喂作者叙事，仅向审计会话提供明确目标、契约/Spec、完整 `git diff` 与实测命令输出；审计方须**独立重跑验证**（`verify_rerun: true`），并清零全部 `Blocker` / `Act On` / `Material`（`open_act_on: 0`）。
+
+### 5.2 全局 `pstack` 技能铁律
+
+- **硬性前置加载**：凡调用任意全局 `pstack` 插件技能（`create-verification-skill`、`maintain-verification-skill`、`interrogate`、`tdd`、`blast-radius`），**必须先加载 `~/.gemini/config/plugins/archer-core/skills/pstack-antigravity/SKILL.md`**，以保证 Antigravity 工具映射、Gemini 模型策略、`.agents/skills/` 路径与 `make land` 门控优先于上游默认配置。
+- **确认与预授权边界**：在已获批阶段方案内的工程/验证技能（上述 `pstack` 技能与本地 `verify-tradingboard`）可在对应切片内按需使用；其余新技能或重型多代理编排（`swarm`、`run_workflow`、并行子代理扇出）须先说明用途并获人工明确确认。
+
+### 5.3 风险分层门控与自主 `make land` 保险丝
+
+> **自举期规则**：在 `TB-P0b` 经 T1 人工验收合入 `main` 前，`tier-map.yaml`、`verify-tradingboard` 与 `make land` 尚未安装，**自治合入保持关闭**。
+
+- **机械分级**：由根目录 `tier-map.yaml` 定义路径等级，最终等级 **`final_tier = max(path_tier, author_tier, auditor_tier)`**。门控基础设施自身（`tier-map.yaml`、`Makefile` 中的 `land` 目标、`scripts/verify-smoke.sh`、`.agents/skills/verify-tradingboard/**`、hooks 与全局规则/Skill）**永久属于 T1 + 人工验收**——门控永不自批改自己。
+- **各 Tier 放行要求**：
+  - **T1（高风险：门控与验证基建、`tier-map.yaml`、`verify-tradingboard`、数据源回退/复权/限速、存储迁移、估值/回测核心公式、隐私/安全边界）**：
+    - `make check` PASS + `verify-tradingboard` PASS + 异构 Gemini 盲审 PASS（`open_act_on: 0`、`verify_rerun: true`）→ 向人工呈报 **≤15 行放行卡**，必须等人工明确回复 `land <branch> <8位 patch-id>` 后方可执行 `make land` 合入 `main`。
+    - *窄幅降级例外*：改动落入 T1 路径但 diff **仅新增/修改测试且零非测试代码改动**的 PR，可降级为 T2。
+  - **T2（标准功能、UI 拆分、无状态重构、CLI/接口变更）**：
+    - 仅当阶段方案已获批且 `TB-P0b` 门控底座已合入 `main` 后，方可在满足全部机械约束时自动 `make land`：
+      1. `make check` 全绿 + 可执行 `verify-tradingboard` 实测全绿；
+      2. 审计记录严格绑定 **`git patch-id --verbatim`、`base_sha`、`head_sha`、`tree_sha`、`auditor_model != author_model`、`open_act_on: 0`、`verify_rerun: true`**。
+  - **T3（纯文档、注释、非行为性整理）**：
+    - 由 `tier-map.yaml` 机械校验仅触及 T3 路径（零测试/门控编辑、零行为变更），且 `make check` PASS 后可自动 `make land`。
+- **合并、反自评与自动回滚冻结保险丝**：
+  1. **强制合并方式**：一律 `git merge --no-ff`（禁 squash / fast-forward），合入前自动创建可回退标签 `land/pre-<n>`。
+  2. **反自评机械升级**：同 PR 若出现测试断言减少、新增 `skip`/`xfail`、删除测试文件或修改 `verify-*` 场景列表，机械强制升级为 **T1 人工放行**。
+  3. **Land 后自动冒烟与回滚冻结**：合入 `main` 后立即重跑 `make check`（T2 叠加离线 `make verify-smoke`）；一旦失败自动执行 **`git revert --no-edit -m 1 HEAD`**、写入冻结锁文件停线并通知人工排查，人工解冻前禁止继续自动合入。
+  4. **速率上限**：单仓每日最多 **5** 次自主 land，每阶段最多 **10** 次自主 land。
+
+### 5.4 四维独立审计打分卡与证据分级
+
+| 审计维度 | 必查要点 |
+| --- | --- |
+| **1. Spec 与文档一致性** | 改动严格落在 `docs/PRD.md` 与对应 `docs/modules/<模块>.md` 范围内；无未审批范围扩张；文档、版本号与测试标准答案同步 |
+| **2. 代码正确性、边界与契约** | 边界/空输入/异常路径有确定性离线单测；符合 `if/else` 风格门控；无裸异常吞错；`openapi.json` 与 `schema.d.ts` 零漂移；测试不联网不碰本机库 |
+| **3. 量化与数据语义防呆** | `domain/` 零 I/O；回测/扫描无未来函数（具备点时截断测试）；缺失不补零、不沿用前值；遵守 ≥95% 广度门禁、GEX 预留槽、ETF 代理命名与无状态估值铁律 |
+| **4. 隐私与开源纯净度** | 零个人持仓/IBKR/策略硬编码、零 API Key/账号、零 `/Users/...` 本机绝对路径、零 `.local/` 或 `data/` 入库 |
+
+- `Blocker` / `Act On` / `Material`：**阻断合入**，必须修复、重跑验证并由审计方复验清零。
+- 每次汇报严格区分：静态检查、单测、契约漂移、前端构建、运行态 / `verify-tradingboard`、异构盲审与人工验收，保留 `PASS` / `FAIL` / `PARTIAL` / `NOT RUN` / `PENDING`（仅人工可标人工验收 `PASS`）。
+
+### 5.5 远程代理 / 模式 B 身份隔离与 Bot PR 守卫（`bot-path-guard`）
+
+1. **模式 B（如 `gcp-dev` 等远程代理开发机）身份隔离铁律**：
+   - **严禁**任何远程代理/自动化开发节点持有仓库 Owner 个人 PAT、个人主 SSH Key 或任何 Repo `Owner` / `Admin` / `Maintain` 凭据。使用 Owner PAT 会使 GitHub 将代理推送与 PR 识别为人类 Owner/Admin，同时绕过 Repository Ruleset 与 `bot-path-guard` 人类豁免检查。
+   - `gcp-dev` 等远程代理节点**必须**仅使用以下两种隔离身份之一：
+     1. **优先：专用 GitHub App**（`[bot]` 身份、`type: "Bot"`），仅授予最小仓库权限 `contents: write`、`pull_requests: write`、`issues: read`，**严禁授予 `workflows: write` 或 `administration`**（由 GitHub 平台层直接阻断改写 `.github/workflows/**`）；
+     2. **备选：独立机器账号**（独立数字 GitHub User ID ≠ Owner ID），仅授予 `Write` 协作者权限，**严禁 `Admin` / `Maintain`**。
+2. **GitHub Repository Ruleset 强制锁定**：
+   - **`main` 保护**：强制经 PR 合入，开启全部 Required Status Checks（`Backend`、`Frontend`、`OpenAPI Contract & Privacy Hygiene`、`Bot & Agent PR Guard`），禁止直推、强推与删除，且专用 GitHub App / 机器账号**绝不加入 Bypass 列表**。
+   - **分支推送锁定（仅允许 `agent/**`）**：通过 Ruleset 限制该专用 GitHub App / 机器账号**仅允许创建与推送 `agent/**` 分支**，禁止向 `main`、`feat/**`、`fix/**` 等非 `agent/**` 分支推送或向人类已创建的 PR 分支注入提交。
+3. **Fail-Closed CI 守卫（`scripts/check_bot_pr_guard.py`）**：
+   - 守卫默认对**所有 PR 强制生效**（fail-closed）；**仅当**同时显式验证通过以下全部条件时才返回 `SKIPPED`：
+     - `head` 分支非空且不以 `agent/` 开头；
+     - 同仓非 Fork PR（`pull_request.head.repo.full_name == repository.full_name`）；
+     - PR 创建者（`pull_request.user`）**与**事件触发者（`sender`）的数字 ID 均命中显式人类 Owner 白名单（默认仅 Owner 数字 ID，拒绝 `bool`/缺失/未知 ID）、`type == "User"` 且登录名非空、不以 `[bot]` 结尾。
+   - 所有未豁免 PR 除执行禁用路径（`tier-map.yaml` `gate_infra`/`T1`/`backend/app/domain/**`/依赖锁文件/`docs/PRD.md`）、反自评、规模上限（≤5 非生成文件、≤200 净增行）与 Owner `agent-ok` Issue 溯源校验外，**同时强制要求 `head` 分支位于 `agent/*`**（与 Ruleset 形成纵深防御）。
+
+---
+
+## 6. 合规开发标准流（每个切片必走）
+
+1. **对齐与立项**：确认切片在注册表中的 ID、Risk Tier、前置依赖与热点锁状态；如涉及新模块或契约变化，先编写或更新 `docs/modules/<模块>.md` 并获确认。
+2. **建分支与 TDD 先红**：基于最新全绿 `main` 切 `<type>/tb-p<x>-<short-slug>`，先写确定性基准与边界单测（RED）。
+3. **最小实现与自检**：按最小改动实现逻辑（遵守 `if/else` 风格门控与分层依赖方向），跑通全量 `make check` 及 `verify-tradingboard`（涉及 UI/CLI/运行时必须实测）。
+4. **盲审与复验**：提交原子本地 commit，填写 [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md)，交异构非 Claude Gemini 全新只读会话盲审并清零全部 `Blocker` / `Act On` / `Material`。
+5. **分级合入**：T1 呈报 `≤15` 行放行卡待人工回复 `land <branch> <patch-id8>` 后执行 `make land`；T2/T3 在门控生效且满足全部机械条件后经 `make land` 合入并验证 land 后冒烟，清理对应 worktree（如有）并更新本注册表状态。

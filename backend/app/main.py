@@ -1,0 +1,95 @@
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from app.actions import refresh, watchlist
+from app.db import connect, init_db
+from app.screens import (
+    breadth,
+    dossier,
+    events,
+    market,
+    momentum,
+    sectors,
+    status,
+    valuation,
+    volatility,
+)
+from app.screens import watchlist as watchlist_screen
+
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    conn = connect()
+    try:
+        watchlist.ensure_fixed(conn, datetime.now(UTC))
+    finally:
+        conn.close()
+    yield
+
+
+IMMUTABLE_ASSETS_CACHE_CONTROL = "public, max-age=31536000, immutable"
+
+
+class ImmutableStaticFiles(StaticFiles):
+    """Serve Vite content-hashed `/assets/*` files with long-term immutable browser caching."""
+
+    async def get_response(self, path: str, scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = IMMUTABLE_ASSETS_CACHE_CONTROL
+        else:
+            pass
+        return response
+
+
+def mount_frontend(app: FastAPI, dist: Path) -> None:
+    """Serve the built frontend; unknown non-API paths return index.html for client routing."""
+    root = dist.resolve()
+    app.mount("/assets", ImmutableStaticFiles(directory=root / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def frontend(path: str) -> FileResponse:
+        if path.startswith("api/"):
+            raise HTTPException(404)
+        else:
+            pass
+        file = (root / path).resolve()
+        if file.is_file() and file.is_relative_to(root):
+            return FileResponse(file)
+        else:
+            pass
+        # Hashed assets may be cached; index.html must be revalidated so a rebuild shows up.
+        return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+app = FastAPI(title="tradingboard", version="1.0.0", lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+modules = (
+    status,
+    market,
+    breadth,
+    volatility,
+    sectors,
+    momentum,
+    valuation,
+    dossier,
+    events,
+    watchlist_screen,
+    watchlist,
+    refresh,
+)
+for module in modules:
+    app.include_router(module.router)
+if (FRONTEND_DIST / "index.html").is_file():
+    mount_frontend(app, FRONTEND_DIST)
+else:
+    pass

@@ -1,0 +1,910 @@
+"""`tb snapshot market` and `tb snapshot sectors`: the page payloads, objective fields only, with
+missing-data warnings and a Markdown rendering. No calculation lives here (docs/modules/cli.md)."""
+
+import sqlite3
+from datetime import datetime
+from typing import Any
+
+from app.cli.envelope import (
+    is_stale,
+    joined,
+    lag_days,
+    markdown_header,
+    markdown_warnings,
+    num,
+    table,
+    text,
+)
+from app.data import store
+from app.screens.breadth import BreadthScreen, breadth_screen
+from app.screens.market import MarketScreen, market_screen
+from app.screens.sectors import SectorsScreen, read_screen
+from app.screens.volatility import VolatilityScreen, volatility_screen
+
+Snapshot = tuple[str | None, dict[str, Any], list[str]]
+
+# Allowlist: the legacy cash floor, its sentence and the tier version stay out of the contract.
+ENVIRONMENT_FIELDS = ("conclusion", "level", "stance", "sentiment", "appetite", "concentration")
+STATE_NAMES = {"normal": "正常", "alert": "警戒", "high": "高", "unknown": "数据不足"}
+FUNDING_STATE_NAMES = {
+    "ample": "充裕 (ample)",
+    "tightening": "边际收紧 (tightening)",
+    "stressed": "承压 (stressed)",
+    "unknown": "数据不足 (unknown)",
+}
+YES_NO = {True: "是", False: "否"}
+
+
+def market(conn: sqlite3.Connection) -> Snapshot:
+    screen = market_screen(conn)
+    env = screen.today.environment
+    data = {
+        "risk_version": screen.risk_version,
+        "environment": {field: getattr(env, field) for field in ENVIRONMENT_FIELDS},
+        "summary": screen.summary.model_dump(),
+        "trend_benchmarks": [b.model_dump() for b in screen.trend_benchmarks],
+        "plumbing": screen.plumbing.model_dump(),
+        "event_prompts": [p.model_dump() for p in screen.event_prompts],
+        "groups": [
+            {
+                "key": g.key,
+                "title": g.title,
+                "cards": [c.model_dump(exclude={"sparkline"}) for c in g.cards],
+            }
+            for g in screen.groups
+        ],
+        "sectors": [s.model_dump() for s in screen.sectors],
+        "positioning": screen.positioning.model_dump(),
+    }
+    return screen.as_of, data, _market_warnings(screen)
+
+
+def _market_warnings(screen: MarketScreen) -> list[str]:
+    warnings = []
+    if screen.as_of is None:
+        warnings.append("数据库没有 SPX 日线：as_of 为空，风险结论与历史前瞻无法计算")
+    else:
+        pass
+    conclusion = screen.summary.conclusion
+    if conclusion.key == "unknown":
+        warnings.append(f"风险结论数据不足：{conclusion.note}")
+    else:
+        pass
+    cards = [c for g in screen.groups for c in g.cards]
+    missing = [c.label for c in cards if c.value is None]
+    missing += [
+        f"XL 板块条 {s.symbol}"
+        for s in screen.sectors
+        if s.change_1w is None or s.change_1m is None
+    ]
+    missing += [f"期货持仓 {r.label}" for r in screen.positioning.rows if r.net is None]
+    stale = [
+        f"{c.label}（截至 {c.as_of}）"
+        for c in cards
+        if c.value is not None and is_stale(c.as_of, screen.as_of, c.cadence)
+    ]
+    return warnings + joined("缺少读数", missing) + joined("读数滞后", stale)
+
+
+def sectors(conn: sqlite3.Connection, now: datetime) -> Snapshot:
+    screen = read_screen(conn, now)
+    data = {
+        "rrg_version": screen.rrg_version,
+        "stretch_version": screen.stretch_version,
+        "stretch_min_obs": screen.stretch_min_obs,
+        "evidence_status": screen.evidence_status,
+        "flows_connected": screen.flows_connected,
+        "summary": [c.model_dump(exclude={"sparkline"}) for c in screen.summary],
+        "groups": [g.model_dump() for g in screen.groups],
+        "trails": [t.model_dump() for t in screen.trails],
+    }
+    return screen.as_of, data, _sectors_warnings(screen)
+
+
+def _sectors_warnings(screen: SectorsScreen) -> list[str]:
+    warnings = []
+    if screen.as_of is None:
+        warnings.append("数据库没有 SPY 日线：as_of 为空，相对强弱、RRG 与摘要无法计算")
+    else:
+        pass
+    if not screen.flows_connected:
+        warnings.append("长桥资金流未连接：近 5 个交易日没有大单快照，大单净额为空，不代表净额为 0")
+    else:
+        pass
+    rows = [r for g in screen.groups for r in g.rows]
+    gaps: dict[str, list[str]] = {}
+    for row in rows:
+        for reason in (row.gap or "").split("、"):
+            if reason:
+                gaps.setdefault(reason, []).append(row.symbol)
+            else:
+                pass
+    for reason, symbols in gaps.items():
+        warnings += joined(reason, symbols)
+    stale = [f"{r.symbol}（截至 {r.as_of}）" for r in rows if is_stale(r.as_of, screen.as_of)]
+    return warnings + joined("日线滞后", stale)
+
+
+def volatility(conn: sqlite3.Connection) -> Snapshot:
+    screen = volatility_screen(conn)
+    fcl = screen.funding_credit_leverage
+    data = {
+        "volatility_version": screen.volatility_version,
+        "iv_curve": {
+            "regime": screen.iv_curve.regime,
+            "regime_note": screen.iv_curve.regime_note,
+            "points": [p.model_dump() for p in screen.iv_curve.points],
+            "ratios": [r.model_dump() for r in screen.iv_curve.ratios],
+        },
+        "gex": screen.gex.model_dump(),
+        "credit_liquidity": [c.model_dump() for c in screen.credit_liquidity],
+        "funding_credit_leverage": {
+            "as_of": fcl.as_of,
+            "methodology_version": fcl.methodology_version,
+            "evidence_status": fcl.evidence_status,
+            "predictive_validity": fcl.predictive_validity,
+            "summary": fcl.summary.model_dump(),
+            "reserves_4w_change_tn": fcl.reserves_4w_change_tn,
+            "reserves_13w_change_tn": fcl.reserves_13w_change_tn,
+            "srf_takeup_days_252": fcl.srf_takeup_days_252,
+            "series": [s.model_dump(exclude={"history"}) for s in fcl.series],
+            "balance_sheet_obs_date": fcl.balance_sheet_obs_date,
+            "balance_sheet_note": fcl.balance_sheet_note,
+            "balance_sheet_components": [
+                c.model_dump(exclude={"history"}) for c in fcl.balance_sheet_components
+            ],
+            "leverage_legend": fcl.leverage_legend.model_dump(),
+            "caveats": list(fcl.caveats),
+        },
+        "etf_flow_proxy": screen.etf_flow_proxy.model_dump(),
+    }
+    return screen.as_of, data, _volatility_warnings(screen)
+
+
+def _volatility_warnings(screen: VolatilityScreen) -> list[str]:
+    warnings: list[str] = []
+    if screen.as_of is None:
+        warnings.append("数据库没有 CBOE IV 或 SPY 日线：as_of 为空")
+    else:
+        pass
+    missing_iv = [p.key for p in screen.iv_curve.points if p.value is None]
+    stale_iv = [
+        f"{p.key}（截至 {p.as_of}）"
+        for p in screen.iv_curve.points
+        if p.value is not None and is_stale(p.as_of, screen.as_of)
+    ]
+    missing_credit = [c.label for c in screen.credit_liquidity if c.value is None]
+    stale_credit = [
+        f"{c.label}（截至 {c.as_of}）"
+        for c in screen.credit_liquidity
+        if c.value is not None and is_stale(c.as_of, screen.as_of, c.cadence)
+    ]
+    if not screen.etf_flow_proxy.connected:
+        warnings.append(
+            "核心指数 ETF 盘中大单流向代理未连接：近 5 个交易日无长桥快照，大单净额为空不代表 0"
+        )
+    else:
+        pass
+    missing_flows = [r.symbol for r in screen.etf_flow_proxy.rows if r.large_net is None]
+    stale_flows = [
+        f"{r.symbol}（截至 {r.as_of}）"
+        for r in screen.etf_flow_proxy.rows
+        if r.large_net is not None and is_stale(r.as_of, screen.as_of)
+    ]
+    return (
+        warnings
+        + joined("缺少 CBOE IV 序列", missing_iv)
+        + joined("CBOE IV 滞后", stale_iv)
+        + joined("缺少信用/流动性读数", missing_credit)
+        + joined("信用/流动性滞后", stale_credit)
+        + joined("缺少 ETF 大单代理快照", missing_flows)
+        + joined("ETF 大单代理滞后", stale_flows)
+    )
+
+
+def breadth(conn: sqlite3.Connection, *, as_of: str | None = None) -> Snapshot:
+    screen = breadth_screen(conn, as_of=as_of)
+    data = {
+        "breadth_version": screen.breadth_version,
+        "survivor_bias_warning": screen.survivor_bias_warning,
+        "internal": screen.internal.model_dump(),
+        "indices": [item.model_dump() for item in screen.indices],
+        "divergence_ratios": [
+            r.model_dump(exclude={"sparkline"}) for r in screen.divergence_ratios
+        ],
+        "offense_defense": [r.model_dump(exclude={"sparkline"}) for r in screen.offense_defense],
+    }
+    return screen.as_of, data, _breadth_warnings(screen)
+
+
+def _breadth_warnings(screen: BreadthScreen) -> list[str]:
+    warnings: list[str] = [screen.survivor_bias_warning]
+    if screen.as_of is None:
+        warnings.append("数据库没有 SPY 日线：as_of 为空，SP500 内部广度无法计算")
+    else:
+        pass
+    cov = screen.internal.coverage
+    if not cov.gate_passed and cov.gate_reason:
+        warnings.append(cov.gate_reason)
+    elif screen.internal.above_ma200_pct is None or screen.internal.net_new_high_52w is None:
+        warnings.append("部分成分股历史长度不足 200/252 个交易日，对应长周期内部广度指标已保持为空")
+    else:
+        pass
+    if (
+        cov.gate_passed
+        and screen.internal.as_of is not None
+        and screen.as_of is not None
+        and screen.internal.as_of != screen.as_of
+    ):
+        warnings.append(
+            f"SP500 内部广度回溯至最近达标日 {screen.internal.as_of}（最新 SPY 为 {screen.as_of}）"
+        )
+    else:
+        pass
+
+    missing_indices = [item.symbol for item in screen.indices if item.close is None]
+    stale_indices = [
+        f"{item.symbol}（截至 {item.as_of}）"
+        for item in screen.indices
+        if item.close is not None and is_stale(item.as_of, screen.as_of)
+    ]
+    ratios = [*screen.divergence_ratios, *screen.offense_defense]
+    missing_ratios = [r.key for r in ratios if r.value is None]
+    stale_ratios = [
+        f"{r.key}（截至 {r.as_of}）"
+        for r in ratios
+        if r.value is not None and is_stale(r.as_of, screen.as_of)
+    ]
+    return (
+        warnings
+        + joined("缺少核心指数日线", missing_indices)
+        + joined("核心指数滞后", stale_indices)
+        + joined("缺少结构比值读数", missing_ratios)
+        + joined("结构比值滞后", stale_ratios)
+    )
+
+
+def holdings(conn: sqlite3.Connection, *, etf_filter: str | None = None) -> Snapshot:
+    stored = store.list_holding_etfs(conn)
+    available = {etf: (cnt, as_of, fetched_at) for etf, cnt, as_of, fetched_at in stored}
+    if etf_filter is not None and etf_filter.strip():
+        requested = list(
+            dict.fromkeys(part.strip().upper() for part in etf_filter.split(",") if part.strip())
+        )
+        missing = [sym for sym in requested if sym not in available]
+        if missing:
+            known = "、".join(sorted(available)) or "无"
+            raise ValueError(
+                f"未找到公开 ETF 成分快照：{'、'.join(missing)}（已存公开 ETF：{known}）"
+            )
+        else:
+            pass
+        selected = requested
+    elif etf_filter is not None:
+        raise ValueError("--etf 参数不能为空")
+    else:
+        selected = sorted(available)
+
+    items: list[dict[str, Any]] = []
+    for etf in selected:
+        rows = store.get_holdings(conn, etf)
+        _, snap_as_of, fetched_at = available[etf]
+        weight_sum = round(sum(float(r["weight"]) for r in rows), 2)
+        is_partial = weight_sum < 95.0
+        note = (
+            "仅含公开披露的前 N 大成分权重快照（非 100% 全量权重）"
+            if is_partial
+            else "公开成分权重汇总达到 95% 以上"
+        )
+        items.append(
+            {
+                "etf": etf,
+                "as_of": snap_as_of,
+                "fetched_at": fetched_at,
+                "constituent_count": len(rows),
+                "weight_sum_pct": weight_sum,
+                "is_top_holdings_snapshot": is_partial,
+                "coverage_note": note,
+                "holdings": [
+                    {
+                        "asset": str(r["asset"]),
+                        "name": r["name"],
+                        "weight": round(float(r["weight"]), 4),
+                    }
+                    for r in rows
+                ],
+            }
+        )
+
+    dated = [item["as_of"] for item in items if item["as_of"] is not None]
+    latest_as_of = max(dated) if dated else None
+    warnings: list[str] = []
+    if not items:
+        warnings.append(
+            "数据库暂无公开 ETF 成分快照"
+            "（可用 `python -m scripts.refresh --weekly` 拉取免费发行商持仓）"
+        )
+    else:
+        partial_etfs = [item["etf"] for item in items if item["is_top_holdings_snapshot"]]
+        warnings += joined("仅含公开前 N 大成分权重（非全量 100%）", partial_etfs)
+        if latest_as_of is not None:
+            stale_etfs = [
+                f"{item['etf']}（截至 {item['as_of']}）"
+                for item in items
+                if item["as_of"] is not None and lag_days(item["as_of"], latest_as_of) > 14
+            ]
+            warnings += joined("公开 ETF 成分快照相对最新快照滞后超过 14 天", stale_etfs)
+        else:
+            pass
+
+    data = {
+        "contains_personal_weights": False,
+        "etf_count": len(items),
+        "etfs": items,
+    }
+    return latest_as_of, data, warnings
+
+
+def _state(value: str | None) -> str:
+    return "—" if value is None else STATE_NAMES.get(value, value)
+
+
+def _change(card: dict[str, Any], key: str) -> str:
+    if card["change_mode"] == "pct":
+        suffix = "%"
+    elif card["unit"] in ("%", "pp"):
+        suffix = "pp"
+    else:
+        suffix = ""
+    return num(card[key], suffix=suffix)
+
+
+def market_markdown(payload: dict[str, Any]) -> str:
+    d = payload["data"]
+    env, s = d["environment"], d["summary"]
+    c = s["conclusion"]
+    since = f"，自 {c['since']}" if c["since"] else ""
+    lines = markdown_header("市场快照", payload)
+    lines += [
+        f"- 风险规则版本：{d['risk_version']}",
+        "",
+        "## 今日",
+        "",
+        f"- 态度：{text(env['stance'])}",
+        f"- 结论：{env['conclusion']}（{_state(env['level'])}{since}）：{c['note']}",
+        f"- 情绪：{env['sentiment']}；风险偏好：{env['appetite']}；上涨：{env['concentration']}",
+        f"- 上一交易日（{text(s['previous_date'])}）：{text(s['previous_conclusion'])}",
+        "",
+        "## 渠道",
+        "",
+        *table(
+            ["渠道", "状态", "读数"],
+            [[ch["title"], _state(ch["state"]), "、".join(ch["readings"])] for ch in s["channels"]],
+        ),
+    ]
+    benchmarks = d.get("trend_benchmarks") or []
+    if benchmarks:
+        lines += [
+            "",
+            "## 主趋势基线（SPY / QQQ 相对 200 日均线）",
+            "",
+            *table(
+                ["标的", "收盘", "相对 200DMA", "位置", "截至"],
+                [
+                    [
+                        f"{b['symbol']} {b['label']}",
+                        num(b.get("close")),
+                        num(b.get("vs_ma200"), suffix="%"),
+                        (
+                            "—"
+                            if b.get("above_ma200") is None
+                            else ("站上 200DMA" if b["above_ma200"] else "跌破 200DMA")
+                        ),
+                        text(b.get("as_of")),
+                    ]
+                    for b in benchmarks
+                ],
+            ),
+        ]
+    else:
+        pass
+    lines += [
+        "",
+        "## 与上一交易日相比",
+        "",
+        *(
+            [f"- {x['label']}：{_state(x['before'])} → {_state(x['after'])}" for x in s["changes"]]
+            or ["无变化"]
+        ),
+        "",
+        "## 同类结论历史前瞻（SPX）",
+        "",
+        *table(
+            ["窗口", "样本", "中位收益", "中位最大回撤"],
+            [
+                [
+                    f"{n} 日",
+                    text(s[f"sample_{n}"]),
+                    num(s[f"median_return_{n}"], suffix="%"),
+                    num(s[f"median_drawdown_{n}"], suffix="%"),
+                ]
+                for n in (21, 63)
+            ],
+        ),
+    ]
+    plumb = d.get("plumbing")
+    if isinstance(plumb, dict):
+        f_state = FUNDING_STATE_NAMES.get(
+            str(plumb.get("funding_state")), str(plumb.get("funding_state"))
+        )
+        lines += [
+            "",
+            "## 宏观资金管道水位（纯描述性，非卖出/逃顶信号）",
+            "",
+            f"- 资金面水位：{f_state} · 证据级别：`{plumb.get('evidence_status')}`"
+            f" · 预测有效性：`{plumb.get('predictive_validity')}`",
+            *table(
+                [
+                    "SOFR−IORB",
+                    "5日中位",
+                    "期末/税日窗口",
+                    "SRF动用($B)",
+                    "ON RRP($B)",
+                    "准备金($T)",
+                    "BAA10Y",
+                    "ANFCI",
+                    "NFCI杠杆",
+                ],
+                [
+                    [
+                        num(plumb.get("sofr_iorb_bp"), 1, suffix=" bp"),
+                        num(plumb.get("sofr_iorb_5d_median_bp"), 1, suffix=" bp"),
+                        YES_NO.get(plumb.get("is_period_end_window"), "—"),
+                        num(plumb.get("srf_takeup_bn"), 3),
+                        num(plumb.get("rrp_buffer_bn"), 3),
+                        num(plumb.get("reserves_tn"), 3),
+                        num(plumb.get("baa10y_pct"), 2, suffix="%"),
+                        num(plumb.get("anfci"), 3),
+                        num(plumb.get("nfci_leverage"), 3),
+                    ]
+                ],
+            ),
+        ]
+    else:
+        pass
+    prompts = d.get("event_prompts") or []
+    if prompts:
+        status_map = {
+            "triggered": "已触发",
+            "not_triggered": "未触发",
+            "data_incomplete": "数据未齐",
+        }
+        lines += ["", "## 宏观事件提示（已通过硬门槛挂出）", ""]
+        lines += table(
+            ["事件", "状态", "提示", "数据截至", "63日样本/收益中位"],
+            [
+                [
+                    f"{p['name']} (v{p['version']})",
+                    status_map.get(p["status"], p["status"]),
+                    p["prompt"],
+                    text(p["data_as_of"]),
+                    f"{text(p['sample_63'])} / {num(p['median_return_63'], suffix='%')}",
+                ]
+                for p in prompts
+            ],
+        )
+    else:
+        pass
+    for g in d["groups"]:
+        rows = [
+            [
+                card["label"],
+                num(card["value"], suffix=card["unit"]),
+                text(card["as_of"]),
+                _change(card, "change_1d"),
+                _change(card, "change_1w"),
+                _change(card, "change_1m"),
+                _state(card["state"]),
+            ]
+            for card in g["cards"]
+        ]
+        lines += ["", f"## {g['title']}", ""]
+        lines += table(["读数", "值", "截至", "近1日", "近1周", "近1月", "状态"], rows)
+    lines += ["", "## XL 板块（自身涨跌）", ""]
+    lines += table(
+        ["板块", "代码", "近1周", "近1月"],
+        [
+            [x["label"], x["symbol"], *[num(x[k], suffix="%") for k in ("change_1w", "change_1m")]]
+            for x in d["sectors"]
+        ],
+    )
+    pos = d["positioning"]
+    lines += ["", f"## 期货持仓（{pos['note']}）", ""]
+    lines += table(
+        ["合约", "净头寸", "百分位", "拥挤度", "截至"],
+        [
+            [r["label"], num(r["net"], 0), num(r["percentile"], 0), text(r["crowd"])]
+            + [text(r["as_of"])]
+            for r in pos["rows"]
+        ],
+    )
+    return "\n".join(lines + markdown_warnings(payload["warnings"])) + "\n"
+
+
+def _val_rank(st: dict[str, Any], vk: str, rk: str, sfx: str = "") -> str:
+    return f"{num(st.get(vk), suffix=sfx)} ({num(st.get(rk), 0, suffix='%')})"
+
+
+def sectors_markdown(payload: dict[str, Any]) -> str:
+    d = payload["data"]
+    lines = markdown_header("板块快照", payload)
+    lines += [
+        f"- RRG 版本：{d['rrg_version']}",
+        f"- 伸展与波动分位卡：{d.get('stretch_version', '—')} · "
+        f"证据级别 `{d.get('evidence_status', 'descriptive_only')}`"
+        f"（纯描述性，非预测告警；最小分位窗口 {d.get('stretch_min_obs', 252)} 交易日）",
+        f"- 长桥资金流：{'已连接' if d['flows_connected'] else '未连接'}",
+        "",
+        "## 摘要",
+        "",
+        *table(
+            ["指标", "近1周", "站上 50 日线"],
+            [
+                [c["label"], num(c["change_1w"], suffix="%"), YES_NO.get(c["above_ma50"], "—")]
+                for c in d["summary"]
+            ],
+        ),
+    ]
+    headers = ["板块", "代码", "1日", "1周", "1月", "3月", "6月", "趋势", "距高点"]
+    headers += ["量比1日", "量比5日", "大单净额", "象限", "截至", "缺口"]
+    for g in d["groups"]:
+        rows = [
+            [
+                r["label"],
+                r["symbol"],
+                *[num(r[f"rel_{p}"], suffix="%") for p in ("1d", "1w", "1m", "3m", "6m")],
+                text(r["trend"]),
+                num(r["drawdown"], suffix="%"),
+                num(r["rvol_1d"]),
+                num(r["rvol_5d"]),
+                num(r["large_net"], 0),
+                text(r["quadrant"]),
+                text(r["as_of"]),
+                text(r["gap"]),
+            ]
+            for r in g["rows"]
+        ]
+        lines += ["", f"## {g['title']}（已计算 {g['computed']} / 共 {len(g['rows'])}）", ""]
+        lines += table(headers, rows)
+        stretch_rows = []
+        for r in g["rows"]:
+            st = r.get("stretch") or {}
+            if not st:
+                continue
+            else:
+                pass
+            tag = "2026篮子·仅现状" if st.get("is_custom_basket") else "—"
+            stretch_rows.append(
+                [
+                    r["symbol"],
+                    r["label"],
+                    _val_rank(st, "ext50_pct", "ext50_pct_rank", "%"),
+                    _val_rank(st, "ext200_pct", "ext200_pct_rank", "%"),
+                    _val_rank(st, "sigma_200d", "sigma_200d_pct_rank"),
+                    _val_rank(st, "rv20_pct", "rv20_pct_rank", "%"),
+                    num(st.get("rv20_rv60_ratio"), 2, suffix="×"),
+                    num(st.get("rel63_pct"), suffix="%"),
+                    str(st.get("obs_days", 0)),
+                    tag,
+                ]
+            )
+        if stretch_rows:
+            lines += [
+                "",
+                f"### {g['title']} · 伸展与波动分位卡（纯描述性，分位仅限自身历史）",
+                "",
+                *table(
+                    [
+                        "代码",
+                        "名称",
+                        "50日伸展(分位)",
+                        "200日伸展(分位)",
+                        "200日σ(分位)",
+                        "RV20(分位)",
+                        "RV20/60",
+                        "63日相对SPY",
+                        "样本日",
+                        "说明",
+                    ],
+                    stretch_rows,
+                ),
+            ]
+        else:
+            pass
+    weekly = sum(t["period"] == "week" for t in d["trails"])
+    daily = len(d["trails"]) - weekly
+    lines += [
+        "",
+        "## RRG 轨迹",
+        "",
+        f"- 共 {len(d['trails'])} 条（周线 {weekly}、日线 {daily}），点位见 JSON",
+    ]
+    return "\n".join(lines + markdown_warnings(payload["warnings"])) + "\n"
+
+
+def volatility_markdown(payload: dict[str, Any]) -> str:
+    d = payload["data"]
+    iv = d["iv_curve"]
+    gex = d["gex"]
+    flow = d["etf_flow_proxy"]
+    lines = markdown_header("波动、信用与期权 IV 曲线快照", payload)
+    lines += [
+        f"- 规则版本：{d['volatility_version']}",
+        f"- 期限结构状态：{iv['regime']} — {iv['regime_note']}",
+        f"- SPX GEX 扩展槽：{'可用' if gex['available'] else '暂未接入'}（{gex['note']}）",
+        "",
+        "## 期权 IV 曲线（CBOE 官方免费日线 CSV）",
+        "",
+        *table(
+            ["指标", "最新值", "1日", "1周", "1月", "1年分位", "5年分位", "来源", "截至"],
+            [
+                [
+                    p["key"],
+                    num(p["value"]),
+                    num(p["change_1d"]),
+                    num(p["change_1w"]),
+                    num(p["change_1m"]),
+                    num(p["pct_1y"], suffix="%"),
+                    num(p["pct_5y"], suffix="%"),
+                    text(p["source"]),
+                    text(p["as_of"]),
+                ]
+                for p in iv["points"]
+            ],
+        ),
+        "",
+        "## 期限结构比值与倒挂判定",
+        "",
+        *table(
+            ["比值", "数值", "利差", "倒挂", "1年分位", "5年分位", "截至"],
+            [
+                [
+                    r["label"],
+                    num(r["ratio"], 3),
+                    num(r["spread"]),
+                    YES_NO.get(r["inverted"], "—"),
+                    num(r["pct_1y"], suffix="%"),
+                    num(r["pct_5y"], suffix="%"),
+                    text(r["as_of"]),
+                ]
+                for r in iv["ratios"]
+            ],
+        ),
+        "",
+        "## 信用与跨资产流动性",
+        "",
+        *table(
+            ["指标", "最新值", "1日", "1周", "1月", "1年分位", "来源", "截至"],
+            [
+                [
+                    c["label"],
+                    num(c["value"], suffix=c["unit"]),
+                    _change(c, "change_1d"),
+                    _change(c, "change_1w"),
+                    _change(c, "change_1m"),
+                    num(c["pct_1y"], suffix="%"),
+                    text(c["source"]),
+                    text(c["as_of"]),
+                ]
+                for c in d["credit_liquidity"]
+            ],
+        ),
+        "",
+        f"## {flow['label']}",
+        "",
+        f"> 口径声明（`{flow['flow_kind']}`）：{flow['disclaimer']}",
+        "",
+        *table(
+            ["代码", "名称", "大单净额", "5日大单净额", "全单净额", "大单占比", "截至"],
+            [
+                [
+                    r["symbol"],
+                    r["label"],
+                    num(r["large_net"], 0),
+                    num(r["large_net_5d"], 0),
+                    num(r["total_net"], 0),
+                    num(r["large_share_pct"], suffix="%"),
+                    text(r["as_of"]),
+                ]
+                for r in flow["rows"]
+            ],
+        ),
+    ]
+    fcl = d.get("funding_credit_leverage")
+    if isinstance(fcl, dict):
+        ps = fcl.get("summary") or {}
+        legend = fcl.get("leverage_legend") or {}
+        f_state = FUNDING_STATE_NAMES.get(
+            str(ps.get("funding_state")), str(ps.get("funding_state"))
+        )
+        lines += [
+            "",
+            "## 宏观资金管道、信用与杠杆水位（纯描述性，非预测信号）",
+            "",
+            f"- 水位分档：{f_state} · 口径：`{fcl.get('methodology_version')}`"
+            f" · `{fcl.get('evidence_status')}` / `{fcl.get('predictive_validity')}`",
+            f"- NFCILEVERAGE 符号说明：{legend.get('positive_meaning', '')}"
+            f"；{legend.get('negative_meaning', '')}",
+            "",
+            *table(
+                [
+                    "指标",
+                    "最新值",
+                    "单位",
+                    "1周变化",
+                    "1月变化",
+                    "扩展分位",
+                    "有效观测",
+                    "滞后口径",
+                    "观测日",
+                ],
+                [
+                    [
+                        s["label"],
+                        num(s["value"], 3 if s["unit"] in ("bn_usd", "tn_usd", "z_score") else 2),
+                        s["unit"],
+                        num(s["change_1w"], 2),
+                        num(s["change_1m"], 2),
+                        num(s["expanding_percentile"], 1, suffix="%"),
+                        str(s["n_obs"]),
+                        s["avail_rule"],
+                        text(s["obs_date"]),
+                    ]
+                    for s in fcl.get("series") or []
+                ],
+            ),
+        ]
+    else:
+        pass
+    return "\n".join(lines + markdown_warnings(payload["warnings"])) + "\n"
+
+
+def breadth_markdown(payload: dict[str, Any]) -> str:
+    d = payload["data"]
+    internal = d["internal"]
+    cov = internal["coverage"]
+    gate_label = "PASS" if cov["gate_passed"] else "BLOCKED"
+    internal_as_of = internal.get("as_of")
+    top_as_of = payload.get("as_of")
+    internal_as_of_suffix = (
+        f"（内部广度截至 {internal_as_of}）"
+        if internal_as_of and top_as_of and internal_as_of != top_as_of
+        else ""
+    )
+    lines = markdown_header("市场广度与结构快照", payload)
+    lines += [
+        f"- 规则版本：{d['breadth_version']}",
+        (
+            f"- 成分覆盖率门禁（≥{cov['gate_pct']:.0f}%）：{gate_label}"
+            f"（{cov['aligned']}/{cov['total']} = {cov['coverage_pct']:.2f}%）"
+            f"{internal_as_of_suffix}"
+        ),
+        f"- 幸存者偏差声明：{d['survivor_bias_warning']}",
+        "",
+        "## SP500 内部广度",
+        "",
+        *table(
+            ["指标", "读数", "合格样本"],
+            [
+                [
+                    "站上 20EMA 占比",
+                    num(internal["above_ema20_pct"], suffix="%"),
+                    str(internal["eligible_ema20"]),
+                ],
+                [
+                    "站上 50MA 占比",
+                    num(internal["above_ma50_pct"], suffix="%"),
+                    str(internal["eligible_ma50"]),
+                ],
+                [
+                    "站上 200MA 占比",
+                    num(internal["above_ma200_pct"], suffix="%"),
+                    str(internal["eligible_ma200"]),
+                ],
+                ["52 周新高家数", text(internal["new_high_52w"]), str(internal["eligible_52w"])],
+                ["52 周新低家数", text(internal["new_low_52w"]), str(internal["eligible_52w"])],
+                [
+                    "52 周净新高（新高－新低）",
+                    text(internal["net_new_high_52w"]),
+                    str(internal["eligible_52w"]),
+                ],
+            ],
+        ),
+        "",
+        "## 核心宽基与等权指数",
+        "",
+        *table(
+            ["代码", "名称", "收盘", "1日", "1周", "1月", "距50日线", "距200日线", "截至"],
+            [
+                [
+                    item["symbol"],
+                    item["label"],
+                    num(item["close"]),
+                    num(item["change_1d"], suffix="%"),
+                    num(item["change_1w"], suffix="%"),
+                    num(item["change_1m"], suffix="%"),
+                    num(item["vs_ma50"], suffix="%"),
+                    num(item["vs_ma200"], suffix="%"),
+                    text(item["as_of"]),
+                ]
+                for item in d["indices"]
+            ],
+        ),
+        "",
+        "## 大小盘与等权背离",
+        "",
+        *table(
+            ["比值", "最新值", "1日", "1周", "1月", "站上50日均线", "1年分位", "截至"],
+            [
+                [
+                    r["label"],
+                    num(r["value"], 4),
+                    num(r["change_1d"], suffix="%"),
+                    num(r["change_1w"], suffix="%"),
+                    num(r["change_1m"], suffix="%"),
+                    YES_NO.get(r["above_ma50"], "—"),
+                    num(r["pct_1y"], suffix="%"),
+                    text(r["as_of"]),
+                ]
+                for r in d["divergence_ratios"]
+            ],
+        ),
+        "",
+        "## 进攻 / 防守比",
+        "",
+        *table(
+            ["比值", "最新值", "1日", "1周", "1月", "站上50日均线", "1年分位", "截至"],
+            [
+                [
+                    r["label"],
+                    num(r["value"], 4),
+                    num(r["change_1d"], suffix="%"),
+                    num(r["change_1w"], suffix="%"),
+                    num(r["change_1m"], suffix="%"),
+                    YES_NO.get(r["above_ma50"], "—"),
+                    num(r["pct_1y"], suffix="%"),
+                    text(r["as_of"]),
+                ]
+                for r in d["offense_defense"]
+            ],
+        ),
+    ]
+    return "\n".join(lines + markdown_warnings(payload["warnings"])) + "\n"
+
+
+def holdings_markdown(payload: dict[str, Any]) -> str:
+    d = payload["data"]
+    lines = markdown_header("公开 ETF 成分权重只读导出", payload)
+    lines += [
+        f"- 包含个人持仓权重：{YES_NO.get(d['contains_personal_weights'], '否')}",
+        f"- 导出 ETF 数量：{d['etf_count']}",
+    ]
+    for item in d["etfs"]:
+        lines += [
+            "",
+            (
+                f"## {item['etf']}（截至 {text(item['as_of'])}，"
+                f"成分 {item['constituent_count']} 只，权重和 {item['weight_sum_pct']:.2f}%）"
+            ),
+            "",
+            f"- 覆盖说明：{item['coverage_note']}",
+            "",
+            *table(
+                ["成分代码", "名称", "公开权重"],
+                [
+                    [h["asset"], text(h["name"]), num(h["weight"], suffix="%")]
+                    for h in item["holdings"]
+                ],
+            ),
+        ]
+    return "\n".join(lines + markdown_warnings(payload["warnings"])) + "\n"

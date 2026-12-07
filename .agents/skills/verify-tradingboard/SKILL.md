@@ -1,0 +1,158 @@
+---
+name: verify-tradingboard
+description: >-
+  Project-local verification skill for TradingBoard v2.3 (6-page Web UI, FastAPI
+  HTTP API, and read-only `tb` CLI). Launches an isolated local instance against
+  a 100% synthetic disposable SQLite database (never port 4200 and never
+  `data/tradingboard.sqlite`), runs doctor health checks, drives all 6 screens
+  and CLI commands, captures surviving proof artifacts, and cleans up only the
+  PID it started.
+---
+
+# Verify TradingBoard
+
+Drive TradingBoard the way a user uses it: a single FastAPI server hosting the
+built Vite/React 19 6-page SPA (`/overview`, `/breadth`, `/volatility`,
+`/sectors`, `/momentum`, `/valuation`; `/` and `/market` redirect to `/overview`),
+JSON screen & event APIs (`/api/screens/*`, `/api/valuation/calc`, `/api/events`),
+and the read-only `tb` CLI (`snapshot {market,breadth,volatility,sectors,holdings}`,
+`momentum scan`, `valuation {facts,calc}`, `event-backtest`, `legacy check`).
+
+**Hard isolation rules:**
+- **Never target port `4200`** (reserved for the live TradingBoard server / SSH
+  tunnel). `control-tb launch` rejects `--port 4200`.
+- **Never touch `data/tradingboard.sqlite` or `.env` keys.** Every verification
+  run uses a deterministic 100% synthetic disposable database under
+  `/tmp/tb-verify-<run_id>/verify.sqlite` with blank `FMP_API_KEY` and
+  `DEEPSEEK_API_KEY`.
+- Read [features/README.md](features/README.md) before driving any feature so
+  your proof covers every user entry point listed in the feature map.
+
+## Launch
+
+Start an isolated verification instance with a unique `--run-id` and an
+evidence directory outside `/tmp/tb-verify-<run_id>` so proof survives teardown:
+
+```bash
+.agents/skills/verify-tradingboard/scripts/control-tb launch \
+  --run-id verify-1 \
+  --port 4211 \
+  --evidence-dir /tmp/tb-verify-evidence-1
+```
+
+- Pass `--port 0` (or omit `--port`) to auto-select any free local port != `4200`.
+- Pass `--rebuild` after frontend edits so `frontend/dist/index.html` is rebuilt
+  before launch (if `frontend/dist/index.html` is missing, `launch` builds it
+  automatically).
+- Ready signal: `launch` polls `GET http://127.0.0.1:<port>/api/screens/market`
+  for HTTP `200`, writes `/tmp/tb-verify-<run_id>/state.json` (PID, port, URL,
+  DB path, evidence dir, git HEAD), and prints that JSON to stdout.
+- Teardown: always run `cleanup` with the matching `--run-id` when finished (and
+  after any failed attempt):
+
+```bash
+.agents/skills/verify-tradingboard/scripts/control-tb cleanup --run-id verify-1
+```
+
+## Doctor
+
+Run this read-only health check before driving any scenario and whenever an
+endpoint or page looks unexpected:
+
+```bash
+.agents/skills/verify-tradingboard/scripts/control-tb doctor --run-id verify-1
+```
+
+Doctor returns exit `0` and `"healthy": true` only when:
+- the exact PID in `/tmp/tb-verify-<run_id>/state.json` is alive;
+- the port is isolated (`!= 4200`) and the DB lives inside `/tmp/tb-verify-`;
+- HTTP `200` is observed on `/`, `/openapi.json` (`info.title == "tradingboard"`),
+  all 6 screen APIs (`/api/screens/{market,breadth,volatility,sectors,momentum,valuation}`),
+  and `/api/events`;
+- `launched_git_head` and `current_git_head` are printed so stale builds are
+  caught immediately.
+
+## Drive
+
+1. **Automated offline smoke (all 6 SPA shells + 7 API endpoints + retired 404 check + `tb` CLI + cleanup):**
+   ```bash
+   make verify-smoke
+   ```
+   Or directly:
+   ```bash
+   .agents/skills/verify-tradingboard/scripts/control-tb smoke \
+     --evidence-dir /tmp/tb-verify-smoke-proof
+   ```
+2. **Individual HTTP checks (`GET` or `POST`):**
+   ```bash
+   .agents/skills/verify-tradingboard/scripts/control-tb http \
+     --run-id verify-1 --save market-api /api/screens/market
+
+   .agents/skills/verify-tradingboard/scripts/control-tb http \
+     --run-id verify-1 --method POST --expect-status 200 --save val-calc \
+     --json '{"method":"forward_pe","symbol":"STOCK_GROWTH","bear":18,"base":22,"bull":26}' \
+     /api/valuation/calc
+   ```
+3. **Individual read-only `tb` CLI checks** (automatically targets the isolated
+   DB and asserts its SHA256 is unchanged after execution):
+   ```bash
+   .agents/skills/verify-tradingboard/scripts/control-tb cli \
+     --run-id verify-1 --save market-cli -- snapshot market --format json
+   ```
+4. **Live Browser UI driving (Antigravity `browser` subagent):**
+   - Launch and doctor the isolated instance first (`http://127.0.0.1:<port>`,
+     never `4200`).
+   - Delegate browser interaction to the `browser` subagent (`Model: "flash"`)
+     targeting `http://127.0.0.1:<port>/overview`, `/breadth`, `/volatility`,
+     `/sectors`, `/momentum`, or `/valuation`.
+   - Use stable ARIA landmarks and accessible names from the feature map
+     (`header nav` links `总览` / `广度` / `波动与信用` / `聪明钱与板块` /
+     `动量榜` / `估值研究台`; plus page sections documented in `features/*.md`).
+   - **Never click the top-right `RefreshButton` (`更新数据`)** during offline
+     verification: it posts to `POST /api/data/refresh`, which returns `503`
+     when `FMP_API_KEY` is intentionally blank.
+
+## Evidence
+
+Store all proof artifacts under `--evidence-dir` (outside `/tmp/tb-verify-<run_id>`):
+- **HTTP proof:** `<evidence_dir>/http/<name>.json` or `.html`
+- **CLI proof:** `<evidence_dir>/cli/<name>.txt` (includes exact command, exit
+  code, pre/post DB SHA256, full stdout and stderr)
+- **Browser UI proof:** browser console zero-error check + rendered ARIA/DOM
+  state check + screenshot path reported in host facts
+- **Smoke summary:** `<evidence_dir>/smoke-summary.json`
+
+Proof standards:
+- Drive real user entry points (browser routes, `GET /api/screens/*`,
+  `POST /api/valuation/calc`, `/api/events`, `tb` CLI), never internal Python
+  helpers or test-only endpoints.
+- Capture both the action and the resulting state (for example, clicking `1月`
+  in the XL strip updates the heading to `XL 板块近一月涨跌`; clicking
+  `计算情景区间` on `/valuation` renders implied multiple, scenario target cards,
+  and 3×3 sensitivity table).
+- Verify side effects: `tb` CLI and screen GETs must leave the disposable DB
+  SHA256 identical; both `/api/screens/market` and `tb snapshot market` must
+  omit legacy `cash_floor` and `现金不低于`.
+
+## Cleanup
+
+```bash
+.agents/skills/verify-tradingboard/scripts/control-tb cleanup --run-id verify-1
+```
+
+- Kills **only** the PID recorded in `/tmp/tb-verify-<run_id>/state.json`
+  (`SIGTERM`, then `SIGKILL` after 5s) — never kills by process name (`pkill`).
+- Removes `/tmp/tb-verify-<run_id>/` (state JSON, disposable SQLite DB, server
+  log).
+- **Never deletes `<evidence_dir>`**: confirm proof artifacts still exist on
+  disk after cleanup returns `0`.
+
+## Helpers
+
+- [scripts/control-tb](scripts/control-tb): executable shell entrypoint that
+  runs [scripts/control_tb.py](scripts/control_tb.py) inside the repo's
+  `backend` `uv` environment. Subcommands: `launch`, `doctor`, `http`, `cli`,
+  `cleanup`, `smoke`.
+- [features/README.md](features/README.md): maintained verification feature map
+  indexing all 6 UI pages, declarative event backtest API, and read-only CLI
+  surfaces.

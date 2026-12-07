@@ -1,0 +1,1175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tradingboard:cli:tb.volatility:v1",
+  "title": "TradingBoard CLI: snapshot volatility (tb.volatility/1)",
+  "description": "CBOE 期权 IV 曲线与分位、信用流动性、资金管道与核心 ETF 大单代理",
+  "x-schema-version": "tb.volatility/1",
+  "x-envelope-version": "1.0",
+  "x-stability": "stable",
+  "x-command": "snapshot volatility",
+  "x-aliases": [
+    "volatility",
+    "snapshot volatility"
+  ],
+  "x-compatibility-policy": {
+    "envelope_version": "1.0",
+    "additive_changes": "allowed_in_same_major_version",
+    "breaking_changes": "require_major_version_bump",
+    "deprecation_retention_major_versions": 1,
+    "stability_levels": {
+      "stable": "Fields and enum codes are locked by golden schema fixtures; breaking changes require a major schema_version bump (/2) and 1 major version deprecation window.",
+      "experimental": "Validates against its own `tb schema <cmd>` contract, but volatile fields may evolve before promotion to stable without locking rigid payload fixtures."
+    },
+    "enum_representation": {
+      "shape": {
+        "code": "ascii_snake_case",
+        "label": "display_label"
+      },
+      "null_semantics": "Null scalar values map strictly to null (never fabricated codes).",
+      "legacy_scalars": "Retained unchanged for at least 1 major version."
+    }
+  },
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "envelope_version",
+    "stability",
+    "command",
+    "as_of",
+    "generated_at",
+    "data",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "tb.volatility/1"
+    },
+    "envelope_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "stability": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "experimental"
+      ],
+      "const": "stable"
+    },
+    "command": {
+      "type": "string",
+      "const": "snapshot volatility"
+    },
+    "as_of": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "volatility_version",
+        "iv_curve",
+        "gex",
+        "credit_liquidity",
+        "funding_credit_leverage",
+        "etf_flow_proxy"
+      ],
+      "properties": {
+        "volatility_version": {
+          "type": "string"
+        },
+        "iv_curve": {
+          "type": "object",
+          "required": [
+            "regime",
+            "regime_enum",
+            "regime_note",
+            "points",
+            "ratios"
+          ],
+          "properties": {
+            "regime": {
+              "type": "string",
+              "enum": [
+                "contango",
+                "flat",
+                "backwardation",
+                "unknown"
+              ]
+            },
+            "regime_enum": {
+              "$ref": "#/$defs/IvCurveRegimeEnum"
+            },
+            "regime_note": {
+              "type": "string"
+            },
+            "points": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "key",
+                  "label",
+                  "source",
+                  "as_of",
+                  "value",
+                  "change_1d",
+                  "change_1w",
+                  "change_1m",
+                  "pct_1y",
+                  "pct_5y",
+                  "obs_count"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "as_of": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "change_1d": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "change_1w": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "change_1m": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "pct_1y": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "pct_5y": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "obs_count": {
+                    "type": "integer"
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "ratios": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "key",
+                  "label",
+                  "as_of",
+                  "ratio",
+                  "spread",
+                  "inverted",
+                  "pct_1y",
+                  "pct_5y",
+                  "obs_count"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "as_of": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ratio": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "spread": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "inverted": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "pct_1y": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "pct_5y": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "obs_count": {
+                    "type": "integer"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "gex": {
+          "type": "object",
+          "required": [
+            "available",
+            "value",
+            "as_of",
+            "note"
+          ],
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "credit_liquidity": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "label",
+              "unit",
+              "source",
+              "cadence",
+              "change_mode",
+              "as_of",
+              "value",
+              "change_1d",
+              "change_1w",
+              "change_1m",
+              "pct_1y"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "",
+                  "%",
+                  "pp"
+                ]
+              },
+              "source": {
+                "type": "string"
+              },
+              "cadence": {
+                "type": "string",
+                "enum": [
+                  "daily",
+                  "weekly"
+                ]
+              },
+              "change_mode": {
+                "type": "string",
+                "enum": [
+                  "pct",
+                  "diff"
+                ]
+              },
+              "as_of": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1d": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1w": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "change_1m": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pct_1y": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "funding_credit_leverage": {
+          "type": "object",
+          "required": [
+            "as_of",
+            "methodology_version",
+            "evidence_status",
+            "predictive_validity",
+            "summary",
+            "reserves_4w_change_tn",
+            "reserves_13w_change_tn",
+            "srf_takeup_days_252",
+            "series",
+            "balance_sheet_obs_date",
+            "balance_sheet_note",
+            "balance_sheet_components",
+            "leverage_legend",
+            "caveats"
+          ],
+          "properties": {
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "methodology_version": {
+              "type": "string"
+            },
+            "evidence_status": {
+              "type": "string",
+              "const": "descriptive_only"
+            },
+            "predictive_validity": {
+              "type": "string",
+              "const": "NO-GO"
+            },
+            "summary": {
+              "type": "object",
+              "required": [
+                "as_of",
+                "funding_state",
+                "funding_state_enum",
+                "sofr_iorb_bp",
+                "sofr_iorb_5d_median_bp",
+                "is_period_end_window",
+                "srf_takeup_bn",
+                "rrp_buffer_bn",
+                "reserves_tn",
+                "baa10y_pct",
+                "anfci",
+                "nfci_leverage",
+                "evidence_status",
+                "predictive_validity",
+                "methodology_version",
+                "admin_rate_source",
+                "period_end_ref_date",
+                "period_end_reason",
+                "obs_dates",
+                "reasons",
+                "missing_inputs",
+                "stale_inputs"
+              ],
+              "properties": {
+                "as_of": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "funding_state": {
+                  "type": "string",
+                  "enum": [
+                    "ample",
+                    "tightening",
+                    "stressed",
+                    "unknown"
+                  ]
+                },
+                "funding_state_enum": {
+                  "$ref": "#/$defs/FundingStateEnum"
+                },
+                "sofr_iorb_bp": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "sofr_iorb_5d_median_bp": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "is_period_end_window": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "srf_takeup_bn": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "rrp_buffer_bn": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "reserves_tn": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "baa10y_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "anfci": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "nfci_leverage": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "evidence_status": {
+                  "type": "string",
+                  "const": "descriptive_only"
+                },
+                "predictive_validity": {
+                  "type": "string",
+                  "const": "NO-GO"
+                },
+                "methodology_version": {
+                  "type": "string"
+                },
+                "admin_rate_source": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "IORB",
+                    "IOER",
+                    null
+                  ]
+                },
+                "period_end_ref_date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "period_end_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "obs_dates": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "reasons": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "missing_inputs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "stale_inputs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": true
+            },
+            "reserves_4w_change_tn": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "reserves_13w_change_tn": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "srf_takeup_days_252": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "series": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "key",
+                  "label",
+                  "unit",
+                  "cadence",
+                  "source_ids",
+                  "avail_rule",
+                  "events_eligible",
+                  "obs_date",
+                  "available_date",
+                  "value",
+                  "change_1w",
+                  "change_1m",
+                  "expanding_percentile",
+                  "n_obs",
+                  "history_start_observed",
+                  "percentile_status",
+                  "percentile_status_enum",
+                  "freshness_status",
+                  "freshness_status_enum",
+                  "expected_obs",
+                  "caveats"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "unit": {
+                    "type": "string"
+                  },
+                  "cadence": {
+                    "type": "string",
+                    "enum": [
+                      "daily",
+                      "weekly"
+                    ]
+                  },
+                  "source_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "avail_rule": {
+                    "type": "string"
+                  },
+                  "events_eligible": {
+                    "type": "boolean"
+                  },
+                  "obs_date": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "available_date": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "change_1w": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "change_1m": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "expanding_percentile": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "n_obs": {
+                    "type": "integer"
+                  },
+                  "history_start_observed": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "percentile_status": {
+                    "type": "string",
+                    "enum": [
+                      "ok",
+                      "insufficient_history",
+                      "not_applicable"
+                    ]
+                  },
+                  "percentile_status_enum": {
+                    "$ref": "#/$defs/PlumbingPercentileStatusEnum"
+                  },
+                  "freshness_status": {
+                    "type": "string",
+                    "enum": [
+                      "ok",
+                      "stale",
+                      "missing"
+                    ]
+                  },
+                  "freshness_status_enum": {
+                    "$ref": "#/$defs/PlumbingFreshnessStatusEnum"
+                  },
+                  "expected_obs": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "caveats": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "balance_sheet_obs_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "balance_sheet_note": {
+              "type": "string"
+            },
+            "balance_sheet_components": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "key",
+                  "label",
+                  "basis",
+                  "unit",
+                  "obs_date",
+                  "value"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "wednesday_level",
+                      "week_average"
+                    ]
+                  },
+                  "unit": {
+                    "type": "string",
+                    "const": "tn_usd"
+                  },
+                  "obs_date": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "leverage_legend": {
+              "type": "object",
+              "required": [
+                "series",
+                "sign_state",
+                "sign_state_enum",
+                "positive_meaning",
+                "negative_meaning",
+                "zero_meaning",
+                "methodology_caveat"
+              ],
+              "properties": {
+                "series": {
+                  "type": "string",
+                  "const": "NFCILEVERAGE"
+                },
+                "sign_state": {
+                  "type": "string",
+                  "enum": [
+                    "tight_stress",
+                    "loose_expansion",
+                    "neutral",
+                    "unknown"
+                  ]
+                },
+                "sign_state_enum": {
+                  "$ref": "#/$defs/LeverageSignStateEnum"
+                },
+                "positive_meaning": {
+                  "type": "string"
+                },
+                "negative_meaning": {
+                  "type": "string"
+                },
+                "zero_meaning": {
+                  "type": "string"
+                },
+                "methodology_caveat": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            },
+            "caveats": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "etf_flow_proxy": {
+          "type": "object",
+          "required": [
+            "flow_kind",
+            "label",
+            "disclaimer",
+            "connected",
+            "rows"
+          ],
+          "properties": {
+            "flow_kind": {
+              "type": "string",
+              "const": "block_active_flow_proxy"
+            },
+            "label": {
+              "type": "string"
+            },
+            "disclaimer": {
+              "type": "string"
+            },
+            "connected": {
+              "type": "boolean"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "symbol",
+                  "label",
+                  "flow_kind",
+                  "as_of",
+                  "large_in",
+                  "large_out",
+                  "large_net",
+                  "large_net_5d",
+                  "total_net",
+                  "large_share_pct",
+                  "sessions"
+                ],
+                "properties": {
+                  "symbol": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "flow_kind": {
+                    "type": "string",
+                    "const": "block_active_flow_proxy"
+                  },
+                  "as_of": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "large_in": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "large_out": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "large_net": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "large_net_5d": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "total_net": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "large_share_pct": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "sessions": {
+                    "type": "integer"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "CodedLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "FundingStateEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "ample",
+            "tightening",
+            "stressed",
+            "unknown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "funding_state",
+      "x-enum-entries": [
+        {
+          "code": "ample",
+          "label": "充裕"
+        },
+        {
+          "code": "tightening",
+          "label": "边际收紧"
+        },
+        {
+          "code": "stressed",
+          "label": "承压"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ]
+    },
+    "IvCurveRegimeEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "contango",
+            "flat",
+            "backwardation",
+            "unknown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "iv_curve_regime",
+      "x-enum-entries": [
+        {
+          "code": "contango",
+          "label": "正向升水"
+        },
+        {
+          "code": "flat",
+          "label": "平坦"
+        },
+        {
+          "code": "backwardation",
+          "label": "倒挂"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ]
+    },
+    "LeverageSignStateEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "tight_stress",
+            "loose_expansion",
+            "neutral",
+            "unknown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "leverage_sign_state",
+      "x-enum-entries": [
+        {
+          "code": "tight_stress",
+          "label": "杠杆紧绷"
+        },
+        {
+          "code": "loose_expansion",
+          "label": "杠杆宽松"
+        },
+        {
+          "code": "neutral",
+          "label": "中性"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ]
+    },
+    "PlumbingFreshnessStatusEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "stale",
+            "missing"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "plumbing_freshness_status",
+      "x-enum-entries": [
+        {
+          "code": "ok",
+          "label": "新鲜"
+        },
+        {
+          "code": "stale",
+          "label": "滞后"
+        },
+        {
+          "code": "missing",
+          "label": "缺失"
+        }
+      ]
+    },
+    "PlumbingPercentileStatusEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "insufficient_history",
+            "not_applicable"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "plumbing_percentile_status",
+      "x-enum-entries": [
+        {
+          "code": "ok",
+          "label": "有效"
+        },
+        {
+          "code": "insufficient_history",
+          "label": "历史样本不足"
+        },
+        {
+          "code": "not_applicable",
+          "label": "不适用"
+        }
+      ]
+    }
+  }
+}

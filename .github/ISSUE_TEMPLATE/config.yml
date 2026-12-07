@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Architecture & Module Specs
+    url: https://github.com/archerthegoat/tradingboard/tree/main/docs
+    about: Read PRD, Governance, Architecture, and Module specifications before proposing changes.

@@ -1,0 +1,24 @@
+name: Bug Report
+description: Report a calculation mismatch, UI bug, CLI issue, or data-refresh failure
+labels: [bug]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Concise description of the bug and expected deterministic behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps / command
+      placeholder: |
+        cd backend && uv run tb momentum scan --as-of 2026-11-20 --format md
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Observed output / warnings
+      description: Paste sanitized output (never include API keys, .env, or private holdings).

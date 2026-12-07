@@ -1,0 +1,52 @@
+[
+  {
+    "kind": "support",
+    "label": "支撑",
+    "confirmed": "2024-04-01",
+    "valid": true,
+    "points": [
+      {"time": "2024-03-18", "price": 14},
+      {"time": "2024-04-08", "price": 14}
+    ]
+  },
+  {
+    "kind": "resistance",
+    "label": "压力",
+    "confirmed": "2024-01-29",
+    "valid": true,
+    "points": [
+      {"time": "2024-01-15", "price": 40},
+      {"time": "2024-04-08", "price": 40}
+    ]
+  },
+  {
+    "kind": "resistance",
+    "label": "压力",
+    "confirmed": "2024-03-11",
+    "valid": true,
+    "points": [
+      {"time": "2024-02-26", "price": 28},
+      {"time": "2024-04-08", "price": 28}
+    ]
+  },
+  {
+    "kind": "wedge",
+    "label": "下降楔形",
+    "confirmed": "2024-04-01",
+    "valid": true,
+    "points": [
+      {"time": "2024-02-05", "price": 20},
+      {"time": "2024-04-08", "price": 11}
+    ]
+  },
+  {
+    "kind": "wedge",
+    "label": "下降楔形",
+    "confirmed": "2024-04-01",
+    "valid": true,
+    "points": [
+      {"time": "2024-01-15", "price": 40},
+      {"time": "2024-04-08", "price": 16}
+    ]
+  }
+]

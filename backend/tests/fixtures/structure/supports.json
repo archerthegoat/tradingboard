@@ -1,0 +1,22 @@
+[
+  {
+    "kind": "support",
+    "label": "支撑",
+    "confirmed": "2024-01-29",
+    "valid": true,
+    "points": [
+      {"time": "2024-01-15", "price": 6},
+      {"time": "2024-02-26", "price": 6}
+    ]
+  },
+  {
+    "kind": "support",
+    "label": "支撑",
+    "confirmed": "2024-02-26",
+    "valid": true,
+    "points": [
+      {"time": "2024-02-12", "price": 4},
+      {"time": "2024-02-26", "price": 4}
+    ]
+  }
+]

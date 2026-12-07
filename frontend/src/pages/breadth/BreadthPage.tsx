@@ -1,0 +1,333 @@
+import { useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import {
+  type BreadthScreen,
+  breadthQuery,
+  type IndexSnapshot,
+  type StructureRatio,
+} from '@/api/queries'
+import { MethodNote, PageSkeleton, Segmented } from '@/components/Primitives'
+import { Sparkline } from '@/components/Sparkline'
+import { SyncedLineCharts, type SyncedPaneSpec } from '@/components/SyncedLineCharts'
+import { CHART_RANGE_OPTIONS, CHART_RANGE_STORAGE_KEY, type ChartRange } from '@/lib/chartRange'
+import { changeColor, percent, price } from '@/lib/format'
+import { useLocalStorageState } from '@/lib/urlState'
+import { cn } from '@/lib/utils'
+
+function pctValue(value: number | null | undefined): string {
+  return value == null ? '—' : `${value.toFixed(1)}%`
+}
+
+function signedInt(value: number | null | undefined): string {
+  if (value == null) return '—'
+  return `${value > 0 ? '+' : ''}${value}`
+}
+
+function ratioReading(value: number | null | undefined): string {
+  if (value == null) return '—'
+  return value.toFixed(Math.abs(value) < 10 ? 4 : 2)
+}
+
+export function BreadthPage() {
+  const query = useQuery(breadthQuery)
+  const [range, setRange] = useLocalStorageState<ChartRange>(CHART_RANGE_STORAGE_KEY, '6M')
+
+  const data = query.data
+  const panes = useMemo<SyncedPaneSpec[]>(() => {
+    if (!data) return []
+    const gated = data.history.filter((p) => p.gate_passed)
+    const ema20 = gated
+      .filter((p) => p.above_ema20_pct != null)
+      .map((p) => ({ time: p.date, value: p.above_ema20_pct as number }))
+    const ma50 = gated
+      .filter((p) => p.above_ma50_pct != null)
+      .map((p) => ({ time: p.date, value: p.above_ma50_pct as number }))
+    const ma200 = gated
+      .filter((p) => p.above_ma200_pct != null)
+      .map((p) => ({ time: p.date, value: p.above_ma200_pct as number }))
+    const net52 = gated
+      .filter((p) => p.net_new_high_52w != null)
+      .map((p) => ({ time: p.date, value: p.net_new_high_52w as number }))
+
+    return [
+      {
+        id: 'breadth-ma',
+        title: `SP500 均线站上占比（近 ${data.history.length} 日）`,
+        subtitle: '仅绘制覆盖率 ≥95% 门禁通过的交易日（%）· 共享时间轴与同步十字光标',
+        heightClass: 'h-48',
+        emptyMessage: '门禁通过历史点不足，暂不绘图',
+        series: [
+          { name: '20EMA', points: ema20, formatValue: (v) => `${v.toFixed(1)}%` },
+          { name: '50MA', points: ma50, formatValue: (v) => `${v.toFixed(1)}%` },
+          { name: '200MA', points: ma200, formatValue: (v) => `${v.toFixed(1)}%` },
+        ],
+      },
+      {
+        id: 'breadth-net52',
+        title: `SP500 52 周净新高（近 ${data.history.length} 日）`,
+        subtitle: '正值表示创新高家数多于创新低家数（点时截断，零前瞻）',
+        heightClass: 'h-40',
+        emptyMessage: '门禁通过历史点不足，暂不绘图',
+        series: [{ name: '新高 − 新低', points: net52, formatValue: (v) => `${v > 0 ? '+' : ''}${Math.round(v)}` }],
+      },
+    ]
+  }, [data])
+
+  if (query.isPending) return <PageSkeleton />
+  if (query.isError) return <p className="p-6 text-sm text-red-600">{query.error.message}</p>
+  if (!data) return null
+
+  const cov = data.internal.coverage
+
+  return (
+    <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
+        <Header data={data} range={range} onRange={setRange} />
+
+        {!cov.gate_passed && (
+          <section
+            aria-label="覆盖率门禁阻断"
+            className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+          >
+            <span className="font-medium">SP500 内部广度已阻断出数：</span>
+            <span>{cov.gate_reason ?? `成分覆盖率低于 ${cov.gate_pct.toFixed(0)}% 门禁`}</span>
+          </section>
+        )}
+
+        <div className="grid items-start gap-3 lg:grid-cols-12">
+          <section aria-label="内部广度走势" className="lg:col-span-7">
+            <SyncedLineCharts panes={panes} range={range} />
+          </section>
+
+          <div className="flex flex-col gap-2.5 lg:col-span-5">
+            <InternalCompactPanel data={data} />
+            <IndicesCompactTable indices={data.indices} />
+            <RatiosCompactTable
+              ariaLabel="大小盘与等权背离"
+              title="大小盘与等权背离"
+              items={data.divergence_ratios}
+            />
+            <RatiosCompactTable
+              ariaLabel="进攻与防守比"
+              title="进攻与防守比"
+              items={data.offense_defense}
+            />
+          </div>
+        </div>
+      </div>
+    </main>
+  )
+}
+
+function Header({
+  data,
+  range,
+  onRange,
+}: {
+  data: BreadthScreen
+  range: ChartRange
+  onRange: (r: ChartRange) => void
+}) {
+  const cov = data.internal.coverage
+  return (
+    <section
+      aria-label="广度顶部"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2"
+    >
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <h1 className="text-base font-semibold tracking-tight text-foreground">市场广度与结构</h1>
+        <MethodNote title="市场广度与覆盖率口径">
+          <p>
+            规则 {data.breadth_version} · 截至 {data.as_of ?? '—'} · SP500 成分覆盖率强制 ≥{cov.gate_pct.toFixed(0)}%
+            门禁，覆盖不足时阻断内部广度出数。
+          </p>
+          <p className="mt-1.5">{data.survivor_bias_warning}</p>
+        </MethodNote>
+        <span
+          className={cn(
+            'rounded px-2 py-0.5 font-medium tabular-nums',
+            cov.gate_passed ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-950',
+          )}
+        >
+          {cov.gate_passed ? '门禁通过' : '门禁阻断'} · {cov.aligned}/{cov.total}（{cov.coverage_pct.toFixed(1)}%）
+          {cov.gate_passed && data.internal.as_of && data.internal.as_of !== data.as_of
+            ? ` · 内部截至 ${data.internal.as_of}`
+            : ''}
+        </span>
+        <span
+          role="region"
+          aria-label="幸存者偏差提示"
+          title={data.survivor_bias_warning}
+          className="text-[11px] text-muted-foreground"
+        >
+          静态成分·存在幸存者偏差
+        </span>
+      </div>
+      <div className="flex items-center gap-1.5 text-xs">
+        <span className="text-muted-foreground">区间</span>
+        <Segmented ariaLabel="广度图表区间" value={range} options={CHART_RANGE_OPTIONS} onChange={onRange} size="xs" />
+      </div>
+    </section>
+  )
+}
+
+function InternalCompactPanel({ data }: { data: BreadthScreen }) {
+  const it = data.internal
+  const gated = it.coverage.gate_passed
+  const pctRows = [
+    { key: 'ema20', label: '站上 20 日均线（EMA20）', short: 'EMA20 占比', value: gated ? it.above_ema20_pct : null, eligible: it.eligible_ema20 },
+    { key: 'ma50', label: '站上 50 日均线（MA50）', short: 'MA50 占比', value: gated ? it.above_ma50_pct : null, eligible: it.eligible_ma50 },
+    { key: 'ma200', label: '站上 200 日均线（MA200）', short: 'MA200 占比', value: gated ? it.above_ma200_pct : null, eligible: it.eligible_ma200 },
+  ]
+  const net = gated ? it.net_new_high_52w : null
+  const nh = gated ? it.new_high_52w : null
+  const nl = gated ? it.new_low_52w : null
+
+  return (
+    <section aria-label="SP500 内部广度" className="rounded-lg border bg-background">
+      <div className="flex items-center justify-between gap-2 border-b bg-neutral-50/70 px-3 py-1 text-[11px] font-medium text-muted-foreground">
+        <span>内部广度（SP500 成分）</span>
+        {it.as_of && it.as_of !== data.as_of && (
+          <span className="tabular-nums text-amber-800">截至 {it.as_of}（等待最新成分日线）</span>
+        )}
+      </div>
+      <div className="divide-y">
+        {pctRows.map((row) => (
+          <article
+            key={row.key}
+            aria-label={row.label}
+            className="grid grid-cols-[minmax(0,1fr)_88px_56px_74px] items-center gap-2 px-3 py-1.5 text-xs tabular-nums"
+          >
+            <span className="truncate font-medium text-foreground">{row.short}</span>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
+              <div
+                className={cn(
+                  'h-full rounded-full',
+                  row.value == null ? 'bg-neutral-300' : row.value >= 50 ? 'bg-emerald-600' : 'bg-amber-600',
+                )}
+                style={{ width: `${row.value == null ? 0 : Math.min(100, Math.max(0, row.value))}%` }}
+              />
+            </div>
+            <span className="text-right font-semibold">{pctValue(row.value)}</span>
+            <span className="text-right text-[11px] text-muted-foreground">
+              {row.eligible}/{it.coverage.total}
+            </span>
+          </article>
+        ))}
+        <article
+          aria-label="52 周净新高"
+          className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs tabular-nums"
+        >
+          <span className="font-medium text-foreground">52 周新高 − 新低</span>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] text-muted-foreground">
+              新高 <span className="font-medium text-emerald-700">{nh ?? '—'}</span> · 新低{' '}
+              <span className="font-medium text-red-700">{nl ?? '—'}</span>
+            </span>
+            <span className={cn('min-w-[40px] text-right font-semibold', changeColor(net))}>{signedInt(net)}</span>
+          </div>
+        </article>
+      </div>
+    </section>
+  )
+}
+
+function IndicesCompactTable({ indices }: { indices: IndexSnapshot[] }) {
+  return (
+    <section aria-label="核心指数快照" className="overflow-x-auto rounded-lg border bg-background">
+      <div className="border-b bg-neutral-50/70 px-3 py-1 text-[11px] font-medium text-muted-foreground">
+        核心基准指数（SPY / QQQ / IWM / RSP）
+      </div>
+      <table className="w-full border-collapse text-xs tabular-nums">
+        <thead className="text-[11px] text-muted-foreground">
+          <tr className="border-b">
+            <th className="px-3 py-1 text-left font-normal">代码</th>
+            <th className="px-2 py-1 text-right font-normal">收盘</th>
+            <th className="px-2 py-1 text-right font-normal">1日</th>
+            <th className="px-2 py-1 text-right font-normal">1周</th>
+            <th className="px-2 py-1 text-right font-normal">1月</th>
+            <th className="px-2 py-1 text-right font-normal">相对50日</th>
+            <th className="px-3 py-1 text-right font-normal">相对200日</th>
+          </tr>
+        </thead>
+        <tbody>
+          {indices.map((idx) => (
+            <tr key={idx.symbol} aria-label={idx.symbol} className="border-b last:border-0 hover:bg-neutral-50">
+              <td className="px-3 py-1 whitespace-nowrap">
+                <span className="font-semibold text-foreground">{idx.symbol}</span>
+                <span className="ml-1.5 text-[11px] text-muted-foreground">{idx.label}</span>
+              </td>
+              <td className="px-2 py-1 text-right font-medium">{price(idx.close)}</td>
+              <td className={cn('px-2 py-1 text-right', changeColor(idx.change_1d))}>{percent(idx.change_1d)}</td>
+              <td className={cn('px-2 py-1 text-right', changeColor(idx.change_1w))}>{percent(idx.change_1w)}</td>
+              <td className={cn('px-2 py-1 text-right', changeColor(idx.change_1m))}>{percent(idx.change_1m)}</td>
+              <td className={cn('px-2 py-1 text-right', changeColor(idx.vs_ma50))}>{percent(idx.vs_ma50)}</td>
+              <td className={cn('px-3 py-1 text-right', changeColor(idx.vs_ma200))}>{percent(idx.vs_ma200)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  )
+}
+
+function RatiosCompactTable({
+  ariaLabel,
+  title,
+  items,
+}: {
+  ariaLabel: string
+  title: string
+  items: StructureRatio[]
+}) {
+  return (
+    <section aria-label={ariaLabel} className="overflow-x-auto rounded-lg border bg-background">
+      <div className="border-b bg-neutral-50/70 px-3 py-1 text-[11px] font-medium text-muted-foreground">{title}</div>
+      <table className="w-full border-collapse text-xs tabular-nums">
+        <thead className="text-[11px] text-muted-foreground">
+          <tr className="border-b">
+            <th className="px-3 py-1 text-left font-normal">比值</th>
+            <th className="px-2 py-1 text-right font-normal">读数</th>
+            <th className="px-2 py-1 text-right font-normal">1周</th>
+            <th className="px-2 py-1 text-right font-normal">1月</th>
+            <th className="px-2 py-1 text-center font-normal">50日线</th>
+            <th className="px-2 py-1 text-right font-normal">1Y分位</th>
+            <th className="px-3 py-1 text-right font-normal">走势</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => (
+            <tr key={item.key} aria-label={item.label} className="border-b last:border-0 hover:bg-neutral-50">
+              <td className="max-w-[175px] truncate px-3 py-1 text-foreground" title={item.label}>
+                {item.label}
+              </td>
+              <td className="px-2 py-1 text-right font-medium">{ratioReading(item.value)}</td>
+              <td className={cn('px-2 py-1 text-right', changeColor(item.change_1w))}>{percent(item.change_1w)}</td>
+              <td className={cn('px-2 py-1 text-right', changeColor(item.change_1m))}>{percent(item.change_1m)}</td>
+              <td className="px-2 py-1 text-center whitespace-nowrap">
+                {item.above_ma50 != null ? (
+                  <span
+                    className={cn(
+                      'rounded px-1 py-0 text-[10px]',
+                      item.above_ma50 ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700',
+                    )}
+                  >
+                    {item.above_ma50 ? '在 50 日线上' : '在 50 日线下'}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                )}
+              </td>
+              <td className="px-2 py-1 text-right text-[11px] text-muted-foreground">
+                {item.pct_1y == null ? '—' : `${item.pct_1y.toFixed(0)}%`}
+              </td>
+              <td className="px-3 py-1 text-right">
+                <Sparkline values={item.sparkline} className="inline-block h-4 w-12 text-neutral-500" />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  )
+}

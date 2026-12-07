@@ -1,0 +1,835 @@
+{
+  "schema_version": "tb.volatility/1",
+  "envelope_version": "1.0",
+  "stability": "stable",
+  "command": "snapshot volatility",
+  "as_of": "2025-09-17",
+  "generated_at": "2026-11-06T15:00:00+00:00",
+  "data": {
+    "volatility_version": "volatility-v1",
+    "iv_curve": {
+      "regime": "backwardation",
+      "regime_note": "期限结构倒挂（Backwardation）：近端隐含波动高于远端，短期波动风险显著抬升",
+      "points": [
+        {
+          "key": "VIX9D",
+          "label": "VIX9D（9日隐含波动）",
+          "source": "cboe",
+          "as_of": "2025-09-17",
+          "value": 28.0,
+          "change_1d": 13.5,
+          "change_1w": 13.5,
+          "change_1m": 13.5,
+          "pct_1y": 100.0,
+          "pct_5y": null,
+          "obs_count": 260
+        },
+        {
+          "key": "VIX",
+          "label": "VIX（30日隐含波动）",
+          "source": "cboe",
+          "as_of": "2025-09-17",
+          "value": 30.0,
+          "change_1d": 15.0,
+          "change_1w": 15.0,
+          "change_1m": 15.0,
+          "pct_1y": 100.0,
+          "pct_5y": null,
+          "obs_count": 260
+        },
+        {
+          "key": "VIX3M",
+          "label": "VIX3M（3个月隐含波动）",
+          "source": "cboe",
+          "as_of": "2025-09-17",
+          "value": 20.0,
+          "change_1d": 0.0,
+          "change_1w": 0.0,
+          "change_1m": 0.0,
+          "pct_1y": 100.0,
+          "pct_5y": null,
+          "obs_count": 260
+        },
+        {
+          "key": "VIX6M",
+          "label": "VIX6M（6个月隐含波动）",
+          "source": "cboe",
+          "as_of": "2025-09-17",
+          "value": 22.0,
+          "change_1d": 0.0,
+          "change_1w": 0.0,
+          "change_1m": 0.0,
+          "pct_1y": 100.0,
+          "pct_5y": null,
+          "obs_count": 260
+        },
+        {
+          "key": "VXN",
+          "label": "VXN（纳斯达克100波动）",
+          "source": "cboe",
+          "as_of": "2025-09-17",
+          "value": 19.0,
+          "change_1d": 0.0,
+          "change_1w": 0.0,
+          "change_1m": 0.0,
+          "pct_1y": 100.0,
+          "pct_5y": null,
+          "obs_count": 260
+        },
+        {
+          "key": "SKEW",
+          "label": "SKEW（尾部偏度指数）",
+          "source": "cboe",
+          "as_of": "2025-09-17",
+          "value": 135.0,
+          "change_1d": 0.0,
+          "change_1w": 0.0,
+          "change_1m": 0.0,
+          "pct_1y": 100.0,
+          "pct_5y": null,
+          "obs_count": 260
+        }
+      ],
+      "ratios": [
+        {
+          "key": "VIX9D_VIX",
+          "label": "VIX9D ÷ VIX",
+          "as_of": "2025-09-17",
+          "ratio": 0.9333,
+          "spread": -2.0,
+          "inverted": false,
+          "pct_1y": 0.4,
+          "pct_5y": null,
+          "obs_count": 260
+        },
+        {
+          "key": "VIX_VIX3M",
+          "label": "VIX ÷ VIX3M",
+          "as_of": "2025-09-17",
+          "ratio": 1.5,
+          "spread": 10.0,
+          "inverted": true,
+          "pct_1y": 100.0,
+          "pct_5y": null,
+          "obs_count": 260
+        },
+        {
+          "key": "VIX3M_VIX6M",
+          "label": "VIX3M ÷ VIX6M",
+          "as_of": "2025-09-17",
+          "ratio": 0.9091,
+          "spread": -2.0,
+          "inverted": false,
+          "pct_1y": 100.0,
+          "pct_5y": null,
+          "obs_count": 260
+        }
+      ],
+      "regime_enum": {
+        "code": "backwardation",
+        "label": "倒挂"
+      }
+    },
+    "gex": {
+      "available": false,
+      "value": null,
+      "as_of": null,
+      "note": "当前无稳定免费公开 SPX Gamma 敞口（GEX）数据源，按数据诚实原则暂不估算填充，仅预留扩展槽。"
+    },
+    "credit_liquidity": [
+      {
+        "key": "MOVE",
+        "label": "MOVE（美债波动率）",
+        "unit": "",
+        "source": "daily_bars",
+        "cadence": "daily",
+        "change_mode": "pct",
+        "as_of": null,
+        "value": null,
+        "change_1d": null,
+        "change_1w": null,
+        "change_1m": null,
+        "pct_1y": null
+      },
+      {
+        "key": "HY_OAS",
+        "label": "高收益信用利差（HY OAS）",
+        "unit": "%",
+        "source": "fred",
+        "cadence": "daily",
+        "change_mode": "diff",
+        "as_of": "2025-09-17",
+        "value": 3.25,
+        "change_1d": 0.0,
+        "change_1w": 0.0,
+        "change_1m": 0.0,
+        "pct_1y": 100.0
+      },
+      {
+        "key": "HYG_IEF",
+        "label": "高收益债 ÷ 美债（HYG ÷ IEF）",
+        "unit": "",
+        "source": "daily_bars",
+        "cadence": "daily",
+        "change_mode": "pct",
+        "as_of": "2025-09-17",
+        "value": 0.8421,
+        "change_1d": 0.0,
+        "change_1w": 0.0,
+        "change_1m": 0.0,
+        "pct_1y": 100.0
+      },
+      {
+        "key": "NFCI",
+        "label": "金融条件指数（NFCI）",
+        "unit": "",
+        "source": "fred",
+        "cadence": "weekly",
+        "change_mode": "diff",
+        "as_of": null,
+        "value": null,
+        "change_1d": null,
+        "change_1w": null,
+        "change_1m": null,
+        "pct_1y": null
+      },
+      {
+        "key": "SOFR",
+        "label": "担保隔夜融资利率（SOFR）",
+        "unit": "%",
+        "source": "fred",
+        "cadence": "daily",
+        "change_mode": "diff",
+        "as_of": null,
+        "value": null,
+        "change_1d": null,
+        "change_1w": null,
+        "change_1m": null,
+        "pct_1y": null
+      },
+      {
+        "key": "DXY",
+        "label": "美元指数（DXY）",
+        "unit": "",
+        "source": "daily_bars",
+        "cadence": "daily",
+        "change_mode": "pct",
+        "as_of": null,
+        "value": null,
+        "change_1d": null,
+        "change_1w": null,
+        "change_1m": null,
+        "pct_1y": null
+      },
+      {
+        "key": "USDJPY",
+        "label": "美元兑日元（套息平仓预警）",
+        "unit": "",
+        "source": "daily_bars",
+        "cadence": "daily",
+        "change_mode": "pct",
+        "as_of": null,
+        "value": null,
+        "change_1d": null,
+        "change_1w": null,
+        "change_1m": null,
+        "pct_1y": null
+      },
+      {
+        "key": "US2Y",
+        "label": "2年期美债收益率",
+        "unit": "%",
+        "source": "fred",
+        "cadence": "daily",
+        "change_mode": "diff",
+        "as_of": "2025-09-17",
+        "value": 3.75,
+        "change_1d": 0.0,
+        "change_1w": 0.0,
+        "change_1m": 0.0,
+        "pct_1y": 100.0
+      },
+      {
+        "key": "US10Y",
+        "label": "10年期美债收益率",
+        "unit": "%",
+        "source": "daily_bars",
+        "cadence": "daily",
+        "change_mode": "diff",
+        "as_of": "2025-09-17",
+        "value": 4.25,
+        "change_1d": 0.25,
+        "change_1w": 0.25,
+        "change_1m": 0.25,
+        "pct_1y": 100.0
+      },
+      {
+        "key": "US30Y",
+        "label": "30年期美债收益率",
+        "unit": "%",
+        "source": "daily_bars",
+        "cadence": "daily",
+        "change_mode": "diff",
+        "as_of": null,
+        "value": null,
+        "change_1d": null,
+        "change_1w": null,
+        "change_1m": null,
+        "pct_1y": null
+      },
+      {
+        "key": "CURVE_10Y_2Y",
+        "label": "收益率曲线（10Y − 2Y）",
+        "unit": "pp",
+        "source": "derived",
+        "cadence": "daily",
+        "change_mode": "diff",
+        "as_of": "2025-09-17",
+        "value": 0.5,
+        "change_1d": 0.25,
+        "change_1w": 0.25,
+        "change_1m": 0.25,
+        "pct_1y": 100.0
+      },
+      {
+        "key": "COPPER_GOLD",
+        "label": "铜金比（Copper ÷ Gold）",
+        "unit": "",
+        "source": "daily_bars",
+        "cadence": "daily",
+        "change_mode": "pct",
+        "as_of": null,
+        "value": null,
+        "change_1d": null,
+        "change_1w": null,
+        "change_1m": null,
+        "pct_1y": null
+      },
+      {
+        "key": "WTI",
+        "label": "WTI 原油",
+        "unit": "",
+        "source": "daily_bars",
+        "cadence": "daily",
+        "change_mode": "pct",
+        "as_of": null,
+        "value": null,
+        "change_1d": null,
+        "change_1w": null,
+        "change_1m": null,
+        "pct_1y": null
+      },
+      {
+        "key": "GOLD",
+        "label": "黄金",
+        "unit": "",
+        "source": "daily_bars",
+        "cadence": "daily",
+        "change_mode": "pct",
+        "as_of": null,
+        "value": null,
+        "change_1d": null,
+        "change_1w": null,
+        "change_1m": null,
+        "pct_1y": null
+      }
+    ],
+    "funding_credit_leverage": {
+      "as_of": "2025-09-17",
+      "methodology_version": "plumbing-v1",
+      "evidence_status": "descriptive_only",
+      "predictive_validity": "NO-GO",
+      "summary": {
+        "as_of": "2025-09-17",
+        "funding_state": "unknown",
+        "sofr_iorb_bp": null,
+        "sofr_iorb_5d_median_bp": null,
+        "is_period_end_window": false,
+        "srf_takeup_bn": null,
+        "rrp_buffer_bn": null,
+        "reserves_tn": null,
+        "baa10y_pct": null,
+        "anfci": null,
+        "nfci_leverage": null,
+        "evidence_status": "descriptive_only",
+        "predictive_validity": "NO-GO",
+        "methodology_version": "plumbing-v1",
+        "admin_rate_source": null,
+        "period_end_ref_date": "2025-09-17",
+        "period_end_reason": null,
+        "obs_dates": {
+          "SOFR_IORB_BP": null,
+          "RPONTSYD": null,
+          "RRPONTSYD": null,
+          "WRESBAL": null,
+          "WALCL": null,
+          "WDTGAL": null,
+          "BAA10Y": null,
+          "ANFCI": null,
+          "NFCILEVERAGE": null
+        },
+        "reasons": [
+          "missing_or_stale_core_funding_inputs"
+        ],
+        "missing_inputs": [
+          "SOFR_IORB_BP",
+          "RPONTSYD",
+          "RRPONTSYD",
+          "WRESBAL",
+          "BAA10Y",
+          "ANFCI",
+          "NFCILEVERAGE"
+        ],
+        "stale_inputs": [],
+        "funding_state_enum": {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      },
+      "reserves_4w_change_tn": null,
+      "reserves_13w_change_tn": null,
+      "srf_takeup_days_252": null,
+      "series": [
+        {
+          "key": "SOFR_IORB_BP",
+          "label": "SOFR − IORB 隔夜融资利差",
+          "unit": "bp",
+          "cadence": "daily",
+          "source_ids": [
+            "SOFR",
+            "IORB",
+            "IOER"
+          ],
+          "avail_rule": "t1",
+          "events_eligible": false,
+          "obs_date": null,
+          "available_date": null,
+          "value": null,
+          "change_1w": null,
+          "change_1m": null,
+          "expanding_percentile": null,
+          "n_obs": 0,
+          "history_start_observed": null,
+          "percentile_status": "insufficient_history",
+          "freshness_status": "missing",
+          "expected_obs": "2025-09-16",
+          "caveats": [
+            "2021-07-28 及以前使用 IOER、2021-07-29 起使用 IORB 零缺口拼接；同观测日对齐，T+1 因果可用。",
+            "2018–2019 年 IOER 技术性微调期与 2021-07 后常备回购机制存在制度差异，跨期比较仅供参考。"
+          ],
+          "percentile_status_enum": {
+            "code": "insufficient_history",
+            "label": "历史样本不足"
+          },
+          "freshness_status_enum": {
+            "code": "missing",
+            "label": "缺失"
+          }
+        },
+        {
+          "key": "RPONTSYD",
+          "label": "SRF 隔夜回购动用（RPONTSYD）",
+          "unit": "bn_usd",
+          "cadence": "daily",
+          "source_ids": [
+            "RPONTSYD"
+          ],
+          "avail_rule": "t1",
+          "events_eligible": false,
+          "obs_date": null,
+          "available_date": null,
+          "value": null,
+          "change_1w": null,
+          "change_1m": null,
+          "expanding_percentile": null,
+          "n_obs": 0,
+          "history_start_observed": null,
+          "percentile_status": "not_applicable",
+          "freshness_status": "missing",
+          "expected_obs": "2025-09-16",
+          "caveats": [
+            "仅反映美债抵押品隔夜回购动用（2021-07 前为临时公开市场操作）；常态多为 0，不计分位。",
+            "月末/季末/年末及美税日窗口内 SRF 动用按规则排除，防结算日单日毛刺误报。"
+          ],
+          "percentile_status_enum": {
+            "code": "not_applicable",
+            "label": "不适用"
+          },
+          "freshness_status_enum": {
+            "code": "missing",
+            "label": "缺失"
+          }
+        },
+        {
+          "key": "RRPONTSYD",
+          "label": "隔夜逆回购缓冲（ON RRP）",
+          "unit": "bn_usd",
+          "cadence": "daily",
+          "source_ids": [
+            "RRPONTSYD"
+          ],
+          "avail_rule": "t1",
+          "events_eligible": false,
+          "obs_date": null,
+          "available_date": null,
+          "value": null,
+          "change_1w": null,
+          "change_1m": null,
+          "expanding_percentile": null,
+          "n_obs": 0,
+          "history_start_observed": null,
+          "percentile_status": "insufficient_history",
+          "freshness_status": "missing",
+          "expected_obs": "2025-09-16",
+          "caveats": [
+            "日频 T+1 可用；低于 $50B 且准备金 13 周下行时触发边际收紧标记。"
+          ],
+          "percentile_status_enum": {
+            "code": "insufficient_history",
+            "label": "历史样本不足"
+          },
+          "freshness_status_enum": {
+            "code": "missing",
+            "label": "缺失"
+          }
+        },
+        {
+          "key": "WRESBAL",
+          "label": "银行准备金余额（WRESBAL）",
+          "unit": "tn_usd",
+          "cadence": "weekly",
+          "source_ids": [
+            "WRESBAL"
+          ],
+          "avail_rule": "h41_wed_to_fri",
+          "events_eligible": false,
+          "obs_date": null,
+          "available_date": null,
+          "value": null,
+          "change_1w": null,
+          "change_1m": null,
+          "expanding_percentile": null,
+          "n_obs": 0,
+          "history_start_observed": null,
+          "percentile_status": "insufficient_history",
+          "freshness_status": "missing",
+          "expected_obs": "2025-09-10",
+          "caveats": [
+            "FRED 原始单位 Millions USD（展示换算为 Trillions USD）；H.4.1 周均口径、周四 16:30 ET 发布 → 周五可用。"
+          ],
+          "percentile_status_enum": {
+            "code": "insufficient_history",
+            "label": "历史样本不足"
+          },
+          "freshness_status_enum": {
+            "code": "missing",
+            "label": "缺失"
+          }
+        },
+        {
+          "key": "WALCL",
+          "label": "美联储总资产（WALCL）",
+          "unit": "tn_usd",
+          "cadence": "weekly",
+          "source_ids": [
+            "WALCL"
+          ],
+          "avail_rule": "h41_wed_to_fri",
+          "events_eligible": false,
+          "obs_date": null,
+          "available_date": null,
+          "value": null,
+          "change_1w": null,
+          "change_1m": null,
+          "expanding_percentile": null,
+          "n_obs": 0,
+          "history_start_observed": null,
+          "percentile_status": "insufficient_history",
+          "freshness_status": "missing",
+          "expected_obs": "2025-09-10",
+          "caveats": [
+            "H.4.1 周三水平、周五可用；仅作资产负债表分项拆解展示，绝不拼装净流动性指数。"
+          ],
+          "percentile_status_enum": {
+            "code": "insufficient_history",
+            "label": "历史样本不足"
+          },
+          "freshness_status_enum": {
+            "code": "missing",
+            "label": "缺失"
+          }
+        },
+        {
+          "key": "WDTGAL",
+          "label": "财政部一般账户 TGA（WDTGAL）",
+          "unit": "tn_usd",
+          "cadence": "weekly",
+          "source_ids": [
+            "WDTGAL"
+          ],
+          "avail_rule": "h41_wed_to_fri",
+          "events_eligible": false,
+          "obs_date": null,
+          "available_date": null,
+          "value": null,
+          "change_1w": null,
+          "change_1m": null,
+          "expanding_percentile": null,
+          "n_obs": 0,
+          "history_start_observed": null,
+          "percentile_status": "insufficient_history",
+          "freshness_status": "missing",
+          "expected_obs": "2025-09-10",
+          "caveats": [
+            "H.4.1 周三水平（严禁用周均 WTREGEN）、周五可用；仅作拆解展示。"
+          ],
+          "percentile_status_enum": {
+            "code": "insufficient_history",
+            "label": "历史样本不足"
+          },
+          "freshness_status_enum": {
+            "code": "missing",
+            "label": "缺失"
+          }
+        },
+        {
+          "key": "BAA10Y",
+          "label": "穆迪 Baa 投资级信用利差（BAA10Y）",
+          "unit": "%",
+          "cadence": "daily",
+          "source_ids": [
+            "BAA10Y"
+          ],
+          "avail_rule": "t1",
+          "events_eligible": true,
+          "obs_date": null,
+          "available_date": null,
+          "value": null,
+          "change_1w": null,
+          "change_1m": null,
+          "expanding_percentile": null,
+          "n_obs": 0,
+          "history_start_observed": null,
+          "percentile_status": "insufficient_history",
+          "freshness_status": "missing",
+          "expected_obs": "2025-09-16",
+          "caveats": [
+            "1986 年起无截断长历史，日频 T+1 因果可用；纳入 /events 合格白名单。"
+          ],
+          "percentile_status_enum": {
+            "code": "insufficient_history",
+            "label": "历史样本不足"
+          },
+          "freshness_status_enum": {
+            "code": "missing",
+            "label": "缺失"
+          }
+        },
+        {
+          "key": "ANFCI",
+          "label": "调整后金融条件指数（ANFCI）",
+          "unit": "z_score",
+          "cadence": "weekly",
+          "source_ids": [
+            "ANFCI"
+          ],
+          "avail_rule": "nfci_fri_to_wed",
+          "events_eligible": false,
+          "obs_date": null,
+          "available_date": null,
+          "value": null,
+          "change_1w": null,
+          "change_1m": null,
+          "expanding_percentile": null,
+          "n_obs": 0,
+          "history_start_observed": null,
+          "percentile_status": "insufficient_history",
+          "freshness_status": "missing",
+          "expected_obs": "2025-09-12",
+          "caveats": [
+            "周五截止、次周三发布（+5d）；每周重估全历史，纯描述，严禁用于无 vintage 回测。"
+          ],
+          "percentile_status_enum": {
+            "code": "insufficient_history",
+            "label": "历史样本不足"
+          },
+          "freshness_status_enum": {
+            "code": "missing",
+            "label": "缺失"
+          }
+        },
+        {
+          "key": "NFCILEVERAGE",
+          "label": "金融杠杆子指数（NFCILEVERAGE）",
+          "unit": "z_score",
+          "cadence": "weekly",
+          "source_ids": [
+            "NFCILEVERAGE"
+          ],
+          "avail_rule": "nfci_fri_to_wed",
+          "events_eligible": false,
+          "obs_date": null,
+          "available_date": null,
+          "value": null,
+          "change_1w": null,
+          "change_1m": null,
+          "expanding_percentile": null,
+          "n_obs": 0,
+          "history_start_observed": null,
+          "percentile_status": "insufficient_history",
+          "freshness_status": "missing",
+          "expected_obs": "2025-09-12",
+          "caveats": [
+            "正值（> 0）：杠杆紧绷 / 去杠杆压力态（如 2008-11 +3.00、2020-03 +0.76）",
+            "负值（< 0）：杠杆宽松 / 债务扩张态（如 2006-06 -0.53、2021-11 -0.45）",
+            "芝加哥联储杠杆子指数（NFCILEVERAGE）偏重季频金融账户 Z.1 数据且每周重估全历史，仅作现状描述，严禁用于无 vintage 历史回测或择时预测。"
+          ],
+          "percentile_status_enum": {
+            "code": "insufficient_history",
+            "label": "历史样本不足"
+          },
+          "freshness_status_enum": {
+            "code": "missing",
+            "label": "缺失"
+          }
+        }
+      ],
+      "balance_sheet_obs_date": null,
+      "balance_sheet_note": "分项展示美联储总资产（WALCL 周三水平）、TGA（WDTGAL 周三水平）与银行准备金（WRESBAL H.4.1 周均），不做加减合成净流动性。",
+      "balance_sheet_components": [
+        {
+          "key": "WALCL",
+          "label": "美联储总资产（WALCL，周三水平）",
+          "basis": "wednesday_level",
+          "unit": "tn_usd",
+          "obs_date": null,
+          "value": null
+        },
+        {
+          "key": "WDTGAL",
+          "label": "财政部账户 TGA（WDTGAL，周三水平）",
+          "basis": "wednesday_level",
+          "unit": "tn_usd",
+          "obs_date": null,
+          "value": null
+        },
+        {
+          "key": "WRESBAL",
+          "label": "银行准备金（WRESBAL，H.4.1 周均）",
+          "basis": "week_average",
+          "unit": "tn_usd",
+          "obs_date": null,
+          "value": null
+        }
+      ],
+      "leverage_legend": {
+        "series": "NFCILEVERAGE",
+        "sign_state": "unknown",
+        "positive_meaning": "正值（> 0）：杠杆紧绷 / 去杠杆压力态（如 2008-11 +3.00、2020-03 +0.76）",
+        "negative_meaning": "负值（< 0）：杠杆宽松 / 债务扩张态（如 2006-06 -0.53、2021-11 -0.45）",
+        "zero_meaning": "0 轴：1971 年以来历史均值",
+        "methodology_caveat": "芝加哥联储杠杆子指数（NFCILEVERAGE）偏重季频金融账户 Z.1 数据且每周重估全历史，仅作现状描述，严禁用于无 vintage 历史回测或择时预测。",
+        "sign_state_enum": {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      },
+      "caveats": [
+        "纯描述性宏观资金管道与信用/杠杆水位（evidence_status=descriptive_only, predictive_validity=NO-GO），非卖出/逃顶或择时信号。",
+        "资产负债表拆解图分别展示 WALCL（周三水平）、WDTGAL（周三水平）与 WRESBAL（H.4.1 周均），严禁做加减拼装散户净流动性指标。",
+        "全部序列按因果发布滞后（T+0 / T+1 / H.4.1 周五 / NFCI 次周三）点时对齐，分位严格采用扩展窗口（expanding-window），无全样本前瞻。",
+        "芝加哥联储杠杆子指数（NFCILEVERAGE）偏重季频金融账户 Z.1 数据且每周重估全历史，仅作现状描述，严禁用于无 vintage 历史回测或择时预测。"
+      ]
+    },
+    "etf_flow_proxy": {
+      "flow_kind": "block_active_flow_proxy",
+      "label": "盘中大单/主动流向（ETF Block/Active Flow Proxy）",
+      "disclaimer": "基于长桥盘中大单/主动买卖净分布代理，绝非 ETF 一级市场官方申赎净流入（Creation/Redemption Flow）。",
+      "connected": true,
+      "rows": [
+        {
+          "symbol": "SPY",
+          "label": "标普500 ETF",
+          "flow_kind": "block_active_flow_proxy",
+          "as_of": "2025-09-17",
+          "large_in": 500.0,
+          "large_out": 200.0,
+          "large_net": 300.0,
+          "large_net_5d": null,
+          "total_net": 330.0,
+          "large_share_pct": 72.16,
+          "sessions": 1
+        },
+        {
+          "symbol": "QQQ",
+          "label": "纳斯达克100 ETF",
+          "flow_kind": "block_active_flow_proxy",
+          "as_of": null,
+          "large_in": null,
+          "large_out": null,
+          "large_net": null,
+          "large_net_5d": null,
+          "total_net": null,
+          "large_share_pct": null,
+          "sessions": 0
+        },
+        {
+          "symbol": "IWM",
+          "label": "罗素2000 ETF",
+          "flow_kind": "block_active_flow_proxy",
+          "as_of": null,
+          "large_in": null,
+          "large_out": null,
+          "large_net": null,
+          "large_net_5d": null,
+          "total_net": null,
+          "large_share_pct": null,
+          "sessions": 0
+        },
+        {
+          "symbol": "RSP",
+          "label": "等权标普500 ETF",
+          "flow_kind": "block_active_flow_proxy",
+          "as_of": null,
+          "large_in": null,
+          "large_out": null,
+          "large_net": null,
+          "large_net_5d": null,
+          "total_net": null,
+          "large_share_pct": null,
+          "sessions": 0
+        },
+        {
+          "symbol": "HYG",
+          "label": "高收益公司债 ETF",
+          "flow_kind": "block_active_flow_proxy",
+          "as_of": null,
+          "large_in": null,
+          "large_out": null,
+          "large_net": null,
+          "large_net_5d": null,
+          "total_net": null,
+          "large_share_pct": null,
+          "sessions": 0
+        },
+        {
+          "symbol": "TLT",
+          "label": "20年+美债 ETF",
+          "flow_kind": "block_active_flow_proxy",
+          "as_of": null,
+          "large_in": null,
+          "large_out": null,
+          "large_net": null,
+          "large_net_5d": null,
+          "total_net": null,
+          "large_share_pct": null,
+          "sessions": 0
+        }
+      ]
+    }
+  },
+  "warnings": [
+    "缺少信用/流动性读数：MOVE（美债波动率）、金融条件指数（NFCI）、担保隔夜融资利率（SOFR）、美元指数（DXY）、美元兑日元（套息平仓预警）、30年期美债收益率、铜金比（Copper ÷ Gold）、WTI 原油、黄金",
+    "缺少 ETF 大单代理快照：QQQ、IWM、RSP、HYG、TLT"
+  ]
+}

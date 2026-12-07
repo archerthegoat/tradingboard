@@ -1,0 +1,15 @@
+# Template: `make systemd-render` / `make systemd-install` replaces __REPO__, __USER__, and __PATH__.
+[Unit]
+Description=TradingBoard Daily Refresh, SPX Backfill & SQLite Backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USER__
+WorkingDirectory=__REPO__
+Environment=PATH=__PATH__
+Environment=UV_PYTHON_PREFERENCE=managed
+Environment=LONGBRIDGE_REGION=global
+EnvironmentFile=-__REPO__/.env
+ExecStart=/bin/bash __REPO__/ops/systemd/refresh-job.sh

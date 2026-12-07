@@ -1,0 +1,1626 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tradingboard:cli:tb.valuation.dossier.validate:v1",
+  "title": "TradingBoard CLI: valuation dossier validate (tb.valuation.dossier.validate/1)",
+  "description": "无状态校验并试算本地 dossier/1 JSON 文件",
+  "x-schema-version": "tb.valuation.dossier.validate/1",
+  "x-envelope-version": "1.0",
+  "x-stability": "stable",
+  "x-command": "valuation dossier validate",
+  "x-aliases": [
+    "valuation dossier validate",
+    "dossier validate"
+  ],
+  "x-compatibility-policy": {
+    "envelope_version": "1.0",
+    "additive_changes": "allowed_in_same_major_version",
+    "breaking_changes": "require_major_version_bump",
+    "deprecation_retention_major_versions": 1,
+    "stability_levels": {
+      "stable": "Fields and enum codes are locked by golden schema fixtures; breaking changes require a major schema_version bump (/2) and 1 major version deprecation window.",
+      "experimental": "Validates against its own `tb schema <cmd>` contract, but volatile fields may evolve before promotion to stable without locking rigid payload fixtures."
+    },
+    "enum_representation": {
+      "shape": {
+        "code": "ascii_snake_case",
+        "label": "display_label"
+      },
+      "null_semantics": "Null scalar values map strictly to null (never fabricated codes).",
+      "legacy_scalars": "Retained unchanged for at least 1 major version."
+    }
+  },
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "envelope_version",
+    "stability",
+    "command",
+    "as_of",
+    "generated_at",
+    "data",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "tb.valuation.dossier.validate/1"
+    },
+    "envelope_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "stability": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "experimental"
+      ],
+      "const": "stable"
+    },
+    "command": {
+      "type": "string",
+      "const": "valuation dossier validate"
+    },
+    "as_of": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "valid",
+        "dossier_version",
+        "content_sha256",
+        "dossier",
+        "live"
+      ],
+      "properties": {
+        "valid": {
+          "type": "boolean"
+        },
+        "dossier_version": {
+          "type": "string"
+        },
+        "content_sha256": {
+          "type": "string"
+        },
+        "dossier": {
+          "type": "object",
+          "required": [
+            "schema_version",
+            "symbol",
+            "title",
+            "source_label",
+            "research_as_of",
+            "review_by",
+            "business_model",
+            "business_model_enum",
+            "thesis",
+            "runway",
+            "peers",
+            "valuation",
+            "triggers",
+            "evidence",
+            "limitations"
+          ],
+          "properties": {
+            "schema_version": {
+              "type": "string"
+            },
+            "symbol": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "source_label": {
+              "type": "string"
+            },
+            "research_as_of": {
+              "type": "string"
+            },
+            "review_by": {
+              "type": "string"
+            },
+            "business_model": {
+              "type": "string",
+              "enum": [
+                "growth",
+                "cycle",
+                "saas_capex",
+                "new"
+              ]
+            },
+            "business_model_enum": {
+              "$ref": "#/$defs/BusinessModelEnum"
+            },
+            "thesis": {
+              "type": "object",
+              "required": [
+                "summary",
+                "pillars",
+                "variant_perception"
+              ],
+              "properties": {
+                "summary": {
+                  "type": "string"
+                },
+                "pillars": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "title",
+                      "detail",
+                      "evidence"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "evidence": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                },
+                "variant_perception": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            },
+            "runway": {
+              "type": "object",
+              "required": [
+                "horizon_months",
+                "drivers",
+                "catalysts"
+              ],
+              "properties": {
+                "horizon_months": {
+                  "type": "integer",
+                  "enum": [
+                    12,
+                    24,
+                    36
+                  ]
+                },
+                "drivers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "metric",
+                      "label",
+                      "current",
+                      "target",
+                      "unit",
+                      "by",
+                      "evidence"
+                    ],
+                    "properties": {
+                      "metric": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "current": {
+                        "type": "number"
+                      },
+                      "target": {
+                        "type": "number"
+                      },
+                      "unit": {
+                        "type": "string",
+                        "enum": [
+                          "%",
+                          "$",
+                          "x",
+                          "abs"
+                        ]
+                      },
+                      "by": {
+                        "type": "string"
+                      },
+                      "evidence": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                },
+                "catalysts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "window_start",
+                      "window_end",
+                      "label",
+                      "skew",
+                      "skew_enum",
+                      "links",
+                      "evidence"
+                    ],
+                    "properties": {
+                      "window_start": {
+                        "type": "string"
+                      },
+                      "window_end": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "skew": {
+                        "type": "string",
+                        "enum": [
+                          "up",
+                          "down",
+                          "binary"
+                        ]
+                      },
+                      "skew_enum": {
+                        "$ref": "#/$defs/DossierCatalystSkewEnum"
+                      },
+                      "links": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "bear",
+                            "base",
+                            "bull"
+                          ]
+                        }
+                      },
+                      "evidence": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "additionalProperties": true
+            },
+            "peers": {
+              "type": "object",
+              "required": [
+                "basis",
+                "basis_enum",
+                "rows"
+              ],
+              "properties": {
+                "basis": {
+                  "type": "string",
+                  "enum": [
+                    "forward_pe",
+                    "ev_sales",
+                    "ev_ebitda",
+                    "pb",
+                    "faded_dcf"
+                  ]
+                },
+                "basis_enum": {
+                  "$ref": "#/$defs/CalcMethodEnum"
+                },
+                "rows": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "symbol",
+                      "role",
+                      "role_enum",
+                      "rationale",
+                      "authored_metrics"
+                    ],
+                    "properties": {
+                      "symbol": {
+                        "type": "string"
+                      },
+                      "role": {
+                        "type": "string",
+                        "enum": [
+                          "direct",
+                          "adjacent",
+                          "aspirational"
+                        ]
+                      },
+                      "role_enum": {
+                        "$ref": "#/$defs/DossierPeerRoleEnum"
+                      },
+                      "rationale": {
+                        "type": "string"
+                      },
+                      "authored_metrics": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object",
+                          "required": [
+                            "value",
+                            "as_of",
+                            "evidence"
+                          ],
+                          "properties": {
+                            "value": {
+                              "type": "number"
+                            },
+                            "as_of": {
+                              "type": "string"
+                            },
+                            "evidence": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "additionalProperties": true
+                        }
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "additionalProperties": true
+            },
+            "valuation": {
+              "type": "object",
+              "required": [
+                "method",
+                "method_enum",
+                "target_horizon",
+                "capital_structure",
+                "capital_structure_enum",
+                "pinned",
+                "scenarios",
+                "discount_rate",
+                "terminal_growth",
+                "years"
+              ],
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "forward_pe",
+                    "ev_sales",
+                    "ev_ebitda",
+                    "pb",
+                    "faded_dcf"
+                  ]
+                },
+                "method_enum": {
+                  "$ref": "#/$defs/CalcMethodEnum"
+                },
+                "target_horizon": {
+                  "type": "string"
+                },
+                "capital_structure": {
+                  "type": "string",
+                  "enum": [
+                    "live",
+                    "pinned"
+                  ]
+                },
+                "capital_structure_enum": {
+                  "$ref": "#/$defs/DossierCapitalStructureEnum"
+                },
+                "pinned": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "required": [
+                    "net_debt",
+                    "shares",
+                    "as_of"
+                  ],
+                  "properties": {
+                    "net_debt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "shares": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "as_of": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": true
+                },
+                "scenarios": {
+                  "type": "object",
+                  "required": [
+                    "bear",
+                    "base",
+                    "bull"
+                  ],
+                  "properties": {
+                    "bear": {
+                      "type": "object",
+                      "required": [
+                        "probability",
+                        "multiple",
+                        "driver_value",
+                        "driver_label",
+                        "narrative",
+                        "declared_target"
+                      ],
+                      "properties": {
+                        "probability": {
+                          "type": "number"
+                        },
+                        "multiple": {
+                          "type": "number"
+                        },
+                        "driver_value": {
+                          "type": "number"
+                        },
+                        "driver_label": {
+                          "type": "string"
+                        },
+                        "narrative": {
+                          "type": "string"
+                        },
+                        "declared_target": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": true
+                    },
+                    "base": {
+                      "type": "object",
+                      "required": [
+                        "probability",
+                        "multiple",
+                        "driver_value",
+                        "driver_label",
+                        "narrative",
+                        "declared_target"
+                      ],
+                      "properties": {
+                        "probability": {
+                          "type": "number"
+                        },
+                        "multiple": {
+                          "type": "number"
+                        },
+                        "driver_value": {
+                          "type": "number"
+                        },
+                        "driver_label": {
+                          "type": "string"
+                        },
+                        "narrative": {
+                          "type": "string"
+                        },
+                        "declared_target": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": true
+                    },
+                    "bull": {
+                      "type": "object",
+                      "required": [
+                        "probability",
+                        "multiple",
+                        "driver_value",
+                        "driver_label",
+                        "narrative",
+                        "declared_target"
+                      ],
+                      "properties": {
+                        "probability": {
+                          "type": "number"
+                        },
+                        "multiple": {
+                          "type": "number"
+                        },
+                        "driver_value": {
+                          "type": "number"
+                        },
+                        "driver_label": {
+                          "type": "string"
+                        },
+                        "narrative": {
+                          "type": "string"
+                        },
+                        "declared_target": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  },
+                  "additionalProperties": true
+                },
+                "discount_rate": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "terminal_growth": {
+                  "type": "number"
+                },
+                "years": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": true
+            },
+            "triggers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "effect",
+                  "effect_enum",
+                  "check",
+                  "label",
+                  "review_note"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "effect": {
+                    "type": "string",
+                    "enum": [
+                      "rerate_up",
+                      "rerate_down",
+                      "invalidate"
+                    ]
+                  },
+                  "effect_enum": {
+                    "$ref": "#/$defs/DossierTriggerEffectEnum"
+                  },
+                  "check": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "kind",
+                          "metric",
+                          "op",
+                          "value"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "metric"
+                          },
+                          "metric": {
+                            "type": "string"
+                          },
+                          "op": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": [
+                              "number",
+                              "string"
+                            ]
+                          }
+                        },
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "kind",
+                          "check_by"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "manual"
+                          },
+                          "check_by": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": true
+                      }
+                    ]
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "review_note": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "kind",
+                  "kind_enum",
+                  "title",
+                  "publisher",
+                  "as_of",
+                  "url"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "filing",
+                      "transcript",
+                      "dataset",
+                      "article",
+                      "model"
+                    ]
+                  },
+                  "kind_enum": {
+                    "$ref": "#/$defs/DossierEvidenceKindEnum"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "publisher": {
+                    "type": "string"
+                  },
+                  "as_of": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "limitations": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "live": {
+          "type": "object",
+          "required": [
+            "as_of",
+            "price",
+            "targets",
+            "prob_weighted",
+            "range_position_pct",
+            "consensus_gap",
+            "triggers",
+            "freshness",
+            "peers",
+            "warnings"
+          ],
+          "properties": {
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "price": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "targets": {
+              "type": "object",
+              "required": [
+                "bear",
+                "base",
+                "bull"
+              ],
+              "properties": {
+                "bear": {
+                  "type": "object",
+                  "required": [
+                    "target_price",
+                    "upside_pct",
+                    "declared_target",
+                    "declared_mismatch_pct"
+                  ],
+                  "properties": {
+                    "target_price": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "upside_pct": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "declared_target": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "declared_mismatch_pct": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": true
+                },
+                "base": {
+                  "type": "object",
+                  "required": [
+                    "target_price",
+                    "upside_pct",
+                    "declared_target",
+                    "declared_mismatch_pct"
+                  ],
+                  "properties": {
+                    "target_price": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "upside_pct": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "declared_target": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "declared_mismatch_pct": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": true
+                },
+                "bull": {
+                  "type": "object",
+                  "required": [
+                    "target_price",
+                    "upside_pct",
+                    "declared_target",
+                    "declared_mismatch_pct"
+                  ],
+                  "properties": {
+                    "target_price": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "upside_pct": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "declared_target": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "declared_mismatch_pct": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              },
+              "additionalProperties": true
+            },
+            "prob_weighted": {
+              "type": "object",
+              "required": [
+                "target_price",
+                "upside_pct"
+              ],
+              "properties": {
+                "target_price": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "upside_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            },
+            "range_position_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "consensus_gap": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "driver_label",
+                "author",
+                "consensus",
+                "gap_pct",
+                "source"
+              ],
+              "properties": {
+                "driver_label": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "number"
+                },
+                "consensus": {
+                  "type": "number"
+                },
+                "gap_pct": {
+                  "type": "number"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            },
+            "triggers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "effect",
+                  "effect_enum",
+                  "label",
+                  "review_note",
+                  "kind",
+                  "state",
+                  "state_enum",
+                  "observed",
+                  "observed_as_of"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "effect": {
+                    "type": "string",
+                    "enum": [
+                      "rerate_up",
+                      "rerate_down",
+                      "invalidate"
+                    ]
+                  },
+                  "effect_enum": {
+                    "$ref": "#/$defs/DossierTriggerEffectEnum"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "review_note": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "metric",
+                      "manual"
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "fired",
+                      "armed",
+                      "unknown",
+                      "review_due",
+                      "manual"
+                    ]
+                  },
+                  "state_enum": {
+                    "$ref": "#/$defs/DossierTriggerStateEnum"
+                  },
+                  "observed": {
+                    "type": [
+                      "number",
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "observed_as_of": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "freshness": {
+              "type": "object",
+              "required": [
+                "days_since_research",
+                "review_overdue",
+                "earnings_since_research",
+                "price_drift_pct",
+                "price_drifted",
+                "state",
+                "state_enum"
+              ],
+              "properties": {
+                "days_since_research": {
+                  "type": "integer"
+                },
+                "review_overdue": {
+                  "type": "boolean"
+                },
+                "earnings_since_research": {
+                  "type": "boolean"
+                },
+                "price_drift_pct": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "price_drifted": {
+                  "type": "boolean"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "fresh",
+                    "review_due",
+                    "stale"
+                  ]
+                },
+                "state_enum": {
+                  "$ref": "#/$defs/DossierFreshnessStateEnum"
+                }
+              },
+              "additionalProperties": true
+            },
+            "peers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "symbol",
+                  "role",
+                  "role_enum",
+                  "rationale",
+                  "in_tb",
+                  "as_of",
+                  "metrics",
+                  "authored_metrics",
+                  "resolved_metrics"
+                ],
+                "properties": {
+                  "symbol": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "direct",
+                      "adjacent",
+                      "aspirational"
+                    ]
+                  },
+                  "role_enum": {
+                    "$ref": "#/$defs/DossierPeerRoleEnum"
+                  },
+                  "rationale": {
+                    "type": "string"
+                  },
+                  "in_tb": {
+                    "type": "boolean"
+                  },
+                  "as_of": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "metrics": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "authored_metrics": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "required": [
+                        "value",
+                        "as_of",
+                        "evidence"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "number"
+                        },
+                        "as_of": {
+                          "type": "string"
+                        },
+                        "evidence": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  },
+                  "resolved_metrics": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "required": [
+                        "value",
+                        "source",
+                        "source_enum",
+                        "as_of"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "live",
+                            "authored",
+                            "missing"
+                          ]
+                        },
+                        "source_enum": {
+                          "$ref": "#/$defs/DossierPeerMetricSourceEnum"
+                        },
+                        "as_of": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "warnings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "CodedLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "BusinessModelEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "growth",
+            "cycle",
+            "saas_capex",
+            "new"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "business_model",
+      "x-enum-entries": [
+        {
+          "code": "growth",
+          "label": "成熟盈利成长"
+        },
+        {
+          "code": "cycle",
+          "label": "强周期"
+        },
+        {
+          "code": "saas_capex",
+          "label": "高增软件/高CapEx"
+        },
+        {
+          "code": "new",
+          "label": "新股/前瞻成长"
+        }
+      ]
+    },
+    "CalcMethodEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "forward_pe",
+            "ev_sales",
+            "ev_ebitda",
+            "pb",
+            "faded_dcf"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "calc_method",
+      "x-enum-entries": [
+        {
+          "code": "forward_pe",
+          "label": "远期市盈率"
+        },
+        {
+          "code": "ev_sales",
+          "label": "EV/营收"
+        },
+        {
+          "code": "ev_ebitda",
+          "label": "EV/EBITDA"
+        },
+        {
+          "code": "pb",
+          "label": "市净率"
+        },
+        {
+          "code": "faded_dcf",
+          "label": "衰减DCF"
+        }
+      ]
+    },
+    "DossierCapitalStructureEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "live",
+            "pinned"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "dossier_capital_structure",
+      "x-enum-entries": [
+        {
+          "code": "live",
+          "label": "实时资本结构"
+        },
+        {
+          "code": "pinned",
+          "label": "锁定资本结构"
+        }
+      ]
+    },
+    "DossierCatalystSkewEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "up",
+            "down",
+            "binary"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "dossier_catalyst_skew",
+      "x-enum-entries": [
+        {
+          "code": "up",
+          "label": "偏上行"
+        },
+        {
+          "code": "down",
+          "label": "偏下行"
+        },
+        {
+          "code": "binary",
+          "label": "双向事件"
+        }
+      ]
+    },
+    "DossierEvidenceKindEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "filing",
+            "transcript",
+            "dataset",
+            "article",
+            "model"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "dossier_evidence_kind",
+      "x-enum-entries": [
+        {
+          "code": "filing",
+          "label": "监管披露"
+        },
+        {
+          "code": "transcript",
+          "label": "业绩会纪要"
+        },
+        {
+          "code": "dataset",
+          "label": "数据集"
+        },
+        {
+          "code": "article",
+          "label": "研究文章"
+        },
+        {
+          "code": "model",
+          "label": "测算模型"
+        }
+      ]
+    },
+    "DossierFreshnessStateEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "fresh",
+            "review_due",
+            "stale"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "dossier_freshness_state",
+      "x-enum-entries": [
+        {
+          "code": "fresh",
+          "label": "新鲜"
+        },
+        {
+          "code": "review_due",
+          "label": "待复核"
+        },
+        {
+          "code": "stale",
+          "label": "过期"
+        }
+      ]
+    },
+    "DossierPeerMetricSourceEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "live",
+            "authored",
+            "missing"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "dossier_peer_metric_source",
+      "x-enum-entries": [
+        {
+          "code": "live",
+          "label": "实时库内"
+        },
+        {
+          "code": "authored",
+          "label": "研究引用"
+        },
+        {
+          "code": "missing",
+          "label": "缺失"
+        }
+      ]
+    },
+    "DossierPeerRoleEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "direct",
+            "adjacent",
+            "aspirational"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "dossier_peer_role",
+      "x-enum-entries": [
+        {
+          "code": "direct",
+          "label": "直接对标"
+        },
+        {
+          "code": "adjacent",
+          "label": "相邻赛道"
+        },
+        {
+          "code": "aspirational",
+          "label": "标杆参照"
+        }
+      ]
+    },
+    "DossierTriggerEffectEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "rerate_up",
+            "rerate_down",
+            "invalidate"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "dossier_trigger_effect",
+      "x-enum-entries": [
+        {
+          "code": "rerate_up",
+          "label": "上修"
+        },
+        {
+          "code": "rerate_down",
+          "label": "下修"
+        },
+        {
+          "code": "invalidate",
+          "label": "失效"
+        }
+      ]
+    },
+    "DossierTriggerStateEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "fired",
+            "armed",
+            "unknown",
+            "review_due",
+            "manual"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "dossier_trigger_state",
+      "x-enum-entries": [
+        {
+          "code": "fired",
+          "label": "已触发"
+        },
+        {
+          "code": "armed",
+          "label": "待命"
+        },
+        {
+          "code": "unknown",
+          "label": "未知"
+        },
+        {
+          "code": "review_due",
+          "label": "待复核"
+        },
+        {
+          "code": "manual",
+          "label": "人工"
+        }
+      ]
+    }
+  }
+}
