@@ -1,20 +1,20 @@
 # TradingBoard verification map
 
-This directory is the maintained source for verifying the user-facing behavior of TradingBoard v2.3. Read this index before driving the app, then follow the matching feature file as the recipe.
+This directory is the maintained source for verifying the user-facing behavior of TradingBoard v2.7. Read this index before driving the app, then follow the matching feature file as the recipe.
 
 ## Baseline preconditions
 
-- Launch an isolated TradingBoard instance on a non-`4200` port (for example `http://127.0.0.1:4211`) via `.agents/skills/verify-tradingboard/scripts/control-tb launch --run-id <id> --port 4211 --evidence-dir /tmp/tb-verify-evidence-<id>`.
-- Keep `TRADINGBOARD_DB` pointed at `/tmp/tb-verify-<id>/verify.sqlite` (seeded automatically with 100% synthetic data: 280 trading days of index/macro/ETF/equity bars, FRED series incl. `SOFR`, 6 CBOE IV curve series, weekly CFTC COT positioning, sector & core-index ETF flows, ETF holdings, earnings dates, and 550 trading days + 20 quarters of fundamentals for `STOCK_GROWTH` and `STOCK_CYCLE`).
+- Launch an isolated TradingBoard instance on a non-`4200` port (for example `http://127.0.0.1:4211` or `--port 0`) via `.agents/skills/verify-tradingboard/scripts/control-tb launch --run-id <id> --port 0 --evidence-dir /tmp/tb-verify-evidence-<id>`.
+- Keep `TRADINGBOARD_DB` pointed at `/tmp/tb-verify-<id>/verify.sqlite` (seeded automatically with 100% synthetic data: 280 trading days of index/macro/ETF/equity bars, FRED series incl. `SOFR` and `NFCI`, 6 CBOE IV curve series, weekly CFTC COT positioning, sector & core-index ETF flows, ETF holdings, earnings dates, and 550 trading days + 20 quarters of fundamentals for `STOCK_GROWTH` and `STOCK_CYCLE`).
 - Never target `http://127.0.0.1:4200` or `data/tradingboard.sqlite`.
-- Run `.agents/skills/verify-tradingboard/scripts/control-tb doctor --run-id <id>` and require `"healthy": true`, `"port_isolated": true`, `"db_isolated": true`, and matching `git_head`.
+- Run `.agents/skills/verify-tradingboard/scripts/control-tb doctor --run-id <id>` and require `"healthy": true`, `"port_isolated": true`, `"db_isolated": true`, `/api/events/trials` `"chain_valid": true`, and confirm printed `launched_git_head` matches `current_git_head`.
 - Never drive an instance that was not started by this verification run.
 
 ## Driving conventions
 
 - Start every recipe from the baseline isolated instance unless its preconditions say otherwise.
 - Prefer ARIA landmarks, roles, and accessible names over CSS selectors or DOM positions.
-- Run HTTP (`GET`/`POST`) and `tb` CLI actions through `.agents/skills/verify-tradingboard/scripts/control-tb`.
+- Run HTTP (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`) and `tb` CLI actions through `.agents/skills/verify-tradingboard/scripts/control-tb`.
 - Run interactive browser UI actions through the Antigravity `browser` subagent (`Model: "flash"`) against the isolated `http://127.0.0.1:<port>` URL.
 - Always run `control-tb cleanup --run-id <id>` after each run (including failed runs); never remove `--evidence-dir` during cleanup.
 
@@ -37,11 +37,11 @@ Each feature file starts with an H1 title and one paragraph describing user-visi
 
 ## Features
 
-- [Market overview](./market-dashboard.md) covers Page 1 (`/overview`, `/` and `/market` redirects), 4-dimension Regime lights, macro event prompts, XL strip span toggle, `GET /api/screens/market`, and `tb snapshot market`.
-- [Breadth & market structure](./breadth-structure.md) covers Page 2 (`/breadth`), S&P 500 internal breadth ≥95% coverage gate, survivor-bias banner, size/equal-weight divergence, offense/defense ratios, `GET /api/screens/breadth`, and `tb snapshot breadth`.
-- [Volatility & credit liquidity](./volatility-credit.md) covers Page 3 (`/volatility`), 6-tenor CBOE IV term curve, ratios and history charts, honest SPX GEX extension slot, credit/liquidity anchors, `GET /api/screens/volatility`, and `tb snapshot volatility`.
-- [Smart money & sectors rotation](./sectors-rotation.md) covers Page 4 (`/sectors`), CFTC COT institutional positioning, core ETF flow proxy with disclaimer, group tabs (`标准 11` / `科技细分` / `风格`), column sorting, RRG period toggle, ETF drawer, `tb snapshot sectors`, and `tb snapshot holdings`.
-- [Momentum scanner](./momentum-scanner.md) covers Page 5 (`/momentum`), v4 quality-momentum ranking, 80% coverage warning, strong XL strip, featured picks, scope/trend/ticker filters, `GET /api/screens/momentum`, and `tb momentum scan`.
-- [Stateless valuation studio](./valuation-studio.md) covers Page 6 (`/valuation`), v2.0 4-model comparison table, `STOCK_CYCLE` Peak Low-PE Trap alert, 4Q quality & EPS revisions, stateless model override, interactive `POST /api/valuation/calc` 3×3 matrix, `tb valuation facts`, and `tb valuation calc`.
-- [Declarative event backtest](./events-backtest.md) covers `/api/events` CRUD/backtest/publish/unpublish lifecycle, hard-gate `409` blocking, `event_ref` version pinning, `tb event-backtest --spec`, and read-only `tb legacy check`.
-- [CLI snapshots & envelopes](./cli-snapshots.md) covers all 10 read-only `tb` CLI subcommands (11 smoke invocations incl. Markdown), JSON/Markdown envelopes, strict DB SHA256 invariance, and missing-DB error handling.
+- [Market overview](./market-dashboard.md) covers Page 1 (`/overview`, `/` and `/market` redirects), 3-line pure-fact header + independent-episode excess reference, 4-dimension Regime lights + SPY/QQQ 200DMA trend baseline, Funding plumbing bar, macro event prompts, XL strip span toggle, `GET /api/screens/market`, and `tb snapshot market`.
+- [Breadth & market structure](./breadth-structure.md) covers Page 2 (`/breadth`), S&P 500 internal breadth ≥95% coverage gate, survivor-bias region, size/equal-weight divergence, offense/defense ratios, `GET /api/screens/breadth`, and `tb snapshot breadth`.
+- [Volatility & credit liquidity](./volatility-credit.md) covers Page 3 (`/volatility`), Funding/Credit/Leverage plumbing context panel, 6-tenor CBOE IV term curve (collapsible detail table), ratios and history charts, honest SPX GEX extension slot, 14-row expandable credit/liquidity table, `GET /api/screens/volatility`, and `tb snapshot volatility`.
+- [Smart money & sectors rotation](./sectors-rotation.md) covers Page 4 (`/sectors`), group tabs (`标准 11` / `科技细分` / `风格`), column sorting, RRG period toggle (`localStorage`-persisted), desktop-docked / mobile-overlay ETF inspector (`?symbol=XLK`), stretch/volatility percentile scorecard, collapsible smart-money disclosures (`风险偏好` / `CFTC COT` / `大单流向代理`), `tb snapshot sectors`, and `tb snapshot holdings`.
+- [Momentum scanner](./momentum-scanner.md) covers Page 5 (`/momentum`), v2.7 6-column weekly candidate finder (`本周新进` / `全部前 30`), v4 quality-momentum + v5 institutional screener & weekly delta, inline watchlist/valuation actions, `GET /api/screens/momentum`, and `tb momentum scan`.
+- [Valuation studio & research inbox](./valuation-studio.md) covers Page 6 (`/valuation`), v2.7 7-column attention-sorted Research Inbox + archived dossiers (`研究归档`), single-stock thesis/target-gauge/dossier detail, right-side `财务事实与情景抽屉` (`?drawer=facts|peers|calc`), `STOCK_CYCLE` Peak Low-PE Trap alert, URL-synced lens override (`?models=...`), stateless `POST /api/valuation/calc` 3×3 matrix, `/api/valuation/dossiers*`, `tb valuation {facts,calc}`, and `tb valuation dossier {list,get,history,validate}`.
+- [Events lab & Protocol v2 ledger](./events-backtest.md) covers Page 7 (`/events`, hotkey `7`), declarative event engine `v2.0`, Dev `< 2022-12-01` descriptive backtest, append-only hash-chained `event_trials` ledger (`/api/events/trials`), two-stage FDR + sealed OOS `promotable`-locked `/publish`, read-only legacy `v1.1` preservation, `tb event-backtest --spec`, and read-only `tb legacy check`.
+- [CLI snapshots & envelopes](./cli-snapshots.md) covers all 16 read-only `tb` CLI subcommands (`tb.<cmd>/1` + `envelope_version: "1.0"` + `*_enum` dual enums), `tb schema`, `tb warm`, strict DB SHA256 invariance, and missing-DB error handling.

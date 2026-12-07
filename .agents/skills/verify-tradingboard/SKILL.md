@@ -1,30 +1,42 @@
 ---
 name: verify-tradingboard
 description: >-
-  Project-local verification skill for TradingBoard v2.3 (6-page Web UI, FastAPI
+  Project-local verification skill for TradingBoard v2.7 (7-page Web UI, FastAPI
   HTTP API, and read-only `tb` CLI). Launches an isolated local instance against
   a 100% synthetic disposable SQLite database (never port 4200 and never
-  `data/tradingboard.sqlite`), runs doctor health checks, drives all 6 screens
-  and CLI commands, captures surviving proof artifacts, and cleans up only the
-  PID it started.
+  `data/tradingboard.sqlite`), runs doctor health checks, drives all 7 screens
+  and 16 `tb` CLI commands, captures surviving proof artifacts, and cleans up
+  only the PID it started.
 ---
 
 # Verify TradingBoard
 
 Drive TradingBoard the way a user uses it: a single FastAPI server hosting the
-built Vite/React 19 6-page SPA (`/overview`, `/breadth`, `/volatility`,
-`/sectors`, `/momentum`, `/valuation`; `/` and `/market` redirect to `/overview`),
-JSON screen & event APIs (`/api/screens/*`, `/api/valuation/calc`, `/api/events`),
-and the read-only `tb` CLI (`snapshot {market,breadth,volatility,sectors,holdings}`,
-`momentum scan`, `valuation {facts,calc}`, `event-backtest`, `legacy check`).
+built Vite/React 19 7-page SPA (`/overview`, `/breadth`, `/volatility`,
+`/sectors`, `/momentum`, `/valuation`, `/events`; `/` and `/market` redirect to
+`/overview`), JSON screen, status, dossier, and event APIs (`/api/status`,
+`/api/status/stale`, `/api/screens/*`, `/api/valuation/calc`,
+`/api/valuation/history/{symbol}`, `/api/valuation/dossiers*`, `/api/watchlist*`,
+`/api/events`, `/api/events/trials`), and the read-only `tb` CLI (`snapshot
+{market,breadth,volatility,sectors,holdings}`, `momentum scan`, `valuation
+{facts,calc}`, `valuation dossier {list,get,history,validate}`, `event-backtest`,
+`legacy check`, `warm`, `schema`).
 
 **Hard isolation rules:**
-- **Never target port `4200`** (reserved for the live TradingBoard server / SSH
-  tunnel). `control-tb launch` rejects `--port 4200`.
-- **Never touch `data/tradingboard.sqlite` or `.env` keys.** Every verification
-  run uses a deterministic 100% synthetic disposable database under
-  `/tmp/tb-verify-<run_id>/verify.sqlite` with blank `FMP_API_KEY` and
-  `DEEPSEEK_API_KEY`.
+- **Never target port `4200` or any other running server** (port `4200` is
+  reserved for the live TradingBoard server / SSH tunnel, and port `8000` is
+  used by `make dev-backend`). `control-tb launch` rejects `--port 4200`, and
+  `control-tb cli -- warm` auto-injects `--base <isolated_url>` when omitted
+  and refuses any `--base` URL that does not match this run's own isolated
+  loopback server.
+- **Never touch `data/tradingboard.sqlite`, `data/legacy/`, or `.env` keys.**
+  Every verification run uses a deterministic 100% synthetic disposable
+  database under `/tmp/tb-verify-<run_id>/verify.sqlite`, pins
+  `TRADINGBOARD_LEGACY_DIR` inside that disposable directory (clearing
+  `TRADINGBOARD_LEGACY_PANEL`, `TRADINGBOARD_LEGACY_WORKSTATION`,
+  `FMP_API_KEY`, `DEEPSEEK_API_KEY`, and proxy vars), and rejects any CLI path
+  option (or `argparse` prefix abbreviation) pointing into `data/` or
+  `tradingboard.sqlite`.
 - Read [features/README.md](features/README.md) before driving any feature so
   your proof covers every user entry point listed in the feature map.
 
@@ -67,14 +79,16 @@ Doctor returns exit `0` and `"healthy": true` only when:
 - the exact PID in `/tmp/tb-verify-<run_id>/state.json` is alive;
 - the port is isolated (`!= 4200`) and the DB lives inside `/tmp/tb-verify-`;
 - HTTP `200` is observed on `/`, `/openapi.json` (`info.title == "tradingboard"`),
-  all 6 screen APIs (`/api/screens/{market,breadth,volatility,sectors,momentum,valuation}`),
-  and `/api/events`;
+  `/api/status` (`freshness` present), `/api/status/stale`, all 6 screen APIs
+  (`/api/screens/{market,breadth,volatility,sectors,momentum,valuation}`),
+  `/api/valuation/dossiers`, `/api/events` (`events_version == "v2.0"`), and
+  `/api/events/trials` (`events_version == "v2.0"` and `chain_valid == true`);
 - `launched_git_head` and `current_git_head` are printed so stale builds are
   caught immediately.
 
 ## Drive
 
-1. **Automated offline smoke (all 6 SPA shells + 7 API endpoints + retired 404 check + `tb` CLI + cleanup):**
+1. **Automated offline smoke (all 7 SPA shells + 11 GET APIs + `POST /api/valuation/calc` + retired 404 check + `tb` CLI + cleanup):**
    ```bash
    make verify-smoke
    ```
@@ -83,7 +97,7 @@ Doctor returns exit `0` and `"healthy": true` only when:
    .agents/skills/verify-tradingboard/scripts/control-tb smoke \
      --evidence-dir /tmp/tb-verify-smoke-proof
    ```
-2. **Individual HTTP checks (`GET` or `POST`):**
+2. **Individual HTTP checks (`GET`, `POST`, `PUT`, `PATCH`, or `DELETE`):**
    ```bash
    .agents/skills/verify-tradingboard/scripts/control-tb http \
      --run-id verify-1 --save market-api /api/screens/market
@@ -94,7 +108,8 @@ Doctor returns exit `0` and `"healthy": true` only when:
      /api/valuation/calc
    ```
 3. **Individual read-only `tb` CLI checks** (automatically targets the isolated
-   DB and asserts its SHA256 is unchanged after execution):
+   DB for DB-backed commands, auto-targets `--base <isolated_url>` for `warm`,
+   and asserts the disposable DB SHA256 is unchanged after execution):
    ```bash
    .agents/skills/verify-tradingboard/scripts/control-tb cli \
      --run-id verify-1 --save market-cli -- snapshot market --format json
@@ -104,35 +119,43 @@ Doctor returns exit `0` and `"healthy": true` only when:
      never `4200`).
    - Delegate browser interaction to the `browser` subagent (`Model: "flash"`)
      targeting `http://127.0.0.1:<port>/overview`, `/breadth`, `/volatility`,
-     `/sectors`, `/momentum`, or `/valuation`.
+     `/sectors`, `/momentum`, `/valuation`, or `/events`.
    - Use stable ARIA landmarks and accessible names from the feature map
-     (`header nav` links `总览` / `广度` / `波动与信用` / `聪明钱与板块` /
-     `动量榜` / `估值研究台`; plus page sections documented in `features/*.md`).
-   - **Never click the top-right `RefreshButton` (`更新数据`)** during offline
-     verification: it posts to `POST /api/data/refresh`, which returns `503`
-     when `FMP_API_KEY` is intentionally blank.
+     (`nav[aria-label="主导航"]` links `总览` / `广度` / `波动与信用` /
+     `聪明钱与板块` / `动量榜` / `估值研究台` / `事件实验室` with hotkeys
+     `1`–`7`, plus `⌘K` command palette and `?` shortcut sheet; page sections
+     are documented in `features/*.md`).
+   - **Never click `立即补拉`** inside the top-right `FreshnessIndicator`
+     popover (`button[aria-label="数据新鲜度与更新"]`) during offline
+     verification: it posts to `POST /api/data/refresh`, which triggers live
+     outbound Yahoo/FRED/CBOE/CFTC/CNBC network fetches and writes to the
+     disposable DB.
 
 ## Evidence
 
 Store all proof artifacts under `--evidence-dir` (outside `/tmp/tb-verify-<run_id>`):
 - **HTTP proof:** `<evidence_dir>/http/<name>.json` or `.html`
 - **CLI proof:** `<evidence_dir>/cli/<name>.txt` (includes exact command, exit
-  code, pre/post DB SHA256, full stdout and stderr)
+  code, `DB_FILE_SHA256` and WAL-aware `DB_STATE_DIGEST_SHA256` verified
+  unchanged pre/post, full stdout and stderr)
 - **Browser UI proof:** browser console zero-error check + rendered ARIA/DOM
   state check + screenshot path reported in host facts
 - **Smoke summary:** `<evidence_dir>/smoke-summary.json`
 
 Proof standards:
 - Drive real user entry points (browser routes, `GET /api/screens/*`,
-  `POST /api/valuation/calc`, `/api/events`, `tb` CLI), never internal Python
-  helpers or test-only endpoints.
+  `GET /api/status*`, `POST /api/valuation/calc`, `/api/valuation/dossiers*`,
+  `/api/events*`, `tb` CLI), never internal Python helpers or test-only
+  endpoints.
 - Capture both the action and the resulting state (for example, clicking `1月`
-  in the XL strip updates the heading to `XL 板块近一月涨跌`; clicking
-  `计算情景区间` on `/valuation` renders implied multiple, scenario target cards,
-  and 3×3 sensitivity table).
+  in the XL strip updates the heading to `XL 板块近一月涨跌`; opening the
+  `财务与情景抽屉` on `/valuation` and clicking `计算情景区间` renders the
+  3 scenario target cards and 3×3 sensitivity table; running `探索试验` on
+  `/events` appends a hash-chained `event_trials` row).
 - Verify side effects: `tb` CLI and screen GETs must leave the disposable DB
   SHA256 identical; both `/api/screens/market` and `tb snapshot market` must
-  omit legacy `cash_floor` and `现金不低于`.
+  omit legacy `cash_floor` and `现金不低于` (and `tb snapshot market --format md`
+  must omit prescriptive `保持保守` / `可以主动做`).
 
 ## Cleanup
 
@@ -154,5 +177,5 @@ Proof standards:
   `backend` `uv` environment. Subcommands: `launch`, `doctor`, `http`, `cli`,
   `cleanup`, `smoke`.
 - [features/README.md](features/README.md): maintained verification feature map
-  indexing all 6 UI pages, declarative event backtest API, and read-only CLI
-  surfaces.
+  indexing all 7 UI pages, Protocol v2 declarative event backtest & immutable
+  trial ledger API, and all 16 read-only `tb` CLI surfaces.
