@@ -19,7 +19,7 @@ from app.domain import risk
 from app.domain.calendar import AvailRule, available_on, expected_obs_date
 from app.domain.market import ChangeMode, Series
 
-EVENTS_VERSION = "v1.1"
+EVENTS_VERSION = "v2.0"
 PROTOCOL_V2_VERSION = ev_val.PROTOCOL_V2_VERSION
 FINAL_OOS_START = ev_val.FINAL_OOS_START
 

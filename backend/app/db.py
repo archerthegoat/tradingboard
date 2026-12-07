@@ -287,6 +287,72 @@ MIGRATIONS = [
     CREATE UNIQUE INDEX IF NOT EXISTS idx_valuation_dossiers_one_active
         ON valuation_dossiers (symbol) WHERE status = 'active';
     """,
+    # Append-only Protocol v2 event validation trials ledger with SHA-256 hash chain (v2.7-p2b).
+    """
+    CREATE TABLE IF NOT EXISTS event_trials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL,
+        events_version TEXT NOT NULL,
+        spec_hash TEXT NOT NULL CHECK (length(spec_hash) = 64),
+        spec_json TEXT NOT NULL,
+        hypothesis_family TEXT NOT NULL CHECK (length(trim(hypothesis_family)) > 0),
+        mode TEXT NOT NULL CHECK (mode IN ('explore', 'promote_check')),
+        actor TEXT NOT NULL CHECK (actor IN ('human', 'agent')),
+        actor_id TEXT,
+        event_id INTEGER REFERENCES events(id),
+        data_fingerprint TEXT NOT NULL,
+        dev_start TEXT,
+        dev_end TEXT,
+        oos_start TEXT NOT NULL,
+        oos_end TEXT,
+        primary_horizon INTEGER NOT NULL,
+        direction INTEGER NOT NULL CHECK (direction IN (-1, 1)),
+        n_episodes_dev INTEGER,
+        n_episodes_oos INTEGER,
+        stat_obs REAL,
+        p_value REAL,
+        n_perm INTEGER,
+        perm_seed TEXT,
+        is_first_for_hash INTEGER NOT NULL CHECK (is_first_for_hash IN (0, 1)),
+        fdr_m INTEGER,
+        fdr_threshold REAL,
+        fdr_pass INTEGER CHECK (fdr_pass IS NULL OR fdr_pass IN (0, 1)),
+        dev_pass INTEGER CHECK (dev_pass IS NULL OR dev_pass IN (0, 1)),
+        oos_pass INTEGER CHECK (oos_pass IS NULL OR oos_pass IN (0, 1)),
+        oos_peek_count INTEGER NOT NULL DEFAULT 0,
+        verdict TEXT NOT NULL CHECK (verdict IN (
+            'fail_dev', 'pass_dev', 'fail_fdr', 'fail_oos',
+            'insufficient_oos', 'promotable', 'error'
+        )),
+        report_json TEXT NOT NULL,
+        prev_row_hash TEXT,
+        row_hash TEXT NOT NULL CHECK (length(row_hash) = 64)
+    );
+    CREATE INDEX IF NOT EXISTS idx_event_trials_spec_hash
+        ON event_trials (spec_hash);
+    CREATE INDEX IF NOT EXISTS idx_event_trials_family
+        ON event_trials (hypothesis_family);
+    CREATE TRIGGER IF NOT EXISTS trg_event_trials_no_update
+    BEFORE UPDATE ON event_trials
+    BEGIN
+        SELECT RAISE(ABORT, 'event_trials is append-only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_event_trials_no_delete
+    BEFORE DELETE ON event_trials
+    BEGIN
+        SELECT RAISE(ABORT, 'event_trials is append-only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_event_trials_family_immutable
+    BEFORE INSERT ON event_trials
+    WHEN EXISTS (
+        SELECT 1 FROM event_trials
+        WHERE spec_hash = NEW.spec_hash
+          AND hypothesis_family != NEW.hypothesis_family
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'spec_hash hypothesis_family is immutable');
+    END;
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()

@@ -444,6 +444,11 @@ export type EventCreateRequest = components['schemas']['EventCreateRequest']
 export type EventConditionModel = components['schemas']['EventConditionModel']
 export type GateConfigModel = components['schemas']['GateConfigModel']
 export type EventBacktestResponse = components['schemas']['EventBacktestResponse']
+export type EventTrialModel = components['schemas']['EventTrialModel']
+export type EventTrialFamilySummary = components['schemas']['EventTrialFamilySummary']
+export type EventTrialCreateRequest = components['schemas']['EventTrialCreateRequest']
+export type EventTrialResponse = components['schemas']['EventTrialResponse']
+export type EventTrialsListResponse = components['schemas']['EventTrialsListResponse']
 
 export const eventsQuery = queryOptions({
   queryKey: ['events'],
@@ -455,6 +460,35 @@ export const eventsQuery = queryOptions({
     return data
   },
 })
+
+export const eventTrialsQuery = queryOptions({
+  queryKey: ['event-trials'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: async ({ signal }): Promise<EventTrialsListResponse> => {
+    const { data, error } = await api.GET('/api/events/trials', { signal })
+    if (error || !data) throw new ApiError(detail(error, '试验账本读取失败'))
+    return data
+  },
+})
+
+export function useRunEventTrial() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (body: EventTrialCreateRequest): Promise<EventTrialResponse> => {
+      const { data, error } = await api.POST('/api/events/trials', { body })
+      if (error || !data) throw new ApiError(detail(error, '运行 Protocol v2 量化试验失败'))
+      return data
+    },
+    onSuccess: () => {
+      clearWarmCache()
+      void queryClient.invalidateQueries({ queryKey: ['market'] })
+      void queryClient.invalidateQueries({ queryKey: ['status'] })
+      void queryClient.invalidateQueries({ queryKey: ['event-trials'] })
+      return queryClient.invalidateQueries({ queryKey: ['events'] })
+    },
+  })
+}
 
 export function useCreateEvent() {
   const queryClient = useQueryClient()
@@ -550,6 +584,7 @@ function useInvalidateScreens() {
             'dossier-versions',
             'dossier-version',
             'events',
+            'event-trials',
             'status-stale',
           ].includes(q.queryKey[0] as string),
       }),

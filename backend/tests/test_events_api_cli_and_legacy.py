@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import sqlite3
 import stat
 from datetime import UTC, date, datetime, timedelta
@@ -21,6 +22,20 @@ from app.main import app
 
 NOW = datetime(2026, 11, 30, 15, 0, tzinfo=UTC)
 _EP_STARTS = (0, 125, 250, 375)
+_V2_DEV_STARTS = (
+    240,
+    460,
+    680,
+    900,
+    1220,
+    1440,
+    1660,
+    1880,
+    2240,
+    2460,
+    2680,
+    2900,
+)
 
 
 def _trading_days(n: int, start: date = date(2019, 6, 3)) -> list[str]:
@@ -93,6 +108,81 @@ def seeded_db(tmp_path: Path, monkeypatch) -> tuple[Path, list[str]]:
 
 
 @pytest.fixture
+def seeded_v2_db(tmp_path: Path, monkeypatch) -> tuple[Path, list[str]]:
+    """Seed ~17y (2010..2026) DB crossing 2022-12-01 for Protocol v2 API publish lifecycle tests."""
+    path = tmp_path / "events_v2.sqlite"
+    monkeypatch.setenv("TRADINGBOARD_DB", str(path))
+    conn = connect(path)
+    days = _trading_days(4300, start=date(2010, 1, 4))
+    oos_idx = next(i for i, d in enumerate(days) if d >= "2022-12-01")
+    oos_starts = tuple(oos_idx + 40 + 180 * j for j in range(4))
+
+    dev_rally = {k for s in _V2_DEV_STARTS for k in range(s + 1, s + 64)}
+    oos_rally = {k for s in oos_starts for k in range(s + 1, s + 64)}
+    trig_days = {
+        k for s in (*_V2_DEV_STARTS, *oos_starts) for k in range(s, min(s + 12, len(days)))
+    }
+
+    rng = random.Random(20261207)
+    spx_bars: list[Bar] = []
+    dxy_bars: list[Bar] = []
+    hyg_bars: list[Bar] = []
+    ief_bars: list[Bar] = []
+    spy_bars: list[Bar] = []
+    xlk_bars: list[Bar] = []
+    hy_oas_pts: list[tuple[str, float]] = []
+    p = 1200.0
+    for i, d in enumerate(days):
+        if i > 0:
+            noise = rng.uniform(-0.0005, 0.0005)
+            if i in dev_rally or i in oos_rally:
+                p *= 1.0022 + noise
+            else:
+                p *= 1.00025 + noise
+        else:
+            pass
+        is_trig = i in trig_days or i >= len(days) - 10
+        dxy_v = 160.0 if is_trig else 100.0
+        spx_bars.append(Bar(d, p, p, p, p, 1e8))
+        dxy_bars.append(Bar(d, dxy_v, dxy_v, dxy_v, dxy_v, 1e6))
+        hyg_bars.append(Bar(d, 80.0, 80.0, 80.0, 80.0, 2e7))
+        ief_bars.append(Bar(d, 95.0, 95.0, 95.0, 95.0, 2e7))
+        spy_bars.append(Bar(d, p / 10.0, p / 10.0, p / 10.0, p / 10.0, 5e7))
+        xlk_bars.append(
+            Bar(d, 200.0 + 0.05 * i, 200.0 + 0.05 * i, 200.0 + 0.05 * i, 200.0 + 0.05 * i, 2e7)
+        )
+        hy_oas_pts.append((d, 2.8))
+
+    for sym, kind, name in (
+        ("SPX", "index", "标普500"),
+        ("DXY", "index", "美元指数"),
+        ("HYG", "etf", "HYG"),
+        ("IEF", "etf", "IEF"),
+        ("SPY", "etf", "SPY"),
+        ("XLK", "etf", "XLK"),
+    ):
+        store.upsert_instrument(conn, sym, kind, name)
+    store.upsert_bars(conn, "SPX", spx_bars, "fmp", "t")
+    store.upsert_bars(conn, "DXY", dxy_bars, "fmp", "t")
+    store.upsert_bars(conn, "HYG", hyg_bars, "fmp", "t")
+    store.upsert_bars(conn, "IEF", ief_bars, "fmp", "t")
+    store.upsert_bars(conn, "SPY", spy_bars, "fmp", "t")
+    store.upsert_bars(conn, "XLK", xlk_bars, "fmp", "t")
+    store.upsert_series(conn, "HY_OAS", hy_oas_pts, "fred", "t")
+    conn.commit()
+    conn.close()
+    return path, days
+
+
+@pytest.fixture
+def v2_client(seeded_v2_db):
+    app.dependency_overrides[get_now] = lambda: NOW
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
 def client(seeded_db):
     app.dependency_overrides[get_now] = lambda: NOW
     with TestClient(app) as c:
@@ -124,15 +214,18 @@ def _passing_payload(**overrides) -> dict:
 
 
 def test_events_api_lifecycle_hard_gate_409_overview_prompts_and_lag_degradation(
-    client: TestClient, seeded_db, capsys
+    v2_client: TestClient, seeded_v2_db, capsys
 ):
-    db_path, days = seeded_db
+    db_path, days = seeded_v2_db
+    v2_payload = _passing_payload(
+        conditions=[{"kind": "value", "reading": "DXY", "op": "ge", "threshold": 130.0}]
+    )
 
     # 1. GET /api/events exposes reading catalog including point-in-time sector series & BAA10Y
-    res_list = client.get("/api/events")
+    res_list = v2_client.get("/api/events")
     assert res_list.status_code == 200
     body = res_list.json()
-    assert body["events_version"] == "v1.1"
+    assert body["events_version"] == "v2.0"
     assert body["events"] == []
     catalog_keys = {item["key"] for item in body["catalog"]}
     assert {
@@ -149,40 +242,41 @@ def test_events_api_lifecycle_hard_gate_409_overview_prompts_and_lag_degradation
 
     # 2. Invalid spec (loosened gate, <4 episodes, buy/sell, ineligible/unknown) -> 422
     bad_gate = _passing_payload(gate={"metric": "return", "direction": "better", "min_samples": 50})
-    assert client.post("/api/events", json=bad_gate).status_code == 422
+    assert v2_client.post("/api/events", json=bad_gate).status_code == 422
     bad_ep = _passing_payload(
         gate={"metric": "return", "direction": "better", "min_independent_episodes": 3}
     )
-    assert client.post("/api/events", json=bad_ep).status_code == 422
+    assert v2_client.post("/api/events", json=bad_ep).status_code == 422
     bad_word = _passing_payload(prompt_active="立刻买入标普")
-    assert client.post("/api/events", json=bad_word).status_code == 422
+    assert v2_client.post("/api/events", json=bad_word).status_code == 422
     bad_key = _passing_payload(
         conditions=[{"kind": "value", "reading": "NO_SUCH_SERIES", "op": "gt", "threshold": 1.0}]
     )
-    assert client.post("/api/events", json=bad_key).status_code == 422
+    assert v2_client.post("/api/events", json=bad_key).status_code == 422
     for ineligible in ("SOFR", "NFCI", "ANFCI", "NFCILEVERAGE", "WRESBAL", "cot_snapshots"):
         bad_elig = _passing_payload(
             conditions=[{"kind": "value", "reading": ineligible, "op": "gt", "threshold": 0.0}]
         )
-        assert client.post("/api/events", json=bad_elig).status_code == 422
+        assert v2_client.post("/api/events", json=bad_elig).status_code == 422
 
-    # 3. Create draft v1 -> cannot publish before backtest (409)
-    created = client.post("/api/events", json=_passing_payload())
+    # 3. Create draft v1 -> cannot publish before Protocol v2 promotable ledger row (409)
+    created = v2_client.post("/api/events", json=v2_payload)
     assert created.status_code == 200
     ev1 = created.json()
     assert ev1["version"] == 1
     assert ev1["status"] == "draft"
-    assert client.post(f"/api/events/{ev1['id']}/publish").status_code == 409
+    assert v2_client.post(f"/api/events/{ev1['id']}/publish").status_code == 409
 
     # Draft never appears on /api/screens/market
-    mkt_before = client.get("/api/screens/market").json()
+    mkt_before = v2_client.get("/api/screens/market").json()
     assert mkt_before["event_prompts"] == []
 
-    # 4. Failing event (wrong direction) cannot be published even after backtest (409)
-    fail_ev = client.post(
+    # 4. Failing event (wrong direction) cannot be published even after backtest & trial (409)
+    fail_ev = v2_client.post(
         "/api/events",
         json=_passing_payload(
             key="dxy_wrong",
+            conditions=[{"kind": "value", "reading": "DXY", "op": "ge", "threshold": 130.0}],
             gate={
                 "metric": "return",
                 "direction": "worse",
@@ -191,29 +285,52 @@ def test_events_api_lifecycle_hard_gate_409_overview_prompts_and_lag_degradation
             },
         ),
     ).json()
-    bt_fail = client.post(f"/api/events/{fail_ev['id']}/backtest")
+    bt_fail = v2_client.post(f"/api/events/{fail_ev['id']}/backtest")
     assert bt_fail.status_code == 200
     assert bt_fail.json()["report"]["gate"]["passed"] is False
-    assert client.post(f"/api/events/{fail_ev['id']}/publish").status_code == 409
+    assert v2_client.post(f"/api/events/{fail_ev['id']}/publish").status_code == 409
 
-    # 5. Backtest v1 -> passes hard gate -> publish -> immediately visible on /api/screens/market
-    bt_ok = client.post(f"/api/events/{ev1['id']}/backtest")
+    # 5. Descriptive backtest alone runs Dev (< 2022-12-01) and NEVER unlocks publish (409)
+    bt_ok = v2_client.post(f"/api/events/{ev1['id']}/backtest")
     assert bt_ok.status_code == 200
-    assert bt_ok.json()["report"]["gate"]["passed"] is True
+    assert bt_ok.json()["report"]["date_range"]["end"] < "2022-12-01"
     assert bt_ok.json()["event"]["status"] == "backtested"
+    assert v2_client.post(f"/api/events/{ev1['id']}/publish").status_code == 409
 
-    pub = client.post(f"/api/events/{ev1['id']}/publish")
+    # Explore trial passes Dev (pass_dev), still cannot publish until promote_check passes OOS
+    tr_exp = v2_client.post(
+        "/api/events/trials",
+        json={"event_id": ev1["id"], "hypothesis_family": "dxy_lifecycle", "mode": "explore"},
+    )
+    assert tr_exp.status_code == 200
+    assert tr_exp.json()["trial"]["verdict"] == "pass_dev"
+    assert v2_client.post(f"/api/events/{ev1['id']}/publish").status_code == 409
+
+    # Promote check passes Dev + FDR + OOS -> promotable -> publish -> visible on Overview
+    tr_pro = v2_client.post(
+        "/api/events/trials",
+        json={
+            "event_id": ev1["id"],
+            "hypothesis_family": "dxy_lifecycle",
+            "mode": "promote_check",
+        },
+    )
+    assert tr_pro.status_code == 200
+    assert tr_pro.json()["trial"]["verdict"] == "promotable"
+
+    pub = v2_client.post(f"/api/events/{ev1['id']}/publish")
     assert pub.status_code == 200
     assert pub.json()["status"] == "published"
+    assert pub.json()["promotable_trial_id"] == tr_pro.json()["trial"]["id"]
 
-    mkt_after = client.get("/api/screens/market").json()
+    mkt_after = v2_client.get("/api/screens/market").json()
     assert len(mkt_after["event_prompts"]) == 1
     prompt = mkt_after["event_prompts"][0]
     assert prompt["key"] == "dxy_regime"
     assert prompt["status"] == "triggered"
     assert prompt["triggered"] is True
     assert prompt["data_as_of"] == days[-1]
-    assert prompt["sample_63"] == 140
+    assert prompt["sample_63"] == 144
     # Existing market risk conclusion untouched
     assert mkt_after["summary"]["conclusion"] == mkt_before["summary"]["conclusion"]
 
@@ -233,7 +350,7 @@ def test_events_api_lifecycle_hard_gate_409_overview_prompts_and_lag_degradation
     conn.execute("DELETE FROM daily_bars WHERE symbol = 'DXY' AND date = ?", (days[-1],))
     conn.commit()
     conn.close()
-    mkt_lag = client.get("/api/screens/market").json()
+    mkt_lag = v2_client.get("/api/screens/market").json()
     lag_prompt = mkt_lag["event_prompts"][0]
     assert lag_prompt["status"] == "data_incomplete"
     assert lag_prompt["triggered"] is False
@@ -241,15 +358,21 @@ def test_events_api_lifecycle_hard_gate_409_overview_prompts_and_lag_degradation
     assert any(item.startswith("DXY(") for item in lag_prompt["lagging_readings"])
 
     # 7. Creating v2 of the same key automatically unpublishes v1 and removes it from market prompts
-    ev2 = client.post("/api/events", json=_passing_payload(name="美元高位结构 v2")).json()
+    ev2 = v2_client.post(
+        "/api/events",
+        json=_passing_payload(
+            name="美元高位结构 v2",
+            conditions=[{"kind": "value", "reading": "DXY", "op": "ge", "threshold": 135.0}],
+        ),
+    ).json()
     assert ev2["version"] == 2
     assert ev2["status"] == "draft"
-    mkt_v2 = client.get("/api/screens/market").json()
+    mkt_v2 = v2_client.get("/api/screens/market").json()
     assert mkt_v2["event_prompts"] == []
 
     # 8. Unpublish endpoint preserves record and report
-    assert client.post(f"/api/events/{ev1['id']}/unpublish").status_code == 200
-    all_evs = client.get("/api/events").json()["events"]
+    assert v2_client.post(f"/api/events/{ev1['id']}/unpublish").status_code == 200
+    all_evs = v2_client.get("/api/events").json()["events"]
     v1_record = next(e for e in all_evs if e["id"] == ev1["id"])
     assert v1_record["status"] == "unpublished"
     assert v1_record["report"] is not None
@@ -453,13 +576,22 @@ def test_tb_legacy_check_strict_readonly_on_0555_directory(tmp_path: Path, capsy
         os.chmod(ws_db, 0o644)
 
 
-def test_cboe_prefixed_series_keys_resolve_in_backtest_and_overview(client: TestClient, seeded_db):
+def test_cboe_prefixed_series_keys_resolve_in_backtest_and_overview(
+    v2_client: TestClient, seeded_v2_db
+):
     """Act On #1 regression: `VIX9D`/`VIX3M`/`VIX6M`/`VXN`/`SKEW` must read `CBOE_*` rows."""
-    db_path, days = seeded_db
-    ep_days = {i for s in _EP_STARTS for i in range(s, s + 35)}
+    db_path, days = seeded_v2_db
+    oos_idx = next(i for i, d in enumerate(days) if d >= "2022-12-01")
+    oos_starts = tuple(oos_idx + 40 + 180 * j for j in range(4))
+    trig_days = {
+        k for s in (*_V2_DEV_STARTS, *oos_starts) for k in range(s, min(s + 12, len(days)))
+    }
     conn = connect(db_path)
     for cboe_key in ("CBOE_VIX9D", "CBOE_VIX3M", "CBOE_VIX6M", "CBOE_VXN", "CBOE_SKEW"):
-        pts = [(d, 25.0 if (i in ep_days or i >= 590) else 15.0) for i, d in enumerate(days)]
+        pts = [
+            (d, 40.0 if (i in trig_days or i >= len(days) - 10) else 15.0)
+            for i, d in enumerate(days)
+        ]
         store.upsert_series(conn, cboe_key, pts, "cboe", "t")
     conn.commit()
     conn.close()
@@ -468,36 +600,50 @@ def test_cboe_prefixed_series_keys_resolve_in_backtest_and_overview(client: Test
         key="cboe_iv_stress",
         name="CBOE 期限与偏度结构",
         conditions=[
-            {"kind": "value", "reading": "VIX9D", "op": "ge", "threshold": 20.0},
-            {"kind": "value", "reading": "VIX3M", "op": "ge", "threshold": 20.0},
-            {"kind": "value", "reading": "VIX6M", "op": "ge", "threshold": 20.0},
-            {"kind": "value", "reading": "VXN", "op": "ge", "threshold": 20.0},
-            {"kind": "value", "reading": "SKEW", "op": "ge", "threshold": 20.0},
+            {"kind": "value", "reading": "VIX9D", "op": "ge", "threshold": 25.0},
+            {"kind": "value", "reading": "VIX3M", "op": "ge", "threshold": 25.0},
+            {"kind": "value", "reading": "VIX6M", "op": "ge", "threshold": 25.0},
+            {"kind": "value", "reading": "VXN", "op": "ge", "threshold": 25.0},
+            {"kind": "value", "reading": "SKEW", "op": "ge", "threshold": 25.0},
         ],
     )
-    created = client.post("/api/events", json=payload).json()
-    bt = client.post(f"/api/events/{created['id']}/backtest")
+    created = v2_client.post("/api/events", json=payload).json()
+    bt = v2_client.post(f"/api/events/{created['id']}/backtest")
     assert bt.status_code == 200
     assert bt.json()["report"]["gate"]["passed"] is True
-    assert bt.json()["report"]["triggered_days"] == 150
+    assert bt.json()["report"]["triggered_days"] == 144
 
-    assert client.post(f"/api/events/{created['id']}/publish").status_code == 200
-    mkt = client.get("/api/screens/market").json()
+    tr = v2_client.post(
+        "/api/events/trials",
+        json={"event_id": created["id"], "hypothesis_family": "cboe_term", "mode": "promote_check"},
+    )
+    assert tr.status_code == 200
+    assert tr.json()["trial"]["verdict"] == "promotable"
+
+    assert v2_client.post(f"/api/events/{created['id']}/publish").status_code == 200
+    mkt = v2_client.get("/api/screens/market").json()
     assert len(mkt["event_prompts"]) == 1
     assert mkt["event_prompts"][0]["key"] == "cboe_iv_stress"
     assert mkt["event_prompts"][0]["status"] == "triggered"
 
 
 def test_event_ref_version_pinning_auto_unpublishes_dependents_and_blocks_stale_publish(
-    client: TestClient,
+    v2_client: TestClient,
 ):
     """Act On #2 regression: editing A to v2 draft must auto-unpublish dependent B and block 409."""
     # 1. Create sub-event A v1
-    ev_a1 = client.post("/api/events", json=_passing_payload(key="base_a", name="子事件 A")).json()
+    ev_a1 = v2_client.post(
+        "/api/events",
+        json=_passing_payload(
+            key="base_a",
+            name="子事件 A",
+            conditions=[{"kind": "value", "reading": "DXY", "op": "ge", "threshold": 130.0}],
+        ),
+    ).json()
     assert ev_a1["version"] == 1
 
-    # 2. Create composite event B v1 referencing A, backtest & publish
-    ev_b1 = client.post(
+    # 2. Create composite event B v1 referencing A, promote via Protocol v2 ledger & publish
+    ev_b1 = v2_client.post(
         "/api/events",
         json=_passing_payload(
             key="dep_b",
@@ -505,17 +651,20 @@ def test_event_ref_version_pinning_auto_unpublishes_dependents_and_blocks_stale_
             conditions=[{"kind": "event_ref", "reading": "base_a", "op": "is_true"}],
         ),
     ).json()
-    bt_b1 = client.post(f"/api/events/{ev_b1['id']}/backtest")
-    assert bt_b1.status_code == 200
-    assert bt_b1.json()["report"]["gate"]["passed"] is True
-    assert bt_b1.json()["report"]["referenced_event_versions"] == {"base_a": 1}
+    tr_b1 = v2_client.post(
+        "/api/events/trials",
+        json={"event_id": ev_b1["id"], "hypothesis_family": "ref_fam", "mode": "promote_check"},
+    )
+    assert tr_b1.status_code == 200
+    assert tr_b1.json()["trial"]["verdict"] == "promotable"
+    assert tr_b1.json()["event"]["report"]["referenced_event_versions"] == {"base_a": 1}
 
-    assert client.post(f"/api/events/{ev_b1['id']}/publish").status_code == 200
-    mkt1 = client.get("/api/screens/market").json()
+    assert v2_client.post(f"/api/events/{ev_b1['id']}/publish").status_code == 200
+    mkt1 = v2_client.get("/api/screens/market").json()
     assert [p["key"] for p in mkt1["event_prompts"]] == ["dep_b"]
 
     # 3. Edit A -> creates A v2 (draft, never triggers with threshold=999)
-    ev_a2 = client.post(
+    ev_a2 = v2_client.post(
         "/api/events",
         json=_passing_payload(
             key="base_a",
@@ -527,23 +676,23 @@ def test_event_ref_version_pinning_auto_unpublishes_dependents_and_blocks_stale_
     assert ev_a2["status"] == "draft"
 
     # B v1 MUST have been auto-unpublished & disappeared from Overview immediately
-    mkt2 = client.get("/api/screens/market").json()
+    mkt2 = v2_client.get("/api/screens/market").json()
     assert mkt2["event_prompts"] == []
-    all_evs = client.get("/api/events").json()["events"]
+    all_evs = v2_client.get("/api/events").json()["events"]
     b1_row = next(e for e in all_evs if e["id"] == ev_b1["id"])
     assert b1_row["status"] == "unpublished"
 
-    # Re-publishing B v1 without re-backtesting against A v2 MUST fail with 409!
-    repub = client.post(f"/api/events/{ev_b1['id']}/publish")
+    # Re-publishing B v1 without re-running against A v2 MUST fail with 409!
+    repub = v2_client.post(f"/api/events/{ev_b1['id']}/publish")
     assert repub.status_code == 409
     assert "版本已漂移" in repub.json()["detail"]
 
     # Re-backtesting B v1 now runs against A v2 (0 triggers -> fails gate -> publish still 409)
-    bt_b1_v2 = client.post(f"/api/events/{ev_b1['id']}/backtest")
+    bt_b1_v2 = v2_client.post(f"/api/events/{ev_b1['id']}/backtest")
     assert bt_b1_v2.status_code == 200
     assert bt_b1_v2.json()["report"]["referenced_event_versions"] == {"base_a": 2}
     assert bt_b1_v2.json()["report"]["gate"]["passed"] is False
-    assert client.post(f"/api/events/{ev_b1['id']}/publish").status_code == 409
+    assert v2_client.post(f"/api/events/{ev_b1['id']}/publish").status_code == 409
 
 
 def test_tb_event_backtest_malformed_spec_returns_cli_error_exit_1(

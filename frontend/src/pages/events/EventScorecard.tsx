@@ -1,5 +1,6 @@
-import { AlertTriangle, CheckCircle2, Play, ShieldAlert, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, FlaskConical, Play, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react'
 import { Fragment } from 'react'
+import type { EventTrialModel } from '@/api/queries'
 import { cn } from '@/lib/utils'
 import {
   type DriftedRef,
@@ -10,6 +11,13 @@ import {
   type ParsedBacktestReport,
   type ParsedBucketStats,
   type ParsedHorizonComparison,
+  parseValidationV2Report,
+  PROTOCOL_V2_FDR_ALPHA,
+  PROTOCOL_V2_FINAL_OOS_START,
+  PROTOCOL_V2_MAX_OOS_PEEKS,
+  PROTOCOL_V2_MIN_DEV_EPISODES,
+  PROTOCOL_V2_MIN_SAME_SIGN_PCT,
+  TRIAL_VERDICT_META,
 } from './eventsHelpers'
 
 type BucketRowDef = {
@@ -29,43 +37,352 @@ function horizonRows(h: ParsedHorizonComparison, controlLabel: string): BucketRo
 
 export function EventScorecard({
   report,
+  latestTrial,
+  protocolVersion,
+  fdrWarning,
   driftedRefs,
   latestVersionByKey,
   onRunBacktest,
+  onRunExplore,
+  onRunPromote,
   backtestPending,
+  trialPending,
 }: {
   report: ParsedBacktestReport | null
+  latestTrial?: EventTrialModel | null
+  protocolVersion?: string | null
+  fdrWarning?: string | null
   driftedRefs: DriftedRef[]
   latestVersionByKey: Map<string, number>
   onRunBacktest: () => void
+  onRunExplore?: () => void
+  onRunPromote?: () => void
   backtestPending: boolean
+  trialPending?: boolean
 }) {
-  if (!report) {
+  const v2 = parseValidationV2Report(latestTrial?.report) ?? report?.protocol_v2 ?? null
+
+  if (!report && !v2) {
     return (
       <section
         aria-label="回测记分卡"
         className="flex flex-col items-start gap-3 rounded-lg border border-dashed bg-neutral-50/70 p-6 text-xs"
       >
         <div className="space-y-1">
-          <h2 className="text-sm font-medium text-foreground">该版本尚未运行回测</h2>
+          <h2 className="text-sm font-medium text-foreground">该版本尚未运行量化检验</h2>
           <p className="text-muted-foreground">
-            事件规则必须经过全历史防前瞻回测，并满足硬门槛（主核对窗口 ≥63 日、触发样本 ≥100、独立事件 ≥4 轮、同向中位差
-            ≥1.5 pp）后，方可挂出到页 1 总览。
+            Protocol v2 要求先在 Dev（&lt; {PROTOCOL_V2_FINAL_OOS_START}）通过聚类独立轮次 ≥
+            {PROTOCOL_V2_MIN_DEV_EPISODES}、同向 ≥{PROTOCOL_V2_MIN_SAME_SIGN_PCT}%、Stars-and-Bars 置换检验与
+            4 项稳健性检验，再经两级 FDR（q ≤ {PROTOCOL_V2_FDR_ALPHA}）与封存 OOS 晋升检验（promotable）后方可挂出。
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onRunBacktest}
-          disabled={backtestPending}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
-        >
-          <Play className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{backtestPending ? '回测计算中…' : '立即运行回测'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onRunExplore && (
+            <button
+              type="button"
+              onClick={onRunExplore}
+              disabled={Boolean(trialPending) || backtestPending}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{trialPending ? '试验计算中…' : '运行探索试验'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onRunBacktest}
+            disabled={backtestPending || Boolean(trialPending)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-xs font-medium text-foreground hover:bg-neutral-50 disabled:opacity-50"
+          >
+            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{backtestPending ? '回测计算中…' : '立即运行回测'}</span>
+          </button>
+        </div>
       </section>
     )
   }
 
+  const verdictMeta = v2 ? TRIAL_VERDICT_META[v2.verdict] : null
+  const isLegacyV11 = protocolVersion === 'v1.1' || (report?.events_version === 'v1.1' && !v2)
+
+  return (
+    <section aria-label="回测记分卡" className="flex flex-col gap-3">
+      {/* Protocol v2 Quantitative Validation Scorecard */}
+      {v2 && verdictMeta && (
+        <div className="flex flex-col gap-2.5">
+          <div className={cn('rounded-lg border px-3.5 py-2.5 text-xs', verdictMeta.banner)}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {v2.verdict === 'promotable' ? (
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                ) : v2.verdict === 'pass_dev' ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-sky-700" aria-hidden="true" />
+                ) : v2.verdict === 'insufficient_oos' || v2.verdict === 'descriptive' ? (
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                ) : (
+                  <XCircle className="h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+                )}
+                <span className={cn('font-semibold', verdictMeta.text)}>{verdictMeta.label}</span>
+                {v2.hypothesis_family && (
+                  <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-foreground">
+                    族 {v2.hypothesis_family}
+                  </span>
+                )}
+                {v2.spec_hash && (
+                  <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    #{v2.spec_hash.slice(0, 12)}
+                  </span>
+                )}
+                {latestTrial && (
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    Trial #{latestTrial.id} ({latestTrial.mode} · {latestTrial.actor})
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+                <span>Protocol {v2.protocol_version}</span>
+                {v2.verdict === 'pass_dev' && onRunPromote && (
+                  <button
+                    type="button"
+                    onClick={onRunPromote}
+                    disabled={Boolean(trialPending)}
+                    className="inline-flex h-6 items-center gap-1 rounded bg-foreground px-2 text-[11px] font-medium text-background hover:opacity-90 disabled:opacity-50"
+                  >
+                    <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                    <span>{trialPending ? '检验中…' : '运行晋升检验'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            {v2.failure_reasons.length > 0 && (
+              <ul className="mt-2 list-disc space-y-0.5 pl-5 text-red-900">
+                {v2.failure_reasons.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {fdrWarning && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-950"
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>{fdrWarning}</span>
+            </div>
+          )}
+
+          {/* 4-Card Protocol v2 KPI Strip */}
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <span>Dev 聚类轮次 / 同向</span>
+                <span className="tabular-nums">底线 ≥{PROTOCOL_V2_MIN_DEV_EPISODES} / ≥{PROTOCOL_V2_MIN_SAME_SIGN_PCT}%</span>
+              </div>
+              <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+                <span className="text-lg font-semibold text-foreground">{v2.n_episodes_dev}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  同向 {v2.same_sign_count}/{v2.n_episodes_dev}
+                  {v2.same_sign_rate != null ? ` (${(v2.same_sign_rate * 100).toFixed(1)}%)` : ''}
+                </span>
+              </div>
+              <div className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
+                Dev {v2.dev_start ?? '—'} ~ {v2.dev_end ?? '—'}（清洗 {v2.dev_purge_end ?? '—'}）
+              </div>
+            </div>
+
+            <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <span>状态格子超额均值</span>
+                <span
+                  className={cn(
+                    'rounded px-1.5 py-0 text-[10px] font-medium',
+                    v2.incremental.passed
+                      ? 'bg-emerald-100 text-emerald-900'
+                      : 'bg-amber-100 text-amber-950',
+                  )}
+                >
+                  增量 {v2.incremental.status}
+                </span>
+              </div>
+              <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+                <span className="text-lg font-semibold text-foreground">{fmtSignedPp(v2.stat_obs)}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  中位 {fmtSignedPp(v2.median_excess_pp)}
+                </span>
+              </div>
+              <div className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
+                联合格子 {v2.incremental.joint_onsets}/{v2.incremental.n_onsets} · 底线 ≥{v2.min_spread_pp.toFixed(2)} pp
+              </div>
+            </div>
+
+            <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <span>置换检验 &amp; 两级 FDR</span>
+                <span className="tabular-nums">q ≤ {PROTOCOL_V2_FDR_ALPHA}</span>
+              </div>
+              <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+                <span className="text-base font-semibold text-foreground">
+                  {v2.placebo ? `p = ${v2.placebo.p_value.toFixed(4)}` : '未运行'}
+                </span>
+                {v2.placebo && (
+                  <span className="text-[10px] text-muted-foreground">
+                    B={v2.placebo.n_perm.toLocaleString()}
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
+                {v2.fdr
+                  ? `Simes ${v2.fdr.simes_p.toFixed(4)} · q=${v2.fdr.q_value.toFixed(4)} (M=${v2.fdr.m_families ?? '—'}) · ${v2.fdr.passed ? 'PASS' : 'FAIL'}`
+                  : '仅在 Promote Check 冻结两级 FDR'}
+              </div>
+            </div>
+
+            <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <span>封存 OOS（≥{v2.oos_start}）</span>
+                {v2.oos && (
+                  <span
+                    className={cn(
+                      'rounded px-1.5 py-0 text-[10px] font-medium',
+                      v2.oos.oos_contaminated
+                        ? 'bg-red-100 text-red-950'
+                        : v2.oos.passed
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : 'bg-amber-100 text-amber-950',
+                    )}
+                  >
+                    {v2.oos.oos_contaminated
+                      ? `已污染 ${v2.oos.oos_peek_count}/${PROTOCOL_V2_MAX_OOS_PEEKS}`
+                      : `查看 ${v2.oos.oos_peek_count}/${PROTOCOL_V2_MAX_OOS_PEEKS}`}
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+                <span className="text-base font-semibold text-foreground">
+                  {v2.oos
+                    ? v2.oos.oos_contaminated
+                      ? '阻断读取'
+                      : `${v2.oos.n_episodes} 轮 · ${fmtSignedPp(v2.oos.mean_excess_pp)}`
+                    : '未揭封'}
+                </span>
+              </div>
+              <div className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
+                {v2.oos
+                  ? v2.oos.oos_contaminated
+                    ? '超过 3 次查看上限'
+                    : `胜率 ${v2.oos.win_rate != null ? `${(v2.oos.win_rate * 100).toFixed(0)}%` : '—'} · 状态 ${v2.oos.status}`
+                  : '须先通过 Dev 与 FDR 才允许揭封'}
+              </div>
+            </div>
+          </div>
+
+          {/* 4-Check Dev Robustness Strip (present on explore / promote_check) */}
+          {(v2.walk_forward || v2.leave_one_episode_out || v2.leave_one_crisis_out || v2.parameter_plateau) && (
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+              {v2.walk_forward && (
+                <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>3 折清洗滚动</span>
+                    <span className={v2.walk_forward.passed ? 'font-medium text-emerald-700' : 'font-medium text-red-700'}>
+                      {v2.walk_forward.passed ? 'PASS' : 'FAIL'}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-xs text-foreground tabular-nums">
+                    同向为正 {v2.walk_forward.passing_folds}/{v2.walk_forward.evaluable_folds} 折（需 ≥2/3）
+                  </div>
+                </div>
+              )}
+              {v2.leave_one_episode_out && (
+                <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>留一事件 &amp; 40% 上限</span>
+                    <span className={v2.leave_one_episode_out.passed ? 'font-medium text-emerald-700' : 'font-medium text-red-700'}>
+                      {v2.leave_one_episode_out.passed ? 'PASS' : 'FAIL'}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-xs text-foreground tabular-nums">
+                    最大占比{' '}
+                    {v2.leave_one_episode_out.max_episode_share != null
+                      ? `${(v2.leave_one_episode_out.max_episode_share * 100).toFixed(1)}%`
+                      : '—'}{' '}
+                    · 剔除后 {fmtSignedPp(v2.leave_one_episode_out.mean_without_best_pp)}
+                  </div>
+                </div>
+              )}
+              {v2.leave_one_crisis_out && (
+                <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>固定危机剔除</span>
+                    <span className={v2.leave_one_crisis_out.passed ? 'font-medium text-emerald-700' : 'font-medium text-red-700'}>
+                      {v2.leave_one_crisis_out.passed ? 'PASS' : 'FAIL'}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-1 text-[10px] tabular-nums">
+                    {v2.leave_one_crisis_out.crises.map((c) => (
+                      <span
+                        key={c.crisis_key}
+                        className={cn(
+                          'rounded px-1 py-0',
+                          c.status === 'pass'
+                            ? 'bg-emerald-50 text-emerald-800'
+                            : c.status === 'fail'
+                              ? 'bg-red-50 text-red-800'
+                              : 'bg-neutral-100 text-muted-foreground',
+                        )}
+                      >
+                        {c.crisis_key}:{c.status}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {v2.parameter_plateau && (
+                <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>±20% 参数高原</span>
+                    <span className={v2.parameter_plateau.passed ? 'font-medium text-emerald-700' : 'font-medium text-red-700'}>
+                      {v2.parameter_plateau.status.toUpperCase()}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-xs text-foreground tabular-nums">
+                    {v2.parameter_plateau.status === 'not_applicable'
+                      ? '纯状态/引用规则（适用 N/A）'
+                      : `已检 ${v2.parameter_plateau.variant_count} 组扰动`}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Legacy v1.1 protocol notice when inspecting an older published/backtested record */}
+      {isLegacyV11 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-950">
+          该记录基于历史 <span className="font-mono font-medium">v1.1</span> 口径生成；新挂出须通过 Protocol v2.0 量化检验与晋升账本门控。
+        </div>
+      )}
+
+      {report && <LegacyAndDescriptiveSection report={report} driftedRefs={driftedRefs} latestVersionByKey={latestVersionByKey} onRunBacktest={onRunBacktest} backtestPending={backtestPending} />}
+    </section>
+  )
+}
+
+function LegacyAndDescriptiveSection({
+  report,
+  driftedRefs,
+  latestVersionByKey,
+  onRunBacktest,
+  backtestPending,
+}: {
+  report: ParsedBacktestReport
+  driftedRefs: DriftedRef[]
+  latestVersionByKey: Map<string, number>
+  onRunBacktest: () => void
+  backtestPending: boolean
+}) {
   const { gate } = report
   const metricLabel = gate.metric === 'return' ? '收益中位数' : '回撤中位数'
   const directionLabel = gate.direction === 'better' ? '更好' : '更差'
@@ -74,7 +391,7 @@ export function EventScorecard({
   const pinnedEntries = Object.entries(report.referenced_event_versions)
 
   return (
-    <section aria-label="回测记分卡" className="flex flex-col gap-3">
+    <>
       {/* Hard Gate Verdict Banner */}
       <div
         className={cn(
@@ -390,6 +707,6 @@ export function EventScorecard({
           )}
         </div>
       </div>
-    </section>
+    </>
   )
 }

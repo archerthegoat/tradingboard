@@ -11,6 +11,75 @@ export const MIN_GATE_SAMPLES = 100
 export const MIN_GATE_SPREAD_PP = 1.5
 export const MIN_INDEPENDENT_EPISODES = 4
 export const LOW_EPISODE_THRESHOLD = 5
+export const PROTOCOL_V2_MIN_DEV_EPISODES = 8
+export const PROTOCOL_V2_MIN_SAME_SIGN_PCT = 65
+export const PROTOCOL_V2_FDR_ALPHA = 0.1
+export const PROTOCOL_V2_FINAL_OOS_START = '2022-12-01'
+export const PROTOCOL_V2_MAX_OOS_PEEKS = 3
+
+export type TrialVerdict =
+  | 'descriptive'
+  | 'fail_dev'
+  | 'pass_dev'
+  | 'fail_fdr'
+  | 'fail_oos'
+  | 'insufficient_oos'
+  | 'promotable'
+  | 'error'
+
+export const TRIAL_VERDICT_META: Record<
+  TrialVerdict,
+  { label: string; chip: string; banner: string; text: string }
+> = {
+  promotable: {
+    label: 'PROMOTABLE · 可晋升挂出',
+    chip: 'bg-emerald-100 text-emerald-950',
+    banner: 'border-emerald-200 bg-emerald-50/70',
+    text: 'text-emerald-950',
+  },
+  pass_dev: {
+    label: 'PASS_DEV · Dev 达标（待晋升检验）',
+    chip: 'bg-sky-100 text-sky-950',
+    banner: 'border-sky-200 bg-sky-50/70',
+    text: 'text-sky-950',
+  },
+  insufficient_oos: {
+    label: 'INSUFFICIENT_OOS · OOS 轮次不足',
+    chip: 'bg-amber-100 text-amber-950',
+    banner: 'border-amber-200 bg-amber-50/70',
+    text: 'text-amber-950',
+  },
+  fail_dev: {
+    label: 'FAIL_DEV · Dev 检验未通过',
+    chip: 'bg-red-100 text-red-950',
+    banner: 'border-red-200 bg-red-50/70',
+    text: 'text-red-950',
+  },
+  fail_fdr: {
+    label: 'FAIL_FDR · 多重检验未通过',
+    chip: 'bg-red-100 text-red-950',
+    banner: 'border-red-200 bg-red-50/70',
+    text: 'text-red-950',
+  },
+  fail_oos: {
+    label: 'FAIL_OOS · 封存 OOS 未通过',
+    chip: 'bg-red-100 text-red-950',
+    banner: 'border-red-200 bg-red-50/70',
+    text: 'text-red-950',
+  },
+  descriptive: {
+    label: 'DESCRIPTIVE · Dev 描述性视图',
+    chip: 'bg-neutral-100 text-neutral-800',
+    banner: 'border-neutral-200 bg-neutral-50/70',
+    text: 'text-neutral-900',
+  },
+  error: {
+    label: 'ERROR · 异常',
+    chip: 'bg-red-100 text-red-950',
+    banner: 'border-red-200 bg-red-50/70',
+    text: 'text-red-950',
+  },
+}
 
 export const FORBIDDEN_PROMPT_WORDS = [
   '买入',
@@ -133,6 +202,97 @@ export type ParsedGateEvaluation = {
   reasons: string[]
 }
 
+export type ParsedValidationV2Report = {
+  protocol_version: string
+  mode: 'descriptive' | 'explore' | 'promote_check'
+  verdict: TrialVerdict
+  spec_hash: string
+  hypothesis_family: string | null
+  dev_start: string | null
+  dev_end: string | null
+  dev_purge_end: string | null
+  embargo_days: number
+  oos_start: string
+  oos_end: string | null
+  n_episodes_dev: number
+  stat_obs: number | null
+  median_excess_pp: number | null
+  min_spread_pp: number
+  same_sign_count: number
+  same_sign_required: number
+  same_sign_rate: number | null
+  incremental: {
+    status: 'ok' | 'insufficient'
+    passed: boolean
+    fallback_onset_share: number
+    joint_onsets: number
+    n_onsets: number
+    reason: string | null
+  }
+  walk_forward: {
+    evaluable_folds: number
+    passing_folds: number
+    passed: boolean
+    reason: string | null
+  } | null
+  leave_one_episode_out: {
+    max_episode_share: number | null
+    mean_without_best_pp: number | null
+    passed: boolean
+    reason: string | null
+  } | null
+  leave_one_crisis_out: {
+    covered_crises: number
+    passed: boolean
+    reason: string | null
+    crises: Array<{
+      crisis_key: string
+      covered: boolean
+      remaining_episodes: number
+      status: 'pass' | 'fail' | 'na'
+    }>
+  } | null
+  parameter_plateau: {
+    status: 'pass' | 'fail' | 'not_applicable'
+    passed: boolean
+    variant_count: number
+    reason: string | null
+  } | null
+  placebo: {
+    p_value: number
+    n_perm: number
+    perm_seed: string
+    extended_adaptive: boolean
+    sampler: string
+  } | null
+  fdr: {
+    hypothesis_family: string
+    m_families: number | null
+    simes_p: number
+    q_value: number
+    within_family_q: number | null
+    within_family_alpha: number | null
+    passed: boolean
+  } | null
+  oos: {
+    oos_start: string
+    oos_end: string | null
+    n_episodes: number
+    missing_baseline_episodes: number
+    mean_excess_pp: number | null
+    win_rate: number | null
+    status: 'pass' | 'fail' | 'insufficient_oos'
+    passed: boolean
+    oos_peek_count: number
+    oos_contaminated: boolean
+    reason: string | null
+  } | null
+  dev_pass: boolean | null
+  fdr_pass: boolean | null
+  oos_pass: boolean | null
+  failure_reasons: string[]
+}
+
 export type ParsedBacktestReport = {
   events_version: string
   event_key: string
@@ -152,6 +312,7 @@ export type ParsedBacktestReport = {
   overfitting_warnings: string[]
   invalidation_conditions: string[]
   referenced_event_versions: Record<string, number>
+  protocol_v2: ParsedValidationV2Report | null
 }
 
 export type EventGroup = {
@@ -205,6 +366,148 @@ function parseBucket(raw: unknown): ParsedBucketStats {
     mean_return_pct: asFiniteNumber(obj?.mean_return_pct),
     median_drawdown_pct: asFiniteNumber(obj?.median_drawdown_pct),
     max_drawdown_pct: asFiniteNumber(obj?.max_drawdown_pct),
+  }
+}
+
+export function parseValidationV2Report(
+  raw: Record<string, unknown> | null | undefined,
+): ParsedValidationV2Report | null {
+  const obj = asRecord(raw)
+  if (!obj || typeof obj.protocol_version !== 'string') return null
+  const devRange = asRecord(obj.dev_range)
+  const oosRange = asRecord(obj.oos_range)
+  const sameSign = asRecord(obj.same_sign)
+  const inc = asRecord(obj.incremental)
+  const wf = asRecord(obj.walk_forward)
+  const loo = asRecord(obj.leave_one_episode_out)
+  const crisis = asRecord(obj.leave_one_crisis_out)
+  const plateau = asRecord(obj.parameter_plateau)
+  const placebo = asRecord(obj.placebo)
+  const fdr = asRecord(obj.fdr)
+  const oos = asRecord(obj.oos)
+
+  const rawVerdict = asString(obj.verdict, 'descriptive') as TrialVerdict
+  const verdict: TrialVerdict = rawVerdict in TRIAL_VERDICT_META ? rawVerdict : 'error'
+  const rawMode = asString(obj.mode, 'descriptive')
+  const mode: 'descriptive' | 'explore' | 'promote_check' =
+    rawMode === 'explore' || rawMode === 'promote_check' ? rawMode : 'descriptive'
+
+  const rawCrises = Array.isArray(crisis?.crises) ? crisis.crises : []
+  const parsedCrises = rawCrises
+    .map((item) => asRecord(item))
+    .filter((c): c is Record<string, unknown> => c != null)
+    .map((c) => {
+      const st = asString(c.status, 'na')
+      return {
+        crisis_key: asString(c.crisis_key),
+        covered: c.covered === true,
+        remaining_episodes: asInt(c.remaining_episodes) ?? 0,
+        status: (st === 'pass' || st === 'fail' ? st : 'na') as 'pass' | 'fail' | 'na',
+      }
+    })
+
+  return {
+    protocol_version: asString(obj.protocol_version, 'v2.0'),
+    mode,
+    verdict,
+    spec_hash: asString(obj.spec_hash),
+    hypothesis_family: typeof obj.hypothesis_family === 'string' ? obj.hypothesis_family : null,
+    dev_start: typeof devRange?.start === 'string' ? devRange.start : null,
+    dev_end: typeof devRange?.end === 'string' ? devRange.end : null,
+    dev_purge_end: typeof devRange?.purge_end === 'string' ? devRange.purge_end : null,
+    embargo_days: asInt(devRange?.embargo_days) ?? 21,
+    oos_start: asString(oosRange?.start, PROTOCOL_V2_FINAL_OOS_START),
+    oos_end: typeof oosRange?.end === 'string' ? oosRange.end : null,
+    n_episodes_dev: asInt(obj.n_episodes_dev) ?? 0,
+    stat_obs: asFiniteNumber(obj.stat_obs),
+    median_excess_pp: asFiniteNumber(obj.median_excess_pp),
+    min_spread_pp: asFiniteNumber(obj.min_spread_pp) ?? MIN_GATE_SPREAD_PP,
+    same_sign_count: asInt(sameSign?.count) ?? 0,
+    same_sign_required: asInt(sameSign?.required) ?? PROTOCOL_V2_MIN_DEV_EPISODES,
+    same_sign_rate: asFiniteNumber(sameSign?.rate),
+    incremental: {
+      status: inc?.status === 'ok' ? 'ok' : 'insufficient',
+      passed: inc?.passed === true,
+      fallback_onset_share: asFiniteNumber(inc?.fallback_onset_share) ?? 1,
+      joint_onsets: asInt(inc?.joint_onsets) ?? 0,
+      n_onsets: asInt(inc?.n_onsets) ?? 0,
+      reason: typeof inc?.reason === 'string' ? inc.reason : null,
+    },
+    walk_forward: wf
+      ? {
+          evaluable_folds: asInt(wf.evaluable_folds) ?? 0,
+          passing_folds: asInt(wf.passing_folds) ?? 0,
+          passed: wf.passed === true,
+          reason: typeof wf.reason === 'string' ? wf.reason : null,
+        }
+      : null,
+    leave_one_episode_out: loo
+      ? {
+          max_episode_share: asFiniteNumber(loo.max_episode_share),
+          mean_without_best_pp: asFiniteNumber(loo.mean_without_best_pp),
+          passed: loo.passed === true,
+          reason: typeof loo.reason === 'string' ? loo.reason : null,
+        }
+      : null,
+    leave_one_crisis_out: crisis
+      ? {
+          covered_crises: asInt(crisis.covered_crises) ?? 0,
+          passed: crisis.passed === true,
+          reason: typeof crisis.reason === 'string' ? crisis.reason : null,
+          crises: parsedCrises,
+        }
+      : null,
+    parameter_plateau: plateau
+      ? {
+          status:
+            plateau.status === 'pass' || plateau.status === 'not_applicable'
+              ? plateau.status
+              : 'fail',
+          passed: plateau.passed === true,
+          variant_count: Array.isArray(plateau.variants) ? plateau.variants.length : 0,
+          reason: typeof plateau.reason === 'string' ? plateau.reason : null,
+        }
+      : null,
+    placebo: placebo
+      ? {
+          p_value: asFiniteNumber(placebo.p_value) ?? 1,
+          n_perm: asInt(placebo.n_perm) ?? 0,
+          perm_seed: asString(placebo.perm_seed),
+          extended_adaptive: placebo.extended_adaptive === true,
+          sampler: asString(placebo.sampler, 'stars_and_bars'),
+        }
+      : null,
+    fdr: fdr
+      ? {
+          hypothesis_family: asString(fdr.hypothesis_family),
+          m_families: asInt(fdr.m_families),
+          simes_p: asFiniteNumber(fdr.simes_p) ?? 1,
+          q_value: asFiniteNumber(fdr.q_value) ?? 1,
+          within_family_q: asFiniteNumber(fdr.within_family_q),
+          within_family_alpha: asFiniteNumber(fdr.within_family_alpha),
+          passed: fdr.passed === true,
+        }
+      : null,
+    oos: oos
+      ? {
+          oos_start: asString(oos.oos_start, PROTOCOL_V2_FINAL_OOS_START),
+          oos_end: typeof oos.oos_end === 'string' ? oos.oos_end : null,
+          n_episodes: asInt(oos.n_episodes) ?? 0,
+          missing_baseline_episodes: asInt(oos.missing_baseline_episodes) ?? 0,
+          mean_excess_pp: asFiniteNumber(oos.mean_excess_pp),
+          win_rate: asFiniteNumber(oos.win_rate),
+          status:
+            oos.status === 'pass' || oos.status === 'insufficient_oos' ? oos.status : 'fail',
+          passed: oos.passed === true,
+          oos_peek_count: asInt(oos.oos_peek_count) ?? 0,
+          oos_contaminated: oos.oos_contaminated === true,
+          reason: typeof oos.reason === 'string' ? oos.reason : null,
+        }
+      : null,
+    dev_pass: typeof obj.dev_pass === 'boolean' ? obj.dev_pass : null,
+    fdr_pass: typeof obj.fdr_pass === 'boolean' ? obj.fdr_pass : null,
+    oos_pass: typeof obj.oos_pass === 'boolean' ? obj.oos_pass : null,
+    failure_reasons: asStringArray(obj.failure_reasons),
   }
 }
 
@@ -275,6 +578,7 @@ export function parseEventReport(raw: Record<string, unknown> | null | undefined
     overfitting_warnings: asStringArray(obj.overfitting_warnings),
     invalidation_conditions: asStringArray(obj.invalidation_conditions),
     referenced_event_versions,
+    protocol_v2: parseValidationV2Report(asRecord(obj.protocol_v2)),
   }
 }
 
@@ -638,28 +942,22 @@ export function evaluatePublishReadiness(
   const blockReasons: string[] = []
   const driftedRefs: DriftedRef[] = []
 
-  if (event.status === 'draft') {
-    blockReasons.push('该事件仍为草稿状态，须先运行回测并通过硬门槛')
-  }
-
-  const report = parseEventReport(event.report)
-  if (!report) {
-    if (event.status !== 'draft') {
-      blockReasons.push('该事件尚未运行回测，禁止挂出')
+  const hasPromotableTrial = event.promotable_trial_id != null
+  if (!hasPromotableTrial) {
+    const latestV2 = parseValidationV2Report(event.latest_trial?.report)
+    if (latestV2 && latestV2.failure_reasons.length > 0) {
+      blockReasons.push(
+        `Protocol v2 未通过晋升（${latestV2.verdict}）：${latestV2.failure_reasons.slice(0, 2).join('；')}`,
+      )
+    } else if (event.latest_trial?.verdict === 'pass_dev') {
+      blockReasons.push('已完成 Dev 探索试验（pass_dev），请点击「晋升检验」通过两级 FDR 与封存 OOS 后再挂出')
+    } else if (event.protocol_version === 'v1.1') {
+      blockReasons.push('当前为旧版 v1.1 回测报告，重新挂出须通过 Protocol v2.0 晋升检验（promotable）')
+    } else {
+      blockReasons.push(
+        '缺少匹配的 Protocol v2.0 晋升通过（promotable）账本记录，请先运行「探索试验」与「晋升检验」',
+      )
     }
-    return { canPublish: false, blockReasons, driftedRefs }
-  }
-
-  if (!isGateValidForPublish(report)) {
-    const reasons =
-      report.gate.observed_episodes == null
-        ? [`旧版 ${report.events_version} 回测报告缺少独立轮次门禁（≥${MIN_INDEPENDENT_EPISODES}轮），请重新运行回测`]
-        : report.gate.reasons.length > 0
-          ? report.gate.reasons
-          : [
-              `未满足默认硬门槛（${MIN_PRIMARY_HORIZON}日样本≥${MIN_GATE_SAMPLES}、独立事件≥${MIN_INDEPENDENT_EPISODES}轮、中位差≥${MIN_GATE_SPREAD_PP}pp）`,
-            ]
-    blockReasons.push(`回测未通过硬门槛，禁止挂出：${reasons.join('；')}`)
   }
 
   // Transitive event_ref version-drift check matching backend `_check_pinned_refs`.
@@ -667,7 +965,7 @@ export function evaluatePublishReadiness(
   const directRefs = spec.conditions.filter((c) => c.kind === 'event_ref')
   if (directRefs.length > 0) {
     const rawPinned = asRecord(event.report?.referenced_event_versions)
-    if (!rawPinned) {
+    if (!rawPinned && event.report != null) {
       const reason = '回测报告缺少引用子事件的版本绑定记录，须重新回测'
       blockReasons.push(reason)
       for (const c of directRefs) {
@@ -678,7 +976,7 @@ export function evaluatePublishReadiness(
           reason,
         })
       }
-    } else {
+    } else if (rawPinned) {
       const byKeyVersion = new Map<string, EventCreateRequest>()
       for (const row of allEvents) {
         byKeyVersion.set(`${row.key}#${row.version}`, parseEventDefinition(row.definition, row.key))

@@ -4,7 +4,16 @@ import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { EventCreateRequest, EventRecordModel, EventsListResponse, MarketScreen, StatusResponse } from '@/api/queries'
+import type {
+  EventCreateRequest,
+  EventRecordModel,
+  EventsListResponse,
+  EventTrialCreateRequest,
+  EventTrialModel,
+  EventTrialsListResponse,
+  MarketScreen,
+  StatusResponse,
+} from '@/api/queries'
 import App from '@/App'
 
 vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
@@ -22,9 +31,139 @@ const sampleCatalog: EventsListResponse['catalog'] = [
   { key: 'STATE_VIX', label: 'VIX 状态', kind: 'state', group: 'reading_state', cadence: 'daily' },
 ]
 
+function makeV2Report(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
+  return {
+    protocol_version: 'v2.0',
+    mode: 'promote_check',
+    verdict: 'promotable',
+    event_key: 'VIX_HIGH',
+    name: '波动率高位均值回归',
+    spec_hash: 'a1b2c3d4e5f600001111222233334444555566667777888899990000aaaabbbb',
+    hypothesis_family: 'vol_mean_reversion',
+    data_fingerprint: 'ff0011223344556677889900aabbccddeeff0011223344556677889900aabbcc',
+    primary_horizon: 63,
+    metric: 'return',
+    direction: 'better',
+    direction_sign: 1,
+    control_mode: 'non_triggered',
+    dev_range: { start: '2010-01-04', end: '2022-11-30', purge_end: '2022-09-01', embargo_days: 63 },
+    oos_range: { start: '2022-12-01', end: '2026-11-05' },
+    dev_evaluable_days: 2800,
+    n_episodes_dev: 12,
+    dev_onset_dates: [],
+    dev_onset_excess_pp: [],
+    stat_obs: 4.6,
+    median_excess_pp: 4.3,
+    min_spread_pp: 1.5,
+    same_sign: { count: 10, required: 8, rate: 0.8333 },
+    incremental: { status: 'ok', passed: true, fallback_onset_share: 0, joint_onsets: 12, n_onsets: 12 },
+    walk_forward: { passed: true, evaluable_folds: 3, passing_folds: 3 },
+    leave_one_episode_out: { passed: true, max_episode_share: 0.14, mean_without_best_pp: 4.1 },
+    leave_one_crisis_out: {
+      passed: true,
+      crises: [
+        { crisis_key: '2008_gfc', status: 'na' },
+        { crisis_key: '2020_covid', status: 'pass' },
+        { crisis_key: '2022_bear', status: 'pass' },
+      ],
+    },
+    parameter_plateau: { status: 'pass', passed: true, variants: [{ label: '-20%' }, { label: '+20%' }] },
+    placebo: { p_value: 0.0012, n_perm: 20000, perm_seed: '0123456789abcdef', adaptive_triggered: true },
+    fdr: {
+      hypothesis_family: 'vol_mean_reversion',
+      n_specs: 1,
+      simes_p: 0.0012,
+      q_value: 0.0012,
+      bh_threshold: 0.05,
+      m_families: 1,
+      passed: true,
+    },
+    oos: {
+      status: 'pass',
+      passed: true,
+      n_episodes: 4,
+      mean_excess_pp: 3.1,
+      win_rate: 0.75,
+      oos_peek_count: 1,
+      oos_contaminated: false,
+    },
+    dev_pass: true,
+    fdr_pass: true,
+    oos_pass: true,
+    failure_reasons: [],
+    ...overrides,
+  }
+}
+
+function makeTrial(overrides: Partial<EventTrialModel> = {}): EventTrialModel {
+  const rep = (overrides.report as Record<string, unknown> | undefined) ?? makeV2Report()
+  return {
+    id: 101,
+    created_at: '2026-11-05T16:05:00+00:00',
+    events_version: 'v2.0',
+    spec_hash: 'a1b2c3d4e5f600001111222233334444555566667777888899990000aaaabbbb',
+    hypothesis_family: 'vol_mean_reversion',
+    mode: 'promote_check',
+    actor: 'human',
+    actor_id: null,
+    event_id: 2,
+    data_fingerprint: 'ff0011223344556677889900aabbccddeeff0011223344556677889900aabbcc',
+    dev_start: '2010-01-04',
+    dev_end: '2022-11-30',
+    oos_start: '2022-12-01',
+    oos_end: '2026-11-05',
+    primary_horizon: 63,
+    direction: 1,
+    n_episodes_dev: 12,
+    n_episodes_oos: 4,
+    stat_obs: 4.6,
+    p_value: 0.0012,
+    n_perm: 20000,
+    perm_seed: '0123456789abcdef',
+    is_first_for_hash: true,
+    fdr_m: 1,
+    fdr_threshold: 0.05,
+    fdr_pass: true,
+    dev_pass: true,
+    oos_pass: true,
+    oos_peek_count: 1,
+    verdict: 'promotable',
+    report: rep,
+    prev_row_hash: null,
+    row_hash: '1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff',
+    ...overrides,
+  }
+}
+
+const samplePromotableTrial = makeTrial()
+
+const emptyTrialsPayload: EventTrialsListResponse = {
+  events_version: 'v2.0',
+  oos_start: '2022-12-01',
+  chain_valid: true,
+  chain_errors: [],
+  fdr_m_families: 1,
+  fdr_passing_families: 1,
+  families: [
+    {
+      hypothesis_family: 'vol_mean_reversion',
+      n_specs: 1,
+      simes_p: 0.0012,
+      rank: 1,
+      bh_threshold: 0.05,
+      q_value: 0.0012,
+      passed: true,
+      oos_peek_count: 1,
+      oos_contaminated: false,
+      promoted_spec_hash: samplePromotableTrial.spec_hash,
+    },
+  ],
+  trials: [samplePromotableTrial],
+}
+
 function makeReport(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
   return {
-    events_version: 'v1.1',
+    events_version: 'v2.0',
     event_key: 'VIX_HIGH',
     name: '波动率高位均值回归',
     rationale: '隐含波动率极端升高常伴随风险溢价补偿',
@@ -99,8 +238,14 @@ const publishedEventV2: EventRecordModel = {
     control_condition_index: null,
     invalidation_conditions: ['VIX 回落至 16 以下'],
   },
-  report: makeReport(),
+  report: makeReport({ protocol_v2: makeV2Report() }),
   updated_at: '2026-11-05T16:10:00+00:00',
+  spec_hash: samplePromotableTrial.spec_hash,
+  protocol_version: 'v2.0',
+  hypothesis_family: 'vol_mean_reversion',
+  promotable_trial_id: samplePromotableTrial.id,
+  latest_trial: samplePromotableTrial,
+  fdr_warning: null,
 }
 
 const historicalEventV1: EventRecordModel = {
@@ -185,6 +330,12 @@ const driftedRefEvent: EventRecordModel = {
     referenced_event_versions: { VIX_HIGH: 1 },
   }),
   updated_at: '2026-11-05T09:00:00+00:00',
+  spec_hash: 'dddd00001111222233334444555566667777888899990000aaaabbbbccccdddd',
+  protocol_version: 'v2.0',
+  hypothesis_family: 'composite_vol',
+  promotable_trial_id: 202,
+  latest_trial: makeTrial({ id: 202, event_id: 4, hypothesis_family: 'composite_vol' }),
+  fdr_warning: null,
 }
 
 const statusPayload: StatusResponse = {
@@ -249,7 +400,10 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
     vi.fn(async (request: Request) => {
       const url = new URL(request.url)
       if (url.pathname === '/api/events') {
-        return json({ events_version: 'v1.1', catalog: sampleCatalog, events: records })
+        return json({ events_version: 'v2.0', catalog: sampleCatalog, events: records })
+      }
+      if (url.pathname === '/api/events/trials') {
+        return json(emptyTrialsPayload)
       }
       if (url.pathname === '/api/screens/market') return json(marketPayload)
       if (url.pathname === '/api/status') return json(statusPayload)
@@ -260,15 +414,17 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   renderEvents('/events')
   const overview = await screen.findByRole('region', { name: '事件实验室概览' })
   expect(overview).toHaveTextContent('3 条序列 / 2 个状态')
-  expect(overview).toHaveTextContent('硬门槛：63日样本 ≥100 · 独立轮次 ≥4 · 中位差 ≥1.5pp')
+  expect(overview).toHaveTextContent('Protocol v2：Dev 63日独立轮次 ≥8 · 同向 ≥65% · 超额 ≥1.5pp')
 
-  // Left list shows live Overview status pill on published event
+  // Left list shows live Overview status pill and PROMO badge on published event
   const list = screen.getByRole('complementary', { name: '事件列表' })
   expect(list).toHaveTextContent('VIX_HIGH')
+  expect(list).toHaveTextContent('PROMO')
   expect(list).toHaveTextContent('今日已触发')
 
-  // Scorecard shows PASS banner, 8 independent episodes, and 3-group 5/21/63d table
+  // Scorecard shows Protocol v2 promotable banner, 8 independent episodes, and 3-group 5/21/63d table
   const scorecard = screen.getByRole('region', { name: '回测记分卡' })
+  expect(scorecard).toHaveTextContent('PROMOTABLE · 可晋升挂出')
   expect(scorecard).toHaveTextContent('PASS · 通过硬门槛')
   expect(scorecard).toHaveTextContent('独立触发段')
   expect(scorecard).toHaveTextContent('≥5 独立轮次')
@@ -280,7 +436,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(table).toHaveTextContent('63日')
   expect(table).toHaveTextContent('★ 主核对')
 
-  // Switch to CREDIT_SHOCK (FAIL + <5 independent episodes warning)
+  // Switch to CREDIT_SHOCK (FAIL + <5 independent episodes warning + missing promotable trial)
   await userEvent.click(within(list).getByRole('button', { name: /CREDIT_SHOCK/ }))
   const failCard = await screen.findByRole('region', { name: '回测记分卡' })
   expect(failCard).toHaveTextContent('FAIL · 未通过硬门槛')
@@ -288,7 +444,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(failCard).toHaveTextContent('仅对应 3 个独立事件轮次')
   const publishBtn = screen.getByRole('button', { name: '挂到总览' })
   expect(publishBtn).toBeDisabled()
-  expect(publishBtn.getAttribute('title')).toContain('回测未通过硬门槛')
+  expect(publishBtn.getAttribute('title')).toContain('缺少匹配的 Protocol v2.0 晋升通过')
 
   // Switch to COMPOSITE_DRIFT (gate passed, but VIX_HIGH drifted v1 -> v2)
   await userEvent.click(within(list).getByRole('button', { name: /COMPOSITE_DRIFT/ }))
@@ -310,16 +466,71 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(screen.getByText(/历史版本（最新 v2）/)).toBeInTheDocument()
 })
 
-test('create form enforces threshold floors and forbidden prompt words, then creates -> backtests -> publishes -> unpublishes', async () => {
+test('create form enforces threshold floors and forbidden prompt words, then creates -> backtests (stays locked) -> explore -> promote_check -> publishes -> unpublishes', async () => {
   let eventsDb: EventRecordModel[] = [publishedEventV2]
+  let trialsDb: EventTrialModel[] = [samplePromotableTrial]
   const capturedCreateBodies: EventCreateRequest[] = []
+  const capturedTrialBodies: EventTrialCreateRequest[] = []
 
   vi.stubGlobal(
     'fetch',
     vi.fn(async (request: Request) => {
       const url = new URL(request.url)
       if (url.pathname === '/api/events' && request.method === 'GET') {
-        return json({ events_version: 'v1.1', catalog: sampleCatalog, events: eventsDb })
+        return json({ events_version: 'v2.0', catalog: sampleCatalog, events: eventsDb })
+      }
+      if (url.pathname === '/api/events/trials' && request.method === 'GET') {
+        return json({ ...emptyTrialsPayload, trials: trialsDb })
+      }
+      if (url.pathname === '/api/events/trials' && request.method === 'POST') {
+        const body = (await request.json()) as EventTrialCreateRequest
+        capturedTrialBodies.push(body)
+        const isPromote = body.mode === 'promote_check'
+        const v2Rep = makeV2Report({
+          event_key: 'NEW_MACRO_EVT',
+          name: '新宏观事件',
+          mode: body.mode,
+          verdict: isPromote ? 'promotable' : 'pass_dev',
+          hypothesis_family: body.hypothesis_family,
+          fdr: isPromote ? makeV2Report().fdr : null,
+          oos: isPromote ? makeV2Report().oos : null,
+          fdr_pass: isPromote ? true : null,
+          oos_pass: isPromote ? true : null,
+        })
+        const trial = makeTrial({
+          id: isPromote ? 302 : 301,
+          event_id: body.event_id ?? 99,
+          hypothesis_family: body.hypothesis_family,
+          mode: body.mode ?? 'explore',
+          verdict: isPromote ? 'promotable' : 'pass_dev',
+          report: v2Rep,
+          oos_pass: isPromote ? true : null,
+          fdr_pass: isPromote ? true : null,
+          oos_peek_count: isPromote ? 1 : 0,
+        })
+        trialsDb = [trial, ...trialsDb]
+        const rep = makeReport({ event_key: 'NEW_MACRO_EVT', name: '新宏观事件', protocol_v2: v2Rep })
+        eventsDb = eventsDb.map((ev) =>
+          ev.id === 99
+            ? {
+                ...ev,
+                status: 'backtested',
+                report: rep,
+                protocol_version: 'v2.0',
+                hypothesis_family: body.hypothesis_family,
+                latest_trial: trial,
+                promotable_trial_id: isPromote ? trial.id : ev.promotable_trial_id,
+              }
+            : ev,
+        )
+        const updated = eventsDb.find((ev) => ev.id === 99)!
+        return json({
+          trial,
+          event: updated,
+          fdr_m_families: 2,
+          fdr_passing_families: 2,
+          current_family_fdr: null,
+        })
       }
       if (url.pathname === '/api/events' && request.method === 'POST') {
         const body = (await request.json()) as EventCreateRequest
@@ -332,13 +543,31 @@ test('create form enforces threshold floors and forbidden prompt words, then cre
           definition: body as unknown as Record<string, unknown>,
           report: null,
           updated_at: '2026-11-05T17:00:00+00:00',
+          spec_hash: '999900001111222233334444555566667777888899990000aaaabbbbccccdddd',
+          protocol_version: null,
+          hypothesis_family: null,
+          promotable_trial_id: null,
+          latest_trial: null,
+          fdr_warning: null,
         }
         eventsDb = [created, ...eventsDb]
         return json(created)
       }
       if (url.pathname === '/api/events/99/backtest' && request.method === 'POST') {
-        const rep = makeReport({ event_key: 'NEW_MACRO_EVT', name: '新宏观事件' })
-        eventsDb = eventsDb.map((ev) => (ev.id === 99 ? { ...ev, status: 'backtested', report: rep } : ev))
+        const rep = makeReport({
+          event_key: 'NEW_MACRO_EVT',
+          name: '新宏观事件',
+          protocol_v2: makeV2Report({
+            mode: 'descriptive',
+            verdict: 'descriptive',
+            placebo: null,
+            fdr: null,
+            oos: null,
+          }),
+        })
+        eventsDb = eventsDb.map((ev) =>
+          ev.id === 99 ? { ...ev, status: 'backtested', report: rep, protocol_version: 'v2.0' } : ev,
+        )
         const updated = eventsDb.find((ev) => ev.id === 99)!
         return json({ event: updated, report: rep })
       }
@@ -409,9 +638,29 @@ test('create form enforces threshold floors and forbidden prompt words, then cre
   // Draft cannot publish yet
   expect(screen.getByRole('button', { name: '挂到总览' })).toBeDisabled()
 
-  // Run backtest -> PASS -> unlock publish
+  // Descriptive backtest alone MUST NOT unlock publish under Protocol v2
   await userEvent.click(screen.getByRole('button', { name: '立即运行回测' }))
+  await screen.findByText(/Dev 描述性回测完成/)
+  expect(screen.getByRole('button', { name: '挂到总览' })).toBeDisabled()
+
+  // Set hypothesis family & run Explore trial -> pass_dev (still locked until Promote Check!)
+  const famInput = screen.getByLabelText('假设族')
+  await userEvent.clear(famInput)
+  await userEvent.type(famInput, 'macro_vol_fam')
+  await userEvent.click(screen.getByRole('button', { name: '探索试验' }))
+  await screen.findByText(/探索试验通过 Dev/)
+  expect(capturedTrialBodies[0]).toMatchObject({ event_id: 99, hypothesis_family: 'macro_vol_fam', mode: 'explore' })
+  expect(screen.getByLabelText('假设族')).toBeDisabled()
+  expect(screen.getByRole('button', { name: '挂到总览' })).toBeDisabled()
+
+  // Run Promote Check -> promotable -> unlocks publish!
+  await userEvent.click(screen.getByRole('button', { name: '晋升检验' }))
   await waitFor(() => expect(screen.getByRole('button', { name: '挂到总览' })).toBeEnabled())
+  expect(capturedTrialBodies[1]).toMatchObject({
+    event_id: 99,
+    hypothesis_family: 'macro_vol_fam',
+    mode: 'promote_check',
+  })
 
   // Publish -> status becomes published -> Unpublish button appears
   await userEvent.click(screen.getByRole('button', { name: '挂到总览' }))
@@ -429,8 +678,9 @@ test('deep link /events?key=CREDIT_SHOCK opens that event directly', async () =>
     vi.fn(async (request: Request) => {
       const url = new URL(request.url)
       if (url.pathname === '/api/events') {
-        return json({ events_version: 'v1.1', catalog: sampleCatalog, events: [publishedEventV2, failedLowEpEvent] })
+        return json({ events_version: 'v2.0', catalog: sampleCatalog, events: [publishedEventV2, failedLowEpEvent] })
       }
+      if (url.pathname === '/api/events/trials') return json(emptyTrialsPayload)
       if (url.pathname === '/api/screens/market') return json(marketPayload)
       if (url.pathname === '/api/status') return json(statusPayload)
       return new Response('{}', { status: 404 })
@@ -450,7 +700,10 @@ test('StrictMode regression: deleting an earlier condition shifts condition_subs
     vi.fn(async (request: Request) => {
       const url = new URL(request.url)
       if (url.pathname === '/api/events' && request.method === 'GET') {
-        return json({ events_version: 'v1.1', catalog: sampleCatalog, events: [publishedEventV2] })
+        return json({ events_version: 'v2.0', catalog: sampleCatalog, events: [publishedEventV2] })
+      }
+      if (url.pathname === '/api/events/trials' && request.method === 'GET') {
+        return json(emptyTrialsPayload)
       }
       if (url.pathname === '/api/events' && request.method === 'POST') {
         capturedBodies.push((await request.json()) as EventCreateRequest)
@@ -513,4 +766,49 @@ test('StrictMode regression: deleting an earlier condition shifts condition_subs
   expect(await within(form).findByText('检测到事件循环引用（模拟 422）')).toBeInTheDocument()
   expect(capturedBodies[0]?.control_condition_index).toBe(1)
   expect(capturedBodies[0]?.conditions[1]?.threshold).toBe(-10.5)
+})
+
+test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tampered chain alert, and legacy v1.1 notice', async () => {
+  const legacyV11Event: EventRecordModel = {
+    ...publishedEventV2,
+    id: 77,
+    key: 'LEGACY_V11_EVT',
+    report: makeReport({ events_version: 'v1.1', event_key: 'LEGACY_V11_EVT' }),
+    protocol_version: 'v1.1',
+    promotable_trial_id: null,
+    latest_trial: null,
+    hypothesis_family: null,
+  }
+  const tamperedTrials: EventTrialsListResponse = {
+    ...emptyTrialsPayload,
+    chain_valid: false,
+    chain_errors: ['trial #101 row_hash 校验失败（疑似被绕过触发器篡改）'],
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') {
+        return json({ events_version: 'v2.0', catalog: sampleCatalog, events: [legacyV11Event] })
+      }
+      if (url.pathname === '/api/events/trials') return json(tamperedTrials)
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderEvents('/events')
+  const scorecard = await screen.findByRole('region', { name: '回测记分卡' })
+  expect(scorecard).toHaveTextContent('该记录基于历史 v1.1 口径生成')
+
+  // Switch to Trial Ledger tab
+  await userEvent.click(screen.getByRole('button', { name: /试验账本 \(1\)/ }))
+  const ledger = await screen.findByRole('region', { name: '试验账本' })
+  expect(ledger).toHaveTextContent('不可篡改试验账本（event_trials）')
+  expect(ledger).toHaveTextContent('哈希链异常')
+  expect(ledger).toHaveTextContent('trial #101 row_hash 校验失败')
+  expect(ledger).toHaveTextContent('vol_mean_reversion')
+  expect(ledger).toHaveTextContent('promotable')
 })
