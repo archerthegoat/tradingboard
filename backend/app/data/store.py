@@ -1337,9 +1337,15 @@ _TRIAL_REAL_COLUMNS: frozenset[str] = frozenset({"stat_obs", "p_value", "fdr_thr
 def _norm_trial_field(col: str, value: Any) -> Any:
     if value is None:
         return None
+    elif isinstance(value, (bytes, bytearray, memoryview)):
+        raise ValueError(f"event_trials 列 {col} 禁止写入 BLOB 值")
     elif isinstance(value, bool):
         return 1 if value else 0
     elif col in _TRIAL_REAL_COLUMNS or isinstance(value, float):
+        if not isinstance(value, (int, float)):
+            raise ValueError(f"event_trials 浮点列 {col} 类型无效：{type(value).__name__}")
+        else:
+            pass
         fval = float(value)
         if not math.isfinite(fval):
             raise ValueError("event_trials 禁止写入非有限浮点值")
@@ -1524,8 +1530,9 @@ def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]
         ).fetchone()
     except sqlite3.OperationalError:
         seq_row = None
-    seq_val = int(seq_row[0]) if seq_row is not None else 0
-    max_id = int(rows[-1]["id"]) if rows else 0
+    seq_val = int(seq_row[0]) if seq_row is not None and isinstance(seq_row[0], int) else 0
+    last_raw_id = rows[-1]["id"] if rows else 0
+    max_id = last_raw_id if isinstance(last_raw_id, int) else -1
     if seq_val != max_id:
         errors.append(
             f"event_trials 尾部截断或序号异常（sqlite_sequence={seq_val}，max_id={max_id}）"
@@ -1541,82 +1548,119 @@ def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]
     promoted_by_family_ver: dict[tuple[str, str], str] = {}
 
     for idx, row in enumerate(rows, start=1):
-        row_id = int(row["id"])
-        if row_id != idx:
-            errors.append(f"trial #{row_id} 主键不连续（期望 #{idx}）")
-        else:
-            pass
-
-        actual_prev = row["prev_row_hash"]
-        if actual_prev != expected_prev:
-            errors.append(
-                f"trial #{row_id} prev_row_hash 断裂（期望 {expected_prev}，实测 {actual_prev}）"
-            )
-        else:
-            pass
-
+        raw_id = row["id"]
+        row_label = str(raw_id) if isinstance(raw_id, int) else f"row#{idx}"
         try:
-            recomputed = compute_trial_row_hash(actual_prev, dict(row))
-        except ValueError as exc:
-            errors.append(f"trial #{row_id} 哈希计算失败：{exc}")
-            recomputed = ""
-        if recomputed != str(row["row_hash"]):
-            errors.append(f"trial #{row_id} row_hash 校验失败（疑似被绕过触发器篡改）")
-        else:
-            pass
-
-        sh = str(row["spec_hash"])
-        fam = str(row["hypothesis_family"])
-        ev_ver = str(row["events_version"])
-        mode = str(row["mode"])
-        verdict = str(row["verdict"])
-        prev_fam = seen_families.get(sh)
-        if prev_fam is not None and prev_fam != fam:
-            errors.append(f"trial #{row_id} spec_hash {sh[:12]} 跨假设族漂移：{prev_fam} -> {fam}")
-        else:
-            seen_families[sh] = fam
-
-        raw_p = row["p_value"]
-        p_valid = False
-        if raw_p is None:
-            p_val: float | None = None
-        else:
-            p_val = float(raw_p)
-            if not math.isfinite(p_val) or p_val < 0.0 or p_val > 1.0:
-                errors.append(f"trial #{row_id} p_value 越界：{raw_p}")
+            if not isinstance(raw_id, int) or isinstance(raw_id, bool) or raw_id != idx:
+                errors.append(f"trial #{row_label} 主键不连续或类型异常（期望 #{idx}）")
             else:
-                p_valid = True
+                pass
+            row_id = raw_id if isinstance(raw_id, int) else idx
 
-        actual_first = int(row["is_first_for_hash"])
-        expected_first = 1 if (sh not in seen_first_hashes and p_val is not None) else 0
-        if actual_first != expected_first:
-            errors.append(
-                f"trial #{row_id} is_first_for_hash 异常"
-                f"（期望 {expected_first}，实测 {actual_first}）"
-            )
-        else:
-            pass
-        if actual_first == 1 and p_valid and p_val is not None:
-            seen_first_hashes.add(sh)
-            registered_fdr.append(
-                ev_val.FdrTrialInput(
-                    spec_hash=sh,
-                    hypothesis_family=fam,
-                    p_value=p_val,
-                    is_first_for_hash=True,
+            actual_prev = row["prev_row_hash"]
+            if actual_prev is not None and not isinstance(actual_prev, str):
+                errors.append(f"trial #{row_id} prev_row_hash 类型异常")
+            elif actual_prev != expected_prev:
+                errors.append(
+                    f"trial #{row_id} prev_row_hash 断裂"
+                    f"（期望 {expected_prev}，实测 {actual_prev}）"
                 )
+            else:
+                pass
+
+            raw_row_hash = row["row_hash"]
+            recomputed = compute_trial_row_hash(
+                actual_prev if isinstance(actual_prev, str) or actual_prev is None else None,
+                dict(row),
             )
-        else:
-            pass
+            if not isinstance(raw_row_hash, str) or recomputed != raw_row_hash:
+                errors.append(f"trial #{row_id} row_hash 校验失败（疑似被绕过触发器篡改）")
+            else:
+                pass
 
-        dev_pass_raw = row["dev_pass"]
-        fdr_pass_raw = row["fdr_pass"]
-        oos_pass_raw = row["oos_pass"]
-        actual_peeks = int(row["oos_peek_count"])
-        prev_peeks = family_peeks.get(fam, 0)
+            sh = row["spec_hash"]
+            fam = row["hypothesis_family"]
+            ev_ver = row["events_version"]
+            mode = row["mode"]
+            verdict = row["verdict"]
+            if not (
+                isinstance(sh, str)
+                and isinstance(fam, str)
+                and isinstance(ev_ver, str)
+                and isinstance(mode, str)
+                and isinstance(verdict, str)
+            ):
+                errors.append(f"trial #{row_id} 关键文本列类型异常")
+                expected_prev = raw_row_hash if isinstance(raw_row_hash, str) else None
+                continue
+            else:
+                pass
 
-        if mode == "promote_check" and dev_pass_raw == 1 and p_valid:
-            try:
+            prev_fam = seen_families.get(sh)
+            if prev_fam is not None and prev_fam != fam:
+                errors.append(
+                    f"trial #{row_id} spec_hash {sh[:12]} 跨假设族漂移：{prev_fam} -> {fam}"
+                )
+            else:
+                seen_families[sh] = fam
+
+            raw_p = row["p_value"]
+            p_valid = False
+            if raw_p is None:
+                p_val: float | None = None
+            elif isinstance(raw_p, (int, float)) and not isinstance(raw_p, bool):
+                p_val = float(raw_p)
+                if not math.isfinite(p_val) or p_val < 0.0 or p_val > 1.0:
+                    errors.append(f"trial #{row_id} p_value 越界：{raw_p}")
+                else:
+                    p_valid = True
+            else:
+                p_val = None
+                errors.append(f"trial #{row_id} p_value 类型异常：{type(raw_p).__name__}")
+
+            raw_first = row["is_first_for_hash"]
+            if (
+                not isinstance(raw_first, int)
+                or isinstance(raw_first, bool)
+                or raw_first not in (0, 1)
+            ):
+                errors.append(f"trial #{row_id} is_first_for_hash 类型/取值异常：{raw_first}")
+                actual_first = -1
+            else:
+                actual_first = raw_first
+            expected_first = 1 if (sh not in seen_first_hashes and p_val is not None) else 0
+            if actual_first != expected_first:
+                errors.append(
+                    f"trial #{row_id} is_first_for_hash 异常"
+                    f"（期望 {expected_first}，实测 {actual_first}）"
+                )
+            else:
+                pass
+            if actual_first == 1 and p_valid and p_val is not None:
+                seen_first_hashes.add(sh)
+                registered_fdr.append(
+                    ev_val.FdrTrialInput(
+                        spec_hash=sh,
+                        hypothesis_family=fam,
+                        p_value=p_val,
+                        is_first_for_hash=True,
+                    )
+                )
+            else:
+                pass
+
+            dev_pass_raw = row["dev_pass"]
+            fdr_pass_raw = row["fdr_pass"]
+            oos_pass_raw = row["oos_pass"]
+            raw_peeks = row["oos_peek_count"]
+            if not isinstance(raw_peeks, int) or isinstance(raw_peeks, bool) or raw_peeks < 0:
+                errors.append(f"trial #{row_id} oos_peek_count 类型/取值异常：{raw_peeks}")
+                actual_peeks = -1
+            else:
+                actual_peeks = raw_peeks
+            prev_peeks = family_peeks.get(fam, 0)
+
+            if mode == "promote_check" and dev_pass_raw == 1 and p_valid:
                 fdr_table = ev_val.evaluate_simes_bh_fdr(registered_fdr, alpha=ev_val.FDR_ALPHA)
                 spec_fdr = fdr_table.specs.get(sh)
                 if spec_fdr is None:
@@ -1637,66 +1681,78 @@ def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]
                         )
                     else:
                         pass
-            except ValueError as exc:
-                errors.append(f"trial #{row_id} FDR 重放异常：{exc}")
-        else:
-            pass
-
-        if mode == "promote_check" and dev_pass_raw == 1 and fdr_pass_raw == 1:
-            expected_peeks = prev_peeks + 1
-        else:
-            expected_peeks = prev_peeks
-        if actual_peeks != expected_peeks:
-            errors.append(
-                f"trial #{row_id} oos_peek_count 异常（期望 {expected_peeks}，实测 {actual_peeks}）"
-            )
-        else:
-            pass
-        family_peeks[fam] = max(prev_peeks, actual_peeks)
-
-        if verdict == "promotable":
-            if (
-                mode != "promote_check"
-                or dev_pass_raw != 1
-                or fdr_pass_raw != 1
-                or oos_pass_raw != 1
-                or not p_valid
-                or not (1 <= actual_peeks <= ev_val.MAX_OOS_PEEKS_UNCONTAMINATED)
-            ):
-                errors.append(f"trial #{row_id} verdict=promotable 与前置状态/查看次数矛盾")
             else:
                 pass
-            fam_key = (fam, ev_ver)
-            prev_prom = promoted_by_family_ver.get(fam_key)
-            if prev_prom is not None and prev_prom != sh:
-                errors.append(f"trial #{row_id} 假设族「{fam}」存在多个晋升规格")
-            else:
-                promoted_by_family_ver[fam_key] = sh
-        else:
-            pass
 
-        try:
-            rep_obj = json.loads(str(row["report_json"]))
-        except json.JSONDecodeError:
-            errors.append(f"trial #{row_id} report_json 非有效 JSON")
-            rep_obj = None
-        if isinstance(rep_obj, dict):
-            if (
-                rep_obj.get("verdict") != verdict
-                or rep_obj.get("spec_hash") != sh
-                or rep_obj.get("mode") != mode
-                or rep_obj.get("hypothesis_family") != fam
-            ):
-                errors.append(f"trial #{row_id} report_json 元数据与行字段不一致")
+            if mode == "promote_check" and dev_pass_raw == 1 and fdr_pass_raw == 1:
+                expected_peeks = prev_peeks + 1
+            else:
+                expected_peeks = prev_peeks
+            if actual_peeks != expected_peeks:
+                errors.append(
+                    f"trial #{row_id} oos_peek_count 异常"
+                    f"（期望 {expected_peeks}，实测 {actual_peeks}）"
+                )
             else:
                 pass
-        else:
-            if rep_obj is not None:
+            if actual_peeks >= 0:
+                family_peeks[fam] = max(prev_peeks, actual_peeks)
+            else:
+                pass
+
+            if verdict == "promotable":
+                if (
+                    mode != "promote_check"
+                    or dev_pass_raw != 1
+                    or fdr_pass_raw != 1
+                    or oos_pass_raw != 1
+                    or not p_valid
+                    or not (1 <= actual_peeks <= ev_val.MAX_OOS_PEEKS_UNCONTAMINATED)
+                ):
+                    errors.append(f"trial #{row_id} verdict=promotable 与前置状态/查看次数矛盾")
+                else:
+                    pass
+                fam_key = (fam, ev_ver)
+                prev_prom = promoted_by_family_ver.get(fam_key)
+                if prev_prom is not None and prev_prom != sh:
+                    errors.append(f"trial #{row_id} 假设族「{fam}」存在多个晋升规格")
+                else:
+                    promoted_by_family_ver[fam_key] = sh
+            else:
+                pass
+
+            raw_rep_json = row["report_json"]
+            if not isinstance(raw_rep_json, str):
+                errors.append(f"trial #{row_id} report_json 类型异常")
+                rep_obj = None
+            else:
+                rep_obj = json.loads(raw_rep_json)
+            if isinstance(rep_obj, dict):
+                if (
+                    rep_obj.get("verdict") != verdict
+                    or rep_obj.get("spec_hash") != sh
+                    or rep_obj.get("mode") != mode
+                    or rep_obj.get("hypothesis_family") != fam
+                ):
+                    errors.append(f"trial #{row_id} report_json 元数据与行字段不一致")
+                else:
+                    pass
+            elif rep_obj is not None:
                 errors.append(f"trial #{row_id} report_json 根结构非对象")
             else:
                 pass
+        except (
+            ValueError,
+            TypeError,
+            RecursionError,
+            json.JSONDecodeError,
+            KeyError,
+            OverflowError,
+        ) as exc:
+            errors.append(f"trial #{row_label} 行校验异常：{type(exc).__name__}: {exc}")
 
-        expected_prev = str(row["row_hash"])
+        raw_tail_hash = row["row_hash"]
+        expected_prev = raw_tail_hash if isinstance(raw_tail_hash, str) else None
 
     return len(errors) == 0, errors
 

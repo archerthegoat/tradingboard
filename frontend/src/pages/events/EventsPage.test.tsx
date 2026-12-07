@@ -779,6 +779,13 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
     latest_trial: null,
     hypothesis_family: null,
   }
+  const tamperedPromotableDraft: EventRecordModel = {
+    ...publishedEventV2,
+    id: 78,
+    key: 'PROMO_LOCKED_BY_CHAIN',
+    status: 'backtested',
+    promotable_trial_id: samplePromotableTrial.id,
+  }
   const tamperedTrials: EventTrialsListResponse = {
     ...emptyTrialsPayload,
     chain_valid: false,
@@ -790,7 +797,11 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
     vi.fn(async (request: Request) => {
       const url = new URL(request.url)
       if (url.pathname === '/api/events') {
-        return json({ events_version: 'v2.0', catalog: sampleCatalog, events: [legacyV11Event] })
+        return json({
+          events_version: 'v2.0',
+          catalog: sampleCatalog,
+          events: [legacyV11Event, tamperedPromotableDraft],
+        })
       }
       if (url.pathname === '/api/events/trials') return json(tamperedTrials)
       if (url.pathname === '/api/screens/market') return json(marketPayload)
@@ -802,6 +813,13 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
   renderEvents('/events')
   const scorecard = await screen.findByRole('region', { name: '回测记分卡' })
   expect(scorecard).toHaveTextContent('该记录基于历史 v1.1 口径生成')
+
+  // Even an otherwise-promotable event MUST lock publish when chain_valid is false
+  const list = screen.getByRole('complementary', { name: '事件列表' })
+  await userEvent.click(within(list).getByRole('button', { name: /PROMO_LOCKED_BY_CHAIN/ }))
+  const lockedPub = await screen.findByRole('button', { name: '挂到总览' })
+  expect(lockedPub).toBeDisabled()
+  expect(lockedPub.getAttribute('title')).toContain('试验账本哈希链异常')
 
   // Switch to Trial Ledger tab
   await userEvent.click(screen.getByRole('button', { name: /试验账本 \(1\)/ }))

@@ -882,3 +882,107 @@ def test_concurrent_publish_same_family_serializes_under_begin_immediate(ledger_
     assert codes == [200, 409]
     mkt = client.get("/api/screens/market").json()
     assert len(mkt["event_prompts"]) == 1
+
+
+def test_sqlite_typeof_checks_and_exception_safe_chain_verifier_prevent_dos(
+    tmp_path: Path, monkeypatch
+):
+    """Round-2 ACT-ON-2 residual regression:
+    1. Migration #18 typeof() & `IS 1` CHECKs reject TEXT-in-int (`oos_peek_count='x'`), BLOBs,
+       and `verdict='promotable'` with `dev_pass=NULL` at SQLite DDL layer.
+    2. Even on an unconstrained table carrying `oos_peek_count='x'`, BLOB values, or deeply nested
+       `report_json`, `verify_event_trial_chain` returns `(False, errors)` without raising and
+       HTTP read endpoints stay 200 while writes/publish fail-closed with 409."""
+    # Part 1: Migration #18 CHECKs reject type-confusion & NULL-promotable inserts
+    db_strict = tmp_path / "strict_types.sqlite"
+    conn = connect(db_strict)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO event_trials ("
+            "created_at, events_version, spec_hash, spec_json, hypothesis_family, mode, actor, "
+            "data_fingerprint, oos_start, primary_horizon, direction, is_first_for_hash, "
+            "oos_peek_count, verdict, report_json, prev_row_hash, row_hash"
+            ") VALUES ('t','v2.0',?,'{}','fam','explore','human','fp','2022-12-01',63,1,0,"
+            "'x','fail_dev','{}',NULL,?)",
+            ("1" * 64, "a" * 64),
+        )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO event_trials ("
+            "created_at, events_version, spec_hash, spec_json, hypothesis_family, mode, actor, "
+            "actor_id, data_fingerprint, oos_start, primary_horizon, direction, "
+            "is_first_for_hash, oos_peek_count, verdict, report_json, prev_row_hash, row_hash"
+            ") VALUES ('t','v2.0',?,'{}','fam','explore','human',?,'fp','2022-12-01',63,1,0,"
+            "0,'fail_dev','{}',NULL,?)",
+            ("1" * 64, b"\x00\x01", "b" * 64),
+        )
+    # 3-valued NULL bypass on promotable (dev_pass=NULL) MUST abort (`dev_pass IS 1`)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO event_trials ("
+            "created_at, events_version, spec_hash, spec_json, hypothesis_family, mode, actor, "
+            "data_fingerprint, oos_start, primary_horizon, direction, p_value, is_first_for_hash, "
+            "dev_pass, fdr_pass, oos_pass, oos_peek_count, verdict, report_json, prev_row_hash, "
+            "row_hash"
+            ") VALUES ('t','v2.0',?,'{}','fam','promote_check','human','fp','2022-12-01',63,1,"
+            "0.001,1,NULL,1,1,1,'promotable','{}',NULL,?)",
+            ("1" * 64, "c" * 64),
+        )
+    conn.close()
+
+    # Part 2: Legacy/corrupted table lacking CHECKs with 'x', BLOB, and deeply nested report_json
+    # MUST NOT raise in verify_event_trial_chain or HTTP 500 any API endpoint!
+    db_corrupt = tmp_path / "corrupt_types.sqlite"
+    _seed_17y_db(db_corrupt)
+    conn = connect(db_corrupt)
+    conn.execute("DROP TABLE event_trials")
+    conn.execute(
+        """
+        CREATE TABLE event_trials (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT, events_version TEXT, spec_hash TEXT, spec_json TEXT,
+            hypothesis_family TEXT, mode TEXT, actor TEXT, actor_id TEXT, event_id INTEGER,
+            data_fingerprint TEXT, dev_start TEXT, dev_end TEXT, oos_start TEXT, oos_end TEXT,
+            primary_horizon INTEGER, direction INTEGER, n_episodes_dev INTEGER,
+            n_episodes_oos INTEGER, stat_obs REAL, p_value REAL, n_perm INTEGER, perm_seed TEXT,
+            is_first_for_hash INTEGER, fdr_m INTEGER, fdr_threshold REAL, fdr_pass INTEGER,
+            dev_pass INTEGER, oos_pass INTEGER, oos_peek_count INTEGER, verdict TEXT,
+            report_json TEXT, prev_row_hash TEXT, row_hash TEXT
+        )
+        """
+    )
+    deep_json = "[" * 1500 + "]" * 1500
+    conn.execute(
+        "INSERT INTO event_trials ("
+        "created_at, events_version, spec_hash, spec_json, hypothesis_family, mode, actor, "
+        "actor_id, data_fingerprint, oos_start, primary_horizon, direction, is_first_for_hash, "
+        "oos_peek_count, verdict, report_json, prev_row_hash, row_hash"
+        ") VALUES ('t','v2.0',?,'{}','fam','explore','human',?,'fp','2022-12-01',63,1,0,"
+        "'x','fail_dev',?,NULL,?)",
+        ("1" * 64, b"\xff\xfe", deep_json, "d" * 64),
+    )
+    conn.commit()
+    ok, errs = store.verify_event_trial_chain(conn)
+    conn.close()
+    assert ok is False
+    assert errs
+
+    monkeypatch.setenv("TRADINGBOARD_DB", str(db_corrupt))
+    app.dependency_overrides[get_now] = lambda: NOW
+    try:
+        with TestClient(app) as client:
+            r_evs = client.get("/api/events")
+            assert r_evs.status_code == 200
+            r_tr = client.get("/api/events/trials")
+            assert r_tr.status_code == 200
+            assert r_tr.json()["chain_valid"] is False
+            r_mkt = client.get("/api/screens/market")
+            assert r_mkt.status_code == 200
+            assert r_mkt.json()["event_prompts"] == []
+            r_post = client.post(
+                "/api/events/trials",
+                json={"spec": _spec_payload(), "hypothesis_family": "f", "mode": "explore"},
+            )
+            assert r_post.status_code == 409
+    finally:
+        app.dependency_overrides.clear()

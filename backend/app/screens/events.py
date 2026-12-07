@@ -535,6 +535,14 @@ def _trial_row_to_model(row: sqlite3.Row) -> EventTrialModel:
     )
 
 
+def _try_trial_row_to_model(row: sqlite3.Row) -> EventTrialModel | None:
+    """Safely deserialize a trial row without crashing read endpoints on corrupted DB rows."""
+    try:
+        return _trial_row_to_model(row)
+    except (ValueError, TypeError, RecursionError, json.JSONDecodeError, KeyError):
+        return None
+
+
 def _compute_current_fdr(
     conn: sqlite3.Connection,
 ) -> tuple[ev_val.SimesBHFdrResult, list[EventTrialFamilySummary]]:
@@ -646,8 +654,11 @@ def _row_to_model(
         if spec_hash is not None:
             latest_row = store.get_latest_trial_for_hash(conn, spec_hash)
             if latest_row is not None:
-                latest_trial_model = _trial_row_to_model(latest_row)
-                hypothesis_family = latest_trial_model.hypothesis_family
+                latest_trial_model = _try_trial_row_to_model(latest_row)
+                if latest_trial_model is not None:
+                    hypothesis_family = latest_trial_model.hypothesis_family
+                else:
+                    pass
             else:
                 pass
             prom_row = (
@@ -1229,6 +1240,13 @@ def list_event_trials_endpoint(
         ),
         limit=limit,
     )
+    parsed_trials: list[EventTrialModel] = []
+    for r in rows:
+        model = _try_trial_row_to_model(r)
+        if model is not None:
+            parsed_trials.append(model)
+        else:
+            pass
     return EventTrialsListResponse(
         events_version=ev.EVENTS_VERSION,
         oos_start=ev.FINAL_OOS_START,
@@ -1237,7 +1255,7 @@ def list_event_trials_endpoint(
         fdr_m_families=fdr_table.m_families,
         fdr_passing_families=fdr_table.passing_families,
         families=families,
-        trials=[_trial_row_to_model(r) for r in rows],
+        trials=parsed_trials,
     )
 
 
@@ -1501,7 +1519,7 @@ def run_event_trial_endpoint(
         raise
 
     memo.invalidate(conn, "market")
-    fdr_table, families = _compute_current_fdr(conn)
+    fdr_table, families = _safe_current_fdr(conn, chain_ok=True)
     fam_summary = next((f for f in families if f.hypothesis_family == fam), None)
     event_model = (
         _row_to_model(updated_event_row, conn=conn, latest_specs=refs, fdr_table=fdr_table)
@@ -1610,10 +1628,9 @@ def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordMo
         or not isinstance(pre_v2, dict)
         or pre_v2.get("verdict") != "promotable"
     )
+    pre_needed = _collect_needed_readings(pre_spec, pre_specs) if pre_needs_refresh else None
     preloaded_inputs = (
-        load_event_inputs(conn, needed_readings=_collect_needed_readings(pre_spec, pre_specs))
-        if pre_needs_refresh
-        else None
+        load_event_inputs(conn, needed_readings=pre_needed) if pre_needed is not None else None
     )
 
     if conn.in_transaction:
@@ -1714,21 +1731,23 @@ def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordMo
             or cur_v2.get("verdict") != "promotable"
         )
         if needs_report_refresh:
+            cur_needed = _collect_needed_readings(spec, latest_specs)
             inputs = (
                 preloaded_inputs
-                if preloaded_inputs is not None
-                else load_event_inputs(
-                    conn, needed_readings=_collect_needed_readings(spec, latest_specs)
+                if (preloaded_inputs is not None and pre_needed == cur_needed)
+                else load_event_inputs(conn, needed_readings=cur_needed)
+            )
+            try:
+                desc_report = _build_dev_descriptive_report(
+                    spec,
+                    inputs=inputs,
+                    series_keys=series_keys,
+                    refs=latest_specs,
+                    latest_versions=latest_versions,
+                    protocol_v2_override=json.loads(promotable_trial["report_json"]),
                 )
-            )
-            desc_report = _build_dev_descriptive_report(
-                spec,
-                inputs=inputs,
-                series_keys=series_keys,
-                refs=latest_specs,
-                latest_versions=latest_versions,
-                protocol_v2_override=json.loads(promotable_trial["report_json"]),
-            )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
             store.save_event_backtest(
                 conn,
                 event_id=event_id,

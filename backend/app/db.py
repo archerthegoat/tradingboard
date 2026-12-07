@@ -290,51 +290,86 @@ MIGRATIONS = [
     # Append-only Protocol v2 event validation trials ledger with SHA-256 hash chain (v2.7-p2b).
     """
     CREATE TABLE IF NOT EXISTS event_trials (
-        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id >= 1),
-        created_at TEXT NOT NULL,
-        events_version TEXT NOT NULL,
-        spec_hash TEXT NOT NULL CHECK (length(spec_hash) = 64),
-        spec_json TEXT NOT NULL,
-        hypothesis_family TEXT NOT NULL CHECK (length(trim(hypothesis_family)) > 0),
-        mode TEXT NOT NULL CHECK (mode IN ('explore', 'promote_check')),
-        actor TEXT NOT NULL CHECK (actor IN ('human', 'agent')),
-        actor_id TEXT,
-        event_id INTEGER REFERENCES events(id),
-        data_fingerprint TEXT NOT NULL,
-        dev_start TEXT,
-        dev_end TEXT,
-        oos_start TEXT NOT NULL,
-        oos_end TEXT,
-        primary_horizon INTEGER NOT NULL CHECK (primary_horizon >= 1),
-        direction INTEGER NOT NULL CHECK (direction IN (-1, 1)),
-        n_episodes_dev INTEGER,
-        n_episodes_oos INTEGER,
-        stat_obs REAL,
-        p_value REAL CHECK (p_value IS NULL OR (p_value >= 0.0 AND p_value <= 1.0)),
-        n_perm INTEGER,
-        perm_seed TEXT,
-        is_first_for_hash INTEGER NOT NULL CHECK (is_first_for_hash IN (0, 1)),
-        fdr_m INTEGER,
-        fdr_threshold REAL CHECK (
-            fdr_threshold IS NULL OR (fdr_threshold >= 0.0 AND fdr_threshold <= 1.0)
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
+        created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
+        events_version TEXT NOT NULL CHECK (typeof(events_version) = 'text'),
+        spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
+        spec_json TEXT NOT NULL CHECK (typeof(spec_json) = 'text'),
+        hypothesis_family TEXT NOT NULL CHECK (
+            typeof(hypothesis_family) = 'text' AND length(trim(hypothesis_family)) > 0
         ),
-        fdr_pass INTEGER CHECK (fdr_pass IS NULL OR fdr_pass IN (0, 1)),
-        dev_pass INTEGER CHECK (dev_pass IS NULL OR dev_pass IN (0, 1)),
-        oos_pass INTEGER CHECK (oos_pass IS NULL OR oos_pass IN (0, 1)),
-        oos_peek_count INTEGER NOT NULL DEFAULT 0 CHECK (oos_peek_count >= 0),
-        verdict TEXT NOT NULL CHECK (verdict IN (
-            'fail_dev', 'pass_dev', 'fail_fdr', 'fail_oos',
-            'insufficient_oos', 'promotable', 'error'
-        )),
-        report_json TEXT NOT NULL,
-        prev_row_hash TEXT,
-        row_hash TEXT NOT NULL UNIQUE CHECK (length(row_hash) = 64),
+        mode TEXT NOT NULL CHECK (typeof(mode) = 'text' AND mode IN ('explore', 'promote_check')),
+        actor TEXT NOT NULL CHECK (typeof(actor) = 'text' AND actor IN ('human', 'agent')),
+        actor_id TEXT CHECK (actor_id IS NULL OR typeof(actor_id) = 'text'),
+        event_id INTEGER REFERENCES events(id) CHECK (
+            event_id IS NULL OR typeof(event_id) = 'integer'
+        ),
+        data_fingerprint TEXT NOT NULL CHECK (typeof(data_fingerprint) = 'text'),
+        dev_start TEXT CHECK (dev_start IS NULL OR typeof(dev_start) = 'text'),
+        dev_end TEXT CHECK (dev_end IS NULL OR typeof(dev_end) = 'text'),
+        oos_start TEXT NOT NULL CHECK (typeof(oos_start) = 'text'),
+        oos_end TEXT CHECK (oos_end IS NULL OR typeof(oos_end) = 'text'),
+        primary_horizon INTEGER NOT NULL CHECK (
+            typeof(primary_horizon) = 'integer' AND primary_horizon >= 1
+        ),
+        direction INTEGER NOT NULL CHECK (
+            typeof(direction) = 'integer' AND direction IN (-1, 1)
+        ),
+        n_episodes_dev INTEGER CHECK (
+            n_episodes_dev IS NULL OR typeof(n_episodes_dev) = 'integer'
+        ),
+        n_episodes_oos INTEGER CHECK (
+            n_episodes_oos IS NULL OR typeof(n_episodes_oos) = 'integer'
+        ),
+        stat_obs REAL CHECK (stat_obs IS NULL OR typeof(stat_obs) IN ('integer', 'real')),
+        p_value REAL CHECK (
+            p_value IS NULL
+            OR (typeof(p_value) IN ('integer', 'real') AND p_value >= 0.0 AND p_value <= 1.0)
+        ),
+        n_perm INTEGER CHECK (n_perm IS NULL OR typeof(n_perm) = 'integer'),
+        perm_seed TEXT CHECK (perm_seed IS NULL OR typeof(perm_seed) = 'text'),
+        is_first_for_hash INTEGER NOT NULL CHECK (
+            typeof(is_first_for_hash) = 'integer' AND is_first_for_hash IN (0, 1)
+        ),
+        fdr_m INTEGER CHECK (fdr_m IS NULL OR typeof(fdr_m) = 'integer'),
+        fdr_threshold REAL CHECK (
+            fdr_threshold IS NULL
+            OR (
+                typeof(fdr_threshold) IN ('integer', 'real')
+                AND fdr_threshold >= 0.0
+                AND fdr_threshold <= 1.0
+            )
+        ),
+        fdr_pass INTEGER CHECK (
+            fdr_pass IS NULL OR (typeof(fdr_pass) = 'integer' AND fdr_pass IN (0, 1))
+        ),
+        dev_pass INTEGER CHECK (
+            dev_pass IS NULL OR (typeof(dev_pass) = 'integer' AND dev_pass IN (0, 1))
+        ),
+        oos_pass INTEGER CHECK (
+            oos_pass IS NULL OR (typeof(oos_pass) = 'integer' AND oos_pass IN (0, 1))
+        ),
+        oos_peek_count INTEGER NOT NULL DEFAULT 0 CHECK (
+            typeof(oos_peek_count) = 'integer' AND oos_peek_count >= 0
+        ),
+        verdict TEXT NOT NULL CHECK (
+            typeof(verdict) = 'text'
+            AND verdict IN (
+                'fail_dev', 'pass_dev', 'fail_fdr', 'fail_oos',
+                'insufficient_oos', 'promotable', 'error'
+            )
+        ),
+        report_json TEXT NOT NULL CHECK (typeof(report_json) = 'text'),
+        prev_row_hash TEXT CHECK (prev_row_hash IS NULL OR typeof(prev_row_hash) = 'text'),
+        row_hash TEXT NOT NULL UNIQUE CHECK (
+            typeof(row_hash) = 'text' AND length(row_hash) = 64
+        ),
         CHECK (
             verdict != 'promotable' OR (
-                mode = 'promote_check'
-                AND dev_pass = 1
-                AND fdr_pass = 1
-                AND oos_pass = 1
+                mode IS 'promote_check'
+                AND dev_pass IS 1
+                AND fdr_pass IS 1
+                AND oos_pass IS 1
                 AND p_value IS NOT NULL
                 AND oos_peek_count BETWEEN 1 AND 3
             )
