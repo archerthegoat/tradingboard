@@ -1,4 +1,4 @@
-# TradingBoard 2.0 / v2.3 工程治理与交付准则
+# TradingBoard 2.0 / v2.7 工程治理与交付准则
 
 本文档是 **`AGENTS.md` 与代码风格门控之外，独属于本仓库演进期的工程治理与交付总纲**。它管辖范围边界、模块化分层、PR 序列与分支编号、并发与 Worktree 规则、Gemini 执行与异构盲审政策，以及基于 `tier-map.yaml` 与 `make land` 的风险分层门控。
 
@@ -67,6 +67,8 @@
 
 ## 3. PR 序列注册表、Slice 编号与分支规范
 
+> **公仓干净基线与历史归档说明（v2.7.0）**：公开仓库 `archerthegoat/tradingboard` 自 **`v2.7.0`**（干净单根提交 `726b301`，已完整包含 `V2-00a`～`v2.6.0` 与任务 B `tb` CLI 稳定契约）起步；下表所列 `v2.7.0` 之前的历史分支与 commit SHA 均完整保留在私有归档仓 `archerthegoat/tradingboard-archive` 中。
+
 ### 3.1 命名与切片粒度规则
 
 - **Slice / PR 编号**：v2.0 已合入切片沿用 `V2-<NN>`（含 `V2-00a/b/c/d`、`V2-01`～`V2-03h`）；v2.3 新切片统一采用 `TB-P<X>`（其中 `TB-P0` 拆为可审计的 `TB-P0a` 与 `TB-P0b`）；收尾清理沿用 `V2-99`。
@@ -125,6 +127,17 @@
 | **v2.5-3b** | `feat/v2-5-3b-watchlist-symbol-refresh` | **T1** | `POST /api/watchlist` 仅收个股 409 门禁 + `POST /api/data/refresh/symbols` 单/小批量个股补拉（优先 Massive `/v3/reference/tickers/{sym}` 校验，无 Key 时回退 Yahoo） | `v2.5-3a` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行卡** | **已合入 `main`** |
 | **v2.5-4** | `feat/v2-5-4-valuation-studio-ui` | **T2** | 页 6 升级：Bear–现价–Bull 实时目标价轨道、四 Tab（研究档案/事实/同业对标/情景草稿）、重定价触发器账本、页内观察池增删与研究归档、动量检视「档案 →」直达 | `v2.5-3b` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + `make land` | **已合入 `main`** |
 | **v2.5-5** | `feat/v2-5-5-event-lab-ui` | **T2** | 纯前端事件实验室 `/events`（热键 7）：声明式规则表单、突出独立触发段防过拟合提示的回测记分卡、一键挂出/撤下与总览事件卡跳转 | `v2.5-2` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + `make land` | **已合入 `main`** |
+
+### 3.4 v2.7 阶段 PR 序列注册表（公开仓 `v2.7.0+`）
+
+| Slice ID | 分支名 | Tier | 核心交付与模块范围 | 前置依赖 | 审计与放行门控 | 状态 |
+| --- | --- | :---: | --- | --- | --- | --- |
+| **v2.7.0** | `feat/v2-7-tb-cli-contract` | **T1** | Producer 侧 `tb` CLI 稳定契约（16 命令 `tb.<cmd>/1` + `stable`/`experimental` 分级 + 46 套 `{code, label}` 枚举 + 离线 `tb schema` + golden fixtures + `CONTRACT_CHANGELOG.md`）+ 方案 A2 干净公仓根基线与零 Bypass `main` Ruleset | `v2.6.0` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行** | **已发布 `v2.7.0`** |
+| **v2.7-prd** | `docs/v2-7-prd-three-loops` | **T3（PRD 人工审批）** | 升级 `docs/PRD.md` 至 v2.7（明确开源引擎、单一运行库与 3 条 7×24 闭环隔离边界、动量榜冻结瘦身、UI 减法纪律）并同步 `docs/GOVERNANCE.md` 归档基线与零 Bypass PR 合入流 | `v2.7.0` | `make check` + 4 项 CI 全绿 + 人工审阅合入 | **进行中** |
+| **v2.7-p1a** | `feat/v2-7-p1a-overview-fact-header` | **T1** | 总览 3 行纯事实抬头：`domain/risk` 升级独立轮次 + 相对无条件基准超额（T1），前端移除指令型 `保持保守` 与冲突混色标签（T2） | `v2.7-prd` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + **T1 人工放行** | 待开发 |
+| **v2.7-p1b** | `feat/v2-7-p1b-momentum-strip` | **T2** | 动量榜冻结与瘦身：重构为 ≤6 列周度新进/回调候选发现器，v5 专家参数全部下沉 `tb` CLI（`experimental`） | `v2.7-p1a` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + PR CI 全绿 | 待开发 |
+| **v2.7-p1c** | `feat/v2-7-p1c-valuation-inbox` | **T2** | 估值研究台瘦身为按需关注优先级排序的「研究收件箱」（3 条论点 + 目标价轨道 + 触发器 + 版本差异，原始财务与计算器入抽屉） | `v2.7-p1b` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + PR CI 全绿 | 待开发 |
+| **v2.7-p2** | `feat/v2-7-p2-events-quant-v2` | **T1** | `domain/events.py` 专业量化回测协议 v2（独立轮次、≥5,000 次安慰剂置换、Purge/Embargo Walk-Forward + 封存最终 OOS、全局 BH-FDR、危机剔除与参数平台校验）+ 不可篡改 `event_trials` 账本与 `POST /api/events/trials` | `v2.7-p1c` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行** | 待开发 |
 
 ---
 
@@ -204,9 +217,10 @@
    - `gcp-dev` 等远程代理节点**必须**仅使用以下两种隔离身份之一：
      1. **优先：专用 GitHub App**（`[bot]` 身份、`type: "Bot"`），仅授予最小仓库权限 `contents: write`、`pull_requests: write`、`issues: read`，**严禁授予 `workflows: write` 或 `administration`**（由 GitHub 平台层直接阻断改写 `.github/workflows/**`）；
      2. **备选：独立机器账号**（独立数字 GitHub User ID ≠ Owner ID），仅授予 `Write` 协作者权限，**严禁 `Admin` / `Maintain`**。
-2. **GitHub Repository Ruleset 强制锁定**：
-   - **`main` 保护**：强制经 PR 合入，开启全部 Required Status Checks（`Backend`、`Frontend`、`OpenAPI Contract & Privacy Hygiene`、`Bot & Agent PR Guard`），禁止直推、强推与删除，且专用 GitHub App / 机器账号**绝不加入 Bypass 列表**。
-   - **分支推送锁定（仅允许 `agent/**`）**：通过 Ruleset 限制该专用 GitHub App / 机器账号**仅允许创建与推送 `agent/**` 分支**，禁止向 `main`、`feat/**`、`fix/**` 等非 `agent/**` 分支推送或向人类已创建的 PR 分支注入提交。
+2. **GitHub Repository Ruleset 强制锁定（公仓 `v2.7.0+` 现行生效）**：
+   - **`main` 保护（严格零 Bypass）**：禁止直接 push、force-push 与删除 `main`；强制所有改动（含人类 Owner 与机器人）一律经 PR 并在分支与 `main` 同步后通过全部 4 项 GitHub Actions Required Status Checks（`Backend (Lint, Style & Tests)`、`Frontend (Typecheck, Tests & Build)`、`OpenAPI Contract & Privacy Hygiene`、`Bot & Agent PR Guard`），且仅允许 `--no-ff` Merge Commit（关闭 squash/rebase）；任何 Bot / App / 协作者均**绝不加入 Bypass 列表**。
+   - **分支推送锁定（仅允许 `agent/**`）**：创建专用 GitHub App 后通过 Ruleset 限制该专用 App / 机器账号**仅允许创建与推送 `agent/**` 分支**，禁止向 `main`、`feat/**`、`fix/**` 等非 `agent/**` 分支推送或向人类已创建的 PR 分支注入提交。
+   - **三闭环物理与权限隔离**：外部私有研究闭环——**Loop (b) RD-Agent 量化事件挖掘**与 **Loop (c) 事件驱动估值研究 Worker**——均运行在外部私有研究工作区，对公仓 `archerthegoat/tradingboard` **零 GitHub 写权限**，且严禁部署在公仓 PR 工厂开发节点（如 `gcp-dev`）上。
 3. **Fail-Closed CI 守卫（`scripts/check_bot_pr_guard.py`）**：
    - 守卫默认对**所有 PR 强制生效**（fail-closed）；**仅当**同时显式验证通过以下全部条件时才返回 `SKIPPED`：
      - `head` 分支非空且不以 `agent/` 开头；
