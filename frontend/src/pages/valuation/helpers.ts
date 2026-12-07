@@ -2,6 +2,7 @@ import type {
   BusinessModel,
   CalcMethod,
   DossierSummaryItem,
+  DossierViewResponse,
   HistoryStats,
   MultipleMetricKey,
   ValuationFactsRow,
@@ -37,20 +38,55 @@ export const METHOD_LABELS: Record<CalcMethod, string> = {
   faded_dcf: '衰退 DCF',
 }
 
-export type SortKey =
-  | 'symbol'
-  | 'price'
-  | 'base_target'
-  | 'base_upside_pct'
-  | 'gross_margin_ttm_pct'
-  | 'fcf_yield_pct'
-  | 'rule_of_40'
-  | 'days_to_earnings'
+export type SortKey = 'attention' | 'symbol' | 'price' | 'base_upside_pct' | 'days_to_earnings'
 export type SortDir = 'asc' | 'desc'
-export type ViewMode = 'compact' | 'expert'
-export type PoolScope = 'watch' | 'review' | 'archive'
-export type ReviewReasonFilter = 'all' | 'fired' | 'earnings' | 'drift' | 'overdue'
-export type InspectTab = 'dossier' | 'facts' | 'peers' | 'calc'
+export type PoolScope = 'watch' | 'archive'
+export type InboxFilter = 'all' | 'attention' | BusinessModel
+export type DrawerTab = 'facts' | 'peers' | 'calc'
+
+export type AttentionBadge = {
+  key: string
+  label: string
+  tone: 'red' | 'amber' | 'emerald'
+}
+
+export type AttentionSummary = {
+  score: number
+  needsAttention: boolean
+  badges: AttentionBadge[]
+}
+
+export type ScenarioDiffItem = {
+  caseKey: 'bear' | 'base' | 'bull'
+  label: string
+  prevPrice: number | null
+  currPrice: number | null
+  priceDeltaPct: number | null
+  prevMult: number
+  currMult: number
+  prevUnit: string
+  currUnit: string
+  changed: boolean
+}
+
+export type DossierVersionDiff = {
+  prevVersion: number
+  currVersion: number
+  prevAsOf: string
+  currAsOf: string
+  methodChanged: boolean
+  prevMethod: CalcMethod
+  currMethod: CalcMethod
+  targets: ScenarioDiffItem[]
+  summaryChanged: boolean
+  pillarsAdded: string[]
+  pillarsRemoved: string[]
+  pillarsChanged: string[]
+  triggersAdded: string[]
+  triggersRemoved: string[]
+  triggersChanged: string[]
+  hasAnyChange: boolean
+}
 
 export function defaultMultipleMetricFor(model: BusinessModel): MultipleMetricKey {
   if (model === 'cycle') return 'pb'
@@ -59,75 +95,196 @@ export function defaultMultipleMetricFor(model: BusinessModel): MultipleMetricKe
   return 'pe'
 }
 
-export type ReviewReasonBadge = {
-  key: 'invalidate' | 'fired' | 'earnings' | 'drift' | 'stale' | 'overdue' | 'manual'
-  label: string
-  tone: 'red' | 'amber'
+export function evaluateAttention(
+  row: ValuationFactsRow,
+  dossier: DossierSummaryItem | undefined,
+): AttentionSummary {
+  const badges: AttentionBadge[] = []
+  let maxTier = 0
+  let bonus = 0
+  const mark = (tier: number, subBonus: number, badge: AttentionBadge) => {
+    if (tier > maxTier) maxTier = tier
+    bonus += subBonus
+    badges.push(badge)
+  }
+
+  if (dossier && dossier.status === 'active') {
+    if (dossier.invalidate_fired_count > 0) {
+      mark(80_000, 100 + Math.min(90, dossier.invalidate_fired_count * 10), {
+        key: 'invalidate',
+        label: `失效触发 ×${dossier.invalidate_fired_count}`,
+        tone: 'red',
+      })
+    } else if (dossier.fired_trigger_count > 0) {
+      mark(70_000, 100 + Math.min(90, dossier.fired_trigger_count * 10), {
+        key: 'fired',
+        label: `触发 ×${dossier.fired_trigger_count}`,
+        tone: 'red',
+      })
+    }
+  }
+
+  if (row.days_to_earnings != null && row.days_to_earnings >= 0 && row.days_to_earnings <= 7) {
+    mark(60_000, 50 + (7 - row.days_to_earnings) * 5, {
+      key: 'earnings_7d',
+      label: row.days_to_earnings === 0 ? '今日财报' : `财报 ${row.days_to_earnings}天`,
+      tone: 'red',
+    })
+  }
+
+  if (dossier && dossier.status === 'active') {
+    if (dossier.earnings_since_research) {
+      mark(50_000, 40, { key: 'post_earnings', label: '财报后未复核', tone: 'amber' })
+    }
+
+    if (dossier.range_position_pct != null && dossier.range_position_pct < 0) {
+      mark(40_000, 35, { key: 'below_bear', label: '低于 Bear', tone: 'emerald' })
+    } else if (dossier.range_position_pct != null && dossier.range_position_pct > 100) {
+      mark(40_000, 35, { key: 'above_bull', label: '高于 Bull', tone: 'red' })
+    }
+
+    if (dossier.price_drifted) {
+      const driftTxt = dossier.price_drift_pct != null ? ` ${fmtSignedPct(dossier.price_drift_pct, 0)}` : ''
+      mark(30_000, 30, { key: 'drift', label: `漂移${driftTxt}`, tone: 'amber' })
+    }
+
+    if (dossier.freshness_state === 'stale') {
+      mark(20_000, 25, { key: 'stale', label: '已过期 (>180d)', tone: 'red' })
+    } else if (dossier.review_overdue) {
+      mark(20_000, 20, { key: 'overdue', label: '超复核期', tone: 'amber' })
+    }
+
+    if (dossier.manual_review_due_count > 0) {
+      mark(20_000, 15, {
+        key: 'manual',
+        label: `人工复核 ×${dossier.manual_review_due_count}`,
+        tone: 'amber',
+      })
+    }
+  }
+
+  if (row.peak_low_pe_trap) {
+    mark(10_000, 15, { key: 'trap', label: '高峰低PE陷阱', tone: 'red' })
+  } else if (row.quality_4q.cfo_quality_warning || row.quality_4q.ar_outpacing_revenue_warning) {
+    mark(10_000, 10, { key: 'quality', label: '财报质检', tone: 'amber' })
+  }
+
+  const needsAttention = badges.length > 0
+  const score = needsAttention ? maxTier + bonus : dossier && dossier.status === 'active' ? 10 : 0
+
+  return { score, needsAttention, badges }
 }
 
-export function isDossierReviewNeeded(ds: DossierSummaryItem): boolean {
-  if (ds.status !== 'active') return false
-  return (
-    ds.fired_trigger_count > 0 ||
-    ds.freshness_state === 'review_due' ||
-    ds.freshness_state === 'stale' ||
-    ds.manual_review_due_count > 0 ||
-    ds.earnings_since_research ||
-    ds.price_drifted ||
-    ds.review_overdue
-  )
-}
+export function diffDossierVersions(
+  prev: DossierViewResponse,
+  curr: DossierViewResponse,
+): DossierVersionDiff {
+  const prevD = prev.dossier
+  const currD = curr.dossier
+  const prevUnit = prevD.valuation.method === 'faded_dcf' ? '%' : 'x'
+  const currUnit = currD.valuation.method === 'faded_dcf' ? '%' : 'x'
+  const methodChanged = prevD.valuation.method !== currD.valuation.method
 
-export function dossierReviewReasons(ds: DossierSummaryItem): ReviewReasonBadge[] {
-  const out: ReviewReasonBadge[] = []
-  if (ds.invalidate_fired_count > 0) {
-    out.push({ key: 'invalidate', label: `失效触发 ×${ds.invalidate_fired_count}`, tone: 'red' })
-  } else if (ds.fired_trigger_count > 0) {
-    out.push({ key: 'fired', label: `重定价触发 ×${ds.fired_trigger_count}`, tone: 'red' })
-  }
-  if (ds.earnings_since_research) {
-    out.push({ key: 'earnings', label: '财报后未复核', tone: 'amber' })
-  }
-  if (ds.price_drifted) {
-    const driftTxt = ds.price_drift_pct != null ? ` ${fmtSignedPct(ds.price_drift_pct, 1)}` : ''
-    out.push({ key: 'drift', label: `价格漂移${driftTxt}`, tone: 'amber' })
-  }
-  if (ds.freshness_state === 'stale') {
-    out.push({ key: 'stale', label: '已过期 (>180d)', tone: 'red' })
-  } else if (ds.review_overdue) {
-    out.push({ key: 'overdue', label: '超复核截止日', tone: 'amber' })
-  }
-  if (ds.manual_review_due_count > 0) {
-    out.push({ key: 'manual', label: `人工触发到期 ×${ds.manual_review_due_count}`, tone: 'amber' })
-  }
-  return out
-}
+  const cases: { key: 'bear' | 'base' | 'bull'; label: string }[] = [
+    { key: 'bear', label: 'Bear' },
+    { key: 'base', label: 'Base' },
+    { key: 'bull', label: 'Bull' },
+  ]
 
-export function matchesReviewReasonFilter(ds: DossierSummaryItem, filter: ReviewReasonFilter): boolean {
-  if (!isDossierReviewNeeded(ds)) return false
-  if (filter === 'all') return true
-  if (filter === 'fired') return ds.fired_trigger_count > 0
-  if (filter === 'earnings') return ds.earnings_since_research
-  if (filter === 'drift') return ds.price_drifted
-  return ds.review_overdue || ds.freshness_state === 'stale' || ds.manual_review_due_count > 0
-}
+  const targets: ScenarioDiffItem[] = cases.map(({ key, label }) => {
+    const prevPrice = prev.live.targets[key].target_price
+    const currPrice = curr.live.targets[key].target_price
+    const priceDeltaPct =
+      prevPrice != null && currPrice != null && prevPrice > 0
+        ? ((currPrice - prevPrice) / prevPrice) * 100
+        : null
+    const prevMult = prevD.valuation.scenarios[key].multiple
+    const currMult = currD.valuation.scenarios[key].multiple
+    const priceDiff =
+      prevPrice != null && currPrice != null
+        ? Math.abs(currPrice - prevPrice) > 1e-4
+        : prevPrice !== currPrice
+    const multDiff = Math.abs(currMult - prevMult) > 1e-4 || prevUnit !== currUnit
+    return {
+      caseKey: key,
+      label,
+      prevPrice,
+      currPrice,
+      priceDeltaPct,
+      prevMult,
+      currMult,
+      prevUnit,
+      currUnit,
+      changed: priceDiff || multDiff,
+    }
+  })
 
-function reviewPriorityScore(ds: DossierSummaryItem): number {
-  let score = 0
-  if (ds.invalidate_fired_count > 0) score += 1000
-  if (ds.fired_trigger_count > 0) score += 400 + ds.fired_trigger_count * 10
-  if (ds.earnings_since_research) score += 200
-  if (ds.price_drifted) score += 100
-  if (ds.freshness_state === 'stale') score += 60
-  if (ds.review_overdue) score += 40
-  if (ds.manual_review_due_count > 0) score += 20
-  return score
-}
+  const summaryChanged = prevD.thesis.summary.trim() !== currD.thesis.summary.trim()
 
-export function compareReviewQueue(a: DossierSummaryItem, b: DossierSummaryItem): number {
-  const diff = reviewPriorityScore(b) - reviewPriorityScore(a)
-  if (diff !== 0) return diff
-  return a.symbol.localeCompare(b.symbol)
+  const prevPillars = new Map(prevD.thesis.pillars.map((p) => [p.id, p]))
+  const currPillars = new Map(currD.thesis.pillars.map((p) => [p.id, p]))
+  const pillarsAdded: string[] = []
+  const pillarsRemoved: string[] = []
+  const pillarsChanged: string[] = []
+  for (const [id, p] of currPillars) {
+    const old = prevPillars.get(id)
+    if (!old) pillarsAdded.push(`${id} ${p.title}`)
+    else if (old.title !== p.title || old.detail !== p.detail) pillarsChanged.push(`${id} ${p.title}`)
+  }
+  for (const [id, p] of prevPillars) {
+    if (!currPillars.has(id)) pillarsRemoved.push(`${id} ${p.title}`)
+  }
+
+  const prevTriggers = new Map(prevD.triggers.map((t) => [t.id, t]))
+  const currTriggers = new Map(currD.triggers.map((t) => [t.id, t]))
+  const triggersAdded: string[] = []
+  const triggersRemoved: string[] = []
+  const triggersChanged: string[] = []
+  for (const [id, t] of currTriggers) {
+    const old = prevTriggers.get(id)
+    if (!old) {
+      triggersAdded.push(`${id} ${t.label}`)
+    } else if (
+      old.label !== t.label ||
+      old.effect !== t.effect ||
+      JSON.stringify(old.check) !== JSON.stringify(t.check)
+    ) {
+      triggersChanged.push(`${id} ${t.label}`)
+    }
+  }
+  for (const [id, t] of prevTriggers) {
+    if (!currTriggers.has(id)) triggersRemoved.push(`${id} ${t.label}`)
+  }
+
+  const hasAnyChange =
+    methodChanged ||
+    summaryChanged ||
+    targets.some((t) => t.changed) ||
+    pillarsAdded.length > 0 ||
+    pillarsRemoved.length > 0 ||
+    pillarsChanged.length > 0 ||
+    triggersAdded.length > 0 ||
+    triggersRemoved.length > 0 ||
+    triggersChanged.length > 0
+
+  return {
+    prevVersion: prevD.version,
+    currVersion: currD.version,
+    prevAsOf: prevD.research_as_of,
+    currAsOf: currD.research_as_of,
+    methodChanged,
+    prevMethod: prevD.valuation.method,
+    currMethod: currD.valuation.method,
+    targets,
+    summaryChanged,
+    pillarsAdded,
+    pillarsRemoved,
+    pillarsChanged,
+    triggersAdded,
+    triggersRemoved,
+    triggersChanged,
+    hasAnyChange,
+  }
 }
 
 export function fmtMult(v: number | null | undefined, digits = 1): string {
@@ -210,14 +367,20 @@ export function compareRows(
   dir: SortDir,
   dossiersBySymbol?: Map<string, DossierSummaryItem>,
 ): number {
+  if (key === 'attention') {
+    const sa = evaluateAttention(a, dossiersBySymbol?.get(a.symbol)).score
+    const sb = evaluateAttention(b, dossiersBySymbol?.get(b.symbol)).score
+    const diff = dir === 'desc' ? sb - sa : sa - sb
+    return diff !== 0 ? diff : a.symbol.localeCompare(b.symbol)
+  }
   if (key === 'symbol') {
     return dir === 'asc' ? a.symbol.localeCompare(b.symbol) : b.symbol.localeCompare(a.symbol)
   }
   let av: number | null | undefined
   let bv: number | null | undefined
-  if (key === 'base_target' || key === 'base_upside_pct') {
-    av = dossiersBySymbol?.get(a.symbol)?.[key]
-    bv = dossiersBySymbol?.get(b.symbol)?.[key]
+  if (key === 'base_upside_pct') {
+    av = dossiersBySymbol?.get(a.symbol)?.base_upside_pct
+    bv = dossiersBySymbol?.get(b.symbol)?.base_upside_pct
   } else {
     av = a[key]
     bv = b[key]

@@ -14,6 +14,7 @@ import type {
   ValuationScreen,
 } from '@/api/queries'
 import App from '@/App'
+import { diffDossierVersions, evaluateAttention } from './helpers'
 
 const chartSetDataSpy = vi.fn()
 const chartPriceLineSpy = vi.fn(() => ({}))
@@ -382,6 +383,7 @@ function stub(
     failSymbol?: string
     dossiers?: DossierListResponse
     dossierViews?: Record<string, DossierViewResponse>
+    dossierVersionViews?: Record<string, DossierViewResponse>
     histories?: Record<string, ValuationMultipleHistoryResponse>
     onAddWatchlist?: (sym: string) => { status: number; body: unknown }
     onRefreshSymbols?: (syms: string[]) => SymbolRefreshResponse
@@ -425,6 +427,11 @@ function stub(
         const parts = url.pathname.split('/')
         const sym = parts[4] ?? ''
         if (parts[5] === 'versions') {
+          if (parts[6]) {
+            const verView = opts?.dossierVersionViews?.[`${sym}:v${parts[6]}`]
+            if (!verView) return json({ detail: 'not found' }, 404)
+            return json(verView)
+          }
           const view = opts?.dossierViews?.[sym]
           if (!view) return json({ detail: 'not found' }, 404)
           return json({
@@ -520,39 +527,75 @@ function renderAt(path: string) {
   )
 }
 
-test('A11: starts in pure Compare mode with zero fake selection, shows unofficial chips, enters Inspect mode on click, and exits on Esc', async () => {
+test('A11: starts in 7-column attention-sorted Inbox with single toggle, enters Inspect + Secondary Drawer, and layers Esc cleanly', async () => {
   renderAt('/valuation')
-  const tableRegion = await screen.findByRole('region', { name: '观察池横向对比' })
+  const tableRegion = await screen.findByRole('region', { name: '观察池研究收件箱' })
+  const header = screen.getByRole('region', { name: '估值研究收件箱' })
   expect(screen.getByRole('link', { name: '估值研究台' })).toBeInTheDocument()
-  expect(screen.getByRole('region', { name: '顶部概览' })).toHaveTextContent('US10Y 4.30%')
+  expect(header).toHaveTextContent('截至 2026-11-30')
+  expect(header).toHaveTextContent('观察 2 只')
+  expect(header).toHaveTextContent('需关注 1 只')
+  // Single primary toggle (观察池 / 研究归档); zero legacy 精简/专家 toggle or 商业模式 pill group.
+  const scopeGroup = within(header).getByRole('group', { name: '视图范围' })
+  expect(within(scopeGroup).getByRole('button', { name: /观察池 \(2\)/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(scopeGroup).getByRole('button', { name: /研究归档 \(0\)/ })).toHaveAttribute('aria-pressed', 'false')
+  expect(header).not.toHaveTextContent('专家')
+  expect(header).not.toHaveTextContent('精简')
+  expect(screen.queryByRole('group', { name: '表格密度' })).toBeNull()
+  expect(screen.queryByRole('group', { name: '商业模式筛选' })).toBeNull()
+
   // Honest zero fake selection initially: detail workspace is NOT mounted without ?symbol=.
   expect(screen.queryByRole('region', { name: '单票估值详情' })).toBeNull()
-  expect(within(tableRegion).getByText('非官方')).toBeInTheDocument()
 
-  // STOCK_GROWTH row: EPS upward revision (30d & 90d) + earnings blackout
-  const growthRow = within(within(tableRegion).getByRole('row', { name: /STOCK_GROWTH/ }))
-  expect(growthRow.getByText(/30d 上修\(\+5\.3%\)/)).toBeInTheDocument()
-  expect(growthRow.getByText(/90d 上修\(\+11\.1%\)/)).toBeInTheDocument()
-  expect(growthRow.getByText(/黑窗 8天/)).toBeInTheDocument()
+  // Strictly 7 columns in the Watchlist Inbox table.
+  const headers = within(tableRegion).getAllByRole('columnheader')
+  expect(headers).toHaveLength(7)
+  expect(headers.map((h) => h.textContent?.trim())).toEqual([
+    '标的',
+    '需关注↓',
+    '现价',
+    '核心倍数',
+    '目标价轨道',
+    '财报日',
+    '版本 / 复核',
+  ])
 
-  // STOCK_CYCLE row: red Peak Low-PE Trap badge
-  const cycleRow = within(within(tableRegion).getByRole('row', { name: /STOCK_CYCLE/ }))
-  expect(cycleRow.getByText('高峰低 PE 陷阱')).toBeInTheDocument()
+  // STOCK_CYCLE has peak_low_pe_trap (score 90) so it sorts AHEAD of STOCK_GROWTH (no dossier, 8d earnings -> score 0).
+  const bodyRows = within(tableRegion).getAllByRole('row').slice(1)
+  expect(bodyRows).toHaveLength(2)
+  expect(bodyRows[0]).toHaveTextContent('STOCK_CYCLE')
+  expect(bodyRows[0]).toHaveTextContent('高峰低PE陷阱')
+  expect(bodyRows[1]).toHaveTextContent('STOCK_GROWTH')
+  expect(bodyRows[1]).toHaveTextContent('黑窗 8天')
 
-  // Selecting STOCK_CYCLE enters Inspect mode (solid Facts + dashed Scenario) and writes ?symbol=STOCK_CYCLE.
-  await userEvent.click(within(tableRegion).getByRole('row', { name: /STOCK_CYCLE/ }))
+  // Clicking STOCK_CYCLE opens focused detail view (clean open-source empty-dossier prompt, zero downstream project name).
+  await userEvent.click(bodyRows[0]!)
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
   expect(screen.getByTestId('location')).toHaveTextContent('/valuation?symbol=STOCK_CYCLE')
-  expect(within(detail).getByRole('alert')).toHaveTextContent(/高峰低 PE 陷阱警示/)
-  expect(within(detail).getByText('EPS 修正说明：暂无历史一致预期快照')).toBeInTheDocument()
-  expect(within(detail).getByText('事实 · 财报截至 2026-09-30')).toBeInTheDocument()
-  expect(within(detail).getByText('你的假设·不入库')).toBeInTheDocument()
-  expect(within(detail).getByRole('columnheader', { name: '净利润' })).toBeInTheDocument()
-  expect(within(detail).getByText('2026-09-30 Q3')).toBeInTheDocument()
-  expect(within(detail).getByText('$5.20B')).toBeInTheDocument()
-  expect(within(detail).getByText('1.12x')).toBeInTheDocument()
+  expect(detail).toHaveTextContent('STOCK_CYCLE 尚无已发布研究档案')
+  expect(detail).not.toHaveTextContent('trading-assistant')
 
-  // Pressing Esc exits Inspect mode cleanly back to full-width Compare mode.
+  // Open secondary Research Drawer via button -> displays full financial facts & 4Q quality table.
+  await userEvent.click(within(detail).getByRole('button', { name: '查看财务事实与 5Y 倍数带' }))
+  const drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  expect(screen.getByTestId('location')).toHaveTextContent('drawer=facts')
+  expect(within(drawer).getByRole('alert')).toHaveTextContent(/高峰低 PE 陷阱警示/)
+  expect(within(drawer).getByText('EPS 修正说明：暂无历史一致预期快照')).toBeInTheDocument()
+  expect(within(drawer).getByText('事实 · 财报截至 2026-09-30')).toBeInTheDocument()
+  expect(within(drawer).getByRole('columnheader', { name: '净利润' })).toBeInTheDocument()
+  expect(within(drawer).getByText('2026-09-30 Q3')).toBeInTheDocument()
+  expect(within(drawer).getByText('$5.20B')).toBeInTheDocument()
+  expect(within(drawer).getByText('1.12x')).toBeInTheDocument()
+
+  // First Esc closes ONLY the secondary drawer, keeping STOCK_CYCLE selected.
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog', { name: '财务事实与情景抽屉' })).toBeNull()
+    expect(screen.getByRole('region', { name: '单票估值详情' })).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('/valuation?symbol=STOCK_CYCLE')
+  })
+
+  // Second Esc exits Inspect mode cleanly back to full-width Inbox.
   await userEvent.keyboard('{Escape}')
   await waitFor(() => {
     expect(screen.queryByRole('region', { name: '单票估值详情' })).toBeNull()
@@ -560,14 +603,13 @@ test('A11: starts in pure Compare mode with zero fake selection, shows unofficia
   })
 })
 
-test('supports stateless model override URL sync, calculator reset on method switch, faded_dcf WACC, and validation', async () => {
-  renderAt('/valuation')
-  const tableRegion = await screen.findByRole('region', { name: '观察池横向对比' })
+test('supports stateless model override URL sync, calculator reset on method switch, faded_dcf WACC, and validation inside drawer', async () => {
+  renderAt('/valuation?symbol=STOCK_GROWTH&drawer=calc')
 
-  await userEvent.click(within(tableRegion).getByRole('row', { name: /STOCK_GROWTH/ }))
-
-  // Submit stateless scenario calc on STOCK_GROWTH
-  const calcPanel = screen.getByRole('region', { name: '无状态情景计算器' })
+  // Submit stateless scenario calc on STOCK_GROWTH inside secondary drawer
+  const drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  const calcPanel = within(drawer).getByRole('region', { name: '无状态情景计算器' })
+  expect(within(calcPanel).getByText('你的假设·不入库')).toBeInTheDocument()
   await userEvent.click(within(calcPanel).getByRole('button', { name: '计算情景区间' }))
   const scenarioCards = await within(calcPanel).findByRole('group', { name: '情景目标价' })
   expect(within(scenarioCards).getByText('138.00')).toBeInTheDocument()
@@ -594,78 +636,92 @@ test('supports stateless model override URL sync, calculator reset on method swi
   expect(within(calcPanel).getByRole('alert')).toHaveTextContent(/悲观 ≤ 基准 ≤ 乐观/)
   expect(requests.filter((r) => r.method === 'POST').length).toBe(postCountBefore)
 
-  // Switch model lens statelessly -> writes models=STOCK_GROWTH:cycle in URL and sends model_overrides=STOCK_GROWTH=cycle
-  const switchGroup = screen.getByRole('group', { name: '切换估值视角' })
+  // Switch drawer to 财务事实 and toggle stateless model override -> syncs models=STOCK_GROWTH:cycle
+  await userEvent.click(within(drawer).getByRole('button', { name: '财务事实' }))
+  const switchGroup = await within(drawer).findByRole('group', { name: '切换估值视角' })
   await userEvent.click(within(switchGroup).getByRole('button', { name: '周期' }))
   expect(screen.getByTestId('location')).toHaveTextContent('models=STOCK_GROWTH%3Acycle')
   expect(requests.some((r) => r.url.searchParams.get('model_overrides') === 'STOCK_GROWTH=cycle')).toBe(true)
-  expect(await screen.findByText(/当前已临时切换为 强周期/)).toBeInTheDocument()
+  expect(await within(drawer).findByText(/当前已临时切换为 强周期/)).toBeInTheDocument()
 
   // Switching back to suggested model clears override state cleanly
-  await userEvent.click(within(screen.getByRole('group', { name: '切换估值视角' })).getByRole('button', { name: '成长' }))
-  expect(await within(screen.getByRole('group', { name: '切换估值视角' })).findByRole('button', { name: '成长', pressed: true })).toBeInTheDocument()
-  expect(screen.queryByText(/当前已临时切换为/)).toBeNull()
+  await userEvent.click(within(within(drawer).getByRole('group', { name: '切换估值视角' })).getByRole('button', { name: '成长' }))
+  expect(
+    await within(within(drawer).getByRole('group', { name: '切换估值视角' })).findByRole('button', {
+      name: '成长',
+      pressed: true,
+    }),
+  ).toBeInTheDocument()
+  expect(within(drawer).queryByText(/当前已临时切换为/)).toBeNull()
 })
 
-test('renders saas_capex and new lenses honestly and labels estimates unavailable when disabled', async () => {
+test('renders saas_capex and new lenses honestly in facts drawer', async () => {
   stub({
     ...screenPayload,
     rows: [saasRow, newMissingCashRow, newBurningRow, newCashPositiveRow],
   })
-  renderAt('/valuation')
-  const tableRegion = await screen.findByRole('region', { name: '观察池横向对比' })
+  renderAt('/valuation?symbol=STOCK_NEW_BURN&drawer=facts')
 
   // 1. STOCK_NEW_BURN: cash-burning -> displays 14 个月
-  await userEvent.click(within(tableRegion).getByRole('row', { name: /STOCK_NEW_BURN/ }))
-  let detail = screen.getByRole('region', { name: '单票估值详情' })
-  expect(within(detail).getByText('14 个月')).toBeInTheDocument()
+  let drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  expect(within(drawer).getByText('14 个月')).toBeInTheDocument()
+
+  // Close drawer and switch via sidebar for STOCK_NEW_NODATA, STOCK_NEW_POS, STOCK_SAAS
+  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
+  const sideList = screen.getByRole('region', { name: '收件箱侧栏' })
 
   // 2. STOCK_NEW_NODATA: missing FCF/cash -> MUST display '—', NEVER '无烧钱压力', and negative net income '-$1.50B'
-  const sideList = screen.getByRole('region', { name: '观察池横向对比' })
-  await userEvent.click(within(sideList).getByRole('row', { name: /STOCK_NEW_NODATA/ }))
-  detail = screen.getByRole('region', { name: '单票估值详情' })
-  expect(within(detail).queryByText('无烧钱压力')).toBeNull()
-  expect(within(detail).getByText('缺少现金或近 4 季现金流，暂无法测算跑道')).toBeInTheDocument()
-  expect(within(detail).getByText('-$1.50B')).toBeInTheDocument()
+  await userEvent.click(within(sideList).getByText('STOCK_NEW_NODATA'))
+  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
+  drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  expect(within(drawer).queryByText('无烧钱压力')).toBeNull()
+  expect(within(drawer).getByText('缺少现金或近 4 季现金流，暂无法测算跑道')).toBeInTheDocument()
+  expect(within(drawer).getByText('-$1.50B')).toBeInTheDocument()
 
   // 3. STOCK_NEW_POS: positive FCF -> displays '无烧钱压力'
-  await userEvent.click(within(sideList).getByRole('row', { name: /STOCK_NEW_POS/ }))
-  detail = screen.getByRole('region', { name: '单票估值详情' })
-  expect(within(detail).getByText('无烧钱压力')).toBeInTheDocument()
+  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
+  await userEvent.click(within(sideList).getByText('STOCK_NEW_POS'))
+  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
+  drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  expect(within(drawer).getByText('无烧钱压力')).toBeInTheDocument()
 
   // 4. STOCK_SAAS: saas_capex lens metrics
-  await userEvent.click(within(sideList).getByRole('row', { name: /STOCK_SAAS/ }))
-  detail = screen.getByRole('region', { name: '单票估值详情' })
-  expect(within(detail).getByText('EV / NTM Sales')).toBeInTheDocument()
-  expect(within(detail).getByText('9.50x')).toBeInTheDocument()
-  expect(within(detail).getByText('47.5')).toBeInTheDocument()
+  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
+  await userEvent.click(within(sideList).getByText('STOCK_SAAS'))
+  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
+  drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  expect(within(drawer).getByText('EV / NTM Sales')).toBeInTheDocument()
+  expect(within(drawer).getByText('9.50x')).toBeInTheDocument()
+  expect(within(drawer).getByText('47.5')).toBeInTheDocument()
 })
 
-test('supports URL ad-hoc symbols, model filtering, backend calc 422 error display, and ad-hoc query error recovery', async () => {
+test('supports URL ad-hoc symbols, dropdown model filtering, backend calc 422 error display, and ad-hoc query error recovery', async () => {
   stub(screenPayload, {
     calcError: { status: 422, detail: '标的缺少正前瞻 EPS，无法使用前瞻 PE 计算' },
     failSymbol: 'BAD_SYM',
   })
   renderAt('/valuation?symbols=STOCK_GROWTH,STOCK_CYCLE')
-  const tableRegion = await screen.findByRole('region', { name: '观察池横向对比' })
+  const tableRegion = await screen.findByRole('region', { name: '观察池研究收件箱' })
   expect(requests.some((r) => r.url.searchParams.get('symbols') === 'STOCK_GROWTH,STOCK_CYCLE')).toBe(true)
 
-  // Click STOCK_GROWTH to enter Inspect mode and trigger backend 422 calc error
+  // Click STOCK_GROWTH -> open calculator drawer -> trigger backend 422 calc error
   await userEvent.click(within(tableRegion).getByRole('row', { name: /STOCK_GROWTH/ }))
-  const calcPanel = screen.getByRole('region', { name: '无状态情景计算器' })
+  await userEvent.click(screen.getByRole('button', { name: '打开无状态情景计算器' }))
+  const calcPanel = await screen.findByRole('region', { name: '无状态情景计算器' })
   await userEvent.click(within(calcPanel).getByRole('button', { name: '计算情景区间' }))
   expect(await within(calcPanel).findByRole('alert')).toHaveTextContent(/标的缺少正前瞻 EPS/)
   await userEvent.keyboard('{Escape}')
+  await userEvent.keyboard('{Escape}')
 
-  // Model filter & empty bucket
-  const filterGroup = screen.getByRole('group', { name: '商业模式筛选' })
-  await userEvent.click(within(filterGroup).getByRole('button', { name: /周期 \(1\)/ }))
-  const compareTable = screen.getByRole('region', { name: '观察池横向对比' })
-  expect(within(compareTable).queryByRole('row', { name: /STOCK_GROWTH/ })).toBeNull()
-  expect(within(compareTable).getByRole('row', { name: /STOCK_CYCLE/ })).toBeInTheDocument()
+  // Dropdown model filter & empty bucket
+  const filterSelect = screen.getByLabelText('关注与模式筛选')
+  await userEvent.selectOptions(filterSelect, 'cycle')
+  const inboxTable = screen.getByRole('region', { name: '观察池研究收件箱' })
+  expect(within(inboxTable).queryByRole('row', { name: /STOCK_GROWTH/ })).toBeNull()
+  expect(within(inboxTable).getByRole('row', { name: /STOCK_CYCLE/ })).toBeInTheDocument()
 
-  await userEvent.click(within(filterGroup).getByRole('button', { name: /SaaS\/CapEx \(0\)/ }))
-  expect(within(compareTable).getByText('当前筛选条件下无标的')).toBeInTheDocument()
+  await userEvent.selectOptions(filterSelect, 'saas_capex')
+  expect(within(inboxTable).getByText('当前筛选条件下无标的')).toBeInTheDocument()
 
   // Failing ad-hoc symbol query keeps controls mounted & offers recovery button
   const input = screen.getByRole('textbox', { name: '临时观察代码' })
@@ -676,17 +732,10 @@ test('supports URL ad-hoc symbols, model filtering, backend calc 422 error displ
   expect(screen.getByRole('textbox', { name: '临时观察代码' })).toBeInTheDocument()
 
   await userEvent.click(screen.getByRole('button', { name: '清除临时参数并重试' }))
-  expect(await screen.findByRole('region', { name: '观察池横向对比' })).toBeInTheDocument()
+  expect(await screen.findByRole('region', { name: '观察池研究收件箱' })).toBeInTheDocument()
 })
 
-test('shows single unavailable estimates header when no row has forward estimates', async () => {
-  stub({ ...screenPayload, rows: [newMissingCashRow] })
-  renderAt('/valuation')
-  const tableRegion = await screen.findByRole('region', { name: '观察池横向对比' })
-  expect(within(tableRegion).getByText('不可用（未启用非官方源）')).toBeInTheDocument()
-})
-
-test('displays SEC facts_source chip and consistent 非官方 badges across valuation lenses', async () => {
+test('displays SEC facts_source chip and consistent 非官方 badges across valuation lenses in drawer', async () => {
   const secGrowth = makeRow('NVDA', {
     facts_source: '10-Q · filed 2026-10-30 · SEC',
     estimates_source: null,
@@ -714,26 +763,32 @@ test('displays SEC facts_source chip and consistent 非官方 badges across valu
     estimates_source: null,
   })
   stub({ ...screenPayload, rows: [secGrowth, secCycle, secSaas, secNew] })
-  renderAt('/valuation?symbol=NVDA')
+  renderAt('/valuation?symbol=NVDA&drawer=facts')
 
-  let detail = await screen.findByRole('region', { name: '单票估值详情' })
-  expect(within(detail).getByText('10-Q · filed 2026-10-30 · SEC')).toBeInTheDocument()
-  expect(within(detail).getByText(/未启用非官方预期/)).toBeInTheDocument()
-  expect(within(detail).getAllByText('非官方').length).toBeGreaterThanOrEqual(2)
+  let drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  expect(within(drawer).getByText('10-Q · filed 2026-10-30 · SEC')).toBeInTheDocument()
+  expect(within(drawer).getByText(/未启用非官方预期/)).toBeInTheDocument()
+  expect(within(drawer).getAllByText('非官方').length).toBeGreaterThanOrEqual(2)
 
-  const sideList = screen.getByRole('region', { name: '观察池横向对比' })
-  await userEvent.click(within(sideList).getByRole('row', { name: /MU/ }))
-  detail = screen.getByRole('region', { name: '单票估值详情' })
-  expect(within(detail).getByText('10-K · filed 2026-10-15 · SEC')).toBeInTheDocument()
-  expect(within(detail).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
+  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
+  const sideList = screen.getByRole('region', { name: '收件箱侧栏' })
+  await userEvent.click(within(sideList).getByText('MU'))
+  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
+  drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  expect(within(drawer).getByText('10-K · filed 2026-10-15 · SEC')).toBeInTheDocument()
+  expect(within(drawer).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
 
-  await userEvent.click(within(sideList).getByRole('row', { name: /NOW/ }))
-  detail = screen.getByRole('region', { name: '单票估值详情' })
-  expect(within(detail).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
+  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
+  await userEvent.click(within(sideList).getByText('NOW'))
+  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
+  drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  expect(within(drawer).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
 
-  await userEvent.click(within(sideList).getByRole('row', { name: /CRWV/ }))
-  detail = screen.getByRole('region', { name: '单票估值详情' })
-  expect(within(detail).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
+  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
+  await userEvent.click(within(sideList).getByText('CRWV'))
+  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
+  drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  expect(within(drawer).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
 })
 
 function makeDossierSummary(symbol: string, overrides: Partial<DossierSummaryItem> = {}): DossierSummaryItem {
@@ -742,7 +797,7 @@ function makeDossierSummary(symbol: string, overrides: Partial<DossierSummaryIte
     version: 3,
     status: 'active',
     title: `${symbol} 合成深度研究`,
-    source_label: 'trading-assistant',
+    source_label: 'research-worker',
     business_model: 'growth',
     method: 'forward_pe',
     research_as_of: '2026-11-20',
@@ -775,7 +830,7 @@ function makeDossierView(symbol: string): DossierViewResponse {
       schema_version: 'dossier/1',
       symbol,
       title: `${symbol} 合成深度研究`,
-      source_label: 'trading-assistant',
+      source_label: 'research-worker',
       research_as_of: '2026-11-20',
       review_by: '2027-02-15',
       business_model: 'growth',
@@ -909,7 +964,7 @@ function makeDossierView(symbol: string): DossierViewResponse {
   }
 }
 
-test('v2.5-4: renders dossier targets/gauge/triggers in Compact & Expert views, 4 tabs, peers add, and calc load/copy', async () => {
+test('v2.7-p1c: renders 3-bullet thesis, fired-first triggers, v2->v3 version diff, archive 7-col view, and drawer peers/calc', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
 
@@ -927,70 +982,94 @@ test('v2.5-4: renders dossier targets/gauge/triggers in Compact & Expert views, 
     range_position_pct: null,
   })
 
+  const v3View = makeDossierView('STOCK_GROWTH')
+  v3View.dossier.thesis.pillars = [
+    { id: 'P1', title: '护城河扩展', detail: '生态粘性提升。', evidence: ['E1'] },
+    { id: 'P2', title: '利润率爬坡', detail: '规模效应释放。', evidence: ['E1'] },
+    { id: 'P3', title: '现金流强劲', detail: 'FCF 转化率超 100%。', evidence: ['E1'] },
+    { id: 'P4', title: '海外拓展', detail: '第四条支柱折叠收起。', evidence: ['E1'] },
+  ]
+  const v2View = makeDossierView('STOCK_GROWTH')
+  v2View.dossier.version = 2
+  v2View.dossier.research_as_of = '2026-09-10'
+  v2View.dossier.thesis.summary = '旧版主论点摘要。'
+  v2View.dossier.thesis.pillars = [
+    { id: 'P1', title: '护城河扩展', detail: '旧版护城河描述。', evidence: ['E1'] },
+    { id: 'P0', title: '旧支柱已撤除', detail: '不再适用。', evidence: ['E1'] },
+  ]
+  v2View.dossier.valuation.scenarios.base.multiple = 19
+  v2View.live.targets.base.target_price = 133.0
+
   stub(screenPayload, {
     dossiers: {
       dossier_version: 'v1.0',
       as_of: '2026-11-30',
       items: [growthSummary, archivedSummary],
     },
-    dossierViews: { STOCK_GROWTH: makeDossierView('STOCK_GROWTH') },
+    dossierViews: { STOCK_GROWTH: v3View },
+    dossierVersionViews: { 'STOCK_GROWTH:v2': v2View },
   })
 
   renderAt('/valuation')
-  const compareRegion = await screen.findByRole('region', { name: '观察池横向对比' })
+  const inboxRegion = await screen.findByRole('region', { name: '观察池研究收件箱' })
+  expect(within(inboxRegion).getAllByRole('columnheader')).toHaveLength(7)
 
-  // Compact default table has 11 columns (th === td parity) & hides 毛利率/FCF Yield/Rule 40.
-  expect(within(compareRegion).getAllByRole('columnheader')).toHaveLength(11)
-  expect(within(compareRegion).queryByRole('columnheader', { name: '毛利率' })).toBeNull()
-  const growthRow = within(within(compareRegion).getByRole('row', { name: /STOCK_GROWTH/ }))
-  expect(growthRow.getByText('147.00')).toBeInTheDocument()
-  expect(growthRow.getByText('+22.5%')).toBeInTheDocument()
-  expect(growthRow.getByText(/●1 失效/)).toBeInTheDocument()
-  expect(growthRow.getByText('待复核')).toBeInTheDocument()
+  // STOCK_GROWTH has invalidate trigger fired (score >= 1000) so it ranks #1 ahead of STOCK_CYCLE!
+  const bodyRows = within(inboxRegion).getAllByRole('row').slice(1)
+  expect(bodyRows[0]).toHaveTextContent('STOCK_GROWTH')
+  expect(bodyRows[0]).toHaveTextContent('失效触发 ×1')
+  expect(bodyRows[0]).toHaveTextContent('147.00')
+  expect(bodyRows[0]).toHaveTextContent('+22.5%')
+  expect(bodyRows[0]).toHaveTextContent('v3')
+  expect(bodyRows[1]).toHaveTextContent('STOCK_CYCLE')
+  expect(bodyRows[1]).toHaveTextContent('无档案')
 
-  // STOCK_CYCLE has no dossier -> honestly displays —（无档案）
-  const cycleRow = within(within(compareRegion).getByRole('row', { name: /STOCK_CYCLE/ }))
-  expect(cycleRow.getByText('—（无档案）')).toBeInTheDocument()
-
-  // Switching to Expert view restores the 3 financial columns (14 columns total) & syncs ?view=expert.
-  await userEvent.click(within(screen.getByRole('group', { name: '表格密度' })).getByRole('button', { name: '专家' }))
-  expect(within(compareRegion).getAllByRole('columnheader')).toHaveLength(14)
-  expect(within(compareRegion).getByRole('columnheader', { name: '毛利率' })).toBeInTheDocument()
-  expect(screen.getByTestId('location')).toHaveTextContent('view=expert')
-
-  // Switching to Research Archive displays STOCK_OLD with missing-data fallback & Restore button.
-  await userEvent.click(
-    within(screen.getByRole('group', { name: '观察池与研究归档切换' })).getByRole('button', { name: /研究归档 \(1\)/ }),
-  )
+  // Switching to Research Archive displays 7-column table with STOCK_OLD + Restore button.
+  await userEvent.click(within(screen.getByRole('group', { name: '视图范围' })).getByRole('button', { name: /研究归档 \(1\)/ }))
   const archiveRegion = await screen.findByRole('region', { name: '研究归档' })
+  expect(within(archiveRegion).getAllByRole('columnheader')).toHaveLength(7)
   expect(within(archiveRegion).getByText('STOCK_OLD')).toBeInTheDocument()
   expect(within(archiveRegion).getByText('数据缺')).toBeInTheDocument()
   expect(within(archiveRegion).getByRole('button', { name: '恢复到观察池' })).toBeInTheDocument()
 
-  // Switch back to watchlist & open STOCK_GROWTH -> defaults to 研究档案 tab with Target Track + Triggers.
-  await userEvent.click(
-    within(screen.getByRole('group', { name: '观察池与研究归档切换' })).getByRole('button', { name: /观察池/ }),
-  )
-  await userEvent.click(within(screen.getByRole('region', { name: '观察池横向对比' })).getByRole('row', { name: /STOCK_GROWTH/ }))
+  // Switch back & open STOCK_GROWTH -> primary view shows Track + 3-bullet thesis + Triggers + v2->v3 Version Diff!
+  await userEvent.click(within(screen.getByRole('group', { name: '视图范围' })).getByRole('button', { name: /观察池/ }))
+  await userEvent.click(within(screen.getByRole('region', { name: '观察池研究收件箱' })).getByRole('row', { name: /STOCK_GROWTH/ }))
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
   expect(await within(detail).findByRole('region', { name: '目标价轨道' })).toHaveTextContent('概率加权')
   const dossierRegion = within(detail).getByRole('region', { name: '研究档案' })
   expect(within(dossierRegion).getByText('合成研究主论点：算力与软件双轮扩张。')).toBeInTheDocument()
+  expect(within(dossierRegion).getByText('核心论点（3/4）')).toBeInTheDocument()
+  expect(within(dossierRegion).getByText(/其余 1 条论点支柱/)).toBeInTheDocument()
   expect(within(dossierRegion).getByText('已触发')).toBeInTheDocument()
   expect(within(dossierRegion).getByText('未知（数据缺失）')).toBeInTheDocument()
   expect(within(dossierRegion).getByText('待复核')).toBeInTheDocument()
+
+  // Version Diff card automatically loads v2 and reports target & pillar deltas!
+  const diffSection = await within(dossierRegion).findByRole('region', { name: '版本差异' })
+  expect(diffSection).toHaveTextContent('与上一版本差异（v2 → v3）')
+  expect(diffSection).toHaveTextContent('133.00 → 147.00')
+  expect(diffSection).toHaveTextContent('论点摘要已更新')
+  expect(diffSection).toHaveTextContent('+ 论点 P2 利润率爬坡')
+  expect(diffSection).toHaveTextContent('~ 论点 P1 护城河扩展')
+  expect(diffSection).toHaveTextContent('− 论点 P0 旧支柱已撤除')
+
+  // Runway & evidence sit neatly inside collapsible Disclosure and reveal HTTPS link on click.
+  await userEvent.click(within(dossierRegion).getByRole('button', { name: /前瞻跑道、情景假设与证据索引/ }))
   expect(within(dossierRegion).getByRole('link', { name: '10-K FY2026' })).toHaveAttribute('href', 'https://www.sec.gov/example')
 
-  // Switch to 同业对标 tab -> shows PEER_A live + PEER_B unindexed with [+ 加入观察池] button.
-  await userEvent.click(within(detail).getByRole('tab', { name: /同业对标/ }))
-  const peersRegion = within(detail).getByRole('region', { name: '同业对标' })
+  // Open secondary drawer -> switch to 同业对标 -> PEER_A live + PEER_B unindexed.
+  await userEvent.click(within(detail).getByRole('button', { name: '财务与情景抽屉' }))
+  const drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  await userEvent.click(within(drawer).getByRole('button', { name: /同业对标/ }))
+  const peersRegion = within(drawer).getByRole('region', { name: '同业对标' })
   expect(within(peersRegion).getByText('PEER_A')).toBeInTheDocument()
   expect(within(peersRegion).getByText('PEER_B')).toBeInTheDocument()
   expect(within(peersRegion).getByText('同业中位')).toBeInTheDocument()
 
-  // Switch to 情景草稿 tab -> load from dossier populates 16.0 / 21.0 / 25.0, copy draft JSON writes valid JSON.
-  await userEvent.click(within(detail).getByRole('tab', { name: '情景草稿' }))
-  const calcPanel = within(detail).getByRole('region', { name: '无状态情景计算器' })
+  // Switch drawer to 情景计算器 -> load from dossier populates 16 / 21 / 25, copy draft JSON writes valid JSON.
+  await userEvent.click(within(drawer).getByRole('button', { name: '情景计算器' }))
+  const calcPanel = within(drawer).getByRole('region', { name: '无状态情景计算器' })
   await userEvent.click(within(calcPanel).getByRole('button', { name: '从档案载入假设' }))
   expect(within(calcPanel).getByRole('spinbutton', { name: '悲观假设' })).toHaveValue(16)
   expect(within(calcPanel).getByRole('spinbutton', { name: '基准假设' })).toHaveValue(21)
@@ -1049,7 +1128,7 @@ test('v2.5-4: inline watchlist add never sends holding, handles non-stock rollba
   })
 
   renderAt('/valuation')
-  await screen.findByRole('region', { name: '观察池横向对比' })
+  await screen.findByRole('region', { name: '观察池研究收件箱' })
 
   // 1. Add valid stock -> sends {symbol, kind: 'stock'} without holding, auto-triggers refresh/symbols.
   const addInput = screen.getByRole('textbox', { name: '添加观察池股票' })
@@ -1061,13 +1140,13 @@ test('v2.5-4: inline watchlist add never sends holding, handles non-stock rollba
   expect(addReq?.body).toEqual({ symbol: 'SYMA', kind: 'stock' })
   expect('holding' in ((addReq?.body ?? {}) as Record<string, unknown>)).toBe(false)
 
-  // 2. Add ETF that passes initial add then gets rolled back by /api/data/refresh/symbols -> red rollback alert.
+  // 2. Add ETF that passes initial add then gets rolled back -> red rollback alert.
   await userEvent.type(addInput, 'etfx')
   await userEvent.click(screen.getByRole('button', { name: '添加' }))
   expect(await screen.findByRole('alert')).toHaveTextContent(/ETFX 非个股.*已自动移出观察池/)
 
-  // 3. Open STOCK_GROWTH Inspect -> click [补拉数据] and [移出观察池] confirming archive retention.
-  await userEvent.click(within(screen.getByRole('region', { name: '观察池横向对比' })).getByRole('row', { name: /STOCK_GROWTH/ }))
+  // 3. Open STOCK_GROWTH -> click [补拉数据] and [移出观察池] confirming archive retention.
+  await userEvent.click(within(screen.getByRole('region', { name: '观察池研究收件箱' })).getByRole('row', { name: /STOCK_GROWTH/ }))
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
   await userEvent.click(within(detail).getByRole('button', { name: '补拉数据' }))
   expect(await screen.findByText(/STOCK_GROWTH 补拉完成/)).toBeInTheDocument()
@@ -1085,7 +1164,7 @@ test('v2.5-4: inline watchlist add never sends holding, handles non-stock rollba
   expect(requests.some((r) => r.method === 'DELETE' && r.url.pathname === '/api/watchlist/STOCK_GROWTH')).toBe(true)
 })
 
-test('v2.5-4 regressions: clicking off-watchlist archive row preserves ?symbol=&tab= under keepPreviousData, reactive watchlist works on deep-link, and ?view=compact overrides saved expert', async () => {
+test('v2.7-p1c regressions: off-watchlist archive click preserves ?symbol= under keepPreviousData and strips obsolete ?view= param', async () => {
   const oldRow = makeRow('STOCK_OLD', { price: 88.0 })
   const oldSummary = makeDossierSummary('STOCK_OLD', { version: 2, status: 'archived' })
   const oldView = makeDossierView('STOCK_OLD')
@@ -1125,16 +1204,13 @@ test('v2.5-4 regressions: clicking off-watchlist archive row preserves ?symbol=&
     }),
   )
 
-  // 1. Saved 'expert' in localStorage is overridden cleanly by explicit ?view=compact without bounce.
-  window.localStorage.setItem('tb:valuation:view', JSON.stringify('expert'))
-  renderAt('/valuation?view=compact')
-  const compareRegion = await screen.findByRole('region', { name: '观察池横向对比' })
-  expect(within(compareRegion).getAllByRole('columnheader')).toHaveLength(11)
+  renderAt('/valuation?view=expert')
+  const inboxRegion = await screen.findByRole('region', { name: '观察池研究收件箱' })
+  expect(within(inboxRegion).getAllByRole('columnheader')).toHaveLength(7)
+  expect(screen.getByTestId('location')).toHaveTextContent('/valuation')
 
-  // 2. Click off-watchlist archived row STOCK_OLD -> placeholderData MUST NOT strip ?symbol= & ?tab=dossier!
-  await userEvent.click(
-    within(screen.getByRole('group', { name: '观察池与研究归档切换' })).getByRole('button', { name: /研究归档 \(1\)/ }),
-  )
+  // Click off-watchlist archived row STOCK_OLD -> placeholderData MUST NOT strip ?symbol=!
+  await userEvent.click(within(screen.getByRole('group', { name: '视图范围' })).getByRole('button', { name: /研究归档 \(1\)/ }))
   const archiveRegion = await screen.findByRole('region', { name: '研究归档' })
   await userEvent.click(within(archiveRegion).getByRole('row', { name: /STOCK_OLD/ }))
 
@@ -1142,7 +1218,6 @@ test('v2.5-4 regressions: clicking off-watchlist archive row preserves ?symbol=&
   expect(within(detail).getByText('STOCK_OLD')).toBeInTheDocument()
   expect(within(detail).getByRole('button', { name: '加入观察池' })).toBeInTheDocument()
   expect(screen.getByTestId('location')).toHaveTextContent('symbol=STOCK_OLD')
-  expect(screen.getByTestId('location')).toHaveTextContent('tab=dossier')
 })
 
 test('v2.5-4 regression: direct deep-link /valuation?symbols=STOCK_GROWTH&symbol=STOCK_GROWTH&tab=dossier subscribes to default watchlist', async () => {
@@ -1161,12 +1236,12 @@ test('v2.5-4 regression: direct deep-link /valuation?symbols=STOCK_GROWTH&symbol
 
   renderAt('/valuation?symbols=STOCK_GROWTH&symbol=STOCK_GROWTH&tab=dossier')
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
-  // Because defaultWatchQuery subscribes reactively, STOCK_GROWTH is known to be in watchlist -> shows 移出观察池 (not 加入观察池).
   expect(await within(detail).findByRole('button', { name: '移出观察池' })).toBeInTheDocument()
   expect(within(detail).queryByRole('button', { name: '加入观察池' })).toBeNull()
+  expect(screen.queryByRole('dialog', { name: '财务事实与情景抽屉' })).toBeNull()
 })
 
-test('Wave 2A: 5Y multiple band chart switches PE/PB/PS/EV-Sales, renders honest independent quarters & N/A gaps', async () => {
+test('Wave 2A: legacy ?tab=facts normalizes to ?drawer=facts, renders 5Y multiple band chart, honest independent quarters & N/A gaps', async () => {
   const lossHistory = makeHistoryPayload('STOCK_CYCLE', {
     pe: {
       metric: 'pe',
@@ -1195,12 +1270,11 @@ test('Wave 2A: 5Y multiple band chart switches PE/PB/PS/EV-Sales, renders honest
 
   renderAt('/valuation?symbol=STOCK_GROWTH&tab=facts')
   const bandSection = await screen.findByRole('region', { name: '5 年历史估值倍数带' })
-  // Defaults to PE for growth model, displays 16 independent quarters, 10:1 split badge, and N/A gap note.
+  expect(screen.getByTestId('location')).toHaveTextContent('drawer=facts')
   expect(await within(bandSection).findByText(/约 16 个独立财季/)).toBeInTheDocument()
   expect(within(bandSection).getByText(/已按 SEC 重述对齐拆股：10:1/)).toBeInTheDocument()
   expect(within(bandSection).getByText(/12 日因负净利润 \/ 零盈利记为 N\/A/)).toBeInTheDocument()
 
-  // Verify lightweight-charts received WhitespaceData `{ time }` for the null point (no 0-clamping) & 3 band lines.
   expect(chartSetDataSpy).toHaveBeenCalledWith([
     { time: '2024-06-03', value: 20.5 },
     { time: '2025-06-02' },
@@ -1208,20 +1282,21 @@ test('Wave 2A: 5Y multiple band chart switches PE/PB/PS/EV-Sales, renders honest
   ])
   expect(chartPriceLineSpy).toHaveBeenCalledTimes(3)
 
-  // Switch metric to EV/Sales
   await userEvent.click(within(bandSection).getByRole('button', { name: 'EV/Sales' }))
   expect(within(bandSection).getByText(/EV \/ Sales/)).toBeInTheDocument()
   expect(within(bandSection).getByText('1.28x')).toBeInTheDocument()
 
-  // Switch to STOCK_CYCLE (defaults to PB, then switch to PE -> honest all-N/A empty state!)
-  await userEvent.click(within(screen.getByRole('region', { name: '观察池横向对比' })).getByRole('row', { name: /STOCK_CYCLE/ }))
+  // Close drawer, switch to STOCK_CYCLE, reopen drawer -> switch to PE -> honest all-N/A empty state!
+  await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
+  await userEvent.click(within(screen.getByRole('region', { name: '收件箱侧栏' })).getByText('STOCK_CYCLE'))
+  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
   const cycleBand = await screen.findByRole('region', { name: '5 年历史估值倍数带' })
   await userEvent.click(within(cycleBand).getByRole('button', { name: 'PE' }))
   expect(await within(cycleBand).findByText(/当前无有效 5 年历史曲线（N\/A）/)).toBeInTheDocument()
   expect(within(cycleBand).getByText(/绝不补零或夹断/)).toBeInTheDocument()
 })
 
-test('Wave 2A: Peer Matrix distinguishes TB live vs authored snapshots with as_of, never masks live loss, and computes live-only median', async () => {
+test('Wave 2A: legacy ?tab=peers opens Peers Drawer distinguishing TB live vs authored snapshots with live-only median', async () => {
   const view = makeDossierView('STOCK_GROWTH')
   view.live.peers = [
     {
@@ -1285,12 +1360,11 @@ test('Wave 2A: Peer Matrix distinguishes TB live vs authored snapshots with as_o
 
   renderAt('/valuation?symbol=STOCK_GROWTH&tab=peers')
   const peersRegion = await screen.findByRole('region', { name: '同业对标' })
-  // Live peer shows TB 实时 · 2026-11-30 and NEVER displays stale authored 18.0x for live-missing TTM PE!
+  expect(screen.getByTestId('location')).toHaveTextContent('drawer=peers')
   const peerARow = await within(peersRegion).findByRole('row', { name: /PEER_A/ })
   expect(within(peerARow).getByText('TB 实时 · 2026-11-30')).toBeInTheDocument()
   expect(within(peerARow).queryByText('18.0x')).toBeNull()
 
-  // Off-TB peer shows 档案手填 · 2026-10-20 + † footnote, and is excluded from TB live median (24.5x, NOT (24.5+40)/2=32.25x)!
   const peerBRow = within(peersRegion).getByRole('row', { name: /PEER_B/ })
   expect(within(peerBRow).getByText('档案手填 · 2026-10-20')).toBeInTheDocument()
   expect(within(peerBRow).getByText('40.0x')).toBeInTheDocument()
@@ -1299,25 +1373,86 @@ test('Wave 2A: Peer Matrix distinguishes TB live vs authored snapshots with as_o
   expect(within(peersRegion).getByText(/不参与「TB 实时同业中位」计算/)).toBeInTheDocument()
 })
 
-test('Wave 2A: Batch Review Queue filters review_due / fired / post-earnings / price_drifted / stale dossiers and supports stepping', async () => {
-  const firedEarnings = makeDossierSummary('STOCK_GROWTH', {
+test('v2.7-p1c: Inbox attention priority ranks fired > 7d earnings > target crossed > overdue > fresh, filters 仅看需关注, and supports stepping', async () => {
+  const rowFired = makeRow('STOCK_FIRED', { days_to_earnings: 45, earnings_status: 'clear' })
+  const rowEarn = makeRow('STOCK_EARN', { days_to_earnings: 4, earnings_status: 'blackout' })
+  const rowCross = makeRow('STOCK_CROSS', { days_to_earnings: 30, earnings_status: 'clear' })
+  const rowFresh = makeRow('STOCK_FRESH', { days_to_earnings: 60, earnings_status: 'clear' })
+
+  const sumFired = makeDossierSummary('STOCK_FIRED', {
     fired_trigger_count: 1,
     invalidate_fired_count: 1,
-    earnings_since_research: true,
-    price_drifted: false,
-    freshness_state: 'review_due',
+    earnings_since_research: false,
+    manual_review_due_count: 0,
+    freshness_state: 'fresh',
   })
-  const driftedOnly = makeDossierSummary('STOCK_CYCLE', {
+  const sumCross = makeDossierSummary('STOCK_CROSS', {
     fired_trigger_count: 0,
     invalidate_fired_count: 0,
     manual_review_due_count: 0,
     earnings_since_research: false,
-    price_drift_pct: 31.5,
-    price_drifted: true,
-    review_overdue: false,
-    freshness_state: 'review_due',
+    range_position_pct: -12.0,
+    freshness_state: 'fresh',
   })
-  const freshItem = makeDossierSummary('STOCK_FRESH', {
+  const sumFresh = makeDossierSummary('STOCK_FRESH', {
+    fired_trigger_count: 0,
+    invalidate_fired_count: 0,
+    manual_review_due_count: 0,
+    earnings_since_research: false,
+    price_drifted: false,
+    review_overdue: false,
+    range_position_pct: 40.0,
+    freshness_state: 'fresh',
+  })
+
+  stub(
+    { ...screenPayload, rows: [rowFresh, rowCross, rowEarn, rowFired] },
+    {
+      dossiers: {
+        dossier_version: 'v1.0',
+        as_of: '2026-11-30',
+        items: [sumFresh, sumCross, sumFired],
+      },
+      dossierViews: {
+        STOCK_FIRED: makeDossierView('STOCK_FIRED'),
+        STOCK_CROSS: makeDossierView('STOCK_CROSS'),
+      },
+    },
+  )
+
+  renderAt('/valuation')
+  const inbox = await screen.findByRole('region', { name: '观察池研究收件箱' })
+  const allBodyRows = within(inbox).getAllByRole('row').slice(1)
+  expect(allBodyRows.map((r) => r.getAttribute('data-symbol'))).toEqual([
+    'STOCK_FIRED',
+    'STOCK_EARN',
+    'STOCK_CROSS',
+    'STOCK_FRESH',
+  ])
+  expect(allBodyRows[0]).toHaveTextContent('失效触发 ×1')
+  expect(allBodyRows[1]).toHaveTextContent('财报 4天')
+  expect(allBodyRows[2]).toHaveTextContent('低于 Bear')
+  expect(allBodyRows[3]).toHaveTextContent('正常')
+
+  // Filter to 仅看需关注 (3) -> excludes STOCK_FRESH cleanly
+  await userEvent.selectOptions(screen.getByLabelText('关注与模式筛选'), 'attention')
+  expect(screen.getByTestId('location')).toHaveTextContent('filter=attention')
+  const attRows = within(inbox).getAllByRole('row').slice(1)
+  expect(attRows.map((r) => r.getAttribute('data-symbol'))).toEqual(['STOCK_FIRED', 'STOCK_EARN', 'STOCK_CROSS'])
+
+  // Click STOCK_FIRED -> top bar displays 待关注 1/3 and 下一只 STOCK_EARN stepper
+  await userEvent.click(attRows[0]!)
+  const detail = await screen.findByRole('region', { name: '单票估值详情' })
+  expect(within(detail).getByText('待关注 1/3')).toBeInTheDocument()
+  await userEvent.click(within(detail).getByRole('button', { name: /下一只 STOCK_EARN/ }))
+  expect(await within(screen.getByRole('region', { name: '单票估值详情' })).findByText('待关注 2/3')).toBeInTheDocument()
+})
+
+test('valuation pure helpers: evaluateAttention & diffDossierVersions handle method-unit switch and edge cases', () => {
+  const calmRow = makeRow('CALM', { days_to_earnings: 40, earnings_status: 'clear' })
+  expect(evaluateAttention(calmRow, undefined)).toEqual({ score: 0, needsAttention: false, badges: [] })
+
+  const freshSum = makeDossierSummary('CALM', {
     fired_trigger_count: 0,
     invalidate_fired_count: 0,
     manual_review_due_count: 0,
@@ -1325,50 +1460,103 @@ test('Wave 2A: Batch Review Queue filters review_due / fired / post-earnings / p
     price_drifted: false,
     review_overdue: false,
     freshness_state: 'fresh',
+    range_position_pct: 50,
   })
+  expect(evaluateAttention(calmRow, freshSum).score).toBe(10)
+  expect(evaluateAttention(calmRow, freshSum).needsAttention).toBe(false)
 
-  stub(screenPayload, {
-    dossiers: {
-      dossier_version: 'v1.0',
-      as_of: '2026-11-30',
-      items: [driftedOnly, freshItem, firedEarnings],
+  const aboveBull = evaluateAttention(calmRow, { ...freshSum, range_position_pct: 112 })
+  expect(aboveBull.needsAttention).toBe(true)
+  expect(aboveBull.badges[0]?.label).toBe('高于 Bull')
+
+  // Lexicographic tier dominance: a single re-rate trigger MUST strictly outrank stacked lower-priority flags.
+  const singleFired = evaluateAttention(calmRow, { ...freshSum, fired_trigger_count: 1 })
+  const stackedLower = evaluateAttention(
+    makeRow('STACKED', { days_to_earnings: 2, earnings_status: 'blackout', peak_low_pe_trap: true }),
+    {
+      ...freshSum,
+      earnings_since_research: true,
+      range_position_pct: -10,
+      price_drifted: true,
+      price_drift_pct: 32,
+      freshness_state: 'stale',
+      manual_review_due_count: 2,
     },
-    dossierViews: {
-      STOCK_GROWTH: makeDossierView('STOCK_GROWTH'),
-      STOCK_CYCLE: makeDossierView('STOCK_CYCLE'),
-    },
-  })
+  )
+  expect(singleFired.score).toBeGreaterThan(stackedLower.score)
 
-  renderAt('/valuation')
-  await screen.findByRole('region', { name: '观察池横向对比' })
+  const prev = makeDossierView('STOCK_X')
+  prev.dossier.version = 1
+  prev.dossier.valuation.method = 'forward_pe'
+  const curr = makeDossierView('STOCK_X')
+  curr.dossier.version = 2
+  curr.dossier.valuation.method = 'faded_dcf'
+  curr.dossier.valuation.scenarios.base.multiple = 14
+  curr.live.targets.base.target_price = 160
+  const diff = diffDossierVersions(prev, curr)
+  expect(diff.methodChanged).toBe(true)
+  expect(diff.hasAnyChange).toBe(true)
+  const baseDiff = diff.targets.find((t) => t.caseKey === 'base')
+  expect(baseDiff?.prevUnit).toBe('x')
+  expect(baseDiff?.currUnit).toBe('%')
+  expect(baseDiff?.changed).toBe(true)
+})
 
-  // Switch to 待复核队列 (2) — freshItem is excluded, firedEarnings sorts ahead of driftedOnly!
-  await userEvent.click(
-    within(screen.getByRole('group', { name: '观察池与研究归档切换' })).getByRole('button', {
-      name: /待复核队列 \(2\)/,
+test('v2.7-p1c regression: generation bump invalidates cached dossier-version so v{N-1} -> v{N} diff refreshes', async () => {
+  let gen = 1
+  let v2Target = 130.0
+  const v3View = makeDossierView('STOCK_GROWTH')
+  const buildV2 = () => {
+    const v2 = makeDossierView('STOCK_GROWTH')
+    v2.dossier.version = 2
+    v2.live.targets.base.target_price = v2Target
+    return v2
+  }
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/status') {
+        return json({
+          generation: gen,
+          as_of: '2026-11-30',
+          generated_at: '2026-11-30T18:00:00Z',
+          cache_entries: 1,
+          cache_bytes: 1000,
+          freshness: { expected_session: '2026-11-30', groups: [], stale: [], stale_total: 0, stale_truncated: false },
+        })
+      }
+      if (url.pathname === '/api/screens/valuation') return json(screenPayload)
+      if (url.pathname === '/api/valuation/dossiers') {
+        return json({ dossier_version: 'v1.0', as_of: '2026-11-30', items: [makeDossierSummary('STOCK_GROWTH')] })
+      }
+      if (url.pathname === '/api/valuation/dossiers/STOCK_GROWTH') return json(v3View)
+      if (url.pathname === '/api/valuation/dossiers/STOCK_GROWTH/versions') return json({ symbol: 'STOCK_GROWTH', versions: [] })
+      if (url.pathname === '/api/valuation/dossiers/STOCK_GROWTH/versions/2') return json(buildV2())
+      return json({}, 404)
     }),
   )
-  const queue = await screen.findByRole('region', { name: '待复核队列' })
-  const bodyRows = within(queue).getAllByRole('row').slice(1)
-  expect(bodyRows).toHaveLength(2)
-  expect(bodyRows[0]).toHaveTextContent('STOCK_GROWTH')
-  expect(bodyRows[1]).toHaveTextContent('STOCK_CYCLE')
-  expect(within(queue).queryByText('STOCK_FRESH')).toBeNull()
 
-  // Filter by 价格漂移 ≥25% -> only STOCK_CYCLE remains!
-  await userEvent.click(within(queue).getByRole('button', { name: /价格漂移 ≥25% \(1\)/ }))
-  expect(within(queue).queryByText('STOCK_GROWTH')).toBeNull()
-  expect(within(queue).getByText('STOCK_CYCLE')).toBeInTheDocument()
-  expect(screen.getByTestId('location')).toHaveTextContent('pool=review')
-  expect(screen.getByTestId('location')).toHaveTextContent('reason=drift')
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/valuation?symbol=STOCK_GROWTH']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
 
-  // Reset to 全部待复核 and click 进入复核 on STOCK_GROWTH -> enters Inspect mode with 下一只 STOCK_CYCLE stepper!
-  await userEvent.click(within(queue).getByRole('button', { name: /全部待复核 \(2\)/ }))
-  const growthQueueRow = within(queue).getByRole('row', { name: /STOCK_GROWTH/ })
-  await userEvent.click(within(growthQueueRow).getByRole('button', { name: '进入复核' }))
+  await waitFor(() => {
+    expect(screen.getByRole('region', { name: '版本差异' })).toHaveTextContent('130.00 → 147.00')
+  })
 
-  const detail = await screen.findByRole('region', { name: '单票估值详情' })
-  expect(within(detail).getByText('待复核 1/2')).toBeInTheDocument()
-  await userEvent.click(within(detail).getByRole('button', { name: /下一只 STOCK_CYCLE/ }))
-  expect(await within(screen.getByRole('region', { name: '单票估值详情' })).findByText('待复核 2/2')).toBeInTheDocument()
+  // Simulate background refresh bumping generation & updating v2 live target from 130 -> 136.
+  gen = 2
+  v2Target = 136.0
+  await qc.invalidateQueries({ queryKey: ['status'] })
+
+  await waitFor(() => {
+    expect(screen.getByRole('region', { name: '版本差异' })).toHaveTextContent('136.00 → 147.00')
+  })
 })

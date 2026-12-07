@@ -320,6 +320,23 @@ export const dossierVersionsQuery = (symbol: string) =>
     },
   })
 
+export const dossierVersionQuery = (symbol: string, version: number) =>
+  queryOptions({
+    queryKey: ['dossier-version', symbol, version],
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }): Promise<DossierViewResponse | null> => {
+      const { data, error, response } = await api.GET('/api/valuation/dossiers/{symbol}/versions/{version}', {
+        params: { path: { symbol, version } },
+        signal,
+      })
+      if (response.status === 404) return null
+      if (error || !data) throw new ApiError(detail(error, '历史版本研究档案读取失败'))
+      return data
+    },
+  })
+
 export function useValuationCalc() {
   return useMutation({
     mutationFn: async (body: ValuationCalcRequest) => {
@@ -394,6 +411,7 @@ export function useRefreshSymbols() {
       void queryClient.invalidateQueries({ queryKey: ['valuation-history'] })
       void queryClient.invalidateQueries({ queryKey: ['dossiers'] })
       void queryClient.invalidateQueries({ queryKey: ['dossier'] })
+      void queryClient.invalidateQueries({ queryKey: ['dossier-version'] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
     },
   })
@@ -413,6 +431,7 @@ export function useArchiveDossier() {
       void queryClient.invalidateQueries({ queryKey: ['dossiers'] })
       void queryClient.invalidateQueries({ queryKey: ['dossier', symbol] })
       void queryClient.invalidateQueries({ queryKey: ['dossier-versions', symbol] })
+      void queryClient.invalidateQueries({ queryKey: ['dossier-version', symbol] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
     },
   })
@@ -529,6 +548,7 @@ function useInvalidateScreens() {
             'dossiers',
             'dossier',
             'dossier-versions',
+            'dossier-version',
             'events',
             'status-stale',
           ].includes(q.queryKey[0] as string),
