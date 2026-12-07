@@ -1532,6 +1532,216 @@ def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
             "max_drawdown_pct": _num(nullable=True),
         }
     )
+    protocol_v2_schema = _obj(
+        {
+            "protocol_version": _str(),
+            "mode": _str(enum=("descriptive", "explore", "promote_check")),
+            "verdict": _str(
+                enum=(
+                    "descriptive",
+                    "fail_dev",
+                    "pass_dev",
+                    "fail_fdr",
+                    "fail_oos",
+                    "insufficient_oos",
+                    "promotable",
+                    "error",
+                )
+            ),
+            "event_key": _str(),
+            "name": _str(),
+            "spec_hash": _str(),
+            "hypothesis_family": _str(nullable=True),
+            "data_fingerprint": _str(),
+            "primary_horizon": _int(),
+            "metric": _str(enum=enum_codes("event_gate_metric")),
+            "direction": _str(enum=enum_codes("event_gate_direction")),
+            "direction_sign": _int(),
+            "control_mode": _str(enum=enum_codes("event_control_mode")),
+            "dev_range": _obj(
+                {
+                    "start": _str(nullable=True),
+                    "end": _str(nullable=True),
+                    "purge_end": _str(nullable=True),
+                    "embargo_days": _int(),
+                }
+            ),
+            "oos_range": _obj(
+                {
+                    "start": _str(),
+                    "end": _str(nullable=True),
+                }
+            ),
+            "dev_evaluable_days": _int(),
+            "n_episodes_dev": _int(),
+            "dev_onset_dates": _arr(_str()),
+            "dev_onset_excess_pp": _arr(_num()),
+            "stat_obs": _num(nullable=True),
+            "median_excess_pp": _num(nullable=True),
+            "min_spread_pp": _num(),
+            "same_sign": _obj(
+                {
+                    "count": _int(),
+                    "required": _int(),
+                    "rate": _num(nullable=True),
+                }
+            ),
+            "incremental": _obj(
+                {
+                    "status": _str(enum=("ok", "insufficient")),
+                    "passed": _bool(),
+                    "n_onsets": _int(),
+                    "joint_onsets": _int(),
+                    "trend_only_onsets": _int(),
+                    "unconditional_onsets": _int(),
+                    "missing_onsets": _int(),
+                    "fallback_onset_share": _num(),
+                    "onset_levels": _arr(
+                        _str(enum=("joint", "trend_only", "unconditional", "missing"))
+                    ),
+                    "reason": _str(nullable=True),
+                }
+            ),
+            "walk_forward": _obj(
+                {
+                    "evaluable_folds": _int(),
+                    "passing_folds": _int(),
+                    "passed": _bool(),
+                    "reason": _str(nullable=True),
+                    "folds": _arr(
+                        _obj(
+                            {
+                                "fold_index": _int(),
+                                "date_start": _str(nullable=True),
+                                "date_end": _str(nullable=True),
+                                "evaluable_days": _int(),
+                                "n_episodes": _int(),
+                                "mean_excess_pp": _num(nullable=True),
+                                "same_sign_rate": _num(nullable=True),
+                                "status": _str(enum=("pass", "fail", "na")),
+                            }
+                        )
+                    ),
+                },
+                nullable=True,
+            ),
+            "leave_one_episode_out": _obj(
+                {
+                    "total_excess_pp": _num(nullable=True),
+                    "best_episode_excess_pp": _num(nullable=True),
+                    "max_episode_share": _num(nullable=True),
+                    "mean_without_best_pp": _num(nullable=True),
+                    "passed": _bool(),
+                    "reason": _str(nullable=True),
+                },
+                nullable=True,
+            ),
+            "leave_one_crisis_out": _obj(
+                {
+                    "covered_crises": _int(),
+                    "passed": _bool(),
+                    "reason": _str(nullable=True),
+                    "crises": _arr(
+                        _obj(
+                            {
+                                "crisis_key": _str(),
+                                "window_start": _str(),
+                                "window_end": _str(),
+                                "covered": _bool(),
+                                "dropped_episodes": _int(),
+                                "remaining_episodes": _int(),
+                                "mean_excess_pp": _num(nullable=True),
+                                "status": _str(enum=("pass", "fail", "na")),
+                            }
+                        )
+                    ),
+                },
+                nullable=True,
+            ),
+            "parameter_plateau": _obj(
+                {
+                    "status": _str(enum=("pass", "fail", "not_applicable")),
+                    "passed": _bool(),
+                    "min_required_episodes": _int(),
+                    "min_required_excess_pp": _num(nullable=True),
+                    "reason": _str(nullable=True),
+                    "variants": _arr(
+                        _obj(
+                            {
+                                "label": _str(),
+                                "condition_index": _int(),
+                                "parameter": _str(enum=("threshold", "window")),
+                                "direction": _str(enum=("-20%", "+20%")),
+                                "original_value": _num(),
+                                "perturbed_value": _num(),
+                                "n_episodes_dev": _int(),
+                                "mean_excess_pp": _num(nullable=True),
+                                "passed": _bool(),
+                            }
+                        )
+                    ),
+                },
+                nullable=True,
+            ),
+            "placebo": _obj(
+                {
+                    "stat_obs": _num(),
+                    "p_value": _num(),
+                    "n_perm": _int(),
+                    "perm_seed": _str(),
+                    "ge_count": _int(),
+                    "k_onsets": _int(),
+                    "eligible_days": _int(),
+                    "extended_adaptive": _bool(),
+                    "sampler": _str(enum=("stars_and_bars", "dp_exact")),
+                },
+                nullable=True,
+            ),
+            "fdr": _obj(
+                {
+                    "hypothesis_family": _str(),
+                    "n_specs": _int(),
+                    "m_families": _int(nullable=True),
+                    "simes_p": _num(),
+                    "rank": _int(),
+                    "bh_threshold": _num(),
+                    "q_value": _num(),
+                    "family_passed": _bool(),
+                    "registered_p": _num(nullable=True),
+                    "rank_in_family": _int(nullable=True),
+                    "within_family_alpha": _num(nullable=True),
+                    "within_family_threshold": _num(nullable=True),
+                    "within_family_q": _num(nullable=True),
+                    "passed": _bool(),
+                },
+                nullable=True,
+            ),
+            "oos": _obj(
+                {
+                    "oos_start": _str(),
+                    "oos_end": _str(nullable=True),
+                    "evaluable_days": _int(),
+                    "n_episodes": _int(),
+                    "missing_baseline_episodes": _int(),
+                    "mean_excess_pp": _num(nullable=True),
+                    "median_excess_pp": _num(nullable=True),
+                    "win_rate": _num(nullable=True),
+                    "status": _str(enum=("pass", "fail", "insufficient_oos")),
+                    "passed": _bool(),
+                    "oos_peek_count": _int(),
+                    "oos_contaminated": _bool(),
+                    "onset_dates": _arr(_str()),
+                    "onset_excess_pp": _arr(_num()),
+                    "reason": _str(nullable=True),
+                },
+                nullable=True,
+            ),
+            "dev_pass": _bool(nullable=True),
+            "fdr_pass": _bool(nullable=True),
+            "oos_pass": _bool(nullable=True),
+            "failure_reasons": _arr(_str()),
+        }
+    )
     return _obj(
         {
             "report": _obj(
@@ -1583,6 +1793,7 @@ def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
                     "invalidation_conditions": _arr(_str()),
                 }
             ),
+            "protocol_v2": protocol_v2_schema,
             "live": _obj(
                 {
                     "event_key": _str(),

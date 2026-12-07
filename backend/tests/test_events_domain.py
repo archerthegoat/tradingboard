@@ -335,11 +335,12 @@ def test_strict_anti_lookahead_truncation_and_future_corruption_negative_test():
 
 def test_backtest_hand_computed_pass_fail_and_21d_cannot_bypass_63d():
     """Verify exact forward return/drawdown medians, win rate, control spread, and hard gates."""
-    # Construct 560 trading days with 4 separated trigger episodes (each 30d, spaced by 90d)
-    # so triggered_days = 120 (>=100) AND independent_episodes = 4 (>=4)!
+    # Construct 620 trading days with 4 separated clusters (each 30d, starts 0/110/220/330 ->
+    # consecutive cluster gap = 110 - 29 = 81 >= 63) so triggered_days = 120 (>=100) AND
+    # independent_episodes = 4 (>=4)!
     # Price rises +0.2%/day during/after trigger windows (in trigger + 63d) and drifts down.
-    days = _trading_days(560)
-    trigger_starts = (0, 90, 180, 270)
+    days = _trading_days(620)
+    trigger_starts = (0, 110, 220, 330)
     trigger_set = {i for s in trigger_starts for i in range(s, s + 30)}
     rally_set = {i for s in trigger_starts for i in range(s + 1, s + 93)}
     prices: list[tuple[str, float]] = []
@@ -386,16 +387,25 @@ def test_backtest_hand_computed_pass_fail_and_21d_cannot_bypass_63d():
     # 4 independent episodes (< 5) still emits cautionary warning while passing >= 4 floor.
     assert any("独立事件轮次" in w for w in report.overfitting_warnings)
 
-    # 130 consecutive days gives 130 samples (>=100) but only 3 episodes (0, 63, 126) -> FAIL.
+    # 130 consecutive days gives 130 samples (>=100) but only 1 contiguous cluster -> FAIL.
     clustered_sig = [(d, 1.0 if i < 130 else 0.0) for i, d in enumerate(days)]
     rep_cluster = ev.backtest_event(
         spec_pass, benchmark_prices=prices, series={"SIG": clustered_sig}
     )
-    assert rep_cluster.independent_episodes == 3
-    assert rep_cluster.gate.observed_episodes == 3
+    assert rep_cluster.independent_episodes == 1
+    assert rep_cluster.gate.observed_episodes == 1
     assert rep_cluster.gate.observed_samples == 130
     assert rep_cluster.gate.passed is False
     assert any("低于硬门槛 4 轮" in r for r in rep_cluster.gate.reasons)
+
+    # Gap boundary check: 30d cluster [0..29] + cluster at 91 (gap 62 < 63) -> 1 episode;
+    # cluster at 92 (gap 63 >= 63) -> 2 episodes.
+    gap62_sig = [(d, 1.0 if (0 <= i < 30 or 91 <= i < 121) else 0.0) for i, d in enumerate(days)]
+    gap63_sig = [(d, 1.0 if (0 <= i < 30 or 92 <= i < 122) else 0.0) for i, d in enumerate(days)]
+    rep_gap62 = ev.backtest_event(spec_pass, benchmark_prices=prices, series={"SIG": gap62_sig})
+    rep_gap63 = ev.backtest_event(spec_pass, benchmark_prices=prices, series={"SIG": gap63_sig})
+    assert rep_gap62.independent_episodes == 1
+    assert rep_gap63.independent_episodes == 2
 
     # Same data with opposite predicted direction ("worse") MUST FAIL
     spec_wrong_dir = _base_spec(

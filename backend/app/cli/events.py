@@ -6,7 +6,7 @@ import argparse
 import json
 import os
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -169,6 +169,9 @@ def run_event_backtest(conn: sqlite3.Connection, args: argparse.Namespace) -> Sn
         legacy_bars=legacy_bars,
         needed_readings=needed,
     )
+    dev_last_day = (date.fromisoformat(ev.FINAL_OOS_START) - timedelta(days=1)).isoformat()
+    backtest_cutoff = dev_last_day if as_of_cutoff is None else min(as_of_cutoff, dev_last_day)
+
     report = ev.backtest_event(
         spec,
         benchmark_prices=inputs.benchmark_spx,
@@ -179,9 +182,29 @@ def run_event_backtest(conn: sqlite3.Connection, args: argparse.Namespace) -> Sn
         eligible_series=series_keys,
         state_members=inputs.state_members,
         referenced_events=refs,
-        as_of=as_of_cutoff,
+        as_of=backtest_cutoff,
     )
-    effective_as_of = report.date_end
+    v2_report = ev.validate_event_v2(
+        spec,
+        benchmark_prices=inputs.benchmark_spx,
+        series=inputs.series,
+        states=inputs.states,
+        cadences=inputs.cadences,
+        avail_rules=inputs.avail_rules,
+        eligible_series=series_keys,
+        state_members=inputs.state_members,
+        referenced_events=refs,
+        mode="descriptive",
+        oos_start=ev.FINAL_OOS_START,
+        as_of=backtest_cutoff,
+    )
+
+    eligible_spx_dates = [
+        d for d, _ in inputs.benchmark_spx if as_of_cutoff is None or d <= as_of_cutoff
+    ]
+    effective_as_of = max(eligible_spx_dates) if eligible_spx_dates else None
+    has_oos_data = any(d >= ev.FINAL_OOS_START for d in eligible_spx_dates)
+
     live = ev.evaluate_live_prompt(
         spec,
         as_of=effective_as_of,
@@ -198,6 +221,13 @@ def run_event_backtest(conn: sqlite3.Connection, args: argparse.Namespace) -> Sn
         warnings.append("数据库没有 SPX 日线：无法计算前瞻回测与实时事件判定")
     else:
         pass
+    if has_oos_data:
+        warnings.append(
+            f"只读 CLI 回测按 Protocol v2 强制截断于样本外封存日 {ev.FINAL_OOS_START} 之前"
+            "（仅 Dev 描述性视图，不输出置换 p 值与封存 OOS 指标）"
+        )
+    else:
+        pass
     if live.status == "data_incomplete":
         warnings.append(f"截至 {effective_as_of or '—'} 实时判定数据未齐：{live.prompt}")
     else:
@@ -206,6 +236,7 @@ def run_event_backtest(conn: sqlite3.Connection, args: argparse.Namespace) -> Sn
 
     data = {
         "report": ev.report_to_dict(report),
+        "protocol_v2": ev.validation_v2_to_dict(v2_report),
         "live": {
             "event_key": live.event_key,
             "name": live.name,
@@ -334,6 +365,27 @@ def event_backtest_markdown(payload: dict[str, Any]) -> str:
         ["窗口", "分组", "样本", "胜率", "收益中位", "收益均值", "回撤中位", "最大回撤"],
         rows,
     )
+
+    p2 = d.get("protocol_v2")
+    if isinstance(p2, dict):
+        p2_dev = p2["dev_range"]
+        p2_oos = p2["oos_range"]
+        p2_inc = p2["incremental"]
+        lines += [
+            "",
+            f"## Protocol v2 描述性诊断（{p2['protocol_version']} · mode={p2['mode']}）",
+            "",
+            f"- `spec_hash`：`{p2['spec_hash'][:16]}…` · Dev 区间：{text(p2_dev['start'])} .. "
+            f"{text(p2_dev['end'])}（清洗截止 {text(p2_dev['purge_end'])}，"
+            f"封存 OOS 起点 {p2_oos['start']}；只读 CLI 不返回稳健性闸门判定、置换 p 值与 OOS）",
+            f"- Dev 聚类独立事件：{p2['n_episodes_dev']} 轮 · "
+            f"状态格子超额均值：{num(p2['stat_obs'], suffix=' pp')}"
+            f"（中位 {num(p2['median_excess_pp'], suffix=' pp')}）· "
+            f"同向：{p2['same_sign']['count']}/{p2['n_episodes_dev']} · "
+            f"增量覆盖：`{p2_inc['status']}`",
+        ]
+    else:
+        pass
 
     lines += [
         "",
