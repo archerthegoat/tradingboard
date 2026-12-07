@@ -21,6 +21,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -100,6 +101,57 @@ def _extract_db_args(tb_args: list[str]) -> tuple[list[Path], bool]:
         else:
             i += 1
     return db_paths, has_db
+
+
+def _assert_isolated_base_url(raw_url: str) -> str:
+    text = raw_url.strip()
+    if not text:
+        raise ValueError("empty --base URL is not allowed")
+    else:
+        pass
+    parsed = urllib.parse.urlparse(text)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"refused --base URL {raw_url!r}: scheme must be http or https")
+    else:
+        pass
+    if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError(
+            f"refused non-loopback --base URL {raw_url!r}: "
+            "verify-tradingboard only targets an isolated local loopback server"
+        )
+    else:
+        pass
+    if parsed.port is None or parsed.port == RESERVED_PORT:
+        raise ValueError(
+            f"refused --base URL {raw_url!r}: must specify an explicit isolated port != "
+            f"{RESERVED_PORT}"
+        )
+    else:
+        pass
+    return text
+
+
+def _extract_base_args(tb_args: list[str]) -> bool:
+    """Validate every `--base <url>` or `--base=<url>` override against isolation rules."""
+    has_base = False
+    i = 0
+    while i < len(tb_args):
+        tok = tb_args[i]
+        if tok == "--base":
+            has_base = True
+            if i + 1 >= len(tb_args):
+                raise ValueError("--base requires a URL argument")
+            else:
+                pass
+            _assert_isolated_base_url(tb_args[i + 1])
+            i += 2
+        elif tok.startswith("--base="):
+            has_base = True
+            _assert_isolated_base_url(tok.split("=", 1)[1])
+            i += 1
+        else:
+            i += 1
+    return has_base
 
 
 def _isolated_env(db_path: Path) -> dict[str, str]:
@@ -733,13 +785,17 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     for ep in (
         "/",
         "/openapi.json",
+        "/api/status",
+        "/api/status/stale",
         "/api/screens/market",
         "/api/screens/breadth",
         "/api/screens/volatility",
         "/api/screens/sectors",
         "/api/screens/momentum",
         "/api/screens/valuation",
+        "/api/valuation/dossiers",
         "/api/events",
+        "/api/events/trials",
     ):
         try:
             code, body, _ = _http_get(f"{url}{ep}", timeout=5.0)
@@ -748,6 +804,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 spec = json.loads(body.decode("utf-8"))
                 detail["title"] = spec.get("info", {}).get("title")
                 ok = ok and detail["title"] == "tradingboard"
+            elif ep == "/api/status" and code == 200:
+                status_obj = json.loads(body.decode("utf-8"))
+                detail["as_of"] = status_obj.get("as_of")
+                ok = ok and "freshness" in status_obj
+            elif ep == "/api/events" and code == 200:
+                ev_obj = json.loads(body.decode("utf-8"))
+                detail["events_version"] = ev_obj.get("events_version")
+                ok = ok and detail["events_version"] == "v2.0"
+            elif ep == "/api/events/trials" and code == 200:
+                tr_obj = json.loads(body.decode("utf-8"))
+                detail["events_version"] = tr_obj.get("events_version")
+                detail["chain_valid"] = tr_obj.get("chain_valid")
+                ok = ok and detail["events_version"] == "v2.0" and detail["chain_valid"] is True
             else:
                 ok = ok and code == 200
             checks["endpoints"][ep] = detail
@@ -809,7 +878,18 @@ def cmd_cli(args: argparse.Namespace) -> int:
     db_path = _assert_isolated_db_path(state["db_path"])
     override_dbs, has_db_flag = _extract_db_args(tb_args)
     is_legacy_check = len(tb_args) >= 2 and tb_args[0] == "legacy" and tb_args[1] == "check"
-    uses_isolated_db = not has_db_flag and not is_legacy_check
+    is_warm = len(tb_args) >= 1 and tb_args[0] == "warm"
+    is_schema = len(tb_args) >= 1 and tb_args[0] == "schema"
+    if is_warm:
+        has_base = _extract_base_args(tb_args)
+        if not has_base:
+            isolated_url = _assert_isolated_base_url(str(state["url"]))
+            tb_args = [*tb_args, "--base", isolated_url]
+        else:
+            pass
+    else:
+        pass
+    uses_isolated_db = not has_db_flag and not is_legacy_check and not is_warm and not is_schema
     if uses_isolated_db:
         tb_args = [*tb_args, "--db", str(db_path)]
     else:
@@ -969,6 +1049,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             ("/sectors", "spa-sectors"),
             ("/momentum", "spa-momentum"),
             ("/valuation", "spa-valuation"),
+            ("/events", "spa-events"),
         ):
             code, body, _ = _http_get(f"{url}{route}")
             if code != 200 or b'id="root"' not in body:
@@ -978,14 +1059,24 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                 out_p.parent.mkdir(parents=True, exist_ok=True)
                 out_p.write_bytes(body)
 
+        no_as_of_paths = {
+            "/api/status/stale",
+            "/api/valuation/dossiers",
+            "/api/events",
+            "/api/events/trials",
+        }
         for api_path, name in (
+            ("/api/status", "api-status"),
+            ("/api/status/stale", "api-status-stale"),
             ("/api/screens/market", "api-market"),
             ("/api/screens/breadth", "api-breadth"),
             ("/api/screens/volatility", "api-volatility"),
             ("/api/screens/sectors", "api-sectors"),
             ("/api/screens/momentum", "api-momentum"),
             ("/api/screens/valuation", "api-valuation"),
+            ("/api/valuation/dossiers", "api-valuation-dossiers"),
             ("/api/events", "api-events"),
+            ("/api/events/trials", "api-events-trials"),
         ):
             code, body, _ = _http_get(f"{url}{api_path}")
             if code != 200:
@@ -994,11 +1085,21 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             else:
                 pass
             payload = json.loads(body.decode("utf-8"))
-            if api_path != "/api/events" and not payload.get("as_of"):
+            if api_path not in no_as_of_paths and not payload.get("as_of"):
                 failures.append(f"GET {api_path} missing as_of")
             else:
                 pass
-            if api_path == "/api/screens/market":
+            if api_path == "/api/status":
+                if "freshness" not in payload:
+                    failures.append("GET /api/status missing freshness")
+                else:
+                    pass
+            elif api_path == "/api/status/stale":
+                if not isinstance(payload.get("items"), list):
+                    failures.append("GET /api/status/stale missing items list")
+                else:
+                    pass
+            elif api_path == "/api/screens/market":
                 env_obj = payload.get("today", {}).get("environment", {})
                 if "cash_floor" in env_obj or "tiers_version" in env_obj:
                     failures.append("GET /api/screens/market leaked legacy cash_floor/tiers")
@@ -1008,16 +1109,46 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                     failures.append("GET /api/screens/market missing event_prompts")
                 else:
                     pass
+                if "plumbing" not in payload:
+                    failures.append("GET /api/screens/market missing plumbing")
+                else:
+                    pass
             elif api_path == "/api/screens/momentum":
-                if payload.get("version") != "v4":
+                if payload.get("version") != "v4" or payload.get("screener_version") != "v5":
                     failures.append(
-                        f"GET /api/screens/momentum unexpected version={payload.get('version')}"
+                        f"GET /api/screens/momentum unexpected version={payload.get('version')}/"
+                        f"{payload.get('screener_version')}"
                     )
                 else:
                     pass
             elif api_path == "/api/screens/valuation":
                 if not payload.get("rows"):
                     failures.append("GET /api/screens/valuation returned empty rows")
+                else:
+                    pass
+            elif api_path == "/api/valuation/dossiers":
+                if payload.get("dossier_version") != "v1.0" or not isinstance(
+                    payload.get("items"), list
+                ):
+                    failures.append("GET /api/valuation/dossiers invalid response")
+                else:
+                    pass
+            elif api_path == "/api/events":
+                if payload.get("events_version") != "v2.0":
+                    failures.append(
+                        f"GET /api/events unexpected events_version={payload.get('events_version')}"
+                    )
+                else:
+                    pass
+            elif api_path == "/api/events/trials":
+                if (
+                    payload.get("events_version") != "v2.0"
+                    or payload.get("chain_valid") is not True
+                ):
+                    failures.append(
+                        "GET /api/events/trials invalid version or chain_valid "
+                        f"(v={payload.get('events_version')}, chain={payload.get('chain_valid')})"
+                    )
                 else:
                     pass
             else:
@@ -1088,36 +1219,103 @@ def cmd_smoke(args: argparse.Namespace) -> int:
         )
         absent_legacy = db_path.parent / "absent-legacy-dir"
 
-        cli_cases = (
-            (["snapshot", "market", "--format", "json"], "tb-market-json", True, True),
-            (["snapshot", "market", "--format", "md"], "tb-market-md", False, True),
-            (["snapshot", "breadth", "--format", "json"], "tb-breadth-json", True, True),
-            (["snapshot", "volatility", "--format", "json"], "tb-volatility-json", True, True),
-            (["snapshot", "sectors", "--format", "json"], "tb-sectors-json", True, True),
-            (["snapshot", "holdings", "--format", "json"], "tb-holdings-json", True, True),
-            (["momentum", "scan", "--format", "json"], "tb-momentum-json", True, True),
-            (["valuation", "facts", "--format", "json"], "tb-valuation-json", True, True),
+        cli_cases: tuple[tuple[list[str], str, str, bool, bool], ...] = (
+            (["snapshot", "market", "--format", "json"], "tb-market-json", "envelope", True, True),
+            (["snapshot", "market", "--format", "md"], "tb-market-md", "md", True, False),
             (
-                ["valuation", "calc", "--spec", str(tmp_val_spec), "--format", "json"],
-                "tb-valuation-calc-json",
+                ["snapshot", "breadth", "--format", "json"],
+                "tb-breadth-json",
+                "envelope",
                 True,
                 True,
             ),
             (
+                ["snapshot", "volatility", "--format", "json"],
+                "tb-volatility-json",
+                "envelope",
+                True,
+                True,
+            ),
+            (
+                ["snapshot", "sectors", "--format", "json"],
+                "tb-sectors-json",
+                "envelope",
+                True,
+                True,
+            ),
+            (
+                ["snapshot", "holdings", "--format", "json"],
+                "tb-holdings-json",
+                "envelope",
+                True,
+                True,
+            ),
+            (
+                ["momentum", "scan", "--format", "json"],
+                "tb-momentum-json",
+                "envelope",
+                True,
+                True,
+            ),
+            (
+                ["valuation", "facts", "--format", "json"],
+                "tb-valuation-json",
+                "envelope",
+                True,
+                True,
+            ),
+            (
+                ["valuation", "calc", "--spec", str(tmp_val_spec), "--format", "json"],
+                "tb-valuation-calc-json",
+                "envelope",
+                True,
+                True,
+            ),
+            (
+                ["valuation", "dossier", "list", "--format", "json"],
+                "tb-valuation-dossier-list-json",
+                "envelope",
+                True,
+                False,
+            ),
+            (
                 ["event-backtest", "--spec", str(tmp_spec), "--format", "json"],
                 "tb-event-backtest-json",
+                "envelope",
                 True,
                 True,
             ),
             (
                 ["legacy", "check", "--dir", str(absent_legacy), "--format", "json"],
                 "tb-legacy-check-json",
-                True,
+                "envelope",
                 False,
+                False,
+            ),
+            (
+                ["schema", "list", "--format", "json"],
+                "tb-schema-list-json",
+                "envelope",
+                False,
+                False,
+            ),
+            (
+                ["schema", "market", "--format", "json"],
+                "tb-schema-market-json",
+                "json_schema",
+                False,
+                False,
+            ),
+            (
+                ["warm", "--base", url, "--format", "json"],
+                "tb-warm-json",
+                "envelope",
+                False,
+                True,
             ),
         )
         cli_env = _isolated_env(db_path)
-        for tb_cmd, save_name, is_json, needs_db in cli_cases:
+        for tb_cmd, save_name, output_kind, needs_db, expect_as_of in cli_cases:
             full_cmd = [sys.executable, "-m", "app.cli", *tb_cmd]
             if needs_db:
                 full_cmd.extend(["--db", str(db_path)])
@@ -1143,9 +1341,16 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                 continue
             else:
                 pass
-            if is_json:
+            if output_kind == "envelope":
                 env_obj = json.loads(res.stdout)
-                if "data" not in env_obj or (needs_db and not env_obj.get("as_of")):
+                schema_ver = env_obj.get("schema_version")
+                has_valid_ver = isinstance(schema_ver, str) and schema_ver.startswith("tb.")
+                if (
+                    "data" not in env_obj
+                    or env_obj.get("envelope_version") != "1.0"
+                    or not has_valid_ver
+                    or (expect_as_of and not env_obj.get("as_of"))
+                ):
                     failures.append(f"tb {' '.join(tb_cmd)} invalid envelope")
                 else:
                     pass
@@ -1157,8 +1362,18 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                         pass
                 else:
                     pass
-            elif save_name == "tb-market-md" and "现金不低于" in res.stdout:
-                failures.append("tb snapshot market md leaked 现金不低于")
+            elif output_kind == "json_schema":
+                schema_doc = json.loads(res.stdout)
+                if "$schema" not in schema_doc or "$id" not in schema_doc:
+                    failures.append(f"tb {' '.join(tb_cmd)} missing $schema/$id")
+                else:
+                    pass
+            elif save_name == "tb-market-md":
+                for forbidden in ("现金不低于", "保持保守", "可以主动做"):
+                    if forbidden in res.stdout:
+                        failures.append(f"tb snapshot market md leaked {forbidden}")
+                    else:
+                        pass
             else:
                 pass
 
@@ -1225,9 +1440,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor = sub.add_parser("doctor", help="Verify isolated instance health")
     p_doctor.add_argument("--run-id", default=DEFAULT_RUN_ID)
 
-    p_http = sub.add_parser("http", help="Send GET/POST to an endpoint on the isolated instance")
+    p_http = sub.add_parser(
+        "http", help="Send GET/POST/PUT/DELETE to an endpoint on the isolated instance"
+    )
     p_http.add_argument("--run-id", default=DEFAULT_RUN_ID)
-    p_http.add_argument("--method", choices=("GET", "POST"), default="GET")
+    p_http.add_argument("--method", choices=("GET", "POST", "PUT", "DELETE"), default="GET")
     p_http.add_argument("--json", dest="json_body", default="", help="JSON body string or @file")
     p_http.add_argument("--expect-status", type=int, default=200)
     p_http.add_argument("--save", default="")
