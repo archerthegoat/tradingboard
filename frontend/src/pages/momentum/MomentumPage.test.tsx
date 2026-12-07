@@ -612,6 +612,9 @@ test('momentumUtils pure helpers handle edge cases cleanly', () => {
   expect(isWeeklyNewEntrant(delta)).toBe(false)
   expect(isWeeklyNewEntrant(candidate({ symbol: 'STOCK_E', rank: 5, weekly_status: null, is_new_entry: true }))).toBe(true)
   expect(isWeeklyNewEntrant(candidate({ symbol: 'STOCK_F', rank: 6, weekly_status: 'new_entrant', is_new_entry: false }))).toBe(true)
+  expect(
+    isWeeklyNewEntrant(candidate({ symbol: 'STOCK_H', rank: 8, weekly_status: 'sustained_leader', is_new_entry: true })),
+  ).toBe(false)
 
   expect(matchesSector(alpha, '')).toBe(true)
   expect(matchesSector(alpha, 'xlk')).toBe(true)
@@ -651,4 +654,101 @@ test('momentumUtils pure helpers handle edge cases cleanly', () => {
   expect(formatRankDelta(-2)).toBe('-2')
   expect(formatRankDelta(0)).toBeNull()
   expect(formatRankDelta(null)).toBeNull()
+})
+
+test('preserves tab selection across ?sector= and ?symbol= deep-link interactions without mid-typing flips', async () => {
+  renderAt('/momentum?sector=XLK')
+  const header = await screen.findByRole('region', { name: '动量候选发现' })
+  const tableRegion = screen.getByRole('region', { name: '动量候选列表' })
+  expect(within(header).getByRole('button', { name: '全部前 30' })).toHaveAttribute('aria-pressed', 'true')
+
+  // Clicking 本周新进 on ?sector=XLK must switch to new entrants (not stay stuck on 'all').
+  await userEvent.click(within(header).getByRole('button', { name: '本周新进' }))
+  expect(within(header).getByRole('button', { name: '本周新进' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByTestId('location')).toHaveTextContent('/momentum?sector=XLK&tab=new')
+  expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(1)
+
+  // Selecting another sector while on 本周新进 must keep activeTab === 'new' (not silently flip to 'all').
+  await userEvent.selectOptions(screen.getByLabelText('行业筛选'), 'XLI')
+  expect(within(header).getByRole('button', { name: '本周新进' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByTestId('location')).toHaveTextContent('/momentum?sector=XLI&tab=new')
+  expect(tableRegion).toHaveTextContent('当前筛选条件下无匹配候选标的')
+
+  // Clearing sector returns cleanly to /momentum on 本周新进.
+  await userEvent.selectOptions(screen.getByLabelText('行业筛选'), '')
+  expect(screen.getByTestId('location')).toHaveTextContent('/momentum')
+  expect(within(header).getByRole('button', { name: '本周新进' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('editing ?symbol= deep link preserves 全部前 30 so sustained leaders do not vanish mid-keystroke', async () => {
+  renderAt('/momentum?symbol=STOCK_BETA')
+  const header = await screen.findByRole('region', { name: '动量候选发现' })
+  const tableRegion = screen.getByRole('region', { name: '动量候选列表' })
+  const searchInput = screen.getByLabelText('代码搜索')
+  expect(within(header).getByRole('button', { name: '全部前 30' })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(1)
+
+  // Backspace one character from STOCK_BETA -> STOCK_BET; sustained leader STOCK_BETA must remain visible.
+  await userEvent.click(searchInput)
+  await userEvent.keyboard('{Backspace}')
+  expect(searchInput).toHaveValue('STOCK_BET')
+  expect(within(header).getByRole('button', { name: '全部前 30' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByTestId('location')).toHaveTextContent('/momentum?tab=all')
+  const rows = within(tableRegion).getAllByRole('row').slice(1)
+  expect(rows).toHaveLength(1)
+  expect(rows[0]).toHaveTextContent('STOCK_BETA')
+})
+
+test('locks +观察池 independently per row during concurrent in-flight requests', async () => {
+  const resolvers = new Map<string, () => void>()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/momentum') return json(activeScreen)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      if (url.pathname === '/api/watchlist' && req.method === 'POST') {
+        const body = (await req.json()) as { symbol: string }
+        postedWatchlistBodies.push(body)
+        await new Promise<void>((resolve) => {
+          resolvers.set(body.symbol, resolve)
+        })
+        return json({ symbol: body.symbol, kind: 'stock', section: 'watch', added: true })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  renderAt('/momentum')
+  const tableRegion = await screen.findByRole('region', { name: '动量候选列表' })
+  const [alphaRow, gammaRow] = within(tableRegion).getAllByRole('row').slice(1)
+
+  const alphaBtn = within(alphaRow!).getByRole('button', { name: '观察池' })
+  const gammaBtn = within(gammaRow!).getByRole('button', { name: '观察池' })
+
+  await userEvent.click(alphaBtn)
+  await userEvent.click(gammaBtn)
+
+  await waitFor(() => {
+    expect(within(alphaRow!).getByRole('button', { name: '加入中' })).toBeDisabled()
+    expect(within(gammaRow!).getByRole('button', { name: '加入中' })).toBeDisabled()
+  })
+
+  // Resolving ALPHA must keep GAMMA disabled until GAMMA resolves.
+  resolvers.get('STOCK_ALPHA')?.()
+  await waitFor(() => {
+    expect(within(alphaRow!).getByRole('button', { name: '已加池' })).toBeDisabled()
+  })
+  expect(within(gammaRow!).getByRole('button', { name: '加入中' })).toBeDisabled()
+
+  // Resolve GAMMA -> transitions cleanly to 已加池, exactly 2 POST requests total.
+  resolvers.get('STOCK_GAMMA')?.()
+  await waitFor(() => {
+    expect(within(gammaRow!).getByRole('button', { name: '已加池' })).toBeDisabled()
+  })
+  expect(postedWatchlistBodies).toEqual([
+    { symbol: 'STOCK_ALPHA', kind: 'stock' },
+    { symbol: 'STOCK_GAMMA', kind: 'stock' },
+  ])
 })

@@ -41,6 +41,7 @@ export function MomentumPage() {
   const addWatchlist = useAddWatchlistStock()
 
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const inFlightRef = useRef<Set<string>>(new Set())
   useSearchFocusTarget(() => searchInputRef.current?.focus())
 
   const urlTab = searchParams.get('tab')
@@ -52,7 +53,7 @@ export function MomentumPage() {
   const [sortDir, setSortDir] = useState<SortDir>('asc')
   const [showAllRows, setShowAllRows] = useState(false)
   const [addedSymbols, setAddedSymbols] = useState<Record<string, true>>({})
-  const [pendingSymbol, setPendingSymbol] = useState<string | null>(null)
+  const [pendingSymbols, setPendingSymbols] = useState<Record<string, true>>({})
   const [actionError, setActionError] = useState<string | null>(null)
 
   const activeSearch = urlSymbol || searchText
@@ -65,6 +66,9 @@ export function MomentumPage() {
     if (urlSymbol) {
       const next = new URLSearchParams(searchParams)
       next.delete('symbol')
+      if (!(next.get('sector') ?? '').trim() && next.get('tab') === 'new') {
+        next.delete('tab')
+      }
       setSearchParams(next, { replace: true })
     }
   })
@@ -94,7 +98,8 @@ export function MomentumPage() {
 
   function updateTab(tab: CandidateTab) {
     const next = new URLSearchParams(searchParams)
-    if (tab === 'new') next.delete('tab')
+    const hasDeepFilter = Boolean((next.get('sector') ?? '').trim() || (next.get('symbol') ?? '').trim())
+    if (tab === 'new' && !hasDeepFilter) next.delete('tab')
     else next.set('tab', tab)
     setShowAllRows(false)
     setSearchParams(next, { replace: true })
@@ -102,8 +107,15 @@ export function MomentumPage() {
 
   function updateSector(sector: string) {
     const next = new URLSearchParams(searchParams)
-    if (sector) next.set('sector', sector)
-    else next.delete('sector')
+    if (sector) {
+      next.set('sector', sector)
+      if (activeTab === 'new') next.set('tab', 'new')
+    } else {
+      next.delete('sector')
+      if (!(next.get('symbol') ?? '').trim() && next.get('tab') === 'new') {
+        next.delete('tab')
+      }
+    }
     setShowAllRows(false)
     setSearchParams(next, { replace: true })
   }
@@ -113,6 +125,11 @@ export function MomentumPage() {
     if (urlSymbol && value.trim().toUpperCase() !== urlSymbol) {
       const next = new URLSearchParams(searchParams)
       next.delete('symbol')
+      if (value.trim() !== '' && urlTab == null && activeTab === 'all') {
+        next.set('tab', 'all')
+      } else if (value.trim() === '' && !(next.get('sector') ?? '').trim() && next.get('tab') === 'new') {
+        next.delete('tab')
+      }
       setSearchParams(next, { replace: true })
     }
   }
@@ -127,15 +144,23 @@ export function MomentumPage() {
   }
 
   async function handleAddWatchlist(symbol: string) {
+    if (inFlightRef.current.has(symbol) || addedSymbols[symbol]) return
+    inFlightRef.current.add(symbol)
     setActionError(null)
-    setPendingSymbol(symbol)
+    setPendingSymbols((prev) => ({ ...prev, [symbol]: true }))
     try {
       await addWatchlist.mutateAsync(symbol)
       setAddedSymbols((prev) => ({ ...prev, [symbol]: true }))
     } catch (err) {
       setActionError(err instanceof Error ? err.message : `${symbol} 加入观察池失败`)
     } finally {
-      setPendingSymbol(null)
+      inFlightRef.current.delete(symbol)
+      setPendingSymbols((prev) => {
+        if (!prev[symbol]) return prev
+        const next = { ...prev }
+        delete next[symbol]
+        return next
+      })
     }
   }
 
@@ -296,7 +321,7 @@ export function MomentumPage() {
                       key={row.symbol}
                       row={row}
                       added={Boolean(addedSymbols[row.symbol])}
-                      pending={pendingSymbol === row.symbol}
+                      pending={Boolean(pendingSymbols[row.symbol])}
                       onAdd={() => void handleAddWatchlist(row.symbol)}
                     />
                   ))}

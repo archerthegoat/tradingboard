@@ -7,7 +7,7 @@ export type SortDir = 'asc' | 'desc'
 export const DEFAULT_DISPLAY_LIMIT = 30
 
 export function isWeeklyNewEntrant(row: MomentumCandidate): boolean {
-  return row.weekly_status === 'new_entrant' || row.is_new_entry
+  return row.weekly_status != null ? row.weekly_status === 'new_entrant' : Boolean(row.is_new_entry)
 }
 
 export function matchesSector(row: MomentumCandidate, sector: string): boolean {
