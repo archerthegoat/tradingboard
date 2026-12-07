@@ -23,13 +23,20 @@ built Vite/React 19 7-page SPA (`/overview`, `/breadth`, `/volatility`,
 `legacy check`, `warm`, `schema`).
 
 **Hard isolation rules:**
-- **Never target port `4200`** (reserved for the live TradingBoard server / SSH
-  tunnel). `control-tb launch` rejects `--port 4200`, and `control-tb cli -- warm`
-  refuses port `4200` / auto-injects `--base <isolated_url>` when omitted.
-- **Never touch `data/tradingboard.sqlite` or `.env` keys.** Every verification
-  run uses a deterministic 100% synthetic disposable database under
-  `/tmp/tb-verify-<run_id>/verify.sqlite` with blank `FMP_API_KEY` and
-  `DEEPSEEK_API_KEY`.
+- **Never target port `4200` or any other running server** (port `4200` is
+  reserved for the live TradingBoard server / SSH tunnel, and port `8000` is
+  used by `make dev-backend`). `control-tb launch` rejects `--port 4200`, and
+  `control-tb cli -- warm` auto-injects `--base <isolated_url>` when omitted
+  and refuses any `--base` URL that does not match this run's own isolated
+  loopback server.
+- **Never touch `data/tradingboard.sqlite`, `data/legacy/`, or `.env` keys.**
+  Every verification run uses a deterministic 100% synthetic disposable
+  database under `/tmp/tb-verify-<run_id>/verify.sqlite`, pins
+  `TRADINGBOARD_LEGACY_DIR` inside that disposable directory (clearing
+  `TRADINGBOARD_LEGACY_PANEL`, `TRADINGBOARD_LEGACY_WORKSTATION`,
+  `FMP_API_KEY`, `DEEPSEEK_API_KEY`, and proxy vars), and rejects any CLI path
+  option (or `argparse` prefix abbreviation) pointing into `data/` or
+  `tradingboard.sqlite`.
 - Read [features/README.md](features/README.md) before driving any feature so
   your proof covers every user entry point listed in the feature map.
 
@@ -129,8 +136,8 @@ Doctor returns exit `0` and `"healthy": true` only when:
 Store all proof artifacts under `--evidence-dir` (outside `/tmp/tb-verify-<run_id>`):
 - **HTTP proof:** `<evidence_dir>/http/<name>.json` or `.html`
 - **CLI proof:** `<evidence_dir>/cli/<name>.txt` (includes exact command, exit
-  code, DB SHA256 verified unchanged pre/post including SQLite `-wal`, full
-  stdout and stderr)
+  code, `DB_FILE_SHA256` and WAL-aware `DB_STATE_DIGEST_SHA256` verified
+  unchanged pre/post, full stdout and stderr)
 - **Browser UI proof:** browser console zero-error check + rendered ARIA/DOM
   state check + screenshot path reported in host facts
 - **Smoke summary:** `<evidence_dir>/smoke-summary.json`

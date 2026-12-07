@@ -38,6 +38,89 @@ DEFAULT_RUN_ID = "default"
 STATE_PREFIX = "/tmp/tb-verify-"
 EVIDENCE_PREFIX = "/tmp/tb-verify-evidence-"
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+PATH_OPTIONS: frozenset[str] = frozenset(
+    {
+        "--db",
+        "--dir",
+        "--panel",
+        "--workstation",
+        "--legacy-panel",
+        "--legacy-workstation",
+        "--spec",
+        "--file",
+        "--symbols-file",
+    }
+)
+DIGESTED_PATH_OPTIONS: frozenset[str] = frozenset(
+    {
+        "--db",
+        "--workstation",
+        "--legacy-workstation",
+    }
+)
+KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
+    {
+        "--as-of",
+        "--base",
+        "--blackout-days",
+        "--db",
+        "--delta-lookback",
+        "--dir",
+        "--etf",
+        "--exclude-sectors",
+        "--exclude-subindustries",
+        "--file",
+        "--format",
+        "--help",
+        "--include-archived",
+        "--legacy-panel",
+        "--legacy-workstation",
+        "--list",
+        "--max-ann-vol",
+        "--max-atr",
+        "--max-ema-gap",
+        "--max-pullback",
+        "--max-rvol",
+        "--max-single-day-gap",
+        "--min-adr20",
+        "--min-adv",
+        "--min-market-cap",
+        "--min-price",
+        "--min-pullback",
+        "--min-rel-1m",
+        "--min-ttm-revenue",
+        "--model-override",
+        "--only-pullback",
+        "--panel",
+        "--per-sector-cap",
+        "--require-positive-ocf",
+        "--sector",
+        "--sector-scope",
+        "--spec",
+        "--state",
+        "--streak-top",
+        "--strong-theme-top-k",
+        "--strong-xl-top-k",
+        "--symbols",
+        "--symbols-file",
+        "--timeout",
+        "--top",
+        "--version",
+        "--w126",
+        "--w252",
+        "--w63",
+        "--with-valuation-brief",
+        "--workstation",
+    }
+)
+PROXY_ENV_KEYS: tuple[str, ...] = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+)
 
 
 def _validate_run_id(run_id: str) -> str:
@@ -57,12 +140,13 @@ def _assert_isolated_db_path(raw_path: str | Path) -> Path:
     else:
         pass
     p = Path(text).expanduser()
+    resolved_for_tb = p.resolve() if p.is_absolute() else (BACKEND_DIR / p).resolve()
     candidates = (
-        [p.resolve()]
+        [resolved_for_tb]
         if p.is_absolute()
         else [
+            resolved_for_tb,
             p.resolve(),
-            (BACKEND_DIR / p).resolve(),
             (REPO_ROOT / p).resolve(),
         ]
     )
@@ -76,12 +160,12 @@ def _assert_isolated_db_path(raw_path: str | Path) -> Path:
             )
         else:
             pass
-    return candidates[0]
+    return resolved_for_tb
 
 
 def _extract_db_args(tb_args: list[str]) -> tuple[list[Path], bool]:
-    """Validate every `--db <path>` / `--db=<path>` and reject abbreviated `--d` prefixes."""
-    db_paths: list[Path] = []
+    """Validate every path-bearing CLI option against isolation rules and reject abbreviations."""
+    digested_paths: list[Path] = []
     has_db = False
     i = 0
     while i < len(tb_args):
@@ -90,27 +174,43 @@ def _extract_db_args(tb_args: list[str]) -> tuple[list[Path], bool]:
             break
         else:
             pass
-        opt = tok.split("=", 1)[0]
-        if tok == "--db":
-            has_db = True
-            if i + 1 >= len(tb_args):
-                raise ValueError("--db requires a path argument")
+        opt, has_eq, inline_val = tok.partition("=")
+        if opt in PATH_OPTIONS:
+            if has_eq:
+                raw_val = inline_val
+                step = 1
+            else:
+                if i + 1 >= len(tb_args):
+                    raise ValueError(f"{opt} requires a path argument")
+                else:
+                    pass
+                raw_val = tb_args[i + 1]
+                step = 2
+            resolved = _assert_isolated_db_path(raw_val)
+            if opt == "--db":
+                has_db = True
             else:
                 pass
-            db_paths.append(_assert_isolated_db_path(tb_args[i + 1]))
-            i += 2
-        elif tok.startswith("--db="):
-            has_db = True
-            db_paths.append(_assert_isolated_db_path(tok.split("=", 1)[1]))
-            i += 1
-        elif opt != "--db" and len(opt) >= 3 and "--db".startswith(opt):
-            raise ValueError(f"abbreviated --db option {opt!r} is not allowed; pass explicit --db")
+            if opt in DIGESTED_PATH_OPTIONS:
+                digested_paths.append(resolved)
+            else:
+                pass
+            i += step
+        elif (
+            opt.startswith("--")
+            and len(opt) >= 3
+            and opt not in KNOWN_FULL_FLAGS
+            and any(flag.startswith(opt) for flag in PATH_OPTIONS)
+        ):
+            raise ValueError(
+                f"abbreviated path option {opt!r} is not allowed; pass the full option name"
+            )
         else:
             i += 1
-    return db_paths, has_db
+    return digested_paths, has_db
 
 
-def _assert_isolated_base_url(raw_url: str) -> str:
+def _assert_isolated_base_url(raw_url: str, *, expected_url: str | None = None) -> str:
     text = raw_url.strip()
     if not text:
         raise ValueError("empty --base URL is not allowed")
@@ -140,11 +240,22 @@ def _assert_isolated_base_url(raw_url: str) -> str:
         )
     else:
         pass
+    if expected_url is not None:
+        exp = urllib.parse.urlparse(expected_url.strip())
+        if (parsed.scheme, parsed.hostname, port) != (exp.scheme, exp.hostname, exp.port):
+            raise ValueError(
+                f"refused --base URL {raw_url!r}: must match this run's isolated instance "
+                f"{expected_url!r}"
+            )
+        else:
+            pass
+    else:
+        pass
     return text
 
 
-def _extract_base_args(tb_args: list[str]) -> bool:
-    """Validate every `--base <url>` / `--base=<url>` and reject abbreviated `--b*` prefixes."""
+def _extract_base_args(tb_args: list[str], *, expected_url: str) -> bool:
+    """Validate every `--base <url>` / `--base=<url>` against this run's isolated server URL."""
     has_base = False
     i = 0
     while i < len(tb_args):
@@ -153,20 +264,27 @@ def _extract_base_args(tb_args: list[str]) -> bool:
             break
         else:
             pass
-        opt = tok.split("=", 1)[0]
-        if tok == "--base":
+        opt, has_eq, inline_val = tok.partition("=")
+        if opt == "--base":
             has_base = True
-            if i + 1 >= len(tb_args):
-                raise ValueError("--base requires a URL argument")
+            if has_eq:
+                raw_val = inline_val
+                step = 1
             else:
-                pass
-            _assert_isolated_base_url(tb_args[i + 1])
-            i += 2
-        elif tok.startswith("--base="):
-            has_base = True
-            _assert_isolated_base_url(tok.split("=", 1)[1])
-            i += 1
-        elif opt != "--base" and len(opt) >= 3 and "--base".startswith(opt):
+                if i + 1 >= len(tb_args):
+                    raise ValueError("--base requires a URL argument")
+                else:
+                    pass
+                raw_val = tb_args[i + 1]
+                step = 2
+            _assert_isolated_base_url(raw_val, expected_url=expected_url)
+            i += step
+        elif (
+            opt.startswith("--")
+            and len(opt) >= 3
+            and opt not in KNOWN_FULL_FLAGS
+            and "--base".startswith(opt)
+        ):
             raise ValueError(
                 f"abbreviated --base option {opt!r} is not allowed; pass explicit --base"
             )
@@ -177,7 +295,14 @@ def _extract_base_args(tb_args: list[str]) -> bool:
 
 def _isolated_env(db_path: Path) -> dict[str, str]:
     env = os.environ.copy()
+    for key in PROXY_ENV_KEYS:
+        env.pop(key, None)
+    env["NO_PROXY"] = "127.0.0.1,localhost,::1"
+    env["no_proxy"] = "127.0.0.1,localhost,::1"
     env["TRADINGBOARD_DB"] = str(db_path)
+    env["TRADINGBOARD_LEGACY_DIR"] = str(db_path.parent / "absent-legacy")
+    env["TRADINGBOARD_LEGACY_PANEL"] = ""
+    env["TRADINGBOARD_LEGACY_WORKSTATION"] = ""
     env["FMP_API_KEY"] = ""
     env["DEEPSEEK_API_KEY"] = ""
     return env
@@ -280,8 +405,9 @@ def _http_request(
     else:
         pass
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             ctype = resp.headers.get("Content-Type", "")
             return int(resp.status), resp.read(), ctype
     except urllib.error.HTTPError as exc:
@@ -811,12 +937,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     db_path = str(state["db_path"])
     try:
         _assert_isolated_base_url(url)
-        url_isolated = True
+        url_isolated = urllib.parse.urlparse(url).port == port
     except ValueError:
         url_isolated = False
     try:
         resolved_db = _assert_isolated_db_path(db_path)
-        db_isolated = db_path.startswith(STATE_PREFIX) and resolved_db.is_file()
+        run_state_root = _state_dir(args.run_id).resolve()
+        db_isolated = resolved_db.is_relative_to(run_state_root) and resolved_db.is_file()
     except ValueError:
         db_isolated = False
     checks: dict[str, Any] = {
@@ -937,9 +1064,9 @@ def cmd_cli(args: argparse.Namespace) -> int:
     is_warm = len(tb_args) >= 1 and tb_args[0] == "warm"
     is_schema = len(tb_args) >= 1 and tb_args[0] == "schema"
     if is_warm:
-        has_base = _extract_base_args(tb_args)
+        isolated_url = _assert_isolated_base_url(str(state["url"]))
+        has_base = _extract_base_args(tb_args, expected_url=isolated_url)
         if not has_base:
-            isolated_url = _assert_isolated_base_url(str(state["url"]))
             tb_args = [*tb_args, "--base", isolated_url]
         else:
             pass
@@ -951,6 +1078,7 @@ def cmd_cli(args: argparse.Namespace) -> int:
     else:
         pass
 
+    before_file_sha = _sha256(db_path) if db_path.is_file() else None
     before_sha = _db_state_digest(db_path) if db_path.is_file() else None
     override_before = {p: _db_state_digest(p) for p in override_dbs if p.is_file()}
     override_missing = [p for p in override_dbs if not p.exists()]
@@ -990,7 +1118,8 @@ def cmd_cli(args: argparse.Namespace) -> int:
         out_path.write_text(
             f"CMD: tb {' '.join(tb_args)}\n"
             f"EXIT: {res.returncode}\n"
-            f"DB_READONLY_SHA256: {before_sha or 'n/a'}\n"
+            f"DB_FILE_SHA256: {before_file_sha or 'n/a'}\n"
+            f"DB_STATE_DIGEST_SHA256: {before_sha or 'n/a'}\n"
             f"--- STDOUT ---\n{res.stdout}\n"
             f"--- STDERR ---\n{res.stderr}\n",
             encoding="utf-8",
@@ -1248,6 +1377,122 @@ def cmd_smoke(args: argparse.Namespace) -> int:
         # Temporary specs inside disposable state dir for stateless & event-backtest CLI checks.
         tmp_val_spec = db_path.parent / "smoke-valuation-calc.json"
         tmp_val_spec.write_text(json.dumps(calc_payload, ensure_ascii=False), encoding="utf-8")
+        tmp_dossier_spec = db_path.parent / "smoke-dossier.json"
+        tmp_dossier_spec.write_text(
+            json.dumps(
+                {
+                    "schema_version": "dossier/1",
+                    "symbol": "STOCK_GROWTH",
+                    "title": "Synthetic Growth Valuation Verification Dossier",
+                    "source_label": "synthetic-verify",
+                    "research_as_of": "2026-11-20",
+                    "review_by": "2027-02-15",
+                    "business_model": "growth",
+                    "thesis": {
+                        "summary": "Synthetic recurring platform growth with stable margins.",
+                        "pillars": [
+                            {
+                                "id": "P1",
+                                "title": "Core growth",
+                                "detail": "Synthetic revenue compounds steadily.",
+                                "evidence": ["E1"],
+                            }
+                        ],
+                        "variant_perception": "Synthetic base case assumes 22x forward EPS.",
+                    },
+                    "runway": {
+                        "horizon_months": 12,
+                        "drivers": [
+                            {
+                                "metric": "revenue_growth_pct",
+                                "label": "Revenue YoY",
+                                "current": 12.0,
+                                "target": 15.0,
+                                "unit": "%",
+                                "by": "FY2027",
+                                "evidence": ["E1"],
+                            }
+                        ],
+                        "catalysts": [
+                            {
+                                "window_start": "2027-01-20",
+                                "window_end": "2027-01-31",
+                                "label": "Next quarterly release",
+                                "skew": "binary",
+                                "links": ["base"],
+                                "evidence": ["E1"],
+                            }
+                        ],
+                    },
+                    "peers": {
+                        "basis": "forward_pe",
+                        "rows": [
+                            {
+                                "symbol": "STOCK_CYCLE",
+                                "role": "adjacent",
+                                "rationale": "Synthetic peer contrast.",
+                                "authored_metrics": {},
+                            }
+                        ],
+                    },
+                    "valuation": {
+                        "method": "forward_pe",
+                        "target_horizon": "2027-11-30",
+                        "capital_structure": "live",
+                        "pinned": None,
+                        "scenarios": {
+                            "bear": {
+                                "probability": 0.25,
+                                "multiple": 18.0,
+                                "driver_value": 6.0,
+                                "driver_label": "FY1 EPS",
+                                "narrative": "Synthetic bear case.",
+                            },
+                            "base": {
+                                "probability": 0.50,
+                                "multiple": 22.0,
+                                "driver_value": 6.0,
+                                "driver_label": "FY1 EPS",
+                                "narrative": "Synthetic base case.",
+                            },
+                            "bull": {
+                                "probability": 0.25,
+                                "multiple": 26.0,
+                                "driver_value": 6.0,
+                                "driver_label": "FY1 EPS",
+                                "narrative": "Synthetic bull case.",
+                            },
+                        },
+                    },
+                    "triggers": [
+                        {
+                            "id": "T1",
+                            "effect": "invalidate",
+                            "check": {
+                                "kind": "metric",
+                                "metric": "forward_pe_fy1",
+                                "op": "gt",
+                                "value": 30.0,
+                            },
+                            "label": "Forward PE above 30x",
+                            "review_note": "Invalidate multiple thesis.",
+                        }
+                    ],
+                    "evidence": [
+                        {
+                            "id": "E1",
+                            "kind": "dataset",
+                            "title": "Synthetic verification fixture",
+                            "publisher": "tradingboard",
+                            "as_of": "2026-11-20",
+                            "url": "https://example.invalid/synthetic-dossier",
+                        }
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
         tmp_spec = db_path.parent / "smoke-event-spec.json"
         tmp_spec.write_text(
             json.dumps(
@@ -1333,6 +1578,21 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                 "envelope",
                 True,
                 False,
+            ),
+            (
+                [
+                    "valuation",
+                    "dossier",
+                    "validate",
+                    "--file",
+                    str(tmp_dossier_spec),
+                    "--format",
+                    "json",
+                ],
+                "tb-valuation-dossier-validate-json",
+                "envelope",
+                True,
+                True,
             ),
             (
                 ["event-backtest", "--spec", str(tmp_spec), "--format", "json"],
