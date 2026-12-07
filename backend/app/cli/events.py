@@ -14,6 +14,7 @@ from app.cli.envelope import markdown_header, markdown_warnings, num, table, tex
 from app.data import legacy as legacy_data
 from app.domain import events as ev
 from app.screens import events as event_screen
+from app.universe import EVENT_TARGET_SYMBOLS
 
 Snapshot = tuple[str | None, dict[str, Any], list[str]]
 
@@ -125,6 +126,7 @@ def _load_spec_bundle(path: Path) -> tuple[ev.EventSpec, dict[str, ev.EventSpec]
             eligible_series=series_keys,
             available_states=state_keys,
             known_event_keys=known_keys,
+            allowed_targets=EVENT_TARGET_SYMBOLS,
         )
         for k, v in refs.items()
     }
@@ -134,6 +136,7 @@ def _load_spec_bundle(path: Path) -> tuple[ev.EventSpec, dict[str, ev.EventSpec]
         eligible_series=series_keys,
         available_states=state_keys,
         known_event_keys=known_keys,
+        allowed_targets=EVENT_TARGET_SYMBOLS,
     )
     return validated_target, validated_refs
 
@@ -168,13 +171,15 @@ def run_event_backtest(conn: sqlite3.Connection, args: argparse.Namespace) -> Sn
         conn,
         legacy_bars=legacy_bars,
         needed_readings=needed,
+        target_symbol=spec.target_symbol,
     )
     dev_last_day = (date.fromisoformat(ev.FINAL_OOS_START) - timedelta(days=1)).isoformat()
     backtest_cutoff = dev_last_day if as_of_cutoff is None else min(as_of_cutoff, dev_last_day)
+    target_bench = inputs.benchmark_for(spec.target_symbol)
 
     report = ev.backtest_event(
         spec,
-        benchmark_prices=inputs.benchmark_spx,
+        benchmark_prices=target_bench,
         series=inputs.series,
         states=inputs.states,
         cadences=inputs.cadences,
@@ -186,7 +191,7 @@ def run_event_backtest(conn: sqlite3.Connection, args: argparse.Namespace) -> Sn
     )
     v2_report = ev.validate_event_v2(
         spec,
-        benchmark_prices=inputs.benchmark_spx,
+        benchmark_prices=target_bench,
         series=inputs.series,
         states=inputs.states,
         cadences=inputs.cadences,
@@ -199,11 +204,9 @@ def run_event_backtest(conn: sqlite3.Connection, args: argparse.Namespace) -> Sn
         as_of=backtest_cutoff,
     )
 
-    eligible_spx_dates = [
-        d for d, _ in inputs.benchmark_spx if as_of_cutoff is None or d <= as_of_cutoff
-    ]
-    effective_as_of = max(eligible_spx_dates) if eligible_spx_dates else None
-    has_oos_data = any(d >= ev.FINAL_OOS_START for d in eligible_spx_dates)
+    eligible_bench_dates = [d for d, _ in target_bench if as_of_cutoff is None or d <= as_of_cutoff]
+    effective_as_of = max(eligible_bench_dates) if eligible_bench_dates else None
+    has_oos_data = any(d >= ev.FINAL_OOS_START for d in eligible_bench_dates)
 
     live = ev.evaluate_live_prompt(
         spec,
@@ -218,7 +221,7 @@ def run_event_backtest(conn: sqlite3.Connection, args: argparse.Namespace) -> Sn
     )
 
     if effective_as_of is None:
-        warnings.append("数据库没有 SPX 日线：无法计算前瞻回测与实时事件判定")
+        warnings.append(f"数据库没有 {spec.target_symbol} 日线：无法计算前瞻回测与实时事件判定")
     else:
         pass
     if has_oos_data:
@@ -341,7 +344,8 @@ def event_backtest_markdown(payload: dict[str, Any]) -> str:
     else:
         pass
 
-    lines += ["", "## 多周期前瞻统计（SPX）", ""]
+    target_sym = rep.get("target_symbol", ev.DEFAULT_TARGET_SYMBOL)
+    lines += ["", f"## 多周期前瞻统计（{target_sym}）", ""]
     rows: list[list[str]] = []
     for h in rep["horizons"]:
         for label, bucket in (

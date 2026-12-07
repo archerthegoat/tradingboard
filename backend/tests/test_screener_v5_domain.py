@@ -877,3 +877,225 @@ def test_weekly_delta_classification_dropped_reasons_fast_slow_parity_and_brief_
     assert brief_on.valuation_briefs["STOCK_GROWTH"].revenue_ttm == pytest.approx(4e9, rel=1e-6)
     assert brief_on.valuation_briefs["STOCK_GROWTH"].ocf_ttm == pytest.approx(1e9, rel=1e-6)
     assert "STOCK_FADE" not in brief_on.valuation_briefs  # excluded by top_n=3 -> never computed
+
+
+def _recent_8q_schedule(
+    as_of: str, *, q8_filed_offset_days: int = -10
+) -> list[tuple[str, str, str]]:
+    """Return 8 consecutive quarterly `(start, end, filed)` dates ending 40 days before `as_of`."""
+    as_of_dt = date.fromisoformat(as_of)
+    ends: list[date] = [as_of_dt - timedelta(days=40)]
+    for _ in range(7):
+        ends.append(ends[-1] - timedelta(days=91))
+    ends.reverse()
+    out: list[tuple[str, str, str]] = []
+    for idx, q_end in enumerate(ends):
+        q_start = q_end - timedelta(days=90) if idx == 0 else ends[idx - 1] + timedelta(days=1)
+        filed = (
+            (as_of_dt + timedelta(days=q8_filed_offset_days)).isoformat()
+            if idx == 7
+            else (q_end + timedelta(days=25)).isoformat()
+        )
+        out.append((q_start.isoformat(), q_end.isoformat(), filed))
+    return out
+
+
+def _make_full_sec_quarters(
+    symbol: str,
+    quarters: list[tuple[str, str, str, float, float, float, float, float, float]],
+    *,
+    accn_prefix: str = "0002",
+) -> list[FinancialFact]:
+    """Build synthetic SEC 10-Q facts `(start, end, filed, rev, gp, ni, ocf, capex, shares)`."""
+    facts: list[FinancialFact] = []
+    for idx, (s, e, f, rev, gp, ni, ocf, capex, sh) in enumerate(quarters, start=1):
+        accn = f"{accn_prefix}-{idx:04d}"
+        for concept, val, unit in (
+            ("Revenues", rev, "USD"),
+            ("GrossProfit", gp, "USD"),
+            ("NetIncomeLoss", ni, "USD"),
+            ("NetCashProvidedByUsedInOperatingActivities", ocf, "USD"),
+            ("PaymentsToAcquirePropertyPlantAndEquipment", capex, "USD"),
+            ("WeightedAverageNumberOfDilutedSharesOutstanding", sh, "shares"),
+        ):
+            facts.append(
+                FinancialFact(
+                    symbol=symbol,
+                    cik="0000000001",
+                    taxonomy="us-gaap",
+                    concept=concept,
+                    start_date=s,
+                    end_date=e,
+                    value=val,
+                    unit=unit,
+                    form="10-Q",
+                    accn=accn,
+                    filed=f,
+                )
+            )
+    return facts
+
+
+def test_v3_quality_screener_filters_pit_columns_and_zero_lookahead():
+    # Param validation bounds for the 4 new filters.
+    for bad_params in (
+        ScanParams(require_positive_net_income="yes"),  # type: ignore[arg-type]
+        ScanParams(min_revenue_yoy_pct=-150.0),
+        ScanParams(min_revenue_yoy_pct=float("nan")),
+        ScanParams(min_gross_margin_pct=120.0),
+        ScanParams(max_ttm_pe=0.0),
+        ScanParams(max_ttm_pe=-10.0),
+        ScanParams(max_ttm_pe=2000.0),
+    ):
+        with pytest.raises(ValueError):
+            validate_params(bad_params)
+
+    days = _trading_days(280)
+    as_of = days[-1]
+    spy = _flat_spy(days, 500.0)
+    sched8 = _recent_8q_schedule(as_of)
+
+    # 4 stocks all pass v4 momentum bars:
+    # - QUALITY: profitable, +25% YoY rev growth, 60% gross margin, PE = 25x (close=100)
+    # - EXPENSIVE: profitable, +25% YoY, 60% GM, PE = 62.5x (close=250 -> fails max_ttm_pe=40)
+    # - LOSSMAKER: negative net income (-1e9/yr -> fails positive NI & max_ttm_pe)
+    # - MISSING_8Q: only 4Q of facts (fails min_revenue_yoy_pct as missing_data)
+    def _linear_bars(start_p: float, end_p: float) -> list[Bar]:
+        n = len(days)
+        step = (end_p - start_p) / max(1, n - 1)
+        out: list[Bar] = []
+        for idx, d in enumerate(days):
+            p = start_p + step * idx
+            if idx % 7 == 3:
+                p *= 0.995
+            out.append(Bar(d, p, p * 1.01, p * 0.99, p, 1_000_000.0))
+        out[-1] = Bar(days[-1], end_p, end_p * 1.01, end_p * 0.99, end_p, 1_000_000.0)
+        return out
+
+    syms = ["QUALITY", "EXPENSIVE", "LOSSMAKER", "MISSING_8Q"]
+    bars_map = {
+        "QUALITY": _linear_bars(60.0, 100.0),
+        "EXPENSIVE": _linear_bars(150.0, 250.0),
+        "LOSSMAKER": _linear_bars(60.0, 100.0),
+        "MISSING_8Q": _linear_bars(60.0, 100.0),
+    }
+    tags = {s: SymbolTags("XLK", (), "XLK", (), True, False, True, ("XLK",)) for s in syms}
+    cov = _coverage(as_of)
+
+    q_quality = [
+        (s, e, f, 2.0e9 if i < 4 else 2.5e9, 1.2e9 if i < 4 else 1.5e9, 1.0e9, 1.2e9, 0.2e9, 1.0e9)
+        for i, (s, e, f) in enumerate(sched8)
+    ]
+    q_loss = [
+        (
+            s,
+            e,
+            f,
+            2.0e9 if i < 4 else 2.5e9,
+            1.2e9 if i < 4 else 1.5e9,
+            -0.25e9,
+            0.5e9,
+            0.1e9,
+            1.0e9,
+        )
+        for i, (s, e, f) in enumerate(sched8)
+    ]
+    fund_map = {
+        "QUALITY": SymbolFundamentalInputs(
+            financial_facts=_make_full_sec_quarters("QUALITY", q_quality)
+        ),
+        "EXPENSIVE": SymbolFundamentalInputs(
+            financial_facts=_make_full_sec_quarters("EXPENSIVE", q_quality)
+        ),
+        "LOSSMAKER": SymbolFundamentalInputs(
+            financial_facts=_make_full_sec_quarters("LOSSMAKER", q_loss)
+        ),
+        "MISSING_8Q": SymbolFundamentalInputs(
+            financial_facts=_make_full_sec_quarters("MISSING_8Q", q_quality[4:])
+        ),
+    }
+
+    # 1. All 4 quality filters active: only QUALITY survives; exact single-bucket accounting holds.
+    res = screen(
+        symbols=syms,
+        bars_by_symbol=bars_map,
+        benchmark_bars=spy,
+        tags_by_symbol=tags,
+        strong_xl=["XLK"],
+        strong_themes=[],
+        earnings_by_symbol={},
+        earnings_coverage=cov,
+        as_of=as_of,
+        params=ScanParams(
+            top_n=20,
+            min_market_cap=10e9,
+            require_positive_ocf=True,
+            require_positive_net_income=True,
+            min_revenue_yoy_pct=15.0,
+            min_gross_margin_pct=50.0,
+            max_ttm_pe=40.0,
+        ),
+        fundamentals_by_symbol=fund_map,
+    )
+    assert [c.symbol for c in res.candidates] == ["QUALITY"]
+    q_cand = res.candidates[0]
+    assert q_cand.ttm_revenue == pytest.approx(10e9, rel=1e-6)
+    assert q_cand.ttm_net_income == pytest.approx(4e9, rel=1e-6)
+    assert q_cand.revenue_yoy_pct == pytest.approx(25.0, abs=0.05)
+    assert q_cand.gross_margin_pct == pytest.approx(60.0, abs=0.05)
+    assert q_cand.net_margin_pct == pytest.approx(40.0, abs=0.05)
+    assert q_cand.ttm_pe == pytest.approx(25.0, abs=0.05)
+    assert q_cand.ttm_ps == pytest.approx(10.0, abs=0.05)
+    assert q_cand.ttm_fcf_yield_pct == pytest.approx(4.0, abs=0.05)
+    assert res.coverage.excluded_by_missing_data == 1  # MISSING_8Q lacks 8Q YoY
+    assert (
+        res.coverage.excluded_by_fundamental == 2
+    )  # EXPENSIVE (PE 62.5 > 40) + LOSSMAKER (NI < 0)
+
+    # 2. max_ttm_pe alone classifies known loss-making (ttm_net_income <= 0) as fundamental fail,
+    # NOT missing_data!
+    res_pe_only = screen(
+        symbols=["QUALITY", "LOSSMAKER"],
+        bars_by_symbol=bars_map,
+        benchmark_bars=spy,
+        tags_by_symbol=tags,
+        strong_xl=["XLK"],
+        strong_themes=[],
+        earnings_by_symbol={},
+        earnings_coverage=cov,
+        as_of=as_of,
+        params=ScanParams(top_n=20, max_ttm_pe=40.0),
+        fundamentals_by_symbol=fund_map,
+    )
+    assert [c.symbol for c in res_pe_only.candidates] == ["QUALITY"]
+    assert res_pe_only.coverage.excluded_by_fundamental == 1
+    assert res_pe_only.coverage.excluded_by_missing_data == 0
+
+    # 3. Zero-lookahead: future Q9 filed AFTER `as_of` (+300% rev) must not affect PIT metrics.
+    as_of_dt = date.fromisoformat(as_of)
+    future_q9 = (
+        (date.fromisoformat(sched8[-1][1]) + timedelta(days=1)).isoformat(),
+        (date.fromisoformat(sched8[-1][1]) + timedelta(days=91)).isoformat(),
+        (as_of_dt + timedelta(days=5)).isoformat(),
+        50.0e9,
+        45.0e9,
+        20.0e9,
+        20.0e9,
+        1.0e9,
+        1.0e9,
+    )
+    pit_base = resolve_pit_metrics(
+        target_date=as_of,
+        close_at_date=100.0,
+        bars_le_date=bars_map["QUALITY"],
+        inputs=fund_map["QUALITY"],
+    )
+    pit_future = resolve_pit_metrics(
+        target_date=as_of,
+        close_at_date=100.0,
+        bars_le_date=bars_map["QUALITY"],
+        inputs=SymbolFundamentalInputs(
+            financial_facts=_make_full_sec_quarters("QUALITY", [*q_quality, future_q9])
+        ),
+    )
+    assert pit_future == pit_base

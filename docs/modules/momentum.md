@@ -88,12 +88,12 @@
    - **`ann_vol_63d`（63 日年化实现波动率 %）**：对最近 63 个对数日收益 $\ln(C_t / C_{t-1})$ 计算样本标准差（`ddof=1`）并乘以 $\sqrt{252} \times 100$；不足 64 根有效日线或窗口内含非正/非有限收盘价时返回 `None`。阈值 `max_ann_vol` 单位为百分比（合法区间 `(1.0, 500.0]`，拒收 `<= 1.0` 防止小数/百分比混淆）。
    - **`max_single_day_gap_126d`（近 126 交易日最大单日隔夜跳空 %）**：$\max_{t} |O_t / C_{t-1} - 1| \times 100$（需至少 127 根有效日线，窗口内任一 `open_t` 或 `close_{t-1}` 非有限或 `<= 0` 返回 `None`）。阈值 `max_single_day_gap_pct` 单位为百分比（合法区间 `(0.0, 200.0]`）。
    - **`max_atr_pct`**：直接复用 Wave 2D-1 的 `atr14_pct`（合法区间 `(0.0, 50.0]`）。
-2. **严格点时市值（`min_market_cap`）与 SEC 基本面门禁（`min_ttm_revenue` / `require_positive_ocf`）**：
+2. **严格点时市值（`min_market_cap`）与 SEC 基本面 / 估值门禁（`min_ttm_revenue` / `require_positive_ocf` / `require_positive_net_income` / `min_revenue_yoy_pct` / `min_gross_margin_pct` / `max_ttm_pe`）**：
    - **三层点时市值链路（严禁使用无日期的 `fundamentals.profile.marketCap` 参与门禁）**：
      - Tier 1（`sec_facts`）：仅用 `filed <= target_date` 且距期满 `<= 210` 天的 SEC 覆盖页股本 `EntityCommonStockSharesOutstanding` 或最新季报稀释股本，经 `domain/share_basis.py` 拆股口径对齐后乘以 `close(target_date)`（存在拆股口径冲突或未解释阶跃截断时保守置 `None`）；
      - Tier 2（`fmp_quarter`）：回退历史 `fundamentals.income_quarter` 中 `acceptedDate / filingDate <= target_date` 且 `<= 210` 天前的 `weightedAverageShsOutDil × close(target_date)`（FMP 已自带拆股调整，不重复乘 `share_basis`）；
      - Tier 3（`valuation_snapshot`）：回退 `valuation_snapshots` 中 `created_at[:10] <= target_date` 且 `<= 210` 天的隐含股本 `snap_mcap / close(snap_day) × close(target_date)`。
-   - **点时 SEC TTM 营收与经营现金流**：**仅信任 `filed <= target_date` 的 SEC `financial_facts`**，经 `domain/edgar_facts.facts_to_valuation_fundamentals` 完成现金流 YTD 拆季（`Q2 = 6M - Q1`、`Q3 = 9M - 6M`、`Q4 = FY - 9M`），并严格要求连续 4 季完整且最新期满距 `target_date <= 210` 天；任何晚于 `as_of` 申报的财报绝不泄露。
+   - **点时 SEC TTM 盈利、成长与估值倍数**：**仅信任 `filed <= target_date` 的 SEC `financial_facts`**，经 `domain/edgar_facts.facts_to_valuation_fundamentals` 完成现金流 YTD 拆季（`Q2 = 6M - Q1`、`Q3 = 9M - 6M`、`Q4 = FY - 9M`），严格要求连续 4 季完整且最新期满距 `target_date <= 210` 天（`revenue_yoy_pct` 要求连续 8 季且前 4 季营收 `> 0`）；同步计算 `ttm_net_income`、`revenue_yoy_pct`、`gross_margin_pct`、`net_margin_pct`、`ttm_pe`、`ttm_ps`、`ttm_fcf_yield_pct`。启用 `max_ttm_pe` 时，缺失市值或净利润归入 `excluded_by_missing_data`，已知亏损（`ttm_net_income <= 0`）或 PE 超限归入 `excluded_by_fundamental`；任何晚于 `as_of` 申报的财报绝不泄露。
 3. **无偏板块/子行业排除与单板块席位上限**：
    - **`exclude_sectors`**：按标准 GICS `XL*` 代码排除（不预置任何行业偏见）；
    - **`exclude_subindustries`**：对 `fundamentals.profile.industry` 与 `edgar_submissions.sic_description` 做大小写不敏感子串匹配；启用该过滤时，双源均缺失子行业元数据的标的一律 **Fail-Closed 剔除** 并在 `warnings` 明确披露缺失数量；
@@ -121,8 +121,8 @@
 
 - 不新增数据库表（只读现算）。
 - `GET /api/screens/momentum`（`operation_id = getMomentumScreen`）：
-  - 查询参数（均可选）：既有 v4 参数（`sector_scope`、`only_pullback`、`sector`、`top_n`、`streak_top_n`、`streak_window`、`pick_top_pool`、`pick_count`、`strong_xl_top_k`、`strong_theme_top_k`、`w_63`、`w_126`、`w_252`、`min_pullback_pct`、`max_pullback_pct`、`max_ema_gap_pct`、`max_pullback_rvol`、`earnings_blackout_days`、`min_rel_1m`、`min_avg_dollar_volume`、`min_price`、`min_adr20_pct`）以及新增 v5 参数（`min_market_cap`、`max_ann_vol`、`max_single_day_gap_pct`、`max_atr_pct`、`min_ttm_revenue`、`require_positive_ocf`、`exclude_sectors`、`exclude_subindustries`、`per_sector_cap`、`delta_lookback_sessions`、`with_valuation_brief`）。
-  - 返回 `MomentumScreen`：保持 `version`（`"v4"`）100% 向后兼容，并增量返回 `screener_version`（`"v5"`）、`weekly_delta`、`params`（含全部 v5 字段）、`coverage`（含 `universe_count`、`evaluated_count`、`excluded_by_*`、`survivorship_bias_disclosed`）与 `candidates`（增量含 `ann_vol_63d`、`max_single_day_gap_126d`、`market_cap`、`mcap_source`、`ttm_revenue`、`ttm_ocf`、`subindustry`、`final_rank`、`weekly_status`、`prior_rank`、`valuation_brief`）。
+  - 查询参数（均可选）：既有 v4 参数（`sector_scope`、`only_pullback`、`sector`、`top_n`、`streak_top_n`、`streak_window`、`pick_top_pool`、`pick_count`、`strong_xl_top_k`、`strong_theme_top_k`、`w_63`、`w_126`、`w_252`、`min_pullback_pct`、`max_pullback_pct`、`max_ema_gap_pct`、`max_pullback_rvol`、`earnings_blackout_days`、`min_rel_1m`、`min_avg_dollar_volume`、`min_price`、`min_adr20_pct`）以及新增 v5 / v3.0 质量选股参数（`min_market_cap`、`max_ann_vol`、`max_single_day_gap_pct`、`max_atr_pct`、`min_ttm_revenue`、`require_positive_ocf`、`require_positive_net_income`、`min_revenue_yoy_pct`、`min_gross_margin_pct`、`max_ttm_pe`、`exclude_sectors`、`exclude_subindustries`、`per_sector_cap`、`delta_lookback_sessions`、`with_valuation_brief`）。
+  - 返回 `MomentumScreen`：保持 `version`（`"v4"`）100% 向后兼容，并增量返回 `screener_version`（`"v5"`）、`weekly_delta`、`params`（含全部 v5/v3.0 字段）、`coverage`（含 `universe_count`、`evaluated_count`、`excluded_by_*`、`survivorship_bias_disclosed`）与 `candidates`（增量含 `ann_vol_63d`、`max_single_day_gap_126d`、`market_cap`、`mcap_source`、`ttm_revenue`、`ttm_net_income`、`ttm_ocf`、`revenue_yoy_pct`、`gross_margin_pct`、`net_margin_pct`、`ttm_pe`、`ttm_ps`、`ttm_fcf_yield_pct`、`subindustry`、`final_rank`、`weekly_status`、`prior_rank`、`valuation_brief`）。
 - CLI：`tb momentum scan` 支持全部 v4 与 v5 flags（见 [cli](cli.md)）。
 
 ## 完成标准

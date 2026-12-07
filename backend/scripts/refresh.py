@@ -36,6 +36,7 @@ from app.actions.refresh import (
     refresh_fundamentals_edgar,
     refresh_holdings,
     refresh_series,
+    refresh_shiller,
     refresh_spx_bars,
     refresh_symbols,
     refresh_weekly,
@@ -52,6 +53,7 @@ from app.data import (
     holdings_free,
     massive,
     nasdaq,
+    shiller,
     store,
     yahoo,
 )
@@ -336,6 +338,7 @@ def main(argv: list[str] | None = None) -> int:
                 cftc.client() as cf_http,
                 edgar_ctx as e_http,
                 yahoo_ctx as y_http,
+                shiller.client() as sh_http,
             ):
                 weekly_results = refresh_weekly(
                     conn,
@@ -346,6 +349,7 @@ def main(argv: list[str] | None = None) -> int:
                     force=args.force,
                     yahoo_http=y_http,
                     edgar_symbols=[s.strip().upper() for s in args.symbols if s.strip()] or None,
+                    shiller_http=sh_http,
                 )
             report("weekly (CFTC + issuer holdings + EDGAR)", weekly_results)
             snap = freshness.evaluate_freshness(conn, now, include_spx=False)
@@ -589,6 +593,8 @@ def main(argv: list[str] | None = None) -> int:
         cnbc_series_ctx = cnbc.client() if source == "massive" else nullcontext(None)
         with fred.client() as http, cnbc_series_ctx as cn_http:
             core += refresh_series(conn, http, now, cnbc_http=cn_http, force=args.force)
+        with shiller.client() as http:
+            core += refresh_shiller(conn, http, now, force=args.force)
         with cboe.client() as http:
             core += refresh_cboe(conn, http, now)
         with cftc.client() as http:

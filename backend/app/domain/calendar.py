@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from functools import lru_cache
 from typing import Literal
 
-AvailRule = Literal["t0", "t1", "h41_wed_to_fri", "nfci_fri_to_wed"]
+AvailRule = Literal["t0", "t1", "h41_wed_to_fri", "nfci_fri_to_wed", "monthly_next_15th"]
 
 
 def _easter_sunday(year: int) -> date:
@@ -195,6 +195,10 @@ def available_on(obs_date: str, avail_rule: AvailRule) -> str:
     - `nfci_fri_to_wed`: Chicago Fed NFCI/ANFCI/NFCILEVERAGE week ending Friday, released
       Wednesday 08:30 CT (before NYSE close) -> visible on the first NYSE trading day on/after
       `obs_date + 5d` that is not a US federal holiday.
+    - `monthly_next_15th`: monthly macroeconomic/valuation series (e.g. Shiller `SPX_CAPE`) keyed
+      at `YYYY-MM-01` whose monthly average price completes at month-end and CPI releases around
+      the 12th-15th of the following month -> visible on the first NYSE trading day on/after the
+      15th of month `M+1` (zero mid-month or CPI lookahead).
     """
     d = date.fromisoformat(obs_date[:10])
     if avail_rule == "t0":
@@ -216,6 +220,9 @@ def available_on(obs_date: str, avail_rule: AvailRule) -> str:
         while not is_nyse_trading_day(release_day) or is_us_federal_holiday(release_day):
             release_day += timedelta(days=1)
         return release_day.isoformat()
+    elif avail_rule == "monthly_next_15th":
+        release_day = date(d.year + 1, 1, 15) if d.month == 12 else date(d.year, d.month + 1, 15)
+        return first_trading_day_on_or_after(release_day).isoformat()
     else:
         raise ValueError(f"unsupported avail_rule: {avail_rule}")
 
@@ -247,6 +254,18 @@ def expected_obs_date(as_of: str, avail_rule: AvailRule) -> str:
         while available_on(fri.isoformat(), "nfci_fri_to_wed") > target.isoformat():
             fri -= timedelta(days=7)
         return fri.isoformat()
+    elif avail_rule == "monthly_next_15th":
+        # Walk back month-by-month from `YYYY-MM-01` until `available_on <= as_of`.
+        year, month = target.year, target.month
+        cur = date(year, month, 1)
+        while available_on(cur.isoformat(), "monthly_next_15th") > target.isoformat():
+            if month == 1:
+                year -= 1
+                month = 12
+            else:
+                month -= 1
+            cur = date(year, month, 1)
+        return cur.isoformat()
     else:
         raise ValueError(f"unsupported avail_rule: {avail_rule}")
 

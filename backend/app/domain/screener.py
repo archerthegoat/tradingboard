@@ -123,6 +123,10 @@ POST_SCORE_PARAMS: frozenset[str] = frozenset(
         "max_atr_pct",
         "min_ttm_revenue",
         "require_positive_ocf",
+        "require_positive_net_income",
+        "min_revenue_yoy_pct",
+        "min_gross_margin_pct",
+        "max_ttm_pe",
         "exclude_sectors",
         "exclude_subindustries",
         "per_sector_cap",
@@ -159,6 +163,13 @@ class PitMetrics:
     ttm_ocf: float | None
     subindustry: str | None
     subindustry_sources: tuple[str, ...]
+    ttm_net_income: float | None = None
+    revenue_yoy_pct: float | None = None
+    gross_margin_pct: float | None = None
+    net_margin_pct: float | None = None
+    ttm_pe: float | None = None
+    ttm_ps: float | None = None
+    ttm_fcf_yield_pct: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,6 +276,10 @@ def has_v5_filters(params: ScanParams) -> bool:
         or params.max_atr_pct is not None
         or params.min_ttm_revenue is not None
         or params.require_positive_ocf
+        or params.require_positive_net_income
+        or params.min_revenue_yoy_pct is not None
+        or params.min_gross_margin_pct is not None
+        or params.max_ttm_pe is not None
         or bool(params.exclude_sectors)
         or bool(params.exclude_subindustries)
         or params.per_sector_cap is not None
@@ -288,6 +303,10 @@ def needs_filter_fundamental_inputs(params: ScanParams) -> bool:
         params.min_market_cap is not None
         or params.min_ttm_revenue is not None
         or params.require_positive_ocf
+        or params.require_positive_net_income
+        or params.min_revenue_yoy_pct is not None
+        or params.min_gross_margin_pct is not None
+        or params.max_ttm_pe is not None
         or bool(params.exclude_subindustries)
     )
 
@@ -513,6 +532,60 @@ def _sec_ttm_flow(
     return total if math.isfinite(total) else None
 
 
+def _sec_ttm_yoy_pct(
+    rows: Sequence[Mapping[str, object]],
+    target_dt: date,
+    field_key: str,
+) -> float | None:
+    """Strict 8-consecutive-quarter TTM YoY growth % with staleness guard (<= 210 days)."""
+    if len(rows) < 8:
+        return None
+    else:
+        pass
+    prev4 = rows[-8:-4]
+    curr4 = rows[-4:]
+    if not val._is_consecutive_4q(prev4) or not val._is_consecutive_4q(curr4):
+        return None
+    else:
+        pass
+    prev_end = _parse_day(prev4[-1].get("date"))
+    curr_start = _parse_day(curr4[0].get("date"))
+    latest_end = _parse_day(curr4[-1].get("date"))
+    if prev_end is None or curr_start is None or latest_end is None:
+        return None
+    else:
+        pass
+    boundary_gap = (curr_start - prev_end).days
+    if boundary_gap < 65 or boundary_gap > 120:
+        return None
+    else:
+        pass
+    if latest_end > target_dt or (target_dt - latest_end).days > MAX_PIT_STALE_DAYS:
+        return None
+    else:
+        pass
+    prev_vals: list[float] = []
+    curr_vals: list[float] = []
+    for row in prev4:
+        cand = _finite_num(row.get(field_key))
+        if cand is None:
+            return None
+        else:
+            prev_vals.append(cand)
+    for row in curr4:
+        cand = _finite_num(row.get(field_key))
+        if cand is None:
+            return None
+        else:
+            curr_vals.append(cand)
+    prev_total = math.fsum(prev_vals)
+    curr_total = math.fsum(curr_vals)
+    if not math.isfinite(prev_total) or not math.isfinite(curr_total) or prev_total <= 0.0:
+        return None
+    else:
+        return round((curr_total / prev_total - 1.0) * 100.0, 2)
+
+
 def resolve_pit_metrics(
     *,
     target_date: str,
@@ -539,7 +612,11 @@ def resolve_pit_metrics(
     facts_pit = [f for f in inputs.financial_facts if f.filed <= target_date]
 
     ttm_revenue: float | None = None
+    ttm_net_income: float | None = None
+    ttm_gross_profit: float | None = None
     ttm_ocf: float | None = None
+    ttm_fcf: float | None = None
+    revenue_yoy_pct: float | None = None
     mcap: float | None = None
     mcap_source: McapSource | None = None
     mcap_stale: int | None = None
@@ -555,9 +632,13 @@ def resolve_pit_metrics(
         inc_q = bundle.fundamentals.get("income_quarter") or ()
         cf_q = bundle.fundamentals.get("cashflow_quarter") or ()
         ttm_revenue = _sec_ttm_flow(inc_q, target_dt, "revenue")
+        ttm_net_income = _sec_ttm_flow(inc_q, target_dt, "netIncome")
+        ttm_gross_profit = _sec_ttm_flow(inc_q, target_dt, "grossProfit")
         ttm_ocf = _sec_ttm_flow(
             cf_q, target_dt, "operatingCashFlow", "netCashProvidedByOperatingActivities"
         )
+        ttm_fcf = _sec_ttm_flow(cf_q, target_dt, "freeCashFlow")
+        revenue_yoy_pct = _sec_ttm_yoy_pct(inc_q, target_dt, "revenue")
 
         if basis.status != "conflict" and math.isfinite(close_at_date) and close_at_date > 0.0:
             cover = _cover_page_shares_pit(facts_pit, target_dt, basis)
@@ -713,6 +794,41 @@ def resolve_pit_metrics(
     else:
         pass
 
+    gross_margin_pct: float | None = None
+    if ttm_gross_profit is not None and ttm_revenue is not None and ttm_revenue > 0.0:
+        gm = ttm_gross_profit / ttm_revenue * 100.0
+        gross_margin_pct = round(gm, 2) if math.isfinite(gm) else None
+    else:
+        pass
+
+    net_margin_pct: float | None = None
+    if ttm_net_income is not None and ttm_revenue is not None and ttm_revenue > 0.0:
+        nm = ttm_net_income / ttm_revenue * 100.0
+        net_margin_pct = round(nm, 2) if math.isfinite(nm) else None
+    else:
+        pass
+
+    ttm_pe: float | None = None
+    if mcap is not None and mcap > 0.0 and ttm_net_income is not None and ttm_net_income > 0.0:
+        pe = mcap / ttm_net_income
+        ttm_pe = round(pe, 2) if math.isfinite(pe) else None
+    else:
+        pass
+
+    ttm_ps: float | None = None
+    if mcap is not None and mcap > 0.0 and ttm_revenue is not None and ttm_revenue > 0.0:
+        ps = mcap / ttm_revenue
+        ttm_ps = round(ps, 2) if math.isfinite(ps) else None
+    else:
+        pass
+
+    ttm_fcf_yield_pct: float | None = None
+    if ttm_fcf is not None and mcap is not None and mcap > 0.0:
+        fy = ttm_fcf / mcap * 100.0
+        ttm_fcf_yield_pct = round(fy, 2) if math.isfinite(fy) else None
+    else:
+        pass
+
     return PitMetrics(
         market_cap=mcap,
         mcap_source=mcap_source,
@@ -721,6 +837,13 @@ def resolve_pit_metrics(
         ttm_ocf=ttm_ocf,
         subindustry=subindustry,
         subindustry_sources=subindustry_sources,
+        ttm_net_income=ttm_net_income,
+        revenue_yoy_pct=revenue_yoy_pct,
+        gross_margin_pct=gross_margin_pct,
+        net_margin_pct=net_margin_pct,
+        ttm_pe=ttm_pe,
+        ttm_ps=ttm_ps,
+        ttm_fcf_yield_pct=ttm_fcf_yield_pct,
     )
 
 
@@ -777,7 +900,14 @@ def _filter_ranked_pool(
             market_cap=pit.market_cap,
             mcap_source=pit.mcap_source,
             ttm_revenue=pit.ttm_revenue,
+            ttm_net_income=pit.ttm_net_income,
             ttm_ocf=pit.ttm_ocf,
+            revenue_yoy_pct=pit.revenue_yoy_pct,
+            gross_margin_pct=pit.gross_margin_pct,
+            net_margin_pct=pit.net_margin_pct,
+            ttm_pe=pit.ttm_pe,
+            ttm_ps=pit.ttm_ps,
+            ttm_fcf_yield_pct=pit.ttm_fcf_yield_pct,
             subindustry=pit.subindustry,
         )
 
@@ -828,7 +958,9 @@ def _filter_ranked_pool(
             any_missing = True
         else:
             pass
-        if params.min_market_cap is not None and pit.market_cap is None:
+        if (
+            params.min_market_cap is not None or params.max_ttm_pe is not None
+        ) and pit.market_cap is None:
             miss_mcap += 1
             any_missing = True
         else:
@@ -846,8 +978,13 @@ def _filter_ranked_pool(
             any_missing = True
         else:
             pass
-        fund_missing = (params.min_ttm_revenue is not None and pit.ttm_revenue is None) or (
-            params.require_positive_ocf and pit.ttm_ocf is None
+        fund_missing = (
+            (params.min_ttm_revenue is not None and pit.ttm_revenue is None)
+            or (params.require_positive_ocf and pit.ttm_ocf is None)
+            or (params.require_positive_net_income and pit.ttm_net_income is None)
+            or (params.min_revenue_yoy_pct is not None and pit.revenue_yoy_pct is None)
+            or (params.min_gross_margin_pct is not None and pit.gross_margin_pct is None)
+            or (params.max_ttm_pe is not None and pit.ttm_net_income is None)
         )
         if fund_missing:
             miss_fund += 1
@@ -898,12 +1035,40 @@ def _filter_ranked_pool(
         else:
             pass
 
-        # 5. SEC point-in-time fundamental floors (TTM revenue & positive OCF).
+        # 5. SEC point-in-time fundamental floors & valuation ceilings.
+        pe_fail = (
+            params.max_ttm_pe is not None
+            and pit.market_cap is not None
+            and pit.ttm_net_income is not None
+            and (
+                pit.ttm_net_income <= 0.0
+                or (pit.market_cap / pit.ttm_net_income) > params.max_ttm_pe
+            )
+        )
         fund_fail = (
-            params.min_ttm_revenue is not None
-            and pit.ttm_revenue is not None
-            and pit.ttm_revenue < params.min_ttm_revenue
-        ) or (params.require_positive_ocf and pit.ttm_ocf is not None and pit.ttm_ocf <= 0.0)
+            (
+                params.min_ttm_revenue is not None
+                and pit.ttm_revenue is not None
+                and pit.ttm_revenue < params.min_ttm_revenue
+            )
+            or (params.require_positive_ocf and pit.ttm_ocf is not None and pit.ttm_ocf <= 0.0)
+            or (
+                params.require_positive_net_income
+                and pit.ttm_net_income is not None
+                and pit.ttm_net_income <= 0.0
+            )
+            or (
+                params.min_revenue_yoy_pct is not None
+                and pit.revenue_yoy_pct is not None
+                and pit.revenue_yoy_pct < params.min_revenue_yoy_pct
+            )
+            or (
+                params.min_gross_margin_pct is not None
+                and pit.gross_margin_pct is not None
+                and pit.gross_margin_pct < params.min_gross_margin_pct
+            )
+            or pe_fail
+        )
         if fund_fail:
             excluded_fund += 1
             exclusion_reasons[enriched.symbol] = "excluded_by_fundamental"

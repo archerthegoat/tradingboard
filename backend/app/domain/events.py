@@ -16,12 +16,14 @@ from typing import Any, Literal
 
 from app.domain import events_validation as ev_val
 from app.domain import risk
+from app.domain import sector_fundamentals as sec_fund
 from app.domain.calendar import AvailRule, available_on, expected_obs_date
 from app.domain.market import ChangeMode, Series
 
 EVENTS_VERSION = "v2.0"
 PROTOCOL_V2_VERSION = ev_val.PROTOCOL_V2_VERSION
 FINAL_OOS_START = ev_val.FINAL_OOS_START
+DEFAULT_TARGET_SYMBOL = "SPX"
 
 # Hard-threshold floors (docs/research/index-events.md & docs/modules/events.md).
 # An event spec may tighten these floors, never loosen them.
@@ -66,7 +68,7 @@ def is_series_ineligible(reading: str) -> str | None:
 
 
 # Maximum calendar-day lag allowed during historical point-in-time carry-forward.
-MAX_LAG_DAYS: dict[str, int] = {"daily": 5, "weekly": 14}
+MAX_LAG_DAYS: dict[str, int] = {"daily": 5, "weekly": 14, "monthly": 80}
 
 # Imperative trading words forbidden in objective status prompt text.
 FORBIDDEN_PROMPT_WORDS: tuple[str, ...] = (
@@ -97,7 +99,7 @@ GateDirection = Literal["better", "worse"]
 ControlMode = Literal["non_triggered", "condition_subset"]
 DayStatus = Literal["triggered", "not_triggered", "insufficient_data"]
 LiveStatus = Literal["triggered", "not_triggered", "data_incomplete"]
-Cadence = Literal["daily", "weekly"]
+Cadence = Literal["daily", "weekly", "monthly"]
 
 VALID_COMPARE_OPS = frozenset({"gt", "ge", "lt", "le"})
 VALID_STATE_OPS = frozenset({"is", "is_not"})
@@ -147,6 +149,7 @@ class EventSpec:
     control_mode: ControlMode = "non_triggered"
     control_condition_index: int | None = None
     invalidation_conditions: tuple[str, ...] = ()
+    target_symbol: str = DEFAULT_TARGET_SYMBOL
 
 
 @dataclass(frozen=True)
@@ -203,6 +206,7 @@ class EventBacktestReport:
     gate: GateEvaluation
     overfitting_warnings: tuple[str, ...]
     invalidation_conditions: tuple[str, ...]
+    target_symbol: str = DEFAULT_TARGET_SYMBOL
 
 
 @dataclass(frozen=True)
@@ -286,6 +290,7 @@ def validate_spec(
     eligible_series: frozenset[str] | None = None,
     available_states: frozenset[str] | None = None,
     known_event_keys: frozenset[str] | None = None,
+    allowed_targets: frozenset[str] | None = None,
 ) -> EventSpec:
     """Validate structural, mathematical, eligibility, and hard-gate invariants of an EventSpec."""
     key = spec.key.strip()
@@ -296,6 +301,15 @@ def validate_spec(
     name = spec.name.strip()
     if not name:
         raise ValueError("事件名称不能为空")
+    else:
+        pass
+    target_symbol = (
+        spec.target_symbol.strip().upper()
+        if isinstance(spec.target_symbol, str) and spec.target_symbol.strip()
+        else DEFAULT_TARGET_SYMBOL
+    )
+    if allowed_targets is not None and target_symbol not in allowed_targets:
+        raise ValueError(f"不支持的事件目标标的 target_symbol：{target_symbol}")
     else:
         pass
     rationale = spec.rationale.strip()
@@ -374,6 +388,7 @@ def validate_spec(
         control_mode=spec.control_mode,
         control_condition_index=spec.control_condition_index,
         invalidation_conditions=invalidations,
+        target_symbol=target_symbol,
     )
 
 
@@ -584,6 +599,14 @@ def spec_from_dict(raw: Mapping[str, Any]) -> EventSpec:
         else None
     )
 
+    raw_target = raw.get("target_symbol")
+    if raw_target is None:
+        target_sym = DEFAULT_TARGET_SYMBOL
+    elif isinstance(raw_target, str):
+        target_sym = raw_target.strip().upper() or DEFAULT_TARGET_SYMBOL
+    else:
+        raise ValueError("target_symbol 必须为字符串")
+
     return validate_spec(
         EventSpec(
             key=str(raw.get("key", "")),
@@ -596,13 +619,14 @@ def spec_from_dict(raw: Mapping[str, Any]) -> EventSpec:
             control_mode=str(raw.get("control_mode", "non_triggered")),  # type: ignore[arg-type]
             control_condition_index=ctrl_idx,
             invalidation_conditions=invalidations,
+            target_symbol=target_sym,
         )
     )
 
 
 def spec_to_dict(spec: EventSpec) -> dict[str, Any]:
     """Serialize an EventSpec into a deterministic JSON-compatible dict."""
-    return {
+    out: dict[str, Any] = {
         "key": spec.key,
         "name": spec.name,
         "rationale": spec.rationale,
@@ -631,7 +655,9 @@ def spec_to_dict(spec: EventSpec) -> dict[str, Any]:
         "control_mode": spec.control_mode,
         "control_condition_index": spec.control_condition_index,
         "invalidation_conditions": list(spec.invalidation_conditions),
+        "target_symbol": spec.target_symbol,
     }
+    return out
 
 
 def report_to_dict(report: EventBacktestReport) -> dict[str, Any]:
@@ -652,6 +678,7 @@ def report_to_dict(report: EventBacktestReport) -> dict[str, Any]:
         "event_key": report.event_key,
         "name": report.name,
         "rationale": report.rationale,
+        "target_symbol": report.target_symbol,
         "date_range": {"start": report.date_start, "end": report.date_end},
         "total_calendar_days": report.total_calendar_days,
         "evaluated_days": report.evaluated_days,
@@ -747,6 +774,72 @@ def _index_states(
             cadence=cadences.get(key, "daily"),
             member_series=tuple(state_members.get(key, ())),
         )
+    return out
+
+
+def compute_point_in_time_spx_erp(
+    spx_cape: Series,
+    real10y: Series,
+    *,
+    cape_avail_rule: AvailRule = "monthly_next_15th",
+    rate_avail_rule: AvailRule = "t1",
+) -> Series:
+    """Compute Shiller Excess CAPE Yield (`100 / CAPE - REAL10Y`, in %) strictly point-in-time.
+
+    Aligned on `REAL10Y` observation dates (`avail_rule='t1'`). For each rate observation `d_r`
+    whose causal availability is `eff_d = available_on(d_r, rate_avail_rule)`, pairs strictly
+    with the latest `SPX_CAPE` observation `(d_c, cape)` satisfying
+    `available_on(d_c, cape_avail_rule) <= eff_d` and `_lag_days(d_c, eff_d) <= 80`.
+    """
+    cape_clean = sorted(
+        ((d[:10], v) for d, v in spx_cape if math.isfinite(v) and v > 0.0),
+        key=lambda item: item[0],
+    )
+    cape_dates: list[str] = []
+    cape_avail: list[str] = []
+    cape_vals: list[float] = []
+    for d, v in cape_clean:
+        if cape_dates and cape_dates[-1] == d:
+            cape_vals[-1] = v
+        else:
+            cape_dates.append(d)
+            cape_avail.append(d if cape_avail_rule == "t0" else available_on(d, cape_avail_rule))
+            cape_vals.append(v)
+
+    rate_clean = sorted(
+        ((d[:10], v) for d, v in real10y if math.isfinite(v)),
+        key=lambda item: item[0],
+    )
+    rate_dedup: list[tuple[str, float]] = []
+    for d, v in rate_clean:
+        if rate_dedup and rate_dedup[-1][0] == d:
+            rate_dedup[-1] = (d, v)
+        else:
+            rate_dedup.append((d, v))
+
+    if not cape_dates or not rate_dedup:
+        return []
+    else:
+        pass
+
+    out: Series = []
+    for d_r, r_val in rate_dedup:
+        eff_d = d_r if rate_avail_rule == "t0" else available_on(d_r, rate_avail_rule)
+        pos = bisect_right(cape_avail, eff_d) - 1
+        if pos < 0:
+            continue
+        else:
+            pass
+        obs_c = cape_dates[pos]
+        if _lag_days(obs_c, eff_d) > MAX_LAG_DAYS["monthly"]:
+            continue
+        else:
+            pass
+        erp = (100.0 / cape_vals[pos]) - r_val
+        if math.isfinite(erp):
+            out.append((d_r, round(erp, 4)))
+        else:
+            pass
     return out
 
 
@@ -866,6 +959,8 @@ def _eval_numeric_condition_on_day(
             and obs_date < day
             or indexed.cadence == "weekly"
             and lag > MAX_LAG_DAYS["weekly"]
+            or indexed.cadence == "monthly"
+            and lag > MAX_LAG_DAYS["monthly"]
         ):
             return None, obs_date, True
         else:
@@ -1498,6 +1593,21 @@ def backtest_event(
         gate_eval=gate_eval,
     )
 
+    refs_valid = {
+        k: validate_spec(v, eligible_series=eligible_series)
+        for k, v in (referenced_events or {}).items()
+    }
+    topo_for_warn = _resolve_topo_order(validated, refs_valid)
+    uses_sector_fundamentals = any(
+        c.reading.startswith(sec_fund.SECTOR_FUNDAMENTAL_PREFIXES)
+        for s in topo_for_warn
+        for c in s.conditions
+    )
+    if uses_sector_fundamentals:
+        overfitting_warnings.append(sec_fund.SURVIVOR_BIAS_WARNING)
+    else:
+        pass
+
     default_invalidations = [
         "事件所用任一核心读数滞后于最新 SPX 交易日（或缺失）时，实时提示自动降级为「数据未齐」",
         "修改任意条件、窗口或门槛后，原通过结果自动作废，须按新版本重新通过硬门槛回测",
@@ -1525,6 +1635,7 @@ def backtest_event(
         gate=gate_eval,
         overfitting_warnings=tuple(overfitting_warnings),
         invalidation_conditions=invalidation_conditions,
+        target_symbol=validated.target_symbol,
     )
 
 
@@ -1731,6 +1842,7 @@ class EventValidationV2Report:
     fdr_pass: bool | None
     oos_pass: bool | None
     failure_reasons: tuple[str, ...]
+    target_symbol: str = DEFAULT_TARGET_SYMBOL
 
 
 def semantic_spec_dict(
@@ -1776,7 +1888,7 @@ def semantic_spec_dict(
         else:
             ctrl_cond = None
         sorted_conds = sorted(raw_conds, key=ev_val.canonical_json)
-        return {
+        sem_out: dict[str, Any] = {
             "conditions": sorted_conds,
             "primary_horizon": s.gate.primary_horizon,
             "metric": s.gate.metric,
@@ -1784,6 +1896,12 @@ def semantic_spec_dict(
             "control_mode": s.control_mode,
             "control_condition": ctrl_cond,
         }
+        # Omit default "SPX" so existing v2.0 `spec_hash` values remain byte-for-byte identical.
+        if s.target_symbol != DEFAULT_TARGET_SYMBOL:
+            sem_out["target_symbol"] = s.target_symbol
+        else:
+            pass
+        return sem_out
 
     dep_hashes: dict[str, str] = {}
     final_semantic: dict[str, Any] = {}
@@ -2080,6 +2198,7 @@ def _build_plateau_specs(
                     control_mode=spec.control_mode,
                     control_condition_index=spec.control_condition_index,
                     invalidation_conditions=spec.invalidation_conditions,
+                    target_symbol=spec.target_symbol,
                 )
                 label = f"cond[{idx}].{cond.reading}.threshold{dir_label}({new_thr:.4g})"
                 variants.append(
@@ -2135,6 +2254,7 @@ def _build_plateau_specs(
                     control_mode=spec.control_mode,
                     control_condition_index=spec.control_condition_index,
                     invalidation_conditions=spec.invalidation_conditions,
+                    target_symbol=spec.target_symbol,
                 )
                 label = f"cond[{idx}].{cond.reading}.window{dir_label}({new_w})"
                 variants.append(
@@ -2747,6 +2867,7 @@ def validate_event_v2(
         fdr_pass=fdr_pass,
         oos_pass=oos_pass,
         failure_reasons=tuple(failure_reasons),
+        target_symbol=validated.target_symbol,
     )
 
 
@@ -2906,6 +3027,7 @@ def validation_v2_to_dict(report: EventValidationV2Report) -> dict[str, Any]:
         "verdict": report.verdict,
         "event_key": report.event_key,
         "name": report.name,
+        "target_symbol": report.target_symbol,
         "spec_hash": report.spec_hash,
         "hypothesis_family": report.hypothesis_family,
         "data_fingerprint": report.data_fingerprint,

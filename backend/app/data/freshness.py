@@ -15,7 +15,7 @@ from typing import Literal
 
 import httpx
 
-from app.data import cboe, cftc, fred, holdings_free, store, yahoo
+from app.data import cboe, cftc, fred, holdings_free, shiller, store, yahoo
 from app.domain.bars import NEW_YORK, is_session_complete
 from app.domain.calendar import (
     expected_obs_date,
@@ -44,6 +44,7 @@ GROUP_LABELS: dict[GroupKey, str] = {
 SLA_BARS_DAILY = 1
 SLA_FRED_DAILY = 2
 SLA_FRED_WEEKLY = 7
+SLA_SHILLER_MONTHLY = 45
 SLA_CBOE_IV = 1
 SLA_CFTC_WEEKLY = 8
 SLA_HOLDINGS_WEEKLY = 10
@@ -308,6 +309,7 @@ def evaluate_freshness(
     bar_meta = store.bars_as_of_map(conn, bar_symbols)
     macro_bar_meta = store.bars_as_of_map(conn, list(MACRO_BAR_LIST))
     fred_meta = store.series_as_of_map(conn, list(fred.SERIES))
+    shiller_meta = store.series_as_of_map(conn, [shiller.SERIES_KEY])
     cboe_meta = store.series_as_of_map(conn, list(cboe.SERIES))
     cot_meta = store.cot_as_of_map(conn)
     holdings_meta = store.etf_holdings_as_of_map(conn, list(holdings_free.SUPPORTED_ETFS))
@@ -405,6 +407,25 @@ def evaluate_freshness(
                 within_expected_release=within_release,
             )
         )
+
+    if shiller.SERIES_KEY in shiller_meta or shiller.SERIES_KEY in recorded:
+        sh_as_of, sh_src = shiller_meta.get(shiller.SERIES_KEY, (None, None))
+        sh_exp = expected_obs_date(expected, shiller.AVAIL_RULE)
+        items.append(
+            _classify_item(
+                key=shiller.SERIES_KEY,
+                group="macro",
+                as_of=sh_as_of,
+                source=sh_src or shiller.SOURCE,
+                sla_sessions=SLA_SHILLER_MONTHLY,
+                expected=expected,
+                spy_sessions=spy_sessions,
+                recorded=recorded,
+                within_expected_release=sh_as_of is not None and sh_as_of >= sh_exp,
+            )
+        )
+    else:
+        pass
 
     for key in cboe.SERIES:
         as_of, src = cboe_meta.get(key, (None, None))
@@ -564,7 +585,7 @@ def persist_freshness(
 
 
 def _group_for_key(key: str) -> GroupKey:
-    if key in yahoo.MACRO_BAR_SYMBOLS or key in fred.SERIES:
+    if key in yahoo.MACRO_BAR_SYMBOLS or key in fred.SERIES or key == shiller.SERIES_KEY:
         return "macro"
     elif key in cboe.SERIES:
         return "iv"

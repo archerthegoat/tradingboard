@@ -193,6 +193,16 @@ SPECS: dict[str, SeriesSpec] = {
         history_start="1986-01-01",
         events_eligible=True,
     ),
+    "AAA10Y": SeriesSpec(
+        key="AAA10Y",
+        fred_id="AAA10Y",
+        label="穆迪 Aaa 投资级企业债相对 10 年美债利差（AAA10Y，1986+）",
+        unit="%",
+        cadence="daily",
+        avail_rule="t1",
+        history_start="1986-01-01",
+        events_eligible=True,
+    ),
     "ANFCI": SeriesSpec(
         key="ANFCI",
         fred_id="ANFCI",

@@ -532,6 +532,70 @@
             }
           },
           {
+            "name": "require_positive_net_income",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Require Positive Net Income"
+            }
+          },
+          {
+            "name": "min_revenue_yoy_pct",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 1000.0,
+                  "minimum": -100.0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Revenue Yoy Pct"
+            }
+          },
+          {
+            "name": "min_gross_margin_pct",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 100.0,
+                  "minimum": -100.0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Gross Margin Pct"
+            }
+          },
+          {
+            "name": "max_ttm_pe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 1000.0,
+                  "exclusiveMinimum": 0.0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Ttm Pe"
+            }
+          },
+          {
             "name": "exclude_sectors",
             "in": "query",
             "required": false,
@@ -2281,7 +2345,8 @@
             "type": "string",
             "enum": [
               "daily",
-              "weekly"
+              "weekly",
+              "monthly"
             ],
             "title": "Cadence"
           }
@@ -4087,6 +4152,11 @@
             },
             "type": "array",
             "title": "Invalidation Conditions"
+          },
+          "target_symbol": {
+            "type": "string",
+            "title": "Target Symbol",
+            "default": "SPX"
           }
         },
         "type": "object",
@@ -4888,6 +4958,13 @@
             },
             "type": "array",
             "title": "Catalog"
+          },
+          "allowed_targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Targets"
           },
           "events": {
             "items": {
@@ -6941,6 +7018,17 @@
             ],
             "title": "Ttm Revenue"
           },
+          "ttm_net_income": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttm Net Income"
+          },
           "ttm_ocf": {
             "anyOf": [
               {
@@ -6951,6 +7039,72 @@
               }
             ],
             "title": "Ttm Ocf"
+          },
+          "revenue_yoy_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Yoy Pct"
+          },
+          "gross_margin_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Margin Pct"
+          },
+          "net_margin_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Margin Pct"
+          },
+          "ttm_pe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttm Pe"
+          },
+          "ttm_ps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttm Ps"
+          },
+          "ttm_fcf_yield_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttm Fcf Yield Pct"
           },
           "subindustry": {
             "anyOf": [
@@ -7336,6 +7490,44 @@
             "type": "boolean",
             "title": "Require Positive Ocf",
             "default": false
+          },
+          "require_positive_net_income": {
+            "type": "boolean",
+            "title": "Require Positive Net Income",
+            "default": false
+          },
+          "min_revenue_yoy_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Revenue Yoy Pct"
+          },
+          "min_gross_margin_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Gross Margin Pct"
+          },
+          "max_ttm_pe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Ttm Pe"
           },
           "exclude_sectors": {
             "items": {
@@ -7956,7 +8148,8 @@
               "t0",
               "t1",
               "h41_wed_to_fri",
-              "nfci_fri_to_wed"
+              "nfci_fri_to_wed",
+              "monthly_next_15th"
             ],
             "title": "Avail Rule"
           },

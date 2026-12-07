@@ -7,9 +7,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.actions.watchlist import ensure_fixed, seed_initial
-from app.data import cboe, cftc, fred, store, yahoo
+from app.data import cboe, cftc, fred, shiller, store, yahoo
 from app.db import connect
-from app.deps import get_cboe, get_cftc, get_cnbc, get_fred, get_now, get_yahoo
+from app.deps import get_cboe, get_cftc, get_cnbc, get_fred, get_now, get_shiller, get_yahoo
 from app.domain.bars import Bar
 from app.main import app
 from app.universe import INITIAL_WATCH, TRACKED
@@ -229,6 +229,12 @@ def test_refresh_works_without_fmp_key_and_updates_status_freshness(client, monk
     app.dependency_overrides[get_cnbc] = lambda: httpx.Client(
         transport=httpx.MockTransport(lambda r: httpx.Response(503))
     )
+    app.dependency_overrides[get_shiller] = lambda: httpx.Client(
+        base_url="https://shiller.test",
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, text="Date,SP500,PE10\n2026-09-01,6500,36.5\n")
+        ),
+    )
     response = client.post("/api/data/refresh")
     assert response.status_code == 200
     status = client.get("/api/status").json()
@@ -285,18 +291,26 @@ def test_refresh_covers_lists_tracked_symbols_and_fred_series(client, monkeypatc
     app.dependency_overrides[get_cnbc] = lambda: httpx.Client(
         transport=httpx.MockTransport(lambda r: httpx.Response(503))
     )
+    app.dependency_overrides[get_shiller] = lambda: httpx.Client(
+        base_url="https://shiller.test",
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, text="Date,SP500,PE10\n2026-09-01,6500,36.5\n")
+        ),
+    )
     monkeypatch.setattr("app.actions.refresh.longbridge.fetch_daily", lambda *a, **kw: [])
     body = client.post("/api/data/refresh").json()
     by_symbol = {r["symbol"]: r for r in body["results"]}
     expected = (
         {"SPX", "NDX", "VIX", "MU"}
         | set(fred.SERIES)
+        | {shiller.SERIES_KEY}
         | set(cboe.SERIES)
         | {f"COT_{sym}" for sym in cftc.CONTRACTS}
         | {s for s, _, _ in TRACKED}
     )
     assert set(by_symbol) == expected
     assert by_symbol["VIX3M"]["status"] == "updated"
+    assert by_symbol[shiller.SERIES_KEY]["status"] == "updated"
     assert by_symbol["CBOE_VIX9D"]["status"] == "updated"
     assert by_symbol["COT_GC"]["status"] == "updated"
     assert by_symbol["COT_ZN"]["status"] == "updated"

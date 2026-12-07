@@ -9,7 +9,7 @@ from typing import Annotated
 import httpx
 from fastapi import Depends, HTTPException
 
-from app.data import cboe, cftc, cnbc, edgar, fmp, fred, massive, nasdaq, yahoo
+from app.data import cboe, cftc, cnbc, edgar, fmp, fred, massive, nasdaq, shiller, yahoo
 from app.db import get_conn, get_read_conn
 
 
@@ -79,6 +79,11 @@ def get_nasdaq() -> Iterator[httpx.Client]:
         yield http
 
 
+def get_shiller() -> Iterator[httpx.Client]:
+    with shiller.client() as http:
+        yield http
+
+
 def get_now() -> datetime:
     return datetime.now(UTC)
 
@@ -104,5 +109,6 @@ Cnbc = Annotated[httpx.Client, Depends(get_cnbc)]
 Cftc = Annotated[httpx.Client, Depends(get_cftc)]
 EdgarOptional = Annotated[httpx.Client | None, Depends(get_optional_edgar)]
 Nasdaq = Annotated[httpx.Client, Depends(get_nasdaq)]
+Shiller = Annotated[httpx.Client, Depends(get_shiller)]
 Now = Annotated[datetime, Depends(get_now)]
 Deepseek = Annotated[httpx.Client, Depends(get_deepseek)]

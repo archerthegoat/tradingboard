@@ -31,6 +31,7 @@ from app.data import (
     longbridge,
     massive,
     nasdaq,
+    shiller,
     store,
     yahoo,
 )
@@ -44,10 +45,12 @@ from app.deps import (
     MassiveOptional,
     Nasdaq,
     Now,
+    Shiller,
     Yahoo,
 )
 from app.domain import edgar_facts
 from app.domain.bars import NEW_YORK, Bar, is_session_complete
+from app.domain.calendar import expected_obs_date
 from app.domain.momentum import build_universe
 from app.screens import memo
 from app.universe import BASKET_MEMBERS, CORE_INDEX_FLOW_ETFS, NON_STOCK_UNIVERSE, SECTOR_ETFS
@@ -1586,6 +1589,43 @@ def refresh_series(
     return results
 
 
+def refresh_shiller(
+    conn: sqlite3.Connection,
+    http: httpx.Client,
+    now: datetime,
+    *,
+    force: bool = False,
+) -> list[SymbolResult]:
+    """Refresh free monthly Shiller `SPX_CAPE` (`PE10`) into `series_points` (append-only)."""
+    key = shiller.SERIES_KEY
+    stored = store.get_series(conn, key)
+    expected_session = freshness.latest_us_session(now)
+    expected_month = expected_obs_date(expected_session, shiller.AVAIL_RULE)
+    if not force and stored and stored[-1][0] >= expected_month:
+        return [SymbolResult(key, "unchanged", 0)]
+    else:
+        pass
+    try:
+        points = shiller.fetch_cape(http)
+    except (httpx.HTTPError, ValueError) as exc:
+        return [
+            SymbolResult(
+                key,
+                "failed",
+                0,
+                f"无法拉取 Shiller CAPE（已保留旧数据）：{_safe_error(exc)}",
+                non_blocking=True,
+            )
+        ]
+    known = {d for d, _ in stored}
+    fetched_at = now.isoformat(timespec="seconds")
+    store.upsert_series(conn, key, points, shiller.SOURCE, fetched_at)
+    store.bump_generation(conn)
+    conn.commit()
+    new_cnt = sum(1 for d, _ in points if d not in known)
+    return [SymbolResult(key, "updated" if new_cnt else "unchanged", new_cnt)]
+
+
 def refresh_cboe(conn: sqlite3.Connection, http: httpx.Client, now: datetime) -> list[SymbolResult]:
     """CBOE official free daily index CSVs (VIX9D/VIX/VIX3M/VIX6M/VXN/SKEW).
 
@@ -2415,11 +2455,16 @@ def refresh_weekly(
     edgar_symbols: list[str] | tuple[str, ...] | None = None,
     holdings_etfs: list[str] | tuple[str, ...] | None = None,
     enable_yahoo_estimates: bool | None = None,
+    shiller_http: httpx.Client | None = None,
 ) -> list[SymbolResult]:
-    """Saturday weekly job: CFTC COT + free issuer ETF holdings + SEC EDGAR submissions sweep."""
+    """Saturday weekly job: CFTC COT + Shiller CAPE + free issuer ETF holdings + SEC EDGAR sweep."""
     results: list[SymbolResult] = []
     if cftc_http is not None:
         results += refresh_cftc(conn, cftc_http, now)
+    else:
+        pass
+    if shiller_http is not None:
+        results += refresh_shiller(conn, shiller_http, now, force=force)
     else:
         pass
     if holdings_http is not None:
@@ -3177,6 +3222,7 @@ def refresh(
     cboe_http: Cboe,
     cftc_http: Cftc,
     cnbc_http: Cnbc,
+    shiller_http: Shiller,
     now: Now,
     massive_http: MassiveOptional,
 ) -> RefreshResponse:
@@ -3198,6 +3244,7 @@ def refresh(
         lb_allowed_symbols=_lb_fallback_allowed(conn),
     )
     results += refresh_series(conn, fred_http, now, cnbc_http=active_cnbc)
+    results += refresh_shiller(conn, shiller_http, now)
     results += refresh_cboe(conn, cboe_http, now)
     results += refresh_cftc(conn, cftc_http, now)
     materialize_baskets(conn, now.isoformat(timespec="seconds"))
