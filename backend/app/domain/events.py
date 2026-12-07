@@ -1718,12 +1718,13 @@ class EventValidationV2Report:
     same_sign_required: int
     same_sign_rate: float | None
     incremental: ev_val.IncrementalEvaluation
-    walk_forward: ev_val.WalkForwardResult
-    leave_one_episode_out: ev_val.LeaveOneEpisodeOutResult
-    leave_one_crisis_out: ev_val.LeaveOneCrisisOutResult
-    parameter_plateau: ParameterPlateauResult
+    walk_forward: ev_val.WalkForwardResult | None
+    leave_one_episode_out: ev_val.LeaveOneEpisodeOutResult | None
+    leave_one_crisis_out: ev_val.LeaveOneCrisisOutResult | None
+    parameter_plateau: ParameterPlateauResult | None
     placebo: ev_val.PlaceboResult | None
     fdr: ev_val.FamilyFdrResult | None
+    spec_fdr: ev_val.SpecFdrResult | None
     fdr_m_families: int | None
     oos: ev_val.SealedOosResult | None
     dev_pass: bool | None
@@ -1737,23 +1738,29 @@ def semantic_spec_dict(
     *,
     referenced_events: Mapping[str, EventSpec] | None = None,
 ) -> dict[str, Any]:
-    """Build the canonical semantic representation of `spec` for `spec_hash`.
+    """Build the truly canonical semantic representation of `spec` for `spec_hash`.
 
-    Includes: normalized `conditions`, `primary_horizon`, `metric`, `direction`,
-    `control_mode`, `control_condition_index` (when `condition_subset`), and transitive
-    `referenced_specs` (when `event_ref` conditions exist).
-    Excludes: `key`, `name`, `rationale`, `prompt_active`, `prompt_inactive`,
-    `invalidation_conditions`, and gate floor thresholds (`min_samples`, `min_spread_pp`,
-    `min_independent_episodes`).
+    Invariants:
+    - Order-invariant over commutative `AND` conditions (conditions are canonically sorted).
+    - Key-invariant over both the target spec AND transitively referenced `event_ref` sub-events
+      (each `event_ref` hashes the referenced spec's own canonical `spec_hash`, never its `key`).
+    - Case-folded on series/state reading identifiers.
+    - Tracks `control_condition` by canonical predicate (not fragile positional index) when
+      `control_mode == 'condition_subset'`.
+    - Excludes `key`, `name`, `rationale`, prompts, invalidation text, and gate floor thresholds.
     """
     validated = validate_spec(spec)
     refs = {k: validate_spec(v) for k, v in (referenced_events or {}).items()}
     order = _resolve_topo_order(validated, refs)
 
-    def _cond_payload(c: EventCondition) -> dict[str, Any]:
+    def _cond_payload(c: EventCondition, dep_hashes: Mapping[str, str]) -> dict[str, Any]:
+        if c.kind == "event_ref":
+            reading_canon = f"event_ref:{dep_hashes[c.reading]}"
+        else:
+            reading_canon = c.reading.strip().upper()
         return {
             "kind": c.kind,
-            "reading": c.reading.strip(),
+            "reading": reading_canon,
             "op": c.op,
             "threshold": c.threshold,
             "window": c.window,
@@ -1761,27 +1768,32 @@ def semantic_spec_dict(
             "target_state": c.target_state if c.kind == "channel_state" else None,
         }
 
-    def _single_semantic(s: EventSpec) -> dict[str, Any]:
+    def _single_semantic(s: EventSpec, dep_hashes: Mapping[str, str]) -> dict[str, Any]:
+        raw_conds = [_cond_payload(c, dep_hashes) for c in s.conditions]
+        ctrl_cond: dict[str, Any] | None
+        if s.control_mode == "condition_subset" and s.control_condition_index is not None:
+            ctrl_cond = raw_conds[s.control_condition_index]
+        else:
+            ctrl_cond = None
+        sorted_conds = sorted(raw_conds, key=ev_val.canonical_json)
         return {
-            "conditions": [_cond_payload(c) for c in s.conditions],
+            "conditions": sorted_conds,
             "primary_horizon": s.gate.primary_horizon,
             "metric": s.gate.metric,
             "direction": s.gate.direction,
             "control_mode": s.control_mode,
-            "control_condition_index": (
-                s.control_condition_index if s.control_mode == "condition_subset" else None
-            ),
+            "control_condition": ctrl_cond,
         }
 
-    base = _single_semantic(validated)
-    dep_specs = [s for s in order if s.key != validated.key]
-    if dep_specs:
-        base["referenced_specs"] = {
-            s.key: _single_semantic(s) for s in sorted(dep_specs, key=lambda item: item.key)
-        }
-    else:
-        pass
-    return base
+    dep_hashes: dict[str, str] = {}
+    final_semantic: dict[str, Any] = {}
+    for cur in order:
+        sem = _single_semantic(cur, dep_hashes)
+        if cur.key == validated.key:
+            final_semantic = sem
+        else:
+            dep_hashes[cur.key] = ev_val.canonical_spec_hash(sem)
+    return final_semantic
 
 
 def compute_spec_hash(
@@ -1919,10 +1931,72 @@ _PlateauSpecEntry = tuple[
 ]
 
 
-def _build_plateau_specs(spec: EventSpec) -> list[_PlateauSpecEntry]:
-    """Build ±20% numeric parameter perturbation variants for `spec`."""
+def _dev_condition_feature_std(
+    cond: EventCondition,
+    dev_series: Mapping[str, Series],
+) -> float:
+    """Compute Dev-only standard deviation of a numeric condition's feature distribution.
+
+    Used strictly for additive ±20%-std perturbation when a condition threshold is 0 or near-0.
+    """
+    pts = dev_series.get(cond.reading, ())
+    vals = [v for _, v in sorted(pts, key=lambda item: item[0]) if math.isfinite(v)]
+    if len(vals) < 2:
+        return 0.0
+    else:
+        pass
+
+    feats: list[float]
+    if cond.kind == "value":
+        feats = vals
+    elif cond.kind == "change":
+        w = cond.window or 1
+        feats = []
+        for i in range(w, len(vals)):
+            prev = vals[i - w]
+            if cond.change_mode == "pct":
+                if prev != 0.0:
+                    feats.append((vals[i] - prev) / prev * 100.0)
+                else:
+                    pass
+            else:
+                feats.append(vals[i] - prev)
+    elif cond.kind == "drawdown_from_high":
+        w = cond.window or 2
+        feats = []
+        for i in range(w - 1, len(vals)):
+            peak = max(vals[i - w + 1 : i + 1])
+            if peak > 0.0:
+                feats.append((vals[i] - peak) / peak * 100.0)
+            else:
+                pass
+    else:
+        return 0.0
+
+    if len(feats) < 2:
+        return 0.0
+    else:
+        pass
+    mean_v = sum(feats) / len(feats)
+    var = sum((x - mean_v) ** 2 for x in feats) / len(feats)
+    return math.sqrt(var)
+
+
+def _build_plateau_specs(
+    spec: EventSpec,
+    dev_series: Mapping[str, Series] | None = None,
+) -> list[_PlateauSpecEntry]:
+    """Build ±20% numeric parameter perturbation variants for `spec`.
+
+    - `percentile`: perturbs tail distance symmetrically (`100 - p` for `gt`/`ge`, `p` for
+      `lt`/`le`), clamped strictly within `[0.5, 99.5]`.
+    - `value`/`change`/`drawdown_from_high`: uses relative ±20% for well-away-from-zero
+      thresholds, and additive `±0.20 * dev_std` (strictly Dev-only) for zero or near-zero
+      thresholds (`threshold == 0` or `0.20 * |threshold| < 0.05 * dev_std`).
+    """
     variants: list[_PlateauSpecEntry] = []
     step = ev_val.PLATEAU_STEP_FRACTION
+    d_series = dev_series or {}
 
     for idx, cond in enumerate(spec.conditions):
         if cond.kind not in ("percentile", "change", "drawdown_from_high", "value"):
@@ -1930,15 +2004,56 @@ def _build_plateau_specs(spec: EventSpec) -> list[_PlateauSpecEntry]:
         else:
             pass
 
-        if cond.threshold is not None and cond.threshold != 0.0:
-            for dir_label, mult in (("-20%", 1.0 - step), ("+20%", 1.0 + step)):
-                new_thr = cond.threshold * mult
-                if cond.kind == "percentile":
-                    new_thr = max(0.5, min(99.5, new_thr))
-                elif cond.kind == "drawdown_from_high":
-                    new_thr = min(0.0, new_thr)
+        if cond.threshold is not None:
+            thr_candidates: list[tuple[Literal["-20%", "+20%"], float]] = []
+            if cond.kind == "percentile":
+                if cond.op in ("gt", "ge"):
+                    tail = 100.0 - cond.threshold
+                    if tail <= 1e-12:
+                        lo_thr = 98.0
+                        hi_thr = 99.5
+                    else:
+                        lo_thr = max(0.5, min(99.5, 100.0 - tail * (1.0 + step)))
+                        hi_thr = max(0.5, min(99.5, 100.0 - tail * (1.0 - step)))
+                    thr_candidates = [("-20%", lo_thr), ("+20%", hi_thr)]
                 else:
-                    pass
+                    tail = cond.threshold
+                    if tail <= 1e-12:
+                        lo_thr = 0.5
+                        hi_thr = 2.0
+                    else:
+                        lo_thr = max(0.5, min(99.5, tail * (1.0 - step)))
+                        hi_thr = max(0.5, min(99.5, tail * (1.0 + step)))
+                    thr_candidates = [("-20%", lo_thr), ("+20%", hi_thr)]
+            else:
+                dev_std = _dev_condition_feature_std(cond, d_series)
+                use_additive = cond.threshold == 0.0 or (
+                    dev_std > 0.0 and abs(cond.threshold) * step < 0.05 * dev_std
+                )
+                if use_additive:
+                    delta = step * dev_std
+                    if delta > 1e-12:
+                        lo_thr = cond.threshold - delta
+                        hi_thr = cond.threshold + delta
+                        if cond.kind == "drawdown_from_high":
+                            lo_thr = min(0.0, lo_thr)
+                            hi_thr = min(0.0, hi_thr)
+                        else:
+                            pass
+                        thr_candidates = [("-20%", lo_thr), ("+20%", hi_thr)]
+                    else:
+                        pass
+                else:
+                    lo_thr = cond.threshold * (1.0 - step)
+                    hi_thr = cond.threshold * (1.0 + step)
+                    if cond.kind == "drawdown_from_high":
+                        lo_thr = min(0.0, lo_thr)
+                        hi_thr = min(0.0, hi_thr)
+                    else:
+                        pass
+                    thr_candidates = [("-20%", lo_thr), ("+20%", hi_thr)]
+
+            for dir_label, new_thr in thr_candidates:
                 if abs(new_thr - cond.threshold) <= 1e-12:
                     continue
                 else:
@@ -1972,7 +2087,7 @@ def _build_plateau_specs(spec: EventSpec) -> list[_PlateauSpecEntry]:
                         label,
                         idx,
                         "threshold",
-                        dir_label,  # type: ignore[arg-type]
+                        dir_label,
                         float(cond.threshold),
                         float(new_thr),
                         var_spec,
@@ -2058,7 +2173,7 @@ def evaluate_parameter_plateau(
     base_stat_obs: float | None,
 ) -> ParameterPlateauResult:
     """Evaluate ±20% parameter plateau stability strictly on already-truncated Dev inputs."""
-    specs = _build_plateau_specs(spec)
+    specs = _build_plateau_specs(spec, dev_series=dev_series)
     min_req_ep = max(ev_val.PLATEAU_MIN_EPISODES_FLOOR, base_episodes // 2)
     min_req_ex = (
         round(base_stat_obs * ev_val.PLATEAU_MIN_RETENTION, 4)
@@ -2197,10 +2312,13 @@ def validate_event_v2(
     """Run Events Protocol v2 (`v2.0`) quantitative validation with strict OOS isolation.
 
     Modes:
-      - `descriptive`: Dev-only summary + robustness diagnostics; NEVER runs placebo or OOS.
-      - `explore`: Dev-only validation + Stars-and-Bars placebo (`p_value`); NEVER reads OOS.
-      - `promote_check`: Dev + placebo + two-level Simes/BH-FDR; only if both Dev and FDR pass,
-        evaluates Sealed Final OOS (`>= oos_start`) using strictly Dev-fitted baselines.
+      - `descriptive`: Dev-only descriptive summary (no placebo, no robustness gate oracle, no
+        per-onset excess tuning vector, no OOS).
+      - `explore`: Dev-only full robustness validation + Stars-and-Bars placebo (`p_value`);
+        NEVER reads OOS.
+      - `promote_check`: Dev + placebo + hierarchical Simes/BH/Benjamini-Bogomolov FDR; only if
+        Dev, candidate FDR, and `oos_peek_count <= 3` ALL pass does it evaluate Sealed Final OOS
+        (`>= oos_start`) using strictly Dev-fitted baselines.
     """
     if mode not in ("descriptive", "explore", "promote_check"):
         raise ValueError(f"不支持的验证模式：{mode}")
@@ -2208,12 +2326,18 @@ def validate_event_v2(
         pass
     oos_start_norm = date.fromisoformat(oos_start[:10]).isoformat()
     as_of_norm = date.fromisoformat(as_of[:10]).isoformat() if as_of is not None else None
+    fam_clean = (
+        hypothesis_family.strip()
+        if isinstance(hypothesis_family, str) and hypothesis_family.strip()
+        else None
+    )
 
     validated = validate_spec(spec, eligible_series=eligible_series)
     refs = {
         k: validate_spec(v, eligible_series=eligible_series)
         for k, v in (referenced_events or {}).items()
     }
+    topo_specs = _resolve_topo_order(validated, refs)
     spec_hash = compute_spec_hash(validated, referenced_events=refs)
     cadence_map = cadences or {}
     rule_map = avail_rules or {}
@@ -2235,8 +2359,22 @@ def validate_event_v2(
         before_date=oos_start_norm,
     )
     dev_regime_cells = _extract_regime_cells(dev_dates, dev_states, cadence_map)
+    used_series_keys = sorted(
+        {
+            c.reading
+            for s in topo_specs
+            for c in s.conditions
+            if c.kind in ("percentile", "change", "drawdown_from_high", "value")
+            and c.reading in dev_series
+        }
+    )
+    extra_dev_series = {k: dev_series[k] for k in used_series_keys}
     data_fingerprint = ev_val.compute_data_fingerprint(
-        dev_dates, dev_prices, oos_start=oos_start_norm, regime_cells=dev_regime_cells
+        dev_dates,
+        dev_prices,
+        oos_start=oos_start_norm,
+        regime_cells=dev_regime_cells,
+        extra_series=extra_dev_series,
     )
 
     eff_embargo = ev_val.effective_embargo_sessions(dev_dates, oos_start_norm, embargo_days)
@@ -2304,101 +2442,118 @@ def validate_event_v2(
     )
     same_sign_rate = (same_sign_count / n_ep_dev) if n_ep_dev > 0 else None
 
-    loo = ev_val.evaluate_leave_one_episode_out(onset_excess)
-    walk_forward = ev_val.evaluate_purged_walk_forward(
-        dev_dates,
-        dev_evaluable,
-        scored_onsets,
-        dev_metrics,
-        dev_trig,
-        dev_regime_cells,
-        horizon=h,
-        dir_sign=dir_sign,
-        dev_price_limit_excl=dev_price_limit_excl,
-        control_mask=dev_ctrl,
-    )
-    crisis_loo = ev_val.evaluate_leave_one_crisis_out(
-        dev_dates,
-        scored_onsets,
-        onset_excess_map,
-        horizon=h,
-    )
-    plateau = evaluate_parameter_plateau(
-        validated,
-        dev_dates=dev_dates,
-        dev_prices=dev_prices,
-        dev_metrics=dev_metrics,
-        dev_regime_cells=dev_regime_cells,
-        dev_price_limit_excl=dev_price_limit_excl,
-        dev_series=dev_series,
-        dev_states=dev_states,
-        cadences=cadence_map,
-        avail_rules=rule_map,
-        eligible_series=eligible_series,
-        state_members=members_map,
-        referenced_events=refs,
-        base_episodes=n_ep_dev,
-        base_stat_obs=stat_obs,
-    )
-
-    failure_reasons: list[str] = []
-    if n_ep_dev < ev_val.MIN_DEV_EPISODES:
-        failure_reasons.append(
-            f"Dev 区间去重叠聚类独立事件仅 {n_ep_dev} 轮，"
-            f"低于 Protocol v2 底线 {ev_val.MIN_DEV_EPISODES} 轮"
-        )
-    else:
-        pass
-    if n_ep_dev > 0 and same_sign_count < same_sign_required:
-        failure_reasons.append(
-            f"Dev 同向独立事件仅 {same_sign_count}/{n_ep_dev} 轮，"
-            f"低于要求 ≥ {same_sign_required} 轮（65%）"
-        )
-    else:
-        pass
-    if stat_obs is None:
-        failure_reasons.append("缺少有效的 Dev 状态格子超额均值")
-    elif stat_obs < eff_min_spread - 1e-12:
-        failure_reasons.append(
-            f"Dev 状态格子超额均值仅 {stat_obs:+.2f} pp，低于经济底线 {eff_min_spread:.2f} pp"
-        )
-    else:
-        pass
-    if not incremental.passed and incremental.reason is not None:
-        failure_reasons.append(incremental.reason)
-    else:
-        pass
-    if not walk_forward.passed and walk_forward.reason is not None:
-        failure_reasons.append(walk_forward.reason)
-    else:
-        pass
-    if not loo.passed and loo.reason is not None:
-        failure_reasons.append(loo.reason)
-    else:
-        pass
-    if not crisis_loo.passed and crisis_loo.reason is not None:
-        failure_reasons.append(crisis_loo.reason)
-    else:
-        pass
-    if not plateau.passed and plateau.reason is not None:
-        failure_reasons.append(plateau.reason)
-    else:
-        pass
-
+    loo: ev_val.LeaveOneEpisodeOutResult | None = None
+    walk_forward: ev_val.WalkForwardResult | None = None
+    crisis_loo: ev_val.LeaveOneCrisisOutResult | None = None
+    plateau: ParameterPlateauResult | None = None
     placebo: ev_val.PlaceboResult | None = None
     fdr_res: ev_val.FamilyFdrResult | None = None
+    spec_fdr_res: ev_val.SpecFdrResult | None = None
     fdr_m: int | None = None
     oos_res: ev_val.SealedOosResult | None = None
-    dev_pass: bool | None
+    dev_pass: bool | None = None
     fdr_pass: bool | None = None
     oos_pass: bool | None = None
+    failure_reasons: list[str] = []
     verdict: ev_val.ValidationVerdict
 
     if mode == "descriptive":
-        dev_pass = None
+        # Descriptive mode deliberately withholds robustness gate verdicts, per-onset excess
+        # vectors, placebo p-values, and OOS metrics so read-only CLI cannot act as a free oracle.
         verdict = "descriptive"
+        reported_onset_dates: tuple[str, ...] = ()
+        reported_onset_excess: tuple[float, ...] = ()
     else:
-        elig_for_placebo = [i for i in dev_evaluable if i in excess_by_idx]
+        reported_onset_dates = onset_dates
+        reported_onset_excess = tuple(round(v, 4) for v in onset_excess)
+
+        loo = ev_val.evaluate_leave_one_episode_out(onset_excess)
+        walk_forward = ev_val.evaluate_purged_walk_forward(
+            dev_dates,
+            dev_evaluable,
+            scored_onsets,
+            dev_metrics,
+            dev_trig,
+            dev_regime_cells,
+            horizon=h,
+            dir_sign=dir_sign,
+            dev_price_limit_excl=dev_price_limit_excl,
+            control_mask=dev_ctrl,
+            all_dev_onsets=dev_all_onsets,
+        )
+        crisis_loo = ev_val.evaluate_leave_one_crisis_out(
+            dev_dates,
+            scored_onsets,
+            onset_excess_map,
+            horizon=h,
+            dev_evaluable_indices=dev_evaluable,
+        )
+        plateau = evaluate_parameter_plateau(
+            validated,
+            dev_dates=dev_dates,
+            dev_prices=dev_prices,
+            dev_metrics=dev_metrics,
+            dev_regime_cells=dev_regime_cells,
+            dev_price_limit_excl=dev_price_limit_excl,
+            dev_series=dev_series,
+            dev_states=dev_states,
+            cadences=cadence_map,
+            avail_rules=rule_map,
+            eligible_series=eligible_series,
+            state_members=members_map,
+            referenced_events=refs,
+            base_episodes=n_ep_dev,
+            base_stat_obs=stat_obs,
+        )
+
+        if n_ep_dev < ev_val.MIN_DEV_EPISODES:
+            failure_reasons.append(
+                f"Dev 区间去重叠聚类独立事件仅 {n_ep_dev} 轮，"
+                f"低于 Protocol v2 底线 {ev_val.MIN_DEV_EPISODES} 轮"
+            )
+        else:
+            pass
+        if n_ep_dev > 0 and same_sign_count < same_sign_required:
+            failure_reasons.append(
+                f"Dev 同向独立事件仅 {same_sign_count}/{n_ep_dev} 轮，"
+                f"低于要求 ≥ {same_sign_required} 轮（65%）"
+            )
+        else:
+            pass
+        if stat_obs is None:
+            failure_reasons.append("缺少有效的 Dev 状态格子超额均值")
+        elif stat_obs < eff_min_spread - 1e-12:
+            failure_reasons.append(
+                f"Dev 状态格子超额均值仅 {stat_obs:+.2f} pp，低于经济底线 {eff_min_spread:.2f} pp"
+            )
+        else:
+            pass
+        if not incremental.passed and incremental.reason is not None:
+            failure_reasons.append(incremental.reason)
+        else:
+            pass
+        if not walk_forward.passed and walk_forward.reason is not None:
+            failure_reasons.append(walk_forward.reason)
+        else:
+            pass
+        if not loo.passed and loo.reason is not None:
+            failure_reasons.append(loo.reason)
+        else:
+            pass
+        if not crisis_loo.passed and crisis_loo.reason is not None:
+            failure_reasons.append(crisis_loo.reason)
+        else:
+            pass
+        if not plateau.passed and plateau.reason is not None:
+            failure_reasons.append(plateau.reason)
+        else:
+            pass
+
+        # Restrict placebo pool to `(dev_ctrl[i] or dev_trig[i])` so `condition_subset` draws
+        # strictly within the conditioning universe (zero drift bias when base condition has edge).
+        elig_for_placebo = [
+            i for i in dev_evaluable if i in excess_by_idx and (dev_ctrl[i] or dev_trig[i])
+        ]
         if n_ep_dev >= 1 and ev_val.count_non_overlapping_windows(elig_for_placebo, h) >= n_ep_dev:
             placebo = ev_val.run_stars_and_bars_placebo(
                 elig_for_placebo,
@@ -2423,12 +2578,13 @@ def validate_event_v2(
         if mode == "explore":
             verdict = "pass_dev" if dev_pass else "fail_dev"
         else:
-            # promote_check: evaluate FDR only after Dev passes; evaluate OOS only after Dev + FDR.
+            # promote_check: evaluate FDR only after Dev passes; evaluate OOS only after Dev + FDR
+            # + uncontaminated peek budget.
             if not dev_pass:
                 verdict = "fail_dev"
             else:
                 assert placebo is not None
-                fam = (hypothesis_family or validated.key).strip()
+                fam = fam_clean if fam_clean is not None else validated.key
                 fdr_trials = list(prior_fdr_trials or ())
                 fdr_trials.append(
                     ev_val.FdrTrialInput(
@@ -2441,13 +2597,43 @@ def validate_event_v2(
                 fdr_table = ev_val.evaluate_simes_bh_fdr(fdr_trials, alpha=ev_val.FDR_ALPHA)
                 fdr_m = fdr_table.m_families
                 fdr_res = fdr_table.families[fam]
-                fdr_pass = fdr_res.passed
+                spec_fdr_res = fdr_table.specs[spec_hash]
+                fdr_pass = spec_fdr_res.passed
                 if not fdr_pass:
-                    failure_reasons.append(
-                        f"两级 Simes + BH-FDR 未通过（族 {fam}：Simes p={fdr_res.simes_p:.4f}，"
-                        f"q={fdr_res.q_value:.4f} > {ev_val.FDR_ALPHA:.2f}，M={fdr_m}）"
-                    )
+                    if not fdr_res.passed:
+                        failure_reasons.append(
+                            f"两级 Simes + BH-FDR 族级检验未通过（族 {fam}："
+                            f"Simes p={fdr_res.simes_p:.4f}，q={fdr_res.q_value:.4f} "
+                            f"> {ev_val.FDR_ALPHA:.2f}，M={fdr_m}）"
+                        )
+                    else:
+                        failure_reasons.append(
+                            f"Benjamini-Bogomolov 族内候选检验未通过（族 {fam}："
+                            f"候选 p={spec_fdr_res.registered_p:.4f}，"
+                            f"族内 q={spec_fdr_res.within_family_q:.4f} > "
+                            f"选择性门槛 {spec_fdr_res.within_family_alpha:.4f}）"
+                        )
                     verdict = "fail_fdr"
+                elif oos_peek_count > ev_val.MAX_OOS_PEEKS_UNCONTAMINATED:
+                    # Short-circuit BEFORE touching OOS data so contaminated families cannot act
+                    # as a free OOS oracle.
+                    oos_res = ev_val.evaluate_sealed_oos(
+                        (),
+                        (),
+                        (),
+                        (),
+                        (),
+                        dev_baselines,
+                        oos_start=oos_start_norm,
+                        dir_sign=dir_sign,
+                        oos_peek_count=oos_peek_count,
+                    )
+                    oos_pass = False
+                    if oos_res.reason is not None:
+                        failure_reasons.append(oos_res.reason)
+                    else:
+                        pass
+                    verdict = "fail_oos"
                 else:
                     # Only NOW inspect the Sealed Final OOS slice (`>= oos_start_norm`).
                     all_dates, all_prices = _clean_benchmark(
@@ -2524,7 +2710,7 @@ def validate_event_v2(
         event_key=validated.key,
         name=validated.name,
         spec_hash=spec_hash,
-        hypothesis_family=(hypothesis_family.strip() if hypothesis_family else None),
+        hypothesis_family=fam_clean,
         data_fingerprint=data_fingerprint,
         primary_horizon=h,
         metric=validated.gate.metric,
@@ -2539,8 +2725,8 @@ def validate_event_v2(
         oos_end=oos_res.oos_end if oos_res is not None else None,
         dev_evaluable_days=len(dev_evaluable),
         n_episodes_dev=n_ep_dev,
-        dev_onset_dates=onset_dates,
-        dev_onset_excess_pp=tuple(round(v, 4) for v in onset_excess),
+        dev_onset_dates=reported_onset_dates,
+        dev_onset_excess_pp=reported_onset_excess,
         stat_obs=round(stat_obs, 4) if stat_obs is not None else None,
         median_excess_pp=round(median_excess, 4) if median_excess is not None else None,
         min_spread_pp=eff_min_spread,
@@ -2554,6 +2740,7 @@ def validate_event_v2(
         parameter_plateau=plateau,
         placebo=placebo,
         fdr=fdr_res,
+        spec_fdr=spec_fdr_res,
         fdr_m_families=fdr_m,
         oos=oos_res,
         dev_pass=dev_pass,
@@ -2583,6 +2770,7 @@ def validation_v2_to_dict(report: EventValidationV2Report) -> dict[str, Any]:
 
     fdr_dict: dict[str, Any] | None
     if report.fdr is not None:
+        sf = report.spec_fdr
         fdr_dict = {
             "hypothesis_family": report.fdr.hypothesis_family,
             "n_specs": report.fdr.n_specs,
@@ -2591,7 +2779,15 @@ def validation_v2_to_dict(report: EventValidationV2Report) -> dict[str, Any]:
             "rank": report.fdr.rank,
             "bh_threshold": round(report.fdr.bh_threshold, 6),
             "q_value": round(report.fdr.q_value, 6),
-            "passed": report.fdr.passed,
+            "family_passed": report.fdr.passed,
+            "registered_p": round(sf.registered_p, 6) if sf is not None else None,
+            "rank_in_family": sf.rank_in_family if sf is not None else None,
+            "within_family_alpha": round(sf.within_family_alpha, 6) if sf is not None else None,
+            "within_family_threshold": (
+                round(sf.within_family_threshold, 6) if sf is not None else None
+            ),
+            "within_family_q": round(sf.within_family_q, 6) if sf is not None else None,
+            "passed": sf.passed if sf is not None else report.fdr.passed,
         }
     else:
         fdr_dict = None
@@ -2603,6 +2799,7 @@ def validation_v2_to_dict(report: EventValidationV2Report) -> dict[str, Any]:
             "oos_end": report.oos.oos_end,
             "evaluable_days": report.oos.evaluable_days,
             "n_episodes": report.oos.n_episodes,
+            "missing_baseline_episodes": report.oos.missing_baseline_episodes,
             "mean_excess_pp": report.oos.mean_excess_pp,
             "median_excess_pp": report.oos.median_excess_pp,
             "win_rate": report.oos.win_rate,
@@ -2616,6 +2813,92 @@ def validation_v2_to_dict(report: EventValidationV2Report) -> dict[str, Any]:
         }
     else:
         oos_dict = None
+
+    wf_dict: dict[str, Any] | None
+    if report.walk_forward is not None:
+        wf_dict = {
+            "evaluable_folds": report.walk_forward.evaluable_folds,
+            "passing_folds": report.walk_forward.passing_folds,
+            "passed": report.walk_forward.passed,
+            "reason": report.walk_forward.reason,
+            "folds": [
+                {
+                    "fold_index": f.fold_index,
+                    "date_start": f.date_start,
+                    "date_end": f.date_end,
+                    "evaluable_days": f.evaluable_days,
+                    "n_episodes": f.n_episodes,
+                    "mean_excess_pp": f.mean_excess_pp,
+                    "same_sign_rate": f.same_sign_rate,
+                    "status": f.status,
+                }
+                for f in report.walk_forward.folds
+            ],
+        }
+    else:
+        wf_dict = None
+
+    loo_dict: dict[str, Any] | None
+    if report.leave_one_episode_out is not None:
+        loo_dict = {
+            "total_excess_pp": report.leave_one_episode_out.total_excess_pp,
+            "best_episode_excess_pp": report.leave_one_episode_out.best_episode_excess_pp,
+            "max_episode_share": report.leave_one_episode_out.max_episode_share,
+            "mean_without_best_pp": report.leave_one_episode_out.mean_without_best_pp,
+            "passed": report.leave_one_episode_out.passed,
+            "reason": report.leave_one_episode_out.reason,
+        }
+    else:
+        loo_dict = None
+
+    crisis_dict: dict[str, Any] | None
+    if report.leave_one_crisis_out is not None:
+        crisis_dict = {
+            "covered_crises": report.leave_one_crisis_out.covered_crises,
+            "passed": report.leave_one_crisis_out.passed,
+            "reason": report.leave_one_crisis_out.reason,
+            "crises": [
+                {
+                    "crisis_key": c.crisis_key,
+                    "window_start": c.window_start,
+                    "window_end": c.window_end,
+                    "covered": c.covered,
+                    "dropped_episodes": c.dropped_episodes,
+                    "remaining_episodes": c.remaining_episodes,
+                    "mean_excess_pp": c.mean_excess_pp,
+                    "status": c.status,
+                }
+                for c in report.leave_one_crisis_out.crises
+            ],
+        }
+    else:
+        crisis_dict = None
+
+    plateau_dict: dict[str, Any] | None
+    if report.parameter_plateau is not None:
+        plateau_dict = {
+            "status": report.parameter_plateau.status,
+            "passed": report.parameter_plateau.passed,
+            "min_required_episodes": report.parameter_plateau.min_required_episodes,
+            "min_required_excess_pp": report.parameter_plateau.min_required_excess_pp,
+            "reason": report.parameter_plateau.reason,
+            "variants": [
+                {
+                    "label": v.label,
+                    "condition_index": v.condition_index,
+                    "parameter": v.parameter,
+                    "direction": v.direction,
+                    "original_value": v.original_value,
+                    "perturbed_value": v.perturbed_value,
+                    "n_episodes_dev": v.n_episodes_dev,
+                    "mean_excess_pp": v.mean_excess_pp,
+                    "passed": v.passed,
+                }
+                for v in report.parameter_plateau.variants
+            ],
+        }
+    else:
+        plateau_dict = None
 
     return {
         "protocol_version": report.protocol_version,
@@ -2665,72 +2948,10 @@ def validation_v2_to_dict(report: EventValidationV2Report) -> dict[str, Any]:
             "onset_levels": list(report.incremental.onset_levels),
             "reason": report.incremental.reason,
         },
-        "walk_forward": {
-            "evaluable_folds": report.walk_forward.evaluable_folds,
-            "passing_folds": report.walk_forward.passing_folds,
-            "passed": report.walk_forward.passed,
-            "reason": report.walk_forward.reason,
-            "folds": [
-                {
-                    "fold_index": f.fold_index,
-                    "date_start": f.date_start,
-                    "date_end": f.date_end,
-                    "evaluable_days": f.evaluable_days,
-                    "n_episodes": f.n_episodes,
-                    "mean_excess_pp": f.mean_excess_pp,
-                    "same_sign_rate": f.same_sign_rate,
-                    "status": f.status,
-                }
-                for f in report.walk_forward.folds
-            ],
-        },
-        "leave_one_episode_out": {
-            "total_excess_pp": report.leave_one_episode_out.total_excess_pp,
-            "best_episode_excess_pp": report.leave_one_episode_out.best_episode_excess_pp,
-            "max_episode_share": report.leave_one_episode_out.max_episode_share,
-            "mean_without_best_pp": report.leave_one_episode_out.mean_without_best_pp,
-            "passed": report.leave_one_episode_out.passed,
-            "reason": report.leave_one_episode_out.reason,
-        },
-        "leave_one_crisis_out": {
-            "covered_crises": report.leave_one_crisis_out.covered_crises,
-            "passed": report.leave_one_crisis_out.passed,
-            "reason": report.leave_one_crisis_out.reason,
-            "crises": [
-                {
-                    "crisis_key": c.crisis_key,
-                    "window_start": c.window_start,
-                    "window_end": c.window_end,
-                    "covered": c.covered,
-                    "dropped_episodes": c.dropped_episodes,
-                    "remaining_episodes": c.remaining_episodes,
-                    "mean_excess_pp": c.mean_excess_pp,
-                    "status": c.status,
-                }
-                for c in report.leave_one_crisis_out.crises
-            ],
-        },
-        "parameter_plateau": {
-            "status": report.parameter_plateau.status,
-            "passed": report.parameter_plateau.passed,
-            "min_required_episodes": report.parameter_plateau.min_required_episodes,
-            "min_required_excess_pp": report.parameter_plateau.min_required_excess_pp,
-            "reason": report.parameter_plateau.reason,
-            "variants": [
-                {
-                    "label": v.label,
-                    "condition_index": v.condition_index,
-                    "parameter": v.parameter,
-                    "direction": v.direction,
-                    "original_value": v.original_value,
-                    "perturbed_value": v.perturbed_value,
-                    "n_episodes_dev": v.n_episodes_dev,
-                    "mean_excess_pp": v.mean_excess_pp,
-                    "passed": v.passed,
-                }
-                for v in report.parameter_plateau.variants
-            ],
-        },
+        "walk_forward": wf_dict,
+        "leave_one_episode_out": loo_dict,
+        "leave_one_crisis_out": crisis_dict,
+        "parameter_plateau": plateau_dict,
         "placebo": placebo_dict,
         "fdr": fdr_dict,
         "oos": oos_dict,

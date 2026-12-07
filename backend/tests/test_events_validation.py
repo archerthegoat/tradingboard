@@ -649,7 +649,7 @@ def test_purged_3fold_walk_forward_purging_na_and_pass_rules():
 
 
 def test_parameter_plateau_knife_edge_vs_smooth_and_pure_state_not_applicable():
-    """Knife-edge threshold fails ±20% plateau; broad smooth signal passes; pure state -> N/A."""
+    """Knife-edge fails ±20% plateau; smooth passes; pure state -> N/A; descriptive withholds."""
     # 1. Smooth signal (peak=100, threshold=50 -> -20%=40, +20%=60 both trigger cleanly) -> PASS
     days, prices, series, states = _build_17y_predictive_fixture(signal_peak_value=100.0)
     smooth_spec = _make_spec(
@@ -661,11 +661,31 @@ def test_parameter_plateau_knife_edge_vs_smooth_and_pure_state_not_applicable():
         benchmark_prices=prices,
         series=series,
         states=states,
-        mode="descriptive",
+        mode="explore",
+        n_perm_base=300,
+        n_perm_adaptive=300,
     )
+    assert rep_smooth.parameter_plateau is not None
     assert rep_smooth.parameter_plateau.status == "pass"
     assert rep_smooth.parameter_plateau.passed is True
     assert len(rep_smooth.parameter_plateau.variants) == 2
+
+    # Descriptive mode deliberately withholds robustness gate verdicts and per-onset vectors.
+    rep_desc = ev.validate_event_v2(
+        smooth_spec,
+        benchmark_prices=prices,
+        series=series,
+        states=states,
+        mode="descriptive",
+    )
+    assert rep_desc.walk_forward is None
+    assert rep_desc.leave_one_episode_out is None
+    assert rep_desc.leave_one_crisis_out is None
+    assert rep_desc.parameter_plateau is None
+    assert rep_desc.placebo is None
+    assert rep_desc.dev_onset_dates == ()
+    assert rep_desc.dev_onset_excess_pp == ()
+    assert rep_desc.failure_reasons == ()
 
     # 2. Knife-edge signal (peak=55, threshold=50 -> +20%=60 gets 0 episodes!) -> FAIL
     _, prices_ke, series_ke, states_ke = _build_17y_predictive_fixture(signal_peak_value=55.0)
@@ -674,8 +694,11 @@ def test_parameter_plateau_knife_edge_vs_smooth_and_pure_state_not_applicable():
         benchmark_prices=prices_ke,
         series=series_ke,
         states=states_ke,
-        mode="descriptive",
+        mode="explore",
+        n_perm_base=300,
+        n_perm_adaptive=300,
     )
+    assert rep_ke.parameter_plateau is not None
     assert rep_ke.parameter_plateau.status == "fail"
     assert rep_ke.parameter_plateau.passed is False
 
@@ -693,8 +716,11 @@ def test_parameter_plateau_knife_edge_vs_smooth_and_pure_state_not_applicable():
         benchmark_prices=prices,
         series=series,
         states=states,
-        mode="descriptive",
+        mode="explore",
+        n_perm_base=300,
+        n_perm_adaptive=300,
     )
+    assert rep_state.parameter_plateau is not None
     assert rep_state.parameter_plateau.status == "not_applicable"
     assert rep_state.parameter_plateau.passed is True
     assert rep_state.parameter_plateau.variants == ()
@@ -973,3 +999,283 @@ def test_forward_drawdown_monotonic_deque_matches_naive_and_worse_direction():
     assert oos_dd.mean_excess_pp == pytest.approx(9.5)
     assert oos_dd.win_rate == pytest.approx(1.0)
     assert oos_dd.passed is True
+
+
+def test_crisis_loo_uses_evaluable_span_not_benchmark_span_for_short_indicators():
+    """Hydrogen ACT-ON-1 regression: short-history indicator (2012..2018 or 2018..2022) on a
+    2007..2022 SPX benchmark MUST mark uncovered crises 'na' and never fake-pass."""
+    days_2007 = _trading_days(4150, start=date(2007, 1, 2))
+    dev_days = [d for d in days_2007 if d < ev_val.FINAL_OOS_START]
+    p = 1000.0
+    prices: list[tuple[str, float]] = []
+    for i, d in enumerate(dev_days):
+        if i > 0:
+            p *= 1.0003
+        else:
+            pass
+        prices.append((d, p))
+    states: dict[str, risk.History] = {
+        "CHANNEL_TREND": [(d, "normal") for d in dev_days],
+        "CHANNEL_CREDIT": [(d, "normal") for d in dev_days],
+    }
+
+    # Case 1: indicator exists strictly in 2012..2018 -> ZERO crises covered -> fail-closed!
+    sub_2012_2018 = [d for d in dev_days if "2012-01-02" <= d <= "2018-12-31"]
+    sig_2012 = [(d, 100.0 if (idx % 120 < 10) else 10.0) for idx, d in enumerate(sub_2012_2018)]
+    spec = _make_spec(key="short_2012")
+    rep_quiet = ev.validate_event_v2(
+        spec,
+        benchmark_prices=prices,
+        series={"SIG": sig_2012},
+        states=states,
+        mode="explore",
+        n_perm_base=200,
+        n_perm_adaptive=200,
+    )
+    assert rep_quiet.leave_one_crisis_out is not None
+    assert rep_quiet.leave_one_crisis_out.covered_crises == 0
+    assert rep_quiet.leave_one_crisis_out.passed is False
+    assert all(c.status == "na" for c in rep_quiet.leave_one_crisis_out.crises)
+
+    # Case 2: indicator starts in 2018-06..2022-11 -> GFC_2008 is 'na', COVID & 2022 covered!
+    sub_2018 = [d for d in dev_days if d >= "2018-06-01"]
+    sig_2018 = [(d, 100.0 if (idx % 100 < 10) else 10.0) for idx, d in enumerate(sub_2018)]
+    rep_2018 = ev.validate_event_v2(
+        spec,
+        benchmark_prices=prices,
+        series={"SIG": sig_2018},
+        states=states,
+        mode="explore",
+        n_perm_base=200,
+        n_perm_adaptive=200,
+    )
+    assert rep_2018.leave_one_crisis_out is not None
+    by_key = {c.crisis_key: c for c in rep_2018.leave_one_crisis_out.crises}
+    assert by_key["GFC_2008"].covered is False and by_key["GFC_2008"].status == "na"
+    assert by_key["COVID_2020"].covered is True
+    assert by_key["RATE_SHOCK_2022"].covered is True
+
+
+def test_condition_subset_placebo_calibration_no_drift_bias():
+    """Opus ACT-ON-1 regression: in `condition_subset`, if base condition A has strong positive
+    drift and B is pure noise, placebo MUST draw only from A-true days (well-calibrated <= 10%)."""
+    days = _trading_days(2200, start=date(2013, 1, 2))
+    a_days = {i for block in range(0, 2200, 200) for i in range(block, min(block + 90, 2200))}
+    a_series = [(d, 1.0 if i in a_days else 0.0) for i, d in enumerate(days)]
+    states: dict[str, risk.History] = {
+        "CHANNEL_TREND": [(d, "normal") for d in days],
+        "CHANNEL_CREDIT": [(d, "normal") for d in days],
+    }
+    spec = _make_spec(
+        key="subset_noise_check",
+        conditions=(
+            ev.EventCondition(kind="value", reading="COND_A", op="ge", threshold=0.5),
+            ev.EventCondition(kind="value", reading="NOISE_B", op="ge", threshold=0.5),
+        ),
+        control_mode="condition_subset",
+        control_condition_index=0,
+    )
+
+    rejections = 0
+    seeds = 40
+    for seed in range(seeds):
+        rng = random.Random(50_000 + seed)
+        # Base condition A carries huge +0.25%/day extra drift; non-A days drift flat.
+        p = 1000.0
+        prices: list[tuple[str, float]] = []
+        for i, d in enumerate(days):
+            if i > 0:
+                drift = 0.0025 if i in a_days else 0.0
+                p *= math.exp(drift + rng.gauss(0.0, 0.01))
+            else:
+                pass
+            prices.append((d, p))
+        # B is completely independent random noise inside A.
+        b_series = [(d, 1.0 if rng.random() < 0.012 else 0.0) for d in days]
+        rep = ev.validate_event_v2(
+            spec,
+            benchmark_prices=prices,
+            series={"COND_A": a_series, "NOISE_B": b_series},
+            states=states,
+            mode="explore",
+            n_perm_base=199,
+            n_perm_adaptive=199,
+        )
+        if rep.placebo is not None and rep.placebo.p_value <= 0.10:
+            rejections += 1
+        else:
+            pass
+    # Under nominal 10% level on 40 seeds, expected rejections ~4 (previously 39/40 when biased!).
+    assert rejections <= 10, f"condition_subset placebo biased: {rejections}/40 rejections"
+
+
+def test_benjamini_bogomolov_blocks_weak_sibling_in_passing_family():
+    """Opus ACT-ON-2 regression: a weak candidate (p=0.09) cannot ride coattails of a strong
+    sibling (p=0.001) in a passing family when selective level alpha*(R/M) is stricter."""
+    trials = [
+        ev_val.FdrTrialInput("1" * 64, "fam_star", 0.001, True),
+        ev_val.FdrTrialInput("2" * 64, "fam_star", 0.090, True),
+        ev_val.FdrTrialInput("3" * 64, "fam_null_1", 0.50, True),
+        ev_val.FdrTrialInput("4" * 64, "fam_null_2", 0.60, True),
+        ev_val.FdrTrialInput("5" * 64, "fam_null_3", 0.70, True),
+        ev_val.FdrTrialInput("6" * 64, "fam_null_4", 0.80, True),
+    ]
+    res = ev_val.evaluate_simes_bh_fdr(trials, alpha=0.10)
+    # Stage 1: M=5, fam_star Simes = 2*0.001/1 = 0.002 <= (1/5)*0.10 = 0.02 -> R=1 family passes!
+    assert res.m_families == 5
+    assert res.passing_families == 1
+    assert res.families["fam_star"].passed is True
+    # Stage 2: alpha_within = 0.10 * (1/5) = 0.02.
+    # Sibling 1 (p=0.001 <= 0.01) PASSES; weak candidate 2 (p=0.09 > 0.02) FAILS!
+    assert res.specs["1" * 64].passed is True
+    assert res.specs["2" * 64].family_passed is True
+    assert res.specs["2" * 64].passed is False
+    assert res.specs["2" * 64].within_family_alpha == pytest.approx(0.02)
+
+
+def test_canonical_spec_hash_invariant_to_condition_order_and_ref_renaming():
+    """Opus ACT-ON-3 regression: condition order, case, and referenced event key renames MUST
+    yield the identical canonical `spec_hash`."""
+    c_a = ev.EventCondition(kind="value", reading="dxy", op="ge", threshold=105.0)
+    c_b = ev.EventCondition(kind="value", reading="VIX", op="ge", threshold=20.0)
+    s_ab = _make_spec(
+        key="order_ab",
+        conditions=(c_a, c_b),
+        control_mode="condition_subset",
+        control_condition_index=0,
+    )
+    s_ba = _make_spec(
+        key="order_ba",
+        conditions=(c_b, ev.EventCondition(kind="value", reading="DXY", op="ge", threshold=105.0)),
+        control_mode="condition_subset",
+        control_condition_index=1,
+    )
+    assert ev.compute_spec_hash(s_ab) == ev.compute_spec_hash(s_ba)
+
+    # Renaming referenced sub-event MUST NOT alter parent spec_hash.
+    child_a = _make_spec(
+        key="child_old_name",
+        conditions=(ev.EventCondition(kind="value", reading="DXY", op="ge", threshold=100.0),),
+    )
+    child_b = _make_spec(
+        key="child_brand_new_name",
+        conditions=(ev.EventCondition(kind="value", reading="DXY", op="ge", threshold=100.0),),
+    )
+    p1 = _make_spec(
+        key="p_old",
+        conditions=(ev.EventCondition(kind="event_ref", reading="child_old_name", op="is_true"),),
+    )
+    p2 = _make_spec(
+        key="p_new",
+        conditions=(
+            ev.EventCondition(kind="event_ref", reading="child_brand_new_name", op="is_true"),
+        ),
+    )
+    assert ev.compute_spec_hash(p1, referenced_events={"child_old_name": child_a}) == (
+        ev.compute_spec_hash(p2, referenced_events={"child_brand_new_name": child_b})
+    )
+
+
+def test_walk_forward_excludes_prior_fold_boundary_onset_post_event_window():
+    """Opus ACT-ON-4 regression: an onset purged near the end of fold 0 MUST still have its
+    `[t, t + h)` post-event window excluded from fold 1's control baseline."""
+    n = 1800
+    h = 63
+    dev_dates = _trading_days(n, start=date(2014, 1, 2))
+    evaluable = list(range(n - h))
+    cells: list[ev_val.RegimeCell] = [("normal", "normal")] * n
+
+    # Fold 0: [0..600), Fold 1: [600..1200), Fold 2: [1200..1800).
+    # Boundary onset at t=580 (purged from fold 0 since 580+63 >= 600) has post-event days
+    # 600..642 inside fold 1! Put a huge +500% spike on days 600..642; if excluded properly,
+    # fold 1 baseline stays 0.0 and fold 1 onsets (+5.0) pass cleanly; if leaked into controls,
+    # fold 1 baseline explodes above +30% and fold 1 fails!
+    onsets = [50, 250, 580, 720, 950, 1280, 1500]
+    trig_mask = [i in set(onsets) for i in range(n)]
+    metrics: list[float | None] = [0.0] * n
+    for j in range(600, 580 + h):
+        metrics[j] = 500.0
+    for t in (50, 250, 720, 950, 1280, 1500):
+        metrics[t] = 5.0
+
+    wf = ev_val.evaluate_purged_walk_forward(
+        dev_dates,
+        evaluable,
+        onsets,
+        metrics,
+        trig_mask,
+        cells,
+        horizon=h,
+        dir_sign=1,
+        dev_price_limit_excl=n,
+        all_dev_onsets=onsets,
+    )
+    assert wf.folds[1].status == "pass"
+    assert wf.folds[1].mean_excess_pp == pytest.approx(5.0, abs=1e-6)
+
+
+def test_plateau_percentile_tail_symmetry_and_zero_threshold_additive_perturbation():
+    """Opus ACT-ON-5 & ACT-ON-6 regression: `gt 95` perturbs symmetrically to `lt 5`, and
+    `threshold == 0.0` gets additive ±0.20*dev_std perturbation instead of silent N/A skip."""
+    days = _trading_days(200, start=date(2018, 1, 2))
+    dev_series = {"X": [(d, float((i % 21) - 10)) for i, d in enumerate(days)]}
+
+    # 1. Tail symmetry: gt 95 -> 94 and 96; lt 5 -> 4 and 6 (identical 1-pt tail distance!).
+    s_hi = _make_spec(
+        conditions=(
+            ev.EventCondition(kind="percentile", reading="X", op="gt", threshold=95.0, window=50),
+        )
+    )
+    s_lo = _make_spec(
+        conditions=(
+            ev.EventCondition(kind="percentile", reading="X", op="lt", threshold=5.0, window=50),
+        )
+    )
+    hi_thrs = sorted(
+        entry[5] for entry in ev._build_plateau_specs(s_hi, dev_series) if entry[2] == "threshold"
+    )
+    lo_thrs = sorted(
+        entry[5] for entry in ev._build_plateau_specs(s_lo, dev_series) if entry[2] == "threshold"
+    )
+    assert hi_thrs == pytest.approx([94.0, 96.0])
+    assert lo_thrs == pytest.approx([4.0, 6.0])
+
+    # 2. Zero threshold (`value > 0.0` with no window) gets real additive ±0.20*dev_std variants!
+    s_zero = _make_spec(
+        conditions=(ev.EventCondition(kind="value", reading="X", op="gt", threshold=0.0),)
+    )
+    zero_vars = ev._build_plateau_specs(s_zero, dev_series)
+    assert len(zero_vars) == 2
+    assert zero_vars[0][5] < 0.0 < zero_vars[1][5]
+    assert abs(zero_vars[0][5]) == pytest.approx(abs(zero_vars[1][5]))
+
+
+def test_contaminated_oos_short_circuits_without_touching_or_leaking_oos_data():
+    """Opus ACT-ON-7 regression: when `oos_peek_count > 3`, promote_check MUST short-circuit
+    BEFORE reading OOS data (zero leaked OOS stats, even on 1-episode or corrupted OOS)."""
+    days, prices, series, states = _build_17y_predictive_fixture(oos_positive=True, oos_episodes=1)
+    oos_idx = next(i for i, d in enumerate(days) if d >= ev_val.FINAL_OOS_START)
+    # Corrupt OOS with NaNs to prove OOS is never read when contaminated!
+    corrupt_prices = prices[:oos_idx] + [(d, float("nan")) for d, _ in prices[oos_idx:]]
+    spec = _make_spec(key="contam_short_circuit")
+    rep = ev.validate_event_v2(
+        spec,
+        benchmark_prices=corrupt_prices,
+        series=series,
+        states=states,
+        mode="promote_check",
+        hypothesis_family="fam_contam",
+        oos_peek_count=4,
+        n_perm_base=500,
+        n_perm_adaptive=1000,
+    )
+    assert rep.verdict == "fail_oos"
+    assert rep.oos is not None
+    assert rep.oos.oos_contaminated is True
+    assert rep.oos.status == "fail"  # Not hidden behind insufficient_oos!
+    assert rep.oos.evaluable_days == 0
+    assert rep.oos.n_episodes == 0
+    assert rep.oos.mean_excess_pp is None
+    assert rep.oos.win_rate is None
+    assert rep.oos.onset_dates == ()
+    assert rep.oos.onset_excess_pp == ()

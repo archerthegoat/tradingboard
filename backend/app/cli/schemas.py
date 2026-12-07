@@ -1622,7 +1622,8 @@ def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
                             }
                         )
                     ),
-                }
+                },
+                nullable=True,
             ),
             "leave_one_episode_out": _obj(
                 {
@@ -1632,7 +1633,8 @@ def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
                     "mean_without_best_pp": _num(nullable=True),
                     "passed": _bool(),
                     "reason": _str(nullable=True),
-                }
+                },
+                nullable=True,
             ),
             "leave_one_crisis_out": _obj(
                 {
@@ -1653,7 +1655,8 @@ def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
                             }
                         )
                     ),
-                }
+                },
+                nullable=True,
             ),
             "parameter_plateau": _obj(
                 {
@@ -1677,7 +1680,8 @@ def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
                             }
                         )
                     ),
-                }
+                },
+                nullable=True,
             ),
             "placebo": _obj(
                 {
@@ -1702,6 +1706,12 @@ def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
                     "rank": _int(),
                     "bh_threshold": _num(),
                     "q_value": _num(),
+                    "family_passed": _bool(),
+                    "registered_p": _num(nullable=True),
+                    "rank_in_family": _int(nullable=True),
+                    "within_family_alpha": _num(nullable=True),
+                    "within_family_threshold": _num(nullable=True),
+                    "within_family_q": _num(nullable=True),
                     "passed": _bool(),
                 },
                 nullable=True,
@@ -1712,6 +1722,7 @@ def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
                     "oos_end": _str(nullable=True),
                     "evaluable_days": _int(),
                     "n_episodes": _int(),
+                    "missing_baseline_episodes": _int(),
                     "mean_excess_pp": _num(nullable=True),
                     "median_excess_pp": _num(nullable=True),
                     "win_rate": _num(nullable=True),

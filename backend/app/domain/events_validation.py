@@ -97,7 +97,7 @@ RegimeCell = tuple[str | None, str | None]
 
 @dataclass(frozen=True)
 class RegimeBaselineTable:
-    """Point-in-time regime-cell mean baselines fitted strictly on one Dev evaluation span."""
+    """Fold-local Dev control mean baselines by `(CHANNEL_TREND, CHANNEL_CREDIT)`."""
 
     joint_means: Mapping[tuple[str, str], float]
     trend_means: Mapping[str, float]
@@ -235,13 +235,30 @@ class FamilyFdrResult:
 
 
 @dataclass(frozen=True)
+class SpecFdrResult:
+    """Stage-2 Benjamini-Bogomolov within-family test result for one distinct `spec_hash`."""
+
+    spec_hash: str
+    hypothesis_family: str
+    registered_p: float
+    rank_in_family: int
+    n_specs_in_family: int
+    within_family_alpha: float
+    within_family_threshold: float
+    within_family_q: float
+    family_passed: bool
+    passed: bool
+
+
+@dataclass(frozen=True)
 class SimesBHFdrResult:
-    """Two-level Simes (within family) + Benjamini-Hochberg FDR (across families) result."""
+    """Two-stage hierarchical FDR: Simes + BH across families + Benjamini-Bogomolov within."""
 
     alpha: float
     m_families: int
     passing_families: int
     families: Mapping[str, FamilyFdrResult]
+    specs: Mapping[str, SpecFdrResult]
 
 
 @dataclass(frozen=True)
@@ -252,6 +269,7 @@ class SealedOosResult:
     oos_end: str | None
     evaluable_days: int
     n_episodes: int
+    missing_baseline_episodes: int
     mean_excess_pp: float | None
     median_excess_pp: float | None
     win_rate: float | None
@@ -314,11 +332,14 @@ def compute_data_fingerprint(
     *,
     oos_start: str = FINAL_OOS_START,
     regime_cells: Sequence[RegimeCell] | None = None,
+    extra_series: Mapping[str, Sequence[tuple[str, float]]] | None = None,
 ) -> str:
     """Compute a deterministic SHA-256 fingerprint strictly over Dev data (`date < oos_start`).
 
     Never reads any entry with `date >= oos_start`, guaranteeing byte-identical fingerprints
-    under arbitrary OOS mutation or truncation at `oos_start`.
+    under arbitrary OOS mutation or truncation at `oos_start`. When `extra_series` is supplied
+    (e.g. already-truncated Dev series referenced by the spec), hashes those series too so
+    revising Dev condition data produces a distinct fingerprint and permutation seed.
     """
     if len(dates) != len(prices):
         raise ValueError("dates 与 prices 长度必须一致")
@@ -348,6 +369,17 @@ def compute_data_fingerprint(
         else:
             line = f"{day}|{price:.8f}||\n"
         hasher.update(line.encode("utf-8"))
+
+    if extra_series:
+        for s_key in sorted(extra_series):
+            hasher.update(f"series:{s_key}\n".encode())
+            for d, val in extra_series[s_key]:
+                if d >= oos_start or not math.isfinite(val):
+                    continue
+                else:
+                    hasher.update(f"{d}|{val:.8f}\n".encode())
+    else:
+        pass
     return hasher.hexdigest()
 
 
@@ -520,7 +552,7 @@ def compute_regime_baselines(
     min_control_days: int = MIN_CELL_CONTROL_DAYS,
     min_control_windows: int = MIN_CELL_CONTROL_WINDOWS,
 ) -> RegimeBaselineTable:
-    """Fit regime-cell mean baselines strictly on one Dev evaluation span.
+    """Fit fold-local in-sample control-group regime-cell mean baselines strictly on one Dev span.
 
     Baseline definition:
       mu_cell(i) = mean{ metric_h(j) : j in evaluable_indices, cell(j) == cell(i),
@@ -965,14 +997,17 @@ def evaluate_purged_walk_forward(
     dir_sign: int,
     dev_price_limit_excl: int,
     control_mask: Sequence[bool] | None = None,
+    all_dev_onsets: Sequence[int] | None = None,
     n_folds: int = MIN_WALK_FORWARD_FOLDS,
 ) -> WalkForwardResult:
-    """Merged 3-fold purged chronological walk-forward / sub-period validation on Dev.
+    """Merged 3-fold purged chronological sub-period validation on Dev.
 
     Splits the evaluable Dev span `[first_elig, dev_price_limit_excl)` into `n_folds` equal
     chronological folds. Inside each fold `[f_start, f_end_excl)`:
       - Purges any day `i` whose forward window `[i, i + h]` crosses `f_end_excl`.
-      - Fits a fold-local `RegimeBaselineTable` strictly using purged controls in that fold.
+      - Fits a fold-local in-sample `RegimeBaselineTable` strictly using purged controls in that
+        fold, excluding `[t_k, t_k + h)` for ALL Dev onsets (including boundary onsets from the
+        preceding fold whose post-event window extends into the start of this fold).
       - Marks a fold with `< 2` episodes as `'na'`.
       - Passes iff `>= 2` folds are evaluable AND `>= 2` folds have same-sign mean (`> 0`).
     """
@@ -1001,10 +1036,10 @@ def evaluate_purged_walk_forward(
         pass
 
     span_start = min(dev_evaluable_indices)
-    span_end_excl = max(dev_price_limit_excl, max(dev_evaluable_indices) + horizon + 1)
-    span_end_excl = min(span_end_excl, len(dev_dates))
-    total_len = span_end_excl - span_start
+    span_end_excl = min(dev_price_limit_excl, len(dev_dates))
+    total_len = max(0, span_end_excl - span_start)
     evaluable_set = set(dev_evaluable_indices)
+    exclusion_onsets = all_dev_onsets if all_dev_onsets is not None else dev_onsets
 
     fold_results: list[WalkForwardFoldResult] = []
     evaluable_folds = 0
@@ -1040,11 +1075,14 @@ def evaluate_purged_walk_forward(
         else:
             pass
 
+        # Exclude `[t, t + h)` for ALL Dev onsets (< f_end_excl) so post-event days from a
+        # boundary onset purged at the end of fold f-1 never contaminate fold f's controls.
+        fold_excl_onsets = [t for t in exclusion_onsets if t < f_end_excl]
         fold_baselines = compute_regime_baselines(
             fold_eval,
             metric_values,
             triggered_mask,
-            fold_onsets,
+            fold_excl_onsets,
             regime_cells,
             horizon=horizon,
             control_mask=control_mask,
@@ -1128,15 +1166,19 @@ def evaluate_leave_one_crisis_out(
     onset_excess_map: Mapping[int, float],
     *,
     horizon: int,
+    dev_evaluable_indices: Sequence[int] | None = None,
     crisis_windows: Sequence[tuple[str, str, str]] = CRISIS_WINDOWS,
 ) -> LeaveOneCrisisOutResult:
     """Evaluate leave-one-crisis-out stability across fixed crisis windows.
 
-    - A crisis is `covered` iff Dev dates overlap `[window_start, window_end]`.
+    - When `dev_evaluable_indices` is provided, a crisis is `covered` iff at least one evaluable
+      forward window `[dev_dates[i], dev_dates[i + horizon]]` overlaps `[window_start, window_end]`.
+      This prevents shorter-history indicators on a long SPX benchmark from faking crisis passes.
     - Uncovered crises are marked `'na'` (never a fake pass).
     - For each covered crisis, drops every Dev onset `t` whose `[date[t], date[t + h]]`
       overlaps `[window_start, window_end]` and requires `K' >= 6` and `mean > 0`.
     """
+    n_dev = len(dev_dates)
     dev_start = dev_dates[0] if dev_dates else None
     dev_end = dev_dates[-1] if dev_dates else None
     items: list[CrisisLooItem] = []
@@ -1144,12 +1186,19 @@ def evaluate_leave_one_crisis_out(
     failed_keys: list[str] = []
 
     for crisis_key, c_start, c_end in crisis_windows:
-        covered = (
-            dev_start is not None
-            and dev_end is not None
-            and dev_start <= c_end
-            and dev_end >= c_start
-        )
+        if dev_evaluable_indices is not None:
+            covered = any(
+                dev_dates[i] <= c_end and dev_dates[min(i + horizon, n_dev - 1)] >= c_start
+                for i in dev_evaluable_indices
+                if 0 <= i < n_dev
+            )
+        else:
+            covered = (
+                dev_start is not None
+                and dev_end is not None
+                and dev_start <= c_end
+                and dev_end >= c_start
+            )
         if not covered:
             items.append(
                 CrisisLooItem(
@@ -1230,12 +1279,16 @@ def evaluate_simes_bh_fdr(
     *,
     alpha: float = FDR_ALPHA,
 ) -> SimesBHFdrResult:
-    """Two-level multiple-testing control: Simes within hypothesis family + BH across families.
+    """Two-stage hierarchical multiple-testing control (Simes + BH + Benjamini-Bogomolov):
 
-    Deduplication invariant:
-    - Each distinct `spec_hash` counts at most once, using its first explore row's `p_value`.
-    - Rows with `is_first_for_hash=False` are ignored.
-    - Reassigning an already-seen `spec_hash` to a different `hypothesis_family` raises ValueError.
+    1. Deduplication invariant: each distinct `spec_hash` counts at most once using its first
+       explore row's `p_value`; `is_first_for_hash=False` rows are excluded; reassigning a
+       `spec_hash` to a different `hypothesis_family` raises ValueError.
+    2. Stage 1 (family selection): Simes within each family -> BH step-up across `M` families
+       at level `alpha` -> selects `R = passing_families`.
+    3. Stage 2 (Benjamini-Bogomolov candidate selection within selected families): within each
+       selected family, runs BH across its `n_f` distinct specs at selective level
+       `alpha_within = alpha * (R / M)` so a weak sibling cannot ride a strong sibling's coattails.
     """
     if alpha <= 0.0 or alpha > 1.0:
         raise ValueError("alpha 必须在 (0, 1] 内")
@@ -1244,7 +1297,7 @@ def evaluate_simes_bh_fdr(
 
     seen_family: dict[str, str] = {}
     counted_hashes: set[str] = set()
-    family_pvals: dict[str, list[float]] = {}
+    family_specs: dict[str, list[tuple[str, float]]] = {}
 
     for row in trials:
         fam = row.hypothesis_family.strip()
@@ -1273,26 +1326,27 @@ def evaluate_simes_bh_fdr(
         else:
             pass
         counted_hashes.add(row.spec_hash)
-        family_pvals.setdefault(fam, []).append(float(row.p_value))
+        family_specs.setdefault(fam, []).append((row.spec_hash, float(row.p_value)))
 
-    if not family_pvals:
-        return SimesBHFdrResult(alpha=alpha, m_families=0, passing_families=0, families={})
+    if not family_specs:
+        return SimesBHFdrResult(
+            alpha=alpha, m_families=0, passing_families=0, families={}, specs={}
+        )
     else:
         pass
 
-    # Level 1: Simes within each hypothesis family.
+    # Stage 1a: Simes within each hypothesis family.
     family_simes: list[tuple[str, int, float]] = []
-    for fam in sorted(family_pvals):
-        ordered_p = sorted(family_pvals[fam])
+    for fam in sorted(family_specs):
+        ordered_p = sorted(p for _, p in family_specs[fam])
         n_f = len(ordered_p)
         simes_p = min(1.0, min((n_f * p) / (j + 1) for j, p in enumerate(ordered_p)))
         family_simes.append((fam, n_f, simes_p))
 
-    # Level 2: Benjamini-Hochberg step-up across M families (deterministic tie-break by name).
+    # Stage 1b: Benjamini-Hochberg step-up across M families (deterministic tie-break by name).
     family_simes.sort(key=lambda item: (item[2], item[0]))
     m = len(family_simes)
 
-    # Compute BH-adjusted q-values monotonically from rank M down to 1.
     q_values = [0.0] * m
     running_min = 1.0
     for idx in range(m - 1, -1, -1):
@@ -1304,7 +1358,6 @@ def evaluate_simes_bh_fdr(
             pass
         q_values[idx] = running_min
 
-    # Largest rank k* where p_fam(k*) <= (k* / M) * alpha.
     max_pass_rank = 0
     for idx in range(m):
         rank = idx + 1
@@ -1328,11 +1381,59 @@ def evaluate_simes_bh_fdr(
             passed=passed,
         )
 
+    # Stage 2: Benjamini-Bogomolov within-family BH at selective level alpha * (R / M).
+    alpha_within = alpha * (max_pass_rank / m) if max_pass_rank > 0 else 0.0
+    spec_results: dict[str, SpecFdrResult] = {}
+    for fam, entries in family_specs.items():
+        fam_res = results[fam]
+        ordered = sorted(entries, key=lambda item: (item[1], item[0]))
+        n_f = len(ordered)
+
+        within_q = [0.0] * n_f
+        run_q = 1.0
+        for idx in range(n_f - 1, -1, -1):
+            r_in = idx + 1
+            raw_wq = min(1.0, (n_f / r_in) * ordered[idx][1])
+            if raw_wq < run_q:
+                run_q = raw_wq
+            else:
+                pass
+            within_q[idx] = run_q
+
+        max_within_rank = 0
+        if fam_res.passed and alpha_within > 0.0:
+            for idx in range(n_f):
+                r_in = idx + 1
+                if ordered[idx][1] * n_f <= r_in * alpha_within + 1e-15:
+                    max_within_rank = r_in
+                else:
+                    pass
+        else:
+            pass
+
+        for idx, (sh, p_val) in enumerate(ordered):
+            r_in = idx + 1
+            w_thr = (r_in / n_f) * alpha_within
+            spec_passed = fam_res.passed and r_in <= max_within_rank
+            spec_results[sh] = SpecFdrResult(
+                spec_hash=sh,
+                hypothesis_family=fam,
+                registered_p=p_val,
+                rank_in_family=r_in,
+                n_specs_in_family=n_f,
+                within_family_alpha=alpha_within,
+                within_family_threshold=w_thr,
+                within_family_q=within_q[idx],
+                family_passed=fam_res.passed,
+                passed=spec_passed,
+            )
+
     return SimesBHFdrResult(
         alpha=alpha,
         m_families=m,
         passing_families=max_pass_rank,
         families=results,
+        specs=spec_results,
     )
 
 
@@ -1350,24 +1451,52 @@ def evaluate_sealed_oos(
 ) -> SealedOosResult:
     """Evaluate Sealed Final OOS strictly against Dev-fitted `dev_baselines` (zero refitting).
 
+    `oos_peek_count` is the total OOS peek count for this hypothesis family INCLUDING the current
+    check (1..3 allowed; `> 3` is contaminated and immediately fails without leaking OOS metrics).
+
     Direction check only:
+      - `oos_peek_count > 3` -> immediate contaminated failure (zero OOS metrics exposed).
       - `0..1` OOS episodes -> `status='insufficient_oos'`, `passed=False` (blocks promotion,
         not recorded as a statistical failure).
-      - `>= 2` OOS episodes -> passes iff `mean_excess > 0`, `win_rate >= 0.50`, and not
-        contaminated (`oos_peek_count <= 3`).
+      - `>= 2` OOS episodes -> passes iff `mean_excess > 0` and `win_rate >= 0.50`.
     """
+    contaminated = oos_peek_count > MAX_OOS_PEEKS_UNCONTAMINATED
+    if contaminated:
+        return SealedOosResult(
+            oos_start=oos_start,
+            oos_end=None,
+            evaluable_days=0,
+            n_episodes=0,
+            missing_baseline_episodes=0,
+            mean_excess_pp=None,
+            median_excess_pp=None,
+            win_rate=None,
+            status="fail",
+            passed=False,
+            oos_peek_count=oos_peek_count,
+            oos_contaminated=True,
+            onset_dates=(),
+            onset_excess_pp=(),
+            reason=(
+                f"同一假设族封存 OOS 查看次数已达 {oos_peek_count} 次"
+                f"（> {MAX_OOS_PEEKS_UNCONTAMINATED}），样本外已污染，阻断读取并禁止晋升"
+            ),
+        )
+    else:
+        pass
+
     oos_dates = [d for d in all_dates if d >= oos_start]
     oos_end = oos_dates[-1] if oos_dates else None
-    contaminated = oos_peek_count > MAX_OOS_PEEKS_UNCONTAMINATED
 
     onset_dates: list[str] = []
     onset_excess: list[float] = []
+    missing_baseline_episodes = 0
     for onset in oos_onsets:
         m_val = metric_values[onset]
         t_raw, c_raw = regime_cells[onset]
         mu, level = dev_baselines.resolve((normalize_state(t_raw), normalize_state(c_raw)))
         if m_val is None or mu is None or level == "missing":
-            continue
+            missing_baseline_episodes += 1
         else:
             onset_dates.append(all_dates[onset])
             onset_excess.append(dir_sign * (m_val - mu))
@@ -1377,22 +1506,29 @@ def evaluate_sealed_oos(
         mean_ex = round(sum(onset_excess) / n_ep, 4) if n_ep > 0 else None
         med_ex = round(_median(onset_excess), 4) if n_ep > 0 else None
         win_r = round(sum(1 for x in onset_excess if x > 0.0) / n_ep, 4) if n_ep > 0 else None
+        extra_miss = (
+            f"（另有 {missing_baseline_episodes} 轮缺少 Dev 对照基线）"
+            if missing_baseline_episodes > 0
+            else ""
+        )
         return SealedOosResult(
             oos_start=oos_start,
             oos_end=oos_end,
             evaluable_days=len(oos_evaluable_indices),
             n_episodes=n_ep,
+            missing_baseline_episodes=missing_baseline_episodes,
             mean_excess_pp=mean_ex,
             median_excess_pp=med_ex,
             win_rate=win_r,
             status="insufficient_oos",
             passed=False,
             oos_peek_count=oos_peek_count,
-            oos_contaminated=contaminated,
+            oos_contaminated=False,
             onset_dates=tuple(onset_dates),
             onset_excess_pp=tuple(round(v, 4) for v in onset_excess),
             reason=(
-                f"封存 OOS 区间仅触发 {n_ep} 轮独立事件（要求 ≥ {MIN_OOS_EPISODES} 轮），阻断晋升"
+                f"封存 OOS 区间仅触发 {n_ep} 轮有效独立事件"
+                f"（要求 ≥ {MIN_OOS_EPISODES} 轮）{extra_miss}，阻断晋升"
             ),
         )
     else:
@@ -1413,13 +1549,6 @@ def evaluate_sealed_oos(
         )
     else:
         pass
-    if contaminated:
-        reasons.append(
-            f"同一假设族封存 OOS 查看次数已达 {oos_peek_count} 次"
-            f"（> {MAX_OOS_PEEKS_UNCONTAMINATED}），样本外已污染，禁止晋升"
-        )
-    else:
-        pass
 
     if reasons:
         status: OosStatus = "fail"
@@ -1435,13 +1564,14 @@ def evaluate_sealed_oos(
         oos_end=oos_end,
         evaluable_days=len(oos_evaluable_indices),
         n_episodes=n_ep,
+        missing_baseline_episodes=missing_baseline_episodes,
         mean_excess_pp=round(mean_ex_val, 4),
         median_excess_pp=round(med_ex_val, 4),
         win_rate=round(win_rate_val, 4),
         status=status,
         passed=passed,
         oos_peek_count=oos_peek_count,
-        oos_contaminated=contaminated,
+        oos_contaminated=False,
         onset_dates=tuple(onset_dates),
         onset_excess_pp=tuple(round(v, 4) for v in onset_excess),
         reason=reason_str,

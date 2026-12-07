@@ -698,6 +698,13 @@ def test_tb_event_backtest_cli_clamps_to_dev_before_final_oos_and_blocks_free_or
     assert v2["placebo"] is None
     assert v2["fdr"] is None
     assert v2["oos"] is None
+    assert v2["walk_forward"] is None
+    assert v2["leave_one_episode_out"] is None
+    assert v2["leave_one_crisis_out"] is None
+    assert v2["parameter_plateau"] is None
+    assert v2["dev_onset_dates"] == []
+    assert v2["dev_onset_excess_pp"] == []
+    assert v2["failure_reasons"] == []
     assert any("2022-12-01" in w for w in p1["warnings"])
 
     # Backtest report & Protocol v2 descriptive diagnostics MUST be byte-identical despite 10x OOS!

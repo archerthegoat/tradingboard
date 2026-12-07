@@ -371,26 +371,18 @@ def event_backtest_markdown(payload: dict[str, Any]) -> str:
         p2_dev = p2["dev_range"]
         p2_oos = p2["oos_range"]
         p2_inc = p2["incremental"]
-        p2_wf = p2["walk_forward"]
-        p2_loo = p2["leave_one_episode_out"]
-        p2_crisis = p2["leave_one_crisis_out"]
-        p2_plat = p2["parameter_plateau"]
         lines += [
             "",
             f"## Protocol v2 描述性诊断（{p2['protocol_version']} · mode={p2['mode']}）",
             "",
             f"- `spec_hash`：`{p2['spec_hash'][:16]}…` · Dev 区间：{text(p2_dev['start'])} .. "
             f"{text(p2_dev['end'])}（清洗截止 {text(p2_dev['purge_end'])}，"
-            f"封存 OOS 起点 {p2_oos['start']}；只读 CLI 不返回置换 p 值与 OOS 指标）",
+            f"封存 OOS 起点 {p2_oos['start']}；只读 CLI 不返回稳健性闸门判定、置换 p 值与 OOS）",
             f"- Dev 聚类独立事件：{p2['n_episodes_dev']} 轮 · "
             f"状态格子超额均值：{num(p2['stat_obs'], suffix=' pp')}"
             f"（中位 {num(p2['median_excess_pp'], suffix=' pp')}）· "
-            f"同向：{p2['same_sign']['count']}/{p2['n_episodes_dev']}",
-            f"- 稳健性诊断：增量覆盖 `{p2_inc['status']}` · "
-            f"3 折清洗滚动 {p2_wf['passing_folds']}/{p2_wf['evaluable_folds']} · "
-            f"留一事件 `{'PASS' if p2_loo['passed'] else 'FAIL'}` · "
-            f"危机剔除 `{'PASS' if p2_crisis['passed'] else 'FAIL'}` · "
-            f"±20% 参数高原 `{p2_plat['status']}`",
+            f"同向：{p2['same_sign']['count']}/{p2['n_episodes_dev']} · "
+            f"增量覆盖：`{p2_inc['status']}`",
         ]
     else:
         pass
