@@ -90,7 +90,7 @@ Doctor returns exit `0` and `"healthy": true` only when:
    .agents/skills/verify-tradingboard/scripts/control-tb smoke \
      --evidence-dir /tmp/tb-verify-smoke-proof
    ```
-2. **Individual HTTP checks (`GET`, `POST`, `PUT`, or `DELETE`):**
+2. **Individual HTTP checks (`GET`, `POST`, `PUT`, `PATCH`, or `DELETE`):**
    ```bash
    .agents/skills/verify-tradingboard/scripts/control-tb http \
      --run-id verify-1 --save market-api /api/screens/market
@@ -129,7 +129,8 @@ Doctor returns exit `0` and `"healthy": true` only when:
 Store all proof artifacts under `--evidence-dir` (outside `/tmp/tb-verify-<run_id>`):
 - **HTTP proof:** `<evidence_dir>/http/<name>.json` or `.html`
 - **CLI proof:** `<evidence_dir>/cli/<name>.txt` (includes exact command, exit
-  code, pre/post DB SHA256, full stdout and stderr)
+  code, DB SHA256 verified unchanged pre/post including SQLite `-wal`, full
+  stdout and stderr)
 - **Browser UI proof:** browser console zero-error check + rendered ARIA/DOM
   state check + screenshot path reported in host facts
 - **Smoke summary:** `<evidence_dir>/smoke-summary.json`

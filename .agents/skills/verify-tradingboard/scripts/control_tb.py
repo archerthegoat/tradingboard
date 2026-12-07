@@ -80,12 +80,17 @@ def _assert_isolated_db_path(raw_path: str | Path) -> Path:
 
 
 def _extract_db_args(tb_args: list[str]) -> tuple[list[Path], bool]:
-    """Validate every `--db <path>` or `--db=<path>` override against isolation rules."""
+    """Validate every `--db <path>` / `--db=<path>` and reject abbreviated `--d` prefixes."""
     db_paths: list[Path] = []
     has_db = False
     i = 0
     while i < len(tb_args):
         tok = tb_args[i]
+        if tok == "--":
+            break
+        else:
+            pass
+        opt = tok.split("=", 1)[0]
         if tok == "--db":
             has_db = True
             if i + 1 >= len(tb_args):
@@ -98,6 +103,8 @@ def _extract_db_args(tb_args: list[str]) -> tuple[list[Path], bool]:
             has_db = True
             db_paths.append(_assert_isolated_db_path(tok.split("=", 1)[1]))
             i += 1
+        elif opt != "--db" and len(opt) >= 3 and "--db".startswith(opt):
+            raise ValueError(f"abbreviated --db option {opt!r} is not allowed; pass explicit --db")
         else:
             i += 1
     return db_paths, has_db
@@ -114,6 +121,10 @@ def _assert_isolated_base_url(raw_url: str) -> str:
         raise ValueError(f"refused --base URL {raw_url!r}: scheme must be http or https")
     else:
         pass
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError(f"refused --base URL {raw_url!r}: embedded credentials are not allowed")
+    else:
+        pass
     if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
         raise ValueError(
             f"refused non-loopback --base URL {raw_url!r}: "
@@ -121,7 +132,8 @@ def _assert_isolated_base_url(raw_url: str) -> str:
         )
     else:
         pass
-    if parsed.port is None or parsed.port == RESERVED_PORT:
+    port = parsed.port
+    if port is None or port == RESERVED_PORT:
         raise ValueError(
             f"refused --base URL {raw_url!r}: must specify an explicit isolated port != "
             f"{RESERVED_PORT}"
@@ -132,11 +144,16 @@ def _assert_isolated_base_url(raw_url: str) -> str:
 
 
 def _extract_base_args(tb_args: list[str]) -> bool:
-    """Validate every `--base <url>` or `--base=<url>` override against isolation rules."""
+    """Validate every `--base <url>` / `--base=<url>` and reject abbreviated `--b*` prefixes."""
     has_base = False
     i = 0
     while i < len(tb_args):
         tok = tb_args[i]
+        if tok == "--":
+            break
+        else:
+            pass
+        opt = tok.split("=", 1)[0]
         if tok == "--base":
             has_base = True
             if i + 1 >= len(tb_args):
@@ -149,6 +166,10 @@ def _extract_base_args(tb_args: list[str]) -> bool:
             has_base = True
             _assert_isolated_base_url(tok.split("=", 1)[1])
             i += 1
+        elif opt != "--base" and len(opt) >= 3 and "--base".startswith(opt):
+            raise ValueError(
+                f"abbreviated --base option {opt!r} is not allowed; pass explicit --base"
+            )
         else:
             i += 1
     return has_base
@@ -192,6 +213,24 @@ def _sha256(path: Path) -> str:
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(65536), b""):
             h.update(chunk)
+    return h.hexdigest()
+
+
+def _db_state_digest(db_path: Path) -> str:
+    """Hash both the main SQLite file and any accompanying `-wal` file."""
+    h = hashlib.sha256()
+    h.update(b"main:")
+    with db_path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    wal_path = Path(f"{db_path}-wal")
+    if wal_path.is_file():
+        h.update(b"\0wal:")
+        with wal_path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+    else:
+        h.update(b"\0no-wal")
     return h.hexdigest()
 
 
@@ -770,18 +809,34 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     port = int(state["port"])
     url = str(state["url"])
     db_path = str(state["db_path"])
+    try:
+        _assert_isolated_base_url(url)
+        url_isolated = True
+    except ValueError:
+        url_isolated = False
+    try:
+        resolved_db = _assert_isolated_db_path(db_path)
+        db_isolated = db_path.startswith(STATE_PREFIX) and resolved_db.is_file()
+    except ValueError:
+        db_isolated = False
     checks: dict[str, Any] = {
         "run_id": args.run_id,
         "pid": pid,
         "pid_alive": _pid_alive(pid),
         "port": port,
-        "port_isolated": port != RESERVED_PORT,
-        "db_isolated": db_path.startswith(STATE_PREFIX) and Path(db_path).is_file(),
+        "port_isolated": port != RESERVED_PORT and url_isolated,
+        "db_isolated": db_isolated,
         "launched_git_head": state.get("git_head"),
         "current_git_head": _git_head_short(),
         "endpoints": {},
     }
     ok = bool(checks["pid_alive"] and checks["port_isolated"] and checks["db_isolated"])
+    if not checks["port_isolated"]:
+        checks["healthy"] = False
+        print(json.dumps(checks, indent=2))
+        return 1
+    else:
+        pass
     for ep in (
         "/",
         "/openapi.json",
@@ -835,8 +890,9 @@ def cmd_http(args: argparse.Namespace) -> int:
         raise ValueError(f"refused HTTP request against reserved port {RESERVED_PORT}")
     else:
         pass
+    base_url = _assert_isolated_base_url(str(state["url"])).rstrip("/")
     path = args.path if args.path.startswith("/") else f"/{args.path}"
-    url = f"{state['url']}{path}"
+    url = _assert_isolated_base_url(f"{base_url}{path}")
     method = str(getattr(args, "method", "GET")).upper()
     raw_json: str = getattr(args, "json_body", "") or ""
     body_obj: dict[str, Any] | list[Any] | None = None
@@ -895,8 +951,8 @@ def cmd_cli(args: argparse.Namespace) -> int:
     else:
         pass
 
-    before_sha = _sha256(db_path) if db_path.is_file() else None
-    override_before = {p: _sha256(p) for p in override_dbs if p.is_file()}
+    before_sha = _db_state_digest(db_path) if db_path.is_file() else None
+    override_before = {p: _db_state_digest(p) for p in override_dbs if p.is_file()}
     override_missing = [p for p in override_dbs if not p.exists()]
     cmd = [sys.executable, "-m", "app.cli", *tb_args]
     res = subprocess.run(
@@ -907,14 +963,14 @@ def cmd_cli(args: argparse.Namespace) -> int:
         text=True,
         check=False,
     )
-    after_sha = _sha256(db_path) if db_path.is_file() else None
+    after_sha = _db_state_digest(db_path) if db_path.is_file() else None
     if before_sha is not None and after_sha != before_sha:
         print("error: CLI mutated the read-only disposable database!", file=sys.stderr)
         return 1
     else:
         pass
     for p, prev_hash in override_before.items():
-        if not p.is_file() or _sha256(p) != prev_hash:
+        if not p.is_file() or _db_state_digest(p) != prev_hash:
             print(f"error: CLI mutated isolated override database {p}!", file=sys.stderr)
             return 1
         else:
@@ -1038,7 +1094,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
         state = _load_state(run_id)
         url = str(state["url"])
         db_path = Path(state["db_path"])
-        db_before = _sha256(db_path)
+        db_before = _db_state_digest(db_path)
 
         for route, name in (
             ("/", "spa-root"),
@@ -1395,7 +1451,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
         else:
             pass
 
-        db_after = _sha256(db_path)
+        db_after = _db_state_digest(db_path)
         if db_after != db_before:
             failures.append("disposable DB mutated during read-only smoke checks")
         else:
@@ -1441,10 +1497,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--run-id", default=DEFAULT_RUN_ID)
 
     p_http = sub.add_parser(
-        "http", help="Send GET/POST/PUT/DELETE to an endpoint on the isolated instance"
+        "http", help="Send GET/POST/PUT/PATCH/DELETE to an endpoint on the isolated instance"
     )
     p_http.add_argument("--run-id", default=DEFAULT_RUN_ID)
-    p_http.add_argument("--method", choices=("GET", "POST", "PUT", "DELETE"), default="GET")
+    p_http.add_argument(
+        "--method", choices=("GET", "POST", "PUT", "PATCH", "DELETE"), default="GET"
+    )
     p_http.add_argument("--json", dest="json_body", default="", help="JSON body string or @file")
     p_http.add_argument("--expect-status", type=int, default=200)
     p_http.add_argument("--save", default="")

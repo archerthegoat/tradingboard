@@ -7,14 +7,14 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Launch an isolated TradingBoard instance on a non-`4200` port (for example `http://127.0.0.1:4211` or `--port 0`) via `.agents/skills/verify-tradingboard/scripts/control-tb launch --run-id <id> --port 0 --evidence-dir /tmp/tb-verify-evidence-<id>`.
 - Keep `TRADINGBOARD_DB` pointed at `/tmp/tb-verify-<id>/verify.sqlite` (seeded automatically with 100% synthetic data: 280 trading days of index/macro/ETF/equity bars, FRED series incl. `SOFR` and `NFCI`, 6 CBOE IV curve series, weekly CFTC COT positioning, sector & core-index ETF flows, ETF holdings, earnings dates, and 550 trading days + 20 quarters of fundamentals for `STOCK_GROWTH` and `STOCK_CYCLE`).
 - Never target `http://127.0.0.1:4200` or `data/tradingboard.sqlite`.
-- Run `.agents/skills/verify-tradingboard/scripts/control-tb doctor --run-id <id>` and require `"healthy": true`, `"port_isolated": true`, `"db_isolated": true`, `/api/events/trials` `"chain_valid": true`, and matching `git_head`.
+- Run `.agents/skills/verify-tradingboard/scripts/control-tb doctor --run-id <id>` and require `"healthy": true`, `"port_isolated": true`, `"db_isolated": true`, `/api/events/trials` `"chain_valid": true`, and confirm printed `launched_git_head` matches `current_git_head`.
 - Never drive an instance that was not started by this verification run.
 
 ## Driving conventions
 
 - Start every recipe from the baseline isolated instance unless its preconditions say otherwise.
 - Prefer ARIA landmarks, roles, and accessible names over CSS selectors or DOM positions.
-- Run HTTP (`GET`/`POST`/`PUT`/`DELETE`) and `tb` CLI actions through `.agents/skills/verify-tradingboard/scripts/control-tb`.
+- Run HTTP (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`) and `tb` CLI actions through `.agents/skills/verify-tradingboard/scripts/control-tb`.
 - Run interactive browser UI actions through the Antigravity `browser` subagent (`Model: "flash"`) against the isolated `http://127.0.0.1:<port>` URL.
 - Always run `control-tb cleanup --run-id <id>` after each run (including failed runs); never remove `--evidence-dir` during cleanup.
 

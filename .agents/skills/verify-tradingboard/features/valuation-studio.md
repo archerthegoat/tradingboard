@@ -43,4 +43,4 @@ Preconditions:
 - In the Research Inbox table, the cycle-trap pill reads `高峰低PE陷阱` (no space around `PE`), whereas 30d/90d EPS `上修` direction badges are exposed in API/CLI payloads (`eps_revisions`) and inside the facts drawer rather than as landing-table columns.
 - Lens overrides **do** persist in the URL query parameter (`?models=SYM:model`) across browser reloads while still performing zero SQLite writes.
 - `POST /api/valuation/calc` and `tb valuation calc --spec` require `method` to be one of `forward_pe`, `ev_sales`, `ev_ebitda`, `pb`, or `faded_dcf` (not `pe`); invalid values return HTTP `422` or CLI exit `1`.
-- Adding/removing watchlist stocks (`POST/DELETE /api/watchlist`) or publishing dossiers (`PUT/DELETE /api/valuation/dossiers/{symbol}`) intentionally mutates the disposable SQLite DB; run read-only `tb` CLI SHA256 checks before mutating endpoints.
+- Adding/updating/removing watchlist stocks (`POST /api/watchlist`, `PATCH`/`DELETE /api/watchlist/{symbol}`) or publishing dossiers (`PUT`/`DELETE /api/valuation/dossiers/{symbol}`) intentionally mutates the disposable SQLite DB; run read-only `tb` CLI SHA256 checks before mutating endpoints.
