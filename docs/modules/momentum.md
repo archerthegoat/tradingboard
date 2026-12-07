@@ -6,13 +6,11 @@
 
 ## 页面
 
-- **网页看板第 5 页（`/momentum`）**：纳入分组胶囊顶栏（`选股` 分组，快捷键 `5`）。
-  - **两层渐进披露（默认 9 列精简 + 17 列专家切换 `?view=expert`）**：
-    - 顶栏合并为单条吸顶工具栏：顶部提供三档一键无状态筛选预设切换——**「稳健质量动量（v4 默认）」**（`sector_scope=all`、`min_avg_dollar_volume=20_000_000`、`min_adr20_pct=0`）、**「高弹性波段（流动性 + ADR + 强势板块）」**（`sector_scope=strong_any`、`min_avg_dollar_volume=50_000_000`、`min_adr20_pct=3.5`）与 **「机构卫生（防跳空 + 控波动 + 板块上限）」**（`min_avg_dollar_volume=50_000_000`、`max_ann_vol=65`、`max_single_day_gap_pct=15`、`max_atr_pct=6`、`per_sector_cap=4`），并附轻量无状态 **本周视角**（`全榜` / `本周新进` / `持续领涨`，URL `?weekly=...`）；所有预设与视角仅由 URL 参数驱动、**绝不写入 `localStorage` 持久化个人偏好**（调整 20 日均额下限时重算底池横截面排名并显式标注；前端温热缓存版本号随契约升级同步递增至 `WARM_CACHE_SCHEMA = 4`）；其下为行业范围（`全部行业` / `仅强行业` / `强行业/主题`）、趋势过滤、标准 11 行业下拉、精选/买点/新进快捷筛选、搜索框、精简/专家切换、`ⓘ 口径` 与强板块芯片栏；
-    - **第 1 层（默认精简 9 列）**：`# / Δ5d`、趋势色点 + 代码 + 在榜徽标、标准行业与行业内排名、质量分 + 分位进度条 + 前 X%、`63/126/252` 三色 Z 热度块（悬停见精确 Z 值与 R²）、**`ADR20%`**、**`ATR14%`**、回调% + `缩量` 标记、合并信号（优先级：`★ 精选` > `买点` > `财报黑窗 ⚠` > `财报未知` > `—`）；
-    - **第 2 层（停靠/覆盖检视面板）**：≥1440px 精简视图下右侧 40% 停靠（<1440px 或专家视图为覆盖抽屉），顶部提供纯事实结论条，按决策顺序呈现：① 为什么在榜（质量分/Z/R²/下行波动/RS）② 趋势健康（EMA20/EMA50/MA200 阶梯）③ 回调条件（7 项 ✓/✗ 检查表）④ 持续性、周度增量状态（`weekly_status` / `prior_rank`）与行业排名 ⑤ 风险窗口、波动与机构卫生指标（`ADR20%` / `ATR14%` / `ann_vol_63d` / `max_single_day_gap_126d` / `market_cap` / `ttm_revenue` / `ttm_ocf`）与流动性，以及按需内联的客观估值摘要（`valuation_brief`）；
-    - **专家视图（17 列，分组表头 `排名 | 标的 | 动量质量 | 波动弹性 | 回调与流动性 | 事件`）**：完整保留全量 17 列字段与排序，同步写入 `?view=expert` 并记住视图偏好。
-- **标准 CLI**：`tb momentum scan` 输出带标准信封（`schema_version`、`as_of`、`generated_at`、`data`、`warnings`）的 JSON 或 Markdown（`--format md`）。
+- **网页看板第 5 页（`/momentum`，`v2.7-p1b` 冻结瘦身）**：
+  - **单页定位**：回归「从动量强趋势中发现本周新进或回调候选，一键送入观察池与估值研究台」的极简候选发现器；本阶段**冻结动量新特性扩张**。
+  - **唯一主切换 + 极简 6 列**：顶部仅保留单组 `本周新进` / `全部前 30` 切换、行业下拉（兼容 `/momentum?sector=<XL>` 深链）、`/` 代码搜索框（兼容 `/momentum?symbol=<SYM>` 深链）与 `ⓘ 口径` 说明；表格严格收口为 **6 列**（`标的`、`行业`、`动量排名`、`回调深度`、`财报日`、`本周 / 操作`），行尾直接提供 `+观察池`（仅收个股、绝不写持仓标记）与 `估值 ↗`（直达 `/valuation?symbols=<SYM>&symbol=<SYM>`）。
+  - **专家参数下沉 CLI**：v4/v5 全部机构卫生、波段弹性、多周期权重与板块上限参数保持完整可用，统一由只读 `tb momentum scan` CLI 承载（当前契约级别 `experimental`）。
+- **标准 CLI**：`tb momentum scan` 输出带标准信封（`schema_version: "tb.momentum.scan/1"`、`stability: "experimental"`、`as_of`、`generated_at`、`data`、`warnings`）的 JSON 或 Markdown（`--format md`）。
 
 ## 规则与计算
 
