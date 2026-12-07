@@ -1,4 +1,4 @@
-# TradingBoard 2.0 / v2.7 工程治理与交付准则
+# TradingBoard 2.0 / v3.0 工程治理与交付准则
 
 本文档是 **`AGENTS.md` 与代码风格门控之外，独属于本仓库演进期的工程治理与交付总纲**。它管辖范围边界、模块化分层、PR 序列与分支编号、并发与 Worktree 规则、Gemini 执行与异构盲审政策，以及基于 `tier-map.yaml` 与 `make land` 的风险分层门控。
 
@@ -138,7 +138,19 @@
 | **v2.7-p1b** | `feat/v2-7-p1b-momentum-strip` | **T2** | 动量榜冻结与瘦身：重构为 ≤6 列周度新进/回调候选发现器，v5 专家参数全部下沉 `tb` CLI（`experimental`） | `v2.7-p1a` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + PR CI 全绿 | **已合入 `main`** |
 | **v2.7-p1c** | `feat/v2-7-p1c-valuation-inbox` | **T2** | 估值研究台瘦身为按需关注优先级排序的「研究收件箱」（3 条论点 + 目标价轨道 + 触发器 + 版本差异，原始财务与计算器入抽屉） | `v2.7-p1b` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + PR CI 全绿 | **已合入 `main`** |
 | **v2.7-p2a** | `feat/v2-7-p2a-events-quant-core` | **T1** | 纯域 `domain/events_validation.py` + `domain/events.py` 专业量化验证协议 v2（聚类独立轮次、状态格子增量基线、5,000–20,000 次 Stars-and-Bars 置换、3 折清洗滚动、留一事件/危机剔除、`±20%` 参数高原、两级 Simes+BH+BB FDR 与封存 OOS）+ 只读 CLI `< 2022-12-01` 防预言机截断 | `v2.7-p1c` | `make check` + `verify-smoke` + 异构 Gemini + 跨家族盲审 + **T1 人工放行** | **已合入 `main`** |
-| **v2.7-p2b** | `feat/v2-7-p2b-events-trials-ledger` | **T1** | Migration #18 只增不改 `event_trials` 账本（SQLite 触发器 + SHA-256 哈希链 + 假设族不可变）、`POST/GET /api/events/trials`、`EVENTS_VERSION = "v2.0"`、`/backtest` `< 2022-12-01` 截断、`/publish` 强制匹配 `v2.0` `promotable` 账本（历史 `v1.1` 总览只读保留）、OpenAPI 同步与 `/events` Protocol v2 记分卡及试验账本 UI | `v2.7-p2a` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini + 跨家族盲审 + **T1 人工放行** | **进行中** |
+| **v2.7-p2b** | `feat/v2-7-p2b-events-trials-ledger` | **T1** | Migration #18 只增不改 `event_trials` 账本（SQLite 触发器 + SHA-256 哈希链 + 假设族不可变）、`POST/GET /api/events/trials`、`EVENTS_VERSION = "v2.0"`、`/backtest` `< 2022-12-01` 截断、`/publish` 强制匹配 `v2.0` `promotable` 账本（历史 `v1.1` 总览只读保留）、OpenAPI 同步与 `/events` Protocol v2 记分卡及试验账本 UI | `v2.7-p2a` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini + 跨家族盲审 + **T1 人工放行** | **已合入 `main`** |
+| **v2.7-verify** | `chore/v2-7-maintain-verify-skill` | **T1** | 同步 `.agents/skills/verify-tradingboard/` 至 v2.7（7 页 SPA、11 GET API、16 `tb` CLI 校验、WAL 联合摘要与 `control_tb.py` 路径/缩写/端口/环境变量全量隔离加固） | `v2.7-p2b` | `make check` + `verify-smoke` + 7 页浏览器实测 + 异构盲审 + **T1 人工放行** | **已合入 `main`** |
+
+### 3.5 v3.0 阶段 PR 序列注册表（4 工作台 + 质量选股器 + 宏观/行业事件底座）
+
+| Slice ID | 分支名 | Tier | 核心交付与模块范围 | 前置依赖 | 审计与放行门控 | 状态 |
+| --- | --- | :---: | --- | --- | --- | --- |
+| **v3.0-prd** | `docs/v3-0-prd-redesign` | **T3（PRD 人工审批）** | 升级 `docs/PRD.md` 至 v3.0（4 核心工作台、保留清爽浅色视觉、3 层质量选股器、方案 B 私有事件闭环与宏观/行业事件因子底座）并更新本注册表 | `v2.7-verify` | `make check` + 4 项 CI 全绿 + 人工审阅合入 | **进行中** |
+| **v3.0-p1** | `feat/v3-1-data-and-screener-core` | **T1** | 回补免费 FRED `HY_OAS` (1996+) + 免费 Shiller `SPX_CAPE`/`SPX_ERP` 点时序列入事件目录；纯域板块/行业点时聚合基本面（`SECTOR_PE:*`/`SECTOR_DEBT_EQUITY:*`/`SECTOR_NET_DEBT_EBITDA:*`/`SECTOR_GROSS_MARGIN:*`，≥70% 覆盖门禁 + 幸存者偏差标注）+ `EventSpec.target_symbol`（兼容默认 `SPX` 与 `spec_hash`）；`domain/screener.py` 新增 `require_positive_net_income`、营收增速/毛利率/估值过滤与 4 组列数据 | `v3.0-prd` | `make check` + `verify-smoke` + 异构盲审 + **T1 人工放行** | **待启动** |
+| **v3.0-p2** | `feat/v3-2-four-workbenches-market` | **T2** | 保留清爽浅色设计，顶栏收拢为 4 核心工作台（`市场`/`选股器`/`估值台`/`事件研究`，旧路由自动跳转兼容，根治窄屏重叠）；合并原 1–4 页为 `市场` 工作台（Hero + 4 二级 Tab） | `v3.0-p1` | `make check` + `verify-smoke` + 浏览器验收 + 异构盲审 + PR CI 全绿 | **待启动** |
+| **v3.0-p3** | `feat/v3-3-screener-studio-ui` | **T2** | TV 风格 `选股器` Studio（SP500+科技篮子、4 套量化预设默认拦截亏损/小微市值、多维筛选条、4 组列视图、右侧速览抽屉与 URL 无状态分享） | `v3.0-p2` | `make check` + `verify-smoke` + 浏览器验收 + 异构盲审 + PR CI 全绿 | **待启动** |
+| **v3.0-p4** | `feat/v3-4-events-hub-and-first-mine` | **T2** | 重构 `事件研究` Hub（生效事件雷达 + 目标标的 `SPX`/板块历史触发标点图 & 历次收益回撤明细 + Agent 假设族挖掘收件箱，手写表单入抽屉）；部署后在私有侧跑首批真实 Protocol v2 试验 | `v3.0-p3` | `make check` + `verify-smoke` + 浏览器验收 + 异构盲审 + PR CI 全绿 | **待启动** |
+| **v3.0-p5** | `chore/v3-5-verify-and-gate-tests` | **T1** | 同步 `.agents/skills/verify-tradingboard/` 至 v3.0 4 工作台 + 将 `control_tb.py` 隔离守卫与 `KNOWN_FULL_FLAGS` 漂移校验补入 `backend/tests/test_land_gate.py` | `v3.0-p4` | `make check` + `verify-smoke` + 浏览器实测 + 异构盲审 + **T1 人工放行** | **待启动** |
 
 ---
 
