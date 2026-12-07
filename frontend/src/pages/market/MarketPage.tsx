@@ -90,7 +90,7 @@ export function MarketPage() {
   return (
     <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
-        <Header data={data} prompts={prompts} />
+        <Header data={data} breadth={breadth.data} prompts={prompts} />
         <RegimeChannels
           channels={data.summary.channels}
           trendBenchmarks={data.trend_benchmarks ?? []}
@@ -129,77 +129,66 @@ export function MarketPage() {
   )
 }
 
-function directionColor(word: string) {
-  if (['偏紧', '偏警戒', '下降', '转弱', '集中在权重股'].includes(word)) return 'font-medium text-red-700'
-  if (word === '扩散到等权') return 'font-medium text-emerald-700'
-  return 'font-medium text-foreground'
+const EPISODE_STATUS_LABEL: Record<'insufficient_episodes' | 'not_significant' | 'notable', string> = {
+  insufficient_episodes: '样本不足',
+  not_significant: '未达显著',
+  notable: '历史偏离显著',
 }
 
-function Header({ data, prompts }: { data: MarketScreen; prompts: EventPrompt[] }) {
-  const env = data.today.environment
+function formatSignedPp(value: number | null | undefined): string {
+  if (value == null) return '—'
+  const sign = value > 0 ? '+' : ''
+  return `${sign}${value.toFixed(1)}pp`
+}
+
+function breadthHeaderStatus(breadth: BreadthScreen | undefined): string {
+  if (!breadth) return '—'
+  if (!breadth.internal.coverage.gate_passed) return '覆盖不足'
+  if (breadth.internal.above_ma50_pct == null) return '门禁通过'
+  return `50MA ${breadth.internal.above_ma50_pct.toFixed(0)}%`
+}
+
+function Header({
+  data,
+  breadth,
+  prompts,
+}: {
+  data: MarketScreen
+  breadth: BreadthScreen | undefined
+  prompts: EventPrompt[]
+}) {
   const { conclusion } = data.summary
-  const level = STATE[env.level]
+  const level = STATE[conclusion.level]
   const conclusionChanged =
     data.summary.previous_conclusion != null && data.summary.previous_conclusion !== conclusion.name
   const quiet = data.summary.changes.length === 0 && !conclusionChanged
   const triggeredCount = prompts.filter((p) => p.status === 'triggered').length
+  const ep21 = data.summary.episode_stats_21
+  const ep63 = data.summary.episode_stats_63
+  const channelSummary = data.summary.channels
+    .map((ch) => `${ch.title} ${STATE[ch.state].label}`)
+    .join(' · ')
+  const durationText =
+    conclusion.since != null
+      ? conclusion.duration_days != null
+        ? `第 ${conclusion.duration_days} 日（自 ${conclusion.since}）`
+        : `自 ${conclusion.since}`
+      : null
 
   return (
     <section
       aria-label="今日"
-      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-lg border bg-background px-4 py-2.5"
+      className="flex flex-col gap-1.5 rounded-lg border bg-background px-4 py-2.5"
     >
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-          <h1 className={cn('text-xl font-semibold tracking-tight', level.text)}>
-            {env.stance ?? '数据不足'}
-          </h1>
-          <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
-            <span>
-              情绪 <span className={directionColor(env.sentiment)}>{env.sentiment}</span>
-            </span>
-            <span>
-              风险偏好 <span className={directionColor(env.appetite)}>{env.appetite}</span>
-            </span>
-            <span>
-              上涨 <span className={directionColor(env.concentration)}>{env.concentration}</span>
-            </span>
-          </p>
-          <MethodNote label="口径" title="市场裁决与历史统计口径">
-            <div className="space-y-1">
-              <p>截至 {data.as_of ?? '—'} · 风险规则 {data.risk_version}。</p>
-              <p>四维灯号汇总趋势、内部广度、波动与信用通道；历史 21/63 日统计仅反映相同结论的历史中位表现。</p>
-              <p>
-                17 年实证校准：SPY/QQQ 相对 200DMA 为趋势主基线；credit_stress 与 risk_off
-                为当前已出现同步压力（非前瞻降仓信号）；VIX/VIX3M 倒挂为次日尾部波动放大状态（实证次日 -2% 风险放大约
-                3.2×–4.6×）。
-              </p>
-            </div>
-          </MethodNote>
+      {/* Line 1: Objective regime state + duration (left) · Day-over-day delta (right) */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+          <h1 className={cn('text-xl font-semibold tracking-tight', level.text)}>{conclusion.name}</h1>
+          {durationText && (
+            <span className="text-xs text-muted-foreground tabular-nums">· {durationText}</span>
+          )}
         </div>
-        <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-          {conclusion.name}
-          {conclusion.since && ` · 自 ${conclusion.since}`}
-          {data.summary.sample_21 != null &&
-            ` · 之后 21 日样本 ${data.summary.sample_21}，收益中位数 ${data.summary.median_return_21?.toFixed(1)}%，回撤中位数 ${data.summary.median_drawdown_21?.toFixed(1)}%`}
-          {data.summary.sample_63 != null &&
-            ` · 之后 63 日样本 ${data.summary.sample_63}，收益中位数 ${data.summary.median_return_63?.toFixed(1)}%，回撤中位数 ${data.summary.median_drawdown_63?.toFixed(1)}%`}
-        </p>
-        {conclusion.note && (
-          <p
-            className={cn(
-              'mt-1 text-[11px]',
-              conclusion.key === 'credit_stress' || conclusion.key === 'risk_off'
-                ? 'inline-flex items-center rounded border border-amber-200 bg-amber-50/70 px-1.5 py-0.5 text-amber-950'
-                : 'text-muted-foreground',
-            )}
-          >
-            {conclusion.note}
-          </p>
-        )}
-      </div>
-      <div className="flex flex-col items-end gap-1 text-right text-xs text-muted-foreground">
-        <div aria-label="与上一交易日相比" className="max-w-md">
+        <div aria-label="与上一交易日相比" className="max-w-md text-right text-xs text-muted-foreground">
           {quiet ? (
             <p>较{data.summary.previous_date ? ` ${data.summary.previous_date}` : '上一日'} 无状态变化</p>
           ) : (
@@ -220,6 +209,66 @@ function Header({ data, prompts }: { data: MarketScreen; prompts: EventPrompt[] 
               ))}
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Line 2: Monochrome 4-channel factual summary + primary regime explanation */}
+      <p className="text-xs text-muted-foreground tabular-nums">
+        <span>
+          {channelSummary} · 广度 {breadthHeaderStatus(breadth)}
+        </span>
+        {conclusion.note && (
+          <>
+            <span className="mx-1.5 text-neutral-300">——</span>
+            <span
+              className={cn(
+                conclusion.key === 'credit_stress' || conclusion.key === 'risk_off'
+                  ? 'inline-flex items-center rounded border border-amber-200 bg-amber-50/70 px-1.5 py-0.5 text-[11px] text-amber-950'
+                  : 'text-foreground',
+              )}
+            >
+              {conclusion.note}
+            </span>
+          </>
+        )}
+      </p>
+
+      {/* Line 3: Independent-episode historical reference + methodology note (left) · Macro events pill (right) */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+          <span>
+            {ep63 && ep63.episodes > 0 && ep63.excess_median_return_pp != null
+              ? `历史参照（63日）：${ep63.episodes} 轮独立样本，相对基准中位超额 ${formatSignedPp(ep63.excess_median_return_pp)}（${EPISODE_STATUS_LABEL[ep63.status]}）`
+              : '历史参照（63日）：独立样本不足'}
+          </span>
+          <MethodNote label="口径" title="市场客观状态与独立轮次历史口径">
+            <div className="space-y-1">
+              <p>截至 {data.as_of ?? '—'} · 风险规则 {data.risk_version}。本栏仅输出客观事实状态，不含仓位或操作指令。</p>
+              <p>
+                独立样本按相邻触发至少间隔对应窗口交易日（21/63 日）去重，消除重叠交易日虚增；超额为相对同期全样本无条件中位收益之差。独立轮次
+                &lt; 8 标为样本不足，需 ≥ 8 轮且 |超额| ≥ 1.5pp、同向占比 ≥ 65% 方标为历史偏离显著。
+              </p>
+              {ep21 && ep21.episodes > 0 && (
+                <p>
+                  21 日：{ep21.episodes} 轮独立样本，中位收益 {ep21.median_return_pct?.toFixed(1)}%（基准{' '}
+                  {ep21.unconditional_median_return_pct?.toFixed(1)}%，超额 {formatSignedPp(ep21.excess_median_return_pp)}），回撤超额{' '}
+                  {formatSignedPp(ep21.excess_median_drawdown_pp)}，同向 {ep21.same_sign_rate_pct?.toFixed(0)}%。
+                </p>
+              )}
+              {ep63 && ep63.episodes > 0 && (
+                <p>
+                  63 日：{ep63.episodes} 轮独立样本，中位收益 {ep63.median_return_pct?.toFixed(1)}%（基准{' '}
+                  {ep63.unconditional_median_return_pct?.toFixed(1)}%，超额 {formatSignedPp(ep63.excess_median_return_pp)}），回撤超额{' '}
+                  {formatSignedPp(ep63.excess_median_drawdown_pp)}，同向 {ep63.same_sign_rate_pct?.toFixed(0)}%。
+                </p>
+              )}
+              <p>
+                17 年实证校准：SPY/QQQ 相对 200DMA 为趋势主基线；credit_stress 与 risk_off
+                为当前已出现同步压力（非前瞻降仓信号）；VIX/VIX3M 倒挂为次日尾部波动放大状态（实证次日 -2% 风险放大约
+                3.2×–4.6×）。
+              </p>
+            </div>
+          </MethodNote>
         </div>
         <div className="flex items-center gap-1 text-[11px]">
           {prompts.length === 0 ? (

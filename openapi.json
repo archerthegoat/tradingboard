@@ -2260,6 +2260,17 @@
               }
             ],
             "title": "Since"
+          },
+          "duration_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Days"
           }
         },
         "type": "object",
@@ -3441,6 +3452,111 @@
           "concentration"
         ],
         "title": "Environment"
+      },
+      "EpisodeHorizonStats": {
+        "properties": {
+          "horizon_days": {
+            "type": "integer",
+            "title": "Horizon Days"
+          },
+          "episodes": {
+            "type": "integer",
+            "title": "Episodes"
+          },
+          "median_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Return Pct"
+          },
+          "unconditional_median_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unconditional Median Return Pct"
+          },
+          "excess_median_return_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Median Return Pp"
+          },
+          "median_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Drawdown Pct"
+          },
+          "unconditional_median_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unconditional Median Drawdown Pct"
+          },
+          "excess_median_drawdown_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Median Drawdown Pp"
+          },
+          "same_sign_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Same Sign Rate Pct"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "insufficient_episodes",
+              "not_significant",
+              "notable"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "horizon_days",
+          "episodes",
+          "status"
+        ],
+        "title": "EpisodeHorizonStats"
       },
       "EpsRevisionSummaryModel": {
         "properties": {
@@ -9365,6 +9481,26 @@
               }
             ],
             "title": "Median Drawdown 63"
+          },
+          "episode_stats_21": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EpisodeHorizonStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "episode_stats_63": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EpisodeHorizonStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

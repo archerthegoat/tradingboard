@@ -255,6 +255,11 @@ ENUM_REGISTRIES: dict[str, dict[str, tuple[str, str]]] = {
         "可以主动做": ("active", "可以主动做"),
         "保持保守": ("defensive", "保持保守"),
     },
+    "episode_stats_status": {
+        "insufficient_episodes": ("insufficient_episodes", "样本不足"),
+        "not_significant": ("not_significant", "未达显著"),
+        "notable": ("notable", "历史偏离显著"),
+    },
     "market_sentiment": {
         "平稳": ("calm", "平稳"),
         "偏警戒": ("alert", "偏警戒"),
@@ -554,6 +559,15 @@ def _enrich_market(data: dict[str, Any]) -> dict[str, Any]:
         }
         for chg in summary["changes"]
     ]
+    for ep_key in ("episode_stats_21", "episode_stats_63"):
+        ep_val = summary.get(ep_key)
+        if isinstance(ep_val, dict):
+            summary[ep_key] = {
+                **ep_val,
+                "status_enum": coded("episode_stats_status", ep_val["status"]),
+            }
+        else:
+            pass
 
     plumbing = dict(data["plumbing"])
     plumbing["funding_state_enum"] = coded("funding_state", plumbing["funding_state"])

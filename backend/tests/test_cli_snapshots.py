@@ -175,6 +175,7 @@ def test_market_snapshot_is_objective_without_the_cash_floor(capsys, db):
     }
     summary = body["data"]["summary"]
     assert summary["conclusion"]["key"] == "vol_shock"
+    assert summary["conclusion"]["duration_days"] == 1
     assert summary["previous_conclusion"] == "顺势"
     assert {c["key"]: c["state"] for c in summary["channels"]} == {
         "trend": "normal",
@@ -182,6 +183,7 @@ def test_market_snapshot_is_objective_without_the_cash_floor(capsys, db):
         "credit": "normal",
     }
     assert {"sample_21", "median_return_21", "sample_63", "median_drawdown_63"} <= set(summary)
+    assert {"episode_stats_21", "episode_stats_63"} <= set(summary)
     groups = {g["key"]: g for g in body["data"]["groups"]}
     assert list(groups) == [
         "equity",
@@ -205,7 +207,8 @@ def test_market_snapshot_is_objective_without_the_cash_floor(capsys, db):
     code, md, err = run(capsys, "snapshot", "market", "--db", str(db), "--format", "md")
     assert (code, err) == (0, "")
     assert md.startswith(f"# 市场快照 · {dates(260)[-1]}")
-    assert "情绪性波动" in md and "保持保守" in md and "## 告警" in md
+    assert "情绪性波动" in md and "第 1 日" in md and "独立轮次" in md and "## 告警" in md
+    assert "保持保守" not in md and "可以主动做" not in md
     assert CASH_TEXT not in md and "现金" not in md
 
 

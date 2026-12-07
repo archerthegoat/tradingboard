@@ -9,7 +9,12 @@ from typing import Literal
 from app.domain.market import Series
 
 RISK_VERSION = "v2"
-RISK_COPY_VERSION = "v2.1"
+RISK_COPY_VERSION = "v2.2"
+
+EpisodeStatus = Literal["insufficient_episodes", "not_significant", "notable"]
+MIN_EPISODE_COUNT = 8
+MIN_NOTABLE_EXCESS_PP = 1.5
+MIN_SAME_SIGN_RATE_PCT = 65.0
 
 
 @dataclass(frozen=True)
@@ -247,6 +252,23 @@ class Assessment:
     today: Day | None
     previous: Day | None
     since: str | None
+    duration_days: int | None = None
+
+
+@dataclass(frozen=True)
+class EpisodeForwardStats:
+    """Non-overlapping independent-episode forward stats relative to unconditional baseline."""
+
+    horizon_days: int
+    episodes: int
+    median_return_pct: float | None
+    unconditional_median_return_pct: float | None
+    excess_median_return_pp: float | None
+    median_drawdown_pct: float | None
+    unconditional_median_drawdown_pct: float | None
+    excess_median_drawdown_pp: float | None
+    same_sign_rate_pct: float | None
+    status: EpisodeStatus
 
 
 def replay(
@@ -305,6 +327,100 @@ def _median(values: list[float]) -> float:
     return (s[mid - 1] + s[mid]) / 2
 
 
+def episode_forward_stats(
+    days: list[Day], prices: Series, horizon: int
+) -> dict[str, EpisodeForwardStats]:
+    """Compute non-overlapping independent-episode stats and excess over unconditional baseline.
+
+    Episodes for each conclusion key are spaced by at least `horizon` benchmark sessions so forward
+    return windows never overlap. Tail dates without a complete `horizon`-session window are
+    dropped (strict point-in-time anti-lookahead).
+    """
+    if horizon <= 0 or not days or not prices:
+        return {}
+    else:
+        pass
+    index = {d: i for i, (d, _) in enumerate(prices)}
+    values = [v for _, v in prices]
+    evaluated: list[tuple[int, str, float, float]] = []
+    for day in days:
+        key = day.conclusion.key
+        if key == "unknown":
+            continue
+        else:
+            pass
+        i = index.get(day.date)
+        if i is None or i + horizon >= len(values) or values[i] <= 0:
+            continue
+        else:
+            pass
+        window = values[i : i + horizon + 1]
+        ret_pct = (window[-1] / window[0] - 1.0) * 100.0
+        dd_pct = (min(window) / window[0] - 1.0) * 100.0
+        evaluated.append((i, key, ret_pct, dd_pct))
+    if not evaluated:
+        return {}
+    else:
+        pass
+
+    uncond_ret = _median([row[2] for row in evaluated])
+    uncond_dd = _median([row[3] for row in evaluated])
+
+    by_key: dict[str, list[tuple[int, float, float]]] = {}
+    for price_idx, key, ret_pct, dd_pct in evaluated:
+        by_key.setdefault(key, []).append((price_idx, ret_pct, dd_pct))
+
+    out: dict[str, EpisodeForwardStats] = {}
+    for key, rows in by_key.items():
+        rows.sort(key=lambda item: item[0])
+        ep_rows: list[tuple[float, float]] = []
+        last_idx: int | None = None
+        for price_idx, ret_pct, dd_pct in rows:
+            if last_idx is None or price_idx - last_idx >= horizon:
+                ep_rows.append((ret_pct, dd_pct))
+                last_idx = price_idx
+            else:
+                pass
+        n = len(ep_rows)
+        if n == 0:
+            continue
+        else:
+            pass
+        med_ret = _median([r for r, _ in ep_rows])
+        med_dd = _median([d for _, d in ep_rows])
+        excess_ret = med_ret - uncond_ret
+        excess_dd = med_dd - uncond_dd
+        if excess_ret > 0.0:
+            same_count = sum(1 for r, _ in ep_rows if (r - uncond_ret) > 0.0)
+            same_sign_rate = same_count / n * 100.0
+        elif excess_ret < 0.0:
+            same_count = sum(1 for r, _ in ep_rows if (r - uncond_ret) < 0.0)
+            same_sign_rate = same_count / n * 100.0
+        else:
+            same_sign_rate = 0.0
+
+        if n < MIN_EPISODE_COUNT:
+            status: EpisodeStatus = "insufficient_episodes"
+        elif abs(excess_ret) >= MIN_NOTABLE_EXCESS_PP and same_sign_rate >= MIN_SAME_SIGN_RATE_PCT:
+            status = "notable"
+        else:
+            status = "not_significant"
+
+        out[key] = EpisodeForwardStats(
+            horizon_days=horizon,
+            episodes=n,
+            median_return_pct=round(med_ret, 2),
+            unconditional_median_return_pct=round(uncond_ret, 2),
+            excess_median_return_pp=round(excess_ret, 2),
+            median_drawdown_pct=round(med_dd, 2),
+            unconditional_median_drawdown_pct=round(uncond_dd, 2),
+            excess_median_drawdown_pp=round(excess_dd, 2),
+            same_sign_rate_pct=round(same_sign_rate, 1),
+            status=status,
+        )
+    return out
+
+
 def assess(
     histories: dict[str, History], members: dict[str, list[str]], calendar: list[str]
 ) -> Assessment:
@@ -312,11 +428,16 @@ def assess(
     `members` maps each of CHANNELS to its reading keys."""
     days = replay(histories, members, calendar)
     if not days:
-        return Assessment(None, None, None)
+        return Assessment(None, None, None, None)
     else:
         pass
     start = len(days) - 1
     while start > 0 and days[start - 1].conclusion == days[-1].conclusion:
         start -= 1
-    since = None if days[-1].conclusion == UNKNOWN else days[start].date
-    return Assessment(days[-1], days[-2] if len(days) > 1 else None, since)
+    if days[-1].conclusion == UNKNOWN:
+        since: str | None = None
+        duration_days: int | None = None
+    else:
+        since = days[start].date
+        duration_days = len(days) - start
+    return Assessment(days[-1], days[-2] if len(days) > 1 else None, since, duration_days)

@@ -227,20 +227,101 @@ def test_assess_aligns_lagging_series_and_dates_the_conclusion():
     assert a.today.conclusion.key == "vol_shock"
     assert a.today.readings["HY"] == "normal"
     assert a.since == calendar[2]
+    assert a.duration_days == 2
     assert (a.previous.date, a.previous.conclusion.key) == (calendar[2], "vol_shock")
 
 
 def test_forward_stats_uses_the_lowest_close_after_the_signal():
     calm = risk.conclude("normal", "normal", "normal")
-    days = [risk.Day("d0", {}, {}, calm)]
+    days_list = [risk.Day("d0", {}, {}, calm)]
     prices = [("d0", 100.0), ("d1", 80.0), ("d2", 90.0), ("d3", 110.0)]
-    sample, ret, dd = risk.forward_stats(days, prices, 2)["calm"]
+    sample, ret, dd = risk.forward_stats(days_list, prices, 2)["calm"]
     assert sample == 1
     assert ret == pytest.approx(-0.1)
     assert dd == pytest.approx(-0.2)
 
 
+def test_episode_forward_stats_collapses_overlapping_days_and_computes_excess():
+    calm = risk.conclude("normal", "normal", "normal")
+    corr = risk.conclude("alert", "high", "normal")
+    # 12 sessions, horizon=2 -> evaluated indices 0..9 (tail indices 10, 11 dropped).
+    # 5 consecutive corr days [0..4] collapse to 3 non-overlapping episodes (idx 0, 2, 4).
+    conclusions = [corr, corr, corr, corr, corr, calm, calm, calm, calm, calm, calm, calm]
+    # Construct deterministic returns over 2-day windows:
+    # Prices: idx0->2: 100->90 (-10%), idx2->4: 90->81 (-10%), idx4->6: 81->72.9 (-10%),
+    # calm days generally rise: 72.9 -> 80 -> 90 -> 100 -> 110 -> 120 -> 130 -> 140
+    price_vals = [100.0, 95.0, 90.0, 85.0, 81.0, 77.0, 72.9, 80.0, 90.0, 100.0, 110.0, 121.0]
+    cal = [f"d{i:02d}" for i in range(len(price_vals))]
+    day_rows = [risk.Day(d, {}, {}, c) for d, c in zip(cal, conclusions, strict=True)]
+    prices = list(zip(cal, price_vals, strict=True))
+
+    stats = risk.episode_forward_stats(day_rows, prices, horizon=2)
+    corr_stats = stats["correction"]
+    assert corr_stats.horizon_days == 2
+    assert corr_stats.episodes == 3  # idx 0, 2, 4 (overlapping idx 1, 3 collapsed)
+    assert corr_stats.median_return_pct == pytest.approx(-10.0, abs=0.01)
+    assert corr_stats.unconditional_median_return_pct is not None
+    assert corr_stats.excess_median_return_pp == pytest.approx(
+        round(corr_stats.median_return_pct - corr_stats.unconditional_median_return_pct, 2),
+        abs=0.02,
+    )
+    assert corr_stats.same_sign_rate_pct == pytest.approx(100.0)
+    assert corr_stats.status == "insufficient_episodes"  # 3 < MIN_EPISODE_COUNT (8)
+
+
+def test_episode_forward_stats_status_notable_vs_not_significant_and_anti_lookahead():
+    calm = risk.conclude("normal", "normal", "normal")
+    corr = risk.conclude("alert", "high", "normal")
+    # Build 10 separated non-overlapping corr episodes (gap=3 at horizon=2) each losing -5%,
+    # surrounded by calm days rising +2%.
+    conclusions: list[risk.Conclusion] = []
+    price_vals: list[float] = [100.0]
+    for _ep in range(10):
+        # Day A (corr entry): drops -2.5% next day, -2.5% day after -> ~-4.94% over horizon=2
+        conclusions.extend([corr, calm, calm])
+        p = price_vals[-1]
+        price_vals.append(p * 0.975)
+        price_vals.append(p * 0.95)
+        price_vals.append(p * 1.02)
+    # Trim extra last price to align lengths + add 2 tail days for complete last window
+    conclusions.extend([calm, calm])
+    price_vals.append(price_vals[-1] * 1.01)
+    cal = [
+        f"2024-01-{i + 1:02d}" if i < 28 else f"2024-02-{i - 27:02d}"
+        for i in range(len(conclusions))
+    ]
+    day_rows = [risk.Day(d, {}, {}, c) for d, c in zip(cal, conclusions, strict=True)]
+    prices = list(zip(cal, price_vals[: len(conclusions)], strict=True))
+
+    stats = risk.episode_forward_stats(day_rows, prices, horizon=2)
+    corr_stats = stats["correction"]
+    assert corr_stats.episodes == 10
+    assert (
+        corr_stats.excess_median_return_pp is not None
+        and corr_stats.excess_median_return_pp <= -1.5
+    )
+    assert corr_stats.same_sign_rate_pct is not None and corr_stats.same_sign_rate_pct >= 65.0
+    assert corr_stats.status == "notable"
+
+    # Anti-lookahead truncation: mutating prices strictly after cutoff leaves cutoff stats intact.
+    cutoff = 20
+    base_cut = risk.episode_forward_stats(day_rows[:cutoff], prices[:cutoff], horizon=2)
+    mutated_prices = list(prices)
+    mutated_prices[cutoff] = (mutated_prices[cutoff][0], 999999.0)
+    mutated_cut = risk.episode_forward_stats(day_rows[:cutoff], mutated_prices[:cutoff], horizon=2)
+    assert base_cut == mutated_cut
+
+    # Flat constant prices across >= 8 episodes -> zero excess -> not_significant.
+    flat_prices = [(d, 100.0) for d in cal]
+    flat_stats = risk.episode_forward_stats(day_rows, flat_prices, horizon=2)["correction"]
+    assert flat_stats.episodes == 10
+    assert flat_stats.excess_median_return_pp == 0.0
+    assert flat_stats.status == "not_significant"
+
+
 def test_assess_before_any_history_is_unknown():
     a = risk.assess({"SPX": []}, {"trend": ["SPX"], "volatility": [], "credit": []}, days(2))
-    assert (a.today.conclusion.key, a.since) == ("unknown", None)
+    assert (a.today.conclusion.key, a.since, a.duration_days) == ("unknown", None, None)
     assert risk.assess({}, {}, []).today is None
+    assert risk.assess({}, {}, []).duration_days is None
+    assert risk.episode_forward_stats([], [], 63) == {}

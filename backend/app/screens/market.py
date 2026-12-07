@@ -104,6 +104,20 @@ class Conclusion(BaseModel):
     level: risk.State
     note: str
     since: str | None
+    duration_days: int | None = None
+
+
+class EpisodeHorizonStats(BaseModel):
+    horizon_days: int
+    episodes: int
+    median_return_pct: float | None = None
+    unconditional_median_return_pct: float | None = None
+    excess_median_return_pp: float | None = None
+    median_drawdown_pct: float | None = None
+    unconditional_median_drawdown_pct: float | None = None
+    excess_median_drawdown_pp: float | None = None
+    same_sign_rate_pct: float | None = None
+    status: risk.EpisodeStatus
 
 
 class ChannelState(BaseModel):
@@ -131,6 +145,8 @@ class Summary(BaseModel):
     sample_63: int | None = None
     median_return_63: float | None = None
     median_drawdown_63: float | None = None
+    episode_stats_21: EpisodeHorizonStats | None = None
+    episode_stats_63: EpisodeHorizonStats | None = None
 
 
 class Environment(BaseModel):
@@ -479,8 +495,12 @@ def _summary(
     days = risk.replay(histories, members, calendar)
     studied_21 = risk.forward_stats(days, spx, 21)
     studied_63 = risk.forward_stats(days, spx, 63)
+    ep_21_map = risk.episode_forward_stats(days, spx, 21)
+    ep_63_map = risk.episode_forward_stats(days, spx, 63)
     sample = studied_21.get(conclusion.key)
     longer = studied_63.get(conclusion.key)
+    ep_21 = ep_21_map.get(conclusion.key)
+    ep_63 = ep_63_map.get(conclusion.key)
     return Summary(
         conclusion=Conclusion(
             key=conclusion.key,
@@ -488,6 +508,7 @@ def _summary(
             level=conclusion.level,
             note=conclusion.note,
             since=a.since,
+            duration_days=a.duration_days,
         ),
         previous_conclusion=a.previous.conclusion.name if a.previous else None,
         channels=channels,
@@ -499,7 +520,27 @@ def _summary(
         sample_63=None if longer is None else longer[0],
         median_return_63=None if longer is None else longer[1] * 100,
         median_drawdown_63=None if longer is None else longer[2] * 100,
+        episode_stats_21=_episode_model(ep_21),
+        episode_stats_63=_episode_model(ep_63),
     )
+
+
+def _episode_model(stat: risk.EpisodeForwardStats | None) -> EpisodeHorizonStats | None:
+    if stat is None:
+        return None
+    else:
+        return EpisodeHorizonStats(
+            horizon_days=stat.horizon_days,
+            episodes=stat.episodes,
+            median_return_pct=stat.median_return_pct,
+            unconditional_median_return_pct=stat.unconditional_median_return_pct,
+            excess_median_return_pp=stat.excess_median_return_pp,
+            median_drawdown_pct=stat.median_drawdown_pct,
+            unconditional_median_drawdown_pct=stat.unconditional_median_drawdown_pct,
+            excess_median_drawdown_pp=stat.excess_median_drawdown_pp,
+            same_sign_rate_pct=stat.same_sign_rate_pct,
+            status=stat.status,
+        )
 
 
 FUTURES = tuple((symbol, label) for symbol, (_, label) in cftc.CONTRACTS.items())

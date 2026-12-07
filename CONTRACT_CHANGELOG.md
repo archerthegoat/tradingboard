@@ -108,6 +108,7 @@ for redesign while objective channel & reading facts remain stable:
 | `risk_state` | `normal`, `alert`, `high`, `unknown` | `snapshot market` (`level_enum`, `state_enum`, `before_enum`, `after_enum`) |
 | `risk_conclusion` | `calm`, `vol_shock`, `trend_weak`, `correction`, `credit_stress`, `risk_off`, `unknown` | `snapshot market` (`conclusion_enum`, `previous_conclusion_enum`) |
 | `market_stance` | `active`, `defensive` | `snapshot market` (`environment.stance_enum`, `x-stability: experimental`) |
+| `episode_stats_status` | `insufficient_episodes`, `not_significant`, `notable` | `snapshot market` (`summary.episode_stats_{21,63}.status_enum`) |
 | `market_sentiment` | `calm`, `alert`, `tight`, `unknown` | `snapshot market` (`environment.sentiment_enum`) |
 | `market_appetite` | `steady`, `weakening`, `declining`, `unknown` | `snapshot market` (`environment.appetite_enum`) |
 | `market_concentration` | `mega_cap_concentrated`, `broadening_equal_weight`, `balanced`, `unknown` | `snapshot market` (`environment.concentration_enum`) |
@@ -155,6 +156,14 @@ for redesign while objective channel & reading facts remain stable:
 ---
 
 ## 4. Changelog
+
+### `tb.market/1` (Additive Update · `v2.7-p1a`)
+
+- **Additive fields on `snapshot market` (`tb.market/1`)** (no major bump; fully backward-compatible):
+  - `data.summary.conclusion.duration_days`: exact consecutive trading sessions since `since` (`null` when conclusion is `unknown`).
+  - `data.summary.episode_stats_21` and `data.summary.episode_stats_63`: non-overlapping independent-episode forward return/drawdown statistics vs. unconditional baseline (`horizon_days`, `episodes`, `median_return_pct`, `unconditional_median_return_pct`, `excess_median_return_pp`, `median_drawdown_pct`, `unconditional_median_drawdown_pct`, `excess_median_drawdown_pp`, `same_sign_rate_pct`, `status`, `status_enum`).
+  - Added canonical enum registry `episode_stats_status` (`insufficient_episodes` / `not_significant` / `notable`).
+- **Human-facing surfaces**: Web Overview header and `tb snapshot market --format md` now lead with pure-fact regime state + duration + independent-episode excess reference, removing prescriptive `保持保守` / `可以主动做` copy while retaining deprecated `data.environment.stance` and `data.summary.sample_{21,63}` in JSON for 1 major version.
 
 ### `tb.*/1` (Envelope `"1.0"`) — Initial Versioned CLI Contract Release
 
