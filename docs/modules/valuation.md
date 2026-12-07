@@ -63,7 +63,7 @@
 - **确定性重算（`evaluate_dossier_live`）**：
   - 复用 `domain/valuation` 同口径公式计算 Bear/Base/Bull 目标价与隐含空间（三情景概率和 `1 ± 0.001`，单调 `bear <= base <= bull`，声明目标价偏差 `> 1%` 给出警告）、概率加权目标价与 Bear→Bull 区间位置；
   - 17 项白名单指标触发器（至少 1 条 `invalidate`）严格按 `fired / armed / unknown` 评估（缺失数据永不补零，标 `unknown`），人工触发器超 `check_by` 标 `review_due`；
-  - 复核新鲜度：距研究日 `> 180` 天标 `stale`；超过 `review_by`、研究日后发生财报（`earnings_calendar`）或价格相对发布时漂移 `≥ 25%`（`price_drifted = true`）标 `review_due`；其余标 `fresh`；前端 `/valuation` 提供「待复核队列」视图与按原因一键筛选（已触发 / 财报后 / 价格漂移 / 超复核期或已过期）及连续逐只复核导航；
+  - 复核新鲜度与「研究收件箱」交互（v2.7 瘦身）：距研究日 `> 180` 天标 `stale`；超过 `review_by`、研究日后发生财报（`earnings_calendar`）或价格相对发布时漂移 `≥ 25%`（`price_drifted = true`）标 `review_due`；其余标 `fresh`。前端 `/valuation` 瘦身为 7 列按「需关注优先级」排序的研究收件箱（触发器命中 > 7 日内财报 / 财报后未复核 > 价格破 Bear/Bull 区间或漂移 ≥25% > 超复核期 / 过期 > 财务风险标红 > 正常档案 / 待建档）与单一主切换（`观察池` / `研究归档`），支持「仅看需关注」与逐只待关注步进；单票主视图聚焦 Bear/Base/Bull 实时目标价轨道、前 3 条核心论点支柱、按紧迫度排序的触发器账本及与上一版本（`GET /api/valuation/dossiers/{symbol}/versions/{version}`）的差异对比；原始财报事实、5 年倍数带、同业对标矩阵与无状态情景计算器收进右侧次级抽屉（`?drawer=facts|peers|calc`，兼容旧 `?tab=` 深链并按 `Esc` 分层关闭）；
   - 同业对标矩阵：复用 `dossier/1` 内 `peers.rows`（绝不新建同行表），由后端按单元格输出 `resolved_metrics` 来源（`live` / `authored` / `missing`）与 `as_of`；`in_tb = true` 同行实时负盈利或缺失财务项严格保持 `N/A`（绝不用档案旧快照掩盖亏损），仅对未启用一致预期时的前瞻指标或未入库同行展示手填快照（标 `†` 且不计入 TB 实时同业中位）。
 
 ## 数据与接口

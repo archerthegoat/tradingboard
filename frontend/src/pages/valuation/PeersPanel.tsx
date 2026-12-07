@@ -113,7 +113,7 @@ export function PeersPanel({
   watchlistSymbols,
   onAddPeer,
   onInspectPeer,
-  addingSymbol,
+  pendingAddSymbols,
 }: {
   row: ValuationFactsRow
   view: DossierViewResponse | null
@@ -121,7 +121,7 @@ export function PeersPanel({
   watchlistSymbols: Set<string>
   onAddPeer: (symbol: string) => void
   onInspectPeer?: (symbol: string) => void
-  addingSymbol: string | null
+  pendingAddSymbols: Record<string, true>
 }) {
   if (isLoading) {
     return (
@@ -247,7 +247,7 @@ export function PeersPanel({
               const inWatch = watchlistSymbols.has(peer.symbol)
               const authoredDate = latestAuthoredAsOf(peer)
               const hasAuthored = Object.keys(peer.authored_metrics).length > 0
-              const isBusy = addingSymbol === peer.symbol
+              const isBusy = Boolean(pendingAddSymbols[peer.symbol])
 
               return (
                 <tr key={peer.symbol} data-peer-symbol={peer.symbol} className="border-b last:border-b-0">
