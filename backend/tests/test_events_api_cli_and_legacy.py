@@ -23,7 +23,7 @@ NOW = datetime(2026, 11, 30, 15, 0, tzinfo=UTC)
 _EP_STARTS = (0, 125, 250, 375)
 
 
-def _trading_days(n: int, start: date = date(2024, 1, 2)) -> list[str]:
+def _trading_days(n: int, start: date = date(2019, 6, 3)) -> list[str]:
     out: list[str] = []
     cur = start
     while len(out) < n:
@@ -331,8 +331,8 @@ def test_tb_event_backtest_composite_event_ref_and_legacy_panel_supplement(
         d.mkdir(parents=True)
         (d / "bars.csv").write_text(
             f"symbol,date,open,high,low,close,volume,adjustment_scale\n"
-            f"{sym},2023-12-28,{px},{px},{px},{px},1000000,1.0\n"
-            f"{sym},2023-12-29,{px},{px},{px},{px},1000000,1.0\n",
+            f"{sym},2019-05-30,{px},{px},{px},{px},1000000,1.0\n"
+            f"{sym},2019-05-31,{px},{px},{px},{px},1000000,1.0\n",
             encoding="utf-8",
         )
 
@@ -352,7 +352,7 @@ def test_tb_event_backtest_composite_event_ref_and_legacy_panel_supplement(
     assert code == 0, err
     payload = json.loads(out_json)
     assert payload["data"]["legacy_supplement_symbols"] == 2
-    assert payload["data"]["report"]["date_range"]["start"] == "2023-12-28"
+    assert payload["data"]["report"]["date_range"]["start"] == "2019-05-30"
     assert payload["data"]["report"]["triggered_days"] > 0
     assert _dump(db_path) == before_dump
 
@@ -581,7 +581,7 @@ def test_events_publish_blocks_under_4_episodes_and_legacy_v1_reports(
     client: TestClient, seeded_db
 ):
     db_path, days = seeded_db
-    # Seed BAA10Y with 140 consecutive trigger days (only 3 episodes -> MUST FAIL & 409)
+    # Seed BAA10Y with 140 consecutive trigger days (1 contiguous cluster -> MUST FAIL & 409)
     conn = connect(db_path)
     store.upsert_series(
         conn,
@@ -606,8 +606,8 @@ def test_events_publish_blocks_under_4_episodes_and_legacy_v1_reports(
     bt = client.post(f"/api/events/{ev_id}/backtest")
     assert bt.status_code == 200
     rep = bt.json()["report"]
-    assert rep["independent_episodes"] == 3
-    assert rep["gate"]["observed_episodes"] == 3
+    assert rep["independent_episodes"] == 1
+    assert rep["gate"]["observed_episodes"] == 1
     assert rep["gate"]["passed"] is False
     assert client.post(f"/api/events/{ev_id}/publish").status_code == 409
 
@@ -633,3 +633,77 @@ def test_events_publish_blocks_under_4_episodes_and_legacy_v1_reports(
     conn.commit()
     conn.close()
     assert client.post(f"/api/events/{ev_id}/publish").status_code == 409
+
+
+def test_tb_event_backtest_cli_clamps_to_dev_before_final_oos_and_blocks_free_oracle(
+    tmp_path: Path, capsys
+):
+    """Protocol v2 no-free-oracle guard: read-only CLI cuts strictly < 2022-12-01 and omits
+    placebo p-values & OOS stats, staying byte-identical under 10x OOS price mutation."""
+    days = _trading_days(1600, start=date(2019, 1, 2))
+    assert any(d < "2022-12-01" for d in days) and any(d >= "2022-12-01" for d in days)
+
+    def _build_db(db_file: Path, oos_mult: float) -> None:
+        conn = connect(db_file)
+        spx_bars: list[Bar] = []
+        dxy_bars: list[Bar] = []
+        p = 3000.0
+        for i, d in enumerate(days):
+            if i > 0:
+                p *= 1.0004
+            else:
+                pass
+            px = p * oos_mult if d >= "2022-12-01" else p
+            dxy_val = 107.0 if (i % 120 < 15) else 98.0
+            if d >= "2022-12-01" and oos_mult != 1.0:
+                dxy_val = 130.0
+            else:
+                pass
+            spx_bars.append(Bar(d, px, px, px, px, 1e8))
+            dxy_bars.append(Bar(d, dxy_val, dxy_val, dxy_val, dxy_val, 1e6))
+        store.upsert_instrument(conn, "SPX", "index", "标普500")
+        store.upsert_instrument(conn, "DXY", "index", "美元指数")
+        store.upsert_bars(conn, "SPX", spx_bars, "fmp", "t")
+        store.upsert_bars(conn, "DXY", dxy_bars, "fmp", "t")
+        conn.commit()
+        conn.close()
+
+    db_base = tmp_path / "base_oos.sqlite"
+    db_mut = tmp_path / "mut_oos.sqlite"
+    _build_db(db_base, 1.0)
+    _build_db(db_mut, 10.0)
+
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(json.dumps(_passing_payload(), ensure_ascii=False), encoding="utf-8")
+
+    code1, out1, err1 = _cli(
+        ["event-backtest", "--spec", str(spec_path), "--db", str(db_base)], capsys
+    )
+    assert code1 == 0, err1
+    p1 = json.loads(out1)
+
+    code2, out2, err2 = _cli(
+        ["event-backtest", "--spec", str(spec_path), "--db", str(db_mut)], capsys
+    )
+    assert code2 == 0, err2
+    p2 = json.loads(out2)
+
+    assert p1["as_of"] == days[-1]
+    assert p1["data"]["report"]["date_range"]["end"] < "2022-12-01"
+    v2 = p1["data"]["protocol_v2"]
+    assert v2["mode"] == "descriptive"
+    assert v2["verdict"] == "descriptive"
+    assert v2["dev_range"]["end"] < "2022-12-01"
+    assert v2["oos_range"]["start"] == "2022-12-01"
+    assert v2["placebo"] is None
+    assert v2["fdr"] is None
+    assert v2["oos"] is None
+    assert any("2022-12-01" in w for w in p1["warnings"])
+
+    # Backtest report & Protocol v2 descriptive diagnostics MUST be byte-identical despite 10x OOS!
+    assert json.dumps(p1["data"]["report"], sort_keys=True) == json.dumps(
+        p2["data"]["report"], sort_keys=True
+    )
+    assert json.dumps(p1["data"]["protocol_v2"], sort_keys=True) == json.dumps(
+        p2["data"]["protocol_v2"], sort_keys=True
+    )
