@@ -8,6 +8,7 @@ import {
   Plus,
   Search,
   Send,
+  ShieldCheck,
   XCircle,
 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
@@ -17,11 +18,14 @@ import {
   type EventCreateRequest,
   type EventPrompt,
   type EventRecordModel,
+  type EventTrialModel,
   eventsQuery,
+  eventTrialsQuery,
   marketQuery,
   useBacktestEvent,
   useCreateEvent,
   usePublishEvent,
+  useRunEventTrial,
   useUnpublishEvent,
 } from '@/api/queries'
 import { MethodNote, PageSkeleton, Segmented } from '@/components/Primitives'
@@ -37,19 +41,24 @@ import {
   fmtSignedPp,
   formatShortTimestamp,
   groupEventsByKey,
-  MIN_GATE_SAMPLES,
   MIN_GATE_SPREAD_PP,
-  MIN_INDEPENDENT_EPISODES,
   MIN_PRIMARY_HORIZON,
   parseEventDefinition,
   parseEventReport,
+  PROTOCOL_V2_FDR_ALPHA,
+  PROTOCOL_V2_FINAL_OOS_START,
+  PROTOCOL_V2_MIN_DEV_EPISODES,
+  PROTOCOL_V2_MIN_SAME_SIGN_PCT,
+  TRIAL_VERDICT_META,
+  type TrialVerdict,
 } from './eventsHelpers'
 
 type StatusFilter = 'all' | 'draft' | 'backtested' | 'published'
-type WorkspaceTab = 'scorecard' | 'definition' | 'versions'
+type WorkspaceTab = 'scorecard' | 'trials' | 'definition' | 'versions'
 
 const EMPTY_EVENTS: EventRecordModel[] = []
 const EMPTY_CATALOG: CatalogItem[] = []
+const EMPTY_TRIALS: EventTrialModel[] = []
 
 const LIVE_PROMPT_BADGE: Record<EventPrompt['status'], { label: string; tone: string }> = {
   triggered: { label: '今日已触发', tone: 'text-sky-700' },
@@ -60,10 +69,12 @@ const LIVE_PROMPT_BADGE: Record<EventPrompt['status'], { label: string; tone: st
 export function EventsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const query = useQuery(eventsQuery)
+  const trialsQuery = useQuery(eventTrialsQuery)
   const market = useQuery(marketQuery)
 
   const createMutation = useCreateEvent()
   const backtestMutation = useBacktestEvent()
+  const trialMutation = useRunEventTrial()
   const publishMutation = usePublishEvent()
   const unpublishMutation = useUnpublishEvent()
 
@@ -73,6 +84,7 @@ export function EventsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [searchText, setSearchText] = useState('')
   const [creating, setCreating] = useState(false)
+  const [familyDraftByEvent, setFamilyDraftByEvent] = useState<Record<number, string>>({})
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [formServerError, setFormServerError] = useState<string | null>(null)
 
@@ -84,6 +96,7 @@ export function EventsPage() {
 
   const events = query.data?.events ?? EMPTY_EVENTS
   const catalog = query.data?.catalog ?? EMPTY_CATALOG
+  const allTrials = trialsQuery.data?.trials ?? EMPTY_TRIALS
 
   const groups = useMemo(() => groupEventsByKey(events), [events])
   const latestVersionByKey = useMemo(() => buildLatestVersionMap(events), [events])
@@ -128,7 +141,12 @@ export function EventsPage() {
   const urlVersion = urlVersionRaw != null && /^\d+$/.test(urlVersionRaw) ? Number(urlVersionRaw) : null
   const urlTabRaw = searchParams.get('tab')
   const activeTab: WorkspaceTab =
-    urlTabRaw === 'definition' || urlTabRaw === 'versions' || urlTabRaw === 'scorecard' ? urlTabRaw : 'scorecard'
+    urlTabRaw === 'definition' ||
+    urlTabRaw === 'versions' ||
+    urlTabRaw === 'scorecard' ||
+    urlTabRaw === 'trials'
+      ? urlTabRaw
+      : 'scorecard'
 
   const selectedGroup = useMemo(() => {
     if (creating) return null
@@ -161,9 +179,11 @@ export function EventsPage() {
   const publishReadiness = useMemo(
     () =>
       selectedEvent
-        ? evaluatePublishReadiness(selectedEvent, latestVersionByKey, events)
+        ? evaluatePublishReadiness(selectedEvent, latestVersionByKey, events, {
+            chainValid: trialsQuery.data?.chain_valid,
+          })
         : { canPublish: false, blockReasons: [], driftedRefs: [] },
-    [events, latestVersionByKey, selectedEvent],
+    [events, latestVersionByKey, selectedEvent, trialsQuery.data?.chain_valid],
   )
 
   const selectEventTarget = (key: string, version?: number, tab?: WorkspaceTab) => {
@@ -206,7 +226,7 @@ export function EventsPage() {
       setSearchParams(next)
       setFeedback({
         kind: 'success',
-        text: `已保存 ${saved.key} v${saved.version}（草稿），请点击「运行回测」验证硬门槛。`,
+        text: `已保存 ${saved.key} v${saved.version}（草稿），请先填写假设族并运行「探索试验」与「晋升检验」验证 Protocol v2 门槛。`,
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : '保存事件规则失败'
@@ -218,28 +238,70 @@ export function EventsPage() {
     }
   }
 
+  const activeFamily = selectedEvent
+    ? (selectedEvent.hypothesis_family ?? familyDraftByEvent[selectedEvent.id] ?? selectedEvent.key)
+    : ''
+  const familyLocked = Boolean(selectedEvent?.hypothesis_family)
+
+  const handleRunTrial = async (mode: 'explore' | 'promote_check') => {
+    if (!selectedEvent) return
+    const fam = activeFamily.trim()
+    if (!fam) {
+      setFeedback({ kind: 'error', text: '请先填写假设族（hypothesis_family）名称。' })
+      return
+    }
+    setFeedback(null)
+    try {
+      const res = await trialMutation.mutateAsync({
+        event_id: selectedEvent.id,
+        hypothesis_family: fam,
+        mode,
+        actor: 'human',
+      })
+      const next = new URLSearchParams(searchParams)
+      next.set('key', selectedEvent.key)
+      next.set('v', String(selectedEvent.version))
+      next.set('tab', 'scorecard')
+      setSearchParams(next)
+      const v = res.trial.verdict
+      if (v === 'promotable') {
+        setFeedback({
+          kind: 'success',
+          text: `晋升检验通过（Trial #${res.trial.id} · promotable）：${selectedEvent.key} v${selectedEvent.version} 已解锁「挂到总览」。`,
+        })
+      } else if (v === 'pass_dev') {
+        setFeedback({
+          kind: 'success',
+          text: `探索试验通过 Dev（Trial #${res.trial.id} · pass_dev，p=${res.trial.p_value?.toFixed(4) ?? '—'}），可点击「晋升检验」验证两级 FDR 与封存 OOS。`,
+        })
+      } else {
+        setFeedback({
+          kind: 'error',
+          text: `试验已入账（Trial #${res.trial.id} · ${v}），当前禁止挂出，请查看 Protocol v2 记分卡与试验账本。`,
+        })
+      }
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : '运行 Protocol v2 试验失败',
+      })
+    }
+  }
+
   const handleRunBacktest = async () => {
     if (!selectedEvent) return
     setFeedback(null)
     try {
       const res = await backtestMutation.mutateAsync(selectedEvent.id)
-      const parsed = parseEventReport(res.report)
       const next = new URLSearchParams(searchParams)
       next.set('key', res.event.key)
       next.set('v', String(res.event.version))
       next.set('tab', 'scorecard')
       setSearchParams(next)
-      if (parsed?.gate.passed) {
-        setFeedback({
-          kind: 'success',
-          text: `回测通过硬门槛：${res.event.key} v${res.event.version}（${parsed.gate.primary_horizon}日样本 ${parsed.gate.observed_samples} · 同向中位差 ${fmtSignedPp(parsed.gate.observed_spread_pp)}），可点击「挂到总览」。`,
-        })
-      } else {
-        setFeedback({
-          kind: 'error',
-          text: `回测完成但未通过硬门槛（${res.event.key} v${res.event.version} 禁止挂出），请查看记分卡明细。`,
-        })
-      }
+      setFeedback({
+        kind: 'success',
+        text: `Dev 描述性回测完成（< ${PROTOCOL_V2_FINAL_OOS_START}，不写入账本、不输出置换 p 值与 OOS）；正式挂出请运行「探索试验」与「晋升检验」。`,
+      })
     } catch (err) {
       setFeedback({
         kind: 'error',
@@ -294,12 +356,16 @@ export function EventsPage() {
 
   const tabOptions: ReadonlyArray<{ value: WorkspaceTab; label: string }> = [
     { value: 'scorecard', label: '回测记分卡' },
+    { value: 'trials', label: `试验账本 (${allTrials.length})` },
     { value: 'definition', label: '定义' },
     { value: 'versions', label: `版本 (${selectedGroup?.versions.length ?? 0})` },
   ]
 
   const anyActionPending =
-    backtestMutation.isPending || publishMutation.isPending || unpublishMutation.isPending
+    backtestMutation.isPending ||
+    trialMutation.isPending ||
+    publishMutation.isPending ||
+    unpublishMutation.isPending
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
@@ -318,13 +384,14 @@ export function EventsPage() {
               规则 {query.data.events_version} · {seriesCount} 条序列 / {stateCount} 个状态
             </span>
             <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[11px] text-muted-foreground tabular-nums">
-              硬门槛：{MIN_PRIMARY_HORIZON}日样本 ≥{MIN_GATE_SAMPLES} · 独立轮次 ≥{MIN_INDEPENDENT_EPISODES} · 中位差 ≥
-              {MIN_GATE_SPREAD_PP}pp
+              Protocol v2：Dev {MIN_PRIMARY_HORIZON}日独立轮次 ≥{PROTOCOL_V2_MIN_DEV_EPISODES} · 同向 ≥
+              {PROTOCOL_V2_MIN_SAME_SIGN_PCT}% · 超额 ≥{MIN_GATE_SPREAD_PP}pp · FDR q≤{PROTOCOL_V2_FDR_ALPHA} · 封存 OOS ≥
+              {PROTOCOL_V2_FINAL_OOS_START}
             </span>
-            <MethodNote label="口径" title="声明式事件流回测与挂出铁律">
+            <MethodNote label="口径" title="Protocol v2 量化检验与防篡改挂出铁律">
               <div className="space-y-1">
-                <p>所有条件均为点时 AND 组合，缺失/滞后读数直接记为数据不足，绝不补零或使用未来数据。</p>
-                <p>仅当主核对窗口（≥63日）通过样本量与中位差硬门槛且引用子事件版本无漂移时，方可挂出到页 1 总览。</p>
+                <p>所有探索与晋升均由服务端在只增不改的 event_trials 哈希链账本中实时计算并留痕，不接受客户端提交的 p 值。</p>
+                <p>描述性回测强制截断于 {PROTOCOL_V2_FINAL_OOS_START} 之前且不返回置换 p 值；仅当账本存在匹配当前 spec_hash 的 v2.0 promotable 记录且无引用漂移时方可挂出。</p>
                 <p>与总览页共用同一后端判定函数，绝不输出买卖指令词，不修改三渠道风险结论。</p>
               </div>
             </MethodNote>
@@ -421,8 +488,30 @@ export function EventsPage() {
                             <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
                               v{displayRecord.version}
                             </span>
+                            {displayRecord.protocol_version && (
+                              <span className="shrink-0 rounded bg-neutral-100 px-1 py-0 font-mono text-[9px] text-muted-foreground">
+                                {displayRecord.protocol_version}
+                              </span>
+                            )}
                           </div>
-                          {parsedRep ? (
+                          {displayRecord.promotable_trial_id != null ? (
+                            <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0 text-[10px] font-medium text-emerald-950">
+                              PROMO
+                            </span>
+                          ) : displayRecord.latest_trial ? (
+                            <span
+                              className={cn(
+                                'shrink-0 rounded px-1.5 py-0 text-[10px] font-medium',
+                                displayRecord.latest_trial.verdict === 'pass_dev'
+                                  ? 'bg-sky-100 text-sky-950'
+                                  : displayRecord.latest_trial.verdict === 'insufficient_oos'
+                                    ? 'bg-amber-100 text-amber-950'
+                                    : 'bg-red-100 text-red-900',
+                              )}
+                            >
+                              {displayRecord.latest_trial.verdict.toUpperCase()}
+                            </span>
+                          ) : parsedRep ? (
                             <span
                               className={cn(
                                 'shrink-0 rounded px-1.5 py-0 text-[10px] font-medium',
@@ -482,7 +571,7 @@ export function EventsPage() {
                   <div>
                     <h2 className="text-sm font-semibold text-foreground">新建声明式宏观事件</h2>
                     <p className="text-[11px] text-muted-foreground">
-                      使用系统目录中的稳定点时读数定义 AND 组合规则；保存后运行回测验证硬门槛。
+                      使用系统目录中的稳定点时读数定义 AND 组合规则；保存后运行「探索试验」与「晋升检验」通过 Protocol v2 门控。
                     </p>
                   </div>
                 </div>
@@ -510,7 +599,7 @@ export function EventsPage() {
                 <div className="rounded-lg border border-dashed bg-background p-8 text-center text-xs text-muted-foreground">
                   <p className="text-sm font-medium text-foreground">欢迎使用事件实验室</p>
                   <p className="mt-1">
-                    点击右上角「新建事件」定义声明式宏观/板块规则，先经全历史防前瞻回测与 63 日硬门槛检验，再挂出到页 1
+                    点击右上角「新建事件」定义声明式宏观/板块规则，先经 Protocol v2 探索试验与封存 OOS 晋升检验，再挂出到页 1
                     总览。
                   </p>
                   <button
@@ -556,6 +645,24 @@ export function EventsPage() {
 
                     {/* Action Buttons */}
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                        <span>假设族</span>
+                        <input
+                          type="text"
+                          aria-label="假设族"
+                          value={activeFamily}
+                          disabled={familyLocked || anyActionPending}
+                          onChange={(e) =>
+                            setFamilyDraftByEvent((prev) => ({
+                              ...prev,
+                              [selectedEvent.id]: e.target.value,
+                            }))
+                          }
+                          title={familyLocked ? '同一 spec_hash 绑定假设族后不可修改' : '输入假设族标识（用于两级 Simes + BH-FDR 分组）'}
+                          className="h-7 w-28 rounded-md border bg-background px-2 font-mono text-[11px] text-foreground outline-none focus:border-neutral-500 disabled:bg-neutral-100 disabled:text-muted-foreground"
+                        />
+                      </label>
+
                       <button
                         type="button"
                         onClick={handleRunBacktest}
@@ -564,6 +671,26 @@ export function EventsPage() {
                       >
                         <Play className="h-3 w-3" aria-hidden="true" />
                         <span>{backtestMutation.isPending ? '回测中…' : '运行回测'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleRunTrial('explore')}
+                        disabled={anyActionPending}
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 text-xs font-medium text-sky-950 hover:bg-sky-100 disabled:opacity-50"
+                      >
+                        <FlaskConical className="h-3 w-3" aria-hidden="true" />
+                        <span>{trialMutation.isPending ? '计算中…' : '探索试验'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleRunTrial('promote_check')}
+                        disabled={anyActionPending}
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-950 hover:bg-emerald-100 disabled:opacity-50"
+                      >
+                        <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                        <span>{trialMutation.isPending ? '检验中…' : '晋升检验'}</span>
                       </button>
 
                       {selectedEvent.status === 'published' ? (
@@ -620,11 +747,162 @@ export function EventsPage() {
                 {activeTab === 'scorecard' && (
                   <EventScorecard
                     report={selectedReport}
+                    latestTrial={selectedEvent.latest_trial}
+                    protocolVersion={selectedEvent.protocol_version}
+                    fdrWarning={selectedEvent.fdr_warning}
                     driftedRefs={publishReadiness.driftedRefs}
                     latestVersionByKey={latestVersionByKey}
                     onRunBacktest={handleRunBacktest}
+                    onRunExplore={() => void handleRunTrial('explore')}
+                    onRunPromote={() => void handleRunTrial('promote_check')}
                     backtestPending={backtestMutation.isPending}
+                    trialPending={trialMutation.isPending}
                   />
+                )}
+
+                {activeTab === 'trials' && (
+                  <section aria-label="试验账本" className="flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3.5 py-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-foreground">
+                          只增不改试验账本（event_trials）
+                        </span>
+                        <span
+                          className={cn(
+                            'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                            trialsQuery.data?.chain_valid !== false
+                              ? 'bg-emerald-100 text-emerald-950'
+                              : 'bg-red-100 text-red-950',
+                          )}
+                        >
+                          {trialsQuery.data?.chain_valid !== false ? '哈希链完整' : '哈希链异常'}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                          假设族 M={trialsQuery.data?.fdr_m_families ?? 0} · 通过{' '}
+                          {trialsQuery.data?.fdr_passing_families ?? 0} · 封存 OOS 起点{' '}
+                          {trialsQuery.data?.oos_start ?? PROTOCOL_V2_FINAL_OOS_START}
+                        </span>
+                      </div>
+                    </div>
+
+                    {trialsQuery.data && !trialsQuery.data.chain_valid && (
+                      <div
+                        role="alert"
+                        className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs text-red-950"
+                      >
+                        <p className="font-medium">检测到试验账本哈希链异常，已阻断写入与挂出：</p>
+                        <ul className="mt-1 list-disc pl-4 text-[11px]">
+                          {trialsQuery.data.chain_errors.map((err) => (
+                            <li key={err}>{err}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {trialsQuery.data && trialsQuery.data.families.length > 0 && (
+                      <div className="overflow-x-auto rounded-lg border bg-background">
+                        <div className="border-b bg-neutral-50/80 px-3 py-1.5 text-xs font-medium text-foreground">
+                          假设族两级 Simes + BH-FDR 汇总
+                        </div>
+                        <table className="w-full text-xs tabular-nums">
+                          <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                            <tr>
+                              <th className="px-3 py-1.5 text-left font-normal">假设族</th>
+                              <th className="px-2 py-1.5 text-right font-normal">独立规格数</th>
+                              <th className="px-2 py-1.5 text-right font-normal">Simes p</th>
+                              <th className="px-2 py-1.5 text-right font-normal">BH q</th>
+                              <th className="px-2 py-1.5 text-center font-normal">族级 FDR</th>
+                              <th className="px-2 py-1.5 text-right font-normal">OOS 查看</th>
+                              <th className="px-3 py-1.5 text-left font-normal">已晋升哈希</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {trialsQuery.data.families.map((fam) => (
+                              <tr key={fam.hypothesis_family} className="border-b last:border-b-0">
+                                <td className="px-3 py-1.5 font-mono font-medium">{fam.hypothesis_family}</td>
+                                <td className="px-2 py-1.5 text-right">{fam.n_specs}</td>
+                                <td className="px-2 py-1.5 text-right">{fam.simes_p.toFixed(4)}</td>
+                                <td className="px-2 py-1.5 text-right">{fam.q_value.toFixed(4)}</td>
+                                <td className="px-2 py-1.5 text-center">
+                                  <span
+                                    className={cn(
+                                      'rounded px-1.5 py-0 text-[10px] font-medium',
+                                      fam.passed ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-900',
+                                    )}
+                                  >
+                                    {fam.passed ? 'PASS' : 'FAIL'}
+                                  </span>
+                                </td>
+                                <td className="px-2 py-1.5 text-right">
+                                  {fam.oos_peek_count}/3{fam.oos_contaminated ? ' ⚠' : ''}
+                                </td>
+                                <td className="px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
+                                  {fam.promoted_spec_hash ? fam.promoted_spec_hash.slice(0, 12) : '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    <div className="overflow-x-auto rounded-lg border bg-background">
+                      <div className="border-b bg-neutral-50/80 px-3 py-1.5 text-xs font-medium text-foreground">
+                        试验流水（只增不改，最新在前）
+                      </div>
+                      {allTrials.length === 0 ? (
+                        <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+                          尚无已记录的 Protocol v2 试验流水；点击上方「探索试验」即可写入账本。
+                        </p>
+                      ) : (
+                        <table className="w-full text-xs tabular-nums">
+                          <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                            <tr>
+                              <th className="px-3 py-1.5 text-left font-normal">#</th>
+                              <th className="px-2 py-1.5 text-left font-normal">模式</th>
+                              <th className="px-2 py-1.5 text-left font-normal">假设族</th>
+                              <th className="px-2 py-1.5 text-left font-normal">规格哈希</th>
+                              <th className="px-2 py-1.5 text-right font-normal">Dev 轮次</th>
+                              <th className="px-2 py-1.5 text-right font-normal">超额均值</th>
+                              <th className="px-2 py-1.5 text-right font-normal">置换 p</th>
+                              <th className="px-2 py-1.5 text-center font-normal">首记</th>
+                              <th className="px-2 py-1.5 text-left font-normal">结论</th>
+                              <th className="px-3 py-1.5 text-right font-normal">时间</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {allTrials.map((t) => {
+                              const vm = TRIAL_VERDICT_META[(t.verdict as TrialVerdict) ?? 'error'] ?? TRIAL_VERDICT_META.error
+                              return (
+                                <tr key={t.id} className="border-b last:border-b-0">
+                                  <td className="px-3 py-1.5 font-mono">{t.id}</td>
+                                  <td className="px-2 py-1.5 font-mono text-[11px]">{t.mode}</td>
+                                  <td className="px-2 py-1.5 font-mono">{t.hypothesis_family}</td>
+                                  <td className="px-2 py-1.5 font-mono text-[11px] text-muted-foreground">
+                                    {t.spec_hash.slice(0, 12)}
+                                  </td>
+                                  <td className="px-2 py-1.5 text-right">{t.n_episodes_dev ?? '—'}</td>
+                                  <td className="px-2 py-1.5 text-right">{fmtSignedPp(t.stat_obs)}</td>
+                                  <td className="px-2 py-1.5 text-right">
+                                    {t.p_value != null ? t.p_value.toFixed(4) : '—'}
+                                  </td>
+                                  <td className="px-2 py-1.5 text-center">{t.is_first_for_hash ? '是' : '否'}</td>
+                                  <td className="px-2 py-1.5">
+                                    <span className={cn('rounded px-1.5 py-0 text-[10px] font-medium', vm.chip)}>
+                                      {t.verdict}
+                                    </span>
+                                  </td>
+                                  <td className="px-3 py-1.5 text-right text-muted-foreground">
+                                    {formatShortTimestamp(t.created_at)}
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  </section>
                 )}
 
                 {activeTab === 'definition' && (

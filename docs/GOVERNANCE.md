@@ -133,11 +133,12 @@
 | Slice ID | 分支名 | Tier | 核心交付与模块范围 | 前置依赖 | 审计与放行门控 | 状态 |
 | --- | --- | :---: | --- | --- | --- | --- |
 | **v2.7.0** | `feat/v2-7-tb-cli-contract` | **T1** | Producer 侧 `tb` CLI 稳定契约（16 命令 `tb.<cmd>/1` + `stable`/`experimental` 分级 + 46 套 `{code, label}` 枚举 + 离线 `tb schema` + golden fixtures + `CONTRACT_CHANGELOG.md`）+ 方案 A2 干净公仓根基线与零 Bypass `main` Ruleset | `v2.6.0` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行** | **已发布 `v2.7.0`** |
-| **v2.7-prd** | `docs/v2-7-prd-three-loops` | **T3（PRD 人工审批）** | 升级 `docs/PRD.md` 至 v2.7（明确开源引擎、单一运行库与 3 条 7×24 闭环隔离边界、动量榜冻结瘦身、UI 减法纪律）并同步 `docs/GOVERNANCE.md` 归档基线与零 Bypass PR 合入流 | `v2.7.0` | `make check` + 4 项 CI 全绿 + 人工审阅合入 | **进行中** |
-| **v2.7-p1a** | `feat/v2-7-p1a-overview-fact-header` | **T1** | 总览 3 行纯事实抬头：`domain/risk` 升级独立轮次 + 相对无条件基准超额（T1），前端移除指令型 `保持保守` 与冲突混色标签（T2） | `v2.7-prd` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + **T1 人工放行** | 待开发 |
-| **v2.7-p1b** | `feat/v2-7-p1b-momentum-strip` | **T2** | 动量榜冻结与瘦身：重构为 ≤6 列周度新进/回调候选发现器，v5 专家参数全部下沉 `tb` CLI（`experimental`） | `v2.7-p1a` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + PR CI 全绿 | 待开发 |
-| **v2.7-p1c** | `feat/v2-7-p1c-valuation-inbox` | **T2** | 估值研究台瘦身为按需关注优先级排序的「研究收件箱」（3 条论点 + 目标价轨道 + 触发器 + 版本差异，原始财务与计算器入抽屉） | `v2.7-p1b` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + PR CI 全绿 | 待开发 |
-| **v2.7-p2** | `feat/v2-7-p2-events-quant-v2` | **T1** | `domain/events.py` 专业量化回测协议 v2（独立轮次、≥5,000 次安慰剂置换、Purge/Embargo Walk-Forward + 封存最终 OOS、全局 BH-FDR、危机剔除与参数平台校验）+ 不可篡改 `event_trials` 账本与 `POST /api/events/trials` | `v2.7-p1c` | `make check` + `verify-smoke` + 异构 Gemini 盲审 + **T1 人工放行** | 待开发 |
+| **v2.7-prd** | `docs/v2-7-prd-three-loops` | **T3（PRD 人工审批）** | 升级 `docs/PRD.md` 至 v2.7（明确开源引擎、单一运行库与 3 条 7×24 闭环隔离边界、动量榜冻结瘦身、UI 减法纪律）并同步 `docs/GOVERNANCE.md` 归档基线与零 Bypass PR 合入流 | `v2.7.0` | `make check` + 4 项 CI 全绿 + 人工审阅合入 | **已合入 `main`** |
+| **v2.7-p1a** | `feat/v2-7-p1a-overview-fact-header` | **T1** | 总览 3 行纯事实抬头：`domain/risk` 升级独立轮次 + 相对无条件基准超额（T1），前端移除指令型 `保持保守` 与冲突混色标签（T2） | `v2.7-prd` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + **T1 人工放行** | **已合入 `main`** |
+| **v2.7-p1b** | `feat/v2-7-p1b-momentum-strip` | **T2** | 动量榜冻结与瘦身：重构为 ≤6 列周度新进/回调候选发现器，v5 专家参数全部下沉 `tb` CLI（`experimental`） | `v2.7-p1a` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + PR CI 全绿 | **已合入 `main`** |
+| **v2.7-p1c** | `feat/v2-7-p1c-valuation-inbox` | **T2** | 估值研究台瘦身为按需关注优先级排序的「研究收件箱」（3 条论点 + 目标价轨道 + 触发器 + 版本差异，原始财务与计算器入抽屉） | `v2.7-p1b` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini 盲审 + PR CI 全绿 | **已合入 `main`** |
+| **v2.7-p2a** | `feat/v2-7-p2a-events-quant-core` | **T1** | 纯域 `domain/events_validation.py` + `domain/events.py` 专业量化验证协议 v2（聚类独立轮次、状态格子增量基线、5,000–20,000 次 Stars-and-Bars 置换、3 折清洗滚动、留一事件/危机剔除、`±20%` 参数高原、两级 Simes+BH+BB FDR 与封存 OOS）+ 只读 CLI `< 2022-12-01` 防预言机截断 | `v2.7-p1c` | `make check` + `verify-smoke` + 异构 Gemini + 跨家族盲审 + **T1 人工放行** | **已合入 `main`** |
+| **v2.7-p2b** | `feat/v2-7-p2b-events-trials-ledger` | **T1** | Migration #18 只增不改 `event_trials` 账本（SQLite 触发器 + SHA-256 哈希链 + 假设族不可变）、`POST/GET /api/events/trials`、`EVENTS_VERSION = "v2.0"`、`/backtest` `< 2022-12-01` 截断、`/publish` 强制匹配 `v2.0` `promotable` 账本（历史 `v1.1` 总览只读保留）、OpenAPI 同步与 `/events` Protocol v2 记分卡及试验账本 UI | `v2.7-p2a` | `make check` + `verify-smoke` + 浏览器验收 + 异构 Gemini + 跨家族盲审 + **T1 人工放行** | **进行中** |
 
 ---
 

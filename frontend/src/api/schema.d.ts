@@ -296,6 +296,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/events/trials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Event Trials Endpoint */
+        get: operations["listEventTrials"];
+        put?: never;
+        /** Run Event Trial Endpoint */
+        post: operations["runEventTrial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events/{event_id}/backtest": {
         parameters: {
             query?: never;
@@ -305,7 +323,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Backtest Event Endpoint */
+        /**
+         * Backtest Event Endpoint
+         * @description Dev-only (`< FINAL_OOS_START`) descriptive backtest (no placebo, no OOS, no ledger write).
+         */
         post: operations["backtestEvent"];
         delete?: never;
         options?: never;
@@ -322,7 +343,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish Event Endpoint */
+        /**
+         * Publish Event Endpoint
+         * @description Publish to Overview ONLY if a matching Protocol v2.0 `promotable` ledger row exists.
+         */
         post: operations["publishEvent"];
         delete?: never;
         options?: never;
@@ -1239,6 +1263,171 @@ export interface components {
             } | null;
             /** Updated At */
             updated_at: string;
+            /** Spec Hash */
+            spec_hash?: string | null;
+            /** Protocol Version */
+            protocol_version?: string | null;
+            /** Hypothesis Family */
+            hypothesis_family?: string | null;
+            /** Promotable Trial Id */
+            promotable_trial_id?: number | null;
+            latest_trial?: components["schemas"]["EventTrialModel"] | null;
+            /** Fdr Warning */
+            fdr_warning?: string | null;
+        };
+        /**
+         * EventTrialCreateRequest
+         * @description Server-computed trial request. Any client-supplied stats/p_value are ignored.
+         */
+        EventTrialCreateRequest: {
+            spec?: components["schemas"]["EventCreateRequest"] | null;
+            /** Event Id */
+            event_id?: number | null;
+            /** Hypothesis Family */
+            hypothesis_family: string;
+            /**
+             * Mode
+             * @default explore
+             * @enum {string}
+             */
+            mode: "explore" | "promote_check";
+            /**
+             * Actor
+             * @default human
+             * @enum {string}
+             */
+            actor: "human" | "agent";
+            /** Actor Id */
+            actor_id?: string | null;
+        };
+        /** EventTrialFamilySummary */
+        EventTrialFamilySummary: {
+            /** Hypothesis Family */
+            hypothesis_family: string;
+            /** N Specs */
+            n_specs: number;
+            /** Simes P */
+            simes_p: number;
+            /** Rank */
+            rank: number;
+            /** Bh Threshold */
+            bh_threshold: number;
+            /** Q Value */
+            q_value: number;
+            /** Passed */
+            passed: boolean;
+            /** Oos Peek Count */
+            oos_peek_count: number;
+            /** Oos Contaminated */
+            oos_contaminated: boolean;
+            /** Promoted Spec Hash */
+            promoted_spec_hash?: string | null;
+        };
+        /** EventTrialModel */
+        EventTrialModel: {
+            /** Id */
+            id: number;
+            /** Created At */
+            created_at: string;
+            /** Events Version */
+            events_version: string;
+            /** Spec Hash */
+            spec_hash: string;
+            /** Hypothesis Family */
+            hypothesis_family: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "explore" | "promote_check";
+            /**
+             * Actor
+             * @enum {string}
+             */
+            actor: "human" | "agent";
+            /** Actor Id */
+            actor_id?: string | null;
+            /** Event Id */
+            event_id?: number | null;
+            /** Data Fingerprint */
+            data_fingerprint: string;
+            /** Dev Start */
+            dev_start?: string | null;
+            /** Dev End */
+            dev_end?: string | null;
+            /** Oos Start */
+            oos_start: string;
+            /** Oos End */
+            oos_end?: string | null;
+            /** Primary Horizon */
+            primary_horizon: number;
+            /** Direction */
+            direction: number;
+            /** N Episodes Dev */
+            n_episodes_dev?: number | null;
+            /** N Episodes Oos */
+            n_episodes_oos?: number | null;
+            /** Stat Obs */
+            stat_obs?: number | null;
+            /** P Value */
+            p_value?: number | null;
+            /** N Perm */
+            n_perm?: number | null;
+            /** Perm Seed */
+            perm_seed?: string | null;
+            /** Is First For Hash */
+            is_first_for_hash: boolean;
+            /** Fdr M */
+            fdr_m?: number | null;
+            /** Fdr Threshold */
+            fdr_threshold?: number | null;
+            /** Fdr Pass */
+            fdr_pass?: boolean | null;
+            /** Dev Pass */
+            dev_pass?: boolean | null;
+            /** Oos Pass */
+            oos_pass?: boolean | null;
+            /** Oos Peek Count */
+            oos_peek_count: number;
+            /** Verdict */
+            verdict: string;
+            /** Report */
+            report: {
+                [key: string]: unknown;
+            };
+            /** Prev Row Hash */
+            prev_row_hash?: string | null;
+            /** Row Hash */
+            row_hash: string;
+        };
+        /** EventTrialResponse */
+        EventTrialResponse: {
+            trial: components["schemas"]["EventTrialModel"];
+            event?: components["schemas"]["EventRecordModel"] | null;
+            /** Fdr M Families */
+            fdr_m_families: number;
+            /** Fdr Passing Families */
+            fdr_passing_families: number;
+            current_family_fdr?: components["schemas"]["EventTrialFamilySummary"] | null;
+        };
+        /** EventTrialsListResponse */
+        EventTrialsListResponse: {
+            /** Events Version */
+            events_version: string;
+            /** Oos Start */
+            oos_start: string;
+            /** Chain Valid */
+            chain_valid: boolean;
+            /** Chain Errors */
+            chain_errors: string[];
+            /** Fdr M Families */
+            fdr_m_families: number;
+            /** Fdr Passing Families */
+            fdr_passing_families: number;
+            /** Families */
+            families: components["schemas"]["EventTrialFamilySummary"][];
+            /** Trials */
+            trials: components["schemas"]["EventTrialModel"][];
         };
         /** EventsListResponse */
         EventsListResponse: {
@@ -4077,6 +4266,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventRecordModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listEventTrials: {
+        parameters: {
+            query?: {
+                spec_hash?: string | null;
+                hypothesis_family?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventTrialsListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runEventTrial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventTrialCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventTrialResponse"];
                 };
             };
             /** @description Validation Error */

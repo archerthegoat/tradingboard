@@ -9,16 +9,17 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.data import fred as fred_data
 from app.data import store
 from app.deps import Conn, Now, ReadConn
 from app.domain import events as ev
+from app.domain import events_validation as ev_val
 from app.domain import market as market_domain
 from app.domain import risk
 from app.domain.bars import Bar
@@ -141,6 +142,66 @@ class EventCreateRequest(BaseModel):
     invalidation_conditions: list[str] = Field(default_factory=list)
 
 
+class EventTrialModel(BaseModel):
+    id: int
+    created_at: str
+    events_version: str
+    spec_hash: str
+    hypothesis_family: str
+    mode: Literal["explore", "promote_check"]
+    actor: Literal["human", "agent"]
+    actor_id: str | None = None
+    event_id: int | None = None
+    data_fingerprint: str
+    dev_start: str | None = None
+    dev_end: str | None = None
+    oos_start: str
+    oos_end: str | None = None
+    primary_horizon: int
+    direction: int
+    n_episodes_dev: int | None = None
+    n_episodes_oos: int | None = None
+    stat_obs: float | None = None
+    p_value: float | None = None
+    n_perm: int | None = None
+    perm_seed: str | None = None
+    is_first_for_hash: bool
+    fdr_m: int | None = None
+    fdr_threshold: float | None = None
+    fdr_pass: bool | None = None
+    dev_pass: bool | None = None
+    oos_pass: bool | None = None
+    oos_peek_count: int
+    verdict: str
+    report: dict[str, Any]
+    prev_row_hash: str | None = None
+    row_hash: str
+
+
+class EventTrialFamilySummary(BaseModel):
+    hypothesis_family: str
+    n_specs: int
+    simes_p: float
+    rank: int
+    bh_threshold: float
+    q_value: float
+    passed: bool
+    oos_peek_count: int
+    oos_contaminated: bool
+    promoted_spec_hash: str | None = None
+
+
+class EventTrialCreateRequest(BaseModel):
+    """Server-computed trial request. Any client-supplied stats/p_value are ignored."""
+
+    spec: EventCreateRequest | None = None
+    event_id: int | None = None
+    hypothesis_family: str
+    mode: Literal["explore", "promote_check"] = "explore"
+    actor: Literal["human", "agent"] = "human"
+    actor_id: str | None = None
+
+
 class EventRecordModel(BaseModel):
     id: int
     key: str
@@ -149,6 +210,12 @@ class EventRecordModel(BaseModel):
     definition: dict[str, Any]
     report: dict[str, Any] | None
     updated_at: str
+    spec_hash: str | None = None
+    protocol_version: str | None = None
+    hypothesis_family: str | None = None
+    promotable_trial_id: int | None = None
+    latest_trial: EventTrialModel | None = None
+    fdr_warning: str | None = None
 
 
 class EventsListResponse(BaseModel):
@@ -160,6 +227,25 @@ class EventsListResponse(BaseModel):
 class EventBacktestResponse(BaseModel):
     event: EventRecordModel
     report: dict[str, Any]
+
+
+class EventTrialResponse(BaseModel):
+    trial: EventTrialModel
+    event: EventRecordModel | None = None
+    fdr_m_families: int
+    fdr_passing_families: int
+    current_family_fdr: EventTrialFamilySummary | None = None
+
+
+class EventTrialsListResponse(BaseModel):
+    events_version: str
+    oos_start: str
+    chain_valid: bool
+    chain_errors: list[str]
+    fdr_m_families: int
+    fdr_passing_families: int
+    families: list[EventTrialFamilySummary]
+    trials: list[EventTrialModel]
 
 
 class EventPrompt(BaseModel):
@@ -411,15 +497,228 @@ def load_event_inputs(
     )
 
 
-def _row_to_model(row: sqlite3.Row) -> EventRecordModel:
+def _trial_row_to_model(row: sqlite3.Row) -> EventTrialModel:
+    return EventTrialModel(
+        id=int(row["id"]),
+        created_at=str(row["created_at"]),
+        events_version=str(row["events_version"]),
+        spec_hash=str(row["spec_hash"]),
+        hypothesis_family=str(row["hypothesis_family"]),
+        mode=row["mode"],
+        actor=row["actor"],
+        actor_id=str(row["actor_id"]) if row["actor_id"] is not None else None,
+        event_id=int(row["event_id"]) if row["event_id"] is not None else None,
+        data_fingerprint=str(row["data_fingerprint"]),
+        dev_start=str(row["dev_start"]) if row["dev_start"] is not None else None,
+        dev_end=str(row["dev_end"]) if row["dev_end"] is not None else None,
+        oos_start=str(row["oos_start"]),
+        oos_end=str(row["oos_end"]) if row["oos_end"] is not None else None,
+        primary_horizon=int(row["primary_horizon"]),
+        direction=int(row["direction"]),
+        n_episodes_dev=int(row["n_episodes_dev"]) if row["n_episodes_dev"] is not None else None,
+        n_episodes_oos=int(row["n_episodes_oos"]) if row["n_episodes_oos"] is not None else None,
+        stat_obs=float(row["stat_obs"]) if row["stat_obs"] is not None else None,
+        p_value=float(row["p_value"]) if row["p_value"] is not None else None,
+        n_perm=int(row["n_perm"]) if row["n_perm"] is not None else None,
+        perm_seed=str(row["perm_seed"]) if row["perm_seed"] is not None else None,
+        is_first_for_hash=bool(row["is_first_for_hash"]),
+        fdr_m=int(row["fdr_m"]) if row["fdr_m"] is not None else None,
+        fdr_threshold=float(row["fdr_threshold"]) if row["fdr_threshold"] is not None else None,
+        fdr_pass=bool(row["fdr_pass"]) if row["fdr_pass"] is not None else None,
+        dev_pass=bool(row["dev_pass"]) if row["dev_pass"] is not None else None,
+        oos_pass=bool(row["oos_pass"]) if row["oos_pass"] is not None else None,
+        oos_peek_count=int(row["oos_peek_count"]),
+        verdict=str(row["verdict"]),
+        report=json.loads(row["report_json"]),
+        prev_row_hash=str(row["prev_row_hash"]) if row["prev_row_hash"] is not None else None,
+        row_hash=str(row["row_hash"]),
+    )
+
+
+def _try_trial_row_to_model(row: sqlite3.Row) -> EventTrialModel | None:
+    """Safely deserialize and verify JSON-serializability without crashing read endpoints."""
+    try:
+        model = _trial_row_to_model(row)
+        if store.exceeds_json_depth(model.report):
+            return None
+        else:
+            pass
+        model.model_dump_json()
+        return model
+    except (ValueError, TypeError, RecursionError, json.JSONDecodeError, KeyError):
+        return None
+
+
+def _compute_current_fdr(
+    conn: sqlite3.Connection,
+) -> tuple[ev_val.SimesBHFdrResult, list[EventTrialFamilySummary]]:
+    rows = store.list_fdr_registered_trials(conn)
+    fdr_inputs = [
+        ev_val.FdrTrialInput(
+            spec_hash=str(r["spec_hash"]),
+            hypothesis_family=str(r["hypothesis_family"]),
+            p_value=float(r["p_value"]),
+            is_first_for_hash=bool(r["is_first_for_hash"]),
+        )
+        for r in rows
+    ]
+    table = ev_val.evaluate_simes_bh_fdr(fdr_inputs, alpha=ev_val.FDR_ALPHA)
+    summaries: list[EventTrialFamilySummary] = []
+    for fam_res in sorted(
+        table.families.values(), key=lambda item: (item.rank, item.hypothesis_family)
+    ):
+        peeks = store.get_family_oos_peek_count(conn, fam_res.hypothesis_family)
+        promoted_hash = store.get_promoted_spec_in_family(
+            conn, fam_res.hypothesis_family, events_version=ev.EVENTS_VERSION
+        )
+        summaries.append(
+            EventTrialFamilySummary(
+                hypothesis_family=fam_res.hypothesis_family,
+                n_specs=fam_res.n_specs,
+                simes_p=round(fam_res.simes_p, 6),
+                rank=fam_res.rank,
+                bh_threshold=round(fam_res.bh_threshold, 6),
+                q_value=round(fam_res.q_value, 6),
+                passed=fam_res.passed,
+                oos_peek_count=peeks,
+                oos_contaminated=peeks > ev_val.MAX_OOS_PEEKS_UNCONTAMINATED,
+                promoted_spec_hash=promoted_hash,
+            )
+        )
+    return table, summaries
+
+
+def _safe_current_fdr(
+    conn: sqlite3.Connection,
+    *,
+    chain_ok: bool,
+) -> tuple[ev_val.SimesBHFdrResult, list[EventTrialFamilySummary]]:
+    """Compute live FDR table only when chain is intact; fail gracefully on corrupted read."""
+    empty = ev_val.SimesBHFdrResult(
+        alpha=ev_val.FDR_ALPHA, m_families=0, passing_families=0, families={}, specs={}
+    )
+    if not chain_ok:
+        return empty, []
+    else:
+        pass
+    try:
+        return _compute_current_fdr(conn)
+    except ValueError:
+        return empty, []
+
+
+def _dev_cutoff_date() -> str:
+    return (date.fromisoformat(ev.FINAL_OOS_START) - timedelta(days=1)).isoformat()
+
+
+def _is_published_legacy_v11(row: sqlite3.Row) -> bool:
+    if str(row["status"]) != "published":
+        return False
+    else:
+        pass
+    raw_report = row["report"]
+    if not raw_report:
+        return False
+    else:
+        pass
+    try:
+        report = json.loads(raw_report)
+    except json.JSONDecodeError:
+        return False
+    return (
+        isinstance(report, dict)
+        and report.get("events_version") == "v1.1"
+        and _gate_is_valid(report)
+    )
+
+
+def _row_to_model(
+    row: sqlite3.Row,
+    *,
+    conn: sqlite3.Connection | None = None,
+    latest_specs: Mapping[str, ev.EventSpec] | None = None,
+    fdr_table: ev_val.SimesBHFdrResult | None = None,
+    chain_ok: bool = True,
+) -> EventRecordModel:
+    definition = json.loads(row["definition"])
+    report = json.loads(row["report"]) if row["report"] else None
+    spec_hash: str | None = None
+    protocol_version: str | None = None
+    hypothesis_family: str | None = None
+    promotable_trial_id: int | None = None
+    latest_trial_model: EventTrialModel | None = None
+    fdr_warning: str | None = None
+
+    if conn is not None:
+        refs = latest_specs if latest_specs is not None else _latest_specs_and_versions(conn)[0]
+        try:
+            parsed_spec = ev.spec_from_dict(definition)
+            spec_hash = ev.compute_spec_hash(parsed_spec, referenced_events=refs)
+        except ValueError:
+            spec_hash = None
+
+        if spec_hash is not None:
+            latest_row = store.get_latest_trial_for_hash(conn, spec_hash)
+            if latest_row is not None:
+                latest_trial_model = _try_trial_row_to_model(latest_row)
+                if latest_trial_model is not None:
+                    hypothesis_family = latest_trial_model.hypothesis_family
+                else:
+                    pass
+            else:
+                pass
+            prom_row = (
+                store.find_promotable_trial(
+                    conn, spec_hash=spec_hash, events_version=ev.EVENTS_VERSION
+                )
+                if chain_ok
+                else None
+            )
+            if prom_row is not None:
+                promotable_trial_id = int(prom_row["id"])
+                hypothesis_family = str(prom_row["hypothesis_family"])
+                if fdr_table is not None:
+                    spec_fdr = fdr_table.specs.get(spec_hash)
+                    if spec_fdr is not None and not spec_fdr.passed:
+                        fdr_warning = (
+                            f"当前全账本共 {fdr_table.m_families} 个假设族，"
+                            f"按最新 BH/BB 门槛（族内选择性 α={spec_fdr.within_family_alpha:.4f}）"
+                            f"该规格当前不再通过 FDR（晋升时已冻结通过，仅供参考预警）"
+                        )
+                    else:
+                        pass
+                else:
+                    pass
+            else:
+                pass
+        else:
+            pass
+    else:
+        pass
+
+    if promotable_trial_id is not None:
+        protocol_version = ev.EVENTS_VERSION
+    elif isinstance(report, dict) and isinstance(report.get("events_version"), str):
+        protocol_version = str(report["events_version"])
+    elif latest_trial_model is not None:
+        protocol_version = latest_trial_model.events_version
+    else:
+        protocol_version = None
+
     return EventRecordModel(
         id=int(row["id"]),
         key=str(row["key"]),
         version=int(row["version"]),
         status=row["status"],
-        definition=json.loads(row["definition"]),
-        report=json.loads(row["report"]) if row["report"] else None,
+        definition=definition,
+        report=report,
         updated_at=str(row["updated_at"]),
+        spec_hash=spec_hash,
+        protocol_version=protocol_version,
+        hypothesis_family=hypothesis_family,
+        promotable_trial_id=promotable_trial_id,
+        latest_trial=latest_trial_model,
+        fdr_warning=fdr_warning,
     )
 
 
@@ -629,15 +928,12 @@ def evaluate_published_prompts(conn: sqlite3.Connection, as_of: str | None) -> l
         pass
 
     series_keys, state_keys = catalog_keys()
-    _, latest_versions, by_kv = _latest_specs_and_versions(conn)
+    latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
+    chain_ok, _ = store.verify_event_trial_chain(conn)
     parsed: list[tuple[sqlite3.Row, ev.EventSpec, dict[str, Any], dict[str, ev.EventSpec]]] = []
     needed: set[str] = set()
     for row in published_rows:
         report = json.loads(row["report"]) if row["report"] else None
-        if not _gate_is_valid(report):
-            continue
-        else:
-            pass
         try:
             spec = ev.validate_spec(
                 ev.spec_from_dict(json.loads(row["definition"])),
@@ -647,12 +943,45 @@ def evaluate_published_prompts(conn: sqlite3.Connection, as_of: str | None) -> l
             )
         except ValueError:
             continue
-        refs_ok, pinned_specs, _ = _check_pinned_refs(spec, report, latest_versions, by_kv)
+
+        refs_ok, pinned_specs, _ = _check_pinned_refs(
+            spec, report if isinstance(report, dict) else {}, latest_versions, by_kv
+        )
         if not refs_ok:
             continue
         else:
             pass
-        parsed.append((row, spec, report, pinned_specs))
+
+        # Allow newly published Protocol v2.0 events backed by a matching `promotable` ledger row,
+        # while preserving already-published legacy v1.1 events read-only on Overview.
+        is_legacy_v11 = (
+            isinstance(report, dict)
+            and report.get("events_version") == "v1.1"
+            and _gate_is_valid(report)
+        )
+        v2_ok = False
+        if chain_ok:
+            try:
+                cur_hash = ev.compute_spec_hash(
+                    spec, referenced_events=pinned_specs if pinned_specs else latest_specs
+                )
+                v2_ok = (
+                    store.find_promotable_trial(
+                        conn, spec_hash=cur_hash, events_version=ev.EVENTS_VERSION
+                    )
+                    is not None
+                )
+            except ValueError:
+                v2_ok = False
+        else:
+            pass
+
+        if not v2_ok and not is_legacy_v11:
+            continue
+        else:
+            pass
+
+        parsed.append((row, spec, report if isinstance(report, dict) else {}, pinned_specs))
         needed.update(_collect_needed_readings(spec, pinned_specs))
 
     if not parsed:
@@ -787,12 +1116,72 @@ def _now_iso(now: datetime) -> str:
     return now.isoformat(timespec="seconds")
 
 
+def _build_dev_descriptive_report(
+    spec: ev.EventSpec,
+    *,
+    inputs: EventInputs,
+    series_keys: frozenset[str],
+    refs: Mapping[str, ev.EventSpec],
+    latest_versions: Mapping[str, int],
+    protocol_v2_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build Dev-only (`< FINAL_OOS_START`) descriptive report dict for `events.report`."""
+    dev_cutoff = _dev_cutoff_date()
+    report = ev.backtest_event(
+        spec,
+        benchmark_prices=inputs.benchmark_spx,
+        series=inputs.series,
+        states=inputs.states,
+        cadences=inputs.cadences,
+        avail_rules=inputs.avail_rules,
+        eligible_series=series_keys,
+        state_members=inputs.state_members,
+        referenced_events=refs,
+        as_of=dev_cutoff,
+    )
+    report_dict = ev.report_to_dict(report)
+    if protocol_v2_override is not None:
+        report_dict["protocol_v2"] = protocol_v2_override
+        report_dict["spec_hash"] = protocol_v2_override["spec_hash"]
+    else:
+        v2_desc = ev.validate_event_v2(
+            spec,
+            benchmark_prices=inputs.benchmark_spx,
+            series=inputs.series,
+            states=inputs.states,
+            cadences=inputs.cadences,
+            avail_rules=inputs.avail_rules,
+            eligible_series=series_keys,
+            state_members=inputs.state_members,
+            referenced_events=refs,
+            mode="descriptive",
+            oos_start=ev.FINAL_OOS_START,
+            as_of=dev_cutoff,
+        )
+        report_dict["protocol_v2"] = ev.validation_v2_to_dict(v2_desc)
+        report_dict["spec_hash"] = v2_desc.spec_hash
+    report_dict["referenced_event_versions"] = _transitive_ref_versions(spec, refs, latest_versions)
+    return report_dict
+
+
 @router.get("/api/events", operation_id="listEvents")
 def list_events_endpoint(conn: ReadConn) -> EventsListResponse:
+    latest_specs, _, _ = _latest_specs_and_versions(conn)
+    chain_ok, _ = store.verify_event_trial_chain(conn)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
     return EventsListResponse(
         events_version=ev.EVENTS_VERSION,
         catalog=catalog_items(),
-        events=[_row_to_model(row) for row in store.list_events(conn)],
+        events=[
+            _row_to_model(
+                row,
+                conn=conn,
+                latest_specs=latest_specs,
+                fdr_table=fdr_table,
+                chain_ok=chain_ok,
+            )
+            for row in store.list_events(conn)
+        ],
     )
 
 
@@ -832,11 +1221,329 @@ def create_event_endpoint(body: EventCreateRequest, conn: Conn, now: Now) -> Eve
     store.bump_generation(conn)
     conn.commit()
     memo.invalidate(conn, "market")
-    return _row_to_model(row)
+    latest_specs, _, _ = _latest_specs_and_versions(conn)
+    chain_ok, _ = store.verify_event_trial_chain(conn)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    return _row_to_model(
+        row, conn=conn, latest_specs=latest_specs, fdr_table=fdr_table, chain_ok=chain_ok
+    )
+
+
+@router.get("/api/events/trials", operation_id="listEventTrials")
+def list_event_trials_endpoint(
+    conn: ReadConn,
+    spec_hash: str | None = Query(default=None),
+    hypothesis_family: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> EventTrialsListResponse:
+    chain_valid, chain_errors = store.verify_event_trial_chain(conn)
+    fdr_table, families = _safe_current_fdr(conn, chain_ok=chain_valid)
+    rows = store.list_event_trials(
+        conn,
+        spec_hash=spec_hash.strip() if spec_hash and spec_hash.strip() else None,
+        hypothesis_family=(
+            hypothesis_family.strip() if hypothesis_family and hypothesis_family.strip() else None
+        ),
+        limit=limit,
+    )
+    parsed_trials: list[EventTrialModel] = []
+    for r in rows:
+        model = _try_trial_row_to_model(r)
+        if model is not None:
+            parsed_trials.append(model)
+        else:
+            pass
+    return EventTrialsListResponse(
+        events_version=ev.EVENTS_VERSION,
+        oos_start=ev.FINAL_OOS_START,
+        chain_valid=chain_valid,
+        chain_errors=chain_errors,
+        fdr_m_families=fdr_table.m_families,
+        fdr_passing_families=fdr_table.passing_families,
+        families=families,
+        trials=parsed_trials,
+    )
+
+
+@router.post("/api/events/trials", operation_id="runEventTrial")
+def run_event_trial_endpoint(
+    body: EventTrialCreateRequest, conn: Conn, now: Now
+) -> EventTrialResponse:
+    fam = body.hypothesis_family.strip()
+    if not fam:
+        raise HTTPException(status_code=422, detail="hypothesis_family 不能为空")
+    else:
+        pass
+    if body.spec is None and body.event_id is None:
+        raise HTTPException(status_code=422, detail="必须提供 spec 或 event_id 之一")
+    else:
+        pass
+
+    series_keys, state_keys = catalog_keys()
+    refs, latest_versions, _ = _latest_specs_and_versions(conn)
+    known_keys = frozenset(refs.keys())
+
+    event_row: sqlite3.Row | None = None
+    if body.event_id is not None:
+        event_row = store.get_event(conn, body.event_id)
+        if event_row is None:
+            raise HTTPException(status_code=404, detail=f"事件 #{body.event_id} 不存在")
+        else:
+            pass
+    else:
+        pass
+
+    try:
+        if body.spec is not None:
+            raw_spec = ev.spec_from_dict(body.spec.model_dump())
+            validated = ev.validate_spec(
+                raw_spec,
+                available_series=series_keys,
+                eligible_series=series_keys,
+                available_states=state_keys,
+                known_event_keys=known_keys,
+            )
+            if event_row is not None:
+                stored_spec = ev.validate_spec(
+                    ev.spec_from_dict(json.loads(event_row["definition"])),
+                    available_series=series_keys,
+                    eligible_series=series_keys,
+                    available_states=state_keys,
+                    known_event_keys=known_keys,
+                )
+                if ev.compute_spec_hash(validated, referenced_events=refs) != ev.compute_spec_hash(
+                    stored_spec, referenced_events=refs
+                ):
+                    raise ValueError("传入 spec 与 event_id 对应已存事件规格哈希不一致")
+                else:
+                    pass
+            else:
+                pass
+        else:
+            assert event_row is not None
+            validated = ev.validate_spec(
+                ev.spec_from_dict(json.loads(event_row["definition"])),
+                available_series=series_keys,
+                eligible_series=series_keys,
+                available_states=state_keys,
+                known_event_keys=known_keys,
+            )
+        spec_hash = ev.compute_spec_hash(validated, referenced_events=refs)
+        needed = _collect_needed_readings(validated, refs)
+        inputs = load_event_inputs(conn, needed_readings=needed)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # Execute server-side Protocol v2 computation + append-only ledger insert atomically inside
+    # one `BEGIN IMMEDIATE` transaction so concurrent calls cannot race on FDR/peek/chain state.
+    if conn.in_transaction:
+        conn.commit()
+    else:
+        pass
+
+    ts = _now_iso(now)
+    updated_event_row: sqlite3.Row | None = None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+
+        chain_ok, chain_errs = store.verify_event_trial_chain(conn)
+        if not chain_ok:
+            raise HTTPException(
+                status_code=409,
+                detail=f"试验账本哈希链异常，拒绝写入：{'；'.join(chain_errs[:3])}",
+            )
+        else:
+            pass
+
+        existing_fam = store.get_spec_hash_family(conn, spec_hash)
+        if existing_fam is not None and existing_fam != fam:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"spec_hash {spec_hash[:12]} 已绑定假设族「{existing_fam}」，"
+                    f"按 Protocol v2 禁止变更为「{fam}」"
+                ),
+            )
+        else:
+            pass
+
+        if body.mode == "promote_check":
+            promoted_hash = store.get_promoted_spec_in_family(
+                conn, fam, events_version=ev.EVENTS_VERSION
+            )
+            if promoted_hash is not None and promoted_hash != spec_hash:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"假设族「{fam}」已存在晋升通过规格 {promoted_hash[:12]}，"
+                        "按 Protocol v2 每族最多晋升 1 个规格"
+                    ),
+                )
+            else:
+                pass
+        else:
+            pass
+
+        prior_rows = store.list_fdr_registered_trials(conn)
+        prior_fdr_trials = [
+            ev_val.FdrTrialInput(
+                spec_hash=str(r["spec_hash"]),
+                hypothesis_family=str(r["hypothesis_family"]),
+                p_value=float(r["p_value"]),
+                is_first_for_hash=bool(r["is_first_for_hash"]),
+            )
+            for r in prior_rows
+        ]
+        prior_peeks = store.get_family_oos_peek_count(conn, fam)
+        already_has_first = store.has_first_trial_for_hash(conn, spec_hash)
+
+        v2_report = ev.validate_event_v2(
+            validated,
+            benchmark_prices=inputs.benchmark_spx,
+            series=inputs.series,
+            states=inputs.states,
+            cadences=inputs.cadences,
+            avail_rules=inputs.avail_rules,
+            eligible_series=series_keys,
+            state_members=inputs.state_members,
+            referenced_events=refs,
+            mode=body.mode,
+            oos_start=ev.FINAL_OOS_START,
+            hypothesis_family=fam,
+            prior_fdr_trials=prior_fdr_trials,
+            oos_peek_count=prior_peeks + 1,
+        )
+        v2_dict = ev.validation_v2_to_dict(v2_report)
+        is_first_flag = 1 if (not already_has_first and v2_report.placebo is not None) else 0
+        logged_oos_peeks = (
+            prior_peeks + 1
+            if (body.mode == "promote_check" and v2_report.oos is not None)
+            else prior_peeks
+        )
+
+        fdr_threshold_val: float | None = None
+        if v2_report.spec_fdr is not None:
+            fdr_threshold_val = v2_report.spec_fdr.within_family_threshold
+        elif v2_report.fdr is not None:
+            fdr_threshold_val = v2_report.fdr.bh_threshold
+        else:
+            pass
+
+        trial_fields: dict[str, Any] = {
+            "created_at": ts,
+            "events_version": ev.EVENTS_VERSION,
+            "spec_hash": spec_hash,
+            "spec_json": json.dumps(ev.spec_to_dict(validated), ensure_ascii=False),
+            "hypothesis_family": fam,
+            "mode": body.mode,
+            "actor": body.actor,
+            "actor_id": body.actor_id.strip() if body.actor_id and body.actor_id.strip() else None,
+            "event_id": body.event_id,
+            "data_fingerprint": v2_report.data_fingerprint,
+            "dev_start": v2_report.dev_start,
+            "dev_end": v2_report.dev_end,
+            "oos_start": v2_report.oos_start,
+            "oos_end": v2_report.oos_end,
+            "primary_horizon": v2_report.primary_horizon,
+            "direction": v2_report.direction_sign,
+            "n_episodes_dev": v2_report.n_episodes_dev,
+            "n_episodes_oos": v2_report.oos.n_episodes if v2_report.oos is not None else None,
+            "stat_obs": v2_report.stat_obs,
+            "p_value": v2_report.placebo.p_value if v2_report.placebo is not None else None,
+            "n_perm": v2_report.placebo.n_perm if v2_report.placebo is not None else None,
+            "perm_seed": v2_report.placebo.perm_seed if v2_report.placebo is not None else None,
+            "is_first_for_hash": is_first_flag,
+            "fdr_m": v2_report.fdr_m_families,
+            "fdr_threshold": fdr_threshold_val,
+            "fdr_pass": (1 if v2_report.fdr_pass else 0)
+            if v2_report.fdr_pass is not None
+            else None,
+            "dev_pass": (1 if v2_report.dev_pass else 0)
+            if v2_report.dev_pass is not None
+            else None,
+            "oos_pass": (1 if v2_report.oos_pass else 0)
+            if v2_report.oos_pass is not None
+            else None,
+            "oos_peek_count": logged_oos_peeks,
+            "verdict": v2_report.verdict,
+            "report_json": json.dumps(v2_dict, ensure_ascii=False),
+        }
+        saved_trial = store.insert_event_trial(conn, fields=trial_fields)
+
+        if event_row is not None:
+            # Preserve already-published legacy v1.1 events read-only (keep their v1.1 report and
+            # Overview visibility intact) unless this trial promotes them cleanly to v2.0.
+            preserve_legacy_v11 = (
+                _is_published_legacy_v11(event_row) and v2_report.verdict != "promotable"
+            )
+            if preserve_legacy_v11:
+                updated_event_row = store.get_event(conn, int(event_row["id"]))
+            else:
+                desc_report = _build_dev_descriptive_report(
+                    validated,
+                    inputs=inputs,
+                    series_keys=series_keys,
+                    refs=refs,
+                    latest_versions=latest_versions,
+                    protocol_v2_override=v2_dict,
+                )
+                next_status = (
+                    "backtested" if event_row["status"] == "draft" else str(event_row["status"])
+                )
+                conn.execute(
+                    "UPDATE events SET status = ?, report = ?, updated_at = ? WHERE id = ?",
+                    (
+                        next_status,
+                        json.dumps(desc_report, ensure_ascii=False),
+                        ts,
+                        int(event_row["id"]),
+                    ),
+                )
+                updated_event_row = store.get_event(conn, int(event_row["id"]))
+        else:
+            pass
+
+        store.bump_generation(conn)
+        conn.commit()
+    except HTTPException:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
+    except sqlite3.IntegrityError as exc:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise HTTPException(status_code=409, detail=f"试验账本完整性约束拒收：{exc}") from exc
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
+
+    memo.invalidate(conn, "market")
+    fdr_table, families = _safe_current_fdr(conn, chain_ok=True)
+    fam_summary = next((f for f in families if f.hypothesis_family == fam), None)
+    event_model = (
+        _row_to_model(updated_event_row, conn=conn, latest_specs=refs, fdr_table=fdr_table)
+        if updated_event_row is not None
+        else None
+    )
+    return EventTrialResponse(
+        trial=_trial_row_to_model(saved_trial),
+        event=event_model,
+        fdr_m_families=fdr_table.m_families,
+        fdr_passing_families=fdr_table.passing_families,
+        current_family_fdr=fam_summary,
+    )
 
 
 @router.post("/api/events/{event_id}/backtest", operation_id="backtestEvent")
 def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktestResponse:
+    """Dev-only (`< FINAL_OOS_START`) descriptive backtest (no placebo, no OOS, no ledger write)."""
     row = store.get_event(conn, event_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
@@ -853,22 +1560,29 @@ def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktes
         )
         needed = _collect_needed_readings(spec, refs)
         inputs = load_event_inputs(conn, needed_readings=needed)
-        report = ev.backtest_event(
+        report_dict = _build_dev_descriptive_report(
             spec,
-            benchmark_prices=inputs.benchmark_spx,
-            series=inputs.series,
-            states=inputs.states,
-            cadences=inputs.cadences,
-            avail_rules=inputs.avail_rules,
-            eligible_series=series_keys,
-            state_members=inputs.state_members,
-            referenced_events=refs,
+            inputs=inputs,
+            series_keys=series_keys,
+            refs=refs,
+            latest_versions=latest_versions,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    report_dict = ev.report_to_dict(report)
-    report_dict["referenced_event_versions"] = _transitive_ref_versions(spec, refs, latest_versions)
+    if _is_published_legacy_v11(row):
+        # Preserve already-published legacy v1.1 rows read-only; return fresh Dev report in-memory.
+        chain_ok, _ = store.verify_event_trial_chain(conn)
+        fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+        return EventBacktestResponse(
+            event=_row_to_model(
+                row, conn=conn, latest_specs=refs, fdr_table=fdr_table, chain_ok=chain_ok
+            ),
+            report=report_dict,
+        )
+    else:
+        pass
+
     updated = store.save_event_backtest(
         conn,
         event_id=event_id,
@@ -879,67 +1593,198 @@ def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktes
     conn.commit()
     memo.invalidate(conn, "market")
     assert updated is not None
-    return EventBacktestResponse(event=_row_to_model(updated), report=report_dict)
+    chain_ok, _ = store.verify_event_trial_chain(conn)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    return EventBacktestResponse(
+        event=_row_to_model(
+            updated, conn=conn, latest_specs=refs, fdr_table=fdr_table, chain_ok=chain_ok
+        ),
+        report=report_dict,
+    )
 
 
 @router.post("/api/events/{event_id}/publish", operation_id="publishEvent")
 def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordModel:
-    row = store.get_event(conn, event_id)
-    if row is None:
+    """Publish to Overview ONLY if a matching Protocol v2.0 `promotable` ledger row exists."""
+    pre_row = store.get_event(conn, event_id)
+    if pre_row is None:
         raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
-    else:
-        pass
-    if row["status"] == "draft":
-        raise HTTPException(status_code=409, detail="该事件仍为草稿状态，须先运行回测并通过硬门槛")
-    else:
-        pass
-    report = json.loads(row["report"]) if row["report"] else None
-    if not isinstance(report, dict):
-        raise HTTPException(status_code=409, detail="该事件尚未运行回测，禁止挂出")
-    else:
-        pass
-
-    if not _gate_is_valid(report):
-        gate = report.get("gate", {})
-        reasons = gate.get("reasons") or [
-            f"未满足默认硬门槛（{ev.MIN_PRIMARY_HORIZON}日样本≥{ev.MIN_GATE_SAMPLES}、"
-            f"独立事件≥{ev.MIN_INDEPENDENT_EPISODES}轮、中位差≥{ev.MIN_GATE_SPREAD_PP}pp）"
-        ]
-        raise HTTPException(
-            status_code=409,
-            detail=f"回测未通过硬门槛，禁止挂出：{'；'.join(str(r) for r in reasons)}",
-        )
     else:
         pass
 
     series_keys, state_keys = catalog_keys()
-    _, latest_versions, by_kv = _latest_specs_and_versions(conn)
+    pre_specs, _, _ = _latest_specs_and_versions(conn)
     try:
-        spec = ev.validate_spec(
-            ev.spec_from_dict(json.loads(row["definition"])),
+        pre_spec = ev.validate_spec(
+            ev.spec_from_dict(json.loads(pre_row["definition"])),
             available_series=series_keys,
             eligible_series=series_keys,
             available_states=state_keys,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    refs_ok, _, ref_reasons = _check_pinned_refs(spec, report, latest_versions, by_kv)
-    if not refs_ok:
-        raise HTTPException(
-            status_code=409,
-            detail=f"引用事件版本已漂移，禁止挂出：{'；'.join(ref_reasons)}",
-        )
+
+    # Pre-load market/series inputs outside `BEGIN IMMEDIATE` if a descriptive report refresh
+    # might be needed so SQLite write locks remain sub-millisecond.
+    pre_report = json.loads(pre_row["report"]) if pre_row["report"] else None
+    pre_v2 = pre_report.get("protocol_v2") if isinstance(pre_report, dict) else None
+    pre_needs_refresh = (
+        not isinstance(pre_report, dict)
+        or pre_report.get("events_version") != ev.EVENTS_VERSION
+        or not isinstance(pre_v2, dict)
+        or pre_v2.get("verdict") != "promotable"
+    )
+    pre_needed = _collect_needed_readings(pre_spec, pre_specs) if pre_needs_refresh else None
+    preloaded_inputs = (
+        load_event_inputs(conn, needed_readings=pre_needed) if pre_needed is not None else None
+    )
+
+    if conn.in_transaction:
+        conn.commit()
     else:
         pass
 
-    updated = store.set_event_status(
-        conn, event_id=event_id, status="published", updated_at=_now_iso(now)
-    )
-    store.bump_generation(conn)
-    conn.commit()
+    ts = _now_iso(now)
+    updated: sqlite3.Row | None = None
+    latest_specs: dict[str, ev.EventSpec] = {}
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+
+        row = store.get_event(conn, event_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
+        else:
+            pass
+
+        chain_ok, chain_errs = store.verify_event_trial_chain(conn)
+        if not chain_ok:
+            raise HTTPException(
+                status_code=409,
+                detail=f"试验账本哈希链异常，禁止挂出：{'；'.join(chain_errs[:3])}",
+            )
+        else:
+            pass
+
+        latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
+        try:
+            spec = ev.validate_spec(
+                ev.spec_from_dict(json.loads(row["definition"])),
+                available_series=series_keys,
+                eligible_series=series_keys,
+                available_states=state_keys,
+            )
+            cur_spec_hash = ev.compute_spec_hash(spec, referenced_events=latest_specs)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        report = json.loads(row["report"]) if row["report"] else None
+        if isinstance(report, dict):
+            refs_ok, _, ref_reasons = _check_pinned_refs(spec, report, latest_versions, by_kv)
+            if not refs_ok:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"引用事件版本已漂移，禁止挂出：{'；'.join(ref_reasons)}",
+                )
+            else:
+                pass
+        else:
+            pass
+
+        promotable_trial = store.find_promotable_trial(
+            conn, spec_hash=cur_spec_hash, events_version=ev.EVENTS_VERSION
+        )
+        if promotable_trial is None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"缺少与当前规格哈希（{cur_spec_hash[:12]}）匹配的 Protocol "
+                    f"{ev.EVENTS_VERSION} 晋升通过（promotable）试验账本记录，禁止挂出"
+                ),
+            )
+        else:
+            pass
+
+        # Enforce at most 1 published v2.0 spec per hypothesis_family atomically under write lock.
+        target_family = str(promotable_trial["hypothesis_family"])
+        for pub_row in store.list_published_events(conn):
+            if int(pub_row["id"]) == event_id or str(pub_row["key"]) == str(row["key"]):
+                continue
+            else:
+                pass
+            try:
+                other_spec = ev.spec_from_dict(json.loads(pub_row["definition"]))
+                other_hash = ev.compute_spec_hash(other_spec, referenced_events=latest_specs)
+            except ValueError:
+                continue
+            other_fam = store.get_spec_hash_family(conn, other_hash)
+            if other_fam == target_family:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"假设族「{target_family}」已有已挂出事件 "
+                        f"{pub_row['key']} v{pub_row['version']}，"
+                        "按 Protocol v2 每族最多挂出 1 个规格"
+                    ),
+                )
+            else:
+                pass
+
+        cur_v2 = report.get("protocol_v2") if isinstance(report, dict) else None
+        needs_report_refresh = (
+            not isinstance(report, dict)
+            or report.get("events_version") != ev.EVENTS_VERSION
+            or not isinstance(cur_v2, dict)
+            or cur_v2.get("verdict") != "promotable"
+        )
+        if needs_report_refresh:
+            cur_needed = _collect_needed_readings(spec, latest_specs)
+            inputs = (
+                preloaded_inputs
+                if (preloaded_inputs is not None and pre_needed == cur_needed)
+                else load_event_inputs(conn, needed_readings=cur_needed)
+            )
+            try:
+                desc_report = _build_dev_descriptive_report(
+                    spec,
+                    inputs=inputs,
+                    series_keys=series_keys,
+                    refs=latest_specs,
+                    latest_versions=latest_versions,
+                    protocol_v2_override=json.loads(promotable_trial["report_json"]),
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            store.save_event_backtest(
+                conn,
+                event_id=event_id,
+                report_json=json.dumps(desc_report, ensure_ascii=False),
+                updated_at=ts,
+            )
+        else:
+            pass
+
+        updated = store.set_event_status(conn, event_id=event_id, status="published", updated_at=ts)
+        store.bump_generation(conn)
+        conn.commit()
+    except HTTPException:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
+
     memo.invalidate(conn, "market")
     assert updated is not None
-    return _row_to_model(updated)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=True)
+    return _row_to_model(
+        updated, conn=conn, latest_specs=latest_specs, fdr_table=fdr_table, chain_ok=True
+    )
 
 
 @router.post("/api/events/{event_id}/unpublish", operation_id="unpublishEvent")
@@ -956,4 +1801,9 @@ def unpublish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecord
     conn.commit()
     memo.invalidate(conn, "market")
     assert updated is not None
-    return _row_to_model(updated)
+    latest_specs, _, _ = _latest_specs_and_versions(conn)
+    chain_ok, _ = store.verify_event_trial_chain(conn)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    return _row_to_model(
+        updated, conn=conn, latest_specs=latest_specs, fdr_table=fdr_table, chain_ok=chain_ok
+    )

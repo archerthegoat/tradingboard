@@ -1,10 +1,14 @@
 """All database access. SQL stays within the SQLite dialect that D1 also accepts."""
 
+import hashlib
 import json
 import math
+import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any
 
+from app.domain import events_validation as ev_val
 from app.domain.bars import Bar
 from app.domain.edgar_facts import FinancialFact
 
@@ -1249,6 +1253,541 @@ def set_event_status(
         (status, updated_at, event_id),
     )
     return get_event(conn, event_id)
+
+
+EVENT_TRIAL_TRIGGER_SQL: dict[str, str] = {
+    "trg_event_trials_no_update": (
+        "CREATE TRIGGER trg_event_trials_no_update BEFORE UPDATE ON event_trials "
+        "BEGIN SELECT RAISE(ABORT, 'event_trials is append-only'); END"
+    ),
+    "trg_event_trials_no_delete": (
+        "CREATE TRIGGER trg_event_trials_no_delete BEFORE DELETE ON event_trials "
+        "BEGIN SELECT RAISE(ABORT, 'event_trials is append-only'); END"
+    ),
+    "trg_event_trials_family_immutable": (
+        "CREATE TRIGGER trg_event_trials_family_immutable BEFORE INSERT ON event_trials "
+        "WHEN EXISTS (SELECT 1 FROM event_trials WHERE spec_hash = NEW.spec_hash "
+        "AND hypothesis_family != NEW.hypothesis_family) "
+        "BEGIN SELECT RAISE(ABORT, 'spec_hash hypothesis_family is immutable'); END"
+    ),
+    "trg_event_trials_append_only_insert": (
+        "CREATE TRIGGER trg_event_trials_append_only_insert BEFORE INSERT ON event_trials "
+        "BEGIN SELECT CASE "
+        "WHEN EXISTS (SELECT 1 FROM event_trials WHERE id = NEW.id) "
+        "THEN RAISE(ABORT, 'event_trials is append-only: REPLACE is forbidden') "
+        "WHEN EXISTS (SELECT 1 FROM event_trials WHERE row_hash = NEW.row_hash) "
+        "THEN RAISE(ABORT, 'event_trials is append-only: duplicate row_hash is forbidden') "
+        "WHEN NEW.id != -1 "
+        "THEN RAISE(ABORT, 'event_trials is append-only: explicit id is forbidden') "
+        "WHEN NEW.prev_row_hash IS NOT "
+        "(SELECT row_hash FROM event_trials ORDER BY id DESC LIMIT 1) "
+        "THEN RAISE(ABORT, 'event_trials hash chain mismatch on insert') "
+        "END; END"
+    ),
+}
+
+EVENT_TRIAL_TRIGGERS: tuple[str, ...] = tuple(EVENT_TRIAL_TRIGGER_SQL.keys())
+
+
+def _norm_trigger_sql(sql: str) -> str:
+    collapsed = re.sub(r"\s+", " ", sql.strip())
+    collapsed = re.sub(r"\(\s+", "(", collapsed)
+    collapsed = re.sub(r"\s+\)", ")", collapsed)
+    return collapsed
+
+
+_TRIAL_HASH_COLUMNS: tuple[str, ...] = (
+    "created_at",
+    "events_version",
+    "spec_hash",
+    "spec_json",
+    "hypothesis_family",
+    "mode",
+    "actor",
+    "actor_id",
+    "event_id",
+    "data_fingerprint",
+    "dev_start",
+    "dev_end",
+    "oos_start",
+    "oos_end",
+    "primary_horizon",
+    "direction",
+    "n_episodes_dev",
+    "n_episodes_oos",
+    "stat_obs",
+    "p_value",
+    "n_perm",
+    "perm_seed",
+    "is_first_for_hash",
+    "fdr_m",
+    "fdr_threshold",
+    "fdr_pass",
+    "dev_pass",
+    "oos_pass",
+    "oos_peek_count",
+    "verdict",
+    "report_json",
+)
+
+
+_TRIAL_REAL_COLUMNS: frozenset[str] = frozenset({"stat_obs", "p_value", "fdr_threshold"})
+MAX_TRIAL_REPORT_JSON_DEPTH = 64
+
+
+def exceeds_json_depth(obj: Any, max_depth: int = MAX_TRIAL_REPORT_JSON_DEPTH) -> bool:
+    """Iteratively check whether a decoded JSON value exceeds `max_depth` nesting levels."""
+    stack: list[tuple[Any, int]] = [(obj, 0)]
+    while stack:
+        cur, depth = stack.pop()
+        if depth > max_depth:
+            return True
+        else:
+            pass
+        if isinstance(cur, dict):
+            for val in cur.values():
+                if isinstance(val, (dict, list)):
+                    stack.append((val, depth + 1))
+                else:
+                    pass
+        elif isinstance(cur, list):
+            for item in cur:
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth + 1))
+                else:
+                    pass
+        else:
+            pass
+    return False
+
+
+def _norm_trial_field(col: str, value: Any) -> Any:
+    if value is None:
+        return None
+    elif isinstance(value, (bytes, bytearray, memoryview)):
+        raise ValueError(f"event_trials 列 {col} 禁止写入 BLOB 值")
+    elif isinstance(value, bool):
+        return 1 if value else 0
+    elif col in _TRIAL_REAL_COLUMNS or isinstance(value, float):
+        if not isinstance(value, (int, float)):
+            raise ValueError(f"event_trials 浮点列 {col} 类型无效：{type(value).__name__}")
+        else:
+            pass
+        fval = float(value)
+        if not math.isfinite(fval):
+            raise ValueError("event_trials 禁止写入非有限浮点值")
+        else:
+            pass
+        rounded = round(fval, 10)
+        return 0.0 if rounded == 0.0 else rounded
+    else:
+        return value
+
+
+def compute_trial_row_hash(
+    prev_row_hash: str | None,
+    fields: Mapping[str, Any],
+) -> str:
+    """Compute the deterministic 64-hex SHA-256 chain hash for one `event_trials` row."""
+    payload: dict[str, Any] = {"prev_row_hash": prev_row_hash}
+    for col in _TRIAL_HASH_COLUMNS:
+        payload[col] = _norm_trial_field(col, fields[col])
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def get_spec_hash_family(conn: sqlite3.Connection, spec_hash: str) -> str | None:
+    """Return the immutable `hypothesis_family` already bound to `spec_hash`, or None."""
+    row = conn.execute(
+        "SELECT hypothesis_family FROM event_trials WHERE spec_hash = ? ORDER BY id ASC LIMIT 1",
+        (spec_hash,),
+    ).fetchone()
+    return str(row["hypothesis_family"]) if row is not None else None
+
+
+def has_first_trial_for_hash(conn: sqlite3.Connection, spec_hash: str) -> bool:
+    """Return True iff `spec_hash` already has a registered `is_first_for_hash = 1` row."""
+    row = conn.execute(
+        "SELECT 1 FROM event_trials WHERE spec_hash = ? AND is_first_for_hash = 1 LIMIT 1",
+        (spec_hash,),
+    ).fetchone()
+    return row is not None
+
+
+def list_fdr_registered_trials(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Return all registered `is_first_for_hash = 1` rows ordered chronologically by id ASC."""
+    return list(
+        conn.execute(
+            "SELECT id, spec_hash, hypothesis_family, p_value, is_first_for_hash "
+            "FROM event_trials WHERE is_first_for_hash = 1 AND p_value IS NOT NULL "
+            "ORDER BY id ASC"
+        )
+    )
+
+
+def get_family_oos_peek_count(conn: sqlite3.Connection, hypothesis_family: str) -> int:
+    """Return highest recorded `oos_peek_count` for `hypothesis_family` (0 if never peeked)."""
+    row = conn.execute(
+        "SELECT COALESCE(MAX(oos_peek_count), 0) FROM event_trials WHERE hypothesis_family = ?",
+        (hypothesis_family,),
+    ).fetchone()
+    return int(row[0]) if row is not None else 0
+
+
+def get_promoted_spec_in_family(
+    conn: sqlite3.Connection,
+    hypothesis_family: str,
+    *,
+    events_version: str,
+) -> str | None:
+    """Return the `spec_hash` of any already-`promotable` spec in `hypothesis_family`, or None."""
+    row = conn.execute(
+        "SELECT spec_hash FROM event_trials "
+        "WHERE hypothesis_family = ? AND events_version = ? AND verdict = 'promotable' "
+        "ORDER BY id ASC LIMIT 1",
+        (hypothesis_family, events_version),
+    ).fetchone()
+    return str(row["spec_hash"]) if row is not None else None
+
+
+def find_promotable_trial(
+    conn: sqlite3.Connection,
+    *,
+    spec_hash: str,
+    events_version: str,
+) -> sqlite3.Row | None:
+    """Return the latest `promotable` ledger row matching `(spec_hash, events_version)`."""
+    return conn.execute(
+        "SELECT * FROM event_trials "
+        "WHERE spec_hash = ? AND events_version = ? AND verdict = 'promotable' "
+        "ORDER BY id DESC LIMIT 1",
+        (spec_hash, events_version),
+    ).fetchone()
+
+
+def get_latest_trial_for_hash(
+    conn: sqlite3.Connection,
+    spec_hash: str,
+) -> sqlite3.Row | None:
+    """Return the most recent trial row for `spec_hash`, or None."""
+    return conn.execute(
+        "SELECT * FROM event_trials WHERE spec_hash = ? ORDER BY id DESC LIMIT 1",
+        (spec_hash,),
+    ).fetchone()
+
+
+def list_event_trials(
+    conn: sqlite3.Connection,
+    *,
+    spec_hash: str | None = None,
+    hypothesis_family: str | None = None,
+    limit: int = 200,
+) -> list[sqlite3.Row]:
+    """List `event_trials` rows newest-first with optional hash/family filter."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    if spec_hash is not None:
+        clauses.append("spec_hash = ?")
+        params.append(spec_hash)
+    else:
+        pass
+    if hypothesis_family is not None:
+        clauses.append("hypothesis_family = ?")
+        params.append(hypothesis_family)
+    else:
+        pass
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    safe_limit = max(1, min(int(limit), 1000))
+    params.append(safe_limit)
+    return list(
+        conn.execute(
+            f"SELECT * FROM event_trials {where_sql} ORDER BY id DESC LIMIT ?",
+            params,
+        )
+    )
+
+
+def insert_event_trial(
+    conn: sqlite3.Connection,
+    *,
+    fields: Mapping[str, Any],
+) -> sqlite3.Row:
+    """Append one hash-chained row into `event_trials` (caller holds `BEGIN IMMEDIATE`)."""
+    prev = conn.execute("SELECT row_hash FROM event_trials ORDER BY id DESC LIMIT 1").fetchone()
+    prev_hash = str(prev["row_hash"]) if prev is not None else None
+    normalized = {col: _norm_trial_field(col, fields[col]) for col in _TRIAL_HASH_COLUMNS}
+    row_hash = compute_trial_row_hash(prev_hash, normalized)
+
+    cols = (*_TRIAL_HASH_COLUMNS, "prev_row_hash", "row_hash")
+    placeholders = ", ".join("?" for _ in cols)
+    values = [normalized[col] for col in _TRIAL_HASH_COLUMNS] + [prev_hash, row_hash]
+    cursor = conn.execute(
+        f"INSERT INTO event_trials ({', '.join(cols)}) VALUES ({placeholders})",
+        values,
+    )
+    row_id = int(cursor.lastrowid or 0)
+    saved = conn.execute("SELECT * FROM event_trials WHERE id = ?", (row_id,)).fetchone()
+    assert saved is not None
+    return saved
+
+
+def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]:
+    """Verify triggers (exact SQL), id/sequence contiguity, hash chain, and FDR/peek replay."""
+    errors: list[str] = []
+    triggers = {
+        str(row[0]): _norm_trigger_sql(str(row[1] or ""))
+        for row in conn.execute(
+            "SELECT name, sql FROM sqlite_master "
+            "WHERE type = 'trigger' AND tbl_name = 'event_trials'"
+        )
+    }
+    for req, expected_sql in EVENT_TRIAL_TRIGGER_SQL.items():
+        actual_sql = triggers.get(req)
+        if actual_sql is None:
+            errors.append(f"缺少防篡改触发器：{req}")
+        elif actual_sql != _norm_trigger_sql(expected_sql):
+            errors.append(f"防篡改触发器定义被修改：{req}")
+        else:
+            pass
+
+    rows = list(conn.execute("SELECT * FROM event_trials ORDER BY id ASC"))
+    try:
+        seq_row = conn.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name = 'event_trials'"
+        ).fetchone()
+    except sqlite3.OperationalError:
+        seq_row = None
+    seq_val = int(seq_row[0]) if seq_row is not None and isinstance(seq_row[0], int) else 0
+    last_raw_id = rows[-1]["id"] if rows else 0
+    max_id = last_raw_id if isinstance(last_raw_id, int) else -1
+    if seq_val != max_id:
+        errors.append(
+            f"event_trials 尾部截断或序号异常（sqlite_sequence={seq_val}，max_id={max_id}）"
+        )
+    else:
+        pass
+
+    expected_prev: str | None = None
+    seen_families: dict[str, str] = {}
+    seen_first_hashes: set[str] = set()
+    registered_fdr: list[ev_val.FdrTrialInput] = []
+    family_peeks: dict[str, int] = {}
+    promoted_by_family_ver: dict[tuple[str, str], str] = {}
+
+    for idx, row in enumerate(rows, start=1):
+        raw_id = row["id"]
+        row_label = str(raw_id) if isinstance(raw_id, int) else f"row#{idx}"
+        try:
+            if not isinstance(raw_id, int) or isinstance(raw_id, bool) or raw_id != idx:
+                errors.append(f"trial #{row_label} 主键不连续或类型异常（期望 #{idx}）")
+            else:
+                pass
+            row_id = raw_id if isinstance(raw_id, int) else idx
+
+            actual_prev = row["prev_row_hash"]
+            if actual_prev is not None and not isinstance(actual_prev, str):
+                errors.append(f"trial #{row_id} prev_row_hash 类型异常")
+            elif actual_prev != expected_prev:
+                errors.append(
+                    f"trial #{row_id} prev_row_hash 断裂"
+                    f"（期望 {expected_prev}，实测 {actual_prev}）"
+                )
+            else:
+                pass
+
+            raw_row_hash = row["row_hash"]
+            recomputed = compute_trial_row_hash(
+                actual_prev if isinstance(actual_prev, str) or actual_prev is None else None,
+                dict(row),
+            )
+            if not isinstance(raw_row_hash, str) or recomputed != raw_row_hash:
+                errors.append(f"trial #{row_id} row_hash 校验失败（疑似被绕过触发器篡改）")
+            else:
+                pass
+
+            sh = row["spec_hash"]
+            fam = row["hypothesis_family"]
+            ev_ver = row["events_version"]
+            mode = row["mode"]
+            verdict = row["verdict"]
+            if not (
+                isinstance(sh, str)
+                and isinstance(fam, str)
+                and isinstance(ev_ver, str)
+                and isinstance(mode, str)
+                and isinstance(verdict, str)
+            ):
+                errors.append(f"trial #{row_id} 关键文本列类型异常")
+                expected_prev = raw_row_hash if isinstance(raw_row_hash, str) else None
+                continue
+            else:
+                pass
+
+            prev_fam = seen_families.get(sh)
+            if prev_fam is not None and prev_fam != fam:
+                errors.append(
+                    f"trial #{row_id} spec_hash {sh[:12]} 跨假设族漂移：{prev_fam} -> {fam}"
+                )
+            else:
+                seen_families[sh] = fam
+
+            raw_p = row["p_value"]
+            p_valid = False
+            if raw_p is None:
+                p_val: float | None = None
+            elif isinstance(raw_p, (int, float)) and not isinstance(raw_p, bool):
+                p_val = float(raw_p)
+                if not math.isfinite(p_val) or p_val < 0.0 or p_val > 1.0:
+                    errors.append(f"trial #{row_id} p_value 越界：{raw_p}")
+                else:
+                    p_valid = True
+            else:
+                p_val = None
+                errors.append(f"trial #{row_id} p_value 类型异常：{type(raw_p).__name__}")
+
+            raw_first = row["is_first_for_hash"]
+            if (
+                not isinstance(raw_first, int)
+                or isinstance(raw_first, bool)
+                or raw_first not in (0, 1)
+            ):
+                errors.append(f"trial #{row_id} is_first_for_hash 类型/取值异常：{raw_first}")
+                actual_first = -1
+            else:
+                actual_first = raw_first
+            expected_first = 1 if (sh not in seen_first_hashes and p_val is not None) else 0
+            if actual_first != expected_first:
+                errors.append(
+                    f"trial #{row_id} is_first_for_hash 异常"
+                    f"（期望 {expected_first}，实测 {actual_first}）"
+                )
+            else:
+                pass
+            if actual_first == 1 and p_valid and p_val is not None:
+                seen_first_hashes.add(sh)
+                registered_fdr.append(
+                    ev_val.FdrTrialInput(
+                        spec_hash=sh,
+                        hypothesis_family=fam,
+                        p_value=p_val,
+                        is_first_for_hash=True,
+                    )
+                )
+            else:
+                pass
+
+            dev_pass_raw = row["dev_pass"]
+            fdr_pass_raw = row["fdr_pass"]
+            oos_pass_raw = row["oos_pass"]
+            raw_peeks = row["oos_peek_count"]
+            if not isinstance(raw_peeks, int) or isinstance(raw_peeks, bool) or raw_peeks < 0:
+                errors.append(f"trial #{row_id} oos_peek_count 类型/取值异常：{raw_peeks}")
+                actual_peeks = -1
+            else:
+                actual_peeks = raw_peeks
+            prev_peeks = family_peeks.get(fam, 0)
+
+            if mode == "promote_check" and dev_pass_raw == 1 and p_valid:
+                fdr_table = ev_val.evaluate_simes_bh_fdr(registered_fdr, alpha=ev_val.FDR_ALPHA)
+                spec_fdr = fdr_table.specs.get(sh)
+                if spec_fdr is None:
+                    errors.append(f"trial #{row_id} FDR 重放缺少 spec_hash {sh[:12]}")
+                else:
+                    if row["fdr_m"] != fdr_table.m_families:
+                        errors.append(
+                            f"trial #{row_id} fdr_m 不一致"
+                            f"（期望 {fdr_table.m_families}，实测 {row['fdr_m']}）"
+                        )
+                    else:
+                        pass
+                    exp_fdr_pass = 1 if spec_fdr.passed else 0
+                    if fdr_pass_raw != exp_fdr_pass:
+                        errors.append(
+                            f"trial #{row_id} fdr_pass 与重放不一致"
+                            f"（期望 {exp_fdr_pass}，实测 {fdr_pass_raw}）"
+                        )
+                    else:
+                        pass
+            else:
+                pass
+
+            if mode == "promote_check" and dev_pass_raw == 1 and fdr_pass_raw == 1:
+                expected_peeks = prev_peeks + 1
+            else:
+                expected_peeks = prev_peeks
+            if actual_peeks != expected_peeks:
+                errors.append(
+                    f"trial #{row_id} oos_peek_count 异常"
+                    f"（期望 {expected_peeks}，实测 {actual_peeks}）"
+                )
+            else:
+                pass
+            if actual_peeks >= 0:
+                family_peeks[fam] = max(prev_peeks, actual_peeks)
+            else:
+                pass
+
+            if verdict == "promotable":
+                if (
+                    mode != "promote_check"
+                    or dev_pass_raw != 1
+                    or fdr_pass_raw != 1
+                    or oos_pass_raw != 1
+                    or not p_valid
+                    or not (1 <= actual_peeks <= ev_val.MAX_OOS_PEEKS_UNCONTAMINATED)
+                ):
+                    errors.append(f"trial #{row_id} verdict=promotable 与前置状态/查看次数矛盾")
+                else:
+                    pass
+                fam_key = (fam, ev_ver)
+                prev_prom = promoted_by_family_ver.get(fam_key)
+                if prev_prom is not None and prev_prom != sh:
+                    errors.append(f"trial #{row_id} 假设族「{fam}」存在多个晋升规格")
+                else:
+                    promoted_by_family_ver[fam_key] = sh
+            else:
+                pass
+
+            raw_rep_json = row["report_json"]
+            if not isinstance(raw_rep_json, str):
+                errors.append(f"trial #{row_id} report_json 类型异常")
+                rep_obj = None
+            else:
+                rep_obj = json.loads(raw_rep_json)
+            if rep_obj is not None and exceeds_json_depth(rep_obj):
+                errors.append(
+                    f"trial #{row_id} report_json 嵌套深度超过上限 {MAX_TRIAL_REPORT_JSON_DEPTH}"
+                )
+            else:
+                pass
+            if isinstance(rep_obj, dict):
+                if (
+                    rep_obj.get("verdict") != verdict
+                    or rep_obj.get("spec_hash") != sh
+                    or rep_obj.get("mode") != mode
+                    or rep_obj.get("hypothesis_family") != fam
+                ):
+                    errors.append(f"trial #{row_id} report_json 元数据与行字段不一致")
+                else:
+                    pass
+            elif rep_obj is not None:
+                errors.append(f"trial #{row_id} report_json 根结构非对象")
+            else:
+                pass
+        except (
+            ValueError,
+            TypeError,
+            RecursionError,
+            json.JSONDecodeError,
+            KeyError,
+            OverflowError,
+        ) as exc:
+            errors.append(f"trial #{row_label} 行校验异常：{type(exc).__name__}: {exc}")
+
+        raw_tail_hash = row["row_hash"]
+        expected_prev = raw_tail_hash if isinstance(raw_tail_hash, str) else None
+
+    return len(errors) == 0, errors
 
 
 def read_generation(conn: sqlite3.Connection) -> int:

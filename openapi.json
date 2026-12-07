@@ -1315,9 +1315,120 @@
         }
       }
     },
+    "/api/events/trials": {
+      "get": {
+        "summary": "List Event Trials Endpoint",
+        "operationId": "listEventTrials",
+        "parameters": [
+          {
+            "name": "spec_hash",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spec Hash"
+            }
+          },
+          {
+            "name": "hypothesis_family",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hypothesis Family"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventTrialsListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Run Event Trial Endpoint",
+        "operationId": "runEventTrial",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventTrialCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventTrialResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events/{event_id}/backtest": {
       "post": {
         "summary": "Backtest Event Endpoint",
+        "description": "Dev-only (`< FINAL_OOS_START`) descriptive backtest (no placebo, no OOS, no ledger write).",
         "operationId": "backtestEvent",
         "parameters": [
           {
@@ -1357,6 +1468,7 @@
     "/api/events/{event_id}/publish": {
       "post": {
         "summary": "Publish Event Endpoint",
+        "description": "Publish to Overview ONLY if a matching Protocol v2.0 `promotable` ledger row exists.",
         "operationId": "publishEvent",
         "parameters": [
           {
@@ -4174,6 +4286,71 @@
           "updated_at": {
             "type": "string",
             "title": "Updated At"
+          },
+          "spec_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Hash"
+          },
+          "protocol_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Version"
+          },
+          "hypothesis_family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypothesis Family"
+          },
+          "promotable_trial_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promotable Trial Id"
+          },
+          "latest_trial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventTrialModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fdr_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fdr Warning"
           }
         },
         "type": "object",
@@ -4187,6 +4364,517 @@
           "updated_at"
         ],
         "title": "EventRecordModel"
+      },
+      "EventTrialCreateRequest": {
+        "properties": {
+          "spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventCreateRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "hypothesis_family": {
+            "type": "string",
+            "title": "Hypothesis Family"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "explore",
+              "promote_check"
+            ],
+            "title": "Mode",
+            "default": "explore"
+          },
+          "actor": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "title": "Actor",
+            "default": "human"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hypothesis_family"
+        ],
+        "title": "EventTrialCreateRequest",
+        "description": "Server-computed trial request. Any client-supplied stats/p_value are ignored."
+      },
+      "EventTrialFamilySummary": {
+        "properties": {
+          "hypothesis_family": {
+            "type": "string",
+            "title": "Hypothesis Family"
+          },
+          "n_specs": {
+            "type": "integer",
+            "title": "N Specs"
+          },
+          "simes_p": {
+            "type": "number",
+            "title": "Simes P"
+          },
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "bh_threshold": {
+            "type": "number",
+            "title": "Bh Threshold"
+          },
+          "q_value": {
+            "type": "number",
+            "title": "Q Value"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          },
+          "oos_peek_count": {
+            "type": "integer",
+            "title": "Oos Peek Count"
+          },
+          "oos_contaminated": {
+            "type": "boolean",
+            "title": "Oos Contaminated"
+          },
+          "promoted_spec_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promoted Spec Hash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hypothesis_family",
+          "n_specs",
+          "simes_p",
+          "rank",
+          "bh_threshold",
+          "q_value",
+          "passed",
+          "oos_peek_count",
+          "oos_contaminated"
+        ],
+        "title": "EventTrialFamilySummary"
+      },
+      "EventTrialModel": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "events_version": {
+            "type": "string",
+            "title": "Events Version"
+          },
+          "spec_hash": {
+            "type": "string",
+            "title": "Spec Hash"
+          },
+          "hypothesis_family": {
+            "type": "string",
+            "title": "Hypothesis Family"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "explore",
+              "promote_check"
+            ],
+            "title": "Mode"
+          },
+          "actor": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "title": "Actor"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "data_fingerprint": {
+            "type": "string",
+            "title": "Data Fingerprint"
+          },
+          "dev_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Start"
+          },
+          "dev_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev End"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start"
+          },
+          "oos_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oos End"
+          },
+          "primary_horizon": {
+            "type": "integer",
+            "title": "Primary Horizon"
+          },
+          "direction": {
+            "type": "integer",
+            "title": "Direction"
+          },
+          "n_episodes_dev": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Episodes Dev"
+          },
+          "n_episodes_oos": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Episodes Oos"
+          },
+          "stat_obs": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stat Obs"
+          },
+          "p_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P Value"
+          },
+          "n_perm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Perm"
+          },
+          "perm_seed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Perm Seed"
+          },
+          "is_first_for_hash": {
+            "type": "boolean",
+            "title": "Is First For Hash"
+          },
+          "fdr_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fdr M"
+          },
+          "fdr_threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fdr Threshold"
+          },
+          "fdr_pass": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fdr Pass"
+          },
+          "dev_pass": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Pass"
+          },
+          "oos_pass": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oos Pass"
+          },
+          "oos_peek_count": {
+            "type": "integer",
+            "title": "Oos Peek Count"
+          },
+          "verdict": {
+            "type": "string",
+            "title": "Verdict"
+          },
+          "report": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Report"
+          },
+          "prev_row_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Row Hash"
+          },
+          "row_hash": {
+            "type": "string",
+            "title": "Row Hash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "events_version",
+          "spec_hash",
+          "hypothesis_family",
+          "mode",
+          "actor",
+          "data_fingerprint",
+          "oos_start",
+          "primary_horizon",
+          "direction",
+          "is_first_for_hash",
+          "oos_peek_count",
+          "verdict",
+          "report",
+          "row_hash"
+        ],
+        "title": "EventTrialModel"
+      },
+      "EventTrialResponse": {
+        "properties": {
+          "trial": {
+            "$ref": "#/components/schemas/EventTrialModel"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventRecordModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fdr_m_families": {
+            "type": "integer",
+            "title": "Fdr M Families"
+          },
+          "fdr_passing_families": {
+            "type": "integer",
+            "title": "Fdr Passing Families"
+          },
+          "current_family_fdr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventTrialFamilySummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "trial",
+          "fdr_m_families",
+          "fdr_passing_families"
+        ],
+        "title": "EventTrialResponse"
+      },
+      "EventTrialsListResponse": {
+        "properties": {
+          "events_version": {
+            "type": "string",
+            "title": "Events Version"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start"
+          },
+          "chain_valid": {
+            "type": "boolean",
+            "title": "Chain Valid"
+          },
+          "chain_errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Chain Errors"
+          },
+          "fdr_m_families": {
+            "type": "integer",
+            "title": "Fdr M Families"
+          },
+          "fdr_passing_families": {
+            "type": "integer",
+            "title": "Fdr Passing Families"
+          },
+          "families": {
+            "items": {
+              "$ref": "#/components/schemas/EventTrialFamilySummary"
+            },
+            "type": "array",
+            "title": "Families"
+          },
+          "trials": {
+            "items": {
+              "$ref": "#/components/schemas/EventTrialModel"
+            },
+            "type": "array",
+            "title": "Trials"
+          }
+        },
+        "type": "object",
+        "required": [
+          "events_version",
+          "oos_start",
+          "chain_valid",
+          "chain_errors",
+          "fdr_m_families",
+          "fdr_passing_families",
+          "families",
+          "trials"
+        ],
+        "title": "EventTrialsListResponse"
       },
       "EventsListResponse": {
         "properties": {
