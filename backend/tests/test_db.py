@@ -42,6 +42,8 @@ def test_reads_are_not_blocked_by_an_open_write(tmp_path):
 
 
 def test_new_database_is_at_latest_version(tmp_path):
+    from app.data import store
+
     conn = connect(tmp_path / "new.sqlite")
     assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -52,11 +54,10 @@ def test_new_database_is_at_latest_version(tmp_path):
             "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'event_trials'"
         )
     }
-    assert {
-        "trg_event_trials_no_update",
-        "trg_event_trials_no_delete",
-        "trg_event_trials_family_immutable",
-    } <= triggers
+    assert set(store.EVENT_TRIAL_TRIGGERS) <= triggers
+    chain_ok, chain_errs = store.verify_event_trial_chain(conn)
+    assert chain_ok is True
+    assert chain_errs == []
 
 
 def test_existing_database_is_migrated_and_keeps_rows(tmp_path):

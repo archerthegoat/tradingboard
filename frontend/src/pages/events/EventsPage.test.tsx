@@ -62,13 +62,13 @@ function makeV2Report(overrides: Partial<Record<string, unknown>> = {}): Record<
     leave_one_crisis_out: {
       passed: true,
       crises: [
-        { crisis_key: '2008_gfc', status: 'na' },
-        { crisis_key: '2020_covid', status: 'pass' },
-        { crisis_key: '2022_bear', status: 'pass' },
+        { crisis_key: 'GFC_2008', covered: false, remaining_episodes: 12, status: 'na' },
+        { crisis_key: 'COVID_2020', covered: true, remaining_episodes: 11, status: 'pass' },
+        { crisis_key: 'RATE_SHOCK_2022', covered: true, remaining_episodes: 11, status: 'pass' },
       ],
     },
     parameter_plateau: { status: 'pass', passed: true, variants: [{ label: '-20%' }, { label: '+20%' }] },
-    placebo: { p_value: 0.0012, n_perm: 20000, perm_seed: '0123456789abcdef', adaptive_triggered: true },
+    placebo: { p_value: 0.0012, n_perm: 20000, perm_seed: '0123456789abcdef', extended_adaptive: true, sampler: 'stars_and_bars' },
     fdr: {
       hypothesis_family: 'vol_mean_reversion',
       n_specs: 1,
@@ -806,7 +806,7 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
   // Switch to Trial Ledger tab
   await userEvent.click(screen.getByRole('button', { name: /试验账本 \(1\)/ }))
   const ledger = await screen.findByRole('region', { name: '试验账本' })
-  expect(ledger).toHaveTextContent('不可篡改试验账本（event_trials）')
+  expect(ledger).toHaveTextContent('只增不改试验账本（event_trials）')
   expect(ledger).toHaveTextContent('哈希链异常')
   expect(ledger).toHaveTextContent('trial #101 row_hash 校验失败')
   expect(ledger).toHaveTextContent('vol_mean_reversion')

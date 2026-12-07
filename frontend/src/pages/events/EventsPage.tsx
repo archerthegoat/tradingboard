@@ -179,9 +179,11 @@ export function EventsPage() {
   const publishReadiness = useMemo(
     () =>
       selectedEvent
-        ? evaluatePublishReadiness(selectedEvent, latestVersionByKey, events)
+        ? evaluatePublishReadiness(selectedEvent, latestVersionByKey, events, {
+            chainValid: trialsQuery.data?.chain_valid,
+          })
         : { canPublish: false, blockReasons: [], driftedRefs: [] },
-    [events, latestVersionByKey, selectedEvent],
+    [events, latestVersionByKey, selectedEvent, trialsQuery.data?.chain_valid],
   )
 
   const selectEventTarget = (key: string, version?: number, tab?: WorkspaceTab) => {
@@ -224,7 +226,7 @@ export function EventsPage() {
       setSearchParams(next)
       setFeedback({
         kind: 'success',
-        text: `已保存 ${saved.key} v${saved.version}（草稿），请点击「运行回测」验证硬门槛。`,
+        text: `已保存 ${saved.key} v${saved.version}（草稿），请先填写假设族并运行「探索试验」与「晋升检验」验证 Protocol v2 门槛。`,
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : '保存事件规则失败'
@@ -388,7 +390,7 @@ export function EventsPage() {
             </span>
             <MethodNote label="口径" title="Protocol v2 量化检验与防篡改挂出铁律">
               <div className="space-y-1">
-                <p>所有探索与晋升均由服务端在不可篡改的 event_trials 哈希链账本中实时计算并留痕，不接受客户端提交的 p 值。</p>
+                <p>所有探索与晋升均由服务端在只增不改的 event_trials 哈希链账本中实时计算并留痕，不接受客户端提交的 p 值。</p>
                 <p>描述性回测强制截断于 {PROTOCOL_V2_FINAL_OOS_START} 之前且不返回置换 p 值；仅当账本存在匹配当前 spec_hash 的 v2.0 promotable 记录且无引用漂移时方可挂出。</p>
                 <p>与总览页共用同一后端判定函数，绝不输出买卖指令词，不修改三渠道风险结论。</p>
               </div>
@@ -569,7 +571,7 @@ export function EventsPage() {
                   <div>
                     <h2 className="text-sm font-semibold text-foreground">新建声明式宏观事件</h2>
                     <p className="text-[11px] text-muted-foreground">
-                      使用系统目录中的稳定点时读数定义 AND 组合规则；保存后运行回测验证硬门槛。
+                      使用系统目录中的稳定点时读数定义 AND 组合规则；保存后运行「探索试验」与「晋升检验」通过 Protocol v2 门控。
                     </p>
                   </div>
                 </div>
@@ -597,7 +599,7 @@ export function EventsPage() {
                 <div className="rounded-lg border border-dashed bg-background p-8 text-center text-xs text-muted-foreground">
                   <p className="text-sm font-medium text-foreground">欢迎使用事件实验室</p>
                   <p className="mt-1">
-                    点击右上角「新建事件」定义声明式宏观/板块规则，先经全历史防前瞻回测与 63 日硬门槛检验，再挂出到页 1
+                    点击右上角「新建事件」定义声明式宏观/板块规则，先经 Protocol v2 探索试验与封存 OOS 晋升检验，再挂出到页 1
                     总览。
                   </p>
                   <button
@@ -763,7 +765,7 @@ export function EventsPage() {
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3.5 py-2 text-xs">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-foreground">
-                          不可篡改试验账本（event_trials）
+                          只增不改试验账本（event_trials）
                         </span>
                         <span
                           className={cn(

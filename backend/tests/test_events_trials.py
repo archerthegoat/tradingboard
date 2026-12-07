@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import random
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -250,12 +251,69 @@ def test_migration_18_append_only_triggers_and_hash_chain_tamper_detection(ledge
     assert t2["prev_row_hash"] == t1["row_hash"]
     assert t2["verdict"] == "promotable"
 
-    # SQLite triggers MUST block UPDATE, DELETE, and cross-family INSERT directly at DB layer
+    # SQLite triggers & CHECKs MUST block UPDATE, DELETE, INSERT OR REPLACE, bad prev_hash,
+    # invalid p_value/verdict combinations, and cross-family INSERT directly at DB layer.
     conn = connect(db_path)
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         conn.execute("UPDATE event_trials SET verdict = 'fail_dev' WHERE id = ?", (t2["id"],))
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         conn.execute("DELETE FROM event_trials WHERE id = ?", (t2["id"],))
+    # ACT-ON-1 regression: INSERT OR REPLACE targeting tail row MUST abort (even with recursive off)
+    with pytest.raises(sqlite3.IntegrityError, match="REPLACE"):
+        conn.execute(
+            "INSERT OR REPLACE INTO event_trials ("
+            "id, created_at, events_version, spec_hash, spec_json, hypothesis_family, mode, actor, "
+            "data_fingerprint, oos_start, primary_horizon, direction, p_value, is_first_for_hash, "
+            "dev_pass, fdr_pass, oos_pass, oos_peek_count, verdict, report_json, prev_row_hash, "
+            "row_hash"
+            ") VALUES (?,'t','v2.0',?,'{}','fx_chain','promote_check','human','fp','2022-12-01',"
+            "63,1,0.0001,0,1,1,1,1,'promotable','{}',?,?)",
+            (t2["id"], t1["spec_hash"], t1["row_hash"], "a" * 64),
+        )
+    # Explicit gap id MUST abort
+    with pytest.raises(sqlite3.IntegrityError, match="explicit id"):
+        conn.execute(
+            "INSERT INTO event_trials ("
+            "id, created_at, events_version, spec_hash, spec_json, hypothesis_family, mode, actor, "
+            "data_fingerprint, oos_start, primary_horizon, direction, is_first_for_hash, "
+            "oos_peek_count, verdict, report_json, prev_row_hash, row_hash"
+            ") VALUES (99,'t','v2.0',?,'{}','fx_chain','explore','human','fp','2022-12-01',"
+            "63,1,0,0,'fail_dev','{}',?,?)",
+            (t1["spec_hash"], t2["row_hash"], "b" * 64),
+        )
+    # Bad prev_row_hash MUST abort
+    with pytest.raises(sqlite3.IntegrityError, match="hash chain mismatch"):
+        conn.execute(
+            "INSERT INTO event_trials ("
+            "created_at, events_version, spec_hash, spec_json, hypothesis_family, mode, actor, "
+            "data_fingerprint, oos_start, primary_horizon, direction, is_first_for_hash, "
+            "oos_peek_count, verdict, report_json, prev_row_hash, row_hash"
+            ") VALUES ('t','v2.0',?,'{}','fx_chain','explore','human','fp','2022-12-01',"
+            "63,1,0,0,'fail_dev','{}',?,?)",
+            (t1["spec_hash"], "0" * 64, "c" * 64),
+        )
+    # CHECK constraint: out-of-range p_value and bogus promotable row MUST abort
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO event_trials ("
+            "created_at, events_version, spec_hash, spec_json, hypothesis_family, mode, actor, "
+            "data_fingerprint, oos_start, primary_horizon, direction, p_value, is_first_for_hash, "
+            "oos_peek_count, verdict, report_json, prev_row_hash, row_hash"
+            ") VALUES ('t','v2.0',?,'{}','fx_chain','explore','human','fp','2022-12-01',"
+            "63,1,1.5,0,0,'fail_dev','{}',?,?)",
+            (t1["spec_hash"], t2["row_hash"], "d" * 64),
+        )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO event_trials ("
+            "created_at, events_version, spec_hash, spec_json, hypothesis_family, mode, actor, "
+            "data_fingerprint, oos_start, primary_horizon, direction, p_value, is_first_for_hash, "
+            "dev_pass, fdr_pass, oos_pass, oos_peek_count, verdict, report_json, prev_row_hash, "
+            "row_hash"
+            ") VALUES ('t','v2.0',?,'{}','fx_chain','promote_check','human','fp','2022-12-01',"
+            "63,1,0.01,0,0,1,1,1,'promotable','{}',?,?)",
+            (t1["spec_hash"], t2["row_hash"], "e" * 64),
+        )
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
         conn.execute(
             "INSERT INTO event_trials ("
@@ -263,8 +321,8 @@ def test_migration_18_append_only_triggers_and_hash_chain_tamper_detection(ledge
             "data_fingerprint, oos_start, primary_horizon, direction, is_first_for_hash, "
             "oos_peek_count, verdict, report_json, prev_row_hash, row_hash"
             ") VALUES ('t','v2.0',?,'{}','other_fam','explore','human','fp','2022-12-01',63,1,0,0,"
-            "'fail_dev','{}',?,'deadbeef')",
-            (t1["spec_hash"], t2["row_hash"]),
+            "'fail_dev','{}',?,?)",
+            (t1["spec_hash"], t2["row_hash"], "f" * 64),
         )
     ok_before, errs_before = store.verify_event_trial_chain(conn)
     assert ok_before is True and errs_before == []
@@ -279,7 +337,8 @@ def test_migration_18_append_only_triggers_and_hash_chain_tamper_detection(ledge
     mkt_ok = client.get("/api/screens/market").json()
     assert len(mkt_ok["event_prompts"]) == 1
 
-    # Drop trigger + mutate p_value -> verifier, GET/POST trials, publish & Overview all catch it!
+    # Drop trigger + mutate p_value -> verifier, GET/POST trials, GET /events, publish & Overview
+    # all detect tampering gracefully without HTTP 500!
     conn = connect(db_path)
     conn.execute("DROP TRIGGER trg_event_trials_no_update")
     conn.execute("UPDATE event_trials SET p_value = 0.00001 WHERE id = ?", (t1["id"],))
@@ -289,12 +348,21 @@ def test_migration_18_append_only_triggers_and_hash_chain_tamper_detection(ledge
     conn.close()
 
     assert ok_after is False
-    assert any("缺少不可篡改触发器" in e for e in errs_after)
+    assert any("缺少防篡改触发器" in e for e in errs_after)
     assert any("row_hash" in e for e in errs_after)
 
-    trials_list = client.get("/api/events/trials").json()
+    trials_list_res = client.get("/api/events/trials")
+    assert trials_list_res.status_code == 200
+    trials_list = trials_list_res.json()
     assert trials_list["chain_valid"] is False
     assert trials_list["chain_errors"]
+    assert trials_list["families"] == []
+
+    # GET /api/events must also stay 200 and hide promotable_trial_id when chain is corrupted
+    evs_tampered = client.get("/api/events")
+    assert evs_tampered.status_code == 200
+    ev_after = next(e for e in evs_tampered.json()["events"] if e["id"] == ev_row["id"])
+    assert ev_after["promotable_trial_id"] is None
 
     # New trial writes and publish MUST fail-closed with 409 when chain is corrupted
     blocked_trial = client.post(
@@ -652,8 +720,165 @@ def test_legacy_v11_published_event_stays_readable_on_overview_but_cannot_republ
     assert mkt["event_prompts"][0]["status"] == "triggered"
     assert mkt["event_prompts"][0]["data_as_of"] == days[-1]
 
+    # 2b. ACT-ON-3 regression: running a non-promotable v2 trial OR descriptive backtest on the
+    # published legacy v1.1 event MUST NOT overwrite its v1.1 report or hide it from Overview!
+    bt_legacy = client.post(f"/api/events/{ev_id}/backtest")
+    assert bt_legacy.status_code == 200
+    assert bt_legacy.json()["event"]["status"] == "published"
+    assert bt_legacy.json()["event"]["protocol_version"] == "v1.1"
+
+    exp_legacy = client.post(
+        "/api/events/trials",
+        json={"event_id": ev_id, "hypothesis_family": "legacy_explore", "mode": "explore"},
+    )
+    assert exp_legacy.status_code == 200
+    assert exp_legacy.json()["trial"]["verdict"] == "pass_dev"
+    assert exp_legacy.json()["event"]["status"] == "published"
+    assert exp_legacy.json()["event"]["protocol_version"] == "v1.1"
+    assert exp_legacy.json()["event"]["report"]["events_version"] == "v1.1"
+
+    mkt_still = client.get("/api/screens/market").json()
+    assert [p["key"] for p in mkt_still["event_prompts"]] == ["legacy_dxy_v11"]
+
     # 3. Unpublish -> attempting to re-publish without a v2.0 promotable trial MUST fail 409!
     assert client.post(f"/api/events/{ev_id}/unpublish").status_code == 200
     repub = client.post(f"/api/events/{ev_id}/publish")
     assert repub.status_code == 409
     assert "promotable" in repub.json()["detail"]
+
+
+def test_verify_chain_catches_neutered_trigger_tail_truncation_and_forged_fdr_replay(
+    tmp_path: Path,
+):
+    """ACT-ON-2 regressions: neutered same-name trigger, tail deletion (sqlite_sequence > max_id),
+    and hash-chained forged promotable row with bogus FDR/peek replay MUST ALL fail verify."""
+    # Case A: neutered trigger body with same name
+    db_a = tmp_path / "neutered.sqlite"
+    conn = connect(db_a)
+    conn.execute("DROP TRIGGER trg_event_trials_no_delete")
+    conn.execute(
+        "CREATE TRIGGER trg_event_trials_no_delete BEFORE DELETE ON event_trials "
+        "BEGIN SELECT 1; END"
+    )
+    conn.commit()
+    ok_a, errs_a = store.verify_event_trial_chain(conn)
+    conn.close()
+    assert ok_a is False
+    assert any("触发器定义被修改" in e for e in errs_a)
+
+    # Case B: tail truncation (delete tail row + recreate exact trigger -> sqlite_sequence > max_id)
+    db_b = tmp_path / "truncated.sqlite"
+    conn = connect(db_b)
+    base_fields = {
+        "created_at": "2026-11-30T00:00:00+00:00",
+        "events_version": "v2.0",
+        "spec_hash": "1" * 64,
+        "spec_json": "{}",
+        "hypothesis_family": "fam_trunc",
+        "mode": "explore",
+        "actor": "human",
+        "actor_id": None,
+        "event_id": None,
+        "data_fingerprint": "fp",
+        "dev_start": "2010-01-04",
+        "dev_end": "2022-11-30",
+        "oos_start": "2022-12-01",
+        "oos_end": None,
+        "primary_horizon": 63,
+        "direction": 1,
+        "n_episodes_dev": 12,
+        "n_episodes_oos": None,
+        "stat_obs": 2.5,
+        "p_value": 0.02,
+        "n_perm": 5000,
+        "perm_seed": "abcd",
+        "is_first_for_hash": 1,
+        "fdr_m": None,
+        "fdr_threshold": None,
+        "fdr_pass": None,
+        "dev_pass": 1,
+        "oos_pass": None,
+        "oos_peek_count": 0,
+        "verdict": "pass_dev",
+        "report_json": json.dumps(
+            {
+                "verdict": "pass_dev",
+                "spec_hash": "1" * 64,
+                "mode": "explore",
+                "hypothesis_family": "fam_trunc",
+            }
+        ),
+    }
+    store.insert_event_trial(conn, fields=base_fields)
+    conn.commit()
+    assert store.verify_event_trial_chain(conn)[0] is True
+
+    conn.execute("DROP TRIGGER trg_event_trials_no_delete")
+    conn.execute("DELETE FROM event_trials WHERE id = 1")
+    conn.execute(store.EVENT_TRIAL_TRIGGER_SQL["trg_event_trials_no_delete"])
+    conn.commit()
+    ok_b, errs_b = store.verify_event_trial_chain(conn)
+    conn.close()
+    assert ok_b is False
+    assert any("sqlite_sequence" in e for e in errs_b)
+
+    # Case C: hash-chained forged promotable row with high p=0.90 claiming fdr_pass=1 -> caught!
+    db_c = tmp_path / "forged_fdr.sqlite"
+    conn = connect(db_c)
+    forged = dict(base_fields)
+    forged.update(
+        {
+            "mode": "promote_check",
+            "p_value": 0.90,
+            "fdr_m": 1,
+            "fdr_threshold": 0.10,
+            "fdr_pass": 1,
+            "dev_pass": 1,
+            "oos_pass": 1,
+            "oos_peek_count": 1,
+            "verdict": "promotable",
+            "report_json": json.dumps(
+                {
+                    "verdict": "promotable",
+                    "spec_hash": "1" * 64,
+                    "mode": "promote_check",
+                    "hypothesis_family": "fam_trunc",
+                }
+            ),
+        }
+    )
+    store.insert_event_trial(conn, fields=forged)
+    conn.commit()
+    ok_c, errs_c = store.verify_event_trial_chain(conn)
+    conn.close()
+    assert ok_c is False
+    assert any("fdr_pass 与重放不一致" in e for e in errs_c)
+
+
+def test_concurrent_publish_same_family_serializes_under_begin_immediate(ledger_env):
+    """ACT-ON-4 regression: concurrent publishes of cloned keys in the same hypothesis_family
+    MUST serialize via BEGIN IMMEDIATE so strictly one succeeds (200) and one gets 409."""
+    client, _, _ = ledger_env
+    spec_a = _spec_payload(key="race_key_a", threshold=130.0)
+    spec_b = _spec_payload(key="race_key_b", threshold=130.0)
+    tr = client.post(
+        "/api/events/trials",
+        json={"spec": spec_a, "hypothesis_family": "race_fam", "mode": "promote_check"},
+    )
+    assert tr.status_code == 200
+    assert tr.json()["trial"]["verdict"] == "promotable"
+
+    ev_a = client.post("/api/events", json=spec_a).json()
+    ev_b = client.post("/api/events", json=spec_b).json()
+
+    def _pub(eid: int) -> int:
+        return client.post(f"/api/events/{eid}/publish").status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(_pub, ev_a["id"])
+        f2 = pool.submit(_pub, ev_b["id"])
+        codes = sorted([f1.result(), f2.result()])
+
+    assert codes == [200, 409]
+    mkt = client.get("/api/screens/market").json()
+    assert len(mkt["event_prompts"]) == 1

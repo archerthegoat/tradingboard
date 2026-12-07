@@ -290,7 +290,7 @@ MIGRATIONS = [
     # Append-only Protocol v2 event validation trials ledger with SHA-256 hash chain (v2.7-p2b).
     """
     CREATE TABLE IF NOT EXISTS event_trials (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id >= 1),
         created_at TEXT NOT NULL,
         events_version TEXT NOT NULL,
         spec_hash TEXT NOT NULL CHECK (length(spec_hash) = 64),
@@ -305,28 +305,47 @@ MIGRATIONS = [
         dev_end TEXT,
         oos_start TEXT NOT NULL,
         oos_end TEXT,
-        primary_horizon INTEGER NOT NULL,
+        primary_horizon INTEGER NOT NULL CHECK (primary_horizon >= 1),
         direction INTEGER NOT NULL CHECK (direction IN (-1, 1)),
         n_episodes_dev INTEGER,
         n_episodes_oos INTEGER,
         stat_obs REAL,
-        p_value REAL,
+        p_value REAL CHECK (p_value IS NULL OR (p_value >= 0.0 AND p_value <= 1.0)),
         n_perm INTEGER,
         perm_seed TEXT,
         is_first_for_hash INTEGER NOT NULL CHECK (is_first_for_hash IN (0, 1)),
         fdr_m INTEGER,
-        fdr_threshold REAL,
+        fdr_threshold REAL CHECK (
+            fdr_threshold IS NULL OR (fdr_threshold >= 0.0 AND fdr_threshold <= 1.0)
+        ),
         fdr_pass INTEGER CHECK (fdr_pass IS NULL OR fdr_pass IN (0, 1)),
         dev_pass INTEGER CHECK (dev_pass IS NULL OR dev_pass IN (0, 1)),
         oos_pass INTEGER CHECK (oos_pass IS NULL OR oos_pass IN (0, 1)),
-        oos_peek_count INTEGER NOT NULL DEFAULT 0,
+        oos_peek_count INTEGER NOT NULL DEFAULT 0 CHECK (oos_peek_count >= 0),
         verdict TEXT NOT NULL CHECK (verdict IN (
             'fail_dev', 'pass_dev', 'fail_fdr', 'fail_oos',
             'insufficient_oos', 'promotable', 'error'
         )),
         report_json TEXT NOT NULL,
         prev_row_hash TEXT,
-        row_hash TEXT NOT NULL CHECK (length(row_hash) = 64)
+        row_hash TEXT NOT NULL UNIQUE CHECK (length(row_hash) = 64),
+        CHECK (
+            verdict != 'promotable' OR (
+                mode = 'promote_check'
+                AND dev_pass = 1
+                AND fdr_pass = 1
+                AND oos_pass = 1
+                AND p_value IS NOT NULL
+                AND oos_peek_count BETWEEN 1 AND 3
+            )
+        ),
+        CHECK (
+            mode != 'explore' OR (
+                fdr_pass IS NULL
+                AND oos_pass IS NULL
+                AND verdict IN ('fail_dev', 'pass_dev', 'error')
+            )
+        )
     );
     CREATE INDEX IF NOT EXISTS idx_event_trials_spec_hash
         ON event_trials (spec_hash);
@@ -351,6 +370,22 @@ MIGRATIONS = [
     )
     BEGIN
         SELECT RAISE(ABORT, 'spec_hash hypothesis_family is immutable');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_event_trials_append_only_insert
+    BEFORE INSERT ON event_trials
+    BEGIN
+        SELECT CASE
+            WHEN EXISTS (SELECT 1 FROM event_trials WHERE id = NEW.id)
+                THEN RAISE(ABORT, 'event_trials is append-only: REPLACE is forbidden')
+            WHEN EXISTS (SELECT 1 FROM event_trials WHERE row_hash = NEW.row_hash)
+                THEN RAISE(ABORT, 'event_trials is append-only: duplicate row_hash is forbidden')
+            WHEN NEW.id != -1
+                THEN RAISE(ABORT, 'event_trials is append-only: explicit id is forbidden')
+            WHEN NEW.prev_row_hash IS NOT (
+                SELECT row_hash FROM event_trials ORDER BY id DESC LIMIT 1
+            )
+                THEN RAISE(ABORT, 'event_trials hash chain mismatch on insert')
+        END;
     END;
     """,
 ]

@@ -938,9 +938,14 @@ export function evaluatePublishReadiness(
   event: EventRecordModel,
   latestVersionByKey: Map<string, number>,
   allEvents: EventRecordModel[],
+  options?: { chainValid?: boolean },
 ): PublishReadiness {
   const blockReasons: string[] = []
   const driftedRefs: DriftedRef[] = []
+
+  if (options?.chainValid === false) {
+    blockReasons.push('试验账本哈希链异常，已禁止挂出')
+  }
 
   const hasPromotableTrial = event.promotable_trial_id != null
   if (!hasPromotableTrial) {
