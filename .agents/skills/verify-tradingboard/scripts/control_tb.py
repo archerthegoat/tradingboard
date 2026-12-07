@@ -1050,11 +1050,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 def cmd_http(args: argparse.Namespace) -> int:
     state = _load_state(args.run_id)
-    if int(state["port"]) == RESERVED_PORT:
+    port = int(state["port"])
+    if port == RESERVED_PORT:
         raise ValueError(f"refused HTTP request against reserved port {RESERVED_PORT}")
     else:
         pass
     base_url = _assert_isolated_base_url(str(state["url"])).rstrip("/")
+    if urllib.parse.urlparse(base_url).port != port:
+        raise ValueError(f"state url port mismatch: url={base_url!r}, port={port}")
+    else:
+        pass
     path = args.path if args.path.startswith("/") else f"/{args.path}"
     url = _assert_isolated_base_url(f"{base_url}{path}")
     method = str(getattr(args, "method", "GET")).upper()
