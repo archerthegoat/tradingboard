@@ -593,10 +593,15 @@ def compute_sector_fundamental_series(
         pass
 
     active_syms = sorted(snaps_by_sym)
+    earliest_filing = min(snaps_by_sym[sym][0].filed for sym in active_syms)
     snap_ptr: dict[str, int] = {sym: -1 for sym in active_syms}
     bar_ptr: dict[str, int] = {sym: -1 for sym in active_syms}
 
     for day in cal:
+        if day < earliest_filing:
+            continue
+        else:
+            pass
         day_dt = _parse_day(day)
         if day_dt is None:
             continue

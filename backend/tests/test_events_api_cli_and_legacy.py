@@ -225,7 +225,7 @@ def test_events_api_lifecycle_hard_gate_409_overview_prompts_and_lag_degradation
     res_list = v2_client.get("/api/events")
     assert res_list.status_code == 200
     body = res_list.json()
-    assert body["events_version"] == "v2.0"
+    assert body["events_version"] == "v2.1"
     assert body["events"] == []
     catalog_keys = {item["key"] for item in body["catalog"]}
     assert {

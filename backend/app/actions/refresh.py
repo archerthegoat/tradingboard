@@ -59,6 +59,17 @@ RETRY_DELAY = 2.0
 HISTORY_START = "2010-01-01"
 # Stored history starting later than this is treated as short and backfilled from HISTORY_START.
 SHORT_HISTORY_AFTER = "2010-01-31"
+# Indices/rates/FX/commodities have no stock splits; preserve pre-2010 bars via replace_bars_from.
+_NON_SPLIT_BAR_SYMBOLS = frozenset(
+    {
+        "SPX",
+        "NDX",
+        "DJI",
+        "RUT",
+        "VIX",
+        *yahoo.MACRO_BAR_SYMBOLS,
+    }
+)
 OVERLAP_DAYS = 7
 REVISION_TOLERANCE = 0.001
 PRICE_SPLICE_TOLERANCE = 0.003
@@ -233,8 +244,13 @@ def _refresh_one(
     full = not stored or (
         min(stored) > SHORT_HISTORY_AFTER and store.full_history_at(conn, symbol) is None
     )
+    full_start = (
+        min(min(stored), HISTORY_START)
+        if stored and symbol not in _NON_SPLIT_BAR_SYMBOLS
+        else HISTORY_START
+    )
     start = (
-        HISTORY_START
+        full_start
         if full
         else (date.fromisoformat(max(stored)) - timedelta(days=OVERLAP_DAYS)).isoformat()
     )
@@ -259,8 +275,13 @@ def _refresh_one(
         pass
     status: Status = "updated"
     if source == "fmp" and not full and _revised(stored, bars):
+        retry_start = (
+            min(min(stored), HISTORY_START)
+            if stored and symbol not in _NON_SPLIT_BAR_SYMBOLS
+            else HISTORY_START
+        )
         bars, source, hit_429_retry = _load_daily(
-            http, symbol, HISTORY_START, today, now, fmp_limiter=fmp_limiter
+            http, symbol, retry_start, today, now, fmp_limiter=fmp_limiter
         )
         hit_429 = hit_429 or hit_429_retry
         if not bars or source != "fmp":
@@ -269,7 +290,7 @@ def _refresh_one(
                 hit_429,
             )
         else:
-            store.replace_bars(conn, symbol, bars, source, fetched_at)
+            store.replace_bars_from(conn, symbol, bars[0].date, bars, source, fetched_at)
             status = "revised"
     else:
         if source == "longbridge" and stored and _scale_break(stored, bars):
@@ -482,8 +503,13 @@ def _yahoo_refresh_one(
         or is_explicit_cutover
         or (min(stored) > SHORT_HISTORY_AFTER and store.full_history_at(conn, symbol) is None)
     )
+    full_start = (
+        min(min(stored), HISTORY_START)
+        if stored and symbol not in _NON_SPLIT_BAR_SYMBOLS
+        else HISTORY_START
+    )
     start = (
-        HISTORY_START
+        full_start
         if full
         else (date.fromisoformat(max(stored)) - timedelta(days=OVERLAP_DAYS)).isoformat()
     )
@@ -559,7 +585,10 @@ def _yahoo_refresh_one(
                 pass
         else:
             pass
-        store.replace_bars(conn, symbol, bars, "yahoo", fetched_at)
+        if symbol in _NON_SPLIT_BAR_SYMBOLS:
+            store.replace_bars_from(conn, symbol, bars[0].date, bars, "yahoo", fetched_at)
+        else:
+            store.replace_bars(conn, symbol, bars, "yahoo", fetched_at)
         store.mark_full_history(conn, symbol, fetched_at)
         _record_freshness_state(conn, symbol, "yahoo", bars[-1].date, "ok", None, now)
         store.bump_generation(conn)
@@ -592,7 +621,7 @@ def _yahoo_refresh_one(
             full_raw, full_splits = yahoo.fetch_daily_with_splits(
                 yahoo_http,
                 symbol,
-                HISTORY_START,
+                full_start,
                 today,
                 limiter=limiter,
                 breaker=breaker,
@@ -608,7 +637,12 @@ def _yahoo_refresh_one(
         )
         minor_same_source = stored_source == "yahoo" and diff <= minor_threshold
         if full_bars and (split_ev is not None or minor_same_source):
-            store.replace_bars(conn, symbol, full_bars, "yahoo", fetched_at)
+            if symbol in _NON_SPLIT_BAR_SYMBOLS:
+                store.replace_bars_from(
+                    conn, symbol, full_bars[0].date, full_bars, "yahoo", fetched_at
+                )
+            else:
+                store.replace_bars(conn, symbol, full_bars, "yahoo", fetched_at)
             store.mark_full_history(conn, symbol, fetched_at)
             _record_freshness_state(conn, symbol, "yahoo", full_bars[-1].date, "ok", None, now)
             store.bump_generation(conn)
@@ -1465,7 +1499,7 @@ def _refresh_cnbc_us2y_series(
     preseeded_fred_new = 0
     if not stored and fred_http is not None:
         try:
-            fred_pts = fred.fetch_series(fred_http, fred.SERIES[key], HISTORY_START)
+            fred_pts = fred.fetch_series(fred_http, fred.SERIES[key], fred.SPECS[key].history_start)
         except (httpx.HTTPError, ValueError, KeyError):
             fred_pts = []
         if fred_pts:

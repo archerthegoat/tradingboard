@@ -483,7 +483,7 @@ export function EventsPage() {
             <MethodNote label="口径" title="Protocol v2 量化检验与防篡改挂出铁律">
               <div className="space-y-1">
                 <p>所有探索与晋升均由服务端在只增不改的 event_trials 哈希链账本中实时计算并留痕，不接受客户端提交的 p 值。</p>
-                <p>未晋升事件的时间轴与描述性回测强制截断于 {PROTOCOL_V2_FINAL_OOS_START} 之前；仅当账本存在匹配当前 spec_hash 的 v2.0 promotable 记录且无引用漂移时方可揭封 OOS 与挂出。</p>
+                <p>未晋升事件的时间轴与描述性回测强制截断于 {PROTOCOL_V2_FINAL_OOS_START} 之前；仅当账本存在匹配当前 spec_hash 的 {query.data.events_version} promotable 记录且无引用漂移时方可揭封 OOS 与挂出。</p>
                 <p>私有研究 Agent 挖掘结果先汇总至「Agent 挖掘收件箱」，必须由人工查看标点图与回撤明细后显式批准挂出。</p>
               </div>
             </MethodNote>

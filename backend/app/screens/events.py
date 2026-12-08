@@ -851,7 +851,16 @@ def load_event_inputs(
     replayed = risk.replay(rule_histories, member_lists, calendar)
     for ch_key, reading_keys in CHANNEL_MEMBERS.items():
         state_key = f"CHANNEL_{ch_key.upper()}"
-        states[state_key] = [(day.date, day.channels[ch_key]) for day in replayed]
+        ch_hist: risk.History = [(day.date, day.channels[ch_key]) for day in replayed]
+        if ch_key == "credit":
+            ch_hist = ev.fill_credit_channel_with_baa10y(
+                ch_hist,
+                series["BAA10Y"],
+                avail_rule=fred_data.SPECS["BAA10Y"].avail_rule,
+            )
+        else:
+            pass
+        states[state_key] = ch_hist
         cadences[state_key] = "daily"
         state_members[state_key] = reading_keys
 
@@ -921,7 +930,7 @@ def _try_trial_row_to_model(row: sqlite3.Row) -> EventTrialModel | None:
 def _compute_current_fdr(
     conn: sqlite3.Connection,
 ) -> tuple[ev_val.SimesBHFdrResult, list[EventTrialFamilySummary]]:
-    rows = store.list_fdr_registered_trials(conn)
+    rows = store.list_fdr_registered_trials(conn, events_version=ev.EVENTS_VERSION)
     fdr_inputs = [
         ev_val.FdrTrialInput(
             spec_hash=str(r["spec_hash"]),
@@ -1027,10 +1036,13 @@ def _row_to_model(
             spec_hash = None
 
         if spec_hash is not None:
-            latest_row = store.get_latest_trial_for_hash(conn, spec_hash)
+            hypothesis_family = store.get_spec_hash_family(conn, spec_hash)
+            latest_row = store.get_latest_trial_for_hash(
+                conn, spec_hash, events_version=ev.EVENTS_VERSION
+            )
             if latest_row is not None:
                 latest_trial_model = _try_trial_row_to_model(latest_row)
-                if latest_trial_model is not None:
+                if latest_trial_model is not None and hypothesis_family is None:
                     hypothesis_family = latest_trial_model.hypothesis_family
                 else:
                     pass
@@ -1622,16 +1634,23 @@ def list_event_trials_endpoint(
     conn: ReadConn,
     spec_hash: str | None = Query(default=None),
     hypothesis_family: str | None = Query(default=None),
+    events_version: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> EventTrialsListResponse:
     chain_valid, chain_errors = store.verify_event_trial_chain(conn)
     fdr_table, families = _safe_current_fdr(conn, chain_ok=chain_valid)
+    ver_filter = (
+        events_version.strip()
+        if events_version is not None and events_version.strip()
+        else ev.EVENTS_VERSION
+    )
     rows = store.list_event_trials(
         conn,
         spec_hash=spec_hash.strip() if spec_hash and spec_hash.strip() else None,
         hypothesis_family=(
             hypothesis_family.strip() if hypothesis_family and hypothesis_family.strip() else None
         ),
+        events_version=ver_filter,
         limit=limit,
     )
     parsed_trials: list[EventTrialModel] = []
@@ -1777,7 +1796,7 @@ def run_event_trial_endpoint(
         else:
             pass
 
-        prior_rows = store.list_fdr_registered_trials(conn)
+        prior_rows = store.list_fdr_registered_trials(conn, events_version=ev.EVENTS_VERSION)
         prior_fdr_trials = [
             ev_val.FdrTrialInput(
                 spec_hash=str(r["spec_hash"]),
@@ -1788,7 +1807,9 @@ def run_event_trial_endpoint(
             for r in prior_rows
         ]
         prior_peeks = store.get_family_oos_peek_count(conn, fam)
-        already_has_first = store.has_first_trial_for_hash(conn, spec_hash)
+        already_has_first = store.has_first_trial_for_hash(
+            conn, spec_hash, events_version=ev.EVENTS_VERSION
+        )
 
         v2_report = ev.validate_event_v2(
             validated,
@@ -2170,7 +2191,7 @@ def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktes
 
 @router.post("/api/events/{event_id}/publish", operation_id="publishEvent")
 def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordModel:
-    """Publish to Overview ONLY if a matching Protocol v2.0 `promotable` ledger row exists."""
+    """Publish to Overview ONLY if a matching Protocol v2.1 `promotable` ledger row exists."""
     pre_row = store.get_event(conn, event_id)
     if pre_row is None:
         raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
@@ -2273,7 +2294,7 @@ def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordMo
         else:
             pass
 
-        # Enforce at most 1 published v2.0 spec per hypothesis_family atomically under write lock.
+        # Enforce at most 1 published v2.1 spec per hypothesis_family atomically under write lock.
         target_family = str(promotable_trial["hypothesis_family"])
         for pub_row in store.list_published_events(conn):
             if int(pub_row["id"]) == event_id or str(pub_row["key"]) == str(row["key"]):

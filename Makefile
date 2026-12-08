@@ -1,4 +1,4 @@
-.PHONY: install api check check-api check-workflows verify-smoke land dev dev-backend dev-frontend import-legacy backup refresh refresh-spx refresh-fundamentals seed start serve serve-install serve-restart serve-uninstall schedule-install schedule-uninstall systemd-render systemd-install systemd-restart systemd-uninstall deploy
+.PHONY: install api check check-api check-workflows verify-smoke land dev dev-backend dev-frontend import-legacy backup refresh refresh-spx refresh-fundamentals backfill-macro-history seed start serve serve-install serve-restart serve-uninstall schedule-install schedule-uninstall systemd-render systemd-install systemd-restart systemd-uninstall deploy
 
 BACKEND := cd backend && uv run
 FRONTEND := cd frontend && npm run --silent
@@ -65,6 +65,11 @@ refresh-spx:
 # On-demand refresh of fundamentals & consensus estimate snapshots for the stateless valuation studio.
 refresh-fundamentals:
 	cd backend && uv run --env-file ../.env python -m scripts.refresh --fundamentals $(if $(FORCE),--force,) $(SYMBOLS)
+
+# Zero-splice pre-2010 macro/index historical backfill (append-only < min stored date).
+# Optional: START=1990-01-01 SYMBOLS="SPX NDX" CSV_DIR=/path/to/csvs
+backfill-macro-history:
+	cd backend && uv run --env-file ../.env python -m scripts.backfill_macro $(if $(START),--start $(START),) $(if $(SYMBOLS),--symbols $(SYMBOLS),) $(if $(CSV_DIR),--csv-dir $(CSV_DIR),) $(if $(SKIP_FMP),--skip-fmp,) $(if $(SKIP_FRED),--skip-fred,)
 
 # First run: fixed index/XL sections plus initial holdings and watch lists.
 seed:

@@ -361,7 +361,7 @@ export function EventScorecard({
       {/* Legacy v1.1 protocol notice when inspecting an older published/backtested record */}
       {isLegacyV11 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-950">
-          该记录基于历史 <span className="font-mono font-medium">v1.1</span> 口径生成；新挂出须通过 Protocol v2.0 量化检验与晋升账本门控。
+          该记录基于历史 <span className="font-mono font-medium">v1.1</span> 口径生成；新挂出须通过 Protocol v2.1 量化检验与晋升账本门控。
         </div>
       )}
 
