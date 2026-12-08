@@ -1,6 +1,6 @@
 # Volatility & credit liquidity
 
-Volatility & credit liquidity (`市场 · 波动与信用`, `/market?tab=volatility`; legacy `/volatility` redirects preserving `#plumbing`) renders the 6-tenor CBOE implied-volatility term curve (`VIX9D`, `VIX`, `VIX3M`, `VIX6M`, `VXN`, `SKEW`), term-structure contango/backwardation ratios, collapsible 1-year percentile detail table, IV history charts, an honest unfilled SPX GEX extension slot, a Funding, Credit & Leverage Context plumbing panel (`PlumbingPanel` with `NFCILEVERAGE` sign legend), and a 14-row expandable cross-asset credit and liquidity table (including `MOVE`, `HY_OAS`, `NFCI`, `SOFR`, and yield curve anchors).
+Volatility & credit liquidity (`市场 · 波动与流动性`, `/market?tab=volatility`; legacy `/volatility` redirects preserving `#plumbing`) renders the 6-tenor CBOE implied-volatility term curve (`VIX9D`, `VIX`, `VIX3M`, `VIX6M`, `VXN`, `SKEW`), term-structure contango/backwardation ratios, collapsible 1-year percentile detail table, IV history charts, an honest unfilled SPX GEX extension slot, a Funding, Credit & Leverage Context plumbing panel (`PlumbingPanel` with `NFCILEVERAGE` sign legend), and a 14-row expandable cross-asset credit and liquidity table (including `MOVE`, `HY_OAS`, `NFCI`, `SOFR`, and yield curve anchors).
 
 ## Sub-features
 
@@ -12,7 +12,7 @@ Volatility & credit liquidity (`市场 · 波动与信用`, `/market?tab=volatil
 
 ## How to get to it (user POV)
 
-- Click `市场` in `nav[aria-label="主导航"]` (hotkey `1`), then select the `波动与信用` sub-tab inside `div[role="tablist"][aria-label="市场工作台视角"]`.
+- Click `市场` in `nav[aria-label="主导航"]` (hotkey `1`), then select the `波动与流动性` sub-tab inside `div[role="tablist"][aria-label="市场工作台视角"]`.
 - Open `http://127.0.0.1:<port>/market?tab=volatility` (or `/market?tab=volatility#plumbing` / legacy `/volatility#plumbing`).
 - Run `tb snapshot volatility --format json|md` in a terminal.
 
@@ -34,6 +34,6 @@ Preconditions:
 - `section[aria-label="CBOE IV 节点明细"]` is a `<Disclosure>` collapsed by default (`defaultOpen=false`); you must click its disclosure button before asserting the 6-row tenor table exists in the DOM.
 - `期限比值判定` is a `<div role="region" aria-label="期限比值判定">`, not a `<section>`, and `截至 <as_of>` in `波动顶部` is inside the collapsed `波动与信用口径` popover (whereas `PlumbingPanel` displays its own visible `截至` line).
 - `CBOE_VIX` falls back to `daily_bars:VIX` and `CBOE_VIX3M` falls back to `series_points:VIX3M` when CBOE-prefixed series are absent, whereas the other 4 tenors (`CBOE_VIX9D`, `CBOE_VIX6M`, `CBOE_VXN`, `CBOE_SKEW`) require explicit `CBOE_*` series.
-- `etf_flow_proxy` is returned in `GET /api/screens/volatility` (and `tb snapshot volatility`), but rendered in the UI on Page 4 (`/sectors`), not on `/volatility`.
+- `etf_flow_proxy` is returned in `GET /api/screens/volatility` (and `tb snapshot volatility`), but rendered in the UI under `板块与聪明钱` (`/market?tab=sectors`), not on `/market?tab=volatility`.
 - `SPX GEX 扩展槽` MUST remain `available: false` until a verified public data source is integrated—any numeric value showing in GEX on the synthetic fixture indicates a regression.
 - `tb snapshot volatility` intentionally omits long `history` arrays from `iv_curve` and `funding_credit_leverage` to keep CLI snapshots compact.

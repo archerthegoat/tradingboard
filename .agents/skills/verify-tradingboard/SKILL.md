@@ -14,16 +14,16 @@ description: >-
 Drive TradingBoard the way a user uses it: a single FastAPI server hosting the
 built Vite/React 19 v3.0 4-workbench SPA (`/market` [sub-tabs `overview` /
 `breadth` / `volatility` / `sectors`], `/screener`, `/valuation`, `/events`;
-legacy routes `/`, `/overview`, `/breadth`, `/volatility`, `/sectors`, and
-`/momentum` redirect cleanly while preserving query/hash), JSON screen, status,
-dossier, and event APIs (`/api/status`, `/api/status/stale`, `/api/screens/*`,
-`/api/valuation/calc`, `/api/valuation/history/{symbol}`,
-`/api/valuation/dossiers*`, `/api/watchlist*`, `/api/events`,
-`/api/events/{event_id}/timeline`, `/api/events/trials`), and the read-only
-`tb` CLI (`snapshot {market,breadth,volatility,sectors,holdings}`,
-`momentum scan`, `valuation {facts,calc}`, `valuation dossier
-{list,get,history,validate}`, `event-backtest`, `legacy check`, `warm`,
-`schema`).
+`/` redirects to `/market`, while legacy routes `/overview`, `/breadth`,
+`/volatility`, `/sectors`, and `/momentum` redirect cleanly via `LegacyRedirect`
+preserving query/hash), JSON screen, status, dossier, and event APIs
+(`/api/status`, `/api/status/stale`, `/api/screens/*`, `/api/valuation/calc`,
+`/api/valuation/history/{symbol}`, `/api/valuation/dossiers*`,
+`/api/watchlist*`, `/api/events`, `/api/events/{event_id}/timeline`,
+`/api/events/trials`), and the read-only `tb` CLI (`snapshot
+{market,breadth,volatility,sectors,holdings}`, `momentum scan`, `valuation
+{facts,calc}`, `valuation dossier {list,get,history,validate}`,
+`event-backtest`, `legacy check`, `warm`, `schema`).
 
 **Hard isolation rules:**
 - **Never target port `4200` or any other running server** (port `4200` is
@@ -126,8 +126,9 @@ Doctor returns exit `0` and `"healthy": true` only when:
    - Use stable ARIA landmarks and accessible names from the feature map
      (`nav[aria-label="主导航"]` links `市场` / `选股器` / `估值台` / `事件研究`
      with hotkeys `1`–`4`, `div[role="tablist"][aria-label="市场工作台视角"]`
-     sub-tabs `总览` / `广度` / `波动与信用` / `板块与轮动`, plus `⌘K` command
-     palette and `?` shortcut sheet; page sections are documented in `features/*.md`).
+     sub-tabs `概览与轮动` / `广度结构` / `波动与流动性` / `板块与聪明钱`,
+     plus `⌘K` command palette and `?` shortcut sheet; page sections are
+     documented in `features/*.md`).
    - **Never click `立即补拉`** inside the top-right `FreshnessIndicator`
      popover (`button[aria-label="数据新鲜度与更新"]`) during offline
      verification: it posts to `POST /api/data/refresh`, which triggers live
