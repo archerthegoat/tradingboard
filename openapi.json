@@ -10100,6 +10100,17 @@
             },
             "type": "array",
             "title": "Conflict Notes"
+          },
+          "conflict_cutoff_filed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict Cutoff Filed"
           }
         },
         "type": "object",

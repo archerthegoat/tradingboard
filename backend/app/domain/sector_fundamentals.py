@@ -215,7 +215,11 @@ def _cover_page_shares_from_candidates(
     basis: sb.ShareBasisReport,
 ) -> tuple[float, date] | None:
     """Latest non-ambiguous cover-page share count strictly known by `filed_dt`."""
-    candidates = [item for item in all_cover_candidates if item[0] <= filed_dt]
+    candidates = [
+        item
+        for item in all_cover_candidates
+        if item[0] <= filed_dt and not sb.is_filing_blocked_by_conflict(item[1], basis)
+    ]
     if not candidates:
         return None
     else:
@@ -257,7 +261,7 @@ def _cover_page_shares_at_filing(
             pass
         val_pos = _finite_pos(fact.value)
         end_dt = _parse_day(fact.end_date)
-        if val_pos is None or end_dt is None:
+        if val_pos is None or end_dt is None or sb.is_filing_blocked_by_conflict(fact.filed, basis):
             continue
         else:
             pass
@@ -345,7 +349,11 @@ def _build_symbol_snapshots(
                 if fact.concept in _BALANCE_DEBT_EQUITY_CONCEPTS:
                     batch_touches_balance = True
                 elif fact.concept == COVER_PAGE_SHARES_CONCEPT:
-                    if need_pe and basis.status != "conflict" and fact.unit == "shares":
+                    if (
+                        need_pe
+                        and not sb.is_filing_blocked_by_conflict(fact.filed, basis)
+                        and fact.unit == "shares"
+                    ):
                         val_pos = _finite_pos(fact.value)
                         end_dt = ef._parse_iso_cached(fact.end_date, iso_cache)
                         if val_pos is not None and end_dt is not None:
@@ -412,7 +420,17 @@ def _build_symbol_snapshots(
         shares_end: date | None = None
         if need_pe and basis.status != "conflict":
             cover = _cover_page_shares_from_candidates(cover_candidates, fd_dt, basis)
-            jump_cutoff, _ = sb.find_unexplained_step_jump_cutoff(inc_q)
+            if basis.conflict_cutoff_filed is not None:
+                jump_inc_q = [
+                    r
+                    for r in inc_q
+                    if not sb.is_filing_blocked_by_conflict(
+                        str(r.get("sharesFiled") or "") or None, basis
+                    )
+                ]
+            else:
+                jump_inc_q = inc_q
+            jump_cutoff, _ = sb.find_unexplained_step_jump_cutoff(jump_inc_q)
             if (
                 cover is not None
                 and jump_cutoff is not None
@@ -427,9 +445,11 @@ def _build_symbol_snapshots(
                 latest_inc = inc_q[-1]
                 inc_day_str = str(latest_inc.get("date") or "")[:10]
                 parsed_inc_dt = _parse_day(inc_day_str)
+                inc_shares_filed = str(latest_inc.get("sharesFiled") or "") or None
                 if (
                     parsed_inc_dt is not None
                     and parsed_inc_dt <= fd_dt
+                    and not sb.is_filing_blocked_by_conflict(inc_shares_filed, basis)
                     and (jump_cutoff is None or inc_day_str > jump_cutoff)
                 ):
                     eff = sb.effective_shares(latest_inc)
