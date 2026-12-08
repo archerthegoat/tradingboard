@@ -283,3 +283,70 @@ def test_timeline_discloses_oos_after_promotable_and_tracks_smh_target_and_fails
         assert all(ep["split"] == "dev" for ep in tl_tampered["episodes"])
     finally:
         app.dependency_overrides.clear()
+
+
+def test_timeline_truncates_oos_when_referenced_child_event_drifts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "drift.sqlite"
+    _seed_timeline_db(db_path)
+
+    try:
+        client = _make_client(db_path, monkeypatch)
+
+        # Create child event v1
+        r_child1 = client.post("/api/events", json=_spec_payload("child_dxy"))
+        assert r_child1.status_code == 200
+
+        # Create parent composite event referencing child_dxy
+        parent_payload = _spec_payload("parent_comp")
+        parent_payload["conditions"] = [
+            {"kind": "event_ref", "reading": "child_dxy", "op": "is_true"}
+        ]
+        r_parent = client.post("/api/events", json=parent_payload)
+        assert r_parent.status_code == 200
+        parent_id = r_parent.json()["id"]
+
+        # Explore + promote_check parent -> promotable (pins child_dxy v1 in report)
+        assert (
+            client.post(
+                "/api/events/trials",
+                json={
+                    "event_id": parent_id,
+                    "hypothesis_family": "comp_drift_fam",
+                    "mode": "explore",
+                    "actor": "agent",
+                },
+            ).json()["trial"]["verdict"]
+            == "pass_dev"
+        )
+        assert (
+            client.post(
+                "/api/events/trials",
+                json={
+                    "event_id": parent_id,
+                    "hypothesis_family": "comp_drift_fam",
+                    "mode": "promote_check",
+                    "actor": "agent",
+                },
+            ).json()["trial"]["verdict"]
+            == "promotable"
+        )
+
+        # Before child drifts -> OOS disclosed
+        tl_ok = client.get(f"/api/events/{parent_id}/timeline").json()
+        assert tl_ok["oos_truncated"] is False
+        assert any(ep["split"] == "oos" for ep in tl_ok["episodes"])
+
+        # Bump child_dxy to v2 (drift!) -> parent timeline MUST fail closed & truncate OOS
+        child_v2 = _spec_payload("child_dxy")
+        child_v2["conditions"] = [
+            {"kind": "value", "reading": "DXY", "op": "ge", "threshold": 135.0}
+        ]
+        assert client.post("/api/events", json=child_v2).status_code == 200
+
+        tl_drifted = client.get(f"/api/events/{parent_id}/timeline").json()
+        assert tl_drifted["oos_truncated"] is True
+        assert all(ep["split"] == "dev" for ep in tl_drifted["episodes"])
+    finally:
+        app.dependency_overrides.clear()

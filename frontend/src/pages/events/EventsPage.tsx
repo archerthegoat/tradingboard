@@ -252,6 +252,8 @@ export function EventsPage() {
     const next = new URLSearchParams(searchParams)
     if (view === 'inbox') {
       next.set('view', 'inbox')
+    } else if (groups.length === 0 && allTrials.length > 0 && !urlKey) {
+      next.set('view', 'radar')
     } else {
       next.delete('view')
     }
@@ -518,6 +520,9 @@ export function EventsPage() {
         {activeView === 'inbox' ? (
           <AgentInboxPanel
             trialsData={trialsQuery.data}
+            isPending={trialsQuery.isPending}
+            isError={trialsQuery.isError}
+            errorMessage={trialsQuery.error instanceof Error ? trialsQuery.error.message : undefined}
             events={events}
             latestVersionByKey={latestVersionByKey}
             publishPending={publishMutation.isPending}
@@ -956,12 +961,22 @@ export function EventsPage() {
                             <span
                               className={cn(
                                 'rounded px-1.5 py-0.5 text-[10px] font-medium',
-                                trialsQuery.data?.chain_valid !== false
-                                  ? 'bg-emerald-100 text-emerald-950'
-                                  : 'bg-red-100 text-red-950',
+                                trialsQuery.isPending
+                                  ? 'bg-neutral-100 text-neutral-700'
+                                  : trialsQuery.isError || !trialsQuery.data
+                                    ? 'bg-red-100 text-red-950'
+                                    : trialsQuery.data.chain_valid
+                                      ? 'bg-emerald-100 text-emerald-950'
+                                      : 'bg-red-100 text-red-950',
                               )}
                             >
-                              {trialsQuery.data?.chain_valid !== false ? '哈希链完整' : '哈希链异常'}
+                              {trialsQuery.isPending
+                                ? '校验中…'
+                                : trialsQuery.isError || !trialsQuery.data
+                                  ? '账本读取失败'
+                                  : trialsQuery.data.chain_valid
+                                    ? '哈希链完整'
+                                    : '哈希链异常'}
                             </span>
                             <span className="text-[11px] text-muted-foreground tabular-nums">
                               假设族 M={trialsQuery.data?.fdr_m_families ?? 0} · 通过{' '}
@@ -970,6 +985,16 @@ export function EventsPage() {
                             </span>
                           </div>
                         </div>
+
+                        {trialsQuery.isError && (
+                          <div
+                            role="alert"
+                            className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs text-red-950"
+                          >
+                            试验账本读取失败：
+                            {trialsQuery.error instanceof Error ? trialsQuery.error.message : '请稍后重试'}
+                          </div>
+                        )}
 
                         {trialsQuery.data && !trialsQuery.data.chain_valid && (
                           <div

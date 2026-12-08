@@ -4,6 +4,7 @@ import {
   createSeriesMarkers,
   HistogramSeries,
   type IChartApi,
+  type ISeriesMarkersPluginApi,
   type SeriesMarker,
   type Time,
 } from 'lightweight-charts'
@@ -50,6 +51,7 @@ export function EventTimelineChart({
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
+  const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
 
   const [zoom, setZoom] = useState<ZoomRange>('all')
   const [focusedEpisode, setFocusedEpisode] = useState<number | null>(null)
@@ -85,7 +87,7 @@ export function EventTimelineChart({
     return idx >= 0 ? idx : null
   }, [points, timeline])
 
-  // Render Lightweight Charts target price curve + episode onset markers
+  // Build Lightweight Charts target price curve once per timeline payload (no teardown on focus click)
   useEffect(() => {
     const el = containerRef.current
     if (!el || !timeline || points.length === 0) return
@@ -144,7 +146,21 @@ export function EventTimelineChart({
       triggerBars.setData(bandData)
     }
 
-    // Plot clustered episode onset markers
+    markersPluginRef.current = createSeriesMarkers(area, [])
+    chart.timeScale().fitContent()
+    chartRef.current = chart
+    return () => {
+      markersPluginRef.current = null
+      chartRef.current = null
+      chart.remove()
+    }
+  }, [points, timeline])
+
+  // Update episode onset markers in place without tearing down the chart
+  useEffect(() => {
+    const plugin = markersPluginRef.current
+    if (!plugin || !timeline || points.length === 0) return
+
     const showIndexText = episodes.length <= 24
     const isRiskWarning = timeline.direction === 'worse'
     const markers: SeriesMarker<Time>[] = []
@@ -182,24 +198,13 @@ export function EventTimelineChart({
         position: isRiskWarning ? 'aboveBar' : 'belowBar',
         color: markerColor,
         shape: isRiskWarning ? 'arrowDown' : 'arrowUp',
-        text: isFocused
-          ? `#${ep.episode_index}`
-          : showIndexText && ep
-            ? `#${ep.episode_index}`
-            : '',
+        text: isFocused ? `#${ep.episode_index}` : showIndexText && ep ? `#${ep.episode_index}` : '',
         size: isFocused ? 1.4 : 1,
       })
     }
 
     markers.sort((a, b) => String(a.time).localeCompare(String(b.time)))
-    createSeriesMarkers(area, markers)
-
-    chart.timeScale().fitContent()
-    chartRef.current = chart
-    return () => {
-      chartRef.current = null
-      chart.remove()
-    }
+    plugin.setMarkers(markers)
   }, [episodeByDate, episodes.length, focusedEpisode, oosBoundaryIndex, points, timeline])
 
   // Apply zoom range or focused episode window
@@ -366,7 +371,9 @@ export function EventTimelineChart({
           </span>
           <span className="text-[11px] text-muted-foreground tabular-nums">
             {filled63.length > 0
-              ? `63 日同向 ${favorable63}/${filled63.length} 轮（${((favorable63 / filled63.length) * 100).toFixed(0)}%） · 点击任意轮次可在图中聚焦`
+              ? timeline.metric === 'return'
+                ? `63 日收益同向 ${favorable63}/${filled63.length} 轮（${((favorable63 / filled63.length) * 100).toFixed(0)}%） · 点击任意轮次可在图中聚焦`
+                : `已满 63 日窗口 ${filled63.length} 轮（回撤检验口径，详见下方记分卡） · 点击任意轮次可在图中聚焦`
               : '暂无满 63 日窗口的触发轮次'}
           </span>
         </div>

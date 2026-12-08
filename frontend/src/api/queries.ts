@@ -483,7 +483,10 @@ export const eventTrialsQuery = queryOptions({
   staleTime: Infinity,
   gcTime: Infinity,
   queryFn: async ({ signal }): Promise<EventTrialsListResponse> => {
-    const { data, error } = await api.GET('/api/events/trials', { signal })
+    const { data, error } = await api.GET('/api/events/trials', {
+      params: { query: { limit: 500 } },
+      signal,
+    })
     if (error || !data) throw new ApiError(detail(error, '试验账本读取失败'))
     return data
   },

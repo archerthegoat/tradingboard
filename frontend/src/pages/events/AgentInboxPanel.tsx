@@ -72,6 +72,9 @@ function readTrialReportMeta(trial: EventTrialModel): {
 
 export function AgentInboxPanel({
   trialsData,
+  isPending,
+  isError,
+  errorMessage,
   events,
   latestVersionByKey,
   publishPending,
@@ -80,6 +83,9 @@ export function AgentInboxPanel({
   onOpenCreate,
 }: {
   trialsData: EventTrialsListResponse | undefined
+  isPending?: boolean
+  isError?: boolean
+  errorMessage?: string
   events: EventRecordModel[]
   latestVersionByKey: Map<string, number>
   publishPending: boolean
@@ -89,7 +95,7 @@ export function AgentInboxPanel({
 }) {
   const [filter, setFilter] = useState<InboxFilter>('all')
 
-  const chainValid = trialsData?.chain_valid !== false
+  const chainValid = trialsData ? trialsData.chain_valid : false
   const trials = trialsData?.trials ?? EMPTY_TRIALS
   const familiesMeta = trialsData?.families ?? EMPTY_FAMILIES
 
@@ -97,7 +103,9 @@ export function AgentInboxPanel({
   const eventByHash = useMemo(() => {
     const map = new Map<string, EventRecordModel>()
     for (const e of events) {
-      if (e.spec_hash && !map.has(e.spec_hash)) {
+      if (!e.spec_hash) continue
+      const prev = map.get(e.spec_hash)
+      if (!prev || (e.status === 'published' && prev.status !== 'published')) {
         map.set(e.spec_hash, e)
       }
     }
@@ -184,10 +192,22 @@ export function AgentInboxPanel({
           <span
             className={cn(
               'rounded px-1.5 py-0.5 text-[10px] font-medium',
-              chainValid ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-950',
+              isPending
+                ? 'bg-neutral-100 text-neutral-700'
+                : isError || !trialsData
+                  ? 'bg-red-100 text-red-950'
+                  : chainValid
+                    ? 'bg-emerald-100 text-emerald-950'
+                    : 'bg-red-100 text-red-950',
             )}
           >
-            {chainValid ? '哈希链完整' : '哈希链异常'}
+            {isPending
+              ? '校验中…'
+              : isError || !trialsData
+                ? '账本读取失败'
+                : chainValid
+                  ? '哈希链完整'
+                  : '哈希链异常'}
           </span>
           <span className="text-[11px] text-muted-foreground tabular-nums">
             已注册假设族 M={trialsData?.fdr_m_families ?? 0} · FDR 通过 {trialsData?.fdr_passing_families ?? 0} ·
@@ -197,6 +217,13 @@ export function AgentInboxPanel({
         </div>
         <Segmented ariaLabel="收件箱筛选" value={filter} options={filterOptions} onChange={setFilter} size="xs" />
       </div>
+
+      {/* Fetch Error or Loading State */}
+      {isError && (
+        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-950">
+          试验账本读取失败：{errorMessage ?? '请稍后重试'}
+        </div>
+      )}
 
       {/* Tampered Hash-Chain Alert */}
       {trialsData && !trialsData.chain_valid && (
@@ -214,7 +241,9 @@ export function AgentInboxPanel({
       )}
 
       {/* Empty Inbox State */}
-      {filteredFamilies.length === 0 ? (
+      {isPending ? (
+        <div className="h-32 animate-pulse rounded-lg border bg-background" />
+      ) : isError ? null : filteredFamilies.length === 0 ? (
         <div className="rounded-lg border border-dashed bg-background px-6 py-8 text-center text-xs text-muted-foreground">
           <Bot className="mx-auto mb-2 h-6 w-6 text-neutral-400" aria-hidden="true" />
           <p className="text-sm font-medium text-foreground">
@@ -243,11 +272,10 @@ export function AgentInboxPanel({
           {filteredFamilies.map((group) => {
             const promo = group.promotableTrial
             const promoMeta = promo ? readTrialReportMeta(promo) : null
-            const matchedEvent = promo
-              ? ((promo.event_id != null ? eventById.get(promo.event_id) : undefined) ??
-                eventByHash.get(promo.spec_hash) ??
-                null)
-              : null
+            const hashMatch = promo ? eventByHash.get(promo.spec_hash) ?? null : null
+            const idMatch = promo && promo.event_id != null ? eventById.get(promo.event_id) ?? null : null
+            const matchedEvent =
+              hashMatch?.status === 'published' ? hashMatch : (idMatch ?? hashMatch)
             const promoReadiness = matchedEvent
               ? evaluatePublishReadiness(matchedEvent, latestVersionByKey, events, { chainValid })
               : null

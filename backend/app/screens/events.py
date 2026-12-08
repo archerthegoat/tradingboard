@@ -1864,7 +1864,10 @@ def get_event_timeline_endpoint(event_id: int, conn: ReadConn) -> EventTimelineR
         refs_ok, pinned_specs = True, {}
 
     eval_refs = pinned_specs if (refs_ok and pinned_specs) else latest_specs
-    spec_hash = ev.compute_spec_hash(spec, referenced_events=eval_refs)
+    try:
+        spec_hash = ev.compute_spec_hash(spec, referenced_events=eval_refs)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     chain_ok, _ = store.verify_event_trial_chain(conn)
     promotable = chain_ok and (
         store.find_promotable_trial(conn, spec_hash=spec_hash, events_version=ev.EVENTS_VERSION)

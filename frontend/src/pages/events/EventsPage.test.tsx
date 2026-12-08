@@ -1136,3 +1136,51 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
   await userEvent.click(within(form).getByRole('button', { name: '保存草稿 v1' }))
   await waitFor(() => expect(capturedCreateBodies[0]?.target_symbol).toBe('SMH'))
 })
+
+test('spec-only trials workspace auto-lands on Inbox and allows switching to Radar via view=radar', async () => {
+  const specOnlyTrial = makeTrial({
+    id: 601,
+    event_id: null,
+    actor: 'agent',
+    actor_id: 'spec-only-miner',
+    mode: 'explore',
+    verdict: 'fail_dev',
+    p_value: null,
+    report: makeV2Report({
+      event_key: 'SPEC_ONLY_IDEA',
+      name: '仅规格探索',
+      verdict: 'fail_dev',
+      failure_reasons: ['样本不足'],
+    }),
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') {
+        return json({ events_version: 'v2.0', catalog: sampleCatalog, allowed_targets: ['SPX'], events: [] })
+      }
+      if (url.pathname === '/api/events/trials') {
+        return json({
+          ...emptyTrialsPayload,
+          fdr_m_families: 0,
+          fdr_passing_families: 0,
+          families: [],
+          trials: [specOnlyTrial],
+        })
+      }
+      if (url.pathname === '/api/screens/market') return json({ ...marketPayload, event_prompts: [] })
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderEvents('/events')
+  const inbox = await screen.findByRole('region', { name: 'Agent 挖掘收件箱' })
+  expect(inbox).toHaveTextContent('spec-only-miner')
+
+  // Clicking Radar toggle MUST explicitly switch to Radar even when groups.length === 0 && trials > 0
+  await userEvent.click(screen.getByRole('button', { name: /生效雷达与详情 \(0\)/ }))
+  await screen.findByRole('region', { name: '生效事件雷达' })
+  expect(screen.getByTestId('location')).toHaveTextContent('/events?view=radar')
+})
