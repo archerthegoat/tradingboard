@@ -968,3 +968,353 @@ def test_http_dossiers_list_exposes_price_drifted_boolean(tmp_path, monkeypatch)
     finally:
         app.dependency_overrides.clear()
         memo.clear()
+
+
+def test_share_basis_eps_penny_rounding_tolerance_and_rejection():
+    """SEC $0.01 EPS rounding allows valid splits while real mismatches still conflict."""
+    # 10:1 split where $1.74 / 10 = $0.174 rounds to $0.17 (ratio 10.235x, > 2% relative error).
+    facts_10_penny = [
+        _fact(
+            "SYN_PENNY",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2023-01-01",
+            "2023-03-31",
+            2.5e9,
+            unit="shares",
+            accn="P1",
+            filed="2023-05-01",
+        ),
+        _fact(
+            "SYN_PENNY",
+            "EarningsPerShareDiluted",
+            "2023-01-01",
+            "2023-03-31",
+            1.74,
+            unit="USD/shares",
+            accn="P1",
+            filed="2023-05-01",
+        ),
+        _fact(
+            "SYN_PENNY",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2023-01-01",
+            "2023-03-31",
+            25.0e9,
+            unit="shares",
+            accn="P2",
+            filed="2024-08-28",
+        ),
+        _fact(
+            "SYN_PENNY",
+            "EarningsPerShareDiluted",
+            "2023-01-01",
+            "2023-03-31",
+            0.17,
+            unit="USD/shares",
+            accn="P2",
+            filed="2024-08-28",
+        ),
+    ]
+    rep_10 = sb.infer_share_basis(facts_10_penny, latest_bar_date="2024-08-28")
+    assert rep_10.status == "verified"
+    assert rep_10.conflict_cutoff_filed is None
+    assert rep_10.conflict_notes == ()
+    assert len(rep_10.events) == 1
+    assert rep_10.events[0].ratio_label == "10:1"
+
+    # 2:1 split where $0.27 / 2 = $0.135 rounds to $0.14 (ratio 1.929x).
+    facts_2_penny = [
+        _fact(
+            "SYN_PENNY2",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2021-01-01",
+            "2021-03-31",
+            2.7e8,
+            unit="shares",
+            accn="M1",
+            filed="2021-05-01",
+        ),
+        _fact(
+            "SYN_PENNY2",
+            "EarningsPerShareDiluted",
+            "2021-01-01",
+            "2021-03-31",
+            0.27,
+            unit="USD/shares",
+            accn="M1",
+            filed="2021-05-01",
+        ),
+        _fact(
+            "SYN_PENNY2",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2021-01-01",
+            "2021-03-31",
+            5.4e8,
+            unit="shares",
+            accn="M2",
+            filed="2021-11-04",
+        ),
+        _fact(
+            "SYN_PENNY2",
+            "EarningsPerShareDiluted",
+            "2021-01-01",
+            "2021-03-31",
+            0.14,
+            unit="USD/shares",
+            accn="M2",
+            filed="2021-11-04",
+        ),
+    ]
+    rep_2 = sb.infer_share_basis(facts_2_penny, latest_bar_date="2021-11-04")
+    assert rep_2.status == "verified"
+    assert len(rep_2.events) == 1
+    assert rep_2.events[0].ratio_label == "2:1"
+
+    # 1:10 reverse split where $0.17 * 10 -> $1.74 (within $0.0055 * (1 + 10) = $0.0605).
+    facts_rev_penny = [
+        _fact(
+            "SYN_REV",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2023-01-01",
+            "2023-03-31",
+            25.0e9,
+            unit="shares",
+            accn="R1",
+            filed="2023-05-01",
+        ),
+        _fact(
+            "SYN_REV",
+            "EarningsPerShareDiluted",
+            "2023-01-01",
+            "2023-03-31",
+            0.17,
+            unit="USD/shares",
+            accn="R1",
+            filed="2023-05-01",
+        ),
+        _fact(
+            "SYN_REV",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2023-01-01",
+            "2023-03-31",
+            2.5e9,
+            unit="shares",
+            accn="R2",
+            filed="2024-05-01",
+        ),
+        _fact(
+            "SYN_REV",
+            "EarningsPerShareDiluted",
+            "2023-01-01",
+            "2023-03-31",
+            1.74,
+            unit="USD/shares",
+            accn="R2",
+            filed="2024-05-01",
+        ),
+    ]
+    rep_rev = sb.infer_share_basis(facts_rev_penny, latest_bar_date="2024-05-01")
+    assert rep_rev.status == "verified"
+    assert len(rep_rev.events) == 1
+    assert rep_rev.events[0].ratio_label == "1:10"
+
+    # Bogus 2:1 restatement where small EPS stays unchanged ($0.06 -> $0.06) MUST still conflict.
+    facts_bad_small = [
+        _fact(
+            "SYN_BAD",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2024-01-01",
+            "2024-03-31",
+            1.0e8,
+            unit="shares",
+            accn="B1",
+            filed="2024-05-01",
+        ),
+        _fact(
+            "SYN_BAD",
+            "EarningsPerShareDiluted",
+            "2024-01-01",
+            "2024-03-31",
+            0.06,
+            unit="USD/shares",
+            accn="B1",
+            filed="2024-05-01",
+        ),
+        _fact(
+            "SYN_BAD",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2024-01-01",
+            "2024-03-31",
+            2.0e8,
+            unit="shares",
+            accn="B2",
+            filed="2025-05-01",
+        ),
+        _fact(
+            "SYN_BAD",
+            "EarningsPerShareDiluted",
+            "2024-01-01",
+            "2024-03-31",
+            0.06,
+            unit="USD/shares",
+            accn="B2",
+            filed="2025-05-01",
+        ),
+    ]
+    rep_bad = sb.infer_share_basis(facts_bad_small)
+    assert rep_bad.status == "conflict"
+    assert rep_bad.conflict_cutoff_filed == "2025-05-01"
+
+
+def test_share_basis_historical_conflict_cutoff_isolates_old_errors_across_consumers():
+    """An early XBRL 0.001x/1000x conflict masks <= cutoff as N/A, keeping later filings valid."""
+    from app.domain import screener as scr
+    from app.domain import sector_fundamentals as sec_fund
+
+    facts, q_ranges = _build_split_edgar_facts("SYN_CUT", split_index=12, split_ratio=10.0)
+    # Inject a 2012 XBRL 0.001x scale-typo pair on an ancient quarter (filed 2012-08-22).
+    cutoff_day = "2012-08-22"
+    ancient_facts = [
+        _fact(
+            "SYN_CUT",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2011-04-01",
+            "2011-06-30",
+            1.0e9,
+            unit="shares",
+            accn="OLD-1",
+            filed="2011-08-15",
+        ),
+        _fact(
+            "SYN_CUT",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "2011-04-01",
+            "2011-06-30",
+            1.0e6,
+            unit="shares",
+            accn="OLD-2",
+            filed=cutoff_day,
+        ),
+        _fact(
+            "SYN_CUT",
+            "Revenues",
+            "2011-04-01",
+            "2011-06-30",
+            1.0e9,
+            unit="USD",
+            accn="OLD-1",
+            filed="2011-08-15",
+        ),
+        _fact(
+            "SYN_CUT",
+            "NetIncomeLoss",
+            "2011-04-01",
+            "2011-06-30",
+            2.0e8,
+            unit="USD",
+            accn="OLD-1",
+            filed="2011-08-15",
+        ),
+        _fact(
+            "SYN_CUT",
+            ef.COVER_PAGE_SHARES_CONCEPT,
+            "",
+            "2012-08-10",
+            1.0e6,
+            unit="shares",
+            accn="OLD-2",
+            filed=cutoff_day,
+        ),
+        _fact(
+            "SYN_CUT",
+            ef.COVER_PAGE_SHARES_CONCEPT,
+            "",
+            q_ranges[-1][1],
+            10.0e9,
+            unit="shares",
+            accn="NEW-COVER",
+            filed=q_ranges[-1][2],
+        ),
+    ]
+    all_facts = ancient_facts + facts
+
+    basis = sb.infer_share_basis(all_facts, latest_bar_date=q_ranges[-1][2])
+    assert basis.status == "verified"
+    assert basis.conflict_cutoff_filed == cutoff_day
+    assert len(basis.conflict_notes) == 1
+    assert len(basis.events) == 1
+    assert basis.events[0].ratio_label == "10:1"
+    assert sb.is_filing_blocked_by_conflict("2011-08-15", basis) is True
+    assert sb.is_filing_blocked_by_conflict(cutoff_day, basis) is True
+    assert sb.is_filing_blocked_by_conflict("2012-08-23", basis) is False
+
+    # 1. Valuation history: clean 2021-2026 5Y window resolves PE=20.0x with zero 10x distortion.
+    dates_5y = _weekdays(date(2021, 1, 4), 1300)
+    bars_5y = _bars(dates_5y, [20.0] * len(dates_5y))
+    bundle = ef.facts_to_valuation_fundamentals(all_facts, share_basis=basis)
+    hist = v.build_multiple_history(
+        symbol="SYN_CUT",
+        name="Synthetic Cutoff Corp",
+        bars=bars_5y,
+        fundamentals=bundle.fundamentals,
+        share_basis=basis,
+    )
+    assert hist.share_basis.status == "verified"
+    assert hist.share_basis.conflict_cutoff_filed == cutoff_day
+    valid_pe = [x for x in hist.pe.values if x is not None]
+    assert len(valid_pe) > 800
+    assert all(x == pytest.approx(20.0, abs=0.05) for x in valid_pe)
+
+    # 1b. Valuation history window spanning the 2012 cutoff masks <= cutoff as basis_unverified.
+    dates_old = _weekdays(date(2012, 8, 1), 30)
+    bars_old = _bars(dates_old, [20.0] * len(dates_old))
+    hist_old = v.build_multiple_history(
+        symbol="SYN_CUT",
+        name="Synthetic Cutoff Corp",
+        bars=bars_old,
+        fundamentals=bundle.fundamentals,
+        share_basis=basis,
+    )
+    assert all(x is None for x in hist_old.pe.values)
+    assert hist_old.pe.stats.na_reasons.basis_unverified == len(dates_old)
+    assert any(cutoff_day in note for note in hist_old.limitations)
+
+    # 2. Screener PIT: <= cutoff returns mcap=None (even with cover-page shares); later works.
+    inputs = scr.SymbolFundamentalInputs(financial_facts=all_facts)
+    pit_blocked = scr.resolve_pit_metrics(
+        target_date="2012-09-01",
+        close_at_date=20.0,
+        bars_le_date=bars_old,
+        inputs=inputs,
+        share_basis=basis,
+    )
+    assert pit_blocked.market_cap is None
+
+    pit_clean = scr.resolve_pit_metrics(
+        target_date=dates_5y[-1],
+        close_at_date=20.0,
+        bars_le_date=bars_5y,
+        inputs=inputs,
+        share_basis=basis,
+    )
+    assert pit_clean.market_cap == pytest.approx(200.0e9, rel=1e-4)
+    assert pit_clean.ttm_pe == pytest.approx(20.0, abs=0.1)
+
+    # 3. Sector fundamentals: pre-cutoff days yield no PE, post-cutoff days yield exact PE=20.0x.
+    cal_mixed = ["2012-08-30", dates_5y[-1]]
+    bars_mixed = {
+        "SYN_CUT": [
+            Bar("2012-08-30", 20.0, 20.0, 20.0, 20.0, 1e6),
+            Bar(dates_5y[-1], 20.0, 20.0, 20.0, 20.0, 1e6),
+        ]
+    }
+    sec_res = sec_fund.compute_sector_fundamental_series(
+        calendar=cal_mixed,
+        constituents=("SYN_CUT",),
+        bars_by_symbol=bars_mixed,
+        facts_by_symbol={"SYN_CUT": all_facts},
+        metrics=frozenset({"pe"}),
+    )
+    pe_by_day = dict(sec_res["pe"])
+    assert "2012-08-30" not in pe_by_day
+    assert pe_by_day[dates_5y[-1]] == pytest.approx(20.0, abs=0.1)

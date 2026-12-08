@@ -2996,6 +2996,8 @@ export interface components {
             last_share_filed: string | null;
             /** Conflict Notes */
             conflict_notes: string[];
+            /** Conflict Cutoff Filed */
+            conflict_cutoff_filed?: string | null;
         };
         /** SplitBasisEventModel */
         SplitBasisEventModel: {

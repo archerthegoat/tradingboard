@@ -18,6 +18,7 @@ from app.domain.share_basis import (
     ShareBasisReport,
     effective_shares,
     find_unexplained_step_jump_cutoff,
+    is_filing_blocked_by_conflict,
 )
 
 VALUATION_VERSION = "v2.0"
@@ -1347,7 +1348,17 @@ def _build_multiple_series_core(
 
     jump_cutoff: str | None = None
     if not global_unverified:
-        jump_cutoff, jump_note = find_unexplained_step_jump_cutoff(income)
+        if share_basis.conflict_cutoff_filed is not None:
+            jump_income = [
+                row
+                for row in income
+                if not is_filing_blocked_by_conflict(
+                    str(row.get("sharesFiled") or "") or None, share_basis
+                )
+            ]
+        else:
+            jump_income = list(income)
+        jump_cutoff, jump_note = find_unexplained_step_jump_cutoff(jump_income)
         if jump_note is not None:
             limitations.append(jump_note)
         else:
@@ -1377,6 +1388,7 @@ def _build_multiple_series_core(
     pb_na = _new_na()
     ps_na = _new_na()
     ev_na = _new_na()
+    hit_conflict_cutoff = False
 
     for b in window_bars:
         if global_unverified:
@@ -1402,6 +1414,11 @@ def _build_multiple_series_core(
         mcap_err: str | None = None
         if latest_inc is None:
             mcap_err = "missing_data"
+        elif is_filing_blocked_by_conflict(
+            str(latest_inc.row.get("sharesFiled") or "") or None, share_basis
+        ):
+            mcap_err = "basis_unverified"
+            hit_conflict_cutoff = True
         elif jump_cutoff is not None and latest_inc.period_day <= jump_cutoff:
             mcap_err = "basis_unverified"
         elif (b_dt - latest_inc.period_dt).days > MAX_STATEMENT_STALE_DAYS:
@@ -1517,6 +1534,18 @@ def _build_multiple_series_core(
                     ev_vals.append(round(ev / rev_ttm_cached, 2))
                     ev_q.add(known_inc[-1].period_day)
 
+    if hit_conflict_cutoff and share_basis.conflict_cutoff_filed is not None:
+        cutoff_note = (
+            f"历史申报 {share_basis.conflict_cutoff_filed} 及之前存在未解股本重述冲突，"
+            "该截止日及之前区间已置 N/A；其后申报链路已校验"
+        )
+        if cutoff_note not in limitations:
+            limitations.append(cutoff_note)
+        else:
+            pass
+    else:
+        pass
+
     # Quarter step marks (aligned to first trading day >= filingDate inside the 5Y window).
     marks: list[QuarterMark] = []
     if dates and not global_unverified:
@@ -1525,6 +1554,12 @@ def _build_multiple_series_core(
         seen_marks: set[tuple[str, str]] = set()
         for item in parsed_inc:
             if item.known_day < first_day or item.known_day > last_day:
+                continue
+            else:
+                pass
+            if is_filing_blocked_by_conflict(
+                str(item.row.get("sharesFiled") or "") or None, share_basis
+            ):
                 continue
             else:
                 pass
@@ -1726,7 +1761,12 @@ def analyze_symbol(
     basis = (
         share_basis if share_basis is not None else ShareBasisReport("no_edgar_facts", (), None, ())
     )
-    shares = effective_shares(income[-1]) if income else None
+    if income and not is_filing_blocked_by_conflict(
+        str(income[-1].get("sharesFiled") or "") or None, basis
+    ):
+        shares = effective_shares(income[-1])
+    else:
+        shares = None
     if shares is None and price is not None:
         shares = listed_shares(
             _pos_float(profile.get("marketCap")), _pos_float(profile.get("price"))

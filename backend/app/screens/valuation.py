@@ -73,6 +73,7 @@ class ShareBasisReportModel(BaseModel):
     events: list[SplitBasisEventModel]
     last_share_filed: str | None
     conflict_notes: list[str]
+    conflict_cutoff_filed: str | None = None
 
 
 class QuarterMarkModel(BaseModel):
@@ -642,6 +643,7 @@ def read_valuation_multiple_history(
             ],
             last_share_filed=res.share_basis.last_share_filed,
             conflict_notes=list(res.share_basis.conflict_notes),
+            conflict_cutoff_filed=res.share_basis.conflict_cutoff_filed,
         ),
         limitations=lims,
     )

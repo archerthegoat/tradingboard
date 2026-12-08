@@ -464,6 +464,10 @@ def _cover_page_shares_pit(
             continue
         else:
             pass
+        if sb.is_filing_blocked_by_conflict(fact.filed, basis):
+            continue
+        else:
+            pass
         candidates.append((end_dt, fact.filed, fact.accn, val_pos))
 
     if not candidates:
@@ -655,7 +659,17 @@ def resolve_pit_metrics(
         if basis.status != "conflict" and math.isfinite(close_at_date) and close_at_date > 0.0:
             cover = _cover_page_shares_pit(facts_pit, target_dt, basis)
             if not jump_computed:
-                jump_cutoff, _ = sb.find_unexplained_step_jump_cutoff(inc_q)
+                if basis.conflict_cutoff_filed is not None:
+                    jump_inc_q = [
+                        r
+                        for r in inc_q
+                        if not sb.is_filing_blocked_by_conflict(
+                            str(r.get("sharesFiled") or "") or None, basis
+                        )
+                    ]
+                else:
+                    jump_inc_q = inc_q
+                jump_cutoff, _ = sb.find_unexplained_step_jump_cutoff(jump_inc_q)
                 jump_computed = True
             else:
                 pass
@@ -669,10 +683,12 @@ def resolve_pit_metrics(
                 latest_inc = inc_q[-1]
                 inc_day_str = str(latest_inc.get("date") or "")[:10]
                 inc_dt = _parse_day(inc_day_str)
+                inc_shares_filed = str(latest_inc.get("sharesFiled") or "") or None
                 if (
                     inc_dt is not None
                     and inc_dt <= target_dt
                     and (target_dt - inc_dt).days <= MAX_PIT_STALE_DAYS
+                    and not sb.is_filing_blocked_by_conflict(inc_shares_filed, basis)
                     and (jump_cutoff is None or inc_day_str > jump_cutoff)
                 ):
                     eff_sh = sb.effective_shares(latest_inc)

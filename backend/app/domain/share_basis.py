@@ -49,6 +49,7 @@ _VALID_DURATION_RANGES: tuple[tuple[int, int], ...] = (
 RESTATEMENT_NOISE_BAND = 0.01
 RESTATEMENT_SNAP_TOL = 0.01
 EPS_CROSSCHECK_TOL = 0.02
+EPS_PENNY_ROUNDING_HALF = 0.0055
 EPS_MIN_ABS = 0.05
 MAX_CLEAN_FRACTION_DENOM = 21
 
@@ -92,6 +93,7 @@ class ShareBasisReport:
     events: tuple[SplitBasisEvent, ...]
     last_share_filed: str | None
     conflict_notes: tuple[str, ...]
+    conflict_cutoff_filed: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +231,50 @@ def _is_valid_duration_cached(
     return ok
 
 
+def _eps_confirms_ratio(eps_old: float, eps_new: float, expected_ratio: float) -> bool:
+    """True when same-sign diluted EPS restatement matches `1 / expected_ratio`.
+
+    Allows either the standard relative tolerance (`EPS_CROSSCHECK_TOL`) OR SEC's two-decimal
+    (`$0.01`) penny-rounding quantization bound `±0.0055 * (1 + 1 / expected_ratio)` on
+    `|eps_old / expected_ratio - eps_new|`, preventing false split conflicts when small post-split
+    EPS values round to the nearest cent (e.g. `$1.74 / 10 = $0.174 -> $0.17`).
+    """
+    eps_ratio = eps_old / eps_new
+    if abs(eps_ratio / expected_ratio - 1.0) <= EPS_CROSSCHECK_TOL:
+        return True
+    else:
+        pass
+    penny_bound = EPS_PENNY_ROUNDING_HALF * (1.0 + 1.0 / expected_ratio)
+    return abs(eps_old / expected_ratio - eps_new) <= penny_bound
+
+
+def is_filing_blocked_by_conflict(
+    shares_filed: str | None,
+    basis: ShareBasisReport,
+) -> bool:
+    """True when `basis` has an unresolved conflict covering `shares_filed` (or the whole symbol).
+
+    - Full-symbol `basis.status == "conflict"` always returns True (latest share filing itself
+      conflicted or caller supplied an unrecovered conflict report).
+    - When `basis.conflict_cutoff_filed` is set on a symbol whose newer filings recovered cleanly,
+      only share facts with missing `shares_filed` or `shares_filed <= conflict_cutoff_filed` are
+      blocked (`basis_unverified`), while strictly newer filings remain verified.
+    """
+    if basis.status == "conflict":
+        return True
+    else:
+        pass
+    cutoff = basis.conflict_cutoff_filed
+    if cutoff is None:
+        return False
+    else:
+        pass
+    if not shares_filed or len(shares_filed) < 10:
+        return True
+    else:
+        return shares_filed[:10] <= cutoff
+
+
 def _extract_eps_index(
     facts: Sequence[object],
     *,
@@ -344,6 +390,7 @@ def infer_share_basis(
     eps_by_period_accn: dict[tuple[str, str, str], float] | None = None
     obs_by_accn: dict[str, list[_RestatementObs]] = {}
     conflict_accns: dict[str, str] = {}
+    conflict_dates: list[str] = []
 
     for (_, start, end), versions_map in grouped.items():
         if len(versions_map) < 2:
@@ -368,6 +415,7 @@ def infer_share_basis(
                 pass
             snapped = snap_clean_fraction(ratio)
             if snapped is None:
+                conflict_dates.append(new_filed)
                 conflict_accns.setdefault(
                     new_accn,
                     f"申报 {new_filed} ({new_accn}) 股本重述比例 {ratio:.3f}x 无法匹配标准拆股分数",
@@ -393,10 +441,11 @@ def infer_share_basis(
                 and abs(eps_new) >= EPS_MIN_ABS
             ):
                 if eps_old * eps_new > 0.0:
-                    eps_ratio = eps_old / eps_new
-                    if abs(eps_ratio / expected_ratio - 1.0) <= EPS_CROSSCHECK_TOL:
+                    if _eps_confirms_ratio(eps_old, eps_new, expected_ratio):
                         eps_confirmed = True
                     else:
+                        eps_ratio = eps_old / eps_new
+                        conflict_dates.append(new_filed)
                         conflict_accns.setdefault(
                             new_accn,
                             f"申报 {new_filed} ({new_accn}) 股本重述 {p}:{q} "
@@ -404,6 +453,7 @@ def infer_share_basis(
                         )
                         continue
                 else:
+                    conflict_dates.append(new_filed)
                     conflict_accns.setdefault(
                         new_accn,
                         f"申报 {new_filed} ({new_accn}) 股本重述 {p}:{q} 期间 EPS 符号翻转",
@@ -433,7 +483,8 @@ def infer_share_basis(
             pass
         distinct_ratios = {(it.p, it.q) for it in items}
         if len(distinct_ratios) > 1:
-            filed_day = items[0].new_filed
+            filed_day = max(it.new_filed for it in items)
+            conflict_dates.append(filed_day)
             conflict_notes.append(
                 f"申报 {filed_day} ({accn}) 内不同对比期的股本重述比例相互冲突，拒绝猜测拆股口径"
             )
@@ -520,7 +571,13 @@ def infer_share_basis(
         for cl in sorted(final_clusters, key=lambda c: c.hi_filed)
     )
 
-    if conflict_notes:
+    conflict_cutoff_filed = max(conflict_dates) if conflict_dates else None
+    has_unrecovered_conflict = bool(conflict_notes) and (
+        last_share_filed is None
+        or conflict_cutoff_filed is None
+        or conflict_cutoff_filed >= last_share_filed
+    )
+    if has_unrecovered_conflict:
         status: ShareBasisStatus = "conflict"
     elif (
         latest_bar_date is not None
@@ -536,6 +593,7 @@ def infer_share_basis(
         events=events,
         last_share_filed=last_share_filed,
         conflict_notes=tuple(conflict_notes),
+        conflict_cutoff_filed=conflict_cutoff_filed,
     )
 
 
