@@ -134,6 +134,9 @@ export type WeeklyStatus = NonNullable<MomentumCandidate['weekly_status']>
 export const DEFAULT_MOMENTUM_MIN_ADV = 20_000_000
 
 export type MomentumServerFilters = {
+  sectorScope?: SectorScope
+  onlyPullback?: boolean
+  minPrice?: number
   minAvgDollarVolume?: number
   minMarketCap?: number | null
   maxAnnVol?: number | null
@@ -141,6 +144,10 @@ export type MomentumServerFilters = {
   maxAtrPct?: number | null
   minTtmRevenue?: number | null
   requirePositiveOcf?: boolean
+  requirePositiveNetIncome?: boolean
+  minRevenueYoyPct?: number | null
+  minGrossMarginPct?: number | null
+  maxTtmPe?: number | null
   perSectorCap?: number | null
 }
 
@@ -166,7 +173,10 @@ export function momentumScreenQuery(input: number | MomentumServerFilters = DEFA
   const filters: MomentumServerFilters =
     typeof input === 'number' ? { minAvgDollarVolume: input } : input
   const minAdv = filters.minAvgDollarVolume ?? DEFAULT_MOMENTUM_MIN_ADV
-  const extra: Record<string, number | boolean> = {}
+  const extra: Record<string, number | boolean | string> = {}
+  if (filters.sectorScope && filters.sectorScope !== 'all') extra.sector_scope = filters.sectorScope
+  if (filters.onlyPullback) extra.only_pullback = true
+  if (filters.minPrice != null && filters.minPrice !== 10) extra.min_price = filters.minPrice
   if (minAdv !== DEFAULT_MOMENTUM_MIN_ADV) extra.min_avg_dollar_volume = minAdv
   if (filters.minMarketCap != null) extra.min_market_cap = filters.minMarketCap
   if (filters.maxAnnVol != null) extra.max_ann_vol = filters.maxAnnVol
@@ -174,6 +184,10 @@ export function momentumScreenQuery(input: number | MomentumServerFilters = DEFA
   if (filters.maxAtrPct != null) extra.max_atr_pct = filters.maxAtrPct
   if (filters.minTtmRevenue != null) extra.min_ttm_revenue = filters.minTtmRevenue
   if (filters.requirePositiveOcf) extra.require_positive_ocf = true
+  if (filters.requirePositiveNetIncome) extra.require_positive_net_income = true
+  if (filters.minRevenueYoyPct != null) extra.min_revenue_yoy_pct = filters.minRevenueYoyPct
+  if (filters.minGrossMarginPct != null) extra.min_gross_margin_pct = filters.minGrossMarginPct
+  if (filters.maxTtmPe != null) extra.max_ttm_pe = filters.maxTtmPe
   if (filters.perSectorCap != null) extra.per_sector_cap = filters.perSectorCap
 
   const isDefault = Object.keys(extra).length === 0
