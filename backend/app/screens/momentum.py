@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from app.data import store
 from app.deps import Now, ReadConn
+from app.domain import edgar_facts as ef
 from app.domain import momentum, rrg, screener
 from app.domain import valuation as val_domain
 from app.domain.bars import DAILY_BAR_FINAL, NEW_YORK
@@ -450,7 +451,13 @@ def _load_fundamental_inputs(
     as_of: str | None,
     include_estimates: bool,
 ) -> dict[str, screener.SymbolFundamentalInputs]:
-    facts_by_sym = store.list_financial_facts_for_symbols(conn, symbols)
+    # Universe-level PIT screening reads only income/cashflow/share concepts; full valuation briefs
+    # (for the ~20 chosen candidates) load all curated concepts including balance-sheet items.
+    facts_by_sym = store.list_financial_facts_for_symbols(
+        conn,
+        symbols,
+        concepts=None if include_estimates else ef.SCREENER_PIT_CONCEPTS,
+    )
     subs_by_sym = store.list_edgar_submissions(conn, symbols)
     legacy_by_sym = store.list_fundamentals_for_symbols(conn, symbols)
     snaps_by_sym = store.list_valuation_snapshots_for_symbols(conn, symbols)

@@ -642,44 +642,177 @@ def get_financial_facts(
 def list_financial_facts_for_symbols(
     conn: sqlite3.Connection,
     symbols: list[str],
+    *,
+    concepts: Iterable[str] | None = None,
 ) -> dict[str, list[FinancialFact]]:
-    """Batch read-only loader of SEC EDGAR `financial_facts` for `symbols` (full split basis)."""
+    """Batch read-only loader of SEC EDGAR `financial_facts` for `symbols` (full split basis).
+
+    Uses a plain tuple cursor without redundant `ORDER BY` (consumers group/sort in domain) and
+    optionally pushes `concept IN (...)` into SQLite so callers skip unreferenced XBRL concepts.
+    """
     if not symbols:
         return {}
     else:
         pass
+    concept_list: list[str] = []
+    if concepts is not None:
+        concept_list = sorted({str(c) for c in concepts if c})
+        if not concept_list:
+            return {}
+        else:
+            pass
+    else:
+        pass
+
     out: dict[str, list[FinancialFact]] = {}
-    chunk_size = 90
-    for idx in range(0, len(symbols), chunk_size):
-        chunk = symbols[idx : idx + chunk_size]
-        placeholders = ",".join("?" for _ in chunk)
-        try:
-            rows = conn.execute(
-                "SELECT symbol, cik, taxonomy, concept, start_date, end_date, value, unit, "
-                f"form, accn, filed FROM financial_facts WHERE symbol IN ({placeholders}) "
-                "ORDER BY symbol, end_date, filed, accn",
-                chunk,
-            ).fetchall()
-        except sqlite3.OperationalError:
-            return out
-        for r in rows:
-            sym = str(r[0])
-            out.setdefault(sym, []).append(
-                FinancialFact(
-                    symbol=sym,
-                    cik=str(r[1]),
-                    taxonomy=str(r[2]),
-                    concept=str(r[3]),
-                    start_date=str(r[4]),
-                    end_date=str(r[5]),
-                    value=float(r[6]),
-                    unit=str(r[7]),
-                    form=str(r[8]),
-                    accn=str(r[9]),
-                    filed=str(r[10]),
+    chunk_size = max(1, min(90, 900 - len(concept_list)))
+    concept_clause = (
+        f" AND concept IN ({','.join('?' for _ in concept_list)})" if concept_list else ""
+    )
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        for idx in range(0, len(symbols), chunk_size):
+            chunk = symbols[idx : idx + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            params = [*chunk, *concept_list] if concept_list else chunk
+            try:
+                rows = cur.execute(
+                    "SELECT symbol, cik, taxonomy, concept, start_date, end_date, value, unit, "
+                    f"form, accn, filed FROM financial_facts WHERE symbol IN ({placeholders})"
+                    f"{concept_clause}",
+                    params,
+                ).fetchall()
+            except sqlite3.OperationalError:
+                return out
+            for r in rows:
+                sym = r[0]
+                bucket = out.get(sym)
+                fact = FinancialFact(
+                    sym,
+                    r[1],
+                    r[2],
+                    r[3],
+                    r[4],
+                    r[5],
+                    float(r[6]),
+                    r[7],
+                    r[8],
+                    r[9],
+                    r[10],
                 )
-            )
+                if bucket is None:
+                    out[sym] = [fact]
+                else:
+                    bucket.append(fact)
+    finally:
+        cur.close()
     return out
+
+
+def sector_fundamental_fingerprint(
+    conn: sqlite3.Connection,
+    symbols: list[str],
+    *,
+    include_bars: bool,
+) -> tuple[object, ...]:
+    """Read-only content fingerprint of SEC facts, submissions, and optional bars for `symbols`."""
+    if not symbols:
+        return (0,)
+    else:
+        pass
+    facts_cnt = 0
+    facts_max_filed = ""
+    facts_max_accn = ""
+    facts_sum = 0.0
+    subs_cnt = 0
+    subs_max_checked = ""
+    subs_max_sic = ""
+    bars_cnt = 0
+    bars_max_date = ""
+    bars_sum = 0.0
+    chunk_size = 90
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        for idx in range(0, len(symbols), chunk_size):
+            chunk = symbols[idx : idx + chunk_size]
+            ph = ",".join("?" for _ in chunk)
+            try:
+                f_row = cur.execute(
+                    f"SELECT count(*), coalesce(max(filed), ''), coalesce(max(accn), ''), "
+                    f"total(value) FROM financial_facts WHERE symbol IN ({ph})",
+                    chunk,
+                ).fetchone()
+            except sqlite3.OperationalError:
+                f_row = None
+            if f_row is not None:
+                facts_cnt += int(f_row[0])
+                if f_row[1] > facts_max_filed:
+                    facts_max_filed = f_row[1]
+                else:
+                    pass
+                if f_row[2] > facts_max_accn:
+                    facts_max_accn = f_row[2]
+                else:
+                    pass
+                facts_sum += float(f_row[3])
+            else:
+                pass
+            try:
+                s_row = cur.execute(
+                    f"SELECT count(*), coalesce(max(checked_at), ''), coalesce(max(sic), '') "
+                    f"FROM edgar_submissions WHERE symbol IN ({ph})",
+                    chunk,
+                ).fetchone()
+            except sqlite3.OperationalError:
+                s_row = None
+            if s_row is not None:
+                subs_cnt += int(s_row[0])
+                if s_row[1] > subs_max_checked:
+                    subs_max_checked = s_row[1]
+                else:
+                    pass
+                if s_row[2] > subs_max_sic:
+                    subs_max_sic = s_row[2]
+                else:
+                    pass
+            else:
+                pass
+            if include_bars:
+                try:
+                    b_row = cur.execute(
+                        f"SELECT count(*), coalesce(max(date), ''), total(close) "
+                        f"FROM daily_bars WHERE symbol IN ({ph})",
+                        chunk,
+                    ).fetchone()
+                except sqlite3.OperationalError:
+                    b_row = None
+                if b_row is not None:
+                    bars_cnt += int(b_row[0])
+                    if b_row[1] > bars_max_date:
+                        bars_max_date = b_row[1]
+                    else:
+                        pass
+                    bars_sum += float(b_row[2])
+                else:
+                    pass
+            else:
+                pass
+    finally:
+        cur.close()
+    return (
+        facts_cnt,
+        facts_max_filed,
+        facts_max_accn,
+        round(facts_sum, 4),
+        subs_cnt,
+        subs_max_checked,
+        subs_max_sic,
+        bars_cnt,
+        bars_max_date,
+        round(bars_sum, 4),
+    )
 
 
 def upsert_edgar_submission(

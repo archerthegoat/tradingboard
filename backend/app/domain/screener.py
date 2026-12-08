@@ -593,6 +593,8 @@ def resolve_pit_metrics(
     bars_le_date: Sequence[Bar],
     inputs: SymbolFundamentalInputs,
     share_basis: sb.ShareBasisReport | None = None,
+    _cached_sec: tuple[ef.EdgarValuationBundle | None, bool, str | None] | None = None,
+    _out_sec: list[tuple[ef.EdgarValuationBundle | None, bool, str | None]] | None = None,
 ) -> PitMetrics:
     """Resolve strictly point-in-time market cap, SEC TTM revenue/OCF, and subindustry metadata.
 
@@ -623,12 +625,21 @@ def resolve_pit_metrics(
 
     # Tier 1: Strictly PIT SEC financial_facts (filed <= target_date).
     if facts_pit:
-        bundle = ef.facts_to_valuation_fundamentals(
-            facts_pit,
-            as_of=target_date,
-            submission=inputs.edgar_submission,
-            share_basis=basis,
-        )
+        if _cached_sec is not None and _cached_sec[0] is not None:
+            bundle = _cached_sec[0]
+            has_cached_jump = _cached_sec[1]
+            jump_cutoff = _cached_sec[2]
+        else:
+            bundle = ef.facts_to_valuation_fundamentals(
+                facts_pit,
+                as_of=target_date,
+                submission=inputs.edgar_submission,
+                share_basis=basis,
+                include_balance=False,
+                include_op_da=False,
+            )
+            has_cached_jump = False
+            jump_cutoff = None
         inc_q = bundle.fundamentals.get("income_quarter") or ()
         cf_q = bundle.fundamentals.get("cashflow_quarter") or ()
         ttm_revenue = _sec_ttm_flow(inc_q, target_dt, "revenue")
@@ -640,9 +651,14 @@ def resolve_pit_metrics(
         ttm_fcf = _sec_ttm_flow(cf_q, target_dt, "freeCashFlow")
         revenue_yoy_pct = _sec_ttm_yoy_pct(inc_q, target_dt, "revenue")
 
+        jump_computed = has_cached_jump
         if basis.status != "conflict" and math.isfinite(close_at_date) and close_at_date > 0.0:
             cover = _cover_page_shares_pit(facts_pit, target_dt, basis)
-            jump_cutoff, _ = sb.find_unexplained_step_jump_cutoff(inc_q)
+            if not jump_computed:
+                jump_cutoff, _ = sb.find_unexplained_step_jump_cutoff(inc_q)
+                jump_computed = True
+            else:
+                pass
             if cover is not None and jump_cutoff is not None and cover[2] <= jump_cutoff:
                 cover = None
             else:
@@ -680,6 +696,10 @@ def resolve_pit_metrics(
                 mcap_stale = q_stale
             else:
                 pass
+        else:
+            pass
+        if _out_sec is not None:
+            _out_sec.append((bundle, jump_computed, jump_cutoff))
         else:
             pass
     else:
@@ -1116,6 +1136,7 @@ def _filter_ranked_pool(
 def _replay_prior_survivors(
     *,
     prior_as_of: str,
+    effective_as_of: str,
     symbols: Sequence[str],
     core: mom.V4CoreResult,
     prior_tags_by_symbol: Mapping[str, SymbolTags],
@@ -1123,6 +1144,7 @@ def _replay_prior_survivors(
     earnings_coverage: tuple[str, str] | None,
     fundamentals_by_symbol: Mapping[str, SymbolFundamentalInputs],
     share_basis_by_symbol: Mapping[str, sb.ShareBasisReport],
+    sec_cache_by_symbol: Mapping[str, tuple[ef.EdgarValuationBundle | None, bool, str | None]],
     params: ScanParams,
     sector: str | None,
 ) -> tuple[list[tuple[str, int, str | None]], dict[str, int]]:
@@ -1199,12 +1221,20 @@ def _replay_prior_survivors(
 
         if need_fund:
             sym_inputs = fundamentals_by_symbol.get(sym, SymbolFundamentalInputs())
+            cached_sec = sec_cache_by_symbol.get(sym)
+            if cached_sec is not None and any(
+                prior_as_of < f.filed <= effective_as_of for f in sym_inputs.financial_facts
+            ):
+                cached_sec = None
+            else:
+                pass
             prior_pit[sym] = resolve_pit_metrics(
                 target_date=prior_as_of,
                 close_at_date=close,
                 bars_le_date=bars_le,
                 inputs=sym_inputs,
                 share_basis=share_basis_by_symbol.get(sym),
+                _cached_sec=cached_sec,
             )
         else:
             pass
@@ -1550,6 +1580,7 @@ def screen(
 
     share_basis_by_symbol: dict[str, sb.ShareBasisReport] = {}
     pit_by_symbol: dict[str, PitMetrics] = {}
+    sec_cache_by_symbol: dict[str, tuple[ef.EdgarValuationBundle | None, bool, str | None]] = {}
 
     if need_fund:
         for cand in core.all_ranked:
@@ -1559,13 +1590,19 @@ def screen(
                 sym_inputs.financial_facts, latest_bar_date=effective_as_of
             )
             share_basis_by_symbol[sym] = basis
+            out_sec: list[tuple[ef.EdgarValuationBundle | None, bool, str | None]] = []
             pit_by_symbol[sym] = resolve_pit_metrics(
                 target_date=effective_as_of,
                 close_at_date=cand.close,
                 bars_le_date=core.checked_bars_by_symbol.get(sym, ()),
                 inputs=sym_inputs,
                 share_basis=basis,
+                _out_sec=out_sec,
             )
+            if out_sec:
+                sec_cache_by_symbol[sym] = out_sec[0]
+            else:
+                pass
     else:
         pass
 
@@ -1652,6 +1689,7 @@ def screen(
 
         prev_survivors, prev_global_ranks = _replay_prior_survivors(
             prior_as_of=prior_as_of,
+            effective_as_of=effective_as_of,
             symbols=symbols,
             core=core,
             prior_tags_by_symbol=prior_tags,
@@ -1659,6 +1697,7 @@ def screen(
             earnings_coverage=earnings_coverage,
             fundamentals_by_symbol=fund_map,
             share_basis_by_symbol=share_basis_by_symbol,
+            sec_cache_by_symbol=sec_cache_by_symbol,
             params=params,
             sector=sector,
         )

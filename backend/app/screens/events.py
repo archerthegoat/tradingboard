@@ -5,9 +5,12 @@ Completely independent of frozen 1.0 `domain/backtest.py` and `backtest_runs`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import sqlite3
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -42,6 +45,25 @@ from app.universe import (
 )
 
 SPX_SECTORS_PATH = Path(__file__).resolve().parents[1] / "data" / "spx_sectors.json"
+
+_SECTOR_FUND_CACHE_MAX = 64
+_SECTOR_FUND_CACHE_LOCK = threading.Lock()
+_SECTOR_FUND_CACHE: OrderedDict[tuple[object, ...], Series] = OrderedDict()
+
+
+def clear_sector_fundamental_cache() -> None:
+    """Clear the bounded in-process sector-fundamental series cache (used by tests)."""
+    with _SECTOR_FUND_CACHE_LOCK:
+        _SECTOR_FUND_CACHE.clear()
+
+
+def _db_file_path(conn: sqlite3.Connection) -> str:
+    row = conn.execute("PRAGMA database_list").fetchone()
+    if row is None or not row[2]:
+        return ""
+    else:
+        return str(Path(row[2]).resolve())
+
 
 router = APIRouter()
 
@@ -695,38 +717,119 @@ def load_event_inputs(
             group_members: dict[str, list[str]] = {
                 grp: _sector_fundamental_constituents(conn, grp) for grp in req_fund_metrics
             }
-            all_constituents = sorted({m for members in group_members.values() for m in members})
-            facts_by_sym = (
-                store.list_financial_facts_for_symbols(conn, all_constituents)
-                if all_constituents
-                else {}
-            )
-            subs_by_sym = (
-                store.list_edgar_submissions(conn, all_constituents) if all_constituents else {}
-            )
-            pe_members = sorted(
-                {
-                    m
-                    for grp, metrics_set in req_fund_metrics.items()
-                    if "pe" in metrics_set
-                    for m in group_members.get(grp, ())
-                }
-            )
-            bars_by_sym = {m: get_bars(m) for m in pe_members}
             metric_to_prefix = {v: k for k, v in sec_fund.METRIC_PREFIX_TO_KEY.items()}
+            db_path_key = _db_file_path(conn) if legacy_bars is None else ""
+            cal_sig = (
+                fund_calendar[0] if fund_calendar else "",
+                fund_calendar[-1] if fund_calendar else "",
+                len(fund_calendar),
+                hashlib.sha256("\n".join(fund_calendar).encode("ascii")).hexdigest()[:16],
+            )
+
+            missing_by_grp: dict[str, set[sec_fund.SectorFundamentalMetric]] = {}
+            group_fingerprints: dict[tuple[str, bool], tuple[object, ...]] = {}
             for grp_sym, metrics_set in req_fund_metrics.items():
-                computed_map = sec_fund.compute_sector_fundamental_series(
-                    calendar=fund_calendar,
-                    constituents=group_members.get(grp_sym, ()),
-                    bars_by_symbol=bars_by_sym,
-                    facts_by_symbol=facts_by_sym,
-                    submissions_by_symbol=subs_by_sym,
-                    metrics=frozenset(metrics_set),
+                members = group_members.get(grp_sym, [])
+                for m_name in metrics_set:
+                    if db_path_key:
+                        need_b = m_name == "pe"
+                        fp_key = (grp_sym, need_b)
+                        if fp_key not in group_fingerprints:
+                            group_fingerprints[fp_key] = store.sector_fundamental_fingerprint(
+                                conn, members, include_bars=need_b
+                            )
+                        else:
+                            pass
+                        cache_key = (
+                            db_path_key,
+                            grp_sym,
+                            m_name,
+                            tuple(members),
+                            cal_sig,
+                            group_fingerprints[fp_key],
+                        )
+                        with _SECTOR_FUND_CACHE_LOCK:
+                            hit = _SECTOR_FUND_CACHE.get(cache_key)
+                            if hit is not None:
+                                _SECTOR_FUND_CACHE.move_to_end(cache_key)
+                            else:
+                                pass
+                        if hit is not None:
+                            full_key = f"{metric_to_prefix[m_name]}{grp_sym}"
+                            series[full_key] = list(hit)
+                            cadences[full_key] = "daily"
+                            continue
+                        else:
+                            pass
+                    else:
+                        pass
+                    missing_by_grp.setdefault(grp_sym, set()).add(m_name)
+
+            if missing_by_grp:
+                all_constituents = sorted(
+                    {m for grp in missing_by_grp for m in group_members.get(grp, ())}
                 )
-                for m_name, pts in computed_map.items():
-                    full_key = f"{metric_to_prefix[m_name]}{grp_sym}"
-                    series[full_key] = pts
-                    cadences[full_key] = "daily"
+                all_req_metrics = frozenset(
+                    m for metrics_set in missing_by_grp.values() for m in metrics_set
+                )
+                facts_by_sym = (
+                    store.list_financial_facts_for_symbols(
+                        conn,
+                        all_constituents,
+                        concepts=sec_fund.concepts_for_metrics(all_req_metrics),
+                    )
+                    if all_constituents
+                    else {}
+                )
+                subs_by_sym = (
+                    store.list_edgar_submissions(conn, all_constituents) if all_constituents else {}
+                )
+                pe_members = sorted(
+                    {
+                        m
+                        for grp, metrics_set in missing_by_grp.items()
+                        if "pe" in metrics_set
+                        for m in group_members.get(grp, ())
+                    }
+                )
+                bars_by_sym = {m: get_bars(m) for m in pe_members}
+                for grp_sym, metrics_set in missing_by_grp.items():
+                    members = group_members.get(grp_sym, [])
+                    computed_map = sec_fund.compute_sector_fundamental_series(
+                        calendar=fund_calendar,
+                        constituents=members,
+                        bars_by_symbol=bars_by_sym,
+                        facts_by_symbol=facts_by_sym,
+                        submissions_by_symbol=subs_by_sym,
+                        metrics=frozenset(metrics_set),
+                    )
+                    for m_name, pts in computed_map.items():
+                        full_key = f"{metric_to_prefix[m_name]}{grp_sym}"
+                        series[full_key] = pts
+                        cadences[full_key] = "daily"
+                        if db_path_key:
+                            need_b = m_name == "pe"
+                            fp = group_fingerprints.get((grp_sym, need_b))
+                            if fp is not None:
+                                cache_key = (
+                                    db_path_key,
+                                    grp_sym,
+                                    m_name,
+                                    tuple(members),
+                                    cal_sig,
+                                    fp,
+                                )
+                                with _SECTOR_FUND_CACHE_LOCK:
+                                    _SECTOR_FUND_CACHE[cache_key] = list(pts)
+                                    _SECTOR_FUND_CACHE.move_to_end(cache_key)
+                                    while len(_SECTOR_FUND_CACHE) > _SECTOR_FUND_CACHE_MAX:
+                                        _SECTOR_FUND_CACHE.popitem(last=False)
+                            else:
+                                pass
+                        else:
+                            pass
+            else:
+                pass
         else:
             pass
     else:

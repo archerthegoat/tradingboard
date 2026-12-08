@@ -18,14 +18,14 @@ Covers:
 from __future__ import annotations
 
 import math
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import date, timedelta
 
 import pytest
 
 from app.domain import momentum as mom
 from app.domain.bars import Bar
-from app.domain.edgar_facts import FinancialFact
+from app.domain.edgar_facts import FinancialFact, facts_to_valuation_fundamentals
 from app.domain.momentum import (
     DEFAULT_PARAMS,
     MOMENTUM_VERSION,
@@ -1187,3 +1187,80 @@ def test_cover_page_shares_suppressed_at_or_before_unexplained_jump_cutoff():
     )
     assert pit_post.market_cap == pytest.approx(100.0e9, rel=1e-6)
     assert pit_post.mcap_source == "sec_facts"
+
+
+def test_screener_prior_replay_cache_matches_uncached_and_invalidates_on_intervening_filing():
+    """Prior-replay SEC bundle cache MUST match uncached PIT resolution & never leak new filings."""
+    days = _trading_days(270, date(2024, 11, 1))
+    as_of = days[-1]
+    between_day = days[-3]  # Strictly inside (prior_as_of, as_of]
+
+    bench_bars = _flat_spy(days)
+    bars_a = _trend_bars(days, start_price=100.0, daily_growth=0.0022)
+    bars_b = _trend_bars(days, start_price=120.0, daily_growth=0.0020)
+
+    # STEADY: all 4 profitable quarters filed well before prior_as_of -> hits bundle cache cleanly.
+    steady_q = [
+        ("2024-10-01", "2024-12-31", "2025-02-01", 2.0e9, 1.2e9, 0.4e9, 0.5e9, 0.1e9, 1.0e9),
+        ("2025-01-01", "2025-03-31", "2025-05-01", 2.0e9, 1.2e9, 0.4e9, 0.5e9, 0.1e9, 1.0e9),
+        ("2025-04-01", "2025-06-30", "2025-08-01", 2.0e9, 1.2e9, 0.4e9, 0.5e9, 0.1e9, 1.0e9),
+        ("2025-07-01", "2025-09-30", "2025-11-01", 2.0e9, 1.2e9, 0.4e9, 0.5e9, 0.1e9, 1.0e9),
+    ]
+    facts_steady = _make_full_sec_quarters("STEADY", steady_q)
+
+    # FLIPCO: negative TTM net income on prior_as_of, then a Q4 filing on `between_day` flips TTM
+    # net income positive -> cache MUST invalidate so prior_as_of stays excluded (zero lookahead!).
+    flip_q = [
+        ("2024-07-01", "2024-09-30", "2024-11-01", 2.0e9, 1.0e9, -1.0e9, 0.3e9, 0.05e9, 1.0e9),
+        ("2024-10-01", "2024-12-31", "2025-02-01", 2.0e9, 1.0e9, 0.2e9, 0.3e9, 0.05e9, 1.0e9),
+        ("2025-01-01", "2025-03-31", "2025-05-01", 2.0e9, 1.0e9, 0.2e9, 0.3e9, 0.05e9, 1.0e9),
+        ("2025-04-01", "2025-06-30", "2025-08-01", 2.0e9, 1.0e9, 0.2e9, 0.3e9, 0.05e9, 1.0e9),
+        ("2025-07-01", "2025-09-30", between_day, 2.0e9, 1.0e9, 0.5e9, 0.3e9, 0.05e9, 1.0e9),
+    ]
+    facts_flip = _make_full_sec_quarters("FLIPCO", flip_q)
+
+    tags = {
+        "STEADY": SymbolTags("XLK", (), "XLK", (), True, False, True, ("XLK",)),
+        "FLIPCO": SymbolTags("XLK", (), "XLK", (), True, False, True, ("XLK",)),
+    }
+    params = replace(
+        DEFAULT_PARAMS,
+        require_positive_net_income=True,
+        require_positive_ocf=True,
+        min_market_cap=10_000_000_000.0,
+        delta_lookback_sessions=5,
+    )
+    res = screen(
+        symbols=("STEADY", "FLIPCO"),
+        bars_by_symbol={"STEADY": bars_a, "FLIPCO": bars_b},
+        benchmark_bars=bench_bars,
+        tags_by_symbol=tags,
+        strong_xl=("XLK",),
+        strong_themes=(),
+        earnings_by_symbol={},
+        earnings_coverage=None,
+        as_of=as_of,
+        params=params,
+        fundamentals_by_symbol={
+            "STEADY": SymbolFundamentalInputs(financial_facts=facts_steady),
+            "FLIPCO": SymbolFundamentalInputs(financial_facts=facts_flip),
+        },
+    )
+    assert {c.symbol for c in res.candidates} == {"STEADY", "FLIPCO"}
+    assert [e.symbol for e in res.weekly_delta.sustained_leaders] == ["STEADY"]
+    assert [e.symbol for e in res.weekly_delta.new_weekly_entrants] == ["FLIPCO"]
+
+    # Confirm narrow `include_balance=False, include_op_da=False` matches full bundle on key fields.
+    full_b = facts_to_valuation_fundamentals(facts_steady, as_of=as_of)
+    fast_b = facts_to_valuation_fundamentals(
+        facts_steady, as_of=as_of, include_balance=False, include_op_da=False
+    )
+    assert fast_b.fundamentals["balance_quarter"] == []
+    for k in ("date", "revenue", "grossProfit", "netIncome", "weightedAverageShsOutDil"):
+        assert [r[k] for r in fast_b.fundamentals["income_quarter"]] == [
+            r[k] for r in full_b.fundamentals["income_quarter"]
+        ]
+    for k in ("date", "operatingCashFlow", "freeCashFlow"):
+        assert [r[k] for r in fast_b.fundamentals["cashflow_quarter"]] == [
+            r[k] for r in full_b.fundamentals["cashflow_quarter"]
+        ]
