@@ -30,7 +30,7 @@ Preconditions:
 - **Verify Protocol v2 API lifecycle, timeline anti-oracle truncation & 409 publish block.** Post a draft event (`POST /api/events`), note `<id>`, and verify:
   1. `GET /api/events/<id>/timeline` returns HTTP `200` with `oos_truncated == true` and zero dates `>= 2022-12-01`.
   2. `POST /api/events/<id>/backtest` runs Dev `< 2022-12-01` descriptive backtest without writing `event_trials`.
-  3. `POST /api/events/<id>/publish` returns HTTP `409` because no matching `v2.0` `promotable` trial exists.
+  3. `POST /api/events/<id>/publish` returns HTTP `409` because no matching `v2.1` `promotable` trial exists.
   4. `POST /api/events/trials` with `actor: "agent"`, `mode: "explore"` appends hash-chained row `#1` and keeps `GET /api/events/trials` `chain_valid == true`.
 - **Verify Events Hub UI (`1440×900`).** Open `<url>/events` in the `browser` subagent:
   1. Confirm `事件实验室概览`, `生效事件雷达`, `事件列表`, `目标标的历史触发时间轴` (with OOS truncation notice & `历次触发明细`), and `回测记分卡` render with 0 console/page/HTTP>=400 errors.

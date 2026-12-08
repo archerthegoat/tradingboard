@@ -1,4 +1,4 @@
-"""Pure-Python quantitative validation engine for Events Protocol v2 (`v2.0`).
+"""Pure-Python quantitative validation engine for Events Protocol v2 (`v2.1`).
 
 Strictly pure Python (standard library only, zero I/O, zero `pandas`/`numpy`, zero imports from
 `app.domain.events` to avoid circular dependencies).

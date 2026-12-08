@@ -26,7 +26,7 @@ from app.actions.refresh import (
     _safe_error,
 )
 from app.data import fmp, fred, store
-from app.domain.bars import Bar
+from app.domain.bars import Bar, is_session_complete
 
 LONG_HISTORY_START = "1990-01-01"
 FMP_CHUNK_YEARS = 12
@@ -450,6 +450,10 @@ def backfill_macro_long_history(
             except (httpx.HTTPError, ValueError) as exc:
                 results.append(SymbolResult(sym, "failed", 0, f"FMP 回补失败：{_safe_error(exc)}"))
                 continue
+            if not stored:
+                bars = [b for b in bars if is_session_complete(b.date, now)]
+            else:
+                pass
             results.append(backfill_bars_prepend(conn, sym, bars, "fmp", fetched_at, is_rate=False))
     else:
         pass
@@ -477,6 +481,10 @@ def backfill_macro_long_history(
                 results.append(SymbolResult(sym, "failed", 0, f"FRED 回补失败：{_safe_error(exc)}"))
                 continue
             bars = _fred_points_to_flat_bars(pts, is_rate=is_rate)
+            if not stored:
+                bars = [b for b in bars if is_session_complete(b.date, now)]
+            else:
+                pass
             results.append(
                 backfill_bars_prepend(conn, sym, bars, "fred", fetched_at, is_rate=is_rate)
             )
@@ -488,9 +496,7 @@ def backfill_macro_long_history(
                 pass
             spec = fred.SPECS[key]
             stored_pts = store.get_series(conn, key)
-            target_start = (
-                min(start, spec.history_start) if spec.history_start < start else spec.history_start
-            )
+            target_start = spec.history_start
             if stored_pts and stored_pts[0][0] <= target_start:
                 results.append(SymbolResult(key, "unchanged", 0, f"已覆盖至 {stored_pts[0][0]}"))
                 continue

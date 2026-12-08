@@ -368,7 +368,7 @@ export interface paths {
         put?: never;
         /**
          * Publish Event Endpoint
-         * @description Publish to Overview ONLY if a matching Protocol v2.0 `promotable` ledger row exists.
+         * @description Publish to Overview ONLY if a matching Protocol v2.1 `promotable` ledger row exists.
          */
         post: operations["publishEvent"];
         delete?: never;

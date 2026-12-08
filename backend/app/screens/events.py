@@ -2191,7 +2191,7 @@ def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktes
 
 @router.post("/api/events/{event_id}/publish", operation_id="publishEvent")
 def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordModel:
-    """Publish to Overview ONLY if a matching Protocol v2.0 `promotable` ledger row exists."""
+    """Publish to Overview ONLY if a matching Protocol v2.1 `promotable` ledger row exists."""
     pre_row = store.get_event(conn, event_id)
     if pre_row is None:
         raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
@@ -2294,7 +2294,7 @@ def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordMo
         else:
             pass
 
-        # Enforce at most 1 published v2.0 spec per hypothesis_family atomically under write lock.
+        # Enforce at most 1 published v2.1 spec per hypothesis_family atomically under write lock.
         target_family = str(promotable_trial["hypothesis_family"])
         for pub_row in store.list_published_events(conn):
             if int(pub_row["id"]) == event_id or str(pub_row["key"]) == str(row["key"]):
