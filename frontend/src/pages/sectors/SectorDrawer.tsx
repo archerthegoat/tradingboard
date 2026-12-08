@@ -41,7 +41,7 @@ export function SectorDrawer({
         <>
           {isXl && (
             <Link
-              to={`/momentum?sector=${encodeURIComponent(symbol)}`}
+              to={`/screener?sector=${encodeURIComponent(symbol)}`}
               className="rounded px-1.5 py-0.5 text-[11px] text-sky-700 hover:bg-neutral-100 hover:underline"
             >
               该行业动量股 →
@@ -119,7 +119,7 @@ function Holdings({ data }: { data: SectorDetail }) {
                           <span className="ml-auto inline-flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                             {inMomentum && (
                               <Link
-                                to={`/momentum?symbol=${encodeURIComponent(h.symbol)}`}
+                                to={`/screener?symbol=${encodeURIComponent(h.symbol)}`}
                                 className="rounded bg-neutral-100 px-1 py-0 text-[10px] text-sky-700 hover:underline"
                               >
                                 动量 →

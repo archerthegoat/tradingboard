@@ -441,7 +441,7 @@ test('switches to 全部前 30 with zero extra API calls, sorts columns, and ren
   const reqCountBefore = requests.filter((u) => u.pathname === '/api/screens/momentum').length
 
   await userEvent.click(within(header).getByRole('button', { name: '全部前 30' }))
-  expect(screen.getByTestId('location')).toHaveTextContent('/momentum?tab=all')
+  expect(screen.getByTestId('location')).toHaveTextContent('/screener?tab=all')
   expect(requests.filter((u) => u.pathname === '/api/screens/momentum')).toHaveLength(reqCountBefore)
 
   const tableRegion = screen.getByRole('region', { name: '动量候选列表' })
@@ -520,7 +520,7 @@ test('supports sector and symbol deep links, search input + Escape clear, and wa
 
   // Reset sector to all and search by ticker, then clear via Escape.
   await userEvent.selectOptions(screen.getByLabelText('行业筛选'), '')
-  expect(screen.getByTestId('location')).toHaveTextContent('/momentum')
+  expect(screen.getByTestId('location')).toHaveTextContent('/screener')
   await userEvent.click(screen.getByRole('button', { name: '全部前 30' }))
   const searchInput = screen.getByLabelText('代码搜索')
   await userEvent.type(searchInput, 'gamma')
@@ -545,7 +545,7 @@ test('handles /momentum?symbol= deep link from CommandPalette and clears cleanly
 
   await userEvent.click(screen.getByRole('button', { name: '清除搜索' }))
   expect(screen.getByLabelText('代码搜索')).toHaveValue('')
-  expect(screen.getByTestId('location')).toHaveTextContent('/momentum')
+  expect(screen.getByTestId('location')).toHaveTextContent('/screener')
 })
 
 test('displays watchlist error feedback, empty weekly-new fallback button, warnings banner, and 30-row cap expansion', async () => {
@@ -573,7 +573,7 @@ test('displays watchlist error feedback, empty weekly-new fallback button, warni
   const tableRegion = screen.getByRole('region', { name: '动量候选列表' })
   expect(tableRegion).toHaveTextContent('本周暂无新进动量前 20 候选')
   await userEvent.click(within(tableRegion).getByRole('button', { name: '查看全部前 30' }))
-  expect(screen.getByTestId('location')).toHaveTextContent('/momentum?tab=all')
+  expect(screen.getByTestId('location')).toHaveTextContent('/screener?tab=all')
 
   // Caps default view at 30 rows with clean expand button for remaining 5.
   expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(30)
@@ -669,18 +669,18 @@ test('preserves tab selection across ?sector= and ?symbol= deep-link interaction
   // Clicking 本周新进 on ?sector=XLK must switch to new entrants (not stay stuck on 'all').
   await userEvent.click(within(header).getByRole('button', { name: '本周新进' }))
   expect(within(header).getByRole('button', { name: '本周新进' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByTestId('location')).toHaveTextContent('/momentum?sector=XLK&tab=new')
+  expect(screen.getByTestId('location')).toHaveTextContent('/screener?sector=XLK&tab=new')
   expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(1)
 
   // Selecting another sector while on 本周新进 must keep activeTab === 'new' (not silently flip to 'all').
   await userEvent.selectOptions(screen.getByLabelText('行业筛选'), 'XLI')
   expect(within(header).getByRole('button', { name: '本周新进' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByTestId('location')).toHaveTextContent('/momentum?sector=XLI&tab=new')
+  expect(screen.getByTestId('location')).toHaveTextContent('/screener?sector=XLI&tab=new')
   expect(tableRegion).toHaveTextContent('当前筛选条件下无匹配候选标的')
 
-  // Clearing sector returns cleanly to /momentum on 本周新进.
+  // Clearing sector returns cleanly to /screener on 本周新进.
   await userEvent.selectOptions(screen.getByLabelText('行业筛选'), '')
-  expect(screen.getByTestId('location')).toHaveTextContent('/momentum')
+  expect(screen.getByTestId('location')).toHaveTextContent('/screener')
   expect(within(header).getByRole('button', { name: '本周新进' })).toHaveAttribute('aria-pressed', 'true')
 })
 
@@ -697,7 +697,7 @@ test('editing ?symbol= deep link preserves 全部前 30 so sustained leaders do 
   await userEvent.keyboard('{Backspace}')
   expect(searchInput).toHaveValue('STOCK_BET')
   expect(within(header).getByRole('button', { name: '全部前 30' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByTestId('location')).toHaveTextContent('/momentum?tab=all')
+  expect(screen.getByTestId('location')).toHaveTextContent('/screener?tab=all')
   const rows = within(tableRegion).getAllByRole('row').slice(1)
   expect(rows).toHaveLength(1)
   expect(rows[0]).toHaveTextContent('STOCK_BETA')

@@ -1,6 +1,6 @@
 import { type QueryClient, useQueryClient } from '@tanstack/react-query'
-import { Fragment, lazy, Suspense, useEffect, useState } from 'react'
-import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import {
   breadthQuery,
   eventsQuery,
@@ -26,106 +26,73 @@ const loadValuationPage = () => import('@/pages/valuation/ValuationPage')
 const loadEventsPage = () => import('@/pages/events/EventsPage')
 
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
-const BreadthPage = lazy(() => loadBreadthPage().then((m) => ({ default: m.BreadthPage })))
-const VolatilityPage = lazy(() => loadVolatilityPage().then((m) => ({ default: m.VolatilityPage })))
-const SectorsPage = lazy(() => loadSectorsPage().then((m) => ({ default: m.SectorsPage })))
 const MomentumPage = lazy(() => loadMomentumPage().then((m) => ({ default: m.MomentumPage })))
 const ValuationPage = lazy(() => loadValuationPage().then((m) => ({ default: m.ValuationPage })))
 const EventsPage = lazy(() => loadEventsPage().then((m) => ({ default: m.EventsPage })))
 
-type NavItem = {
+type WorkbenchNavItem = {
   to: string
   label: string
-  shortLabel: string
   hotkey: string
   preloadChunk: () => void
   prefetch: (qc: QueryClient) => void
 }
 
-type NavGroup = {
-  key: string
-  label: string
-  items: readonly NavItem[]
-}
-
-const NAV_GROUPS: readonly NavGroup[] = [
+const WORKBENCHES: readonly WorkbenchNavItem[] = [
   {
-    key: 'market',
-    label: '市场环境',
-    items: [
-      {
-        to: '/overview',
-        label: '总览',
-        shortLabel: '总览',
-        hotkey: '1',
-        preloadChunk: () => void loadMarketPage().catch(() => undefined),
-        prefetch: (qc) => void qc.prefetchQuery(marketQuery),
-      },
-      {
-        to: '/breadth',
-        label: '广度',
-        shortLabel: '广度',
-        hotkey: '2',
-        preloadChunk: () => void loadBreadthPage().catch(() => undefined),
-        prefetch: (qc) => void qc.prefetchQuery(breadthQuery),
-      },
-      {
-        to: '/volatility',
-        label: '波动与信用',
-        shortLabel: '波动',
-        hotkey: '3',
-        preloadChunk: () => void loadVolatilityPage().catch(() => undefined),
-        prefetch: (qc) => void qc.prefetchQuery(volatilityQuery),
-      },
-      {
-        to: '/sectors',
-        label: '聪明钱与板块',
-        shortLabel: '板块',
-        hotkey: '4',
-        preloadChunk: () => void loadSectorsPage().catch(() => undefined),
-        prefetch: (qc) => void qc.prefetchQuery(sectorsQuery),
-      },
-    ],
+    to: '/market',
+    label: '市场',
+    hotkey: '1',
+    preloadChunk: () => {
+      void loadMarketPage().catch(() => undefined)
+      void loadBreadthPage().catch(() => undefined)
+      void loadVolatilityPage().catch(() => undefined)
+      void loadSectorsPage().catch(() => undefined)
+    },
+    prefetch: (qc) => {
+      void qc.prefetchQuery(marketQuery)
+      void qc.prefetchQuery(breadthQuery)
+      void qc.prefetchQuery(volatilityQuery)
+      void qc.prefetchQuery(sectorsQuery)
+    },
   },
   {
-    key: 'selection',
-    label: '选股',
-    items: [
-      {
-        to: '/momentum',
-        label: '动量榜',
-        shortLabel: '动量',
-        hotkey: '5',
-        preloadChunk: () => void loadMomentumPage().catch(() => undefined),
-        prefetch: (qc) => void qc.prefetchQuery(momentumQuery),
-      },
-      {
-        to: '/valuation',
-        label: '估值研究台',
-        shortLabel: '估值',
-        hotkey: '6',
-        preloadChunk: () => void loadValuationPage().catch(() => undefined),
-        prefetch: (qc) => void qc.prefetchQuery(valuationQuery()),
-      },
-    ],
+    to: '/screener',
+    label: '选股器',
+    hotkey: '2',
+    preloadChunk: () => void loadMomentumPage().catch(() => undefined),
+    prefetch: (qc) => void qc.prefetchQuery(momentumQuery),
   },
   {
-    key: 'lab',
-    label: '规则实验',
-    items: [
-      {
-        to: '/events',
-        label: '事件实验室',
-        shortLabel: '事件',
-        hotkey: '7',
-        preloadChunk: () => void loadEventsPage().catch(() => undefined),
-        prefetch: (qc) => void qc.prefetchQuery(eventsQuery),
-      },
-    ],
+    to: '/valuation',
+    label: '估值台',
+    hotkey: '3',
+    preloadChunk: () => void loadValuationPage().catch(() => undefined),
+    prefetch: (qc) => void qc.prefetchQuery(valuationQuery()),
+  },
+  {
+    to: '/events',
+    label: '事件研究',
+    hotkey: '4',
+    preloadChunk: () => void loadEventsPage().catch(() => undefined),
+    prefetch: (qc) => void qc.prefetchQuery(eventsQuery),
   },
 ]
 
-const NAV: readonly NavItem[] = NAV_GROUPS.flatMap((group) => group.items)
+function LegacyRedirect({ toBase, defaultTab }: { toBase: string; defaultTab?: string }) {
+  const location = useLocation()
+  const existing = new URLSearchParams(location.search)
+  const params = new URLSearchParams()
+  if (defaultTab && !existing.has('tab')) {
+    params.set('tab', defaultTab)
+  }
+  existing.forEach((v, k) => {
+    params.append(k, v)
+  })
+  const search = params.toString()
+  const next = `${toBase}${search ? `?${search}` : ''}${location.hash}`
+  return <Navigate to={next} replace />
+}
 
 function AppShell() {
   useGenerationSync()
@@ -137,7 +104,7 @@ function AppShell() {
 
   useEffect(() => {
     const warm = () => {
-      for (const item of NAV) {
+      for (const item of WORKBENCHES) {
         item.preloadChunk()
         item.prefetch(queryClient)
       }
@@ -173,7 +140,7 @@ function AppShell() {
 
     if (hotkeysCtx?.hasModalOpen()) return
 
-    const hotkeyTarget = NAV.find((item) => item.hotkey === e.key)
+    const hotkeyTarget = WORKBENCHES.find((item) => item.hotkey === e.key)
     if (hotkeyTarget) {
       e.preventDefault()
       navigate(hotkeyTarget.to)
@@ -194,43 +161,27 @@ function AppShell() {
           <span className="shrink-0 text-sm font-semibold tracking-tight">tradingboard</span>
           <nav
             aria-label="主导航"
-            className="inline-flex h-8 min-w-0 items-center gap-0.5 rounded-lg bg-neutral-100 p-0.5"
+            className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg bg-neutral-100 p-0.5"
           >
-            {NAV_GROUPS.map((group, groupIdx) => (
-              <Fragment key={group.key}>
-                {groupIdx > 0 && <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-neutral-300" />}
-                <div role="group" aria-label={group.label} className="inline-flex items-center gap-0.5">
-                  {group.items.map((item) => (
-                    <NavLink
-                      key={item.to}
-                      to={item.to}
-                      aria-label={item.label}
-                      title={`${item.label} · ${item.hotkey}`}
-                      aria-keyshortcuts={item.hotkey}
-                      onMouseEnter={() => {
-                        item.preloadChunk()
-                        item.prefetch(queryClient)
-                      }}
-                      className={({ isActive }) =>
-                        isActive
-                          ? 'inline-flex h-7 shrink-0 items-center rounded-md bg-background px-3 text-[13px] font-medium text-foreground shadow-xs transition-colors'
-                          : 'inline-flex h-7 shrink-0 items-center rounded-md px-3 text-[13px] text-muted-foreground transition-colors hover:text-foreground'
-                      }
-                    >
-                      {item.label === item.shortLabel ? (
-                        item.label
-                      ) : (
-                        <>
-                          <span className="hidden @min-[1180px]:inline">{item.label}</span>
-                          <span aria-hidden="true" className="@min-[1180px]:hidden">
-                            {item.shortLabel}
-                          </span>
-                        </>
-                      )}
-                    </NavLink>
-                  ))}
-                </div>
-              </Fragment>
+            {WORKBENCHES.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                aria-label={item.label}
+                title={`${item.label} · ${item.hotkey}`}
+                aria-keyshortcuts={item.hotkey}
+                onMouseEnter={() => {
+                  item.preloadChunk()
+                  item.prefetch(queryClient)
+                }}
+                className={({ isActive }) =>
+                  isActive
+                    ? 'inline-flex h-7 shrink-0 items-center rounded-md bg-background px-3.5 text-[13px] font-medium text-foreground shadow-xs transition-colors'
+                    : 'inline-flex h-7 shrink-0 items-center rounded-md px-3.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground'
+                }
+              >
+                {item.label}
+              </NavLink>
             ))}
           </nav>
         </div>
@@ -257,48 +208,28 @@ function AppShell() {
         </div>
       </header>
       <Routes>
-        <Route path="/" element={<Navigate to="/overview" replace />} />
+        <Route path="/" element={<Navigate to="/market" replace />} />
         <Route
-          path="/overview"
+          path="/market"
           element={
             <Suspense fallback={<PageSkeleton variant="overview" />}>
               <MarketPage />
             </Suspense>
           }
         />
-        <Route path="/market" element={<Navigate to="/overview" replace />} />
+        <Route path="/overview" element={<LegacyRedirect toBase="/market" />} />
+        <Route path="/breadth" element={<LegacyRedirect toBase="/market" defaultTab="breadth" />} />
+        <Route path="/volatility" element={<LegacyRedirect toBase="/market" defaultTab="volatility" />} />
+        <Route path="/sectors" element={<LegacyRedirect toBase="/market" defaultTab="sectors" />} />
         <Route
-          path="/breadth"
-          element={
-            <Suspense fallback={<PageSkeleton />}>
-              <BreadthPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/volatility"
-          element={
-            <Suspense fallback={<PageSkeleton />}>
-              <VolatilityPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/sectors"
-          element={
-            <Suspense fallback={<PageSkeleton variant="sectors" />}>
-              <SectorsPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/momentum"
+          path="/screener"
           element={
             <Suspense fallback={<PageSkeleton />}>
               <MomentumPage />
             </Suspense>
           }
         />
+        <Route path="/momentum" element={<LegacyRedirect toBase="/screener" />} />
         <Route
           path="/valuation"
           element={
@@ -315,7 +246,7 @@ function AppShell() {
             </Suspense>
           }
         />
-        <Route path="*" element={<Navigate to="/overview" replace />} />
+        <Route path="*" element={<Navigate to="/market" replace />} />
       </Routes>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
       <ShortcutSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} />

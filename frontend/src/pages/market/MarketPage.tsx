@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, Clock } from 'lucide-react'
-import { Fragment, useMemo, useState } from 'react'
-import { Link } from 'react-router'
+import { Fragment, lazy, Suspense, useMemo, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
   type BreadthScreen,
   breadthQuery,
@@ -11,8 +11,11 @@ import {
   marketQuery,
   type PlumbingSummary,
   type RiskState,
+  type SectorsScreen,
+  sectorsQuery,
   statusQuery,
   type TrendBenchmark,
+  volatilityQuery,
 } from '@/api/queries'
 import { type ChartLine, LineChart } from '@/components/LineChart'
 import { MethodNote, PageSkeleton, Segmented, StaleMark } from '@/components/Primitives'
@@ -20,6 +23,29 @@ import { Sparkline } from '@/components/Sparkline'
 import { delta, percent, reading, riskColor } from '@/lib/format'
 import { type StaleStatus, resolveStaleStatus } from '@/lib/stale'
 import { cn } from '@/lib/utils'
+import { QUADRANT_STYLE } from '@/pages/sectors/sectorStyles'
+
+const loadBreadthPage = () => import('@/pages/breadth/BreadthPage')
+const loadVolatilityPage = () => import('@/pages/volatility/VolatilityPage')
+const loadSectorsPage = () => import('@/pages/sectors/SectorsPage')
+
+const BreadthPage = lazy(() => loadBreadthPage().then((m) => ({ default: m.BreadthPage })))
+const VolatilityPage = lazy(() => loadVolatilityPage().then((m) => ({ default: m.VolatilityPage })))
+const SectorsPage = lazy(() => loadSectorsPage().then((m) => ({ default: m.SectorsPage })))
+
+type MarketTab = 'overview' | 'breadth' | 'volatility' | 'sectors'
+
+const MARKET_TABS: readonly { key: MarketTab; label: string }[] = [
+  { key: 'overview', label: '概览与轮动' },
+  { key: 'breadth', label: '广度结构' },
+  { key: 'volatility', label: '波动与流动性' },
+  { key: 'sectors', label: '板块与聪明钱' },
+]
+
+function parseMarketTab(raw: string | null): MarketTab {
+  if (raw === 'breadth' || raw === 'volatility' || raw === 'sectors') return raw
+  return 'overview'
+}
 
 const STATE: Record<NonNullable<RiskState>, { label: string; chip: string; text: string }> = {
   normal: { label: '正常', chip: 'bg-emerald-100 text-emerald-950', text: 'text-emerald-700' },
@@ -52,14 +78,25 @@ const SECTOR_SPAN_OPTIONS = [
   { value: 'change_1m', label: '1月' },
 ] as const
 
+const SECTOR_GROUP_OPTIONS = [
+  { value: 'xl', label: '标准 11' },
+  { value: 'themes', label: '科技细分' },
+] as const
+
 export function MarketPage() {
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const activeTab = parseMarketTab(searchParams.get('tab'))
+
   const query = useQuery(marketQuery)
   const breadth = useQuery(breadthQuery)
+  const sectors = useQuery(sectorsQuery)
   const status = useQuery(statusQuery)
 
   const staleByCardKey = useMemo(() => {
     const map = new Map<string, StaleStatus>()
-    if (!query.data) return map
+    if (!query.data?.groups) return map
     for (const g of query.data.groups) {
       for (const c of g.cards) {
         map.set(c.key, resolveStaleStatus(c.key, c.as_of, c.cadence, status.data, query.data.as_of))
@@ -68,64 +105,279 @@ export function MarketPage() {
     return map
   }, [query.data, status.data])
 
-  if (query.isPending) return <PageSkeleton variant="overview" />
-  if (query.isError) return <p className="p-6 text-sm text-red-600">{query.error.message}</p>
+  const selectTab = (next: MarketTab) => {
+    if (next === activeTab) return
+    if (next === 'overview') {
+      navigate('/market')
+      return
+    }
+    const params = new URLSearchParams()
+    params.set('tab', next)
+    navigate(`/market?${params.toString()}`)
+  }
 
+  const warmTab = (tab: MarketTab) => {
+    if (tab === 'breadth') {
+      void loadBreadthPage().catch(() => undefined)
+      void queryClient.prefetchQuery(breadthQuery)
+    } else if (tab === 'volatility') {
+      void loadVolatilityPage().catch(() => undefined)
+      void queryClient.prefetchQuery(volatilityQuery)
+    } else if (tab === 'sectors') {
+      void loadSectorsPage().catch(() => undefined)
+      void queryClient.prefetchQuery(sectorsQuery)
+    }
+  }
+
+  const hasHero = Boolean(query.data?.summary?.conclusion)
   const data = query.data
-  const equityGroup = data.groups.find((g) => g.key === 'equity')
-  const anchorCards = data.groups
+  const prompts = data?.event_prompts ?? []
+  const triggeredPrompts = prompts.filter((p) => p.status === 'triggered')
+
+  if (activeTab === 'overview') {
+    if (query.isPending) return <PageSkeleton variant="overview" />
+    if (query.isError) return <p className="p-6 text-sm text-red-600">{query.error.message}</p>
+  }
+
+  const equityGroup = data?.groups?.find((g) => g.key === 'equity')
+  const anchorCards = (data?.groups ?? [])
     .filter((g) => g.key !== 'equity' && g.key !== 'concentration')
     .flatMap((g) => g.cards)
     .filter((c) => MACRO_ANCHOR_KEYS.has(c.key))
 
   const cardByLabel = new Map<string, MarketCard>()
-  for (const g of data.groups) {
+  for (const g of data?.groups ?? []) {
     for (const c of g.cards) {
       cardByLabel.set(c.label, c)
     }
   }
 
-  const prompts = data.event_prompts ?? []
-
   return (
     <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
-        <Header data={data} breadth={breadth.data} prompts={prompts} />
-        <RegimeChannels
-          channels={data.summary.channels}
-          trendBenchmarks={data.trend_benchmarks ?? []}
+        {hasHero && data && (
+          <div className="flex flex-col gap-2">
+            {activeTab === 'overview' ? (
+              <Header data={data} breadth={breadth.data} prompts={prompts} />
+            ) : (
+              <CompactHero data={data} breadth={breadth.data} prompts={prompts} />
+            )}
+            {triggeredPrompts.length > 0 && <ActiveEventAlertBanner prompts={triggeredPrompts} />}
+            {activeTab === 'overview' && data.plumbing && <FundingPlumbingBar plumbing={data.plumbing} />}
+          </div>
+        )}
+
+        <MarketSubTabBar
+          activeTab={activeTab}
           breadth={breadth.data}
-          breadthError={breadth.isError}
-          cardByLabel={cardByLabel}
-          staleByCardKey={staleByCardKey}
+          onSelect={selectTab}
+          onWarm={warmTab}
         />
-        {data.plumbing && <FundingPlumbingBar plumbing={data.plumbing} />}
-        <div className="grid items-start gap-3 lg:grid-cols-12">
-          <CoreReadingsTable
-            equityTitle={equityGroup?.title ?? '股票与广度'}
-            equityCards={equityGroup?.cards ?? []}
-            anchorCards={anchorCards}
-            staleByCardKey={staleByCardKey}
-          />
-          <SectorStrip sectors={data.sectors} />
-        </div>
-        {prompts.length > 0 && <MacroEventPrompts prompts={prompts} />}
-        <section aria-label="小图" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          {data.charts.map((chart) => (
-            <figure key={chart.key} className="rounded-lg border bg-background p-2.5">
-              <figcaption className="mb-1 flex flex-wrap items-baseline justify-between gap-1 text-xs">
-                <span className="font-medium">{chart.title}</span>
-                <Legend lines={chart.lines} />
-              </figcaption>
-              <div className="h-40">
-                <LineChart lines={chart.lines} />
-              </div>
-              <p className="mt-1 text-[11px] text-muted-foreground">{chart.note}</p>
-            </figure>
-          ))}
-        </section>
+
+        {activeTab === 'overview' && data && (
+          <>
+            <RegimeChannels
+              channels={data.summary.channels}
+              trendBenchmarks={data.trend_benchmarks ?? []}
+              breadth={breadth.data}
+              breadthError={breadth.isError}
+              cardByLabel={cardByLabel}
+              staleByCardKey={staleByCardKey}
+            />
+            <div className="grid items-start gap-3 lg:grid-cols-12">
+              <CoreReadingsTable
+                equityTitle={equityGroup?.title ?? '股票与广度'}
+                equityCards={equityGroup?.cards ?? []}
+                anchorCards={anchorCards}
+                staleByCardKey={staleByCardKey}
+              />
+              <SectorStrip sectors={data.sectors} sectorsScreen={sectors.data} />
+            </div>
+            {prompts.length > 0 && <MacroEventPrompts prompts={prompts} />}
+            <section aria-label="小图" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+              {data.charts.map((chart) => (
+                <figure key={chart.key} className="rounded-lg border bg-background p-2.5">
+                  <figcaption className="mb-1 flex flex-wrap items-baseline justify-between gap-1 text-xs">
+                    <span className="font-medium">{chart.title}</span>
+                    <Legend lines={chart.lines} />
+                  </figcaption>
+                  <div className="h-40">
+                    <LineChart lines={chart.lines} />
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted-foreground">{chart.note}</p>
+                </figure>
+              ))}
+            </section>
+          </>
+        )}
+
+        {activeTab === 'breadth' && (
+          <Suspense fallback={<PageSkeleton />}>
+            <BreadthPage embedded />
+          </Suspense>
+        )}
+
+        {activeTab === 'volatility' && (
+          <Suspense fallback={<PageSkeleton />}>
+            <VolatilityPage embedded />
+          </Suspense>
+        )}
+
+        {activeTab === 'sectors' && (
+          <Suspense fallback={<PageSkeleton variant="sectors" />}>
+            <SectorsPage embedded />
+          </Suspense>
+        )}
       </div>
     </main>
+  )
+}
+
+function MarketSubTabBar({
+  activeTab,
+  breadth,
+  onSelect,
+  onWarm,
+}: {
+  activeTab: MarketTab
+  breadth: BreadthScreen | undefined
+  onSelect: (tab: MarketTab) => void
+  onWarm: (tab: MarketTab) => void
+}) {
+  const breadthBadge = breadth
+    ? breadth.internal.coverage.gate_passed && breadth.internal.above_ma50_pct != null
+      ? `50MA ${breadth.internal.above_ma50_pct.toFixed(0)}%`
+      : !breadth.internal.coverage.gate_passed
+        ? '覆盖不足'
+        : null
+    : null
+
+  return (
+    <div className="sticky top-0 z-20 -mx-3 flex items-center justify-between gap-2 border-y bg-neutral-50/95 px-3 py-1.5 backdrop-blur-xs">
+      <div
+        role="tablist"
+        aria-label="市场工作台视角"
+        className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-neutral-200/70 p-0.5"
+      >
+        {MARKET_TABS.map((tab) => {
+          const isActive = tab.key === activeTab
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onMouseEnter={() => onWarm(tab.key)}
+              onClick={() => onSelect(tab.key)}
+              className={cn(
+                'inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-xs transition-colors',
+                isActive
+                  ? 'bg-background font-medium text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <span>{tab.label}</span>
+              {tab.key === 'breadth' && breadthBadge && (
+                <span className="rounded bg-neutral-100 px-1 py-0 text-[10px] font-normal text-muted-foreground tabular-nums">
+                  {breadthBadge}
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+      <span className="hidden text-[11px] text-muted-foreground sm:inline">
+        {activeTab === 'overview' && '大盘风险裁决 · 核心锚点 · 板块轮动精华'}
+        {activeTab === 'breadth' && 'SP500 ≥95% 内部广度门禁与大小盘背离'}
+        {activeTab === 'volatility' && 'CBOE 6 期限 IV 曲线 · 信用与资金管道'}
+        {activeTab === 'sectors' && '标准 11 / 13 科技细分 RRG · 伸展分位 · COT 与大单代理'}
+      </span>
+    </div>
+  )
+}
+
+function CompactHero({
+  data,
+  breadth,
+  prompts,
+}: {
+  data: MarketScreen
+  breadth: BreadthScreen | undefined
+  prompts: EventPrompt[]
+}) {
+  const { conclusion } = data.summary
+  const level = STATE[conclusion.level]
+  const triggeredCount = prompts.filter((p) => p.status === 'triggered').length
+  const channelSummary = data.summary.channels.map((ch) => `${ch.title} ${STATE[ch.state].label}`).join(' · ')
+  const plumbing = data.plumbing
+  const fundingBadge = plumbing ? FUNDING_BADGE[plumbing.funding_state] : null
+
+  return (
+    <section
+      aria-label="今日"
+      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-lg border bg-background px-3.5 py-2 text-xs"
+    >
+      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 tabular-nums">
+        <h1 className={cn('text-base font-semibold tracking-tight', level.text)}>{conclusion.name}</h1>
+        {conclusion.duration_days != null && (
+          <span className="text-[11px] text-muted-foreground">第 {conclusion.duration_days} 日</span>
+        )}
+        <span className="text-neutral-300">|</span>
+        <span className="text-muted-foreground">
+          {channelSummary} · 广度 {breadthHeaderStatus(breadth)}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
+        {fundingBadge && plumbing && (
+          <Link
+            to="/market?tab=volatility#plumbing"
+            className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-neutral-50 hover:text-foreground"
+          >
+            <span>Funding</span>
+            <span className={cn('rounded px-1 py-0 font-medium', fundingBadge.chip)}>{fundingBadge.label}</span>
+          </Link>
+        )}
+        <Link
+          to="/events"
+          className={cn(
+            'rounded px-1.5 py-0.5 font-medium transition-colors',
+            triggeredCount > 0
+              ? 'bg-sky-100 text-sky-900 hover:bg-sky-200/70'
+              : 'bg-neutral-100 text-muted-foreground hover:text-foreground',
+          )}
+        >
+          {prompts.length === 0 ? '事件：无挂出规则' : `事件：${triggeredCount}/${prompts.length} 已触发`}
+        </Link>
+      </div>
+    </section>
+  )
+}
+
+function ActiveEventAlertBanner({ prompts }: { prompts: EventPrompt[] }) {
+  return (
+    <section
+      aria-label="已触发事件告警"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/75 px-3.5 py-1.5 text-xs"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+          事件触发 {prompts.length}
+        </span>
+        {prompts.slice(0, 3).map((p) => (
+          <Link
+            key={`${p.key}-v${p.version}`}
+            to={`/events?key=${encodeURIComponent(p.key)}`}
+            className="inline-flex items-center gap-1 rounded border border-sky-200 bg-background px-2 py-0.5 text-xs text-sky-950 transition-colors hover:bg-sky-100/60"
+          >
+            <span className="font-medium">{p.name}</span>
+            <span className="max-w-[260px] truncate text-[11px] text-muted-foreground">{p.prompt}</span>
+          </Link>
+        ))}
+      </div>
+      <Link to="/events" className="shrink-0 text-[11px] font-medium text-sky-800 underline-offset-2 hover:underline">
+        事件研究 →
+      </Link>
+    </section>
   )
 }
 
@@ -364,12 +616,12 @@ function RegimeChannels({
           cardByLabel={cardByLabel}
           staleByCardKey={staleByCardKey}
           staleInputs={staleInputsFor('trend')}
-          to="/breadth"
+          to="/market?tab=breadth"
         />
       )}
       <article aria-label="广度灯号" className="overflow-hidden rounded-lg border bg-background">
         <Link
-          to="/breadth"
+          to="/market?tab=breadth"
           className="flex h-full flex-col justify-between p-2.5 transition-colors hover:bg-neutral-50/80"
         >
           <div>
@@ -419,7 +671,7 @@ function RegimeChannels({
           cardByLabel={cardByLabel}
           staleByCardKey={staleByCardKey}
           staleInputs={staleInputsFor('volatility')}
-          to="/volatility#iv"
+          to="/market?tab=volatility#iv"
           footnote={
             vixTermInverted
               ? '倒挂 · 次日尾部波动放大状态（实证次日 -2% 风险放大约 3.2×–4.6×）'
@@ -436,7 +688,7 @@ function RegimeChannels({
           cardByLabel={cardByLabel}
           staleByCardKey={staleByCardKey}
           staleInputs={staleInputsFor('credit')}
-          to="/volatility#credit"
+          to="/market?tab=volatility#credit"
           footnote={
             credit.state === 'alert' || credit.state === 'high'
               ? '当前已出现同步压力（非前瞻降仓信号）'
@@ -756,8 +1008,8 @@ function CoreReadingsTable({
             <th className="px-2.5 py-1.5 text-right font-normal">状态</th>
           </tr>
         </thead>
-        {renderGroup(equityTitle, '/breadth', '完整广度与等权背离 →', equityCards)}
-        {renderGroup('核心风险、信用与利率锚', '/volatility', '完整 IV 曲线、信用与跨资产流动性 →', anchorCards)}
+        {renderGroup(equityTitle, '/market?tab=breadth', '完整广度与等权背离 →', equityCards)}
+        {renderGroup('核心风险、信用与利率锚', '/market?tab=volatility', '完整 IV 曲线、信用与跨资产流动性 →', anchorCards)}
       </table>
     </section>
   )
@@ -782,7 +1034,7 @@ function MacroEventPrompts({ prompts }: { prompts: EventPrompt[] }) {
         <div className="flex flex-wrap items-center gap-3 text-[11px]">
           <span className="text-muted-foreground">与声明式回测引擎共用同一判定函数，不改动三渠道结论</span>
           <Link to="/events" className="text-sky-700 underline-offset-2 hover:underline">
-            事件实验室 →
+            事件研究 →
           </Link>
         </div>
       </div>
@@ -822,32 +1074,99 @@ function MacroEventPrompts({ prompts }: { prompts: EventPrompt[] }) {
   )
 }
 
-function SectorStrip({ sectors }: { sectors: MarketScreen['sectors'] }) {
+function SectorStrip({
+  sectors,
+  sectorsScreen,
+}: {
+  sectors: MarketScreen['sectors']
+  sectorsScreen: SectorsScreen | undefined
+}) {
   const [span, setSpan] = useState<'change_1w' | 'change_1m'>('change_1w')
-  const max = Math.max(3, ...sectors.map((s) => Math.abs(s[span] ?? 0)))
-  const sorted = [...sectors].sort((a, b) => (b[span] ?? -Infinity) - (a[span] ?? -Infinity))
+  const [groupKey, setGroupKey] = useState<'xl' | 'themes'>('xl')
+
+  const xlQuadrantBySymbol = useMemo(() => {
+    const map = new Map<string, string>()
+    const xlGroup = sectorsScreen?.groups.find((g) => g.key === 'xl')
+    for (const row of xlGroup?.rows ?? []) {
+      if (row.quadrant) map.set(row.symbol.toUpperCase(), row.quadrant)
+    }
+    return map
+  }, [sectorsScreen])
+
+  const themeRows = useMemo(() => {
+    const themesGroup = sectorsScreen?.groups.find((g) => g.key === 'themes')
+    const relKey = span === 'change_1w' ? 'rel_1w' : 'rel_1m'
+    return [...(themesGroup?.rows ?? [])]
+      .map((row) => ({
+        symbol: row.symbol,
+        label: row.label,
+        value: row[relKey] ?? null,
+        quadrant: row.quadrant ?? null,
+      }))
+      .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))
+  }, [sectorsScreen, span])
+
+  const hasThemes = themeRows.length > 0
+  const effectiveGroup = groupKey === 'themes' && hasThemes ? 'themes' : 'xl'
+
+  const items =
+    effectiveGroup === 'themes'
+      ? themeRows
+      : [...sectors]
+          .map((s) => ({
+            symbol: s.symbol,
+            label: s.label,
+            value: s[span] ?? null,
+            quadrant: xlQuadrantBySymbol.get(s.symbol.toUpperCase()) ?? null,
+          }))
+          .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))
+
+  const max = Math.max(3, ...items.map((item) => Math.abs(item.value ?? 0)))
 
   return (
     <section aria-label="XL 板块涨跌" className="rounded-lg border bg-background p-2.5 lg:col-span-4">
-      <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-xs">
         <span className="font-medium text-muted-foreground">
-          {span === 'change_1w' ? 'XL 板块近一周涨跌' : 'XL 板块近一月涨跌'}
+          {effectiveGroup === 'themes'
+            ? span === 'change_1w'
+              ? '科技细分近一周相对强弱'
+              : '科技细分近一月相对强弱'
+            : span === 'change_1w'
+              ? 'XL 板块近一周涨跌'
+              : 'XL 板块近一月涨跌'}
         </span>
-        <Segmented ariaLabel="窗口" value={span} options={SECTOR_SPAN_OPTIONS} onChange={setSpan} size="xs" />
+        <div className="flex items-center gap-1">
+          {hasThemes && (
+            <Segmented
+              ariaLabel="板块视角"
+              value={effectiveGroup}
+              options={SECTOR_GROUP_OPTIONS}
+              onChange={setGroupKey}
+              size="xs"
+            />
+          )}
+          <Segmented ariaLabel="窗口" value={span} options={SECTOR_SPAN_OPTIONS} onChange={setSpan} size="xs" />
+        </div>
       </div>
       <div className="flex flex-col divide-y">
-        {sorted.map((s) => {
-          const v = s[span]
+        {items.map((item) => {
+          const v = item.value
           const widthPct = v == null ? 0 : Math.min(100, (Math.abs(v) / max) * 100)
+          const qCls = item.quadrant ? QUADRANT_STYLE[item.quadrant] : null
           return (
             <Link
-              key={s.symbol}
-              to={`/sectors?group=xl&symbol=${s.symbol}`}
-              className="grid h-8 grid-cols-[96px_1fr_58px] items-center gap-2 px-1 text-xs transition-colors hover:bg-neutral-50"
+              key={item.symbol}
+              to={`/market?tab=sectors&group=${effectiveGroup}&symbol=${encodeURIComponent(item.symbol)}`}
+              className="grid h-8 grid-cols-[minmax(96px,136px)_1fr_58px] items-center gap-2 px-1 text-xs transition-colors hover:bg-neutral-50"
             >
-              <span className="truncate">
-                <span className="font-medium text-foreground">{s.symbol}</span>
-                <span className="ml-1.5 text-muted-foreground">{s.label}</span>
+              <span className="flex min-w-0 items-center gap-1">
+                <span className="shrink-0 font-medium text-foreground">{item.symbol}</span>
+                <span className="truncate text-muted-foreground">{item.label}</span>
+                {item.quadrant && qCls && (
+                  <span className={cn('shrink-0 rounded px-1 py-0 text-[10px] font-medium', qCls)}>
+                    {item.quadrant}
+                  </span>
+                )}
               </span>
               <div className="h-2 overflow-hidden rounded-full bg-neutral-100">
                 {v != null && (
@@ -868,6 +1187,15 @@ function SectorStrip({ sectors }: { sectors: MarketScreen['sectors'] }) {
             </Link>
           )
         })}
+      </div>
+      <div className="mt-2 flex items-center justify-between border-t pt-1.5 text-[11px] text-muted-foreground">
+        <span>{effectiveGroup === 'themes' ? '相对 SPY 超额 · 周线 RRG 象限' : '绝对区间涨跌 · 点击检视详情'}</span>
+        <Link
+          to={`/market?tab=sectors&group=${effectiveGroup}`}
+          className="text-sky-700 underline-offset-2 hover:underline"
+        >
+          完整 RRG →
+        </Link>
       </div>
     </section>
   )
@@ -945,7 +1273,7 @@ function FundingPlumbingBar({ plumbing }: { plumbing: PlumbingSummary }) {
             {plumbing.baa10y_pct == null ? '—' : `${plumbing.baa10y_pct.toFixed(2)}%`}
           </strong>
         </span>
-        <Link to="/volatility#plumbing" className="text-sky-700 underline-offset-2 hover:underline">
+        <Link to="/market?tab=volatility#plumbing" className="text-sky-700 underline-offset-2 hover:underline">
           管道详情 →
         </Link>
       </div>

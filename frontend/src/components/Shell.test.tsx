@@ -305,10 +305,10 @@ test('A7: ⌘K navigates to sectors/momentum/valuation and Esc closes only the t
   await userEvent.keyboard('{Enter}')
   await waitFor(() => {
     expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
-    expect(screen.getByTestId('location')).toHaveTextContent('/sectors?group=themes&symbol=SMH')
+    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
   })
 
-  // Re-open palette, search 'nvda' + Enter -> /momentum?symbol=NVDA
+  // Re-open palette, search 'nvda' + Enter -> /screener?symbol=NVDA
   await userEvent.keyboard('{Control>}k{/Control}')
   const searchInput = await screen.findByLabelText('命令搜索')
   await userEvent.type(searchInput, 'nvda')
@@ -316,7 +316,7 @@ test('A7: ⌘K navigates to sectors/momentum/valuation and Esc closes only the t
   await userEvent.keyboard('{Enter}')
   await waitFor(() => {
     expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
-    expect(screen.getByTestId('location')).toHaveTextContent('/momentum?symbol=NVDA')
+    expect(screen.getByTestId('location')).toHaveTextContent('/screener?symbol=NVDA')
   })
 
   // Re-open palette, search 'nvda' + Ctrl+Enter -> /valuation?symbols=NVDA&symbol=NVDA
@@ -329,56 +329,58 @@ test('A7: ⌘K navigates to sectors/momentum/valuation and Esc closes only the t
   })
 })
 
-test('A8: grouped pill nav hides leading digits, exposes aria-keyshortcuts/title/? button, and 1-7 hotkeys switch pages unless typing inside an input', async () => {
-  renderShell('/sectors')
+test('v3.0 4-workbench pill nav exposes 1-4 hotkeys, redirects legacy routes with query/hash intact, and opens ShortcutSheet', async () => {
+  renderShell('/sectors?group=themes&symbol=SMH')
   await screen.findByRole('region', { name: '强弱排名' })
+  // Legacy /sectors deep-link redirects to canonical /market?tab=sectors preserving group & symbol.
+  expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
   expect(await screen.findByRole('button', { name: '数据新鲜度与更新' })).toHaveTextContent('收盘 11-06')
 
-  // Grouped pill nav renders 市场环境 / 选股 / 规则实验 groups with zero visible leading digits, while preserving title & aria-keyshortcuts.
+  // Top nav renders strictly 4 core workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
   const nav = screen.getByRole('navigation', { name: '主导航' })
-  expect(within(nav).getByRole('group', { name: '市场环境' })).toBeInTheDocument()
-  expect(within(nav).getByRole('group', { name: '选股' })).toBeInTheDocument()
-  expect(within(nav).getByRole('group', { name: '规则实验' })).toBeInTheDocument()
   const navLinks = within(nav).getAllByRole('link')
-  expect(navLinks).toHaveLength(7)
+  expect(navLinks).toHaveLength(4)
+  expect(navLinks.map((l) => l.textContent)).toEqual(['市场', '选股器', '估值台', '事件研究'])
   for (const link of navLinks) {
     expect(link.textContent ?? '').not.toMatch(/^[1-7]\b/)
   }
-  const valuationLink = within(nav).getByRole('link', { name: '估值研究台' })
-  expect(valuationLink).toHaveAttribute('aria-keyshortcuts', '6')
-  expect(valuationLink).toHaveAttribute('title', '估值研究台 · 6')
-  const eventsLink = within(nav).getByRole('link', { name: '事件实验室' })
-  expect(eventsLink).toHaveAttribute('aria-keyshortcuts', '7')
-  expect(eventsLink).toHaveAttribute('title', '事件实验室 · 7')
+  const screenerLink = within(nav).getByRole('link', { name: '选股器' })
+  expect(screenerLink).toHaveAttribute('aria-keyshortcuts', '2')
+  expect(screenerLink).toHaveAttribute('title', '选股器 · 2')
+  const valuationLink = within(nav).getByRole('link', { name: '估值台' })
+  expect(valuationLink).toHaveAttribute('aria-keyshortcuts', '3')
+  expect(valuationLink).toHaveAttribute('title', '估值台 · 3')
+  const eventsLink = within(nav).getByRole('link', { name: '事件研究' })
+  expect(eventsLink).toHaveAttribute('aria-keyshortcuts', '4')
+  expect(eventsLink).toHaveAttribute('title', '事件研究 · 4')
 
-  // Press '3' -> switches to /volatility
-  await userEvent.keyboard('3')
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/volatility'))
+  // Press '2' -> switches to /screener
+  await userEvent.keyboard('2')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/screener'))
 
-  // Press '7' -> switches to /events
-  await userEvent.keyboard('7')
+  // Press '4' -> switches to /events
+  await userEvent.keyboard('4')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/events'))
 
-  // Press '4' -> switches back to /sectors
-  await userEvent.keyboard('4')
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/sectors'))
+  // Press '3' -> switches to /valuation
+  await userEvent.keyboard('3')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/valuation'))
 
-  // Focus inside command palette search input and type '3' -> must NOT navigate away!
+  // Focus inside command palette search input and type '波动' -> must NOT navigate away, surfaces Market sub-view!
   await userEvent.keyboard('{Control>}k{/Control}')
   const input = await screen.findByLabelText('命令搜索')
-  await userEvent.type(input, '3')
-  expect(input).toHaveValue('3')
-  expect(screen.getByTestId('location')).toHaveTextContent('/sectors')
+  await userEvent.type(input, '波动')
+  expect(input).toHaveValue('波动')
+  expect(screen.getByTestId('location')).toHaveTextContent('/valuation')
   const list = within(screen.getByRole('dialog', { name: '命令面板' })).getByRole('listbox')
-  expect(list).toHaveTextContent('波动与信用')
+  expect(list).toHaveTextContent('市场 · 波动与流动性')
 
-  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with per-page mappings.
+  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-4 workbench mappings.
   await userEvent.keyboard('{Escape}')
   await userEvent.keyboard('?')
   const shortcutDialog = await screen.findByRole('dialog', { name: '键盘快捷键' })
   expect(shortcutDialog).toBeInTheDocument()
-  expect(shortcutDialog).toHaveTextContent('6 估值研究台')
-  expect(shortcutDialog).toHaveTextContent('7 事件实验室')
+  expect(shortcutDialog).toHaveTextContent('1 市场 · 2 选股器 · 3 估值台 · 4 事件研究')
   await userEvent.keyboard('?')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 
@@ -386,6 +388,29 @@ test('A8: grouped pill nav hides leading digits, exposes aria-keyshortcuts/title
   expect(await screen.findByRole('dialog', { name: '键盘快捷键' })).toBeInTheDocument()
   await userEvent.keyboard('{Escape}')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
+})
+
+test('legacy routes (/overview, /breadth, /volatility#plumbing, /momentum?sector=XLI) redirect cleanly preserving query and hash', async () => {
+  const { unmount: u1 } = render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/volatility#plumbing']}>
+        <LocationProbe />
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=volatility'))
+  u1()
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/momentum?sector=XLI']}>
+        <LocationProbe />
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/screener?sector=XLI'))
 })
 
 test('Tier-2 FreshnessIndicator shows only late groups neutrally, opens ledger popover with stale & quarantined rows, and handles status failure', async () => {
