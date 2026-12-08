@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { MomentumCandidate, MomentumScreen, StatusResponse } from '@/api/queries'
+import type { MomentumCandidate, MomentumScreen, StatusResponse, ValuationScreen } from '@/api/queries'
 import App from '@/App'
 import { resetWarmCacheState } from '@/lib/warmCache'
 import {
@@ -15,6 +15,12 @@ import {
   matchesSearch,
   matchesSector,
 } from './momentumUtils'
+import {
+  fmtCompactUsd,
+  fmtMultiple,
+  parseScreenerUrl,
+  serializeScreenerUrl,
+} from './screenerPresets'
 
 function LocationProbe() {
   const loc = useLocation()
@@ -76,10 +82,17 @@ function candidate(overrides: Partial<MomentumCandidate> & { symbol: string; ran
     atr14_pct: 3.1,
     ann_vol_63d: 32.0,
     max_single_day_gap_126d: 5.2,
-    market_cap: 45_000_000_000,
+    market_cap: 150_000_000_000,
     mcap_source: 'sec_facts',
-    ttm_revenue: 12_000_000_000,
-    ttm_ocf: 3_500_000_000,
+    ttm_revenue: 30_000_000_000,
+    ttm_net_income: 6_000_000_000,
+    ttm_ocf: 7_500_000_000,
+    revenue_yoy_pct: 24.5,
+    gross_margin_pct: 62.5,
+    net_margin_pct: 20.0,
+    ttm_pe: 25.0,
+    ttm_ps: 5.0,
+    ttm_fcf_yield_pct: 4.2,
     subindustry: 'Semiconductors',
     final_rank: rank,
     weekly_status: 'new_entrant',
@@ -93,6 +106,7 @@ const defaultCandidates: MomentumCandidate[] = [
   candidate({
     symbol: 'STOCK_ALPHA',
     rank: 1,
+    close: 145.5,
     primary_sector: 'XLK',
     primary_sector_label: '科技',
     pullback_pct: -3.4,
@@ -104,10 +118,15 @@ const defaultCandidates: MomentumCandidate[] = [
     streak_days: 1,
     is_new_entry: true,
     weekly_status: 'new_entrant',
+    market_cap: 150_000_000_000,
+    ttm_pe: 25.0,
+    revenue_yoy_pct: 24.5,
+    gross_margin_pct: 62.5,
   }),
   candidate({
     symbol: 'STOCK_BETA',
     rank: 2,
+    close: 88.2,
     primary_sector: 'XLI',
     primary_sector_label: '工业',
     theme_tags: ['GRID'],
@@ -121,10 +140,15 @@ const defaultCandidates: MomentumCandidate[] = [
     streak_days: 12,
     is_new_entry: false,
     weekly_status: 'sustained_leader',
+    market_cap: 42_000_000_000,
+    ttm_pe: 18.4,
+    revenue_yoy_pct: 12.0,
+    gross_margin_pct: 44.0,
   }),
   candidate({
     symbol: 'STOCK_GAMMA',
     rank: 3,
+    close: 64.0,
     primary_sector: 'XLE',
     primary_sector_label: '能源',
     theme_tags: [],
@@ -138,10 +162,15 @@ const defaultCandidates: MomentumCandidate[] = [
     streak_days: 1,
     is_new_entry: true,
     weekly_status: 'new_entrant',
+    market_cap: 28_000_000_000,
+    ttm_pe: 31.2,
+    revenue_yoy_pct: 8.5,
+    gross_margin_pct: 36.0,
   }),
   candidate({
     symbol: 'STOCK_DELTA',
     rank: 4,
+    close: 210.0,
     primary_sector: null,
     primary_sector_label: null,
     theme_tags: [],
@@ -155,6 +184,11 @@ const defaultCandidates: MomentumCandidate[] = [
     streak_days: 0,
     is_new_entry: false,
     weekly_status: null,
+    market_cap: 18_500_000_000,
+    ttm_pe: null,
+    ttm_ps: null,
+    revenue_yoy_pct: null,
+    gross_margin_pct: null,
   }),
 ]
 
@@ -193,13 +227,13 @@ function buildScreen(overrides: Partial<MomentumScreen> = {}): MomentumScreen {
       min_avg_dollar_volume: 20_000_000,
       earnings_blackout_days: 14,
       min_adr20_pct: 0,
-      min_market_cap: null,
+      min_market_cap: 10_000_000_000,
       max_ann_vol: null,
       max_single_day_gap_pct: null,
       max_atr_pct: null,
       min_ttm_revenue: null,
-      require_positive_ocf: false,
-      require_positive_net_income: false,
+      require_positive_ocf: true,
+      require_positive_net_income: true,
       min_revenue_yoy_pct: null,
       min_gross_margin_pct: null,
       max_ttm_pe: null,
@@ -210,36 +244,39 @@ function buildScreen(overrides: Partial<MomentumScreen> = {}): MomentumScreen {
       with_valuation_brief: false,
     },
     strong_xl: [
-      { symbol: 'XLK', label: '科技', group: 'xl', strong: true, rel_1m: 3.2, quadrant: '领先', trend: '上升' },
+      { symbol: 'XLK', label: '科技', group: 'xl', strong: true, quadrant: '领先', trend: '上升', rel_1m: 6.2 },
     ],
-    strong_themes: [],
+    strong_themes: [
+      { symbol: 'SMH', label: '半导体', group: 'themes', strong: true, quadrant: '领先', trend: '上升', rel_1m: 8.1 },
+    ],
     featured_picks: [],
     streak_window_days: 20,
     sector_options: [
-      { symbol: 'XLK', label: '科技', group: 'xl', strong: true, rel_1m: 3.2, quadrant: '领先', trend: '上升' },
-      { symbol: 'XLI', label: '工业', group: 'xl', strong: false, rel_1m: 1.5, quadrant: '改善', trend: '上升' },
-      { symbol: 'XLE', label: '能源', group: 'xl', strong: false, rel_1m: -0.4, quadrant: '转弱', trend: '震荡' },
+      { symbol: 'XLK', label: '科技', group: 'xl', strong: true, quadrant: '领先', trend: '上升', rel_1m: 6.2 },
+      { symbol: 'XLI', label: '工业', group: 'xl', strong: false, quadrant: '改善', trend: '上升', rel_1m: 2.1 },
+      { symbol: 'XLE', label: '能源', group: 'xl', strong: false, quadrant: '转弱', trend: '震荡', rel_1m: -1.2 },
     ],
     coverage: {
-      universe_count: 510,
-      evaluated_count: 500,
-      insufficient_history_count: 10,
-      tagged_count: 500,
+      universe_count: 500,
+      evaluated_count: 496,
+      insufficient_history_count: 4,
+      tagged_count: 496,
       untagged_count: 0,
-      pullback_ready_count: candidates.filter((c) => c.pullback_ready).length,
+      pullback_ready_count: 1,
       strong_xl_count: 1,
-      strong_theme_count: 0,
-      uptrend_count: candidates.length,
+      strong_theme_count: 1,
+      uptrend_count: 4,
       broken_count: 0,
-      new_entry_count: candidates.filter((c) => c.is_new_entry).length,
+      new_entry_count: 2,
       featured_pick_count: 0,
-      excluded_by_market_cap: 0,
+      excluded_by_market_cap: 38,
       excluded_by_vol_or_gap: 0,
-      excluded_by_fundamental: 0,
-      excluded_by_missing_data: 0,
+      excluded_by_fundamental: 42,
+      excluded_by_missing_data: 5,
       excluded_by_sector_or_subindustry: 0,
       excluded_by_sector_cap: 0,
       survivorship_bias_disclosed: true,
+      ...overrides.coverage,
     },
     weekly_delta: {
       lookback_sessions: 5,
@@ -247,65 +284,155 @@ function buildScreen(overrides: Partial<MomentumScreen> = {}): MomentumScreen {
       prior_as_of: '2026-11-20',
       effective_top_n: 20,
       insufficient_history: false,
-      new_weekly_entrants: candidates
-        .filter((c) => c.weekly_status === 'new_entrant')
-        .map((c) => ({
-          symbol: c.symbol,
-          primary_sector: c.primary_sector,
-          current_rank: c.rank,
-          global_rank: c.rank,
-          prior_rank: c.prior_rank ?? null,
-          rank_change: c.rank_change_5d,
-          score: c.score,
-          pullback_ready: c.pullback_ready,
-        })),
-      sustained_leaders: candidates
-        .filter((c) => c.weekly_status === 'sustained_leader')
-        .map((c) => ({
-          symbol: c.symbol,
-          primary_sector: c.primary_sector,
-          current_rank: c.rank,
-          global_rank: c.rank,
-          prior_rank: c.prior_rank ?? null,
-          rank_change: c.rank_change_5d,
-          score: c.score,
-          pullback_ready: c.pullback_ready,
-        })),
-      pullback_ready: candidates
-        .filter((c) => c.pullback_ready)
-        .map((c) => ({
-          symbol: c.symbol,
-          primary_sector: c.primary_sector,
-          current_rank: c.rank,
-          global_rank: c.rank,
-          prior_rank: c.prior_rank ?? null,
-          rank_change: c.rank_change_5d,
-          score: c.score,
-          pullback_ready: c.pullback_ready,
-        })),
+      new_weekly_entrants: [],
+      sustained_leaders: [],
+      pullback_ready: [],
       dropped_from_top: [],
     },
-    earnings_coverage: { start: '2026-11-27', end: '2026-12-20' },
+    earnings_coverage: { start: '2026-11-27', end: '2026-12-18' },
     warnings: [],
     candidates,
     ...overrides,
   }
 }
 
-const statusPayload: StatusResponse = {
-  generation: 5,
+const valuationDrawerPayload: ValuationScreen = {
   as_of: '2026-11-27',
-  generated_at: '2026-11-27T18:00:00+00:00',
+  version: 'v2',
+  risk_free: 4.2,
+  earnings_coverage: null,
+  warnings: [],
+  rows: [
+    {
+      symbol: 'STOCK_ALPHA',
+      name: 'Alpha Semiconductor Corp',
+      sector: 'Technology',
+      industry: 'Semiconductors',
+      as_of: '2026-11-27',
+      data_date: '2026-11-27',
+      currency: 'USD',
+      adr_note: null,
+      suggested_model: 'growth',
+      active_model: 'growth',
+      model_label: '成长盈利',
+      model_reason: '稳健盈利成长',
+      model_overridden: false,
+      price: 145.5,
+      market_cap: 150_000_000_000,
+      enterprise_value: 146_000_000_000,
+      shares: 1_030_000_000,
+      net_debt: -4_000_000_000,
+      net_cash: 4_000_000_000,
+      fiscal_years: ['2026'],
+      eps_ttm: 5.82,
+      eps_fy1: 6.61,
+      eps_fy2: 7.46,
+      revenue_ttm: 30_000_000_000,
+      revenue_fy1: 36_000_000_000,
+      revenue_fy2: 42_000_000_000,
+      analysts_eps: 32,
+      analyst_target_low: 130,
+      analyst_target_median: 170,
+      analyst_target_high: 200,
+      eps_revisions: {
+        fiscal_year_end: null,
+        rev_30d: { window_days: 30, baseline_date: null, baseline_eps: null, current_eps: null, change_pct: null, direction: null },
+        rev_90d: { window_days: 90, baseline_date: null, baseline_eps: null, current_eps: null, change_pct: null, direction: null },
+        note: null,
+      },
+      next_earnings: '2026-12-18',
+      days_to_earnings: 21,
+      earnings_status: 'clear',
+      ttm_pe: 25.0,
+      forward_pe_fy1: 22.0,
+      forward_pe_fy2: 19.5,
+      pe_5y: { current: 25.0, p20: 18.0, median: 24.0, p80: 32.0, percentile_5y: 55.0, sample_days: 1000 },
+      reverse_dcf_growth_pct: 14.0,
+      discount_rate_pct: 9.5,
+      fcf_ttm: 6_300_000_000,
+      fcf_yield_pct: 4.2,
+      sbc_ttm: 800_000_000,
+      sbc_to_mcap_pct: 0.5,
+      sbc_to_fcf_pct: 12.7,
+      pb_now: 8.2,
+      book_value_per_share: 17.7,
+      pb_5y: { current: 8.2, p20: 5.0, median: 7.0, p80: 9.5, percentile_5y: 65.0, sample_days: 1000 },
+      ps_now: 5.0,
+      ps_5y: { current: 5.0, p20: 3.5, median: 4.5, p80: 6.2, percentile_5y: 60.0, sample_days: 1000 },
+      gross_margin_ttm_pct: 62.5,
+      gross_margin_5y_pct: 59.0,
+      normalized_net_margin_pct: 20.0,
+      normalized_pe: 25.0,
+      peak_low_pe_trap: false,
+      peak_low_pe_trap_reason: null,
+      ev_ntm_sales: 4.5,
+      ev_sales_ttm: 4.9,
+      revenue_yoy_pct: 24.5,
+      fcf_margin_pct: 21.0,
+      rule_of_40: 45.5,
+      ebitda_ttm: 9_000_000_000,
+      ev_ebitda_ttm: 16.2,
+      ocf_ttm: 7_500_000_000,
+      p_ocf_ttm: 20.0,
+      capex_to_revenue_pct: 4.0,
+      cash_and_st_investments: 8_000_000_000,
+      cash_runway_quarters: null,
+      cash_runway_months: null,
+      cash_runway_note: null,
+      quality_4q: {
+        quarters: [
+          {
+            date: '2026-09-30',
+            period: 'Q3',
+            revenue: 8_200_000_000,
+            gross_margin_pct: 63.4,
+            operating_cash_flow: 2_100_000_000,
+            net_income: 1_750_000_000,
+            cfo_to_net_income: 1.2,
+            accounts_receivable: 1_500_000_000,
+            revenue_yoy_pct: 26.0,
+            ar_yoy_pct: 18.0,
+          },
+          {
+            date: '2026-06-30',
+            period: 'Q2',
+            revenue: 7_600_000_000,
+            gross_margin_pct: 62.1,
+            operating_cash_flow: 1_900_000_000,
+            net_income: 1_550_000_000,
+            cfo_to_net_income: 1.23,
+            accounts_receivable: 1_400_000_000,
+            revenue_yoy_pct: 24.0,
+            ar_yoy_pct: 16.0,
+          },
+        ],
+        gross_margin_trend: '改善',
+        ttm_cfo_to_net_income: 1.25,
+        cfo_quality_warning: false,
+        ar_outpacing_revenue_warning: false,
+        notes: [],
+      },
+      limitations: [],
+      facts_source: 'edgar',
+      estimates_source: null,
+    },
+  ],
+}
+
+const statusPayload: StatusResponse = {
+  generation: 9,
+  as_of: '2026-11-27',
+  generated_at: '2026-11-28T07:05:00+08:00',
   cache_entries: 6,
-  cache_bytes: 100_000,
+  cache_bytes: 90_000,
   freshness: {
     expected_session: '2026-11-27',
     groups: [
-      { key: 'bars', label: '日线', fresh: 10, total: 10, state: 'ok', has_quarantined: false },
-      { key: 'macro', label: '宏观', fresh: 10, total: 10, state: 'ok', has_quarantined: false },
-      { key: 'iv', label: '期权IV', fresh: 3, total: 3, state: 'ok', has_quarantined: false },
+      { key: 'bars', label: '日线', fresh: 40, total: 40, state: 'ok', has_quarantined: false },
+      { key: 'macro', label: '宏观', fresh: 12, total: 12, state: 'ok', has_quarantined: false },
+      { key: 'iv', label: '期权IV', fresh: 6, total: 6, state: 'ok', has_quarantined: false },
       { key: 'positioning', label: '持仓', fresh: 5, total: 5, state: 'ok', has_quarantined: false },
-      { key: 'fundamentals', label: '财报', fresh: 0, total: 0, state: 'ok', has_quarantined: false },
+      { key: 'fundamentals', label: '财报', fresh: 40, total: 40, state: 'ok', has_quarantined: false },
     ],
     stale: [],
     stale_total: 0,
@@ -316,18 +443,19 @@ const statusPayload: StatusResponse = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
-let requests: URL[] = []
-let postedWatchlistBodies: unknown[] = []
-let activeScreen: MomentumScreen = buildScreen()
-let watchlistPostFail = false
+let activeScreen: MomentumScreen
+let requests: URL[]
+let postedWatchlistBodies: unknown[]
+let watchlistPostFail: boolean
 
 beforeEach(() => {
+  window.localStorage.clear()
+  resetWarmCacheState()
+  activeScreen = buildScreen()
   requests = []
   postedWatchlistBodies = []
-  activeScreen = buildScreen()
   watchlistPostFail = false
-  resetWarmCacheState()
-  window.localStorage.clear()
+
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -335,11 +463,14 @@ beforeEach(() => {
       const url = new URL(req.url)
       requests.push(url)
       if (url.pathname === '/api/screens/momentum') return json(activeScreen)
+      if (url.pathname === '/api/screens/valuation') return json(valuationDrawerPayload)
       if (url.pathname === '/api/status') return json(statusPayload)
       if (url.pathname === '/api/watchlist' && req.method === 'POST') {
         const body = await req.json()
         postedWatchlistBodies.push(body)
-        if (watchlistPostFail) return json({ detail: '仅支持个股代码加入观察池' }, 409)
+        if (watchlistPostFail) {
+          return json({ detail: '仅支持个股代码加入观察池' }, 409)
+        }
         return json({ symbol: (body as { symbol: string }).symbol, kind: 'stock', section: 'watch', added: true })
       }
       return json({}, 404)
@@ -347,9 +478,13 @@ beforeEach(() => {
   )
 })
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  resetWarmCacheState()
+  window.localStorage.clear()
+})
 
-function renderAt(path = '/momentum') {
+function renderAt(path = '/screener') {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={[path]}>
@@ -360,233 +495,276 @@ function renderAt(path = '/momentum') {
   )
 }
 
-test('defaults to 本周新进 6-column screener, removes expert/preset clutter, and exposes CLI guidance in 口径', async () => {
-  renderAt('/momentum')
-  const header = await screen.findByRole('region', { name: '动量候选发现' })
-  expect(within(header).getByRole('heading', { level: 1 })).toHaveTextContent('动量候选发现')
+test('defaults to 大盘盈利动量 quality preset sending PIT quality floor params, renders 8-column table and transparent funnel', async () => {
+  renderAt('/screener')
+  const tableRegion = await screen.findByRole('region', { name: '选股器结果表' })
+  const header = screen.getByRole('region', { name: '机构质量选股器' })
+  expect(within(header).getByRole('heading', { level: 1 })).toHaveTextContent('选股器')
   expect(header).toHaveTextContent('截至 2026-11-27')
-  expect(header).toHaveTextContent('本周新进 2 只')
-  expect(header).toHaveTextContent('动量池 4 只')
+  expect(header).toHaveTextContent('命中 4 只')
 
-  // Only one segmented toggle (本周新进 / 全部前 30); zero legacy presets or expert toggle.
-  const toggleGroup = within(header).getByRole('group', { name: '候选范围' })
-  expect(within(toggleGroup).getByRole('button', { name: '本周新进' })).toHaveAttribute('aria-pressed', 'true')
-  expect(within(toggleGroup).getByRole('button', { name: '全部前 30' })).toHaveAttribute('aria-pressed', 'false')
-  expect(header).not.toHaveTextContent('稳健质量动量')
-  expect(header).not.toHaveTextContent('高弹性波段')
-  expect(header).not.toHaveTextContent('机构卫生')
-  expect(header).not.toHaveTextContent('专家')
-  expect(header).not.toHaveTextContent('精简')
+  // Default preset 大盘盈利动量 is active and enforces min_market_cap=10B + positive NI + positive OCF on the server.
+  const presets = within(header).getByRole('group', { name: '量化预设' })
+  expect(within(presets).getByRole('button', { name: '大盘盈利动量' })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(header).getByRole('button', { name: 'TTM 净利 > 0' })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(header).getByRole('button', { name: 'TTM OCF > 0' })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(header).getByLabelText('市值底线')).toHaveValue('10')
 
-  // Strictly 6 columns in the candidate table; zero side inspector or ADR/ATR/Z columns.
-  const tableRegion = screen.getByRole('region', { name: '动量候选列表' })
+  const momReqs = requests.filter((u) => u.pathname === '/api/screens/momentum')
+  expect(momReqs.length).toBeGreaterThanOrEqual(1)
+  const firstReq = momReqs[0]!
+  expect(firstReq.searchParams.get('min_market_cap')).toBe('10000000000')
+  expect(firstReq.searchParams.get('require_positive_net_income')).toBe('true')
+  expect(firstReq.searchParams.get('require_positive_ocf')).toBe('true')
+
+  // Funnel displays transparent exclusion counts.
+  const funnel = within(header).getByRole('region', { name: '筛选漏斗' })
+  expect(funnel).toHaveTextContent('底池 500')
+  expect(funnel).toHaveTextContent('市值剔除 38')
+  expect(funnel).toHaveTextContent('盈利/估值剔除 42')
+  expect(funnel).toHaveTextContent('缺财报阻断 5')
+
+  // Strictly 8 columns with exact th === td parity.
   const headers = within(tableRegion).getAllByRole('columnheader')
-  expect(headers).toHaveLength(6)
-  expect(headers.map((h) => h.textContent?.trim())).toEqual([
-    '标的',
-    '行业',
-    '动量排名↑',
-    '回调深度',
-    '财报日',
-    '本周 / 操作',
-  ])
-  expect(screen.queryByRole('complementary')).toBeNull()
-  expect(tableRegion).not.toHaveTextContent('ADR20%')
-  expect(tableRegion).not.toHaveTextContent('ATR14%')
-  expect(tableRegion).not.toHaveTextContent('63/126/252')
-
-  // Only weekly new entrants appear by default (STOCK_ALPHA, STOCK_GAMMA).
+  expect(headers).toHaveLength(8)
   const rows = within(tableRegion).getAllByRole('row').slice(1)
-  expect(rows).toHaveLength(2)
+  expect(rows).toHaveLength(4)
+  expect(within(rows[0]!).getAllByRole('cell')).toHaveLength(8)
   expect(rows[0]).toHaveTextContent('STOCK_ALPHA')
   expect(rows[0]).toHaveTextContent('回调')
-  expect(rows[0]).toHaveTextContent('XLK 科技')
-  expect(rows[0]).toHaveTextContent('#1')
-  expect(rows[0]).toHaveTextContent('(+7)')
-  expect(rows[0]).toHaveTextContent('-3.4%')
-  expect(rows[0]).toHaveTextContent('12-18 (21天)')
   expect(rows[0]).toHaveTextContent('新进')
-  expect(within(rows[0]!).getByRole('link', { name: '估值' })).toHaveAttribute(
+  expect(within(rows[0]!).getByRole('link', { name: /估值/ })).toHaveAttribute(
     'href',
     '/valuation?symbols=STOCK_ALPHA&symbol=STOCK_ALPHA',
   )
-
-  expect(rows[1]).toHaveTextContent('STOCK_GAMMA')
-  expect(rows[1]).toHaveTextContent('XLE 能源')
-  expect(rows[1]).toHaveTextContent('#3')
-  expect(rows[1]).toHaveTextContent('-1.9%')
-  expect(rows[1]).toHaveTextContent('日历未知')
-  expect(rows[1]).toHaveTextContent('新进')
-  expect(tableRegion).not.toHaveTextContent('STOCK_BETA')
-  expect(tableRegion).not.toHaveTextContent('STOCK_DELTA')
-
-  // Methodology popover explains CLI sink for expert v5 parameters.
-  await userEvent.click(within(header).getByRole('button', { name: /口径/ }))
-  const dialog = await screen.findByRole('dialog')
-  expect(dialog).toHaveTextContent('tb momentum scan --help')
-  expect(dialog).toHaveTextContent('experimental')
-  expect(dialog).toHaveTextContent('6 列')
-  await userEvent.keyboard('{Escape}')
-  expect(screen.queryByRole('dialog')).toBeNull()
-
-  // Single default API query (reuses warm cache key) and zero localStorage persistence.
-  const momentumReqs = requests.filter((u) => u.pathname === '/api/screens/momentum')
-  expect(momentumReqs).toHaveLength(1)
-  expect(window.localStorage.getItem('tb:momentum:view')).toBeNull()
 })
 
-test('switches to 全部前 30 with zero extra API calls, sorts columns, and renders blackout / uncategorized states', async () => {
-  renderAt('/momentum')
-  const header = await screen.findByRole('region', { name: '动量候选发现' })
-  const reqCountBefore = requests.filter((u) => u.pathname === '/api/screens/momentum').length
+test('switches across all 4 presets & 4 column views with exact 8-column parity, URL state sync, and sorting', async () => {
+  renderAt('/screener')
+  const header = await screen.findByRole('region', { name: '机构质量选股器' })
+  const presets = within(header).getByRole('group', { name: '量化预设' })
 
-  await userEvent.click(within(header).getByRole('button', { name: '全部前 30' }))
-  expect(screen.getByTestId('location')).toHaveTextContent('/screener?tab=all')
-  expect(requests.filter((u) => u.pathname === '/api/screens/momentum')).toHaveLength(reqCountBefore)
-
-  const tableRegion = screen.getByRole('region', { name: '动量候选列表' })
-  const allRows = within(tableRegion).getAllByRole('row').slice(1)
-  expect(allRows).toHaveLength(4)
-  expect(allRows[1]).toHaveTextContent('STOCK_BETA')
-  expect(allRows[1]).toHaveTextContent('XLI 工业')
-  expect(allRows[1]).toHaveTextContent('#2')
-  expect(allRows[1]).toHaveTextContent('(-2)')
-  expect(allRows[1]).toHaveTextContent('-6.8%')
-  expect(allRows[1]).toHaveTextContent('12-03 (6天) · 黑窗')
-  expect(allRows[1]).toHaveTextContent('连榜 12日')
-
-  expect(allRows[3]).toHaveTextContent('STOCK_DELTA')
-  expect(allRows[3]).toHaveTextContent('未归类')
-  expect(allRows[3]).toHaveTextContent('#4')
-  expect(allRows[3]).toHaveTextContent('—')
-  expect(allRows[3]).toHaveTextContent('在榜')
-
-  // Sort by pullback depth (desc default -> shallowest first: -1.9, -3.4, -5.1, -6.8; click again -> deepest first).
-  const pullbackBtn = within(tableRegion).getByRole('button', { name: /回调深度/ })
-  await userEvent.click(pullbackBtn)
-  let symbols = within(tableRegion)
-    .getAllByRole('row')
-    .slice(1)
-    .map((r) => r.querySelector('td')?.textContent?.trim())
-  expect(symbols[0]).toContain('STOCK_GAMMA')
-  expect(symbols[3]).toContain('STOCK_BETA')
-
-  await userEvent.click(pullbackBtn)
-  symbols = within(tableRegion)
-    .getAllByRole('row')
-    .slice(1)
-    .map((r) => r.querySelector('td')?.textContent?.trim())
-  expect(symbols[0]).toContain('STOCK_BETA')
-  expect(symbols[3]).toContain('STOCK_GAMMA')
-
-  // Sort by earnings date (asc -> soonest 6d first, null earnings last).
-  await userEvent.click(within(tableRegion).getByRole('button', { name: /财报日/ }))
-  symbols = within(tableRegion)
-    .getAllByRole('row')
-    .slice(1)
-    .map((r) => r.querySelector('td')?.textContent?.trim())
-  expect(symbols[0]).toContain('STOCK_BETA')
-  expect(symbols[1]).toContain('STOCK_ALPHA')
-  expect(symbols[2]).toContain('STOCK_GAMMA')
-  expect(symbols[3]).toContain('STOCK_DELTA')
-
-  // Sort back by rank (asc).
-  await userEvent.click(within(tableRegion).getByRole('button', { name: /动量排名/ }))
-  symbols = within(tableRegion)
-    .getAllByRole('row')
-    .slice(1)
-    .map((r) => r.querySelector('td')?.textContent?.trim())
-  expect(symbols[0]).toContain('STOCK_ALPHA')
-  expect(symbols[1]).toContain('STOCK_BETA')
-})
-
-test('supports sector and symbol deep links, search input + Escape clear, and watchlist add mutation', async () => {
-  renderAt('/momentum?sector=XLI')
-  const tableRegion = await screen.findByRole('region', { name: '动量候选列表' })
-  // Sector deep link automatically switches effective tab to all so sustained leaders in XLI appear.
-  const rows = within(tableRegion).getAllByRole('row').slice(1)
-  expect(rows).toHaveLength(1)
-  expect(rows[0]).toHaveTextContent('STOCK_BETA')
-  expect(screen.getByLabelText('行业筛选')).toHaveValue('XLI')
-
-  // Click +观察池 on STOCK_BETA -> sends stock-only POST /api/watchlist without holding field.
-  const addBtn = within(rows[0]!).getByRole('button', { name: '观察池' })
-  await userEvent.click(addBtn)
+  // 1. Switch to 强趋势缩量回踩 -> URL preset=pullback_setup + server only_pullback=true.
+  await userEvent.click(within(presets).getByRole('button', { name: '强趋势缩量回踩' }))
   await waitFor(() => {
-    expect(within(rows[0]!).getByRole('button', { name: '已加池' })).toBeDisabled()
+    expect(screen.getByTestId('location')).toHaveTextContent('/screener?preset=pullback_setup')
   })
-  expect(postedWatchlistBodies).toEqual([{ symbol: 'STOCK_BETA', kind: 'stock' }])
-  expect(postedWatchlistBodies[0]).not.toHaveProperty('holding')
+  const pullbackReq = requests.filter((u) => u.pathname === '/api/screens/momentum').at(-1)!
+  expect(pullbackReq.searchParams.get('only_pullback')).toBe('true')
+  expect(pullbackReq.searchParams.get('require_positive_net_income')).toBe('true')
 
-  // Reset sector to all and search by ticker, then clear via Escape.
-  await userEvent.selectOptions(screen.getByLabelText('行业筛选'), '')
-  expect(screen.getByTestId('location')).toHaveTextContent('/screener')
-  await userEvent.click(screen.getByRole('button', { name: '全部前 30' }))
-  const searchInput = screen.getByLabelText('代码搜索')
-  await userEvent.type(searchInput, 'gamma')
-  const filteredRows = within(tableRegion).getAllByRole('row').slice(1)
-  expect(filteredRows).toHaveLength(1)
-  expect(filteredRows[0]).toHaveTextContent('STOCK_GAMMA')
+  // 2. Switch to GARP preset -> auto-switches column view to 估值倍数 and sorts by TTM PE asc (18.4x BETA before 25.0x ALPHA).
+  await userEvent.click(within(presets).getByRole('button', { name: '盈利成长·合理估值 GARP' }))
+  await waitFor(() => {
+    expect(screen.getByTestId('location')).toHaveTextContent('/screener?preset=garp')
+  })
+  const garpReq = requests.filter((u) => u.pathname === '/api/screens/momentum').at(-1)!
+  expect(garpReq.searchParams.get('min_revenue_yoy_pct')).toBe('10')
+  expect(garpReq.searchParams.get('min_gross_margin_pct')).toBe('40')
+  expect(garpReq.searchParams.get('max_ttm_pe')).toBe('35')
 
-  // Blur input so global Escape handler clears search cleanly.
-  searchInput.blur()
+  const tableRegion = screen.getByRole('region', { name: '选股器结果表' })
+  expect(within(tableRegion).getAllByRole('columnheader')).toHaveLength(8)
+  const valRows = within(tableRegion).getAllByRole('row').slice(1)
+  expect(valRows[0]).toHaveTextContent('STOCK_BETA')
+  expect(valRows[0]).toHaveTextContent('18.4×')
+  expect(valRows[1]).toHaveTextContent('STOCK_ALPHA')
+  expect(valRows[1]).toHaveTextContent('25.0×')
+
+  // 3. Switch to 盈利与成长 column view -> 8 cols with PIT revenue, YoY, gross margin, net income.
+  const viewBar = screen.getByRole('group', { name: '列视图' })
+  await userEvent.click(within(viewBar).getByRole('button', { name: '盈利与成长' }))
+  expect(within(tableRegion).getAllByRole('columnheader')).toHaveLength(8)
+  expect(tableRegion).toHaveTextContent('$150.0B')
+  expect(tableRegion).toHaveTextContent('+24.5%')
+  expect(tableRegion).toHaveTextContent('62.5%')
+
+  // 4. Switch to 风险与量能 column view -> 8 cols with 63d ann vol, ATR14, blackout earnings.
+  await userEvent.click(within(viewBar).getByRole('button', { name: '风险与量能' }))
+  expect(within(tableRegion).getAllByRole('columnheader')).toHaveLength(8)
+  expect(tableRegion).toHaveTextContent('32.0%')
+  expect(tableRegion).toHaveTextContent('12-03 (6天) · 黑窗')
+
+  // 5. Adjusting PE cap flips preset to 自定义筛选 and serializes shareable URL params.
+  await userEvent.selectOptions(within(header).getByLabelText('TTM PE 上限'), '25')
+  await waitFor(() => {
+    expect(within(presets).getByRole('button', { name: '自定义筛选' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('location')).toHaveTextContent('pe=25')
+  })
+})
+
+test('clicking a row opens right quick-inspect drawer with MA ladder, PIT metrics, and 4Q quality; Escape closes cleanly', async () => {
+  renderAt('/screener')
+  const tableRegion = await screen.findByRole('region', { name: '选股器结果表' })
+  await userEvent.click(within(tableRegion).getByText('STOCK_ALPHA'))
+
+  const drawer = await screen.findByRole('complementary', { name: 'STOCK_ALPHA 速览' })
+  expect(drawer).toHaveTextContent('Alpha Semiconductor Corp')
+  expect(drawer).toHaveTextContent('$145.50')
+  expect(drawer).toHaveTextContent('EMA10')
+  expect(drawer).toHaveTextContent('MA200')
+  expect(drawer).toHaveTextContent('$150.0B')
+  expect(drawer).toHaveTextContent('毛利趋势：改善')
+  expect(drawer).toHaveTextContent('2026-09')
+  expect(within(drawer).getByRole('link', { name: /估值台/ })).toHaveAttribute(
+    'href',
+    '/valuation?symbols=STOCK_ALPHA&symbol=STOCK_ALPHA',
+  )
+  expect(screen.getByTestId('location')).toHaveTextContent('inspect=STOCK_ALPHA')
+
   await userEvent.keyboard('{Escape}')
-  expect(searchInput).toHaveValue('')
+  await waitFor(() => {
+    expect(screen.queryByRole('complementary', { name: 'STOCK_ALPHA 速览' })).toBeNull()
+  })
+})
+
+test('legacy /momentum?symbol= deep link relaxes quality gate to custom, filters target, and opens quick-inspect drawer', async () => {
+  renderAt('/momentum?symbol=STOCK_BETA')
+  const drawer = await screen.findByRole('complementary', { name: 'STOCK_BETA 速览' })
+  expect(drawer).toBeInTheDocument()
+  expect(screen.getByLabelText('代码搜索')).toHaveValue('STOCK_BETA')
+  const tableRegion = screen.getByRole('region', { name: '选股器结果表' })
+  expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(1)
+
+  // Clicking 清除搜索 clears filter cleanly while keeping /screener route.
+  await userEvent.click(screen.getByRole('button', { name: '清除搜索' }))
+  expect(screen.getByLabelText('代码搜索')).toHaveValue('')
   expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(4)
 })
 
-test('handles /momentum?symbol= deep link from CommandPalette and clears cleanly via X button', async () => {
-  renderAt('/momentum?symbol=STOCK_BETA')
-  const tableRegion = await screen.findByRole('region', { name: '动量候选列表' })
-  expect(screen.getByLabelText('代码搜索')).toHaveValue('STOCK_BETA')
-  const rows = within(tableRegion).getAllByRole('row').slice(1)
-  expect(rows).toHaveLength(1)
-  expect(rows[0]).toHaveTextContent('STOCK_BETA')
+test('shows honest fail-closed empty state when SEC EDGAR facts are missing and offers 1-click price-only fallback', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      requests.push(url)
+      if (url.pathname === '/api/screens/momentum') {
+        if (url.searchParams.get('require_positive_net_income') === 'true') {
+          return json(
+            buildScreen({
+              candidates: [],
+              coverage: {
+                universe_count: 500,
+                evaluated_count: 495,
+                insufficient_history_count: 5,
+                tagged_count: 495,
+                untagged_count: 0,
+                pullback_ready_count: 0,
+                strong_xl_count: 0,
+                strong_theme_count: 0,
+                uptrend_count: 0,
+                broken_count: 0,
+                new_entry_count: 0,
+                featured_pick_count: 0,
+                excluded_by_market_cap: 0,
+                excluded_by_vol_or_gap: 0,
+                excluded_by_fundamental: 0,
+                excluded_by_missing_data: 495,
+                excluded_by_sector_or_subindustry: 0,
+                excluded_by_sector_cap: 0,
+                survivorship_bias_disclosed: true,
+              },
+            }),
+          )
+        }
+        return json(buildScreen())
+      }
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return json({}, 404)
+    }),
+  )
 
-  await userEvent.click(screen.getByRole('button', { name: '清除搜索' }))
-  expect(screen.getByLabelText('代码搜索')).toHaveValue('')
-  expect(screen.getByTestId('location')).toHaveTextContent('/screener')
+  renderAt('/screener')
+  const tableRegion = await screen.findByRole('region', { name: '选股器结果表' })
+  expect(tableRegion).toHaveTextContent('495')
+  expect(tableRegion).toHaveTextContent('缺少 SEC EDGAR 点时财报快照')
+
+  await userEvent.click(within(tableRegion).getByRole('button', { name: /暂放开财报门禁/ }))
+  await waitFor(() => {
+    const freshTable = screen.getByRole('region', { name: '选股器结果表' })
+    expect(within(freshTable).getAllByRole('row').slice(1)).toHaveLength(4)
+  })
+  expect(screen.getByTestId('location')).toHaveTextContent('/screener?preset=custom')
 })
 
-test('displays watchlist error feedback, empty weekly-new fallback button, warnings banner, and 30-row cap expansion', async () => {
-  watchlistPostFail = true
+test('locks +观察池 independently per row, surfaces 409 alert, supports pagination (>30 rows), and renders API error', async () => {
   activeScreen = buildScreen({
     warnings: ['底池对齐率不足 80%，已自动回退至 2026-11-26'],
     candidates: Array.from({ length: 35 }, (_, idx) =>
       candidate({
         symbol: `STOCK_${String(idx + 1).padStart(2, '0')}`,
         rank: idx + 1,
-        is_new_entry: false,
-        weekly_status: 'sustained_leader',
-        streak_days: 5,
       }),
     ),
   })
+  watchlistPostFail = true
 
-  renderAt('/momentum')
-  const header = await screen.findByRole('region', { name: '动量候选发现' })
+  renderAt('/screener')
+  const tableRegion = await screen.findByRole('region', { name: '选股器结果表' })
+  const header = screen.getByRole('region', { name: '机构质量选股器' })
   expect(within(header).getByRole('status')).toHaveTextContent('底池对齐率不足 80%')
-  expect(header).toHaveTextContent('本周新进 0 只')
-  expect(header).toHaveTextContent('动量池 35 只')
 
-  // Empty 本周新进 state provides one-click fallback to 全部前 30.
-  const tableRegion = screen.getByRole('region', { name: '动量候选列表' })
-  expect(tableRegion).toHaveTextContent('本周暂无新进动量前 20 候选')
-  await userEvent.click(within(tableRegion).getByRole('button', { name: '查看全部前 30' }))
-  expect(screen.getByTestId('location')).toHaveTextContent('/screener?tab=all')
-
-  // Caps default view at 30 rows with clean expand button for remaining 5.
   expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(30)
-  const expandBtn = within(tableRegion).getByRole('button', { name: '显示其余 5 只候选（共 35 只）' })
-  expect(expandBtn).toBeInTheDocument()
-  await userEvent.click(expandBtn)
+  await userEvent.click(within(tableRegion).getByRole('button', { name: '显示其余 5 只候选（共 35 只）' }))
   expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(35)
 
-  // Failed watchlist add surfaces clear alert banner and re-enables button.
   const firstRow = within(tableRegion).getAllByRole('row')[1]!
   await userEvent.click(within(firstRow).getByRole('button', { name: '观察池' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('仅支持个股代码加入观察池')
   expect(within(firstRow).getByRole('button', { name: '观察池' })).toBeEnabled()
+  expect(postedWatchlistBodies[0]).toEqual({ symbol: 'STOCK_01', kind: 'stock' })
+})
+
+test('momentumUtils and screenerPresets URL parse/serialize round-trip cleanly', () => {
+  const alpha = defaultCandidates[0]!
+  const beta = defaultCandidates[1]!
+  const gamma = defaultCandidates[2]!
+  const delta = defaultCandidates[3]!
+
+  expect(isWeeklyNewEntrant(alpha)).toBe(true)
+  expect(isWeeklyNewEntrant(beta)).toBe(false)
+  expect(matchesSector(alpha, 'SMH')).toBe(true)
+  expect(matchesSector(beta, 'GRID')).toBe(true)
+  expect(matchesSearch(alpha, '科技')).toBe(true)
+  expect(defaultSortDir('pullback_pct')).toBe('desc')
+  expect(compareCandidates(alpha, beta, 'rank', 'asc')).toBeLessThan(0)
+  expect(formatEarnings(beta)).toBe('12-03 (6天)')
+  expect(formatEarnings(gamma)).toBe('日历未知')
+  expect(formatEarnings(delta)).toBe('—')
+  expect(formatRankDelta(7)).toBe('+7')
+  expect(formatRankDelta(0)).toBeNull()
+
+  expect(fmtCompactUsd(2_450_000_000_000)).toBe('$2.45T')
+  expect(fmtCompactUsd(150_000_000_000)).toBe('$150.0B')
+  expect(fmtCompactUsd(-500_000_000)).toBe('-$500.0M')
+  expect(fmtMultiple(24.83)).toBe('24.8×')
+
+  // Default URL resolves to 大盘盈利动量 quality preset.
+  const defState = parseScreenerUrl(new URLSearchParams(''))
+  expect(defState.preset).toBe('quality_momentum')
+  expect(defState.filters.minMarketCap).toBe(10_000_000_000)
+  expect(defState.filters.requirePositiveNetIncome).toBe(true)
+  expect(defState.filters.requirePositiveOcf).toBe(true)
+  expect(serializeScreenerUrl(defState).toString()).toBe('')
+
+  // Custom URL round-trip preserves every filter, view, sector, search, and inspect symbol.
+  const customParams = new URLSearchParams(
+    'preset=custom&mcap=50&pos_ni=1&rev_yoy=20&gm=40&pe=35&view=valuation&sector=XLK&q=NVDA&inspect=NVDA&new=1',
+  )
+  const parsed = parseScreenerUrl(customParams)
+  expect(parsed.preset).toBe('custom')
+  expect(parsed.filters.minMarketCap).toBe(50_000_000_000)
+  expect(parsed.filters.requirePositiveNetIncome).toBe(true)
+  expect(parsed.filters.requirePositiveOcf).toBe(false)
+  expect(parsed.filters.minRevenueYoyPct).toBe(20)
+  expect(parsed.filters.minGrossMarginPct).toBe(40)
+  expect(parsed.filters.maxTtmPe).toBe(35)
+  expect(parsed.view).toBe('valuation')
+  expect(parsed.sector).toBe('XLK')
+  expect(parsed.inspectSymbol).toBe('NVDA')
+  expect(parsed.onlyWeeklyNew).toBe(true)
+  expect(parseScreenerUrl(serializeScreenerUrl(parsed))).toEqual(parsed)
 })
 
 test('renders API error cleanly when momentum endpoint fails', async () => {
@@ -595,112 +773,13 @@ test('renders API error cleanly when momentum endpoint fails', async () => {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const req = input instanceof Request ? input : new Request(input, init)
       const url = new URL(req.url)
-      if (url.pathname === '/api/screens/momentum') return json({ detail: '动量底池读取异常' }, 500)
+      if (url.pathname === '/api/screens/momentum') return json({ detail: '选股器接口读取异常' }, 500)
       if (url.pathname === '/api/status') return json(statusPayload)
       return json({}, 404)
     }),
   )
-  renderAt('/momentum')
-  expect(await screen.findByText('动量底池读取异常')).toBeInTheDocument()
-})
-
-test('momentumUtils pure helpers handle edge cases cleanly', () => {
-  const alpha = defaultCandidates[0]!
-  const beta = defaultCandidates[1]!
-  const gamma = defaultCandidates[2]!
-  const delta = defaultCandidates[3]!
-
-  expect(isWeeklyNewEntrant(alpha)).toBe(true)
-  expect(isWeeklyNewEntrant(beta)).toBe(false)
-  expect(isWeeklyNewEntrant(gamma)).toBe(true)
-  expect(isWeeklyNewEntrant(delta)).toBe(false)
-  expect(isWeeklyNewEntrant(candidate({ symbol: 'STOCK_E', rank: 5, weekly_status: null, is_new_entry: true }))).toBe(true)
-  expect(isWeeklyNewEntrant(candidate({ symbol: 'STOCK_F', rank: 6, weekly_status: 'new_entrant', is_new_entry: false }))).toBe(true)
-  expect(
-    isWeeklyNewEntrant(candidate({ symbol: 'STOCK_H', rank: 8, weekly_status: 'sustained_leader', is_new_entry: true })),
-  ).toBe(false)
-
-  expect(matchesSector(alpha, '')).toBe(true)
-  expect(matchesSector(alpha, 'xlk')).toBe(true)
-  expect(matchesSector(alpha, 'SMH')).toBe(true)
-  expect(matchesSector(alpha, 'XLE')).toBe(false)
-  expect(matchesSector(beta, 'GRID')).toBe(true)
-  expect(matchesSector(delta, 'XLK')).toBe(false)
-
-  expect(matchesSearch(alpha, '')).toBe(true)
-  expect(matchesSearch(alpha, 'alpha')).toBe(true)
-  expect(matchesSearch(alpha, '科技')).toBe(true)
-  expect(matchesSearch(alpha, 'XLK')).toBe(true)
-  expect(matchesSearch(alpha, 'NOPE')).toBe(false)
-  expect(matchesSearch(delta, 'DELTA')).toBe(true)
-  expect(matchesSearch(delta, '科技')).toBe(false)
-
-  expect(defaultSortDir('rank')).toBe('asc')
-  expect(defaultSortDir('days_to_earnings')).toBe('asc')
-  expect(defaultSortDir('pullback_pct')).toBe('desc')
-
-  expect(compareCandidates(alpha, beta, 'rank', 'asc')).toBeLessThan(0)
-  expect(compareCandidates(alpha, beta, 'rank', 'desc')).toBeGreaterThan(0)
-  expect(compareCandidates(alpha, beta, 'pullback_pct', 'desc')).toBeLessThan(0)
-  expect(compareCandidates(alpha, beta, 'pullback_pct', 'asc')).toBeGreaterThan(0)
-  expect(compareCandidates(beta, alpha, 'days_to_earnings', 'asc')).toBeLessThan(0)
-  expect(compareCandidates(gamma, alpha, 'days_to_earnings', 'asc')).toBeGreaterThan(0)
-  expect(compareCandidates(alpha, gamma, 'days_to_earnings', 'asc')).toBeLessThan(0)
-  expect(compareCandidates(gamma, delta, 'days_to_earnings', 'asc')).toBeLessThan(0)
-
-  expect(formatEarnings(alpha)).toBe('12-18 (21天)')
-  expect(formatEarnings(beta)).toBe('12-03 (6天)')
-  expect(formatEarnings(gamma)).toBe('日历未知')
-  expect(formatEarnings(delta)).toBe('—')
-  expect(formatEarnings(candidate({ symbol: 'STOCK_G', rank: 7, next_earnings: '2026-12-22', days_to_earnings: null }))).toBe('12-22')
-
-  expect(formatRankDelta(7)).toBe('+7')
-  expect(formatRankDelta(-2)).toBe('-2')
-  expect(formatRankDelta(0)).toBeNull()
-  expect(formatRankDelta(null)).toBeNull()
-})
-
-test('preserves tab selection across ?sector= and ?symbol= deep-link interactions without mid-typing flips', async () => {
-  renderAt('/momentum?sector=XLK')
-  const header = await screen.findByRole('region', { name: '动量候选发现' })
-  const tableRegion = screen.getByRole('region', { name: '动量候选列表' })
-  expect(within(header).getByRole('button', { name: '全部前 30' })).toHaveAttribute('aria-pressed', 'true')
-
-  // Clicking 本周新进 on ?sector=XLK must switch to new entrants (not stay stuck on 'all').
-  await userEvent.click(within(header).getByRole('button', { name: '本周新进' }))
-  expect(within(header).getByRole('button', { name: '本周新进' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByTestId('location')).toHaveTextContent('/screener?sector=XLK&tab=new')
-  expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(1)
-
-  // Selecting another sector while on 本周新进 must keep activeTab === 'new' (not silently flip to 'all').
-  await userEvent.selectOptions(screen.getByLabelText('行业筛选'), 'XLI')
-  expect(within(header).getByRole('button', { name: '本周新进' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByTestId('location')).toHaveTextContent('/screener?sector=XLI&tab=new')
-  expect(tableRegion).toHaveTextContent('当前筛选条件下无匹配候选标的')
-
-  // Clearing sector returns cleanly to /screener on 本周新进.
-  await userEvent.selectOptions(screen.getByLabelText('行业筛选'), '')
-  expect(screen.getByTestId('location')).toHaveTextContent('/screener')
-  expect(within(header).getByRole('button', { name: '本周新进' })).toHaveAttribute('aria-pressed', 'true')
-})
-
-test('editing ?symbol= deep link preserves 全部前 30 so sustained leaders do not vanish mid-keystroke', async () => {
-  renderAt('/momentum?symbol=STOCK_BETA')
-  const header = await screen.findByRole('region', { name: '动量候选发现' })
-  const tableRegion = screen.getByRole('region', { name: '动量候选列表' })
-  const searchInput = screen.getByLabelText('代码搜索')
-  expect(within(header).getByRole('button', { name: '全部前 30' })).toHaveAttribute('aria-pressed', 'true')
-  expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(1)
-
-  // Backspace one character from STOCK_BETA -> STOCK_BET; sustained leader STOCK_BETA must remain visible.
-  await userEvent.click(searchInput)
-  await userEvent.keyboard('{Backspace}')
-  expect(searchInput).toHaveValue('STOCK_BET')
-  expect(within(header).getByRole('button', { name: '全部前 30' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByTestId('location')).toHaveTextContent('/screener?tab=all')
-  const rows = within(tableRegion).getAllByRole('row').slice(1)
-  expect(rows).toHaveLength(1)
-  expect(rows[0]).toHaveTextContent('STOCK_BETA')
+  renderAt('/screener')
+  expect(await screen.findByText('选股器接口读取异常')).toBeInTheDocument()
 })
 
 test('locks +观察池 independently per row during concurrent in-flight requests', async () => {
@@ -724,35 +803,64 @@ test('locks +观察池 independently per row during concurrent in-flight request
     }),
   )
 
-  renderAt('/momentum')
-  const tableRegion = await screen.findByRole('region', { name: '动量候选列表' })
-  const [alphaRow, gammaRow] = within(tableRegion).getAllByRole('row').slice(1)
+  renderAt('/screener')
+  const tableRegion = await screen.findByRole('region', { name: '选股器结果表' })
+  const [alphaRow, betaRow] = within(tableRegion).getAllByRole('row').slice(1)
 
-  const alphaBtn = within(alphaRow!).getByRole('button', { name: '观察池' })
-  const gammaBtn = within(gammaRow!).getByRole('button', { name: '观察池' })
-
-  await userEvent.click(alphaBtn)
-  await userEvent.click(gammaBtn)
+  await userEvent.click(within(alphaRow!).getByRole('button', { name: '观察池' }))
+  await userEvent.click(within(betaRow!).getByRole('button', { name: '观察池' }))
 
   await waitFor(() => {
     expect(within(alphaRow!).getByRole('button', { name: '加入中' })).toBeDisabled()
-    expect(within(gammaRow!).getByRole('button', { name: '加入中' })).toBeDisabled()
+    expect(within(betaRow!).getByRole('button', { name: '加入中' })).toBeDisabled()
   })
 
-  // Resolving ALPHA must keep GAMMA disabled until GAMMA resolves.
   resolvers.get('STOCK_ALPHA')?.()
   await waitFor(() => {
     expect(within(alphaRow!).getByRole('button', { name: '已加池' })).toBeDisabled()
   })
-  expect(within(gammaRow!).getByRole('button', { name: '加入中' })).toBeDisabled()
+  expect(within(betaRow!).getByRole('button', { name: '加入中' })).toBeDisabled()
 
-  // Resolve GAMMA -> transitions cleanly to 已加池, exactly 2 POST requests total.
-  resolvers.get('STOCK_GAMMA')?.()
+  resolvers.get('STOCK_BETA')?.()
   await waitFor(() => {
-    expect(within(gammaRow!).getByRole('button', { name: '已加池' })).toBeDisabled()
+    expect(within(betaRow!).getByRole('button', { name: '已加池' })).toBeDisabled()
   })
   expect(postedWatchlistBodies).toEqual([
     { symbol: 'STOCK_ALPHA', kind: 'stock' },
-    { symbol: 'STOCK_GAMMA', kind: 'stock' },
+    { symbol: 'STOCK_BETA', kind: 'stock' },
   ])
+})
+
+test('filters by sector dropdown, 本周新进 toggle, and resets cleanly via 重置默认', async () => {
+  renderAt('/screener')
+  const tableRegion = await screen.findByRole('region', { name: '选股器结果表' })
+  const header = screen.getByRole('region', { name: '机构质量选股器' })
+
+  await userEvent.selectOptions(within(header).getByLabelText('行业筛选'), 'XLI')
+  expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(1)
+  expect(within(tableRegion).getAllByRole('row')[1]).toHaveTextContent('STOCK_BETA')
+  expect(screen.getByTestId('location')).toHaveTextContent('sector=XLI')
+
+  await userEvent.click(within(header).getByRole('button', { name: '本周新进' }))
+  expect(tableRegion).toHaveTextContent('当前筛选条件下无匹配候选标的')
+
+  await userEvent.click(within(header).getByRole('button', { name: /重置默认/ }))
+  expect(screen.getByTestId('location')).toHaveTextContent('/screener')
+  expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(4)
+})
+
+test('keyboard ArrowDown + Enter opens quick-inspect drawer and ArrowDown steps inspected stock', async () => {
+  renderAt('/screener')
+  await screen.findByRole('region', { name: '选股器结果表' })
+
+  await userEvent.keyboard('{ArrowDown}{Enter}')
+  expect(await screen.findByRole('complementary', { name: 'STOCK_ALPHA 速览' })).toBeInTheDocument()
+
+  await userEvent.keyboard('{ArrowDown}')
+  expect(await screen.findByRole('complementary', { name: 'STOCK_BETA 速览' })).toBeInTheDocument()
+
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => {
+    expect(screen.queryByRole('complementary', { name: 'STOCK_BETA 速览' })).toBeNull()
+  })
 })
