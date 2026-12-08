@@ -1039,6 +1039,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "/api/screens/valuation",
         "/api/valuation/dossiers",
         "/api/events",
+        "/api/events/radar",
         "/api/events/trials",
     ):
         try:
@@ -1056,6 +1057,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 ev_obj = json.loads(body.decode("utf-8"))
                 detail["events_version"] = ev_obj.get("events_version")
                 ok = ok and detail["events_version"] == "v2.1"
+            elif ep == "/api/events/radar" and code == 200:
+                rd_obj = json.loads(body.decode("utf-8"))
+                detail["events_version"] = rd_obj.get("events_version")
+                detail["chain_valid"] = rd_obj.get("chain_valid")
+                ok = (
+                    ok
+                    and detail["events_version"] == "v2.1"
+                    and detail["chain_valid"] is True
+                    and "confluence" in rd_obj
+                )
             elif ep == "/api/events/trials" and code == 200:
                 tr_obj = json.loads(body.decode("utf-8"))
                 detail["events_version"] = tr_obj.get("events_version")
@@ -1330,6 +1341,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             ("/api/screens/valuation", "api-valuation"),
             ("/api/valuation/dossiers", "api-valuation-dossiers"),
             ("/api/events", "api-events"),
+            ("/api/events/radar", "api-events-radar"),
             ("/api/events/trials", "api-events-trials"),
         ):
             code, body, _ = _http_get(f"{url}{api_path}")
@@ -1397,6 +1409,16 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                 allowed_targets = payload.get("allowed_targets")
                 if not isinstance(allowed_targets, list) or "SPX" not in allowed_targets:
                     failures.append("GET /api/events missing v3.0 allowed_targets")
+                else:
+                    pass
+            elif api_path == "/api/events/radar":
+                if (
+                    payload.get("events_version") != "v2.1"
+                    or payload.get("chain_valid") is not True
+                    or not isinstance(payload.get("confluence"), dict)
+                    or not isinstance(payload.get("watch_pool"), list)
+                ):
+                    failures.append("GET /api/events/radar invalid v2.1 radar/confluence response")
                 else:
                     pass
             elif api_path == "/api/events/trials":

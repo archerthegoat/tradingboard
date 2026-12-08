@@ -324,7 +324,8 @@ def event_backtest_markdown(payload: dict[str, Any]) -> str:
     dr = rep["date_range"]
     lines = markdown_header(f"事件流回测 · {rep['name']}", payload)
     lines += [
-        f"- 规则版本：{rep['events_version']} · 事件键：`{rep['event_key']}`",
+        f"- 规则版本：{rep['events_version']} · 事件键：`{rep['event_key']}` · "
+        f"分类：`{rep.get('category', 'custom')}`",
         f"- 经济原理：{rep['rationale']}",
         f"- 回测区间：{text(dr['start'])} .. {text(dr['end'])}"
         f"（共 {rep['total_calendar_days']} 交易日，"
@@ -363,10 +364,25 @@ def event_backtest_markdown(payload: dict[str, Any]) -> str:
                     num(bucket["mean_return_pct"], suffix="%"),
                     num(bucket["median_drawdown_pct"], suffix="%"),
                     num(bucket["max_drawdown_pct"], suffix="%"),
+                    num(bucket.get("max_runup_pct"), suffix="%"),
+                    num(bucket.get("payoff_ratio")),
+                    num(bucket.get("profit_factor")),
                 ]
             )
     lines += table(
-        ["窗口", "分组", "样本", "胜率", "收益中位", "收益均值", "回撤中位", "最大回撤"],
+        [
+            "窗口",
+            "分组",
+            "样本",
+            "胜率",
+            "收益中位",
+            "收益均值",
+            "回撤中位",
+            "最大回撤",
+            "最大浮盈",
+            "盈亏比",
+            "盈利因子",
+        ],
         rows,
     )
 

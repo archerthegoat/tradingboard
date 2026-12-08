@@ -402,7 +402,7 @@ def test_tb_event_backtest_cli_read_only_envelope_and_legacy_supplement(
     assert payload["as_of"] == days[-1]
     assert payload["data"]["report"]["gate"]["passed"] is True
     assert payload["data"]["live"]["status"] == "triggered"
-    assert [h["horizon_days"] for h in payload["data"]["report"]["horizons"]] == [5, 21, 63]
+    assert [h["horizon_days"] for h in payload["data"]["report"]["horizons"]] == [21, 63, 126, 252]
     assert payload["data"]["report"]["invalidation_conditions"]
 
     # Markdown format works cleanly

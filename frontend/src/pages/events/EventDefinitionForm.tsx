@@ -8,6 +8,8 @@ import {
   CONDITION_KIND_OPTIONS,
   type ConditionKind,
   createDefaultCondition,
+  EVENT_CATEGORY_OPTIONS,
+  type EventCategory,
   findForbiddenPromptWords,
   MIN_GATE_SAMPLES,
   MIN_GATE_SPREAD_PP,
@@ -103,6 +105,7 @@ export function EventDefinitionForm({
   const [key, setKey] = useState(initialDraft.key)
   const [name, setName] = useState(initialDraft.name)
   const [targetSymbol, setTargetSymbol] = useState(initialDraft.target_symbol || 'SPX')
+  const [category, setCategory] = useState<EventCategory | ''>(initialDraft.category ?? '')
   const [rationale, setRationale] = useState(initialDraft.rationale)
   const [condRows, setCondRows] = useState<ConditionRow[]>(() =>
     initialDraft.conditions.map((cond, idx) => toConditionRow(`init-c-${idx}`, cond)),
@@ -197,8 +200,10 @@ export function EventDefinitionForm({
       control_condition_index: controlMode === 'condition_subset' ? controlConditionIndex : null,
       invalidation_conditions: invalidations.map((r) => r.text.trim()).filter(Boolean),
       target_symbol: targetSymbol || 'SPX',
+      category: category || null,
     }),
     [
+      category,
       controlConditionIndex,
       controlMode,
       direction,
@@ -230,6 +235,7 @@ export function EventDefinitionForm({
     setKey(initialDraft.key)
     setName(initialDraft.name)
     setTargetSymbol(initialDraft.target_symbol || 'SPX')
+    setCategory(initialDraft.category ?? '')
     setRationale(initialDraft.rationale)
     setCondRows(initialDraft.conditions.map((cond) => toConditionRow(nextUid('c'), cond)))
     setControlMode(initialDraft.control_mode)
@@ -300,7 +306,7 @@ export function EventDefinitionForm({
       {/* Section 1: Basic Identity */}
       <fieldset className="rounded-lg border bg-background p-3.5">
         <legend className="px-1 font-medium text-foreground">1. 基础定义与经济原理</legend>
-        <div className="mt-1 grid gap-3 sm:grid-cols-3">
+        <div className="mt-1 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="flex flex-col gap-1">
             <span className="text-[11px] text-muted-foreground">
               事件 Key <span className="text-red-600">*</span>
@@ -348,6 +354,22 @@ export function EventDefinitionForm({
               {Array.from(new Set(['SPX', ...(allowedTargets ?? []), targetSymbol])).map((sym) => (
                 <option key={sym} value={sym}>
                   {sym}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] text-muted-foreground">事件分类 (category · 不改 spec_hash)</span>
+            <select
+              value={category}
+              onChange={(e) => setCategory((e.target.value || '') as EventCategory | '')}
+              aria-label="事件分类"
+              className="h-8 rounded-md border bg-background px-2 text-xs outline-none focus:border-neutral-500"
+            >
+              <option value="">自动按条件读数归类</option>
+              {EVENT_CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </select>

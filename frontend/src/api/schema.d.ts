@@ -314,6 +314,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/events/radar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Events Radar Endpoint
+         * @description Dual-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached).
+         */
+        get: operations["getEventsRadar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events/{event_id}/timeline": {
         parameters: {
             query?: never;
@@ -323,8 +343,9 @@ export interface paths {
         };
         /**
          * Get Event Timeline Endpoint
-         * @description Target-symbol historical price series, clustered trigger markers & 21/63d episode ledger.
+         * @description Target-symbol historical price series, clustered trigger markers & 21/63/126/252d ledger.
          *
+         *     Cached via `memo.cached_response` per database generation with ETag/304 support.
          *     Enforces strict anti-OOS-oracle protection: unpublished / non-promotable events are
          *     truncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.
          */
@@ -699,6 +720,109 @@ export interface components {
             since: string | null;
             /** Duration Days */
             duration_days?: number | null;
+        };
+        /** ConfluenceHorizonStatsModel */
+        ConfluenceHorizonStatsModel: {
+            /** Horizon Days */
+            horizon_days: number;
+            /** Single Episodes */
+            single_episodes: number;
+            /** Single Median Return Pct */
+            single_median_return_pct?: number | null;
+            /** Single Win Rate Pct */
+            single_win_rate_pct?: number | null;
+            /** Single Max Drawdown Pct */
+            single_max_drawdown_pct?: number | null;
+            /** Single Max Runup Pct */
+            single_max_runup_pct?: number | null;
+            /** Single Descriptive Only */
+            single_descriptive_only: boolean;
+            /** Multi Episodes */
+            multi_episodes: number;
+            /** Multi Median Return Pct */
+            multi_median_return_pct?: number | null;
+            /** Multi Win Rate Pct */
+            multi_win_rate_pct?: number | null;
+            /** Multi Max Drawdown Pct */
+            multi_max_drawdown_pct?: number | null;
+            /** Multi Max Runup Pct */
+            multi_max_runup_pct?: number | null;
+            /** Multi Descriptive Only */
+            multi_descriptive_only: boolean;
+            /** Spread Median Return Pp */
+            spread_median_return_pp?: number | null;
+        };
+        /** ConfluenceLivePolarityModel */
+        ConfluenceLivePolarityModel: {
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "better" | "worse";
+            /** Active Event Count */
+            active_event_count: number;
+            /** Orthogonal Pillar Count */
+            orthogonal_pillar_count: number;
+            /** Resonance Active */
+            resonance_active: boolean;
+            /** Hits */
+            hits: components["schemas"]["ConfluencePillarHitModel"][];
+        };
+        /** ConfluencePillarHitModel */
+        ConfluencePillarHitModel: {
+            /** Event Id */
+            event_id: number;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
+            /** Hypothesis Family */
+            hypothesis_family: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "better" | "worse";
+            /** Reading Roots */
+            reading_roots: string[];
+            /** Trigger Date */
+            trigger_date: string;
+            /** Is Orthogonal Pillar */
+            is_orthogonal_pillar: boolean;
+        };
+        /** ConfluencePolarityHistoryModel */
+        ConfluencePolarityHistoryModel: {
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "better" | "worse";
+            /** Dev */
+            dev: components["schemas"]["ConfluenceHorizonStatsModel"][];
+            /** Oos */
+            oos: components["schemas"]["ConfluenceHorizonStatsModel"][];
+        };
+        /** ConfluenceReportModel */
+        ConfluenceReportModel: {
+            /** As Of */
+            as_of?: string | null;
+            /** Window Days */
+            window_days: number;
+            /** Benchmark Symbol */
+            benchmark_symbol: string;
+            /** Oos Start */
+            oos_start: string;
+            /** Conflicting */
+            conflicting: boolean;
+            live_risk_warning: components["schemas"]["ConfluenceLivePolarityModel"];
+            live_opportunity: components["schemas"]["ConfluenceLivePolarityModel"];
+            history_risk_warning: components["schemas"]["ConfluencePolarityHistoryModel"];
+            history_opportunity: components["schemas"]["ConfluencePolarityHistoryModel"];
         };
         /** CotRow */
         CotRow: {
@@ -1229,6 +1353,8 @@ export interface components {
              * @default SPX
              */
             target_symbol: string;
+            /** Category */
+            category?: ("macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom") | null;
         };
         /** EventEpisodeRecord */
         EventEpisodeRecord: {
@@ -1252,6 +1378,20 @@ export interface components {
             return_63d_pct?: number | null;
             /** Drawdown 63D Pct */
             drawdown_63d_pct?: number | null;
+            /** Runup 63D Pct */
+            runup_63d_pct?: number | null;
+            /** Return 126D Pct */
+            return_126d_pct?: number | null;
+            /** Drawdown 126D Pct */
+            drawdown_126d_pct?: number | null;
+            /** Runup 126D Pct */
+            runup_126d_pct?: number | null;
+            /** Return 252D Pct */
+            return_252d_pct?: number | null;
+            /** Drawdown 252D Pct */
+            drawdown_252d_pct?: number | null;
+            /** Runup 252D Pct */
+            runup_252d_pct?: number | null;
             /**
              * Split
              * @enum {string}
@@ -1309,6 +1449,12 @@ export interface components {
              * @enum {string}
              */
             status: "draft" | "backtested" | "published" | "unpublished";
+            /**
+             * Category
+             * @default custom
+             * @enum {string}
+             */
+            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
             /** Definition */
             definition: {
                 [key: string]: unknown;
@@ -1352,6 +1498,12 @@ export interface components {
             version: number;
             /** Name */
             name: string;
+            /**
+             * Category
+             * @default custom
+             * @enum {string}
+             */
+            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
             /** Target Symbol */
             target_symbol: string;
             /** Primary Horizon */
@@ -1545,6 +1697,29 @@ export interface components {
             allowed_targets?: string[];
             /** Events */
             events: components["schemas"]["EventRecordModel"][];
+        };
+        /** EventsRadarResponse */
+        EventsRadarResponse: {
+            /** Events Version */
+            events_version: string;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Recent Window Days
+             * @default 30
+             */
+            recent_window_days: number;
+            /** Oos Start */
+            oos_start: string;
+            /** Chain Valid */
+            chain_valid: boolean;
+            /** Published Active */
+            published_active: components["schemas"]["PublishedRadarEventItem"][];
+            /** Published All */
+            published_all: components["schemas"]["PublishedRadarEventItem"][];
+            /** Watch Pool */
+            watch_pool: components["schemas"]["WatchPoolRadarItem"][];
+            confluence: components["schemas"]["ConfluenceReportModel"];
         };
         /** EvidenceItemModel */
         EvidenceItemModel: {
@@ -2648,6 +2823,65 @@ export interface components {
             /** Rows */
             rows: components["schemas"]["CotRow"][];
         };
+        /** PublishedRadarEventItem */
+        PublishedRadarEventItem: {
+            /** Event Id */
+            event_id: number;
+            /** Key */
+            key: string;
+            /** Version */
+            version: number;
+            /** Name */
+            name: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
+            /** Hypothesis Family */
+            hypothesis_family?: string | null;
+            /** Target Symbol */
+            target_symbol: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "better" | "worse";
+            /** Primary Horizon */
+            primary_horizon: number;
+            /** Protocol Version */
+            protocol_version?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "triggered" | "not_triggered" | "data_incomplete";
+            /** Triggered Today */
+            triggered_today: boolean;
+            /** Recently Active */
+            recently_active: boolean;
+            /** Current Episode Start */
+            current_episode_start?: string | null;
+            /** Last Triggered Date */
+            last_triggered_date?: string | null;
+            /**
+             * Active Trading Days
+             * @default 0
+             */
+            active_trading_days: number;
+            /** Days Since Activation */
+            days_since_activation?: number | null;
+            /** Prompt */
+            prompt: string;
+            /** Data As Of */
+            data_as_of?: string | null;
+            /** Lagging Readings */
+            lagging_readings?: string[];
+            /** Historical Impact */
+            historical_impact?: components["schemas"]["RadarHorizonImpact"][];
+            /** Recent Analogs */
+            recent_analogs?: components["schemas"]["RadarHistoricalAnalog"][];
+        };
         /** QuarterMarkModel */
         QuarterMarkModel: {
             /** Date */
@@ -2679,6 +2913,61 @@ export interface components {
             revenue_yoy_pct: number | null;
             /** Ar Yoy Pct */
             ar_yoy_pct: number | null;
+        };
+        /** RadarHistoricalAnalog */
+        RadarHistoricalAnalog: {
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date: string;
+            /** Active Days */
+            active_days: number;
+            /**
+             * Split
+             * @enum {string}
+             */
+            split: "dev" | "oos";
+            /** Return 21D Pct */
+            return_21d_pct?: number | null;
+            /** Return 63D Pct */
+            return_63d_pct?: number | null;
+            /** Return 126D Pct */
+            return_126d_pct?: number | null;
+            /** Return 252D Pct */
+            return_252d_pct?: number | null;
+            /** Drawdown 63D Pct */
+            drawdown_63d_pct?: number | null;
+            /** Runup 63D Pct */
+            runup_63d_pct?: number | null;
+        };
+        /** RadarHorizonImpact */
+        RadarHorizonImpact: {
+            /** Horizon Days */
+            horizon_days: number;
+            /** N Episodes */
+            n_episodes: number;
+            /** Win Rate Pct */
+            win_rate_pct?: number | null;
+            /** Median Return Pct */
+            median_return_pct?: number | null;
+            /** Mean Return Pct */
+            mean_return_pct?: number | null;
+            /** Unconditional Median Return Pct */
+            unconditional_median_return_pct?: number | null;
+            /** Excess Median Return Pp */
+            excess_median_return_pp?: number | null;
+            /** Median Drawdown Pct */
+            median_drawdown_pct?: number | null;
+            /** Max Drawdown Pct */
+            max_drawdown_pct?: number | null;
+            /** Median Runup Pct */
+            median_runup_pct?: number | null;
+            /** Max Runup Pct */
+            max_runup_pct?: number | null;
+            /** Payoff Ratio */
+            payoff_ratio?: number | null;
+            /** Profit Factor */
+            profit_factor?: number | null;
         };
         /** RefreshItem */
         RefreshItem: {
@@ -3706,6 +3995,51 @@ export interface components {
             funding_credit_leverage: components["schemas"]["PlumbingPanelModel"];
             etf_flow_proxy: components["schemas"]["EtfFlowProxyPanel"];
         };
+        /**
+         * WatchPoolRadarItem
+         * @description Read-only watch pool item: near-30d trigger awareness ONLY, ZERO 2023+ OOS leakage.
+         */
+        WatchPoolRadarItem: {
+            /** Event Id */
+            event_id: number;
+            /** Key */
+            key: string;
+            /** Version */
+            version: number;
+            /** Name */
+            name: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
+            /** Hypothesis Family */
+            hypothesis_family?: string | null;
+            /** Target Symbol */
+            target_symbol: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "better" | "worse";
+            /** Primary Horizon */
+            primary_horizon: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "backtested" | "published" | "unpublished";
+            /** Latest Verdict */
+            latest_verdict?: string | null;
+            /** Promotable Trial Id */
+            promotable_trial_id?: number | null;
+            /** Triggered Today */
+            triggered_today: boolean;
+            /** Triggered Last 30D */
+            triggered_last_30d: boolean;
+            /** Recent Trigger Date */
+            recent_trigger_date?: string | null;
+        };
         /** Watchlist */
         Watchlist: {
             /**
@@ -4481,6 +4815,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getEventsRadar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventsRadarResponse"];
                 };
             };
         };

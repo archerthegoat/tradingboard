@@ -1541,6 +1541,10 @@ def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
             "mean_return_pct": _num(nullable=True),
             "median_drawdown_pct": _num(nullable=True),
             "max_drawdown_pct": _num(nullable=True),
+            "median_runup_pct": _num(nullable=True),
+            "max_runup_pct": _num(nullable=True),
+            "payoff_ratio": _num(nullable=True),
+            "profit_factor": _num(nullable=True),
         }
     )
     protocol_v2_schema = _obj(
@@ -1748,6 +1752,49 @@ def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
                 },
                 nullable=True,
             ),
+            "dsr": _obj(
+                {
+                    "dsr": _num(nullable=True),
+                    "sr_episode": _num(nullable=True),
+                    "sr_star": _num(nullable=True),
+                    "skewness": _num(nullable=True),
+                    "kurtosis": _num(nullable=True),
+                    "n_trials": _int(),
+                    "k_episodes": _int(),
+                    "valid": _bool(),
+                    "reason": _str(nullable=True),
+                },
+                nullable=True,
+            ),
+            "bootstrap_ci": _obj(
+                {
+                    "mean_pp": _num(),
+                    "ci_low_pp": _num(),
+                    "ci_high_pp": _num(),
+                    "n_boot": _int(),
+                    "k_episodes": _int(),
+                    "excludes_zero": _bool(),
+                },
+                nullable=True,
+            ),
+            "wfe_dev": _num(nullable=True),
+            "wfe_oos": _num(nullable=True),
+            "cycle_breakdown": _arr(
+                _obj(
+                    {
+                        "cycle_key": _str(),
+                        "label": _str(),
+                        "start_date": _str(),
+                        "end_date": _str(nullable=True),
+                        "split": _str(enum=("dev", "oos")),
+                        "covered": _bool(),
+                        "evaluable_days": _int(),
+                        "n_episodes": _int(),
+                        "mean_excess_pp": _num(nullable=True),
+                        "win_rate_pct": _num(nullable=True),
+                    }
+                )
+            ),
             "dev_pass": _bool(nullable=True),
             "fdr_pass": _bool(nullable=True),
             "oos_pass": _bool(nullable=True),
@@ -1761,6 +1808,16 @@ def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
                     "events_version": _str(),
                     "event_key": _str(),
                     "name": _str(),
+                    "category": _str(
+                        enum=(
+                            "macro_valuation",
+                            "volatility_tail",
+                            "credit_liquidity",
+                            "sector_fundamental",
+                            "breadth_rotation",
+                            "custom",
+                        )
+                    ),
                     "rationale": _str(),
                     "target_symbol": _str(),
                     "date_range": _obj({"start": _str(nullable=True), "end": _str(nullable=True)}),

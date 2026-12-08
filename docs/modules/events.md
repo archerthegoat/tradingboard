@@ -38,12 +38,22 @@
 
 ### 3. 前瞻回测、量化检验协议 v2 与只增不改试验账本（防数据窥探与过拟合）
 
-- **目标标的扩展（`target_symbol`，v3.0 向后兼容）**：`EventSpec` 支持可选 `target_symbol`（默认 `"SPX"`，允许范围见 `universe.EVENT_TARGET_SYMBOLS`，覆盖大盘指数、`XL*`、行业/主题 ETF 如 `SMH`/`XLK` 与科技篮子）。当 `target_symbol == "SPX"` 时，规范语义字典省略该键以保证既有 `v2.0` `spec_hash` 逐字节不变；当指定非 `SPX` 标的时，前瞻收益、回撤、Protocol v2 检验、`spec_hash` 与 `data_fingerprint` 均严格围绕该目标标的日线计算，并与 `±20%` 参数高原变体保持一致。
+- **目标标的与事件分类扩展（`target_symbol` / `category`，v3.0–v3.1 向后兼容）**：`EventSpec` 支持可选 `target_symbol`（默认 `"SPX"`，允许范围见 `universe.EVENT_TARGET_SYMBOLS`）与固定 6 类枚举 `category`（`macro_valuation` / `volatility_tail` / `credit_liquidity` / `sector_fundamental` / `breadth_rotation` / `custom`，缺省时按条件读数确定性推导）。当 `target_symbol == "SPX"` 时，规范语义字典省略该键；**`category` 严格排除在 `semantic_spec_dict` / `spec_hash` 之外**，确保重新归类不破坏既有 `promotable` 账本匹配且杜绝通过改分类伪造新 `spec_hash`。
 - **前瞻口径**：与 `domain/risk.py` 的 `forward_stats` 完全一致：
   - 信号日 `i`（仅统计后续存在完整 `h` 个交易日且 `close[i] > 0` 的日子）；
   - `return_pct = (close[i + h] / close[i] - 1) * 100`；
-  - `drawdown_pct = (min(close[i : i + h + 1]) / close[i] - 1) * 100`；
-  - 统一输出 **`5` / `21` / `63` 交易日**三个前瞻窗口的样本数、胜率（`return > 0` 占比）、收益中位数、收益均值、回撤中位数与最大单窗口回撤（`max_drawdown_pct`），同时列出 **触发日（triggered）**、**对照日（control）** 与 **无条件全样本（unconditional）** 三组数据。
+  - `drawdown_pct = (min(close[i : i + h + 1]) / close[i] - 1) * 100`（原始价格 MAE `≤ 0`）；
+  - `runup_pct = (max(close[i : i + h + 1]) / close[i] - 1) * 100`（原始价格 MFE `≥ 0`，`direction == "worse"` 亦不反号）；
+  - 统一输出 **`21` / `63` / `126` / `252` 交易日**四个大周期前瞻窗口的样本数、胜率（`return > 0` 占比）、收益中位数、收益均值、回撤中位/最大回撤（MAE）、浮盈中位/最大浮盈（MFE）以及方向化盈亏比（`payoff_ratio`）与盈利因子（`profit_factor`，无亏损时返回 `null` 而非 `Infinity`），同时列出 **触发日（triggered）**、**对照日（control）** 与 **无条件全样本（unconditional）** 三组数据。
+- **反过拟合诊断与历史大周期拆解（v3.1，严格仅诊断、零 OOS 偷看）**：
+  - **紧缩夏普比率（DSR）**：仅在 `K ≥ 8` 轮非重叠独立 Dev 轮次超额收益上计算（绝不使用重叠日序列），采用当前 `events_version` 账本独立 `spec_hash` 计数 `N` 与零假设方差下界 `1 / (K - 1)` 及高阶矩分母 `> 1e-9` 守卫（异常时诚实置空），纯 Python 标准库（`math.erf` + Acklam 有理逼近 `norm_ppf`），仅作诊断不替代置换 `p_value`/FDR；
+  - **确定性 Bootstrap 95% CI**：在 `K ≥ 4` 轮独立 Dev 超额上执行 `B = 1,000` 次重采样（种子 `perm_seed ^ 0xB007574A`）；
+  - **滚动效率（WFE）**：拆分为 `wfe_dev`（3 折清洗 Dev 最弱可评折均值 / `stat_obs`，要求 `stat_obs ≥ 0.5pp`）与 `wfe_oos`（仅在 OOS 揭封、未污染、`n_episodes ≥ 2` 且 `stat_obs ≥ 1.5pp` 时输出）；
+  - **不重叠大周期拆解**：按与 `CRISIS_WINDOWS` 和 `FINAL_OOS_START` 严丝合缝对齐的 6 段不重叠 Dev 周期（`1990-01-01..1999-12-31`、`2000-01-01..2002-12-31`、`2003-01-01..2007-10-08`、`2007-10-09..2009-03-09`、`2009-03-10..2019-12-31`、`2020-01-01..2022-11-30`，仅揭封 OOS 时追加 `2022-12-01+`）统计，每段带 `covered: bool`（未覆盖区间诚实标「未覆盖」）。
+- **跨事件正交多支柱共振（`domain/events.py:compute_orthogonal_confluence`，v3.1）**：
+  - 仅消费通过账本哈希链与 `promotable`（或历史只读 `v1.1`）校验的已挂出事件；
+  - 严格采用**纯后视因果 5 交易日窗口 `[t - 4, t]`**（绝不居中或前视），按 `direction` 分离风险预警（`worse`）与机会窗口（`better`），同时触发时显式标记 `conflicting = true`；
+  - 正交判定要求两事件同时满足 **`category` 不同 + `hypothesis_family` 不同 + 主读数因子根 `reading_roots` 互不相交**（如 `VIX` 与 `VIX_RATIO` 共享因子根 `VOL_VIX` 不重复计柱）；历史单支柱 vs `≥ 2` 正交共振对比在公共 `SPX` 基准上按 `dev (< 2022-12-01)` 与 `oos (≥ 2022-12-01)` 严格分离，独立轮次 `< 8` 显式标记 `descriptive_only = true`。
 - **对照组模式（`control_mode`）**：
   - `non_triggered`（默认）：当日所有判定为 `not_triggered` 的有效交易日；
   - `condition_subset`：指定基础条件 `control_condition_index` 成立、但完整事件未触发的交易日（回答“同样跌深但其他条件不配合”的对比）。
@@ -72,15 +82,17 @@
 | --- | --- |
 | `tb event-backtest --spec <file.json> [--as-of YYYY-MM-DD] [--legacy-panel <dir>] [--legacy-workstation <db>] [--format json\|md] [--db <path>]` | 只读运行 Dev 描述性事件流回测（强制 `< 2022-12-01`、`mode = "descriptive"`，不输出置换 p 值与 OOS）；绝不写库 |
 | `tb legacy check [--dir <path>] [--panel <path>] [--workstation <path>] [--format json\|md]` | 严格只读（SQLite `mode=ro`）核查本地可选历史源（`data/legacy/` 或显式参数/环境变量）的覆盖率、日期范围、重叠一致性与可读性；绝不写入源目录 |
-| `GET /api/events` | 列出所有事件版本（附 `spec_hash`、`protocol_version`、`hypothesis_family`、`promotable_trial_id`、`latest_trial`、`fdr_warning`）及可用读数目录 |
-| `POST /api/events` | 保存新草稿版本（同 `key` 若有旧挂出版本自动摘下并级联摘下依赖事件） |
+| `GET /api/events` | 列出所有事件版本（附 `category`、`spec_hash`、`protocol_version`、`hypothesis_family`、`promotable_trial_id`、`latest_trial`、`fdr_warning`）及可用读数目录 |
+| `GET /api/events/radar` | 双层生效雷达（按库 generation 走 `memo.cached_response` 缓存 + ETag/304）：（1）已挂出近期生效事件（精确生效起点、持续天数、`21/63/126/252` 日轮次影响与近次历史类比）；（2）只读灰态「研究观察池」（仅近 30 日触发感知，**零 2023+ OOS 结果泄露**）；（3）严格因果 `[t-4, t]` 正交多支柱共振实时状态与 Dev/OOS 历史对照 |
+| `GET /api/events/{id}/timeline` | 目标标的历史价格与聚类触发标点 + `21/63/126/252` 日轮次收益/MAE/MFE 明细（`memo.cached_response` ETag/304 缓存 + 惰性加载 + `O(N log W)` 滑窗分位，未晋升事件严格截断 `< 2022-12-01`） |
+| `POST /api/events` | 保存新草稿版本（同 `key` 若有旧挂出版本自动摘下并级联摘下依赖事件，并立即失效 `market`/`event-timeline`/`events-radar` 缓存） |
 | `GET /api/events/trials` | 查询只增不改试验账本、哈希链与触发器完整性状态（`chain_valid` / `chain_errors`）及实时两级 Simes + BH 假设族汇总；支持可选 `?events_version=`（默认当前 `"v2.1"`，传 `"all"` 返回全版本只读审计日志） |
 | `POST /api/events/trials` | 服务端原子计算 Protocol v2 `explore` 或 `promote_check` 并追加哈希链账本（忽略客户端提交的统计/结论，防跨族漂移与超额查看） |
 | `POST /api/events/{id}/backtest` | Dev 描述性点时回测（强制 `< 2022-12-01`，不跑置换/OOS、不写 `event_trials`） |
 | `POST /api/events/{id}/publish` | 仅当哈希链完好、无引用漂移、账本存在匹配 `v2.1` `promotable` 记录且同族无冲突时挂出并刷新市场页缓存；否则 `409` |
 | `POST /api/events/{id}/unpublish` | 摘下提示（保留版本、回测报告与只增不改试验账本）并刷新市场页缓存 |
 | `GET /api/screens/market`（`event_prompts`） | 返回所有已挂出事件在最新交易日的实时判定结果（校验 `v2.1` 账本与哈希链，同时只读保留已挂出历史 `v1.1`），渲染于页 1 总览（点击事件卡直达 `/events?key=<KEY>`） |
-| Web UI `/events`（事件实验室，热键 `7`） | 声明式规则表单（锁定硬门槛底线与禁词校验）、Protocol v2 记分卡（假设族输入、探索试验、晋升检验、4 项稳健性闸门与封存 OOS 面板）、只增不改「试验账本」Tab 与一键挂出/撤下 |
+| Web UI `/events`（事件研究工作台，热键 `3`） | 双层生效雷达（近期生效卡 + 正交多支柱共振 + 零 OOS 泄露灰态观察池）、6 分类侧栏筛选 + 悬停预取、常驻规则定义摘要卡、零卸载复用的平滑标点图（`21/63/126/252` 日轮次表）、Protocol v2.1 记分卡（DSR/Bootstrap CI/WFE/大周期拆解/MFE/PF）、只增不改试验账本与 Agent 挖掘收件箱 |
 
 ## 数据
 
