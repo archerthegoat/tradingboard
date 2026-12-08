@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import os
@@ -647,3 +648,140 @@ def test_new_domain_module_and_downstream_contract_test_are_forced_t1(tmp_path):
     assert summary_contract["final_tier"] == "T1"
     assert summary_contract["touches_gate_infra"] is True
     assert summary_contract["autonomous"] is False
+
+
+def _collect_cli_long_flags(parser: argparse.ArgumentParser) -> set[str]:
+    flags: set[str] = set()
+    for action in parser._actions:
+        for opt in action.option_strings:
+            if opt.startswith("--"):
+                flags.add(opt)
+            else:
+                pass
+        if isinstance(action, argparse._SubParsersAction):
+            for sub in action.choices.values():
+                flags.update(_collect_cli_long_flags(sub))
+        else:
+            pass
+    return flags
+
+
+def test_control_tb_known_full_flags_exact_parity_with_tb_cli_parser():
+    """Guard against CLI flag drift between `app.cli._parser` and `control_tb.KNOWN_FULL_FLAGS`."""
+    from app.cli import _parser
+
+    actual_flags = _collect_cli_long_flags(_parser())
+    missing = sorted(actual_flags - control_tb.KNOWN_FULL_FLAGS)
+    extra = sorted(control_tb.KNOWN_FULL_FLAGS - actual_flags)
+    assert missing == [], f"control_tb.KNOWN_FULL_FLAGS missing live tb CLI flags: {missing}"
+    assert extra == [], f"control_tb.KNOWN_FULL_FLAGS contains stale/removed flags: {extra}"
+    assert {
+        "--require-positive-net-income",
+        "--min-revenue-yoy",
+        "--min-gross-margin",
+        "--max-ttm-pe",
+    } <= control_tb.KNOWN_FULL_FLAGS
+
+
+def test_control_tb_isolation_guards_paths_abbreviations_base_url_env_and_wal_digest(
+    tmp_path, monkeypatch
+):
+    """Comprehensive proof of `control_tb.py` path, abbreviation, base-URL, env & WAL guards."""
+    iso_file = tmp_path / "safe.json"
+    iso_file.write_text("{}", encoding="utf-8")
+
+    # 1. Every PATH_OPTION rejects data/ and tradingboard.sqlite (including -wal/-shm sidecars).
+    for opt in sorted(control_tb.PATH_OPTIONS):
+        for bad_val in (
+            "data/tradingboard.sqlite",
+            "../data/tradingboard.sqlite",
+            "/tmp/tradingboard.sqlite",
+            "/tmp/tradingboard.sqlite-wal",
+            str(REPO_ROOT / "data" / "any.json"),
+        ):
+            with pytest.raises(ValueError, match="refused non-isolated database path"):
+                control_tb._extract_db_args([opt, bad_val])
+            with pytest.raises(ValueError, match="refused non-isolated database path"):
+                control_tb._extract_db_args([f"{opt}={bad_val}"])
+
+    # Missing value after path option and embedded '--' separator must fail closed.
+    with pytest.raises(ValueError, match="requires a path argument"):
+        control_tb._extract_db_args(["--db"])
+    with pytest.raises(ValueError, match="embedded '--' separator"):
+        control_tb._extract_db_args(["snapshot", "market", "--", "--db", str(iso_file)])
+
+    # 2. Prefix abbreviations of PATH_OPTIONS are rejected; full known flags & isolated paths pass.
+    for abbrev in ("--d", "--fi", "--sp", "--pa", "--wo", "--legacy-p", "--symbols-f"):
+        with pytest.raises(ValueError, match="abbreviated path option"):
+            control_tb._extract_db_args([abbrev, str(iso_file)])
+
+    digested, has_db = control_tb._extract_db_args(
+        [
+            "momentum",
+            "scan",
+            "--db",
+            str(iso_file),
+            "--require-positive-net-income",
+            "--min-revenue-yoy",
+            "10",
+            "--min-gross-margin",
+            "30",
+            "--max-ttm-pe",
+            "40",
+        ]
+    )
+    assert has_db is True
+    assert digested == [iso_file.resolve()]
+
+    # 3. `--base` URL guard refuses 4200, non-loopback, wrong port, creds, missing port & abbrevs.
+    expected = "http://127.0.0.1:4291"
+    for bad_url in (
+        "",
+        "ftp://127.0.0.1:4291",
+        "http://user:pass@127.0.0.1:4291",
+        "http://example.com:4291",
+        "http://127.0.0.1",
+        "http://127.0.0.1:4200",
+        "http://127.0.0.1:8000",
+        "http://127.0.0.1:4292",
+    ):
+        with pytest.raises(ValueError):
+            control_tb._extract_base_args(["warm", "--base", bad_url], expected_url=expected)
+    with pytest.raises(ValueError, match="abbreviated --base option"):
+        control_tb._extract_base_args(["warm", "--bas", expected], expected_url=expected)
+    assert (
+        control_tb._extract_base_args(["warm", "--base", expected], expected_url=expected) is True
+    )
+    assert (
+        control_tb._extract_base_args(["warm", "--format", "json"], expected_url=expected) is False
+    )
+
+    # 4. `_isolated_env` scrubs proxy vars, API keys, and Longbridge creds, and pins isolated DB.
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:8080")
+    monkeypatch.setenv("https_proxy", "http://proxy.invalid:8080")
+    monkeypatch.setenv("FMP_API_KEY", "secret-fmp")
+    monkeypatch.setenv("SEC_USER_AGENT", "secret-ua")
+    monkeypatch.setenv("LONGBRIDGE_APP_KEY", "secret-lb")
+    monkeypatch.setenv("TRADINGBOARD_LEGACY_PANEL", "/tmp/some-legacy.xlsx")
+    iso_db = tmp_path / "tb-verify-test" / "verify.sqlite"
+    iso_db.parent.mkdir(parents=True, exist_ok=True)
+    iso_db.write_bytes(b"sqlite-header")
+    env = control_tb._isolated_env(iso_db)
+    for k in control_tb.PROXY_ENV_KEYS:
+        assert k not in env
+    assert "LONGBRIDGE_APP_KEY" not in env
+    assert env["FMP_API_KEY"] == ""
+    assert env["SEC_USER_AGENT"] == ""
+    assert env["TRADINGBOARD_DB"] == str(iso_db)
+    assert env["TRADINGBOARD_LEGACY_DIR"] == str(iso_db.parent / "absent-legacy")
+    assert env["TRADINGBOARD_LEGACY_PANEL"] == ""
+    assert env["NO_PROXY"] == "127.0.0.1,localhost,::1"
+
+    # 5. `_db_state_digest` detects both main file and `-wal` sidecar mutations.
+    d0 = control_tb._db_state_digest(iso_db)
+    wal = Path(f"{iso_db}-wal")
+    wal.write_bytes(b"wal-frame-1")
+    d1 = control_tb._db_state_digest(iso_db)
+    wal.write_bytes(b"wal-frame-2")
+    d2 = control_tb._db_state_digest(iso_db)
+    assert len({d0, d1, d2}) == 3

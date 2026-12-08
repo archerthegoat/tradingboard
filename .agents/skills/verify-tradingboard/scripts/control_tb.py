@@ -82,17 +82,21 @@ KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
         "--max-pullback",
         "--max-rvol",
         "--max-single-day-gap",
+        "--max-ttm-pe",
         "--min-adr20",
         "--min-adv",
+        "--min-gross-margin",
         "--min-market-cap",
         "--min-price",
         "--min-pullback",
         "--min-rel-1m",
+        "--min-revenue-yoy",
         "--min-ttm-revenue",
         "--model-override",
         "--only-pullback",
         "--panel",
         "--per-sector-cap",
+        "--require-positive-net-income",
         "--require-positive-ocf",
         "--sector",
         "--sector-scope",
@@ -274,7 +278,11 @@ def _assert_isolated_base_url(raw_url: str, *, expected_url: str | None = None) 
         pass
     if expected_url is not None:
         exp = urllib.parse.urlparse(expected_url.strip())
-        if (parsed.scheme, parsed.hostname, port) != (exp.scheme, exp.hostname, exp.port):
+        if (parsed.scheme, parsed.hostname, port) != (
+            exp.scheme,
+            exp.hostname,
+            exp.port,
+        ):
             raise ValueError(
                 f"refused --base URL {raw_url!r}: must match this run's isolated instance "
                 f"{expected_url!r}"
@@ -725,13 +733,24 @@ def _seed_synthetic_db(db_path: Path) -> str:
             store.upsert_bars(conn, sym, bars, "synthetic", stamp)
             store.mark_full_history(conn, sym, stamp)
             store.replace_fundamentals(conn, sym, payload, stamp)
-        for offset_days, eps_val, rev_val in ((95, 5.4, 95e9), (32, 5.7, 98e9), (0, 6.0, 100e9)):
+        for offset_days, eps_val, rev_val in (
+            (95, 5.4, 95e9),
+            (32, 5.7, 98e9),
+            (0, 6.0, 100e9),
+        ):
             snap_day = (end_day - timedelta(days=offset_days)).isoformat() if offset_days else as_of
             store.upsert_estimate_snapshots(
                 conn,
                 "STOCK_GROWTH",
                 snap_day,
-                [{"date": fy1_end, "epsAvg": eps_val, "revenueAvg": rev_val, "numAnalystsEps": 20}],
+                [
+                    {
+                        "date": fy1_end,
+                        "epsAvg": eps_val,
+                        "revenueAvg": rev_val,
+                        "numAnalystsEps": 20,
+                    }
+                ],
                 stamp,
             )
 
@@ -821,7 +840,10 @@ def _seed_synthetic_db(db_path: Path) -> str:
         future_day = (end_day + timedelta(days=30)).isoformat()
         store.replace_earnings(
             conn,
-            [("STOCK_GROWTH", blackout_day), *((sym, future_day) for sym in equity_pool[:10])],
+            [
+                ("STOCK_GROWTH", blackout_day),
+                *((sym, future_day) for sym in equity_pool[:10]),
+            ],
             stamp,
         )
         conn.commit()
@@ -938,7 +960,10 @@ def cmd_launch(args: argparse.Namespace) -> int:
         with contextlib.suppress(OSError):
             os.kill(proc.pid, signal.SIGTERM)
         tail = log_path.read_text(encoding="utf-8", errors="replace")[-1200:]
-        print(f"error: isolated server failed to become ready on {url}\n{tail}", file=sys.stderr)
+        print(
+            f"error: isolated server failed to become ready on {url}\n{tail}",
+            file=sys.stderr,
+        )
         shutil.rmtree(sdir, ignore_errors=True)
         return 1
     else:
@@ -1148,7 +1173,8 @@ def cmd_cli(args: argparse.Namespace) -> int:
     for p in override_missing:
         if p.exists():
             print(
-                f"error: CLI created previously nonexistent override database {p}!", file=sys.stderr
+                f"error: CLI created previously nonexistent override database {p}!",
+                file=sys.stderr,
             )
             return 1
         else:
@@ -1269,14 +1295,15 @@ def cmd_smoke(args: argparse.Namespace) -> int:
 
         for route, name in (
             ("/", "spa-root"),
-            ("/overview", "spa-overview"),
-            ("/market", "spa-market-redirect"),
-            ("/breadth", "spa-breadth"),
-            ("/volatility", "spa-volatility"),
-            ("/sectors", "spa-sectors"),
-            ("/momentum", "spa-momentum"),
+            ("/market", "spa-market"),
+            ("/screener", "spa-screener"),
             ("/valuation", "spa-valuation"),
             ("/events", "spa-events"),
+            ("/overview", "spa-overview-legacy"),
+            ("/breadth", "spa-breadth-legacy"),
+            ("/volatility", "spa-volatility-legacy"),
+            ("/sectors", "spa-sectors-legacy"),
+            ("/momentum", "spa-momentum-legacy"),
         ):
             code, body, _ = _http_get(f"{url}{route}")
             if code != 200 or b'id="root"' not in body:
@@ -1365,6 +1392,11 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                     failures.append(
                         f"GET /api/events unexpected events_version={payload.get('events_version')}"
                     )
+                else:
+                    pass
+                allowed_targets = payload.get("allowed_targets")
+                if not isinstance(allowed_targets, list) or "SPX" not in allowed_targets:
+                    failures.append("GET /api/events missing v3.0 allowed_targets")
                 else:
                     pass
             elif api_path == "/api/events/trials":
@@ -1543,7 +1575,12 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                     "name": "冒烟美元测试",
                     "rationale": "验证声明式事件回测 CLI 只读路径",
                     "conditions": [
-                        {"kind": "value", "reading": "DXY", "op": "ge", "threshold": 100.0}
+                        {
+                            "kind": "value",
+                            "reading": "DXY",
+                            "op": "ge",
+                            "threshold": 100.0,
+                        }
                     ],
                     "gate": {
                         "metric": "return",
@@ -1563,8 +1600,20 @@ def cmd_smoke(args: argparse.Namespace) -> int:
         absent_legacy = db_path.parent / "absent-legacy-dir"
 
         cli_cases: tuple[tuple[list[str], str, str, bool, bool], ...] = (
-            (["snapshot", "market", "--format", "json"], "tb-market-json", "envelope", True, True),
-            (["snapshot", "market", "--format", "md"], "tb-market-md", "md", True, False),
+            (
+                ["snapshot", "market", "--format", "json"],
+                "tb-market-json",
+                "envelope",
+                True,
+                True,
+            ),
+            (
+                ["snapshot", "market", "--format", "md"],
+                "tb-market-md",
+                "md",
+                True,
+                False,
+            ),
             (
                 ["snapshot", "breadth", "--format", "json"],
                 "tb-breadth-json",
@@ -1741,7 +1790,15 @@ def cmd_smoke(args: argparse.Namespace) -> int:
         else:
             pass
         neg = subprocess.run(
-            [sys.executable, "-m", "app.cli", "snapshot", "market", "--db", str(missing_db)],
+            [
+                sys.executable,
+                "-m",
+                "app.cli",
+                "snapshot",
+                "market",
+                "--db",
+                str(missing_db),
+            ],
             cwd=str(BACKEND_DIR),
             env=cli_env,
             capture_output=True,
@@ -1799,7 +1856,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--run-id", default=DEFAULT_RUN_ID)
 
     p_http = sub.add_parser(
-        "http", help="Send GET/POST/PUT/PATCH/DELETE to an endpoint on the isolated instance"
+        "http",
+        help="Send GET/POST/PUT/PATCH/DELETE to an endpoint on the isolated instance",
     )
     p_http.add_argument("--run-id", default=DEFAULT_RUN_ID)
     p_http.add_argument(
@@ -1845,3 +1903,5 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+else:
+    pass

@@ -1,6 +1,6 @@
 # Breadth & market structure
 
-Breadth & market structure (Page 2) displays S&P 500 internal breadth (`>EMA20`, `>MA50`, `>MA200`, 52-week net new highs/lows) guarded by a strict ≥95% constituent coverage gate and a static-constituent survivor-bias region, alongside historical breadth charts (with range selector), core index snapshots, size/equal-weight divergence ratios, and offense/defense ratios.
+Breadth & market structure (`市场 · 广度结构`, `/market?tab=breadth`; legacy `/breadth` redirects here) displays S&P 500 internal breadth (`>EMA20`, `>MA50`, `>MA200`, 52-week net new highs/lows) guarded by a strict ≥95% constituent coverage gate and a static-constituent survivor-bias region, alongside historical breadth charts (with range selector), core index snapshots, size/equal-weight divergence ratios, and offense/defense ratios.
 
 ## Sub-features
 
@@ -11,8 +11,8 @@ Breadth & market structure (Page 2) displays S&P 500 internal breadth (`>EMA20`,
 
 ## How to get to it (user POV)
 
-- Click the `广度` link in `nav[aria-label="主导航"]` (or press hotkey `2`).
-- Open `http://127.0.0.1:<port>/breadth`.
+- Click `市场` in `nav[aria-label="主导航"]` (hotkey `1`), then select the `广度结构` sub-tab inside `div[role="tablist"][aria-label="市场工作台视角"]`.
+- Open `http://127.0.0.1:<port>/market?tab=breadth` (or legacy `/breadth`, which redirects to `/market?tab=breadth`).
 - Run `tb snapshot breadth [--as-of YYYY-MM-DD] --format json|md` in a terminal.
 
 ## Driving it with control-tb
