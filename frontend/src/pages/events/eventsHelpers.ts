@@ -136,10 +136,12 @@ export const CATALOG_GROUP_LABELS: Record<string, string> = {
   volatility: '波动率与期权',
   liquidity: '流动性与汇率',
   credit: '信用利差',
+  valuation: '周期估值与 ERP',
   rates: '利率与曲线',
   commodities: '大宗商品',
   breadth: '广度超额',
   sector: '板块点时',
+  sector_fundamental: '板块基本面 (PIT)',
   channel: '风险渠道',
   reading_state: '单指标档位',
 }

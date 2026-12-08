@@ -8,6 +8,7 @@ import type {
   EventCreateRequest,
   EventRecordModel,
   EventsListResponse,
+  EventTimelineResponse,
   EventTrialCreateRequest,
   EventTrialModel,
   EventTrialsListResponse,
@@ -829,4 +830,357 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
   expect(ledger).toHaveTextContent('trial #101 row_hash 校验失败')
   expect(ledger).toHaveTextContent('vol_mean_reversion')
   expect(ledger).toHaveTextContent('promotable')
+})
+
+test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63d episode ledger, and OOS truncation lock on unpromoted drafts', async () => {
+  const smhPublished: EventRecordModel = {
+    ...publishedEventV2,
+    id: 20,
+    key: 'SMH_PE_COMPRESS',
+    version: 1,
+    definition: {
+      ...publishedEventV2.definition,
+      key: 'SMH_PE_COMPRESS',
+      name: '半导体估值压缩均值回归',
+      target_symbol: 'SMH',
+    },
+  }
+  const smhTimeline: EventTimelineResponse = {
+    event_id: 20,
+    key: 'SMH_PE_COMPRESS',
+    version: 1,
+    name: '半导体估值压缩均值回归',
+    target_symbol: 'SMH',
+    primary_horizon: 63,
+    direction: 'better',
+    metric: 'return',
+    as_of: '2026-11-05',
+    oos_start: '2022-12-01',
+    oos_truncated: false,
+    evaluated_days: 2200,
+    triggered_days: 96,
+    price_series: [
+      { date: '2020-03-18', close: 108.5, triggered: true, episode_start: true },
+      { date: '2022-12-01', close: 214.0, triggered: false, episode_start: false },
+      { date: '2024-08-05', close: 210.2, triggered: true, episode_start: true },
+      { date: '2026-11-05', close: 285.4, triggered: false, episode_start: false },
+    ],
+    episodes: [
+      {
+        episode_index: 1,
+        start_date: '2020-03-18',
+        end_date: '2020-03-27',
+        active_days: 8,
+        span_days: 8,
+        entry_close: 108.5,
+        return_21d_pct: 14.2,
+        drawdown_21d_pct: -4.1,
+        return_63d_pct: 29.8,
+        drawdown_63d_pct: -4.1,
+        split: 'dev',
+      },
+      {
+        episode_index: 2,
+        start_date: '2024-08-05',
+        end_date: '2024-08-12',
+        active_days: 6,
+        span_days: 6,
+        entry_close: 210.2,
+        return_21d_pct: 7.4,
+        drawdown_21d_pct: -2.8,
+        return_63d_pct: 18.6,
+        drawdown_63d_pct: -3.2,
+        split: 'oos',
+      },
+    ],
+  }
+  const draftTimeline: EventTimelineResponse = {
+    event_id: 3,
+    key: 'CREDIT_SHOCK',
+    version: 1,
+    name: '信用利差聚集冲击',
+    target_symbol: 'SPX',
+    primary_horizon: 63,
+    direction: 'worse',
+    metric: 'return',
+    as_of: '2022-11-30',
+    oos_start: '2022-12-01',
+    oos_truncated: true,
+    evaluated_days: 1500,
+    triggered_days: 40,
+    price_series: [{ date: '2020-03-16', close: 2386.1, triggered: true, episode_start: true }],
+    episodes: [
+      {
+        episode_index: 1,
+        start_date: '2020-03-16',
+        end_date: '2020-03-25',
+        active_days: 8,
+        span_days: 8,
+        entry_close: 2386.1,
+        return_21d_pct: 15.1,
+        drawdown_21d_pct: -6.3,
+        return_63d_pct: 27.4,
+        drawdown_63d_pct: -6.3,
+        split: 'dev',
+      },
+    ],
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') {
+        return json({
+          events_version: 'v2.0',
+          catalog: sampleCatalog,
+          allowed_targets: ['SPX', 'SMH', 'XLK'],
+          events: [smhPublished, failedLowEpEvent],
+        })
+      }
+      if (url.pathname === '/api/events/20/timeline') return json(smhTimeline)
+      if (url.pathname === '/api/events/3/timeline') return json(draftTimeline)
+      if (url.pathname === '/api/events/trials') return json(emptyTrialsPayload)
+      if (url.pathname === '/api/screens/market') {
+        return json({
+          ...marketPayload,
+          event_prompts: [
+            {
+              ...marketPayload.event_prompts![0],
+              id: 20,
+              key: 'SMH_PE_COMPRESS',
+              version: 1,
+              name: '半导体估值压缩均值回归',
+            },
+          ],
+        })
+      }
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderEvents('/events')
+  const radar = await screen.findByRole('region', { name: '生效事件雷达' })
+  expect(radar).toHaveTextContent('SMH_PE_COMPRESS')
+  expect(radar).toHaveTextContent('SMH')
+  expect(radar).toHaveTextContent('今日已触发')
+
+  // Timeline header & episode ledger for SMH published event (OOS disclosed)
+  const tl = await screen.findByRole('region', { name: '目标标的历史触发时间轴' })
+  expect(tl).toHaveTextContent('目标标的 SMH 历史触发标点图')
+  expect(tl).not.toHaveTextContent('封存 OOS（≥ 2022-12-01）已严格截断')
+  expect(tl).toHaveTextContent('2024-08-05')
+  expect(tl).toHaveTextContent('+18.6%')
+  expect(tl).toHaveTextContent('OOS')
+
+  // Switching to unpromoted draft CREDIT_SHOCK MUST show OOS truncation notice
+  const list = screen.getByRole('complementary', { name: '事件列表' })
+  await userEvent.click(within(list).getByRole('button', { name: /CREDIT_SHOCK/ }))
+  const draftTl = await screen.findByRole('region', { name: '目标标的历史触发时间轴' })
+  await waitFor(() => expect(draftTl).toHaveTextContent('封存 OOS（≥ 2022-12-01）已严格截断'))
+})
+
+test('Agent Discovery Inbox groups orthogonal families, exposes rejection reasons, and supports 1-click human publish & Create Drawer target_symbol', async () => {
+  const agentCandidateHash = 'aaaa111122223333444455556666777788889999000011112222333344445555'
+  const agentCandidateEvent: EventRecordModel = {
+    ...publishedEventV2,
+    id: 55,
+    key: 'SMH_DEEP_VALUE',
+    version: 1,
+    status: 'backtested',
+    definition: {
+      ...publishedEventV2.definition,
+      key: 'SMH_DEEP_VALUE',
+      name: '半导体 PE 压缩叠加恐慌',
+      target_symbol: 'SMH',
+    },
+    spec_hash: agentCandidateHash,
+    hypothesis_family: 'semi_pe_cycle',
+    promotable_trial_id: 501,
+  }
+  const agentPromoTrial = makeTrial({
+    id: 501,
+    event_id: 55,
+    actor: 'agent',
+    actor_id: 'private-miner-v3',
+    spec_hash: agentCandidateHash,
+    hypothesis_family: 'semi_pe_cycle',
+    verdict: 'promotable',
+    report: makeV2Report({
+      event_key: 'SMH_DEEP_VALUE',
+      name: '半导体 PE 压缩叠加恐慌',
+      target_symbol: 'SMH',
+      hypothesis_family: 'semi_pe_cycle',
+    }),
+  })
+  const agentRejectedTrial = makeTrial({
+    id: 502,
+    event_id: null,
+    actor: 'agent',
+    actor_id: 'private-miner-v3',
+    mode: 'explore',
+    spec_hash: 'bbbb111122223333444455556666777788889999000011112222333344445555',
+    hypothesis_family: 'noisy_credit_guess',
+    p_value: null,
+    dev_pass: false,
+    fdr_pass: null,
+    oos_pass: null,
+    verdict: 'fail_dev',
+    report: makeV2Report({
+      event_key: 'NOISY_CREDIT',
+      name: '噪声信用猜想',
+      target_symbol: 'SPX',
+      mode: 'explore',
+      verdict: 'fail_dev',
+      hypothesis_family: 'noisy_credit_guess',
+      failure_reasons: ['Dev 独立触发轮次仅 4 轮，低于底线 8 轮'],
+    }),
+  })
+
+  let eventsDb: EventRecordModel[] = [agentCandidateEvent]
+  let publishCalledId: number | null = null
+  const capturedCreateBodies: EventCreateRequest[] = []
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events' && request.method === 'GET') {
+        return json({
+          events_version: 'v2.0',
+          catalog: sampleCatalog,
+          allowed_targets: ['SPX', 'SMH', 'XLK'],
+          events: eventsDb,
+        })
+      }
+      if (url.pathname === '/api/events' && request.method === 'POST') {
+        const body = (await request.json()) as EventCreateRequest
+        capturedCreateBodies.push(body)
+        const created: EventRecordModel = {
+          id: 88,
+          key: body.key,
+          version: 1,
+          status: 'draft',
+          definition: body as unknown as Record<string, unknown>,
+          report: null,
+          updated_at: '2026-11-05T17:30:00+00:00',
+        }
+        eventsDb = [created, ...eventsDb]
+        return json(created)
+      }
+      if (url.pathname === '/api/events/55/publish' && request.method === 'POST') {
+        publishCalledId = 55
+        eventsDb = eventsDb.map((e) => (e.id === 55 ? { ...e, status: 'published' } : e))
+        return json(eventsDb[0]!)
+      }
+      if (url.pathname === '/api/events/trials') {
+        return json({
+          events_version: 'v2.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          families: [
+            {
+              hypothesis_family: 'semi_pe_cycle',
+              n_specs: 1,
+              simes_p: 0.0012,
+              rank: 1,
+              bh_threshold: 0.05,
+              q_value: 0.0012,
+              passed: true,
+              oos_peek_count: 1,
+              oos_contaminated: false,
+              promoted_spec_hash: agentCandidateHash,
+            },
+          ],
+          trials: [agentPromoTrial, agentRejectedTrial],
+        } satisfies EventTrialsListResponse)
+      }
+      if (url.pathname === '/api/screens/market') return json({ ...marketPayload, event_prompts: [] })
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderEvents('/events?view=inbox')
+  const inbox = await screen.findByRole('region', { name: 'Agent 挖掘收件箱' })
+  expect(inbox).toHaveTextContent('semi_pe_cycle')
+  expect(inbox).toHaveTextContent('noisy_credit_guess')
+  expect(inbox).toHaveTextContent('Dev 独立触发轮次仅 4 轮，低于底线 8 轮')
+  expect(inbox).toHaveTextContent('private-miner-v3')
+  expect(inbox).toHaveTextContent('标的 SMH')
+
+  // 1-click human approval publishes the promotable Agent candidate
+  await userEvent.click(within(inbox).getByRole('button', { name: '批准挂出' }))
+  await waitFor(() => expect(publishCalledId).toBe(55))
+  await waitFor(() => expect(inbox).toHaveTextContent('已挂出生效'))
+
+  // Open secondary Create Slide-Over Drawer, pick target_symbol SMH, close via Escape, then reopen and submit
+  await userEvent.click(screen.getByRole('button', { name: '新建事件' }))
+  const drawer = await screen.findByRole('complementary', { name: '新建事件规则抽屉' })
+  expect(within(drawer).getByLabelText('目标标的')).toHaveValue('SPX')
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '新建事件规则抽屉' })).not.toBeInTheDocument())
+
+  await userEvent.click(screen.getByRole('button', { name: '新建事件' }))
+  const form = await screen.findByRole('form', { name: '事件规则表单' })
+  await userEvent.type(within(form).getByLabelText('事件 Key'), 'SMH_MANUAL_TEST')
+  await userEvent.type(within(form).getByLabelText('事件名称'), '半导体手动测试')
+  await userEvent.selectOptions(within(form).getByLabelText('目标标的'), 'SMH')
+  await userEvent.type(within(form).getByLabelText('经济原理'), '验证目标标的字段提交')
+  await userEvent.type(within(form).getByLabelText('触发提示'), '半导体规则成立')
+  await userEvent.type(within(form).getByLabelText('未触发提示'), '半导体规则未成立')
+  await userEvent.click(within(form).getByRole('button', { name: '保存草稿 v1' }))
+  await waitFor(() => expect(capturedCreateBodies[0]?.target_symbol).toBe('SMH'))
+})
+
+test('spec-only trials workspace auto-lands on Inbox and allows switching to Radar via view=radar', async () => {
+  const specOnlyTrial = makeTrial({
+    id: 601,
+    event_id: null,
+    actor: 'agent',
+    actor_id: 'spec-only-miner',
+    mode: 'explore',
+    verdict: 'fail_dev',
+    p_value: null,
+    report: makeV2Report({
+      event_key: 'SPEC_ONLY_IDEA',
+      name: '仅规格探索',
+      verdict: 'fail_dev',
+      failure_reasons: ['样本不足'],
+    }),
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') {
+        return json({ events_version: 'v2.0', catalog: sampleCatalog, allowed_targets: ['SPX'], events: [] })
+      }
+      if (url.pathname === '/api/events/trials') {
+        return json({
+          ...emptyTrialsPayload,
+          fdr_m_families: 0,
+          fdr_passing_families: 0,
+          families: [],
+          trials: [specOnlyTrial],
+        })
+      }
+      if (url.pathname === '/api/screens/market') return json({ ...marketPayload, event_prompts: [] })
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderEvents('/events')
+  const inbox = await screen.findByRole('region', { name: 'Agent 挖掘收件箱' })
+  expect(inbox).toHaveTextContent('spec-only-miner')
+
+  // Clicking Radar toggle MUST explicitly switch to Radar even when groups.length === 0 && trials > 0
+  await userEvent.click(screen.getByRole('button', { name: /生效雷达与详情 \(0\)/ }))
+  await screen.findByRole('region', { name: '生效事件雷达' })
+  expect(screen.getByTestId('location')).toHaveTextContent('/events?view=radar')
 })

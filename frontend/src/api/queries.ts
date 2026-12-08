@@ -463,6 +463,9 @@ export type EventTrialFamilySummary = components['schemas']['EventTrialFamilySum
 export type EventTrialCreateRequest = components['schemas']['EventTrialCreateRequest']
 export type EventTrialResponse = components['schemas']['EventTrialResponse']
 export type EventTrialsListResponse = components['schemas']['EventTrialsListResponse']
+export type EventTimelineResponse = components['schemas']['EventTimelineResponse']
+export type EventTimelinePoint = components['schemas']['EventTimelinePoint']
+export type EventEpisodeRecord = components['schemas']['EventEpisodeRecord']
 
 export const eventsQuery = queryOptions({
   queryKey: ['events'],
@@ -480,11 +483,30 @@ export const eventTrialsQuery = queryOptions({
   staleTime: Infinity,
   gcTime: Infinity,
   queryFn: async ({ signal }): Promise<EventTrialsListResponse> => {
-    const { data, error } = await api.GET('/api/events/trials', { signal })
+    const { data, error } = await api.GET('/api/events/trials', {
+      params: { query: { limit: 500 } },
+      signal,
+    })
     if (error || !data) throw new ApiError(detail(error, '试验账本读取失败'))
     return data
   },
 })
+
+export const eventTimelineQuery = (eventId: number) =>
+  queryOptions({
+    queryKey: ['event-timeline', eventId],
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }): Promise<EventTimelineResponse> => {
+      const { data, error } = await api.GET('/api/events/{event_id}/timeline', {
+        params: { path: { event_id: eventId } },
+        signal,
+      })
+      if (error || !data) throw new ApiError(detail(error, '事件历史触发时间轴读取失败'))
+      return data
+    },
+  })
 
 export function useRunEventTrial() {
   const queryClient = useQueryClient()
@@ -499,6 +521,7 @@ export function useRunEventTrial() {
       void queryClient.invalidateQueries({ queryKey: ['market'] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
       void queryClient.invalidateQueries({ queryKey: ['event-trials'] })
+      void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
       return queryClient.invalidateQueries({ queryKey: ['events'] })
     },
   })
@@ -516,6 +539,7 @@ export function useCreateEvent() {
       clearWarmCache()
       void queryClient.invalidateQueries({ queryKey: ['market'] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
+      void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
       return queryClient.invalidateQueries({ queryKey: ['events'] })
     },
   })
@@ -535,6 +559,7 @@ export function useBacktestEvent() {
       clearWarmCache()
       void queryClient.invalidateQueries({ queryKey: ['market'] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
+      void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
       return queryClient.invalidateQueries({ queryKey: ['events'] })
     },
   })
@@ -554,6 +579,7 @@ export function usePublishEvent() {
       clearWarmCache()
       void queryClient.invalidateQueries({ queryKey: ['market'] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
+      void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
       return queryClient.invalidateQueries({ queryKey: ['events'] })
     },
   })
@@ -573,6 +599,7 @@ export function useUnpublishEvent() {
       clearWarmCache()
       void queryClient.invalidateQueries({ queryKey: ['market'] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
+      void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
       return queryClient.invalidateQueries({ queryKey: ['events'] })
     },
   })
@@ -599,6 +626,7 @@ function useInvalidateScreens() {
             'dossier-version',
             'events',
             'event-trials',
+            'event-timeline',
             'status-stale',
           ].includes(q.queryKey[0] as string),
       }),
