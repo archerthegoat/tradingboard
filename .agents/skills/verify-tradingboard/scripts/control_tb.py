@@ -82,17 +82,21 @@ KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
         "--max-pullback",
         "--max-rvol",
         "--max-single-day-gap",
+        "--max-ttm-pe",
         "--min-adr20",
         "--min-adv",
+        "--min-gross-margin",
         "--min-market-cap",
         "--min-price",
         "--min-pullback",
         "--min-rel-1m",
+        "--min-revenue-yoy",
         "--min-ttm-revenue",
         "--model-override",
         "--only-pullback",
         "--panel",
         "--per-sector-cap",
+        "--require-positive-net-income",
         "--require-positive-ocf",
         "--sector",
         "--sector-scope",
@@ -160,7 +164,9 @@ def _assert_isolated_db_path(raw_path: str | Path) -> Path:
         pass
     raw_p = Path(raw_text)
     expanded_p = Path(stripped).expanduser()
-    resolved_for_tb = raw_p.resolve() if raw_p.is_absolute() else (BACKEND_DIR / raw_p).resolve()
+    resolved_for_tb = (
+        raw_p.resolve() if raw_p.is_absolute() else (BACKEND_DIR / raw_p).resolve()
+    )
 
     candidates: list[Path] = []
     for p in (raw_p, expanded_p):
@@ -184,7 +190,9 @@ def _assert_isolated_db_path(raw_path: str | Path) -> Path:
         name_cf = cand.name.casefold()
         is_prod_name = name_cf == prod_name_cf or name_cf.startswith(f"{prod_name_cf}-")
         same_as_prod = _samefile_safe(cand, prod_db_path)
-        same_dir_ancestor = any(_samefile_safe(anc, DATA_DIR) for anc in (cand, *cand.parents))
+        same_dir_ancestor = any(
+            _samefile_safe(anc, DATA_DIR) for anc in (cand, *cand.parents)
+        )
         if in_data_dir or is_prod_name or same_as_prod or same_dir_ancestor:
             raise ValueError(
                 f"refused non-isolated database path {raw_text!r}: "
@@ -250,11 +258,15 @@ def _assert_isolated_base_url(raw_url: str, *, expected_url: str | None = None) 
         pass
     parsed = urllib.parse.urlparse(text)
     if parsed.scheme not in ("http", "https"):
-        raise ValueError(f"refused --base URL {raw_url!r}: scheme must be http or https")
+        raise ValueError(
+            f"refused --base URL {raw_url!r}: scheme must be http or https"
+        )
     else:
         pass
     if parsed.username is not None or parsed.password is not None:
-        raise ValueError(f"refused --base URL {raw_url!r}: embedded credentials are not allowed")
+        raise ValueError(
+            f"refused --base URL {raw_url!r}: embedded credentials are not allowed"
+        )
     else:
         pass
     if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
@@ -274,7 +286,11 @@ def _assert_isolated_base_url(raw_url: str, *, expected_url: str | None = None) 
         pass
     if expected_url is not None:
         exp = urllib.parse.urlparse(expected_url.strip())
-        if (parsed.scheme, parsed.hostname, port) != (exp.scheme, exp.hostname, exp.port):
+        if (parsed.scheme, parsed.hostname, port) != (
+            exp.scheme,
+            exp.hostname,
+            exp.port,
+        ):
             raise ValueError(
                 f"refused --base URL {raw_url!r}: must match this run's isolated instance "
                 f"{expected_url!r}"
@@ -468,7 +484,9 @@ def _business_days(end_day: date, count: int) -> list[str]:
     return days
 
 
-def _synth_bars(days: list[str], base: float, drift: float, amp: float, phase: float, vol: float):
+def _synth_bars(
+    days: list[str], base: float, drift: float, amp: float, phase: float, vol: float
+):
     from app.domain.bars import Bar
 
     bars = []
@@ -480,7 +498,11 @@ def _synth_bars(days: list[str], base: float, drift: float, amp: float, phase: f
         open_p = round(max(1.0, close * (1.0 - 0.002 * math.cos(i + phase))), 4)
         high = round(max(open_p, close) * 1.008, 4)
         low = round(min(open_p, close) * 0.992, 4)
-        v = None if vol <= 0 else round(vol * (1.0 + 0.15 * math.sin(i / 5.0 + phase)), 1)
+        v = (
+            None
+            if vol <= 0
+            else round(vol * (1.0 + 0.15 * math.sin(i / 5.0 + phase)), 1)
+        )
         bars.append(Bar(day, open_p, high, low, close, v))
     return bars
 
@@ -578,7 +600,9 @@ def _synthetic_valuation_fundamentals(
                 "numAnalystsEps": 18,
             },
         ],
-        "price_target": [{"targetLow": 100.0, "targetMedian": 135.0, "targetHigh": 170.0}],
+        "price_target": [
+            {"targetLow": 100.0, "targetMedian": 135.0, "targetHigh": 170.0}
+        ],
     }
 
 
@@ -725,13 +749,28 @@ def _seed_synthetic_db(db_path: Path) -> str:
             store.upsert_bars(conn, sym, bars, "synthetic", stamp)
             store.mark_full_history(conn, sym, stamp)
             store.replace_fundamentals(conn, sym, payload, stamp)
-        for offset_days, eps_val, rev_val in ((95, 5.4, 95e9), (32, 5.7, 98e9), (0, 6.0, 100e9)):
-            snap_day = (end_day - timedelta(days=offset_days)).isoformat() if offset_days else as_of
+        for offset_days, eps_val, rev_val in (
+            (95, 5.4, 95e9),
+            (32, 5.7, 98e9),
+            (0, 6.0, 100e9),
+        ):
+            snap_day = (
+                (end_day - timedelta(days=offset_days)).isoformat()
+                if offset_days
+                else as_of
+            )
             store.upsert_estimate_snapshots(
                 conn,
                 "STOCK_GROWTH",
                 snap_day,
-                [{"date": fy1_end, "epsAvg": eps_val, "revenueAvg": rev_val, "numAnalystsEps": 20}],
+                [
+                    {
+                        "date": fy1_end,
+                        "epsAvg": eps_val,
+                        "revenueAvg": rev_val,
+                        "numAnalystsEps": 20,
+                    }
+                ],
                 stamp,
             )
 
@@ -747,7 +786,9 @@ def _seed_synthetic_db(db_path: Path) -> str:
                 (
                     day,
                     round(
-                        base * (1.0 + drift * (i / len(days))) * (1.0 + amp * math.sin(i / 18)),
+                        base
+                        * (1.0 + drift * (i / len(days)))
+                        * (1.0 + amp * math.sin(i / 18)),
                         3,
                     ),
                 )
@@ -775,7 +816,9 @@ def _seed_synthetic_db(db_path: Path) -> str:
                 (
                     day,
                     round(
-                        base * (1.0 + drift * (i / len(days))) * (1.0 + amp * math.sin(i / 15)),
+                        base
+                        * (1.0 + drift * (i / len(days)))
+                        * (1.0 + amp * math.sin(i / 15)),
                         3,
                     ),
                 )
@@ -821,7 +864,10 @@ def _seed_synthetic_db(db_path: Path) -> str:
         future_day = (end_day + timedelta(days=30)).isoformat()
         store.replace_earnings(
             conn,
-            [("STOCK_GROWTH", blackout_day), *((sym, future_day) for sym in equity_pool[:10])],
+            [
+                ("STOCK_GROWTH", blackout_day),
+                *((sym, future_day) for sym in equity_pool[:10]),
+            ],
             stamp,
         )
         conn.commit()
@@ -833,7 +879,9 @@ def _seed_synthetic_db(db_path: Path) -> str:
 def _load_state(run_id: str) -> dict[str, Any]:
     path = _state_file(run_id)
     if not path.is_file():
-        raise RuntimeError(f"no active verification instance for run-id={run_id} ({path} missing)")
+        raise RuntimeError(
+            f"no active verification instance for run-id={run_id} ({path} missing)"
+        )
     else:
         return json.loads(path.read_text())
 
@@ -852,7 +900,11 @@ def cmd_launch(args: argparse.Namespace) -> int:
         pass
 
     sdir = _state_dir(run_id)
-    edir = Path(args.evidence_dir).resolve() if args.evidence_dir else _default_evidence_dir(run_id)
+    edir = (
+        Path(args.evidence_dir).resolve()
+        if args.evidence_dir
+        else _default_evidence_dir(run_id)
+    )
     if edir == sdir.resolve() or sdir.resolve() in edir.parents:
         print(
             "error: --evidence-dir must be outside the disposable state dir so proof survives "
@@ -878,7 +930,9 @@ def cmd_launch(args: argparse.Namespace) -> int:
         pass
 
     if args.rebuild or not FRONTEND_INDEX.is_file():
-        res = subprocess.run(["npm", "run", "build"], cwd=str(FRONTEND_DIR), check=False)
+        res = subprocess.run(
+            ["npm", "run", "build"], cwd=str(FRONTEND_DIR), check=False
+        )
         if res.returncode != 0:
             print("error: frontend build failed", file=sys.stderr)
             return res.returncode
@@ -938,7 +992,10 @@ def cmd_launch(args: argparse.Namespace) -> int:
         with contextlib.suppress(OSError):
             os.kill(proc.pid, signal.SIGTERM)
         tail = log_path.read_text(encoding="utf-8", errors="replace")[-1200:]
-        print(f"error: isolated server failed to become ready on {url}\n{tail}", file=sys.stderr)
+        print(
+            f"error: isolated server failed to become ready on {url}\n{tail}",
+            file=sys.stderr,
+        )
         shutil.rmtree(sdir, ignore_errors=True)
         return 1
     else:
@@ -980,7 +1037,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     try:
         resolved_db = _assert_isolated_db_path(db_path)
         run_state_root = _state_dir(args.run_id).resolve()
-        db_isolated = resolved_db.is_relative_to(run_state_root) and resolved_db.is_file()
+        db_isolated = (
+            resolved_db.is_relative_to(run_state_root) and resolved_db.is_file()
+        )
     except ValueError:
         db_isolated = False
     checks: dict[str, Any] = {
@@ -1035,7 +1094,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 tr_obj = json.loads(body.decode("utf-8"))
                 detail["events_version"] = tr_obj.get("events_version")
                 detail["chain_valid"] = tr_obj.get("chain_valid")
-                ok = ok and detail["events_version"] == "v2.0" and detail["chain_valid"] is True
+                ok = (
+                    ok
+                    and detail["events_version"] == "v2.0"
+                    and detail["chain_valid"] is True
+                )
             else:
                 ok = ok and code == 200
             checks["endpoints"][ep] = detail
@@ -1073,7 +1136,9 @@ def cmd_http(args: argparse.Namespace) -> int:
     else:
         pass
     expect_status = int(getattr(args, "expect_status", 200))
-    code, body, ctype = _http_request(url, method=method, json_body=body_obj, timeout=10.0)
+    code, body, ctype = _http_request(
+        url, method=method, json_body=body_obj, timeout=10.0
+    )
     if args.save:
         ext = "json" if "json" in ctype else "html"
         out_path = Path(state["evidence_dir"]) / "http" / f"{args.save}.{ext}"
@@ -1102,7 +1167,9 @@ def cmd_cli(args: argparse.Namespace) -> int:
         pass
     db_path = _assert_isolated_db_path(state["db_path"])
     override_dbs, has_db_flag = _extract_db_args(tb_args)
-    is_legacy_check = len(tb_args) >= 2 and tb_args[0] == "legacy" and tb_args[1] == "check"
+    is_legacy_check = (
+        len(tb_args) >= 2 and tb_args[0] == "legacy" and tb_args[1] == "check"
+    )
     is_warm = len(tb_args) >= 1 and tb_args[0] == "warm"
     is_schema = len(tb_args) >= 1 and tb_args[0] == "schema"
     if is_warm:
@@ -1114,7 +1181,9 @@ def cmd_cli(args: argparse.Namespace) -> int:
             pass
     else:
         pass
-    uses_isolated_db = not has_db_flag and not is_legacy_check and not is_warm and not is_schema
+    uses_isolated_db = (
+        not has_db_flag and not is_legacy_check and not is_warm and not is_schema
+    )
     if uses_isolated_db:
         tb_args = [*tb_args, "--db", str(db_path)]
     else:
@@ -1141,14 +1210,17 @@ def cmd_cli(args: argparse.Namespace) -> int:
         pass
     for p, prev_hash in override_before.items():
         if not p.is_file() or _db_state_digest(p) != prev_hash:
-            print(f"error: CLI mutated isolated override database {p}!", file=sys.stderr)
+            print(
+                f"error: CLI mutated isolated override database {p}!", file=sys.stderr
+            )
             return 1
         else:
             pass
     for p in override_missing:
         if p.exists():
             print(
-                f"error: CLI created previously nonexistent override database {p}!", file=sys.stderr
+                f"error: CLI created previously nonexistent override database {p}!",
+                file=sys.stderr,
             )
             return 1
         else:
@@ -1269,14 +1341,15 @@ def cmd_smoke(args: argparse.Namespace) -> int:
 
         for route, name in (
             ("/", "spa-root"),
-            ("/overview", "spa-overview"),
-            ("/market", "spa-market-redirect"),
-            ("/breadth", "spa-breadth"),
-            ("/volatility", "spa-volatility"),
-            ("/sectors", "spa-sectors"),
-            ("/momentum", "spa-momentum"),
+            ("/market", "spa-market"),
+            ("/screener", "spa-screener"),
             ("/valuation", "spa-valuation"),
             ("/events", "spa-events"),
+            ("/overview", "spa-overview-legacy"),
+            ("/breadth", "spa-breadth-legacy"),
+            ("/volatility", "spa-volatility-legacy"),
+            ("/sectors", "spa-sectors-legacy"),
+            ("/momentum", "spa-momentum-legacy"),
         ):
             code, body, _ = _http_get(f"{url}{route}")
             if code != 200 or b'id="root"' not in body:
@@ -1329,7 +1402,9 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             elif api_path == "/api/screens/market":
                 env_obj = payload.get("today", {}).get("environment", {})
                 if "cash_floor" in env_obj or "tiers_version" in env_obj:
-                    failures.append("GET /api/screens/market leaked legacy cash_floor/tiers")
+                    failures.append(
+                        "GET /api/screens/market leaked legacy cash_floor/tiers"
+                    )
                 else:
                     pass
                 if "event_prompts" not in payload:
@@ -1341,7 +1416,10 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                 else:
                     pass
             elif api_path == "/api/screens/momentum":
-                if payload.get("version") != "v4" or payload.get("screener_version") != "v5":
+                if (
+                    payload.get("version") != "v4"
+                    or payload.get("screener_version") != "v5"
+                ):
                     failures.append(
                         f"GET /api/screens/momentum unexpected version={payload.get('version')}/"
                         f"{payload.get('screener_version')}"
@@ -1365,6 +1443,14 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                     failures.append(
                         f"GET /api/events unexpected events_version={payload.get('events_version')}"
                     )
+                else:
+                    pass
+                allowed_targets = payload.get("allowed_targets")
+                if (
+                    not isinstance(allowed_targets, list)
+                    or "SPX" not in allowed_targets
+                ):
+                    failures.append("GET /api/events missing v3.0 allowed_targets")
                 else:
                     pass
             elif api_path == "/api/events/trials":
@@ -1402,8 +1488,12 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             failures.append(f"POST /api/valuation/calc status={calc_code}")
         else:
             calc_resp = json.loads(calc_body.decode("utf-8"))
-            if len(calc_resp.get("scenarios", [])) != 3 or not calc_resp.get("sensitivity"):
-                failures.append("POST /api/valuation/calc missing scenarios or sensitivity")
+            if len(calc_resp.get("scenarios", [])) != 3 or not calc_resp.get(
+                "sensitivity"
+            ):
+                failures.append(
+                    "POST /api/valuation/calc missing scenarios or sensitivity"
+                )
             else:
                 out_p = edir / "http" / "api-valuation-calc.json"
                 out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -1412,13 +1502,17 @@ def cmd_smoke(args: argparse.Namespace) -> int:
         # Retired 1.0 plan route must stay absent (404).
         plan_code, _, _ = _http_get(f"{url}/api/screens/plan")
         if plan_code != 404:
-            failures.append(f"retired /api/screens/plan returned status={plan_code} (expected 404)")
+            failures.append(
+                f"retired /api/screens/plan returned status={plan_code} (expected 404)"
+            )
         else:
             pass
 
         # Temporary specs inside disposable state dir for stateless & event-backtest CLI checks.
         tmp_val_spec = db_path.parent / "smoke-valuation-calc.json"
-        tmp_val_spec.write_text(json.dumps(calc_payload, ensure_ascii=False), encoding="utf-8")
+        tmp_val_spec.write_text(
+            json.dumps(calc_payload, ensure_ascii=False), encoding="utf-8"
+        )
         tmp_dossier_spec = db_path.parent / "smoke-dossier.json"
         tmp_dossier_spec.write_text(
             json.dumps(
@@ -1543,7 +1637,12 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                     "name": "冒烟美元测试",
                     "rationale": "验证声明式事件回测 CLI 只读路径",
                     "conditions": [
-                        {"kind": "value", "reading": "DXY", "op": "ge", "threshold": 100.0}
+                        {
+                            "kind": "value",
+                            "reading": "DXY",
+                            "op": "ge",
+                            "threshold": 100.0,
+                        }
                     ],
                     "gate": {
                         "metric": "return",
@@ -1563,8 +1662,20 @@ def cmd_smoke(args: argparse.Namespace) -> int:
         absent_legacy = db_path.parent / "absent-legacy-dir"
 
         cli_cases: tuple[tuple[list[str], str, str, bool, bool], ...] = (
-            (["snapshot", "market", "--format", "json"], "tb-market-json", "envelope", True, True),
-            (["snapshot", "market", "--format", "md"], "tb-market-md", "md", True, False),
+            (
+                ["snapshot", "market", "--format", "json"],
+                "tb-market-json",
+                "envelope",
+                True,
+                True,
+            ),
+            (
+                ["snapshot", "market", "--format", "md"],
+                "tb-market-md",
+                "md",
+                True,
+                False,
+            ),
             (
                 ["snapshot", "breadth", "--format", "json"],
                 "tb-breadth-json",
@@ -1702,7 +1813,9 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             if output_kind == "envelope":
                 env_obj = json.loads(res.stdout)
                 schema_ver = env_obj.get("schema_version")
-                has_valid_ver = isinstance(schema_ver, str) and schema_ver.startswith("tb.")
+                has_valid_ver = isinstance(schema_ver, str) and schema_ver.startswith(
+                    "tb."
+                )
                 if (
                     "data" not in env_obj
                     or env_obj.get("envelope_version") != "1.0"
@@ -1741,7 +1854,15 @@ def cmd_smoke(args: argparse.Namespace) -> int:
         else:
             pass
         neg = subprocess.run(
-            [sys.executable, "-m", "app.cli", "snapshot", "market", "--db", str(missing_db)],
+            [
+                sys.executable,
+                "-m",
+                "app.cli",
+                "snapshot",
+                "market",
+                "--db",
+                str(missing_db),
+            ],
             cwd=str(BACKEND_DIR),
             env=cli_env,
             capture_output=True,
@@ -1789,7 +1910,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_launch = sub.add_parser("launch", help="Seed synthetic DB and start isolated server")
+    p_launch = sub.add_parser(
+        "launch", help="Seed synthetic DB and start isolated server"
+    )
     p_launch.add_argument("--run-id", default=DEFAULT_RUN_ID)
     p_launch.add_argument("--port", type=int, default=0)
     p_launch.add_argument("--evidence-dir", default="")
@@ -1799,13 +1922,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--run-id", default=DEFAULT_RUN_ID)
 
     p_http = sub.add_parser(
-        "http", help="Send GET/POST/PUT/PATCH/DELETE to an endpoint on the isolated instance"
+        "http",
+        help="Send GET/POST/PUT/PATCH/DELETE to an endpoint on the isolated instance",
     )
     p_http.add_argument("--run-id", default=DEFAULT_RUN_ID)
     p_http.add_argument(
         "--method", choices=("GET", "POST", "PUT", "PATCH", "DELETE"), default="GET"
     )
-    p_http.add_argument("--json", dest="json_body", default="", help="JSON body string or @file")
+    p_http.add_argument(
+        "--json", dest="json_body", default="", help="JSON body string or @file"
+    )
     p_http.add_argument("--expect-status", type=int, default=200)
     p_http.add_argument("--save", default="")
     p_http.add_argument("path")
@@ -1815,10 +1941,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_cli.add_argument("--save", default="")
     p_cli.add_argument("tb_args", nargs=argparse.REMAINDER)
 
-    p_clean = sub.add_parser("cleanup", help="Stop only our PID and remove disposable state")
+    p_clean = sub.add_parser(
+        "cleanup", help="Stop only our PID and remove disposable state"
+    )
     p_clean.add_argument("--run-id", default=DEFAULT_RUN_ID)
 
-    p_smoke = sub.add_parser("smoke", help="End-to-end offline launch, doctor, drive, cleanup")
+    p_smoke = sub.add_parser(
+        "smoke", help="End-to-end offline launch, doctor, drive, cleanup"
+    )
     p_smoke.add_argument("--run-id", default="")
     p_smoke.add_argument("--port", type=int, default=0)
     p_smoke.add_argument("--evidence-dir", default="")

@@ -13,7 +13,7 @@ CLI snapshots expose deterministic, strictly read-only JSON and Markdown outputs
 ## How to get to it (user POV)
 
 - Run `cd backend && uv run tb snapshot {market|breadth|volatility|sectors|holdings} [--as-of YYYY-MM-DD] [--etf SYM1,SYM2] [--format json|md] [--db <path>]`.
-- Run `cd backend && uv run tb momentum scan [--top N] [--sector-scope ...] [--only-pullback] [--as-of YYYY-MM-DD] [--format json|md] [--db <path>]`.
+- Run `cd backend && uv run tb momentum scan [--top N] [--sector-scope ...] [--only-pullback] [--require-positive-net-income] [--min-revenue-yoy ...] [--min-gross-margin ...] [--max-ttm-pe ...] [--as-of YYYY-MM-DD] [--format json|md] [--db <path>]`.
 - Run `cd backend && uv run tb valuation facts [--symbols ...] [--model-override SYM=cycle] [--format json|md] [--db <path>]` or `tb valuation calc --spec <file> [--as-of YYYY-MM-DD] [--format json|md] [--db <path>]`.
 - Run `cd backend && uv run tb valuation dossier {list|get <SYM>|history <SYM>|validate --file <json>} [--format json|md] [--db <path>]`.
 - Run `cd backend && uv run tb event-backtest --spec <file> [--as-of YYYY-MM-DD] [--format json|md] [--db <path>]`.

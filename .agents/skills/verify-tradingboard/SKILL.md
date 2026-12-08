@@ -1,26 +1,29 @@
 ---
 name: verify-tradingboard
 description: >-
-  Project-local verification skill for TradingBoard v2.7 (7-page Web UI, FastAPI
-  HTTP API, and read-only `tb` CLI). Launches an isolated local instance against
-  a 100% synthetic disposable SQLite database (never port 4200 and never
-  `data/tradingboard.sqlite`), runs doctor health checks, drives all 7 screens
-  and 16 `tb` CLI commands, captures surviving proof artifacts, and cleans up
-  only the PID it started.
+  Project-local verification skill for TradingBoard v3.0 (4 core Web UI
+  workbenches, legacy route redirects, FastAPI HTTP API, and read-only `tb`
+  CLI). Launches an isolated local instance against a 100% synthetic disposable
+  SQLite database (never port 4200 and never `data/tradingboard.sqlite`), runs
+  doctor health checks, drives all 4 workbenches and 16 `tb` CLI commands,
+  captures surviving proof artifacts, and cleans up only the PID it started.
 ---
 
 # Verify TradingBoard
 
 Drive TradingBoard the way a user uses it: a single FastAPI server hosting the
-built Vite/React 19 7-page SPA (`/overview`, `/breadth`, `/volatility`,
-`/sectors`, `/momentum`, `/valuation`, `/events`; `/` and `/market` redirect to
-`/overview`), JSON screen, status, dossier, and event APIs (`/api/status`,
-`/api/status/stale`, `/api/screens/*`, `/api/valuation/calc`,
-`/api/valuation/history/{symbol}`, `/api/valuation/dossiers*`, `/api/watchlist*`,
-`/api/events`, `/api/events/trials`), and the read-only `tb` CLI (`snapshot
-{market,breadth,volatility,sectors,holdings}`, `momentum scan`, `valuation
-{facts,calc}`, `valuation dossier {list,get,history,validate}`, `event-backtest`,
-`legacy check`, `warm`, `schema`).
+built Vite/React 19 v3.0 4-workbench SPA (`/market` [sub-tabs `overview` /
+`breadth` / `volatility` / `sectors`], `/screener`, `/valuation`, `/events`;
+legacy routes `/`, `/overview`, `/breadth`, `/volatility`, `/sectors`, and
+`/momentum` redirect cleanly while preserving query/hash), JSON screen, status,
+dossier, and event APIs (`/api/status`, `/api/status/stale`, `/api/screens/*`,
+`/api/valuation/calc`, `/api/valuation/history/{symbol}`,
+`/api/valuation/dossiers*`, `/api/watchlist*`, `/api/events`,
+`/api/events/{event_id}/timeline`, `/api/events/trials`), and the read-only
+`tb` CLI (`snapshot {market,breadth,volatility,sectors,holdings}`,
+`momentum scan`, `valuation {facts,calc}`, `valuation dossier
+{list,get,history,validate}`, `event-backtest`, `legacy check`, `warm`,
+`schema`).
 
 **Hard isolation rules:**
 - **Never target port `4200` or any other running server** (port `4200` is
@@ -88,7 +91,7 @@ Doctor returns exit `0` and `"healthy": true` only when:
 
 ## Drive
 
-1. **Automated offline smoke (all 7 SPA shells + 11 GET APIs + `POST /api/valuation/calc` + retired 404 check + `tb` CLI + cleanup):**
+1. **Automated offline smoke (all 4 v3.0 SPA workbenches + legacy route shells + 11 GET APIs + `POST /api/valuation/calc` + retired 404 check + `tb` CLI + cleanup):**
    ```bash
    make verify-smoke
    ```
@@ -118,13 +121,13 @@ Doctor returns exit `0` and `"healthy": true` only when:
    - Launch and doctor the isolated instance first (`http://127.0.0.1:<port>`,
      never `4200`).
    - Delegate browser interaction to the `browser` subagent (`Model: "flash"`)
-     targeting `http://127.0.0.1:<port>/overview`, `/breadth`, `/volatility`,
-     `/sectors`, `/momentum`, `/valuation`, or `/events`.
+     targeting `http://127.0.0.1:<port>/market` (and `?tab=breadth|volatility|sectors`),
+     `/screener`, `/valuation`, or `/events` (plus legacy redirect verification).
    - Use stable ARIA landmarks and accessible names from the feature map
-     (`nav[aria-label="主导航"]` links `总览` / `广度` / `波动与信用` /
-     `聪明钱与板块` / `动量榜` / `估值研究台` / `事件实验室` with hotkeys
-     `1`–`7`, plus `⌘K` command palette and `?` shortcut sheet; page sections
-     are documented in `features/*.md`).
+     (`nav[aria-label="主导航"]` links `市场` / `选股器` / `估值台` / `事件研究`
+     with hotkeys `1`–`4`, `div[role="tablist"][aria-label="市场工作台视角"]`
+     sub-tabs `总览` / `广度` / `波动与信用` / `板块与轮动`, plus `⌘K` command
+     palette and `?` shortcut sheet; page sections are documented in `features/*.md`).
    - **Never click `立即补拉`** inside the top-right `FreshnessIndicator`
      popover (`button[aria-label="数据新鲜度与更新"]`) during offline
      verification: it posts to `POST /api/data/refresh`, which triggers live
@@ -177,5 +180,6 @@ Proof standards:
   `backend` `uv` environment. Subcommands: `launch`, `doctor`, `http`, `cli`,
   `cleanup`, `smoke`.
 - [features/README.md](features/README.md): maintained verification feature map
-  indexing all 7 UI pages, Protocol v2 declarative event backtest & immutable
-  trial ledger API, and all 16 read-only `tb` CLI surfaces.
+  indexing all 4 v3.0 UI workbenches (plus legacy route redirects), Protocol v2
+  declarative event hub & immutable trial ledger API, and all 16 read-only `tb`
+  CLI surfaces.

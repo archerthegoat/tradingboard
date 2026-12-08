@@ -1,6 +1,6 @@
 # Volatility & credit liquidity
 
-Volatility & credit liquidity (Page 3) renders the 6-tenor CBOE implied-volatility term curve (`VIX9D`, `VIX`, `VIX3M`, `VIX6M`, `VXN`, `SKEW`), term-structure contango/backwardation ratios, collapsible 1-year percentile detail table, IV history charts, an honest unfilled SPX GEX extension slot, a Funding, Credit & Leverage Context plumbing panel (`PlumbingPanel` with `NFCILEVERAGE` sign legend), and a 14-row expandable cross-asset credit and liquidity table (including `MOVE`, `HY_OAS`, `NFCI`, `SOFR`, and yield curve anchors).
+Volatility & credit liquidity (`市场 · 波动与信用`, `/market?tab=volatility`; legacy `/volatility` redirects preserving `#plumbing`) renders the 6-tenor CBOE implied-volatility term curve (`VIX9D`, `VIX`, `VIX3M`, `VIX6M`, `VXN`, `SKEW`), term-structure contango/backwardation ratios, collapsible 1-year percentile detail table, IV history charts, an honest unfilled SPX GEX extension slot, a Funding, Credit & Leverage Context plumbing panel (`PlumbingPanel` with `NFCILEVERAGE` sign legend), and a 14-row expandable cross-asset credit and liquidity table (including `MOVE`, `HY_OAS`, `NFCI`, `SOFR`, and yield curve anchors).
 
 ## Sub-features
 
@@ -12,8 +12,8 @@ Volatility & credit liquidity (Page 3) renders the 6-tenor CBOE implied-volatili
 
 ## How to get to it (user POV)
 
-- Click the `波动与信用` link in `nav[aria-label="主导航"]` (or press hotkey `3`).
-- Open `http://127.0.0.1:<port>/volatility` (or `/volatility#plumbing` from the Page 1 Funding bar).
+- Click `市场` in `nav[aria-label="主导航"]` (hotkey `1`), then select the `波动与信用` sub-tab inside `div[role="tablist"][aria-label="市场工作台视角"]`.
+- Open `http://127.0.0.1:<port>/market?tab=volatility` (or `/market?tab=volatility#plumbing` / legacy `/volatility#plumbing`).
 - Run `tb snapshot volatility --format json|md` in a terminal.
 
 ## Driving it with control-tb

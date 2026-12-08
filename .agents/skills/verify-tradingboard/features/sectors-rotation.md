@@ -1,6 +1,6 @@
 # Smart money & sectors rotation
 
-Smart money & sectors rotation (Page 4) combines relative strength, trend, drawdown, volume ratio, capital flow proxy, RRG rotation trails across the 11 SPDR sectors (`标准 11`), 13 tech/AI sub-sectors (`科技细分`), and style ETFs (`风格`), a stretch & volatility percentile scorecard (`伸展与波动分位卡`), a per-ETF detail inspector (desktop-docked in place of RRG at `>=1280px` with a `右栏视图` switcher, overlay drawer below `1280px`), and collapsible bottom smart-money panels (`风险偏好与市场结构`, `CFTC COT 机构持仓`, and `核心 ETF 大单流向代理` with explicit non-AUM disclaimer).
+Smart money & sectors rotation (`市场 · 板块与轮动`, `/market?tab=sectors`; legacy `/sectors` redirects preserving `?symbol=...`) combines relative strength, trend, drawdown, volume ratio, capital flow proxy, RRG rotation trails across the 11 SPDR sectors (`标准 11`), 13 tech/AI sub-sectors (`科技细分`), and style ETFs (`风格`), a stretch & volatility percentile scorecard (`伸展与波动分位卡`), a per-ETF detail inspector (desktop-docked in place of RRG at `>=1280px` with a `右栏视图` switcher, overlay drawer below `1280px`), and collapsible bottom smart-money panels (`风险偏好与市场结构`, `CFTC COT 机构持仓`, and `核心 ETF 大单流向代理` with explicit non-AUM disclaimer).
 
 ## Sub-features
 
@@ -13,8 +13,8 @@ Smart money & sectors rotation (Page 4) combines relative strength, trend, drawd
 
 ## How to get to it (user POV)
 
-- Click the `聪明钱与板块` link in `nav[aria-label="主导航"]` (or press hotkey `4`).
-- Open `http://127.0.0.1:<port>/sectors` or `http://127.0.0.1:<port>/sectors?symbol=XLK` (default `group=xl` is normalized away on load; legacy `?etf=XLK` also normalizes to `?symbol=XLK`).
+- Click `市场` in `nav[aria-label="主导航"]` (hotkey `1`), then select the `板块与轮动` sub-tab inside `div[role="tablist"][aria-label="市场工作台视角"]`.
+- Open `http://127.0.0.1:<port>/market?tab=sectors` or `/market?tab=sectors&symbol=XLK` (legacy `/sectors?symbol=XLK` or `?etf=XLK` redirects cleanly preserving `symbol=XLK`).
 - Run `tb snapshot sectors --format json|md` or `tb snapshot holdings [--etf XLK,XLF] --format json|md` in a terminal.
 
 ## Driving it with control-tb
