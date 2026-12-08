@@ -6,6 +6,7 @@ Completely independent of frozen 1.0 `domain/backtest.py` and `backtest_runs`.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -266,6 +267,45 @@ class EventTrialsListResponse(BaseModel):
     fdr_passing_families: int
     families: list[EventTrialFamilySummary]
     trials: list[EventTrialModel]
+
+
+class EventTimelinePoint(BaseModel):
+    date: str
+    close: float
+    triggered: bool
+    episode_start: bool
+
+
+class EventEpisodeRecord(BaseModel):
+    episode_index: int
+    start_date: str
+    end_date: str
+    active_days: int
+    span_days: int
+    entry_close: float
+    return_21d_pct: float | None = None
+    drawdown_21d_pct: float | None = None
+    return_63d_pct: float | None = None
+    drawdown_63d_pct: float | None = None
+    split: Literal["dev", "oos"]
+
+
+class EventTimelineResponse(BaseModel):
+    event_id: int
+    key: str
+    version: int
+    name: str
+    target_symbol: str
+    primary_horizon: int
+    direction: ev.GateDirection
+    metric: ev.GateMetric
+    as_of: str | None = None
+    oos_start: str
+    oos_truncated: bool
+    evaluated_days: int
+    triggered_days: int
+    price_series: list[EventTimelinePoint]
+    episodes: list[EventEpisodeRecord]
 
 
 class EventPrompt(BaseModel):
@@ -1788,6 +1828,174 @@ def run_event_trial_endpoint(
         fdr_m_families=fdr_table.m_families,
         fdr_passing_families=fdr_table.passing_families,
         current_family_fdr=fam_summary,
+    )
+
+
+@router.get("/api/events/{event_id}/timeline", operation_id="getEventTimeline")
+def get_event_timeline_endpoint(event_id: int, conn: ReadConn) -> EventTimelineResponse:
+    """Target-symbol historical price series, clustered trigger markers & 21/63d episode ledger.
+
+    Enforces strict anti-OOS-oracle protection: unpublished / non-promotable events are
+    truncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.
+    """
+    row = store.get_event(conn, event_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
+    else:
+        pass
+
+    series_keys, state_keys = catalog_keys()
+    latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
+    report = json.loads(row["report"]) if row["report"] else None
+    try:
+        spec = ev.validate_spec(
+            ev.spec_from_dict(json.loads(row["definition"])),
+            available_series=series_keys,
+            eligible_series=series_keys,
+            available_states=state_keys,
+            allowed_targets=EVENT_TARGET_SYMBOLS,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if isinstance(report, dict):
+        refs_ok, pinned_specs, _ = _check_pinned_refs(spec, report, latest_versions, by_kv)
+    else:
+        refs_ok, pinned_specs = True, {}
+
+    eval_refs = pinned_specs if (refs_ok and pinned_specs) else latest_specs
+    spec_hash = ev.compute_spec_hash(spec, referenced_events=eval_refs)
+    chain_ok, _ = store.verify_event_trial_chain(conn)
+    promotable = chain_ok and (
+        store.find_promotable_trial(conn, spec_hash=spec_hash, events_version=ev.EVENTS_VERSION)
+        is not None
+    )
+    legacy_v11 = _is_published_legacy_v11(row)
+    allow_oos = refs_ok and (promotable or legacy_v11)
+    oos_truncated = not allow_oos
+
+    try:
+        needed = _collect_needed_readings(spec, eval_refs)
+        inputs = load_event_inputs(conn, needed_readings=needed, target_symbol=spec.target_symbol)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    raw_bench = inputs.benchmark_for(spec.target_symbol)
+    dedup_bench: dict[str, float] = {}
+    for d, p in raw_bench:
+        if p > 0.0 and math.isfinite(p):
+            dedup_bench[d] = float(p)
+        else:
+            pass
+    clean_bench = sorted(dedup_bench.items())
+
+    eval_as_of: str | None
+    if oos_truncated:
+        dev_cutoff = _dev_cutoff_date()
+        clean_bench = [(d, p) for d, p in clean_bench if d <= dev_cutoff]
+        eval_as_of = dev_cutoff
+    else:
+        eval_as_of = clean_bench[-1][0] if clean_bench else None
+
+    dates = [d for d, _ in clean_bench]
+    prices = [p for _, p in clean_bench]
+
+    if dates:
+        try:
+            statuses, _ = ev.evaluate_event_series(
+                spec,
+                calendar=dates,
+                series=inputs.series,
+                states=inputs.states,
+                cadences=inputs.cadences,
+                avail_rules=inputs.avail_rules,
+                eligible_series=series_keys,
+                state_members=inputs.state_members,
+                referenced_events=eval_refs,
+                as_of=eval_as_of,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        statuses = []
+
+    status_by_date = dict(statuses)
+    day_statuses = [status_by_date.get(d, "insufficient_data") for d in dates]
+
+    evaluated_days = sum(1 for st in day_statuses if st != "insufficient_data")
+    triggered_indices = [i for i, st in enumerate(day_statuses) if st == "triggered"]
+
+    gap = spec.gate.primary_horizon
+    clusters: list[list[int]] = []
+    last_trig: int | None = None
+    for idx in triggered_indices:
+        if last_trig is None or idx - last_trig >= gap:
+            clusters.append([idx, idx, 1])
+        else:
+            clusters[-1][1] = idx
+            clusters[-1][2] += 1
+        last_trig = idx
+
+    onset_indices = {c[0] for c in clusters}
+    ret_21 = ev_val.compute_forward_metrics(prices, 21, "return")
+    dd_21 = ev_val.compute_forward_metrics(prices, 21, "drawdown")
+    ret_63 = ev_val.compute_forward_metrics(prices, 63, "return")
+    dd_63 = ev_val.compute_forward_metrics(prices, 63, "drawdown")
+
+    episodes: list[EventEpisodeRecord] = []
+    for ep_i, (start_idx, end_idx, active_days) in enumerate(clusters, start=1):
+        start_d = dates[start_idx]
+        r21 = ret_21[start_idx]
+        d21 = dd_21[start_idx]
+        r63 = ret_63[start_idx]
+        d63 = dd_63[start_idx]
+        episodes.append(
+            EventEpisodeRecord(
+                episode_index=ep_i,
+                start_date=start_d,
+                end_date=dates[end_idx],
+                active_days=active_days,
+                span_days=end_idx - start_idx + 1,
+                entry_close=round(prices[start_idx], 4),
+                return_21d_pct=round(r21, 2) if r21 is not None else None,
+                drawdown_21d_pct=round(d21, 2) if d21 is not None else None,
+                return_63d_pct=round(r63, 2) if r63 is not None else None,
+                drawdown_63d_pct=round(d63, 2) if d63 is not None else None,
+                split="oos" if start_d >= ev.FINAL_OOS_START else "dev",
+            )
+        )
+
+    first_eval = next(
+        (i for i, st in enumerate(day_statuses) if st != "insufficient_data"),
+        None,
+    )
+    chart_start = first_eval if first_eval is not None else max(0, len(dates) - 252)
+    price_series = [
+        EventTimelinePoint(
+            date=dates[i],
+            close=round(prices[i], 4),
+            triggered=day_statuses[i] == "triggered",
+            episode_start=i in onset_indices,
+        )
+        for i in range(chart_start, len(dates))
+    ]
+
+    return EventTimelineResponse(
+        event_id=int(row["id"]),
+        key=str(row["key"]),
+        version=int(row["version"]),
+        name=spec.name,
+        target_symbol=spec.target_symbol,
+        primary_horizon=spec.gate.primary_horizon,
+        direction=spec.gate.direction,
+        metric=spec.gate.metric,
+        as_of=dates[-1] if dates else None,
+        oos_start=ev.FINAL_OOS_START,
+        oos_truncated=oos_truncated,
+        evaluated_days=evaluated_days,
+        triggered_days=len(triggered_indices),
+        price_series=price_series,
+        episodes=episodes,
     )
 
 

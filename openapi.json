@@ -1489,6 +1489,46 @@
         }
       }
     },
+    "/api/events/{event_id}/timeline": {
+      "get": {
+        "summary": "Get Event Timeline Endpoint",
+        "description": "Target-symbol historical price series, clustered trigger markers & 21/63d episode ledger.\n\nEnforces strict anti-OOS-oracle protection: unpublished / non-promotable events are\ntruncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.",
+        "operationId": "getEventTimeline",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventTimelineResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events/{event_id}/backtest": {
       "post": {
         "summary": "Backtest Event Endpoint",
@@ -4170,6 +4210,97 @@
         ],
         "title": "EventCreateRequest"
       },
+      "EventEpisodeRecord": {
+        "properties": {
+          "episode_index": {
+            "type": "integer",
+            "title": "Episode Index"
+          },
+          "start_date": {
+            "type": "string",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "title": "End Date"
+          },
+          "active_days": {
+            "type": "integer",
+            "title": "Active Days"
+          },
+          "span_days": {
+            "type": "integer",
+            "title": "Span Days"
+          },
+          "entry_close": {
+            "type": "number",
+            "title": "Entry Close"
+          },
+          "return_21d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 21D Pct"
+          },
+          "drawdown_21d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown 21D Pct"
+          },
+          "return_63d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 63D Pct"
+          },
+          "drawdown_63d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown 63D Pct"
+          },
+          "split": {
+            "type": "string",
+            "enum": [
+              "dev",
+              "oos"
+            ],
+            "title": "Split"
+          }
+        },
+        "type": "object",
+        "required": [
+          "episode_index",
+          "start_date",
+          "end_date",
+          "active_days",
+          "span_days",
+          "entry_close",
+          "split"
+        ],
+        "title": "EventEpisodeRecord"
+      },
       "EventPrompt": {
         "properties": {
           "id": {
@@ -4434,6 +4565,137 @@
           "updated_at"
         ],
         "title": "EventRecordModel"
+      },
+      "EventTimelinePoint": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "close": {
+            "type": "number",
+            "title": "Close"
+          },
+          "triggered": {
+            "type": "boolean",
+            "title": "Triggered"
+          },
+          "episode_start": {
+            "type": "boolean",
+            "title": "Episode Start"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "close",
+          "triggered",
+          "episode_start"
+        ],
+        "title": "EventTimelinePoint"
+      },
+      "EventTimelineResponse": {
+        "properties": {
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "target_symbol": {
+            "type": "string",
+            "title": "Target Symbol"
+          },
+          "primary_horizon": {
+            "type": "integer",
+            "title": "Primary Horizon"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "better",
+              "worse"
+            ],
+            "title": "Direction"
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "return",
+              "drawdown"
+            ],
+            "title": "Metric"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start"
+          },
+          "oos_truncated": {
+            "type": "boolean",
+            "title": "Oos Truncated"
+          },
+          "evaluated_days": {
+            "type": "integer",
+            "title": "Evaluated Days"
+          },
+          "triggered_days": {
+            "type": "integer",
+            "title": "Triggered Days"
+          },
+          "price_series": {
+            "items": {
+              "$ref": "#/components/schemas/EventTimelinePoint"
+            },
+            "type": "array",
+            "title": "Price Series"
+          },
+          "episodes": {
+            "items": {
+              "$ref": "#/components/schemas/EventEpisodeRecord"
+            },
+            "type": "array",
+            "title": "Episodes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "key",
+          "version",
+          "name",
+          "target_symbol",
+          "primary_horizon",
+          "direction",
+          "metric",
+          "oos_start",
+          "oos_truncated",
+          "evaluated_days",
+          "triggered_days",
+          "price_series",
+          "episodes"
+        ],
+        "title": "EventTimelineResponse"
       },
       "EventTrialCreateRequest": {
         "properties": {

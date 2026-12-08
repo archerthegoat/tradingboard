@@ -314,6 +314,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/events/{event_id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Event Timeline Endpoint
+         * @description Target-symbol historical price series, clustered trigger markers & 21/63d episode ledger.
+         *
+         *     Enforces strict anti-OOS-oracle protection: unpublished / non-promotable events are
+         *     truncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.
+         */
+        get: operations["getEventTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events/{event_id}/backtest": {
         parameters: {
             query?: never;
@@ -1207,6 +1230,34 @@ export interface components {
              */
             target_symbol: string;
         };
+        /** EventEpisodeRecord */
+        EventEpisodeRecord: {
+            /** Episode Index */
+            episode_index: number;
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date: string;
+            /** Active Days */
+            active_days: number;
+            /** Span Days */
+            span_days: number;
+            /** Entry Close */
+            entry_close: number;
+            /** Return 21D Pct */
+            return_21d_pct?: number | null;
+            /** Drawdown 21D Pct */
+            drawdown_21d_pct?: number | null;
+            /** Return 63D Pct */
+            return_63d_pct?: number | null;
+            /** Drawdown 63D Pct */
+            drawdown_63d_pct?: number | null;
+            /**
+             * Split
+             * @enum {string}
+             */
+            split: "dev" | "oos";
+        };
         /** EventPrompt */
         EventPrompt: {
             /** Id */
@@ -1279,6 +1330,56 @@ export interface components {
             latest_trial?: components["schemas"]["EventTrialModel"] | null;
             /** Fdr Warning */
             fdr_warning?: string | null;
+        };
+        /** EventTimelinePoint */
+        EventTimelinePoint: {
+            /** Date */
+            date: string;
+            /** Close */
+            close: number;
+            /** Triggered */
+            triggered: boolean;
+            /** Episode Start */
+            episode_start: boolean;
+        };
+        /** EventTimelineResponse */
+        EventTimelineResponse: {
+            /** Event Id */
+            event_id: number;
+            /** Key */
+            key: string;
+            /** Version */
+            version: number;
+            /** Name */
+            name: string;
+            /** Target Symbol */
+            target_symbol: string;
+            /** Primary Horizon */
+            primary_horizon: number;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "better" | "worse";
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "return" | "drawdown";
+            /** As Of */
+            as_of?: string | null;
+            /** Oos Start */
+            oos_start: string;
+            /** Oos Truncated */
+            oos_truncated: boolean;
+            /** Evaluated Days */
+            evaluated_days: number;
+            /** Triggered Days */
+            triggered_days: number;
+            /** Price Series */
+            price_series: components["schemas"]["EventTimelinePoint"][];
+            /** Episodes */
+            episodes: components["schemas"]["EventEpisodeRecord"][];
         };
         /**
          * EventTrialCreateRequest
@@ -4368,6 +4469,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventTrialResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getEventTimeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventTimelineResponse"];
                 };
             };
             /** @description Validation Error */

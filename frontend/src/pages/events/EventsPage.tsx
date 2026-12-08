@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import {
+  ArrowRight,
   CheckCircle2,
   EyeOff,
   FlaskConical,
   Lock,
   Play,
   Plus,
+  Radio,
   Search,
   Send,
   ShieldCheck,
@@ -20,6 +22,7 @@ import {
   type EventRecordModel,
   type EventTrialModel,
   eventsQuery,
+  eventTimelineQuery,
   eventTrialsQuery,
   marketQuery,
   useBacktestEvent,
@@ -28,16 +31,19 @@ import {
   useRunEventTrial,
   useUnpublishEvent,
 } from '@/api/queries'
-import { MethodNote, PageSkeleton, Segmented } from '@/components/Primitives'
-import { ESC_PRIORITY, useEscHandler, useSearchFocusTarget } from '@/lib/hotkeysStore'
+import { Inspector, MethodNote, PageSkeleton, Segmented } from '@/components/Primitives'
+import { useSearchFocusTarget } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
+import { AgentInboxPanel } from './AgentInboxPanel'
 import { EventDefinitionForm } from './EventDefinitionForm'
 import { EventScorecard } from './EventScorecard'
+import { EventTimelineChart } from './EventTimelineChart'
 import {
   buildLatestVersionMap,
   createStarterDraft,
   EVENT_STATUS_META,
   evaluatePublishReadiness,
+  fmtSignedPct,
   fmtSignedPp,
   formatShortTimestamp,
   groupEventsByKey,
@@ -53,17 +59,36 @@ import {
   type TrialVerdict,
 } from './eventsHelpers'
 
+type HubView = 'radar' | 'inbox'
 type StatusFilter = 'all' | 'draft' | 'backtested' | 'published'
 type WorkspaceTab = 'scorecard' | 'trials' | 'definition' | 'versions'
 
 const EMPTY_EVENTS: EventRecordModel[] = []
 const EMPTY_CATALOG: CatalogItem[] = []
 const EMPTY_TRIALS: EventTrialModel[] = []
+const DEFAULT_TARGETS: string[] = ['SPX']
 
-const LIVE_PROMPT_BADGE: Record<EventPrompt['status'], { label: string; tone: string }> = {
-  triggered: { label: '今日已触发', tone: 'text-sky-700' },
-  not_triggered: { label: '今日未触发', tone: 'text-muted-foreground' },
-  data_incomplete: { label: '今日数据未齐', tone: 'text-amber-700' },
+const LIVE_PROMPT_BADGE: Record<EventPrompt['status'], { label: string; tone: string; cardBorder: string }> = {
+  triggered: {
+    label: '今日已触发',
+    tone: 'text-sky-700 font-medium',
+    cardBorder: 'border-sky-300 bg-sky-50/50',
+  },
+  not_triggered: {
+    label: '今日未触发',
+    tone: 'text-muted-foreground',
+    cardBorder: 'border-neutral-200 bg-background',
+  },
+  data_incomplete: {
+    label: '今日数据未齐',
+    tone: 'text-amber-700 font-medium',
+    cardBorder: 'border-amber-300 bg-amber-50/40',
+  },
+}
+
+function readTargetSymbol(record: EventRecordModel): string {
+  const raw = record.definition?.target_symbol
+  return typeof raw === 'string' && raw.trim() ? raw.trim().toUpperCase() : 'SPX'
 }
 
 export function EventsPage() {
@@ -88,14 +113,9 @@ export function EventsPage() {
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [formServerError, setFormServerError] = useState<string | null>(null)
 
-  useEscHandler(ESC_PRIORITY.INSPECTOR, creating, () => {
-    setCreating(false)
-    setFeedback(null)
-    setFormServerError(null)
-  })
-
   const events = query.data?.events ?? EMPTY_EVENTS
   const catalog = query.data?.catalog ?? EMPTY_CATALOG
+  const allowedTargets = query.data?.allowed_targets ?? DEFAULT_TARGETS
   const allTrials = trialsQuery.data?.trials ?? EMPTY_TRIALS
 
   const groups = useMemo(() => groupEventsByKey(events), [events])
@@ -109,6 +129,33 @@ export function EventsPage() {
     }
     return map
   }, [market.data])
+
+  const publishedGroups = useMemo(
+    () => groups.filter((g): g is typeof g & { publishedVersion: EventRecordModel } => g.publishedVersion != null),
+    [groups],
+  )
+
+  const pendingPromotableCount = useMemo(() => {
+    const seenFamilies = new Set<string>()
+    const pubHashes = new Set(publishedGroups.map((g) => g.publishedVersion.spec_hash).filter(Boolean))
+    for (const t of allTrials) {
+      if (t.verdict === 'promotable' && !pubHashes.has(t.spec_hash)) {
+        seenFamilies.add(t.hypothesis_family)
+      }
+    }
+    return seenFamilies.size
+  }, [allTrials, publishedGroups])
+
+  const inboxFamilyCount = useMemo(() => {
+    const names = new Set<string>()
+    for (const f of trialsQuery.data?.families ?? []) {
+      names.add(f.hypothesis_family)
+    }
+    for (const t of allTrials) {
+      names.add(t.hypothesis_family)
+    }
+    return names.size
+  }, [allTrials, trialsQuery.data?.families])
 
   const seriesCount = useMemo(() => catalog.filter((c) => c.kind === 'series').length, [catalog])
   const stateCount = useMemo(() => catalog.filter((c) => c.kind === 'state').length, [catalog])
@@ -137,9 +184,20 @@ export function EventsPage() {
   }, [groups, searchText, statusFilter])
 
   const urlKey = searchParams.get('key')
+  const urlViewRaw = searchParams.get('view')
   const urlVersionRaw = searchParams.get('v')
   const urlVersion = urlVersionRaw != null && /^\d+$/.test(urlVersionRaw) ? Number(urlVersionRaw) : null
   const urlTabRaw = searchParams.get('tab')
+
+  const activeView: HubView =
+    urlViewRaw === 'inbox'
+      ? 'inbox'
+      : urlViewRaw === 'radar' || urlKey
+        ? 'radar'
+        : groups.length === 0 && allTrials.length > 0
+          ? 'inbox'
+          : 'radar'
+
   const activeTab: WorkspaceTab =
     urlTabRaw === 'definition' ||
     urlTabRaw === 'versions' ||
@@ -149,14 +207,13 @@ export function EventsPage() {
       : 'scorecard'
 
   const selectedGroup = useMemo(() => {
-    if (creating) return null
     if (urlKey) {
       const exact = groups.find((g) => g.key === urlKey)
       if (exact) return exact
       if (query.isFetching) return null
     }
     return filteredGroups[0] ?? groups[0] ?? null
-  }, [creating, filteredGroups, groups, query.isFetching, urlKey])
+  }, [filteredGroups, groups, query.isFetching, urlKey])
 
   const selectedEvent: EventRecordModel | null = useMemo(() => {
     if (!selectedGroup) return null
@@ -164,9 +221,13 @@ export function EventsPage() {
       const pinned = selectedGroup.versions.find((v) => v.version === urlVersion)
       if (pinned) return pinned
     }
-    // When coming from /events?key=KEY without explicit ?v=, show published version if active, else latest.
     return selectedGroup.publishedVersion ?? selectedGroup.latest
   }, [selectedGroup, urlVersion])
+
+  const timelineQuery = useQuery({
+    ...eventTimelineQuery(selectedEvent?.id ?? 0),
+    enabled: activeView === 'radar' && activeTab === 'scorecard' && selectedEvent != null,
+  })
 
   const selectedReport = useMemo(
     () => (selectedEvent ? parseEventReport(selectedEvent.report) : null),
@@ -186,6 +247,17 @@ export function EventsPage() {
     [events, latestVersionByKey, selectedEvent, trialsQuery.data?.chain_valid],
   )
 
+  const setHubView = (view: HubView) => {
+    setFeedback(null)
+    const next = new URLSearchParams(searchParams)
+    if (view === 'inbox') {
+      next.set('view', 'inbox')
+    } else {
+      next.delete('view')
+    }
+    setSearchParams(next)
+  }
+
   const selectEventTarget = (key: string, version?: number, tab?: WorkspaceTab) => {
     setCreating(false)
     setFeedback(null)
@@ -201,6 +273,7 @@ export function EventsPage() {
   const setTab = (tab: WorkspaceTab) => {
     setFormServerError(null)
     const next = new URLSearchParams(searchParams)
+    next.delete('view')
     if (selectedGroup && !next.get('key')) next.set('key', selectedGroup.key)
     next.set('tab', tab)
     setSearchParams(next)
@@ -211,6 +284,11 @@ export function EventsPage() {
     setFeedback(null)
     setFormServerError(null)
     createMutation.reset()
+  }
+
+  const handleCloseCreate = () => {
+    setCreating(false)
+    setFormServerError(null)
   }
 
   const handleCreateSubmit = async (payload: EventCreateRequest) => {
@@ -226,7 +304,7 @@ export function EventsPage() {
       setSearchParams(next)
       setFeedback({
         kind: 'success',
-        text: `已保存 ${saved.key} v${saved.version}（草稿），请先填写假设族并运行「探索试验」与「晋升检验」验证 Protocol v2 门槛。`,
+        text: `已保存 ${saved.key} v${saved.version}（草稿 · 标的 ${payload.target_symbol ?? 'SPX'}），请先填写假设族并运行「探索试验」与「晋升检验」验证 Protocol v2 门槛。`,
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : '保存事件规则失败'
@@ -259,6 +337,7 @@ export function EventsPage() {
         actor: 'human',
       })
       const next = new URLSearchParams(searchParams)
+      next.delete('view')
       next.set('key', selectedEvent.key)
       next.set('v', String(selectedEvent.version))
       next.set('tab', 'scorecard')
@@ -267,7 +346,7 @@ export function EventsPage() {
       if (v === 'promotable') {
         setFeedback({
           kind: 'success',
-          text: `晋升检验通过（Trial #${res.trial.id} · promotable）：${selectedEvent.key} v${selectedEvent.version} 已解锁「挂到总览」。`,
+          text: `晋升检验通过（Trial #${res.trial.id} · promotable）：${selectedEvent.key} v${selectedEvent.version} 已解锁「挂到总览」与完整 OOS 标点图。`,
         })
       } else if (v === 'pass_dev') {
         setFeedback({
@@ -294,6 +373,7 @@ export function EventsPage() {
     try {
       const res = await backtestMutation.mutateAsync(selectedEvent.id)
       const next = new URLSearchParams(searchParams)
+      next.delete('view')
       next.set('key', res.event.key)
       next.set('v', String(res.event.version))
       next.set('tab', 'scorecard')
@@ -310,14 +390,13 @@ export function EventsPage() {
     }
   }
 
-  const handlePublish = async () => {
-    if (!selectedEvent) return
+  const handlePublishEvent = async (eventId: number) => {
     setFeedback(null)
     try {
-      const updated = await publishMutation.mutateAsync(selectedEvent.id)
+      const updated = await publishMutation.mutateAsync(eventId)
       setFeedback({
         kind: 'success',
-        text: `已将 ${updated.key} v${updated.version} 挂出到页 1 总览。`,
+        text: `已将 ${updated.key} v${updated.version} 挂出到生效事件雷达与市场总览。`,
       })
     } catch (err) {
       setFeedback({
@@ -334,7 +413,7 @@ export function EventsPage() {
       const updated = await unpublishMutation.mutateAsync(selectedEvent.id)
       setFeedback({
         kind: 'success',
-        text: `已从页 1 总览撤下 ${updated.key} v${updated.version}（历史版本与回测报告已保留）。`,
+        text: `已从总览撤下 ${updated.key} v${updated.version}（历史版本与回测报告已保留）。`,
       })
     } catch (err) {
       setFeedback({
@@ -347,6 +426,17 @@ export function EventsPage() {
   if (query.isPending) return <PageSkeleton />
   if (query.isError) return <p className="p-6 text-sm text-red-600">{query.error.message}</p>
 
+  const viewOptions: ReadonlyArray<{ value: HubView; label: string }> = [
+    { value: 'radar', label: `生效雷达与详情 (${publishedGroups.length})` },
+    {
+      value: 'inbox',
+      label:
+        pendingPromotableCount > 0
+          ? `Agent 挖掘收件箱 · ${pendingPromotableCount} 待审`
+          : `Agent 挖掘收件箱 (${inboxFamilyCount})`,
+    },
+  ]
+
   const filterOptions: ReadonlyArray<{ value: StatusFilter; label: string }> = [
     { value: 'all', label: `全部 ${statusCounts.all}` },
     { value: 'draft', label: `草稿 ${statusCounts.draft}` },
@@ -355,7 +445,7 @@ export function EventsPage() {
   ]
 
   const tabOptions: ReadonlyArray<{ value: WorkspaceTab; label: string }> = [
-    { value: 'scorecard', label: '回测记分卡' },
+    { value: 'scorecard', label: '标点图与记分卡' },
     { value: 'trials', label: `试验账本 (${allTrials.length})` },
     { value: 'definition', label: '定义' },
     { value: 'versions', label: `版本 (${selectedGroup?.versions.length ?? 0})` },
@@ -370,7 +460,7 @@ export function EventsPage() {
   return (
     <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
-        {/* Header Bar */}
+        {/* Top Hub Header Bar */}
         <section
           aria-label="事件实验室概览"
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3.5 py-2"
@@ -378,7 +468,7 @@ export function EventsPage() {
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h1 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
               <FlaskConical className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-              <span>事件实验室</span>
+              <span>事件研究</span>
             </h1>
             <span className="text-xs text-muted-foreground tabular-nums">
               规则 {query.data.events_version} · {seriesCount} 条序列 / {stateCount} 个状态
@@ -391,630 +481,764 @@ export function EventsPage() {
             <MethodNote label="口径" title="Protocol v2 量化检验与防篡改挂出铁律">
               <div className="space-y-1">
                 <p>所有探索与晋升均由服务端在只增不改的 event_trials 哈希链账本中实时计算并留痕，不接受客户端提交的 p 值。</p>
-                <p>描述性回测强制截断于 {PROTOCOL_V2_FINAL_OOS_START} 之前且不返回置换 p 值；仅当账本存在匹配当前 spec_hash 的 v2.0 promotable 记录且无引用漂移时方可挂出。</p>
-                <p>与总览页共用同一后端判定函数，绝不输出买卖指令词，不修改三渠道风险结论。</p>
+                <p>未晋升事件的时间轴与描述性回测强制截断于 {PROTOCOL_V2_FINAL_OOS_START} 之前；仅当账本存在匹配当前 spec_hash 的 v2.0 promotable 记录且无引用漂移时方可揭封 OOS 与挂出。</p>
+                <p>私有研究 Agent 挖掘结果先汇总至「Agent 挖掘收件箱」，必须由人工查看标点图与回撤明细后显式批准挂出。</p>
               </div>
             </MethodNote>
           </div>
-          <button
-            type="button"
-            onClick={handleStartCreate}
-            className="inline-flex h-7 items-center gap-1 rounded-md bg-foreground px-2.5 text-xs font-medium text-background transition-opacity hover:opacity-90"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>新建事件</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Segmented ariaLabel="事件研究视图切换" value={activeView} options={viewOptions} onChange={setHubView} />
+            <button
+              type="button"
+              onClick={handleStartCreate}
+              className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-neutral-50"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>新建事件</span>
+            </button>
+          </div>
         </section>
 
-        {/* Main 2-Column Workspace */}
-        <div className="grid items-start gap-3 lg:grid-cols-[320px_minmax(0,1fr)]">
-          {/* Left Event List */}
-          <aside
-            aria-label="事件列表"
-            className="flex flex-col gap-2 rounded-lg border bg-background p-2.5"
+        {/* Global Action Feedback Banner */}
+        {feedback && (
+          <div
+            role={feedback.kind === 'error' ? 'alert' : 'status'}
+            className={cn(
+              'rounded-lg border px-3.5 py-2 text-xs',
+              feedback.kind === 'success'
+                ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
+                : 'border-red-200 bg-red-50/70 text-red-950',
+            )}
           >
-            <Segmented
-              ariaLabel="事件状态筛选"
-              value={statusFilter}
-              options={filterOptions}
-              onChange={setStatusFilter}
-              size="xs"
-              className="w-full justify-between"
-            />
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                placeholder="筛选事件 Key 或名称 (/)…"
-                aria-label="筛选事件"
-                className="h-7 w-full rounded-md border bg-background pr-2 pl-7 text-xs outline-none focus:border-neutral-500"
-              />
-            </div>
+            {feedback.text}
+          </div>
+        )}
 
-            {filteredGroups.length === 0 ? (
-              <div className="rounded-md border border-dashed bg-neutral-50/70 px-3 py-6 text-center text-xs text-muted-foreground">
-                {groups.length === 0 ? (
-                  <div className="space-y-2">
-                    <p>尚无已保存的声明式事件规则。</p>
-                    <button
-                      type="button"
-                      onClick={handleStartCreate}
-                      className="inline-flex h-7 items-center gap-1 rounded border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-100"
-                    >
-                      <Plus className="h-3 w-3" aria-hidden="true" />
-                      <span>创建首个宏观事件</span>
-                    </button>
-                  </div>
+        {/* View 2: Agent Discovery Inbox */}
+        {activeView === 'inbox' ? (
+          <AgentInboxPanel
+            trialsData={trialsQuery.data}
+            events={events}
+            latestVersionByKey={latestVersionByKey}
+            publishPending={publishMutation.isPending}
+            onInspectEvent={(key, version) => selectEventTarget(key, version, 'scorecard')}
+            onPublishEvent={(eventId) => void handlePublishEvent(eventId)}
+            onOpenCreate={handleStartCreate}
+          />
+        ) : (
+          <>
+            {/* Active Published Events Radar Strip */}
+            <section aria-label="生效事件雷达" className="rounded-lg border bg-background px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Radio className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                  <span>生效事件雷达</span>
+                  <span className="font-normal text-muted-foreground tabular-nums">
+                    （已挂出 {publishedGroups.length} 项）
+                  </span>
+                </div>
+                {publishedGroups.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setHubView('inbox')}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-sky-800 hover:underline"
+                  >
+                    <span>
+                      {pendingPromotableCount > 0
+                        ? `前往 Agent 收件箱审批 ${pendingPromotableCount} 个候选`
+                        : '查看 Agent 挖掘收件箱'}
+                    </span>
+                    <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                  </button>
                 ) : (
-                  <p>当前筛选条件下无匹配事件。</p>
+                  <span className="text-[11px] text-muted-foreground">点击任意生效事件卡立即查看目标标的触发标点图</span>
                 )}
               </div>
-            ) : (
-              <ul className="flex max-h-[calc(100vh-220px)] flex-col gap-1 overflow-y-auto">
-                {filteredGroups.map((group) => {
-                  const displayRecord = group.publishedVersion ?? group.latest
-                  const statusMeta = EVENT_STATUS_META[displayRecord.status]
-                  const parsedRep = parseEventReport(displayRecord.report)
-                  const livePrompt = group.publishedVersion ? livePromptByKey.get(group.key) : undefined
-                  const liveBadge = livePrompt ? LIVE_PROMPT_BADGE[livePrompt.status] : null
-                  const isSelected = !creating && selectedGroup?.key === group.key
 
-                  return (
-                    <li key={group.key}>
+              {publishedGroups.length === 0 ? (
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  当前暂无已挂出生效事件。Agent 在私有侧跑通 Protocol v2 晋升检验后，候选事件将出现在「Agent
+                  挖掘收件箱」等待您审阅历史触发与回撤明细后挂出。
+                </p>
+              ) : (
+                <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {publishedGroups.map((group) => {
+                    const pub = group.publishedVersion
+                    const livePrompt = livePromptByKey.get(group.key)
+                    const badge = livePrompt ? LIVE_PROMPT_BADGE[livePrompt.status] : LIVE_PROMPT_BADGE.not_triggered
+                    const targetSym = readTargetSymbol(pub)
+                    const rep = parseEventReport(pub.report)
+                    const h63 = rep?.horizons.find((h) => h.horizon_days === 63)
+                    const isSelected = selectedGroup?.key === group.key
+                    const medRet = livePrompt?.median_return_63 ?? h63?.triggered.median_return_pct ?? null
+                    const medDd = livePrompt?.median_drawdown_63 ?? h63?.triggered.median_drawdown_pct ?? null
+                    return (
                       <button
+                        key={group.key}
                         type="button"
-                        onClick={() => selectEventTarget(group.key)}
-                        aria-current={isSelected ? 'true' : undefined}
+                        onClick={() => selectEventTarget(group.key, pub.version, 'scorecard')}
                         className={cn(
-                          'flex w-full flex-col gap-1 rounded-md border px-2.5 py-2 text-left text-xs transition-colors',
-                          isSelected
-                            ? 'border-neutral-400 bg-neutral-100/90'
-                            : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50',
+                          'flex flex-col gap-1 rounded-md border px-3 py-2 text-left text-xs transition-colors hover:border-neutral-400',
+                          badge.cardBorder,
+                          isSelected && 'ring-1 ring-neutral-900',
                         )}
                       >
-                        <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
                           <div className="flex min-w-0 items-center gap-1.5">
-                            <span
-                              aria-hidden="true"
-                              className={cn('h-2 w-2 shrink-0 rounded-full', statusMeta.dot)}
-                            />
-                            <span className="truncate font-mono font-medium text-foreground">{group.key}</span>
-                            <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                              v{displayRecord.version}
+                            <span className="truncate font-mono font-semibold text-foreground">{group.key}</span>
+                            <span className="shrink-0 rounded bg-neutral-100 px-1 py-0 font-mono text-[10px] text-foreground">
+                              {targetSym}
                             </span>
-                            {displayRecord.protocol_version && (
-                              <span className="shrink-0 rounded bg-neutral-100 px-1 py-0 font-mono text-[9px] text-muted-foreground">
-                                {displayRecord.protocol_version}
+                          </div>
+                          <span className={cn('shrink-0 text-[11px]', badge.tone)}>{badge.label}</span>
+                        </div>
+                        <div className="truncate text-[11px] text-foreground/90">{group.name}</div>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground tabular-nums">
+                          <span>
+                            63日 中位收益 {fmtSignedPct(medRet)} · 回撤 {fmtSignedPct(medDd)}
+                          </span>
+                          <span>v{pub.version}</span>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Main 2-Column Workspace */}
+            <div className="grid items-start gap-3 lg:grid-cols-[300px_minmax(0,1fr)]">
+              {/* Left Event List */}
+              <aside
+                aria-label="事件列表"
+                className="flex flex-col gap-2 rounded-lg border bg-background p-2.5"
+              >
+                <Segmented
+                  ariaLabel="事件状态筛选"
+                  value={statusFilter}
+                  options={filterOptions}
+                  onChange={setStatusFilter}
+                  size="xs"
+                  className="w-full justify-between"
+                />
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    placeholder="筛选事件 Key 或名称 (/)…"
+                    aria-label="筛选事件"
+                    className="h-7 w-full rounded-md border bg-background pr-2 pl-7 text-xs outline-none focus:border-neutral-500"
+                  />
+                </div>
+
+                {filteredGroups.length === 0 ? (
+                  <div className="rounded-md border border-dashed bg-neutral-50/70 px-3 py-6 text-center text-xs text-muted-foreground">
+                    {groups.length === 0 ? (
+                      <div className="space-y-2">
+                        <p>尚无已保存的声明式事件规则。</p>
+                        <button
+                          type="button"
+                          onClick={handleStartCreate}
+                          className="inline-flex h-7 items-center gap-1 rounded border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-100"
+                        >
+                          <Plus className="h-3 w-3" aria-hidden="true" />
+                          <span>创建首个事件规则</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <p>当前筛选条件下无匹配事件。</p>
+                    )}
+                  </div>
+                ) : (
+                  <ul className="flex max-h-[calc(100vh-260px)] flex-col gap-1 overflow-y-auto">
+                    {filteredGroups.map((group) => {
+                      const displayRecord = group.publishedVersion ?? group.latest
+                      const statusMeta = EVENT_STATUS_META[displayRecord.status]
+                      const parsedRep = parseEventReport(displayRecord.report)
+                      const livePrompt = group.publishedVersion ? livePromptByKey.get(group.key) : undefined
+                      const liveBadge = livePrompt ? LIVE_PROMPT_BADGE[livePrompt.status] : null
+                      const targetSym = readTargetSymbol(displayRecord)
+                      const isSelected = selectedGroup?.key === group.key
+
+                      return (
+                        <li key={group.key}>
+                          <button
+                            type="button"
+                            onClick={() => selectEventTarget(group.key)}
+                            aria-current={isSelected ? 'true' : undefined}
+                            className={cn(
+                              'flex w-full flex-col gap-1 rounded-md border px-2.5 py-2 text-left text-xs transition-colors',
+                              isSelected
+                                ? 'border-neutral-400 bg-neutral-100/90'
+                                : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50',
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span
+                                  aria-hidden="true"
+                                  className={cn('h-2 w-2 shrink-0 rounded-full', statusMeta.dot)}
+                                />
+                                <span className="truncate font-mono font-medium text-foreground">{group.key}</span>
+                                <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                                  v{displayRecord.version}
+                                </span>
+                                {targetSym !== 'SPX' && (
+                                  <span className="shrink-0 rounded bg-neutral-200/70 px-1 py-0 font-mono text-[9px] text-foreground">
+                                    {targetSym}
+                                  </span>
+                                )}
+                              </div>
+                              {displayRecord.promotable_trial_id != null ? (
+                                <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0 text-[10px] font-medium text-emerald-950">
+                                  PROMO
+                                </span>
+                              ) : displayRecord.latest_trial ? (
+                                <span
+                                  className={cn(
+                                    'shrink-0 rounded px-1.5 py-0 text-[10px] font-medium',
+                                    displayRecord.latest_trial.verdict === 'pass_dev'
+                                      ? 'bg-sky-100 text-sky-950'
+                                      : displayRecord.latest_trial.verdict === 'insufficient_oos'
+                                        ? 'bg-amber-100 text-amber-950'
+                                        : 'bg-red-100 text-red-900',
+                                  )}
+                                >
+                                  {displayRecord.latest_trial.verdict.toUpperCase()}
+                                </span>
+                              ) : parsedRep ? (
+                                <span
+                                  className={cn(
+                                    'shrink-0 rounded px-1.5 py-0 text-[10px] font-medium',
+                                    parsedRep.gate.passed
+                                      ? 'bg-emerald-100 text-emerald-950'
+                                      : 'bg-red-100 text-red-900',
+                                  )}
+                                >
+                                  {parsedRep.gate.passed ? 'PASS' : 'FAIL'}
+                                </span>
+                              ) : (
+                                <span className="shrink-0 text-[10px] text-muted-foreground">—</span>
+                              )}
+                            </div>
+                            <div className="truncate text-[11px] text-foreground/90">{group.name}</div>
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground">
+                              <span className="inline-flex items-center gap-1">
+                                <span>{statusMeta.label}</span>
+                                {liveBadge && (
+                                  <>
+                                    <span>·</span>
+                                    <span className={liveBadge.tone}>{liveBadge.label}</span>
+                                  </>
+                                )}
+                              </span>
+                              {group.publishedVersion && group.publishedVersion.version !== group.latest.version && (
+                                <span className="tabular-nums">最新 v{group.latest.version}</span>
+                              )}
+                            </div>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </aside>
+
+              {/* Right Detail Workspace */}
+              <section aria-label="事件工作区" className="flex min-w-0 flex-col gap-3">
+                {!selectedEvent || !selectedGroup || !selectedDefinition ? (
+                  urlKey && query.isFetching ? (
+                    <PageSkeleton />
+                  ) : (
+                    <div className="rounded-lg border border-dashed bg-background p-8 text-center text-xs text-muted-foreground">
+                      <p className="text-sm font-medium text-foreground">欢迎使用事件研究工作台</p>
+                      <p className="mx-auto mt-1 max-w-lg leading-relaxed">
+                        Agent 挖掘候选统一汇入「Agent 挖掘收件箱」；您也可以点击右上角「新建事件」在侧滑抽屉中手动编写宏观或板块基本面事件，通过
+                        Protocol v2 检验后挂出到生效雷达与市场总览。
+                      </p>
+                      <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setHubView('inbox')}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3.5 text-xs font-medium text-background hover:opacity-90"
+                        >
+                          <span>打开 Agent 挖掘收件箱</span>
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleStartCreate}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3.5 text-xs font-medium text-foreground hover:bg-neutral-50"
+                        >
+                          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>新建事件</span>
+                        </button>
+                      </div>
+                    </div>
+                  )
+                ) : (
+                  <>
+                    {/* Selected Event Action Header */}
+                    <div className="flex flex-col gap-2.5 rounded-lg border bg-background p-3.5">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="font-mono text-sm font-semibold text-foreground">{selectedEvent.key}</h2>
+                            <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[11px] text-foreground tabular-nums">
+                              v{selectedEvent.version}
+                            </span>
+                            <span className="rounded border bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                              标的 {readTargetSymbol(selectedEvent)}
+                            </span>
+                            <span
+                              className={cn(
+                                'rounded px-1.5 py-0.5 text-[11px] font-medium',
+                                EVENT_STATUS_META[selectedEvent.status].chip,
+                              )}
+                            >
+                              {EVENT_STATUS_META[selectedEvent.status].label}
+                            </span>
+                            {selectedEvent.version < selectedGroup.latest.version && (
+                              <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-950">
+                                历史版本（最新 v{selectedGroup.latest.version}）
                               </span>
                             )}
                           </div>
-                          {displayRecord.promotable_trial_id != null ? (
-                            <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0 text-[10px] font-medium text-emerald-950">
-                              PROMO
-                            </span>
-                          ) : displayRecord.latest_trial ? (
-                            <span
-                              className={cn(
-                                'shrink-0 rounded px-1.5 py-0 text-[10px] font-medium',
-                                displayRecord.latest_trial.verdict === 'pass_dev'
-                                  ? 'bg-sky-100 text-sky-950'
-                                  : displayRecord.latest_trial.verdict === 'insufficient_oos'
-                                    ? 'bg-amber-100 text-amber-950'
-                                    : 'bg-red-100 text-red-900',
-                              )}
+                          <p className="text-xs font-medium text-foreground">{selectedDefinition.name}</p>
+                          {selectedDefinition.rationale && (
+                            <p className="text-[11px] text-muted-foreground">{selectedDefinition.rationale}</p>
+                          )}
+                        </div>
+
+                        {/* Action Buttons */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                            <span>假设族</span>
+                            <input
+                              type="text"
+                              aria-label="假设族"
+                              value={activeFamily}
+                              disabled={familyLocked || anyActionPending}
+                              onChange={(e) =>
+                                setFamilyDraftByEvent((prev) => ({
+                                  ...prev,
+                                  [selectedEvent.id]: e.target.value,
+                                }))
+                              }
+                              title={
+                                familyLocked
+                                  ? '同一 spec_hash 绑定假设族后不可修改'
+                                  : '输入假设族标识（用于两级 Simes + BH-FDR 分组）'
+                              }
+                              className="h-7 w-28 rounded-md border bg-background px-2 font-mono text-[11px] text-foreground outline-none focus:border-neutral-500 disabled:bg-neutral-100 disabled:text-muted-foreground"
+                            />
+                          </label>
+
+                          <button
+                            type="button"
+                            onClick={handleRunBacktest}
+                            disabled={anyActionPending}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-50 disabled:opacity-50"
+                          >
+                            <Play className="h-3 w-3" aria-hidden="true" />
+                            <span>{backtestMutation.isPending ? '回测中…' : '运行回测'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleRunTrial('explore')}
+                            disabled={anyActionPending}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 text-xs font-medium text-sky-950 hover:bg-sky-100 disabled:opacity-50"
+                          >
+                            <FlaskConical className="h-3 w-3" aria-hidden="true" />
+                            <span>{trialMutation.isPending ? '计算中…' : '探索试验'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleRunTrial('promote_check')}
+                            disabled={anyActionPending}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-950 hover:bg-emerald-100 disabled:opacity-50"
+                          >
+                            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                            <span>{trialMutation.isPending ? '检验中…' : '晋升检验'}</span>
+                          </button>
+
+                          {selectedEvent.status === 'published' ? (
+                            <button
+                              type="button"
+                              onClick={handleUnpublish}
+                              disabled={anyActionPending}
+                              className="inline-flex h-7 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50"
                             >
-                              {displayRecord.latest_trial.verdict.toUpperCase()}
-                            </span>
-                          ) : parsedRep ? (
-                            <span
-                              className={cn(
-                                'shrink-0 rounded px-1.5 py-0 text-[10px] font-medium',
-                                parsedRep.gate.passed
-                                  ? 'bg-emerald-100 text-emerald-950'
-                                  : 'bg-red-100 text-red-900',
-                              )}
-                            >
-                              {parsedRep.gate.passed ? 'PASS' : 'FAIL'}
-                            </span>
+                              <EyeOff className="h-3 w-3" aria-hidden="true" />
+                              <span>{unpublishMutation.isPending ? '撤下中…' : '撤下'}</span>
+                            </button>
                           ) : (
-                            <span className="shrink-0 text-[10px] text-muted-foreground">—</span>
+                            <button
+                              type="button"
+                              onClick={() => void handlePublishEvent(selectedEvent.id)}
+                              disabled={anyActionPending || !publishReadiness.canPublish}
+                              title={
+                                publishReadiness.canPublish
+                                  ? '挂出到生效事件雷达与市场总览'
+                                  : publishReadiness.blockReasons.join('；')
+                              }
+                              className="inline-flex h-7 items-center gap-1 rounded-md bg-foreground px-2.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              {publishReadiness.canPublish ? (
+                                <Send className="h-3 w-3" aria-hidden="true" />
+                              ) : (
+                                <Lock className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              <span>{publishMutation.isPending ? '挂出中…' : '挂到总览'}</span>
+                            </button>
                           )}
                         </div>
-                        <div className="truncate text-[11px] text-foreground/90">{group.name}</div>
-                        <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground">
-                          <span className="inline-flex items-center gap-1">
-                            <span>{statusMeta.label}</span>
-                            {liveBadge && (
-                              <>
-                                <span>·</span>
-                                <span className={liveBadge.tone}>{liveBadge.label}</span>
-                              </>
-                            )}
-                          </span>
-                          {group.publishedVersion && group.publishedVersion.version !== group.latest.version && (
-                            <span className="tabular-nums">最新 v{group.latest.version}</span>
-                          )}
-                        </div>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </aside>
-
-          {/* Right Workspace */}
-          <section aria-label="事件工作区" className="flex min-w-0 flex-col gap-3">
-            {feedback && (
-              <div
-                role={feedback.kind === 'error' ? 'alert' : 'status'}
-                className={cn(
-                  'rounded-lg border px-3.5 py-2 text-xs',
-                  feedback.kind === 'success'
-                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
-                    : 'border-red-200 bg-red-50/70 text-red-950',
-                )}
-              >
-                {feedback.text}
-              </div>
-            )}
-
-            {creating ? (
-              <div className="flex flex-col gap-3 rounded-lg border bg-background p-3.5">
-                <div className="flex items-center justify-between border-b pb-2">
-                  <div>
-                    <h2 className="text-sm font-semibold text-foreground">新建声明式宏观事件</h2>
-                    <p className="text-[11px] text-muted-foreground">
-                      使用系统目录中的稳定点时读数定义 AND 组合规则；保存后运行「探索试验」与「晋升检验」通过 Protocol v2 门控。
-                    </p>
-                  </div>
-                </div>
-                <EventDefinitionForm
-                  key="create-new-event"
-                  mode="create"
-                  initialDraft={createStarterDraft(catalog)}
-                  nextVersion={1}
-                  catalog={catalog}
-                  existingEventKeys={existingEventKeys}
-                  submitting={createMutation.isPending}
-                  serverError={formServerError}
-                  onSubmit={handleCreateSubmit}
-                  onCancel={() => {
-                    setCreating(false)
-                    setFeedback(null)
-                    setFormServerError(null)
-                  }}
-                />
-              </div>
-            ) : !selectedEvent || !selectedGroup || !selectedDefinition ? (
-              urlKey && query.isFetching ? (
-                <PageSkeleton />
-              ) : (
-                <div className="rounded-lg border border-dashed bg-background p-8 text-center text-xs text-muted-foreground">
-                  <p className="text-sm font-medium text-foreground">欢迎使用事件实验室</p>
-                  <p className="mt-1">
-                    点击右上角「新建事件」定义声明式宏观/板块规则，先经 Protocol v2 探索试验与封存 OOS 晋升检验，再挂出到页 1
-                    总览。
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleStartCreate}
-                    className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3.5 text-xs font-medium text-background hover:opacity-90"
-                  >
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>新建事件</span>
-                  </button>
-                </div>
-              )
-            ) : (
-              <>
-                {/* Selected Event Action Header */}
-                <div className="flex flex-col gap-2.5 rounded-lg border bg-background p-3.5">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="font-mono text-sm font-semibold text-foreground">{selectedEvent.key}</h2>
-                        <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[11px] text-foreground tabular-nums">
-                          v{selectedEvent.version}
-                        </span>
-                        <span
-                          className={cn(
-                            'rounded px-1.5 py-0.5 text-[11px] font-medium',
-                            EVENT_STATUS_META[selectedEvent.status].chip,
-                          )}
-                        >
-                          {EVENT_STATUS_META[selectedEvent.status].label}
-                        </span>
-                        {selectedEvent.version < selectedGroup.latest.version && (
-                          <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-950">
-                            历史版本（最新 v{selectedGroup.latest.version}）
-                          </span>
-                        )}
                       </div>
-                      <p className="text-xs font-medium text-foreground">{selectedDefinition.name}</p>
-                      {selectedDefinition.rationale && (
-                        <p className="text-[11px] text-muted-foreground">{selectedDefinition.rationale}</p>
+
+                      {/* Inline Publish Lock Explanation */}
+                      {selectedEvent.status !== 'published' && !publishReadiness.canPublish && (
+                        <div className="flex items-start gap-1.5 rounded bg-neutral-50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                          <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>挂出已锁定：{publishReadiness.blockReasons.join('；')}</span>
+                        </div>
                       )}
-                    </div>
 
-                    {/* Action Buttons */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                        <span>假设族</span>
-                        <input
-                          type="text"
-                          aria-label="假设族"
-                          value={activeFamily}
-                          disabled={familyLocked || anyActionPending}
-                          onChange={(e) =>
-                            setFamilyDraftByEvent((prev) => ({
-                              ...prev,
-                              [selectedEvent.id]: e.target.value,
-                            }))
-                          }
-                          title={familyLocked ? '同一 spec_hash 绑定假设族后不可修改' : '输入假设族标识（用于两级 Simes + BH-FDR 分组）'}
-                          className="h-7 w-28 rounded-md border bg-background px-2 font-mono text-[11px] text-foreground outline-none focus:border-neutral-500 disabled:bg-neutral-100 disabled:text-muted-foreground"
-                        />
-                      </label>
-
-                      <button
-                        type="button"
-                        onClick={handleRunBacktest}
-                        disabled={anyActionPending}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-50 disabled:opacity-50"
-                      >
-                        <Play className="h-3 w-3" aria-hidden="true" />
-                        <span>{backtestMutation.isPending ? '回测中…' : '运行回测'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => void handleRunTrial('explore')}
-                        disabled={anyActionPending}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 text-xs font-medium text-sky-950 hover:bg-sky-100 disabled:opacity-50"
-                      >
-                        <FlaskConical className="h-3 w-3" aria-hidden="true" />
-                        <span>{trialMutation.isPending ? '计算中…' : '探索试验'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => void handleRunTrial('promote_check')}
-                        disabled={anyActionPending}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-950 hover:bg-emerald-100 disabled:opacity-50"
-                      >
-                        <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                        <span>{trialMutation.isPending ? '检验中…' : '晋升检验'}</span>
-                      </button>
-
-                      {selectedEvent.status === 'published' ? (
-                        <button
-                          type="button"
-                          onClick={handleUnpublish}
-                          disabled={anyActionPending}
-                          className="inline-flex h-7 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50"
-                        >
-                          <EyeOff className="h-3 w-3" aria-hidden="true" />
-                          <span>{unpublishMutation.isPending ? '撤下中…' : '撤下'}</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={handlePublish}
-                          disabled={anyActionPending || !publishReadiness.canPublish}
-                          title={
-                            publishReadiness.canPublish
-                              ? '挂出到页 1 总览宏观事件提示区'
-                              : publishReadiness.blockReasons.join('；')
-                          }
-                          className="inline-flex h-7 items-center gap-1 rounded-md bg-foreground px-2.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          {publishReadiness.canPublish ? (
-                            <Send className="h-3 w-3" aria-hidden="true" />
-                          ) : (
-                            <Lock className="h-3 w-3" aria-hidden="true" />
-                          )}
-                          <span>{publishMutation.isPending ? '挂出中…' : '挂到总览'}</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Inline Publish Lock Explanation when disabled */}
-                  {selectedEvent.status !== 'published' && !publishReadiness.canPublish && (
-                    <div className="flex items-start gap-1.5 rounded bg-neutral-50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                      <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span>挂出已锁定：{publishReadiness.blockReasons.join('；')}</span>
-                    </div>
-                  )}
-
-                  {/* Workspace Tabs */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
-                    <Segmented ariaLabel="事件工作区视图" value={activeTab} options={tabOptions} onChange={setTab} />
-                    <span className="text-[11px] text-muted-foreground tabular-nums">
-                      更新于 {formatShortTimestamp(selectedEvent.updated_at)}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Tab Panels */}
-                {activeTab === 'scorecard' && (
-                  <EventScorecard
-                    report={selectedReport}
-                    latestTrial={selectedEvent.latest_trial}
-                    protocolVersion={selectedEvent.protocol_version}
-                    fdrWarning={selectedEvent.fdr_warning}
-                    driftedRefs={publishReadiness.driftedRefs}
-                    latestVersionByKey={latestVersionByKey}
-                    onRunBacktest={handleRunBacktest}
-                    onRunExplore={() => void handleRunTrial('explore')}
-                    onRunPromote={() => void handleRunTrial('promote_check')}
-                    backtestPending={backtestMutation.isPending}
-                    trialPending={trialMutation.isPending}
-                  />
-                )}
-
-                {activeTab === 'trials' && (
-                  <section aria-label="试验账本" className="flex flex-col gap-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3.5 py-2 text-xs">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-foreground">
-                          只增不改试验账本（event_trials）
-                        </span>
-                        <span
-                          className={cn(
-                            'rounded px-1.5 py-0.5 text-[10px] font-medium',
-                            trialsQuery.data?.chain_valid !== false
-                              ? 'bg-emerald-100 text-emerald-950'
-                              : 'bg-red-100 text-red-950',
-                          )}
-                        >
-                          {trialsQuery.data?.chain_valid !== false ? '哈希链完整' : '哈希链异常'}
-                        </span>
+                      {/* Workspace Tabs */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
+                        <Segmented ariaLabel="事件工作区视图" value={activeTab} options={tabOptions} onChange={setTab} />
                         <span className="text-[11px] text-muted-foreground tabular-nums">
-                          假设族 M={trialsQuery.data?.fdr_m_families ?? 0} · 通过{' '}
-                          {trialsQuery.data?.fdr_passing_families ?? 0} · 封存 OOS 起点{' '}
-                          {trialsQuery.data?.oos_start ?? PROTOCOL_V2_FINAL_OOS_START}
+                          更新于 {formatShortTimestamp(selectedEvent.updated_at)}
                         </span>
                       </div>
                     </div>
 
-                    {trialsQuery.data && !trialsQuery.data.chain_valid && (
-                      <div
-                        role="alert"
-                        className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs text-red-950"
-                      >
-                        <p className="font-medium">检测到试验账本哈希链异常，已阻断写入与挂出：</p>
-                        <ul className="mt-1 list-disc pl-4 text-[11px]">
-                          {trialsQuery.data.chain_errors.map((err) => (
-                            <li key={err}>{err}</li>
-                          ))}
-                        </ul>
+                    {/* Tab Panels */}
+                    {activeTab === 'scorecard' && (
+                      <div className="flex flex-col gap-3">
+                        <EventTimelineChart
+                          key={selectedEvent.id}
+                          timeline={timelineQuery.data}
+                          isPending={timelineQuery.isPending}
+                          isError={timelineQuery.isError}
+                          errorMessage={timelineQuery.error instanceof Error ? timelineQuery.error.message : undefined}
+                        />
+                        <EventScorecard
+                          report={selectedReport}
+                          latestTrial={selectedEvent.latest_trial}
+                          protocolVersion={selectedEvent.protocol_version}
+                          fdrWarning={selectedEvent.fdr_warning}
+                          driftedRefs={publishReadiness.driftedRefs}
+                          latestVersionByKey={latestVersionByKey}
+                          onRunBacktest={handleRunBacktest}
+                          onRunExplore={() => void handleRunTrial('explore')}
+                          onRunPromote={() => void handleRunTrial('promote_check')}
+                          backtestPending={backtestMutation.isPending}
+                          trialPending={trialMutation.isPending}
+                        />
                       </div>
                     )}
 
-                    {trialsQuery.data && trialsQuery.data.families.length > 0 && (
-                      <div className="overflow-x-auto rounded-lg border bg-background">
-                        <div className="border-b bg-neutral-50/80 px-3 py-1.5 text-xs font-medium text-foreground">
-                          假设族两级 Simes + BH-FDR 汇总
+                    {activeTab === 'trials' && (
+                      <section aria-label="试验账本" className="flex flex-col gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3.5 py-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-foreground">
+                              只增不改试验账本（event_trials）
+                            </span>
+                            <span
+                              className={cn(
+                                'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                                trialsQuery.data?.chain_valid !== false
+                                  ? 'bg-emerald-100 text-emerald-950'
+                                  : 'bg-red-100 text-red-950',
+                              )}
+                            >
+                              {trialsQuery.data?.chain_valid !== false ? '哈希链完整' : '哈希链异常'}
+                            </span>
+                            <span className="text-[11px] text-muted-foreground tabular-nums">
+                              假设族 M={trialsQuery.data?.fdr_m_families ?? 0} · 通过{' '}
+                              {trialsQuery.data?.fdr_passing_families ?? 0} · 封存 OOS 起点{' '}
+                              {trialsQuery.data?.oos_start ?? PROTOCOL_V2_FINAL_OOS_START}
+                            </span>
+                          </div>
+                        </div>
+
+                        {trialsQuery.data && !trialsQuery.data.chain_valid && (
+                          <div
+                            role="alert"
+                            className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs text-red-950"
+                          >
+                            <p className="font-medium">检测到试验账本哈希链异常，已阻断写入与挂出：</p>
+                            <ul className="mt-1 list-disc pl-4 text-[11px]">
+                              {trialsQuery.data.chain_errors.map((err) => (
+                                <li key={err}>{err}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {trialsQuery.data && trialsQuery.data.families.length > 0 && (
+                          <div className="overflow-x-auto rounded-lg border bg-background">
+                            <div className="border-b bg-neutral-50/80 px-3 py-1.5 text-xs font-medium text-foreground">
+                              假设族两级 Simes + BH-FDR 汇总
+                            </div>
+                            <table className="w-full text-xs tabular-nums">
+                              <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                                <tr>
+                                  <th className="px-3 py-1.5 text-left font-normal">假设族</th>
+                                  <th className="px-2 py-1.5 text-right font-normal">独立规格数</th>
+                                  <th className="px-2 py-1.5 text-right font-normal">Simes p</th>
+                                  <th className="px-2 py-1.5 text-right font-normal">BH q</th>
+                                  <th className="px-2 py-1.5 text-center font-normal">族级 FDR</th>
+                                  <th className="px-2 py-1.5 text-right font-normal">OOS 查看</th>
+                                  <th className="px-3 py-1.5 text-left font-normal">已晋升哈希</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {trialsQuery.data.families.map((fam) => (
+                                  <tr key={fam.hypothesis_family} className="border-b last:border-b-0">
+                                    <td className="px-3 py-1.5 font-mono font-medium">{fam.hypothesis_family}</td>
+                                    <td className="px-2 py-1.5 text-right">{fam.n_specs}</td>
+                                    <td className="px-2 py-1.5 text-right">{fam.simes_p.toFixed(4)}</td>
+                                    <td className="px-2 py-1.5 text-right">{fam.q_value.toFixed(4)}</td>
+                                    <td className="px-2 py-1.5 text-center">
+                                      <span
+                                        className={cn(
+                                          'rounded px-1.5 py-0 text-[10px] font-medium',
+                                          fam.passed ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-900',
+                                        )}
+                                      >
+                                        {fam.passed ? 'PASS' : 'FAIL'}
+                                      </span>
+                                    </td>
+                                    <td className="px-2 py-1.5 text-right">
+                                      {fam.oos_peek_count}/3{fam.oos_contaminated ? ' ⚠' : ''}
+                                    </td>
+                                    <td className="px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
+                                      {fam.promoted_spec_hash ? fam.promoted_spec_hash.slice(0, 12) : '—'}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        <div className="overflow-x-auto rounded-lg border bg-background">
+                          <div className="border-b bg-neutral-50/80 px-3 py-1.5 text-xs font-medium text-foreground">
+                            试验流水（只增不改，最新在前）
+                          </div>
+                          {allTrials.length === 0 ? (
+                            <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+                              尚无已记录的 Protocol v2 试验流水；点击上方「探索试验」即可写入账本。
+                            </p>
+                          ) : (
+                            <table className="w-full text-xs tabular-nums">
+                              <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                                <tr>
+                                  <th className="px-3 py-1.5 text-left font-normal">#</th>
+                                  <th className="px-2 py-1.5 text-left font-normal">模式</th>
+                                  <th className="px-2 py-1.5 text-left font-normal">假设族</th>
+                                  <th className="px-2 py-1.5 text-left font-normal">规格哈希</th>
+                                  <th className="px-2 py-1.5 text-right font-normal">Dev 轮次</th>
+                                  <th className="px-2 py-1.5 text-right font-normal">超额均值</th>
+                                  <th className="px-2 py-1.5 text-right font-normal">置换 p</th>
+                                  <th className="px-2 py-1.5 text-center font-normal">首记</th>
+                                  <th className="px-2 py-1.5 text-left font-normal">结论</th>
+                                  <th className="px-3 py-1.5 text-right font-normal">时间</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {allTrials.map((t) => {
+                                  const vm =
+                                    TRIAL_VERDICT_META[(t.verdict as TrialVerdict) ?? 'error'] ??
+                                    TRIAL_VERDICT_META.error
+                                  return (
+                                    <tr key={t.id} className="border-b last:border-b-0">
+                                      <td className="px-3 py-1.5 font-mono">{t.id}</td>
+                                      <td className="px-2 py-1.5 font-mono text-[11px]">{t.mode}</td>
+                                      <td className="px-2 py-1.5 font-mono">{t.hypothesis_family}</td>
+                                      <td className="px-2 py-1.5 font-mono text-[11px] text-muted-foreground">
+                                        {t.spec_hash.slice(0, 12)}
+                                      </td>
+                                      <td className="px-2 py-1.5 text-right">{t.n_episodes_dev ?? '—'}</td>
+                                      <td className="px-2 py-1.5 text-right">{fmtSignedPp(t.stat_obs)}</td>
+                                      <td className="px-2 py-1.5 text-right">
+                                        {t.p_value != null ? t.p_value.toFixed(4) : '—'}
+                                      </td>
+                                      <td className="px-2 py-1.5 text-center">{t.is_first_for_hash ? '是' : '否'}</td>
+                                      <td className="px-2 py-1.5">
+                                        <span className={cn('rounded px-1.5 py-0 text-[10px] font-medium', vm.chip)}>
+                                          {t.verdict}
+                                        </span>
+                                      </td>
+                                      <td className="px-3 py-1.5 text-right text-muted-foreground">
+                                        {formatShortTimestamp(t.created_at)}
+                                      </td>
+                                    </tr>
+                                  )
+                                })}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                      </section>
+                    )}
+
+                    {activeTab === 'definition' && (
+                      <EventDefinitionForm
+                        key={`edit-${selectedEvent.id}`}
+                        mode="edit"
+                        initialDraft={selectedDefinition}
+                        nextVersion={selectedGroup.latest.version + 1}
+                        viewingVersion={selectedEvent.version}
+                        latestVersion={selectedGroup.latest.version}
+                        catalog={catalog}
+                        allowedTargets={allowedTargets}
+                        existingEventKeys={existingEventKeys}
+                        submitting={createMutation.isPending}
+                        serverError={formServerError}
+                        onSubmit={handleCreateSubmit}
+                      />
+                    )}
+
+                    {activeTab === 'versions' && (
+                      <section aria-label="事件版本历史" className="overflow-x-auto rounded-lg border bg-background">
+                        <div className="flex items-center justify-between border-b bg-neutral-50/80 px-3 py-2 text-xs">
+                          <span className="font-medium text-foreground">
+                            {selectedGroup.key} 版本历史（只增不改，共 {selectedGroup.versions.length} 版）
+                          </span>
+                          <span className="text-[11px] text-muted-foreground">点击任意版本检视其规则定义与回测记分卡</span>
                         </div>
                         <table className="w-full text-xs tabular-nums">
                           <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
                             <tr>
-                              <th className="px-3 py-1.5 text-left font-normal">假设族</th>
-                              <th className="px-2 py-1.5 text-right font-normal">独立规格数</th>
-                              <th className="px-2 py-1.5 text-right font-normal">Simes p</th>
-                              <th className="px-2 py-1.5 text-right font-normal">BH q</th>
-                              <th className="px-2 py-1.5 text-center font-normal">族级 FDR</th>
-                              <th className="px-2 py-1.5 text-right font-normal">OOS 查看</th>
-                              <th className="px-3 py-1.5 text-left font-normal">已晋升哈希</th>
+                              <th className="px-3 py-1.5 text-left font-normal">版本</th>
+                              <th className="px-2 py-1.5 text-left font-normal">状态</th>
+                              <th className="px-2 py-1.5 text-left font-normal">硬门槛</th>
+                              <th className="px-2 py-1.5 text-right font-normal">主窗口样本</th>
+                              <th className="px-2 py-1.5 text-right font-normal">同向中位差</th>
+                              <th className="px-2 py-1.5 text-right font-normal">独立触发段</th>
+                              <th className="px-2 py-1.5 text-right font-normal">更新时间</th>
+                              <th className="px-3 py-1.5 text-right font-normal">操作</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {trialsQuery.data.families.map((fam) => (
-                              <tr key={fam.hypothesis_family} className="border-b last:border-b-0">
-                                <td className="px-3 py-1.5 font-mono font-medium">{fam.hypothesis_family}</td>
-                                <td className="px-2 py-1.5 text-right">{fam.n_specs}</td>
-                                <td className="px-2 py-1.5 text-right">{fam.simes_p.toFixed(4)}</td>
-                                <td className="px-2 py-1.5 text-right">{fam.q_value.toFixed(4)}</td>
-                                <td className="px-2 py-1.5 text-center">
-                                  <span
-                                    className={cn(
-                                      'rounded px-1.5 py-0 text-[10px] font-medium',
-                                      fam.passed ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-900',
-                                    )}
-                                  >
-                                    {fam.passed ? 'PASS' : 'FAIL'}
-                                  </span>
-                                </td>
-                                <td className="px-2 py-1.5 text-right">
-                                  {fam.oos_peek_count}/3{fam.oos_contaminated ? ' ⚠' : ''}
-                                </td>
-                                <td className="px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
-                                  {fam.promoted_spec_hash ? fam.promoted_spec_hash.slice(0, 12) : '—'}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    <div className="overflow-x-auto rounded-lg border bg-background">
-                      <div className="border-b bg-neutral-50/80 px-3 py-1.5 text-xs font-medium text-foreground">
-                        试验流水（只增不改，最新在前）
-                      </div>
-                      {allTrials.length === 0 ? (
-                        <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-                          尚无已记录的 Protocol v2 试验流水；点击上方「探索试验」即可写入账本。
-                        </p>
-                      ) : (
-                        <table className="w-full text-xs tabular-nums">
-                          <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
-                            <tr>
-                              <th className="px-3 py-1.5 text-left font-normal">#</th>
-                              <th className="px-2 py-1.5 text-left font-normal">模式</th>
-                              <th className="px-2 py-1.5 text-left font-normal">假设族</th>
-                              <th className="px-2 py-1.5 text-left font-normal">规格哈希</th>
-                              <th className="px-2 py-1.5 text-right font-normal">Dev 轮次</th>
-                              <th className="px-2 py-1.5 text-right font-normal">超额均值</th>
-                              <th className="px-2 py-1.5 text-right font-normal">置换 p</th>
-                              <th className="px-2 py-1.5 text-center font-normal">首记</th>
-                              <th className="px-2 py-1.5 text-left font-normal">结论</th>
-                              <th className="px-3 py-1.5 text-right font-normal">时间</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {allTrials.map((t) => {
-                              const vm = TRIAL_VERDICT_META[(t.verdict as TrialVerdict) ?? 'error'] ?? TRIAL_VERDICT_META.error
+                            {selectedGroup.versions.map((ver) => {
+                              const rep = parseEventReport(ver.report)
+                              const st = EVENT_STATUS_META[ver.status]
+                              const isCur = ver.id === selectedEvent.id
                               return (
-                                <tr key={t.id} className="border-b last:border-b-0">
-                                  <td className="px-3 py-1.5 font-mono">{t.id}</td>
-                                  <td className="px-2 py-1.5 font-mono text-[11px]">{t.mode}</td>
-                                  <td className="px-2 py-1.5 font-mono">{t.hypothesis_family}</td>
-                                  <td className="px-2 py-1.5 font-mono text-[11px] text-muted-foreground">
-                                    {t.spec_hash.slice(0, 12)}
+                                <tr
+                                  key={ver.id}
+                                  className={cn('border-b last:border-b-0', isCur && 'bg-sky-50/50')}
+                                >
+                                  <td className="px-3 py-1.5 font-mono font-medium">
+                                    <span>v{ver.version}</span>
+                                    {ver.version === selectedGroup.latest.version && (
+                                      <span className="ml-1.5 rounded bg-neutral-100 px-1 py-0 font-sans text-[10px] font-normal text-muted-foreground">
+                                        最新
+                                      </span>
+                                    )}
                                   </td>
-                                  <td className="px-2 py-1.5 text-right">{t.n_episodes_dev ?? '—'}</td>
-                                  <td className="px-2 py-1.5 text-right">{fmtSignedPp(t.stat_obs)}</td>
-                                  <td className="px-2 py-1.5 text-right">
-                                    {t.p_value != null ? t.p_value.toFixed(4) : '—'}
-                                  </td>
-                                  <td className="px-2 py-1.5 text-center">{t.is_first_for_hash ? '是' : '否'}</td>
                                   <td className="px-2 py-1.5">
-                                    <span className={cn('rounded px-1.5 py-0 text-[10px] font-medium', vm.chip)}>
-                                      {t.verdict}
+                                    <span className={cn('rounded px-1.5 py-0.5 text-[11px] font-medium', st.chip)}>
+                                      {st.label}
                                     </span>
                                   </td>
-                                  <td className="px-3 py-1.5 text-right text-muted-foreground">
-                                    {formatShortTimestamp(t.created_at)}
+                                  <td className="px-2 py-1.5">
+                                    {rep ? (
+                                      rep.gate.passed ? (
+                                        <span className="inline-flex items-center gap-1 text-emerald-700">
+                                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                          <span>PASS</span>
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 text-red-700">
+                                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                                          <span>FAIL</span>
+                                        </span>
+                                      )
+                                    ) : (
+                                      <span className="text-muted-foreground">未回测</span>
+                                    )}
+                                  </td>
+                                  <td className="px-2 py-1.5 text-right">{rep ? rep.gate.observed_samples : '—'}</td>
+                                  <td className="px-2 py-1.5 text-right">
+                                    {rep ? fmtSignedPp(rep.gate.observed_spread_pp) : '—'}
+                                  </td>
+                                  <td className="px-2 py-1.5 text-right">{rep ? rep.independent_episodes : '—'}</td>
+                                  <td className="px-2 py-1.5 text-right text-muted-foreground">
+                                    {formatShortTimestamp(ver.updated_at)}
+                                  </td>
+                                  <td className="px-3 py-1.5 text-right">
+                                    {isCur ? (
+                                      <span className="text-[11px] text-muted-foreground">当前检视</span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => selectEventTarget(ver.key, ver.version, 'scorecard')}
+                                        className="text-sky-700 underline-offset-2 hover:underline"
+                                      >
+                                        查看
+                                      </button>
+                                    )}
                                   </td>
                                 </tr>
                               )
                             })}
                           </tbody>
                         </table>
-                      )}
-                    </div>
-                  </section>
+                      </section>
+                    )}
+                  </>
                 )}
-
-                {activeTab === 'definition' && (
-                  <EventDefinitionForm
-                    key={`edit-${selectedEvent.id}`}
-                    mode="edit"
-                    initialDraft={selectedDefinition}
-                    nextVersion={selectedGroup.latest.version + 1}
-                    viewingVersion={selectedEvent.version}
-                    latestVersion={selectedGroup.latest.version}
-                    catalog={catalog}
-                    existingEventKeys={existingEventKeys}
-                    submitting={createMutation.isPending}
-                    serverError={formServerError}
-                    onSubmit={handleCreateSubmit}
-                  />
-                )}
-
-                {activeTab === 'versions' && (
-                  <section aria-label="事件版本历史" className="overflow-x-auto rounded-lg border bg-background">
-                    <div className="flex items-center justify-between border-b bg-neutral-50/80 px-3 py-2 text-xs">
-                      <span className="font-medium text-foreground">
-                        {selectedGroup.key} 版本历史（只增不改，共 {selectedGroup.versions.length} 版）
-                      </span>
-                      <span className="text-[11px] text-muted-foreground">点击任意版本检视其规则定义与回测记分卡</span>
-                    </div>
-                    <table className="w-full text-xs tabular-nums">
-                      <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
-                        <tr>
-                          <th className="px-3 py-1.5 text-left font-normal">版本</th>
-                          <th className="px-2 py-1.5 text-left font-normal">状态</th>
-                          <th className="px-2 py-1.5 text-left font-normal">硬门槛</th>
-                          <th className="px-2 py-1.5 text-right font-normal">主窗口样本</th>
-                          <th className="px-2 py-1.5 text-right font-normal">同向中位差</th>
-                          <th className="px-2 py-1.5 text-right font-normal">独立触发段</th>
-                          <th className="px-2 py-1.5 text-right font-normal">更新时间</th>
-                          <th className="px-3 py-1.5 text-right font-normal">操作</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedGroup.versions.map((ver) => {
-                          const rep = parseEventReport(ver.report)
-                          const st = EVENT_STATUS_META[ver.status]
-                          const isCur = ver.id === selectedEvent.id
-                          return (
-                            <tr
-                              key={ver.id}
-                              className={cn('border-b last:border-b-0', isCur && 'bg-sky-50/50')}
-                            >
-                              <td className="px-3 py-1.5 font-mono font-medium">
-                                <span>v{ver.version}</span>
-                                {ver.version === selectedGroup.latest.version && (
-                                  <span className="ml-1.5 rounded bg-neutral-100 px-1 py-0 font-sans text-[10px] font-normal text-muted-foreground">
-                                    最新
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-2 py-1.5">
-                                <span className={cn('rounded px-1.5 py-0.5 text-[11px] font-medium', st.chip)}>
-                                  {st.label}
-                                </span>
-                              </td>
-                              <td className="px-2 py-1.5">
-                                {rep ? (
-                                  rep.gate.passed ? (
-                                    <span className="inline-flex items-center gap-1 text-emerald-700">
-                                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                      <span>PASS</span>
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center gap-1 text-red-700">
-                                      <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                                      <span>FAIL</span>
-                                    </span>
-                                  )
-                                ) : (
-                                  <span className="text-muted-foreground">未回测</span>
-                                )}
-                              </td>
-                              <td className="px-2 py-1.5 text-right">{rep ? rep.gate.observed_samples : '—'}</td>
-                              <td className="px-2 py-1.5 text-right">
-                                {rep ? fmtSignedPp(rep.gate.observed_spread_pp) : '—'}
-                              </td>
-                              <td className="px-2 py-1.5 text-right">{rep ? rep.independent_episodes : '—'}</td>
-                              <td className="px-2 py-1.5 text-right text-muted-foreground">
-                                {formatShortTimestamp(ver.updated_at)}
-                              </td>
-                              <td className="px-3 py-1.5 text-right">
-                                {isCur ? (
-                                  <span className="text-[11px] text-muted-foreground">当前检视</span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => selectEventTarget(ver.key, ver.version, 'scorecard')}
-                                    className="text-sky-700 underline-offset-2 hover:underline"
-                                  >
-                                    查看
-                                  </button>
-                                )}
-                              </td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </section>
-                )}
-              </>
-            )}
-          </section>
-        </div>
+              </section>
+            </div>
+          </>
+        )}
       </div>
+
+      {/* Secondary Slide-Over Create Event Drawer */}
+      {creating && (
+        <>
+          <div
+            aria-hidden="true"
+            onClick={handleCloseCreate}
+            className="fixed inset-0 z-20 bg-neutral-900/20 backdrop-blur-[1px]"
+          />
+          <Inspector
+            variant="overlay"
+            ariaLabel="新建事件规则抽屉"
+            title="新建声明式事件规则"
+            subtitle="支持宏观指数与板块基本面（手动建模次入口）"
+            onClose={handleCloseCreate}
+            className="max-w-[680px]"
+          >
+            <EventDefinitionForm
+              key="create-new-event"
+              mode="create"
+              initialDraft={createStarterDraft(catalog)}
+              nextVersion={1}
+              catalog={catalog}
+              allowedTargets={allowedTargets}
+              existingEventKeys={existingEventKeys}
+              submitting={createMutation.isPending}
+              serverError={formServerError}
+              onSubmit={handleCreateSubmit}
+              onCancel={handleCloseCreate}
+            />
+          </Inspector>
+        </>
+      )}
     </main>
   )
 }

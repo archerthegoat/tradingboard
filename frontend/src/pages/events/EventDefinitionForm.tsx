@@ -74,6 +74,7 @@ export function EventDefinitionForm({
   viewingVersion,
   latestVersion,
   catalog,
+  allowedTargets,
   existingEventKeys,
   submitting,
   serverError,
@@ -86,6 +87,7 @@ export function EventDefinitionForm({
   viewingVersion?: number
   latestVersion?: number
   catalog: CatalogItem[]
+  allowedTargets?: string[]
   existingEventKeys: string[]
   submitting: boolean
   serverError: string | null
@@ -100,6 +102,7 @@ export function EventDefinitionForm({
 
   const [key, setKey] = useState(initialDraft.key)
   const [name, setName] = useState(initialDraft.name)
+  const [targetSymbol, setTargetSymbol] = useState(initialDraft.target_symbol || 'SPX')
   const [rationale, setRationale] = useState(initialDraft.rationale)
   const [condRows, setCondRows] = useState<ConditionRow[]>(() =>
     initialDraft.conditions.map((cond, idx) => toConditionRow(`init-c-${idx}`, cond)),
@@ -193,13 +196,12 @@ export function EventDefinitionForm({
       control_mode: controlMode,
       control_condition_index: controlMode === 'condition_subset' ? controlConditionIndex : null,
       invalidation_conditions: invalidations.map((r) => r.text.trim()).filter(Boolean),
-      target_symbol: initialDraft.target_symbol || 'SPX',
+      target_symbol: targetSymbol || 'SPX',
     }),
     [
       controlConditionIndex,
       controlMode,
       direction,
-      initialDraft.target_symbol,
       invalidations,
       metric,
       minEpisodesVal,
@@ -211,6 +213,7 @@ export function EventDefinitionForm({
       promptActive,
       promptInactive,
       rationale,
+      targetSymbol,
       trimmedKey,
     ],
   )
@@ -226,6 +229,7 @@ export function EventDefinitionForm({
   const handleReset = () => {
     setKey(initialDraft.key)
     setName(initialDraft.name)
+    setTargetSymbol(initialDraft.target_symbol || 'SPX')
     setRationale(initialDraft.rationale)
     setCondRows(initialDraft.conditions.map((cond) => toConditionRow(nextUid('c'), cond)))
     setControlMode(initialDraft.control_mode)
@@ -296,7 +300,7 @@ export function EventDefinitionForm({
       {/* Section 1: Basic Identity */}
       <fieldset className="rounded-lg border bg-background p-3.5">
         <legend className="px-1 font-medium text-foreground">1. 基础定义与经济原理</legend>
-        <div className="mt-1 grid gap-3 sm:grid-cols-2">
+        <div className="mt-1 grid gap-3 sm:grid-cols-3">
           <label className="flex flex-col gap-1">
             <span className="text-[11px] text-muted-foreground">
               事件 Key <span className="text-red-600">*</span>
@@ -332,6 +336,21 @@ export function EventDefinitionForm({
               aria-label="事件名称"
               className="h-8 rounded-md border bg-background px-2.5 text-xs outline-none focus:border-neutral-500"
             />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] text-muted-foreground">目标标的 (target_symbol)</span>
+            <select
+              value={targetSymbol}
+              onChange={(e) => setTargetSymbol(e.target.value)}
+              aria-label="目标标的"
+              className="h-8 rounded-md border bg-background px-2 font-mono text-xs outline-none focus:border-neutral-500"
+            >
+              {Array.from(new Set(['SPX', ...(allowedTargets ?? []), targetSymbol])).map((sym) => (
+                <option key={sym} value={sym}>
+                  {sym}
+                </option>
+              ))}
+            </select>
           </label>
         </div>
         <label className="mt-3 flex flex-col gap-1">
