@@ -387,6 +387,14 @@ export type EventTrialsListResponse = components['schemas']['EventTrialsListResp
 export type EventTimelineResponse = components['schemas']['EventTimelineResponse']
 export type EventTimelinePoint = components['schemas']['EventTimelinePoint']
 export type EventEpisodeRecord = components['schemas']['EventEpisodeRecord']
+export type EventsRadarResponse = components['schemas']['EventsRadarResponse']
+export type PublishedRadarEventItem = components['schemas']['PublishedRadarEventItem']
+export type WatchPoolRadarItem = components['schemas']['WatchPoolRadarItem']
+export type RadarHorizonImpact = components['schemas']['RadarHorizonImpact']
+export type RadarHistoricalAnalog = components['schemas']['RadarHistoricalAnalog']
+export type ConfluenceReportModel = components['schemas']['ConfluenceReportModel']
+export type ConfluenceLivePolarityModel = components['schemas']['ConfluenceLivePolarityModel']
+export type ConfluenceHorizonStatsModel = components['schemas']['ConfluenceHorizonStatsModel']
 
 export const eventsQuery = queryOptions({
   queryKey: ['events'],
@@ -413,12 +421,24 @@ export const eventTrialsQuery = queryOptions({
   },
 })
 
+export const eventsRadarQuery = queryOptions({
+  queryKey: ['events-radar'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: async ({ signal }): Promise<EventsRadarResponse> => {
+    const { data, error } = await api.GET('/api/events/radar', { signal })
+    if (error || !data) throw new ApiError(detail(error, '生效事件雷达读取失败'))
+    return data
+  },
+})
+
 export const eventTimelineQuery = (eventId: number) =>
   queryOptions({
     queryKey: ['event-timeline', eventId],
     staleTime: Infinity,
     gcTime: Infinity,
     retry: false,
+    placeholderData: keepPreviousData,
     queryFn: async ({ signal }): Promise<EventTimelineResponse> => {
       const { data, error } = await api.GET('/api/events/{event_id}/timeline', {
         params: { path: { event_id: eventId } },
@@ -443,6 +463,7 @@ export function useRunEventTrial() {
       void queryClient.invalidateQueries({ queryKey: ['status'] })
       void queryClient.invalidateQueries({ queryKey: ['event-trials'] })
       void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
+      void queryClient.invalidateQueries({ queryKey: ['events-radar'] })
       return queryClient.invalidateQueries({ queryKey: ['events'] })
     },
   })
@@ -461,6 +482,7 @@ export function useCreateEvent() {
       void queryClient.invalidateQueries({ queryKey: ['market'] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
       void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
+      void queryClient.invalidateQueries({ queryKey: ['events-radar'] })
       return queryClient.invalidateQueries({ queryKey: ['events'] })
     },
   })
@@ -481,6 +503,7 @@ export function useBacktestEvent() {
       void queryClient.invalidateQueries({ queryKey: ['market'] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
       void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
+      void queryClient.invalidateQueries({ queryKey: ['events-radar'] })
       return queryClient.invalidateQueries({ queryKey: ['events'] })
     },
   })
@@ -501,6 +524,7 @@ export function usePublishEvent() {
       void queryClient.invalidateQueries({ queryKey: ['market'] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
       void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
+      void queryClient.invalidateQueries({ queryKey: ['events-radar'] })
       return queryClient.invalidateQueries({ queryKey: ['events'] })
     },
   })
@@ -521,6 +545,7 @@ export function useUnpublishEvent() {
       void queryClient.invalidateQueries({ queryKey: ['market'] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
       void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
+      void queryClient.invalidateQueries({ queryKey: ['events-radar'] })
       return queryClient.invalidateQueries({ queryKey: ['events'] })
     },
   })

@@ -8,6 +8,7 @@ import type {
   EventCreateRequest,
   EventRecordModel,
   EventsListResponse,
+  EventsRadarResponse,
   EventTimelineResponse,
   EventTrialCreateRequest,
   EventTrialModel,
@@ -227,6 +228,7 @@ const publishedEventV2: EventRecordModel = {
   key: 'VIX_HIGH',
   version: 2,
   status: 'published',
+  category: 'volatility_tail',
   definition: {
     key: 'VIX_HIGH',
     name: '波动率高位均值回归',
@@ -254,6 +256,7 @@ const historicalEventV1: EventRecordModel = {
   key: 'VIX_HIGH',
   version: 1,
   status: 'unpublished',
+  category: 'volatility_tail',
   definition: {
     ...publishedEventV2.definition,
     name: '波动率高位均值回归（初版）',
@@ -267,6 +270,7 @@ const failedLowEpEvent: EventRecordModel = {
   key: 'CREDIT_SHOCK',
   version: 1,
   status: 'backtested',
+  category: 'credit_liquidity',
   definition: {
     key: 'CREDIT_SHOCK',
     name: '信用利差聚集冲击',
@@ -310,6 +314,7 @@ const driftedRefEvent: EventRecordModel = {
   key: 'COMPOSITE_DRIFT',
   version: 1,
   status: 'backtested',
+  category: 'volatility_tail',
   definition: {
     key: 'COMPOSITE_DRIFT',
     name: '复合波动结构',
@@ -431,9 +436,9 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(scorecard).toHaveTextContent('≥5 独立轮次')
   const table = within(scorecard).getByRole('table')
   const headers = within(table).getAllByRole('columnheader')
-  expect(headers).toHaveLength(9)
+  expect(headers).toHaveLength(10)
   const firstBodyRow = within(table).getAllByRole('row')[1]!
-  expect(within(firstBodyRow).getAllByRole('cell')).toHaveLength(9)
+  expect(within(firstBodyRow).getAllByRole('cell')).toHaveLength(10)
   expect(table).toHaveTextContent('63日')
   expect(table).toHaveTextContent('★ 主核对')
 
@@ -541,6 +546,7 @@ test('create form enforces threshold floors and forbidden prompt words, then cre
           key: body.key,
           version: 1,
           status: 'draft',
+          category: body.category ?? 'custom',
           definition: body as unknown as Record<string, unknown>,
           report: null,
           updated_at: '2026-11-05T17:00:00+00:00',
@@ -850,6 +856,7 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
     key: 'SMH_PE_COMPRESS',
     version: 1,
     name: '半导体估值压缩均值回归',
+    category: 'sector_fundamental',
     target_symbol: 'SMH',
     primary_horizon: 63,
     direction: 'better',
@@ -899,6 +906,7 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
     key: 'CREDIT_SHOCK',
     version: 1,
     name: '信用利差聚集冲击',
+    category: 'credit_liquidity',
     target_symbol: 'SPX',
     primary_horizon: 63,
     direction: 'worse',
@@ -940,6 +948,114 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
       }
       if (url.pathname === '/api/events/20/timeline') return json(smhTimeline)
       if (url.pathname === '/api/events/3/timeline') return json(draftTimeline)
+      if (url.pathname === '/api/events/radar') {
+        const radarPayload: EventsRadarResponse = {
+          events_version: 'v2.1',
+          as_of: '2026-11-05',
+          recent_window_days: 30,
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          published_active: [
+            {
+              event_id: 20,
+              key: 'SMH_PE_COMPRESS',
+              version: 1,
+              name: '半导体估值压缩均值回归',
+              category: 'sector_fundamental',
+              hypothesis_family: 'semi_pe_cycle',
+              target_symbol: 'SMH',
+              direction: 'better',
+              primary_horizon: 63,
+              protocol_version: 'v2.1',
+              status: 'triggered',
+              triggered_today: true,
+              recently_active: true,
+              current_episode_start: '2026-11-02',
+              last_triggered_date: '2026-11-05',
+              active_trading_days: 4,
+              days_since_activation: 3,
+              prompt: '半导体估值处于低位区间',
+              data_as_of: '2026-11-05',
+              lagging_readings: [],
+              historical_impact: [
+                {
+                  horizon_days: 63,
+                  n_episodes: 10,
+                  win_rate_pct: 80,
+                  median_return_pct: 14.5,
+                  mean_return_pct: 15.2,
+                  unconditional_median_return_pct: 5.0,
+                  excess_median_return_pp: 9.5,
+                  median_drawdown_pct: -4.2,
+                  max_drawdown_pct: -9.8,
+                  median_runup_pct: 18.0,
+                  max_runup_pct: 32.0,
+                  payoff_ratio: 2.4,
+                  profit_factor: 4.1,
+                },
+              ],
+              recent_analogs: [
+                {
+                  start_date: '2024-08-05',
+                  end_date: '2024-08-12',
+                  active_days: 6,
+                  split: 'oos',
+                  return_21d_pct: 7.4,
+                  return_63d_pct: 18.6,
+                  return_126d_pct: 24.0,
+                  return_252d_pct: 35.1,
+                  drawdown_63d_pct: -3.2,
+                  runup_63d_pct: 21.0,
+                },
+              ],
+            },
+          ],
+          published_all: [],
+          watch_pool: [
+            {
+              event_id: 3,
+              key: 'CREDIT_SHOCK',
+              version: 1,
+              name: '信用利差聚集冲击',
+              category: 'credit_liquidity',
+              hypothesis_family: null,
+              target_symbol: 'SPX',
+              direction: 'worse',
+              primary_horizon: 63,
+              status: 'backtested',
+              latest_verdict: 'fail_dev',
+              promotable_trial_id: null,
+              triggered_today: false,
+              triggered_last_30d: true,
+              recent_trigger_date: '2026-10-28',
+            },
+          ],
+          confluence: {
+            as_of: '2026-11-05',
+            window_days: 5,
+            benchmark_symbol: 'SPX',
+            oos_start: '2022-12-01',
+            conflicting: false,
+            live_risk_warning: {
+              direction: 'worse',
+              active_event_count: 0,
+              orthogonal_pillar_count: 0,
+              resonance_active: false,
+              hits: [],
+            },
+            live_opportunity: {
+              direction: 'better',
+              active_event_count: 1,
+              orthogonal_pillar_count: 1,
+              resonance_active: false,
+              hits: [],
+            },
+            history_risk_warning: { direction: 'worse', dev: [], oos: [] },
+            history_opportunity: { direction: 'better', dev: [], oos: [] },
+          },
+        }
+        return json(radarPayload)
+      }
       if (url.pathname === '/api/events/trials') return json(emptyTrialsPayload)
       if (url.pathname === '/api/screens/market') {
         return json({
@@ -1062,6 +1178,7 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
           key: body.key,
           version: 1,
           status: 'draft',
+          category: body.category ?? 'custom',
           definition: body as unknown as Record<string, unknown>,
           report: null,
           updated_at: '2026-11-05T17:30:00+00:00',
@@ -1183,4 +1300,246 @@ test('spec-only trials workspace auto-lands on Inbox and allows switching to Rad
   await userEvent.click(screen.getByRole('button', { name: /生效雷达与详情 \(0\)/ }))
   await screen.findByRole('region', { name: '生效事件雷达' })
   expect(screen.getByTestId('location')).toHaveTextContent('/events?view=radar')
+})
+
+
+test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category filter, Event Definition Card, and DSR/CI/WFE/Cycle diagnostics', async () => {
+  const richV2 = makeV2Report({
+    protocol_version: 'v2.1',
+    dsr: {
+      dsr: 0.942,
+      sr_episode: 1.35,
+      sr_star: 0.42,
+      skewness: 0.12,
+      kurtosis: 2.85,
+      n_trials: 12,
+      k_episodes: 12,
+      valid: true,
+      reason: null,
+    },
+    bootstrap_ci: {
+      mean_pp: 4.6,
+      ci_low_pp: 1.8,
+      ci_high_pp: 7.4,
+      n_boot: 1000,
+      k_episodes: 12,
+      excludes_zero: true,
+    },
+    wfe_dev: 0.68,
+    wfe_oos: 0.72,
+    cycle_breakdown: [
+      {
+        cycle_key: 'EXPANSION_1990S',
+        label: '1990s 扩张期',
+        start_date: '1990-01-01',
+        end_date: '1999-12-31',
+        split: 'dev',
+        covered: false,
+        evaluable_days: 0,
+        n_episodes: 0,
+        mean_excess_pp: null,
+        win_rate_pct: null,
+      },
+      {
+        cycle_key: 'QE_BULL_2009_2019',
+        label: '2009–2019 QE 长牛',
+        start_date: '2009-03-10',
+        end_date: '2019-12-31',
+        split: 'dev',
+        covered: true,
+        evaluable_days: 2500,
+        n_episodes: 8,
+        mean_excess_pp: 4.9,
+        win_rate_pct: 87.5,
+      },
+    ],
+  })
+  const richPublished: EventRecordModel = {
+    ...publishedEventV2,
+    protocol_version: 'v2.1',
+    report: makeReport({ events_version: 'v2.1', protocol_v2: richV2 }),
+    latest_trial: makeTrial({ events_version: 'v2.1', report: richV2 }),
+  }
+  const radarBody: EventsRadarResponse = {
+    events_version: 'v2.1',
+    as_of: '2026-11-05',
+    recent_window_days: 30,
+    oos_start: '2022-12-01',
+    chain_valid: true,
+    published_active: [
+      {
+        event_id: 2,
+        key: 'VIX_HIGH',
+        version: 2,
+        name: '波动率高位均值回归',
+        category: 'volatility_tail',
+        hypothesis_family: 'vol_mean_reversion',
+        target_symbol: 'SPX',
+        direction: 'better',
+        primary_horizon: 63,
+        protocol_version: 'v2.1',
+        status: 'triggered',
+        triggered_today: true,
+        recently_active: true,
+        current_episode_start: '2026-11-03',
+        last_triggered_date: '2026-11-05',
+        active_trading_days: 3,
+        days_since_activation: 2,
+        prompt: '波动率进入过去一年 85% 以上高位区间',
+        data_as_of: '2026-11-05',
+        lagging_readings: [],
+        historical_impact: [
+          {
+            horizon_days: 21,
+            n_episodes: 12,
+            win_rate_pct: 75,
+            median_return_pct: 3.8,
+            mean_return_pct: 4.0,
+            unconditional_median_return_pct: 1.1,
+            excess_median_return_pp: 2.7,
+            median_drawdown_pct: -2.1,
+            max_drawdown_pct: -6.5,
+            median_runup_pct: 5.5,
+            max_runup_pct: 11.2,
+            payoff_ratio: 1.9,
+            profit_factor: 3.4,
+          },
+        ],
+        recent_analogs: [],
+      },
+    ],
+    published_all: [
+      {
+        event_id: 2,
+        key: 'VIX_HIGH',
+        version: 2,
+        name: '波动率高位均值回归',
+        category: 'volatility_tail',
+        hypothesis_family: 'vol_mean_reversion',
+        target_symbol: 'SPX',
+        direction: 'better',
+        primary_horizon: 63,
+        protocol_version: 'v2.1',
+        status: 'triggered',
+        triggered_today: true,
+        recently_active: true,
+        current_episode_start: '2026-11-03',
+        last_triggered_date: '2026-11-05',
+        active_trading_days: 3,
+        days_since_activation: 2,
+        prompt: '波动率进入过去一年 85% 以上高位区间',
+        data_as_of: '2026-11-05',
+        lagging_readings: [],
+        historical_impact: [],
+        recent_analogs: [],
+      },
+    ],
+    watch_pool: [
+      {
+        event_id: 3,
+        key: 'CREDIT_SHOCK',
+        version: 1,
+        name: '信用利差聚集冲击',
+        category: 'credit_liquidity',
+        hypothesis_family: null,
+        target_symbol: 'SPX',
+        direction: 'worse',
+        primary_horizon: 63,
+        status: 'backtested',
+        latest_verdict: 'fail_dev',
+        promotable_trial_id: null,
+        triggered_today: false,
+        triggered_last_30d: true,
+        recent_trigger_date: '2026-10-29',
+      },
+    ],
+    confluence: {
+      as_of: '2026-11-05',
+      window_days: 5,
+      benchmark_symbol: 'SPX',
+      oos_start: '2022-12-01',
+      conflicting: false,
+      live_risk_warning: {
+        direction: 'worse',
+        active_event_count: 0,
+        orthogonal_pillar_count: 0,
+        resonance_active: false,
+        hits: [],
+      },
+      live_opportunity: {
+        direction: 'better',
+        active_event_count: 2,
+        orthogonal_pillar_count: 2,
+        resonance_active: true,
+        hits: [
+          {
+            event_id: 2,
+            key: 'VIX_HIGH',
+            name: '波动率高位均值回归',
+            category: 'volatility_tail',
+            hypothesis_family: 'vol_mean_reversion',
+            direction: 'better',
+            reading_roots: ['VOL_VIX'],
+            trigger_date: '2026-11-05',
+            is_orthogonal_pillar: true,
+          },
+        ],
+      },
+      history_risk_warning: { direction: 'worse', dev: [], oos: [] },
+      history_opportunity: { direction: 'better', dev: [], oos: [] },
+    },
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') {
+        return json({
+          events_version: 'v2.1',
+          catalog: sampleCatalog,
+          events: [richPublished, failedLowEpEvent],
+        })
+      }
+      if (url.pathname === '/api/events/radar') return json(radarBody)
+      if (url.pathname === '/api/events/trials') return json(emptyTrialsPayload)
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderEvents('/events')
+
+  // Dual-Layer Active Radar + Orthogonal Confluence + Greyed Watch Pool
+  const radar = await screen.findByRole('region', { name: '生效事件雷达' })
+  expect(radar).toHaveTextContent('2026-11-03')
+  expect(radar).toHaveTextContent('机会窗口支柱 2 · 共振激活')
+  expect(radar).toHaveTextContent('研究观察池（未挂出 · 共 1 项）')
+  expect(radar).toHaveTextContent('2026-10-29')
+
+  // Prominent Event Definition Card visible immediately on Scorecard tab
+  const defCard = await screen.findByRole('region', { name: '事件规则定义摘要' })
+  expect(defCard).toHaveTextContent('触发规则定义（全部 AND 同时成立）')
+  expect(defCard).toHaveTextContent('VIX')
+
+  // DSR, Bootstrap 95% CI, WFE, and Disjoint Cycle Breakdown
+  const diagStrip = screen.getByLabelText('反过拟合诊断指标')
+  expect(diagStrip).toHaveTextContent('94.2%')
+  expect(diagStrip).toHaveTextContent('下界 > 0')
+  expect(diagStrip).toHaveTextContent('Dev 68%')
+  expect(diagStrip).toHaveTextContent('OOS 72%')
+
+  const cycleBox = screen.getByLabelText('历史大周期拆分')
+  expect(cycleBox).toHaveTextContent('1990s 扩张期')
+  expect(cycleBox).toHaveTextContent('未覆盖')
+  expect(cycleBox).toHaveTextContent('2009–2019 QE 长牛')
+  expect(cycleBox).toHaveTextContent('已覆盖 (2500日)')
+
+  // 6-Category Filter Chips in sidebar
+  const catGroup = screen.getByRole('group', { name: '事件分类筛选' })
+  await userEvent.click(within(catGroup).getByRole('button', { name: /信用流动/ }))
+  const list = screen.getByRole('complementary', { name: '事件列表' })
+  expect(list).toHaveTextContent('CREDIT_SHOCK')
+  expect(list).not.toHaveTextContent('VIX_HIGH')
 })

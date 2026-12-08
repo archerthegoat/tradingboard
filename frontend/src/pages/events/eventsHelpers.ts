@@ -172,6 +172,66 @@ export const EVENT_STATUS_META: Record<
   },
 }
 
+export type EventCategory =
+  | 'macro_valuation'
+  | 'volatility_tail'
+  | 'credit_liquidity'
+  | 'sector_fundamental'
+  | 'breadth_rotation'
+  | 'custom'
+
+export const EVENT_CATEGORY_META: Record<
+  EventCategory,
+  { label: string; shortLabel: string; chip: string }
+> = {
+  macro_valuation: {
+    label: '宏观估值与利率',
+    shortLabel: '宏观估值',
+    chip: 'border-indigo-200 bg-indigo-50 text-indigo-900',
+  },
+  volatility_tail: {
+    label: '波动率与尾部风险',
+    shortLabel: '波动尾部',
+    chip: 'border-amber-200 bg-amber-50 text-amber-900',
+  },
+  credit_liquidity: {
+    label: '信用与流动性',
+    shortLabel: '信用流动',
+    chip: 'border-rose-200 bg-rose-50 text-rose-900',
+  },
+  sector_fundamental: {
+    label: '板块基本面',
+    shortLabel: '板块基本面',
+    chip: 'border-teal-200 bg-teal-50 text-teal-900',
+  },
+  breadth_rotation: {
+    label: '市场广度与轮动',
+    shortLabel: '广度轮动',
+    chip: 'border-sky-200 bg-sky-50 text-sky-900',
+  },
+  custom: {
+    label: '自定义事件',
+    shortLabel: '自定义',
+    chip: 'border-neutral-200 bg-neutral-100 text-neutral-700',
+  },
+}
+
+export const EVENT_CATEGORY_OPTIONS: ReadonlyArray<{ value: EventCategory; label: string }> = [
+  { value: 'macro_valuation', label: EVENT_CATEGORY_META.macro_valuation.label },
+  { value: 'volatility_tail', label: EVENT_CATEGORY_META.volatility_tail.label },
+  { value: 'credit_liquidity', label: EVENT_CATEGORY_META.credit_liquidity.label },
+  { value: 'sector_fundamental', label: EVENT_CATEGORY_META.sector_fundamental.label },
+  { value: 'breadth_rotation', label: EVENT_CATEGORY_META.breadth_rotation.label },
+  { value: 'custom', label: EVENT_CATEGORY_META.custom.label },
+]
+
+export function normalizeEventCategory(raw: unknown): EventCategory {
+  if (typeof raw === 'string' && raw in EVENT_CATEGORY_META) {
+    return raw as EventCategory
+  }
+  return 'custom'
+}
+
 export type ParsedBucketStats = {
   sample_count: number
   win_rate_pct: number | null
@@ -179,6 +239,10 @@ export type ParsedBucketStats = {
   mean_return_pct: number | null
   median_drawdown_pct: number | null
   max_drawdown_pct: number | null
+  median_runup_pct: number | null
+  max_runup_pct: number | null
+  payoff_ratio: number | null
+  profit_factor: number | null
 }
 
 export type ParsedHorizonComparison = {
@@ -292,6 +356,39 @@ export type ParsedValidationV2Report = {
   dev_pass: boolean | null
   fdr_pass: boolean | null
   oos_pass: boolean | null
+  dsr: {
+    dsr: number | null
+    sr_episode: number | null
+    sr_star: number | null
+    skewness: number | null
+    kurtosis: number | null
+    n_trials: number
+    k_episodes: number
+    valid: boolean
+    reason: string | null
+  } | null
+  bootstrap_ci: {
+    mean_pp: number
+    ci_low_pp: number
+    ci_high_pp: number
+    n_boot: number
+    k_episodes: number
+    excludes_zero: boolean
+  } | null
+  wfe_dev: number | null
+  wfe_oos: number | null
+  cycle_breakdown: Array<{
+    cycle_key: string
+    label: string
+    start_date: string
+    end_date: string | null
+    split: 'dev' | 'oos'
+    covered: boolean
+    evaluable_days: number
+    n_episodes: number
+    mean_excess_pp: number | null
+    win_rate_pct: number | null
+  }>
   failure_reasons: string[]
 }
 
@@ -299,6 +396,8 @@ export type ParsedBacktestReport = {
   events_version: string
   event_key: string
   name: string
+  category: EventCategory
+  target_symbol: string
   rationale: string
   date_start: string | null
   date_end: string | null
@@ -368,6 +467,10 @@ function parseBucket(raw: unknown): ParsedBucketStats {
     mean_return_pct: asFiniteNumber(obj?.mean_return_pct),
     median_drawdown_pct: asFiniteNumber(obj?.median_drawdown_pct),
     max_drawdown_pct: asFiniteNumber(obj?.max_drawdown_pct),
+    median_runup_pct: asFiniteNumber(obj?.median_runup_pct),
+    max_runup_pct: asFiniteNumber(obj?.max_runup_pct),
+    payoff_ratio: asFiniteNumber(obj?.payoff_ratio),
+    profit_factor: asFiniteNumber(obj?.profit_factor),
   }
 }
 
@@ -509,6 +612,56 @@ export function parseValidationV2Report(
     dev_pass: typeof obj.dev_pass === 'boolean' ? obj.dev_pass : null,
     fdr_pass: typeof obj.fdr_pass === 'boolean' ? obj.fdr_pass : null,
     oos_pass: typeof obj.oos_pass === 'boolean' ? obj.oos_pass : null,
+    dsr: (() => {
+      const d = asRecord(obj.dsr)
+      if (!d) return null
+      return {
+        dsr: asFiniteNumber(d.dsr),
+        sr_episode: asFiniteNumber(d.sr_episode),
+        sr_star: asFiniteNumber(d.sr_star),
+        skewness: asFiniteNumber(d.skewness),
+        kurtosis: asFiniteNumber(d.kurtosis),
+        n_trials: asInt(d.n_trials) ?? 1,
+        k_episodes: asInt(d.k_episodes) ?? 0,
+        valid: d.valid === true,
+        reason: typeof d.reason === 'string' ? d.reason : null,
+      }
+    })(),
+    bootstrap_ci: (() => {
+      const b = asRecord(obj.bootstrap_ci)
+      if (!b) return null
+      const mean_pp = asFiniteNumber(b.mean_pp)
+      const ci_low_pp = asFiniteNumber(b.ci_low_pp)
+      const ci_high_pp = asFiniteNumber(b.ci_high_pp)
+      if (mean_pp == null || ci_low_pp == null || ci_high_pp == null) return null
+      return {
+        mean_pp,
+        ci_low_pp,
+        ci_high_pp,
+        n_boot: asInt(b.n_boot) ?? 1000,
+        k_episodes: asInt(b.k_episodes) ?? 0,
+        excludes_zero: b.excludes_zero === true,
+      }
+    })(),
+    wfe_dev: asFiniteNumber(obj.wfe_dev),
+    wfe_oos: asFiniteNumber(obj.wfe_oos),
+    cycle_breakdown: Array.isArray(obj.cycle_breakdown)
+      ? obj.cycle_breakdown
+          .map((item) => asRecord(item))
+          .filter((c): c is Record<string, unknown> => c != null)
+          .map((c) => ({
+            cycle_key: asString(c.cycle_key),
+            label: asString(c.label),
+            start_date: asString(c.start_date),
+            end_date: typeof c.end_date === 'string' ? c.end_date : null,
+            split: (c.split === 'oos' ? 'oos' : 'dev') as 'dev' | 'oos',
+            covered: c.covered === true,
+            evaluable_days: asInt(c.evaluable_days) ?? 0,
+            n_episodes: asInt(c.n_episodes) ?? 0,
+            mean_excess_pp: asFiniteNumber(c.mean_excess_pp),
+            win_rate_pct: asFiniteNumber(c.win_rate_pct),
+          }))
+      : [],
     failure_reasons: asStringArray(obj.failure_reasons),
   }
 }
@@ -553,6 +706,8 @@ export function parseEventReport(raw: Record<string, unknown> | null | undefined
     events_version: asString(obj.events_version, 'v1.0'),
     event_key: asString(obj.event_key),
     name: asString(obj.name),
+    category: normalizeEventCategory(obj.category),
+    target_symbol: asString(obj.target_symbol, 'SPX') || 'SPX',
     rationale: asString(obj.rationale),
     date_start: typeof dateRange?.start === 'string' ? dateRange.start : null,
     date_end: typeof dateRange?.end === 'string' ? dateRange.end : null,
@@ -653,6 +808,7 @@ export function parseEventDefinition(
     control_condition_index,
     invalidation_conditions: asStringArray(obj.invalidation_conditions),
     target_symbol: asString(obj.target_symbol, 'SPX') || 'SPX',
+    category: typeof obj.category === 'string' ? normalizeEventCategory(obj.category) : null,
   }
 }
 

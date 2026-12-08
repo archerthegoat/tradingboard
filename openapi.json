@@ -1505,10 +1505,29 @@
         }
       }
     },
+    "/api/events/radar": {
+      "get": {
+        "summary": "Get Events Radar Endpoint",
+        "description": "Dual-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached).",
+        "operationId": "getEventsRadar",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsRadarResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events/{event_id}/timeline": {
       "get": {
         "summary": "Get Event Timeline Endpoint",
-        "description": "Target-symbol historical price series, clustered trigger markers & 21/63d episode ledger.\n\nEnforces strict anti-OOS-oracle protection: unpublished / non-promotable events are\ntruncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.",
+        "description": "Target-symbol historical price series, clustered trigger markers & 21/63/126/252d ledger.\n\nCached via `memo.cached_response` per database generation with ETag/304 support.\nEnforces strict anti-OOS-oracle protection: unpublished / non-promotable events are\ntruncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.",
         "operationId": "getEventTimeline",
         "parameters": [
           {
@@ -2515,6 +2534,334 @@
           "since"
         ],
         "title": "Conclusion"
+      },
+      "ConfluenceHorizonStatsModel": {
+        "properties": {
+          "horizon_days": {
+            "type": "integer",
+            "title": "Horizon Days"
+          },
+          "single_episodes": {
+            "type": "integer",
+            "title": "Single Episodes"
+          },
+          "single_median_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Single Median Return Pct"
+          },
+          "single_win_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Single Win Rate Pct"
+          },
+          "single_max_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Single Max Drawdown Pct"
+          },
+          "single_max_runup_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Single Max Runup Pct"
+          },
+          "single_descriptive_only": {
+            "type": "boolean",
+            "title": "Single Descriptive Only"
+          },
+          "multi_episodes": {
+            "type": "integer",
+            "title": "Multi Episodes"
+          },
+          "multi_median_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multi Median Return Pct"
+          },
+          "multi_win_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multi Win Rate Pct"
+          },
+          "multi_max_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multi Max Drawdown Pct"
+          },
+          "multi_max_runup_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multi Max Runup Pct"
+          },
+          "multi_descriptive_only": {
+            "type": "boolean",
+            "title": "Multi Descriptive Only"
+          },
+          "spread_median_return_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread Median Return Pp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "horizon_days",
+          "single_episodes",
+          "single_descriptive_only",
+          "multi_episodes",
+          "multi_descriptive_only"
+        ],
+        "title": "ConfluenceHorizonStatsModel"
+      },
+      "ConfluenceLivePolarityModel": {
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "better",
+              "worse"
+            ],
+            "title": "Direction"
+          },
+          "active_event_count": {
+            "type": "integer",
+            "title": "Active Event Count"
+          },
+          "orthogonal_pillar_count": {
+            "type": "integer",
+            "title": "Orthogonal Pillar Count"
+          },
+          "resonance_active": {
+            "type": "boolean",
+            "title": "Resonance Active"
+          },
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/ConfluencePillarHitModel"
+            },
+            "type": "array",
+            "title": "Hits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "direction",
+          "active_event_count",
+          "orthogonal_pillar_count",
+          "resonance_active",
+          "hits"
+        ],
+        "title": "ConfluenceLivePolarityModel"
+      },
+      "ConfluencePillarHitModel": {
+        "properties": {
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "macro_valuation",
+              "volatility_tail",
+              "credit_liquidity",
+              "sector_fundamental",
+              "breadth_rotation",
+              "custom"
+            ],
+            "title": "Category"
+          },
+          "hypothesis_family": {
+            "type": "string",
+            "title": "Hypothesis Family"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "better",
+              "worse"
+            ],
+            "title": "Direction"
+          },
+          "reading_roots": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reading Roots"
+          },
+          "trigger_date": {
+            "type": "string",
+            "title": "Trigger Date"
+          },
+          "is_orthogonal_pillar": {
+            "type": "boolean",
+            "title": "Is Orthogonal Pillar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "key",
+          "name",
+          "category",
+          "hypothesis_family",
+          "direction",
+          "reading_roots",
+          "trigger_date",
+          "is_orthogonal_pillar"
+        ],
+        "title": "ConfluencePillarHitModel"
+      },
+      "ConfluencePolarityHistoryModel": {
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "better",
+              "worse"
+            ],
+            "title": "Direction"
+          },
+          "dev": {
+            "items": {
+              "$ref": "#/components/schemas/ConfluenceHorizonStatsModel"
+            },
+            "type": "array",
+            "title": "Dev"
+          },
+          "oos": {
+            "items": {
+              "$ref": "#/components/schemas/ConfluenceHorizonStatsModel"
+            },
+            "type": "array",
+            "title": "Oos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "direction",
+          "dev",
+          "oos"
+        ],
+        "title": "ConfluencePolarityHistoryModel"
+      },
+      "ConfluenceReportModel": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "window_days": {
+            "type": "integer",
+            "title": "Window Days"
+          },
+          "benchmark_symbol": {
+            "type": "string",
+            "title": "Benchmark Symbol"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start"
+          },
+          "conflicting": {
+            "type": "boolean",
+            "title": "Conflicting"
+          },
+          "live_risk_warning": {
+            "$ref": "#/components/schemas/ConfluenceLivePolarityModel"
+          },
+          "live_opportunity": {
+            "$ref": "#/components/schemas/ConfluenceLivePolarityModel"
+          },
+          "history_risk_warning": {
+            "$ref": "#/components/schemas/ConfluencePolarityHistoryModel"
+          },
+          "history_opportunity": {
+            "$ref": "#/components/schemas/ConfluencePolarityHistoryModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "window_days",
+          "benchmark_symbol",
+          "oos_start",
+          "conflicting",
+          "live_risk_warning",
+          "live_opportunity",
+          "history_risk_warning",
+          "history_opportunity"
+        ],
+        "title": "ConfluenceReportModel"
       },
       "CotRow": {
         "properties": {
@@ -4213,6 +4560,25 @@
             "type": "string",
             "title": "Target Symbol",
             "default": "SPX"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "macro_valuation",
+                  "volatility_tail",
+                  "credit_liquidity",
+                  "sector_fundamental",
+                  "breadth_rotation",
+                  "custom"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
           }
         },
         "type": "object",
@@ -4295,6 +4661,83 @@
               }
             ],
             "title": "Drawdown 63D Pct"
+          },
+          "runup_63d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runup 63D Pct"
+          },
+          "return_126d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 126D Pct"
+          },
+          "drawdown_126d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown 126D Pct"
+          },
+          "runup_126d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runup 126D Pct"
+          },
+          "return_252d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 252D Pct"
+          },
+          "drawdown_252d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown 252D Pct"
+          },
+          "runup_252d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runup 252D Pct"
           },
           "split": {
             "type": "string",
@@ -4483,6 +4926,19 @@
             ],
             "title": "Status"
           },
+          "category": {
+            "type": "string",
+            "enum": [
+              "macro_valuation",
+              "volatility_tail",
+              "credit_liquidity",
+              "sector_fundamental",
+              "breadth_rotation",
+              "custom"
+            ],
+            "title": "Category",
+            "default": "custom"
+          },
           "definition": {
             "additionalProperties": true,
             "type": "object",
@@ -4627,6 +5083,19 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "macro_valuation",
+              "volatility_tail",
+              "credit_liquidity",
+              "sector_fundamental",
+              "breadth_rotation",
+              "custom"
+            ],
+            "title": "Category",
+            "default": "custom"
           },
           "target_symbol": {
             "type": "string",
@@ -5259,6 +5728,73 @@
           "events"
         ],
         "title": "EventsListResponse"
+      },
+      "EventsRadarResponse": {
+        "properties": {
+          "events_version": {
+            "type": "string",
+            "title": "Events Version"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "recent_window_days": {
+            "type": "integer",
+            "title": "Recent Window Days",
+            "default": 30
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start"
+          },
+          "chain_valid": {
+            "type": "boolean",
+            "title": "Chain Valid"
+          },
+          "published_active": {
+            "items": {
+              "$ref": "#/components/schemas/PublishedRadarEventItem"
+            },
+            "type": "array",
+            "title": "Published Active"
+          },
+          "published_all": {
+            "items": {
+              "$ref": "#/components/schemas/PublishedRadarEventItem"
+            },
+            "type": "array",
+            "title": "Published All"
+          },
+          "watch_pool": {
+            "items": {
+              "$ref": "#/components/schemas/WatchPoolRadarItem"
+            },
+            "type": "array",
+            "title": "Watch Pool"
+          },
+          "confluence": {
+            "$ref": "#/components/schemas/ConfluenceReportModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "events_version",
+          "oos_start",
+          "chain_valid",
+          "published_active",
+          "published_all",
+          "watch_pool",
+          "confluence"
+        ],
+        "title": "EventsRadarResponse"
       },
       "EvidenceItemModel": {
         "properties": {
@@ -8852,6 +9388,183 @@
         ],
         "title": "Positioning"
       },
+      "PublishedRadarEventItem": {
+        "properties": {
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "macro_valuation",
+              "volatility_tail",
+              "credit_liquidity",
+              "sector_fundamental",
+              "breadth_rotation",
+              "custom"
+            ],
+            "title": "Category"
+          },
+          "hypothesis_family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypothesis Family"
+          },
+          "target_symbol": {
+            "type": "string",
+            "title": "Target Symbol"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "better",
+              "worse"
+            ],
+            "title": "Direction"
+          },
+          "primary_horizon": {
+            "type": "integer",
+            "title": "Primary Horizon"
+          },
+          "protocol_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Version"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "triggered",
+              "not_triggered",
+              "data_incomplete"
+            ],
+            "title": "Status"
+          },
+          "triggered_today": {
+            "type": "boolean",
+            "title": "Triggered Today"
+          },
+          "recently_active": {
+            "type": "boolean",
+            "title": "Recently Active"
+          },
+          "current_episode_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Episode Start"
+          },
+          "last_triggered_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Triggered Date"
+          },
+          "active_trading_days": {
+            "type": "integer",
+            "title": "Active Trading Days",
+            "default": 0
+          },
+          "days_since_activation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Since Activation"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "lagging_readings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lagging Readings"
+          },
+          "historical_impact": {
+            "items": {
+              "$ref": "#/components/schemas/RadarHorizonImpact"
+            },
+            "type": "array",
+            "title": "Historical Impact"
+          },
+          "recent_analogs": {
+            "items": {
+              "$ref": "#/components/schemas/RadarHistoricalAnalog"
+            },
+            "type": "array",
+            "title": "Recent Analogs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "key",
+          "version",
+          "name",
+          "category",
+          "target_symbol",
+          "direction",
+          "primary_horizon",
+          "status",
+          "triggered_today",
+          "recently_active",
+          "prompt"
+        ],
+        "title": "PublishedRadarEventItem"
+      },
       "QuarterMarkModel": {
         "properties": {
           "date": {
@@ -9002,6 +9715,243 @@
           "ar_yoy_pct"
         ],
         "title": "QuarterQualityModel"
+      },
+      "RadarHistoricalAnalog": {
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "title": "End Date"
+          },
+          "active_days": {
+            "type": "integer",
+            "title": "Active Days"
+          },
+          "split": {
+            "type": "string",
+            "enum": [
+              "dev",
+              "oos"
+            ],
+            "title": "Split"
+          },
+          "return_21d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 21D Pct"
+          },
+          "return_63d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 63D Pct"
+          },
+          "return_126d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 126D Pct"
+          },
+          "return_252d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 252D Pct"
+          },
+          "drawdown_63d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown 63D Pct"
+          },
+          "runup_63d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runup 63D Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_date",
+          "end_date",
+          "active_days",
+          "split"
+        ],
+        "title": "RadarHistoricalAnalog"
+      },
+      "RadarHorizonImpact": {
+        "properties": {
+          "horizon_days": {
+            "type": "integer",
+            "title": "Horizon Days"
+          },
+          "n_episodes": {
+            "type": "integer",
+            "title": "N Episodes"
+          },
+          "win_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate Pct"
+          },
+          "median_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Return Pct"
+          },
+          "mean_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Return Pct"
+          },
+          "unconditional_median_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unconditional Median Return Pct"
+          },
+          "excess_median_return_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Median Return Pp"
+          },
+          "median_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Drawdown Pct"
+          },
+          "max_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Pct"
+          },
+          "median_runup_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Runup Pct"
+          },
+          "max_runup_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Runup Pct"
+          },
+          "payoff_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoff Ratio"
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "horizon_days",
+          "n_episodes"
+        ],
+        "title": "RadarHorizonImpact"
       },
       "RefreshItem": {
         "properties": {
@@ -12899,6 +13849,132 @@
           "etf_flow_proxy"
         ],
         "title": "VolatilityScreen"
+      },
+      "WatchPoolRadarItem": {
+        "properties": {
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "macro_valuation",
+              "volatility_tail",
+              "credit_liquidity",
+              "sector_fundamental",
+              "breadth_rotation",
+              "custom"
+            ],
+            "title": "Category"
+          },
+          "hypothesis_family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypothesis Family"
+          },
+          "target_symbol": {
+            "type": "string",
+            "title": "Target Symbol"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "better",
+              "worse"
+            ],
+            "title": "Direction"
+          },
+          "primary_horizon": {
+            "type": "integer",
+            "title": "Primary Horizon"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "backtested",
+              "published",
+              "unpublished"
+            ],
+            "title": "Status"
+          },
+          "latest_verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Verdict"
+          },
+          "promotable_trial_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promotable Trial Id"
+          },
+          "triggered_today": {
+            "type": "boolean",
+            "title": "Triggered Today"
+          },
+          "triggered_last_30d": {
+            "type": "boolean",
+            "title": "Triggered Last 30D"
+          },
+          "recent_trigger_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recent Trigger Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "key",
+          "version",
+          "name",
+          "category",
+          "target_symbol",
+          "direction",
+          "primary_horizon",
+          "status",
+          "triggered_today",
+          "triggered_last_30d"
+        ],
+        "title": "WatchPoolRadarItem",
+        "description": "Read-only watch pool item: near-30d trigger awareness ONLY, ZERO 2023+ OOS leakage."
       },
       "Watchlist": {
         "properties": {

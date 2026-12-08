@@ -12,7 +12,11 @@ Implements:
   fallback for sparse calendars and deterministic adaptive extension `5,000 -> 20,000`)
 - Merged 3-fold purged chronological walk-forward / sub-period validation
 - Leave-one-episode-out & 40% contribution cap
-- Leave-one-crisis-out over fixed calendar windows (`GFC_2008`, `COVID_2020`, `RATE_SHOCK_2022`)
+- Leave-one-crisis-out over fixed calendar windows (`DOTCOM_2000`, `GFC_2008`,
+  `COVID_2020`, `RATE_SHOCK_2022`)
+- Diagnostic Deflated Sharpe Ratio (DSR on non-overlapping Dev episodes), deterministic
+  Bootstrap 95% CI, Walk-Forward Efficiency (`wfe_dev` / unsealed `wfe_oos`), and disjoint
+  Macro Cycle Breakdown
 - Two-level Simes (within family) + Benjamini-Hochberg FDR (across families, `q <= 0.10`)
 - Sealed Final OOS directional evaluation using strictly Dev-fitted baselines
 """
@@ -75,6 +79,25 @@ CRISIS_WINDOWS: tuple[tuple[str, str, str], ...] = (
     ("COVID_2020", "2020-02-19", "2020-04-30"),
     ("RATE_SHOCK_2022", "2022-01-03", "2022-10-12"),
 )
+
+# Disjoint macro cycle buckets aligned with CRISIS_WINDOWS and FINAL_OOS_START (Dev only).
+MACRO_CYCLE_BUCKETS: tuple[tuple[str, str, str, str], ...] = (
+    ("EXPANSION_1990S", "1990s 扩张期", "1990-01-01", "1999-12-31"),
+    ("DOTCOM_2000_2002", "2000–2002 互联网泡沫", "2000-01-01", "2002-12-31"),
+    ("HOUSING_2003_2007", "2003–2007 信用扩张", "2003-01-01", "2007-10-08"),
+    ("GFC_2007_2009", "2008 全球金融危机", "2007-10-09", "2009-03-09"),
+    ("QE_BULL_2009_2019", "2009–2019 QE 长牛", "2009-03-10", "2019-12-31"),
+    ("COVID_RATE_2020_2022", "2020–2022 疫情与加息", "2020-01-01", "2022-11-30"),
+)
+
+# Diagnostic anti-overfitting constants (DSR / Bootstrap CI / WFE).
+DSR_MIN_EPISODES = 8
+BOOTSTRAP_MIN_EPISODES = 4
+BOOTSTRAP_DEFAULT_RESAMPLES = 1_000
+BOOTSTRAP_SEED_XOR = 0xB007574A
+WFE_DEV_MIN_STAT_PP = 0.5
+WFE_OOS_MIN_STAT_PP = 1.5
+EULER_MASCHERONI = 0.5772156649015329
 
 BaselineLevel = Literal["joint", "trend_only", "unconditional", "missing"]
 IncrementalStatus = Literal["ok", "insufficient"]
@@ -281,6 +304,49 @@ class SealedOosResult:
     onset_dates: tuple[str, ...]
     onset_excess_pp: tuple[float, ...]
     reason: str | None = None
+
+
+@dataclass(frozen=True)
+class DeflatedSharpeResult:
+    """Diagnostic Deflated Sharpe Ratio on non-overlapping independent Dev episodes."""
+
+    dsr: float | None
+    sr_episode: float | None
+    sr_star: float | None
+    skewness: float | None
+    kurtosis: float | None
+    n_trials: int
+    k_episodes: int
+    valid: bool
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class BootstrapCiResult:
+    """Deterministic nonparametric Bootstrap 95% CI on independent Dev episode excess."""
+
+    mean_pp: float
+    ci_low_pp: float
+    ci_high_pp: float
+    n_boot: int
+    k_episodes: int
+    excludes_zero: bool
+
+
+@dataclass(frozen=True)
+class CycleBucketResult:
+    """Disjoint macro cycle regime breakdown bucket (strictly Dev unless OOS unsealed)."""
+
+    cycle_key: str
+    label: str
+    start_date: str
+    end_date: str | None
+    split: Literal["dev", "oos"]
+    covered: bool
+    evaluable_days: int
+    n_episodes: int
+    mean_excess_pp: float | None
+    win_rate_pct: float | None
 
 
 def _normalize_canonical(obj: Any) -> Any:
@@ -1577,3 +1643,352 @@ def evaluate_sealed_oos(
         onset_excess_pp=tuple(round(v, 4) for v in onset_excess),
         reason=reason_str,
     )
+
+
+def compute_forward_runup(prices: Sequence[float], horizon: int) -> list[float | None]:
+    """Compute raw price forward `horizon`-day max run-up (MFE, `>= 0.0`) in O(N) time.
+
+    Aligned identically with `(max(prices[i : i + h + 1]) / prices[i] - 1.0) * 100.0`.
+    """
+    if horizon < 1:
+        raise ValueError("horizon must be >= 1")
+    else:
+        pass
+    n = len(prices)
+    out: list[float | None] = [None] * n
+    if n <= horizon:
+        return out
+    else:
+        pass
+
+    win_len = horizon + 1
+    dq: deque[int] = deque()
+    for right in range(n):
+        val = prices[right]
+        while dq and prices[dq[-1]] <= val:
+            dq.pop()
+        dq.append(right)
+        left = right - win_len + 1
+        while dq and dq[0] < left:
+            dq.popleft()
+        if left >= 0:
+            p0 = prices[left]
+            p_max = prices[dq[0]]
+            if p0 > 0.0 and math.isfinite(p0) and math.isfinite(p_max):
+                out[left] = max(0.0, (p_max / p0 - 1.0) * 100.0)
+            else:
+                pass
+        else:
+            pass
+    return out
+
+
+def norm_cdf(x: float) -> float:
+    """Standard normal CDF Phi(x) implemented via stdlib `math.erf`."""
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def norm_ppf(p: float) -> float:
+    """Standard normal quantile Phi^{-1}(p) via Acklam's rational approximation (<1.15e-9 error)."""
+    if not math.isfinite(p) or p <= 0.0 or p >= 1.0:
+        raise ValueError(f"norm_ppf requires p strictly in (0, 1), got {p}")
+    else:
+        pass
+
+    a1 = -3.969683028665376e01
+    a2 = 2.209460984245205e02
+    a3 = -2.759285104469687e02
+    a4 = 1.383577518672690e02
+    a5 = -3.066479806614716e01
+    a6 = 2.506628277459239e00
+
+    b1 = -5.447609879822406e01
+    b2 = 1.615858368580409e02
+    b3 = -1.556989798598866e02
+    b4 = 6.680131188771972e01
+    b5 = -1.328068155288572e01
+
+    c1 = -7.784894002430293e-03
+    c2 = -3.223964580411365e-01
+    c3 = -2.400758277161838e00
+    c4 = -2.549732539343734e00
+    c5 = 4.374664141464968e00
+    c6 = 2.938163982698783e00
+
+    d1 = 7.784695709041462e-03
+    d2 = 3.224671290700398e-01
+    d3 = 2.445134137142996e00
+    d4 = 3.754408661907416e00
+
+    p_low = 0.02425
+    p_high = 1.0 - p_low
+
+    if p < p_low:
+        q = math.sqrt(-2.0 * math.log(p))
+        return (((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) / (
+            (((d1 * q + d2) * q + d3) * q + d4) * q + 1.0
+        )
+    elif p <= p_high:
+        q = p - 0.5
+        r = q * q
+        return (
+            (((((a1 * r + a2) * r + a3) * r + a4) * r + a5) * r + a6)
+            * q
+            / (((((b1 * r + b2) * r + b3) * r + b4) * r + b5) * r + 1.0)
+        )
+    else:
+        q = math.sqrt(-2.0 * math.log(1.0 - p))
+        return -(((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) / (
+            (((d1 * q + d2) * q + d3) * q + d4) * q + 1.0
+        )
+
+
+def compute_deflated_sharpe_ratio(
+    onset_excess_pp: Sequence[float],
+    *,
+    n_trials: int,
+    empirical_sr_var: float | None = None,
+) -> DeflatedSharpeResult:
+    """Compute Bailey-Lopez de Prado Deflated Sharpe Ratio on `K` independent Dev episodes.
+
+    Never run on overlapping daily triggered returns (which artificially inflate sqrt(T)).
+    Uses the null Sharpe variance floor `1 / (K - 1)` when `n_trials < 10` or empirical variance
+    is unavailable/smaller, and guards small-`K` non-positive moment denominators.
+    Purely diagnostic: never overrides permutation p-value or hierarchical FDR gates.
+    """
+    k = len(onset_excess_pp)
+    n_eff = max(1, int(n_trials))
+    if k < DSR_MIN_EPISODES:
+        return DeflatedSharpeResult(
+            dsr=None,
+            sr_episode=None,
+            sr_star=None,
+            skewness=None,
+            kurtosis=None,
+            n_trials=n_eff,
+            k_episodes=k,
+            valid=False,
+            reason=f"独立轮次 K={k} < {DSR_MIN_EPISODES}，DSR 样本不足",
+        )
+    else:
+        pass
+
+    mean_x = sum(onset_excess_pp) / k
+    diffs = [x - mean_x for x in onset_excess_pp]
+    ss = sum(d * d for d in diffs)
+    var_sample = ss / (k - 1)
+    sd = math.sqrt(var_sample) if var_sample > 0.0 else 0.0
+    if sd <= 1e-12:
+        return DeflatedSharpeResult(
+            dsr=None,
+            sr_episode=None,
+            sr_star=None,
+            skewness=None,
+            kurtosis=None,
+            n_trials=n_eff,
+            k_episodes=k,
+            valid=False,
+            reason="Dev 独立轮次超额方差为零，无法计算 DSR",
+        )
+    else:
+        pass
+
+    sr = mean_x / sd
+    m2 = ss / k
+    m3 = sum(d * d * d for d in diffs) / k
+    m4 = sum(d * d * d * d for d in diffs) / k
+    g3 = m3 / (m2**1.5) if m2 > 0.0 else 0.0
+    kappa = m4 / (m2 * m2) if m2 > 0.0 else 3.0
+
+    denom = 1.0 - g3 * sr + ((kappa - 1.0) / 4.0) * (sr * sr)
+    if denom <= 1e-9 or not math.isfinite(denom):
+        return DeflatedSharpeResult(
+            dsr=None,
+            sr_episode=round(sr, 4),
+            sr_star=None,
+            skewness=round(g3, 4),
+            kurtosis=round(kappa, 4),
+            n_trials=n_eff,
+            k_episodes=k,
+            valid=False,
+            reason="高阶矩修正分母非正（小样本极端偏度），DSR 置空",
+        )
+    else:
+        pass
+
+    null_var = 1.0 / (k - 1)
+    if n_eff <= 1:
+        sr_star = 0.0
+    else:
+        if empirical_sr_var is not None and math.isfinite(empirical_sr_var) and n_eff >= 10:
+            var_sr = max(empirical_sr_var, null_var)
+        else:
+            var_sr = null_var
+        p1 = min(1.0 - 1e-12, max(1e-12, 1.0 - 1.0 / n_eff))
+        p2 = min(1.0 - 1e-12, max(1e-12, 1.0 - 1.0 / (n_eff * math.e)))
+        sr_star = math.sqrt(var_sr) * (
+            (1.0 - EULER_MASCHERONI) * norm_ppf(p1) + EULER_MASCHERONI * norm_ppf(p2)
+        )
+
+    z_score = (sr - sr_star) * math.sqrt(k - 1) / math.sqrt(denom)
+    dsr_val = norm_cdf(z_score)
+    return DeflatedSharpeResult(
+        dsr=round(dsr_val, 4),
+        sr_episode=round(sr, 4),
+        sr_star=round(sr_star, 4),
+        skewness=round(g3, 4),
+        kurtosis=round(kappa, 4),
+        n_trials=n_eff,
+        k_episodes=k,
+        valid=True,
+        reason=None,
+    )
+
+
+def compute_bootstrap_ci(
+    onset_excess_pp: Sequence[float],
+    *,
+    perm_seed: str,
+    n_boot: int = BOOTSTRAP_DEFAULT_RESAMPLES,
+) -> BootstrapCiResult | None:
+    """Compute deterministic nonparametric Bootstrap 95% CI on independent Dev episodes."""
+    k = len(onset_excess_pp)
+    if k < BOOTSTRAP_MIN_EPISODES or n_boot < 100:
+        return None
+    else:
+        pass
+
+    base_seed = int(perm_seed[:16], 16) ^ BOOTSTRAP_SEED_XOR
+    rng = random.Random(base_seed)
+    vals = [float(x) for x in onset_excess_pp]
+    means: list[float] = []
+    for _ in range(n_boot):
+        sample_sum = 0.0
+        for _ in range(k):
+            sample_sum += vals[rng.randrange(k)]
+        means.append(sample_sum / k)
+    means.sort()
+    lo_idx = max(0, min(n_boot - 1, int(0.025 * n_boot)))
+    hi_idx = max(0, min(n_boot - 1, int(0.975 * n_boot) - 1))
+    ci_low = means[lo_idx]
+    ci_high = means[hi_idx]
+    mean_obs = sum(vals) / k
+    return BootstrapCiResult(
+        mean_pp=round(mean_obs, 4),
+        ci_low_pp=round(ci_low, 4),
+        ci_high_pp=round(ci_high, 4),
+        n_boot=n_boot,
+        k_episodes=k,
+        excludes_zero=ci_low > 0.0,
+    )
+
+
+def compute_walk_forward_efficiency(
+    walk_forward: WalkForwardResult | None,
+    stat_obs: float | None,
+    oos: SealedOosResult | None,
+) -> tuple[float | None, float | None]:
+    """Compute `(wfe_dev, wfe_oos)` strictly preserving sealed OOS isolation.
+
+    - `wfe_dev`: `min(evaluable fold mean_excess_pp) / stat_obs` when `stat_obs >= 0.5 pp`.
+    - `wfe_oos`: `oos.mean_excess_pp / stat_obs` ONLY when OOS is unsealed, uncontaminated,
+      has `>= 2` episodes, and `stat_obs >= 1.5 pp`.
+    """
+    wfe_dev: float | None = None
+    if walk_forward is not None and stat_obs is not None and stat_obs >= WFE_DEV_MIN_STAT_PP:
+        fold_means = [
+            f.mean_excess_pp
+            for f in walk_forward.folds
+            if f.status != "na" and f.mean_excess_pp is not None
+        ]
+        if fold_means:
+            wfe_dev = round(min(fold_means) / stat_obs, 4)
+        else:
+            pass
+    else:
+        pass
+
+    wfe_oos: float | None = None
+    if (
+        oos is not None
+        and not oos.oos_contaminated
+        and oos.n_episodes >= MIN_OOS_EPISODES
+        and oos.mean_excess_pp is not None
+        and stat_obs is not None
+        and stat_obs >= WFE_OOS_MIN_STAT_PP
+    ):
+        wfe_oos = round(oos.mean_excess_pp / stat_obs, 4)
+    else:
+        pass
+    return wfe_dev, wfe_oos
+
+
+def evaluate_cycle_breakdown(
+    dev_dates: Sequence[str],
+    dev_evaluable_indices: Sequence[int],
+    dev_onsets: Sequence[int],
+    dev_onset_excess_map: Mapping[int, float],
+    *,
+    oos_result: SealedOosResult | None = None,
+) -> tuple[CycleBucketResult, ...]:
+    """Summarize Dev episode excess across disjoint historical macro cycles (+ unsealed OOS).
+
+    Explicitly marks `covered = False` when a cycle has zero evaluable days (e.g. pre-2010
+    cycles for 2010+ series) so callers never confuse missing history with zero triggers.
+    """
+    eval_dates = [dev_dates[i] for i in dev_evaluable_indices]
+    onset_pairs: list[tuple[str, float]] = [
+        (dev_dates[idx], dev_onset_excess_map[idx])
+        for idx in dev_onsets
+        if idx in dev_onset_excess_map
+    ]
+    buckets: list[CycleBucketResult] = []
+    for key, label, start_d, end_d in MACRO_CYCLE_BUCKETS:
+        eval_count = sum(1 for d in eval_dates if start_d <= d <= end_d)
+        covered = eval_count > 0
+        vals = [ex for d, ex in onset_pairs if start_d <= d <= end_d]
+        n_ep = len(vals)
+        if n_ep > 0:
+            mean_ex: float | None = round(sum(vals) / n_ep, 4)
+            win_pct: float | None = round(sum(1 for v in vals if v > 0.0) / n_ep * 100.0, 2)
+        else:
+            mean_ex = None
+            win_pct = None
+        buckets.append(
+            CycleBucketResult(
+                cycle_key=key,
+                label=label,
+                start_date=start_d,
+                end_date=end_d,
+                split="dev",
+                covered=covered,
+                evaluable_days=eval_count,
+                n_episodes=n_ep,
+                mean_excess_pp=mean_ex,
+                win_rate_pct=win_pct,
+            )
+        )
+
+    if oos_result is not None and not oos_result.oos_contaminated:
+        oos_n = oos_result.n_episodes
+        oos_mean = (
+            round(oos_result.mean_excess_pp, 4) if oos_result.mean_excess_pp is not None else None
+        )
+        oos_win = round(oos_result.win_rate * 100.0, 2) if oos_result.win_rate is not None else None
+        buckets.append(
+            CycleBucketResult(
+                cycle_key="SEALED_OOS_2023_PLUS",
+                label="2023+ 封存 OOS",
+                start_date=oos_result.oos_start,
+                end_date=oos_result.oos_end,
+                split="oos",
+                covered=oos_result.evaluable_days > 0,
+                evaluable_days=oos_result.evaluable_days,
+                n_episodes=oos_n,
+                mean_excess_pp=oos_mean,
+                win_rate_pct=oos_win,
+            )
+        )
+    else:
+        pass
+    return tuple(buckets)

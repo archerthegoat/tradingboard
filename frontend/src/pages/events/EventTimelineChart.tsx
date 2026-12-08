@@ -4,6 +4,7 @@ import {
   createSeriesMarkers,
   HistogramSeries,
   type IChartApi,
+  type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type SeriesMarker,
   type Time,
@@ -41,16 +42,20 @@ function retTone(val: number | null | undefined, direction: 'better' | 'worse'):
 export function EventTimelineChart({
   timeline,
   isPending,
+  isFetching,
   isError,
   errorMessage,
 }: {
   timeline: EventTimelineResponse | undefined
   isPending: boolean
+  isFetching?: boolean
   isError: boolean
   errorMessage?: string
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
+  const areaSeriesRef = useRef<ISeriesApi<'Area'> | null>(null)
+  const triggerBarsRef = useRef<ISeriesApi<'Histogram'> | null>(null)
   const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
 
   const [zoom, setZoom] = useState<ZoomRange>('all')
@@ -59,6 +64,14 @@ export function EventTimelineChart({
 
   const points = timeline?.price_series ?? EMPTY_POINTS
   const episodes = timeline?.episodes ?? EMPTY_EPISODES
+  const hasCanvas = !isPending && !isError && Boolean(timeline) && points.length > 0
+  const eventId = timeline?.event_id ?? null
+
+  // Reset focused episode & expanded toggle when switching to a different event
+  useEffect(() => {
+    setFocusedEpisode(null)
+    setShowAllEpisodes(false)
+  }, [eventId])
 
   // Newest episode first for quick visual inspection of recent behavior.
   const sortedEpisodes = useMemo(
@@ -87,11 +100,11 @@ export function EventTimelineChart({
     return idx >= 0 ? idx : null
   }, [points, timeline])
 
-  // Build Lightweight Charts target price curve once per timeline payload (no teardown on focus click)
+  // Mount Lightweight Charts ONCE per canvas lifecycle (no teardown/remount on event switch!)
   useEffect(() => {
+    if (!hasCanvas) return
     const el = containerRef.current
-    if (!el || !timeline || points.length === 0) return
-    if (typeof ResizeObserver === 'undefined') return
+    if (!el || typeof ResizeObserver === 'undefined') return
 
     let chart: IChartApi
     try {
@@ -119,9 +132,6 @@ export function EventTimelineChart({
       lastValueVisible: true,
     })
 
-    area.setData(points.map((pt) => ({ time: pt.date as Time, value: pt.close })))
-
-    // Highlight every triggered session subtly along the bottom edge
     const triggerBars = chart.addSeries(HistogramSeries, {
       priceScaleId: 'trigger-band',
       priceLineVisible: false,
@@ -132,6 +142,29 @@ export function EventTimelineChart({
       scaleMargins: { top: 0.88, bottom: 0 },
       visible: false,
     })
+
+    chartRef.current = chart
+    areaSeriesRef.current = area
+    triggerBarsRef.current = triggerBars
+    markersPluginRef.current = createSeriesMarkers(area, [])
+
+    return () => {
+      markersPluginRef.current = null
+      triggerBarsRef.current = null
+      areaSeriesRef.current = null
+      chartRef.current = null
+      chart.remove()
+    }
+  }, [hasCanvas])
+
+  // Update target price curve & trigger band IN PLACE without recreating canvas
+  useEffect(() => {
+    const area = areaSeriesRef.current
+    const triggerBars = triggerBarsRef.current
+    if (!area || !triggerBars || !timeline || points.length === 0) return
+
+    area.setData(points.map((pt) => ({ time: pt.date as Time, value: pt.close })))
+
     const bandData = points
       .filter((pt) => pt.triggered)
       .map((pt) => ({
@@ -142,19 +175,8 @@ export function EventTimelineChart({
             ? 'rgba(5, 150, 105, 0.35)'
             : 'rgba(37, 99, 235, 0.25)',
       }))
-    if (bandData.length > 0) {
-      triggerBars.setData(bandData)
-    }
-
-    markersPluginRef.current = createSeriesMarkers(area, [])
-    chart.timeScale().fitContent()
-    chartRef.current = chart
-    return () => {
-      markersPluginRef.current = null
-      chartRef.current = null
-      chart.remove()
-    }
-  }, [points, timeline])
+    triggerBars.setData(bandData)
+  }, [hasCanvas, points, timeline])
 
   // Update episode onset markers in place without tearing down the chart
   useEffect(() => {
@@ -295,6 +317,11 @@ export function EventTimelineChart({
           </span>
         </div>
         <div className="flex items-center gap-2">
+          {isFetching && !isPending && (
+            <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              更新中…
+            </span>
+          )}
           {focusedEpisode != null && (
             <button
               type="button"
@@ -367,7 +394,7 @@ export function EventTimelineChart({
       <div aria-label="历次触发明细" className="overflow-x-auto rounded-md border">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
           <span className="font-medium text-foreground">
-            历次触发 21 / 63 日真实收益与最大回撤（最新在前）
+            历次触发 21 / 63 / 126 / 252 日真实收益与回撤（最新在前）
           </span>
           <span className="text-[11px] text-muted-foreground tabular-nums">
             {filled63.length > 0
@@ -395,6 +422,8 @@ export function EventTimelineChart({
                   <th className="px-2 py-1.5 text-right font-normal">入场价</th>
                   <th className="px-2 py-1.5 text-right font-normal">21日收益 · 回撤</th>
                   <th className="px-2 py-1.5 text-right font-normal">63日收益 · 回撤</th>
+                  <th className="px-2 py-1.5 text-right font-normal">126日收益 · 回撤</th>
+                  <th className="px-2 py-1.5 text-right font-normal">252日收益 · 回撤</th>
                   <th className="px-3 py-1.5 text-right font-normal">触发天数</th>
                 </tr>
               </thead>
@@ -416,7 +445,7 @@ export function EventTimelineChart({
                           <span>#{ep.episode_index}</span>
                         </span>
                       </td>
-                      <td className="px-2 py-1.5 font-mono text-foreground">
+                      <td className="px-2 py-1.5 font-mono text-foreground whitespace-nowrap">
                         <span>{ep.start_date}</span>
                         {ep.end_date !== ep.start_date && (
                           <span className="ml-1 text-[10px] text-muted-foreground">~ {ep.end_date.slice(5)}</span>
@@ -435,7 +464,7 @@ export function EventTimelineChart({
                         </span>
                       </td>
                       <td className="px-2 py-1.5 text-right text-foreground">{ep.entry_close.toFixed(2)}</td>
-                      <td className="px-2 py-1.5 text-right">
+                      <td className="px-2 py-1.5 text-right whitespace-nowrap">
                         {ep.return_21d_pct != null ? (
                           <span>
                             <span className={retTone(ep.return_21d_pct, timeline.direction)}>
@@ -448,7 +477,7 @@ export function EventTimelineChart({
                           <span className="text-[11px] text-muted-foreground">窗口未满</span>
                         )}
                       </td>
-                      <td className="px-2 py-1.5 text-right">
+                      <td className="px-2 py-1.5 text-right whitespace-nowrap" title={ep.runup_63d_pct != null ? `63日最大浮盈 MFE: ${fmtSignedPct(ep.runup_63d_pct)}` : undefined}>
                         {ep.return_63d_pct != null ? (
                           <span>
                             <span className={retTone(ep.return_63d_pct, timeline.direction)}>
@@ -461,7 +490,35 @@ export function EventTimelineChart({
                           <span className="text-[11px] text-muted-foreground">窗口未满</span>
                         )}
                       </td>
-                      <td className="px-3 py-1.5 text-right text-muted-foreground">{ep.active_days} 天</td>
+                      <td className="px-2 py-1.5 text-right whitespace-nowrap" title={ep.runup_126d_pct != null ? `126日最大浮盈 MFE: ${fmtSignedPct(ep.runup_126d_pct)}` : undefined}>
+                        {ep.return_126d_pct != null ? (
+                          <span>
+                            <span className={retTone(ep.return_126d_pct, timeline.direction)}>
+                              {fmtSignedPct(ep.return_126d_pct)}
+                            </span>
+                            <span className="mx-1 text-neutral-300">·</span>
+                            <span className="text-muted-foreground">{fmtSignedPct(ep.drawdown_126d_pct)}</span>
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">窗口未满</span>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 text-right whitespace-nowrap" title={ep.runup_252d_pct != null ? `252日最大浮盈 MFE: ${fmtSignedPct(ep.runup_252d_pct)}` : undefined}>
+                        {ep.return_252d_pct != null ? (
+                          <span>
+                            <span className={retTone(ep.return_252d_pct, timeline.direction)}>
+                              {fmtSignedPct(ep.return_252d_pct)}
+                            </span>
+                            <span className="mx-1 text-neutral-300">·</span>
+                            <span className="text-muted-foreground">{fmtSignedPct(ep.drawdown_252d_pct)}</span>
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">窗口未满</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-1.5 text-right text-muted-foreground whitespace-nowrap">
+                        {ep.active_days} 天
+                      </td>
                     </tr>
                   )
                 })}

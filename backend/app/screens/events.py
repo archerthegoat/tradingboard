@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.data import fred as fred_data
@@ -182,6 +182,7 @@ class EventCreateRequest(BaseModel):
     control_condition_index: int | None = None
     invalidation_conditions: list[str] = Field(default_factory=list)
     target_symbol: str = ev.DEFAULT_TARGET_SYMBOL
+    category: ev.EventCategory | None = None
 
 
 class EventTrialModel(BaseModel):
@@ -249,6 +250,7 @@ class EventRecordModel(BaseModel):
     key: str
     version: int
     status: EventStatus
+    category: ev.EventCategory = "custom"
     definition: dict[str, Any]
     report: dict[str, Any] | None
     updated_at: str
@@ -309,6 +311,13 @@ class EventEpisodeRecord(BaseModel):
     drawdown_21d_pct: float | None = None
     return_63d_pct: float | None = None
     drawdown_63d_pct: float | None = None
+    runup_63d_pct: float | None = None
+    return_126d_pct: float | None = None
+    drawdown_126d_pct: float | None = None
+    runup_126d_pct: float | None = None
+    return_252d_pct: float | None = None
+    drawdown_252d_pct: float | None = None
+    runup_252d_pct: float | None = None
     split: Literal["dev", "oos"]
 
 
@@ -317,6 +326,7 @@ class EventTimelineResponse(BaseModel):
     key: str
     version: int
     name: str
+    category: ev.EventCategory = "custom"
     target_symbol: str
     primary_horizon: int
     direction: ev.GateDirection
@@ -328,6 +338,147 @@ class EventTimelineResponse(BaseModel):
     triggered_days: int
     price_series: list[EventTimelinePoint]
     episodes: list[EventEpisodeRecord]
+
+
+class RadarHorizonImpact(BaseModel):
+    horizon_days: int
+    n_episodes: int
+    win_rate_pct: float | None = None
+    median_return_pct: float | None = None
+    mean_return_pct: float | None = None
+    unconditional_median_return_pct: float | None = None
+    excess_median_return_pp: float | None = None
+    median_drawdown_pct: float | None = None
+    max_drawdown_pct: float | None = None
+    median_runup_pct: float | None = None
+    max_runup_pct: float | None = None
+    payoff_ratio: float | None = None
+    profit_factor: float | None = None
+
+
+class RadarHistoricalAnalog(BaseModel):
+    start_date: str
+    end_date: str
+    active_days: int
+    split: Literal["dev", "oos"]
+    return_21d_pct: float | None = None
+    return_63d_pct: float | None = None
+    return_126d_pct: float | None = None
+    return_252d_pct: float | None = None
+    drawdown_63d_pct: float | None = None
+    runup_63d_pct: float | None = None
+
+
+class PublishedRadarEventItem(BaseModel):
+    event_id: int
+    key: str
+    version: int
+    name: str
+    category: ev.EventCategory
+    hypothesis_family: str | None = None
+    target_symbol: str
+    direction: ev.GateDirection
+    primary_horizon: int
+    protocol_version: str | None = None
+    status: ev.LiveStatus
+    triggered_today: bool
+    recently_active: bool
+    current_episode_start: str | None = None
+    last_triggered_date: str | None = None
+    active_trading_days: int = 0
+    days_since_activation: int | None = None
+    prompt: str
+    data_as_of: str | None = None
+    lagging_readings: list[str] = Field(default_factory=list)
+    historical_impact: list[RadarHorizonImpact] = Field(default_factory=list)
+    recent_analogs: list[RadarHistoricalAnalog] = Field(default_factory=list)
+
+
+class WatchPoolRadarItem(BaseModel):
+    """Read-only watch pool item: near-30d trigger awareness ONLY, ZERO 2023+ OOS leakage."""
+
+    event_id: int
+    key: str
+    version: int
+    name: str
+    category: ev.EventCategory
+    hypothesis_family: str | None = None
+    target_symbol: str
+    direction: ev.GateDirection
+    primary_horizon: int
+    status: EventStatus
+    latest_verdict: str | None = None
+    promotable_trial_id: int | None = None
+    triggered_today: bool
+    triggered_last_30d: bool
+    recent_trigger_date: str | None = None
+
+
+class ConfluencePillarHitModel(BaseModel):
+    event_id: int
+    key: str
+    name: str
+    category: ev.EventCategory
+    hypothesis_family: str
+    direction: ev.GateDirection
+    reading_roots: list[str]
+    trigger_date: str
+    is_orthogonal_pillar: bool
+
+
+class ConfluenceLivePolarityModel(BaseModel):
+    direction: ev.GateDirection
+    active_event_count: int
+    orthogonal_pillar_count: int
+    resonance_active: bool
+    hits: list[ConfluencePillarHitModel]
+
+
+class ConfluenceHorizonStatsModel(BaseModel):
+    horizon_days: int
+    single_episodes: int
+    single_median_return_pct: float | None = None
+    single_win_rate_pct: float | None = None
+    single_max_drawdown_pct: float | None = None
+    single_max_runup_pct: float | None = None
+    single_descriptive_only: bool
+    multi_episodes: int
+    multi_median_return_pct: float | None = None
+    multi_win_rate_pct: float | None = None
+    multi_max_drawdown_pct: float | None = None
+    multi_max_runup_pct: float | None = None
+    multi_descriptive_only: bool
+    spread_median_return_pp: float | None = None
+
+
+class ConfluencePolarityHistoryModel(BaseModel):
+    direction: ev.GateDirection
+    dev: list[ConfluenceHorizonStatsModel]
+    oos: list[ConfluenceHorizonStatsModel]
+
+
+class ConfluenceReportModel(BaseModel):
+    as_of: str | None = None
+    window_days: int
+    benchmark_symbol: str
+    oos_start: str
+    conflicting: bool
+    live_risk_warning: ConfluenceLivePolarityModel
+    live_opportunity: ConfluenceLivePolarityModel
+    history_risk_warning: ConfluencePolarityHistoryModel
+    history_opportunity: ConfluencePolarityHistoryModel
+
+
+class EventsRadarResponse(BaseModel):
+    events_version: str
+    as_of: str | None = None
+    recent_window_days: int = 30
+    oos_start: str
+    chain_valid: bool
+    published_active: list[PublishedRadarEventItem]
+    published_all: list[PublishedRadarEventItem]
+    watch_pool: list[WatchPoolRadarItem]
+    confluence: ConfluenceReportModel
 
 
 class EventPrompt(BaseModel):
@@ -526,8 +677,13 @@ def load_event_inputs(
     needed_readings: frozenset[str] | None = None,
     target_symbol: str = ev.DEFAULT_TARGET_SYMBOL,
     extra_targets: Sequence[str] | None = None,
+    include_regime_channels: bool = True,
 ) -> EventInputs:
-    """Load point-in-time market, channel, valuation, and sector series (+ optional RO legacy)."""
+    """Load point-in-time market, channel, valuation, and sector series (+ optional RO legacy).
+
+    When `needed_readings` is provided, lazily queries ONLY the required SQLite series/states
+    (plus `(CHANNEL_TREND, CHANNEL_CREDIT)` when `include_regime_channels=True`).
+    """
     bar_cache: dict[str, list[Bar]] = {}
     fred_cache: dict[str, Series] = {}
     leg = legacy_bars or {}
@@ -560,62 +716,110 @@ def load_event_inputs(
         return [(d, v * factor) for d, v in s]
 
     spx = closes("SPX")
-    spy = closes("SPY")
-    vix = closes("VIX")
-    vix3m_fred = fred("VIX3M")
-    vix3m_cboe = cboe_series("CBOE_VIX3M", "VIX3M")
-    if vix3m_cboe and (not vix3m_fred or vix3m_cboe[-1][0] >= vix3m_fred[-1][0]):
-        vix3m_for_ratio = vix3m_cboe
-    else:
-        vix3m_for_ratio = vix3m_fred
-    us10y = closes("US10Y")
 
-    series: dict[str, Series] = {
-        "SPX": spx,
-        "NDX": closes("NDX"),
-        "DJI": closes("DJI"),
-        "RUT": closes("RUT"),
-        "IWM": closes("IWM"),
-        "RSP": closes("RSP"),
-        "VIX": vix,
-        "VIX_RATIO": market_domain.ratio(vix, vix3m_for_ratio),
-        "VIX9D": cboe_series("CBOE_VIX9D", "VIX9D"),
-        "VIX3M": vix3m_cboe,
-        "VIX6M": cboe_series("CBOE_VIX6M", "VIX6M"),
-        "VXN": cboe_series("CBOE_VXN", "VXN"),
-        "SKEW": cboe_series("CBOE_SKEW", "SKEW"),
-        "RUT_NDX": scaled(market_domain.ratio(closes("RUT"), closes("NDX")), 100.0),
-        "DXY": closes("DXY"),
-        "USDJPY": closes("USDJPY"),
-        "MOVE": closes("MOVE"),
-        "HY_OAS": fred("HY_OAS"),
-        "BAA10Y": fred("BAA10Y"),
-        "AAA10Y": fred("AAA10Y"),
-        "BAA_AAA": market_domain.spread(fred("BAA10Y"), fred("AAA10Y")),
-        "HYG_IEF": market_domain.ratio(closes("HYG"), closes("IEF")),
-        "SPX_CAPE": fred(shiller_data.SERIES_KEY),
-        "SPX_ERP": ev.compute_point_in_time_spx_erp(
+    def _vix_ratio() -> Series:
+        vix_s = closes("VIX")
+        vix3m_fred = fred("VIX3M")
+        vix3m_cboe = cboe_series("CBOE_VIX3M", "VIX3M")
+        if vix3m_cboe and (not vix3m_fred or vix3m_cboe[-1][0] >= vix3m_fred[-1][0]):
+            vix3m_use = vix3m_cboe
+        else:
+            vix3m_use = vix3m_fred
+        return market_domain.ratio(vix_s, vix3m_use)
+
+    series_builders: dict[str, Any] = {
+        "SPX": lambda: spx,
+        "NDX": lambda: closes("NDX"),
+        "DJI": lambda: closes("DJI"),
+        "RUT": lambda: closes("RUT"),
+        "IWM": lambda: closes("IWM"),
+        "RSP": lambda: closes("RSP"),
+        "VIX": lambda: closes("VIX"),
+        "VIX_RATIO": _vix_ratio,
+        "VIX9D": lambda: cboe_series("CBOE_VIX9D", "VIX9D"),
+        "VIX3M": lambda: cboe_series("CBOE_VIX3M", "VIX3M"),
+        "VIX6M": lambda: cboe_series("CBOE_VIX6M", "VIX6M"),
+        "VXN": lambda: cboe_series("CBOE_VXN", "VXN"),
+        "SKEW": lambda: cboe_series("CBOE_SKEW", "SKEW"),
+        "RUT_NDX": lambda: scaled(market_domain.ratio(closes("RUT"), closes("NDX")), 100.0),
+        "DXY": lambda: closes("DXY"),
+        "USDJPY": lambda: closes("USDJPY"),
+        "MOVE": lambda: closes("MOVE"),
+        "HY_OAS": lambda: fred("HY_OAS"),
+        "BAA10Y": lambda: fred("BAA10Y"),
+        "AAA10Y": lambda: fred("AAA10Y"),
+        "BAA_AAA": lambda: market_domain.spread(fred("BAA10Y"), fred("AAA10Y")),
+        "HYG_IEF": lambda: market_domain.ratio(closes("HYG"), closes("IEF")),
+        "SPX_CAPE": lambda: fred(shiller_data.SERIES_KEY),
+        "SPX_ERP": lambda: ev.compute_point_in_time_spx_erp(
             fred(shiller_data.SERIES_KEY),
             fred("REAL10Y"),
         ),
-        "REAL10Y": fred("REAL10Y"),
-        "US3M": closes("US3M"),
-        "US2Y": fred("US2Y"),
-        "US10Y": us10y,
-        "US30Y": closes("US30Y"),
-        "CURVE": market_domain.spread(us10y, closes("US3M")),
-        "CURVE_2Y": market_domain.spread(us10y, fred("US2Y")),
-        "GOLD": closes("GOLD"),
-        "SILVER": closes("SILVER"),
-        "COPPER": closes("COPPER"),
-        "WTI": closes("WTI"),
-        "COPPER_GOLD": scaled(market_domain.ratio(closes("COPPER"), closes("GOLD")), 1000.0),
-        "RSP_EXCESS": market_domain.rolling_excess(closes("RSP"), spy, 21),
-        "SMH_EXCESS": market_domain.rolling_excess(closes("SMH"), spy, 21),
-        "XLK_EXCESS": market_domain.rolling_excess(closes("XLK"), spy, 21),
-        "XLI_EXCESS": market_domain.rolling_excess(closes("XLI"), spy, 21),
-        "DJI_EXCESS": market_domain.rolling_excess(closes("DJI"), spy, 21),
+        "REAL10Y": lambda: fred("REAL10Y"),
+        "US3M": lambda: closes("US3M"),
+        "US2Y": lambda: fred("US2Y"),
+        "US10Y": lambda: closes("US10Y"),
+        "US30Y": lambda: closes("US30Y"),
+        "CURVE": lambda: market_domain.spread(closes("US10Y"), closes("US3M")),
+        "CURVE_2Y": lambda: market_domain.spread(closes("US10Y"), fred("US2Y")),
+        "GOLD": lambda: closes("GOLD"),
+        "SILVER": lambda: closes("SILVER"),
+        "COPPER": lambda: closes("COPPER"),
+        "WTI": lambda: closes("WTI"),
+        "COPPER_GOLD": lambda: scaled(
+            market_domain.ratio(closes("COPPER"), closes("GOLD")), 1000.0
+        ),
+        "RSP_EXCESS": lambda: market_domain.rolling_excess(closes("RSP"), closes("SPY"), 21),
+        "SMH_EXCESS": lambda: market_domain.rolling_excess(closes("SMH"), closes("SPY"), 21),
+        "XLK_EXCESS": lambda: market_domain.rolling_excess(closes("XLK"), closes("SPY"), 21),
+        "XLI_EXCESS": lambda: market_domain.rolling_excess(closes("XLI"), closes("SPY"), 21),
+        "DJI_EXCESS": lambda: market_domain.rolling_excess(closes("DJI"), closes("SPY"), 21),
     }
+
+    if needed_readings is None:
+        req_channels: set[str] = set(CHANNEL_MEMBERS.keys())
+        req_state_rules: set[str] = set(STATE_RULES.keys())
+        req_series: set[str] = set(series_builders.keys())
+    else:
+        req_channels = {
+            k[8:].lower()
+            for k in needed_readings
+            if k.startswith("CHANNEL_") and k[8:].lower() in CHANNEL_MEMBERS
+        }
+        if include_regime_channels:
+            req_channels.update({"trend", "credit"})
+        else:
+            pass
+        req_state_rules = {k for k in needed_readings if k in STATE_RULES}
+        series_to_state_rule = {s_key: st_key for st_key, (s_key, _) in STATE_RULES.items()}
+        for ch_name in req_channels:
+            for member_key in CHANNEL_MEMBERS[ch_name]:
+                st_rule = series_to_state_rule.get(member_key)
+                if st_rule is not None:
+                    req_state_rules.add(st_rule)
+                else:
+                    pass
+        req_series = {k for k in needed_readings if k in series_builders}
+        req_series.add("SPX")
+        for st_key in req_state_rules:
+            req_series.add(STATE_RULES[st_key][0])
+        if "credit" in req_channels:
+            req_series.add("BAA10Y")
+        else:
+            pass
+        norm_tgt = target_symbol.strip().upper() or ev.DEFAULT_TARGET_SYMBOL
+        if norm_tgt in series_builders:
+            req_series.add(norm_tgt)
+        else:
+            pass
+        for sym in extra_targets or ():
+            s_up = sym.strip().upper()
+            if s_up in series_builders:
+                req_series.add(s_up)
+            else:
+                pass
+
+    series: dict[str, Series] = {key: series_builders[key]() for key in sorted(req_series)}
 
     cadences: dict[str, ev.Cadence] = {key: cad for key, _, cad, _ in SERIES_META}
     avail_rules: dict[str, AvailRule] = {
@@ -638,6 +842,7 @@ def load_event_inputs(
         if needed_readings is not None
         else list(SECTOR_ETFS)
     )
+    spy_for_sector = closes("SPY") if sector_syms else []
     for sym in sector_syms:
         bars = get_bars(sym)
         sym_closes = [(b.date, b.close) for b in bars]
@@ -646,12 +851,12 @@ def load_event_inputs(
         rel3m_key = f"SECTOR_REL_3M:{sym}"
         rvol_key = f"SECTOR_RVOL_5D:{sym}"
         if needed_readings is None or rel1m_key in needed_readings:
-            series[rel1m_key] = ev.compute_point_in_time_sector_rel(sym_closes, spy, 21)
+            series[rel1m_key] = ev.compute_point_in_time_sector_rel(sym_closes, spy_for_sector, 21)
             cadences[rel1m_key] = "daily"
         else:
             pass
         if needed_readings is None or rel3m_key in needed_readings:
-            series[rel3m_key] = ev.compute_point_in_time_sector_rel(sym_closes, spy, 63)
+            series[rel3m_key] = ev.compute_point_in_time_sector_rel(sym_closes, spy_for_sector, 63)
             cadences[rel3m_key] = "daily"
         else:
             pass
@@ -835,34 +1040,44 @@ def load_event_inputs(
     else:
         pass
 
-    # Replay risk reading histories and channel states strictly point-in-time.
+    # Replay ONLY requested risk reading histories and channel states strictly point-in-time.
     rule_histories: dict[str, risk.History] = {}
     states: dict[str, risk.History] = {}
     state_members: dict[str, tuple[str, ...]] = {}
     for state_key, (series_key, rule_fn) in STATE_RULES.items():
-        hist = risk.history(rule_fn, series[series_key])
+        if state_key not in req_state_rules:
+            continue
+        else:
+            pass
+        hist = risk.history(rule_fn, series.get(series_key, []))
         rule_histories[series_key] = hist
         states[state_key] = hist
         cadences[state_key] = "daily"
         state_members[state_key] = (series_key,)
 
-    calendar = [d for d, _ in spx]
-    member_lists = {ch: list(keys) for ch, keys in CHANNEL_MEMBERS.items()}
-    replayed = risk.replay(rule_histories, member_lists, calendar)
-    for ch_key, reading_keys in CHANNEL_MEMBERS.items():
-        state_key = f"CHANNEL_{ch_key.upper()}"
-        ch_hist: risk.History = [(day.date, day.channels[ch_key]) for day in replayed]
-        if ch_key == "credit":
-            ch_hist = ev.fill_credit_channel_with_baa10y(
-                ch_hist,
-                series["BAA10Y"],
-                avail_rule=fred_data.SPECS["BAA10Y"].avail_rule,
-            )
-        else:
-            pass
-        states[state_key] = ch_hist
-        cadences[state_key] = "daily"
-        state_members[state_key] = reading_keys
+    if req_channels:
+        calendar = [d for d, _ in spx]
+        member_lists = {
+            ch: (list(keys) if ch in req_channels else []) for ch, keys in CHANNEL_MEMBERS.items()
+        }
+        replayed = risk.replay(rule_histories, member_lists, calendar)
+        for ch_key in sorted(req_channels):
+            reading_keys = CHANNEL_MEMBERS[ch_key]
+            state_key = f"CHANNEL_{ch_key.upper()}"
+            ch_hist: risk.History = [(day.date, day.channels[ch_key]) for day in replayed]
+            if ch_key == "credit":
+                ch_hist = ev.fill_credit_channel_with_baa10y(
+                    ch_hist,
+                    series.get("BAA10Y", []),
+                    avail_rule=fred_data.SPECS["BAA10Y"].avail_rule,
+                )
+            else:
+                pass
+            states[state_key] = ch_hist
+            cadences[state_key] = "daily"
+            state_members[state_key] = reading_keys
+    else:
+        pass
 
     return EventInputs(
         benchmark_spx=spx,
@@ -1026,6 +1241,16 @@ def _row_to_model(
     promotable_trial_id: int | None = None
     latest_trial_model: EventTrialModel | None = None
     fdr_warning: str | None = None
+    category: ev.EventCategory = "custom"
+    try:
+        parsed_for_cat = ev.spec_from_dict(definition)
+        category = parsed_for_cat.category or ev.infer_event_category(parsed_for_cat.conditions)
+    except ValueError:
+        raw_cat = definition.get("category") if isinstance(definition, dict) else None
+        if isinstance(raw_cat, str) and raw_cat in ev.VALID_EVENT_CATEGORIES:
+            category = raw_cat  # type: ignore[assignment]
+        else:
+            category = "custom"
 
     if conn is not None:
         refs = latest_specs if latest_specs is not None else _latest_specs_and_versions(conn)[0]
@@ -1091,6 +1316,7 @@ def _row_to_model(
         key=str(row["key"]),
         version=int(row["version"]),
         status=row["status"],
+        category=category,
         definition=definition,
         report=report,
         updated_at=str(row["updated_at"]),
@@ -1334,7 +1560,7 @@ def evaluate_published_prompts(conn: sqlite3.Connection, as_of: str | None) -> l
         else:
             pass
 
-        # Allow newly published Protocol v2.0 events backed by a matching `promotable` ledger row,
+        # Allow newly published Protocol v2.1 events backed by a matching `promotable` ledger row,
         # while preserving already-published legacy v1.1 events read-only on Overview.
         is_legacy_v11 = (
             isinstance(report, dict)
@@ -1382,6 +1608,7 @@ def evaluate_published_prompts(conn: sqlite3.Connection, as_of: str | None) -> l
         conn,
         needed_readings=frozenset(needed),
         extra_targets=extra_targets,
+        include_regime_channels=False,
     )
     prompts: list[EventPrompt] = []
     for row, spec, report, pinned_specs in parsed:
@@ -1510,6 +1737,12 @@ def _unpublish_dependents(
             pass
 
 
+def _invalidate_event_caches(conn: sqlite3.Connection) -> None:
+    memo.invalidate(conn, "market")
+    memo.invalidate(conn, "event-timeline")
+    memo.invalidate(conn, "events-radar")
+
+
 def _now_iso(now: datetime) -> str:
     return now.isoformat(timespec="seconds")
 
@@ -1620,7 +1853,7 @@ def create_event_endpoint(body: EventCreateRequest, conn: Conn, now: Now) -> Eve
     _unpublish_dependents(conn, validated.key, ts)
     store.bump_generation(conn)
     conn.commit()
-    memo.invalidate(conn, "market")
+    _invalidate_event_caches(conn)
     latest_specs, _, _ = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)
     fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
@@ -1886,7 +2119,7 @@ def run_event_trial_endpoint(
 
         if event_row is not None:
             # Preserve already-published legacy v1.1 events read-only (keep their v1.1 report and
-            # Overview visibility intact) unless this trial promotes them cleanly to v2.0.
+            # Overview visibility intact) unless this trial promotes them cleanly to v2.1.
             preserve_legacy_v11 = (
                 _is_published_legacy_v11(event_row) and v2_report.verdict != "promotable"
             )
@@ -1938,7 +2171,7 @@ def run_event_trial_endpoint(
             pass
         raise
 
-    memo.invalidate(conn, "market")
+    _invalidate_event_caches(conn)
     fdr_table, families = _safe_current_fdr(conn, chain_ok=True)
     fam_summary = next((f for f in families if f.hypothesis_family == fam), None)
     event_model = (
@@ -1955,13 +2188,554 @@ def run_event_trial_endpoint(
     )
 
 
-@router.get("/api/events/{event_id}/timeline", operation_id="getEventTimeline")
-def get_event_timeline_endpoint(event_id: int, conn: ReadConn) -> EventTimelineResponse:
-    """Target-symbol historical price series, clustered trigger markers & 21/63d episode ledger.
+def _build_radar_horizon_impacts(
+    prices: Sequence[float],
+    day_statuses: Sequence[ev.DayStatus],
+    clusters: Sequence[Sequence[int]],
+    *,
+    direction: ev.GateDirection,
+    horizons: Sequence[int] = ev.DEFAULT_HORIZONS,
+) -> list[RadarHorizonImpact]:
+    """Compute non-overlapping episode-level 21/63/126/252D impact stats for a published event."""
+    dir_sign = 1 if direction == "better" else -1
+    onset_indices = [c[0] for c in clusters]
+    impacts: list[RadarHorizonImpact] = []
+    for h in horizons:
+        fwd_ret = ev_val.compute_forward_metrics(prices, h, "return")
+        fwd_dd = ev_val.compute_forward_metrics(prices, h, "drawdown")
+        fwd_ru = ev_val.compute_forward_runup(prices, h)
 
-    Enforces strict anti-OOS-oracle protection: unpublished / non-promotable events are
-    truncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.
+        uncond_rets = [
+            float(fwd_ret[i])
+            for i in range(len(prices))
+            if day_statuses[i] != "insufficient_data" and fwd_ret[i] is not None
+        ]
+        uncond_med = round(ev._median(uncond_rets), 2) if uncond_rets else None
+
+        ep_rows: list[tuple[float, float, float]] = []
+        for idx in onset_indices:
+            r_val = fwd_ret[idx]
+            d_val = fwd_dd[idx]
+            u_val = fwd_ru[idx]
+            if r_val is not None and d_val is not None and u_val is not None:
+                ep_rows.append((float(r_val), float(d_val), float(u_val)))
+            else:
+                pass
+        bucket = ev._summarize_bucket(ep_rows, dir_sign=dir_sign)
+        excess_med = (
+            round(bucket.median_return_pct - uncond_med, 2)
+            if bucket.median_return_pct is not None and uncond_med is not None
+            else None
+        )
+        impacts.append(
+            RadarHorizonImpact(
+                horizon_days=h,
+                n_episodes=bucket.sample_count,
+                win_rate_pct=bucket.win_rate_pct,
+                median_return_pct=bucket.median_return_pct,
+                mean_return_pct=bucket.mean_return_pct,
+                unconditional_median_return_pct=uncond_med,
+                excess_median_return_pp=excess_med,
+                median_drawdown_pct=bucket.median_drawdown_pct,
+                max_drawdown_pct=bucket.max_drawdown_pct,
+                median_runup_pct=bucket.median_runup_pct,
+                max_runup_pct=bucket.max_runup_pct,
+                payoff_ratio=bucket.payoff_ratio,
+                profit_factor=bucket.profit_factor,
+            )
+        )
+    return impacts
+
+
+def _confluence_report_to_model(rep: ev.ConfluenceReport) -> ConfluenceReportModel:
+    def _live(live: ev.ConfluenceLivePolarity) -> ConfluenceLivePolarityModel:
+        return ConfluenceLivePolarityModel(
+            direction=live.direction,
+            active_event_count=live.active_event_count,
+            orthogonal_pillar_count=live.orthogonal_pillar_count,
+            resonance_active=live.resonance_active,
+            hits=[
+                ConfluencePillarHitModel(
+                    event_id=h.event_id,
+                    key=h.key,
+                    name=h.name,
+                    category=h.category,
+                    hypothesis_family=h.hypothesis_family,
+                    direction=h.direction,
+                    reading_roots=list(h.reading_roots),
+                    trigger_date=h.trigger_date,
+                    is_orthogonal_pillar=h.is_orthogonal_pillar,
+                )
+                for h in live.hits
+            ],
+        )
+
+    def _hist(hist: ev.ConfluencePolarityHistory) -> ConfluencePolarityHistoryModel:
+        def _rows(items: Sequence[ev.ConfluenceHorizonStats]) -> list[ConfluenceHorizonStatsModel]:
+            return [
+                ConfluenceHorizonStatsModel(
+                    horizon_days=item.horizon_days,
+                    single_episodes=item.single_episodes,
+                    single_median_return_pct=item.single_median_return_pct,
+                    single_win_rate_pct=item.single_win_rate_pct,
+                    single_max_drawdown_pct=item.single_max_drawdown_pct,
+                    single_max_runup_pct=item.single_max_runup_pct,
+                    single_descriptive_only=item.single_descriptive_only,
+                    multi_episodes=item.multi_episodes,
+                    multi_median_return_pct=item.multi_median_return_pct,
+                    multi_win_rate_pct=item.multi_win_rate_pct,
+                    multi_max_drawdown_pct=item.multi_max_drawdown_pct,
+                    multi_max_runup_pct=item.multi_max_runup_pct,
+                    multi_descriptive_only=item.multi_descriptive_only,
+                    spread_median_return_pp=item.spread_median_return_pp,
+                )
+                for item in items
+            ]
+
+        return ConfluencePolarityHistoryModel(
+            direction=hist.direction,
+            dev=_rows(hist.dev),
+            oos=_rows(hist.oos),
+        )
+
+    return ConfluenceReportModel(
+        as_of=rep.as_of,
+        window_days=rep.window_days,
+        benchmark_symbol=rep.benchmark_symbol,
+        oos_start=rep.oos_start,
+        conflicting=rep.conflicting,
+        live_risk_warning=_live(rep.live_risk_warning),
+        live_opportunity=_live(rep.live_opportunity),
+        history_risk_warning=_hist(rep.history_risk_warning),
+        history_opportunity=_hist(rep.history_opportunity),
+    )
+
+
+def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
+    """Build Dual-Layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence.
+
+    - Layer 1 (`published_active` / `published_all`): strictly verified published events.
+    - Layer 2 (`watch_pool`): non-published latest drafts/candidates with near-30d trigger
+      awareness ONLY — zero 2023+ OOS outcome leakage by construction.
+    - Layer 3 (`confluence`): causal `[t-4, t]` orthogonal pillar confluence over verified
+      published events, split into Dev (`< FINAL_OOS_START`) and OOS (`>= FINAL_OOS_START`).
     """
+    recent_window = 30
+    series_keys, state_keys = catalog_keys()
+    latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
+    chain_ok, _ = store.verify_event_trial_chain(conn)
+    all_rows = store.list_events(conn)
+
+    verified_published: list[
+        tuple[
+            sqlite3.Row,
+            ev.EventSpec,
+            dict[str, Any],
+            dict[str, ev.EventSpec],
+            str | None,
+            str | None,
+        ]
+    ] = []
+    published_keys: set[str] = set()
+    needed: set[str] = set()
+    extra_targets: set[str] = set()
+
+    for row in store.list_published_events(conn):
+        report = json.loads(row["report"]) if row["report"] else None
+        try:
+            spec = ev.validate_spec(
+                ev.spec_from_dict(json.loads(row["definition"])),
+                available_series=series_keys,
+                eligible_series=series_keys,
+                available_states=state_keys,
+                allowed_targets=EVENT_TARGET_SYMBOLS,
+            )
+        except ValueError:
+            continue
+        refs_ok, pinned_specs, _ = _check_pinned_refs(
+            spec, report if isinstance(report, dict) else {}, latest_versions, by_kv
+        )
+        if not refs_ok:
+            continue
+        else:
+            pass
+        is_legacy_v11 = (
+            isinstance(report, dict)
+            and report.get("events_version") == "v1.1"
+            and _gate_is_valid(report)
+        )
+        v2_ok = False
+        fam_name: str | None = None
+        proto_ver: str | None = "v1.1" if is_legacy_v11 else None
+        if chain_ok:
+            try:
+                cur_hash = ev.compute_spec_hash(
+                    spec, referenced_events=pinned_specs if pinned_specs else latest_specs
+                )
+                prom_row = store.find_promotable_trial(
+                    conn, spec_hash=cur_hash, events_version=ev.EVENTS_VERSION
+                )
+                if prom_row is not None:
+                    v2_ok = True
+                    fam_name = str(prom_row["hypothesis_family"])
+                    proto_ver = ev.EVENTS_VERSION
+                else:
+                    pass
+            except ValueError:
+                v2_ok = False
+        else:
+            pass
+        if not v2_ok and not is_legacy_v11:
+            continue
+        else:
+            pass
+        eval_refs = pinned_specs if pinned_specs else latest_specs
+        verified_published.append(
+            (row, spec, report if isinstance(report, dict) else {}, eval_refs, fam_name, proto_ver)
+        )
+        published_keys.add(spec.key)
+        needed.update(_collect_needed_readings(spec, eval_refs))
+        if spec.target_symbol != ev.DEFAULT_TARGET_SYMBOL:
+            extra_targets.add(spec.target_symbol)
+        else:
+            pass
+
+    # Collect latest non-published event per key for read-only watch pool (trigger awareness ONLY).
+    watch_candidates: list[
+        tuple[sqlite3.Row, ev.EventSpec, str | None, str | None, int | None]
+    ] = []
+    seen_watch_keys: set[str] = set()
+    for row in all_rows:
+        key = str(row["key"])
+        if key in published_keys or key in seen_watch_keys:
+            continue
+        else:
+            pass
+        seen_watch_keys.add(key)
+        try:
+            spec = ev.validate_spec(
+                ev.spec_from_dict(json.loads(row["definition"])),
+                available_series=series_keys,
+                eligible_series=series_keys,
+                available_states=state_keys,
+                allowed_targets=EVENT_TARGET_SYMBOLS,
+            )
+            cur_hash = ev.compute_spec_hash(spec, referenced_events=latest_specs)
+        except ValueError:
+            continue
+        fam_name = store.get_spec_hash_family(conn, cur_hash)
+        latest_trial = store.get_latest_trial_for_hash(
+            conn, cur_hash, events_version=ev.EVENTS_VERSION
+        )
+        latest_verdict = str(latest_trial["verdict"]) if latest_trial is not None else None
+        if fam_name is None and latest_trial is not None:
+            fam_name = str(latest_trial["hypothesis_family"])
+        else:
+            pass
+        prom_row = (
+            store.find_promotable_trial(conn, spec_hash=cur_hash, events_version=ev.EVENTS_VERSION)
+            if chain_ok
+            else None
+        )
+        prom_id = int(prom_row["id"]) if prom_row is not None else None
+        watch_candidates.append((row, spec, fam_name, latest_verdict, prom_id))
+        needed.update(_collect_needed_readings(spec, latest_specs))
+
+    inputs = load_event_inputs(
+        conn,
+        needed_readings=frozenset(needed),
+        extra_targets=sorted(extra_targets),
+        include_regime_channels=False,
+    )
+
+    spx_clean_map: dict[str, float] = {}
+    for d, p in inputs.benchmark_spx:
+        if math.isfinite(p) and p > 0.0:
+            spx_clean_map[d] = float(p)
+        else:
+            pass
+    spx_clean = sorted(spx_clean_map.items())
+    spx_dates = [d for d, _ in spx_clean]
+    as_of = spx_dates[-1] if spx_dates else None
+
+    published_all: list[PublishedRadarEventItem] = []
+    confluence_inputs: list[ev.ConfluenceEventInput] = []
+
+    for row, spec, _, eval_refs, fam_name, proto_ver in verified_published:
+        raw_bench = inputs.benchmark_for(spec.target_symbol)
+        dedup_b: dict[str, float] = {}
+        for d, p in raw_bench:
+            if math.isfinite(p) and p > 0.0:
+                dedup_b[d] = float(p)
+            else:
+                pass
+        clean_b = sorted(dedup_b.items())
+        b_dates = [d for d, _ in clean_b]
+        b_prices = [p for _, p in clean_b]
+        b_as_of = b_dates[-1] if b_dates else as_of
+
+        try:
+            statuses, _ = ev.evaluate_event_series(
+                spec,
+                calendar=b_dates,
+                series=inputs.series,
+                states=inputs.states,
+                cadences=inputs.cadences,
+                avail_rules=inputs.avail_rules,
+                eligible_series=series_keys,
+                state_members=inputs.state_members,
+                referenced_events=eval_refs,
+                as_of=b_as_of,
+            )
+            live = ev.evaluate_live_prompt(
+                spec,
+                as_of=b_as_of,
+                series=inputs.series,
+                states=inputs.states,
+                cadences=inputs.cadences,
+                avail_rules=inputs.avail_rules,
+                eligible_series=series_keys,
+                state_members=inputs.state_members,
+                referenced_events=eval_refs,
+                target_series=(
+                    raw_bench if spec.target_symbol != ev.DEFAULT_TARGET_SYMBOL else None
+                ),
+            )
+        except ValueError as exc:
+            statuses = []
+            live = ev.LiveEventEvaluation(
+                event_key=spec.key,
+                name=spec.name,
+                status="data_incomplete",
+                triggered=False,
+                prompt=f"数据未齐（{exc}）",
+                as_of=b_as_of,
+                data_as_of=None,
+                lagging_readings=(),
+            )
+
+        status_by_date = dict(statuses)
+        day_statuses = [status_by_date.get(d, "insufficient_data") for d in b_dates]
+        trig_indices = [i for i, st in enumerate(day_statuses) if st == "triggered"]
+
+        gap = spec.gate.primary_horizon
+        clusters: list[list[int]] = []
+        last_t: int | None = None
+        for idx in trig_indices:
+            if last_t is None or idx - last_t >= gap:
+                clusters.append([idx, idx, 1])
+            else:
+                clusters[-1][1] = idx
+                clusters[-1][2] += 1
+            last_t = idx
+
+        if clusters and b_dates:
+            latest_start, latest_end, latest_active = clusters[-1]
+            cur_ep_start: str | None = b_dates[latest_start]
+            last_trig_date: str | None = b_dates[latest_end]
+            days_since_end = (len(b_dates) - 1) - latest_end
+            days_since_start: int | None = (len(b_dates) - 1) - latest_start
+            recently_active = live.triggered or days_since_end < recent_window
+            active_days = latest_active
+        else:
+            cur_ep_start = None
+            last_trig_date = None
+            days_since_start = None
+            recently_active = live.triggered
+            active_days = 0
+
+        impacts = _build_radar_horizon_impacts(
+            b_prices, day_statuses, clusters, direction=spec.gate.direction
+        )
+
+        ret_21 = ev_val.compute_forward_metrics(b_prices, 21, "return")
+        ret_63 = ev_val.compute_forward_metrics(b_prices, 63, "return")
+        dd_63 = ev_val.compute_forward_metrics(b_prices, 63, "drawdown")
+        ru_63 = ev_val.compute_forward_runup(b_prices, 63)
+        ret_126 = ev_val.compute_forward_metrics(b_prices, 126, "return")
+        ret_252 = ev_val.compute_forward_metrics(b_prices, 252, "return")
+
+        analogs: list[RadarHistoricalAnalog] = []
+        for s_idx, e_idx, a_days in reversed(clusters[-5:]):
+            sd = b_dates[s_idx]
+            analogs.append(
+                RadarHistoricalAnalog(
+                    start_date=sd,
+                    end_date=b_dates[e_idx],
+                    active_days=a_days,
+                    split="oos" if sd >= ev.FINAL_OOS_START else "dev",
+                    return_21d_pct=round(ret_21[s_idx], 2) if ret_21[s_idx] is not None else None,
+                    return_63d_pct=round(ret_63[s_idx], 2) if ret_63[s_idx] is not None else None,
+                    return_126d_pct=(
+                        round(ret_126[s_idx], 2) if ret_126[s_idx] is not None else None
+                    ),
+                    return_252d_pct=(
+                        round(ret_252[s_idx], 2) if ret_252[s_idx] is not None else None
+                    ),
+                    drawdown_63d_pct=round(dd_63[s_idx], 2) if dd_63[s_idx] is not None else None,
+                    runup_63d_pct=round(ru_63[s_idx], 2) if ru_63[s_idx] is not None else None,
+                )
+            )
+
+        cat = spec.category or ev.infer_event_category(spec.conditions)
+        published_all.append(
+            PublishedRadarEventItem(
+                event_id=int(row["id"]),
+                key=spec.key,
+                version=int(row["version"]),
+                name=spec.name,
+                category=cat,
+                hypothesis_family=fam_name,
+                target_symbol=spec.target_symbol,
+                direction=spec.gate.direction,
+                primary_horizon=spec.gate.primary_horizon,
+                protocol_version=proto_ver,
+                status=live.status,
+                triggered_today=live.triggered,
+                recently_active=recently_active,
+                current_episode_start=cur_ep_start,
+                last_triggered_date=last_trig_date,
+                active_trading_days=active_days,
+                days_since_activation=days_since_start,
+                prompt=live.prompt,
+                data_as_of=live.data_as_of,
+                lagging_readings=list(live.lagging_readings),
+                historical_impact=impacts,
+                recent_analogs=analogs,
+            )
+        )
+
+        # Common-benchmark SPX status stream for cross-event orthogonal confluence.
+        if spec.target_symbol == ev.DEFAULT_TARGET_SYMBOL:
+            spx_status_map = status_by_date
+        else:
+            try:
+                spx_st, _ = ev.evaluate_event_series(
+                    spec,
+                    calendar=spx_dates,
+                    series=inputs.series,
+                    states=inputs.states,
+                    cadences=inputs.cadences,
+                    avail_rules=inputs.avail_rules,
+                    eligible_series=series_keys,
+                    state_members=inputs.state_members,
+                    referenced_events=eval_refs,
+                    as_of=as_of,
+                )
+                spx_status_map = dict(spx_st)
+            except ValueError:
+                spx_status_map = {}
+
+        confluence_inputs.append(
+            ev.ConfluenceEventInput(
+                event_id=int(row["id"]),
+                key=spec.key,
+                name=spec.name,
+                category=cat,
+                hypothesis_family=fam_name or spec.key,
+                direction=spec.gate.direction,
+                reading_roots=ev.spec_reading_roots(spec, referenced_events=eval_refs),
+                statuses=spx_status_map,
+            )
+        )
+
+    published_all.sort(
+        key=lambda item: (
+            not item.triggered_today,
+            not item.recently_active,
+            item.days_since_activation if item.days_since_activation is not None else 999_999,
+            item.key,
+        )
+    )
+    published_active = [item for item in published_all if item.recently_active]
+
+    # Watch pool: ONLY evaluate trailing `recent_window` sessions for trigger awareness.
+    # Never computes or returns any 2023+ forward returns / outcomes (zero OOS leakage).
+    watch_calendar = spx_dates[-recent_window:] if spx_dates else []
+    watch_pool: list[WatchPoolRadarItem] = []
+    for row, spec, fam_name, latest_verdict, prom_id in watch_candidates:
+        if watch_calendar:
+            try:
+                w_st, _ = ev.evaluate_event_series(
+                    spec,
+                    calendar=watch_calendar,
+                    series=inputs.series,
+                    states=inputs.states,
+                    cadences=inputs.cadences,
+                    avail_rules=inputs.avail_rules,
+                    eligible_series=series_keys,
+                    state_members=inputs.state_members,
+                    referenced_events=latest_specs,
+                    as_of=watch_calendar[-1],
+                )
+            except ValueError:
+                w_st = []
+        else:
+            w_st = []
+        trig_dates = [d for d, st in w_st if st == "triggered"]
+        trig_today = bool(w_st and w_st[-1][1] == "triggered")
+        trig_30d = len(trig_dates) > 0
+        recent_d = trig_dates[-1] if trig_dates else None
+        cat = spec.category or ev.infer_event_category(spec.conditions)
+        watch_pool.append(
+            WatchPoolRadarItem(
+                event_id=int(row["id"]),
+                key=spec.key,
+                version=int(row["version"]),
+                name=spec.name,
+                category=cat,
+                hypothesis_family=fam_name,
+                target_symbol=spec.target_symbol,
+                direction=spec.gate.direction,
+                primary_horizon=spec.gate.primary_horizon,
+                status=row["status"],
+                latest_verdict=latest_verdict,
+                promotable_trial_id=prom_id,
+                triggered_today=trig_today,
+                triggered_last_30d=trig_30d,
+                recent_trigger_date=recent_d,
+            )
+        )
+    watch_pool.sort(
+        key=lambda item: (
+            not item.triggered_today,
+            not item.triggered_last_30d,
+            item.latest_verdict not in ("promotable", "pass_dev"),
+            item.key,
+        )
+    )
+
+    confluence_rep = ev.compute_orthogonal_confluence(
+        confluence_inputs,
+        benchmark_prices=spx_clean,
+        benchmark_symbol=ev.DEFAULT_TARGET_SYMBOL,
+        oos_start=ev.FINAL_OOS_START,
+    )
+
+    return EventsRadarResponse(
+        events_version=ev.EVENTS_VERSION,
+        as_of=as_of,
+        recent_window_days=recent_window,
+        oos_start=ev.FINAL_OOS_START,
+        chain_valid=chain_ok,
+        published_active=published_active,
+        published_all=published_all,
+        watch_pool=watch_pool,
+        confluence=_confluence_report_to_model(confluence_rep),
+    )
+
+
+@router.get(
+    "/api/events/radar",
+    operation_id="getEventsRadar",
+    response_model=EventsRadarResponse,
+)
+def get_events_radar_endpoint(request: Request, conn: ReadConn) -> Response:
+    """Dual-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached)."""
+    return memo.cached_response(request, conn, "events-radar", lambda: _build_events_radar(conn))
+
+
+def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimelineResponse:
     row = store.get_event(conn, event_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
@@ -2003,7 +2777,12 @@ def get_event_timeline_endpoint(event_id: int, conn: ReadConn) -> EventTimelineR
 
     try:
         needed = _collect_needed_readings(spec, eval_refs)
-        inputs = load_event_inputs(conn, needed_readings=needed, target_symbol=spec.target_symbol)
+        inputs = load_event_inputs(
+            conn,
+            needed_readings=needed,
+            target_symbol=spec.target_symbol,
+            include_regime_channels=False,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -2068,6 +2847,13 @@ def get_event_timeline_endpoint(event_id: int, conn: ReadConn) -> EventTimelineR
     dd_21 = ev_val.compute_forward_metrics(prices, 21, "drawdown")
     ret_63 = ev_val.compute_forward_metrics(prices, 63, "return")
     dd_63 = ev_val.compute_forward_metrics(prices, 63, "drawdown")
+    ru_63 = ev_val.compute_forward_runup(prices, 63)
+    ret_126 = ev_val.compute_forward_metrics(prices, 126, "return")
+    dd_126 = ev_val.compute_forward_metrics(prices, 126, "drawdown")
+    ru_126 = ev_val.compute_forward_runup(prices, 126)
+    ret_252 = ev_val.compute_forward_metrics(prices, 252, "return")
+    dd_252 = ev_val.compute_forward_metrics(prices, 252, "drawdown")
+    ru_252 = ev_val.compute_forward_runup(prices, 252)
 
     episodes: list[EventEpisodeRecord] = []
     for ep_i, (start_idx, end_idx, active_days) in enumerate(clusters, start=1):
@@ -2076,6 +2862,13 @@ def get_event_timeline_endpoint(event_id: int, conn: ReadConn) -> EventTimelineR
         d21 = dd_21[start_idx]
         r63 = ret_63[start_idx]
         d63 = dd_63[start_idx]
+        u63 = ru_63[start_idx]
+        r126 = ret_126[start_idx]
+        d126 = dd_126[start_idx]
+        u126 = ru_126[start_idx]
+        r252 = ret_252[start_idx]
+        d252 = dd_252[start_idx]
+        u252 = ru_252[start_idx]
         episodes.append(
             EventEpisodeRecord(
                 episode_index=ep_i,
@@ -2088,6 +2881,13 @@ def get_event_timeline_endpoint(event_id: int, conn: ReadConn) -> EventTimelineR
                 drawdown_21d_pct=round(d21, 2) if d21 is not None else None,
                 return_63d_pct=round(r63, 2) if r63 is not None else None,
                 drawdown_63d_pct=round(d63, 2) if d63 is not None else None,
+                runup_63d_pct=round(u63, 2) if u63 is not None else None,
+                return_126d_pct=round(r126, 2) if r126 is not None else None,
+                drawdown_126d_pct=round(d126, 2) if d126 is not None else None,
+                runup_126d_pct=round(u126, 2) if u126 is not None else None,
+                return_252d_pct=round(r252, 2) if r252 is not None else None,
+                drawdown_252d_pct=round(d252, 2) if d252 is not None else None,
+                runup_252d_pct=round(u252, 2) if u252 is not None else None,
                 split="oos" if start_d >= ev.FINAL_OOS_START else "dev",
             )
         )
@@ -2112,6 +2912,7 @@ def get_event_timeline_endpoint(event_id: int, conn: ReadConn) -> EventTimelineR
         key=str(row["key"]),
         version=int(row["version"]),
         name=spec.name,
+        category=spec.category or ev.infer_event_category(spec.conditions),
         target_symbol=spec.target_symbol,
         primary_horizon=spec.gate.primary_horizon,
         direction=spec.gate.direction,
@@ -2123,6 +2924,23 @@ def get_event_timeline_endpoint(event_id: int, conn: ReadConn) -> EventTimelineR
         triggered_days=len(triggered_indices),
         price_series=price_series,
         episodes=episodes,
+    )
+
+
+@router.get(
+    "/api/events/{event_id}/timeline",
+    operation_id="getEventTimeline",
+    response_model=EventTimelineResponse,
+)
+def get_event_timeline_endpoint(event_id: int, request: Request, conn: ReadConn) -> Response:
+    """Target-symbol historical price series, clustered trigger markers & 21/63/126/252d ledger.
+
+    Cached via `memo.cached_response` per database generation with ETag/304 support.
+    Enforces strict anti-OOS-oracle protection: unpublished / non-promotable events are
+    truncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.
+    """
+    return memo.cached_response(
+        request, conn, f"event-timeline:{event_id}", lambda: _build_event_timeline(conn, event_id)
     )
 
 
@@ -2177,7 +2995,7 @@ def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktes
     )
     store.bump_generation(conn)
     conn.commit()
-    memo.invalidate(conn, "market")
+    _invalidate_event_caches(conn)
     assert updated is not None
     chain_ok, _ = store.verify_event_trial_chain(conn)
     fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
@@ -2375,7 +3193,7 @@ def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordMo
             pass
         raise
 
-    memo.invalidate(conn, "market")
+    _invalidate_event_caches(conn)
     assert updated is not None
     fdr_table, _ = _safe_current_fdr(conn, chain_ok=True)
     return _row_to_model(
@@ -2395,7 +3213,7 @@ def unpublish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecord
     )
     store.bump_generation(conn)
     conn.commit()
-    memo.invalidate(conn, "market")
+    _invalidate_event_caches(conn)
     assert updated is not None
     latest_specs, _, _ = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)

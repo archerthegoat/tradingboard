@@ -8,7 +8,8 @@ and live Overview event prompts on `GET /api/screens/market`.
 from __future__ import annotations
 
 import math
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right, insort
+from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -32,7 +33,9 @@ MIN_GATE_SAMPLES = 100
 MIN_GATE_SPREAD_PP = 1.5
 MIN_PRIMARY_HORIZON = 63
 MIN_INDEPENDENT_EPISODES = 4
-DEFAULT_HORIZONS: tuple[int, ...] = (5, 21, 63)
+DEFAULT_HORIZONS: tuple[int, ...] = (21, 63, 126, 252)
+CONFLUENCE_WINDOW_DAYS = 5
+CONFLUENCE_MIN_DESCRIPTIVE_EPISODES = 8
 
 # Series permanently ineligible for `/events` historical backtesting (Wave 2C-1 hard guard):
 # - Short-history / monetary plumbing series (`SOFR`, `IORB`, `IOER`, `RPONTSYD`, `RRPONTSYD`,
@@ -101,6 +104,14 @@ ControlMode = Literal["non_triggered", "condition_subset"]
 DayStatus = Literal["triggered", "not_triggered", "insufficient_data"]
 LiveStatus = Literal["triggered", "not_triggered", "data_incomplete"]
 Cadence = Literal["daily", "weekly", "monthly"]
+EventCategory = Literal[
+    "macro_valuation",
+    "volatility_tail",
+    "credit_liquidity",
+    "sector_fundamental",
+    "breadth_rotation",
+    "custom",
+]
 
 VALID_COMPARE_OPS = frozenset({"gt", "ge", "lt", "le"})
 VALID_STATE_OPS = frozenset({"is", "is_not"})
@@ -109,6 +120,149 @@ VALID_RISK_STATES = frozenset({"normal", "alert", "high"})
 VALID_METRICS = frozenset({"return", "drawdown"})
 VALID_DIRECTIONS = frozenset({"better", "worse"})
 VALID_CONTROL_MODES = frozenset({"non_triggered", "condition_subset"})
+VALID_EVENT_CATEGORIES = frozenset(
+    {
+        "macro_valuation",
+        "volatility_tail",
+        "credit_liquidity",
+        "sector_fundamental",
+        "breadth_rotation",
+        "custom",
+    }
+)
+
+_VOLATILITY_READINGS = frozenset(
+    {
+        "VIX",
+        "VIX_RATIO",
+        "VIX9D",
+        "VIX3M",
+        "VIX6M",
+        "VXN",
+        "SKEW",
+        "MOVE",
+        "CHANNEL_VOLATILITY",
+        "STATE_VIX",
+        "STATE_VIX_RATIO",
+        "STATE_MOVE",
+    }
+)
+_CREDIT_LIQ_READINGS = frozenset(
+    {
+        "HY_OAS",
+        "BAA10Y",
+        "AAA10Y",
+        "BAA_AAA",
+        "HYG_IEF",
+        "DXY",
+        "USDJPY",
+        "CHANNEL_CREDIT",
+        "STATE_HY_OAS",
+        "STATE_HYG_IEF",
+        "STATE_USDJPY",
+    }
+)
+_MACRO_VAL_READINGS = frozenset(
+    {
+        "SPX_CAPE",
+        "SPX_ERP",
+        "US10Y",
+        "US2Y",
+        "US3M",
+        "US30Y",
+        "REAL10Y",
+        "CURVE",
+        "CURVE_2Y",
+        "GOLD",
+        "SILVER",
+        "COPPER",
+        "WTI",
+        "COPPER_GOLD",
+    }
+)
+_BREADTH_READINGS = frozenset(
+    {
+        "RUT_NDX",
+        "RSP",
+        "IWM",
+        "RUT",
+        "RSP_EXCESS",
+        "SMH_EXCESS",
+        "XLK_EXCESS",
+        "XLI_EXCESS",
+        "DJI_EXCESS",
+    }
+)
+
+
+def infer_event_category(conditions: Sequence[EventCondition]) -> EventCategory:
+    """Deterministically infer a 6-bucket category from condition readings for legacy specs."""
+    readings = [c.reading.strip().upper() for c in conditions if c.kind != "event_ref"]
+    if any(r.startswith(sec_fund.SECTOR_FUNDAMENTAL_PREFIXES) for r in readings):
+        return "sector_fundamental"
+    elif any(r in _CREDIT_LIQ_READINGS for r in readings):
+        return "credit_liquidity"
+    elif any(r in _VOLATILITY_READINGS for r in readings):
+        return "volatility_tail"
+    elif any(r in _MACRO_VAL_READINGS for r in readings):
+        return "macro_valuation"
+    elif any(
+        r in _BREADTH_READINGS or r.startswith(("SECTOR_REL_", "SECTOR_RVOL_")) for r in readings
+    ):
+        return "breadth_rotation"
+    else:
+        return "custom"
+
+
+def reading_root(reading: str) -> str:
+    """Map a catalog reading key to its primary underlying factor root for orthogonality."""
+    raw = reading.strip().upper()
+    if ":" in raw:
+        prefix, sym = raw.split(":", 1)
+        if prefix.startswith("SECTOR_"):
+            return f"SECTOR:{sym}"
+        else:
+            return raw
+    elif raw in {
+        "VIX",
+        "VIX_RATIO",
+        "VIX9D",
+        "VIX3M",
+        "VIX6M",
+        "VXN",
+        "SKEW",
+        "STATE_VIX",
+        "STATE_VIX_RATIO",
+        "CHANNEL_VOLATILITY",
+    }:
+        return "VOL_VIX"
+    elif raw in {"MOVE", "STATE_MOVE"}:
+        return "VOL_MOVE"
+    elif raw in {
+        "HY_OAS",
+        "HYG_IEF",
+        "BAA10Y",
+        "AAA10Y",
+        "BAA_AAA",
+        "CHANNEL_CREDIT",
+        "STATE_HY_OAS",
+        "STATE_HYG_IEF",
+    }:
+        return "CREDIT"
+    elif raw in {"SPX", "SPY", "STATE_SPX", "CHANNEL_TREND"}:
+        return "EQUITY_SPX"
+    elif raw in {"SPX_CAPE", "SPX_ERP"}:
+        return "VAL_CAPE"
+    elif raw in {"US10Y", "US2Y", "US3M", "US30Y", "REAL10Y", "CURVE", "CURVE_2Y"}:
+        return "RATES"
+    elif raw in {"DXY", "USDJPY", "STATE_USDJPY"}:
+        return "FX_LIQ"
+    elif raw.endswith("_EXCESS"):
+        return f"SECTOR:{raw[:-7]}"
+    elif raw in {"GOLD", "SILVER", "COPPER", "WTI", "COPPER_GOLD"}:
+        return "COMMODITIES"
+    else:
+        return raw
 
 
 @dataclass(frozen=True)
@@ -151,6 +305,7 @@ class EventSpec:
     control_condition_index: int | None = None
     invalidation_conditions: tuple[str, ...] = ()
     target_symbol: str = DEFAULT_TARGET_SYMBOL
+    category: EventCategory | None = None
 
 
 @dataclass(frozen=True)
@@ -161,6 +316,10 @@ class HorizonBucketStats:
     mean_return_pct: float | None
     median_drawdown_pct: float | None
     max_drawdown_pct: float | None
+    median_runup_pct: float | None = None
+    max_runup_pct: float | None = None
+    payoff_ratio: float | None = None
+    profit_factor: float | None = None
 
 
 @dataclass(frozen=True)
@@ -208,6 +367,7 @@ class EventBacktestReport:
     overfitting_warnings: tuple[str, ...]
     invalidation_conditions: tuple[str, ...]
     target_symbol: str = DEFAULT_TARGET_SYMBOL
+    category: EventCategory = "custom"
 
 
 @dataclass(frozen=True)
@@ -432,6 +592,12 @@ def validate_spec(
         )
 
     invalidations = tuple(item.strip() for item in spec.invalidation_conditions if item.strip())
+    if spec.category is None:
+        resolved_category: EventCategory = infer_event_category(spec.conditions)
+    elif isinstance(spec.category, str) and spec.category.strip() in VALID_EVENT_CATEGORIES:
+        resolved_category = spec.category.strip()  # type: ignore[assignment]
+    else:
+        raise ValueError(f"不支持的事件分类 category：{spec.category}")
     return EventSpec(
         key=key,
         name=name,
@@ -444,6 +610,7 @@ def validate_spec(
         control_condition_index=spec.control_condition_index,
         invalidation_conditions=invalidations,
         target_symbol=target_symbol,
+        category=resolved_category,
     )
 
 
@@ -662,6 +829,20 @@ def spec_from_dict(raw: Mapping[str, Any]) -> EventSpec:
     else:
         raise ValueError("target_symbol 必须为字符串")
 
+    raw_cat = raw.get("category")
+    if raw_cat is None:
+        parsed_cat: EventCategory | None = None
+    elif isinstance(raw_cat, str):
+        cleaned_cat = raw_cat.strip()
+        if not cleaned_cat:
+            parsed_cat = None
+        elif cleaned_cat in VALID_EVENT_CATEGORIES:
+            parsed_cat = cleaned_cat  # type: ignore[assignment]
+        else:
+            raise ValueError(f"不支持的事件分类 category：{raw_cat}")
+    else:
+        raise ValueError("category 必须为字符串")
+
     return validate_spec(
         EventSpec(
             key=str(raw.get("key", "")),
@@ -675,15 +856,22 @@ def spec_from_dict(raw: Mapping[str, Any]) -> EventSpec:
             control_condition_index=ctrl_idx,
             invalidation_conditions=invalidations,
             target_symbol=target_sym,
+            category=parsed_cat,
         )
     )
 
 
 def spec_to_dict(spec: EventSpec) -> dict[str, Any]:
     """Serialize an EventSpec into a deterministic JSON-compatible dict."""
+    resolved_cat: EventCategory = (
+        spec.category
+        if spec.category in VALID_EVENT_CATEGORIES
+        else infer_event_category(spec.conditions)
+    )
     out: dict[str, Any] = {
         "key": spec.key,
         "name": spec.name,
+        "category": resolved_cat,
         "rationale": spec.rationale,
         "conditions": [
             {
@@ -726,12 +914,17 @@ def report_to_dict(report: EventBacktestReport) -> dict[str, Any]:
             "mean_return_pct": b.mean_return_pct,
             "median_drawdown_pct": b.median_drawdown_pct,
             "max_drawdown_pct": b.max_drawdown_pct,
+            "median_runup_pct": b.median_runup_pct,
+            "max_runup_pct": b.max_runup_pct,
+            "payoff_ratio": b.payoff_ratio,
+            "profit_factor": b.profit_factor,
         }
 
     return {
         "events_version": report.events_version,
         "event_key": report.event_key,
         "name": report.name,
+        "category": report.category,
         "rationale": report.rationale,
         "target_symbol": report.target_symbol,
         "date_range": {"start": report.date_start, "end": report.date_end},
@@ -978,12 +1171,80 @@ def compute_point_in_time_rvol(
     return out
 
 
+def _precompute_rolling_percentiles(
+    values: Sequence[float],
+    window: int,
+) -> list[float | None]:
+    """Compute exact symmetric mid-rank rolling percentiles in O(N log W) time.
+
+    Bit-for-bit equivalent to:
+      `(count(x < v) + (count(x == v) - 1) / 2.0) / (window - 1) * 100.0`
+    over `values[pos - window + 1 : pos + 1]`.
+    """
+    n = len(values)
+    out: list[float | None] = [None] * n
+    if window < 2 or n < window:
+        return out
+    else:
+        pass
+    sw: list[float] = []
+    denom = float(window - 1)
+    for pos, cur in enumerate(values):
+        insort(sw, cur)
+        if pos >= window:
+            old_val = values[pos - window]
+            old_idx = bisect_left(sw, old_val)
+            sw.pop(old_idx)
+        else:
+            pass
+        if pos + 1 >= window:
+            lo = bisect_left(sw, cur)
+            hi = bisect_right(sw, cur)
+            ties = hi - lo
+            out[pos] = (lo + (ties - 1) / 2.0) / denom * 100.0
+        else:
+            pass
+    return out
+
+
+def _precompute_rolling_drawdowns(
+    values: Sequence[float],
+    window: int,
+) -> list[float | None]:
+    """Compute exact rolling drawdown from `window`-observation high in O(N) time."""
+    n = len(values)
+    out: list[float | None] = [None] * n
+    if window < 2 or n < window:
+        return out
+    else:
+        pass
+    dq: deque[int] = deque()
+    for pos, cur in enumerate(values):
+        while dq and values[dq[-1]] <= cur:
+            dq.pop()
+        dq.append(pos)
+        cutoff = pos - window
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+        if pos + 1 >= window:
+            peak = values[dq[0]]
+            if peak > 0.0:
+                out[pos] = (cur - peak) / peak * 100.0
+            else:
+                out[pos] = None
+        else:
+            pass
+    return out
+
+
 def _eval_numeric_condition_on_day(
     cond: EventCondition,
     indexed: _IndexedSeries | None,
     day: str,
     *,
     strict_freshness: bool,
+    precomputed_pct: Sequence[float | None] | None = None,
+    precomputed_dd: Sequence[float | None] | None = None,
 ) -> tuple[bool | None, str | None, bool]:
     """Evaluate a numeric condition on `day` strictly using observations <= `day`.
 
@@ -1037,11 +1298,18 @@ def _eval_numeric_condition_on_day(
             return None, obs_date, False
         else:
             pass
-        window_vals = indexed.values[pos - cond.window + 1 : pos + 1]
-        below = sum(1 for x in window_vals if x < current)
-        ties = sum(1 for x in window_vals if x == current)
-        rank = (below + (ties - 1) / 2.0) / (cond.window - 1) * 100.0
-        return _compare_numeric(rank, cond.op, cond.threshold), obs_date, False
+        if precomputed_pct is not None:
+            rank = precomputed_pct[pos]
+            if rank is None:
+                return None, obs_date, False
+            else:
+                return _compare_numeric(rank, cond.op, cond.threshold), obs_date, False
+        else:
+            window_vals = indexed.values[pos - cond.window + 1 : pos + 1]
+            below = sum(1 for x in window_vals if x < current)
+            ties = sum(1 for x in window_vals if x == current)
+            rank = (below + (ties - 1) / 2.0) / (cond.window - 1) * 100.0
+            return _compare_numeric(rank, cond.op, cond.threshold), obs_date, False
     elif cond.kind == "change":
         assert cond.window is not None
         if pos < cond.window:
@@ -1063,13 +1331,20 @@ def _eval_numeric_condition_on_day(
             return None, obs_date, False
         else:
             pass
-        peak = max(indexed.values[pos - cond.window + 1 : pos + 1])
-        if peak <= 0.0:
-            return None, obs_date, False
+        if precomputed_dd is not None:
+            dd_pct = precomputed_dd[pos]
+            if dd_pct is None:
+                return None, obs_date, False
+            else:
+                return _compare_numeric(dd_pct, cond.op, cond.threshold), obs_date, False
         else:
-            pass
-        dd_pct = (current - peak) / peak * 100.0
-        return _compare_numeric(dd_pct, cond.op, cond.threshold), obs_date, False
+            peak = max(indexed.values[pos - cond.window + 1 : pos + 1])
+            if peak <= 0.0:
+                return None, obs_date, False
+            else:
+                pass
+            dd_pct = (current - peak) / peak * 100.0
+            return _compare_numeric(dd_pct, cond.op, cond.threshold), obs_date, False
     else:
         raise ValueError(f"非数值条件类型：{cond.kind}")
 
@@ -1233,11 +1508,32 @@ def evaluate_event_series(
     cal = sorted({d for d in calendar if as_of is None or d <= as_of})
     cadence_map = cadences or {}
     rule_map = avail_rules or {}
+
+    # Index ONLY series/states referenced by `order` to avoid wasted work on 40+ unrelated keys.
+    needed_series: set[str] = set()
+    needed_states: set[str] = set()
+    needed_pct_windows: set[tuple[str, int]] = set()
+    needed_dd_windows: set[tuple[str, int]] = set()
+    for spec_item in order:
+        for c in spec_item.conditions:
+            if c.kind == "channel_state":
+                needed_states.add(c.reading)
+            elif c.kind != "event_ref":
+                needed_series.add(c.reading)
+                if c.kind == "percentile" and c.window is not None:
+                    needed_pct_windows.add((c.reading, c.window))
+                elif c.kind == "drawdown_from_high" and c.window is not None:
+                    needed_dd_windows.add((c.reading, c.window))
+                else:
+                    pass
+            else:
+                pass
+
     # Truncate raw inputs at `as_of` upfront so future data never enters memory at all.
     trunc_series = {
         k: [
             (d, v)
-            for d, v in pts
+            for d, v in series[k]
             if as_of is None
             or (
                 d <= as_of
@@ -1245,15 +1541,34 @@ def evaluate_event_series(
                 else available_on(d, rule_map[k]) <= as_of
             )
         ]
-        for k, pts in series.items()
+        for k in needed_series
+        if k in series
     }
+    raw_states = states or {}
     trunc_states = {
-        k: [(d, s) for d, s in hist if as_of is None or d <= as_of]
-        for k, hist in (states or {}).items()
+        k: [(d, s) for d, s in raw_states[k] if as_of is None or d <= as_of]
+        for k in needed_states
+        if k in raw_states
     }
 
     idx_series = _index_series(trunc_series, cadence_map, rule_map)
     idx_states = _index_states(trunc_states, cadence_map, state_members or {})
+
+    pct_tables: dict[tuple[str, int], list[float | None]] = {}
+    for s_key, win in needed_pct_windows:
+        s_idx = idx_series.get(s_key)
+        if s_idx is not None:
+            pct_tables[(s_key, win)] = _precompute_rolling_percentiles(s_idx.values, win)
+        else:
+            pass
+
+    dd_tables: dict[tuple[str, int], list[float | None]] = {}
+    for s_key, win in needed_dd_windows:
+        s_idx = idx_series.get(s_key)
+        if s_idx is not None:
+            dd_tables[(s_key, win)] = _precompute_rolling_drawdowns(s_idx.values, win)
+        else:
+            pass
 
     evaluated_by_key: dict[str, list[DayStatus]] = {}
     target_cond_results: dict[str, list[bool | None]] = {}
@@ -1283,11 +1598,23 @@ def evaluate_event_series(
                         strict_freshness=False,
                     )
                 else:
+                    pct_tbl = (
+                        pct_tables.get((cond.reading, cond.window))
+                        if cond.kind == "percentile" and cond.window is not None
+                        else None
+                    )
+                    dd_tbl = (
+                        dd_tables.get((cond.reading, cond.window))
+                        if cond.kind == "drawdown_from_high" and cond.window is not None
+                        else None
+                    )
                     matched, _, _ = _eval_numeric_condition_on_day(
                         cond,
                         idx_series.get(cond.reading),
                         day,
                         strict_freshness=False,
+                        precomputed_pct=pct_tbl,
+                        precomputed_dd=dd_tbl,
                     )
                 per_cond[cond_i].append(matched)
                 if matched is None:
@@ -1502,15 +1829,33 @@ def evaluate_live_prompt(
         )
 
 
-def _summarize_bucket(rows: Sequence[tuple[float, float]]) -> HorizonBucketStats:
+def _summarize_bucket(
+    rows: Sequence[tuple[float, float, float]],
+    *,
+    dir_sign: int = 1,
+) -> HorizonBucketStats:
     if not rows:
-        return HorizonBucketStats(0, None, None, None, None, None)
+        return HorizonBucketStats(0, None, None, None, None, None, None, None, None, None)
     else:
         pass
-    rets = [r for r, _ in rows]
-    dds = [d for _, d in rows]
+    rets = [r for r, _, _ in rows]
+    dds = [d for _, d, _ in rows]
+    runups = [u for _, _, u in rows]
     n = len(rows)
     wins = sum(1 for r in rets if r > 0.0)
+    dir_rets = [dir_sign * r for r in rets]
+    dir_wins = [x for x in dir_rets if x > 0.0]
+    dir_losses = [-x for x in dir_rets if x < 0.0]
+    if dir_wins and dir_losses:
+        avg_win = sum(dir_wins) / len(dir_wins)
+        avg_loss = sum(dir_losses) / len(dir_losses)
+        sum_win = sum(dir_wins)
+        sum_loss = sum(dir_losses)
+        payoff_ratio: float | None = round(avg_win / avg_loss, 2) if avg_loss > 1e-12 else None
+        profit_factor: float | None = round(sum_win / sum_loss, 2) if sum_loss > 1e-12 else None
+    else:
+        payoff_ratio = None
+        profit_factor = None
     return HorizonBucketStats(
         sample_count=n,
         win_rate_pct=round(wins / n * 100.0, 2),
@@ -1518,6 +1863,10 @@ def _summarize_bucket(rows: Sequence[tuple[float, float]]) -> HorizonBucketStats
         mean_return_pct=round(sum(rets) / n, 2),
         median_drawdown_pct=round(_median(dds), 2),
         max_drawdown_pct=round(min(dds), 2),
+        median_runup_pct=round(_median(runups), 2),
+        max_runup_pct=round(max(runups), 2),
+        payoff_ratio=payoff_ratio,
+        profit_factor=profit_factor,
     )
 
 
@@ -1597,34 +1946,42 @@ def backtest_event(
         triggered_mask.append(is_trig)
         control_mask.append(is_ctrl)
 
+    dir_sign = 1 if validated.gate.direction == "better" else -1
     horizon_reports: list[HorizonComparison] = []
     for h in unique_horizons:
-        trig_rows: list[tuple[float, float]] = []
-        ctrl_rows: list[tuple[float, float]] = []
-        uncond_rows: list[tuple[float, float]] = []
+        fwd_ret = ev_val.compute_forward_metrics(bench_vals, h, "return")
+        fwd_dd = ev_val.compute_forward_metrics(bench_vals, h, "drawdown")
+        fwd_ru = ev_val.compute_forward_runup(bench_vals, h)
+        trig_rows: list[tuple[float, float, float]] = []
+        ctrl_rows: list[tuple[float, float, float]] = []
+        uncond_rows: list[tuple[float, float, float]] = []
         for i in range(len(bench_vals)):
-            if not valid_mask[i] or i + h >= len(bench_vals) or bench_vals[i] <= 0.0:
+            if not valid_mask[i]:
                 continue
             else:
                 pass
-            window = bench_vals[i : i + h + 1]
-            ret_pct = (window[-1] / window[0] - 1.0) * 100.0
-            dd_pct = (min(window) / window[0] - 1.0) * 100.0
-            pair = (ret_pct, dd_pct)
-            uncond_rows.append(pair)
+            r_val = fwd_ret[i]
+            d_val = fwd_dd[i]
+            u_val = fwd_ru[i]
+            if r_val is None or d_val is None or u_val is None:
+                continue
+            else:
+                pass
+            triple = (r_val, d_val, u_val)
+            uncond_rows.append(triple)
             if triggered_mask[i]:
-                trig_rows.append(pair)
+                trig_rows.append(triple)
             elif control_mask[i]:
-                ctrl_rows.append(pair)
+                ctrl_rows.append(triple)
             else:
                 pass
 
-        trig_stats = _summarize_bucket(trig_rows)
-        ctrl_stats = _summarize_bucket(ctrl_rows)
-        uncond_stats = _summarize_bucket(uncond_rows)
+        trig_stats = _summarize_bucket(trig_rows, dir_sign=dir_sign)
+        ctrl_stats = _summarize_bucket(ctrl_rows, dir_sign=dir_sign)
+        uncond_stats = _summarize_bucket(uncond_rows, dir_sign=dir_sign)
         spread_ret = (
             round(
-                _median([r for r, _ in trig_rows]) - _median([r for r, _ in ctrl_rows]),
+                _median([r for r, _, _ in trig_rows]) - _median([r for r, _, _ in ctrl_rows]),
                 2,
             )
             if trig_rows and ctrl_rows
@@ -1632,7 +1989,7 @@ def backtest_event(
         )
         spread_dd = (
             round(
-                _median([d for _, d in trig_rows]) - _median([d for _, d in ctrl_rows]),
+                _median([d for _, d, _ in trig_rows]) - _median([d for _, d, _ in ctrl_rows]),
                 2,
             )
             if trig_rows and ctrl_rows
@@ -1720,6 +2077,7 @@ def backtest_event(
         overfitting_warnings=tuple(overfitting_warnings),
         invalidation_conditions=invalidation_conditions,
         target_symbol=validated.target_symbol,
+        category=validated.category or infer_event_category(validated.conditions),
     )
 
 
@@ -1881,7 +2239,7 @@ class ParameterPlateauResult:
 
 @dataclass(frozen=True)
 class EventValidationV2Report:
-    """Complete Protocol v2 (`v2.0`) quantitative validation report for one EventSpec."""
+    """Complete Protocol v2 (`v2.1`) quantitative validation report for one EventSpec."""
 
     protocol_version: str
     mode: ev_val.ValidationMode
@@ -1927,6 +2285,11 @@ class EventValidationV2Report:
     oos_pass: bool | None
     failure_reasons: tuple[str, ...]
     target_symbol: str = DEFAULT_TARGET_SYMBOL
+    dsr: ev_val.DeflatedSharpeResult | None = None
+    bootstrap_ci: ev_val.BootstrapCiResult | None = None
+    wfe_dev: float | None = None
+    wfe_oos: float | None = None
+    cycle_breakdown: tuple[ev_val.CycleBucketResult, ...] = ()
 
 
 def semantic_spec_dict(
@@ -2513,7 +2876,7 @@ def validate_event_v2(
     n_perm_base: int = ev_val.DEFAULT_PERM_BASE,
     n_perm_adaptive: int = ev_val.DEFAULT_PERM_ADAPTIVE,
 ) -> EventValidationV2Report:
-    """Run Events Protocol v2 (`v2.0`) quantitative validation with strict OOS isolation.
+    """Run Events Protocol v2 (`v2.1`) quantitative validation with strict OOS isolation.
 
     Modes:
       - `descriptive`: Dev-only descriptive summary (no placebo, no robustness gate oracle, no
@@ -2658,6 +3021,11 @@ def validate_event_v2(
     dev_pass: bool | None = None
     fdr_pass: bool | None = None
     oos_pass: bool | None = None
+    dsr_res: ev_val.DeflatedSharpeResult | None = None
+    boot_ci_res: ev_val.BootstrapCiResult | None = None
+    wfe_dev_val: float | None = None
+    wfe_oos_val: float | None = None
+    cycle_res: tuple[ev_val.CycleBucketResult, ...] = ()
     failure_reasons: list[str] = []
     verdict: ev_val.ValidationVerdict
 
@@ -2777,6 +3145,19 @@ def validate_event_v2(
                 pass
         else:
             failure_reasons.append("Dev 合格区间不足，无法执行 Stars-and-Bars 置换检验")
+
+        # Diagnostic anti-overfitting metrics computed strictly on Dev episodes (zero OOS touch).
+        _, diag_perm_seed = ev_val.derive_perm_seed(spec_hash, data_fingerprint)
+        distinct_specs = {t.spec_hash for t in (prior_fdr_trials or ()) if t.is_first_for_hash}
+        distinct_specs.add(spec_hash)
+        dsr_res = ev_val.compute_deflated_sharpe_ratio(
+            onset_excess,
+            n_trials=len(distinct_specs),
+        )
+        boot_ci_res = ev_val.compute_bootstrap_ci(
+            onset_excess,
+            perm_seed=diag_perm_seed,
+        )
 
         dev_pass = len(failure_reasons) == 0
         if mode == "explore":
@@ -2907,6 +3288,17 @@ def validate_event_v2(
                     else:
                         verdict = "promotable"
 
+        wfe_dev_val, wfe_oos_val = ev_val.compute_walk_forward_efficiency(
+            walk_forward, stat_obs, oos_res
+        )
+        cycle_res = ev_val.evaluate_cycle_breakdown(
+            dev_dates,
+            dev_evaluable,
+            scored_onsets,
+            onset_excess_map,
+            oos_result=oos_res,
+        )
+
     return EventValidationV2Report(
         protocol_version=PROTOCOL_V2_VERSION,
         mode=mode,
@@ -2952,6 +3344,11 @@ def validate_event_v2(
         oos_pass=oos_pass,
         failure_reasons=tuple(failure_reasons),
         target_symbol=validated.target_symbol,
+        dsr=dsr_res,
+        bootstrap_ci=boot_ci_res,
+        wfe_dev=wfe_dev_val,
+        wfe_oos=wfe_oos_val,
+        cycle_breakdown=cycle_res,
     )
 
 
@@ -3161,8 +3558,480 @@ def validation_v2_to_dict(report: EventValidationV2Report) -> dict[str, Any]:
         "placebo": placebo_dict,
         "fdr": fdr_dict,
         "oos": oos_dict,
+        "dsr": (
+            {
+                "dsr": report.dsr.dsr,
+                "sr_episode": report.dsr.sr_episode,
+                "sr_star": report.dsr.sr_star,
+                "skewness": report.dsr.skewness,
+                "kurtosis": report.dsr.kurtosis,
+                "n_trials": report.dsr.n_trials,
+                "k_episodes": report.dsr.k_episodes,
+                "valid": report.dsr.valid,
+                "reason": report.dsr.reason,
+            }
+            if report.dsr is not None
+            else None
+        ),
+        "bootstrap_ci": (
+            {
+                "mean_pp": report.bootstrap_ci.mean_pp,
+                "ci_low_pp": report.bootstrap_ci.ci_low_pp,
+                "ci_high_pp": report.bootstrap_ci.ci_high_pp,
+                "n_boot": report.bootstrap_ci.n_boot,
+                "k_episodes": report.bootstrap_ci.k_episodes,
+                "excludes_zero": report.bootstrap_ci.excludes_zero,
+            }
+            if report.bootstrap_ci is not None
+            else None
+        ),
+        "wfe_dev": report.wfe_dev,
+        "wfe_oos": report.wfe_oos,
+        "cycle_breakdown": [
+            {
+                "cycle_key": b.cycle_key,
+                "label": b.label,
+                "start_date": b.start_date,
+                "end_date": b.end_date,
+                "split": b.split,
+                "covered": b.covered,
+                "evaluable_days": b.evaluable_days,
+                "n_episodes": b.n_episodes,
+                "mean_excess_pp": b.mean_excess_pp,
+                "win_rate_pct": b.win_rate_pct,
+            }
+            for b in report.cycle_breakdown
+        ],
         "dev_pass": report.dev_pass,
         "fdr_pass": report.fdr_pass,
         "oos_pass": report.oos_pass,
         "failure_reasons": list(report.failure_reasons),
     }
+
+
+# ---------------------------------------------------------------------------
+# Cross-Event Orthogonal Pillar Confluence (strictly causal, polarity-separated)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ConfluenceEventInput:
+    """One verified published event stream supplied to orthogonal pillar confluence."""
+
+    event_id: int
+    key: str
+    name: str
+    category: EventCategory
+    hypothesis_family: str
+    direction: GateDirection
+    reading_roots: frozenset[str]
+    statuses: Mapping[str, DayStatus]
+
+
+@dataclass(frozen=True)
+class ConfluencePillarHit:
+    """One event active inside the causal backward `[t-4, t]` confluence window."""
+
+    event_id: int
+    key: str
+    name: str
+    category: EventCategory
+    hypothesis_family: str
+    direction: GateDirection
+    reading_roots: tuple[str, ...]
+    trigger_date: str
+    is_orthogonal_pillar: bool
+
+
+@dataclass(frozen=True)
+class ConfluenceHorizonStats:
+    """Forward benchmark stats for single-pillar vs >=2 orthogonal-pillar episodes."""
+
+    horizon_days: int
+    single_episodes: int
+    single_median_return_pct: float | None
+    single_win_rate_pct: float | None
+    single_max_drawdown_pct: float | None
+    single_max_runup_pct: float | None
+    single_descriptive_only: bool
+    multi_episodes: int
+    multi_median_return_pct: float | None
+    multi_win_rate_pct: float | None
+    multi_max_drawdown_pct: float | None
+    multi_max_runup_pct: float | None
+    multi_descriptive_only: bool
+    spread_median_return_pp: float | None
+
+
+@dataclass(frozen=True)
+class ConfluencePolarityHistory:
+    """Dev vs OOS historical orthogonal confluence comparison for one polarity."""
+
+    direction: GateDirection
+    dev: tuple[ConfluenceHorizonStats, ...]
+    oos: tuple[ConfluenceHorizonStats, ...]
+
+
+@dataclass(frozen=True)
+class ConfluenceLivePolarity:
+    """Live `[as_of - 4, as_of]` orthogonal pillar status for one polarity."""
+
+    direction: GateDirection
+    active_event_count: int
+    orthogonal_pillar_count: int
+    resonance_active: bool
+    hits: tuple[ConfluencePillarHit, ...]
+
+
+@dataclass(frozen=True)
+class ConfluenceReport:
+    """Complete live + historical (Dev/OOS split) orthogonal pillar confluence analysis."""
+
+    as_of: str | None
+    window_days: int
+    benchmark_symbol: str
+    oos_start: str
+    conflicting: bool
+    live_risk_warning: ConfluenceLivePolarity
+    live_opportunity: ConfluenceLivePolarity
+    history_risk_warning: ConfluencePolarityHistory
+    history_opportunity: ConfluencePolarityHistory
+
+
+def spec_reading_roots(
+    spec: EventSpec,
+    *,
+    referenced_events: Mapping[str, EventSpec] | None = None,
+) -> frozenset[str]:
+    """Collect canonical primary factor roots across `spec` and transitive `event_ref`s."""
+    validated = validate_spec(spec)
+    refs = {k: validate_spec(v) for k, v in (referenced_events or {}).items()}
+    order = _resolve_topo_order(validated, refs)
+    return frozenset(
+        reading_root(c.reading) for s in order for c in s.conditions if c.kind != "event_ref"
+    )
+
+
+def are_events_orthogonal(a: ConfluenceEventInput, b: ConfluenceEventInput) -> bool:
+    """Two events are orthogonal iff category, family, and reading roots are all disjoint."""
+    return (
+        a.category != b.category
+        and a.hypothesis_family != b.hypothesis_family
+        and a.reading_roots.isdisjoint(b.reading_roots)
+    )
+
+
+def _max_orthogonal_clique(
+    active: Sequence[ConfluenceEventInput],
+) -> tuple[ConfluenceEventInput, ...]:
+    """Deterministically find the largest mutually orthogonal subset of active events."""
+    ordered = sorted(active, key=lambda e: (e.key, e.event_id))
+    n = len(ordered)
+    if n <= 1:
+        return tuple(ordered)
+    else:
+        pass
+
+    adj: list[set[int]] = [set() for _ in range(n)]
+    for i in range(n):
+        for j in range(i + 1, n):
+            if are_events_orthogonal(ordered[i], ordered[j]):
+                adj[i].add(j)
+                adj[j].add(i)
+            else:
+                pass
+
+    if n > 24:
+        # Deterministic greedy fallback for unusually large active sets.
+        chosen_idx: list[int] = []
+        for idx in sorted(range(n), key=lambda i: (-len(adj[i]), ordered[i].key)):
+            if all(idx in adj[c] for c in chosen_idx):
+                chosen_idx.append(idx)
+            else:
+                pass
+        chosen_idx.sort()
+        return tuple(ordered[i] for i in chosen_idx)
+    else:
+        pass
+
+    best: list[int] = []
+
+    def _search(candidates: list[int], current: list[int]) -> None:
+        nonlocal best
+        if len(current) + len(candidates) <= len(best):
+            return
+        else:
+            pass
+        if not candidates:
+            if len(current) > len(best):
+                best = list(current)
+            else:
+                pass
+            return
+        else:
+            pass
+        for pos, v in enumerate(candidates):
+            if len(current) + (len(candidates) - pos) <= len(best):
+                break
+            else:
+                pass
+            next_cands = [u for u in candidates[pos + 1 :] if u in adj[v]]
+            current.append(v)
+            _search(next_cands, current)
+            current.pop()
+
+    _search(list(range(n)), [])
+    return tuple(ordered[i] for i in best)
+
+
+def _summarize_confluence_split(
+    dates: Sequence[str],
+    prices: Sequence[float],
+    pillar_counts: Sequence[int],
+    *,
+    is_oos: bool,
+    oos_start: str,
+    horizons: Sequence[int],
+) -> tuple[ConfluenceHorizonStats, ...]:
+    """Compute clustered non-overlapping single- vs multi-pillar stats on one Dev or OOS split."""
+    n = len(dates)
+    if is_oos:
+        split_mask = [d >= oos_start for d in dates]
+        limit_excl = n
+    else:
+        split_mask = [d < oos_start for d in dates]
+        dev_end_excl = next((i for i, d in enumerate(dates) if d >= oos_start), n)
+        limit_excl = dev_end_excl
+
+    out: list[ConfluenceHorizonStats] = []
+    for h in horizons:
+        fwd_ret = ev_val.compute_forward_metrics(prices, h, "return")
+        fwd_dd = ev_val.compute_forward_metrics(prices, h, "drawdown")
+        fwd_ru = ev_val.compute_forward_runup(prices, h)
+
+        single_days = [
+            i
+            for i in range(limit_excl)
+            if split_mask[i] and pillar_counts[i] == 1 and prices[i] > 0.0
+        ]
+        multi_days = [
+            i
+            for i in range(limit_excl)
+            if split_mask[i] and pillar_counts[i] >= 2 and prices[i] > 0.0
+        ]
+
+        single_onsets = [
+            t
+            for t in ev_val.extract_cluster_onsets(single_days, h)
+            if t + h < limit_excl and fwd_ret[t] is not None
+        ]
+        multi_onsets = [
+            t
+            for t in ev_val.extract_cluster_onsets(multi_days, h)
+            if t + h < limit_excl and fwd_ret[t] is not None
+        ]
+
+        def _agg(
+            onsets: Sequence[int],
+            rets_arr: Sequence[float | None],
+            dds_arr: Sequence[float | None],
+            rus_arr: Sequence[float | None],
+        ) -> tuple[int, float | None, float | None, float | None, float | None]:
+            if not onsets:
+                return 0, None, None, None, None
+            else:
+                pass
+            rets = [float(rets_arr[t]) for t in onsets if rets_arr[t] is not None]
+            dds = [float(dds_arr[t]) for t in onsets if dds_arr[t] is not None]
+            rus = [float(rus_arr[t]) for t in onsets if rus_arr[t] is not None]
+            cnt = len(rets)
+            if cnt == 0:
+                return 0, None, None, None, None
+            else:
+                pass
+            med_r = round(_median(rets), 2)
+            win_r = round(sum(1 for r in rets if r > 0.0) / cnt * 100.0, 2)
+            max_dd = round(min(dds), 2) if dds else None
+            max_ru = round(max(rus), 2) if rus else None
+            return cnt, med_r, win_r, max_dd, max_ru
+
+        s_n, s_med, s_win, s_dd, s_ru = _agg(single_onsets, fwd_ret, fwd_dd, fwd_ru)
+        m_n, m_med, m_win, m_dd, m_ru = _agg(multi_onsets, fwd_ret, fwd_dd, fwd_ru)
+        spread = round(m_med - s_med, 2) if m_med is not None and s_med is not None else None
+        out.append(
+            ConfluenceHorizonStats(
+                horizon_days=h,
+                single_episodes=s_n,
+                single_median_return_pct=s_med,
+                single_win_rate_pct=s_win,
+                single_max_drawdown_pct=s_dd,
+                single_max_runup_pct=s_ru,
+                single_descriptive_only=s_n < CONFLUENCE_MIN_DESCRIPTIVE_EPISODES,
+                multi_episodes=m_n,
+                multi_median_return_pct=m_med,
+                multi_win_rate_pct=m_win,
+                multi_max_drawdown_pct=m_dd,
+                multi_max_runup_pct=m_ru,
+                multi_descriptive_only=m_n < CONFLUENCE_MIN_DESCRIPTIVE_EPISODES,
+                spread_median_return_pp=spread,
+            )
+        )
+    return tuple(out)
+
+
+def compute_orthogonal_confluence(
+    events: Sequence[ConfluenceEventInput],
+    *,
+    benchmark_prices: Series,
+    benchmark_symbol: str = DEFAULT_TARGET_SYMBOL,
+    window_days: int = CONFLUENCE_WINDOW_DAYS,
+    oos_start: str = FINAL_OOS_START,
+    horizons: Sequence[int] = DEFAULT_HORIZONS,
+) -> ConfluenceReport:
+    """Compute causal `[t-window+1, t]` orthogonal pillar confluence across published events.
+
+    Enforces:
+    - Backward-only rolling window `[t - window_days + 1, t]` (zero future lookahead).
+    - Strict polarity separation (`worse` risk warnings vs `better` opportunity signals),
+      flagging simultaneous opposing triggers explicitly as `conflicting = True`.
+    - True orthogonality requiring distinct `category`, distinct `hypothesis_family`, AND
+      disjoint primary `reading_roots`.
+    - Historical forward returns split cleanly into `dev (< oos_start)` and `oos (>= oos_start)`.
+    """
+    if window_days < 1:
+        raise ValueError("window_days must be >= 1")
+    else:
+        pass
+
+    dedup: dict[str, float] = {}
+    for d, p in benchmark_prices:
+        if math.isfinite(p) and p > 0.0:
+            dedup[d] = float(p)
+        else:
+            pass
+    ordered_bench = sorted(dedup.items())
+    dates = [d for d, _ in ordered_bench]
+    prices = [p for _, p in ordered_bench]
+    n = len(dates)
+
+    if n == 0:
+        empty_worse = ConfluenceLivePolarity("worse", 0, 0, False, ())
+        empty_better = ConfluenceLivePolarity("better", 0, 0, False, ())
+        return ConfluenceReport(
+            as_of=None,
+            window_days=window_days,
+            benchmark_symbol=benchmark_symbol,
+            oos_start=oos_start,
+            conflicting=False,
+            live_risk_warning=empty_worse,
+            live_opportunity=empty_better,
+            history_risk_warning=ConfluencePolarityHistory("worse", (), ()),
+            history_opportunity=ConfluencePolarityHistory("better", (), ()),
+        )
+    else:
+        pass
+
+    worse_counts = [0] * n
+    better_counts = [0] * n
+    last_trig_idx: list[int | None] = [None] * len(events)
+    last_worse_active: list[tuple[ConfluenceEventInput, str]] = []
+    last_better_active: list[tuple[ConfluenceEventInput, str]] = []
+    last_worse_clique: tuple[ConfluenceEventInput, ...] = ()
+    last_better_clique: tuple[ConfluenceEventInput, ...] = ()
+
+    for t, day in enumerate(dates):
+        w_active: list[tuple[ConfluenceEventInput, str]] = []
+        b_active: list[tuple[ConfluenceEventInput, str]] = []
+        for idx, ev_in in enumerate(events):
+            if ev_in.statuses.get(day) == "triggered":
+                last_trig_idx[idx] = t
+            else:
+                pass
+            lt = last_trig_idx[idx]
+            if lt is not None and t - lt < window_days:
+                pair = (ev_in, dates[lt])
+                if ev_in.direction == "worse":
+                    w_active.append(pair)
+                else:
+                    b_active.append(pair)
+            else:
+                pass
+
+        w_clique = _max_orthogonal_clique([item[0] for item in w_active])
+        b_clique = _max_orthogonal_clique([item[0] for item in b_active])
+        worse_counts[t] = len(w_clique)
+        better_counts[t] = len(b_clique)
+        if t == n - 1:
+            last_worse_active = w_active
+            last_better_active = b_active
+            last_worse_clique = w_clique
+            last_better_clique = b_clique
+        else:
+            pass
+
+    def _build_live(
+        direction: GateDirection,
+        active_pairs: Sequence[tuple[ConfluenceEventInput, str]],
+        clique: Sequence[ConfluenceEventInput],
+    ) -> ConfluenceLivePolarity:
+        pillar_ids = {e.event_id for e in clique}
+        hits = tuple(
+            ConfluencePillarHit(
+                event_id=e.event_id,
+                key=e.key,
+                name=e.name,
+                category=e.category,
+                hypothesis_family=e.hypothesis_family,
+                direction=e.direction,
+                reading_roots=tuple(sorted(e.reading_roots)),
+                trigger_date=trig_d,
+                is_orthogonal_pillar=e.event_id in pillar_ids,
+            )
+            for e, trig_d in sorted(active_pairs, key=lambda item: (item[0].key, item[0].event_id))
+        )
+        p_count = len(clique)
+        return ConfluenceLivePolarity(
+            direction=direction,
+            active_event_count=len(hits),
+            orthogonal_pillar_count=p_count,
+            resonance_active=p_count >= 2,
+            hits=hits,
+        )
+
+    live_worse = _build_live("worse", last_worse_active, last_worse_clique)
+    live_better = _build_live("better", last_better_active, last_better_clique)
+    conflicting = (
+        live_worse.orthogonal_pillar_count >= 1 and live_better.orthogonal_pillar_count >= 1
+    )
+
+    h_list = tuple(sorted({int(h) for h in horizons if int(h) > 0}))
+    hist_worse = ConfluencePolarityHistory(
+        direction="worse",
+        dev=_summarize_confluence_split(
+            dates, prices, worse_counts, is_oos=False, oos_start=oos_start, horizons=h_list
+        ),
+        oos=_summarize_confluence_split(
+            dates, prices, worse_counts, is_oos=True, oos_start=oos_start, horizons=h_list
+        ),
+    )
+    hist_better = ConfluencePolarityHistory(
+        direction="better",
+        dev=_summarize_confluence_split(
+            dates, prices, better_counts, is_oos=False, oos_start=oos_start, horizons=h_list
+        ),
+        oos=_summarize_confluence_split(
+            dates, prices, better_counts, is_oos=True, oos_start=oos_start, horizons=h_list
+        ),
+    )
+
+    return ConfluenceReport(
+        as_of=dates[-1],
+        window_days=window_days,
+        benchmark_symbol=benchmark_symbol,
+        oos_start=oos_start,
+        conflicting=conflicting,
+        live_risk_warning=live_worse,
+        live_opportunity=live_better,
+        history_risk_warning=hist_worse,
+        history_opportunity=hist_better,
+    )

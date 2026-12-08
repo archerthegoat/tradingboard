@@ -355,6 +355,167 @@ export function EventScorecard({
               )}
             </div>
           )}
+
+          {/* Institutional Anti-Overfitting Diagnostics Strip: DSR · Bootstrap 95% CI · WFE */}
+          {(v2.dsr || v2.bootstrap_ci || v2.wfe_dev != null || v2.wfe_oos != null) && (
+            <div aria-label="反过拟合诊断指标" className="grid gap-2 md:grid-cols-3">
+              <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                  <span>紧缩夏普比率 DSR（独立轮次）</span>
+                  <span className="tabular-nums">N={v2.dsr?.n_trials ?? 1} 试验</span>
+                </div>
+                <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+                  <span
+                    className={cn(
+                      'text-base font-semibold',
+                      v2.dsr?.dsr != null && v2.dsr.dsr >= 0.9
+                        ? 'text-emerald-700'
+                        : v2.dsr?.dsr != null && v2.dsr.dsr >= 0.5
+                          ? 'text-foreground'
+                          : 'text-muted-foreground',
+                    )}
+                  >
+                    {v2.dsr?.dsr != null ? `${(v2.dsr.dsr * 100).toFixed(1)}%` : '—'}
+                  </span>
+                  {v2.dsr?.sr_episode != null && (
+                    <span className="text-[11px] text-muted-foreground">
+                      SR {v2.dsr.sr_episode.toFixed(2)} vs SR* {v2.dsr.sr_star?.toFixed(2) ?? '—'}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 text-[10px] text-muted-foreground">
+                  {v2.dsr?.valid
+                    ? `K=${v2.dsr.k_episodes} 轮 · 偏度 ${v2.dsr.skewness?.toFixed(2) ?? '—'} · 峰度 ${v2.dsr.kurtosis?.toFixed(2) ?? '—'}（仅诊断）`
+                    : (v2.dsr?.reason ?? '仅在独立 Dev 轮次 K≥8 时计算')}
+                </div>
+              </div>
+
+              <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                  <span>Bootstrap 95% 置信区间</span>
+                  {v2.bootstrap_ci && (
+                    <span
+                      className={cn(
+                        'rounded px-1.5 py-0 text-[10px] font-medium',
+                        v2.bootstrap_ci.excludes_zero
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : 'bg-amber-100 text-amber-950',
+                      )}
+                    >
+                      {v2.bootstrap_ci.excludes_zero ? '下界 > 0' : '跨 0 区间'}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1 flex items-baseline gap-1.5 tabular-nums">
+                  <span className="text-base font-semibold text-foreground">
+                    {v2.bootstrap_ci
+                      ? `[${fmtSignedPp(v2.bootstrap_ci.ci_low_pp)}, ${fmtSignedPp(v2.bootstrap_ci.ci_high_pp)}]`
+                      : '—'}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
+                  {v2.bootstrap_ci
+                    ? `B=${v2.bootstrap_ci.n_boot} 确定性重采样 · 均值 ${fmtSignedPp(v2.bootstrap_ci.mean_pp)} (K=${v2.bootstrap_ci.k_episodes})`
+                    : '独立轮次不足 4 轮，暂不估计区间'}
+                </div>
+              </div>
+
+              <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                  <span>滚动效率 WFE</span>
+                  <span className="text-[10px] text-muted-foreground">
+                    {v2.wfe_oos != null ? 'Dev + 揭封 OOS' : '严格 Dev 封存口径'}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+                  <span className="text-base font-semibold text-foreground">
+                    Dev {v2.wfe_dev != null ? `${(v2.wfe_dev * 100).toFixed(0)}%` : '—'}
+                  </span>
+                  {v2.wfe_oos != null && (
+                    <span className="text-xs font-medium text-emerald-700">
+                      OOS {(v2.wfe_oos * 100).toFixed(0)}%
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 text-[10px] text-muted-foreground">
+                  Dev = 最弱可评折均值 / 全 Dev 均值；OOS 仅在揭封晋升时展示
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Disjoint Macro Cycle Breakdown Table */}
+          {v2.cycle_breakdown.length > 0 && (
+            <div aria-label="历史大周期拆分" className="overflow-x-auto rounded-lg border bg-background">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
+                <span className="font-medium text-foreground">历史宏观大周期拆解（严格不重叠区间）</span>
+                <span className="text-[11px] text-muted-foreground">
+                  未覆盖历史区间诚实标注「未覆盖」，绝不伪装为 0 次触发
+                </span>
+              </div>
+              <table className="w-full text-xs tabular-nums">
+                <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                  <tr>
+                    <th className="px-2.5 py-1.5 text-left font-normal">大周期</th>
+                    <th className="px-2 py-1.5 text-left font-normal">区间</th>
+                    <th className="px-2 py-1.5 text-center font-normal">覆盖状态</th>
+                    <th className="px-2 py-1.5 text-right font-normal">独立轮次</th>
+                    <th className="px-2 py-1.5 text-right font-normal">状态超额均值</th>
+                    <th className="px-2.5 py-1.5 text-right font-normal">同向胜率</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {v2.cycle_breakdown.map((b) => (
+                    <tr
+                      key={b.cycle_key}
+                      className={cn(
+                        'border-b last:border-b-0',
+                        b.split === 'oos' && 'bg-emerald-50/40',
+                        !b.covered && 'text-muted-foreground/70',
+                      )}
+                    >
+                      <td className="px-2.5 py-1.5 font-medium text-foreground">
+                        <span>{b.label}</span>
+                        {b.split === 'oos' && (
+                          <span className="ml-1.5 rounded bg-emerald-100 px-1 py-0 text-[9px] font-medium text-emerald-950">
+                            OOS
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
+                        {b.start_date} ~ {b.end_date ?? '至今'}
+                      </td>
+                      <td className="px-2 py-1.5 text-center">
+                        {b.covered ? (
+                          <span className="rounded bg-neutral-100 px-1.5 py-0 text-[10px] text-foreground">
+                            已覆盖 ({b.evaluable_days}日)
+                          </span>
+                        ) : (
+                          <span className="rounded border border-dashed px-1.5 py-0 text-[10px] text-muted-foreground">
+                            未覆盖
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 text-right">{b.covered ? `${b.n_episodes} 轮` : '—'}</td>
+                      <td
+                        className={cn(
+                          'px-2 py-1.5 text-right font-medium',
+                          b.mean_excess_pp == null
+                            ? 'text-muted-foreground'
+                            : b.mean_excess_pp > 0
+                              ? 'text-emerald-700'
+                              : 'text-red-700',
+                        )}
+                      >
+                        {fmtSignedPp(b.mean_excess_pp)}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right">{fmtWinRate(b.win_rate_pct)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
@@ -540,7 +701,9 @@ function LegacyAndDescriptiveSection({
       {/* Multi-Horizon 3-Group Forward Comparison Table */}
       <div className="overflow-x-auto rounded-lg border bg-background">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
-          <span className="font-medium text-foreground">分周期前瞻收益与回撤对照（SPX 基准）</span>
+          <span className="font-medium text-foreground">
+            分周期前瞻收益、最大回撤 (MAE) 与最大浮盈 (MFE) 对照（{report.target_symbol} 基准）
+          </span>
           <span className="text-[11px] text-muted-foreground">
             ★ 为主核对窗口（{gate.primary_horizon}日）；中位差 = 触发组中位数 − 对照组中位数
           </span>
@@ -554,8 +717,9 @@ function LegacyAndDescriptiveSection({
               <th className="px-2 py-1.5 text-right font-normal">胜率</th>
               <th className="px-2 py-1.5 text-right font-normal">收益中位</th>
               <th className="px-2 py-1.5 text-right font-normal">收益均值</th>
-              <th className="px-2 py-1.5 text-right font-normal">回撤中位</th>
-              <th className="px-2 py-1.5 text-right font-normal">最大回撤</th>
+              <th className="px-2 py-1.5 text-right font-normal">回撤中位 / MAE</th>
+              <th className="px-2 py-1.5 text-right font-normal">浮盈中位 / MFE</th>
+              <th className="px-2 py-1.5 text-right font-normal">盈亏比 / PF</th>
               <th className="px-2.5 py-1.5 text-right font-normal">中位差 (收益 / 回撤)</th>
             </tr>
           </thead>
@@ -614,11 +778,15 @@ function LegacyAndDescriptiveSection({
                       <td className="px-2 py-1.5 text-right text-muted-foreground">
                         {fmtSignedPct(r.stats.mean_return_pct)}
                       </td>
-                      <td className="px-2 py-1.5 text-right text-muted-foreground">
-                        {fmtSignedPct(r.stats.median_drawdown_pct)}
+                      <td className="px-2 py-1.5 text-right text-muted-foreground whitespace-nowrap">
+                        {fmtSignedPct(r.stats.median_drawdown_pct)} / {fmtSignedPct(r.stats.max_drawdown_pct)}
                       </td>
-                      <td className="px-2 py-1.5 text-right text-muted-foreground">
-                        {fmtSignedPct(r.stats.max_drawdown_pct)}
+                      <td className="px-2 py-1.5 text-right text-muted-foreground whitespace-nowrap">
+                        {fmtSignedPct(r.stats.median_runup_pct)} / {fmtSignedPct(r.stats.max_runup_pct)}
+                      </td>
+                      <td className="px-2 py-1.5 text-right text-muted-foreground whitespace-nowrap">
+                        {r.stats.payoff_ratio != null ? r.stats.payoff_ratio.toFixed(2) : '—'} /{' '}
+                        {r.stats.profit_factor != null ? r.stats.profit_factor.toFixed(2) : '—'}
                       </td>
                       <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
                         {rowIdx === 0 ? (

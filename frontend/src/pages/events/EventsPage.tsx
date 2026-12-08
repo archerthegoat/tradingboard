@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
   CheckCircle2,
@@ -7,13 +7,15 @@ import {
   Lock,
   Play,
   Plus,
-  Radio,
   Search,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
+  TrendingDown,
+  TrendingUp,
   XCircle,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   type CatalogItem,
@@ -22,6 +24,7 @@ import {
   type EventRecordModel,
   type EventTrialModel,
   eventsQuery,
+  eventsRadarQuery,
   eventTimelineQuery,
   eventTrialsQuery,
   marketQuery,
@@ -34,6 +37,7 @@ import {
 import { Inspector, MethodNote, PageSkeleton, Segmented } from '@/components/Primitives'
 import { useSearchFocusTarget } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
+import { ActiveRadarPanel } from './ActiveRadarPanel'
 import { AgentInboxPanel } from './AgentInboxPanel'
 import { EventDefinitionForm } from './EventDefinitionForm'
 import { EventScorecard } from './EventScorecard'
@@ -41,26 +45,31 @@ import { EventTimelineChart } from './EventTimelineChart'
 import {
   buildLatestVersionMap,
   createStarterDraft,
+  EVENT_CATEGORY_META,
+  EVENT_CATEGORY_OPTIONS,
   EVENT_STATUS_META,
+  type EventCategory,
   evaluatePublishReadiness,
-  fmtSignedPct,
   fmtSignedPp,
   formatShortTimestamp,
   groupEventsByKey,
   MIN_GATE_SPREAD_PP,
   MIN_PRIMARY_HORIZON,
+  normalizeEventCategory,
   parseEventDefinition,
   parseEventReport,
   PROTOCOL_V2_FDR_ALPHA,
   PROTOCOL_V2_FINAL_OOS_START,
   PROTOCOL_V2_MIN_DEV_EPISODES,
   PROTOCOL_V2_MIN_SAME_SIGN_PCT,
+  summarizeCondition,
   TRIAL_VERDICT_META,
   type TrialVerdict,
 } from './eventsHelpers'
 
 type HubView = 'radar' | 'inbox'
 type StatusFilter = 'all' | 'draft' | 'backtested' | 'published'
+type CategoryFilter = 'all' | EventCategory
 type WorkspaceTab = 'scorecard' | 'trials' | 'definition' | 'versions'
 
 const EMPTY_EVENTS: EventRecordModel[] = []
@@ -91,10 +100,19 @@ function readTargetSymbol(record: EventRecordModel): string {
   return typeof raw === 'string' && raw.trim() ? raw.trim().toUpperCase() : 'SPX'
 }
 
+function readEventCategory(record: EventRecordModel): EventCategory {
+  if (typeof record.category === 'string') {
+    return normalizeEventCategory(record.category)
+  }
+  return normalizeEventCategory(record.definition?.category)
+}
+
 export function EventsPage() {
+  const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const query = useQuery(eventsQuery)
   const trialsQuery = useQuery(eventTrialsQuery)
+  const radarQuery = useQuery(eventsRadarQuery)
   const market = useQuery(marketQuery)
 
   const createMutation = useCreateEvent()
@@ -107,11 +125,20 @@ export function EventsPage() {
   useSearchFocusTarget(() => searchInputRef.current?.focus())
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all')
   const [searchText, setSearchText] = useState('')
   const [creating, setCreating] = useState(false)
   const [familyDraftByEvent, setFamilyDraftByEvent] = useState<Record<number, string>>({})
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [formServerError, setFormServerError] = useState<string | null>(null)
+
+  const prefetchTimeline = useCallback(
+    (eventId: number) => {
+      if (eventId <= 0) return
+      void queryClient.prefetchQuery(eventTimelineQuery(eventId))
+    },
+    [queryClient],
+  )
 
   const events = query.data?.events ?? EMPTY_EVENTS
   const catalog = query.data?.catalog ?? EMPTY_CATALOG
@@ -159,6 +186,7 @@ export function EventsPage() {
 
   const seriesCount = useMemo(() => catalog.filter((c) => c.kind === 'series').length, [catalog])
   const stateCount = useMemo(() => catalog.filter((c) => c.kind === 'state').length, [catalog])
+  const catalogByKey = useMemo(() => new Map(catalog.map((c) => [c.key, c])), [catalog])
 
   const statusCounts = useMemo(() => {
     let draft = 0
@@ -172,16 +200,34 @@ export function EventsPage() {
     return { all: groups.length, draft, backtested, published }
   }, [groups])
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<EventCategory, number> = {
+      macro_valuation: 0,
+      volatility_tail: 0,
+      credit_liquidity: 0,
+      sector_fundamental: 0,
+      breadth_rotation: 0,
+      custom: 0,
+    }
+    for (const g of groups) {
+      const cat = readEventCategory(g.publishedVersion ?? g.latest)
+      counts[cat] += 1
+    }
+    return counts
+  }, [groups])
+
   const filteredGroups = useMemo(() => {
     const q = searchText.trim().toLowerCase()
     return groups.filter((g) => {
+      const displayRec = g.publishedVersion ?? g.latest
       if (statusFilter === 'published' && !g.publishedVersion) return false
       if (statusFilter === 'draft' && g.latest.status !== 'draft') return false
       if (statusFilter === 'backtested' && g.latest.status !== 'backtested') return false
+      if (categoryFilter !== 'all' && readEventCategory(displayRec) !== categoryFilter) return false
       if (q && !g.key.toLowerCase().includes(q) && !g.name.toLowerCase().includes(q)) return false
       return true
     })
-  }, [groups, searchText, statusFilter])
+  }, [categoryFilter, groups, searchText, statusFilter])
 
   const urlKey = searchParams.get('key')
   const urlViewRaw = searchParams.get('view')
@@ -532,84 +578,16 @@ export function EventsPage() {
           />
         ) : (
           <>
-            {/* Active Published Events Radar Strip */}
-            <section aria-label="生效事件雷达" className="rounded-lg border bg-background px-3.5 py-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Radio className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                  <span>生效事件雷达</span>
-                  <span className="font-normal text-muted-foreground tabular-nums">
-                    （已挂出 {publishedGroups.length} 项）
-                  </span>
-                </div>
-                {publishedGroups.length === 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => setHubView('inbox')}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-sky-800 hover:underline"
-                  >
-                    <span>
-                      {pendingPromotableCount > 0
-                        ? `前往 Agent 收件箱审批 ${pendingPromotableCount} 个候选`
-                        : '查看 Agent 挖掘收件箱'}
-                    </span>
-                    <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                ) : (
-                  <span className="text-[11px] text-muted-foreground">点击任意生效事件卡立即查看目标标的触发标点图</span>
-                )}
-              </div>
-
-              {publishedGroups.length === 0 ? (
-                <p className="mt-1.5 text-xs text-muted-foreground">
-                  当前暂无已挂出生效事件。Agent 在私有侧跑通 Protocol v2 晋升检验后，候选事件将出现在「Agent
-                  挖掘收件箱」等待您审阅历史触发与回撤明细后挂出。
-                </p>
-              ) : (
-                <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {publishedGroups.map((group) => {
-                    const pub = group.publishedVersion
-                    const livePrompt = livePromptByKey.get(group.key)
-                    const badge = livePrompt ? LIVE_PROMPT_BADGE[livePrompt.status] : LIVE_PROMPT_BADGE.not_triggered
-                    const targetSym = readTargetSymbol(pub)
-                    const rep = parseEventReport(pub.report)
-                    const h63 = rep?.horizons.find((h) => h.horizon_days === 63)
-                    const isSelected = selectedGroup?.key === group.key
-                    const medRet = livePrompt?.median_return_63 ?? h63?.triggered.median_return_pct ?? null
-                    const medDd = livePrompt?.median_drawdown_63 ?? h63?.triggered.median_drawdown_pct ?? null
-                    return (
-                      <button
-                        key={group.key}
-                        type="button"
-                        onClick={() => selectEventTarget(group.key, pub.version, 'scorecard')}
-                        className={cn(
-                          'flex flex-col gap-1 rounded-md border px-3 py-2 text-left text-xs transition-colors hover:border-neutral-400',
-                          badge.cardBorder,
-                          isSelected && 'ring-1 ring-neutral-900',
-                        )}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span className="truncate font-mono font-semibold text-foreground">{group.key}</span>
-                            <span className="shrink-0 rounded bg-neutral-100 px-1 py-0 font-mono text-[10px] text-foreground">
-                              {targetSym}
-                            </span>
-                          </div>
-                          <span className={cn('shrink-0 text-[11px]', badge.tone)}>{badge.label}</span>
-                        </div>
-                        <div className="truncate text-[11px] text-foreground/90">{group.name}</div>
-                        <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground tabular-nums">
-                          <span>
-                            63日 中位收益 {fmtSignedPct(medRet)} · 回撤 {fmtSignedPct(medDd)}
-                          </span>
-                          <span>v{pub.version}</span>
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-            </section>
+            {/* Dual-Layer Active Events Radar + Orthogonal Pillar Confluence */}
+            <ActiveRadarPanel
+              radar={radarQuery.data}
+              isPending={radarQuery.isPending}
+              selectedKey={selectedGroup?.key ?? null}
+              pendingPromotableCount={pendingPromotableCount}
+              onSelectEvent={(key, version) => selectEventTarget(key, version, 'scorecard')}
+              onPrefetchEvent={prefetchTimeline}
+              onOpenInbox={() => setHubView('inbox')}
+            />
 
             {/* Main 2-Column Workspace */}
             <div className="grid items-start gap-3 lg:grid-cols-[300px_minmax(0,1fr)]">
@@ -626,6 +604,37 @@ export function EventsPage() {
                   size="xs"
                   className="w-full justify-between"
                 />
+                <div className="flex flex-wrap gap-1" role="group" aria-label="事件分类筛选">
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFilter('all')}
+                    className={cn(
+                      'rounded border px-1.5 py-0.5 text-[10px] transition-colors',
+                      categoryFilter === 'all'
+                        ? 'border-neutral-900 bg-neutral-900 font-medium text-white'
+                        : 'border-neutral-200 bg-background text-muted-foreground hover:bg-neutral-50',
+                    )}
+                  >
+                    全部分类
+                  </button>
+                  {EVENT_CATEGORY_OPTIONS.filter((opt) => categoryCounts[opt.value] > 0 || categoryFilter === opt.value).map(
+                    (opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setCategoryFilter(opt.value)}
+                        className={cn(
+                          'rounded border px-1.5 py-0.5 text-[10px] transition-colors tabular-nums',
+                          categoryFilter === opt.value
+                            ? 'border-neutral-900 bg-neutral-900 font-medium text-white'
+                            : 'border-neutral-200 bg-background text-muted-foreground hover:bg-neutral-50',
+                        )}
+                      >
+                        {EVENT_CATEGORY_META[opt.value].shortLabel} {categoryCounts[opt.value]}
+                      </button>
+                    ),
+                  )}
+                </div>
                 <div className="relative">
                   <Search
                     className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
@@ -669,6 +678,7 @@ export function EventsPage() {
                       const livePrompt = group.publishedVersion ? livePromptByKey.get(group.key) : undefined
                       const liveBadge = livePrompt ? LIVE_PROMPT_BADGE[livePrompt.status] : null
                       const targetSym = readTargetSymbol(displayRecord)
+                      const catMeta = EVENT_CATEGORY_META[readEventCategory(displayRecord)]
                       const isSelected = selectedGroup?.key === group.key
 
                       return (
@@ -676,6 +686,8 @@ export function EventsPage() {
                           <button
                             type="button"
                             onClick={() => selectEventTarget(group.key)}
+                            onMouseEnter={() => prefetchTimeline(displayRecord.id)}
+                            onFocus={() => prefetchTimeline(displayRecord.id)}
                             aria-current={isSelected ? 'true' : undefined}
                             className={cn(
                               'flex w-full flex-col gap-1 rounded-md border px-2.5 py-2 text-left text-xs transition-colors',
@@ -735,6 +747,9 @@ export function EventsPage() {
                             <div className="truncate text-[11px] text-foreground/90">{group.name}</div>
                             <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground">
                               <span className="inline-flex items-center gap-1">
+                                <span className={cn('rounded border px-1 py-0 text-[9px]', catMeta.chip)}>
+                                  {catMeta.shortLabel}
+                                </span>
                                 <span>{statusMeta.label}</span>
                                 {liveBadge && (
                                   <>
@@ -800,6 +815,14 @@ export function EventsPage() {
                             </span>
                             <span className="rounded border bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                               标的 {readTargetSymbol(selectedEvent)}
+                            </span>
+                            <span
+                              className={cn(
+                                'rounded border px-1.5 py-0.5 text-[10px] font-medium',
+                                EVENT_CATEGORY_META[readEventCategory(selectedEvent)].chip,
+                              )}
+                            >
+                              {EVENT_CATEGORY_META[readEventCategory(selectedEvent)].label}
                             </span>
                             <span
                               className={cn(
@@ -928,10 +951,77 @@ export function EventsPage() {
                     {/* Tab Panels */}
                     {activeTab === 'scorecard' && (
                       <div className="flex flex-col gap-3">
+                        {/* Prominent Event Definition Card (always visible on default view) */}
+                        <section
+                          aria-label="事件规则定义摘要"
+                          className="rounded-lg border bg-background px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                                <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                                <span>触发规则定义（全部 AND 同时成立）</span>
+                              </span>
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium',
+                                  selectedDefinition.gate?.direction === 'worse'
+                                    ? 'bg-amber-100 text-amber-950'
+                                    : 'bg-emerald-100 text-emerald-950',
+                                )}
+                              >
+                                {selectedDefinition.gate?.direction === 'worse' ? (
+                                  <TrendingDown className="h-3 w-3" aria-hidden="true" />
+                                ) : (
+                                  <TrendingUp className="h-3 w-3" aria-hidden="true" />
+                                )}
+                                <span>
+                                  {selectedDefinition.gate?.direction === 'worse' ? '风险预警 (worse)' : '机会窗口 (better)'}
+                                </span>
+                              </span>
+                              <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
+                                主核对 {selectedDefinition.gate?.primary_horizon ?? MIN_PRIMARY_HORIZON}日 ·{' '}
+                                {selectedDefinition.gate?.metric === 'drawdown' ? '回撤口径' : '收益口径'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setTab('definition')}
+                              className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                            >
+                              编辑规则定义 →
+                            </button>
+                          </div>
+
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            {selectedDefinition.conditions.map((cond, idx) => (
+                              <span
+                                key={`${cond.kind}-${cond.reading}-${idx}`}
+                                className="inline-flex items-center gap-1 rounded-md border bg-neutral-50 px-2 py-1 font-mono text-[11px] text-foreground"
+                              >
+                                {idx > 0 && <span className="mr-0.5 font-sans text-[10px] font-semibold text-muted-foreground">AND</span>}
+                                <span>{summarizeCondition(cond, catalogByKey)}</span>
+                              </span>
+                            ))}
+                          </div>
+
+                          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-1.5 text-[11px] text-muted-foreground">
+                            <span>
+                              触发提示：<span className="text-foreground">{selectedDefinition.prompt_active}</span>
+                            </span>
+                            {selectedDefinition.invalidation_conditions &&
+                              selectedDefinition.invalidation_conditions.length > 0 && (
+                                <span>
+                                  失效条件：{selectedDefinition.invalidation_conditions.join('；')}
+                                </span>
+                              )}
+                          </div>
+                        </section>
+
                         <EventTimelineChart
-                          key={selectedEvent.id}
                           timeline={timelineQuery.data}
                           isPending={timelineQuery.isPending}
+                          isFetching={timelineQuery.isFetching}
                           isError={timelineQuery.isError}
                           errorMessage={timelineQuery.error instanceof Error ? timelineQuery.error.message : undefined}
                         />
