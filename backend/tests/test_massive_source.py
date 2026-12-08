@@ -20,6 +20,7 @@ from app.deps import (
     get_fred,
     get_now,
     get_optional_massive,
+    get_shiller,
     get_yahoo,
 )
 from app.domain import macro as macro_domain
@@ -1007,6 +1008,7 @@ def test_cli_auto_source_resolution_missing_key_error_and_api_refresh_routing(
 
     monkeypatch.setattr(refresh, "refresh_symbols", spy_refresh_symbols)
     monkeypatch.setattr(refresh, "refresh_series", spy_refresh_series)
+    monkeypatch.setattr(refresh, "refresh_shiller", lambda *a, **k: [])
     monkeypatch.setattr(refresh, "refresh_cboe", lambda *a, **k: [])
     monkeypatch.setattr(refresh, "refresh_cftc", lambda *a, **k: [])
 
@@ -1017,6 +1019,7 @@ def test_cli_auto_source_resolution_missing_key_error_and_api_refresh_routing(
     app.dependency_overrides[get_cboe] = lambda: dummy_http
     app.dependency_overrides[get_cftc] = lambda: dummy_http
     app.dependency_overrides[get_cnbc] = lambda: dummy_http
+    app.dependency_overrides[get_shiller] = lambda: dummy_http
     app.dependency_overrides[get_now] = lambda: NOW_POST_MIDNIGHT
     app.dependency_overrides[get_optional_massive] = lambda: dummy_http
     try:
@@ -2105,6 +2108,7 @@ def test_catchup_cnbc_gating_yahoo_vs_massive_and_edge_branches(monkeypatch, tmp
         "refresh_series",
         lambda *a, **kw: (cli_series_kwargs.append(dict(kw)), [])[1],
     )
+    monkeypatch.setattr(refresh_cli, "refresh_shiller", lambda *a, **kw: [])
     monkeypatch.setattr(refresh_cli, "refresh_cboe", lambda *a, **kw: [])
     monkeypatch.setattr(refresh_cli, "refresh_cftc", lambda *a, **kw: [])
     monkeypatch.setattr(refresh_cli, "capture_flows", lambda *a, **kw: [])

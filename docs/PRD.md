@@ -37,7 +37,7 @@
 - **已完成基线（`v2.7` 全量）**：完成干净公仓 `v2.7.0` + 零 Bypass `main` Ruleset、Phase 1 UI 瘦身 3 刀、Phase 2 Events Protocol v2 + 不可变 `event_trials` 账本、`verify-tradingboard` v2.7 同步，以及 Phase 3 Loop (a) 远程隔离开发账号硬隔离 + 专用 GitHub App + 非 `agent/**` 分支锁定 Ruleset。
 - **PR-0（`v3.0-prd`，T3 人工审批）**：更新本 PRD 与 [GOVERNANCE.md](GOVERNANCE.md)，确立 4 工作台、3 层质量选股器、方案 B 私有事件闭环与宏观/行业级事件数据底座。
 - **PR-1（`v3.0-p1`，T1 数据与因子底座）**：
-  1. 回补免费 FRED `HY_OAS` 至 1996+，新增免费 Shiller `SPX_CAPE` / `SPX_ERP`（严格月度发布滞后点时截断）入事件目录；
+  1. **补齐长历史信用与宏观估值序列**：鉴于 ICE BofA 自 2026-04 起在 FRED 全站将 `HY_OAS`（`BAMLH0A0HYM2`）限制为近 3 年滚动窗口，保留 `HY_OAS` 只增不删并新增免费无截断 FRED `AAA10Y`（1986+）与纯域衍生 `BAA_AAA`（`BAA10Y - AAA10Y`，1986+ 信用质量利差）；新增免费 Shiller `SPX_CAPE` / `SPX_ERP`（严格 `monthly_next_15th` 因果滞后点时截断）入事件目录；
   2. 新增纯域板块/行业点时聚合基本面计算（`SECTOR_PE:*`、`SECTOR_DEBT_EQUITY:*`、`SECTOR_NET_DEBT_EBITDA:*`、`SECTOR_GROSS_MARGIN:*`，≥70% 覆盖门禁 + 幸存者偏差标注），并扩展 `EventSpec` 可选 `target_symbol`（默认 `SPX`，支持 `SMH`/`XLK` 等板块与行业 ETF，兼容现有 `v2.0` `spec_hash`）；
   3. 扩展 `domain/screener.py`：新增点时 `require_positive_net_income`（TTM 净利润 > 0）、营收增速/毛利率/估值上限过滤与 4 组选股器列字段；部署后在自托管节点全量补拉全底池 SEC EDGAR 财报与长历史宏观/估值序列。
 - **PR-2（`v3.0-p2`，T2 4 工作台 Shell + `市场` 工作台）**：保留清爽浅色风格，将顶栏收拢为 4 核心工作台（根治窄屏重叠，保留旧路由跳转兼容），合并重构原 1–4 页为 `市场` 工作台（Hero + 4 二级 Tab）。

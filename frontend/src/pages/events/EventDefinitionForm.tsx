@@ -193,11 +193,13 @@ export function EventDefinitionForm({
       control_mode: controlMode,
       control_condition_index: controlMode === 'condition_subset' ? controlConditionIndex : null,
       invalidation_conditions: invalidations.map((r) => r.text.trim()).filter(Boolean),
+      target_symbol: initialDraft.target_symbol || 'SPX',
     }),
     [
       controlConditionIndex,
       controlMode,
       direction,
+      initialDraft.target_symbol,
       invalidations,
       metric,
       minEpisodesVal,

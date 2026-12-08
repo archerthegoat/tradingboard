@@ -24,9 +24,14 @@ from app.domain.momentum import (
     MAX_ATR_PCT_UPPER,
     MAX_DELTA_LOOKBACK_SESSIONS,
     MAX_GAP_PCT_UPPER,
+    MAX_GROSS_MARGIN_UPPER,
     MAX_MIN_ADR20_PCT,
+    MAX_REVENUE_YOY_UPPER,
+    MAX_TTM_PE_UPPER,
     MIN_ANN_VOL_LOWER,
+    MIN_GROSS_MARGIN_LOWER,
     MIN_MARKET_CAP_FLOOR,
+    MIN_REVENUE_YOY_LOWER,
     EarningsStatus,
     ScanParams,
     SectorScope,
@@ -93,6 +98,10 @@ class MomentumParams(BaseModel):
     max_atr_pct: float | None = None
     min_ttm_revenue: float | None = None
     require_positive_ocf: bool = False
+    require_positive_net_income: bool = False
+    min_revenue_yoy_pct: float | None = None
+    min_gross_margin_pct: float | None = None
+    max_ttm_pe: float | None = None
     exclude_sectors: list[str] = []
     exclude_subindustries: list[str] = []
     per_sector_cap: int | None = None
@@ -238,7 +247,14 @@ class MomentumCandidate(BaseModel):
     market_cap: float | None = None
     mcap_source: str | None = None
     ttm_revenue: float | None = None
+    ttm_net_income: float | None = None
     ttm_ocf: float | None = None
+    revenue_yoy_pct: float | None = None
+    gross_margin_pct: float | None = None
+    net_margin_pct: float | None = None
+    ttm_pe: float | None = None
+    ttm_ps: float | None = None
+    ttm_fcf_yield_pct: float | None = None
     subindustry: str | None = None
     final_rank: int | None = None
     weekly_status: WeeklyStatus | None = None
@@ -718,6 +734,18 @@ def momentum_screen(
     ] = None,
     min_ttm_revenue: Annotated[float | None, Query(ge=0.0, allow_inf_nan=False)] = None,
     require_positive_ocf: bool = False,
+    require_positive_net_income: bool = False,
+    min_revenue_yoy_pct: Annotated[
+        float | None,
+        Query(ge=MIN_REVENUE_YOY_LOWER, le=MAX_REVENUE_YOY_UPPER, allow_inf_nan=False),
+    ] = None,
+    min_gross_margin_pct: Annotated[
+        float | None,
+        Query(ge=MIN_GROSS_MARGIN_LOWER, le=MAX_GROSS_MARGIN_UPPER, allow_inf_nan=False),
+    ] = None,
+    max_ttm_pe: Annotated[
+        float | None, Query(gt=0.0, le=MAX_TTM_PE_UPPER, allow_inf_nan=False)
+    ] = None,
     exclude_sectors: str | None = None,
     exclude_subindustries: str | None = None,
     per_sector_cap: Annotated[int | None, Query(ge=1)] = None,
@@ -754,6 +782,10 @@ def momentum_screen(
         max_atr_pct=max_atr_pct,
         min_ttm_revenue=min_ttm_revenue,
         require_positive_ocf=require_positive_ocf,
+        require_positive_net_income=require_positive_net_income,
+        min_revenue_yoy_pct=min_revenue_yoy_pct,
+        min_gross_margin_pct=min_gross_margin_pct,
+        max_ttm_pe=max_ttm_pe,
         exclude_sectors=exclude_sectors,
         exclude_subindustries=exclude_subindustries,
         per_sector_cap=per_sector_cap,

@@ -1426,6 +1426,19 @@ def test_weekly_cli_reconcile_cli_and_systemd_weekly_timer_and_refresh_job(
         ),
     )
 
+    monkeypatch.setattr(
+        refresh_script.shiller,
+        "client",
+        lambda: httpx.Client(
+            base_url="https://shiller.test",
+            transport=httpx.MockTransport(
+                lambda r: httpx.Response(
+                    200,
+                    text="Date,PE10\n2026-10-01,36.5\n",
+                )
+            ),
+        ),
+    )
     rc = refresh_script.main(["--weekly", "STOCK_CHIP"])
     out = capsys.readouterr().out
     assert rc == 0

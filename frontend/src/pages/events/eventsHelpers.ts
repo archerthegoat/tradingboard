@@ -650,6 +650,7 @@ export function parseEventDefinition(
     control_mode,
     control_condition_index,
     invalidation_conditions: asStringArray(obj.invalidation_conditions),
+    target_symbol: asString(obj.target_symbol, 'SPX') || 'SPX',
   }
 }
 
@@ -751,6 +752,7 @@ export function createStarterDraft(catalog: CatalogItem[]): EventCreateRequest {
     control_mode: 'non_triggered',
     control_condition_index: null,
     invalidation_conditions: [],
+    target_symbol: 'SPX',
   }
 }
 

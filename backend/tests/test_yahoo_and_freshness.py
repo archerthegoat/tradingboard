@@ -694,6 +694,19 @@ def test_zero_fmp_calls_with_default_env_and_sla_exit_codes(tmp_path, monkeypatc
         ),
     )
     monkeypatch.setattr(
+        refresh_script.shiller,
+        "client",
+        lambda: httpx.Client(
+            base_url="https://shiller.test",
+            transport=httpx.MockTransport(
+                lambda r: httpx.Response(
+                    200,
+                    text="Date,PE10\n2026-10-01,36.5\n",
+                )
+            ),
+        ),
+    )
+    monkeypatch.setattr(
         refresh_script,
         "capture_flows",
         lambda conn, symbols, now, **kw: [refresh.SymbolResult(s, "updated", 1) for s in symbols],

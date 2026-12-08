@@ -112,6 +112,93 @@ SECTOR_GROUPS = [
     ("styles", "风格对比", STYLES),
 ]
 SECTOR_ETFS = [s for s in XL + THEMES + STYLE_ETFS if s not in BASKET_MEMBERS]
+
+# Curated US-GAAP S&P 500 industry proxy baskets for point-in-time sector/industry SEC aggregates
+# where ETF issuers publish no free direct holdings CSV (all members reside in `spx_members.json`).
+INDUSTRY_PROXY_MEMBERS: dict[str, tuple[str, ...]] = {
+    "SMH": (
+        "NVDA",
+        "AVGO",
+        "AMD",
+        "TXN",
+        "QCOM",
+        "AMAT",
+        "LRCX",
+        "KLAC",
+        "INTC",
+        "MU",
+        "ADI",
+        "NXPI",
+        "MCHP",
+        "MPWR",
+        "ON",
+        "SWKS",
+        "TER",
+        "SNPS",
+        "CDNS",
+        "MRVL",
+    ),
+    "IGV": (
+        "MSFT",
+        "ORCL",
+        "CRM",
+        "ADBE",
+        "INTU",
+        "NOW",
+        "PLTR",
+        "PANW",
+        "CRWD",
+        "FTNT",
+        "ADSK",
+        "SNPS",
+        "CDNS",
+        "WDAY",
+        "FICO",
+        "PTC",
+        "TYL",
+        "GEN",
+        "GDDY",
+        "APP",
+        "DDOG",
+    ),
+    "ITA": (
+        "GE",
+        "RTX",
+        "LMT",
+        "BA",
+        "GD",
+        "NOC",
+        "LHX",
+        "TDG",
+        "HWM",
+        "AXON",
+        "HII",
+        "LDOS",
+        "TXT",
+    ),
+}
+INDUSTRY_PROXY_LABELS: dict[str, str] = {
+    "SMH": "半导体",
+    "IGV": "软件",
+    "ITA": "航空国防",
+}
+SECTOR_FUNDAMENTAL_GROUPS: tuple[str, ...] = (
+    *XL,
+    *INDUSTRY_PROXY_MEMBERS,
+    *BASKET_MEMBERS,
+)
+EVENT_TARGET_SYMBOLS: frozenset[str] = frozenset(
+    {
+        "SPX",
+        "NDX",
+        "DJI",
+        "RUT",
+        "SPY",
+        "SOXX",
+        *SECTOR_ETFS,
+        *BASKET_MEMBERS,
+    }
+)
 # Core index/credit/rate ETFs captured via Longbridge intraday block/active flow proxy.
 CORE_INDEX_FLOW_ETFS = ["SPY", "QQQ", "IWM", "RSP", "HYG", "TLT"]
 FLOW_PROXY_KIND = "block_active_flow_proxy"
@@ -153,6 +240,11 @@ NON_STOCK_SERIES: frozenset[str] = frozenset(
         "CBOE_VXN",
         "CBOE_SKEW",
         "HY_OAS",
+        "BAA10Y",
+        "AAA10Y",
+        "BAA_AAA",
+        "SPX_CAPE",
+        "SPX_ERP",
         "HYG_IEF",
         "NFCI",
         "SOFR",

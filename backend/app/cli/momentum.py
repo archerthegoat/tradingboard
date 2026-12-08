@@ -57,6 +57,21 @@ THRESHOLDS: dict[str, tuple[str, type, str]] = {
         float,
         "点时 SEC TTM 营收下限，美元，仅认 filed<=as_of（默认关闭）",
     ),
+    "--min-revenue-yoy": (
+        "min_revenue_yoy_pct",
+        float,
+        "点时 SEC TTM 营收同比增速下限 %%，需连续 8 季且 filed<=as_of（默认关闭）",
+    ),
+    "--min-gross-margin": (
+        "min_gross_margin_pct",
+        float,
+        "点时 SEC TTM 毛利率下限 %%，仅认 filed<=as_of（默认关闭）",
+    ),
+    "--max-ttm-pe": (
+        "max_ttm_pe",
+        float,
+        "点时 TTM 市盈率上限（正盈利且 PE<=上限，亏损或缺失剔除，默认关闭）",
+    ),
     "--exclude-sectors": (
         "exclude_sectors",
         str,
@@ -121,6 +136,11 @@ def add_arguments(sub: argparse.ArgumentParser) -> None:
         help="要求点时 SEC TTM 经营现金流为正（仅认 filed<=as_of，缺数保守剔除）",
     )
     sub.add_argument(
+        "--require-positive-net-income",
+        action="store_true",
+        help="要求点时 SEC TTM 净利润为正（剔除亏损股，仅认 filed<=as_of，缺数保守剔除）",
+    )
+    sub.add_argument(
         "--with-valuation-brief",
         action="store_true",
         help="按需为最终候选内联精简客观财务与估值摘要（复用 domain/valuation.py）",
@@ -139,6 +159,7 @@ def scan(conn: sqlite3.Connection, args: argparse.Namespace, now: datetime) -> S
     """Raises ValueError for an unknown sector or invalid thresholds."""
     overrides = {field: getattr(args, field) for field, _, _ in THRESHOLDS.values()}
     overrides["require_positive_ocf"] = bool(args.require_positive_ocf)
+    overrides["require_positive_net_income"] = bool(args.require_positive_net_income)
     overrides["with_valuation_brief"] = bool(args.with_valuation_brief)
     params = build_params(
         sector_scope=args.sector_scope,

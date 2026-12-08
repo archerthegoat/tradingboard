@@ -10,23 +10,37 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.data import fred as fred_data
+from app.data import shiller as shiller_data
 from app.data import store
 from app.deps import Conn, Now, ReadConn
 from app.domain import events as ev
 from app.domain import events_validation as ev_val
 from app.domain import market as market_domain
 from app.domain import risk
+from app.domain import sector_fundamentals as sec_fund
 from app.domain.bars import Bar
 from app.domain.calendar import AvailRule
 from app.domain.market import Series
 from app.screens import memo
-from app.universe import SECTOR_ETFS
+from app.screens import sectors as sectors_screen
+from app.universe import (
+    BASKET_MEMBERS,
+    EVENT_TARGET_SYMBOLS,
+    INDUSTRY_PROXY_LABELS,
+    INDUSTRY_PROXY_MEMBERS,
+    SECTOR_ETFS,
+    SECTOR_FUNDAMENTAL_GROUPS,
+    XL,
+)
+
+SPX_SECTORS_PATH = Path(__file__).resolve().parents[1] / "data" / "spx_sectors.json"
 
 router = APIRouter()
 
@@ -68,7 +82,11 @@ SERIES_META: tuple[tuple[str, str, ev.Cadence, str], ...] = (
     ("MOVE", "MOVE 美债波动率", "daily", "volatility"),
     ("HY_OAS", "高收益债利差", "daily", "credit"),
     ("BAA10Y", "穆迪 Baa 投资级信用利差（1986+，T+1）", "daily", "credit"),
+    ("AAA10Y", "穆迪 Aaa 投资级信用利差（1986+，T+1）", "daily", "credit"),
+    ("BAA_AAA", "穆迪 Baa − Aaa 信用质量利差（1986+，T+1）", "daily", "credit"),
     ("HYG_IEF", "HYG ÷ IEF", "daily", "credit"),
+    ("SPX_CAPE", "标普500 席勒周期调整市盈率 CAPE（月频滞后）", "monthly", "valuation"),
+    ("SPX_ERP", "标普500 席勒超额收益率（100/CAPE − REAL10Y，T+1）", "daily", "valuation"),
     ("REAL10Y", "10年实际利率", "daily", "rates"),
     ("US3M", "3个月美债收益率", "daily", "rates"),
     ("US2Y", "2年美债收益率", "daily", "rates"),
@@ -140,6 +158,7 @@ class EventCreateRequest(BaseModel):
     control_mode: ev.ControlMode = "non_triggered"
     control_condition_index: int | None = None
     invalidation_conditions: list[str] = Field(default_factory=list)
+    target_symbol: str = ev.DEFAULT_TARGET_SYMBOL
 
 
 class EventTrialModel(BaseModel):
@@ -221,6 +240,7 @@ class EventRecordModel(BaseModel):
 class EventsListResponse(BaseModel):
     events_version: str
     catalog: list[CatalogItem]
+    allowed_targets: list[str] = Field(default_factory=lambda: sorted(EVENT_TARGET_SYMBOLS))
     events: list[EventRecordModel]
 
 
@@ -275,6 +295,65 @@ class EventInputs:
     cadences: dict[str, ev.Cadence]
     avail_rules: dict[str, AvailRule]
     state_members: dict[str, tuple[str, ...]]
+    target_prices: dict[str, Series] | None = None
+
+    def benchmark_for(self, target_symbol: str) -> Series:
+        sym = target_symbol.strip().upper() or ev.DEFAULT_TARGET_SYMBOL
+        if self.target_prices is not None and sym in self.target_prices:
+            return self.target_prices[sym]
+        elif sym in self.series:
+            return self.series[sym]
+        elif sym == ev.DEFAULT_TARGET_SYMBOL:
+            return self.benchmark_spx
+        else:
+            return []
+
+
+def _spx_sector_members_map() -> dict[str, list[str]]:
+    """Map each standard GICS `XL*` sector to its S&P 500 constituent list from static JSON."""
+    if not SPX_SECTORS_PATH.is_file():
+        return {}
+    else:
+        pass
+    loaded = json.loads(SPX_SECTORS_PATH.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        return {}
+    else:
+        pass
+    by_sector: dict[str, list[str]] = {}
+    for sym, sec in loaded.items():
+        if isinstance(sym, str) and isinstance(sec, str) and sec in XL:
+            by_sector.setdefault(sec, []).append(sym.strip().upper())
+        else:
+            pass
+    return by_sector
+
+
+def _sector_fundamental_constituents(conn: sqlite3.Connection, group_sym: str) -> list[str]:
+    """Resolve US-GAAP constituents for a sector/industry fundamental aggregate group."""
+    sym = group_sym.strip().upper()
+    if sym in XL:
+        static_map = _spx_sector_members_map()
+        members = static_map.get(sym, [])
+        if members:
+            return members
+        else:
+            return [str(h["asset"]).strip().upper() for h in store.get_holdings(conn, sym)]
+    elif sym in INDUSTRY_PROXY_MEMBERS:
+        return list(INDUSTRY_PROXY_MEMBERS[sym])
+    elif sym in BASKET_MEMBERS:
+        return list(BASKET_MEMBERS[sym])
+    else:
+        return []
+
+
+def _sector_fundamental_label(sym: str) -> str:
+    if sym in INDUSTRY_PROXY_LABELS:
+        return f"{sym}（{INDUSTRY_PROXY_LABELS[sym]}）"
+    elif sym in sectors_screen.LABELS:
+        return f"{sym}（{sectors_screen.LABELS[sym]}）"
+    else:
+        return sym
 
 
 def catalog_items() -> list[CatalogItem]:
@@ -307,6 +386,44 @@ def catalog_items() -> list[CatalogItem]:
                 label=f"{sym} 5日相对成交量（点时）",
                 kind="series",
                 group="sector",
+                cadence="daily",
+            )
+        )
+    for sym in SECTOR_FUNDAMENTAL_GROUPS:
+        lbl = _sector_fundamental_label(sym)
+        items.append(
+            CatalogItem(
+                key=f"SECTOR_PE:{sym}",
+                label=f"{lbl} 整体 TTM 市盈率 PE（点时聚合）",
+                kind="series",
+                group="sector_fundamental",
+                cadence="daily",
+            )
+        )
+        items.append(
+            CatalogItem(
+                key=f"SECTOR_DEBT_EQUITY:{sym}",
+                label=f"{lbl} 整体资产负债杠杆 Debt/Equity（点时聚合）",
+                kind="series",
+                group="sector_fundamental",
+                cadence="daily",
+            )
+        )
+        items.append(
+            CatalogItem(
+                key=f"SECTOR_NET_DEBT_EBITDA:{sym}",
+                label=f"{lbl} 整体净债务/EBITDA（点时聚合）",
+                kind="series",
+                group="sector_fundamental",
+                cadence="daily",
+            )
+        )
+        items.append(
+            CatalogItem(
+                key=f"SECTOR_GROSS_MARGIN:{sym}",
+                label=f"{lbl} 整体 TTM 毛利率 %（点时聚合）",
+                kind="series",
+                group="sector_fundamental",
                 cadence="daily",
             )
         )
@@ -345,8 +462,10 @@ def load_event_inputs(
     *,
     legacy_bars: Mapping[str, Sequence[Bar]] | None = None,
     needed_readings: frozenset[str] | None = None,
+    target_symbol: str = ev.DEFAULT_TARGET_SYMBOL,
+    extra_targets: Sequence[str] | None = None,
 ) -> EventInputs:
-    """Load point-in-time market, channel, and sector series (+ optional RO legacy bars)."""
+    """Load point-in-time market, channel, valuation, and sector series (+ optional RO legacy)."""
     bar_cache: dict[str, list[Bar]] = {}
     fred_cache: dict[str, Series] = {}
     leg = legacy_bars or {}
@@ -409,7 +528,14 @@ def load_event_inputs(
         "MOVE": closes("MOVE"),
         "HY_OAS": fred("HY_OAS"),
         "BAA10Y": fred("BAA10Y"),
+        "AAA10Y": fred("AAA10Y"),
+        "BAA_AAA": market_domain.spread(fred("BAA10Y"), fred("AAA10Y")),
         "HYG_IEF": market_domain.ratio(closes("HYG"), closes("IEF")),
+        "SPX_CAPE": fred(shiller_data.SERIES_KEY),
+        "SPX_ERP": ev.compute_point_in_time_spx_erp(
+            fred(shiller_data.SERIES_KEY),
+            fred("REAL10Y"),
+        ),
         "REAL10Y": fred("REAL10Y"),
         "US3M": closes("US3M"),
         "US2Y": fred("US2Y"),
@@ -430,7 +556,13 @@ def load_event_inputs(
     }
 
     cadences: dict[str, ev.Cadence] = {key: cad for key, _, cad, _ in SERIES_META}
-    avail_rules: dict[str, AvailRule] = {"BAA10Y": fred_data.SPECS["BAA10Y"].avail_rule}
+    avail_rules: dict[str, AvailRule] = {
+        "BAA10Y": fred_data.SPECS["BAA10Y"].avail_rule,
+        "AAA10Y": fred_data.SPECS["AAA10Y"].avail_rule,
+        "BAA_AAA": fred_data.SPECS["BAA10Y"].avail_rule,
+        "SPX_CAPE": shiller_data.AVAIL_RULE,
+        "SPX_ERP": "t1",
+    }
 
     # Build point-in-time sector features lazily for requested sector keys (or all if unspecified).
     sector_syms = (
@@ -467,6 +599,99 @@ def load_event_inputs(
         else:
             pass
 
+    def target_closes(symbol: str) -> Series:
+        direct = closes(symbol)
+        if direct:
+            return direct
+        elif symbol in BASKET_MEMBERS:
+            parts: list[Series] = []
+            for member in BASKET_MEMBERS[symbol]:
+                member_closes = closes(member)
+                if member_closes:
+                    parts.append(member_closes)
+                else:
+                    pass
+            if len(parts) < 2:
+                return []
+            else:
+                return (
+                    market_domain.linked_basket(parts)
+                    if symbol == "MEM"
+                    else market_domain.basket(parts)
+                )
+        else:
+            return []
+
+    norm_target = target_symbol.strip().upper() or ev.DEFAULT_TARGET_SYMBOL
+    target_prices: dict[str, Series] = {"SPX": spx}
+    targets_to_load: list[str] = []
+    if norm_target != "SPX":
+        targets_to_load.append(norm_target)
+    else:
+        pass
+    for extra in extra_targets or ():
+        norm_extra = extra.strip().upper()
+        if norm_extra and norm_extra != "SPX" and norm_extra not in targets_to_load:
+            targets_to_load.append(norm_extra)
+        else:
+            pass
+    for t_sym in targets_to_load:
+        target_prices[t_sym] = target_closes(t_sym)
+
+    # Lazily compute point-in-time sector/industry SEC fundamental aggregates ONLY when requested.
+    if needed_readings is not None:
+        req_fund_metrics: dict[str, set[sec_fund.SectorFundamentalMetric]] = {}
+        for key in needed_readings:
+            parsed_fund = sec_fund.parse_sector_fundamental_key(key)
+            if parsed_fund is not None:
+                metric_name, grp_sym = parsed_fund
+                req_fund_metrics.setdefault(grp_sym, set()).add(metric_name)
+            else:
+                pass
+        if req_fund_metrics:
+            fund_calendar = sorted(
+                {d for d, _ in spx} | {d for d, _ in target_prices.get(norm_target, ())}
+            )
+            group_members: dict[str, list[str]] = {
+                grp: _sector_fundamental_constituents(conn, grp) for grp in req_fund_metrics
+            }
+            all_constituents = sorted({m for members in group_members.values() for m in members})
+            facts_by_sym = (
+                store.list_financial_facts_for_symbols(conn, all_constituents)
+                if all_constituents
+                else {}
+            )
+            subs_by_sym = (
+                store.list_edgar_submissions(conn, all_constituents) if all_constituents else {}
+            )
+            pe_members = sorted(
+                {
+                    m
+                    for grp, metrics_set in req_fund_metrics.items()
+                    if "pe" in metrics_set
+                    for m in group_members.get(grp, ())
+                }
+            )
+            bars_by_sym = {m: get_bars(m) for m in pe_members}
+            metric_to_prefix = {v: k for k, v in sec_fund.METRIC_PREFIX_TO_KEY.items()}
+            for grp_sym, metrics_set in req_fund_metrics.items():
+                computed_map = sec_fund.compute_sector_fundamental_series(
+                    calendar=fund_calendar,
+                    constituents=group_members.get(grp_sym, ()),
+                    bars_by_symbol=bars_by_sym,
+                    facts_by_symbol=facts_by_sym,
+                    submissions_by_symbol=subs_by_sym,
+                    metrics=frozenset(metrics_set),
+                )
+                for m_name, pts in computed_map.items():
+                    full_key = f"{metric_to_prefix[m_name]}{grp_sym}"
+                    series[full_key] = pts
+                    cadences[full_key] = "daily"
+        else:
+            pass
+    else:
+        pass
+
     # Replay risk reading histories and channel states strictly point-in-time.
     rule_histories: dict[str, risk.History] = {}
     states: dict[str, risk.History] = {}
@@ -494,6 +719,7 @@ def load_event_inputs(
         cadences=cadences,
         avail_rules=avail_rules,
         state_members=state_members,
+        target_prices=target_prices,
     )
 
 
@@ -940,6 +1166,7 @@ def evaluate_published_prompts(conn: sqlite3.Connection, as_of: str | None) -> l
                 available_series=series_keys,
                 eligible_series=series_keys,
                 available_states=state_keys,
+                allowed_targets=EVENT_TARGET_SYMBOLS,
             )
         except ValueError:
             continue
@@ -989,7 +1216,18 @@ def evaluate_published_prompts(conn: sqlite3.Connection, as_of: str | None) -> l
     else:
         pass
 
-    inputs = load_event_inputs(conn, needed_readings=frozenset(needed))
+    extra_targets = sorted(
+        {
+            spec.target_symbol
+            for _, spec, _, _ in parsed
+            if spec.target_symbol != ev.DEFAULT_TARGET_SYMBOL
+        }
+    )
+    inputs = load_event_inputs(
+        conn,
+        needed_readings=frozenset(needed),
+        extra_targets=extra_targets,
+    )
     prompts: list[EventPrompt] = []
     for row, spec, report, pinned_specs in parsed:
         try:
@@ -1003,6 +1241,11 @@ def evaluate_published_prompts(conn: sqlite3.Connection, as_of: str | None) -> l
                 eligible_series=series_keys,
                 state_members=inputs.state_members,
                 referenced_events=pinned_specs,
+                target_series=(
+                    inputs.benchmark_for(spec.target_symbol)
+                    if spec.target_symbol != ev.DEFAULT_TARGET_SYMBOL
+                    else None
+                ),
             )
         except ValueError as exc:
             live = ev.LiveEventEvaluation(
@@ -1127,9 +1370,10 @@ def _build_dev_descriptive_report(
 ) -> dict[str, Any]:
     """Build Dev-only (`< FINAL_OOS_START`) descriptive report dict for `events.report`."""
     dev_cutoff = _dev_cutoff_date()
+    bench = inputs.benchmark_for(spec.target_symbol)
     report = ev.backtest_event(
         spec,
-        benchmark_prices=inputs.benchmark_spx,
+        benchmark_prices=bench,
         series=inputs.series,
         states=inputs.states,
         cadences=inputs.cadences,
@@ -1146,7 +1390,7 @@ def _build_dev_descriptive_report(
     else:
         v2_desc = ev.validate_event_v2(
             spec,
-            benchmark_prices=inputs.benchmark_spx,
+            benchmark_prices=bench,
             series=inputs.series,
             states=inputs.states,
             cadences=inputs.cadences,
@@ -1198,6 +1442,7 @@ def create_event_endpoint(body: EventCreateRequest, conn: Conn, now: Now) -> Eve
             eligible_series=series_keys,
             available_states=state_keys,
             known_event_keys=known_keys,
+            allowed_targets=EVENT_TARGET_SYMBOLS,
         )
         # Validate DAG acyclicity upfront before storing.
         ev.evaluate_event_series(
@@ -1302,6 +1547,7 @@ def run_event_trial_endpoint(
                 eligible_series=series_keys,
                 available_states=state_keys,
                 known_event_keys=known_keys,
+                allowed_targets=EVENT_TARGET_SYMBOLS,
             )
             if event_row is not None:
                 stored_spec = ev.validate_spec(
@@ -1310,6 +1556,7 @@ def run_event_trial_endpoint(
                     eligible_series=series_keys,
                     available_states=state_keys,
                     known_event_keys=known_keys,
+                    allowed_targets=EVENT_TARGET_SYMBOLS,
                 )
                 if ev.compute_spec_hash(validated, referenced_events=refs) != ev.compute_spec_hash(
                     stored_spec, referenced_events=refs
@@ -1327,10 +1574,13 @@ def run_event_trial_endpoint(
                 eligible_series=series_keys,
                 available_states=state_keys,
                 known_event_keys=known_keys,
+                allowed_targets=EVENT_TARGET_SYMBOLS,
             )
         spec_hash = ev.compute_spec_hash(validated, referenced_events=refs)
         needed = _collect_needed_readings(validated, refs)
-        inputs = load_event_inputs(conn, needed_readings=needed)
+        inputs = load_event_inputs(
+            conn, needed_readings=needed, target_symbol=validated.target_symbol
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -1399,7 +1649,7 @@ def run_event_trial_endpoint(
 
         v2_report = ev.validate_event_v2(
             validated,
-            benchmark_prices=inputs.benchmark_spx,
+            benchmark_prices=inputs.benchmark_for(validated.target_symbol),
             series=inputs.series,
             states=inputs.states,
             cadences=inputs.cadences,
@@ -1557,9 +1807,10 @@ def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktes
             available_series=series_keys,
             eligible_series=series_keys,
             available_states=state_keys,
+            allowed_targets=EVENT_TARGET_SYMBOLS,
         )
         needed = _collect_needed_readings(spec, refs)
-        inputs = load_event_inputs(conn, needed_readings=needed)
+        inputs = load_event_inputs(conn, needed_readings=needed, target_symbol=spec.target_symbol)
         report_dict = _build_dev_descriptive_report(
             spec,
             inputs=inputs,
@@ -1620,6 +1871,7 @@ def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordMo
             available_series=series_keys,
             eligible_series=series_keys,
             available_states=state_keys,
+            allowed_targets=EVENT_TARGET_SYMBOLS,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1636,7 +1888,9 @@ def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordMo
     )
     pre_needed = _collect_needed_readings(pre_spec, pre_specs) if pre_needs_refresh else None
     preloaded_inputs = (
-        load_event_inputs(conn, needed_readings=pre_needed) if pre_needed is not None else None
+        load_event_inputs(conn, needed_readings=pre_needed, target_symbol=pre_spec.target_symbol)
+        if pre_needed is not None
+        else None
     )
 
     if conn.in_transaction:
@@ -1672,6 +1926,7 @@ def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordMo
                 available_series=series_keys,
                 eligible_series=series_keys,
                 available_states=state_keys,
+                allowed_targets=EVENT_TARGET_SYMBOLS,
             )
             cur_spec_hash = ev.compute_spec_hash(spec, referenced_events=latest_specs)
         except ValueError as exc:
@@ -1740,8 +1995,14 @@ def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordMo
             cur_needed = _collect_needed_readings(spec, latest_specs)
             inputs = (
                 preloaded_inputs
-                if (preloaded_inputs is not None and pre_needed == cur_needed)
-                else load_event_inputs(conn, needed_readings=cur_needed)
+                if (
+                    preloaded_inputs is not None
+                    and pre_needed == cur_needed
+                    and pre_spec.target_symbol == spec.target_symbol
+                )
+                else load_event_inputs(
+                    conn, needed_readings=cur_needed, target_symbol=spec.target_symbol
+                )
             )
             try:
                 desc_report = _build_dev_descriptive_report(

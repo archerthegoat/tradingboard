@@ -32,10 +32,15 @@ __all__ = [
     "MAX_ATR_PCT_UPPER",
     "MAX_DELTA_LOOKBACK_SESSIONS",
     "MAX_GAP_PCT_UPPER",
+    "MAX_GROSS_MARGIN_UPPER",
     "MAX_MIN_ADR20_PCT",
+    "MAX_REVENUE_YOY_UPPER",
+    "MAX_TTM_PE_UPPER",
     "MIN_ALIGNMENT_COVERAGE",
     "MIN_ANN_VOL_LOWER",
+    "MIN_GROSS_MARGIN_LOWER",
     "MIN_MARKET_CAP_FLOOR",
+    "MIN_REVENUE_YOY_LOWER",
     "MOMENTUM_VERSION",
     "SCREENER_VERSION",
     "STRONG_QUADRANTS",
@@ -102,6 +107,11 @@ MAX_ATR_PCT_UPPER = 50.0
 MIN_MARKET_CAP_FLOOR = 1_000_000.0
 MAX_MARKET_CAP_UPPER = 1e14
 MAX_TTM_REVENUE_UPPER = 1e13
+MIN_REVENUE_YOY_LOWER = -100.0
+MAX_REVENUE_YOY_UPPER = 1000.0
+MIN_GROSS_MARGIN_LOWER = -100.0
+MAX_GROSS_MARGIN_UPPER = 100.0
+MAX_TTM_PE_UPPER = 1000.0
 MAX_DELTA_LOOKBACK_SESSIONS = 60
 
 
@@ -138,6 +148,10 @@ class ScanParams:
     max_atr_pct: float | None = None
     min_ttm_revenue: float | None = None
     require_positive_ocf: bool = False
+    require_positive_net_income: bool = False
+    min_revenue_yoy_pct: float | None = None
+    min_gross_margin_pct: float | None = None
+    max_ttm_pe: float | None = None
     exclude_sectors: tuple[str, ...] = ()
     exclude_subindustries: tuple[str, ...] = ()
     per_sector_cap: int | None = None
@@ -203,7 +217,14 @@ class Candidate:
     market_cap: float | None = None
     mcap_source: str | None = None
     ttm_revenue: float | None = None
+    ttm_net_income: float | None = None
     ttm_ocf: float | None = None
+    revenue_yoy_pct: float | None = None
+    gross_margin_pct: float | None = None
+    net_margin_pct: float | None = None
+    ttm_pe: float | None = None
+    ttm_ps: float | None = None
+    ttm_fcf_yield_pct: float | None = None
     subindustry: str | None = None
     final_rank: int | None = None
     weekly_status: WeeklyStatus | None = None
@@ -464,6 +485,49 @@ def validate_params(params: ScanParams) -> None:
         pass
     if not isinstance(params.require_positive_ocf, bool):
         raise ValueError("require_positive_ocf must be a boolean")
+    else:
+        pass
+    if not isinstance(params.require_positive_net_income, bool):
+        raise ValueError("require_positive_net_income must be a boolean")
+    else:
+        pass
+    if params.min_revenue_yoy_pct is not None:
+        if (
+            not _is_finite_real(params.min_revenue_yoy_pct)
+            or params.min_revenue_yoy_pct < MIN_REVENUE_YOY_LOWER
+            or params.min_revenue_yoy_pct > MAX_REVENUE_YOY_UPPER
+        ):
+            raise ValueError(
+                f"min_revenue_yoy_pct 须位于 [{MIN_REVENUE_YOY_LOWER:g}, {MAX_REVENUE_YOY_UPPER:g}]"
+                "（百分比口径）"
+            )
+        else:
+            pass
+    else:
+        pass
+    if params.min_gross_margin_pct is not None:
+        if (
+            not _is_finite_real(params.min_gross_margin_pct)
+            or params.min_gross_margin_pct < MIN_GROSS_MARGIN_LOWER
+            or params.min_gross_margin_pct > MAX_GROSS_MARGIN_UPPER
+        ):
+            raise ValueError(
+                f"min_gross_margin_pct 须位于 "
+                f"[{MIN_GROSS_MARGIN_LOWER:g}, {MAX_GROSS_MARGIN_UPPER:g}]（百分比口径）"
+            )
+        else:
+            pass
+    else:
+        pass
+    if params.max_ttm_pe is not None:
+        if (
+            not _is_finite_real(params.max_ttm_pe)
+            or params.max_ttm_pe <= 0.0
+            or params.max_ttm_pe > MAX_TTM_PE_UPPER
+        ):
+            raise ValueError(f"max_ttm_pe 须位于 (0, {MAX_TTM_PE_UPPER:g}]")
+        else:
+            pass
     else:
         pass
     if not isinstance(params.with_valuation_brief, bool):

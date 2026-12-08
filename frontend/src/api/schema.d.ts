@@ -640,7 +640,7 @@ export interface components {
              * Cadence
              * @enum {string}
              */
-            cadence: "daily" | "weekly";
+            cadence: "daily" | "weekly" | "monthly";
         };
         /** ChannelState */
         ChannelState: {
@@ -1201,6 +1201,11 @@ export interface components {
             control_condition_index?: number | null;
             /** Invalidation Conditions */
             invalidation_conditions?: string[];
+            /**
+             * Target Symbol
+             * @default SPX
+             */
+            target_symbol: string;
         };
         /** EventPrompt */
         EventPrompt: {
@@ -1435,6 +1440,8 @@ export interface components {
             events_version: string;
             /** Catalog */
             catalog: components["schemas"]["CatalogItem"][];
+            /** Allowed Targets */
+            allowed_targets?: string[];
             /** Events */
             events: components["schemas"]["EventRecordModel"][];
         };
@@ -2066,8 +2073,22 @@ export interface components {
             mcap_source?: string | null;
             /** Ttm Revenue */
             ttm_revenue?: number | null;
+            /** Ttm Net Income */
+            ttm_net_income?: number | null;
             /** Ttm Ocf */
             ttm_ocf?: number | null;
+            /** Revenue Yoy Pct */
+            revenue_yoy_pct?: number | null;
+            /** Gross Margin Pct */
+            gross_margin_pct?: number | null;
+            /** Net Margin Pct */
+            net_margin_pct?: number | null;
+            /** Ttm Pe */
+            ttm_pe?: number | null;
+            /** Ttm Ps */
+            ttm_ps?: number | null;
+            /** Ttm Fcf Yield Pct */
+            ttm_fcf_yield_pct?: number | null;
             /** Subindustry */
             subindustry?: string | null;
             /** Final Rank */
@@ -2210,6 +2231,17 @@ export interface components {
              * @default false
              */
             require_positive_ocf: boolean;
+            /**
+             * Require Positive Net Income
+             * @default false
+             */
+            require_positive_net_income: boolean;
+            /** Min Revenue Yoy Pct */
+            min_revenue_yoy_pct?: number | null;
+            /** Min Gross Margin Pct */
+            min_gross_margin_pct?: number | null;
+            /** Max Ttm Pe */
+            max_ttm_pe?: number | null;
             /**
              * Exclude Sectors
              * @default []
@@ -2404,7 +2436,7 @@ export interface components {
              * Avail Rule
              * @enum {string}
              */
-            avail_rule: "t0" | "t1" | "h41_wed_to_fri" | "nfci_fri_to_wed";
+            avail_rule: "t0" | "t1" | "h41_wed_to_fri" | "nfci_fri_to_wed" | "monthly_next_15th";
             /** Events Eligible */
             events_eligible: boolean;
             /** Obs Date */
@@ -3855,6 +3887,10 @@ export interface operations {
                 max_atr_pct?: number | null;
                 min_ttm_revenue?: number | null;
                 require_positive_ocf?: boolean;
+                require_positive_net_income?: boolean;
+                min_revenue_yoy_pct?: number | null;
+                min_gross_margin_pct?: number | null;
+                max_ttm_pe?: number | null;
                 exclude_sectors?: string | null;
                 exclude_subindustries?: string | null;
                 per_sector_cap?: number | null;

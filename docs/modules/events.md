@@ -14,9 +14,10 @@
 
 | 类别 | 可用键 | 说明与点时口径 |
 | --- | --- | --- |
-| 市场日线 / 宏观序列（`events_eligible = true`） | `SPX`、`NDX`、`DJI`、`RUT`、`IWM`、`RSP`、`VIX`、`VIX_RATIO`、`RUT_NDX`、`DXY`、`USDJPY`、`MOVE`、`HY_OAS`、`BAA10Y`（**T+1 因果滞后**，1986+ 投资级信用利差）、`HYG_IEF`、`REAL10Y`、`US3M`、`US2Y`、`US10Y`、`US30Y`、`CURVE`、`CURVE_2Y`、`GOLD`、`SILVER`、`COPPER`、`WTI`、`COPPER_GOLD`、`RSP_EXCESS`、`SMH_EXCESS`、`XLK_EXCESS`、`XLI_EXCESS`、`DJI_EXCESS`、`VIX9D`、`VIX3M`、`VIX6M`、`VXN`、`SKEW` | 每日只取 `available_on(obs_date) <= d` 的已观测点（`BAA10Y` 等 T+1 宏观序列强制次交易日才可见，杜绝盘前/当日偷看）；历史回放中滞后上限为日度 `5` 个自然日、周度 `14` 个自然日，超限即 `insufficient_data` |
+| 市场日线 / 宏观 / 估值序列（`events_eligible = true`） | `SPX`、`NDX`、`DJI`、`RUT`、`IWM`、`RSP`、`VIX`、`VIX_RATIO`、`RUT_NDX`、`DXY`、`USDJPY`、`MOVE`、`HY_OAS`（FRED 仅保留近 3 年滚动窗口）、`BAA10Y`（**T+1 因果滞后**，1986+ 投资级信用利差）、`AAA10Y`（**T+1**，1986+）、`BAA_AAA`（**T+1**，1986+ `BAA10Y - AAA10Y` 信用质量利差）、`HYG_IEF`、`SPX_CAPE`（月频 Shiller CAPE，`monthly_next_15th` 因果滞后，1881+）、`SPX_ERP`（**T+1**，`100/CAPE - REAL10Y` 席勒超额收益）、`REAL10Y`、`US3M`、`US2Y`、`US10Y`、`US30Y`、`CURVE`、`CURVE_2Y`、`GOLD`、`SILVER`、`COPPER`、`WTI`、`COPPER_GOLD`、`RSP_EXCESS`、`SMH_EXCESS`、`XLK_EXCESS`、`XLI_EXCESS`、`DJI_EXCESS`、`VIX9D`、`VIX3M`、`VIX6M`、`VXN`、`SKEW` | 每日只取 `available_on(obs_date) <= d` 的已观测点（`BAA10Y`/`AAA10Y`/`BAA_AAA`/`SPX_ERP` 强制 T+1，`SPX_CAPE` 强制次月 15 日及之后首个 NYSE 交易日可用，杜绝盘前/月中/CPI 偷看）；历史回放滞后上限为日度 `5`、周度 `14`、月度 `80` 个自然日，超限即 `insufficient_data` |
 | 风险渠道与规则档位 | `CHANNEL_TREND`、`CHANNEL_VOLATILITY`、`CHANNEL_CREDIT`、`STATE_SPX`、`STATE_VIX`、`STATE_VIX_RATIO`、`STATE_MOVE`、`STATE_HY_OAS`、`STATE_HYG_IEF`、`STATE_USDJPY` | 复用 `domain/risk.py` 点时回放状态（`normal` / `alert` / `high`）；`unknown` 视为 `insufficient_data` |
-| 板块点时读数 | `SECTOR_REL_1M:<SYM>`、`SECTOR_REL_3M:<SYM>`、`SECTOR_RVOL_5D:<SYM>`（`<SYM>` 覆盖 `universe.SECTOR_ETFS`：11 个 XL、9 个直连科技/行业 ETF 与 5 个风格 ETF `QQQ/IWM/RSP/MTUM/USMV`，不含 4 个自建等权篮子） | 逐日基于截至当日的日线相对 `SPY` 重算（复用 `domain/sectors.py` 公式），**绝不使用最新一日快照回填历史** |
+| 板块动量点时读数 | `SECTOR_REL_1M:<SYM>`、`SECTOR_REL_3M:<SYM>`、`SECTOR_RVOL_5D:<SYM>`（`<SYM>` 覆盖 `universe.SECTOR_ETFS`：11 个 XL、9 个直连科技/行业 ETF 与 5 个风格 ETF `QQQ/IWM/RSP/MTUM/USMV`，不含 4 个自建等权篮子） | 逐日基于截至当日的日线相对 `SPY` 重算（复用 `domain/sectors.py` 公式），**绝不使用最新一日快照回填历史** |
+| 板块/行业聚合基本面（v3.0，纯域 `domain/sector_fundamentals.py`） | `SECTOR_PE:<SYM>`（市值加总/TTM 净利润加总）、`SECTOR_DEBT_EQUITY:<SYM>`（总负债/总股东权益）、`SECTOR_NET_DEBT_EBITDA:<SYM>`（净债务/TTM EBITDA）、`SECTOR_GROSS_MARGIN:<SYM>`（TTM 毛利/TTM 营收 %）；`<SYM>` 覆盖 11 个 `XL*`、行业代理（`SMH` 半导体、`IGV` 软件、`ITA` 航空国防）与 4 个科技篮子（`MEM`/`OPTX`/`SERV`/`AIDC`） | 仅按需懒计算；严格 `filed <= d` 与 210 天财务新鲜度、ASC 260 拆股口径对齐；强制 **≥70% 成分覆盖率门禁**与分母 `> 0` 守卫，不足即当日置缺；回测报告自动追加幸存者偏差披露警告 |
 
 **硬性禁止进入 `/events` 回测的序列（`events_eligible = false`，校验期直接 `ValueError` / HTTP `422` 拒收）**：
 - **纯描述性货币市场 / 联储资产负债表管道序列**：`SOFR`、`IORB`、`IOER`、`RPONTSYD`、`RRPONTSYD`、`WRESBAL`、`WALCL`、`WDTGAL`（短历史或制度切换，且无稳健股票预测效力）；
@@ -37,6 +38,7 @@
 
 ### 3. 前瞻回测、量化检验协议 v2 与只增不改试验账本（防数据窥探与过拟合）
 
+- **目标标的扩展（`target_symbol`，v3.0 向后兼容）**：`EventSpec` 支持可选 `target_symbol`（默认 `"SPX"`，允许范围见 `universe.EVENT_TARGET_SYMBOLS`，覆盖大盘指数、`XL*`、行业/主题 ETF 如 `SMH`/`XLK` 与科技篮子）。当 `target_symbol == "SPX"` 时，规范语义字典省略该键以保证既有 `v2.0` `spec_hash` 逐字节不变；当指定非 `SPX` 标的时，前瞻收益、回撤、Protocol v2 检验、`spec_hash` 与 `data_fingerprint` 均严格围绕该目标标的日线计算，并与 `±20%` 参数高原变体保持一致。
 - **前瞻口径**：与 `domain/risk.py` 的 `forward_stats` 完全一致：
   - 信号日 `i`（仅统计后续存在完整 `h` 个交易日且 `close[i] > 0` 的日子）；
   - `return_pct = (close[i + h] / close[i] - 1) * 100`；
