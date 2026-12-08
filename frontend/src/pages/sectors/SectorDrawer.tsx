@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
-import { momentumQuery, type Period, type SectorDetail, sectorQuery } from '@/api/queries'
+import { type Period, type SectorDetail, sectorQuery } from '@/api/queries'
 import { LineChart } from '@/components/LineChart'
 import { Inspector, Segmented } from '@/components/Primitives'
 import { SectorChart } from '@/components/SectorChart'
@@ -15,14 +15,12 @@ const PERIOD_OPTIONS = [
 
 export function SectorDrawer({
   symbol,
-  isXl = false,
   period,
   onPeriodChange,
   variant = 'docked',
   onClose,
 }: {
   symbol: string
-  isXl?: boolean
   period: Period
   onPeriodChange: (next: Period) => void
   variant?: 'docked' | 'overlay'
@@ -38,17 +36,7 @@ export function SectorDrawer({
       variant={variant}
       onClose={onClose}
       actions={
-        <>
-          {isXl && (
-            <Link
-              to={`/screener?sector=${encodeURIComponent(symbol)}`}
-              className="rounded px-1.5 py-0.5 text-[11px] text-sky-700 hover:bg-neutral-100 hover:underline"
-            >
-              该行业动量股 →
-            </Link>
-          )}
-          <Segmented ariaLabel="K线周期" value={period} options={PERIOD_OPTIONS} onChange={onPeriodChange} size="xs" />
-        </>
+        <Segmented ariaLabel="K线周期" value={period} options={PERIOD_OPTIONS} onChange={onPeriodChange} size="xs" />
       }
       className={variant === 'docked' ? 'max-h-[calc(100vh-112px)]' : undefined}
     >
@@ -80,10 +68,6 @@ export function SectorDrawer({
 }
 
 function Holdings({ data }: { data: SectorDetail }) {
-  // Reactive subscription to cached momentum universe without firing redundant fetches.
-  const { data: momentumData } = useQuery({ ...momentumQuery, enabled: false })
-  const momentumSymbols = new Set((momentumData?.candidates ?? []).map((c) => c.symbol.toUpperCase()))
-
   return (
     <section aria-label="前15大持仓">
       <h3 className="text-[11px] font-medium text-muted-foreground">
@@ -106,10 +90,7 @@ function Holdings({ data }: { data: SectorDetail }) {
               </tr>
             </thead>
             <tbody>
-              {data.holdings.map((h) => {
-                const upper = h.symbol.toUpperCase()
-                const inMomentum = momentumSymbols.has(upper)
-                return (
+              {data.holdings.map((h) => (
                   <tr key={h.symbol} className="group border-b last:border-0 hover:bg-neutral-50">
                     <td className="py-1 pr-1">
                       <div className="flex items-center gap-1.5">
@@ -117,14 +98,6 @@ function Holdings({ data }: { data: SectorDetail }) {
                         <span className="max-w-[110px] truncate text-[11px] text-muted-foreground">{h.name}</span>
                         {h.us_listed && (
                           <span className="ml-auto inline-flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                            {inMomentum && (
-                              <Link
-                                to={`/screener?symbol=${encodeURIComponent(h.symbol)}`}
-                                className="rounded bg-neutral-100 px-1 py-0 text-[10px] text-sky-700 hover:underline"
-                              >
-                                动量 →
-                              </Link>
-                            )}
                             <Link
                               to={`/valuation?symbols=${encodeURIComponent(h.symbol)}&symbol=${encodeURIComponent(h.symbol)}`}
                               className="rounded bg-neutral-100 px-1 py-0 text-[10px] text-sky-700 hover:underline"
@@ -153,8 +126,7 @@ function Holdings({ data }: { data: SectorDetail }) {
                       </td>
                     )}
                   </tr>
-                )
-              })}
+              ))}
             </tbody>
           </table>
         </div>

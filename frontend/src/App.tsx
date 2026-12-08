@@ -5,7 +5,6 @@ import {
   breadthQuery,
   eventsQuery,
   marketQuery,
-  momentumQuery,
   sectorsQuery,
   useGenerationSync,
   valuationQuery,
@@ -21,12 +20,10 @@ const loadMarketPage = () => import('@/pages/market/MarketPage')
 const loadBreadthPage = () => import('@/pages/breadth/BreadthPage')
 const loadVolatilityPage = () => import('@/pages/volatility/VolatilityPage')
 const loadSectorsPage = () => import('@/pages/sectors/SectorsPage')
-const loadMomentumPage = () => import('@/pages/momentum/MomentumPage')
 const loadValuationPage = () => import('@/pages/valuation/ValuationPage')
 const loadEventsPage = () => import('@/pages/events/EventsPage')
 
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
-const MomentumPage = lazy(() => loadMomentumPage().then((m) => ({ default: m.MomentumPage })))
 const ValuationPage = lazy(() => loadValuationPage().then((m) => ({ default: m.ValuationPage })))
 const EventsPage = lazy(() => loadEventsPage().then((m) => ({ default: m.EventsPage })))
 
@@ -57,23 +54,16 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
     },
   },
   {
-    to: '/screener',
-    label: '选股器',
-    hotkey: '2',
-    preloadChunk: () => void loadMomentumPage().catch(() => undefined),
-    prefetch: (qc) => void qc.prefetchQuery(momentumQuery),
-  },
-  {
     to: '/valuation',
     label: '估值台',
-    hotkey: '3',
+    hotkey: '2',
     preloadChunk: () => void loadValuationPage().catch(() => undefined),
     prefetch: (qc) => void qc.prefetchQuery(valuationQuery()),
   },
   {
     to: '/events',
     label: '事件研究',
-    hotkey: '4',
+    hotkey: '3',
     preloadChunk: () => void loadEventsPage().catch(() => undefined),
     prefetch: (qc) => void qc.prefetchQuery(eventsQuery),
   },
@@ -221,15 +211,8 @@ function AppShell() {
         <Route path="/breadth" element={<LegacyRedirect toBase="/market" defaultTab="breadth" />} />
         <Route path="/volatility" element={<LegacyRedirect toBase="/market" defaultTab="volatility" />} />
         <Route path="/sectors" element={<LegacyRedirect toBase="/market" defaultTab="sectors" />} />
-        <Route
-          path="/screener"
-          element={
-            <Suspense fallback={<PageSkeleton />}>
-              <MomentumPage />
-            </Suspense>
-          }
-        />
-        <Route path="/momentum" element={<LegacyRedirect toBase="/screener" />} />
+        <Route path="/screener" element={<Navigate to="/market" replace />} />
+        <Route path="/momentum" element={<Navigate to="/market" replace />} />
         <Route
           path="/valuation"
           element={

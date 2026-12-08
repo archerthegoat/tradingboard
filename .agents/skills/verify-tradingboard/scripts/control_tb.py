@@ -1296,13 +1296,13 @@ def cmd_smoke(args: argparse.Namespace) -> int:
         for route, name in (
             ("/", "spa-root"),
             ("/market", "spa-market"),
-            ("/screener", "spa-screener"),
             ("/valuation", "spa-valuation"),
             ("/events", "spa-events"),
             ("/overview", "spa-overview-legacy"),
             ("/breadth", "spa-breadth-legacy"),
             ("/volatility", "spa-volatility-legacy"),
             ("/sectors", "spa-sectors-legacy"),
+            ("/screener", "spa-screener-legacy"),
             ("/momentum", "spa-momentum-legacy"),
         ):
             code, body, _ = _http_get(f"{url}{route}")

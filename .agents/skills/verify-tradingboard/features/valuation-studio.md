@@ -1,6 +1,6 @@
 # Valuation studio & research inbox
 
-Valuation studio (`估值台`, Workbench 3, `/valuation`, hotkey `3`) combines a 7-column attention-sorted Research Inbox (`观察池研究收件箱`) and soft-archived dossier view (`研究归档`) with single-stock research thesis, Bear/Base/Bull target range gauge (`目标价轨道`), published `dossier/1` ledger & version diff (`研究档案`, `版本差异`), and a right-side slide-over drawer (`财务事实与情景抽屉`, `?drawer=facts|peers|calc`) containing the 4 business-model lenses, `STOCK_CYCLE` Peak Low-PE Trap alert, 5-year multiple band chart (`5 年历史估值倍数带`), last-4-quarter financial quality table, peer comparison (`同业对标`), and stateless bear/base/bull 3×3 scenario calculator (`无状态情景计算器`).
+Valuation studio (`估值台`, Workbench 2, `/valuation`, hotkey `2`) combines a 7-column attention-sorted Research Inbox (`观察池研究收件箱`) and soft-archived dossier view (`研究归档`) with single-stock research thesis, Bear/Base/Bull target range gauge (`目标价轨道`), published `dossier/1` ledger & version diff (`研究档案`, `版本差异`), and a right-side slide-over drawer (`财务事实与情景抽屉`, `?drawer=facts|peers|calc`) containing the 4 business-model lenses, `STOCK_CYCLE` Peak Low-PE Trap alert, 5-year multiple band chart (`5 年历史估值倍数带`), last-4-quarter financial quality table, peer comparison (`同业对标`), and stateless bear/base/bull 3×3 scenario calculator (`无状态情景计算器`).
 
 ## Sub-features
 
@@ -12,7 +12,7 @@ Valuation studio (`估值台`, Workbench 3, `/valuation`, hotkey `3`) combines a
 
 ## How to get to it (user POV)
 
-- Click the `估值台` link in `nav[aria-label="主导航"]` (or press hotkey `3`).
+- Click the `估值台` link in `nav[aria-label="主导航"]` (or press hotkey `2`).
 - Open `http://127.0.0.1:<port>/valuation`, `/valuation?symbol=STOCK_GROWTH`, or `/valuation?symbol=STOCK_GROWTH&drawer=calc`.
 - Run `tb valuation facts [--symbols ...] [--model-override SYM=cycle] --format json|md`, `tb valuation calc --spec <file> --format json|md`, or `tb valuation dossier {list|get|history|validate} ... --format json|md` in a terminal.
 
