@@ -21,7 +21,7 @@ jobs:
     name: Backend (Lint, Style & Tests)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -46,7 +46,7 @@ jobs:
     name: Frontend (Typecheck, Tests & Build)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -72,7 +72,7 @@ jobs:
     name: OpenAPI Contract & Privacy Hygiene
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -118,7 +118,7 @@ jobs:
           echo "bot-path-guard: skipped on ${{ github.event_name }}"
       - name: Checkout full history for merge-base and trusted base guard
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Run bot-path-guard using trusted base-branch script and tier-map.yaml
