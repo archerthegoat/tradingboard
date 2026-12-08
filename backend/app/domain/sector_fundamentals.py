@@ -44,11 +44,73 @@ SECTOR_FUNDAMENTAL_PREFIXES: tuple[str, ...] = tuple(METRIC_PREFIX_TO_KEY.keys()
 MIN_COVERAGE_RATIO = 0.70
 MAX_BAR_LAG_DAYS = 5
 MAX_STATEMENT_STALE_DAYS = val.MAX_STATEMENT_STALE_DAYS
-COVER_PAGE_SHARES_CONCEPT = "EntityCommonStockSharesOutstanding"
+COVER_PAGE_SHARES_CONCEPT = ef.COVER_PAGE_SHARES_CONCEPT
 
-_RELEVANT_CONCEPTS: frozenset[str] = frozenset(
-    set(ef.CURATED_CONCEPTS) | {COVER_PAGE_SHARES_CONCEPT}
+ALL_SECTOR_METRICS: frozenset[SectorFundamentalMetric] = frozenset(
+    {"pe", "debt_equity", "net_debt_ebitda", "gross_margin"}
 )
+
+_INCOME_BASE_CONCEPTS: frozenset[str] = frozenset(
+    {
+        *ef.REVENUE_CONCEPTS,
+        *(c for pair in ef.REVENUE_COMPOSITE_PAIRS for c in pair),
+        *ef.REVENUE_LAST_RESORT_CONCEPTS,
+        *ef.FINANCIAL_INDICATOR_CONCEPTS,
+        *ef.NET_INCOME_CONCEPTS,
+        *ef.DILUTED_SHARES_CONCEPTS,
+        *ef.DILUTED_EPS_CONCEPTS,
+    }
+)
+_BALANCE_DEBT_EQUITY_CONCEPTS: frozenset[str] = frozenset(
+    {
+        *ef.EQUITY_CONCEPTS,
+        *ef.CASH_AND_ST_CONCEPTS,
+        *ef.CASH_CONCEPTS,
+        *ef.ST_INVESTMENTS_CONCEPTS,
+        *ef.LT_DEBT_NONCURRENT_CONCEPTS,
+        *ef.LT_DEBT_TOTAL_CONCEPTS,
+        *ef.ST_DEBT_CONCEPTS,
+        *ef.TOTAL_DEBT_FALLBACK_CONCEPTS,
+    }
+)
+_RELEVANT_CONCEPTS: frozenset[str] = ef.SECTOR_FUNDAMENTAL_CONCEPTS
+
+
+def concepts_for_metrics(metrics: frozenset[SectorFundamentalMetric]) -> frozenset[str]:
+    """Return the exact lossless SEC XBRL concept subset needed to compute `metrics`."""
+    if not metrics:
+        return frozenset()
+    else:
+        pass
+    out: set[str] = set()
+    need_pe = "pe" in metrics
+    need_de = "debt_equity" in metrics
+    need_nde = "net_debt_ebitda" in metrics
+    need_gm = "gross_margin" in metrics
+    if need_pe or need_nde or need_gm:
+        out.update(_INCOME_BASE_CONCEPTS)
+    else:
+        pass
+    if need_pe:
+        out.add(COVER_PAGE_SHARES_CONCEPT)
+    else:
+        pass
+    if need_gm:
+        out.update(ef.COST_OF_REVENUE_CONCEPTS)
+        out.update(ef.GROSS_PROFIT_CONCEPTS)
+    else:
+        pass
+    if need_nde:
+        out.update(ef.OPERATING_INCOME_CONCEPTS)
+        out.update(ef.DA_CONCEPTS)
+    else:
+        pass
+    if need_de or need_nde:
+        out.update(_BALANCE_DEBT_EQUITY_CONCEPTS)
+    else:
+        pass
+    return frozenset(out)
+
 
 SURVIVOR_BIAS_WARNING = (
     "板块/行业聚合基本面基于当前成分名单与 SEC EDGAR 历史申报点时回算（≥70% 覆盖门禁），"
@@ -147,30 +209,13 @@ def _ttm_4q_sum(rows: Sequence[Mapping[str, object]], key: str) -> tuple[float, 
         return None
 
 
-def _cover_page_shares_at_filing(
-    facts_le: Sequence[ef.FinancialFact],
+def _cover_page_shares_from_candidates(
+    all_cover_candidates: Sequence[tuple[date, str, str, float]],
     filed_dt: date,
     basis: sb.ShareBasisReport,
 ) -> tuple[float, date] | None:
     """Latest non-ambiguous cover-page share count strictly known by `filed_dt`."""
-    candidates: list[tuple[date, str, str, float]] = []
-    for fact in facts_le:
-        if (
-            fact.concept != COVER_PAGE_SHARES_CONCEPT
-            or fact.unit != "shares"
-            or fact.form not in ef.SEC_FORMS
-        ):
-            continue
-        else:
-            pass
-        val_pos = _finite_pos(fact.value)
-        end_dt = _parse_day(fact.end_date)
-        if val_pos is None or end_dt is None or end_dt > filed_dt:
-            continue
-        else:
-            pass
-        candidates.append((end_dt, fact.filed, fact.accn, val_pos))
-
+    candidates = [item for item in all_cover_candidates if item[0] <= filed_dt]
     if not candidates:
         return None
     else:
@@ -194,19 +239,47 @@ def _cover_page_shares_at_filing(
         return None
 
 
+def _cover_page_shares_at_filing(
+    facts_le: Sequence[ef.FinancialFact],
+    filed_dt: date,
+    basis: sb.ShareBasisReport,
+) -> tuple[float, date] | None:
+    """Latest non-ambiguous cover-page share count strictly known by `filed_dt`."""
+    candidates: list[tuple[date, str, str, float]] = []
+    for fact in facts_le:
+        if (
+            fact.concept != COVER_PAGE_SHARES_CONCEPT
+            or fact.unit != "shares"
+            or fact.form not in ef.SEC_FORMS
+        ):
+            continue
+        else:
+            pass
+        val_pos = _finite_pos(fact.value)
+        end_dt = _parse_day(fact.end_date)
+        if val_pos is None or end_dt is None:
+            continue
+        else:
+            pass
+        candidates.append((end_dt, fact.filed, fact.accn, val_pos))
+    return _cover_page_shares_from_candidates(candidates, filed_dt, basis)
+
+
 def _build_symbol_snapshots(
     facts: Sequence[ef.FinancialFact],
     *,
     submission: Mapping[str, object] | None,
     cal_start: str,
     cal_end: str,
+    metrics: frozenset[SectorFundamentalMetric] = ALL_SECTOR_METRICS,
 ) -> list[_SymbolFilingSnapshot]:
     """Build chronological point-in-time filing snapshots for one symbol up to `cal_end`."""
+    needed_concepts = concepts_for_metrics(metrics)
     relevant = [
         f
         for f in facts
         if f.form in ef.SEC_FORMS
-        and f.concept in _RELEVANT_CONCEPTS
+        and f.concept in needed_concepts
         and math.isfinite(f.value)
         and f.filed
     ]
@@ -215,9 +288,24 @@ def _build_symbol_snapshots(
     else:
         pass
 
+    need_pe = "pe" in metrics
+    need_de = "debt_equity" in metrics
+    need_nde = "net_debt_ebitda" in metrics
+    need_gm = "gross_margin" in metrics
+    need_income = need_pe or need_nde or need_gm
+    need_balance = need_de or need_nde
+
     # Infer verified split ratios strictly from ASC 260 restatements (undoing retroactive split
     # adjustment already present in `daily_bars.close`; zero financial values leak across dates).
-    basis = sb.infer_share_basis(relevant, latest_bar_date=cal_end)
+    if need_income:
+        basis = sb.infer_share_basis(relevant, latest_bar_date=cal_end)
+    else:
+        basis = sb.ShareBasisReport(
+            status="no_edgar_facts",
+            events=(),
+            last_share_filed=None,
+            conflict_notes=(),
+        )
 
     facts_le_end = [f for f in relevant if f.filed <= cal_end]
     if not facts_le_end:
@@ -233,33 +321,84 @@ def _build_symbol_snapshots(
     eval_dates = all_filing_dates[start_pos:] if start_pos > 0 else all_filing_dates
 
     snaps: list[_SymbolFilingSnapshot] = []
-    prefix_facts: list[ef.FinancialFact] = []
+    resolved: dict[ef.FactKey, ef.FinancialFact] = {}
+    first_filed: dict[ef.FactKey, str] = {}
+    by_cu: ef.ConceptUnitMap = {}
+    iso_cache: dict[str, date | None] = {}
+    dur_cache: dict[tuple[str, str], tuple[date, date] | None] = {}
+    cover_candidates: list[tuple[date, str, str, float]] = []
+    cached_inc_q: Sequence[Mapping[str, object]] = ()
+    cached_bs_q: Sequence[Mapping[str, object]] = ()
     fact_idx = 0
     total_facts = len(facts_le_end)
 
     for fd in eval_dates:
+        batch_start = fact_idx
         while fact_idx < total_facts and facts_le_end[fact_idx].filed <= fd:
-            prefix_facts.append(facts_le_end[fact_idx])
             fact_idx += 1
-        fd_dt = _parse_day(fd)
+        batch = facts_le_end[batch_start:fact_idx]
+        batch_touches_income = False
+        batch_touches_balance = False
+        if batch:
+            ef.apply_facts_to_resolved(batch, resolved, first_filed, by_cu)
+            for fact in batch:
+                if fact.concept in _BALANCE_DEBT_EQUITY_CONCEPTS:
+                    batch_touches_balance = True
+                elif fact.concept == COVER_PAGE_SHARES_CONCEPT:
+                    if need_pe and basis.status != "conflict" and fact.unit == "shares":
+                        val_pos = _finite_pos(fact.value)
+                        end_dt = ef._parse_iso_cached(fact.end_date, iso_cache)
+                        if val_pos is not None and end_dt is not None:
+                            cover_candidates.append((end_dt, fact.filed, fact.accn, val_pos))
+                        else:
+                            pass
+                    else:
+                        pass
+                else:
+                    batch_touches_income = True
+        else:
+            pass
+
+        fd_dt = ef._parse_iso_cached(fd, iso_cache)
         if fd_dt is None:
             continue
         else:
             pass
 
-        bundle = ef.facts_to_valuation_fundamentals(
-            prefix_facts,
-            as_of=fd,
-            submission=submission,
-            share_basis=basis,
-        )
-        inc_q = bundle.fundamentals.get("income_quarter") or ()
-        bs_q = bundle.fundamentals.get("balance_quarter") or ()
+        recompute_income = need_income and (batch_touches_income or not cached_inc_q)
+        recompute_balance = need_balance and (batch_touches_balance or not cached_bs_q)
+        if recompute_income or recompute_balance:
+            bundle = ef.facts_to_valuation_from_resolved(
+                resolved,
+                first_filed,
+                by_cu,
+                basis=basis,
+                submission=submission,
+                include_income=recompute_income,
+                include_cashflow=False,
+                include_balance=recompute_balance,
+                include_op_da=need_nde,
+                latest_balance_only=True,
+                iso_cache=iso_cache,
+                dur_cache=dur_cache,
+            )
+            if recompute_income:
+                cached_inc_q = bundle.fundamentals.get("income_quarter") or ()
+            else:
+                pass
+            if recompute_balance:
+                cached_bs_q = bundle.fundamentals.get("balance_quarter") or ()
+            else:
+                pass
+        else:
+            pass
+        inc_q = cached_inc_q
+        bs_q = cached_bs_q
 
-        rev_pair = _ttm_4q_sum(inc_q, "revenue")
-        gp_pair = _ttm_4q_sum(inc_q, "grossProfit")
-        ni_pair = _ttm_4q_sum(inc_q, "netIncome")
-        ebitda_pair = _ttm_4q_sum(inc_q, "ebitda")
+        rev_pair = _ttm_4q_sum(inc_q, "revenue") if need_gm else None
+        gp_pair = _ttm_4q_sum(inc_q, "grossProfit") if need_gm else None
+        ni_pair = _ttm_4q_sum(inc_q, "netIncome") if need_pe else None
+        ebitda_pair = _ttm_4q_sum(inc_q, "ebitda") if need_nde else None
 
         inc_end: date | None = None
         for pair in (ni_pair, rev_pair, gp_pair, ebitda_pair):
@@ -271,8 +410,8 @@ def _build_symbol_snapshots(
 
         adj_shares: float | None = None
         shares_end: date | None = None
-        if basis.status != "conflict":
-            cover = _cover_page_shares_at_filing(prefix_facts, fd_dt, basis)
+        if need_pe and basis.status != "conflict":
+            cover = _cover_page_shares_from_candidates(cover_candidates, fd_dt, basis)
             jump_cutoff, _ = sb.find_unexplained_step_jump_cutoff(inc_q)
             if (
                 cover is not None
@@ -415,6 +554,7 @@ def compute_sector_fundamental_series(
                 submission=subs.get(sym),
                 cal_start=cal_start,
                 cal_end=cal_end,
+                metrics=metrics,
             )
             if snaps:
                 snaps_by_sym[sym] = snaps

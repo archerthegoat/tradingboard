@@ -19,6 +19,7 @@ Key invariants:
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, insort
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -164,6 +165,7 @@ ST_ONLY_DEBT_CONCEPTS: tuple[str, ...] = (
     "CommercialPaper",
 )
 TOTAL_DEBT_FALLBACK_CONCEPTS: tuple[str, ...] = ("DebtAndCapitalLeaseObligations",)
+COVER_PAGE_SHARES_CONCEPT = "EntityCommonStockSharesOutstanding"
 
 CURATED_CONCEPTS: frozenset[str] = frozenset(
     {
@@ -192,8 +194,53 @@ CURATED_CONCEPTS: frozenset[str] = frozenset(
     }
 )
 
+# Exact subset read by `domain.screener.resolve_pit_metrics` (plus `share_basis` & `cf_dates`).
+SCREENER_PIT_CONCEPTS: frozenset[str] = frozenset(
+    {
+        *REVENUE_CONCEPTS,
+        *(c for pair in REVENUE_COMPOSITE_PAIRS for c in pair),
+        *REVENUE_LAST_RESORT_CONCEPTS,
+        *FINANCIAL_INDICATOR_CONCEPTS,
+        *COST_OF_REVENUE_CONCEPTS,
+        *GROSS_PROFIT_CONCEPTS,
+        *NET_INCOME_CONCEPTS,
+        *DILUTED_SHARES_CONCEPTS,
+        *DILUTED_EPS_CONCEPTS,
+        *OCF_CONCEPTS,
+        *CAPEX_CONCEPTS,
+        *SBC_CONCEPTS,
+        COVER_PAGE_SHARES_CONCEPT,
+    }
+)
 
-@dataclass(frozen=True)
+# Exact subset of concepts read by `domain.sector_fundamentals` (income + balance + share basis).
+SECTOR_FUNDAMENTAL_CONCEPTS: frozenset[str] = frozenset(
+    {
+        *REVENUE_CONCEPTS,
+        *(c for pair in REVENUE_COMPOSITE_PAIRS for c in pair),
+        *REVENUE_LAST_RESORT_CONCEPTS,
+        *FINANCIAL_INDICATOR_CONCEPTS,
+        *COST_OF_REVENUE_CONCEPTS,
+        *GROSS_PROFIT_CONCEPTS,
+        *OPERATING_INCOME_CONCEPTS,
+        *DA_CONCEPTS,
+        *NET_INCOME_CONCEPTS,
+        *DILUTED_SHARES_CONCEPTS,
+        *DILUTED_EPS_CONCEPTS,
+        *EQUITY_CONCEPTS,
+        *CASH_AND_ST_CONCEPTS,
+        *CASH_CONCEPTS,
+        *ST_INVESTMENTS_CONCEPTS,
+        *LT_DEBT_NONCURRENT_CONCEPTS,
+        *LT_DEBT_TOTAL_CONCEPTS,
+        *ST_DEBT_CONCEPTS,
+        *TOTAL_DEBT_FALLBACK_CONCEPTS,
+        COVER_PAGE_SHARES_CONCEPT,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
 class FinancialFact:
     symbol: str
     cik: str
@@ -208,7 +255,7 @@ class FinancialFact:
     filed: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _DurationPoint:
     start: date
     end: date
@@ -219,7 +266,7 @@ class _DurationPoint:
     derived: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _InstantPoint:
     end: date
     value: float
@@ -228,7 +275,7 @@ class _InstantPoint:
     form: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class EdgarValuationBundle:
     fundamentals: dict[str, list[dict[str, object]]]
     latest_form: str | None
@@ -267,6 +314,15 @@ def _parse_iso(raw: str) -> date | None:
         return None
 
 
+def _parse_iso_cached(raw: str, cache: dict[str, date | None]) -> date | None:
+    if raw in cache:
+        return cache[raw]
+    else:
+        parsed = _parse_iso(raw)
+        cache[raw] = parsed
+        return parsed
+
+
 def _inclusive_days(start: date, end: date) -> int:
     return (end - start).days + 1
 
@@ -284,14 +340,20 @@ def _duration_bucket(days: int) -> str | None:
         return None
 
 
-def _resolve_latest_facts(
+FactKey = tuple[str, str, str, str]
+ConceptUnitMap = dict[tuple[str, str], dict[FactKey, FinancialFact]]
+
+
+def apply_facts_to_resolved(
     facts: Sequence[FinancialFact],
+    resolved: dict[FactKey, FinancialFact],
+    first_filed: dict[FactKey, str],
+    by_concept_unit: ConceptUnitMap,
     *,
     as_of: str | None = None,
-) -> tuple[dict[tuple[str, str, str, str], FinancialFact], dict[tuple[str, str, str, str], str]]:
-    """Filter `SEC_FORMS` & `filed <= as_of`; keep latest `(filed, accn)` and earliest `filed`."""
-    resolved: dict[tuple[str, str, str, str], FinancialFact] = {}
-    first_filed: dict[tuple[str, str, str, str], str] = {}
+) -> bool:
+    """Fold `facts` into `(resolved, first_filed, by_concept_unit)` incrementally."""
+    changed = False
     for fact in facts:
         if fact.form not in SEC_FORMS:
             continue
@@ -309,70 +371,112 @@ def _resolve_latest_facts(
         prev = resolved.get(key)
         if prev is None or (fact.filed, fact.accn) > (prev.filed, prev.accn):
             resolved[key] = fact
+            cu_key = (fact.concept, fact.unit)
+            bucket = by_concept_unit.get(cu_key)
+            if bucket is None:
+                by_concept_unit[cu_key] = {key: fact}
+            else:
+                bucket[key] = fact
+            changed = True
         else:
             pass
         prev_first = first_filed.get(key)
         if prev_first is None or fact.filed < prev_first:
             first_filed[key] = fact.filed
+            changed = True
         else:
             pass
-    return resolved, first_filed
+    return changed
+
+
+def _resolve_latest_facts(
+    facts: Sequence[FinancialFact],
+    *,
+    as_of: str | None = None,
+) -> tuple[dict[FactKey, FinancialFact], dict[FactKey, str], ConceptUnitMap]:
+    """Filter `SEC_FORMS` & `filed <= as_of`; keep latest, earliest `filed`, and index."""
+    resolved: dict[FactKey, FinancialFact] = {}
+    first_filed: dict[FactKey, str] = {}
+    by_concept_unit: ConceptUnitMap = {}
+    apply_facts_to_resolved(facts, resolved, first_filed, by_concept_unit, as_of=as_of)
+    return resolved, first_filed, by_concept_unit
 
 
 def _select_duration_series(
-    resolved: Mapping[tuple[str, str, str, str], FinancialFact],
-    first_filed_map: Mapping[tuple[str, str, str, str], str],
+    by_concept_unit: Mapping[tuple[str, str], Mapping[FactKey, FinancialFact]],
+    first_filed_map: Mapping[FactKey, str],
     concepts: Sequence[str],
     unit: str,
+    iso_cache: dict[str, date | None],
+    dur_cache: dict[tuple[str, str], tuple[date, date] | None],
 ) -> dict[tuple[date, date], _DurationPoint]:
     """Pick the highest-priority concept per `(start_date, end_date)` interval."""
-    rank_map = {name: idx for idx, name in enumerate(concepts)}
-    best: dict[tuple[date, date], tuple[int, _DurationPoint]] = {}
-    for key_tuple, fact in resolved.items():
-        if fact.unit != unit or fact.concept not in rank_map or not fact.start_date:
+    best: dict[tuple[date, date], _DurationPoint] = {}
+    for name in concepts:
+        bucket = by_concept_unit.get((name, unit))
+        if not bucket:
             continue
         else:
             pass
-        s_dt = _parse_iso(fact.start_date)
-        e_dt = _parse_iso(fact.end_date)
-        if s_dt is None or e_dt is None or e_dt < s_dt:
-            continue
-        else:
-            pass
-        if _duration_bucket(_inclusive_days(s_dt, e_dt)) is None:
-            continue
-        else:
-            pass
-        rank = rank_map[fact.concept]
-        pt = _DurationPoint(
-            start=s_dt,
-            end=e_dt,
-            value=float(fact.value),
-            filed=fact.filed,
-            first_filed=first_filed_map.get(key_tuple, fact.filed),
-            form=fact.form,
-            derived=False,
-        )
-        key = (s_dt, e_dt)
-        prev = best.get(key)
-        if prev is None or rank < prev[0]:
-            best[key] = (rank, pt)
-        else:
-            pass
-    return {k: v[1] for k, v in best.items()}
+        for key_tuple, fact in bucket.items():
+            s_raw = fact.start_date
+            if not s_raw:
+                continue
+            else:
+                pass
+            e_raw = fact.end_date
+            d_key = (s_raw, e_raw)
+            if d_key in dur_cache:
+                parsed_pair = dur_cache[d_key]
+            else:
+                s_dt = _parse_iso_cached(s_raw, iso_cache)
+                e_dt = _parse_iso_cached(e_raw, iso_cache)
+                if (
+                    s_dt is None
+                    or e_dt is None
+                    or e_dt < s_dt
+                    or _duration_bucket(_inclusive_days(s_dt, e_dt)) is None
+                ):
+                    parsed_pair = None
+                else:
+                    parsed_pair = (s_dt, e_dt)
+                dur_cache[d_key] = parsed_pair
+            if parsed_pair is None or parsed_pair in best:
+                continue
+            else:
+                best[parsed_pair] = _DurationPoint(
+                    start=parsed_pair[0],
+                    end=parsed_pair[1],
+                    value=float(fact.value),
+                    filed=fact.filed,
+                    first_filed=first_filed_map.get(key_tuple, fact.filed),
+                    form=fact.form,
+                    derived=False,
+                )
+    return best
 
 
 def _select_composite_duration_series(
-    resolved: Mapping[tuple[str, str, str, str], FinancialFact],
-    first_filed_map: Mapping[tuple[str, str, str, str], str],
+    by_concept_unit: Mapping[tuple[str, str], Mapping[FactKey, FinancialFact]],
+    first_filed_map: Mapping[FactKey, str],
     pairs: Sequence[tuple[str, str]],
     unit: str,
+    iso_cache: dict[str, date | None],
+    dur_cache: dict[tuple[str, str], tuple[date, date] | None],
 ) -> dict[tuple[date, date], _DurationPoint]:
     """Sum `(concept_a, concept_b)` pairs on identical `(start, end)` intervals (banks/insurers)."""
     combined: dict[tuple[date, date], _DurationPoint] = {}
     for first_tag, second_tag in pairs:
-        s1 = _select_duration_series(resolved, first_filed_map, (first_tag,), unit)
-        s2 = _select_duration_series(resolved, first_filed_map, (second_tag,), unit)
+        if (first_tag, unit) not in by_concept_unit or (second_tag, unit) not in by_concept_unit:
+            continue
+        else:
+            pass
+        s1 = _select_duration_series(
+            by_concept_unit, first_filed_map, (first_tag,), unit, iso_cache, dur_cache
+        )
+        s2 = _select_duration_series(
+            by_concept_unit, first_filed_map, (second_tag,), unit, iso_cache, dur_cache
+        )
         for key, pt1 in s1.items():
             if key in combined or key not in s2:
                 continue
@@ -392,42 +496,58 @@ def _select_composite_duration_series(
 
 
 def _select_instant_series(
-    resolved: Mapping[tuple[str, str, str, str], FinancialFact],
-    first_filed_map: Mapping[tuple[str, str, str, str], str],
+    by_concept_unit: Mapping[tuple[str, str], Mapping[FactKey, FinancialFact]],
+    first_filed_map: Mapping[FactKey, str],
     concepts: Sequence[str],
     unit: str,
+    iso_cache: dict[str, date | None],
 ) -> dict[date, _InstantPoint]:
     """Pick highest-priority balance-sheet instant concept per `end_date`."""
-    rank_map = {name: idx for idx, name in enumerate(concepts)}
-    best: dict[date, tuple[int, _InstantPoint]] = {}
-    for key_tuple, fact in resolved.items():
-        if fact.unit != unit or fact.concept not in rank_map or fact.start_date != "":
+    best: dict[date, _InstantPoint] = {}
+    for name in concepts:
+        bucket = by_concept_unit.get((name, unit))
+        if not bucket:
             continue
         else:
             pass
-        e_dt = _parse_iso(fact.end_date)
-        if e_dt is None:
-            continue
-        else:
-            pass
-        rank = rank_map[fact.concept]
-        pt = _InstantPoint(
-            end=e_dt,
-            value=float(fact.value),
-            filed=fact.filed,
-            first_filed=first_filed_map.get(key_tuple, fact.filed),
-            form=fact.form,
-        )
-        prev = best.get(e_dt)
-        if prev is None or rank < prev[0]:
-            best[e_dt] = (rank, pt)
-        else:
-            pass
-    return {k: v[1] for k, v in best.items()}
+        for key_tuple, fact in bucket.items():
+            if fact.start_date != "":
+                continue
+            else:
+                pass
+            e_dt = _parse_iso_cached(fact.end_date, iso_cache)
+            if e_dt is None or e_dt in best:
+                continue
+            else:
+                best[e_dt] = _InstantPoint(
+                    end=e_dt,
+                    value=float(fact.value),
+                    filed=fact.filed,
+                    first_filed=first_filed_map.get(key_tuple, fact.filed),
+                    form=fact.form,
+                )
+    return best
 
 
-def _has_near_end(existing: Mapping[date, _DurationPoint], target_end: date) -> bool:
-    return any(abs((end - target_end).days) <= ANCHOR_TOLERANCE_DAYS for end in existing)
+def _has_near_date(
+    existing_set: Mapping[date, object] | set[date],
+    sorted_dates: Sequence[date],
+    target: date,
+) -> bool:
+    if target in existing_set:
+        return True
+    else:
+        pass
+    if not sorted_dates:
+        return False
+    else:
+        pass
+    idx = bisect_left(sorted_dates, target)
+    if idx < len(sorted_dates) and (sorted_dates[idx] - target).days <= ANCHOR_TOLERANCE_DAYS:
+        return True
+    else:
+        pass
+    return idx > 0 and (target - sorted_dates[idx - 1]).days <= ANCHOR_TOLERANCE_DAYS
 
 
 def _find_matching_anchor(
@@ -528,11 +648,13 @@ def _build_quarterly_flow(
     # 1. Direct ~90d quarterly facts first (never overwritten by derived estimates).
     for pt in sorted(q_pts, key=lambda p: (p.end, p.filed)):
         quarters[pt.end] = pt
+    sorted_ends = sorted(quarters)
 
     # Track fiscal-year anchors from YTD and FY facts so we can label Q1/Q2/Q3/Q4 reliably.
     fy_starts: set[date] = {pt.start for pt in [*ytd6_pts, *ytd9_pts, *fy_pts]}
+    sorted_fy_starts = sorted(fy_starts)
     for pt in q_pts:
-        if any(abs((pt.start - s).days) <= ANCHOR_TOLERANCE_DAYS for s in fy_starts):
+        if _has_near_date(fy_starts, sorted_fy_starts, pt.start):
             labels[pt.end] = "Q1"
         else:
             pass
@@ -545,7 +667,7 @@ def _build_quarterly_flow(
 
     # 2. Derive Q2 = 6M YTD - Q1 when standalone Q2 is missing (e.g. cash-flow statements).
     for pt6 in sorted(ytd6_pts, key=lambda p: p.end):
-        if _has_near_end(quarters, pt6.end):
+        if _has_near_date(quarters, sorted_ends, pt6.end):
             continue
         else:
             pass
@@ -563,11 +685,12 @@ def _build_quarterly_flow(
             form=pt6.form,
             derived=True,
         )
+        insort(sorted_ends, pt6.end)
         labels[pt6.end] = "Q2"
 
     # 3. Derive Q3 = 9M YTD - 6M YTD when standalone Q3 is missing.
     for pt9 in sorted(ytd9_pts, key=lambda p: p.end):
-        if _has_near_end(quarters, pt9.end):
+        if _has_near_date(quarters, sorted_ends, pt9.end):
             continue
         else:
             pass
@@ -585,11 +708,12 @@ def _build_quarterly_flow(
             form=pt9.form,
             derived=True,
         )
+        insort(sorted_ends, pt9.end)
         labels[pt9.end] = "Q3"
 
     # 4. Derive Q4 = FY - 9M YTD (or FY - (Q1+Q2+Q3) when 9M YTD is absent).
     for ptfy in sorted(fy_pts, key=lambda p: p.end):
-        if _has_near_end(quarters, ptfy.end):
+        if _has_near_date(quarters, sorted_ends, ptfy.end):
             continue
         else:
             pass
@@ -604,6 +728,7 @@ def _build_quarterly_flow(
                 form=ptfy.form,
                 derived=True,
             )
+            insort(sorted_ends, ptfy.end)
             labels[ptfy.end] = "Q4"
         else:
             three = _sum_three_quarters_in_fy(list(quarters.values()), ptfy.start, ptfy.end)
@@ -618,6 +743,7 @@ def _build_quarterly_flow(
                     form=ptfy.form,
                     derived=True,
                 )
+                insort(sorted_ends, ptfy.end)
                 labels[ptfy.end] = "Q4"
             else:
                 pass
@@ -625,40 +751,82 @@ def _build_quarterly_flow(
     return quarters, labels
 
 
-def _nearest_point(series: Mapping[date, _DurationPoint], target: date) -> _DurationPoint | None:
-    if target in series:
-        return series[target]
+def _nearest_point(
+    series: Mapping[date, _DurationPoint],
+    sorted_keys: Sequence[date],
+    target: date,
+) -> _DurationPoint | None:
+    direct = series.get(target)
+    if direct is not None:
+        return direct
     else:
         pass
-    best: tuple[int, _DurationPoint] | None = None
-    for end_dt, pt in series.items():
-        diff = abs((end_dt - target).days)
-        if diff <= ANCHOR_TOLERANCE_DAYS:
-            if best is None or diff < best[0]:
-                best = (diff, pt)
-            else:
-                pass
-        else:
-            pass
-    return best[1] if best is not None else None
-
-
-def _nearest_instant(series: Mapping[date, _InstantPoint], target: date) -> _InstantPoint | None:
-    if target in series:
-        return series[target]
+    if not sorted_keys:
+        return None
     else:
         pass
-    best: tuple[int, _InstantPoint] | None = None
-    for end_dt, pt in series.items():
-        diff = abs((end_dt - target).days)
-        if diff <= ANCHOR_TOLERANCE_DAYS:
-            if best is None or diff < best[0]:
-                best = (diff, pt)
-            else:
-                pass
+    idx = bisect_left(sorted_keys, target)
+    best_diff = ANCHOR_TOLERANCE_DAYS + 1
+    best_pt: _DurationPoint | None = None
+    if idx > 0:
+        d_left = sorted_keys[idx - 1]
+        diff_left = (target - d_left).days
+        if diff_left < best_diff:
+            best_diff = diff_left
+            best_pt = series[d_left]
         else:
             pass
-    return best[1] if best is not None else None
+    else:
+        pass
+    if idx < len(sorted_keys):
+        d_right = sorted_keys[idx]
+        diff_right = (d_right - target).days
+        if diff_right < best_diff:
+            best_pt = series[d_right]
+        else:
+            pass
+    else:
+        pass
+    return best_pt
+
+
+def _nearest_instant(
+    series: Mapping[date, _InstantPoint],
+    sorted_keys: Sequence[date],
+    target: date,
+) -> _InstantPoint | None:
+    direct = series.get(target)
+    if direct is not None:
+        return direct
+    else:
+        pass
+    if not sorted_keys:
+        return None
+    else:
+        pass
+    idx = bisect_left(sorted_keys, target)
+    best_diff = ANCHOR_TOLERANCE_DAYS + 1
+    best_pt: _InstantPoint | None = None
+    if idx > 0:
+        d_left = sorted_keys[idx - 1]
+        diff_left = (target - d_left).days
+        if diff_left < best_diff:
+            best_diff = diff_left
+            best_pt = series[d_left]
+        else:
+            pass
+    else:
+        pass
+    if idx < len(sorted_keys):
+        d_right = sorted_keys[idx]
+        diff_right = (d_right - target).days
+        if diff_right < best_diff:
+            best_pt = series[d_right]
+        else:
+            pass
+    else:
+        pass
+    return best_pt
 
 
 def _build_direct_only_quarters(
@@ -724,7 +892,7 @@ def _infer_missing_labels(
 
 
 def _is_financial_filer(
-    resolved: Mapping[tuple[str, str, str, str], FinancialFact],
+    by_concept_unit: Mapping[tuple[str, str], Mapping[FactKey, FinancialFact]],
     submission: Mapping[str, object] | None,
 ) -> bool:
     """Detect banks/insurers via SIC 6000-6499 or financial-industry XBRL revenue tags."""
@@ -736,22 +904,31 @@ def _is_financial_filer(
             pass
     else:
         pass
-    return any(fact.concept in FINANCIAL_INDICATOR_CONCEPTS for fact in resolved.values())
+    return any(
+        concept in FINANCIAL_INDICATOR_CONCEPTS and bool(bucket)
+        for (concept, _), bucket in by_concept_unit.items()
+    )
 
 
-def facts_to_valuation_fundamentals(
-    facts: Sequence[FinancialFact],
+def facts_to_valuation_from_resolved(
+    resolved: Mapping[FactKey, FinancialFact],
+    first_filed_map: Mapping[FactKey, str],
+    by_concept_unit: Mapping[tuple[str, str], Mapping[FactKey, FinancialFact]],
     *,
-    as_of: str | None = None,
+    basis: ShareBasisReport,
     submission: Mapping[str, object] | None = None,
     legacy_profile: Sequence[Mapping[str, object]] | None = None,
     estimates: Sequence[Mapping[str, object]] | None = None,
     price_target: Sequence[Mapping[str, object]] | None = None,
-    share_basis: ShareBasisReport | None = None,
+    include_income: bool = True,
+    include_cashflow: bool = True,
+    include_balance: bool = True,
+    include_op_da: bool = True,
+    latest_balance_only: bool = False,
+    iso_cache: dict[str, date | None] | None = None,
+    dur_cache: dict[tuple[str, str], tuple[date, date] | None] | None = None,
 ) -> EdgarValuationBundle:
-    """Convert normalized SEC `financial_facts` rows into `domain/valuation.py` inputs."""
-    basis = share_basis if share_basis is not None else infer_share_basis(facts)
-    resolved, first_filed_map = _resolve_latest_facts(facts, as_of=as_of)
+    """Build valuation statement dictionaries from pre-resolved/indexed SEC `financial_facts`."""
     if not resolved:
         return EdgarValuationBundle(
             fundamentals={},
@@ -766,88 +943,177 @@ def facts_to_valuation_fundamentals(
     else:
         pass
 
-    # Income & cash-flow duration series.
-    # For banks & insurers, ASC 606 tags often cover only non-interest/fee footnotes; prioritize
-    # total financial-institution revenue and composite bank/insurer revenue first.
-    rev_comp = _select_composite_duration_series(
-        resolved, first_filed_map, REVENUE_COMPOSITE_PAIRS, "USD"
-    )
-    rev_last = _select_duration_series(
-        resolved, first_filed_map, REVENUE_LAST_RESORT_CONCEPTS, "USD"
-    )
-    if _is_financial_filer(resolved, submission):
-        rev_raw = _select_duration_series(
-            resolved, first_filed_map, FINANCIAL_REVENUE_CONCEPTS, "USD"
+    ic = iso_cache if iso_cache is not None else {}
+    dc = dur_cache if dur_cache is not None else {}
+
+    rev_q: dict[date, _DurationPoint] = {}
+    cost_q: dict[date, _DurationPoint] = {}
+    gp_q: dict[date, _DurationPoint] = {}
+    opinc_q: dict[date, _DurationPoint] = {}
+    da_q: dict[date, _DurationPoint] = {}
+    ni_q: dict[date, _DurationPoint] = {}
+    shares_q: dict[date, _DurationPoint] = {}
+    shares_fy: dict[date, _DurationPoint] = {}
+    eps_q: dict[date, _DurationPoint] = {}
+    rev_labels: dict[date, str] = {}
+    ni_labels: dict[date, str] = {}
+
+    if include_income:
+        # For banks & insurers, ASC 606 tags often cover only non-interest/fee footnotes; prioritize
+        # total financial-institution revenue and composite bank/insurer revenue first.
+        rev_comp = _select_composite_duration_series(
+            by_concept_unit, first_filed_map, REVENUE_COMPOSITE_PAIRS, "USD", ic, dc
         )
-        for fallback_series in (
-            rev_comp,
-            rev_last,
-            _select_duration_series(resolved, first_filed_map, REVENUE_CONCEPTS, "USD"),
-        ):
-            for key, pt in fallback_series.items():
-                if key not in rev_raw:
-                    rev_raw[key] = pt
-                else:
-                    pass
+        rev_last = _select_duration_series(
+            by_concept_unit, first_filed_map, REVENUE_LAST_RESORT_CONCEPTS, "USD", ic, dc
+        )
+        if _is_financial_filer(by_concept_unit, submission):
+            rev_raw = _select_duration_series(
+                by_concept_unit, first_filed_map, FINANCIAL_REVENUE_CONCEPTS, "USD", ic, dc
+            )
+            for fallback_series in (
+                rev_comp,
+                rev_last,
+                _select_duration_series(
+                    by_concept_unit, first_filed_map, REVENUE_CONCEPTS, "USD", ic, dc
+                ),
+            ):
+                for key, pt in fallback_series.items():
+                    if key not in rev_raw:
+                        rev_raw[key] = pt
+                    else:
+                        pass
+        else:
+            rev_raw = _select_duration_series(
+                by_concept_unit, first_filed_map, REVENUE_CONCEPTS, "USD", ic, dc
+            )
+            for fallback_series in (rev_comp, rev_last):
+                for key, pt in fallback_series.items():
+                    if key not in rev_raw:
+                        rev_raw[key] = pt
+                    else:
+                        pass
+
+        cost_raw = _select_duration_series(
+            by_concept_unit, first_filed_map, COST_OF_REVENUE_CONCEPTS, "USD", ic, dc
+        )
+        gp_raw = _select_duration_series(
+            by_concept_unit, first_filed_map, GROSS_PROFIT_CONCEPTS, "USD", ic, dc
+        )
+        ni_raw = _select_duration_series(
+            by_concept_unit, first_filed_map, NET_INCOME_CONCEPTS, "USD", ic, dc
+        )
+        shares_raw = _select_duration_series(
+            by_concept_unit, first_filed_map, DILUTED_SHARES_CONCEPTS, "shares", ic, dc
+        )
+        eps_raw = _select_duration_series(
+            by_concept_unit, first_filed_map, DILUTED_EPS_CONCEPTS, "USD/shares", ic, dc
+        )
+
+        rev_q, rev_labels = _build_quarterly_flow(rev_raw)
+        cost_q, _ = _build_quarterly_flow(cost_raw)
+        gp_q, _ = _build_quarterly_flow(gp_raw)
+        ni_q, ni_labels = _build_quarterly_flow(ni_raw)
+        if include_op_da:
+            opinc_raw = _select_duration_series(
+                by_concept_unit, first_filed_map, OPERATING_INCOME_CONCEPTS, "USD", ic, dc
+            )
+            da_raw = _select_duration_series(
+                by_concept_unit, first_filed_map, DA_CONCEPTS, "USD", ic, dc
+            )
+            opinc_q, _ = _build_quarterly_flow(opinc_raw)
+            da_q, _ = _build_quarterly_flow(da_raw)
+        else:
+            pass
+
+        # NEVER subtract diluted shares or diluted EPS!
+        shares_q, shares_fy = _build_direct_only_quarters(shares_raw)
+        eps_q, _ = _build_direct_only_quarters(eps_raw)
     else:
-        rev_raw = _select_duration_series(resolved, first_filed_map, REVENUE_CONCEPTS, "USD")
-        for fallback_series in (rev_comp, rev_last):
-            for key, pt in fallback_series.items():
-                if key not in rev_raw:
-                    rev_raw[key] = pt
-                else:
-                    pass
+        pass
 
-    cost_raw = _select_duration_series(resolved, first_filed_map, COST_OF_REVENUE_CONCEPTS, "USD")
-    gp_raw = _select_duration_series(resolved, first_filed_map, GROSS_PROFIT_CONCEPTS, "USD")
-    opinc_raw = _select_duration_series(resolved, first_filed_map, OPERATING_INCOME_CONCEPTS, "USD")
-    da_raw = _select_duration_series(resolved, first_filed_map, DA_CONCEPTS, "USD")
-    ni_raw = _select_duration_series(resolved, first_filed_map, NET_INCOME_CONCEPTS, "USD")
-    shares_raw = _select_duration_series(
-        resolved, first_filed_map, DILUTED_SHARES_CONCEPTS, "shares"
-    )
-    eps_raw = _select_duration_series(resolved, first_filed_map, DILUTED_EPS_CONCEPTS, "USD/shares")
-    ocf_raw = _select_duration_series(resolved, first_filed_map, OCF_CONCEPTS, "USD")
-    capex_raw = _select_duration_series(resolved, first_filed_map, CAPEX_CONCEPTS, "USD")
-    sbc_raw = _select_duration_series(resolved, first_filed_map, SBC_CONCEPTS, "USD")
+    ocf_q: dict[date, _DurationPoint] = {}
+    capex_q: dict[date, _DurationPoint] = {}
+    sbc_q: dict[date, _DurationPoint] = {}
+    ocf_labels: dict[date, str] = {}
+    if include_cashflow:
+        ocf_raw = _select_duration_series(
+            by_concept_unit, first_filed_map, OCF_CONCEPTS, "USD", ic, dc
+        )
+        capex_raw = _select_duration_series(
+            by_concept_unit, first_filed_map, CAPEX_CONCEPTS, "USD", ic, dc
+        )
+        sbc_raw = _select_duration_series(
+            by_concept_unit, first_filed_map, SBC_CONCEPTS, "USD", ic, dc
+        )
+        ocf_q, ocf_labels = _build_quarterly_flow(ocf_raw)
+        capex_q, _ = _build_quarterly_flow(capex_raw)
+        sbc_q, _ = _build_quarterly_flow(sbc_raw)
+    else:
+        pass
 
-    rev_q, rev_labels = _build_quarterly_flow(rev_raw)
-    cost_q, _ = _build_quarterly_flow(cost_raw)
-    gp_q, _ = _build_quarterly_flow(gp_raw)
-    opinc_q, _ = _build_quarterly_flow(opinc_raw)
-    da_q, _ = _build_quarterly_flow(da_raw)
-    ni_q, ni_labels = _build_quarterly_flow(ni_raw)
-    ocf_q, ocf_labels = _build_quarterly_flow(ocf_raw)
-    capex_q, _ = _build_quarterly_flow(capex_raw)
-    sbc_q, _ = _build_quarterly_flow(sbc_raw)
-
-    # NEVER subtract diluted shares or diluted EPS!
-    shares_q, shares_fy = _build_direct_only_quarters(shares_raw)
-    eps_q, _ = _build_direct_only_quarters(eps_raw)
-
-    # Balance-sheet instant series.
-    equity_bs = _select_instant_series(resolved, first_filed_map, EQUITY_CONCEPTS, "USD")
-    cash_st_bs = _select_instant_series(resolved, first_filed_map, CASH_AND_ST_CONCEPTS, "USD")
-    cash_bs = _select_instant_series(resolved, first_filed_map, CASH_CONCEPTS, "USD")
-    st_inv_bs = _select_instant_series(resolved, first_filed_map, ST_INVESTMENTS_CONCEPTS, "USD")
-    ar_bs = _select_instant_series(resolved, first_filed_map, RECEIVABLES_CONCEPTS, "USD")
-    lt_nc_bs = _select_instant_series(resolved, first_filed_map, LT_DEBT_NONCURRENT_CONCEPTS, "USD")
-    lt_tot_bs = _select_instant_series(resolved, first_filed_map, LT_DEBT_TOTAL_CONCEPTS, "USD")
-    debt_cur_bs = _select_instant_series(resolved, first_filed_map, DEBT_CURRENT_CONCEPTS, "USD")
-    lt_cur_bs = _select_instant_series(resolved, first_filed_map, LT_DEBT_CURRENT_CONCEPTS, "USD")
-    st_only_bs = _select_instant_series(resolved, first_filed_map, ST_ONLY_DEBT_CONCEPTS, "USD")
-    tot_debt_bs = _select_instant_series(
-        resolved, first_filed_map, TOTAL_DEBT_FALLBACK_CONCEPTS, "USD"
-    )
+    equity_bs: dict[date, _InstantPoint] = {}
+    cash_st_bs: dict[date, _InstantPoint] = {}
+    cash_bs: dict[date, _InstantPoint] = {}
+    st_inv_bs: dict[date, _InstantPoint] = {}
+    ar_bs: dict[date, _InstantPoint] = {}
+    lt_nc_bs: dict[date, _InstantPoint] = {}
+    lt_tot_bs: dict[date, _InstantPoint] = {}
+    debt_cur_bs: dict[date, _InstantPoint] = {}
+    lt_cur_bs: dict[date, _InstantPoint] = {}
+    st_only_bs: dict[date, _InstantPoint] = {}
+    tot_debt_bs: dict[date, _InstantPoint] = {}
+    if include_balance:
+        equity_bs = _select_instant_series(
+            by_concept_unit, first_filed_map, EQUITY_CONCEPTS, "USD", ic
+        )
+        cash_st_bs = _select_instant_series(
+            by_concept_unit, first_filed_map, CASH_AND_ST_CONCEPTS, "USD", ic
+        )
+        cash_bs = _select_instant_series(by_concept_unit, first_filed_map, CASH_CONCEPTS, "USD", ic)
+        st_inv_bs = _select_instant_series(
+            by_concept_unit, first_filed_map, ST_INVESTMENTS_CONCEPTS, "USD", ic
+        )
+        ar_bs = _select_instant_series(
+            by_concept_unit, first_filed_map, RECEIVABLES_CONCEPTS, "USD", ic
+        )
+        lt_nc_bs = _select_instant_series(
+            by_concept_unit, first_filed_map, LT_DEBT_NONCURRENT_CONCEPTS, "USD", ic
+        )
+        lt_tot_bs = _select_instant_series(
+            by_concept_unit, first_filed_map, LT_DEBT_TOTAL_CONCEPTS, "USD", ic
+        )
+        debt_cur_bs = _select_instant_series(
+            by_concept_unit, first_filed_map, DEBT_CURRENT_CONCEPTS, "USD", ic
+        )
+        lt_cur_bs = _select_instant_series(
+            by_concept_unit, first_filed_map, LT_DEBT_CURRENT_CONCEPTS, "USD", ic
+        )
+        st_only_bs = _select_instant_series(
+            by_concept_unit, first_filed_map, ST_ONLY_DEBT_CONCEPTS, "USD", ic
+        )
+        tot_debt_bs = _select_instant_series(
+            by_concept_unit, first_filed_map, TOTAL_DEBT_FALLBACK_CONCEPTS, "USD", ic
+        )
+    else:
+        pass
 
     known_labels: dict[date, str] = {}
     for src_labels in (ocf_labels, ni_labels, rev_labels):
         known_labels.update(src_labels)
 
-    income_dates = _canonical_dates([list(rev_q), list(ni_q), list(eps_q)])
-    cf_dates = _canonical_dates([list(ocf_q), list(capex_q), list(sbc_q)])
-    bs_dates = _canonical_dates(
-        [list(equity_bs), list(cash_st_bs), list(cash_bs), list(lt_nc_bs), list(lt_tot_bs)]
+    income_dates = (
+        _canonical_dates([list(rev_q), list(ni_q), list(eps_q)]) if include_income else []
+    )
+    cf_dates = (
+        _canonical_dates([list(ocf_q), list(capex_q), list(sbc_q)]) if include_cashflow else []
+    )
+    bs_dates = (
+        _canonical_dates(
+            [list(equity_bs), list(cash_st_bs), list(cash_bs), list(lt_nc_bs), list(lt_tot_bs)]
+        )
+        if include_balance
+        else []
     )
     all_period_dates = _canonical_dates([income_dates, cf_dates, bs_dates])
     labels = _infer_missing_labels(all_period_dates, known_labels)
@@ -863,209 +1129,244 @@ def facts_to_valuation_fundamentals(
         else:
             pass
 
-    for d in income_dates:
-        r_pt = _nearest_point(rev_q, d)
-        c_pt = _nearest_point(cost_q, d)
-        g_pt = _nearest_point(gp_q, d)
-        op_pt = _nearest_point(opinc_q, d)
-        da_pt = _nearest_point(da_q, d)
-        n_pt = _nearest_point(ni_q, d)
-        sh_pt = _nearest_point(shares_q, d) or _nearest_point(shares_fy, d)
-        e_pt = _nearest_point(eps_q, d)
+    if income_dates:
+        rev_k = sorted(rev_q)
+        cost_k = sorted(cost_q)
+        gp_k = sorted(gp_q)
+        op_k = sorted(opinc_q)
+        da_k = sorted(da_q)
+        ni_k = sorted(ni_q)
+        sh_k = sorted(shares_q)
+        sh_fy_k = sorted(shares_fy)
+        eps_k = sorted(eps_q)
+        for d in income_dates:
+            r_pt = _nearest_point(rev_q, rev_k, d)
+            c_pt = _nearest_point(cost_q, cost_k, d)
+            g_pt = _nearest_point(gp_q, gp_k, d)
+            op_pt = _nearest_point(opinc_q, op_k, d)
+            da_pt = _nearest_point(da_q, da_k, d)
+            n_pt = _nearest_point(ni_q, ni_k, d)
+            sh_pt = _nearest_point(shares_q, sh_k, d) or _nearest_point(shares_fy, sh_fy_k, d)
+            e_pt = _nearest_point(eps_q, eps_k, d)
 
-        gross_profit: float | None = None
-        if g_pt is not None:
-            gross_profit = g_pt.value
-        elif r_pt is not None and c_pt is not None:
-            gross_profit = r_pt.value - c_pt.value
-        else:
-            pass
+            gross_profit: float | None = None
+            if g_pt is not None:
+                gross_profit = g_pt.value
+            elif r_pt is not None and c_pt is not None:
+                gross_profit = r_pt.value - c_pt.value
+            else:
+                pass
 
-        ebitda: float | None = None
-        if op_pt is not None and da_pt is not None:
-            ebitda = op_pt.value + da_pt.value
-        else:
-            pass
+            ebitda: float | None = None
+            if op_pt is not None and da_pt is not None:
+                ebitda = op_pt.value + da_pt.value
+            else:
+                pass
 
-        eps_val: float | None = None
-        eps_derived = False
-        if e_pt is not None:
-            eps_val = e_pt.value
-        elif n_pt is not None and sh_pt is not None and sh_pt.value > 0.0:
-            # Never subtract EPS; derive Q4 diluted EPS as NI / diluted shares.
-            eps_val = round(n_pt.value / sh_pt.value, 4)
-            eps_derived = True
-            derived_eps_dates.append(d.isoformat())
-        else:
-            pass
+            eps_val: float | None = None
+            eps_derived = False
+            if e_pt is not None:
+                eps_val = e_pt.value
+            elif n_pt is not None and sh_pt is not None and sh_pt.value > 0.0:
+                # Never subtract EPS; derive Q4 diluted EPS as NI / diluted shares.
+                eps_val = round(n_pt.value / sh_pt.value, 4)
+                eps_derived = True
+                derived_eps_dates.append(d.isoformat())
+            else:
+                pass
 
-        contributing = [
-            pt for pt in (r_pt, c_pt, g_pt, op_pt, da_pt, n_pt, sh_pt, e_pt) if pt is not None
-        ]
-        if not contributing:
-            continue
-        else:
-            pass
-        best_pt = max(contributing, key=lambda p: p.filed)
-        _track_filing(best_pt.filed, best_pt.form)
-        orig_filed = max(p.first_filed for p in contributing)
-        start_anchor = r_pt or n_pt or e_pt or sh_pt
-        shares_filed = sh_pt.filed if sh_pt is not None else None
-        shares_factor = (
-            factor_for_filing(shares_filed, basis.events) if shares_filed is not None else 1.0
-        )
+            contributing = [
+                pt for pt in (r_pt, c_pt, g_pt, op_pt, da_pt, n_pt, sh_pt, e_pt) if pt is not None
+            ]
+            if not contributing:
+                continue
+            else:
+                pass
+            best_pt = max(contributing, key=lambda p: p.filed)
+            _track_filing(best_pt.filed, best_pt.form)
+            orig_filed = max(p.first_filed for p in contributing)
+            start_anchor = r_pt or n_pt or e_pt or sh_pt
+            shares_filed = sh_pt.filed if sh_pt is not None else None
+            shares_factor = (
+                factor_for_filing(shares_filed, basis.events) if shares_filed is not None else 1.0
+            )
 
-        income_rows.append(
-            {
-                "date": d.isoformat(),
-                "periodStart": start_anchor.start.isoformat() if start_anchor is not None else None,
-                "filingDate": orig_filed,
-                "period": labels.get(d),
-                "reportedCurrency": "USD",
-                "revenue": r_pt.value if r_pt is not None else None,
-                "grossProfit": gross_profit,
-                "ebitda": ebitda,
-                "netIncome": n_pt.value if n_pt is not None else None,
-                "epsDiluted": eps_val,
-                "epsDerived": eps_derived,
-                "weightedAverageShsOutDil": sh_pt.value if sh_pt is not None else None,
-                "sharesFiled": shares_filed,
-                "sharesBasisFactor": shares_factor,
-            }
-        )
+            income_rows.append(
+                {
+                    "date": d.isoformat(),
+                    "periodStart": start_anchor.start.isoformat()
+                    if start_anchor is not None
+                    else None,
+                    "filingDate": orig_filed,
+                    "period": labels.get(d),
+                    "reportedCurrency": "USD",
+                    "revenue": r_pt.value if r_pt is not None else None,
+                    "grossProfit": gross_profit,
+                    "ebitda": ebitda,
+                    "netIncome": n_pt.value if n_pt is not None else None,
+                    "epsDiluted": eps_val,
+                    "epsDerived": eps_derived,
+                    "weightedAverageShsOutDil": sh_pt.value if sh_pt is not None else None,
+                    "sharesFiled": shares_filed,
+                    "sharesBasisFactor": shares_factor,
+                }
+            )
+    else:
+        pass
 
     cashflow_rows: list[dict[str, object]] = []
-    for d in cf_dates:
-        o_pt = _nearest_point(ocf_q, d)
-        cx_pt = _nearest_point(capex_q, d)
-        sb_pt = _nearest_point(sbc_q, d)
-        contributing = [pt for pt in (o_pt, cx_pt, sb_pt) if pt is not None]
-        if not contributing:
-            continue
-        else:
-            pass
-        best_pt = max(contributing, key=lambda p: p.filed)
-        _track_filing(best_pt.filed, best_pt.form)
-        orig_filed = max(p.first_filed for p in contributing)
+    if cf_dates:
+        ocf_k = sorted(ocf_q)
+        capex_k = sorted(capex_q)
+        sbc_k = sorted(sbc_q)
+        for d in cf_dates:
+            o_pt = _nearest_point(ocf_q, ocf_k, d)
+            cx_pt = _nearest_point(capex_q, capex_k, d)
+            sb_pt = _nearest_point(sbc_q, sbc_k, d)
+            contributing = [pt for pt in (o_pt, cx_pt, sb_pt) if pt is not None]
+            if not contributing:
+                continue
+            else:
+                pass
+            best_pt = max(contributing, key=lambda p: p.filed)
+            _track_filing(best_pt.filed, best_pt.form)
+            orig_filed = max(p.first_filed for p in contributing)
 
-        capex_signed = -abs(cx_pt.value) if cx_pt is not None else None
-        fcf: float | None = None
-        if o_pt is not None and cx_pt is not None:
-            fcf = o_pt.value - abs(cx_pt.value)
-        else:
-            pass
+            capex_signed = -abs(cx_pt.value) if cx_pt is not None else None
+            fcf: float | None = None
+            if o_pt is not None and cx_pt is not None:
+                fcf = o_pt.value - abs(cx_pt.value)
+            else:
+                pass
 
-        cashflow_rows.append(
-            {
-                "date": d.isoformat(),
-                "filingDate": orig_filed,
-                "period": labels.get(d),
-                "reportedCurrency": "USD",
-                "operatingCashFlow": o_pt.value if o_pt is not None else None,
-                "capitalExpenditure": capex_signed,
-                "freeCashFlow": fcf,
-                "stockBasedCompensation": sb_pt.value if sb_pt is not None else None,
-            }
-        )
+            cashflow_rows.append(
+                {
+                    "date": d.isoformat(),
+                    "filingDate": orig_filed,
+                    "period": labels.get(d),
+                    "reportedCurrency": "USD",
+                    "operatingCashFlow": o_pt.value if o_pt is not None else None,
+                    "capitalExpenditure": capex_signed,
+                    "freeCashFlow": fcf,
+                    "stockBasedCompensation": sb_pt.value if sb_pt is not None else None,
+                }
+            )
+    else:
+        pass
 
     balance_rows: list[dict[str, object]] = []
-    for d in bs_dates:
-        eq_pt = _nearest_instant(equity_bs, d)
-        cst_pt = _nearest_instant(cash_st_bs, d)
-        ca_pt = _nearest_instant(cash_bs, d)
-        sti_pt = _nearest_instant(st_inv_bs, d)
-        ar_pt = _nearest_instant(ar_bs, d)
-        lt_nc_pt = _nearest_instant(lt_nc_bs, d)
-        lt_tot_pt = _nearest_instant(lt_tot_bs, d)
-        debt_cur_pt = _nearest_instant(debt_cur_bs, d)
-        lt_cur_pt = _nearest_instant(lt_cur_bs, d)
-        st_only_pt = _nearest_instant(st_only_bs, d)
-        tot_d_pt = _nearest_instant(tot_debt_bs, d)
+    if bs_dates:
+        bs_iter = bs_dates[-1:] if latest_balance_only else bs_dates
+        eq_k = sorted(equity_bs)
+        cst_k = sorted(cash_st_bs)
+        ca_k = sorted(cash_bs)
+        sti_k = sorted(st_inv_bs)
+        ar_k = sorted(ar_bs)
+        lt_nc_k = sorted(lt_nc_bs)
+        lt_tot_k = sorted(lt_tot_bs)
+        debt_cur_k = sorted(debt_cur_bs)
+        lt_cur_k = sorted(lt_cur_bs)
+        st_only_k = sorted(st_only_bs)
+        tot_debt_k = sorted(tot_debt_bs)
+        for d in bs_iter:
+            eq_pt = _nearest_instant(equity_bs, eq_k, d)
+            cst_pt = _nearest_instant(cash_st_bs, cst_k, d)
+            ca_pt = _nearest_instant(cash_bs, ca_k, d)
+            sti_pt = _nearest_instant(st_inv_bs, sti_k, d)
+            ar_pt = _nearest_instant(ar_bs, ar_k, d)
+            lt_nc_pt = _nearest_instant(lt_nc_bs, lt_nc_k, d)
+            lt_tot_pt = _nearest_instant(lt_tot_bs, lt_tot_k, d)
+            debt_cur_pt = _nearest_instant(debt_cur_bs, debt_cur_k, d)
+            lt_cur_pt = _nearest_instant(lt_cur_bs, lt_cur_k, d)
+            st_only_pt = _nearest_instant(st_only_bs, st_only_k, d)
+            tot_d_pt = _nearest_instant(tot_debt_bs, tot_debt_k, d)
 
-        # Resolve current debt without omitting CommercialPaper/ShortTermBorrowings alongside
-        # LongTermDebtCurrent when combined `DebtCurrent` is absent.
-        if debt_cur_pt is not None:
-            current_debt_val: float | None = debt_cur_pt.value
-        elif lt_cur_pt is not None and st_only_pt is not None:
-            current_debt_val = lt_cur_pt.value + st_only_pt.value
-        elif lt_cur_pt is not None:
-            current_debt_val = lt_cur_pt.value
-        elif st_only_pt is not None:
-            current_debt_val = st_only_pt.value
-        else:
-            current_debt_val = None
+            # Resolve current debt without omitting CommercialPaper/ShortTermBorrowings alongside
+            # LongTermDebtCurrent when combined `DebtCurrent` is absent.
+            if debt_cur_pt is not None:
+                current_debt_val: float | None = debt_cur_pt.value
+            elif lt_cur_pt is not None and st_only_pt is not None:
+                current_debt_val = lt_cur_pt.value + st_only_pt.value
+            elif lt_cur_pt is not None:
+                current_debt_val = lt_cur_pt.value
+            elif st_only_pt is not None:
+                current_debt_val = st_only_pt.value
+            else:
+                current_debt_val = None
 
-        cash_and_st: float | None = None
-        if cst_pt is not None:
-            cash_and_st = cst_pt.value
-        elif ca_pt is not None and sti_pt is not None:
-            cash_and_st = ca_pt.value + sti_pt.value
-        elif ca_pt is not None:
-            cash_and_st = ca_pt.value
-        else:
-            pass
+            cash_and_st: float | None = None
+            if cst_pt is not None:
+                cash_and_st = cst_pt.value
+            elif ca_pt is not None and sti_pt is not None:
+                cash_and_st = ca_pt.value + sti_pt.value
+            elif ca_pt is not None:
+                cash_and_st = ca_pt.value
+            else:
+                pass
 
-        total_debt: float | None = None
-        if lt_nc_pt is not None:
-            total_debt = lt_nc_pt.value + (
-                current_debt_val if current_debt_val is not None else 0.0
+            total_debt: float | None = None
+            if lt_nc_pt is not None:
+                total_debt = lt_nc_pt.value + (
+                    current_debt_val if current_debt_val is not None else 0.0
+                )
+            elif lt_tot_pt is not None:
+                total_debt = lt_tot_pt.value + (
+                    st_only_pt.value if st_only_pt is not None and st_only_pt.value > 0 else 0.0
+                )
+            elif tot_d_pt is not None:
+                total_debt = tot_d_pt.value
+            elif current_debt_val is not None:
+                total_debt = current_debt_val
+            else:
+                pass
+
+            net_debt: float | None = None
+            if total_debt is not None and cash_and_st is not None:
+                net_debt = total_debt - cash_and_st
+            else:
+                pass
+
+            contributing = [
+                pt
+                for pt in (
+                    eq_pt,
+                    cst_pt,
+                    ca_pt,
+                    sti_pt,
+                    ar_pt,
+                    lt_nc_pt,
+                    lt_tot_pt,
+                    debt_cur_pt,
+                    lt_cur_pt,
+                    st_only_pt,
+                    tot_d_pt,
+                )
+                if pt is not None
+            ]
+            if not contributing:
+                continue
+            else:
+                pass
+            best_pt = max(contributing, key=lambda p: p.filed)
+            _track_filing(best_pt.filed, best_pt.form)
+            orig_filed = max(p.first_filed for p in contributing)
+
+            balance_rows.append(
+                {
+                    "date": d.isoformat(),
+                    "filingDate": orig_filed,
+                    "period": labels.get(d),
+                    "reportedCurrency": "USD",
+                    "totalStockholdersEquity": eq_pt.value if eq_pt is not None else None,
+                    "totalDebt": total_debt,
+                    "cashAndShortTermInvestments": cash_and_st,
+                    "cashAndCashEquivalents": ca_pt.value if ca_pt is not None else cash_and_st,
+                    "netDebt": net_debt,
+                    "netReceivables": ar_pt.value if ar_pt is not None else None,
+                }
             )
-        elif lt_tot_pt is not None:
-            total_debt = lt_tot_pt.value + (
-                st_only_pt.value if st_only_pt is not None and st_only_pt.value > 0 else 0.0
-            )
-        elif tot_d_pt is not None:
-            total_debt = tot_d_pt.value
-        elif current_debt_val is not None:
-            total_debt = current_debt_val
-        else:
-            pass
-
-        net_debt: float | None = None
-        if total_debt is not None and cash_and_st is not None:
-            net_debt = total_debt - cash_and_st
-        else:
-            pass
-
-        contributing = [
-            pt
-            for pt in (
-                eq_pt,
-                cst_pt,
-                ca_pt,
-                sti_pt,
-                ar_pt,
-                lt_nc_pt,
-                lt_tot_pt,
-                debt_cur_pt,
-                lt_cur_pt,
-                st_only_pt,
-                tot_d_pt,
-            )
-            if pt is not None
-        ]
-        if not contributing:
-            continue
-        else:
-            pass
-        best_pt = max(contributing, key=lambda p: p.filed)
-        _track_filing(best_pt.filed, best_pt.form)
-        orig_filed = max(p.first_filed for p in contributing)
-
-        balance_rows.append(
-            {
-                "date": d.isoformat(),
-                "filingDate": orig_filed,
-                "period": labels.get(d),
-                "reportedCurrency": "USD",
-                "totalStockholdersEquity": eq_pt.value if eq_pt is not None else None,
-                "totalDebt": total_debt,
-                "cashAndShortTermInvestments": cash_and_st,
-                "cashAndCashEquivalents": ca_pt.value if ca_pt is not None else cash_and_st,
-                "netDebt": net_debt,
-                "netReceivables": ar_pt.value if ar_pt is not None else None,
-            }
-        )
+    else:
+        pass
 
     profile_rows: list[dict[str, object]] = []
     if legacy_profile:
@@ -1122,6 +1423,39 @@ def facts_to_valuation_fundamentals(
         facts_source_label=source_label,
         limitations=tuple(limitations),
         share_basis=basis,
+    )
+
+
+def facts_to_valuation_fundamentals(
+    facts: Sequence[FinancialFact],
+    *,
+    as_of: str | None = None,
+    submission: Mapping[str, object] | None = None,
+    legacy_profile: Sequence[Mapping[str, object]] | None = None,
+    estimates: Sequence[Mapping[str, object]] | None = None,
+    price_target: Sequence[Mapping[str, object]] | None = None,
+    share_basis: ShareBasisReport | None = None,
+    include_income: bool = True,
+    include_cashflow: bool = True,
+    include_balance: bool = True,
+    include_op_da: bool = True,
+) -> EdgarValuationBundle:
+    """Convert normalized SEC `financial_facts` rows into `domain/valuation.py` inputs."""
+    basis = share_basis if share_basis is not None else infer_share_basis(facts)
+    resolved, first_filed_map, by_concept_unit = _resolve_latest_facts(facts, as_of=as_of)
+    return facts_to_valuation_from_resolved(
+        resolved,
+        first_filed_map,
+        by_concept_unit,
+        basis=basis,
+        submission=submission,
+        legacy_profile=legacy_profile,
+        estimates=estimates,
+        price_target=price_target,
+        include_income=include_income,
+        include_cashflow=include_cashflow,
+        include_balance=include_balance,
+        include_op_da=include_op_da,
     )
 
 

@@ -35,6 +35,8 @@ EPS_CONCEPTS: tuple[str, ...] = (
     "EarningsPerShareBasicAndDiluted",
     "EarningsPerShareBasic",
 )
+_SHARE_CONCEPT_SET: frozenset[str] = frozenset(SHARE_CONCEPTS)
+_EPS_RANK_MAP: dict[str, int] = {name: idx for idx, name in enumerate(EPS_CONCEPTS)}
 
 # Duration bounds matching `domain/edgar_facts.py` (Q, 6M YTD, 9M YTD, FY).
 _VALID_DURATION_RANGES: tuple[tuple[int, int], ...] = (
@@ -196,15 +198,54 @@ def _snap_classic_split_ratio(ratio: float) -> tuple[int, int] | None:
         return best[1], best[2]
 
 
-def _extract_eps_index(facts: Sequence[object]) -> dict[tuple[str, str, str], float]:
+def _parse_iso_cached(raw: str, cache: dict[str, date | None]) -> date | None:
+    if raw in cache:
+        return cache[raw]
+    else:
+        parsed = _parse_iso(raw)
+        cache[raw] = parsed
+        return parsed
+
+
+def _is_valid_duration_cached(
+    start_raw: str,
+    end_raw: str,
+    iso_cache: dict[str, date | None],
+    dur_cache: dict[tuple[str, str], bool],
+) -> bool:
+    key = (start_raw, end_raw)
+    if key in dur_cache:
+        return dur_cache[key]
+    else:
+        pass
+    s_dt = _parse_iso_cached(start_raw, iso_cache)
+    e_dt = _parse_iso_cached(end_raw, iso_cache)
+    if s_dt is None or e_dt is None or e_dt < s_dt:
+        ok = False
+    else:
+        days = (e_dt - s_dt).days + 1
+        ok = any(lo <= days <= hi for lo, hi in _VALID_DURATION_RANGES)
+    dur_cache[key] = ok
+    return ok
+
+
+def _extract_eps_index(
+    facts: Sequence[object],
+    *,
+    iso_cache: dict[str, date | None] | None = None,
+    dur_cache: dict[tuple[str, str], bool] | None = None,
+) -> dict[tuple[str, str, str], float]:
     """Index diluted EPS by `(start_date, end_date, accn)` for reciprocal split verification."""
-    rank_map = {name: idx for idx, name in enumerate(EPS_CONCEPTS)}
+    ic = iso_cache if iso_cache is not None else {}
+    dc = dur_cache if dur_cache is not None else {}
     best: dict[tuple[str, str, str], tuple[int, float]] = {}
     for fact in facts:
-        form = str(getattr(fact, "form", ""))
-        unit = str(getattr(fact, "unit", ""))
-        concept = str(getattr(fact, "concept", ""))
-        if form not in SEC_FORMS or unit != "USD/shares" or concept not in rank_map:
+        concept = getattr(fact, "concept", "")
+        if concept not in _EPS_RANK_MAP:
+            continue
+        else:
+            pass
+        if getattr(fact, "unit", "") != "USD/shares" or getattr(fact, "form", "") not in SEC_FORMS:
             continue
         else:
             pass
@@ -216,12 +257,12 @@ def _extract_eps_index(facts: Sequence[object]) -> dict[tuple[str, str, str], fl
         start = str(getattr(fact, "start_date", ""))
         end = str(getattr(fact, "end_date", ""))
         accn = str(getattr(fact, "accn", ""))
-        if not accn or not _is_valid_duration(start, end):
+        if not accn or not _is_valid_duration_cached(start, end, ic, dc):
             continue
         else:
             pass
         key = (start, end, accn)
-        rank = rank_map[concept]
+        rank = _EPS_RANK_MAP[str(concept)]
         prev = best.get(key)
         if prev is None or rank < prev[0]:
             best[key] = (rank, val)
@@ -241,40 +282,52 @@ def infer_share_basis(
     only split ratios and `known_from` filing dates cross `as_of` to undo the retroactive
     split adjustment already present in `daily_bars.close`. No reported financial values cross.
     """
-    share_concept_set = frozenset(SHARE_CONCEPTS)
     grouped: dict[tuple[str, str, str], dict[str, tuple[str, float]]] = {}
+    eps_facts: list[object] = []
+    iso_cache: dict[str, date | None] = {}
+    dur_cache: dict[tuple[str, str], bool] = {}
     last_share_filed: str | None = None
 
     for fact in facts:
-        form = str(getattr(fact, "form", ""))
-        unit = str(getattr(fact, "unit", ""))
-        concept = str(getattr(fact, "concept", ""))
-        if form not in SEC_FORMS or unit != "shares" or concept not in share_concept_set:
-            continue
-        else:
-            pass
-        val = float(getattr(fact, "value", math.nan))
-        if not math.isfinite(val) or val <= 0.0:
-            continue
-        else:
-            pass
-        start = str(getattr(fact, "start_date", ""))
-        end = str(getattr(fact, "end_date", ""))
-        filed = str(getattr(fact, "filed", ""))[:10]
-        accn = str(getattr(fact, "accn", ""))
-        if not accn or _parse_iso(filed) is None or not _is_valid_duration(start, end):
-            continue
-        else:
-            pass
-        if last_share_filed is None or filed > last_share_filed:
-            last_share_filed = filed
-        else:
-            pass
-        key = (concept, start, end)
-        bucket = grouped.setdefault(key, {})
-        prev_v = bucket.get(accn)
-        if prev_v is None or filed > prev_v[0]:
-            bucket[accn] = (filed, val)
+        concept = getattr(fact, "concept", "")
+        if concept in _SHARE_CONCEPT_SET:
+            if getattr(fact, "unit", "") != "shares" or getattr(fact, "form", "") not in SEC_FORMS:
+                continue
+            else:
+                pass
+            val = float(getattr(fact, "value", math.nan))
+            if not math.isfinite(val) or val <= 0.0:
+                continue
+            else:
+                pass
+            start = str(getattr(fact, "start_date", ""))
+            end = str(getattr(fact, "end_date", ""))
+            filed = str(getattr(fact, "filed", ""))[:10]
+            accn = str(getattr(fact, "accn", ""))
+            if (
+                not accn
+                or _parse_iso_cached(filed, iso_cache) is None
+                or not _is_valid_duration_cached(start, end, iso_cache, dur_cache)
+            ):
+                continue
+            else:
+                pass
+            if last_share_filed is None or filed > last_share_filed:
+                last_share_filed = filed
+            else:
+                pass
+            key = (str(concept), start, end)
+            bucket = grouped.setdefault(key, {})
+            prev_v = bucket.get(accn)
+            if prev_v is None or filed > prev_v[0]:
+                bucket[accn] = (filed, val)
+            else:
+                pass
+        elif concept in _EPS_RANK_MAP:
+            if getattr(fact, "unit", "") == "USD/shares" and getattr(fact, "form", "") in SEC_FORMS:
+                eps_facts.append(fact)
+            else:
+                pass
         else:
             pass
 
@@ -288,7 +341,7 @@ def infer_share_basis(
     else:
         pass
 
-    eps_by_period_accn = _extract_eps_index(facts)
+    eps_by_period_accn: dict[tuple[str, str, str], float] | None = None
     obs_by_accn: dict[str, list[_RestatementObs]] = {}
     conflict_accns: dict[str, str] = {}
 
@@ -320,6 +373,12 @@ def infer_share_basis(
                     f"申报 {new_filed} ({new_accn}) 股本重述比例 {ratio:.3f}x 无法匹配标准拆股分数",
                 )
                 continue
+            else:
+                pass
+            if eps_by_period_accn is None:
+                eps_by_period_accn = _extract_eps_index(
+                    eps_facts, iso_cache=iso_cache, dur_cache=dur_cache
+                )
             else:
                 pass
             p, q = snapped

@@ -1195,3 +1195,269 @@ def test_sector_fundamentals_suppresses_cover_shares_on_or_before_jump_cutoff():
         metrics=frozenset({"pe"}),
     )
     assert res["pe"] == []
+
+
+def test_list_financial_facts_for_symbols_concept_filter_preserves_multi_taxonomy():
+    conn = connect(":memory:")
+    try:
+        rows = [
+            ef.FinancialFact(
+                symbol="SYN1",
+                cik="0000000001",
+                taxonomy="us-gaap",
+                concept="Revenues",
+                start_date="2025-01-01",
+                end_date="2025-03-31",
+                value=100.0,
+                unit="USD",
+                form="10-Q",
+                accn="0001-1",
+                filed="2025-05-01",
+            ),
+            ef.FinancialFact(
+                symbol="SYN1",
+                cik="0000000001",
+                taxonomy="us-gaap",
+                concept="AccountsReceivableNetCurrent",
+                start_date="",
+                end_date="2025-03-31",
+                value=25.0,
+                unit="USD",
+                form="10-Q",
+                accn="0001-1",
+                filed="2025-05-01",
+            ),
+            ef.FinancialFact(
+                symbol="SYN1",
+                cik="0000000001",
+                taxonomy="dei",
+                concept=ef.COVER_PAGE_SHARES_CONCEPT,
+                start_date="",
+                end_date="2025-03-31",
+                value=10.0,
+                unit="shares",
+                form="10-Q",
+                accn="0001-1",
+                filed="2025-05-01",
+            ),
+        ]
+        store.upsert_financial_facts(conn, rows)
+
+        all_map = store.list_financial_facts_for_symbols(conn, ["SYN1"])
+        assert len(all_map["SYN1"]) == 3
+
+        filtered = store.list_financial_facts_for_symbols(
+            conn, ["SYN1"], concepts=ef.SCREENER_PIT_CONCEPTS
+        )
+        assert {f.concept for f in filtered["SYN1"]} == {
+            "Revenues",
+            ef.COVER_PAGE_SHARES_CONCEPT,
+        }
+        assert {f.taxonomy for f in filtered["SYN1"]} == {"us-gaap", "dei"}
+        assert store.list_financial_facts_for_symbols(conn, ["SYN1"], concepts=[]) == {}
+    finally:
+        conn.close()
+
+
+def test_incremental_sector_fundamentals_matches_single_and_full_across_restatements():
+    # Two synthetic constituents with 5 quarters, a 10-Q/A restatement, and a 2:1 ASC 260 split.
+    q_base = [
+        ("2024-01-01", "2024-03-31", "2024-05-01", 100.0, 60.0, 25.0, 5.0, 20.0, 10.0, 40.0, 200.0),
+        ("2024-04-01", "2024-06-30", "2024-08-01", 110.0, 66.0, 28.0, 5.0, 22.0, 10.0, 42.0, 210.0),
+        ("2024-07-01", "2024-09-30", "2024-11-01", 120.0, 72.0, 30.0, 5.0, 24.0, 10.0, 44.0, 220.0),
+        ("2024-10-01", "2024-12-31", "2025-02-01", 130.0, 78.0, 32.0, 5.0, 26.0, 10.0, 46.0, 230.0),
+        ("2025-01-01", "2025-03-31", "2025-05-01", 140.0, 84.0, 35.0, 5.0, 28.0, 20.0, 48.0, 240.0),
+    ]
+    facts_a = _quarter_facts("EQA", q_base, accn_prefix="1001")
+    # Add 2:1 ASC 260 share restatement for Q1 2024 filed with Q1 2025 + a 10-Q/A revenue amendment.
+    facts_a.extend(
+        [
+            ef.FinancialFact(
+                symbol="EQA",
+                cik="0000000001",
+                taxonomy="us-gaap",
+                concept="WeightedAverageNumberOfDilutedSharesOutstanding",
+                start_date="2024-01-01",
+                end_date="2024-03-31",
+                value=20.0,
+                unit="shares",
+                form="10-Q",
+                accn="1001-000005",
+                filed="2025-05-01",
+            ),
+            ef.FinancialFact(
+                symbol="EQA",
+                cik="0000000001",
+                taxonomy="us-gaap",
+                concept="Revenues",
+                start_date="2024-10-01",
+                end_date="2024-12-31",
+                value=135.0,
+                unit="USD",
+                form="10-Q/A",
+                accn="1001-000004A",
+                filed="2025-03-15",
+            ),
+            ef.FinancialFact(
+                symbol="EQA",
+                cik="0000000001",
+                taxonomy="dei",
+                concept=ef.COVER_PAGE_SHARES_CONCEPT,
+                start_date="",
+                end_date="2025-04-20",
+                value=20.0,
+                unit="shares",
+                form="10-Q",
+                accn="1001-000005",
+                filed="2025-05-01",
+            ),
+        ]
+    )
+    facts_b = _quarter_facts("EQB", q_base, accn_prefix="2001")
+    cal = ["2025-02-10", "2025-03-20", "2025-05-10"]
+    bars = {
+        "EQA": [Bar(d, 50.0, 51.0, 49.0, 50.0, 1e6) for d in cal],
+        "EQB": [Bar(d, 60.0, 61.0, 59.0, 60.0, 1e6) for d in cal],
+    }
+
+    joint = sec_fund.compute_sector_fundamental_series(
+        calendar=cal,
+        constituents=("EQA", "EQB"),
+        bars_by_symbol=bars,
+        facts_by_symbol={"EQA": facts_a, "EQB": facts_b},
+        metrics=sec_fund.ALL_SECTOR_METRICS,
+    )
+    # Every single metric computed alone with narrowed `concepts_for_metrics` must match joint 100%.
+    for metric in sec_fund.ALL_SECTOR_METRICS:
+        narrow_concepts = sec_fund.concepts_for_metrics(frozenset({metric}))
+        narrow_facts = {
+            "EQA": [f for f in facts_a if f.concept in narrow_concepts],
+            "EQB": [f for f in facts_b if f.concept in narrow_concepts],
+        }
+        single = sec_fund.compute_sector_fundamental_series(
+            calendar=cal,
+            constituents=("EQA", "EQB"),
+            bars_by_symbol=bars,
+            facts_by_symbol=narrow_facts,
+            metrics=frozenset({metric}),
+        )
+        assert single[metric] == joint[metric]
+        assert len(single[metric]) == 3
+
+    # Verify the 2025-03-15 10-Q/A revenue restatement changed gross margin strictly on 2025-03-20,
+    # never leaking backward to 2025-02-10.
+    gm_by_day = dict(joint["gross_margin"])
+    assert gm_by_day["2025-02-10"] != gm_by_day["2025-03-20"]
+
+
+def test_events_sector_fundamental_cache_survives_generation_bump_and_invalidates_on_fact_edit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    db_path = tmp_path / "sec_cache.sqlite"
+    conn = connect(db_path)
+    events_screen.clear_sector_fundamental_cache()
+    try:
+        cal = _trading_days(date(2025, 1, 2), 60)
+        spx_bars = [Bar(d, 5000.0, 5010.0, 4990.0, 5000.0, 1e8) for d in cal]
+        mem_bars = [Bar(d, 100.0, 101.0, 99.0, 100.0, 1e6) for d in cal]
+        store.upsert_instrument(conn, "SPX", "index", "S&P 500")
+        store.upsert_instrument(conn, "SMH", "etf", "SMH")
+        store.upsert_instrument(conn, "SYN_SEMI", "stock", "Synthetic Semi")
+        store.upsert_bars(conn, "SPX", spx_bars, "synthetic", "t0")
+        store.upsert_bars(conn, "SMH", mem_bars, "synthetic", "t0")
+        store.upsert_bars(conn, "SYN_SEMI", mem_bars, "synthetic", "t0")
+        q_rows = [
+            (
+                "2024-01-01",
+                "2024-03-31",
+                "2024-05-01",
+                100.0,
+                60.0,
+                25.0,
+                5.0,
+                20.0,
+                10.0,
+                40.0,
+                200.0,
+            ),
+            (
+                "2024-04-01",
+                "2024-06-30",
+                "2024-08-01",
+                100.0,
+                60.0,
+                25.0,
+                5.0,
+                20.0,
+                10.0,
+                40.0,
+                200.0,
+            ),
+            (
+                "2024-07-01",
+                "2024-09-30",
+                "2024-11-01",
+                100.0,
+                60.0,
+                25.0,
+                5.0,
+                20.0,
+                10.0,
+                40.0,
+                200.0,
+            ),
+            (
+                "2024-10-01",
+                "2024-12-31",
+                "2025-01-01",
+                100.0,
+                60.0,
+                25.0,
+                5.0,
+                20.0,
+                10.0,
+                40.0,
+                200.0,
+            ),
+        ]
+        store.upsert_financial_facts(conn, _quarter_facts("SYN_SEMI", q_rows))
+        conn.commit()
+
+        monkeypatch.setattr(
+            events_screen, "_sector_fundamental_constituents", lambda _c, _g: ["SYN_SEMI"]
+        )
+        call_count = 0
+        orig_compute = sec_fund.compute_sector_fundamental_series
+
+        def counting_compute(*args, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            return orig_compute(*args, **kwargs)
+
+        monkeypatch.setattr(sec_fund, "compute_sector_fundamental_series", counting_compute)
+
+        keys = frozenset({"SECTOR_PE:SMH", "SECTOR_DEBT_EQUITY:SMH"})
+        inp1 = events_screen.load_event_inputs(conn, needed_readings=keys, target_symbol="SMH")
+        assert call_count == 1
+        assert inp1.series["SECTOR_PE:SMH"][-1][1] == pytest.approx(12.5, rel=1e-4)
+
+        # Bumping meta.generation (e.g. POST /api/events/trials) MUST NOT evict sector cache.
+        store.bump_generation(conn)
+        conn.commit()
+        inp2 = events_screen.load_event_inputs(conn, needed_readings=keys, target_symbol="SMH")
+        assert call_count == 1
+        assert inp2.series["SECTOR_PE:SMH"] == inp1.series["SECTOR_PE:SMH"]
+
+        # Mutating an underlying SEC fact in-place MUST invalidate immediately via fingerprint.
+        conn.execute(
+            "UPDATE financial_facts SET value = 40.0 "
+            "WHERE symbol = 'SYN_SEMI' AND concept = 'NetIncomeLoss'"
+        )
+        conn.commit()
+        inp3 = events_screen.load_event_inputs(conn, needed_readings=keys, target_symbol="SMH")
+        assert call_count == 2
+        assert inp3.series["SECTOR_PE:SMH"][-1][1] == pytest.approx(6.25, rel=1e-4)
+    finally:
+        events_screen.clear_sector_fundamental_cache()
+        conn.close()
