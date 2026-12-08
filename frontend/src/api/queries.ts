@@ -120,38 +120,8 @@ export const sectorQuery = (symbol: string, period: Period) =>
   })
 
 export type MomentumScreen = components['schemas']['MomentumScreen']
-export type MomentumCandidate = components['schemas']['MomentumCandidate']
-export type SectorTag = components['schemas']['SectorTag']
-export type EarningsStatus = MomentumCandidate['earnings_status']
-export type SectorScope = MomentumScreen['sector_scope']
-export type TrendState = MomentumCandidate['trend_state']
-export type WeeklyDelta = components['schemas']['WeeklyDeltaModel']
-export type WeeklyDeltaEntry = components['schemas']['WeeklyDeltaEntryModel']
-export type DroppedEntry = components['schemas']['DroppedEntryModel']
-export type ValuationBrief = components['schemas']['ValuationBriefModel']
-export type WeeklyStatus = NonNullable<MomentumCandidate['weekly_status']>
 
-export const DEFAULT_MOMENTUM_MIN_ADV = 20_000_000
-
-export type MomentumServerFilters = {
-  sectorScope?: SectorScope
-  onlyPullback?: boolean
-  minPrice?: number
-  minAvgDollarVolume?: number
-  minMarketCap?: number | null
-  maxAnnVol?: number | null
-  maxSingleDayGapPct?: number | null
-  maxAtrPct?: number | null
-  minTtmRevenue?: number | null
-  requirePositiveOcf?: boolean
-  requirePositiveNetIncome?: boolean
-  minRevenueYoyPct?: number | null
-  minGrossMarginPct?: number | null
-  maxTtmPe?: number | null
-  perSectorCap?: number | null
-}
-
-/** Full v4/v5 momentum-ranked universe (top_n=0); the page applies sector scope, ADR, trend, pullback, weekly view, and Top-20 locally. */
+/** Full v4/v5 momentum-ranked universe (top_n=0), lazily warmed by ⌘K for ticker search into Valuation. */
 export const momentumQuery = queryOptions({
   queryKey: ['momentum'],
   staleTime: Infinity,
@@ -161,59 +131,10 @@ export const momentumQuery = queryOptions({
       params: { query: { sector_scope: 'all', only_pullback: false, top_n: 0 } },
       signal,
     })
-    if (error || !data) throw new ApiError(detail(error, '动量榜读取失败'))
+    if (error || !data) throw new ApiError(detail(error, '动量索引读取失败'))
     return data
   },
 })
-
-/** Parameterized momentum query for rank-rebasing or server-side institutional v5 hygiene filters.
- * Keeps the default `['momentum']` query key unchanged for warm cache, prefetch, and ⌘K.
- * Intentionally omits keepPreviousData so filtered/rebased ranks are never mixed with stale labels. */
-export function momentumScreenQuery(input: number | MomentumServerFilters = DEFAULT_MOMENTUM_MIN_ADV) {
-  const filters: MomentumServerFilters =
-    typeof input === 'number' ? { minAvgDollarVolume: input } : input
-  const minAdv = filters.minAvgDollarVolume ?? DEFAULT_MOMENTUM_MIN_ADV
-  const extra: Record<string, number | boolean | string> = {}
-  if (filters.sectorScope && filters.sectorScope !== 'all') extra.sector_scope = filters.sectorScope
-  if (filters.onlyPullback) extra.only_pullback = true
-  if (filters.minPrice != null && filters.minPrice !== 10) extra.min_price = filters.minPrice
-  if (minAdv !== DEFAULT_MOMENTUM_MIN_ADV) extra.min_avg_dollar_volume = minAdv
-  if (filters.minMarketCap != null) extra.min_market_cap = filters.minMarketCap
-  if (filters.maxAnnVol != null) extra.max_ann_vol = filters.maxAnnVol
-  if (filters.maxSingleDayGapPct != null) extra.max_single_day_gap_pct = filters.maxSingleDayGapPct
-  if (filters.maxAtrPct != null) extra.max_atr_pct = filters.maxAtrPct
-  if (filters.minTtmRevenue != null) extra.min_ttm_revenue = filters.minTtmRevenue
-  if (filters.requirePositiveOcf) extra.require_positive_ocf = true
-  if (filters.requirePositiveNetIncome) extra.require_positive_net_income = true
-  if (filters.minRevenueYoyPct != null) extra.min_revenue_yoy_pct = filters.minRevenueYoyPct
-  if (filters.minGrossMarginPct != null) extra.min_gross_margin_pct = filters.minGrossMarginPct
-  if (filters.maxTtmPe != null) extra.max_ttm_pe = filters.maxTtmPe
-  if (filters.perSectorCap != null) extra.per_sector_cap = filters.perSectorCap
-
-  const isDefault = Object.keys(extra).length === 0
-  return queryOptions({
-    queryKey: (isDefault ? ['momentum'] : ['momentum', extra]) as readonly unknown[],
-    staleTime: Infinity,
-    gcTime: Infinity,
-    queryFn: async ({ signal }) => {
-      const { data, error } = await api.GET('/api/screens/momentum', {
-        params: {
-          query: isDefault
-            ? { sector_scope: 'all', only_pullback: false, top_n: 0 }
-            : {
-                sector_scope: 'all',
-                only_pullback: false,
-                top_n: 0,
-                ...extra,
-              },
-        },
-        signal,
-      })
-      if (error || !data) throw new ApiError(detail(error, '动量榜读取失败'))
-      return data
-    },
-  })
-}
 
 export type ValuationScreen = components['schemas']['ValuationScreen']
 export type ValuationFactsRow = components['schemas']['ValuationFactsRow']

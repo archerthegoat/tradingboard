@@ -276,10 +276,10 @@ test('the overview page leads with a 3-line pure-fact header, independent episod
   expect(fundingBar).toHaveTextContent('1.62%')
   expect(within(fundingBar).getByRole('link', { name: '管道详情 →' })).toHaveAttribute('href', '/market?tab=volatility#plumbing')
 
-  // v3.0 top nav has strictly 4 core workbenches; sub-views live inside the Market workbench tablist.
+  // v3.0 top nav has strictly 3 core workbenches; sub-views live inside the Market workbench tablist.
   const nav = screen.getByRole('navigation', { name: '主导航' })
   expect(within(nav).getByRole('link', { name: '市场' })).toHaveAttribute('href', '/market')
-  expect(within(nav).getByRole('link', { name: '选股器' })).toHaveAttribute('href', '/screener')
+  expect(within(nav).queryByRole('link', { name: '选股器' })).toBeNull()
   expect(within(nav).getByRole('link', { name: '估值台' })).toHaveAttribute('href', '/valuation')
   expect(within(nav).getByRole('link', { name: '事件研究' })).toHaveAttribute('href', '/events')
   const tablist = screen.getByRole('tablist', { name: '市场工作台视角' })

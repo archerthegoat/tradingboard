@@ -361,6 +361,12 @@ test('clicking a row opens docked inspector with holdings and keyboard arrows st
   expect(holding).toBeInTheDocument()
   expect(within(xlkDrawer).queryByRole('link', { name: 'PG' })).toBeNull()
   expect(within(xlkDrawer).queryByRole('link', { name: 'NESN.SW' })).toBeNull()
+  expect(within(xlkDrawer).queryByRole('link', { name: /该行业动量股/ })).toBeNull()
+  expect(within(xlkDrawer).queryByRole('link', { name: /动量 →/ })).toBeNull()
+  expect(within(xlkDrawer).getByRole('link', { name: '估值 →' })).toHaveAttribute(
+    'href',
+    '/valuation?symbols=PG&symbol=PG',
+  )
   expect(within(xlkDrawer).getByText('上升')).toHaveClass('text-emerald-700')
   expect(within(xlkDrawer).getByText('非美股，不计算')).toBeInTheDocument()
   expect(within(xlkDrawer).queryByRole('button', { name: '加入名单' })).toBeNull()

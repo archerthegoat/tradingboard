@@ -1,22 +1,24 @@
 ---
 name: verify-tradingboard
 description: >-
-  Project-local verification skill for TradingBoard v3.0 (4 core Web UI
-  workbenches, legacy route redirects, FastAPI HTTP API, and read-only `tb`
-  CLI). Launches an isolated local instance against a 100% synthetic disposable
-  SQLite database (never port 4200 and never `data/tradingboard.sqlite`), runs
-  doctor health checks, drives all 4 workbenches and 16 `tb` CLI commands,
-  captures surviving proof artifacts, and cleans up only the PID it started.
+  Project-local verification skill for TradingBoard v3.0 (3 core Web UI
+  workbenches, legacy & retired route redirects, headless screener + screen
+  FastAPI HTTP APIs, and read-only `tb` CLI). Launches an isolated local
+  instance against a 100% synthetic disposable SQLite database (never port 4200
+  and never `data/tradingboard.sqlite`), runs doctor health checks, drives all
+  3 workbenches and 16 `tb` CLI commands, captures surviving proof artifacts,
+  and cleans up only the PID it started.
 ---
 
 # Verify TradingBoard
 
 Drive TradingBoard the way a user uses it: a single FastAPI server hosting the
-built Vite/React 19 v3.0 4-workbench SPA (`/market` [sub-tabs `overview` /
-`breadth` / `volatility` / `sectors`], `/screener`, `/valuation`, `/events`;
-`/` redirects to `/market`, while legacy routes `/overview`, `/breadth`,
-`/volatility`, `/sectors`, and `/momentum` redirect cleanly via `LegacyRedirect`
-preserving query/hash), JSON screen, status, dossier, and event APIs
+built Vite/React 19 v3.0 3-workbench SPA (`/market` [sub-tabs `overview` /
+`breadth` / `volatility` / `sectors`], `/valuation`, `/events`; `/` redirects
+to `/market`, legacy market routes `/overview`, `/breadth`, `/volatility`, and
+`/sectors` redirect via `LegacyRedirect` preserving query/hash, while retired
+screener Web routes `/screener` and `/momentum` redirect cleanly to `/market`),
+JSON screen, headless screener, status, dossier, and event APIs
 (`/api/status`, `/api/status/stale`, `/api/screens/*`, `/api/valuation/calc`,
 `/api/valuation/history/{symbol}`, `/api/valuation/dossiers*`,
 `/api/watchlist*`, `/api/events`, `/api/events/{event_id}/timeline`,
@@ -91,7 +93,7 @@ Doctor returns exit `0` and `"healthy": true` only when:
 
 ## Drive
 
-1. **Automated offline smoke (all 4 v3.0 SPA workbenches + legacy route shells + 11 GET APIs + `POST /api/valuation/calc` + retired 404 check + `tb` CLI + cleanup):**
+1. **Automated offline smoke (all 3 v3.0 SPA workbenches + legacy/retired route shells + 11 GET APIs incl. headless `/api/screens/momentum` + `POST /api/valuation/calc` + retired 404 check + `tb` CLI + cleanup):**
    ```bash
    make verify-smoke
    ```
@@ -122,13 +124,16 @@ Doctor returns exit `0` and `"healthy": true` only when:
      never `4200`).
    - Delegate browser interaction to the `browser` subagent (`Model: "flash"`)
      targeting `http://127.0.0.1:<port>/market` (and `?tab=breadth|volatility|sectors`),
-     `/screener`, `/valuation`, or `/events` (plus legacy redirect verification).
+     `/valuation`, or `/events` (plus legacy/retired redirect verification for
+     `/overview`, `/breadth`, `/volatility`, `/sectors`, `/screener`, and
+     `/momentum`).
    - Use stable ARIA landmarks and accessible names from the feature map
-     (`nav[aria-label="主导航"]` links `市场` / `选股器` / `估值台` / `事件研究`
-     with hotkeys `1`–`4`, `div[role="tablist"][aria-label="市场工作台视角"]`
+     (`nav[aria-label="主导航"]` links `市场` / `估值台` / `事件研究`
+     with hotkeys `1`–`3`, `div[role="tablist"][aria-label="市场工作台视角"]`
      sub-tabs `概览与轮动` / `广度结构` / `波动与流动性` / `板块与聪明钱`,
-     plus `⌘K` command palette and `?` shortcut sheet; page sections are
-     documented in `features/*.md`).
+     plus `⌘K` command palette — where stock results navigate directly to
+     `/valuation` — and `?` shortcut sheet; page sections are documented in
+     `features/*.md`).
    - **Never click `立即补拉`** inside the top-right `FreshnessIndicator`
      popover (`button[aria-label="数据新鲜度与更新"]`) during offline
      verification: it posts to `POST /api/data/refresh`, which triggers live
@@ -181,6 +186,7 @@ Proof standards:
   `backend` `uv` environment. Subcommands: `launch`, `doctor`, `http`, `cli`,
   `cleanup`, `smoke`.
 - [features/README.md](features/README.md): maintained verification feature map
-  indexing all 4 v3.0 UI workbenches (plus legacy route redirects), Protocol v2
-  declarative event hub & immutable trial ledger API, and all 16 read-only `tb`
-  CLI surfaces.
+  indexing all 3 v3.0 UI workbenches (plus legacy/retired route redirects),
+  headless quality screener engine (`GET /api/screens/momentum` + `tb momentum scan`),
+  Protocol v2 declarative event hub & immutable trial ledger API, and all 16
+  read-only `tb` CLI surfaces.

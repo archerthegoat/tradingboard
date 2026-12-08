@@ -22,7 +22,6 @@ type PaletteEntry = {
   subtitle: string
   badges: string[]
   defaultTo: string
-  altTo?: string
 }
 
 const PAGES: PaletteEntry[] = [
@@ -30,9 +29,8 @@ const PAGES: PaletteEntry[] = [
   { id: 'page:/market?tab=breadth', kind: 'page', code: 'M2', label: '市场 · 广度结构', subtitle: '标普 500 内部广度 ≥95% 门禁与等权背离', badges: ['市场视角'], defaultTo: '/market?tab=breadth' },
   { id: 'page:/market?tab=volatility', kind: 'page', code: 'M3', label: '市场 · 波动与流动性', subtitle: 'CBOE IV 期限结构、信用表与资金管道', badges: ['市场视角'], defaultTo: '/market?tab=volatility' },
   { id: 'page:/market?tab=sectors', kind: 'page', code: 'M4', label: '市场 · 板块与聪明钱', subtitle: '板块强弱排名 · RRG 轮动 · 伸展分位 · COT/大单', badges: ['市场视角'], defaultTo: '/market?tab=sectors' },
-  { id: 'page:/screener', kind: 'page', code: '2', label: '选股器', subtitle: '机构质量筛选、动量与回调买点发现', badges: ['工作台'], defaultTo: '/screener' },
-  { id: 'page:/valuation', kind: 'page', code: '3', label: '估值台', subtitle: '观察池研究收件箱、财务事实与估值情景', badges: ['工作台'], defaultTo: '/valuation' },
-  { id: 'page:/events', kind: 'page', code: '4', label: '事件研究', subtitle: '宏观/板块事件验证、Protocol v2 账本与总览挂出', badges: ['工作台'], defaultTo: '/events' },
+  { id: 'page:/valuation', kind: 'page', code: '2', label: '估值台', subtitle: '观察池研究收件箱、财务事实与估值情景', badges: ['工作台'], defaultTo: '/valuation' },
+  { id: 'page:/events', kind: 'page', code: '3', label: '事件研究', subtitle: '宏观/板块事件验证、Protocol v2 账本与总览挂出', badges: ['工作台'], defaultTo: '/events' },
 ]
 
 const GROUP_LABELS: Record<string, string> = {
@@ -169,7 +167,6 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       const valuationTarget = inWatchlist
         ? `/valuation?symbol=${encodeURIComponent(sym)}`
         : `/valuation?symbols=${encodeURIComponent(sym)}&symbol=${encodeURIComponent(sym)}`
-      const defaultTo = m ? `/screener?symbol=${encodeURIComponent(sym)}` : valuationTarget
       out.push({
         id: `stock:${sym}`,
         kind: 'stock',
@@ -177,8 +174,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         label: valRow?.name ?? sym,
         subtitle: m?.sectorLabel || (inWatchlist ? '自选观察池' : '美股'),
         badges,
-        defaultTo,
-        altTo: valuationTarget,
+        defaultTo: valuationTarget,
       })
     }
 
@@ -188,11 +184,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const filtered = useMemo(() => rankEntries(allEntries, query), [allEntries, query])
   const clampedActiveIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1)
 
-  const commit = (entry: PaletteEntry | undefined, useAlt: boolean) => {
+  const commit = (entry: PaletteEntry | undefined) => {
     if (!entry) return
-    const target = useAlt && entry.altTo ? entry.altTo : entry.defaultTo
     onClose()
-    navigate(target)
+    navigate(entry.defaultTo)
   }
 
   return (
@@ -224,7 +219,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               } else if (e.key === 'Enter') {
                 e.preventDefault()
                 e.stopPropagation()
-                commit(filtered[clampedActiveIndex], e.metaKey || e.ctrlKey)
+                commit(filtered[clampedActiveIndex])
               }
             }}
             placeholder="跳转页面、板块 ETF（如 SMH）或个股（如 NVDA）…"
@@ -252,7 +247,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                 <button
                   type="button"
                   onMouseEnter={() => setActiveIndex(idx)}
-                  onClick={(e) => commit(item, e.metaKey || e.ctrlKey)}
+                  onClick={() => commit(item)}
                   className={cn(
                     'flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left',
                     idx === clampedActiveIndex ? 'bg-neutral-100 text-foreground' : 'text-foreground hover:bg-neutral-50',
@@ -276,7 +271,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           )}
         </ul>
         <footer className="flex items-center justify-between border-t bg-neutral-50/70 px-3 py-1.5 text-[11px] text-muted-foreground">
-          <span>Enter 打开 · ⌘Enter 在估值研究台打开个股</span>
+          <span>Enter 打开 · 个股直达估值台</span>
           <span>Esc 关闭</span>
         </footer>
       </Dialog.Popup>
@@ -286,7 +281,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
 const SHORTCUTS = [
   ['⌘K / Ctrl+K', '打开或关闭命令面板'],
-  ['1 – 4', '直达工作台：1 市场 · 2 选股器 · 3 估值台 · 4 事件研究'],
+  ['1 – 3', '直达工作台：1 市场 · 2 估值台 · 3 事件研究'],
   ['/', '聚焦页内搜索（其他页打开命令面板）'],
   ['↑ / ↓ 或 j / k', '在主表中移动行光标（检视器打开时联动切换）'],
   ['Enter', '打开当前光标行详情'],

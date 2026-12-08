@@ -242,7 +242,6 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     setTrailPrefs((prev) => (period === 'week' ? { ...prev, weeks: next } : { ...prev, days: next }))
 
   const trails = data.trails.filter((t) => t.group === effectiveGroup && t.period === period)
-  const isSelectedXl = Boolean(selected && data.groups.find((g) => g.key === 'xl')?.rows.some((r) => r.symbol === selected))
   const showDockedDetail = isDesktop && Boolean(selected) && rightTab === 'detail'
   const showOverlayDetail = !isDesktop && Boolean(selected)
 
@@ -322,7 +321,6 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
             {showDockedDetail && selected ? (
               <SectorDrawer
                 symbol={selected}
-                isXl={isSelectedXl}
                 period={detailPeriod}
                 onPeriodChange={setDetailPeriod}
                 variant="docked"
@@ -375,7 +373,6 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     showOverlayDetail && selected ? (
       <SectorDrawer
         symbol={selected}
-        isXl={isSelectedXl}
         period={detailPeriod}
         onPeriodChange={setDetailPeriod}
         variant="overlay"

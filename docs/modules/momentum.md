@@ -4,13 +4,13 @@
 
 开盘前基于上一完整交易日收盘数据，对标普 500 与自定义科技/AI 细分篮子按 **中期波段质量动量 v4（63日 30% / 126日 40% / 252日 30%：对数价格 OLS 回归斜率 × 趋势平滑度 $R^2$ ÷ $\sqrt{\text{下行波动率}}$，经 1%/99% 缩尾与二次横截面标准化，统一满 253 交易日准入）** 排出客观动量榜（默认聚焦 **Top 20**），按官方静态 **GICS 标准 11 行业（`XL*`）** 完整归类（取非下降趋势 Top 3 强板块），并透明展示 **1 日 / 5 日排名变化**、**Top 20 连续在榜天数 / 20 日在榜率 / `新进` 标记**、**行业内排名**、**趋势平滑度 `R²` 与下行波动率**、**Stage-2 趋势状态（多头 / 震荡 / 破位）**，再从前 10 名中按确定性规则客观标出最多 **2 只具备缩量回调买点的精选标的**。在此基础上，**机构级 Screener v5（`screener_version: "v5"`）** 以严格无偏、排名后（post-scoring）且全部默认关闭的参数体系，支持点时市值、63 日年化波动率、126 日最大单日隔夜跳空、14 日 ATR%、点时 SEC TTM 营收与正经营现金流、参数化板块/子行业排除、单 GICS 主板块席位上限、与 N 交易日前同参数对比的 **周度增量发现（`weekly_delta`）** 以及按需内联的 **客观财务与估值摘要（`valuation_brief`）**。所有阈值、排除项与权重完全参数化，不含任何个人持仓、主观行业偏见或期权仓位硬编码。
 
-## 页面
+## 消费接口与页面状态
 
-- **网页看板第 5 页（`/momentum`，`v2.7-p1b` 冻结瘦身）**：
-  - **单页定位**：回归「从动量强趋势中发现本周新进或回调候选，一键送入观察池与估值研究台」的极简候选发现器；本阶段**冻结动量新特性扩张**。
-  - **唯一主切换 + 极简 6 列**：顶部仅保留单组 `本周新进` / `全部前 30` 切换、行业下拉（兼容 `/momentum?sector=<XL>` 深链）、`/` 代码搜索框（兼容 `/momentum?symbol=<SYM>` 深链）与 `ⓘ 口径` 说明；表格严格收口为 **6 列**（`标的`、`行业`、`动量排名`、`回调深度`、`财报日`、`本周 / 操作`），行尾直接提供 `+观察池`（仅收个股、绝不写持仓标记）与 `估值 ↗`（直达 `/valuation?symbols=<SYM>&symbol=<SYM>`）。
-  - **专家参数下沉 CLI**：v4/v5 全部机构卫生、波段弹性、多周期权重与板块上限参数保持完整可用，统一由只读 `tb momentum scan` CLI 承载（当前契约级别 `experimental`）。
-- **标准 CLI**：`tb momentum scan` 输出带标准信封（`schema_version: "tb.momentum.scan/1"`、`stability: "experimental"`、`as_of`、`generated_at`、`data`、`warnings`）的 JSON 或 Markdown（`--format md`）。
+- **Web 端（`v3.0-p6` 退役独立页面，收口 3 核心工作台）**：
+  - 交互式选股器界面与个性化筛选预设已交接至外部交易助手消费工作区；本仓前端顶栏聚焦 `市场` / `估值台` / `事件研究` 3 大核心工作台，旧路由 `/screener` 与 `/momentum` 均自动重定向至 `/market`。
+  - 顶栏 `⌘K` 命令面板仍按需懒加载 `/api/screens/momentum` 索引以便搜索约 500 只美股标的，选中后直接跳转至 `/valuation`。
+- **无头 HTTP API**：`GET /api/screens/momentum` 完整保留 v4 动量 + v5 机构卫生 + v3.0 点时财报筛选参数（含 `min_market_cap`、`require_positive_net_income`、`require_positive_ocf`、`min_revenue_yoy_pct`、`min_gross_margin_pct`、`max_ttm_pe`）与 `weekly_delta`，供外部消费端调用。
+- **标准 CLI**：`tb momentum scan`（`schema_version: "tb.momentum.scan/1"`、`stability: "experimental"`）完整暴露上述全部参数与 JSON / Markdown（`--format md`）输出，保持严格只读。
 
 ## 规则与计算
 
