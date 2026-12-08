@@ -259,30 +259,31 @@ test('the overview page leads with a 3-line pure-fact header, independent episod
   expect(within(lights).getByRole('article', { name: '趋势灯号' })).toHaveTextContent('正常')
   expect(within(lights).getByRole('article', { name: '波动灯号' })).toHaveTextContent('高')
   expect(within(lights).getByRole('article', { name: '信用灯号' })).toHaveTextContent('高')
-  expect(within(within(lights).getByRole('article', { name: '趋势灯号' })).getByRole('link')).toHaveAttribute('href', '/breadth')
-  expect(within(within(lights).getByRole('article', { name: '波动灯号' })).getByRole('link')).toHaveAttribute('href', '/volatility#iv')
-  expect(within(within(lights).getByRole('article', { name: '信用灯号' })).getByRole('link')).toHaveAttribute('href', '/volatility#credit')
+  expect(within(within(lights).getByRole('article', { name: '趋势灯号' })).getByRole('link')).toHaveAttribute('href', '/market?tab=breadth')
+  expect(within(within(lights).getByRole('article', { name: '波动灯号' })).getByRole('link')).toHaveAttribute('href', '/market?tab=volatility#iv')
+  expect(within(within(lights).getByRole('article', { name: '信用灯号' })).getByRole('link')).toHaveAttribute('href', '/market?tab=volatility#credit')
 
   const breadthLight = within(lights).getByRole('article', { name: '广度灯号' })
   expect(await within(breadthLight).findByText('门禁通过')).toBeInTheDocument()
   expect(breadthLight).toHaveTextContent('50MA 61.5%')
   expect(breadthLight).toHaveTextContent('200MA 59.2%')
-  expect(within(breadthLight).getByRole('link')).toHaveAttribute('href', '/breadth')
+  expect(within(breadthLight).getByRole('link')).toHaveAttribute('href', '/market?tab=breadth')
 
   const fundingBar = screen.getByRole('region', { name: 'Funding 摘要灯' })
   expect(fundingBar).toHaveTextContent('充裕')
   expect(fundingBar).toHaveTextContent('纯描述性管道水位，非卖出/逃顶信号')
   expect(fundingBar).toHaveTextContent('-1.5bp')
   expect(fundingBar).toHaveTextContent('1.62%')
-  expect(within(fundingBar).getByRole('link', { name: '管道详情 →' })).toHaveAttribute('href', '/volatility#plumbing')
+  expect(within(fundingBar).getByRole('link', { name: '管道详情 →' })).toHaveAttribute('href', '/market?tab=volatility#plumbing')
 
-  expect(screen.getByRole('link', { name: '总览' })).toHaveAttribute('href', '/overview')
-  expect(screen.getByRole('link', { name: '广度' })).toHaveAttribute('href', '/breadth')
-  expect(screen.getByRole('link', { name: '波动与信用' })).toHaveAttribute('href', '/volatility')
-  expect(screen.getByRole('link', { name: '聪明钱与板块' })).toHaveAttribute('href', '/sectors')
-  expect(screen.getByRole('link', { name: '动量榜' })).toHaveAttribute('href', '/momentum')
-  expect(screen.getByRole('link', { name: '事件实验室' })).toHaveAttribute('href', '/events')
-  expect(screen.queryByRole('link', { name: '估值' })).toBeNull()
+  // v3.0 top nav has strictly 4 core workbenches; sub-views live inside the Market workbench tablist.
+  const nav = screen.getByRole('navigation', { name: '主导航' })
+  expect(within(nav).getByRole('link', { name: '市场' })).toHaveAttribute('href', '/market')
+  expect(within(nav).getByRole('link', { name: '选股器' })).toHaveAttribute('href', '/screener')
+  expect(within(nav).getByRole('link', { name: '估值台' })).toHaveAttribute('href', '/valuation')
+  expect(within(nav).getByRole('link', { name: '事件研究' })).toHaveAttribute('href', '/events')
+  const tablist = screen.getByRole('tablist', { name: '市场工作台视角' })
+  expect(within(tablist).getAllByRole('tab')).toHaveLength(4)
   expect(screen.queryByRole('link', { name: '持仓' })).toBeNull()
   expect(screen.queryByRole('link', { name: '新闻' })).toBeNull()
 })
@@ -376,10 +377,10 @@ test('today names the pure-fact regime once and XL bar strip links with canonica
   const strip = screen.getByRole('region', { name: 'XL 板块涨跌' })
   expect(strip).toHaveTextContent('XL 板块近一周涨跌')
   expect(within(strip).getByRole('button', { name: '1周' })).toHaveAttribute('aria-pressed', 'true')
-  expect(within(strip).getByRole('link', { name: /XLK/ })).toHaveAttribute('href', '/sectors?group=xl&symbol=XLK')
+  expect(within(strip).getByRole('link', { name: /XLK/ })).toHaveAttribute('href', '/market?tab=sectors&group=xl&symbol=XLK')
 })
 
-test('overview links go only to breadth, volatility, or sector inspector; legacy routes stay absent', async () => {
+test('overview links go only to market sub-tabs or sector inspector; legacy routes stay absent', async () => {
   renderAt('/overview')
   const main = await screen.findByRole('main')
   await screen.findByRole('region', { name: '今日' })
@@ -390,16 +391,17 @@ test('overview links go only to breadth, volatility, or sector inspector; legacy
   expect(
     hrefs.every(
       (h) =>
-        h === '/breadth' ||
-        h === '/volatility' ||
-        h === '/volatility#iv' ||
-        h === '/volatility#credit' ||
-        h === '/volatility#plumbing' ||
-        h?.startsWith('/sectors?group=xl&symbol='),
+        h === '/market?tab=breadth' ||
+        h === '/market?tab=volatility' ||
+        h === '/market?tab=volatility#iv' ||
+        h === '/market?tab=volatility#credit' ||
+        h === '/market?tab=volatility#plumbing' ||
+        h === '/market?tab=sectors&group=xl' ||
+        h?.startsWith('/market?tab=sectors&group=xl&symbol='),
     ),
   ).toBe(true)
-  expect(hrefs).toContain('/breadth')
-  expect(hrefs).toContain('/volatility')
+  expect(hrefs).toContain('/market?tab=breadth')
+  expect(hrefs).toContain('/market?tab=volatility')
   expect(screen.queryByRole('link', { name: '名单与信号' })).toBeNull()
   expect(screen.queryByRole('link', { name: '回测' })).toBeNull()
 })
@@ -475,6 +477,9 @@ test('renders published macro event prompts for triggered, not_triggered, and da
     }),
   )
   renderAt('/overview')
+  const alertBanner = await screen.findByRole('region', { name: '已触发事件告警' })
+  expect(alertBanner).toHaveTextContent('事件触发 1')
+  expect(within(alertBanner).getByRole('link', { name: /流动性收紧/ })).toHaveAttribute('href', '/events?key=liq_tight')
   const section = await screen.findByRole('region', { name: '宏观事件提示' })
   expect(within(section).getByText('已触发')).toBeInTheDocument()
   expect(within(section).getByText('未触发')).toBeInTheDocument()
@@ -483,7 +488,7 @@ test('renders published macro event prompts for triggered, not_triggered, and da
   expect(within(section).getByText(/63日回测：样本 145/)).toBeInTheDocument()
   expect(within(section).getByText(/失效条件：美元指数回落至 105 以下/)).toBeInTheDocument()
   expect(within(section).getByText(/HY_OAS\(2026-11-03\)/)).toBeInTheDocument()
-  expect(within(section).getByRole('link', { name: '事件实验室 →' })).toHaveAttribute('href', '/events')
+  expect(within(section).getByRole('link', { name: '事件研究 →' })).toHaveAttribute('href', '/events')
   expect(within(section).getByRole('link', { name: /流动性收紧/ })).toHaveAttribute('href', '/events?key=liq_tight')
   expect(within(section).getByRole('link', { name: /波动回落结构/ })).toHaveAttribute('href', '/events?key=macro_calm')
   expect(within(section).getByRole('link', { name: /信用利差观察/ })).toHaveAttribute('href', '/events?key=credit_lag')
@@ -541,4 +546,101 @@ test('Page 1 displays calibrated synchronous stress copy, first-class SPY/QQQ 20
 
   const creditLight = within(lights).getByRole('article', { name: '信用灯号' })
   expect(creditLight).toHaveTextContent('当前已出现同步压力（非前瞻降仓信号）')
+})
+
+test('Market workbench switches between 4 sub-tabs with persistent Hero and switches XL / 科技细分 rotation strip', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/market') return json(market)
+      if (url.pathname === '/api/screens/breadth') return json(breadth)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      if (url.pathname === '/api/screens/sectors') {
+        return json({
+          as_of: '2026-11-05',
+          rrg_version: 'v1',
+          stretch_version: 'stretch-v1',
+          stretch_min_obs: 252,
+          evidence_status: 'descriptive_only',
+          flows_connected: false,
+          summary: [],
+          groups: [
+            {
+              key: 'xl',
+              title: '标准 11',
+              computed: 1,
+              rows: [
+                {
+                  symbol: 'XLK',
+                  label: '科技',
+                  rel_1d: 0.4,
+                  rel_1w: -1.2,
+                  rel_1m: -4.0,
+                  rel_3m: 2.0,
+                  rel_6m: 5.0,
+                  trend: '震荡',
+                  drawdown: -4.0,
+                  rvol_1d: 1.0,
+                  rvol_5d: 1.0,
+                  large_net: null,
+                  large_net_5d: null,
+                  flow_date: null,
+                  quadrant: '转弱',
+                  as_of: '2026-11-05',
+                  gap: null,
+                },
+              ],
+            },
+            {
+              key: 'themes',
+              title: '科技细分',
+              computed: 1,
+              rows: [
+                {
+                  symbol: 'SMH',
+                  label: '半导体',
+                  rel_1d: 1.5,
+                  rel_1w: 4.8,
+                  rel_1m: 11.2,
+                  rel_3m: 18.0,
+                  rel_6m: 25.0,
+                  trend: '上升',
+                  drawdown: -1.5,
+                  rvol_1d: 1.2,
+                  rvol_5d: 1.1,
+                  large_net: null,
+                  large_net_5d: null,
+                  flow_date: null,
+                  quadrant: '领先',
+                  as_of: '2026-11-05',
+                  gap: null,
+                },
+              ],
+            },
+          ],
+          trails: [],
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/market')
+  const strip = await screen.findByRole('region', { name: 'XL 板块涨跌' })
+  // Enriched XL row shows RRG quadrant pill and allows toggling to 科技细分.
+  expect(await within(strip).findByText('转弱')).toBeInTheDocument()
+  await userEvent.click(within(strip).getByRole('button', { name: '科技细分' }))
+  expect(strip).toHaveTextContent('科技细分近一周相对强弱')
+  expect(within(strip).getByText('领先')).toBeInTheDocument()
+  expect(within(strip).getByRole('link', { name: /SMH/ })).toHaveAttribute(
+    'href',
+    '/market?tab=sectors&group=themes&symbol=SMH',
+  )
+
+  // Switch Market sub-tab to 广度结构 -> compact Hero stays visible above embedded BreadthPanel!
+  const tablist = screen.getByRole('tablist', { name: '市场工作台视角' })
+  await userEvent.click(within(tablist).getByRole('tab', { name: /广度结构/ }))
+  expect(await screen.findByRole('region', { name: '广度顶部' })).toBeInTheDocument()
+  expect(screen.getByRole('region', { name: '今日' })).toHaveTextContent('信用压力')
 })

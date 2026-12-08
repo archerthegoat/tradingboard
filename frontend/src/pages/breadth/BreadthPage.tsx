@@ -28,7 +28,7 @@ function ratioReading(value: number | null | undefined): string {
   return value.toFixed(Math.abs(value) < 10 ? 4 : 2)
 }
 
-export function BreadthPage() {
+export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   const query = useQuery(breadthQuery)
   const [range, setRange] = useLocalStorageState<ChartRange>(CHART_RANGE_STORAGE_KEY, '6M')
 
@@ -79,63 +79,68 @@ export function BreadthPage() {
 
   const cov = data.internal.coverage
 
-  return (
-    <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
-        <Header data={data} range={range} onRange={setRange} />
+  const content = (
+    <div className={cn('flex flex-col gap-3', !embedded && 'mx-auto max-w-[1440px] p-3')}>
+      <Header data={data} range={range} onRange={setRange} embedded={embedded} />
 
-        {!cov.gate_passed && (
-          <section
-            aria-label="覆盖率门禁阻断"
-            className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
-          >
-            <span className="font-medium">SP500 内部广度已阻断出数：</span>
-            <span>{cov.gate_reason ?? `成分覆盖率低于 ${cov.gate_pct.toFixed(0)}% 门禁`}</span>
-          </section>
-        )}
+      {!cov.gate_passed && (
+        <section
+          aria-label="覆盖率门禁阻断"
+          className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+        >
+          <span className="font-medium">SP500 内部广度已阻断出数：</span>
+          <span>{cov.gate_reason ?? `成分覆盖率低于 ${cov.gate_pct.toFixed(0)}% 门禁`}</span>
+        </section>
+      )}
 
-        <div className="grid items-start gap-3 lg:grid-cols-12">
-          <section aria-label="内部广度走势" className="lg:col-span-7">
-            <SyncedLineCharts panes={panes} range={range} />
-          </section>
+      <div className="grid items-start gap-3 lg:grid-cols-12">
+        <section aria-label="内部广度走势" className="lg:col-span-7">
+          <SyncedLineCharts panes={panes} range={range} />
+        </section>
 
-          <div className="flex flex-col gap-2.5 lg:col-span-5">
-            <InternalCompactPanel data={data} />
-            <IndicesCompactTable indices={data.indices} />
-            <RatiosCompactTable
-              ariaLabel="大小盘与等权背离"
-              title="大小盘与等权背离"
-              items={data.divergence_ratios}
-            />
-            <RatiosCompactTable
-              ariaLabel="进攻与防守比"
-              title="进攻与防守比"
-              items={data.offense_defense}
-            />
-          </div>
+        <div className="flex flex-col gap-2.5 lg:col-span-5">
+          <InternalCompactPanel data={data} />
+          <IndicesCompactTable indices={data.indices} />
+          <RatiosCompactTable
+            ariaLabel="大小盘与等权背离"
+            title="大小盘与等权背离"
+            items={data.divergence_ratios}
+          />
+          <RatiosCompactTable
+            ariaLabel="进攻与防守比"
+            title="进攻与防守比"
+            items={data.offense_defense}
+          />
         </div>
       </div>
-    </main>
+    </div>
   )
+
+  if (embedded) return content
+
+  return <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">{content}</main>
 }
 
 function Header({
   data,
   range,
   onRange,
+  embedded = false,
 }: {
   data: BreadthScreen
   range: ChartRange
   onRange: (r: ChartRange) => void
+  embedded?: boolean
 }) {
   const cov = data.internal.coverage
+  const Heading = embedded ? 'h2' : 'h1'
   return (
     <section
       aria-label="广度顶部"
       className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2"
     >
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <h1 className="text-base font-semibold tracking-tight text-foreground">市场广度与结构</h1>
+        <Heading className="text-base font-semibold tracking-tight text-foreground">市场广度与结构</Heading>
         <MethodNote title="市场广度与覆盖率口径">
           <p>
             规则 {data.breadth_version} · 截至 {data.as_of ?? '—'} · SP500 成分覆盖率强制 ≥{cov.gate_pct.toFixed(0)}%

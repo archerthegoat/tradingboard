@@ -77,7 +77,7 @@ function signedContracts(value: number | null | undefined): string {
   return `${rounded > 0 ? '+' : ''}${rounded.toLocaleString('en-US')}`
 }
 
-export function SectorsPage() {
+export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const query = useQuery(sectorsQuery)
   const market = useQuery(marketQuery)
   const vol = useQuery(volatilityQuery)
@@ -246,15 +246,15 @@ export function SectorsPage() {
   const showDockedDetail = isDesktop && Boolean(selected) && rightTab === 'detail'
   const showOverlayDetail = !isDesktop && Boolean(selected)
 
-  return (
-    <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-2.5 p-3">
-        <section
-          aria-label="顶部"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-1.5"
-        >
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-sm font-semibold">聪明钱与板块</h1>
+  const Heading = embedded ? 'h2' : 'h1'
+  const content = (
+    <div className={cn('flex flex-col gap-2.5', !embedded && 'mx-auto max-w-[1440px] p-3')}>
+      <section
+        aria-label="顶部"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-1.5"
+      >
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Heading className="text-sm font-semibold">聪明钱与板块</Heading>
             <MethodNote label="口径" title="板块强弱与 RRG 规则">
               <div className="space-y-1.5">
                 <p>截至 {data.as_of ?? '—'} · RRG 规则 {data.rrg_version}（基准 SPY）。</p>
@@ -369,17 +369,33 @@ export function SectorsPage() {
           <FlowDisclosure panel={vol.data?.etf_flow_proxy} loading={vol.isPending} error={vol.isError} />
         </section>
       </div>
+  )
 
-      {showOverlayDetail && selected && (
-        <SectorDrawer
-          symbol={selected}
-          isXl={isSelectedXl}
-          period={detailPeriod}
-          onPeriodChange={setDetailPeriod}
-          variant="overlay"
-          onClose={() => selectSymbol(null)}
-        />
-      )}
+  const overlay =
+    showOverlayDetail && selected ? (
+      <SectorDrawer
+        symbol={selected}
+        isXl={isSelectedXl}
+        period={detailPeriod}
+        onPeriodChange={setDetailPeriod}
+        variant="overlay"
+        onClose={() => selectSymbol(null)}
+      />
+    ) : null
+
+  if (embedded) {
+    return (
+      <>
+        {content}
+        {overlay}
+      </>
+    )
+  }
+
+  return (
+    <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
+      {content}
+      {overlay}
     </main>
   )
 }

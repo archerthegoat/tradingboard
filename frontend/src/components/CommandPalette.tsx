@@ -26,13 +26,13 @@ type PaletteEntry = {
 }
 
 const PAGES: PaletteEntry[] = [
-  { id: 'page:/overview', kind: 'page', code: '1', label: '总览', subtitle: '市场裁决 · 四维灯号 · 核心锚点', badges: ['页面'], defaultTo: '/overview' },
-  { id: 'page:/breadth', kind: 'page', code: '2', label: '广度', subtitle: '标普 500 内部广度与等权背离', badges: ['页面'], defaultTo: '/breadth' },
-  { id: 'page:/volatility', kind: 'page', code: '3', label: '波动与信用', subtitle: 'CBOE IV 期限结构与跨资产流动性', badges: ['页面'], defaultTo: '/volatility' },
-  { id: 'page:/sectors', kind: 'page', code: '4', label: '聪明钱与板块', subtitle: '板块强弱排名 · RRG 轮动 · COT/大单', badges: ['页面'], defaultTo: '/sectors' },
-  { id: 'page:/momentum', kind: 'page', code: '5', label: '动量榜', subtitle: '动量质量排行与回调买点扫描', badges: ['页面'], defaultTo: '/momentum' },
-  { id: 'page:/valuation', kind: 'page', code: '6', label: '估值研究台', subtitle: '财务事实与无状态估值情景对比', badges: ['页面'], defaultTo: '/valuation' },
-  { id: 'page:/events', kind: 'page', code: '7', label: '事件实验室', subtitle: '声明式宏观事件回测、硬门槛与总览挂出', badges: ['页面'], defaultTo: '/events' },
+  { id: 'page:/market', kind: 'page', code: '1', label: '市场 · 概览与轮动', subtitle: '市场裁决 · 四维灯号 · 核心锚点与板块精华', badges: ['工作台'], defaultTo: '/market' },
+  { id: 'page:/market?tab=breadth', kind: 'page', code: 'M2', label: '市场 · 广度结构', subtitle: '标普 500 内部广度 ≥95% 门禁与等权背离', badges: ['市场视角'], defaultTo: '/market?tab=breadth' },
+  { id: 'page:/market?tab=volatility', kind: 'page', code: 'M3', label: '市场 · 波动与流动性', subtitle: 'CBOE IV 期限结构、信用表与资金管道', badges: ['市场视角'], defaultTo: '/market?tab=volatility' },
+  { id: 'page:/market?tab=sectors', kind: 'page', code: 'M4', label: '市场 · 板块与聪明钱', subtitle: '板块强弱排名 · RRG 轮动 · 伸展分位 · COT/大单', badges: ['市场视角'], defaultTo: '/market?tab=sectors' },
+  { id: 'page:/screener', kind: 'page', code: '2', label: '选股器', subtitle: '机构质量筛选、动量与回调买点发现', badges: ['工作台'], defaultTo: '/screener' },
+  { id: 'page:/valuation', kind: 'page', code: '3', label: '估值台', subtitle: '观察池研究收件箱、财务事实与估值情景', badges: ['工作台'], defaultTo: '/valuation' },
+  { id: 'page:/events', kind: 'page', code: '4', label: '事件研究', subtitle: '宏观/板块事件验证、Protocol v2 账本与总览挂出', badges: ['工作台'], defaultTo: '/events' },
 ]
 
 const GROUP_LABELS: Record<string, string> = {
@@ -143,7 +143,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             label: row.label,
             subtitle: groupLabel,
             badges: ['板块'],
-            defaultTo: `/sectors?group=${group.key}&symbol=${encodeURIComponent(row.symbol)}`,
+            defaultTo: `/market?tab=sectors&group=${group.key}&symbol=${encodeURIComponent(row.symbol)}`,
           })
         }
       }
@@ -169,7 +169,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       const valuationTarget = inWatchlist
         ? `/valuation?symbol=${encodeURIComponent(sym)}`
         : `/valuation?symbols=${encodeURIComponent(sym)}&symbol=${encodeURIComponent(sym)}`
-      const defaultTo = m ? `/momentum?symbol=${encodeURIComponent(sym)}` : valuationTarget
+      const defaultTo = m ? `/screener?symbol=${encodeURIComponent(sym)}` : valuationTarget
       out.push({
         id: `stock:${sym}`,
         kind: 'stock',
@@ -286,7 +286,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
 const SHORTCUTS = [
   ['⌘K / Ctrl+K', '打开或关闭命令面板'],
-  ['1 – 7', '直达页面：1 总览 · 2 广度 · 3 波动与信用 · 4 聪明钱与板块 · 5 动量榜 · 6 估值研究台 · 7 事件实验室'],
+  ['1 – 4', '直达工作台：1 市场 · 2 选股器 · 3 估值台 · 4 事件研究'],
   ['/', '聚焦页内搜索（其他页打开命令面板）'],
   ['↑ / ↓ 或 j / k', '在主表中移动行光标（检视器打开时联动切换）'],
   ['Enter', '打开当前光标行详情'],

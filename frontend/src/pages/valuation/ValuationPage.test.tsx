@@ -531,7 +531,7 @@ test('A11: starts in 7-column attention-sorted Inbox with single toggle, enters 
   renderAt('/valuation')
   const tableRegion = await screen.findByRole('region', { name: '观察池研究收件箱' })
   const header = screen.getByRole('region', { name: '估值研究收件箱' })
-  expect(screen.getByRole('link', { name: '估值研究台' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '估值台' })).toBeInTheDocument()
   expect(header).toHaveTextContent('截至 2026-11-30')
   expect(header).toHaveTextContent('观察 2 只')
   expect(header).toHaveTextContent('需关注 1 只')
