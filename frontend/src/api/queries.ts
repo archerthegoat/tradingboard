@@ -571,6 +571,7 @@ function useInvalidateScreens() {
             'dossier-versions',
             'dossier-version',
             'events',
+            'events-radar',
             'event-trials',
             'event-timeline',
             'status-stale',
