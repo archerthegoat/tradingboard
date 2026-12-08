@@ -1055,12 +1055,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             elif ep == "/api/events" and code == 200:
                 ev_obj = json.loads(body.decode("utf-8"))
                 detail["events_version"] = ev_obj.get("events_version")
-                ok = ok and detail["events_version"] == "v2.0"
+                ok = ok and detail["events_version"] == "v2.1"
             elif ep == "/api/events/trials" and code == 200:
                 tr_obj = json.loads(body.decode("utf-8"))
                 detail["events_version"] = tr_obj.get("events_version")
                 detail["chain_valid"] = tr_obj.get("chain_valid")
-                ok = ok and detail["events_version"] == "v2.0" and detail["chain_valid"] is True
+                ok = ok and detail["events_version"] == "v2.1" and detail["chain_valid"] is True
             else:
                 ok = ok and code == 200
             checks["endpoints"][ep] = detail
@@ -1388,7 +1388,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                 else:
                     pass
             elif api_path == "/api/events":
-                if payload.get("events_version") != "v2.0":
+                if payload.get("events_version") != "v2.1":
                     failures.append(
                         f"GET /api/events unexpected events_version={payload.get('events_version')}"
                     )
@@ -1401,7 +1401,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                     pass
             elif api_path == "/api/events/trials":
                 if (
-                    payload.get("events_version") != "v2.0"
+                    payload.get("events_version") != "v2.1"
                     or payload.get("chain_valid") is not True
                 ):
                     failures.append(

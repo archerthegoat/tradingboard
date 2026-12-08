@@ -73,7 +73,7 @@ SPECS: dict[str, SeriesSpec] = {
         unit="%",
         cadence="daily",
         avail_rule="t1",
-        history_start="2010-01-01",
+        history_start="1986-01-01",
         events_eligible=True,
     ),
     "REAL10Y": SeriesSpec(
@@ -83,7 +83,7 @@ SPECS: dict[str, SeriesSpec] = {
         unit="%",
         cadence="daily",
         avail_rule="t1",
-        history_start="2010-01-01",
+        history_start="2003-01-02",
         events_eligible=True,
     ),
     "NFCI": SeriesSpec(

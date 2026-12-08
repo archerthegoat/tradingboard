@@ -1538,24 +1538,51 @@ def get_spec_hash_family(conn: sqlite3.Connection, spec_hash: str) -> str | None
     return str(row["hypothesis_family"]) if row is not None else None
 
 
-def has_first_trial_for_hash(conn: sqlite3.Connection, spec_hash: str) -> bool:
+def has_first_trial_for_hash(
+    conn: sqlite3.Connection,
+    spec_hash: str,
+    *,
+    events_version: str | None = None,
+) -> bool:
     """Return True iff `spec_hash` already has a registered `is_first_for_hash = 1` row."""
-    row = conn.execute(
-        "SELECT 1 FROM event_trials WHERE spec_hash = ? AND is_first_for_hash = 1 LIMIT 1",
-        (spec_hash,),
-    ).fetchone()
+    if events_version is not None:
+        row = conn.execute(
+            "SELECT 1 FROM event_trials "
+            "WHERE spec_hash = ? AND events_version = ? AND is_first_for_hash = 1 LIMIT 1",
+            (spec_hash, events_version),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT 1 FROM event_trials WHERE spec_hash = ? AND is_first_for_hash = 1 LIMIT 1",
+            (spec_hash,),
+        ).fetchone()
     return row is not None
 
 
-def list_fdr_registered_trials(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """Return all registered `is_first_for_hash = 1` rows ordered chronologically by id ASC."""
-    return list(
-        conn.execute(
-            "SELECT id, spec_hash, hypothesis_family, p_value, is_first_for_hash "
-            "FROM event_trials WHERE is_first_for_hash = 1 AND p_value IS NOT NULL "
-            "ORDER BY id ASC"
+def list_fdr_registered_trials(
+    conn: sqlite3.Connection,
+    *,
+    events_version: str | None = None,
+) -> list[sqlite3.Row]:
+    """Return registered `is_first_for_hash = 1` rows ordered chronologically by id ASC."""
+    if events_version is not None:
+        return list(
+            conn.execute(
+                "SELECT id, spec_hash, hypothesis_family, p_value, is_first_for_hash "
+                "FROM event_trials "
+                "WHERE events_version = ? AND is_first_for_hash = 1 AND p_value IS NOT NULL "
+                "ORDER BY id ASC",
+                (events_version,),
+            )
         )
-    )
+    else:
+        return list(
+            conn.execute(
+                "SELECT id, spec_hash, hypothesis_family, p_value, is_first_for_hash "
+                "FROM event_trials WHERE is_first_for_hash = 1 AND p_value IS NOT NULL "
+                "ORDER BY id ASC"
+            )
+        )
 
 
 def get_family_oos_peek_count(conn: sqlite3.Connection, hypothesis_family: str) -> int:
@@ -1601,12 +1628,21 @@ def find_promotable_trial(
 def get_latest_trial_for_hash(
     conn: sqlite3.Connection,
     spec_hash: str,
+    *,
+    events_version: str | None = None,
 ) -> sqlite3.Row | None:
-    """Return the most recent trial row for `spec_hash`, or None."""
-    return conn.execute(
-        "SELECT * FROM event_trials WHERE spec_hash = ? ORDER BY id DESC LIMIT 1",
-        (spec_hash,),
-    ).fetchone()
+    """Return the most recent trial row for `spec_hash` (optionally scoped by version), or None."""
+    if events_version is not None:
+        return conn.execute(
+            "SELECT * FROM event_trials "
+            "WHERE spec_hash = ? AND events_version = ? ORDER BY id DESC LIMIT 1",
+            (spec_hash, events_version),
+        ).fetchone()
+    else:
+        return conn.execute(
+            "SELECT * FROM event_trials WHERE spec_hash = ? ORDER BY id DESC LIMIT 1",
+            (spec_hash,),
+        ).fetchone()
 
 
 def list_event_trials(
@@ -1614,9 +1650,10 @@ def list_event_trials(
     *,
     spec_hash: str | None = None,
     hypothesis_family: str | None = None,
+    events_version: str | None = None,
     limit: int = 200,
 ) -> list[sqlite3.Row]:
-    """List `event_trials` rows newest-first with optional hash/family filter."""
+    """List `event_trials` rows newest-first with optional hash/family/version filter."""
     clauses: list[str] = []
     params: list[Any] = []
     if spec_hash is not None:
@@ -1627,6 +1664,11 @@ def list_event_trials(
     if hypothesis_family is not None:
         clauses.append("hypothesis_family = ?")
         params.append(hypothesis_family)
+    else:
+        pass
+    if events_version is not None and events_version != "all":
+        clauses.append("events_version = ?")
+        params.append(events_version)
     else:
         pass
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
@@ -1702,8 +1744,8 @@ def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]
 
     expected_prev: str | None = None
     seen_families: dict[str, str] = {}
-    seen_first_hashes: set[str] = set()
-    registered_fdr: list[ev_val.FdrTrialInput] = []
+    seen_first_hashes: set[tuple[str, str]] = set()
+    registered_fdr_by_ver: dict[str, list[ev_val.FdrTrialInput]] = {}
     family_peeks: dict[str, int] = {}
     promoted_by_family_ver: dict[tuple[str, str], str] = {}
 
@@ -1788,7 +1830,8 @@ def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]
                 actual_first = -1
             else:
                 actual_first = raw_first
-            expected_first = 1 if (sh not in seen_first_hashes and p_val is not None) else 0
+            first_key = (ev_ver, sh)
+            expected_first = 1 if (first_key not in seen_first_hashes and p_val is not None) else 0
             if actual_first != expected_first:
                 errors.append(
                     f"trial #{row_id} is_first_for_hash 异常"
@@ -1797,8 +1840,8 @@ def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]
             else:
                 pass
             if actual_first == 1 and p_valid and p_val is not None:
-                seen_first_hashes.add(sh)
-                registered_fdr.append(
+                seen_first_hashes.add(first_key)
+                registered_fdr_by_ver.setdefault(ev_ver, []).append(
                     ev_val.FdrTrialInput(
                         spec_hash=sh,
                         hypothesis_family=fam,
@@ -1821,7 +1864,9 @@ def verify_event_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]
             prev_peeks = family_peeks.get(fam, 0)
 
             if mode == "promote_check" and dev_pass_raw == 1 and p_valid:
-                fdr_table = ev_val.evaluate_simes_bh_fdr(registered_fdr, alpha=ev_val.FDR_ALPHA)
+                fdr_table = ev_val.evaluate_simes_bh_fdr(
+                    registered_fdr_by_ver.get(ev_ver, []), alpha=ev_val.FDR_ALPHA
+                )
                 spec_fdr = fdr_table.specs.get(sh)
                 if spec_fdr is None:
                     errors.append(f"trial #{row_id} FDR 重放缺少 spec_hash {sh[:12]}")

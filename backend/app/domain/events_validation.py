@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Literal
 
-PROTOCOL_V2_VERSION = "v2.0"
+PROTOCOL_V2_VERSION = "v2.1"
 
 # Fixed Sealed Final OOS boundary (NEVER rolling). Moving this requires bumping EVENTS_VERSION.
 FINAL_OOS_START = "2022-12-01"
@@ -70,6 +70,7 @@ MAX_OOS_PEEKS_UNCONTAMINATED = 3
 
 # Fixed historical crisis windows (start_date, end_date inclusive).
 CRISIS_WINDOWS: tuple[tuple[str, str, str], ...] = (
+    ("DOTCOM_2000", "2000-03-24", "2002-10-09"),
     ("GFC_2008", "2007-10-09", "2009-03-09"),
     ("COVID_2020", "2020-02-19", "2020-04-30"),
     ("RATE_SHOCK_2022", "2022-01-03", "2022-10-12"),

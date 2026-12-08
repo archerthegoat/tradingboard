@@ -617,7 +617,7 @@ def _refresh_fred_macro_bar(
         pass
 
     if full_cutover:
-        store.replace_bars(conn, symbol, bars, "fred", fetched_at)
+        store.replace_bars_from(conn, symbol, bars[0].date, bars, "fred", fetched_at)
         store.mark_full_history(conn, symbol, fetched_at)
         latest_day = bars[-1].date
     else:

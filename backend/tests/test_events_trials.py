@@ -484,7 +484,7 @@ def test_http_backtest_clamps_dev_no_free_oracle_and_writes_zero_trials(
         app.dependency_overrides.clear()
 
     rep_base, rep_mut = reports
-    assert rep_base["events_version"] == "v2.0"
+    assert rep_base["events_version"] == "v2.1"
     assert rep_base["date_range"]["end"] < ev_val.FINAL_OOS_START
     v2 = rep_base["protocol_v2"]
     assert v2["mode"] == "descriptive"
@@ -519,7 +519,7 @@ def test_publish_requires_matching_v2_promotable_ledger_enforces_one_per_family_
 
     draft = client.post("/api/events", json=inline_spec).json()
     assert draft["promotable_trial_id"] == tr.json()["trial"]["id"]
-    assert draft["protocol_version"] == "v2.0"
+    assert draft["protocol_version"] == "v2.1"
     assert draft["hypothesis_family"] == "usd_macro"
 
     pub = client.post(f"/api/events/{draft['id']}/publish")
@@ -708,7 +708,7 @@ def test_legacy_v11_published_event_stays_readable_on_overview_but_cannot_republ
 
     # 1. GET /api/events labels it protocol_version="v1.1" with promotable_trial_id=None
     ev_list = client.get("/api/events").json()
-    assert ev_list["events_version"] == "v2.0"
+    assert ev_list["events_version"] == "v2.1"
     rec = next(e for e in ev_list["events"] if e["id"] == ev_id)
     assert rec["status"] == "published"
     assert rec["protocol_version"] == "v1.1"
@@ -1012,7 +1012,7 @@ def test_deep_dict_report_json_depth_bound_prevents_serialization_500(tmp_path: 
             conn = connect(db_path)
             fields = {
                 "created_at": "2026-11-30T00:00:00+00:00",
-                "events_version": "v2.0",
+                "events_version": "v2.1",
                 "spec_hash": spec_hash,
                 "spec_json": "{}",
                 "hypothesis_family": "deep_fam",
@@ -1077,3 +1077,156 @@ def test_deep_dict_report_json_depth_bound_prevents_serialization_500(tmp_path: 
             assert client.post(f"/api/events/{ev_obj['id']}/publish").status_code == 409
     finally:
         app.dependency_overrides.clear()
+
+
+def test_mixed_v20_and_v21_trial_chain_scopes_fdr_per_version_and_preserves_global_peeks(
+    ledger_env,
+):
+    """Protocol v2.1 ledger must verify mixed v2.0 + v2.1 hash chains cleanly, start a fresh
+    v2.1 FDR pool (`fdr_m=1`, `is_first_for_hash=1`), preserve global `oos_peek_count` across
+    versions (anti-tamper), and enforce global `spec_hash -> hypothesis_family` immutability."""
+    client, db_path, _ = ledger_env
+    spec_dict = _spec_payload(key="dxy_mixed_ver", threshold=130.0)
+    draft = client.post("/api/events", json=spec_dict).json()
+    spec_hash = draft["spec_hash"]
+    assert isinstance(spec_hash, str) and len(spec_hash) == 64
+
+    # Seed two legacy v2.0 trials in the append-only hash chain (simulating prior v2.0 archive):
+    # - row 1: other legacy family (`legacy_only_fam`) explore
+    # - row 2: same spec_hash & `usd_mixed_fam` promote_check with 1 OOS peek consumed
+    conn = connect(db_path)
+    try:
+        store.insert_event_trial(
+            conn,
+            fields={
+                "created_at": "2026-11-29T00:00:00+00:00",
+                "events_version": "v2.0",
+                "spec_hash": "a" * 64,
+                "spec_json": "{}",
+                "hypothesis_family": "legacy_only_fam",
+                "mode": "explore",
+                "actor": "agent",
+                "actor_id": "v20-seed",
+                "event_id": None,
+                "data_fingerprint": "fp-v20",
+                "dev_start": "2010-01-04",
+                "dev_end": "2022-11-30",
+                "oos_start": "2022-12-01",
+                "oos_end": None,
+                "primary_horizon": 63,
+                "direction": 1,
+                "n_episodes_dev": 10,
+                "n_episodes_oos": None,
+                "stat_obs": 0.5,
+                "p_value": 0.45,
+                "n_perm": 5000,
+                "perm_seed": "seed-1",
+                "is_first_for_hash": 1,
+                "fdr_m": 1,
+                "fdr_threshold": 0.10,
+                "fdr_pass": None,
+                "dev_pass": 0,
+                "oos_pass": None,
+                "oos_peek_count": 0,
+                "verdict": "fail_dev",
+                "report_json": json.dumps(
+                    {
+                        "verdict": "fail_dev",
+                        "spec_hash": "a" * 64,
+                        "mode": "explore",
+                        "hypothesis_family": "legacy_only_fam",
+                    }
+                ),
+            },
+        )
+        store.insert_event_trial(
+            conn,
+            fields={
+                "created_at": "2026-11-29T01:00:00+00:00",
+                "events_version": "v2.0",
+                "spec_hash": spec_hash,
+                "spec_json": "{}",
+                "hypothesis_family": "usd_mixed_fam",
+                "mode": "promote_check",
+                "actor": "human",
+                "actor_id": None,
+                "event_id": draft["id"],
+                "data_fingerprint": "fp-v20",
+                "dev_start": "2010-01-04",
+                "dev_end": "2022-11-30",
+                "oos_start": "2022-12-01",
+                "oos_end": "2026-11-27",
+                "primary_horizon": 63,
+                "direction": 1,
+                "n_episodes_dev": 10,
+                "n_episodes_oos": 3,
+                "stat_obs": 5.0,
+                "p_value": 0.001,
+                "n_perm": 20000,
+                "perm_seed": "seed-2",
+                "is_first_for_hash": 1,
+                "fdr_m": 2,
+                "fdr_threshold": 0.05,
+                "fdr_pass": 1,
+                "dev_pass": 1,
+                "oos_pass": 0,
+                "oos_peek_count": 1,
+                "verdict": "fail_oos",
+                "report_json": json.dumps(
+                    {
+                        "verdict": "fail_oos",
+                        "spec_hash": spec_hash,
+                        "mode": "promote_check",
+                        "hypothesis_family": "usd_mixed_fam",
+                    }
+                ),
+            },
+        )
+        conn.commit()
+        ok_pre, errs_pre = store.verify_event_trial_chain(conn)
+        assert ok_pre is True, errs_pre
+    finally:
+        conn.close()
+
+    # 1. Cross-version family immutability MUST still reject changing family for the same spec_hash.
+    bad_fam = client.post(
+        "/api/events/trials",
+        json={
+            "event_id": draft["id"],
+            "hypothesis_family": "hijacked_fam",
+            "mode": "explore",
+        },
+    )
+    assert bad_fam.status_code == 409
+
+    # 2. Running v2.1 promote_check on the SAME spec_hash & family MUST:
+    #    - start a clean v2.1 FDR pool (`fdr_m=1`, `is_first_for_hash=True`)
+    #    - carry forward global `oos_peek_count` (1 -> 2, NEVER reset to 1!)
+    #    - keep full mixed v2.0 + v2.1 hash chain valid!
+    r_v21 = client.post(
+        "/api/events/trials",
+        json={
+            "event_id": draft["id"],
+            "hypothesis_family": "usd_mixed_fam",
+            "mode": "promote_check",
+            "actor": "human",
+        },
+    )
+    assert r_v21.status_code == 200, r_v21.text
+    tr_v21 = r_v21.json()["trial"]
+    assert tr_v21["events_version"] == "v2.1"
+    assert tr_v21["is_first_for_hash"] is True
+    assert tr_v21["fdr_m"] == 1
+    assert tr_v21["oos_peek_count"] == 2
+    assert tr_v21["verdict"] == "promotable"
+
+    # 3. Default GET /api/events/trials shows v2.1; ?events_version=all returns all 3.
+    list_v21 = client.get("/api/events/trials").json()
+    assert list_v21["chain_valid"] is True
+    assert list_v21["events_version"] == "v2.1"
+    assert list_v21["fdr_m_families"] == 1
+    assert len(list_v21["trials"]) == 1
+
+    list_all = client.get("/api/events/trials", params={"events_version": "all"}).json()
+    assert list_all["chain_valid"] is True
+    assert len(list_all["trials"]) == 3

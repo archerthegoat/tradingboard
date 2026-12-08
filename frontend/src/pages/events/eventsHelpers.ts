@@ -409,7 +409,7 @@ export function parseValidationV2Report(
     })
 
   return {
-    protocol_version: asString(obj.protocol_version, 'v2.0'),
+    protocol_version: asString(obj.protocol_version, 'v2.1'),
     mode,
     verdict,
     spec_hash: asString(obj.spec_hash),
@@ -961,10 +961,10 @@ export function evaluatePublishReadiness(
     } else if (event.latest_trial?.verdict === 'pass_dev') {
       blockReasons.push('已完成 Dev 探索试验（pass_dev），请点击「晋升检验」通过两级 FDR 与封存 OOS 后再挂出')
     } else if (event.protocol_version === 'v1.1') {
-      blockReasons.push('当前为旧版 v1.1 回测报告，重新挂出须通过 Protocol v2.0 晋升检验（promotable）')
+      blockReasons.push('当前为旧版 v1.1 回测报告，重新挂出须通过 Protocol v2.1 晋升检验（promotable）')
     } else {
       blockReasons.push(
-        '缺少匹配的 Protocol v2.0 晋升通过（promotable）账本记录，请先运行「探索试验」与「晋升检验」',
+        '缺少匹配的 Protocol v2.1 晋升通过（promotable）账本记录，请先运行「探索试验」与「晋升检验」',
       )
     }
   }

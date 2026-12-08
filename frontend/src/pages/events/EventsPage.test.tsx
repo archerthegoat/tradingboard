@@ -445,7 +445,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(failCard).toHaveTextContent('仅对应 3 个独立事件轮次')
   const publishBtn = screen.getByRole('button', { name: '挂到总览' })
   expect(publishBtn).toBeDisabled()
-  expect(publishBtn.getAttribute('title')).toContain('缺少匹配的 Protocol v2.0 晋升通过')
+  expect(publishBtn.getAttribute('title')).toContain('缺少匹配的 Protocol v2.1 晋升通过')
 
   // Switch to COMPOSITE_DRIFT (gate passed, but VIX_HIGH drifted v1 -> v2)
   await userEvent.click(within(list).getByRole('button', { name: /COMPOSITE_DRIFT/ }))

@@ -86,8 +86,8 @@ Doctor returns exit `0` and `"healthy": true` only when:
 - HTTP `200` is observed on `/`, `/openapi.json` (`info.title == "tradingboard"`),
   `/api/status` (`freshness` present), `/api/status/stale`, all 6 screen APIs
   (`/api/screens/{market,breadth,volatility,sectors,momentum,valuation}`),
-  `/api/valuation/dossiers`, `/api/events` (`events_version == "v2.0"`), and
-  `/api/events/trials` (`events_version == "v2.0"` and `chain_valid == true`);
+  `/api/valuation/dossiers`, `/api/events` (`events_version == "v2.1"`), and
+  `/api/events/trials` (`events_version == "v2.1"` and `chain_valid == true`);
 - `launched_git_head` and `current_git_head` are printed so stale builds are
   caught immediately.
 

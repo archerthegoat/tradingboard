@@ -20,8 +20,9 @@ from app.domain import sector_fundamentals as sec_fund
 from app.domain.calendar import AvailRule, available_on, expected_obs_date
 from app.domain.market import ChangeMode, Series
 
-EVENTS_VERSION = "v2.0"
+EVENTS_VERSION = ev_val.PROTOCOL_V2_VERSION
 PROTOCOL_V2_VERSION = ev_val.PROTOCOL_V2_VERSION
+BAA10Y_CREDIT_FALLBACK_HIGH_PCT = 2.75
 FINAL_OOS_START = ev_val.FINAL_OOS_START
 DEFAULT_TARGET_SYMBOL = "SPX"
 
@@ -236,6 +237,60 @@ class _IndexedStates:
     states: tuple[risk.State, ...]
     cadence: Cadence
     member_series: tuple[str, ...]
+
+
+def fill_credit_channel_with_baa10y(
+    credit_history: risk.History,
+    baa10y: Series,
+    *,
+    avail_rule: AvailRule = "t1",
+    high_threshold: float = BAA10Y_CREDIT_FALLBACK_HIGH_PCT,
+) -> risk.History:
+    """Fill historical `'unknown'` `CHANNEL_CREDIT` days strictly causally from `BAA10Y`.
+
+    Leaves every day where primary credit readings (`HY_OAS` / `HYG_IEF`) already produced a
+    non-unknown state 100% untouched. Applies `available_on(..., avail_rule)` (T+1 for FRED
+    `BAA10Y`) and the standard daily staleness ceiling (`MAX_LAG_DAYS['daily'] = 5` days),
+    mapping into the two-state `{normal, high}` credit stress regime matching post-2007 single-
+    member `HYG_IEF` behavior (avoiding a pre-2007 sparse `'alert'` island).
+    """
+    if not credit_history or not baa10y:
+        return list(credit_history)
+    else:
+        pass
+
+    by_avail: dict[str, float] = {}
+    for obs_day, val in sorted(baa10y, key=lambda item: item[0]):
+        if not math.isfinite(val):
+            continue
+        else:
+            pass
+        avail_day = available_on(obs_day, avail_rule)
+        by_avail[avail_day] = float(val)
+
+    if not by_avail:
+        return list(credit_history)
+    else:
+        pass
+
+    avail_dates = sorted(by_avail)
+    avail_vals = [by_avail[d] for d in avail_dates]
+    max_lag = MAX_LAG_DAYS["daily"]
+
+    filled: risk.History = []
+    for day, state in credit_history:
+        if state != "unknown":
+            filled.append((day, state))
+            continue
+        else:
+            pass
+        pos = bisect_right(avail_dates, day) - 1
+        if pos >= 0 and _lag_days(avail_dates[pos], day) <= max_lag:
+            fallback_state: risk.State = "high" if avail_vals[pos] >= high_threshold else "normal"
+            filled.append((day, fallback_state))
+        else:
+            filled.append((day, "unknown"))
+    return filled
 
 
 def _parse_day(raw: str) -> date:

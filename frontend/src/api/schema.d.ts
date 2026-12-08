@@ -4423,6 +4423,7 @@ export interface operations {
             query?: {
                 spec_hash?: string | null;
                 hypothesis_family?: string | null;
+                events_version?: string | null;
                 limit?: number;
             };
             header?: never;
