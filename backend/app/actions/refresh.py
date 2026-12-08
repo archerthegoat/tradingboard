@@ -2531,6 +2531,7 @@ def refresh_catchup(
     yahoo_limiter: yahoo.YahooRateLimiter | None = None,
     yahoo_breaker: yahoo.YahooCircuitBreaker | None = None,
     lb_budget_cap: int = store.LB_BUDGET_CAP,
+    shiller_http: httpx.Client | None = None,
 ) -> list[SymbolResult]:
     """Idempotently refresh ONLY lagging or out-of-SLA datasets (typically 0-20 requests)."""
     from app.data.baskets import materialize_baskets
@@ -2543,6 +2544,7 @@ def refresh_catchup(
     active_cnbc = cnbc_http if effective_catchup_source == "massive" else None
     lagging_bars: list[str] = []
     need_fred = False
+    need_shiller = False
     need_cboe = False
     need_cftc = False
 
@@ -2568,8 +2570,16 @@ def refresh_catchup(
             and item.key not in freshness.FRED_DISCONTINUED_KEYS
         )
         is_daily_iv = item.group == "iv"
-        needs_fix = item.state in {"stale", "missing", "quarantined"} or (
-            behind_expected and (is_daily_bar or is_daily_fred or is_daily_iv)
+        is_shiller_behind = (
+            item.group == "macro"
+            and item.key == shiller.SERIES_KEY
+            and expected is not None
+            and (item.as_of is None or item.as_of < expected_obs_date(expected, shiller.AVAIL_RULE))
+        )
+        needs_fix = (
+            item.state in {"stale", "missing", "quarantined"}
+            or (behind_expected and (is_daily_bar or is_daily_fred or is_daily_iv))
+            or is_shiller_behind
         )
         if not needs_fix:
             continue
@@ -2582,6 +2592,8 @@ def refresh_catchup(
                 pass
         elif item.group == "macro" and item.key in fred.SERIES:
             need_fred = True
+        elif item.group == "macro" and item.key == shiller.SERIES_KEY:
+            need_shiller = True
         elif item.group == "iv":
             need_cboe = True
         elif item.group == "positioning" and item.key.startswith("COT_"):
@@ -2614,6 +2626,10 @@ def refresh_catchup(
         pass
     if need_fred and fred_http is not None:
         results += refresh_series(conn, fred_http, now, cnbc_http=active_cnbc, force=force)
+    else:
+        pass
+    if need_shiller and shiller_http is not None:
+        results += refresh_shiller(conn, shiller_http, now, force=force)
     else:
         pass
     if need_cboe and cboe_http is not None:

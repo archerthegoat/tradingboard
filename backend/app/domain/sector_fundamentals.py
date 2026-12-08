@@ -274,6 +274,14 @@ def _build_symbol_snapshots(
         if basis.status != "conflict":
             cover = _cover_page_shares_at_filing(prefix_facts, fd_dt, basis)
             jump_cutoff, _ = sb.find_unexplained_step_jump_cutoff(inc_q)
+            if (
+                cover is not None
+                and jump_cutoff is not None
+                and cover[1].isoformat() <= jump_cutoff
+            ):
+                cover = None
+            else:
+                pass
             q_sh: float | None = None
             q_end: date | None = None
             if inc_q:

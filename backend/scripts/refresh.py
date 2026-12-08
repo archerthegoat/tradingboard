@@ -276,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
                 cboe.client() as cb_http,
                 cftc.client() as cf_http,
                 cnbc_ctx as cn_http,
+                shiller.client() as sh_http,
             ):
                 catchup_results = refresh_catchup(
                     conn,
@@ -288,12 +289,17 @@ def main(argv: list[str] | None = None) -> int:
                     source=source,  # type: ignore[arg-type]
                     massive_http=m_http,
                     cnbc_http=cn_http,
+                    shiller_http=sh_http,
                 )
             report("catchup", catchup_results)
             snap = freshness.evaluate_freshness(conn, now, include_spx=True)
             _report_freshness(snap)
             has_err = has_blocking_failure(catchup_results)
-            exclude = MASSIVE_NON_BLOCKING_KEYS if source == "massive" else frozenset()
+            exclude = (
+                MASSIVE_NON_BLOCKING_KEYS | freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
+                if source == "massive"
+                else freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
+            )
             sla_breach = freshness.has_sla_breach(snap, exclude_keys=exclude)
             return 1 if has_err or sla_breach else 0
         else:
@@ -637,7 +643,11 @@ def main(argv: list[str] | None = None) -> int:
 
         failed = has_blocking_failure(holdings + core)
         flow_failed = any(r.status == "failed" for r in flows)
-        exclude = MASSIVE_NON_BLOCKING_KEYS if source == "massive" else frozenset()
+        exclude = (
+            MASSIVE_NON_BLOCKING_KEYS | freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
+            if source == "massive"
+            else freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
+        )
         sla_breach = source in {"yahoo", "massive"} and freshness.has_sla_breach(
             snap, exclude_keys=exclude
         )

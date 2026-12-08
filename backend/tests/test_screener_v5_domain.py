@@ -1099,3 +1099,91 @@ def test_v3_quality_screener_filters_pit_columns_and_zero_lookahead():
         ),
     )
     assert pit_future == pit_base
+
+
+def test_cover_page_shares_suppressed_at_or_before_unexplained_jump_cutoff():
+    # Unexplained 2x diluted share jump between Q3 (2025-03-31) and Q4 (2025-06-30),
+    # Q5 (2025-09-30) has revenue/NI but no diluted shares, and a pre-jump cover-page
+    # EntityCommonStockSharesOutstanding row is dated 2025-03-31 (<= jump_cutoff).
+    q_rows = [
+        ("2024-07-01", "2024-09-30", "2024-11-01", 1e9, 0.6e9, 0.2e9, 0.25e9, 0.05e9, 1.0e9),
+        ("2024-10-01", "2024-12-31", "2025-02-01", 1e9, 0.6e9, 0.2e9, 0.25e9, 0.05e9, 1.0e9),
+        ("2025-01-01", "2025-03-31", "2025-05-01", 1e9, 0.6e9, 0.2e9, 0.25e9, 0.05e9, 1.0e9),
+        # Unexplained 2x share jump (1e9 -> 2e9) without ASC 260 restatement!
+        ("2025-04-01", "2025-06-30", "2025-08-01", 1e9, 0.6e9, 0.2e9, 0.25e9, 0.05e9, 2.0e9),
+    ]
+    base_facts = _make_full_sec_quarters("JMPCO", q_rows)
+    base_facts.extend(
+        [
+            FinancialFact(
+                symbol="JMPCO",
+                cik="0000000001",
+                taxonomy="us-gaap",
+                concept="Revenues",
+                start_date="2025-07-01",
+                end_date="2025-09-30",
+                value=1.0e9,
+                unit="USD",
+                form="10-Q",
+                accn="0001-25-q5",
+                filed="2025-10-10",
+            ),
+            FinancialFact(
+                symbol="JMPCO",
+                cik="0000000001",
+                taxonomy="us-gaap",
+                concept="NetIncomeLoss",
+                start_date="2025-07-01",
+                end_date="2025-09-30",
+                value=0.2e9,
+                unit="USD",
+                form="10-Q",
+                accn="0001-25-q5",
+                filed="2025-10-10",
+            ),
+            FinancialFact(
+                symbol="JMPCO",
+                cik="0000000001",
+                taxonomy="dei",
+                concept="EntityCommonStockSharesOutstanding",
+                start_date="",
+                end_date="2025-03-31",
+                value=1.0e9,
+                unit="shares",
+                form="10-Q",
+                accn="0001-25-cover-pre",
+                filed="2025-05-01",
+            ),
+        ]
+    )
+    bars = [Bar("2025-10-15", 50.0, 51.0, 49.0, 50.0, 1_000_000.0)]
+    pit_pre_only = resolve_pit_metrics(
+        target_date="2025-10-15",
+        close_at_date=50.0,
+        bars_le_date=bars,
+        inputs=SymbolFundamentalInputs(financial_facts=base_facts),
+    )
+    assert pit_pre_only.market_cap is None
+
+    # Adding a post-jump cover-page row (> jump_cutoff) resolves market_cap cleanly.
+    post_cover = FinancialFact(
+        symbol="JMPCO",
+        cik="0000000001",
+        taxonomy="dei",
+        concept="EntityCommonStockSharesOutstanding",
+        start_date="",
+        end_date="2025-10-05",
+        value=2.0e9,
+        unit="shares",
+        form="10-Q",
+        accn="0001-25-q5",
+        filed="2025-10-10",
+    )
+    pit_post = resolve_pit_metrics(
+        target_date="2025-10-15",
+        close_at_date=50.0,
+        bars_le_date=bars,
+        inputs=SymbolFundamentalInputs(financial_facts=[*base_facts, post_cover]),
+    )
+    assert pit_post.market_cap == pytest.approx(100.0e9, rel=1e-6)
+    assert pit_post.mcap_source == "sec_facts"

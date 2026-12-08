@@ -44,13 +44,18 @@ GROUP_LABELS: dict[GroupKey, str] = {
 SLA_BARS_DAILY = 1
 SLA_FRED_DAILY = 2
 SLA_FRED_WEEKLY = 7
-SLA_SHILLER_MONTHLY = 45
+# Monthly causal release (`monthly_next_15th`) spans ~53 NYSE sessions if DataHub lags 1 day
+# past the 15th of M+1; 65 sessions provides ~12 trading-day grace before marking stale.
+SLA_SHILLER_MONTHLY = 65
 SLA_CBOE_IV = 1
 SLA_CFTC_WEEKLY = 8
 SLA_HOLDINGS_WEEKLY = 10
 SLA_FUNDAMENTALS_EDGAR = 1
 # Legacy FMP or pre-EDGAR fundamentals stay informational so unconfigured SEC doesn't fail EOD.
 SLA_FUNDAMENTALS_LEGACY = 100
+
+# Supplemental best-effort datasets whose transient upstream failures should never fail daily EOD.
+NON_BLOCKING_SUPPLEMENTAL_KEYS: frozenset[str] = frozenset({shiller.SERIES_KEY})
 
 RATE_BASIS_ALERT_BP = 15.0
 RATE_CROSSCHECK_FRED: dict[str, str] = {
@@ -597,6 +602,41 @@ def _group_for_key(key: str) -> GroupKey:
         return "bars"
 
 
+def _default_source_for_key(key: str) -> str:
+    if key == shiller.SERIES_KEY:
+        return shiller.SOURCE
+    elif key in fred.SERIES:
+        return "fred"
+    elif key in cboe.SERIES:
+        return "cboe"
+    elif key.startswith("COT_"):
+        return "cftc"
+    elif key.startswith("HOLDINGS_"):
+        etf = key.removeprefix("HOLDINGS_")
+        return holdings_free.issuer_source(etf) or "issuer"
+    elif key.startswith("FUND_"):
+        return "edgar"
+    else:
+        return "yahoo"
+
+
+def _default_sla_for_key(key: str) -> int:
+    if key == shiller.SERIES_KEY:
+        return SLA_SHILLER_MONTHLY
+    elif key in fred.SERIES:
+        return SLA_FRED_WEEKLY if key in FRED_WEEKLY_KEYS else SLA_FRED_DAILY
+    elif key in cboe.SERIES:
+        return SLA_CBOE_IV
+    elif key.startswith("COT_"):
+        return SLA_CFTC_WEEKLY
+    elif key.startswith("HOLDINGS_"):
+        return SLA_HOLDINGS_WEEKLY
+    elif key.startswith("FUND_"):
+        return SLA_FUNDAMENTALS_EDGAR
+    else:
+        return SLA_BARS_DAILY
+
+
 def record_fetch_errors(
     conn: sqlite3.Connection,
     results: list,
@@ -617,9 +657,13 @@ def record_fetch_errors(
                 conn,
                 dataset_key=key,
                 dataset_group=str(rec["dataset_group"]) if rec else _group_for_key(key),
-                source=str(rec["source"]) if rec and rec.get("source") else "yahoo",
+                source=(
+                    str(rec["source"])
+                    if rec and rec.get("source")
+                    else _default_source_for_key(key)
+                ),
                 as_of=str(rec["as_of"]) if rec and rec.get("as_of") else None,
-                sla_sessions=int(rec["sla_sessions"]) if rec else SLA_BARS_DAILY,
+                sla_sessions=(int(rec["sla_sessions"]) if rec else _default_sla_for_key(key)),
                 state=str(rec["state"]) if rec and rec.get("state") else "stale",
                 last_error=str(res.message),
                 updated_at=updated_at,
@@ -629,7 +673,7 @@ def record_fetch_errors(
                 conn,
                 dataset_key=key,
                 dataset_group=str(rec["dataset_group"]),
-                source=str(rec["source"]) if rec.get("source") else "yahoo",
+                source=str(rec["source"]) if rec.get("source") else _default_source_for_key(key),
                 as_of=str(rec["as_of"]) if rec.get("as_of") else None,
                 sla_sessions=int(rec["sla_sessions"]),
                 state="ok",

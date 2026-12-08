@@ -441,7 +441,7 @@ def _cover_page_shares_pit(
     facts_pit: Sequence[ef.FinancialFact],
     target_dt: date,
     basis: sb.ShareBasisReport,
-) -> tuple[float, int] | None:
+) -> tuple[float, int, str] | None:
     """Optional Tier-1a: cover-page `EntityCommonStockSharesOutstanding` (point-in-time instant)."""
     candidates: list[tuple[date, str, str, float]] = []
     for fact in facts_pit:
@@ -487,7 +487,7 @@ def _cover_page_shares_pit(
     if not math.isfinite(adj_shares) or adj_shares <= 0.0:
         return None
     else:
-        return adj_shares, (target_dt - latest_end).days
+        return adj_shares, (target_dt - latest_end).days, latest_end.isoformat()
 
 
 def _sec_ttm_flow(
@@ -643,6 +643,10 @@ def resolve_pit_metrics(
         if basis.status != "conflict" and math.isfinite(close_at_date) and close_at_date > 0.0:
             cover = _cover_page_shares_pit(facts_pit, target_dt, basis)
             jump_cutoff, _ = sb.find_unexplained_step_jump_cutoff(inc_q)
+            if cover is not None and jump_cutoff is not None and cover[2] <= jump_cutoff:
+                cover = None
+            else:
+                pass
             q_shares: float | None = None
             q_stale: int | None = None
             if inc_q:

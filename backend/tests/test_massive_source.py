@@ -2108,6 +2108,7 @@ def test_catchup_cnbc_gating_yahoo_vs_massive_and_edge_branches(monkeypatch, tmp
         "refresh_series",
         lambda *a, **kw: (cli_series_kwargs.append(dict(kw)), [])[1],
     )
+    monkeypatch.setattr(refresh_cli, "refresh_shiller", lambda *a, **kw: [])
     monkeypatch.setattr(refresh_cli, "refresh_cboe", lambda *a, **kw: [])
     monkeypatch.setattr(refresh_cli, "refresh_cftc", lambda *a, **kw: [])
     monkeypatch.setattr(refresh_cli, "capture_flows", lambda *a, **kw: [])

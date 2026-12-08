@@ -11,7 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.actions.refresh import refresh_shiller
+from app.actions.refresh import refresh_catchup, refresh_shiller
 from app.cli import main as cli_main
 from app.cli import schemas as cli_schemas
 from app.data import fred, freshness, shiller, store
@@ -799,3 +799,399 @@ def test_screener_api_and_cli_new_v3_quality_filters(tmp_path: Path, monkeypatch
     assert [c["symbol"] for c in payload["data"]["candidates"]] == ["PROFITCO"]
     assert payload["data"]["params"]["require_positive_net_income"] is True
     assert payload["data"]["params"]["max_ttm_pe"] == 40.0
+
+
+def test_shiller_sla_non_blocking_record_errors_and_catchup_healing(tmp_path: Path):
+    db_path = tmp_path / "shiller-sla.sqlite"
+    conn = connect(db_path)
+    try:
+        dec16 = datetime(2026, 12, 16, 22, 0, tzinfo=UTC)
+        days = _trading_days(date(2026, 9, 1), 80)
+        days = [d for d in days if d <= "2026-12-16"]
+        store.upsert_instrument(conn, "SPY", "etf", "SPY")
+        store.upsert_bars(
+            conn,
+            "SPY",
+            [Bar(d, 500.0, 501.0, 499.0, 500.0, 1e6) for d in days],
+            "yahoo",
+            "t0",
+        )
+        conn.commit()
+
+        # 1. Failed Shiller fetch records source='shiller' & SLA_SHILLER_MONTHLY (65),
+        # and NON_BLOCKING_SUPPLEMENTAL_KEYS keeps daily EOD has_sla_breach == False.
+        fail_client = httpx.Client(
+            base_url="https://shiller.test",
+            transport=httpx.MockTransport(lambda req: httpx.Response(503, text="down")),
+        )
+        with fail_client as bad_c:
+            r_fail = refresh_shiller(conn, bad_c, dec16)
+        assert r_fail[0].status == "failed" and r_fail[0].non_blocking is True
+        freshness.record_fetch_errors(conn, r_fail, dec16)
+        conn.commit()
+        rec = store.list_freshness(conn)[shiller.SERIES_KEY]
+        assert rec["source"] == shiller.SOURCE
+        assert rec["dataset_group"] == "macro"
+        assert rec["sla_sessions"] == freshness.SLA_SHILLER_MONTHLY == 65
+        snap_missing = freshness.evaluate_freshness(conn, dec16, include_spx=False)
+        sh_item = next(it for it in snap_missing.all_items if it.key == shiller.SERIES_KEY)
+        assert sh_item.state == "missing" and sh_item.source == shiller.SOURCE
+        assert (
+            freshness.has_sla_breach(
+                snap_missing,
+                check_groups=("macro",),
+                exclude_keys=(
+                    freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
+                    | frozenset(it.key for it in snap_missing.stale if it.key != shiller.SERIES_KEY)
+                ),
+            )
+            is False
+        )
+
+        # 2. Seeded SPX_CAPE as_of='2026-10-01' checked on 2026-12-16 (1 day after 15th):
+        # lag_sessions (~53) <= SLA_SHILLER_MONTHLY (65) -> state == 'ok' (no false-positive stale).
+        store.upsert_series(conn, shiller.SERIES_KEY, [("2026-10-01", 40.27)], shiller.SOURCE, "t0")
+        conn.execute("DELETE FROM dataset_freshness WHERE dataset_key = ?", (shiller.SERIES_KEY,))
+        conn.commit()
+        snap_grace = freshness.evaluate_freshness(conn, dec16, include_spx=False)
+        sh_grace = next(it for it in snap_grace.all_items if it.key == shiller.SERIES_KEY)
+        assert sh_grace.state == "ok"
+        assert sh_grace.lag_sessions is not None and sh_grace.lag_sessions <= 65
+
+        # 3. `refresh_catchup` heals SPX_CAPE when behind expected monthly release (2026-11-01).
+        ok_shiller = httpx.Client(
+            base_url="https://shiller.test",
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, text=SHILLER_SAMPLE_CSV)),
+        )
+        with ok_shiller as sh_c:
+            cu_res = refresh_catchup(
+                conn,
+                None,
+                None,
+                None,
+                None,
+                dec16,
+                shiller_http=sh_c,
+            )
+        assert any(r.symbol == shiller.SERIES_KEY and r.status == "updated" for r in cu_res)
+        assert store.get_series(conn, shiller.SERIES_KEY)[-1] == ("2026-11-01", 38.37)
+
+        # 4. Stale SPX_CAPE (> 65 sessions old) is marked stale and healed by `refresh_catchup`.
+        conn.execute("DELETE FROM series_points WHERE series = ?", (shiller.SERIES_KEY,))
+        store.upsert_series(conn, shiller.SERIES_KEY, [("2026-06-01", 35.0)], shiller.SOURCE, "t0")
+        conn.commit()
+        snap_stale = freshness.evaluate_freshness(conn, dec16, include_spx=False)
+        sh_stale = next(it for it in snap_stale.all_items if it.key == shiller.SERIES_KEY)
+        assert sh_stale.state == "stale"
+        with httpx.Client(
+            base_url="https://shiller.test",
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, text=SHILLER_SAMPLE_CSV)),
+        ) as sh_c2:
+            cu_heal = refresh_catchup(conn, None, None, None, None, dec16, shiller_http=sh_c2)
+        assert any(r.symbol == shiller.SERIES_KEY and r.status == "updated" for r in cu_heal)
+        snap_healed = freshness.evaluate_freshness(conn, dec16, include_spx=False)
+        sh_healed = next(it for it in snap_healed.all_items if it.key == shiller.SERIES_KEY)
+        assert sh_healed.state == "ok" and sh_healed.as_of == "2026-11-01"
+    finally:
+        conn.close()
+
+
+def test_custom_basket_target_symbol_and_live_target_freshness(tmp_path: Path):
+    db_path = tmp_path / "basket-live.sqlite"
+    conn = connect(db_path)
+    try:
+        days = _trading_days(date(2025, 1, 2), 90)
+        as_of = days[-1]
+        for sym, kind in (
+            ("SPX", "index"),
+            ("SPY", "etf"),
+            ("VIX", "index"),
+            ("MU", "stock"),
+            ("WDC", "stock"),
+            ("STX", "stock"),
+            ("SMH", "etf"),
+        ):
+            store.upsert_instrument(conn, sym, kind, sym)
+        store.upsert_bars(
+            conn,
+            "SPX",
+            [Bar(d, 5000.0, 5010.0, 4990.0, 5000.0, 1e6) for d in days],
+            "synthetic",
+            "t0",
+        )
+        store.upsert_bars(
+            conn,
+            "SPY",
+            [Bar(d, 500.0, 501.0, 499.0, 500.0, 1e6) for d in days],
+            "synthetic",
+            "t0",
+        )
+        store.upsert_bars(
+            conn,
+            "VIX",
+            [Bar(d, 30.0, 31.0, 29.0, 30.0, None) for d in days],
+            "synthetic",
+            "t0",
+        )
+        # Seed MEM constituents WITHOUT calling materialize_baskets -> no daily_bars row for 'MEM'.
+        for idx_m, mem_sym in enumerate(("MU", "WDC", "STX")):
+            store.upsert_bars(
+                conn,
+                mem_sym,
+                [
+                    Bar(
+                        d,
+                        100.0 + i * (1.0 + idx_m * 0.2),
+                        101.0 + i * (1.0 + idx_m * 0.2),
+                        99.0 + i * (1.0 + idx_m * 0.2),
+                        100.0 + i * (1.0 + idx_m * 0.2),
+                        1e6,
+                    )
+                    for i, d in enumerate(days)
+                ],
+                "synthetic",
+                "t0",
+            )
+        conn.commit()
+
+        # 1. Custom basket target synthesizes from member bars; unloaded non-SPX target returns [].
+        inputs_mem = events_screen.load_event_inputs(conn, target_symbol="MEM")
+        mem_bench = inputs_mem.benchmark_for("MEM")
+        assert len(mem_bench) == len(days)
+        assert mem_bench[-1][1] > mem_bench[0][1]
+        assert inputs_mem.benchmark_for("SMH") == []
+
+        # 2. evaluate_live_prompt with as_of=None names target_symbol, not hardcoded SPX.
+        smh_spec = ev.EventSpec(
+            key="smh_vix_spike",
+            name="半导体恐慌监测",
+            rationale="VIX >= 25 时关注半导体",
+            conditions=(ev.EventCondition(kind="value", reading="VIX", op="ge", threshold=25.0),),
+            gate=ev.GateConfig(),
+            prompt_active="半导体恐慌窗口触发",
+            prompt_inactive="半导体恐慌未触发",
+            target_symbol="SMH",
+        )
+        live_none = ev.evaluate_live_prompt(smh_spec, as_of=None, series={"VIX": []})
+        assert live_none.status == "data_incomplete"
+        assert live_none.lagging_readings == ("SMH(缺失)",)
+        assert "SMH" in live_none.prompt
+
+        # 3. Published SMH event with 0 SMH bars MUST evaluate as data_incomplete (never triggered).
+        spec_dict = ev.spec_to_dict(smh_spec)
+        spec_hash = ev.compute_spec_hash(smh_spec)
+        ev_row = store.insert_event_version(
+            conn,
+            key=smh_spec.key,
+            definition_json=json.dumps(spec_dict),
+            updated_at="2026-01-01T00:00:00Z",
+        )
+        ev_id = int(ev_row["id"])
+        store.save_event_backtest(
+            conn,
+            event_id=ev_id,
+            report_json=json.dumps({"events_version": ev.EVENTS_VERSION, "horizons": []}),
+            updated_at="2026-01-01T00:00:00Z",
+        )
+        store.set_event_status(
+            conn,
+            event_id=ev_id,
+            status="published",
+            updated_at="2026-01-01T00:00:00Z",
+        )
+        store.insert_event_trial(
+            conn,
+            fields={
+                "created_at": "2026-01-01T00:00:00Z",
+                "events_version": ev.EVENTS_VERSION,
+                "spec_hash": spec_hash,
+                "spec_json": json.dumps(spec_dict),
+                "hypothesis_family": "volatility",
+                "mode": "promote_check",
+                "actor": "human",
+                "actor_id": "test",
+                "event_id": ev_id,
+                "data_fingerprint": "fp-smh",
+                "dev_start": days[0],
+                "dev_end": days[40],
+                "oos_start": days[41],
+                "oos_end": days[-1],
+                "primary_horizon": 63,
+                "direction": 1,
+                "n_episodes_dev": 12,
+                "n_episodes_oos": 5,
+                "stat_obs": 5.0,
+                "p_value": 0.01,
+                "n_perm": 200,
+                "perm_seed": "42",
+                "is_first_for_hash": 1,
+                "fdr_m": 1,
+                "fdr_threshold": ev_val.FDR_ALPHA,
+                "fdr_pass": 1,
+                "dev_pass": 1,
+                "oos_pass": 1,
+                "oos_peek_count": 1,
+                "verdict": "promotable",
+                "report_json": json.dumps(
+                    {
+                        "verdict": "promotable",
+                        "spec_hash": spec_hash,
+                        "mode": "promote_check",
+                        "hypothesis_family": "volatility",
+                    }
+                ),
+            },
+        )
+        conn.commit()
+        assert store.verify_event_trial_chain(conn) == (True, [])
+
+        prompts_missing = events_screen.evaluate_published_prompts(conn, as_of)
+        assert len(prompts_missing) == 1
+        assert prompts_missing[0].status == "data_incomplete"
+        assert prompts_missing[0].triggered is False
+        assert "SMH(缺失)" in prompts_missing[0].lagging_readings
+
+        # Lagging SMH bars (stopped 5 days before as_of) -> data_incomplete with lagging date.
+        lag_day = days[-6]
+        store.upsert_bars(
+            conn,
+            "SMH",
+            [Bar(d, 200.0, 201.0, 199.0, 200.0, 1e6) for d in days[:-5]],
+            "synthetic",
+            "t0",
+        )
+        conn.commit()
+        prompts_lag = events_screen.evaluate_published_prompts(conn, as_of)
+        assert prompts_lag[0].status == "data_incomplete"
+        assert prompts_lag[0].triggered is False
+        assert f"SMH({lag_day})" in prompts_lag[0].lagging_readings
+
+        # Fresh SMH bar on as_of -> triggered == True.
+        store.upsert_bars(
+            conn,
+            "SMH",
+            [Bar(d, 200.0, 201.0, 199.0, 200.0, 1e6) for d in days[-5:]],
+            "synthetic",
+            "t0",
+        )
+        conn.commit()
+        prompts_ok = events_screen.evaluate_published_prompts(conn, as_of)
+        assert prompts_ok[0].status == "triggered"
+        assert prompts_ok[0].triggered is True
+    finally:
+        conn.close()
+
+
+def test_sector_fundamentals_suppresses_cover_shares_on_or_before_jump_cutoff():
+    # Unexplained 2:1 step jump between Q3 (2025-03-31) and Q4 (2025-06-30), followed by Q5
+    # without diluted shares, plus a cover-page share count dated on Q3 (<= jump_cutoff).
+    q_rows = [
+        (
+            "2024-07-01",
+            "2024-09-30",
+            "2024-11-01",
+            100.0,
+            60.0,
+            25.0,
+            10.0,
+            20.0,
+            10.0,
+            50.0,
+            200.0,
+        ),
+        (
+            "2024-10-01",
+            "2024-12-31",
+            "2025-02-01",
+            100.0,
+            60.0,
+            25.0,
+            10.0,
+            20.0,
+            10.0,
+            50.0,
+            200.0,
+        ),
+        (
+            "2025-01-01",
+            "2025-03-31",
+            "2025-05-01",
+            100.0,
+            60.0,
+            25.0,
+            10.0,
+            20.0,
+            10.0,
+            50.0,
+            200.0,
+        ),
+        # Unexplained 2x share jump in Q4 (10 -> 20) without ASC 260 restatement!
+        (
+            "2025-04-01",
+            "2025-06-30",
+            "2025-08-01",
+            100.0,
+            60.0,
+            25.0,
+            10.0,
+            20.0,
+            20.0,
+            50.0,
+            200.0,
+        ),
+    ]
+    facts = _quarter_facts("JMP1", q_rows)
+    # Add Q5 income without diluted shares so q_end becomes None, plus a pre-jump cover share fact.
+    facts.extend(
+        [
+            ef.FinancialFact(
+                symbol="JMP1",
+                cik="0000000001",
+                taxonomy="us-gaap",
+                concept="Revenues",
+                start_date="2025-07-01",
+                end_date="2025-09-30",
+                value=100.0,
+                unit="USD",
+                form="10-Q",
+                accn="0001-25-q5",
+                filed="2025-11-01",
+            ),
+            ef.FinancialFact(
+                symbol="JMP1",
+                cik="0000000001",
+                taxonomy="us-gaap",
+                concept="NetIncomeLoss",
+                start_date="2025-07-01",
+                end_date="2025-09-30",
+                value=25.0,
+                unit="USD",
+                form="10-Q",
+                accn="0001-25-q5",
+                filed="2025-11-01",
+            ),
+            ef.FinancialFact(
+                symbol="JMP1",
+                cik="0000000001",
+                taxonomy="dei",
+                concept="EntityCommonStockSharesOutstanding",
+                start_date="",
+                end_date="2025-03-31",
+                value=10.0,
+                unit="shares",
+                form="10-Q",
+                accn="0001-25-cover-pre",
+                filed="2025-05-01",
+            ),
+        ]
+    )
+    cal = ["2025-11-10"]
+    bars = {"JMP1": [Bar("2025-11-10", 50.0, 51.0, 49.0, 50.0, 1e6)]}
+    res = sec_fund.compute_sector_fundamental_series(
+        calendar=cal,
+        constituents=("JMP1",),
+        bars_by_symbol=bars,
+        facts_by_symbol={"JMP1": facts},
+        metrics=frozenset({"pe"}),
+    )
+    assert res["pe"] == []

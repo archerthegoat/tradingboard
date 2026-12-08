@@ -303,8 +303,10 @@ class EventInputs:
             return self.target_prices[sym]
         elif sym in self.series:
             return self.series[sym]
-        else:
+        elif sym == ev.DEFAULT_TARGET_SYMBOL:
             return self.benchmark_spx
+        else:
+            return []
 
 
 def _spx_sector_members_map() -> dict[str, list[str]]:
@@ -461,6 +463,7 @@ def load_event_inputs(
     legacy_bars: Mapping[str, Sequence[Bar]] | None = None,
     needed_readings: frozenset[str] | None = None,
     target_symbol: str = ev.DEFAULT_TARGET_SYMBOL,
+    extra_targets: Sequence[str] | None = None,
 ) -> EventInputs:
     """Load point-in-time market, channel, valuation, and sector series (+ optional RO legacy)."""
     bar_cache: dict[str, list[Bar]] = {}
@@ -596,12 +599,44 @@ def load_event_inputs(
         else:
             pass
 
+    def target_closes(symbol: str) -> Series:
+        direct = closes(symbol)
+        if direct:
+            return direct
+        elif symbol in BASKET_MEMBERS:
+            parts: list[Series] = []
+            for member in BASKET_MEMBERS[symbol]:
+                member_closes = closes(member)
+                if member_closes:
+                    parts.append(member_closes)
+                else:
+                    pass
+            if len(parts) < 2:
+                return []
+            else:
+                return (
+                    market_domain.linked_basket(parts)
+                    if symbol == "MEM"
+                    else market_domain.basket(parts)
+                )
+        else:
+            return []
+
     norm_target = target_symbol.strip().upper() or ev.DEFAULT_TARGET_SYMBOL
     target_prices: dict[str, Series] = {"SPX": spx}
+    targets_to_load: list[str] = []
     if norm_target != "SPX":
-        target_prices[norm_target] = closes(norm_target)
+        targets_to_load.append(norm_target)
     else:
         pass
+    for extra in extra_targets or ():
+        norm_extra = extra.strip().upper()
+        if norm_extra and norm_extra != "SPX" and norm_extra not in targets_to_load:
+            targets_to_load.append(norm_extra)
+        else:
+            pass
+    for t_sym in targets_to_load:
+        target_prices[t_sym] = target_closes(t_sym)
 
     # Lazily compute point-in-time sector/industry SEC fundamental aggregates ONLY when requested.
     if needed_readings is not None:
@@ -1181,7 +1216,18 @@ def evaluate_published_prompts(conn: sqlite3.Connection, as_of: str | None) -> l
     else:
         pass
 
-    inputs = load_event_inputs(conn, needed_readings=frozenset(needed))
+    extra_targets = sorted(
+        {
+            spec.target_symbol
+            for _, spec, _, _ in parsed
+            if spec.target_symbol != ev.DEFAULT_TARGET_SYMBOL
+        }
+    )
+    inputs = load_event_inputs(
+        conn,
+        needed_readings=frozenset(needed),
+        extra_targets=extra_targets,
+    )
     prompts: list[EventPrompt] = []
     for row, spec, report, pinned_specs in parsed:
         try:
@@ -1195,6 +1241,11 @@ def evaluate_published_prompts(conn: sqlite3.Connection, as_of: str | None) -> l
                 eligible_series=series_keys,
                 state_members=inputs.state_members,
                 referenced_events=pinned_specs,
+                target_series=(
+                    inputs.benchmark_for(spec.target_symbol)
+                    if spec.target_symbol != ev.DEFAULT_TARGET_SYMBOL
+                    else None
+                ),
             )
         except ValueError as exc:
             live = ev.LiveEventEvaluation(

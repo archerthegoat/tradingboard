@@ -1269,19 +1269,26 @@ def evaluate_live_prompt(
     eligible_series: frozenset[str] | None = None,
     state_members: Mapping[str, Sequence[str]] | None = None,
     referenced_events: Mapping[str, EventSpec] | None = None,
+    target_series: Series | None = None,
 ) -> LiveEventEvaluation:
     """Evaluate one published event on `as_of` for Overview display using strict freshness."""
     validated = validate_spec(spec, eligible_series=eligible_series)
     if as_of is None:
+        target_sym = validated.target_symbol
+        prompt_msg = (
+            "数据未齐（缺少标普 500 最新交易日）"
+            if target_sym == DEFAULT_TARGET_SYMBOL
+            else f"数据未齐（缺少 {target_sym} 最新交易日）"
+        )
         return LiveEventEvaluation(
             event_key=validated.key,
             name=validated.name,
             status="data_incomplete",
             triggered=False,
-            prompt="数据未齐（缺少标普 500 最新交易日）",
+            prompt=prompt_msg,
             as_of=None,
             data_as_of=None,
-            lagging_readings=("SPX(缺失)",),
+            lagging_readings=(f"{target_sym}(缺失)",),
         )
     else:
         pass
@@ -1380,6 +1387,28 @@ def evaluate_live_prompt(
             live_by_key[current_spec.key] = "triggered"
         else:
             live_by_key[current_spec.key] = "not_triggered"
+
+    if target_series is not None:
+        target_dates = [d for d, _ in target_series if d <= as_of]
+        if not target_dates:
+            tag = f"{validated.target_symbol}(缺失)"
+            if tag not in lagging:
+                lagging.append(tag)
+            else:
+                pass
+        else:
+            latest_target_d = max(target_dates)
+            _note_date(latest_target_d)
+            if latest_target_d < as_of:
+                tag = f"{validated.target_symbol}({latest_target_d})"
+                if tag not in lagging:
+                    lagging.append(tag)
+                else:
+                    pass
+            else:
+                pass
+    else:
+        pass
 
     final = live_by_key[validated.key]
     if final == "insufficient_data" or lagging:

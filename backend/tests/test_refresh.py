@@ -1057,6 +1057,19 @@ def test_refresh_script_default_and_flows_only_exit_codes(tmp_path, monkeypatch)
         ),
     )
     monkeypatch.setattr(
+        refresh_script.shiller,
+        "client",
+        lambda: httpx.Client(
+            base_url="https://shiller.test",
+            transport=httpx.MockTransport(
+                lambda r: httpx.Response(
+                    200,
+                    text="Date,PE10\n2026-10-01,36.5\n",
+                )
+            ),
+        ),
+    )
+    monkeypatch.setattr(
         refresh.longbridge,
         "fetch_daily",
         lambda symbol, start, end: [Bar("2026-11-05", 10.0, 11.0, 9.5, 10.5, 1000.0)],
