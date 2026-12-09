@@ -98,7 +98,17 @@
               "published_at",
               "price_at_publish",
               "price_as_of_at_publish",
-              "content_sha256"
+              "content_sha256",
+              "method",
+              "method_enum",
+              "bear_multiple",
+              "base_multiple",
+              "bull_multiple",
+              "base_driver_label",
+              "base_driver_value",
+              "base_declared_target",
+              "pillar_count",
+              "trigger_count"
             ],
             "properties": {
               "version": {
@@ -144,6 +154,61 @@
               },
               "content_sha256": {
                 "type": "string"
+              },
+              "method": {
+                "type": "string",
+                "enum": [
+                  "forward_pe",
+                  "ev_sales",
+                  "ev_ebitda",
+                  "pb",
+                  "faded_dcf"
+                ]
+              },
+              "method_enum": {
+                "$ref": "#/$defs/CalcMethodEnum"
+              },
+              "bear_multiple": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "base_multiple": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "bull_multiple": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "base_driver_label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "base_driver_value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "base_declared_target": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pillar_count": {
+                "type": "integer"
+              },
+              "trigger_count": {
+                "type": "integer"
               }
             },
             "additionalProperties": true
@@ -177,6 +242,53 @@
           "minLength": 1
         }
       }
+    },
+    "CalcMethodEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "forward_pe",
+            "ev_sales",
+            "ev_ebitda",
+            "pb",
+            "faded_dcf"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "calc_method",
+      "x-enum-entries": [
+        {
+          "code": "forward_pe",
+          "label": "远期市盈率"
+        },
+        {
+          "code": "ev_sales",
+          "label": "EV/营收"
+        },
+        {
+          "code": "ev_ebitda",
+          "label": "EV/EBITDA"
+        },
+        {
+          "code": "pb",
+          "label": "市净率"
+        },
+        {
+          "code": "faded_dcf",
+          "label": "衰减DCF"
+        }
+      ]
     },
     "DossierStatusEnum": {
       "type": "object",

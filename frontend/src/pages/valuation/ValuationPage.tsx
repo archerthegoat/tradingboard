@@ -30,6 +30,7 @@ import { cn } from '@/lib/utils'
 import { DossierPanel } from './DossierPanel'
 import {
   type AttentionSummary,
+  type BandCalcPrefill,
   type DrawerTab,
   type InboxFilter,
   MODEL_BADGE,
@@ -43,9 +44,13 @@ import {
   fmtSignedPct,
   freshnessLabel,
   primaryMultiple,
+  zoneBadgeStyle,
+  zoneShortLabel,
 } from './helpers'
+import { PriceBandsCard } from './PriceBandsCard'
 import { ResearchDrawer } from './ResearchDrawer'
 import { TargetRangeMiniGauge, TargetRangeTrackCard } from './TargetRangeGauge'
+import { ValuationContextStrip } from './ValuationContextStrip'
 
 const VALID_MODELS = new Set<BusinessModel>(['growth', 'cycle', 'saas_capex', 'new'])
 const VALID_FILTERS = new Set<InboxFilter>(['all', 'attention', 'growth', 'cycle', 'saas_capex', 'new'])
@@ -131,6 +136,7 @@ export function ValuationPage() {
   const [refreshingSymbols, setRefreshingSymbols] = useState<Record<string, true>>({})
   const [confirmRemoveSym, setConfirmRemoveSym] = useState<string | null>(null)
   const [actionBanner, setActionBanner] = useState<{ tone: 'emerald' | 'amber' | 'red'; text: string } | null>(null)
+  const [calcPrefillState, setCalcPrefillState] = useState<{ symbol: string; prefill: BandCalcPrefill; seq: number } | null>(null)
 
   const rawModels = searchParams.get('models')
   const overrides = useMemo(() => parseModelsParam(rawModels), [rawModels])
@@ -298,6 +304,7 @@ export function ValuationPage() {
   const selectSymbol = useCallback(
     (sym: string | null, opts?: { drawer?: DrawerTab | null; adHocSymbol?: string | null }) => {
       setConfirmRemoveSym(null)
+      setCalcPrefillState(null)
       const updates: Record<string, string | null> = {
         symbol: sym,
         drawer: sym ? (opts?.drawer ?? null) : null,
@@ -341,6 +348,7 @@ export function ValuationPage() {
   }
 
   const handleModelOverride = (symbol: string, model: BusinessModel, suggested: BusinessModel) => {
+    setCalcPrefillState(null)
     const next = { ...overrides }
     if (model === suggested) delete next[symbol]
     else next[symbol] = model
@@ -678,7 +686,7 @@ export function ValuationPage() {
                     <th className="px-2.5 py-2 text-right font-medium whitespace-nowrap">
                       <SortHeader label="现价" active={sortKey === 'price'} direction={sortDir} onClick={() => handleSort('price')} />
                     </th>
-                    <th className="px-2.5 py-2 font-medium whitespace-nowrap">核心倍数</th>
+                    <th className="px-2.5 py-2 font-medium whitespace-nowrap">5Y 历史带</th>
                     <th className="px-2.5 py-2 font-medium whitespace-nowrap">
                       <SortHeader label="目标价轨道" active={sortKey === 'base_upside_pct'} direction={sortDir} onClick={() => handleSort('base_upside_pct')} align="left" />
                     </th>
@@ -749,6 +757,24 @@ export function ValuationPage() {
                               </span>
                             )}
                           </div>
+                          {r.price_bands.primary_position_zone ? (
+                            <div
+                              className="mt-0.5 flex items-center gap-1 text-[10px]"
+                              title={`5Y 自身历史参考带 (${r.price_bands.primary_label ?? ''}): P20 ${price(r.price_bands.primary_p20_price)} / P50 ${price(r.price_bands.primary_median_price)} / P80 ${price(r.price_bands.primary_p80_price)} (${r.price_bands.primary_independent_quarters ?? 0} 个独立财季)`}
+                            >
+                              <span className={cn('rounded border px-1 py-0 font-medium', zoneBadgeStyle(r.price_bands.primary_position_zone))}>
+                                {zoneShortLabel(r.price_bands.primary_position_zone)}
+                              </span>
+                              <span className="text-muted-foreground">
+                                {price(r.price_bands.primary_p20_price)}–{price(r.price_bands.primary_p80_price)}
+                              </span>
+                              {r.price_bands.primary_independent_quarters != null && (
+                                <span className="text-muted-foreground">({r.price_bands.primary_independent_quarters}季)</span>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="mt-0.5 text-[10px] text-muted-foreground">5Y 带样本不足</div>
+                          )}
                         </td>
                         <td className="px-2.5 py-2 whitespace-nowrap tabular-nums">
                           {ds ? (
@@ -935,6 +961,11 @@ export function ValuationPage() {
                 </div>
               </div>
 
+              <ValuationContextStrip
+                macroContext={data.macro_context}
+                sectorContext={selected.sector_context}
+              />
+
               {selectedDossierView && (
                 <TargetRangeTrackCard
                   key={`${selected.symbol}-${selectedDossierView.dossier.version}`}
@@ -944,6 +975,19 @@ export function ValuationPage() {
                   isArchiving={archiveDossier.isPending}
                 />
               )}
+
+              <PriceBandsCard
+                row={selected}
+                dossierView={selectedDossierView}
+                onPrefillCalc={(prefill) => {
+                  setCalcPrefillState((prev) => ({
+                    symbol: selected.symbol,
+                    prefill,
+                    seq: (prev?.seq ?? 0) + 1,
+                  }))
+                  patchParams({ drawer: 'calc', tab: null }, { replace: true })
+                }}
+              />
 
               <DossierPanel
                 symbol={selected.symbol}
@@ -959,10 +1003,15 @@ export function ValuationPage() {
               row={selected}
               dossierView={selectedDossierView}
               dossierLoading={selectedDossierQuery.isPending && Boolean(selectedSummary)}
+              calcPrefill={calcPrefillState?.symbol === selected.symbol ? calcPrefillState.prefill : null}
+              calcPrefillSeq={calcPrefillState?.symbol === selected.symbol ? calcPrefillState.seq : 0}
               watchlistSymbols={watchlistSymbols}
               pendingAddSymbols={pendingAddSymbols}
               onChangeTab={(tab) => patchParams({ drawer: tab, tab: null }, { replace: true })}
-              onClose={() => patchParams({ drawer: null, tab: null }, { replace: true })}
+              onClose={() => {
+                setCalcPrefillState(null)
+                patchParams({ drawer: null, tab: null }, { replace: true })
+              }}
               onSwitchModel={(m) => handleModelOverride(selected.symbol, m, selected.suggested_model)}
               onAddPeer={(sym) => void handleAddStock(sym)}
               onInspectPeer={(sym) => selectSymbol(sym, { drawer: 'facts', adHocSymbol: watchlistSymbols.has(sym) ? null : sym })}

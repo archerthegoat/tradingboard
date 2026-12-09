@@ -138,6 +138,12 @@ export const momentumQuery = queryOptions({
 
 export type ValuationScreen = components['schemas']['ValuationScreen']
 export type ValuationFactsRow = components['schemas']['ValuationFactsRow']
+export type ValuationMacroContextModel = components['schemas']['ValuationMacroContextModel']
+export type ValuationSectorContextModel = components['schemas']['ValuationSectorContextModel']
+export type ValuationPriceBandsModel = components['schemas']['ValuationPriceBandsModel']
+export type PriceBandItemModel = components['schemas']['PriceBandItemModel']
+export type ReverseDcfRangeModel = components['schemas']['ReverseDcfRangeModel']
+export type ReverseDcfCellModel = components['schemas']['ReverseDcfCellModel']
 export type ValuationCalcRequest = components['schemas']['ValuationCalcRequest']
 export type ValuationCalcResponse = components['schemas']['ValuationCalcResponse']
 export type BusinessModel = ValuationFactsRow['active_model']

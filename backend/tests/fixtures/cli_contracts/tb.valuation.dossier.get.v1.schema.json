@@ -1058,6 +1058,7 @@
                 "days_since_research",
                 "review_overdue",
                 "earnings_since_research",
+                "filing_since_research",
                 "price_drift_pct",
                 "price_drifted",
                 "state",
@@ -1071,6 +1072,9 @@
                   "type": "boolean"
                 },
                 "earnings_since_research": {
+                  "type": "boolean"
+                },
+                "filing_since_research": {
                   "type": "boolean"
                 },
                 "price_drift_pct": {

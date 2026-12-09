@@ -4,10 +4,15 @@ Zero personal strategy fields (`play / ladder / decision / role / BANDS`), zero 
 assumptions files, and zero database writes on read or scenario calculation.
 """
 
+import json
+import math
 import re
 import sqlite3
 from dataclasses import asdict
-from datetime import date, datetime
+from datetime import date, datetime, time
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -15,15 +20,41 @@ from pydantic import BaseModel, Field
 from app.data import store
 from app.deps import Now, ReadConn
 from app.domain import edgar_facts as ef
+from app.domain import risk, rrg
+from app.domain import sectors as sectors_domain
 from app.domain import share_basis as sb
 from app.domain import valuation as v
-from app.domain.bars import Bar
+from app.domain.bars import NEW_YORK, Bar, to_weekly
+from app.screens import market as market_screen
 from app.screens import memo
 from app.screens.momentum import EarningsCoverage, earnings_coverage
+from app.universe import TRACKED, XL
 
 router = APIRouter()
 MAX_CACHED_VALUATION_SYMBOLS = 30
 _HISTORY_SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9._\-]{0,23}$")
+_SPX_SECTORS_PATH = Path(__file__).resolve().parents[1] / "data" / "spx_sectors.json"
+_XL_SET = frozenset(XL)
+_XL_LABELS: dict[str, str] = {sym: label for sym, label, _ in TRACKED if sym in _XL_SET}
+_GICS_SECTOR_TO_XL: dict[str, str] = {
+    "technology": "XLK",
+    "information technology": "XLK",
+    "communication services": "XLC",
+    "consumer cyclical": "XLY",
+    "consumer discretionary": "XLY",
+    "consumer defensive": "XLP",
+    "consumer staples": "XLP",
+    "energy": "XLE",
+    "financial services": "XLF",
+    "financials": "XLF",
+    "healthcare": "XLV",
+    "health care": "XLV",
+    "industrials": "XLI",
+    "basic materials": "XLB",
+    "materials": "XLB",
+    "utilities": "XLU",
+    "real estate": "XLRE",
+}
 
 
 class HistoryStatsModel(BaseModel):
@@ -199,6 +230,34 @@ class ReverseDcfRangeModel(BaseModel):
     horizon_note: str
 
 
+class ValuationMacroContextModel(BaseModel):
+    """Strictly objective point-in-time macro & risk regime readings (no subjective labels)."""
+
+    as_of: str | None
+    real10y_level_pct: float | None
+    real10y_as_of: str | None
+    real10y_percentile_5y: float | None
+    real10y_sample_days: int
+    risk_conclusion_key: str
+    risk_conclusion_label: str
+    risk_level: risk.State
+    risk_duration_days: int | None
+
+
+class ValuationSectorContextModel(BaseModel):
+    """Strictly objective point-in-time sector ETF RRG & relative-strength readings."""
+
+    sector_etf: str | None
+    sector_etf_label: str | None
+    mapping_source: Literal["spx_constituent", "gics_sector"] | None
+    as_of: str | None
+    rrg_quadrant: rrg.Quadrant | None
+    rs_ratio: float | None
+    rs_momentum: float | None
+    rel_1m_pct: float | None
+    rel_3m_pct: float | None
+
+
 class ValuationFactsRow(BaseModel):
     symbol: str
     name: str | None
@@ -273,6 +332,7 @@ class ValuationFactsRow(BaseModel):
     quality_4q: FinancialQualitySummaryModel
     price_bands: ValuationPriceBandsModel
     reverse_dcf_range: ReverseDcfRangeModel
+    sector_context: ValuationSectorContextModel
     limitations: list[str]
     facts_source: str | None = None
     estimates_source: str | None = None
@@ -282,6 +342,7 @@ class ValuationScreen(BaseModel):
     version: str
     as_of: str | None
     risk_free: float | None
+    macro_context: ValuationMacroContextModel
     earnings_coverage: EarningsCoverage | None
     warnings: list[str]
     rows: list[ValuationFactsRow]
@@ -426,6 +487,7 @@ def _fx_map(conn: sqlite3.Connection) -> dict[str, list[Bar]]:
 def _facts_row(
     facts: v.SymbolValuationFacts,
     *,
+    sector_context: ValuationSectorContextModel,
     facts_source: str | None = None,
     estimates_source: str | None = None,
     extra_limitations: list[str] | None = None,
@@ -443,9 +505,162 @@ def _facts_row(
     raw["quality_4q"]["notes"] = list(facts.quality_4q.notes)
     raw["price_bands"]["bands"] = [asdict(b) for b in facts.price_bands.bands]
     raw["reverse_dcf_range"]["grid"] = [asdict(c) for c in facts.reverse_dcf_range.grid]
+    raw["sector_context"] = sector_context
     raw["facts_source"] = facts_source
     raw["estimates_source"] = estimates_source
     return ValuationFactsRow(**raw)
+
+
+@lru_cache(maxsize=1)
+def _load_spx_sector_etfs() -> dict[str, str]:
+    if not _SPX_SECTORS_PATH.is_file():
+        return {}
+    else:
+        pass
+    raw = json.loads(_SPX_SECTORS_PATH.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return {}
+    else:
+        return {
+            str(sym).strip().upper(): str(etf).strip().upper()
+            for sym, etf in raw.items()
+            if isinstance(sym, str) and isinstance(etf, str) and etf.strip().upper() in _XL_SET
+        }
+
+
+def _resolve_sector_etf(
+    symbol: str, sector: str | None
+) -> tuple[str | None, Literal["spx_constituent", "gics_sector"] | None]:
+    etf = _load_spx_sector_etfs().get(symbol.strip().upper())
+    if etf is not None:
+        return etf, "spx_constituent"
+    else:
+        pass
+    if sector is not None:
+        mapped = _GICS_SECTOR_TO_XL.get(sector.strip().lower())
+        if mapped is not None:
+            return mapped, "gics_sector"
+        else:
+            pass
+    else:
+        pass
+    return None, None
+
+
+class _AsOfMarketLoader(market_screen.Loader):
+    """Point-in-time filtered loader reusing `screens/market.py` risk channel definitions."""
+
+    def __init__(self, conn: sqlite3.Connection, as_of: str | None):
+        super().__init__(conn)
+        self._as_of = as_of
+
+    def bars(self, symbol: str) -> list[tuple[str, float]]:
+        if symbol not in self.cache:
+            self.cache[symbol] = [
+                (b.date, b.close)
+                for b in store.get_bars(self.conn, symbol)
+                if self._as_of is None or b.date <= self._as_of
+            ]
+        else:
+            pass
+        return self.cache[symbol]
+
+    def fred(self, key: str) -> list[tuple[str, float]]:
+        if ("fred", key) not in self.cache:
+            self.cache[("fred", key)] = [
+                (day, val)
+                for day, val in store.get_series(self.conn, key)
+                if self._as_of is None or day <= self._as_of
+            ]
+        else:
+            pass
+        return self.cache[("fred", key)]
+
+
+def _build_macro_context(
+    conn: sqlite3.Connection, cutoff: str | None
+) -> ValuationMacroContextModel:
+    """Assemble strictly objective REAL10Y + risk regime facts respecting `<= cutoff`."""
+    real_pts = [
+        (day, val)
+        for day, val in store.get_series(conn, "REAL10Y")
+        if (cutoff is None or day <= cutoff) and math.isfinite(val)
+    ]
+    real_level = round(real_pts[-1][1], 2) if real_pts else None
+    real_as_of = real_pts[-1][0] if real_pts else None
+    window_vals = [val for _, val in real_pts[-v.HISTORY_DAYS :]]
+    real_sample_days = len(window_vals)
+    if real_pts and real_sample_days >= v.MIN_HISTORY_POINTS:
+        cur_real = real_pts[-1][1]
+        real_pct: float | None = round(
+            sum(1 for val in window_vals if val <= cur_real) / real_sample_days * 100.0, 1
+        )
+    else:
+        real_pct = None
+
+    loader = _AsOfMarketLoader(conn, cutoff)
+    channel_readings = [
+        r
+        for _, _, rs in market_screen.GROUPS
+        for r in rs
+        if r.channel is not None and r.rule is not None
+    ]
+    histories = {
+        r.key: risk.history(r.rule, r.load(loader)) for r in channel_readings if r.rule is not None
+    }
+    members = {
+        ch: [r.key for r in channel_readings if r.channel == ch]
+        for ch in market_screen.CHANNEL_TITLES
+    }
+    calendar = [day for day, _ in loader.bars("SPX")]
+    assessment = risk.assess(histories, members, calendar)
+    conclusion = assessment.today.conclusion if assessment.today is not None else risk.UNKNOWN
+    ctx_as_of = assessment.today.date if assessment.today is not None else real_as_of
+    return ValuationMacroContextModel(
+        as_of=ctx_as_of,
+        real10y_level_pct=real_level,
+        real10y_as_of=real_as_of,
+        real10y_percentile_5y=real_pct,
+        real10y_sample_days=real_sample_days,
+        risk_conclusion_key=conclusion.key,
+        risk_conclusion_label=conclusion.name,
+        risk_level=conclusion.level,
+        risk_duration_days=assessment.duration_days,
+    )
+
+
+def _compute_sector_etf_metrics(
+    conn: sqlite3.Connection,
+    etf: str,
+    spy_bars: list[Bar],
+    spy_closes: list[tuple[str, float]],
+    spy_weekly: list[tuple[str, float]],
+    *,
+    cutoff: str | None,
+    ref_now: datetime,
+) -> tuple[str | None, rrg.Quadrant | None, float | None, float | None, float | None, float | None]:
+    etf_bars = [
+        b
+        for b in store.get_bars(conn, etf)
+        if (cutoff is None or b.date <= cutoff) and math.isfinite(b.close) and b.close > 0.0
+    ]
+    if not etf_bars:
+        return None, None, None, None, None, None
+    else:
+        pass
+    etf_closes = [(b.date, b.close) for b in etf_bars]
+    etf_weekly = [(w.week_start, w.close) for w in to_weekly(etf_bars, ref_now) if w.complete]
+    points = rrg.rrg(etf_weekly, spy_weekly) if spy_weekly and etf_weekly else []
+    quad = rrg.quadrant(points[-1]) if points else None
+    rs_ratio = round(points[-1].ratio, 2) if points else None
+    rs_mom = round(points[-1].momentum, 2) if points else None
+    rel_1m_raw = sectors_domain.relative(etf_closes, spy_closes, 21) if spy_closes else None
+    rel_3m_raw = sectors_domain.relative(etf_closes, spy_closes, 63) if spy_closes else None
+    rel_1m = round(rel_1m_raw, 2) if rel_1m_raw is not None else None
+    rel_3m = round(rel_3m_raw, 2) if rel_3m_raw is not None else None
+    etf_as_of = etf_closes[-1][0]
+    del spy_bars
+    return etf_as_of, quad, rs_ratio, rs_mom, rel_1m, rel_3m
 
 
 def _estimates_from_snapshots(
@@ -721,7 +936,6 @@ def read_valuation_facts(
     as_of: str | None = None,
 ) -> ValuationScreen:
     """Strictly read-only objective valuation facts for watchlist or explicit symbol list."""
-    del now
     cutoff = _validate_iso_day(as_of)
     overrides = dict(model_overrides or {})
     for sym, mod in overrides.items():
@@ -734,6 +948,26 @@ def read_valuation_facts(
     names = {r["symbol"]: r["name"] for r in store.watchlist_rows(conn)}
     risk_free = _risk_free_as_of(conn, cutoff)
     fx_bars = _fx_map(conn)
+    macro_context = _build_macro_context(conn, cutoff)
+
+    ref_now = (
+        datetime.combine(date.fromisoformat(cutoff), time(16, 0), tzinfo=NEW_YORK)
+        if cutoff is not None
+        else now
+    )
+    spy_bars = [
+        b
+        for b in store.get_bars(conn, "SPY")
+        if (cutoff is None or b.date <= cutoff) and math.isfinite(b.close) and b.close > 0.0
+    ]
+    spy_closes = [(b.date, b.close) for b in spy_bars]
+    spy_weekly = [(w.week_start, w.close) for w in to_weekly(spy_bars, ref_now) if w.complete]
+    etf_metrics_cache: dict[
+        str,
+        tuple[
+            str | None, rrg.Quadrant | None, float | None, float | None, float | None, float | None
+        ],
+    ] = {}
 
     earn_rows, fetched_at = store.earnings_with_fetched_at(conn)
     earn_by_sym: dict[str, list[str]] = {}
@@ -785,9 +1019,48 @@ def read_valuation_facts(
             latest_dates.append(facts.as_of)
         else:
             pass
+        sec_etf, map_src = _resolve_sector_etf(sym, facts.sector)
+        if sec_etf is not None:
+            if sec_etf not in etf_metrics_cache:
+                etf_metrics_cache[sec_etf] = _compute_sector_etf_metrics(
+                    conn,
+                    sec_etf,
+                    spy_bars,
+                    spy_closes,
+                    spy_weekly,
+                    cutoff=cutoff,
+                    ref_now=ref_now,
+                )
+            else:
+                pass
+            etf_as_of, quad, rs_ratio, rs_mom, rel_1m, rel_3m = etf_metrics_cache[sec_etf]
+            sector_ctx = ValuationSectorContextModel(
+                sector_etf=sec_etf,
+                sector_etf_label=_XL_LABELS.get(sec_etf, sec_etf),
+                mapping_source=map_src,
+                as_of=etf_as_of,
+                rrg_quadrant=quad,
+                rs_ratio=rs_ratio,
+                rs_momentum=rs_mom,
+                rel_1m_pct=rel_1m,
+                rel_3m_pct=rel_3m,
+            )
+        else:
+            sector_ctx = ValuationSectorContextModel(
+                sector_etf=None,
+                sector_etf_label=None,
+                mapping_source=None,
+                as_of=None,
+                rrg_quadrant=None,
+                rs_ratio=None,
+                rs_momentum=None,
+                rel_1m_pct=None,
+                rel_3m_pct=None,
+            )
         rows.append(
             _facts_row(
                 facts,
+                sector_context=sector_ctx,
                 facts_source=facts_source,
                 estimates_source=estimates_source,
                 extra_limitations=extra_limitations,
@@ -821,6 +1094,7 @@ def read_valuation_facts(
         version=v.VALUATION_VERSION,
         as_of=effective_as_of,
         risk_free=risk_free,
+        macro_context=macro_context,
         earnings_coverage=EarningsCoverage(start=earn_cov[0], end=earn_cov[1])
         if earn_cov
         else None,
