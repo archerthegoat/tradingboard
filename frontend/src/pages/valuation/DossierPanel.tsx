@@ -350,36 +350,107 @@ export function DossierPanel({
         </div>
       </Disclosure>
 
-      {versionsQuery.data && versionsQuery.data.versions.length > 0 && (
-        <Disclosure ariaLabel="版本历史" label={`版本历史 (${versionsQuery.data.versions.length})`} summary={`当前 v${dossier.version} · SHA ${dossier.content_sha256.slice(0, 8)}`}>
-          <div className="px-3 py-2">
-            <table className="w-full border-collapse text-[11px] tabular-nums">
-              <thead>
-                <tr className="border-b text-left text-muted-foreground">
-                  <th className="py-1 pr-2 font-medium">版本</th>
-                  <th className="py-1 px-2 font-medium">状态</th>
-                  <th className="py-1 px-2 font-medium">研究截止</th>
-                  <th className="py-1 px-2 font-medium">发布时间</th>
-                  <th className="py-1 px-2 text-right font-medium">发布时价</th>
-                  <th className="py-1 pl-2 font-medium">摘要</th>
-                </tr>
-              </thead>
-              <tbody>
-                {versionsQuery.data.versions.map((ver) => (
-                  <tr key={ver.version} className="border-b last:border-b-0">
-                    <td className="py-1 pr-2 font-medium">v{ver.version}</td>
-                    <td className="py-1 px-2">{ver.status}</td>
-                    <td className="py-1 px-2">{ver.research_as_of}</td>
-                    <td className="py-1 px-2 text-muted-foreground">{ver.published_at.slice(0, 10)}</td>
-                    <td className="py-1 px-2 text-right">{price(ver.price_at_publish)}</td>
-                    <td className="py-1 pl-2 text-muted-foreground">{ver.title}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Disclosure>
-      )}
+      {versionsQuery.data && versionsQuery.data.versions.length > 0 && (() => {
+        const chronological = [...versionsQuery.data.versions].sort((a, b) => a.version - b.version)
+        const latestVer = chronological[chronological.length - 1]
+        const firstVer = chronological[0]
+        return (
+          <section
+            aria-label="版本演进时间轴"
+            className="flex flex-col gap-2 rounded-lg border bg-background p-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-foreground">
+                  版本演进时间轴（{chronological.length > 1 ? `v${firstVer?.version} → v${latestVer?.version}` : `v${dossier.version}`}）
+                </h3>
+                <span className="rounded border bg-neutral-50 px-1.5 py-0 text-[10px] text-muted-foreground">
+                  只增不改版本派生 · dossier/1
+                </span>
+              </div>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                共 {chronological.length} 版 · 当前 SHA {dossier.content_sha256.slice(0, 8)}
+              </span>
+            </div>
+            <ol className="flex flex-col gap-2 tabular-nums">
+              {chronological.map((ver, idx) => {
+                const prev = idx > 0 ? chronological[idx - 1] : null
+                const unit = ver.method === 'faded_dcf' ? '%' : 'x'
+                const priceChg =
+                  prev?.price_at_publish != null &&
+                  ver.price_at_publish != null &&
+                  prev.price_at_publish > 0
+                    ? ((ver.price_at_publish - prev.price_at_publish) / prev.price_at_publish) * 100
+                    : null
+                const baseMultChanged =
+                  prev != null &&
+                  (prev.method !== ver.method ||
+                    (prev.base_multiple != null &&
+                      ver.base_multiple != null &&
+                      Math.abs(ver.base_multiple - prev.base_multiple) > 1e-4))
+                return (
+                  <li
+                    key={ver.version}
+                    className={cn(
+                      'rounded-md border px-3 py-2',
+                      ver.version === dossier.version ? 'border-sky-200 bg-sky-50/30' : 'bg-neutral-50/50',
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono font-semibold text-foreground">v{ver.version}</span>
+                        <span className="rounded border bg-background px-1 py-0 text-[10px] text-muted-foreground">
+                          {ver.status === 'active' ? '生效' : ver.status === 'superseded' ? '已替代' : '已归档'}
+                        </span>
+                        <span className="font-medium text-foreground">{ver.title}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                        <span>研究日 {ver.research_as_of}</span>
+                        <span>发布 {ver.published_at.slice(0, 10)}</span>
+                        {ver.price_at_publish != null && <span>发布价 {price(ver.price_at_publish)}</span>}
+                      </div>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                      <span>方法 {METHOD_LABELS[ver.method]}</span>
+                      {ver.bear_multiple != null && ver.base_multiple != null && ver.bull_multiple != null && (
+                        <span>
+                          假设 {ver.bear_multiple.toFixed(1)} / <strong className="text-foreground">{ver.base_multiple.toFixed(1)}</strong> / {ver.bull_multiple.toFixed(1)}
+                          {unit}
+                        </span>
+                      )}
+                      {ver.base_declared_target != null && (
+                        <span>Base 声明目标 {price(ver.base_declared_target)}</span>
+                      )}
+                      <span>
+                        {ver.pillar_count ?? 0} 论点 · {ver.trigger_count ?? 0} 触发器
+                      </span>
+                      {prev && (
+                        <span className="flex flex-wrap items-center gap-1">
+                          {prev.method !== ver.method && (
+                            <span className="rounded border border-sky-200 bg-sky-50 px-1 py-0 text-[10px] text-sky-900">
+                              方法 {METHOD_LABELS[prev.method]} → {METHOD_LABELS[ver.method]}
+                            </span>
+                          )}
+                          {baseMultChanged && prev.method === ver.method && prev.base_multiple != null && ver.base_multiple != null && (
+                            <span className="rounded border border-sky-200 bg-sky-50 px-1 py-0 text-[10px] text-sky-900">
+                              Base {prev.base_multiple.toFixed(1)}{unit} → {ver.base_multiple.toFixed(1)}{unit}
+                            </span>
+                          )}
+                          {priceChg != null && (
+                            <span className={cn('rounded border border-neutral-200 bg-background px-1 py-0 text-[10px]', changeColor(priceChg))}>
+                              发布价 {fmtSignedPct(priceChg, 1)}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ol>
+          </section>
+        )
+      })()}
     </section>
   )
 }

@@ -3,6 +3,7 @@ import { percent, price } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { MODELS, cashRunwayHeadline, fmtBillions, fmtMult, fmtPct } from './helpers'
 import { MultipleHistoryChart } from './MultipleHistoryChart'
+import { ReverseDcfRangeCard } from './ReverseDcfRangeCard'
 
 function MetricCard({
   label,
@@ -120,9 +121,17 @@ export function SymbolDetailPanel({
             note={`P20 ${fmtMult(row.pe_5y.p20)} · 中位 ${fmtMult(row.pe_5y.median)} · P80 ${fmtMult(row.pe_5y.p80)}`}
           />
           <MetricCard
-            label="反向 DCF 隐含增速"
-            value={fmtPct(row.reverse_dcf_growth_pct, 1)}
-            note={`5年收敛至 3% 永续 · 折现率 ${fmtPct(row.discount_rate_pct, 1)}`}
+            label="5Y 主价格带（P20–P80）"
+            value={
+              row.price_bands.primary_p20_price != null && row.price_bands.primary_p80_price != null
+                ? `${price(row.price_bands.primary_p20_price)} – ${price(row.price_bands.primary_p80_price)}`
+                : '—'
+            }
+            note={
+              row.price_bands.primary_position_label
+                ? `${row.price_bands.primary_position_label} · ${row.price_bands.primary_independent_quarters ?? 0} 季`
+                : '自身 5 年有效历史样本不足'
+            }
           />
           <MetricCard
             label="FCF Yield / TTM FCF"
@@ -264,6 +273,12 @@ export function SymbolDetailPanel({
       )}
 
       <MultipleHistoryChart symbol={row.symbol} activeModel={row.active_model} />
+
+      <ReverseDcfRangeCard
+        range={row.reverse_dcf_range}
+        capmRate={row.discount_rate_pct}
+        capmImplied={row.reverse_dcf_growth_pct}
+      />
 
       <div className="rounded-md border p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -116,6 +116,7 @@
               "freshness_state",
               "freshness_state_enum",
               "earnings_since_research",
+              "filing_since_research",
               "review_overdue",
               "price_drift_pct",
               "price_drifted"
@@ -250,6 +251,9 @@
                 "$ref": "#/$defs/DossierFreshnessStateEnum"
               },
               "earnings_since_research": {
+                "type": "boolean"
+              },
+              "filing_since_research": {
                 "type": "boolean"
               },
               "review_overdue": {

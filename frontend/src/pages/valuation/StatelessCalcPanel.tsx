@@ -1,4 +1,4 @@
-import { Check, Copy, Download } from 'lucide-react'
+import { Check, Copy, Download, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import {
   type CalcMethod,
@@ -9,7 +9,13 @@ import {
 } from '@/api/queries'
 import { changeColor, percent, price } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { CALC_METHODS, defaultAssumptions, defaultMethodFor } from './helpers'
+import {
+  type BandCalcPrefill,
+  CALC_METHODS,
+  defaultAssumptions,
+  defaultMethodFor,
+  priceBandPrefillForMethod,
+} from './helpers'
 
 function parseFinite(raw: string): number | null {
   const trimmed = raw.trim()
@@ -40,20 +46,29 @@ function driverHintForMethod(row: ValuationFactsRow, method: CalcMethod): { valu
 export function StatelessCalcPanel({
   row,
   dossierView,
+  prefill,
 }: {
   row: ValuationFactsRow
   dossierView?: DossierViewResponse | null
+  prefill?: BandCalcPrefill | null
 }) {
-  const initialMethod = defaultMethodFor(row.active_model)
-  const initAssump = defaultAssumptions(row, initialMethod)
+  const initialMethod = prefill?.method ?? defaultMethodFor(row.active_model)
+  const initAssump = prefill
+    ? { bear: prefill.bear, base: prefill.base, bull: prefill.bull }
+    : defaultAssumptions(row, initialMethod)
   const [method, setMethod] = useState<CalcMethod>(initialMethod)
   const [bear, setBear] = useState(initAssump.bear)
   const [base, setBase] = useState(initAssump.base)
   const [bull, setBull] = useState(initAssump.bull)
   const [discountRate, setDiscountRate] = useState(row.discount_rate_pct?.toFixed(2) ?? '10.0')
   const [formError, setFormError] = useState<string | null>(null)
-  const [copyNote, setCopyNote] = useState<{ tone: 'emerald' | 'amber'; text: string } | null>(null)
+  const [copyNote, setCopyNote] = useState<{ tone: 'emerald' | 'amber'; text: string } | null>(
+    prefill ? { tone: 'emerald', text: `已从 ${prefill.sourceLabel} 预填假设` } : null,
+  )
   const calc = useValuationCalc()
+  const activeMethodBandPrefill = priceBandPrefillForMethod(row, method)
+  const missingNetDebtForMethod =
+    row.net_debt == null && (method === 'ev_sales' || method === 'ev_ebitda' || method === 'faded_dcf')
 
   const handleMethodChange = (next: CalcMethod) => {
     setMethod(next)
@@ -63,6 +78,16 @@ export function StatelessCalcPanel({
     setBull(defaults.bull)
     setFormError(null)
     setCopyNote(null)
+    calc.reset()
+  }
+
+  const handlePrefillFrom5YBand = () => {
+    if (!activeMethodBandPrefill) return
+    setBear(activeMethodBandPrefill.bear)
+    setBase(activeMethodBandPrefill.base)
+    setBull(activeMethodBandPrefill.bull)
+    setFormError(null)
+    setCopyNote({ tone: 'emerald', text: `已从 ${activeMethodBandPrefill.sourceLabel} 预填假设` })
     calc.reset()
   }
 
@@ -204,12 +229,22 @@ export function StatelessCalcPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed pb-2.5">
         <div>
-          <h3 className="text-sm font-semibold">无状态情景与击球区计算器 · {row.symbol}</h3>
+          <h3 className="text-sm font-semibold">无状态情景计算器 · {row.symbol}</h3>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
             纯函数即时反算，绝不写入数据库或保存个人假设 / 价格梯
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {activeMethodBandPrefill && (
+            <button
+              type="button"
+              onClick={handlePrefillFrom5YBand}
+              className="inline-flex items-center gap-1 rounded border border-sky-300 bg-sky-50/70 px-2 py-0.5 text-[11px] font-medium text-sky-900 hover:bg-sky-100"
+            >
+              <Sparkles className="h-3 w-3" aria-hidden="true" />
+              <span>用 5Y 倍数带预填</span>
+            </button>
+          )}
           {dossierView && (
             <button
               type="button"
@@ -270,6 +305,12 @@ export function StatelessCalcPanel({
             </button>
           ))}
         </div>
+
+        {missingNetDebtForMethod && (
+          <div className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-950">
+            当前标的缺少净债务（net_debt）数据；EV 与 DCF 估值严禁补零，提交计算将返回缺失提示，请先补齐财报或改用 PE / PB 视角。
+          </div>
+        )}
 
         <div className="grid grid-cols-3 gap-2">
           <label className="flex flex-col gap-1">

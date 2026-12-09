@@ -5,6 +5,7 @@ import type {
   DossierViewResponse,
   HistoryStats,
   MultipleMetricKey,
+  PriceBandItemModel,
   ValuationFactsRow,
 } from '@/api/queries'
 
@@ -88,6 +89,91 @@ export type DossierVersionDiff = {
   hasAnyChange: boolean
 }
 
+export type BandCalcPrefill = {
+  method: CalcMethod
+  bear: string
+  base: string
+  bull: string
+  sourceLabel: string
+}
+
+export function zoneBadgeStyle(zone: PriceBandItemModel['position_zone']): string {
+  if (zone === 'below_p20') return 'border-emerald-200 bg-emerald-50 text-emerald-800'
+  if (zone === 'p20_to_p50') return 'border-sky-200 bg-sky-50 text-sky-800'
+  if (zone === 'p50_to_p80') return 'border-neutral-300 bg-neutral-50 text-neutral-700'
+  if (zone === 'above_p80') return 'border-amber-300 bg-amber-50 text-amber-900'
+  return 'border-neutral-200 bg-neutral-50 text-muted-foreground'
+}
+
+export function zoneShortLabel(zone: PriceBandItemModel['position_zone']): string {
+  if (zone === 'below_p20') return '< P20'
+  if (zone === 'p20_to_p50') return 'P20–P50'
+  if (zone === 'p50_to_p80') return 'P50–P80'
+  if (zone === 'above_p80') return '> P80'
+  return '—'
+}
+
+export function bandPrefillFromItem(item: PriceBandItemModel): BandCalcPrefill | null {
+  if (item.suppressed) return null
+  if (item.p20_multiple == null || item.median_multiple == null || item.p80_multiple == null) {
+    return null
+  }
+  let method: CalcMethod | null = null
+  let digits = 1
+  if (item.metric === 'pe' || item.metric === 'normalized_pe') {
+    method = 'forward_pe'
+    digits = 1
+  } else if (item.metric === 'pb') {
+    method = 'pb'
+    digits = 2
+  } else if (item.metric === 'ev_sales') {
+    method = 'ev_sales'
+    digits = 2
+  } else {
+    return null
+  }
+  const triple = orderedTriple(item.p20_multiple, item.median_multiple, item.p80_multiple, digits)
+  return {
+    method,
+    ...triple,
+    sourceLabel: `5Y ${item.label} (P20/P50/P80)`,
+  }
+}
+
+export function priceBandPrefillForMethod(row: ValuationFactsRow, method: CalcMethod): BandCalcPrefill | null {
+  const bands = row.price_bands.bands
+  if (method === 'forward_pe') {
+    const peBand = bands.find((b) => (b.metric === 'pe' || b.metric === 'normalized_pe') && !b.suppressed)
+    if (peBand) return bandPrefillFromItem(peBand)
+    if (row.pe_5y.p20 != null && row.pe_5y.median != null && row.pe_5y.p80 != null && !row.peak_low_pe_trap) {
+      return {
+        method,
+        ...orderedTriple(row.pe_5y.p20, row.pe_5y.median, row.pe_5y.p80, 1),
+        sourceLabel: '5Y PE (P20/P50/P80)',
+      }
+    }
+    return null
+  }
+  if (method === 'pb') {
+    const pbBand = bands.find((b) => b.metric === 'pb' && !b.suppressed)
+    if (pbBand) return bandPrefillFromItem(pbBand)
+    if (row.pb_5y.p20 != null && row.pb_5y.median != null && row.pb_5y.p80 != null) {
+      return {
+        method,
+        ...orderedTriple(row.pb_5y.p20, row.pb_5y.median, row.pb_5y.p80, 2),
+        sourceLabel: '5Y PB (P20/P50/P80)',
+      }
+    }
+    return null
+  }
+  if (method === 'ev_sales') {
+    const evsBand = bands.find((b) => b.metric === 'ev_sales' && !b.suppressed)
+    if (evsBand) return bandPrefillFromItem(evsBand)
+    return null
+  }
+  return null
+}
+
 export function defaultMultipleMetricFor(model: BusinessModel): MultipleMetricKey {
   if (model === 'cycle') return 'pb'
   if (model === 'saas_capex') return 'ev_sales'
@@ -135,6 +221,9 @@ export function evaluateAttention(
   if (dossier && dossier.status === 'active') {
     if (dossier.earnings_since_research) {
       mark(50_000, 40, { key: 'post_earnings', label: '财报后未复核', tone: 'amber' })
+    }
+    if (dossier.filing_since_research) {
+      mark(50_000, 35, { key: 'filing_since', label: '新定期财报', tone: 'amber' })
     }
 
     if (dossier.range_position_pct != null && dossier.range_position_pct < 0) {

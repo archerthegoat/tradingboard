@@ -159,6 +159,15 @@ for redesign while objective channel & reading facts remain stable:
 
 ## 4. Changelog
 
+### `tb.valuation.{facts,dossier.*}/1` (Additive Update · `v3.2-b2`)
+
+- **Additive objective `ValuationContext` fields on `valuation facts` (`tb.valuation.facts/1`)**:
+  - `data.macro_context`: point-in-time `REAL10Y` level/percentile + market risk regime (`as_of`, `real10y_level_pct`, `real10y_as_of`, `real10y_percentile_5y`, `real10y_sample_days`, `risk_conclusion_key`, `risk_conclusion_label`, `risk_conclusion_enum`, `risk_level`, `risk_level_enum`, `risk_duration_days`), zero subjective tailwind/headwind labels.
+  - `data.rows[].sector_context`: point-in-time mapped XL sector ETF RRG quadrant & relative strength (`sector_etf`, `sector_etf_label`, `mapping_source`, `as_of`, `rrg_quadrant`, `rrg_quadrant_enum`, `rs_ratio`, `rs_momentum`, `rel_1m_pct`, `rel_3m_pct`).
+- **Additive `filing_since_research` & version-timeline summary fields on `valuation dossier` (`tb.valuation.dossier.{list,get,history,validate}/1`)** (`dossier/1` input schema & `content_sha256` unchanged):
+  - `live.freshness.filing_since_research` & `items[].filing_since_research`: true when a `10-Q` / `10-K` / `10-Q/A` / `10-K/A` SEC filing falls in `(research_as_of, as_of]`.
+  - `versions[]` on `valuation dossier history`: additive derived version-timeline fields (`method`, `method_enum`, `bear_multiple`, `base_multiple`, `bull_multiple`, `base_driver_label`, `base_driver_value`, `base_declared_target`, `pillar_count`, `trigger_count`) computed directly from immutable stored `dossier/1` rows.
+
 ### `tb.valuation.facts/1` (Additive Update · `v3.2-b1`)
 
 - **Additive fields on `valuation facts` (`tb.valuation.facts/1`)** (no major bump; fully backward-compatible):

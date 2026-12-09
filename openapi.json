@@ -3555,6 +3555,11 @@
             "type": "boolean",
             "title": "Earnings Since Research"
           },
+          "filing_since_research": {
+            "type": "boolean",
+            "title": "Filing Since Research",
+            "default": false
+          },
           "review_overdue": {
             "type": "boolean",
             "title": "Review Overdue"
@@ -3848,6 +3853,93 @@
           "content_sha256": {
             "type": "string",
             "title": "Content Sha256"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "forward_pe",
+              "ev_sales",
+              "ev_ebitda",
+              "pb",
+              "faded_dcf"
+            ],
+            "title": "Method"
+          },
+          "bear_multiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bear Multiple"
+          },
+          "base_multiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Multiple"
+          },
+          "bull_multiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bull Multiple"
+          },
+          "base_driver_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Driver Label"
+          },
+          "base_driver_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Driver Value"
+          },
+          "base_declared_target": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Declared Target"
+          },
+          "pillar_count": {
+            "type": "integer",
+            "title": "Pillar Count",
+            "default": 0
+          },
+          "trigger_count": {
+            "type": "integer",
+            "title": "Trigger Count",
+            "default": 0
           }
         },
         "type": "object",
@@ -3861,7 +3953,8 @@
           "published_at",
           "price_at_publish",
           "price_as_of_at_publish",
-          "content_sha256"
+          "content_sha256",
+          "method"
         ],
         "title": "DossierVersionSummary"
       },
@@ -7211,6 +7304,11 @@
           "earnings_since_research": {
             "type": "boolean",
             "title": "Earnings Since Research"
+          },
+          "filing_since_research": {
+            "type": "boolean",
+            "title": "Filing Since Research",
+            "default": false
           },
           "price_drift_pct": {
             "anyOf": [
@@ -14214,6 +14312,9 @@
           "reverse_dcf_range": {
             "$ref": "#/components/schemas/ReverseDcfRangeModel"
           },
+          "sector_context": {
+            "$ref": "#/components/schemas/ValuationSectorContextModel"
+          },
           "limitations": {
             "items": {
               "type": "string"
@@ -14319,9 +14420,105 @@
           "quality_4q",
           "price_bands",
           "reverse_dcf_range",
+          "sector_context",
           "limitations"
         ],
         "title": "ValuationFactsRow"
+      },
+      "ValuationMacroContextModel": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "real10y_level_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Real10Y Level Pct"
+          },
+          "real10y_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Real10Y As Of"
+          },
+          "real10y_percentile_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Real10Y Percentile 5Y"
+          },
+          "real10y_sample_days": {
+            "type": "integer",
+            "title": "Real10Y Sample Days"
+          },
+          "risk_conclusion_key": {
+            "type": "string",
+            "title": "Risk Conclusion Key"
+          },
+          "risk_conclusion_label": {
+            "type": "string",
+            "title": "Risk Conclusion Label"
+          },
+          "risk_level": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "Risk Level"
+          },
+          "risk_duration_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Duration Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "real10y_level_pct",
+          "real10y_as_of",
+          "real10y_percentile_5y",
+          "real10y_sample_days",
+          "risk_conclusion_key",
+          "risk_conclusion_label",
+          "risk_level",
+          "risk_duration_days"
+        ],
+        "title": "ValuationMacroContextModel",
+        "description": "Strictly objective point-in-time macro & risk regime readings (no subjective labels)."
       },
       "ValuationMultipleHistoryResponse": {
         "properties": {
@@ -14632,6 +14829,9 @@
             ],
             "title": "Risk Free"
           },
+          "macro_context": {
+            "$ref": "#/components/schemas/ValuationMacroContextModel"
+          },
           "earnings_coverage": {
             "anyOf": [
               {
@@ -14662,11 +14862,139 @@
           "version",
           "as_of",
           "risk_free",
+          "macro_context",
           "earnings_coverage",
           "warnings",
           "rows"
         ],
         "title": "ValuationScreen"
+      },
+      "ValuationSectorContextModel": {
+        "properties": {
+          "sector_etf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector Etf"
+          },
+          "sector_etf_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector Etf Label"
+          },
+          "mapping_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "spx_constituent",
+                  "gics_sector"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapping Source"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "rrg_quadrant": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "领先",
+                  "转弱",
+                  "落后",
+                  "改善"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rrg Quadrant"
+          },
+          "rs_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs Ratio"
+          },
+          "rs_momentum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs Momentum"
+          },
+          "rel_1m_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rel 1M Pct"
+          },
+          "rel_3m_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rel 3M Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sector_etf",
+          "sector_etf_label",
+          "mapping_source",
+          "as_of",
+          "rrg_quadrant",
+          "rs_ratio",
+          "rs_momentum",
+          "rel_1m_pct",
+          "rel_3m_pct"
+        ],
+        "title": "ValuationSectorContextModel",
+        "description": "Strictly objective point-in-time sector ETF RRG & relative-strength readings."
       },
       "VolatilityScreen": {
         "properties": {

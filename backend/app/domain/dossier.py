@@ -372,6 +372,7 @@ class LiveFreshness:
     price_drift_pct: float | None
     price_drifted: bool
     state: FreshnessState
+    filing_since_research: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1264,6 +1265,7 @@ def evaluate_dossier_live(
     as_of: str,
     earnings_since_research: bool,
     price_at_publish: float | None,
+    filing_since_research: bool = False,
     peer_facts_map: Mapping[str, LiveFactsSnapshot] | None = None,
     drift_threshold_pct: float = DEFAULT_PRICE_DRIFT_REVIEW_PCT,
     stale_days: int = DEFAULT_STALE_DAYS,
@@ -1423,7 +1425,7 @@ def evaluate_dossier_live(
 
     if days_since > stale_days:
         freshness_state: FreshnessState = "stale"
-    elif review_overdue or earnings_since_research or price_drifted:
+    elif review_overdue or earnings_since_research or filing_since_research or price_drifted:
         freshness_state = "review_due"
     else:
         freshness_state = "fresh"
@@ -1432,6 +1434,7 @@ def evaluate_dossier_live(
         days_since_research=days_since,
         review_overdue=review_overdue,
         earnings_since_research=bool(earnings_since_research),
+        filing_since_research=bool(filing_since_research),
         price_drift_pct=drift_pct,
         price_drifted=price_drifted,
         state=freshness_state,

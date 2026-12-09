@@ -101,6 +101,7 @@ export function TargetRangeTrackCard({
 
   const freshnessReasons: string[] = []
   if (live.freshness.earnings_since_research) freshnessReasons.push('财报后未复核')
+  if (live.freshness.filing_since_research) freshnessReasons.push('期间新 10-Q/10-K 申报')
   if (live.freshness.review_overdue) freshnessReasons.push('超过复核期')
   if (live.freshness.price_drifted && live.freshness.price_drift_pct != null) {
     freshnessReasons.push(`价格漂移 ${fmtSignedPct(live.freshness.price_drift_pct, 1)}`)

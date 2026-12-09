@@ -2,7 +2,7 @@ import { X } from 'lucide-react'
 import type { BusinessModel, DossierViewResponse, ValuationFactsRow } from '@/api/queries'
 import { Segmented, type SegmentedOption } from '@/components/Primitives'
 import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
-import type { DrawerTab } from './helpers'
+import type { BandCalcPrefill, DrawerTab } from './helpers'
 import { PeersPanel } from './PeersPanel'
 import { StatelessCalcPanel } from './StatelessCalcPanel'
 import { SymbolDetailPanel } from './SymbolDetailPanel'
@@ -14,6 +14,8 @@ export function ResearchDrawer({
   row,
   dossierView,
   dossierLoading,
+  calcPrefill,
+  calcPrefillSeq = 0,
   watchlistSymbols,
   pendingAddSymbols,
   onChangeTab,
@@ -26,6 +28,8 @@ export function ResearchDrawer({
   row: ValuationFactsRow
   dossierView: DossierViewResponse | null
   dossierLoading: boolean
+  calcPrefill?: BandCalcPrefill | null
+  calcPrefillSeq?: number
   watchlistSymbols: Set<string>
   pendingAddSymbols: Record<string, true>
   onChangeTab: (tab: DrawerTab) => void
@@ -97,9 +101,10 @@ export function ResearchDrawer({
           )}
           {openTab === 'calc' && (
             <StatelessCalcPanel
-              key={`${row.symbol}-${row.active_model}-${row.as_of ?? ''}-${row.price ?? ''}`}
+              key={`${row.symbol}-${row.active_model}-${row.as_of ?? ''}-${row.price ?? ''}-${calcPrefillSeq}`}
               row={row}
               dossierView={dossierView}
+              prefill={calcPrefill}
             />
           )}
         </div>

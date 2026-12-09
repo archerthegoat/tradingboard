@@ -747,6 +747,11 @@ def _enrich_valuation_facts(data: dict[str, Any]) -> dict[str, Any]:
                 for band in pb_raw["bands"]
             ],
         }
+        sec_ctx = dict(row["sector_context"])
+        sec_ctx_enriched = {
+            **sec_ctx,
+            "rrg_quadrant_enum": coded("rrg_quadrant", sec_ctx["rrg_quadrant"]),
+        }
         rows.append(
             {
                 **row,
@@ -756,9 +761,16 @@ def _enrich_valuation_facts(data: dict[str, Any]) -> dict[str, Any]:
                 "eps_revisions": revs,
                 "quality_4q": q4,
                 "price_bands": pb_enriched,
+                "sector_context": sec_ctx_enriched,
             }
         )
-    return {**data, "rows": rows}
+    mc = dict(data["macro_context"])
+    mc_enriched = {
+        **mc,
+        "risk_conclusion_enum": coded("risk_conclusion", mc["risk_conclusion_key"]),
+        "risk_level_enum": coded("risk_state", mc["risk_level"]),
+    }
+    return {**data, "macro_context": mc_enriched, "rows": rows}
 
 
 def _enrich_valuation_calc(data: dict[str, Any]) -> dict[str, Any]:
@@ -862,7 +874,12 @@ def _enrich_dossier_history(data: dict[str, Any]) -> dict[str, Any]:
     return {
         **data,
         "versions": [
-            {**v, "status_enum": coded("dossier_status", v["status"])} for v in data["versions"]
+            {
+                **ver,
+                "status_enum": coded("dossier_status", ver["status"]),
+                "method_enum": coded("calc_method", ver["method"]),
+            }
+            for ver in data["versions"]
         ],
     }
 

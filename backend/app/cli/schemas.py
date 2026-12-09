@@ -902,6 +902,20 @@ def _valuation_facts_data_schema(used: set[str]) -> dict[str, Any]:
                     "horizon_note": _str(),
                 }
             ),
+            "sector_context": _obj(
+                {
+                    "sector_etf": _str(nullable=True),
+                    "sector_etf_label": _str(nullable=True),
+                    "mapping_source": _str(nullable=True, enum=["spx_constituent", "gics_sector"]),
+                    "as_of": _str(nullable=True),
+                    "rrg_quadrant": _str(nullable=True),
+                    "rrg_quadrant_enum": _enum_ref("rrg_quadrant", used, nullable=True),
+                    "rs_ratio": _num(nullable=True),
+                    "rs_momentum": _num(nullable=True),
+                    "rel_1m_pct": _num(nullable=True),
+                    "rel_3m_pct": _num(nullable=True),
+                }
+            ),
             "limitations": _arr(_str()),
             "facts_source": _str(nullable=True),
             "estimates_source": _str(nullable=True),
@@ -911,6 +925,21 @@ def _valuation_facts_data_schema(used: set[str]) -> dict[str, Any]:
         {
             "version": _str(),
             "risk_free": _num(nullable=True),
+            "macro_context": _obj(
+                {
+                    "as_of": _str(nullable=True),
+                    "real10y_level_pct": _num(nullable=True),
+                    "real10y_as_of": _str(nullable=True),
+                    "real10y_percentile_5y": _num(nullable=True),
+                    "real10y_sample_days": _int(),
+                    "risk_conclusion_key": _str(),
+                    "risk_conclusion_label": _str(),
+                    "risk_conclusion_enum": _enum_ref("risk_conclusion", used),
+                    "risk_level": _str(enum=enum_codes("risk_state")),
+                    "risk_level_enum": _enum_ref("risk_state", used),
+                    "risk_duration_days": _int(nullable=True),
+                }
+            ),
             "earnings_coverage": _obj({"start": _str(), "end": _str()}, nullable=True),
             "rows": _arr(row),
         }
@@ -1185,6 +1214,7 @@ def _dossier_live_schema(used: set[str]) -> dict[str, Any]:
                     "days_since_research": _int(),
                     "review_overdue": _bool(),
                     "earnings_since_research": _bool(),
+                    "filing_since_research": _bool(),
                     "price_drift_pct": _num(nullable=True),
                     "price_drifted": _bool(),
                     "state": _str(enum=enum_codes("dossier_freshness_state")),
@@ -1252,6 +1282,7 @@ def _dossier_list_data_schema(used: set[str]) -> dict[str, Any]:
                         "freshness_state": _str(enum=enum_codes("dossier_freshness_state")),
                         "freshness_state_enum": _enum_ref("dossier_freshness_state", used),
                         "earnings_since_research": _bool(),
+                        "filing_since_research": _bool(),
                         "review_overdue": _bool(),
                         "price_drift_pct": _num(nullable=True),
                         "price_drifted": _bool(),
@@ -1289,6 +1320,16 @@ def _dossier_history_data_schema(used: set[str]) -> dict[str, Any]:
                         "price_at_publish": _num(nullable=True),
                         "price_as_of_at_publish": _str(nullable=True),
                         "content_sha256": _str(),
+                        "method": _str(enum=enum_codes("calc_method")),
+                        "method_enum": _enum_ref("calc_method", used),
+                        "bear_multiple": _num(nullable=True),
+                        "base_multiple": _num(nullable=True),
+                        "bull_multiple": _num(nullable=True),
+                        "base_driver_label": _str(nullable=True),
+                        "base_driver_value": _num(nullable=True),
+                        "base_declared_target": _num(nullable=True),
+                        "pillar_count": _int(),
+                        "trigger_count": _int(),
                     }
                 )
             ),

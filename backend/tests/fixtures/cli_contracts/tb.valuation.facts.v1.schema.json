@@ -78,6 +78,7 @@
       "required": [
         "version",
         "risk_free",
+        "macro_context",
         "earnings_coverage",
         "rows"
       ],
@@ -90,6 +91,79 @@
             "number",
             "null"
           ]
+        },
+        "macro_context": {
+          "type": "object",
+          "required": [
+            "as_of",
+            "real10y_level_pct",
+            "real10y_as_of",
+            "real10y_percentile_5y",
+            "real10y_sample_days",
+            "risk_conclusion_key",
+            "risk_conclusion_label",
+            "risk_conclusion_enum",
+            "risk_level",
+            "risk_level_enum",
+            "risk_duration_days"
+          ],
+          "properties": {
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "real10y_level_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "real10y_as_of": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "real10y_percentile_5y": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "real10y_sample_days": {
+              "type": "integer"
+            },
+            "risk_conclusion_key": {
+              "type": "string"
+            },
+            "risk_conclusion_label": {
+              "type": "string"
+            },
+            "risk_conclusion_enum": {
+              "$ref": "#/$defs/RiskConclusionEnum"
+            },
+            "risk_level": {
+              "type": "string",
+              "enum": [
+                "normal",
+                "alert",
+                "high",
+                "unknown"
+              ]
+            },
+            "risk_level_enum": {
+              "$ref": "#/$defs/RiskStateEnum"
+            },
+            "risk_duration_days": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
         },
         "earnings_coverage": {
           "type": [
@@ -191,6 +265,7 @@
               "quality_4q",
               "price_bands",
               "reverse_dcf_range",
+              "sector_context",
               "limitations",
               "facts_source",
               "estimates_source"
@@ -1384,6 +1459,93 @@
                 },
                 "additionalProperties": true
               },
+              "sector_context": {
+                "type": "object",
+                "required": [
+                  "sector_etf",
+                  "sector_etf_label",
+                  "mapping_source",
+                  "as_of",
+                  "rrg_quadrant",
+                  "rrg_quadrant_enum",
+                  "rs_ratio",
+                  "rs_momentum",
+                  "rel_1m_pct",
+                  "rel_3m_pct"
+                ],
+                "properties": {
+                  "sector_etf": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "sector_etf_label": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "mapping_source": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "spx_constituent",
+                      "gics_sector",
+                      null
+                    ]
+                  },
+                  "as_of": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "rrg_quadrant": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "rrg_quadrant_enum": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/RrgQuadrantEnum"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "rs_ratio": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "rs_momentum": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "rel_1m_pct": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "rel_3m_pct": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": true
+              },
               "limitations": {
                 "type": "array",
                 "items": {
@@ -1674,6 +1836,147 @@
         {
           "code": "down",
           "label": "下修"
+        }
+      ]
+    },
+    "RiskConclusionEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "calm",
+            "vol_shock",
+            "trend_weak",
+            "correction",
+            "credit_stress",
+            "risk_off",
+            "unknown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "risk_conclusion",
+      "x-enum-entries": [
+        {
+          "code": "calm",
+          "label": "顺势"
+        },
+        {
+          "code": "vol_shock",
+          "label": "情绪性波动"
+        },
+        {
+          "code": "trend_weak",
+          "label": "趋势转弱"
+        },
+        {
+          "code": "correction",
+          "label": "调整进行中"
+        },
+        {
+          "code": "credit_stress",
+          "label": "信用压力"
+        },
+        {
+          "code": "risk_off",
+          "label": "全面避险"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ]
+    },
+    "RiskStateEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "alert",
+            "high",
+            "unknown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "risk_state",
+      "x-enum-entries": [
+        {
+          "code": "normal",
+          "label": "正常"
+        },
+        {
+          "code": "alert",
+          "label": "警戒"
+        },
+        {
+          "code": "high",
+          "label": "高"
+        },
+        {
+          "code": "unknown",
+          "label": "数据不足"
+        }
+      ]
+    },
+    "RrgQuadrantEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "leading",
+            "weakening",
+            "lagging",
+            "improving"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "rrg_quadrant",
+      "x-enum-entries": [
+        {
+          "code": "leading",
+          "label": "领先"
+        },
+        {
+          "code": "weakening",
+          "label": "转弱"
+        },
+        {
+          "code": "lagging",
+          "label": "落后"
+        },
+        {
+          "code": "improving",
+          "label": "改善"
         }
       ]
     }
