@@ -35,7 +35,7 @@ const COLORS = [
   '#64748b',
 ]
 
-const TICK_STEPS = [0.25, 0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 100] as const
+const TICK_STEPS = [0.2, 0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 100] as const
 
 function percentile(sorted: number[], p: number, fallback: number): number {
   if (sorted.length === 0) return fallback
