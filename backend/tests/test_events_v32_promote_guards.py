@@ -394,20 +394,14 @@ def test_episode_horizons_dev_10x_oos_tamper_invariance_and_required_as_of(
 ):
     """5-horizon Dev episode stats stay bit-for-bit identical under 10x OOS price mutation
     even on already-promotable events; backtest_event rejects empty as_of."""
-    with pytest.raises(ValueError, match="as_of"):
-        ev.backtest_event(
-            ev.spec_from_dict(_spec_payload()),
-            benchmark_prices=[("2020-01-02", 100.0)],
-            series={"DXY": [("2020-01-02", 100.0)]},
-            as_of="",
-        )
-    with pytest.raises(ValueError, match="as_of"):
-        ev.backtest_event(
-            ev.spec_from_dict(_spec_payload()),
-            benchmark_prices=[("2020-01-02", 100.0)],
-            series={"DXY": [("2020-01-02", 100.0)]},
-            as_of="latest",
-        )
+    for bad_as_of in ("", "latest", "20221130", "2022-W48-3", "2022-11-30xyz"):
+        with pytest.raises(ValueError, match="as_of"):
+            ev.backtest_event(
+                ev.spec_from_dict(_spec_payload()),
+                benchmark_prices=[("2020-01-02", 100.0), ("2022-12-30", 999.0)],
+                series={"DXY": [("2020-01-02", 100.0), ("2022-12-30", 160.0)]},
+                as_of=bad_as_of,
+            )
 
     db_base = tmp_path / "inv_base.sqlite"
     db_mut = tmp_path / "inv_mut.sqlite"
@@ -716,6 +710,9 @@ def test_composite_event_ref_drift_hash_consistent_across_list_radar_and_timelin
             assert parent_after["status"] == "unpublished"
             assert parent_after["promotable_trial_id"] is None
             assert parent_after["oos_snapshot"] is None
+            assert parent_after["promote_eligible"] is False
+            assert "子事件" in (parent_after["promote_block_reason"] or "")
+            assert "哈希链" not in (parent_after["promote_block_reason"] or "")
 
             tl_drift = client.get(f"/api/events/{parent['id']}/timeline").json()
             assert tl_drift["oos_truncated"] is True

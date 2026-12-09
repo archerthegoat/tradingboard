@@ -1409,6 +1409,7 @@ def _evaluate_promote_eligibility(
     hypothesis_family: str | None,
     hash_trials: Sequence[sqlite3.Row],
     chain_ok: bool,
+    refs_ok: bool = True,
     current_as_of: str | None,
     current_fingerprint: str | None = None,
 ) -> tuple[bool, str | None, str | None, int]:
@@ -1422,6 +1423,16 @@ def _evaluate_promote_eligibility(
 
     if not chain_ok:
         return False, "试验账本哈希链异常，已阻断晋升检验", recheck_after, prior_peeks
+    elif not refs_ok:
+        return (
+            False,
+            (
+                "引用的子事件版本已更新，请先基于最新子事件重新运行 "
+                f"{ev.EVENTS_VERSION} 探索试验（explore → pass_dev）"
+            ),
+            None,
+            prior_peeks,
+        )
     else:
         pass
 
@@ -1676,7 +1687,8 @@ def _row_to_model(
                 spec_hash=spec_hash,
                 hypothesis_family=hypothesis_family,
                 hash_trials=hash_trials,
-                chain_ok=chain_ok and refs_ok,
+                chain_ok=chain_ok,
+                refs_ok=refs_ok,
                 current_as_of=eff_as_of,
                 current_fingerprint=None,
             )
@@ -2357,20 +2369,33 @@ def run_event_trial_endpoint(
         pass
 
     series_keys, state_keys = catalog_keys()
-    refs, latest_versions, _ = _latest_specs_and_versions(conn)
-    known_keys = frozenset(refs.keys())
 
-    event_row: sqlite3.Row | None = None
-    if body.event_id is not None:
-        event_row = store.get_event(conn, body.event_id)
-        if event_row is None:
-            raise HTTPException(status_code=404, detail=f"事件 #{body.event_id} 不存在")
-        else:
-            pass
+    # Execute spec/ref snapshot, inputs load, Protocol v2 computation, ledger insert, and event
+    # status/report update atomically inside one `BEGIN IMMEDIATE` transaction so concurrent calls
+    # or child-event updates cannot mix stale `spec_hash`/`inputs` with newer `refs`/`status`.
+    if conn.in_transaction:
+        conn.commit()
     else:
         pass
 
+    ts = _now_iso(now)
+    updated_event_row: sqlite3.Row | None = None
     try:
+        conn.execute("BEGIN IMMEDIATE")
+
+        refs, latest_versions, _ = _latest_specs_and_versions(conn)
+        known_keys = frozenset(refs.keys())
+
+        event_row: sqlite3.Row | None = None
+        if body.event_id is not None:
+            event_row = store.get_event(conn, body.event_id)
+            if event_row is None:
+                raise HTTPException(status_code=404, detail=f"事件 #{body.event_id} 不存在")
+            else:
+                pass
+        else:
+            pass
+
         if body.spec is not None:
             raw_spec = ev.spec_from_dict(body.spec.model_dump())
             validated = ev.validate_spec(
@@ -2413,20 +2438,6 @@ def run_event_trial_endpoint(
         inputs = load_event_inputs(
             conn, needed_readings=needed, target_symbol=validated.target_symbol
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    # Execute server-side Protocol v2 computation + append-only ledger insert atomically inside
-    # one `BEGIN IMMEDIATE` transaction so concurrent calls cannot race on FDR/peek/chain state.
-    if conn.in_transaction:
-        conn.commit()
-    else:
-        pass
-
-    ts = _now_iso(now)
-    updated_event_row: sqlite3.Row | None = None
-    try:
-        conn.execute("BEGIN IMMEDIATE")
 
         chain_ok, chain_errs = store.verify_event_trial_chain(conn)
         if not chain_ok:
@@ -2577,42 +2588,35 @@ def run_event_trial_endpoint(
         saved_trial = store.insert_event_trial(conn, fields=trial_fields)
 
         if event_row is not None:
-            fresh_event_row = store.get_event(conn, int(event_row["id"]))
-            if fresh_event_row is None:
-                updated_event_row = None
+            # Preserve already-published legacy v1.1 events read-only (keep their v1.1 report and
+            # Overview visibility intact) unless this trial promotes them cleanly to v2.1.
+            preserve_legacy_v11 = (
+                _is_published_legacy_v11(event_row) and v2_report.verdict != "promotable"
+            )
+            if preserve_legacy_v11:
+                updated_event_row = event_row
             else:
-                # Preserve already-published legacy v1.1 events read-only (keep their v1.1 report
-                # and Overview visibility intact) unless this trial promotes them cleanly to v2.1.
-                preserve_legacy_v11 = (
-                    _is_published_legacy_v11(fresh_event_row) and v2_report.verdict != "promotable"
+                desc_report = _build_dev_descriptive_report(
+                    validated,
+                    inputs=inputs,
+                    series_keys=series_keys,
+                    refs=refs,
+                    latest_versions=latest_versions,
+                    protocol_v2_override=v2_dict,
                 )
-                if preserve_legacy_v11:
-                    updated_event_row = fresh_event_row
-                else:
-                    fresh_refs, fresh_latest_versions, _ = _latest_specs_and_versions(conn)
-                    desc_report = _build_dev_descriptive_report(
-                        validated,
-                        inputs=inputs,
-                        series_keys=series_keys,
-                        refs=fresh_refs,
-                        latest_versions=fresh_latest_versions,
-                        protocol_v2_override=v2_dict,
-                    )
-                    next_status = (
-                        "backtested"
-                        if fresh_event_row["status"] == "draft"
-                        else str(fresh_event_row["status"])
-                    )
-                    conn.execute(
-                        "UPDATE events SET status = ?, report = ?, updated_at = ? WHERE id = ?",
-                        (
-                            next_status,
-                            json.dumps(desc_report, ensure_ascii=False),
-                            ts,
-                            int(fresh_event_row["id"]),
-                        ),
-                    )
-                    updated_event_row = store.get_event(conn, int(fresh_event_row["id"]))
+                next_status = (
+                    "backtested" if event_row["status"] == "draft" else str(event_row["status"])
+                )
+                conn.execute(
+                    "UPDATE events SET status = ?, report = ?, updated_at = ? WHERE id = ?",
+                    (
+                        next_status,
+                        json.dumps(desc_report, ensure_ascii=False),
+                        ts,
+                        int(event_row["id"]),
+                    ),
+                )
+                updated_event_row = store.get_event(conn, int(event_row["id"]))
         else:
             pass
 
@@ -2624,6 +2628,12 @@ def run_event_trial_endpoint(
         else:
             pass
         raise
+    except ValueError as exc:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except sqlite3.IntegrityError as exc:
         if conn.in_transaction:
             conn.rollback()
@@ -2883,6 +2893,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
             EventOosSnapshotModel | None,
             str | None,
             str | None,
+            bool,
         ]
     ] = []
     seen_watch_keys: set[str] = set()
@@ -2946,6 +2957,14 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
         else:
             pass
         fam_peeks = store.get_family_oos_peek_count(conn, fam_name) if fam_name else 0
+        fam_promoted_hash = (
+            store.get_promoted_spec_in_family(conn, fam_name, events_version=ev.EVENTS_VERSION)
+            if (fam_name and chain_ok)
+            else None
+        )
+        fam_blocked_by_other_promotable = (
+            fam_promoted_hash is not None and fam_promoted_hash != cur_hash
+        )
         oos_snap = (
             _extract_uncontaminated_oos_snapshot(hash_trials) if (chain_ok and refs_ok) else None
         )
@@ -2955,6 +2974,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
                 oos_snap is not None
                 and oos_snap.verdict == "insufficient_oos"
                 and fam_peeks < ev_val.MAX_OOS_PEEKS_UNCONTAMINATED
+                and not fam_blocked_by_other_promotable
             )
             else None
         )
@@ -2979,6 +2999,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
                 oos_snap,
                 recheck_after,
                 legacy_ver,
+                fam_blocked_by_other_promotable,
             )
         )
         needed.update(_collect_needed_readings(spec, eval_refs))
@@ -3197,6 +3218,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
     # Never computes or returns any 5D/21D or 2023+ live forward outcomes (zero OOS leakage).
     watch_calendar = spx_dates[-recent_window:] if spx_dates else []
     watch_pool: list[WatchPoolRadarItem] = []
+    fam_blocked_event_ids: set[int] = set()
     for (
         row,
         spec,
@@ -3211,7 +3233,12 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
         oos_snap,
         recheck_after,
         legacy_ver,
+        fam_blocked,
     ) in watch_candidates:
+        if fam_blocked:
+            fam_blocked_event_ids.add(int(row["id"]))
+        else:
+            pass
         if watch_calendar:
             try:
                 w_st, _ = ev.evaluate_event_series(
@@ -3276,6 +3303,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
         if item.dev_passed
         and item.live_fdr_passed is True
         and item.promotable_trial_id is None
+        and item.event_id not in fam_blocked_event_ids
         and item.oos_snapshot is not None
         and item.oos_snapshot.verdict == "insufficient_oos"
         and item.oos_peek_count < ev_val.MAX_OOS_PEEKS_UNCONTAMINATED
@@ -3308,7 +3336,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
     response_model=EventsRadarResponse,
 )
 def get_events_radar_endpoint(request: Request, conn: ReadConn) -> Response:
-    """Dual-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached)."""
+    """Three-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached)."""
     return memo.cached_response(request, conn, "events-radar", lambda: _build_events_radar(conn))
 
 

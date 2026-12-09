@@ -323,7 +323,7 @@ export interface paths {
         };
         /**
          * Get Events Radar Endpoint
-         * @description Dual-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached).
+         * @description Three-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached).
          */
         get: operations["getEventsRadar"];
         put?: never;

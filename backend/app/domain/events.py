@@ -1898,17 +1898,22 @@ def backtest_event(
     `as_of` is strictly required so callers must explicitly bind the truncation boundary (e.g.
     `< FINAL_OOS_START` for Dev-only descriptive checks) and cannot accidentally leak OOS data.
     """
-    as_of_norm = as_of.strip()[:10] if isinstance(as_of, str) else ""
-    if not as_of_norm:
+    raw_as_of = as_of.strip() if isinstance(as_of, str) else ""
+    if not raw_as_of:
         raise ValueError("backtest_event 必须显式指定非空截断日期 as_of（防无意读取全量 OOS）")
     else:
         pass
     try:
-        date.fromisoformat(as_of_norm)
+        parsed_as_of = date.fromisoformat(raw_as_of)
     except ValueError as exc:
         raise ValueError(
             f"backtest_event 截断日期 as_of 格式非法（需 YYYY-MM-DD）: {as_of!r}"
         ) from exc
+    as_of_norm = parsed_as_of.isoformat()
+    if raw_as_of != as_of_norm:
+        raise ValueError(f"backtest_event 截断日期 as_of 必须严格为 YYYY-MM-DD 格式: {as_of!r}")
+    else:
+        pass
     validated = validate_spec(spec, eligible_series=eligible_series)
     clean_bench = sorted(
         ((d, v) for d, v in benchmark_prices if math.isfinite(v) and d <= as_of_norm),

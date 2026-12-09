@@ -1508,7 +1508,7 @@
     "/api/events/radar": {
       "get": {
         "summary": "Get Events Radar Endpoint",
-        "description": "Dual-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached).",
+        "description": "Three-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached).",
         "operationId": "getEventsRadar",
         "responses": {
           "200": {
