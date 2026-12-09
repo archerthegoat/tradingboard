@@ -217,6 +217,49 @@ def _parse_iso_day(raw: str) -> date | None:
         return None
 
 
+def _unexplained_step_cutoff(
+    dil_checkpoints: Sequence[tuple[str, date, int, int, str, float]],
+    split_events: Sequence[sb.SplitBasisEvent],
+) -> date | None:
+    """Detect unexplained consecutive-quarter classic split jumps on split-aligned diluted shares.
+
+    Mirrors `domain/screener.py` + `share_basis.find_unexplained_step_jump_cutoff` so un-restated
+    step jumps cut off older share observations fail-closed rather than mis-weighting historical
+    baskets.
+    """
+    best_q_by_end: dict[date, tuple[int, str, str, float]] = {}
+    for filed_iso, end_dt, is_q, neg_rank, accn, val in dil_checkpoints:
+        if is_q != 1:
+            continue
+        else:
+            pass
+        cand = (neg_rank, filed_iso, accn, val)
+        prev = best_q_by_end.get(end_dt)
+        if prev is None or cand[:3] >= prev[:3]:
+            best_q_by_end[end_dt] = cand
+        else:
+            pass
+    if len(best_q_by_end) < 2:
+        return None
+    else:
+        pass
+    rows: list[dict[str, object]] = []
+    for end_dt in sorted(best_q_by_end):
+        _, filed_iso, _, val = best_q_by_end[end_dt]
+        rows.append(
+            {
+                "date": end_dt.isoformat(),
+                "weightedAverageShsOutDil": val,
+                "sharesBasisFactor": sb.factor_for_filing(filed_iso, split_events),
+            }
+        )
+    cutoff_str, _ = sb.find_unexplained_step_jump_cutoff(rows)
+    if cutoff_str is None:
+        return None
+    else:
+        return _parse_iso_day(cutoff_str)
+
+
 def daily_pit_mcap_series(
     bars: Sequence[Bar],
     facts: Sequence[ef.FinancialFact],
@@ -230,13 +273,16 @@ def daily_pit_mcap_series(
     Invariants:
     - Strictly pure Python (zero I/O, zero pandas/numpy).
     - Zero lookahead: on bar date `d`, only SEC `10-K/10-Q` share facts with `filed <= d` and
-      `end_date <= filed` are visible.
-    - Prefers single-class cover-page `EntityCommonStockSharesOutstanding` (dropping multi-class
-      `(end_date, accn)` buckets fail-closed); falls back to consolidated quarterly/annual
-      diluted weighted-average shares (`DILUTED_SHARES_CONCEPTS`).
-    - Applies `share_basis.factor_for_filing(filed, basis.events)` so historical share counts
-      align with split-adjusted `daily_bars.close`; blocks conflict-covered filings and returns
-      empty when `basis.status == "conflict"`.
+      `end_date <= filed` are visible. Point-in-time conflict gating uses strictly `filed <= as_of`
+      facts so post-`as_of` restatement conflicts never mutate historical `as_of` slices, while
+      retroactive split-ratio events (`split_events`) align historical shares to split-adjusted
+      daily closes (`P_adj * (S_old * k) == P_raw * S_old`).
+    - Prefers single-class cover-page `EntityCommonStockSharesOutstanding` ONLY when it is at
+      least as fresh as consolidated diluted shares (`cover_end >= diluted_end`, matching
+      `screener.py`, `constituent_tier.py`, and `sector_fundamentals.py`); drops multi-class
+      `(end_date, accn)` buckets fail-closed and falls back to consolidated diluted shares.
+    - Blocks conflict-covered filings, returns empty when point-in-time `status == "conflict"`,
+      and applies `share_basis.find_unexplained_step_jump_cutoff` to reject pre-jump observations.
     - Enforces `(d - end_date).days <= max_stale_days` (default 210 calendar days).
     """
     if max_stale_days < 1:
@@ -254,14 +300,24 @@ def daily_pit_mcap_series(
     else:
         pass
 
-    if basis is None:
-        all_bar_dates = [b.date[:10] for b in bars if len(b.date) >= 10]
-        latest_basis_day = max(all_bar_dates) if all_bar_dates else ordered_bars[-1].date[:10]
-        resolved_basis = sb.infer_share_basis(facts, latest_bar_date=latest_basis_day)
-    else:
-        resolved_basis = basis
+    latest_bar_day = ordered_bars[-1].date[:10]
+    cutoff_day = as_of[:10] if as_of is not None else latest_bar_day
 
-    if resolved_basis.status == "conflict":
+    if basis is None:
+        pit_facts = [
+            f for f in facts if f.filed and len(f.filed) >= 10 and f.filed[:10] <= cutoff_day
+        ]
+        pit_basis = sb.infer_share_basis(pit_facts, latest_bar_date=latest_bar_day)
+        if as_of is not None:
+            full_basis = sb.infer_share_basis(facts, latest_bar_date=latest_bar_day)
+            split_events = full_basis.events
+        else:
+            split_events = pit_basis.events
+    else:
+        pit_basis = basis
+        split_events = basis.events
+
+    if pit_basis.status == "conflict":
         return {}
     else:
         pass
@@ -283,13 +339,17 @@ def daily_pit_mcap_series(
         else:
             pass
         filed_iso = fact.filed[:10]
+        if filed_iso > cutoff_day:
+            continue
+        else:
+            pass
         filed_dt = _parse_iso_day(filed_iso)
         end_dt = _parse_iso_day(fact.end_date)
         if filed_dt is None or end_dt is None or end_dt > filed_dt:
             continue
         else:
             pass
-        if sb.is_filing_blocked_by_conflict(filed_iso, resolved_basis):
+        if sb.is_filing_blocked_by_conflict(filed_iso, pit_basis):
             continue
         else:
             pass
@@ -327,9 +387,15 @@ def daily_pit_mcap_series(
         else:
             pass
 
+    jump_cutoff_dt = _unexplained_step_cutoff(dil_checkpoints, split_events)
+
     # Build sorted cover-page checkpoints: `(filed_iso, end_dt, accn, unique_pos_val_or_None)`.
     cover_checkpoints: list[tuple[str, date, str, float | None]] = []
     for (end_dt, accn), entries in cover_raw_buckets.items():
+        if jump_cutoff_dt is not None and end_dt <= jump_cutoff_dt:
+            continue
+        else:
+            pass
         distinct_vals = {v for _, v in entries}
         filed_iso = max(f for f, _ in entries)
         if len(distinct_vals) == 1:
@@ -340,6 +406,11 @@ def daily_pit_mcap_series(
                 cover_checkpoints.append((filed_iso, end_dt, accn, None))
         else:
             cover_checkpoints.append((filed_iso, end_dt, accn, None))
+
+    if jump_cutoff_dt is not None:
+        dil_checkpoints = [cp for cp in dil_checkpoints if cp[1] > jump_cutoff_dt]
+    else:
+        pass
 
     cover_checkpoints.sort(key=lambda item: (item[0], item[1], item[2]))
     dil_checkpoints.sort(key=lambda item: (item[0], item[1], item[2], item[3], item[4]))
@@ -390,21 +461,31 @@ def daily_pit_mcap_series(
                 pass
             dil_idx += 1
 
-        chosen_val: float | None = None
-        chosen_filed: str | None = None
-        if (
+        cover_fresh = (
             best_cover_key is not None
             and best_cover_val is not None
             and (day_dt - best_cover_key[0]).days <= max_stale_days
-        ):
-            chosen_val = best_cover_val
-            chosen_filed = best_cover_key[1]
-        elif (
+        )
+        dil_fresh = (
             best_dil_end is not None
             and best_dil_val is not None
             and best_dil_filed is not None
             and (day_dt - best_dil_end).days <= max_stale_days
+        )
+
+        chosen_val: float | None = None
+        chosen_filed: str | None = None
+        if cover_fresh and (
+            not dil_fresh
+            or (
+                best_cover_key is not None
+                and best_dil_end is not None
+                and best_cover_key[0] >= best_dil_end
+            )
         ):
+            chosen_val = best_cover_val
+            chosen_filed = best_cover_key[1] if best_cover_key is not None else None
+        elif dil_fresh:
             chosen_val = best_dil_val
             chosen_filed = best_dil_filed
         else:
@@ -414,7 +495,7 @@ def daily_pit_mcap_series(
             if chosen_filed in factor_cache:
                 factor = factor_cache[chosen_filed]
             else:
-                factor = sb.factor_for_filing(chosen_filed, resolved_basis.events)
+                factor = sb.factor_for_filing(chosen_filed, split_events)
                 factor_cache[chosen_filed] = factor
             mcap = close * chosen_val * factor
             if math.isfinite(mcap) and mcap > 0.0:

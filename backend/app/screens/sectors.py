@@ -613,8 +613,6 @@ def _build_sector_detail(
     spy_daily = _closes(spy_bars)
     session = spy_daily[-1][0] if spy_daily else None
     if symbol in BASKET_MEMBERS:
-        stored_holdings = list(store.get_holdings(conn, symbol))
-        expected_members = set(BASKET_MEMBERS[symbol])
         if built_basket is not None and built_basket.weighting_mode == "capped_cw":
             live_rows: list[tuple[int, dict[str, object]]] = [
                 (
@@ -631,16 +629,23 @@ def _build_sector_detail(
             live_rows.sort(key=lambda item: (-float(item[1]["weight"]), item[0]))
             holdings: list[sqlite3.Row | dict] = [row for _, row in live_rows]
             holdings_as_of = built_basket.bars[-1].date if built_basket.bars else None
-        elif stored_holdings and {h["asset"] for h in stored_holdings} == expected_members:
-            holdings = stored_holdings
-            holdings_as_of = stored_holdings[0]["as_of"]
         else:
             weight = 100 / len(BASKET_MEMBERS[symbol])
+            ew_as_of = (
+                built_basket.bars[-1].date
+                if built_basket is not None and built_basket.bars
+                else None
+            )
             holdings = [
-                {"asset": name, "name": None, "weight": weight, "as_of": None}
+                {
+                    "asset": name,
+                    "name": store.instrument_name(conn, name),
+                    "weight": weight,
+                    "as_of": ew_as_of,
+                }
                 for name in BASKET_MEMBERS[symbol]
             ]
-            holdings_as_of = None
+            holdings_as_of = ew_as_of
         holdings_note = BASKET_PURITY_NOTES.get(symbol)
     else:
         holdings = list(store.get_holdings(conn, symbol)[:15])

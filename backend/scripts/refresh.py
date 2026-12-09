@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 
 from app.actions.massive_refresh import MASSIVE_NON_BLOCKING_KEYS
 from app.actions.refresh import (
+    DAILY_FLOW_MAX,
     DAILY_WORKERS,
     FLOW_WORKERS,
     LONGBRIDGE_AUTH_HINT,
@@ -228,10 +229,11 @@ def main(argv: list[str] | None = None) -> int:
             updated_n = sum(r.status == "updated" for r in flows)
             unchanged_n = sum(r.status == "unchanged" for r in flows)
             non_blocking_failed = sum(r.status == "failed" and r.non_blocking for r in flows)
+            cap_note = f" capped_at={DAILY_FLOW_MAX}" if len(flow_targets) >= DAILY_FLOW_MAX else ""
             print(
                 f"capital distribution: updated={updated_n} "
                 f"unchanged={unchanged_n} non_blocking_failed={non_blocking_failed} "
-                f"total={len(flows)}"
+                f"total={len(flows)}{cap_note}"
             )
             flow_failed = has_blocking_failure(flows)
             return 1 if flow_failed else 0
@@ -642,9 +644,10 @@ def main(argv: list[str] | None = None) -> int:
         updated_n = sum(r.status == "updated" for r in flows)
         unchanged_n = sum(r.status == "unchanged" for r in flows)
         non_blocking_failed = sum(r.status == "failed" and r.non_blocking for r in flows)
+        cap_note = f" capped_at={DAILY_FLOW_MAX}" if len(flow_targets) >= DAILY_FLOW_MAX else ""
         print(
             f"capital distribution: updated={updated_n} unchanged={unchanged_n} "
-            f"non_blocking_failed={non_blocking_failed} total={len(flows)}"
+            f"non_blocking_failed={non_blocking_failed} total={len(flows)}{cap_note}"
         )
         _report_freshness(snap)
 

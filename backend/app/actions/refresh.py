@@ -1871,6 +1871,7 @@ def _eligible_flow_symbol(raw: str) -> str | None:
     cleaned = raw.strip().upper()
     if (
         not cleaned
+        or cleaned in holdings_free._SKIP_TICKERS
         or cleaned in BASKET_MEMBERS
         or cleaned in longbridge.INDEX_SYMBOL
         or cleaned in longbridge.NO_DAILY
@@ -1880,7 +1881,12 @@ def _eligible_flow_symbol(raw: str) -> str | None:
     else:
         pass
     canon = cleaned.replace(".", "-")
-    if canon in BASKET_MEMBERS or canon in longbridge.INDEX_SYMBOL or canon in longbridge.NO_DAILY:
+    if (
+        canon in holdings_free._SKIP_TICKERS
+        or canon in BASKET_MEMBERS
+        or canon in longbridge.INDEX_SYMBOL
+        or canon in longbridge.NO_DAILY
+    ):
         return None
     else:
         return canon

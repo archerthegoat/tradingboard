@@ -41,7 +41,7 @@
 | `tb snapshot market` | `V2-01` / `TB-P4` | 导出市场客观态度、风险结论、已挂出宏观事件提示与全部读数（零个人现金下限） | **已合入 `main`** |
 | `tb snapshot breadth` | `TB-P1` | 导出 SP500 内部广度（≥95% 门禁 + 幸存者偏差声明）与大小盘等权背离 | **已合入 `main`** |
 | `tb snapshot volatility` | `TB-P1` | 导出 CBOE IV 曲线、信用/流动性与 ETF 盘中大单流向代理 | **已合入 `main`** |
-| `tb snapshot sectors` | `V2-01` | 导出 11 SPDR + 13 科技/AI 细分 + 风格 RS/RRG/资金流代理快照 | **已合入 `main`** |
+| `tb snapshot sectors` | `V2-01` / `TB-S2` | 导出 11 SPDR + 17 核心赛道 + 风格 RS/RRG/资金流代理快照 | **已合入 `main`** |
 | `tb snapshot holdings` | `TB-P1` | 只读导出公开 ETF（如 `ETF_BROAD`）成分权重与 `as_of`，不含任何个人持仓权重 | **已合入 `main`** |
 | `tb momentum scan` | `V2-03`～`TB-P2.5` | 参数化扫描 SP500 + 自建科技篮子强趋势与回调候选（规则 `v4`） | **已合入 `main`** |
 | `tb valuation facts --symbols ... --format json` | `TB-P3a` | 输出观察池客观财务质量、5 年关键倍数历史分位、30/90 天 EPS 修正方向与财报倒计时 | **已合入 `main`** |
@@ -57,7 +57,7 @@
 1. **页 1：`总览（Regime 驾驶舱）`** — 趋势 / 广度 / 波动 / 信用四维灯号（标明当日状态切换与 `as_of`）+ 过硬门槛宏观事件流提示（与 `TB-P4` 事件回测共用同一判定函数）。
 2. **页 2：`市场广度与结构`** — `SPY / QQQ / IWM`、`RSP ÷ SPY`、`QQQ ÷ SPY`、`RUT ÷ NDX` 等权与大小盘背离 + SP500 内部广度（`20EMA / 50MA / 200MA` 占比、52 周新高-新低、进攻/防守比）；强制 **≥95% 成分覆盖率门禁**并在界面与 CLI 显式标注静态成分列表幸存者偏差。
 3. **页 3：`波动、信用与期权 IV 曲线`** — CBOE 官方免费每日 CSV（`VIX9D / VIX / VIX3M / VIX6M / VXN / SKEW` 期限结构倒挂判定与 1Y/5Y 历史分位；SPX GEX 无可靠免费源，诚实暂不强做、仅在 schema 预留可选扩展槽）+ `MOVE` / `HY_OAS` / `HYG ÷ IEF` / `NFCI` / `SOFR` / `DXY` / `USDJPY` / 收益率曲线 / 铜金比 / 原油 / 黄金。
-4. **页 4：`聪明钱与板块轮动`** — CFTC COT 机构持仓分位独立面板（`ES / NQ / 黄金 / 美债 / 美元`）+ 长桥核心指数 ETF 大单资金分布（`SPY / QQQ / IWM / RSP / HYG / TLT`，**强制诚实标注为「盘中大单/主动流向（ETF Block/Active Flow Proxy）」，严禁冒充一级市场官方申赎净流入**）+ 11 SPDR & 13 科技细分 RRG 轮动。
+4. **页 4：`聪明钱与板块轮动`** — CFTC COT 机构持仓分位独立面板（`ES / NQ / 黄金 / 美债 / 美元`）+ 长桥核心指数 ETF 与核心赛道大单资金分布（**强制诚实标注为「盘中大单/主动流向（ETF Block/Active Flow Proxy）」，严禁冒充一级市场官方申赎净流入**）+ 11 SPDR & 17 核心赛道 RRG 轮动。
 5. **页 5：`动量与扫描（Screener）`** — 承接已合入的 `MomentumPage`（`V2-03`～`V2-03h`），纳入 6 页统一导航。
 6. **页 6：`观察池估值研究台（Stateless Valuation Studio）`** — 见 §3.3。
 

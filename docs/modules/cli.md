@@ -11,7 +11,7 @@ CLI 只包装已有页面的读取逻辑，不另算一遍；不输出 1.0 市�
 | 入口 | 说明 |
 | --- | --- |
 | `tb snapshot market [--format json\|md] [--db <path>]` | 市场快照：客观态度、风险结论、三渠道、与上一交易日的变化、同类结论的 21 / 63 日历史前瞻、确定性 `plumbing` 描述性管道摘要（`funding_state` / `SOFR−IORB` / SRF / RRP / 准备金 / `BAA10Y` / `ANFCI` / `NFCILEVERAGE`，`evidence_status: "descriptive_only"`, `predictive_validity: "NO-GO"`）、全部读数、XL 板块条、期货持仓拥挤度（周二持仓/周五发布→周一可用，纯描述） |
-| `tb snapshot sectors [--format json\|md] [--db <path>]` | 板块快照：标准 11 + 13 个科技 / AI 细分 + 风格的相对强弱、趋势、回撤、相对成交量、大单净额、RRG 象限与轨迹 |
+| `tb snapshot sectors [--format json\|md] [--db <path>]` | 板块快照：标准 11 + 17 个核心赛道（含 9 个自建篮子）+ 风格的相对强弱、趋势、回撤、相对成交量、大单净额、RRG 象限与轨迹 |
 | `tb snapshot volatility [--format json\|md] [--db <path>]` | 波动/信用/期权 IV 曲线与管道快照：CBOE 6 条期权 IV 曲线与 1Y/5Y 分位、期限结构倒挂判定、SPX GEX 诚实扩展槽、信用与流动性读数（含 `SOFR`）、核心指数 ETF（`SPY/QQQ/IWM/RSP/HYG/TLT`）盘中大单/主动流向代理，以及 `funding_credit_leverage` 管道上下文摘要（不含重型历史点列） |
 | `tb snapshot breadth [--format json\|md] [--db <path>] [--as-of <YYYY-MM-DD>]` | 市场广度与结构快照：SP500 内部广度（`20EMA/50MA/200MA` 占比、52 周净新高，强制 ≥95% 成分覆盖率门禁与幸存者偏差声明）、`SPY/QQQ/IWM/RSP`、大小盘等权背离与进攻/防守比 |
 | `tb snapshot holdings [--format json\|md] [--db <path>] [--etf <SYM1,SYM2>]` | 公开 ETF 成分权重只读快照导出（带 `as_of`、权重和与 Top-N 部分快照提示，**不含任何个人持仓权重**） |
@@ -96,7 +96,7 @@ CLI 只包装已有页面的读取逻辑，不另算一遍；不输出 1.0 市�
 | `evidence_status` | 固定 `"descriptive_only"`（纯描述性读数，非预测告警） |
 | `flows_connected` | 近 5 个交易日内是否有长桥大单快照 |
 | `summary` | 进攻相对防御、动量相对低波动：`change_1w`、`above_ma50` |
-| `groups` | `xl`（11）、`themes`（13）、`styles`（7）三组：`computed` 与每行 `rel_1d` … `rel_6m`、`trend`、`drawdown`、`rvol_1d` / `rvol_5d`、`large_net` / `large_net_5d`、`flow_date`、`quadrant`、`as_of`、`gap` 以及纯描述性 `stretch`（`ext50_pct` / `ext200_pct` / `sigma_200d` / `rv20_pct` 及各自点时分位与有效观测数、`rv20_rv60_ratio`、`rel63_pct`、`is_custom_basket`、`basket_caveat`） |
+| `groups` | `xl`（11）、`themes`（17）、`styles`（7）三组：`computed` 与每行 `rel_1d` … `rel_6m`、`trend`、`drawdown`、`rvol_1d` / `rvol_5d`、`large_net` / `large_net_5d`、`flow_date`、`quadrant`、`as_of`、`gap` 以及纯描述性 `stretch`（`ext50_pct` / `ext200_pct` / `sigma_200d` / `rv20_pct` 及各自点时分位与有效观测数、`rv20_rv60_ratio`、`rel63_pct`、`is_custom_basket`、`basket_caveat`） |
 | `trails` | RRG 轨迹：周线 8 周、日线 20 日，每点 `date` / `ratio` / `momentum` |
 
 ### `momentum scan` 的参数与 `data`
@@ -105,7 +105,7 @@ CLI 只包装已有页面的读取逻辑，不另算一遍；不输出 1.0 市�
 | --- | --- |
 | `--sector-scope` | 板块范围：`all`（全市场，默认）、`strong_xl`（仅标准 11 强板块 Top K）、`strong_themes`（仅科技/AI 强主题 Top K）、`strong_any`（强行业或强主题） |
 | `--only-pullback` | 只保留满足 Stage-2 缩量回调买点且避开财报黑窗的标的；缺省输出全市场中期波段质量动量总榜并标注 `pullback_ready` |
-| `--sector <代码>` | 只保留 `primary_sector` 或 `theme_tags` 命中该代码的候选（11 个 XL + 13 个科技细分，大小写不敏感）；`coverage` 与 `warnings` 不随筛选变化 |
+| `--sector <代码>` | 只保留 `primary_sector` 或 `theme_tags` 命中该代码的候选（11 个 XL + 14 个非 XL 核心主题，大小写不敏感）；`coverage` 与 `warnings` 不随筛选变化 |
 | `--top <N>` | 最多返回前 N 只，`0` 表示不截断（默认 `20`） |
 | `--streak-top <N>` | 在榜/新进判断门槛 Top N（默认 `20`） |
 | `--as-of <YYYY-MM-DD>` | 截断日：个股、`SPY` 与板块强弱都只用该日及以前的日线；缺省为最新完整交易日 |

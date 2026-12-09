@@ -13,14 +13,18 @@ from app.data import store
 from app.data.fmp import Holding
 from app.domain import baskets as domain_baskets
 from app.domain import edgar_facts as ef
-from app.domain import market
+from app.domain import market, sectors
+from app.domain import share_basis as sb
 from app.domain.bars import Bar
 from app.domain.market import Series
 from app.universe import BASKET_LABELS, BASKET_MEMBERS, SECTOR_GROUPS
 
 WeightingMode = Literal["capped_cw", "equal_weight_fallback"]
 
-MIN_CAPPED_CW_BARS = 22  # >= 1M (21-session) return window
+# Require >= 1 trading year (252 sessions, matching `STRETCH_MIN_PCT_OBS`, covering 6M returns and
+# 30-week weekly RRG) whenever EW history is at least that long, preventing a short Capped-CW tail
+# from blanking 3M/6M returns, weekly RRG, or stretch percentile ranks.
+MIN_CAPPED_CW_BARS = sectors.STRETCH_MIN_PCT_OBS
 BASKET_V2_SOURCE = "basket-v2:capped_cw"
 BASKET_EW_SOURCE = "basket"
 
@@ -33,6 +37,7 @@ class BuiltBasket:
     latest_weights: dict[str, float]
     excluded_symbols: tuple[str, ...]
     has_segment_breaks: bool
+    unverified_after_filing_members: tuple[str, ...] = ()
 
 
 def _closes(bars: list[Bar]) -> Series:
@@ -117,12 +122,23 @@ def build_basket_series(
     max_member_day = max(part[-1].date for part in parts)
 
     mcaps_by_sym: dict[str, dict[str, float]] = {}
+    unverified_members: list[str] = []
     for name in members:
         facts = member_facts.get(name) or ()
-        full_bars = member_bars.get(name, [])
-        if facts and full_bars:
+        trunc_bars = truncated[name]
+        if facts and trunc_bars:
+            latest_bar_day = trunc_bars[-1].date[:10]
+            cutoff_day = as_of[:10] if as_of is not None else latest_bar_day
+            pit_facts = [
+                f for f in facts if f.filed and len(f.filed) >= 10 and f.filed[:10] <= cutoff_day
+            ]
+            pit_basis = sb.infer_share_basis(pit_facts, latest_bar_date=latest_bar_day)
+            if pit_basis.status == "unverified_after_filing":
+                unverified_members.append(name)
+            else:
+                pass
             mcaps_by_sym[name] = domain_baskets.daily_pit_mcap_series(
-                full_bars,
+                trunc_bars,
                 facts,
                 as_of=as_of,
             )
@@ -144,7 +160,7 @@ def build_basket_series(
         min_needed = min(max(2, min_capped_cw_bars), len(ew_series))
         fresh_floor = ew_series[-1][0]
     else:
-        min_needed = 2
+        min_needed = max(2, min_capped_cw_bars)
         fresh_floor = max_member_day
 
     if (
@@ -153,6 +169,7 @@ def build_basket_series(
         and latest_seg[-1].date >= fresh_floor
     ):
         cw_bars = [Bar(pt.date, pt.level, pt.level, pt.level, pt.level, None) for pt in latest_seg]
+        weighted_set = set(dict(latest_seg[-1].weights))
         return BuiltBasket(
             symbol=symbol,
             bars=cw_bars,
@@ -160,6 +177,9 @@ def build_basket_series(
             latest_weights=dict(latest_seg[-1].weights),
             excluded_symbols=latest_seg[-1].excluded_symbols,
             has_segment_breaks=cw.has_segment_breaks,
+            unverified_after_filing_members=tuple(
+                m for m in unverified_members if m in weighted_set
+            ),
         )
     else:
         eq_w = 1.0 / len(members)
@@ -170,6 +190,7 @@ def build_basket_series(
             latest_weights={m: eq_w for m in members},
             excluded_symbols=(),
             has_segment_breaks=cw.has_segment_breaks,
+            unverified_after_filing_members=(),
         )
 
 

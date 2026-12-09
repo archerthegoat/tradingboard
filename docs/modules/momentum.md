@@ -22,17 +22,17 @@
 - 当未指定 `--as-of`（默认查看最新完整交易日）且最新 `SPY` 交易日底池有效对齐率 `< 80%`（例如仅跑完轻量 `make refresh` 尚未补齐 SPX 500 成分股）时，`resolve_aligned_as_of` 自动向前最多回溯 10 个 `SPY` 交易日，取最近达到 `≥ 80%` 对齐的交易日作为统一截断日（同步对齐强板块与动量排名，无跨日前瞻），并在 `warnings` 与页面顶部黄色告警条显式提示运行 `make refresh-spx SOURCE=longbridge`；
 - 若显式传入 `--as-of YYYY-MM-DD`，严格尊重用户指定截断日，绝不静默改日期；当对齐率 `< 80%`（或近 10 日均未达 80%）时，保留当前截断日并在 `warnings` 如实告警覆盖不完整。
 
-### 1. 标准 11 板块与科技细分主题独立强弱排名（高区分度）
+### 1. 标准 11 板块与核心主题独立强弱排名（高区分度）
 
-`XL`（11 大标准行业）与 `THEMES`（13 个科技/AI 细分主题）**各自独立评选强板块，互不混排**：
+`XL`（11 大标准行业）与 `MOMENTUM_THEMES`（14 个非 `XL` 核心主题，显式排除同时出现在 `THEMES` 的 `XLP/XLV/XLU` 防守板块以避免重复计分）**各自独立评选强板块，互不混排**：
 - **入围条件**：`rel_1m >= strong_sector_min_rel_1m`（默认 `0.0` pp），**趋势不为 `下降`**（`trend != "下降"`），且周线 RRG 象限为 `领先` 或 `改善`（若周线历史不足导致 `quadrant is None`，降级要求 `trend == "上升"`）；
 - **Top-K 截断**：在各自组内按 `(-rel_1m, -rel_3m, symbol)` 降序排序，分别只取前 `strong_xl_top_k`（默认 **`3`**）名作为 `strong_xl`、前 `strong_theme_top_k`（默认 **`3`**）名作为 `strong_themes`。
 
 ### 2. 标的池与双标签自动归类
 
-- **扫描底池**：标普 500 成分股（`backend/app/data/spx_members.json`）+ `universe.py` 中 4 个自定义科技篮子（`MEM`、`OPTX`、`SERV`、`AIDC`）的非标普成分股（`build_universe` 去重保序）。
-- **主行业标签（`primary_sector`）**：优先读取静态官方 GICS 11 行业映射表（`backend/app/data/spx_sectors.json`，覆盖全部 500 只标普成分股与 10 只自建篮子非标普成分股，支持 `BRK.B`/`BRK-B` 标准化），缺省时回退 `etf_holdings` 中权重最高的标准 11 行业 `XL*` ETF；仍无映射的记为 `None`（不编造分类，`untagged_count` 显式披露）。
-- **主题标签（`theme_tags`）**：在底层数据结构中独立保留命中的 `THEMES` ETF 持仓与 `BASKET_MEMBERS` 篮子，**不与标准 11 行业混排**。
+- **扫描底池**：标普 500 成分股（`backend/app/data/spx_members.json`）+ `universe.py` 中 9 个自定义主题篮子（`MEM`、`OPTX`、`SERV`、`AIPOWER`、`AIDC`、`CYBERSEC`、`QUANTUM`、`ORBITAL`、`RETAIL`）的非标普成分股（`build_universe` 去重保序）。
+- **主行业标签（`primary_sector`）**：优先读取静态官方 GICS 11 行业映射表（`backend/app/data/spx_sectors.json`，覆盖全部 500 只标普成分股与 32 只自建篮子非标普成分股，支持 `BRK.B`/`BRK-B` 标准化），缺省时回退 `etf_holdings` 中权重最高的标准 11 行业 `XL*` ETF；仍无映射的记为 `None`（不编造分类，`untagged_count` 显式披露）。
+- **主题标签（`theme_tags`）**：在底层数据结构中独立保留命中的 `MOMENTUM_THEMES` ETF 持仓与 `BASKET_MEMBERS` 篮子，**不与标准 11 行业混排**。
 - **独立强归属标记**：`in_strong_xl`（主行业命中 `strong_xl`）、`in_strong_theme`（任一主题命中 `strong_themes`）、`in_strong_sector = in_strong_xl or in_strong_theme`。
 
 ### 3. 中期波段质量动量 v4（核心排名公式）

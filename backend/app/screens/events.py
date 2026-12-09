@@ -20,6 +20,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from app.data import baskets as data_baskets
 from app.data import fred as fred_data
 from app.data import shiller as shiller_data
 from app.data import store
@@ -942,21 +943,11 @@ def load_event_inputs(
         if direct:
             return direct
         elif symbol in BASKET_MEMBERS:
-            parts: list[Series] = []
-            for member in BASKET_MEMBERS[symbol]:
-                member_closes = closes(member)
-                if member_closes:
-                    parts.append(member_closes)
-                else:
-                    pass
-            if len(parts) < 2:
+            synth = data_baskets.basket_bars(conn, symbol)
+            if not synth:
                 return []
             else:
-                return (
-                    market_domain.linked_basket(parts)
-                    if symbol == "MEM"
-                    else market_domain.basket(parts)
-                )
+                return [(b.date, b.close) for b in synth]
         else:
             return []
 

@@ -807,3 +807,230 @@ def test_daily_flow_plan_tiers_canonical_dedup_cap_and_non_blocking_tail(tmp_pat
         assert refresh.has_blocking_failure(res_auth) is True
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# 8. Round-1 cross-family audit regressions
+# ---------------------------------------------------------------------------
+
+
+def test_r1_audit_cover_freshness_as_of_conflict_isolation_and_step_jump():
+    # (H-A1 / S-M1) When Q2 cover-page is dropped (e.g. multi-class) while Q2 diluted exists,
+    # daily_pit_mcap_series MUST use fresher Q2 diluted rather than stale Q1 cover-page.
+    days = ["2026-05-04", "2026-08-10"]
+    bars = _bars(days, [10.0, 20.0])
+    facts = [
+        _fact(
+            "STOCK_SYN",
+            ef.COVER_PAGE_SHARES_CONCEPT,
+            value=100_000_000.0,
+            end_date="2026-04-25",
+            filed="2026-05-01",
+            taxonomy="dei",
+            accn="accn-q1",
+        ),
+        _fact(
+            "STOCK_SYN",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            value=98_000_000.0,
+            start_date="2026-01-01",
+            end_date="2026-03-31",
+            filed="2026-05-01",
+            accn="accn-q1",
+        ),
+        # Q2 diluted filed 2026-08-05 (no Q2 cover row in DB after parser drop):
+        _fact(
+            "STOCK_SYN",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            value=140_000_000.0,
+            start_date="2026-04-01",
+            end_date="2026-06-30",
+            filed="2026-08-05",
+            accn="accn-q2",
+        ),
+    ]
+    mcaps = domain_baskets.daily_pit_mcap_series(bars, facts)
+    assert mcaps["2026-05-04"] == pytest.approx(10.0 * 100_000_000.0)
+    assert mcaps["2026-08-10"] == pytest.approx(20.0 * 140_000_000.0)
+
+    # (H-A2) Post-as_of restatement conflict MUST NOT wipe out historical as_of slice!
+    hist_days = ["2026-02-20", "2026-03-01", "2026-09-01"]
+    hist_bars = _bars(hist_days, [50.0, 52.0, 55.0])
+    clean_facts = [
+        _fact(
+            "STOCK_SYN",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            value=100_000_000.0,
+            start_date="2025-10-01",
+            end_date="2025-12-31",
+            filed="2026-02-15",
+            accn="accn-fy25",
+        ),
+    ]
+    # Add an un-snappable 1000x unit-typo restatement conflict filed AFTER as_of="2026-03-01".
+    with_future_conflict = [
+        *clean_facts,
+        _fact(
+            "STOCK_SYN",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            value=100_000_000_000.0,
+            start_date="2025-10-01",
+            end_date="2025-12-31",
+            filed="2026-08-15",
+            accn="accn-bad-q2",
+        ),
+    ]
+    cut_clean = domain_baskets.daily_pit_mcap_series(hist_bars, clean_facts, as_of="2026-03-01")
+    cut_future = domain_baskets.daily_pit_mcap_series(
+        hist_bars, with_future_conflict, as_of="2026-03-01"
+    )
+    assert cut_future == cut_clean
+    assert cut_future["2026-03-01"] == pytest.approx(52.0 * 100_000_000.0)
+    # Whereas live (after 2026-08-15) sees the unresolved conflict and fails closed.
+    assert domain_baskets.daily_pit_mcap_series(hist_bars, with_future_conflict) == {}
+
+    # (S-A2) Unexplained consecutive-quarter classic 2:1 step jump blocks pre-jump observations.
+    jump_days = ["2026-05-05", "2026-08-10"]
+    jump_bars = _bars(jump_days, [40.0, 42.0])
+    jump_facts = [
+        _fact(
+            "STOCK_JUMP",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            value=100_000_000.0,
+            start_date="2026-01-01",
+            end_date="2026-03-31",
+            filed="2026-05-01",
+            accn="j-q1",
+        ),
+        _fact(
+            "STOCK_JUMP",
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            value=200_000_000.0,
+            start_date="2026-04-01",
+            end_date="2026-06-30",
+            filed="2026-08-01",
+            accn="j-q2",
+        ),
+    ]
+    jump_mcaps = domain_baskets.daily_pit_mcap_series(jump_bars, jump_facts)
+    assert "2026-05-05" not in jump_mcaps
+    assert jump_mcaps["2026-08-10"] == pytest.approx(42.0 * 200_000_000.0)
+
+
+def test_r1_audit_long_ew_short_cw_stays_ew_drawer_ignores_stale_cw_and_spx_purity(
+    tmp_path, monkeypatch
+):
+    # (S-A1) 300-bar EW basket where CW facts only cover final 60 bars (< MIN_CAPPED_CW_BARS=252)
+    # MUST stay on 300-bar equal_weight_fallback instead of truncating to 60 bars.
+    long_days = _trading_days(300, start="2025-09-01")
+    bars_long = {
+        "SYN_A": _bars(long_days, [100.0 + 0.1 * i for i in range(300)]),
+        "SYN_B": _bars(long_days, [50.0 + 0.05 * i for i in range(300)]),
+        "SYN_C": _bars(long_days, [25.0 + 0.02 * i for i in range(300)]),
+    }
+    late_facts = {
+        sym: [
+            _fact(
+                sym,
+                ef.COVER_PAGE_SHARES_CONCEPT,
+                value=100_000_000.0,
+                end_date=long_days[-61],
+                filed=long_days[-60],
+                taxonomy="dei",
+                accn=f"late-{sym}",
+            )
+        ]
+        for sym in bars_long
+    }
+    res_short_tail = data_baskets.build_basket_series(
+        "SYN_LONG", ("SYN_A", "SYN_B", "SYN_C"), bars_long, late_facts
+    )
+    assert res_short_tail.weighting_mode == "equal_weight_fallback"
+    assert len(res_short_tail.bars) == 300
+
+    # (S-A2) Full-span Capped-CW exposes `unverified_after_filing_members`.
+    full_facts = {
+        sym: [
+            _fact(
+                sym,
+                ef.COVER_PAGE_SHARES_CONCEPT,
+                value=(idx + 1) * 100_000_000.0,
+                end_date=long_days[0],
+                filed=long_days[0],
+                taxonomy="dei",
+                accn=f"f0-{sym}",
+            ),
+            _fact(
+                sym,
+                ef.COVER_PAGE_SHARES_CONCEPT,
+                value=(idx + 1) * 100_000_000.0,
+                end_date=long_days[150],
+                filed=long_days[150],
+                taxonomy="dei",
+                accn=f"f1-{sym}",
+            ),
+            _fact(
+                sym,
+                "WeightedAverageNumberOfDilutedSharesOutstanding",
+                value=(idx + 1) * 100_000_000.0,
+                start_date=(date.fromisoformat(long_days[150]) - timedelta(days=90)).isoformat(),
+                end_date=long_days[150],
+                filed=long_days[150],
+                accn=f"f1-{sym}",
+            ),
+        ]
+        for idx, sym in enumerate(bars_long)
+    }
+    res_full = data_baskets.build_basket_series(
+        "SYN_LONG", ("SYN_A", "SYN_B", "SYN_C"), bars_long, full_facts
+    )
+    assert res_full.weighting_mode == "capped_cw"
+    assert len(res_full.bars) == 300
+    assert set(res_full.unverified_after_filing_members) == {"SYN_A", "SYN_B", "SYN_C"}
+
+    # (S-M3) Drawer ignores stale stored Capped-CW holdings when live basket is EW fallback!
+    db_path = tmp_path / "stale-drawer.sqlite"
+    monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
+    short_days = _trading_days(10, start="2026-11-01")
+    conn = connect(db_path)
+    try:
+        store.upsert_instrument(conn, "SPY", "etf", "SPY")
+        store.upsert_bars(conn, "SPY", _bars(short_days, [100.0] * 10), "syn", "t")
+        for idx, sym in enumerate(BASKET_MEMBERS["RETAIL"]):
+            store.upsert_instrument(conn, sym, "stock", f"Retail {idx}")
+            store.upsert_bars(conn, sym, _bars(short_days, [100.0 + idx] * 10), "syn", "t")
+        # Deliberately seed skewed stale Capped-CW holdings into etf_holdings with zero EDGAR facts.
+        stale_holdings = [
+            Holding(sym, f"Retail {idx}", 28.0 if idx == 0 else 10.2857, short_days[-1])
+            for idx, sym in enumerate(BASKET_MEMBERS["RETAIL"])
+        ]
+        store.replace_holdings(conn, "RETAIL", stale_holdings, "t")
+        conn.commit()
+    finally:
+        conn.close()
+
+    memo.clear()
+    app.dependency_overrides[get_now] = lambda: NOW
+    try:
+        with TestClient(app) as client:
+            resp = client.get("/api/screens/sector", params={"symbol": "RETAIL"})
+            assert resp.status_code == 200
+            weights = [h["weight"] for h in resp.json()["holdings"]]
+            assert all(w == pytest.approx(100.0 / len(BASKET_MEMBERS["RETAIL"])) for w in weights)
+    finally:
+        app.dependency_overrides.clear()
+
+    # (S-A3) Non-SPX legacy & new basket members remain in spx_sectors.json for momentum
+    # while being strictly excluded from events._spx_sector_members_map().
+    spx_sectors = json.loads((DATA_DIR / "spx_sectors.json").read_text(encoding="utf-8"))
+    events_xl_members = {
+        sym for members in events_screen._spx_sector_members_map().values() for sym in members
+    }
+    for non_spx in ("OKLO", "SKHY", "CRWV", "NBIS", "IONQ", "RKLB", "ZS"):
+        assert non_spx in spx_sectors
+        assert non_spx not in events_xl_members
+
+    # (S-N3) Cash placeholder tokens like USD/CASH are never eligible for Longbridge flows.
+    assert refresh._eligible_flow_symbol("USD") is None
+    assert refresh._eligible_flow_symbol("CASH") is None
+    assert refresh._eligible_flow_symbol("BRK.B") == "BRK-B"

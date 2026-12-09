@@ -290,7 +290,7 @@ function MarketSubTabBar({
         {activeTab === 'overview' && '大盘风险裁决 · 核心锚点 · 板块轮动精华'}
         {activeTab === 'breadth' && 'SP500 ≥95% 内部广度门禁与大小盘背离'}
         {activeTab === 'volatility' && 'CBOE 6 期限 IV 曲线 · 信用与资金管道'}
-        {activeTab === 'sectors' && '标准 11 / 13 科技细分 RRG · 伸展分位 · COT 与大单代理'}
+        {activeTab === 'sectors' && '标准 11 / 17 核心赛道 RRG · 伸展分位 · COT 与大单代理'}
       </span>
     </div>
   )
