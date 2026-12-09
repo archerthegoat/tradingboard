@@ -376,7 +376,7 @@ function renderAt(path: string) {
 const order = () =>
   within(screen.getByRole('region', { name: '强弱排名' }))
     .getAllByRole('row')
-    .map((r) => r.querySelector('td span.font-medium')?.textContent)
+    .map((r) => r.getAttribute('data-symbol'))
     .filter(Boolean)
 
 test('ranking sorts within the selected tab, enforces exact th==td column parity (A5), and links hover with RRG (A4)', async () => {
@@ -664,12 +664,28 @@ test('TB-S4: defaults to 核心赛道, filters ranking/RRG/stretch by cluster pi
   expect(screen.getByLabelText('大盘回调窗口状态')).toHaveTextContent('-5.20% / +2.80%')
 
   // Default sort is Capped-CW (rel_1w desc): AIDC (6.1) > SMH (4.2) > CYBERSEC (2.0)
+  // Custom baskets render compact Chinese short names with canonical tooltips; real ETFs keep tickers.
   expect(order()).toEqual(['AIDC', 'SMH', 'CYBERSEC'])
-  const aidcRow = within(ranking).getByRole('row', { name: /AIDC/ })
+  const aidcRow = within(ranking).getByRole('row', { name: /AI云/ })
+  expect(within(aidcRow).getByTitle('AIDC · NeoCloud（自建篮子）')).toBeInTheDocument()
   expect(within(aidcRow).getByLabelText('局部情绪警报')).toHaveTextContent('🔥情绪')
   expect(aidcRow).toHaveTextContent('3/6')
-  const cyberRow = within(ranking).getByRole('row', { name: /CYBERSEC/ })
+  const cyberRow = within(ranking).getByRole('row', { name: /网安/ })
+  expect(within(cyberRow).getByTitle('CYBERSEC · 网络安全（自建篮子）')).toBeInTheDocument()
   expect(cyberRow).toHaveTextContent('EW')
+
+  // RRG defaults to balanced (asinh) scale with basket short labels and toggles cleanly to linear
+  const initialChart = screen.getByRole('img', { name: 'RRG 轮动图' })
+  expect(initialChart).toHaveAttribute('data-scale', 'balanced')
+  expect(within(initialChart).getByText('网安')).toBeInTheDocument()
+  expect(within(initialChart).getByText('SMH')).toBeInTheDocument()
+  const scaleGroup = screen.getByRole('group', { name: 'RRG坐标' })
+  expect(within(scaleGroup).getByRole('button', { name: '均衡' })).toHaveAttribute('aria-pressed', 'true')
+  await userEvent.click(within(scaleGroup).getByRole('button', { name: '线性' }))
+  expect(initialChart).toHaveAttribute('data-scale', 'linear')
+  expect(screen.getByText(/线性坐标/)).toBeInTheDocument()
+  await userEvent.click(within(scaleGroup).getByRole('button', { name: '均衡' }))
+  expect(initialChart).toHaveAttribute('data-scale', 'balanced')
 
   // Switch rank mode to Median (median_1w desc): CYBERSEC (6.8) > SMH (5.5) > AIDC (1.2)
   const rankModeGroup = within(ranking).getByRole('group', { name: '排序口径' })
