@@ -55,7 +55,25 @@
 | `GET /api/screens/sectors` | 排名表（每行附纯描述性 `stretch` 伸展与波动分位卡字段）、顶层 `evidence_status: "descriptive_only"` / `stretch_version` / `stretch_min_obs`、RRG 坐标与轨迹、顶部摘要（复用 Memo v2 读缓存，零新增 DB 表） |
 | `GET /api/screens/sector?symbol=` | 抽屉：ETF 图表数据、比值序列、持仓及其指标 |
 
-所需数据表（`daily_bars`、`etf_holdings`、`flow_snapshots`）见 [data](data.md)。指标全部现算，代码在 `domain/sectors.py` 和 `domain/rrg.py`。
+所需数据表（`daily_bars`、`etf_holdings`、`flow_snapshots`）见 [data](data.md)。指标全部现算，代码在 `domain/sectors.py`、`domain/rrg.py`，以及 v3.1 新增纯域模块 `domain/constituent_tier.py`、`domain/baskets.py`、`domain/resilience.py`。
+
+## v3.1 纯函数领域底座（`TB-S1` 已落盘，`TB-S2/S3/S4` 接入接口与前端）
+
+1. **双轴动态机构分层（`domain/constituent_tier.py`，`tier-v1`）**：
+   - 全部锚定官方门槛与点时 SPX 横截面分位（`>= 90%` 覆盖门禁，R-7 线性插值，显式披露静态名单幸存者偏差；日线强制 `max_bar_lag_days = 5` 新鲜度门禁并按日去重，拦截停牌/退市过期行情），每月首个交易日重算，零固定美元硬阈值：
+     - **规模轴 `Scale`**（`MCap20d` 近 20 日均市值，拆股对齐 `share_basis`，ADR 换股比折算）：`M_in = max($22.7B, SPX_P25)`、`L_in = max(SPX_P75, M_in)`，单调降级滞回 `L_out = max(0.8 * L_in, M_in)`、`M_out = 0.8 * M_in`（允许单步 `L → S`）；微盘 `u`（`< $5.8B`）作为 `S` 内无状态子标不参与滞回。
+     - **基本面脆弱 `FundWeak`**（严格 `filed <= as_of`）：非金融股采用严格 Kleene 三值逻辑评估 `[(NI_TTM <= 0 OR OpInc_TTM <= 0) AND FCF_TTM <= 0] OR (Rev_TTM <= 0.02 * MCap20d)`；金融股（SIC `6000–6799`）走 `financial_ni` 分支 `(NI_TTM <= 0) OR (Rev_TTM <= 0.02 * MCap20d)`（银行缺 `Revenues` 时按 `NI_TTM` 单独判定；REIT 6798 附加 `reit_ni_caveat`）；`20-F` 滞后标 `foreign_lag`（18 个月内有效）；缺财报标 `unknown` 并回退纯市场判定 `Spec_mkt = HighVol AND (Turnover20 >= SPX_P90)`（`confidence = "low"`，且仅作低置信度兜底并强制附 `data_lag_or_unknown` 标识）。
+     - **相对高波动 `HighVol`**：`Vol63 >= SPX_P90` 触发，回落至 `< SPX_P75` 解除。
+     - **顺序判定**：① `speculative`（`FundWeak AND HighVol`）→ ② `leader`（`Scale == L AND NOT FundWeak`，绝不因 `HighVol` 降级）→ ③ `core_mid`（其余）。
+     - **中性「中军」资金锚（`is_theme_anchor`）**：主题内 `ADV20 >= $100M` 且有效市值标的按 `rank_mcap + rank_adv` 取前 `1–2`（`N <= 4` 取 1，否则取 2），不排除 `speculative` 以保留前沿主题资金锚可见性。
+2. **主题强度双线与反扭曲诊断（`domain/baskets.py`，`basket-v2`）**：
+   - **`Capped-CW`（截尾市值加权）**：每日按前一日点时市值 `MCap_i(t-1)` 计算权重，上限 `c = min(1.0, max(0.20, 2.0 / n_valid))` 经精确水填充求解，强制 `>= 70%` 成分计数覆盖门禁（`n_valid / n_listed >= 0.70` 且 `n_valid >= 2`，分母计入截至 `t-1` 已上市的全部配置成员，避免个股缺日线/停牌绕过覆盖门禁；不足则断开分段重置 `segment_id`，严禁静默插补或中途切回等权）。
+   - **`Median`（典型个股中位数）**：按 `1D/1W/1M/3M/6M` 窗口起止累计收益取横截面中位数（严禁连乘日度中位数）。
+   - **反扭曲诊断与板块广度**：`skew_gap_1w/1m`（`ew_mean - ew_median`）、有界正向贡献占比 `hype_share_1w = Σ_{spec} max(r_i, 0) / Σ_{all} max(r_i, 0)` ∈ `[0, 1]`（防零分母爆炸，同时保留 `hype_share_signed_1w` 诊断），叠加严格剔除当周的近 52 周历史周收益波动率显著性门禁（`ew_mean_1w >= 1.0 * σ_w`，`>= 40` 周样本，防当周暴涨自通胀分母）后方点亮 `is_local_hype`；另附 `spec_spread_1w` 及有界预热 `EMA20`/`SMA50` 板块内部广度。
+3. **Beta 无关大盘回调抗跌与反弹修复（`domain/resilience.py`，`resilience-v1`）**：
+   - **统一 SPX 回调窗口**：因果状态机识别近 63 交易日峰谷并满足 `D_m <= -2.0 * ATR%_SPX(T_H)` 时激活；激活后冻结 `T_H` 直至 `SPX >= SPX[T_H]` 或满 `126` 交易日（消除跨 63 日滚动峰漂移）；`phase == "rebound"` 为非锁存状态，当且仅当 `t > T_L` 且 `U_m >= 1.0 * ATR%_SPX(T_H)` 时生效，若 SPX 回落至距 `T_L` 不足 `1.0 * ATR%` 则自动退回 `"drawdown"` 并置 `rr = None`（永久阻断微弱反弹 `RR` 分母爆炸）。
+   - **透明三指标与状态防呆**：`d_atr = ln(C_i[t]/C_i[T_H]) / ATR%_i(T_H)`（冻结 `ATR20(T_H)`，201 日有界预热）、`s50 = (C_i[t] - SMA50_i[t]) / ATR20_i(T_H)` + 显式 `ema20_state/sma50_state`（`never_broke | reclaimed | below`）与收复日、`rr = (U_i / |D_i|) / (U_m / |D_m|)`（仅在 `normal` 组且 `D_i <= -1 ATR` 时计算，`β` 精确约消为 `1.00`）；`held_plus / held` 同时校验当前站位与全窗口 `[T_H, t]` 路径回撤（`pre_trough_mdd_atr > -2.0` 且 `post_trough_mdd_atr > -2.0`），谷底后补跌或盘中破位 `-2 ATR` 者一律降级为 `broke_after_trough`；`event_gap_flag` 覆盖窗口内财报日与 `max(|O/C_prev-1|, |C/C_prev-1|) >= 15%` 跳空。
+   - 离线两项实证核验结论详见 [sectors-v2-calibration.md](../research/sectors-v2-calibration.md)。
 
 ## 完成标准
 

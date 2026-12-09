@@ -213,6 +213,14 @@ SCREENER_PIT_CONCEPTS: frozenset[str] = frozenset(
     }
 )
 
+# Exact subset read by `domain.constituent_tier` (`tier-v1`: screener PIT + OperatingIncomeLoss).
+TIER_PIT_CONCEPTS: frozenset[str] = frozenset(
+    {
+        *SCREENER_PIT_CONCEPTS,
+        *OPERATING_INCOME_CONCEPTS,
+    }
+)
+
 # Exact subset of concepts read by `domain.sector_fundamentals` (income + balance + share basis).
 SECTOR_FUNDAMENTAL_CONCEPTS: frozenset[str] = frozenset(
     {
@@ -1202,6 +1210,7 @@ def facts_to_valuation_from_resolved(
                     "reportedCurrency": "USD",
                     "revenue": r_pt.value if r_pt is not None else None,
                     "grossProfit": gross_profit,
+                    "operatingIncome": op_pt.value if op_pt is not None else None,
                     "ebitda": ebitda,
                     "netIncome": n_pt.value if n_pt is not None else None,
                     "epsDiluted": eps_val,
