@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  Archive,
   ArrowRight,
   CheckCircle2,
   EyeOff,
@@ -39,6 +40,7 @@ import { useSearchFocusTarget } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
 import { ActiveRadarPanel } from './ActiveRadarPanel'
 import { AgentInboxPanel } from './AgentInboxPanel'
+import { DualStageComparisonCard } from './DualStageComparisonCard'
 import { EventDefinitionForm } from './EventDefinitionForm'
 import { EventScorecard } from './EventScorecard'
 import { EventTimelineChart } from './EventTimelineChart'
@@ -58,17 +60,21 @@ import {
   normalizeEventCategory,
   parseEventDefinition,
   parseEventReport,
+  parseValidationV2Report,
   PROTOCOL_V2_FDR_ALPHA,
   PROTOCOL_V2_FINAL_OOS_START,
+  PROTOCOL_V2_MAX_OOS_PEEKS,
   PROTOCOL_V2_MIN_DEV_EPISODES,
   PROTOCOL_V2_MIN_SAME_SIGN_PCT,
   summarizeCondition,
   TRIAL_VERDICT_META,
   type TrialVerdict,
 } from './eventsHelpers'
+import { PromotionReviewPanel } from './PromotionReviewPanel'
 
-type HubView = 'radar' | 'inbox'
-type StatusFilter = 'all' | 'draft' | 'backtested' | 'published'
+type HubView = 'radar' | 'review' | 'lab'
+type ReviewSubTab = 'dossier' | 'inbox'
+type StatusFilter = 'all' | 'published' | 'waiting_oos' | 'backtested' | 'draft'
 type CategoryFilter = 'all' | EventCategory
 type WorkspaceTab = 'scorecard' | 'trials' | 'definition' | 'versions'
 
@@ -192,12 +198,24 @@ export function EventsPage() {
     let draft = 0
     let backtested = 0
     let published = 0
+    let waitingOos = 0
+    let readyPromote = 0
     for (const g of groups) {
+      const rec = g.publishedVersion ?? g.latest
       if (g.publishedVersion) published += 1
       if (g.latest.status === 'draft') draft += 1
       if (g.latest.status === 'backtested') backtested += 1
+      if (
+        rec.oos_snapshot != null &&
+        rec.oos_snapshot.verdict === 'insufficient_oos' &&
+        rec.live_fdr_passed === true &&
+        rec.promotable_trial_id == null
+      ) {
+        waitingOos += 1
+      }
+      if (rec.promote_eligible) readyPromote += 1
     }
-    return { all: groups.length, draft, backtested, published }
+    return { all: groups.length, draft, backtested, published, waitingOos, readyPromote }
   }, [groups])
 
   const categoryCounts = useMemo(() => {
@@ -223,6 +241,17 @@ export function EventsPage() {
       if (statusFilter === 'published' && !g.publishedVersion) return false
       if (statusFilter === 'draft' && g.latest.status !== 'draft') return false
       if (statusFilter === 'backtested' && g.latest.status !== 'backtested') return false
+      if (
+        statusFilter === 'waiting_oos' &&
+        !(
+          displayRec.oos_snapshot != null &&
+          displayRec.oos_snapshot.verdict === 'insufficient_oos' &&
+          displayRec.live_fdr_passed === true &&
+          displayRec.promotable_trial_id == null
+        )
+      ) {
+        return false
+      }
       if (categoryFilter !== 'all' && readEventCategory(displayRec) !== categoryFilter) return false
       if (q && !g.key.toLowerCase().includes(q) && !g.name.toLowerCase().includes(q)) return false
       return true
@@ -231,18 +260,32 @@ export function EventsPage() {
 
   const urlKey = searchParams.get('key')
   const urlViewRaw = searchParams.get('view')
+  const urlSubRaw = searchParams.get('sub')
   const urlVersionRaw = searchParams.get('v')
   const urlVersion = urlVersionRaw != null && /^\d+$/.test(urlVersionRaw) ? Number(urlVersionRaw) : null
   const urlTabRaw = searchParams.get('tab')
 
   const activeView: HubView =
-    urlViewRaw === 'inbox'
-      ? 'inbox'
-      : urlViewRaw === 'radar' || urlKey
-        ? 'radar'
+    urlViewRaw === 'review' || urlViewRaw === 'inbox'
+      ? 'review'
+      : urlViewRaw === 'lab'
+        ? 'lab'
+        : urlViewRaw === 'radar'
+          ? 'radar'
+          : urlKey || urlTabRaw
+            ? 'lab'
+            : groups.length === 0 && allTrials.length > 0
+              ? 'review'
+              : 'radar'
+
+  const activeReviewSub: ReviewSubTab =
+    urlSubRaw === 'dossier'
+      ? 'dossier'
+      : urlSubRaw === 'inbox' || urlViewRaw === 'inbox'
+        ? 'inbox'
         : groups.length === 0 && allTrials.length > 0
           ? 'inbox'
-          : 'radar'
+          : 'dossier'
 
   const activeTab: WorkspaceTab =
     urlTabRaw === 'definition' ||
@@ -272,12 +315,16 @@ export function EventsPage() {
 
   const timelineQuery = useQuery({
     ...eventTimelineQuery(selectedEvent?.id ?? 0),
-    enabled: activeView === 'radar' && activeTab === 'scorecard' && selectedEvent != null,
+    enabled: activeView === 'lab' && activeTab === 'scorecard' && selectedEvent != null,
   })
 
   const selectedReport = useMemo(
     () => (selectedEvent ? parseEventReport(selectedEvent.report) : null),
     [selectedEvent],
+  )
+  const selectedV2 = useMemo(
+    () => parseValidationV2Report(selectedEvent?.latest_trial?.report) ?? selectedReport?.protocol_v2 ?? null,
+    [selectedEvent?.latest_trial?.report, selectedReport?.protocol_v2],
   )
   const selectedDefinition = useMemo(
     () => (selectedEvent ? parseEventDefinition(selectedEvent.definition, selectedEvent.key) : null),
@@ -293,16 +340,31 @@ export function EventsPage() {
     [events, latestVersionByKey, selectedEvent, trialsQuery.data?.chain_valid],
   )
 
-  const setHubView = (view: HubView) => {
+  const setHubView = (view: HubView, sub?: ReviewSubTab) => {
     setFeedback(null)
-    const next = new URLSearchParams(searchParams)
-    if (view === 'inbox') {
-      next.set('view', 'inbox')
-    } else if (groups.length === 0 && allTrials.length > 0 && !urlKey) {
-      next.set('view', 'radar')
+    const next = new URLSearchParams()
+    if (view === 'radar') {
+      if (groups.length === 0 && allTrials.length > 0) {
+        next.set('view', 'radar')
+      }
+    } else if (view === 'review') {
+      next.set('view', 'review')
+      if (sub) next.set('sub', sub)
     } else {
-      next.delete('view')
+      next.set('view', 'lab')
+      if (selectedGroup) next.set('key', selectedGroup.key)
+      if (urlTabRaw) next.set('tab', urlTabRaw)
     }
+    setSearchParams(next)
+  }
+
+  const openReviewTarget = (key?: string, sub: ReviewSubTab = 'dossier') => {
+    setCreating(false)
+    setFeedback(null)
+    const next = new URLSearchParams()
+    next.set('view', 'review')
+    next.set('sub', sub)
+    if (key) next.set('key', key)
     setSearchParams(next)
   }
 
@@ -322,6 +384,7 @@ export function EventsPage() {
     setFormServerError(null)
     const next = new URLSearchParams(searchParams)
     next.delete('view')
+    next.delete('sub')
     if (selectedGroup && !next.get('key')) next.set('key', selectedGroup.key)
     next.set('tab', tab)
     setSearchParams(next)
@@ -369,9 +432,13 @@ export function EventsPage() {
     : ''
   const familyLocked = Boolean(selectedEvent?.hypothesis_family)
 
-  const handleRunTrial = async (mode: 'explore' | 'promote_check') => {
-    if (!selectedEvent) return
-    const fam = activeFamily.trim()
+  const executeTrialForEvent = async (
+    targetEvent: EventRecordModel,
+    family: string,
+    mode: 'explore' | 'promote_check',
+    stayInReview = false,
+  ) => {
+    const fam = family.trim()
     if (!fam) {
       setFeedback({ kind: 'error', text: '请先填写假设族（hypothesis_family）名称。' })
       return
@@ -379,32 +446,40 @@ export function EventsPage() {
     setFeedback(null)
     try {
       const res = await trialMutation.mutateAsync({
-        event_id: selectedEvent.id,
+        event_id: targetEvent.id,
         hypothesis_family: fam,
         mode,
         actor: 'human',
       })
-      const next = new URLSearchParams(searchParams)
-      next.delete('view')
-      next.set('key', selectedEvent.key)
-      next.set('v', String(selectedEvent.version))
-      next.set('tab', 'scorecard')
-      setSearchParams(next)
+      if (!stayInReview) {
+        const next = new URLSearchParams(searchParams)
+        next.delete('view')
+        next.delete('sub')
+        next.set('key', targetEvent.key)
+        next.set('v', String(targetEvent.version))
+        next.set('tab', 'scorecard')
+        setSearchParams(next)
+      }
       const v = res.trial.verdict
       if (v === 'promotable') {
         setFeedback({
           kind: 'success',
-          text: `晋升检验通过（Trial #${res.trial.id} · promotable）：${selectedEvent.key} v${selectedEvent.version} 已解锁「挂到总览」与完整 OOS 标点图。`,
+          text: `晋升检验通过（Trial #${res.trial.id} · promotable）：${targetEvent.key} v${targetEvent.version} 已解锁「挂到总览」与完整 OOS 标点图。`,
         })
       } else if (v === 'pass_dev') {
         setFeedback({
           kind: 'success',
-          text: `探索试验通过 Dev（Trial #${res.trial.id} · pass_dev，p=${res.trial.p_value?.toFixed(4) ?? '—'}），可点击「晋升检验」验证两级 FDR 与封存 OOS。`,
+          text: `探索试验通过 Dev（Trial #${res.trial.id} · pass_dev，p=${res.trial.p_value?.toFixed(4) ?? '—'}），可审核双阶段表现后点击「晋升检验」验证两级 FDR 与封存 OOS。`,
+        })
+      } else if (v === 'insufficient_oos') {
+        setFeedback({
+          kind: 'success',
+          text: `晋升检验已入账（Trial #${res.trial.id} · insufficient_oos）：Dev 与 FDR 均通过，封存 OOS 轮次尚不足 2 轮，已冻结快照并归入「待 OOS 样本」。`,
         })
       } else {
         setFeedback({
           kind: 'error',
-          text: `试验已入账（Trial #${res.trial.id} · ${v}），当前禁止挂出，请查看 Protocol v2 记分卡与试验账本。`,
+          text: `试验已入账（Trial #${res.trial.id} · ${v}），当前禁止挂出，请查看双阶段对照与 Protocol v2 记分卡。`,
         })
       }
     } catch (err) {
@@ -413,6 +488,11 @@ export function EventsPage() {
         text: err instanceof Error ? err.message : '运行 Protocol v2 试验失败',
       })
     }
+  }
+
+  const handleRunTrial = async (mode: 'explore' | 'promote_check') => {
+    if (!selectedEvent) return
+    await executeTrialForEvent(selectedEvent, activeFamily, mode, false)
   }
 
   const handleRunBacktest = async () => {
@@ -454,11 +534,10 @@ export function EventsPage() {
     }
   }
 
-  const handleUnpublish = async () => {
-    if (!selectedEvent) return
+  const handleUnpublishTarget = async (target: EventRecordModel) => {
     setFeedback(null)
     try {
-      const updated = await unpublishMutation.mutateAsync(selectedEvent.id)
+      const updated = await unpublishMutation.mutateAsync(target.id)
       setFeedback({
         kind: 'success',
         text: `已从总览撤下 ${updated.key} v${updated.version}（历史版本与回测报告已保留）。`,
@@ -471,25 +550,49 @@ export function EventsPage() {
     }
   }
 
+  const handleUnpublish = async () => {
+    if (!selectedEvent) return
+    await handleUnpublishTarget(selectedEvent)
+  }
+
   if (query.isPending) return <PageSkeleton />
   if (query.isError) return <p className="p-6 text-sm text-red-600">{query.error.message}</p>
 
+  const reviewBadgeCount =
+    statusCounts.readyPromote + statusCounts.waitingOos + pendingPromotableCount
+
   const viewOptions: ReadonlyArray<{ value: HubView; label: string }> = [
-    { value: 'radar', label: `生效雷达与详情 (${publishedGroups.length})` },
+    { value: 'radar', label: `实战雷达 (${publishedGroups.length})` },
+    {
+      value: 'review',
+      label:
+        reviewBadgeCount > 0
+          ? `晋升审核 · ${reviewBadgeCount}`
+          : `晋升审核 (${inboxFamilyCount})`,
+    },
+    { value: 'lab', label: `研究实验室 (${groups.length})` },
+  ]
+
+  const reviewSubOptions: ReadonlyArray<{ value: ReviewSubTab; label: string }> = [
+    {
+      value: 'dossier',
+      label: `候选晋升档案 (${groups.length})`,
+    },
     {
       value: 'inbox',
       label:
         pendingPromotableCount > 0
-          ? `Agent 挖掘收件箱 · ${pendingPromotableCount} 待审`
-          : `Agent 挖掘收件箱 (${inboxFamilyCount})`,
+          ? `Agent 挖掘流水 · ${pendingPromotableCount} 待挂出`
+          : `Agent 挖掘流水 (${inboxFamilyCount} 族)`,
     },
   ]
 
   const filterOptions: ReadonlyArray<{ value: StatusFilter; label: string }> = [
     { value: 'all', label: `全部 ${statusCounts.all}` },
-    { value: 'draft', label: `草稿 ${statusCounts.draft}` },
-    { value: 'backtested', label: `已回测 ${statusCounts.backtested}` },
     { value: 'published', label: `已挂出 ${statusCounts.published}` },
+    { value: 'waiting_oos', label: `待OOS ${statusCounts.waitingOos}` },
+    { value: 'backtested', label: `已回测 ${statusCounts.backtested}` },
+    { value: 'draft', label: `草稿 ${statusCounts.draft}` },
   ]
 
   const tabOptions: ReadonlyArray<{ value: WorkspaceTab; label: string }> = [
@@ -511,39 +614,43 @@ export function EventsPage() {
         {/* Top Hub Header Bar */}
         <section
           aria-label="事件实验室概览"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3.5 py-2"
+          className="flex flex-col gap-1.5 rounded-lg border bg-background px-3.5 py-2"
         >
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-              <FlaskConical className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-              <span>事件研究</span>
-            </h1>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              规则 {query.data.events_version} · {seriesCount} 条序列 / {stateCount} 个状态
-            </span>
-            <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[11px] text-muted-foreground tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h1 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                <FlaskConical className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                <span>事件研究</span>
+              </h1>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                规则 {query.data.events_version} · {seriesCount} 条序列 / {stateCount} 个状态
+              </span>
+              <MethodNote label="口径" title="Protocol v2 量化检验与防篡改挂出铁律">
+                <div className="space-y-1">
+                  <p>所有探索与晋升均由服务端在只增不改的 event_trials 哈希链账本中实时计算并留痕，不接受客户端提交的 p 值。</p>
+                  <p>未晋升事件的时间轴与描述性回测强制截断于 {PROTOCOL_V2_FINAL_OOS_START} 之前；仅当账本存在匹配当前 spec_hash 的 {query.data.events_version} promotable 记录且无引用漂移时方可揭封 OOS 与挂出。</p>
+                  <p>私有研究 Agent 挖掘结果先汇总至「晋升审核 / Agent 挖掘流水」，必须由人工审阅原理与双阶段对照后显式批准挂出。</p>
+                </div>
+              </MethodNote>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Segmented ariaLabel="事件研究视图切换" value={activeView} options={viewOptions} onChange={setHubView} />
+              <button
+                type="button"
+                onClick={handleStartCreate}
+                className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-neutral-50"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>新建事件</span>
+              </button>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+            <span className="rounded bg-neutral-100 px-1.5 py-0.5">
               Protocol v2：Dev {MIN_PRIMARY_HORIZON}日独立轮次 ≥{PROTOCOL_V2_MIN_DEV_EPISODES} · 同向 ≥
               {PROTOCOL_V2_MIN_SAME_SIGN_PCT}% · 超额 ≥{MIN_GATE_SPREAD_PP}pp · FDR q≤{PROTOCOL_V2_FDR_ALPHA} · 封存 OOS ≥
               {PROTOCOL_V2_FINAL_OOS_START}
             </span>
-            <MethodNote label="口径" title="Protocol v2 量化检验与防篡改挂出铁律">
-              <div className="space-y-1">
-                <p>所有探索与晋升均由服务端在只增不改的 event_trials 哈希链账本中实时计算并留痕，不接受客户端提交的 p 值。</p>
-                <p>未晋升事件的时间轴与描述性回测强制截断于 {PROTOCOL_V2_FINAL_OOS_START} 之前；仅当账本存在匹配当前 spec_hash 的 {query.data.events_version} promotable 记录且无引用漂移时方可揭封 OOS 与挂出。</p>
-                <p>私有研究 Agent 挖掘结果先汇总至「Agent 挖掘收件箱」，必须由人工查看标点图与回撤明细后显式批准挂出。</p>
-              </div>
-            </MethodNote>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Segmented ariaLabel="事件研究视图切换" value={activeView} options={viewOptions} onChange={setHubView} />
-            <button
-              type="button"
-              onClick={handleStartCreate}
-              className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-neutral-50"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>新建事件</span>
-            </button>
           </div>
         </section>
 
@@ -562,33 +669,77 @@ export function EventsPage() {
           </div>
         )}
 
-        {/* View 2: Agent Discovery Inbox */}
-        {activeView === 'inbox' ? (
-          <AgentInboxPanel
-            trialsData={trialsQuery.data}
-            isPending={trialsQuery.isPending}
-            isError={trialsQuery.isError}
-            errorMessage={trialsQuery.error instanceof Error ? trialsQuery.error.message : undefined}
-            events={events}
-            latestVersionByKey={latestVersionByKey}
-            publishPending={publishMutation.isPending}
-            onInspectEvent={(key, version) => selectEventTarget(key, version, 'scorecard')}
-            onPublishEvent={(eventId) => void handlePublishEvent(eventId)}
-            onOpenCreate={handleStartCreate}
+        {/* View 1: Dedicated Clean Active Radar Page */}
+        {activeView === 'radar' && (
+          <ActiveRadarPanel
+            radar={radarQuery.data}
+            isPending={radarQuery.isPending}
+            selectedKey={selectedGroup?.key ?? null}
+            pendingPromotableCount={pendingPromotableCount}
+            onSelectEvent={(key, version) => selectEventTarget(key, version, 'scorecard')}
+            onReviewEvent={(key) => openReviewTarget(key, 'dossier')}
+            onPrefetchEvent={prefetchTimeline}
+            onOpenReview={() => openReviewTarget(undefined, 'dossier')}
           />
-        ) : (
-          <>
-            {/* Dual-Layer Active Events Radar + Orthogonal Pillar Confluence */}
-            <ActiveRadarPanel
-              radar={radarQuery.data}
-              isPending={radarQuery.isPending}
-              selectedKey={selectedGroup?.key ?? null}
-              pendingPromotableCount={pendingPromotableCount}
-              onSelectEvent={(key, version) => selectEventTarget(key, version, 'scorecard')}
-              onPrefetchEvent={prefetchTimeline}
-              onOpenInbox={() => setHubView('inbox')}
-            />
+        )}
 
+        {/* View 2: Human Promotion Review & Agent Discovery Workbench */}
+        {activeView === 'review' && (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3.5 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-foreground">晋升审核工作台</span>
+                <span className="text-[11px] text-muted-foreground">
+                  先审阅经济学原理、条件特征与 Dev vs 封存 OOS 双阶段表现，再由人工确认发起晋升检验或挂出
+                </span>
+              </div>
+              <Segmented
+                ariaLabel="晋升审核子视图"
+                value={activeReviewSub}
+                options={reviewSubOptions}
+                onChange={(sub) => openReviewTarget(urlKey ?? undefined, sub)}
+                size="xs"
+              />
+            </div>
+
+            {activeReviewSub === 'inbox' ? (
+              <AgentInboxPanel
+                trialsData={trialsQuery.data}
+                isPending={trialsQuery.isPending}
+                isError={trialsQuery.isError}
+                errorMessage={trialsQuery.error instanceof Error ? trialsQuery.error.message : undefined}
+                events={events}
+                latestVersionByKey={latestVersionByKey}
+                publishPending={publishMutation.isPending}
+                onInspectEvent={(key, version) => selectEventTarget(key, version, 'scorecard')}
+                onPublishEvent={(eventId) => void handlePublishEvent(eventId)}
+                onOpenCreate={handleStartCreate}
+              />
+            ) : (
+              <PromotionReviewPanel
+                groups={groups}
+                events={events}
+                latestVersionByKey={latestVersionByKey}
+                catalogByKey={catalogByKey}
+                chainValid={trialsQuery.data?.chain_valid}
+                initialKey={urlKey}
+                anyActionPending={anyActionPending}
+                trialPending={trialMutation.isPending}
+                publishPending={publishMutation.isPending}
+                unpublishPending={unpublishMutation.isPending}
+                onPrefetchTimeline={prefetchTimeline}
+                onRunTrial={(ev, fam, mode) => executeTrialForEvent(ev, fam, mode, true)}
+                onPublishEvent={handlePublishEvent}
+                onUnpublishEvent={handleUnpublishTarget}
+                onOpenInLab={(key, version) => selectEventTarget(key, version, 'scorecard')}
+              />
+            )}
+          </div>
+        )}
+
+        {/* View 3: Full 2-Column Research Lab */}
+        {activeView === 'lab' && (
+          <>
             {/* Main 2-Column Workspace */}
             <div className="grid items-start gap-3 lg:grid-cols-[300px_minmax(0,1fr)]">
               {/* Left Event List */}
@@ -596,14 +747,23 @@ export function EventsPage() {
                 aria-label="事件列表"
                 className="flex flex-col gap-2 rounded-lg border bg-background p-2.5"
               >
-                <Segmented
-                  ariaLabel="事件状态筛选"
-                  value={statusFilter}
-                  options={filterOptions}
-                  onChange={setStatusFilter}
-                  size="xs"
-                  className="w-full justify-between"
-                />
+                <div className="flex flex-wrap gap-1" role="group" aria-label="事件状态筛选">
+                  {filterOptions.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setStatusFilter(opt.value)}
+                      className={cn(
+                        'rounded border px-2 py-0.5 text-[11px] transition-colors tabular-nums',
+                        statusFilter === opt.value
+                          ? 'border-neutral-900 bg-neutral-900 font-medium text-white'
+                          : 'border-neutral-200 bg-background text-muted-foreground hover:bg-neutral-50 hover:text-foreground',
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
                 <div className="flex flex-wrap gap-1" role="group" aria-label="事件分类筛选">
                   <button
                     type="button"
@@ -716,6 +876,11 @@ export function EventsPage() {
                                 <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0 text-[10px] font-medium text-emerald-950">
                                   PROMO
                                 </span>
+                              ) : displayRecord.oos_snapshot?.verdict === 'insufficient_oos' &&
+                                displayRecord.live_fdr_passed ? (
+                                <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0 text-[10px] font-medium text-amber-950">
+                                  待 OOS
+                                </span>
                               ) : displayRecord.latest_trial ? (
                                 <span
                                   className={cn(
@@ -728,6 +893,11 @@ export function EventsPage() {
                                   )}
                                 >
                                   {displayRecord.latest_trial.verdict.toUpperCase()}
+                                </span>
+                              ) : displayRecord.legacy_trial ? (
+                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-neutral-200 px-1.5 py-0 text-[10px] font-medium text-neutral-800">
+                                  <Archive className="h-2.5 w-2.5" aria-hidden="true" />
+                                  <span>{displayRecord.legacy_trial.events_version}</span>
                                 </span>
                               ) : parsedRep ? (
                                 <span
@@ -785,10 +955,10 @@ export function EventsPage() {
                       <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setHubView('inbox')}
+                          onClick={() => openReviewTarget(undefined, 'inbox')}
                           className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3.5 text-xs font-medium text-background hover:opacity-90"
                         >
-                          <span>打开 Agent 挖掘收件箱</span>
+                          <span>打开晋升审核与 Agent 流水</span>
                           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                         <button
@@ -891,11 +1061,23 @@ export function EventsPage() {
                           <button
                             type="button"
                             onClick={() => void handleRunTrial('promote_check')}
-                            disabled={anyActionPending}
-                            className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-950 hover:bg-emerald-100 disabled:opacity-50"
+                            disabled={anyActionPending || !selectedEvent.promote_eligible}
+                            title={
+                              selectedEvent.promote_eligible
+                                ? `执行晋升检验（OOS 查看 ${selectedEvent.oos_peek_count}/${PROTOCOL_V2_MAX_OOS_PEEKS}）`
+                                : (selectedEvent.promote_block_reason ?? '当前不满足晋升检验前置门控')
+                            }
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-950 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45"
                           >
-                            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                            {selectedEvent.promote_eligible ? (
+                              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                            ) : (
+                              <Lock className="h-3 w-3" aria-hidden="true" />
+                            )}
                             <span>{trialMutation.isPending ? '检验中…' : '晋升检验'}</span>
+                            <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                              {selectedEvent.oos_peek_count}/{PROTOCOL_V2_MAX_OOS_PEEKS}
+                            </span>
                           </button>
 
                           {selectedEvent.status === 'published' ? (
@@ -931,7 +1113,15 @@ export function EventsPage() {
                         </div>
                       </div>
 
-                      {/* Inline Publish Lock Explanation */}
+                      {/* Inline Promote & Publish Lock Explanation */}
+                      {!selectedEvent.promote_eligible &&
+                        selectedEvent.promotable_trial_id == null &&
+                        selectedEvent.promote_block_reason && (
+                          <div className="flex items-start gap-1.5 rounded bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-950">
+                            <Lock className="mt-0.5 h-3 w-3 shrink-0 text-amber-700" aria-hidden="true" />
+                            <span>晋升检验已锁定：{selectedEvent.promote_block_reason}</span>
+                          </div>
+                        )}
                       {selectedEvent.status !== 'published' && !publishReadiness.canPublish && (
                         <div className="flex items-start gap-1.5 rounded bg-neutral-50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
                           <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
@@ -1025,11 +1215,20 @@ export function EventsPage() {
                           isError={timelineQuery.isError}
                           errorMessage={timelineQuery.error instanceof Error ? timelineQuery.error.message : undefined}
                         />
+                        <DualStageComparisonCard
+                          event={selectedEvent}
+                          timeline={timelineQuery.data}
+                          timelinePending={timelineQuery.isPending}
+                          v2={selectedV2}
+                        />
                         <EventScorecard
                           report={selectedReport}
                           latestTrial={selectedEvent.latest_trial}
+                          legacyTrial={selectedEvent.legacy_trial}
                           protocolVersion={selectedEvent.protocol_version}
                           fdrWarning={selectedEvent.fdr_warning}
+                          promoteEligible={selectedEvent.promote_eligible}
+                          promoteBlockReason={selectedEvent.promote_block_reason}
                           driftedRefs={publishReadiness.driftedRefs}
                           latestVersionByKey={latestVersionByKey}
                           onRunBacktest={handleRunBacktest}

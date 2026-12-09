@@ -27,7 +27,7 @@
 | 工作台 / 引擎 | 路由（兼容旧路由） | 定位与核心能力 | 关键接口 / CLI |
 | --- | --- | --- | --- |
 | **工作台 1：市场（Market）** | `/market`（兼容 `/overview`、`/breadth`、`/volatility`、`/sectors` 自动定位至对应子页签；退役 `/screener` 与 `/momentum` 跳转 `/market`） | 30 秒看清大盘风险与资金轮动：顶部高对比 **Regime + 已挂出事件告警条 + Funding 管道 Hero**，下方 4 个二级 Tab：`概览与轮动`（主趋势 + 11 板块与 17 核心赛道 RRG 精华）\| `广度结构`（≥95% 门禁 + 大小盘背离）\| `波动与流动性`（CBOE 6 期限 IV + 资金管道 + 信用表）\| `板块与聪明钱`（完整 RRG + 伸展分位 + COT/大单代理） | `GET /api/screens/{market,breadth,volatility,sectors}`、`tb snapshot {market,breadth,volatility,sectors,holdings}` |
-| **工作台 2：估值台（Valuation）** | `/valuation`（热键 `2`） | 保留并打磨按「需关注优先级」排序的观察池研究收件箱（触发器命中 / 7 日财报 / 破目标价 / 超期复核）、单票 3 条核心论点 + Bear/Base/Bull 目标价轨道 + 版本差异，原始财务与无状态情景计算收于右侧抽屉；`⌘K` 与板块持仓个股均直达估值台 | `GET /api/screens/valuation`、`POST /api/valuation/calc`、`/api/valuation/dossiers/*`、`tb valuation {facts,calc,dossier}` |
+| **工作台 2：估值台（Valuation）** | `/valuation`（热键 `2`） | 按「需关注优先级」排序的观察池研究收件箱（触发器命中 / 7 日财报 / 新 10-Q·10-K 申报 `filing_since_research` / 破目标价或漂移 ≥25% / 超期复核），观察池表（≤7 列）集成**客观「5 年自身历史估值价格带（P20/P50/P80）」分位位置**（按商业模式分发，强周期抑制高峰低 PE 陷阱，非择时买点信号）；单票主视图集成**客观宏观/板块背景条 `ValuationContext`**（`REAL10Y`、板块 RRG 象限/RS、风险灯号，尊重 `?as_of=`，零主观顺逆风标签或资金乘数）、Bear/Base/Bull 目标价轨道、3 条核心论点、**基于 `dossier/1` 历史版本派生的 `v1 → v2 → v3` 增量演进时间轴**（不升级 `dossier/2`、不内置新闻爬虫，业务/新闻增量由外部私有 Loop c Worker 触发）及正向 FCF 门控 Reverse DCF 敏感性区间；原始财务、同业矩阵与无状态情景计算（支持历史带预填 What-If）收于右侧抽屉 | `GET /api/screens/valuation`、`POST /api/valuation/calc`、`/api/valuation/dossiers/*`、`tb valuation {facts,calc,dossier}` |
 | **工作台 3：事件研究（Events Hub）** | `/events`（热键 `3`） | **从空表单转为「生效事件雷达 + Agent 挖掘收件箱」**（方案 B 严格私有）：① 生效事件雷达 + **目标标的（`SPX` 或板块/行业 ETF 如 `SMH`/`XLK`）大周期历史触发标点时间轴图** + 历次 21/63 日真实收益与回撤明细表；② **Agent 挖掘收件箱**（按 WorldQuant/Qlib 正交假设族聚合展示：失败淘汰原因、Protocol v2 FDR/封存 OOS 战报、`promotable` 一键批准挂到总览）；③ 手写规则表单退居次级抽屉 | `/api/events`、`/api/events/trials`、`tb event-backtest --spec`（`experimental`） |
 | **无头引擎：机构质量选股器（Headless Screener）** | 无独立 Web 页面（`/screener`、`/momentum` 跳转 `/market`） | **面向外部消费工作区的无头只读量化选股引擎**（底池：SP500 + 科技细分篮子 ~530 只）：提供 v4 风险调整动量评分、v5 机构级流动性/波动/缺口过滤、点时 SEC EDGAR 盈利/成长/估值过滤（`min_market_cap`、`require_positive_net_income`、`require_positive_ocf`、`min_revenue_yoy_pct`、`min_gross_margin_pct`、`max_ttm_pe`）与周度变动（`weekly_delta`），供下游交易助手承接个性化预设与组合筛查 | `GET /api/screens/momentum`、`tb momentum scan`（`experimental`） |
 | **底层：宏观/估值/行业因子与 CLI 契约** | — | 零付费 FMP 公开管道：Massive/Yahoo/FRED（含 `HY_OAS` 1996+ 全历史回补）/CBOE/CFTC/长桥 + **免费标普长期估值（Shiller `SPX_CAPE` / `SPX_ERP` 点时月滞后）** + **全底池 SEC EDGAR 免费财报 & 板块/行业点时聚合基本面序列**（`SECTOR_PE:<SYM>`、`SECTOR_DEBT_EQUITY:<SYM>`、`SECTOR_NET_DEBT_EBITDA:<SYM>`、`SECTOR_GROSS_MARGIN:<SYM>`，支持 `EventSpec.target_symbol` 评估指定板块/行业收益） | `make refresh`、`make refresh-fundamentals`、`scripts.refresh --weekly`、`tb schema {list\|<cmd>}`、`tb legacy check`、`tb warm` |
@@ -50,6 +50,11 @@
   - **`TB-S2`（T1/T2 17 行核心赛道宇宙与大单扩围）**：重构 `universe.py` 统一 17 行 `核心赛道`（拆 `PWR`，新增 `CYBER/QTUM/SPACE/RETAIL`，扩 `INDUSTRY_PROXY_MEMBERS`），扩展长桥大单抓取清单至全量篮子与核心成分，并排查补齐 SPX 股本缺口。
   - **`TB-S3`（T2 API / CLI 契约层）**：向后兼容扩展 `GET /api/screens/sectors`、`GET /api/screens/sector` 与 `tb snapshot sectors` 契约，补齐 `large_net_pct_dv` 与 `flow_coverage`，同步 `openapi.json` 与下游契约单测。
   - **`TB-S4`（T2 前端工作台 + 回归）**：升级 `SectorsPage.tsx`（17 行主表 + 5 胶囊筛选 + `Capped-CW/Median` 切换与情绪警报）与 `SectorDrawer.tsx`（全列排序 + 分层/中军角标 + 回调选股视图）。
+- **v3.2 事件研究三子页与估值台客观估值锚点（`A0`–`A1`、`B0`–`B2`）**：
+  - **`A0`–`A1`（已合入上线，PR #35 / #36）**：服务端四重 `409` `promote_check` 门控与冻结 OOS 快照隔离、5 档周期（`5 / 21 / 63 / 126 / 252`）现算独立轮次统计、`waiting_oos_pool` 实时两级 FDR 驱动，以及 `/events` 前端三子页分离（`实战雷达` / `晋升审核` / `研究实验室`）与人工二次确认闸门。
+  - **`B0`（T3 文档对齐）**：对齐本 PRD 与 `docs/modules/valuation.md`，确立估值台「客观 5 年自身历史估值价格带 + 客观 `ValuationContext` 背景条 + 版本派生增量演进轴」边界，严禁主观买点价、资金乘数或内置新闻爬虫。
+  - **`B1`（T1 纯域公式与缺陷修复）**：修复 `domain/valuation.py` `net_debt or 0.0` 缺失补零缺陷；新增纯函数 `multiple_price_bands()`（按商业模式分发、强周期抑制高峰低 PE 陷阱、同股本恒等式校验与 `independent_quarters`）及正向 FCF `growth/saas_capex` 门控 Reverse DCF 敏感性区间（含 SBC 调整与 3Y 营收 CAGR 预期差）。
+  - **`B2`（T1/T2 估值台 UI、客观背景条与增量复审触发）**：新增遵守 `?as_of=` 的 `ValuationContext` 装配、新增 `filing_since_research`（`edgar_submissions` 新 10-Q/10-K 复审触发）、观察池表 5 年历史带分位列（≤7 列）、版本派生 `v1 → v2 → v3` 增量演进时间轴与历史带预填 What-If；外部私有 `trading-assistant` 承接增量重估工作流。
 
 ## 全局决定与明确不做
 
@@ -57,7 +62,7 @@
 | --- | --- |
 | 标的与范围 | 仅美股：SP500 + 科技细分篮子个股（~530 只）、公开指数/板块/行业 ETF、期权隐含波动率指数，以及看板与事件所需的宏观/估值/期货/美债/外汇公开序列 |
 | 数据节奏与部署 | 开盘前基于上一完整交易日收盘数据运行；自托管单用户运行（仅回环监听 `127.0.0.1:4200`）；外部历史源一律只读（SQLite `mode=ro`） |
-| 明确不做 | 个人持仓管理、IBKR/券商同步、个人仓位纪律/现金下限/双穿透风控、自动下单、高频行情、后台无人值守调用 LLM、自动晋级事件、每日全量重写估值档案、在公仓提交私有事件或个人观察池种子、暗色主题重做、新闻爬虫、手画线、多用户 SaaS |
+| 明确不做 | 个人持仓管理、IBKR/券商同步、个人仓位纪律/现金下限/双穿透风控、主观买点价/择时交易信号（`buy_zone`）/主观资金流估值乘数（`flow_regime_adj`）、自动下单、高频行情、后台无人值守调用 LLM、自动晋级事件、每日全量重写估值档案、在公仓提交私有事件或个人观察池种子、暗色主题重做、新闻爬虫、手画线、多用户 SaaS |
 
 ## 代码与数据铁律
 

@@ -18,7 +18,7 @@ import type {
 } from '@/api/queries'
 import { Segmented } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
-import { fmtSignedPct } from './eventsHelpers'
+import { fmtSignedPct, fmtSignedPp } from './eventsHelpers'
 
 const EMPTY_POINTS: EventTimelinePoint[] = []
 const EMPTY_EPISODES: EventEpisodeRecord[] = []
@@ -335,14 +335,36 @@ export function EventTimelineChart({
         </div>
       </div>
 
-      {/* Anti-OOS-Oracle Truncation Notice */}
+      {/* Anti-OOS-Oracle Truncation Notice + Frozen Snapshot Summary */}
       {timeline.oos_truncated && (
-        <div className="flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-950">
-          <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
-          <span>
-            封存 OOS（≥ {timeline.oos_start}）已严格截断：当前事件尚未通过 Protocol v2 晋升检验（promotable），仅展示 Dev
-            样本内走势与触发标点。
-          </span>
+        <div className="flex flex-col gap-1.5 rounded-md border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-950">
+          <div className="flex items-center gap-1.5">
+            <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+            <span>
+              封存 OOS（≥ {timeline.oos_start}）已严格截断：当前事件尚未通过 Protocol v2 晋升检验（promotable），仅展示 Dev
+              样本内走势与触发标点。
+            </span>
+          </div>
+          {timeline.oos_snapshot && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-amber-200/80 pt-1 text-[11px] tabular-nums">
+              <span className="font-medium">
+                已冻结账本 OOS 快照（Trial #{timeline.oos_snapshot.trial_id} · {timeline.oos_snapshot.verdict}）：
+              </span>
+              <span>
+                {timeline.oos_snapshot.n_episodes} 轮 · 超额 {fmtSignedPp(timeline.oos_snapshot.mean_excess_pp)}
+              </span>
+              {(timeline.oos_snapshot.onset_dates ?? []).map((dt, idx) => (
+                <span key={`${dt}-${idx}`} className="rounded bg-background/80 px-1.5 py-0 font-mono text-[10px]">
+                  {dt} ({fmtSignedPp(timeline.oos_snapshot?.onset_excess_pp?.[idx])})
+                </span>
+              ))}
+              {timeline.oos_snapshot.recheck_after && (
+                <span className="font-mono text-[10px]">
+                  固定复检解锁 {timeline.oos_snapshot.recheck_after}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -368,9 +390,9 @@ export function EventTimelineChart({
                     timeline.direction === 'worse' ? 'bg-amber-600' : 'bg-blue-600',
                   )}
                 />
-                <span>Dev 独立触发起点（{devCount} 轮）</span>
+                <span>Dev 独立触发起点（&lt; {timeline.oos_start} · {devCount} 轮）</span>
               </span>
-              {!timeline.oos_truncated && (
+              {!timeline.oos_truncated ? (
                 <span className="inline-flex items-center gap-1">
                   <span
                     aria-hidden="true"
@@ -380,6 +402,11 @@ export function EventTimelineChart({
                     )}
                   />
                   <span>封存 OOS 触发起点（≥ {timeline.oos_start} · {oosCount} 轮）</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-amber-800">
+                  <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>验证切分线 {timeline.oos_start} 后已封存截断</span>
                 </span>
               )}
             </div>
@@ -394,7 +421,7 @@ export function EventTimelineChart({
       <div aria-label="历次触发明细" className="overflow-x-auto rounded-md border">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
           <span className="font-medium text-foreground">
-            历次触发 21 / 63 / 126 / 252 日真实收益与回撤（最新在前）
+            历次触发 5 / 21 / 63 / 126 / 252 日真实收益与回撤（最新在前）
           </span>
           <span className="text-[11px] text-muted-foreground tabular-nums">
             {filled63.length > 0
@@ -420,6 +447,7 @@ export function EventTimelineChart({
                   <th className="px-2 py-1.5 text-left font-normal">触发日期</th>
                   <th className="px-2 py-1.5 text-center font-normal">阶段</th>
                   <th className="px-2 py-1.5 text-right font-normal">入场价</th>
+                  <th className="px-2 py-1.5 text-right font-normal">5日收益 · 回撤</th>
                   <th className="px-2 py-1.5 text-right font-normal">21日收益 · 回撤</th>
                   <th className="px-2 py-1.5 text-right font-normal">63日收益 · 回撤</th>
                   <th className="px-2 py-1.5 text-right font-normal">126日收益 · 回撤</th>
@@ -464,6 +492,19 @@ export function EventTimelineChart({
                         </span>
                       </td>
                       <td className="px-2 py-1.5 text-right text-foreground">{ep.entry_close.toFixed(2)}</td>
+                      <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                        {ep.return_5d_pct != null ? (
+                          <span>
+                            <span className={retTone(ep.return_5d_pct, timeline.direction)}>
+                              {fmtSignedPct(ep.return_5d_pct)}
+                            </span>
+                            <span className="mx-1 text-neutral-300">·</span>
+                            <span className="text-muted-foreground">{fmtSignedPct(ep.drawdown_5d_pct)}</span>
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">窗口未满</span>
+                        )}
+                      </td>
                       <td className="px-2 py-1.5 text-right whitespace-nowrap">
                         {ep.return_21d_pct != null ? (
                           <span>
