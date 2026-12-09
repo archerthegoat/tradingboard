@@ -113,12 +113,27 @@ const sectors: SectorsScreen = {
     },
     {
       key: 'themes',
-      title: '科技细分',
-      computed: 2,
+      title: '核心赛道',
+      computed: 3,
       rows: [
-        row('SMH', '半导体', 9.4, { rel_1w: 4.2, quadrant: '领先' }),
+        row('SMH', '半导体', 9.4, {
+          cluster: 'ai_infra',
+          rel_1w: 4.2,
+          median_1w: 5.5,
+          breadth_ema20_pct: 78,
+          quadrant: '领先',
+        }),
         row('AIDC', 'NeoCloud', 12.1, {
+          cluster: 'ai_infra',
           rel_1w: 6.1,
+          median_1w: 1.2,
+          breadth_ema20_pct: 50,
+          weighting_mode: 'capped_cw',
+          is_local_hype: true,
+          hype_share_1w: 0.72,
+          spec_spread_1w: 8.4,
+          large_net: null,
+          flow_coverage: '3/6',
           quadrant: '领先',
           stretch: makeStretch({
             obs_days: 140,
@@ -142,6 +157,23 @@ const sectors: SectorsScreen = {
             basket_caveat: '2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）',
           }),
         }),
+        row('CYBERSEC', '网络安全', 3.5, {
+          cluster: 'software_frontier',
+          rel_1w: 2.0,
+          median_1w: 6.8,
+          breadth_ema20_pct: 82,
+          weighting_mode: 'equal_weight_fallback',
+          quadrant: '改善',
+        }),
+      ],
+    },
+    {
+      key: 'styles',
+      title: '风格对比',
+      computed: 2,
+      rows: [
+        row('QQQ', '纳指100', 4.5, { rel_1w: 1.8, quadrant: '领先' }),
+        row('SPY', '标普', 0, { rel_1w: 0, quadrant: '落后' }),
       ],
     },
   ],
@@ -178,6 +210,30 @@ const sectors: SectorsScreen = {
         { date: '2026-11-04', ratio: 99, momentum: 101 },
         { date: '2026-11-05', ratio: 100, momentum: 100 },
         { date: '2026-11-06', ratio: 101, momentum: 99 },
+      ],
+    },
+    {
+      symbol: 'SMH',
+      label: '半导体',
+      group: 'themes',
+      quadrant: '领先',
+      period: 'day',
+      points: [
+        { date: '2026-11-04', ratio: 101, momentum: 101 },
+        { date: '2026-11-05', ratio: 102, momentum: 102 },
+        { date: '2026-11-06', ratio: 103, momentum: 102 },
+      ],
+    },
+    {
+      symbol: 'CYBERSEC',
+      label: '网络安全',
+      group: 'themes',
+      quadrant: '改善',
+      period: 'day',
+      points: [
+        { date: '2026-11-04', ratio: 98, momentum: 101 },
+        { date: '2026-11-05', ratio: 99, momentum: 101 },
+        { date: '2026-11-06', ratio: 100, momentum: 102 },
       ],
     },
   ],
@@ -324,24 +380,24 @@ const order = () =>
     .filter(Boolean)
 
 test('ranking sorts within the selected tab, enforces exact th==td column parity (A5), and links hover with RRG (A4)', async () => {
-  renderAt('/sectors')
+  renderAt('/sectors?group=xl')
   const ranking = await screen.findByRole('region', { name: '强弱排名' })
   expect(order()).toEqual(['XLK', 'XLP'])
   expect(screen.getByText('标准 11 板块 · 已计算 2 / 共 2')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: /^1周/ })).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByRole('button', { name: '周线' })).toHaveAttribute('aria-pressed', 'true')
 
-  // A5: header column count must strictly match every data row's cell count (11 when flows_connected=true)
+  // A5: header column count must strictly match every data row's cell count (13 when flows_connected=true + diag cols)
   const thCount = within(ranking).getAllByRole('columnheader').length
-  expect(thCount).toBe(11)
+  expect(thCount).toBe(13)
   const xlpCells = within(within(ranking).getByRole('row', { name: /必选消费/ })).getAllByRole('cell')
   expect(xlpCells).toHaveLength(thCount)
-  expect(xlpCells[8]).toHaveTextContent('')
+  expect(xlpCells[10]).toHaveTextContent('')
   expect(within(ranking).getByLabelText('数据缺口：区间收益历史不足')).toBeInTheDocument()
 
   await userEvent.click(screen.getByRole('button', { name: '1月' }))
   expect(order()).toEqual(['XLP', 'XLK'])
-  expect(screen.getByRole('button', { name: '科技细分' })).toHaveAttribute('aria-pressed', 'false')
+  expect(screen.getByRole('button', { name: '核心赛道' })).toHaveAttribute('aria-pressed', 'false')
 
   // RRG uses ticker codes on trail heads and dims non-hovered trails (A4)
   const chart = screen.getByRole('img', { name: 'RRG 轮动图' })
@@ -365,20 +421,20 @@ test('A5: hides large-order column completely when flows_connected is false', as
       return new Response('{}', { status: 404 })
     }),
   )
-  renderAt('/sectors')
+  renderAt('/sectors?group=xl')
   const ranking = await screen.findByRole('region', { name: '强弱排名' })
   const headers = within(ranking).getAllByRole('columnheader')
-  expect(headers).toHaveLength(10)
+  expect(headers).toHaveLength(12)
   expect(within(ranking).queryByText('大单净额')).toBeNull()
   const xlkCells = within(within(ranking).getByRole('row', { name: /XLK/ })).getAllByRole('cell')
-  expect(xlkCells).toHaveLength(10)
+  expect(xlkCells).toHaveLength(12)
 })
 
 test('A2 & A3: deep-linking ?group=xl&symbol=SMH auto-corrects to themes; keyboard Down & Esc drive docked inspector', async () => {
   renderAt('/sectors?group=xl&symbol=SMH')
   const drawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
   expect(drawer).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '科技细分' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: '核心赛道' })).toHaveAttribute('aria-pressed', 'true')
 
   // Escape closes docked inspector and restores RRG pane
   await userEvent.keyboard('{Escape}')
@@ -387,7 +443,7 @@ test('A2 & A3: deep-linking ?group=xl&symbol=SMH auto-corrects to themes; keyboa
 })
 
 test('clicking a row opens docked inspector with holdings and keyboard arrows step rows', async () => {
-  renderAt('/sectors')
+  renderAt('/sectors?group=xl')
   const ranking = await screen.findByRole('region', { name: '强弱排名' })
   await userEvent.click(within(ranking).getByText('XLK'))
   const xlkDrawer = await screen.findByRole('complementary', { name: 'XLK 详情' })
@@ -414,7 +470,7 @@ test('clicking a row opens docked inspector with holdings and keyboard arrows st
 })
 
 test('Esc clears selection and trail dimming even after switching right pane back to RRG', async () => {
-  renderAt('/sectors')
+  renderAt('/sectors?group=xl')
   const ranking = await screen.findByRole('region', { name: '强弱排名' })
   await userEvent.click(within(ranking).getByText('XLK'))
   expect(await screen.findByRole('complementary', { name: 'XLK 详情' })).toBeInTheDocument()
@@ -433,13 +489,13 @@ test('Esc clears selection and trail dimming even after switching right pane bac
 })
 
 test('switching group tabs while a sector is selected atomically clears selection and updates tab (and Enter activates focused buttons)', async () => {
-  renderAt('/sectors')
+  renderAt('/sectors?group=xl')
   const ranking = await screen.findByRole('region', { name: '强弱排名' })
   await userEvent.click(within(ranking).getByText('XLK'))
   expect(await screen.findByRole('complementary', { name: 'XLK 详情' })).toBeInTheDocument()
 
-  // Focus the `科技细分` button while XLK cursor is active and activate it via Enter (Act On #2 + Act On #1)
-  const themesBtn = screen.getByRole('button', { name: '科技细分' })
+  // Focus the `核心赛道` button while XLK cursor is active and activate it via Enter (Act On #2 + Act On #1)
+  const themesBtn = screen.getByRole('button', { name: '核心赛道' })
   themesBtn.focus()
   await userEvent.keyboard('{Enter}')
   expect(themesBtn).toHaveAttribute('aria-pressed', 'true')
@@ -498,7 +554,7 @@ test('smart money disclosures show explicit error states instead of empty text w
 })
 
 test('Stretch & Volatility Scorecard renders neutral descriptive ranks, honest N/A, raw ratio units, and 2026 basket disclosure', async () => {
-  renderAt('/sectors')
+  renderAt('/sectors?group=xl')
   const card = await screen.findByRole('region', { name: '伸展与波动分位卡' })
   expect(card).toHaveTextContent('Sector Stretch & Volatility Scorecard')
   expect(card).toHaveTextContent('descriptive_only')
@@ -537,7 +593,7 @@ test('Stretch & Volatility Scorecard renders neutral descriptive ranks, honest N
   ).toEqual(['XLK', 'XLP'])
 
   // Switching to themes exposes explicit 2026 custom basket disclosure for AIDC
-  await userEvent.click(screen.getByRole('button', { name: '科技细分' }))
+  await userEvent.click(screen.getByRole('button', { name: '核心赛道' }))
   const themesCard = screen.getByRole('region', { name: '伸展与波动分位卡' })
   expect(themesCard).toHaveTextContent('2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）')
   const aidcRow = within(themesCard).getByRole('row', { name: /AIDC/ })
@@ -569,7 +625,492 @@ test('selecting a symbol shared across xl and themes keeps the user on the reque
     }),
   )
   renderAt('/sectors?group=themes&symbol=XLP')
-  await screen.findByRole('button', { name: '科技细分' })
-  expect(screen.getByRole('button', { name: '科技细分' })).toHaveAttribute('aria-pressed', 'true')
+  await screen.findByRole('button', { name: '核心赛道' })
+  expect(screen.getByRole('button', { name: '核心赛道' })).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByRole('button', { name: '标准 11' })).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('TB-S4: defaults to 核心赛道, filters ranking/RRG/stretch by cluster pills, toggles Capped-CW vs Median, and renders disclosures', async () => {
+  const withPullback: SectorsScreen = {
+    ...sectors,
+    pullback_window: {
+      version: 'resilience-v1',
+      active: true,
+      phase: 'rebound',
+      t_high: '2026-10-20',
+      t_low: '2026-11-02',
+      spx_drawdown_pct: -5.2,
+      spx_rebound_pct: 2.8,
+      spx_atr_pct: 1.4,
+      sessions_since_high: 13,
+    },
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(withPullback)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/volatility') return json(volatilityFlowPayload)
+      if (url.pathname === '/api/screens/sector') return json(makeDetail('SMH', '半导体'))
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors')
+  const ranking = await screen.findByRole('region', { name: '强弱排名' })
+  expect(screen.getByRole('button', { name: '核心赛道' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByLabelText('大盘回调窗口状态')).toHaveTextContent('SPX 回调·反弹期')
+  expect(screen.getByLabelText('大盘回调窗口状态')).toHaveTextContent('-5.20% / +2.80%')
+
+  // Default sort is Capped-CW (rel_1w desc): AIDC (6.1) > SMH (4.2) > CYBERSEC (2.0)
+  expect(order()).toEqual(['AIDC', 'SMH', 'CYBERSEC'])
+  const aidcRow = within(ranking).getByRole('row', { name: /AIDC/ })
+  expect(within(aidcRow).getByLabelText('局部情绪警报')).toHaveTextContent('🔥情绪')
+  expect(aidcRow).toHaveTextContent('3/6')
+  const cyberRow = within(ranking).getByRole('row', { name: /CYBERSEC/ })
+  expect(cyberRow).toHaveTextContent('EW')
+
+  // Switch rank mode to Median (median_1w desc): CYBERSEC (6.8) > SMH (5.5) > AIDC (1.2)
+  const rankModeGroup = within(ranking).getByRole('group', { name: '排序口径' })
+  await userEvent.click(within(rankModeGroup).getByRole('button', { name: 'Median' }))
+  expect(order()).toEqual(['CYBERSEC', 'SMH', 'AIDC'])
+
+  // Filter by cluster pill `AI底座`: filters ranking, RRG chart, and StretchScorecard simultaneously
+  const clusterGroup = within(ranking).getByRole('group', { name: '赛道集群筛选' })
+  await userEvent.click(within(clusterGroup).getByRole('button', { name: /AI底座/ }))
+  expect(order()).toEqual(['SMH', 'AIDC'])
+  const chart = screen.getByRole('img', { name: 'RRG 轮动图' })
+  expect(chart.querySelector('g[data-symbol="SMH"]')).not.toBeNull()
+  expect(chart.querySelector('g[data-symbol="CYBERSEC"]')).toBeNull()
+  const stretchCard = screen.getByRole('region', { name: '伸展与波动分位卡' })
+  const stretchSymbols = within(stretchCard)
+    .getAllByRole('row')
+    .slice(1)
+    .map((r) => r.getAttribute('data-stretch-symbol'))
+  expect(stretchSymbols).toEqual(['SMH', 'AIDC'])
+})
+
+test('TB-S4: deep-linking a symbol outside the URL cluster auto-resets cluster filter so selection is never orphaned', async () => {
+  renderAt('/sectors?cluster=software_frontier&symbol=SMH')
+  expect(await screen.findByRole('complementary', { name: 'SMH 详情' })).toBeInTheDocument()
+  expect(order()).toContain('SMH')
+  expect(screen.getByRole('button', { name: /全部/ })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('TB-S4: cold-cache deep-link with matching cluster and symbol preserves cluster filter after async load', async () => {
+  let resolveSectors!: (res: Response) => void
+  const deferredSectors = new Promise<Response>((resolve) => {
+    resolveSectors = resolve
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return deferredSectors
+      if (url.pathname === '/api/screens/market') return Promise.resolve(json(marketCotPayload))
+      if (url.pathname === '/api/screens/volatility') return Promise.resolve(json(volatilityFlowPayload))
+      if (url.pathname === '/api/screens/sector') return Promise.resolve(json(makeDetail('SMH', '半导体')))
+      return Promise.resolve(new Response('{}', { status: 404 }))
+    }),
+  )
+
+  renderAt('/sectors?cluster=ai_infra&symbol=SMH')
+  // Wait a tick while data is still undefined so initial mount normalization effect executes
+  await Promise.resolve()
+  resolveSectors(json(sectors))
+
+  const ranking = await screen.findByRole('region', { name: '强弱排名' })
+  expect(await screen.findByRole('complementary', { name: 'SMH 详情' })).toBeInTheDocument()
+  const clusterGroup = within(ranking).getByRole('group', { name: '赛道集群筛选' })
+  expect(within(clusterGroup).getByRole('button', { name: /AI底座/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(order()).toEqual(['AIDC', 'SMH'])
+})
+
+test('TB-S4: styles tab hides diagnostic columns, enforces 11-col parity, and falls back median_1w sort to rel_1w', async () => {
+  renderAt('/sectors?group=styles&sort=median_1w')
+  const ranking = await screen.findByRole('region', { name: '强弱排名' })
+  expect(screen.getByRole('button', { name: '风格' })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(ranking).queryByText('中位1周')).toBeNull()
+  expect(within(ranking).queryByText('广度')).toBeNull()
+  expect(within(ranking).queryByRole('group', { name: '排序口径' })).toBeNull()
+  const headers = within(ranking).getAllByRole('columnheader')
+  expect(headers).toHaveLength(11)
+  const qqqCells = within(within(ranking).getByRole('row', { name: /QQQ/ })).getAllByRole('cell')
+  expect(qqqCells).toHaveLength(11)
+  expect(screen.getByRole('button', { name: /^1周/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(order()).toEqual(['QQQ', 'SPY'])
+})
+
+test('TB-S4: SectorDrawer renders summary bar, tier/anchor/event/low-conf badges, 3 views, phase-aware pullback order, asc/desc sort, and hide-spec toggle', async () => {
+  const richDetail: SectorDetail = {
+    ...makeDetail('AIDC', 'NeoCloud'),
+    holdings_mode: 'custom_basket',
+    weighting_mode: 'capped_cw',
+    tier_benchmark_status: 'ok',
+    leader_count: 1,
+    spec_count: 1,
+    breadth_ema20_pct: 66.7,
+    is_local_hype: true,
+    flow_coverage: '3/4',
+    pullback_window: {
+      version: 'resilience-v1',
+      active: true,
+      phase: 'rebound',
+      t_high: '2026-10-20',
+      t_low: '2026-11-02',
+      spx_drawdown_pct: -5.2,
+      spx_rebound_pct: 2.8,
+      spx_atr_pct: 1.4,
+      sessions_since_high: 13,
+    },
+    holdings: [
+      {
+        symbol: 'SPECX',
+        name: 'Speculative Co',
+        weight: 10.0,
+        us_listed: true,
+        market_cap: 3_200_000_000,
+        tier: 'speculative',
+        scale: 'u',
+        confidence: 'low',
+        flags: ['data_lag_or_unknown'],
+        is_theme_anchor: false,
+        adv20: 150_000_000,
+        adr20_pct: 9.5,
+        rel_1w: 14.0,
+        rel_1m: 22.0,
+        rel_vs_sector_1m: 10.0,
+        trend: '震荡',
+        rvol_1d: 2.5,
+        d_atr: -2.4,
+        s50: -1.1,
+        rr: null,
+        resilience_status: 'broke_after_trough',
+        ema20_state: 'below',
+        sma50_state: 'below',
+        event_gap_flag: false,
+        large_net: -4_000_000,
+        large_net_pct_dv: -2.6,
+      },
+      {
+        symbol: 'MIDY',
+        name: 'Core Mid Co',
+        weight: 20.0,
+        us_listed: true,
+        market_cap: 32_000_000_000,
+        tier: 'core_mid',
+        scale: 'M',
+        confidence: 'high',
+        flags: ['event_gap'],
+        is_theme_anchor: false,
+        adv20: 500_000_000,
+        adr20_pct: 5.1,
+        rel_1w: 4.5,
+        rel_1m: 7.0,
+        rel_vs_sector_1m: 1.5,
+        trend: '上升',
+        rvol_1d: 1.6,
+        d_atr: -1.3,
+        s50: 0.4,
+        rr: 2.15,
+        resilience_status: 'normal',
+        ema20_state: 'reclaimed',
+        reclaim_ema20_date: '2026-11-05',
+        sma50_state: 'never_broke',
+        event_gap_flag: true,
+        large_net: 12_000_000,
+        large_net_pct_dv: 1.8,
+      },
+      {
+        symbol: 'ORCL',
+        name: 'Oracle',
+        weight: 30.0,
+        us_listed: true,
+        market_cap: 420_000_000_000,
+        tier: 'leader',
+        scale: 'L',
+        confidence: 'high',
+        flags: [],
+        is_theme_anchor: true,
+        adv20: 2_400_000_000,
+        adr20_pct: 3.2,
+        rel_1w: 5.2,
+        rel_1m: 11.4,
+        rel_vs_sector_1m: 3.1,
+        trend: '上升',
+        rvol_1d: 1.3,
+        d_atr: 0.35,
+        s50: 1.4,
+        rr: null,
+        resilience_status: 'held_plus',
+        ema20_state: 'never_broke',
+        sma50_state: 'never_broke',
+        event_gap_flag: false,
+        large_net: 48_000_000,
+        large_net_pct_dv: 2.0,
+      },
+      {
+        symbol: 'FOREIGN.T',
+        name: 'Foreign Co',
+        weight: 5.0,
+        us_listed: false,
+        rel_1m: null,
+        trend: null,
+        rvol_1d: null,
+        large_net: null,
+        tier: 'unknown',
+        is_theme_anchor: false,
+        resilience_status: 'inactive',
+        event_gap_flag: false,
+      },
+    ],
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectors)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/volatility') return json(volatilityFlowPayload)
+      if (url.pathname === '/api/screens/sector') return json(richDetail)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors?symbol=AIDC')
+  const drawer = await screen.findByRole('complementary', { name: 'AIDC 详情' })
+
+  // Summary bar + badges
+  const summary = await within(drawer).findByLabelText('成分摘要')
+  expect(summary).toHaveTextContent('机构龙头 1 只')
+  expect(summary).toHaveTextContent('情绪股 1 只')
+  expect(summary).toHaveTextContent('站上 EMA20 67%')
+  expect(summary).toHaveTextContent('反弹期 -5.20%/+2.80%')
+  expect(summary).toHaveTextContent('🔥局部情绪')
+  expect(within(drawer).getByText('龙头')).toBeInTheDocument()
+  expect(within(drawer).getByText('中军')).toBeInTheDocument()
+  expect(within(drawer).getByText('中坚')).toBeInTheDocument()
+  expect(within(drawer).getByText('🔥情绪')).toBeInTheDocument()
+  expect(within(drawer).getByLabelText('事件跳空标记')).toBeInTheDocument()
+  expect(within(drawer).getByLabelText('低置信度标记')).toBeInTheDocument()
+
+  const holdingOrder = () =>
+    within(drawer)
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) => r.querySelector('td span.font-medium')?.textContent)
+
+  // Switch to `回调选股`: phase-aware resilience order puts Held+ (ORCL) -> normal w/ RR (MIDY) -> broke_after_trough (SPECX) -> non-US
+  const viewSwitch = within(drawer).getByRole('group', { name: '成分视图' })
+  await userEvent.click(within(viewSwitch).getByRole('button', { name: '回调选股' }))
+  expect(holdingOrder()).toEqual(['ORCL', 'MIDY', 'SPECX', 'FOREIGN.T'])
+  expect(within(drawer).getByText('Held+')).toBeInTheDocument()
+  expect(within(drawer).getByText('2.15×')).toBeInTheDocument()
+  expect(within(drawer).getByText('收复 11-05')).toBeInTheDocument()
+
+  // Click d_atr header twice: desc (ORCL > MIDY > SPECX) then asc (SPECX < MIDY < ORCL), non-US always last
+  await userEvent.click(within(drawer).getByRole('button', { name: /^d_atr/ }))
+  expect(holdingOrder()).toEqual(['ORCL', 'MIDY', 'SPECX', 'FOREIGN.T'])
+  await userEvent.click(within(drawer).getByRole('button', { name: /^d_atr/ }))
+  expect(holdingOrder()).toEqual(['SPECX', 'MIDY', 'ORCL', 'FOREIGN.T'])
+
+  // Switch to `资金与体量`: displays market_cap, ADV20, ADR20%, large_net, large_net_pct_dv
+  await userEvent.click(within(viewSwitch).getByRole('button', { name: '资金与体量' }))
+  const orclRow = within(drawer).getByRole('row', { name: /ORCL/ })
+  expect(orclRow).toHaveTextContent('$420B')
+  expect(orclRow).toHaveTextContent('$2.4B')
+  expect(orclRow).toHaveTextContent('3.2%')
+  expect(orclRow).toHaveTextContent('+2.00%')
+
+  // Hide speculative stocks toggle removes SPECX and restores it on second click
+  const hideBtn = within(drawer).getByRole('button', { name: /隐藏 🔥 情绪股/ })
+  await userEvent.click(hideBtn)
+  expect(hideBtn).toHaveAttribute('aria-pressed', 'true')
+  expect(holdingOrder()).not.toContain('SPECX')
+  await userEvent.click(hideBtn)
+  expect(holdingOrder()).toContain('SPECX')
+})
+
+test('TB-S4: SectorDrawer displays curated_proxy disclosure badge and note', async () => {
+  const proxyDetail: SectorDetail = {
+    ...makeDetail('SMH', '半导体'),
+    holdings_mode: 'curated_proxy',
+    holdings_note: '仅 SSGA ETF 含官方持仓；已展示标普 500 代理成分（非 ETF 官方持仓权重）',
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectors)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/volatility') return json(volatilityFlowPayload)
+      if (url.pathname === '/api/screens/sector') return json(proxyDetail)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+  renderAt('/sectors?symbol=SMH')
+  const drawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
+  expect(await within(drawer).findByText('代理成分')).toBeInTheDocument()
+  expect(within(drawer).getByText(/标普 500 代理成分（2 只）/)).toBeInTheDocument()
+  expect(within(drawer).getByText(/非 ETF 官方持仓权重/)).toBeInTheDocument()
+})
+
+test('TB-S4: SectorDrawer drawdown phase orders Held+ -> Held -> normal(d_atr) -> broke_after_trough -> non-US and renders dateless reclaimed cleanly', async () => {
+  const drawdownDetail: SectorDetail = {
+    ...makeDetail('OPTX', '光通信'),
+    holdings_mode: 'custom_basket',
+    weighting_mode: 'capped_cw',
+    tier_benchmark_status: 'ok',
+    pullback_window: {
+      version: 'resilience-v1',
+      active: true,
+      phase: 'drawdown',
+      t_high: '2026-10-20',
+      t_low: '2026-11-06',
+      spx_drawdown_pct: -4.1,
+      spx_rebound_pct: 0,
+      spx_atr_pct: 1.3,
+      sessions_since_high: 12,
+    },
+    holdings: [
+      {
+        symbol: 'BROKE',
+        name: 'Broke Co',
+        weight: 10,
+        us_listed: true,
+        rel_1m: -5,
+        trend: '下降',
+        rvol_1d: 1.1,
+        large_net: null,
+        tier: 'core_mid',
+        is_theme_anchor: false,
+        resilience_status: 'broke_after_trough',
+        d_atr: -2.8,
+        s50: -1.5,
+        rr: null,
+        ema20_state: 'below',
+        sma50_state: 'below',
+        event_gap_flag: false,
+      },
+      {
+        symbol: 'NORM_LOW',
+        name: 'Normal Low',
+        weight: 15,
+        us_listed: true,
+        rel_1m: -2,
+        trend: '震荡',
+        rvol_1d: 1.0,
+        large_net: null,
+        tier: 'core_mid',
+        is_theme_anchor: false,
+        resilience_status: 'normal',
+        d_atr: -1.8,
+        s50: -0.2,
+        rr: 3.5,
+        ema20_state: 'reclaimed',
+        reclaim_ema20_date: null,
+        sma50_state: 'below',
+        event_gap_flag: false,
+      },
+      {
+        symbol: 'NORM_HIGH',
+        name: 'Normal High',
+        weight: 15,
+        us_listed: true,
+        rel_1m: 0,
+        trend: '震荡',
+        rvol_1d: 1.0,
+        large_net: null,
+        tier: 'core_mid',
+        is_theme_anchor: false,
+        resilience_status: 'normal',
+        d_atr: -0.9,
+        s50: 0.2,
+        rr: 1.1,
+        ema20_state: 'never_broke',
+        sma50_state: 'never_broke',
+        event_gap_flag: false,
+      },
+      {
+        symbol: 'HELD_ONE',
+        name: 'Held Co',
+        weight: 20,
+        us_listed: true,
+        rel_1m: 2,
+        trend: '上升',
+        rvol_1d: 1.2,
+        large_net: null,
+        tier: 'leader',
+        is_theme_anchor: false,
+        resilience_status: 'held',
+        d_atr: -0.3,
+        s50: 0.9,
+        rr: null,
+        ema20_state: 'never_broke',
+        sma50_state: 'never_broke',
+        event_gap_flag: false,
+      },
+      {
+        symbol: 'HELD_PLUS',
+        name: 'Held Plus Co',
+        weight: 25,
+        us_listed: true,
+        rel_1m: 5,
+        trend: '上升',
+        rvol_1d: 1.3,
+        large_net: null,
+        tier: 'leader',
+        is_theme_anchor: true,
+        resilience_status: 'held_plus',
+        d_atr: 0.4,
+        s50: 1.3,
+        rr: null,
+        ema20_state: 'never_broke',
+        sma50_state: 'never_broke',
+        event_gap_flag: false,
+      },
+      {
+        symbol: 'NONUS.L',
+        name: 'Non US',
+        weight: 5,
+        us_listed: false,
+        rel_1m: null,
+        trend: null,
+        rvol_1d: null,
+        large_net: null,
+        tier: 'unknown',
+        is_theme_anchor: false,
+        resilience_status: 'inactive',
+        event_gap_flag: false,
+      },
+    ],
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectors)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/volatility') return json(volatilityFlowPayload)
+      if (url.pathname === '/api/screens/sector') return json(drawdownDetail)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+  renderAt('/sectors?symbol=SMH')
+  const drawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
+  const summary = await within(drawer).findByLabelText('成分摘要')
+  expect(summary).toHaveTextContent('下跌期 -4.10%')
+
+  const viewSwitch = within(drawer).getByRole('group', { name: '成分视图' })
+  await userEvent.click(within(viewSwitch).getByRole('button', { name: '回调选股' }))
+  const rows = within(drawer)
+    .getAllByRole('row')
+    .slice(1)
+    .map((r) => r.querySelector('td span.font-medium')?.textContent)
+  expect(rows).toEqual(['HELD_PLUS', 'HELD_ONE', 'NORM_HIGH', 'NORM_LOW', 'BROKE', 'NONUS.L'])
+  const normLowRow = within(drawer).getByRole('row', { name: /NORM_LOW/ })
+  expect(normLowRow).toHaveTextContent('收复')
+  expect(normLowRow).not.toHaveTextContent('收复 收复')
 })
