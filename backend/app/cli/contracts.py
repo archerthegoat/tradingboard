@@ -367,6 +367,19 @@ ENUM_REGISTRIES: dict[str, dict[str, tuple[str, str]]] = {
         "稳定": ("stable", "稳定"),
         "承压": ("pressured", "承压"),
     },
+    "price_band_metric": {
+        "pe": ("pe", "PE (TTM 总额口径)"),
+        "pb": ("pb", "PB (市净率)"),
+        "ps": ("ps", "PS (市销率)"),
+        "ev_sales": ("ev_sales", "EV / Sales"),
+        "normalized_pe": ("normalized_pe", "常态化盈利 PE（5Y 中位净利率）"),
+    },
+    "price_band_zone": {
+        "below_p20": ("below_p20", "低于自身 5Y P20"),
+        "p20_to_p50": ("p20_to_p50", "自身 5Y P20–P50 区间"),
+        "p50_to_p80": ("p50_to_p80", "自身 5Y P50–P80 区间"),
+        "above_p80": ("above_p80", "高于自身 5Y P80"),
+    },
     "calc_method": {
         "forward_pe": ("forward_pe", "远期市盈率"),
         "ev_sales": ("ev_sales", "EV/营收"),
@@ -720,6 +733,20 @@ def _enrich_valuation_facts(data: dict[str, Any]) -> dict[str, Any]:
                 "margin_trend", row["quality_4q"]["gross_margin_trend"]
             ),
         }
+        pb_raw = dict(row["price_bands"])
+        pb_enriched = {
+            **pb_raw,
+            "primary_metric_enum": coded("price_band_metric", pb_raw["primary_metric"]),
+            "primary_position_zone_enum": coded("price_band_zone", pb_raw["primary_position_zone"]),
+            "bands": [
+                {
+                    **band,
+                    "metric_enum": coded("price_band_metric", band["metric"]),
+                    "position_zone_enum": coded("price_band_zone", band["position_zone"]),
+                }
+                for band in pb_raw["bands"]
+            ],
+        }
         rows.append(
             {
                 **row,
@@ -728,6 +755,7 @@ def _enrich_valuation_facts(data: dict[str, Any]) -> dict[str, Any]:
                 "earnings_status_enum": coded("earnings_status", row["earnings_status"]),
                 "eps_revisions": revs,
                 "quality_4q": q4,
+                "price_bands": pb_enriched,
             }
         )
     return {**data, "rows": rows}
