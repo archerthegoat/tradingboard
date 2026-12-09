@@ -45,6 +45,11 @@
 - **PR-4（`v3.0-p4`，T2 `事件研究` Hub + 私有首轮试挖）**：重构 `/events` 为「生效事件雷达 + 目标标的（SPX/板块）历史触发标点图 & 历次收益明细 + Agent 假设族挖掘收件箱」，表单退居次级抽屉；部署后在私有侧围绕宏观风险/抄底与半导体等板块估值/杠杆方向跑出第一批真实 Protocol v2 试验记录。
 - **PR-5（`v3.0-p5`，T1 `verify-tradingboard` 与门控单测）**：同步 `verify-tradingboard` 至 v3.0，并将 `control_tb.py` 隔离守卫与 `KNOWN_FULL_FLAGS` 漂移校验补入 `backend/tests/test_land_gate.py`。
 - **PR-6（`v3.0-p6`，T1 退役 `/screener` Web UI，收口 3 核心工作台）**：将交互式选股器界面与个人预设交接至外部交易助手消费端，前端顶栏精简为 **3 核心工作台**（`市场` / `估值台` / `事件研究`，热键 `1–3`；`/screener` 与 `/momentum` 跳转 `/market`；`⌘K` 个股直达估值台），**100% 保留后端无头选股引擎**（`GET /api/screens/momentum`、`tb momentum scan`、`domain/momentum.py`、`domain/screener.py`），并同步 `docs/PRD.md`、`docs/GOVERNANCE.md` 与 `verify-tradingboard`。
+- **v3.1 核心赛道 v2（`TB-S1`～`TB-S4`，面向 `/market` 板块子页签与外部只读契约）**：
+  - **`TB-S1`（T1 纯域算法与离线核验）**：新增零 I/O 纯函数领域模块 `domain/constituent_tier.py`（`tier-v1` 双轴机构分层 + 中性「中军」资金锚 + 金融 SIC 分支与 Kleene 三值逻辑）、`domain/baskets.py`（`basket-v2` `Capped-CW` 截尾市值加权 + 横截面 `Median` + 反扭曲诊断与板块广度）、`domain/resilience.py`（`resilience-v1` 全市场统一 SPX 回调窗口 + Beta 无关相对修复率 `RR` + 谷底后补跌拦截），同步增量导出 `edgar_facts.operatingIncome` 并落盘两项离线历史核验（`docs/research/sectors-v2-calibration.md`）。
+  - **`TB-S2`（T1/T2 17 行核心赛道宇宙与大单扩围）**：重构 `universe.py` 统一 17 行 `核心赛道`（拆 `PWR`，新增 `CYBER/QTUM/SPACE/RETAIL`，扩 `INDUSTRY_PROXY_MEMBERS`），扩展长桥大单抓取清单至全量篮子与核心成分，并排查补齐 SPX 股本缺口。
+  - **`TB-S3`（T2 API / CLI 契约层）**：向后兼容扩展 `GET /api/screens/sectors`、`GET /api/screens/sector` 与 `tb snapshot sectors` 契约，补齐 `large_net_pct_dv` 与 `flow_coverage`，同步 `openapi.json` 与下游契约单测。
+  - **`TB-S4`（T2 前端工作台 + 回归）**：升级 `SectorsPage.tsx`（17 行主表 + 5 胶囊筛选 + `Capped-CW/Median` 切换与情绪警报）与 `SectorDrawer.tsx`（全列排序 + 分层/中军角标 + 回调选股视图）。
 
 ## 全局决定与明确不做
 
