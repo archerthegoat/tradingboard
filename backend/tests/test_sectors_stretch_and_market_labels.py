@@ -287,6 +287,9 @@ def test_point_in_time_truncation_invariance_domain_and_baskets(tmp_path: Path, 
         _seed_bars(c_full, "XLK", all_dates, xlk_vals)
         _seed_bars(c_full, "NBIS", all_dates, nbis_vals, kind="stock")
         _seed_bars(c_full, "ORCL", all_dates, orcl_vals, kind="stock")
+        _seed_bars(c_full, "IREN", all_dates, nbis_vals, kind="stock")
+        _seed_bars(c_full, "APLD", all_dates, orcl_vals, kind="stock")
+        _seed_bars(c_full, "CIFR", all_dates, nbis_vals, kind="stock")
         _seed_bars(c_full, "CRWV", all_dates[360:], crwv_vals, kind="stock")
         c_full.commit()
     finally:
@@ -298,6 +301,9 @@ def test_point_in_time_truncation_invariance_domain_and_baskets(tmp_path: Path, 
         _seed_bars(c_cut, "XLK", all_dates[:301], xlk_vals[:301])
         _seed_bars(c_cut, "NBIS", all_dates[:301], nbis_vals[:301], kind="stock")
         _seed_bars(c_cut, "ORCL", all_dates[:301], orcl_vals[:301], kind="stock")
+        _seed_bars(c_cut, "IREN", all_dates[:301], nbis_vals[:301], kind="stock")
+        _seed_bars(c_cut, "APLD", all_dates[:301], orcl_vals[:301], kind="stock")
+        _seed_bars(c_cut, "CIFR", all_dates[:301], nbis_vals[:301], kind="stock")
         c_cut.commit()
     finally:
         c_cut.close()

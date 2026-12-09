@@ -241,7 +241,7 @@ def test_default_returns_v4_leaderboard_with_split_strong_xl_and_themes(client, 
     gics = json.loads(SPX_SECTORS.read_text())
     assert set(universe).issubset(gics)
     assert set(gics.values()).issubset(XL)
-    assert len(body["sector_options"]) == 24
+    assert len(body["sector_options"]) == 25
     assert body["params"]["w_63"] == 0.30
     assert body["params"]["w_126"] == 0.40
     assert body["params"]["w_252"] == 0.30

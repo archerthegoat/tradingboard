@@ -510,3 +510,32 @@ test('Stretch & Volatility Scorecard renders neutral descriptive ranks, honest N
   expect(aidcRow).toHaveTextContent('2026 篮子·仅现状')
   expect(aidcRow).toHaveTextContent('N/A')
 })
+
+test('selecting a symbol shared across xl and themes keeps the user on the requested themes tab', async () => {
+  const xlpRow = sectors.groups[0]?.rows[1]
+  expect(xlpRow).toBeDefined()
+  const sharedSectors = {
+    ...sectors,
+    groups: sectors.groups.map((g) =>
+      g.key === 'themes' && xlpRow ? { ...g, rows: [...g.rows, xlpRow] } : g,
+    ),
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sharedSectors)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/volatility') return json(volatilityFlowPayload)
+      if (url.pathname === '/api/screens/sector') return json(makeDetail('XLP', '必选消费'))
+      if (url.pathname === '/api/status') {
+        return json({ generation: 1, as_of: '2026-11-06', cache_entries: 6, cache_bytes: 120_000 })
+      }
+      return new Response('not found', { status: 404 })
+    }),
+  )
+  renderAt('/sectors?group=themes&symbol=XLP')
+  await screen.findByRole('button', { name: '科技细分' })
+  expect(screen.getByRole('button', { name: '科技细分' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: '标准 11' })).toHaveAttribute('aria-pressed', 'false')
+})

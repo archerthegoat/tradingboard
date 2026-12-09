@@ -10,15 +10,15 @@
 
 用 ETF 代表板块，不自己维护成员名单。
 
-| 分组 | ETF |
+| 分组 | ETF / 篮子 |
 | --- | --- |
 | 标准 11 板块 | XLK 科技、XLC 通信、XLY 可选消费、XLP 必选消费、XLE 能源、XLF 金融、XLV 医疗、XLI 工业、XLB 材料、XLU 公用事业、XLRE 地产 |
-| 科技与 AI 产业链细分 | SMH 半导体，以及等权篮子：MEM DRAM（美光、海力士 ADR、闪迪、西数、希捷。每日等权收益衔接，海力士 ADR 从上市次日加入，不把整行截到 7 月）、OPTX 光通信（COHR、LITE、CIEN、GLW、FN、MRVL、CRDO、ALAB、APH）、SERV 服务器与配套（DELL、SMCI、HPE，加上液冷与供电 VRT、NVT、MOD、ETN，以及给数据中心供电的 CEG、VST、NRG、TLN、BE、OKLO（不是公用事业总表，也不是铀矿））、AIDC NeoCloud（CRWV、NBIS、ORCL，等权）。其余仍是 ETF：SKYY 云计算、IGV 软件、CIBR 网络安全、DTCR 数据中心、GRID 电网、ITA 航空国防、XBI 生物科技、KRE 区域银行 |
+| 核心赛道（17 行，4 大集群） | **AI底座**：`SMH` 半导体、`MEM` DRAM（`MU/SKHY/SNDK/WDC/STX`）、`OPTX` 光通信（`COHR/LITE/CIEN/GLW/FN/MRVL/CRDO/ALAB/APH`）、`SERV` 服务器与液冷（纯硬件：`DELL/SMCI/HPE/VRT/NVT/MOD`）、`AIPOWER` AI 电力与核电（`CEG/VST/NRG/TLN/ETN/GEV/BE/OKLO`）、`AIDC` NeoCloud（`ORCL/CRWV/NBIS/IREN/APLD/CIFR`）；**软件前沿**：`IGV` 软件、`CYBERSEC` 网络安全（10 只纯 US-GAAP 网安股）、`QUANTUM` 量子计算（`IONQ/QBTS/RGTI/QUBT/ARQQ`）、`ORBITAL` 商业航天与卫星（`RKLB/ASTS/LUNR/PL/IRDM/GSAT/SATS/RDW`）；**消费防御**：`RETAIL` 核心消费零售（`AMZN/WMT/COST/HD/LOW/TGT/TJX/DG`，附 `AMZN` 云业务纯度说明）、`XLP` 必选消费、`XLV` 医疗、`XLU` 公用事业；**周期国防**：`XBI` 生物科技、`ITA` 航空国防、`KRE` 区域银行。新增自定义篮子统一采用 6+ 字符非冲突代码（绝不与真实美股/ETF 代码重名）；退役旧主题 ETF（`SKYY/CIBR/DTCR/GRID`）保留在 `TRACKED` 与事件目录中以确保历史回测兼容；动量榜 `strong_themes` 通过 `MOMENTUM_THEMES`（14 项）严格排除 `XLP/XLV/XLU` 防守板块，避免与 `strong_xl` 重复计分 |
 | 风格对比 | QQQ、IWM 小盘、RSP 等权标普、MTUM 动量、USMV 低波动、SPY 标普、DJI 道指。相对强弱仍减去 SPY，所以 SPY 自己这一行是 0 |
 
 ## 指标
 
-只用完成日线；ETF 用拆股调整后的收盘价，不含分红。自定义篮子的等权收盘写在日线表里，来源记为 basket，成员按等权记一版快照。这些代码不从行情接口覆盖。
+只用完成日线；ETF 用拆股调整后的收盘价，不含分红。自定义篮子经 `app.data.baskets.build_basket_series` 统一走 `basket-v2` 截尾市值加权（`Capped-CW`，点时 `daily_pit_mcap_series` 消费 `filed <= d` 的 SEC 股本与拆股对齐因子，`source = 'basket-v2:capped_cw'`，并将最新 `Capped-CW` 权重落入 `etf_holdings`）；当最新连续 `Capped-CW` 段不足 `MIN_CAPPED_CW_BARS`（22 交易日）或滞后于成员最新日线时，在**整条序列层面**回退至等权基准（`source = 'basket'`），绝不在序列中途拼接。这些代码不从行情接口覆盖。
 
 | 指标 | 计算与显示 |
 | --- | --- |
@@ -57,7 +57,7 @@
 
 所需数据表（`daily_bars`、`etf_holdings`、`flow_snapshots`）见 [data](data.md)。指标全部现算，代码在 `domain/sectors.py`、`domain/rrg.py`，以及 v3.1 新增纯域模块 `domain/constituent_tier.py`、`domain/baskets.py`、`domain/resilience.py`。
 
-## v3.1 纯函数领域底座（`TB-S1` 已落盘，`TB-S2/S3/S4` 接入接口与前端）
+## v3.1 核心赛道底座（`TB-S1` / `TB-S2` 已落盘，`TB-S3/S4` 接入增量 API 与前端）
 
 1. **双轴动态机构分层（`domain/constituent_tier.py`，`tier-v1`）**：
    - 全部锚定官方门槛与点时 SPX 横截面分位（`>= 90%` 覆盖门禁，R-7 线性插值，显式披露静态名单幸存者偏差；日线强制 `max_bar_lag_days = 5` 新鲜度门禁并按日去重，拦截停牌/退市过期行情），每月首个交易日重算，零固定美元硬阈值：

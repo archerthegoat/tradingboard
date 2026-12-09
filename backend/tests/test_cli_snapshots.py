@@ -134,7 +134,7 @@ def test_empty_database_sectors_is_a_valid_envelope_with_warnings(capsys, db):
     assert data["stretch_min_obs"] == 252
     assert [(g["key"], len(g["rows"])) for g in data["groups"]] == [
         ("xl", 11),
-        ("themes", 13),
+        ("themes", 17),
         ("styles", 7),
     ]
     assert data["trails"] == []
