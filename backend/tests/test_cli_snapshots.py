@@ -129,6 +129,7 @@ def test_empty_database_sectors_is_a_valid_envelope_with_warnings(capsys, db):
         "basket_version",
         "resilience_version",
         "tier_benchmark_status",
+        "tier_benchmark_status_enum",
         "tier_benchmark_warning",
         "pullback_window",
         "flows_connected",

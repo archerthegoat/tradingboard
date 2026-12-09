@@ -374,12 +374,7 @@ def _load_tier_inputs(
     snaps_by_sym = store.list_valuation_snapshots_for_symbols(conn, unique)
     out: dict[str, screener.SymbolFundamentalInputs] = {}
     for sym in unique:
-        if (
-            sym in facts_by_sym
-            or sym in subs_by_sym
-            or sym in legacy_by_sym
-            or sym in snaps_by_sym
-        ):
+        if sym in facts_by_sym or sym in subs_by_sym or sym in legacy_by_sym or sym in snaps_by_sym:
             out[sym] = screener.SymbolFundamentalInputs(
                 financial_facts=facts_by_sym.get(sym, ()),
                 edgar_submission=subs_by_sym.get(sym),
@@ -476,9 +471,7 @@ def _build_tier_universe_snapshot(
             inputs=inputs_by_sym.get(sym),
         )
 
-    benchmarks = constituent_tier.compute_spx_benchmarks(
-        metrics_by_sym, spx_syms, as_of=eff_as_of
-    )
+    benchmarks = constituent_tier.compute_spx_benchmarks(metrics_by_sym, spx_syms, as_of=eff_as_of)
     results_by_sym: dict[str, constituent_tier.ConstituentTierResult] = {}
     for sym, metric in metrics_by_sym.items():
         results_by_sym[sym] = constituent_tier.classify_constituent(metric, benchmarks)
@@ -550,9 +543,7 @@ def _tier_universe_snapshot(
 
 def _pullback_window_model(pw: resilience.PullbackWindow) -> PullbackWindowModel:
     atr_pct = (
-        round(pw.spx_atr20_pct_at_high * 100.0, 2)
-        if pw.spx_atr20_pct_at_high is not None
-        else None
+        round(pw.spx_atr20_pct_at_high * 100.0, 2) if pw.spx_atr20_pct_at_high is not None else None
     )
     return PullbackWindowModel(
         version=pw.version,

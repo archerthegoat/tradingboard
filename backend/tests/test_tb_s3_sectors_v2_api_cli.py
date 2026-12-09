@@ -109,32 +109,95 @@ def _seed_quarterly_sec(
         facts.extend(
             [
                 FinancialFact(
-                    symbol, cik, "us-gaap", "Revenues", s_iso, e_iso, q_rev, "USD", "10-Q",
-                    accn, f_iso,
+                    symbol,
+                    cik,
+                    "us-gaap",
+                    "Revenues",
+                    s_iso,
+                    e_iso,
+                    q_rev,
+                    "USD",
+                    "10-Q",
+                    accn,
+                    f_iso,
                 ),
                 FinancialFact(
-                    symbol, cik, "us-gaap", "NetIncomeLoss", s_iso, e_iso, q_ni, "USD", "10-Q",
-                    accn, f_iso,
+                    symbol,
+                    cik,
+                    "us-gaap",
+                    "NetIncomeLoss",
+                    s_iso,
+                    e_iso,
+                    q_ni,
+                    "USD",
+                    "10-Q",
+                    accn,
+                    f_iso,
                 ),
                 FinancialFact(
-                    symbol, cik, "us-gaap", "OperatingIncomeLoss", s_iso, e_iso, q_opinc, "USD",
-                    "10-Q", accn, f_iso,
+                    symbol,
+                    cik,
+                    "us-gaap",
+                    "OperatingIncomeLoss",
+                    s_iso,
+                    e_iso,
+                    q_opinc,
+                    "USD",
+                    "10-Q",
+                    accn,
+                    f_iso,
                 ),
                 FinancialFact(
-                    symbol, cik, "us-gaap", "NetCashProvidedByUsedInOperatingActivities", s_iso,
-                    e_iso, q_ocf, "USD", "10-Q", accn, f_iso,
+                    symbol,
+                    cik,
+                    "us-gaap",
+                    "NetCashProvidedByUsedInOperatingActivities",
+                    s_iso,
+                    e_iso,
+                    q_ocf,
+                    "USD",
+                    "10-Q",
+                    accn,
+                    f_iso,
                 ),
                 FinancialFact(
-                    symbol, cik, "us-gaap", "PaymentsToAcquirePropertyPlantAndEquipment", s_iso,
-                    e_iso, q_capex, "USD", "10-Q", accn, f_iso,
+                    symbol,
+                    cik,
+                    "us-gaap",
+                    "PaymentsToAcquirePropertyPlantAndEquipment",
+                    s_iso,
+                    e_iso,
+                    q_capex,
+                    "USD",
+                    "10-Q",
+                    accn,
+                    f_iso,
                 ),
                 FinancialFact(
-                    symbol, cik, "us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding",
-                    s_iso, e_iso, shares, "shares", "10-Q", accn, f_iso,
+                    symbol,
+                    cik,
+                    "us-gaap",
+                    "WeightedAverageNumberOfDilutedSharesOutstanding",
+                    s_iso,
+                    e_iso,
+                    shares,
+                    "shares",
+                    "10-Q",
+                    accn,
+                    f_iso,
                 ),
                 FinancialFact(
-                    symbol, cik, "dei", "EntityCommonStockSharesOutstanding", "", e_iso, shares,
-                    "shares", "10-Q", accn, f_iso,
+                    symbol,
+                    cik,
+                    "dei",
+                    "EntityCommonStockSharesOutstanding",
+                    "",
+                    e_iso,
+                    shares,
+                    "shares",
+                    "10-Q",
+                    accn,
+                    f_iso,
                 ),
             ]
         )
@@ -188,7 +251,7 @@ def _seed_synthetic_spx_universe(
         closes = [100.0 * math.exp(0.0002 * i + amp * math.sin(0.9 * i + idx)) for i in range(n)]
         _seed_bars(conn, sym, _bars_from_closes(days, closes, volume=8_000_000.0))
         # Market cap spans $25B up to $215B at close ~100 -> shares 250M to 2.15B.
-        shares = (250_000_000.0 + idx * 100_000_000.0)
+        shares = 250_000_000.0 + idx * 100_000_000.0
         _seed_quarterly_sec(
             conn,
             sym,
@@ -203,9 +266,7 @@ def _seed_synthetic_spx_universe(
     return syms
 
 
-def test_sectors_screen_v31_additive_fields_hype_diagnostics_and_flow_gate(
-    env, monkeypatch
-):
+def test_sectors_screen_v31_additive_fields_hype_diagnostics_and_flow_gate(env, monkeypatch):
     client, db_path = env
     days = _trading_days(290)
     as_of = days[-1]
@@ -243,9 +304,7 @@ def test_sectors_screen_v31_additive_fields_hype_diagnostics_and_flow_gate(
             )
         else:
             # High-vol speculative member: negative NI/OpInc/FCF, sharp swings + +60% last 5d.
-            closes = [
-                10.0 * math.exp(0.06 * math.sin(1.4 * i)) for i in range(len(days) - 5)
-            ]
+            closes = [10.0 * math.exp(0.06 * math.sin(1.4 * i)) for i in range(len(days) - 5)]
             base_c = closes[-1]
             closes.extend([base_c * (1.0 + 0.12 * step) for step in range(1, 6)])
             _seed_bars(
@@ -648,17 +707,43 @@ def test_as_of_point_in_time_invariance_and_zero_db_writes(tmp_path: Path, monke
         conn,
         [
             FinancialFact(
-                members[0], cik0, "us-gaap", "NetIncomeLoss", future_start, future_end,
-                -99_000_000_000.0, "USD", "10-Q", f"0001-{members[0]}-FUT", future_filed,
+                members[0],
+                cik0,
+                "us-gaap",
+                "NetIncomeLoss",
+                future_start,
+                future_end,
+                -99_000_000_000.0,
+                "USD",
+                "10-Q",
+                f"0001-{members[0]}-FUT",
+                future_filed,
             ),
             FinancialFact(
-                members[0], cik0, "us-gaap", "OperatingIncomeLoss", future_start, future_end,
-                -99_000_000_000.0, "USD", "10-Q", f"0001-{members[0]}-FUT", future_filed,
+                members[0],
+                cik0,
+                "us-gaap",
+                "OperatingIncomeLoss",
+                future_start,
+                future_end,
+                -99_000_000_000.0,
+                "USD",
+                "10-Q",
+                f"0001-{members[0]}-FUT",
+                future_filed,
             ),
             FinancialFact(
-                members[0], cik0, "us-gaap", "NetCashProvidedByUsedInOperatingActivities",
-                future_start, future_end, -99_000_000_000.0, "USD", "10-Q",
-                f"0001-{members[0]}-FUT", future_filed,
+                members[0],
+                cik0,
+                "us-gaap",
+                "NetCashProvidedByUsedInOperatingActivities",
+                future_start,
+                future_end,
+                -99_000_000_000.0,
+                "USD",
+                "10-Q",
+                f"0001-{members[0]}-FUT",
+                future_filed,
             ),
         ],
     )
@@ -759,4 +844,3 @@ def test_broke_after_trough_and_stale_bar_large_net_pct_dv_honesty(env):
     assert stale["us_listed"] is True
     assert stale["large_net"] == pytest.approx(8_000_000.0)
     assert stale["large_net_pct_dv"] is None
-
