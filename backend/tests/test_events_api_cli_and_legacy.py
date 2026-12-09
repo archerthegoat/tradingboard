@@ -402,7 +402,13 @@ def test_tb_event_backtest_cli_read_only_envelope_and_legacy_supplement(
     assert payload["as_of"] == days[-1]
     assert payload["data"]["report"]["gate"]["passed"] is True
     assert payload["data"]["live"]["status"] == "triggered"
-    assert [h["horizon_days"] for h in payload["data"]["report"]["horizons"]] == [21, 63, 126, 252]
+    assert [h["horizon_days"] for h in payload["data"]["report"]["horizons"]] == [
+        5,
+        21,
+        63,
+        126,
+        252,
+    ]
     assert payload["data"]["report"]["invalidation_conditions"]
 
     # Markdown format works cleanly
@@ -613,6 +619,12 @@ def test_cboe_prefixed_series_keys_resolve_in_backtest_and_overview(
     assert bt.json()["report"]["gate"]["passed"] is True
     assert bt.json()["report"]["triggered_days"] == 144
 
+    exp = v2_client.post(
+        "/api/events/trials",
+        json={"event_id": created["id"], "hypothesis_family": "cboe_term", "mode": "explore"},
+    )
+    assert exp.status_code == 200
+    assert exp.json()["trial"]["verdict"] == "pass_dev"
     tr = v2_client.post(
         "/api/events/trials",
         json={"event_id": created["id"], "hypothesis_family": "cboe_term", "mode": "promote_check"},
@@ -651,6 +663,12 @@ def test_event_ref_version_pinning_auto_unpublishes_dependents_and_blocks_stale_
             conditions=[{"kind": "event_ref", "reading": "base_a", "op": "is_true"}],
         ),
     ).json()
+    exp_b1 = v2_client.post(
+        "/api/events/trials",
+        json={"event_id": ev_b1["id"], "hypothesis_family": "ref_fam", "mode": "explore"},
+    )
+    assert exp_b1.status_code == 200
+    assert exp_b1.json()["trial"]["verdict"] == "pass_dev"
     tr_b1 = v2_client.post(
         "/api/events/trials",
         json={"event_id": ev_b1["id"], "hypothesis_family": "ref_fam", "mode": "promote_check"},

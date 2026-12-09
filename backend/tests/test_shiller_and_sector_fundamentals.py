@@ -477,6 +477,7 @@ def test_event_spec_target_symbol_hash_compat_and_survivor_warning():
         pe_spec,
         benchmark_prices=smh_prices,
         series={"SECTOR_PE:SMH": sector_pe},
+        as_of=days[-1],
     )
     assert rep_smh.target_symbol == "SMH"
     assert sec_fund.SURVIVOR_BIAS_WARNING in rep_smh.overfitting_warnings
@@ -498,6 +499,7 @@ def test_event_spec_target_symbol_hash_compat_and_survivor_warning():
         ),
         benchmark_prices=spx_prices,
         series={"SECTOR_PE:SMH": sector_pe},
+        as_of=days[-1],
     )
     h63_spx = next(h for h in rep_spx.horizons if h.horizon_days == 63)
     assert (

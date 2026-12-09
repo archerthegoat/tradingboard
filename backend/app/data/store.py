@@ -1645,6 +1645,47 @@ def get_latest_trial_for_hash(
         ).fetchone()
 
 
+def list_trials_for_hash(
+    conn: sqlite3.Connection,
+    spec_hash: str,
+    *,
+    events_version: str,
+) -> list[sqlite3.Row]:
+    """Return all ledger rows for `(spec_hash, events_version)` ordered by `id ASC`."""
+    return list(
+        conn.execute(
+            "SELECT * FROM event_trials WHERE spec_hash = ? AND events_version = ? ORDER BY id ASC",
+            (spec_hash, events_version),
+        )
+    )
+
+
+def get_latest_bar_date(conn: sqlite3.Connection, symbol: str) -> str | None:
+    """Return latest stored `daily_bars.date` for `symbol`, or None if absent."""
+    row = conn.execute(
+        "SELECT MAX(date) FROM daily_bars WHERE symbol = ?",
+        (symbol.strip().upper(),),
+    ).fetchone()
+    if row is not None and row[0] is not None:
+        return str(row[0])
+    else:
+        return None
+
+
+def get_latest_legacy_trial_for_hash(
+    conn: sqlite3.Connection,
+    spec_hash: str,
+    *,
+    exclude_version: str,
+) -> sqlite3.Row | None:
+    """Return the most recent trial row from an earlier protocol version (`!= exclude_version`)."""
+    return conn.execute(
+        "SELECT * FROM event_trials "
+        "WHERE spec_hash = ? AND events_version != ? ORDER BY id DESC LIMIT 1",
+        (spec_hash, exclude_version),
+    ).fetchone()
+
+
 def list_event_trials(
     conn: sqlite3.Connection,
     *,

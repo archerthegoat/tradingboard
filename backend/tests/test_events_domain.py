@@ -363,7 +363,9 @@ def test_backtest_hand_computed_pass_fail_and_21d_cannot_bypass_63d():
             min_independent_episodes=4,
         ),
     )
-    report = ev.backtest_event(spec_pass, benchmark_prices=prices, series={"SIG": signal})
+    report = ev.backtest_event(
+        spec_pass, benchmark_prices=prices, series={"SIG": signal}, as_of=days[-1]
+    )
     assert report.events_version == ev.EVENTS_VERSION
     assert report.date_start == days[0]
     assert report.date_end == days[-1]
@@ -390,7 +392,7 @@ def test_backtest_hand_computed_pass_fail_and_21d_cannot_bypass_63d():
     # 130 consecutive days gives 130 samples (>=100) but only 1 contiguous cluster -> FAIL.
     clustered_sig = [(d, 1.0 if i < 130 else 0.0) for i, d in enumerate(days)]
     rep_cluster = ev.backtest_event(
-        spec_pass, benchmark_prices=prices, series={"SIG": clustered_sig}
+        spec_pass, benchmark_prices=prices, series={"SIG": clustered_sig}, as_of=days[-1]
     )
     assert rep_cluster.independent_episodes == 1
     assert rep_cluster.gate.observed_episodes == 1
@@ -402,8 +404,12 @@ def test_backtest_hand_computed_pass_fail_and_21d_cannot_bypass_63d():
     # cluster at 92 (gap 63 >= 63) -> 2 episodes.
     gap62_sig = [(d, 1.0 if (0 <= i < 30 or 91 <= i < 121) else 0.0) for i, d in enumerate(days)]
     gap63_sig = [(d, 1.0 if (0 <= i < 30 or 92 <= i < 122) else 0.0) for i, d in enumerate(days)]
-    rep_gap62 = ev.backtest_event(spec_pass, benchmark_prices=prices, series={"SIG": gap62_sig})
-    rep_gap63 = ev.backtest_event(spec_pass, benchmark_prices=prices, series={"SIG": gap63_sig})
+    rep_gap62 = ev.backtest_event(
+        spec_pass, benchmark_prices=prices, series={"SIG": gap62_sig}, as_of=days[-1]
+    )
+    rep_gap63 = ev.backtest_event(
+        spec_pass, benchmark_prices=prices, series={"SIG": gap63_sig}, as_of=days[-1]
+    )
     assert rep_gap62.independent_episodes == 1
     assert rep_gap63.independent_episodes == 2
 
@@ -419,13 +425,17 @@ def test_backtest_hand_computed_pass_fail_and_21d_cannot_bypass_63d():
             min_spread_pp=1.5,
         ),
     )
-    rep_wrong = ev.backtest_event(spec_wrong_dir, benchmark_prices=prices, series={"SIG": signal})
+    rep_wrong = ev.backtest_event(
+        spec_wrong_dir, benchmark_prices=prices, series={"SIG": signal}, as_of=days[-1]
+    )
     assert rep_wrong.gate.passed is False
     assert any("相反" in r for r in rep_wrong.gate.reasons)
 
     # Insufficient sample (<100 complete 63d windows) MUST FAIL even with huge spread
     short_sig = [(d, 1.0 if i < 60 else 0.0) for i, d in enumerate(days)]
-    rep_short = ev.backtest_event(spec_pass, benchmark_prices=prices, series={"SIG": short_sig})
+    rep_short = ev.backtest_event(
+        spec_pass, benchmark_prices=prices, series={"SIG": short_sig}, as_of=days[-1]
+    )
     assert rep_short.gate.passed is False
     assert rep_short.gate.observed_samples == 60
     assert any("低于硬门槛 100" in r for r in rep_short.gate.reasons)
@@ -460,7 +470,9 @@ def test_21d_pass_cannot_override_63d_fail_and_condition_subset_control():
             min_spread_pp=1.5,
         ),
     )
-    report = ev.backtest_event(spec, benchmark_prices=prices, series={"C0": c0, "C1": c1})
+    report = ev.backtest_event(
+        spec, benchmark_prices=prices, series={"C0": c0, "C1": c1}, as_of=days[-1]
+    )
     assert report.gate.passed is False
     assert report.control_mode == "condition_subset"
     assert report.control_days < 220  # excludes days >= 220 where C0 is false

@@ -301,9 +301,9 @@ def test_orthogonal_confluence_causal_window_polarity_and_orthogonality():
     assert rep_conflict.live_risk_warning.orthogonal_pillar_count == 1
     assert rep_conflict.live_opportunity.orthogonal_pillar_count == 1
 
-    # Dev/OOS split & descriptive_only flag (< 8 episodes)
-    assert len(rep_orth.history_risk_warning.dev) == 4
-    assert len(rep_orth.history_risk_warning.oos) == 4
+    # Dev/OOS split & descriptive_only flag (< 8 episodes) across 5 horizons (5/21/63/126/252D)
+    assert len(rep_orth.history_risk_warning.dev) == 5
+    assert len(rep_orth.history_risk_warning.oos) == 5
     assert all(row.multi_descriptive_only for row in rep_orth.history_risk_warning.dev)
 
 
@@ -494,7 +494,15 @@ def test_published_events_radar_and_v21_trial_diagnostics_end_to_end(tmp_path: P
         assert len(rep1["cycle_breakdown"]) == 6
         assert all(b["split"] == "dev" for b in rep1["cycle_breakdown"])
 
-        # Promote and publish both orthogonal events unconditionally
+        # Run explore for e2 before promote_check (server enforces explore -> pass_dev first).
+        tr2 = client.post(
+            "/api/events/trials",
+            json={"event_id": e2["id"], "hypothesis_family": "fam_vol", "mode": "explore"},
+        )
+        assert tr2.status_code == 200
+        assert tr2.json()["trial"]["verdict"] == "pass_dev"
+
+        # Promote and publish both orthogonal events
         for ev_obj, fam in ((e1, "fam_fx"), (e2, "fam_vol")):
             pr = client.post(
                 "/api/events/trials",
@@ -521,5 +529,5 @@ def test_published_events_radar_and_v21_trial_diagnostics_end_to_end(tmp_path: P
         first_pub = radar["published_active"][0]
         assert first_pub["current_episode_start"] is not None
         assert first_pub["active_trading_days"] >= 1
-        assert [h["horizon_days"] for h in first_pub["historical_impact"]] == [21, 63, 126, 252]
+        assert [h["horizon_days"] for h in first_pub["historical_impact"]] == [5, 21, 63, 126, 252]
         assert len(first_pub["recent_analogs"]) >= 1
