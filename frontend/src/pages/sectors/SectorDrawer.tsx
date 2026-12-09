@@ -82,8 +82,8 @@ function formatMaState(state: string | null | undefined, reclaimDate: string | n
 } {
   if (state === 'never_broke') return { text: '未破', className: 'text-emerald-700' }
   if (state === 'reclaimed') {
-    const short = reclaimDate && reclaimDate.length >= 10 ? reclaimDate.slice(5, 10) : '收复'
-    return { text: `收复 ${short}`, className: 'text-sky-700' }
+    const short = reclaimDate && reclaimDate.length >= 10 ? reclaimDate.slice(5, 10) : null
+    return { text: short ? `收复 ${short}` : '收复', className: 'text-sky-700' }
   }
   if (state === 'below') return { text: '线下', className: 'text-muted-foreground' }
   return { text: '—', className: 'text-muted-foreground' }
@@ -114,7 +114,8 @@ function compareTuples(a: [number, number, number, string], b: [number, number, 
   if (a[0] !== b[0]) return a[0] < b[0] ? -1 : 1
   if (a[1] !== b[1]) return a[1] < b[1] ? -1 : 1
   if (a[2] !== b[2]) return a[2] < b[2] ? -1 : 1
-  return a[3].localeCompare(b[3])
+  if (a[3] !== b[3]) return a[3] < b[3] ? -1 : 1
+  return 0
 }
 
 function numericValue(h: HoldingRow, key: HoldingSortKey): number | null {

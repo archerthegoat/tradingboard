@@ -167,6 +167,15 @@ const sectors: SectorsScreen = {
         }),
       ],
     },
+    {
+      key: 'styles',
+      title: '风格对比',
+      computed: 2,
+      rows: [
+        row('QQQ', '纳指100', 4.5, { rel_1w: 1.8, quadrant: '领先' }),
+        row('SPY', '标普', 0, { rel_1w: 0, quadrant: '落后' }),
+      ],
+    },
   ],
   trails: [
     {
@@ -689,6 +698,50 @@ test('TB-S4: deep-linking a symbol outside the URL cluster auto-resets cluster f
   expect(screen.getByRole('button', { name: /全部/ })).toHaveAttribute('aria-pressed', 'true')
 })
 
+test('TB-S4: cold-cache deep-link with matching cluster and symbol preserves cluster filter after async load', async () => {
+  let resolveSectors!: (res: Response) => void
+  const deferredSectors = new Promise<Response>((resolve) => {
+    resolveSectors = resolve
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return deferredSectors
+      if (url.pathname === '/api/screens/market') return Promise.resolve(json(marketCotPayload))
+      if (url.pathname === '/api/screens/volatility') return Promise.resolve(json(volatilityFlowPayload))
+      if (url.pathname === '/api/screens/sector') return Promise.resolve(json(makeDetail('SMH', '半导体')))
+      return Promise.resolve(new Response('{}', { status: 404 }))
+    }),
+  )
+
+  renderAt('/sectors?cluster=ai_infra&symbol=SMH')
+  // Wait a tick while data is still undefined so initial mount normalization effect executes
+  await Promise.resolve()
+  resolveSectors(json(sectors))
+
+  const ranking = await screen.findByRole('region', { name: '强弱排名' })
+  expect(await screen.findByRole('complementary', { name: 'SMH 详情' })).toBeInTheDocument()
+  const clusterGroup = within(ranking).getByRole('group', { name: '赛道集群筛选' })
+  expect(within(clusterGroup).getByRole('button', { name: /AI底座/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(order()).toEqual(['AIDC', 'SMH'])
+})
+
+test('TB-S4: styles tab hides diagnostic columns, enforces 11-col parity, and falls back median_1w sort to rel_1w', async () => {
+  renderAt('/sectors?group=styles&sort=median_1w')
+  const ranking = await screen.findByRole('region', { name: '强弱排名' })
+  expect(screen.getByRole('button', { name: '风格' })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(ranking).queryByText('中位1周')).toBeNull()
+  expect(within(ranking).queryByText('广度')).toBeNull()
+  expect(within(ranking).queryByRole('group', { name: '排序口径' })).toBeNull()
+  const headers = within(ranking).getAllByRole('columnheader')
+  expect(headers).toHaveLength(11)
+  const qqqCells = within(within(ranking).getByRole('row', { name: /QQQ/ })).getAllByRole('cell')
+  expect(qqqCells).toHaveLength(11)
+  expect(screen.getByRole('button', { name: /^1周/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(order()).toEqual(['QQQ', 'SPY'])
+})
+
 test('TB-S4: SectorDrawer renders summary bar, tier/anchor/event/low-conf badges, 3 views, phase-aware pullback order, asc/desc sort, and hide-spec toggle', async () => {
   const richDetail: SectorDetail = {
     ...makeDetail('AIDC', 'NeoCloud'),
@@ -902,4 +955,162 @@ test('TB-S4: SectorDrawer displays curated_proxy disclosure badge and note', asy
   expect(await within(drawer).findByText('代理成分')).toBeInTheDocument()
   expect(within(drawer).getByText(/标普 500 代理成分（2 只）/)).toBeInTheDocument()
   expect(within(drawer).getByText(/非 ETF 官方持仓权重/)).toBeInTheDocument()
+})
+
+test('TB-S4: SectorDrawer drawdown phase orders Held+ -> Held -> normal(d_atr) -> broke_after_trough -> non-US and renders dateless reclaimed cleanly', async () => {
+  const drawdownDetail: SectorDetail = {
+    ...makeDetail('OPTX', '光通信'),
+    holdings_mode: 'custom_basket',
+    weighting_mode: 'capped_cw',
+    tier_benchmark_status: 'ok',
+    pullback_window: {
+      version: 'resilience-v1',
+      active: true,
+      phase: 'drawdown',
+      t_high: '2026-10-20',
+      t_low: '2026-11-06',
+      spx_drawdown_pct: -4.1,
+      spx_rebound_pct: 0,
+      spx_atr_pct: 1.3,
+      sessions_since_high: 12,
+    },
+    holdings: [
+      {
+        symbol: 'BROKE',
+        name: 'Broke Co',
+        weight: 10,
+        us_listed: true,
+        rel_1m: -5,
+        trend: '下降',
+        rvol_1d: 1.1,
+        large_net: null,
+        tier: 'core_mid',
+        is_theme_anchor: false,
+        resilience_status: 'broke_after_trough',
+        d_atr: -2.8,
+        s50: -1.5,
+        rr: null,
+        ema20_state: 'below',
+        sma50_state: 'below',
+        event_gap_flag: false,
+      },
+      {
+        symbol: 'NORM_LOW',
+        name: 'Normal Low',
+        weight: 15,
+        us_listed: true,
+        rel_1m: -2,
+        trend: '震荡',
+        rvol_1d: 1.0,
+        large_net: null,
+        tier: 'core_mid',
+        is_theme_anchor: false,
+        resilience_status: 'normal',
+        d_atr: -1.8,
+        s50: -0.2,
+        rr: 3.5,
+        ema20_state: 'reclaimed',
+        reclaim_ema20_date: null,
+        sma50_state: 'below',
+        event_gap_flag: false,
+      },
+      {
+        symbol: 'NORM_HIGH',
+        name: 'Normal High',
+        weight: 15,
+        us_listed: true,
+        rel_1m: 0,
+        trend: '震荡',
+        rvol_1d: 1.0,
+        large_net: null,
+        tier: 'core_mid',
+        is_theme_anchor: false,
+        resilience_status: 'normal',
+        d_atr: -0.9,
+        s50: 0.2,
+        rr: 1.1,
+        ema20_state: 'never_broke',
+        sma50_state: 'never_broke',
+        event_gap_flag: false,
+      },
+      {
+        symbol: 'HELD_ONE',
+        name: 'Held Co',
+        weight: 20,
+        us_listed: true,
+        rel_1m: 2,
+        trend: '上升',
+        rvol_1d: 1.2,
+        large_net: null,
+        tier: 'leader',
+        is_theme_anchor: false,
+        resilience_status: 'held',
+        d_atr: -0.3,
+        s50: 0.9,
+        rr: null,
+        ema20_state: 'never_broke',
+        sma50_state: 'never_broke',
+        event_gap_flag: false,
+      },
+      {
+        symbol: 'HELD_PLUS',
+        name: 'Held Plus Co',
+        weight: 25,
+        us_listed: true,
+        rel_1m: 5,
+        trend: '上升',
+        rvol_1d: 1.3,
+        large_net: null,
+        tier: 'leader',
+        is_theme_anchor: true,
+        resilience_status: 'held_plus',
+        d_atr: 0.4,
+        s50: 1.3,
+        rr: null,
+        ema20_state: 'never_broke',
+        sma50_state: 'never_broke',
+        event_gap_flag: false,
+      },
+      {
+        symbol: 'NONUS.L',
+        name: 'Non US',
+        weight: 5,
+        us_listed: false,
+        rel_1m: null,
+        trend: null,
+        rvol_1d: null,
+        large_net: null,
+        tier: 'unknown',
+        is_theme_anchor: false,
+        resilience_status: 'inactive',
+        event_gap_flag: false,
+      },
+    ],
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectors)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/volatility') return json(volatilityFlowPayload)
+      if (url.pathname === '/api/screens/sector') return json(drawdownDetail)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+  renderAt('/sectors?symbol=SMH')
+  const drawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
+  const summary = await within(drawer).findByLabelText('成分摘要')
+  expect(summary).toHaveTextContent('下跌期 -4.10%')
+
+  const viewSwitch = within(drawer).getByRole('group', { name: '成分视图' })
+  await userEvent.click(within(viewSwitch).getByRole('button', { name: '回调选股' }))
+  const rows = within(drawer)
+    .getAllByRole('row')
+    .slice(1)
+    .map((r) => r.querySelector('td span.font-medium')?.textContent)
+  expect(rows).toEqual(['HELD_PLUS', 'HELD_ONE', 'NORM_HIGH', 'NORM_LOW', 'BROKE', 'NONUS.L'])
+  const normLowRow = within(drawer).getByRole('row', { name: /NORM_LOW/ })
+  expect(normLowRow).toHaveTextContent('收复')
+  expect(normLowRow).not.toHaveTextContent('收复 收复')
 })

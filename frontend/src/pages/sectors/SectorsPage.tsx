@@ -67,6 +67,7 @@ const RANK_MODE_OPTIONS = [
   { value: 'cw', label: 'Capped-CW' },
   { value: 'median', label: 'Median' },
 ] as const
+type RankModeValue = 'cw' | 'median' | 'other'
 
 const RRG_PERIOD_OPTIONS = [
   { value: 'day', label: '日线' },
@@ -158,7 +159,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   }, [data, effectiveGroup, selected])
   const effectiveCluster: ClusterFilter =
     effectiveGroup === 'themes'
-      ? parsedCluster !== 'all' && selected && selectedThemeCluster !== parsedCluster
+      ? Boolean(data) && parsedCluster !== 'all' && Boolean(selected) && selectedThemeCluster !== parsedCluster
         ? 'all'
         : parsedCluster
       : 'all'
@@ -588,57 +589,49 @@ function Ranking({
   const showFlowCol = data.flows_connected
   const showDiagCols = effectiveGroup !== 'styles'
   const colCount = 10 + (showDiagCols ? 2 : 0) + (showFlowCol ? 1 : 0)
-  const rankMode: 'cw' | 'median' = sort === 'median_1w' ? 'median' : 'cw'
+  const rankMode: RankModeValue = sort === 'median_1w' ? 'median' : sort === 'rel_1w' ? 'cw' : 'other'
 
   return (
     <section aria-label="强弱排名" className="overflow-x-auto rounded-lg border bg-background">
-      {(effectiveGroup === 'themes' || showDiagCols) && (
+      {effectiveGroup === 'themes' && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/70 px-2.5 py-1.5">
-          {effectiveGroup === 'themes' ? (
-            <div role="group" aria-label="赛道集群筛选" className="flex flex-wrap items-center gap-1">
-              {CLUSTER_PILLS.map((pill) => {
-                const active = cluster === pill.value
-                const count = clusterCounts[pill.value]
-                return (
-                  <button
-                    key={pill.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onClusterChange(pill.value)}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors whitespace-nowrap',
-                      active
-                        ? 'border-foreground bg-foreground font-medium text-background'
-                        : 'border-neutral-200 bg-background text-muted-foreground hover:border-neutral-300 hover:text-foreground',
-                    )}
-                  >
-                    <span>{pill.label}</span>
-                    {count > 0 && (
-                      <span className={cn('text-[10px] tabular-nums', active ? 'text-background/75' : 'text-neutral-400')}>
-                        {count}
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          ) : (
-            <span className="text-[11px] font-medium text-muted-foreground">
-              {activeGroup?.title ?? ''}
-            </span>
-          )}
-          {showDiagCols && (
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-muted-foreground">排序</span>
-              <Segmented
-                ariaLabel="排序口径"
-                value={rankMode}
-                options={RANK_MODE_OPTIONS}
-                onChange={(next) => onSort(next === 'median' ? 'median_1w' : 'rel_1w')}
-                size="xs"
-              />
-            </div>
-          )}
+          <div role="group" aria-label="赛道集群筛选" className="flex flex-wrap items-center gap-1">
+            {CLUSTER_PILLS.map((pill) => {
+              const active = cluster === pill.value
+              const count = clusterCounts[pill.value]
+              return (
+                <button
+                  key={pill.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onClusterChange(pill.value)}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors whitespace-nowrap',
+                    active
+                      ? 'border-foreground bg-foreground font-medium text-background'
+                      : 'border-neutral-200 bg-background text-muted-foreground hover:border-neutral-300 hover:text-foreground',
+                  )}
+                >
+                  <span>{pill.label}</span>
+                  {count > 0 && (
+                    <span className={cn('text-[10px] tabular-nums', active ? 'text-background/75' : 'text-neutral-400')}>
+                      {count}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-muted-foreground">排序</span>
+            <Segmented<RankModeValue>
+              ariaLabel="排序口径"
+              value={rankMode}
+              options={RANK_MODE_OPTIONS}
+              onChange={(next) => onSort(next === 'median' ? 'median_1w' : 'rel_1w')}
+              size="xs"
+            />
+          </div>
         </div>
       )}
       <table className="w-full text-xs tabular-nums" aria-activedescendant={cursorKey ? `sector-row-${cursorKey}` : undefined}>
