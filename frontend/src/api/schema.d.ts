@@ -323,7 +323,7 @@ export interface paths {
         };
         /**
          * Get Events Radar Endpoint
-         * @description Dual-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached).
+         * @description Three-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached).
          */
         get: operations["getEventsRadar"];
         put?: never;
@@ -343,7 +343,7 @@ export interface paths {
         };
         /**
          * Get Event Timeline Endpoint
-         * @description Target-symbol historical price series, clustered trigger markers & 21/63/126/252d ledger.
+         * @description Target-symbol historical price series, clustered trigger markers & 5/21/63/126/252d ledger.
          *
          *     Cached via `memo.cached_response` per database generation with ETag/304 support.
          *     Enforces strict anti-OOS-oracle protection: unpublished / non-promotable events are
@@ -1370,10 +1370,18 @@ export interface components {
             span_days: number;
             /** Entry Close */
             entry_close: number;
+            /** Return 5D Pct */
+            return_5d_pct?: number | null;
+            /** Drawdown 5D Pct */
+            drawdown_5d_pct?: number | null;
+            /** Runup 5D Pct */
+            runup_5d_pct?: number | null;
             /** Return 21D Pct */
             return_21d_pct?: number | null;
             /** Drawdown 21D Pct */
             drawdown_21d_pct?: number | null;
+            /** Runup 21D Pct */
+            runup_21d_pct?: number | null;
             /** Return 63D Pct */
             return_63d_pct?: number | null;
             /** Drawdown 63D Pct */
@@ -1397,6 +1405,41 @@ export interface components {
              * @enum {string}
              */
             split: "dev" | "oos";
+        };
+        /**
+         * EventOosSnapshotModel
+         * @description Frozen OOS snapshot read strictly from an uncontaminated `promote_check` ledger row.
+         */
+        EventOosSnapshotModel: {
+            /** Trial Id */
+            trial_id: number;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "promotable" | "insufficient_oos" | "fail_oos";
+            /** Oos Start */
+            oos_start: string;
+            /** Oos End */
+            oos_end?: string | null;
+            /** Evaluable Days */
+            evaluable_days: number;
+            /** N Episodes */
+            n_episodes: number;
+            /** Mean Excess Pp */
+            mean_excess_pp?: number | null;
+            /** Median Excess Pp */
+            median_excess_pp?: number | null;
+            /** Win Rate */
+            win_rate?: number | null;
+            /** Onset Dates */
+            onset_dates?: string[];
+            /** Onset Excess Pp */
+            onset_excess_pp?: number[];
+            /** Oos Peek Count */
+            oos_peek_count: number;
+            /** Recheck After */
+            recheck_after?: string | null;
         };
         /** EventPrompt */
         EventPrompt: {
@@ -1474,6 +1517,31 @@ export interface components {
             /** Promotable Trial Id */
             promotable_trial_id?: number | null;
             latest_trial?: components["schemas"]["EventTrialModel"] | null;
+            legacy_trial?: components["schemas"]["LegacyTrialSummaryModel"] | null;
+            oos_snapshot?: components["schemas"]["EventOosSnapshotModel"] | null;
+            /** Live Fdr Passed */
+            live_fdr_passed?: boolean | null;
+            /** Live Fdr Q */
+            live_fdr_q?: number | null;
+            /**
+             * Oos Peek Count
+             * @default 0
+             */
+            oos_peek_count: number;
+            /**
+             * Oos Peeks Remaining
+             * @default 3
+             */
+            oos_peeks_remaining: number;
+            /**
+             * Promote Eligible
+             * @default false
+             */
+            promote_eligible: boolean;
+            /** Promote Block Reason */
+            promote_block_reason?: string | null;
+            /** Promote Recheck After */
+            promote_recheck_after?: string | null;
             /** Fdr Warning */
             fdr_warning?: string | null;
         };
@@ -1532,6 +1600,11 @@ export interface components {
             price_series: components["schemas"]["EventTimelinePoint"][];
             /** Episodes */
             episodes: components["schemas"]["EventEpisodeRecord"][];
+            /** Episode Horizons Dev */
+            episode_horizons_dev?: components["schemas"]["RadarHorizonImpact"][];
+            /** Episode Horizons Oos */
+            episode_horizons_oos?: components["schemas"]["RadarHorizonImpact"][];
+            oos_snapshot?: components["schemas"]["EventOosSnapshotModel"] | null;
         };
         /**
          * EventTrialCreateRequest
@@ -1717,6 +1790,8 @@ export interface components {
             published_active: components["schemas"]["PublishedRadarEventItem"][];
             /** Published All */
             published_all: components["schemas"]["PublishedRadarEventItem"][];
+            /** Waiting Oos Pool */
+            waiting_oos_pool?: components["schemas"]["WatchPoolRadarItem"][];
             /** Watch Pool */
             watch_pool: components["schemas"]["WatchPoolRadarItem"][];
             confluence: components["schemas"]["ConfluenceReportModel"];
@@ -2018,6 +2093,26 @@ export interface components {
             pct_5y: number | null;
             /** Obs Count */
             obs_count: number;
+        };
+        /**
+         * LegacyTrialSummaryModel
+         * @description Read-only summary of an earlier protocol-version trial (e.g. v2.0 archive).
+         */
+        LegacyTrialSummaryModel: {
+            /** Events Version */
+            events_version: string;
+            /** Trial Id */
+            trial_id: number;
+            /** Hypothesis Family */
+            hypothesis_family: string;
+            /** Verdict */
+            verdict: string;
+            /** N Episodes Dev */
+            n_episodes_dev?: number | null;
+            /** P Value */
+            p_value?: number | null;
+            /** Failure Reasons */
+            failure_reasons?: string[];
         };
         /** LeverageLegendModel */
         LeverageLegendModel: {
@@ -2927,6 +3022,8 @@ export interface components {
              * @enum {string}
              */
             split: "dev" | "oos";
+            /** Return 5D Pct */
+            return_5d_pct?: number | null;
             /** Return 21D Pct */
             return_21d_pct?: number | null;
             /** Return 63D Pct */
@@ -3997,7 +4094,7 @@ export interface components {
         };
         /**
          * WatchPoolRadarItem
-         * @description Read-only watch pool item: near-30d trigger awareness ONLY, ZERO 2023+ OOS leakage.
+         * @description Read-only watch pool item: near-30d trigger awareness ONLY, ZERO 2023+ live OOS leakage.
          */
         WatchPoolRadarItem: {
             /** Event Id */
@@ -4033,6 +4130,25 @@ export interface components {
             latest_verdict?: string | null;
             /** Promotable Trial Id */
             promotable_trial_id?: number | null;
+            /**
+             * Dev Passed
+             * @default false
+             */
+            dev_passed: boolean;
+            /** Live Fdr Passed */
+            live_fdr_passed?: boolean | null;
+            /** Live Fdr Q */
+            live_fdr_q?: number | null;
+            /**
+             * Oos Peek Count
+             * @default 0
+             */
+            oos_peek_count: number;
+            oos_snapshot?: components["schemas"]["EventOosSnapshotModel"] | null;
+            /** Promote Recheck After */
+            promote_recheck_after?: string | null;
+            /** Legacy Version */
+            legacy_version?: string | null;
             /** Triggered Today */
             triggered_today: boolean;
             /** Triggered Last 30D */

@@ -71,6 +71,20 @@ PLATEAU_MIN_EPISODES_FLOOR = 4
 MIN_OOS_EPISODES = 2
 MIN_OOS_WIN_RATE = 0.50
 MAX_OOS_PEEKS_UNCONTAMINATED = 3
+# Fixed re-check cadence (~126 trading days / 26 weeks) anchored to the first `insufficient_oos`
+# trial's frozen `oos_end` date so callers cannot cherry-pick when to re-run `promote_check`.
+INSUFFICIENT_OOS_RECHECK_CALENDAR_DAYS = 182
+
+
+def compute_insufficient_oos_recheck_after(
+    anchor_date: str,
+    prior_insufficient_count: int,
+) -> str:
+    """Compute fixed pre-committed ISO re-check date anchored to the first `insufficient_oos`."""
+    steps = max(1, int(prior_insufficient_count))
+    base = date.fromisoformat(anchor_date[:10])
+    return (base + timedelta(days=INSUFFICIENT_OOS_RECHECK_CALENDAR_DAYS * steps)).isoformat()
+
 
 # Fixed historical crisis windows (start_date, end_date inclusive).
 CRISIS_WINDOWS: tuple[tuple[str, str, str], ...] = (

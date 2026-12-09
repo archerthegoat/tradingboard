@@ -389,13 +389,19 @@ def test_duplicate_hash_dedup_family_immutability_and_client_stat_ignore(ledger_
     client, _, _ = ledger_env
 
     # 1. Client attempts to spoof p_value / verdict / dev_pass on a noise spec -> MUST be ignored!
+    # Also calling promote_check BEFORE explore must be blocked with 409.
     noise_spec = _spec_payload(key="gold_noise", reading="GOLD", threshold=2500.0)
+    pre_prom = client.post(
+        "/api/events/trials",
+        json={"spec": noise_spec, "hypothesis_family": "noise_fam", "mode": "promote_check"},
+    )
+    assert pre_prom.status_code == 409
     spoof_res = client.post(
         "/api/events/trials",
         json={
             "spec": noise_spec,
             "hypothesis_family": "noise_fam",
-            "mode": "promote_check",
+            "mode": "explore",
             "actor": "agent",
             "actor_id": "miner-01",
             # Forged client fields (silently ignored by Pydantic; server recomputes):
@@ -503,8 +509,31 @@ def test_publish_requires_matching_v2_promotable_ledger_enforces_one_per_family_
 ):
     client, _, days = ledger_env
 
-    # 1. Inline promote_check WITHOUT event_id -> promotable -> save draft -> publish directly!
+    # 1. Inline explore -> promote_check WITHOUT event_id -> promotable -> save draft -> publish!
     inline_spec = _spec_payload(key="dxy_inline", threshold=130.0)
+    assert (
+        client.post(
+            "/api/events/trials",
+            json={
+                "spec": inline_spec,
+                "hypothesis_family": "usd_macro",
+                "mode": "promote_check",
+                "actor": "agent",
+            },
+        ).status_code
+        == 409
+    )
+    exp = client.post(
+        "/api/events/trials",
+        json={
+            "spec": inline_spec,
+            "hypothesis_family": "usd_macro",
+            "mode": "explore",
+            "actor": "agent",
+        },
+    )
+    assert exp.status_code == 200
+    assert exp.json()["trial"]["verdict"] == "pass_dev"
     tr = client.post(
         "/api/events/trials",
         json={
@@ -580,8 +609,8 @@ def test_publish_requires_matching_v2_promotable_ledger_enforces_one_per_family_
 def test_oos_peek_count_enforces_three_peek_cap_and_blocks_fourth_without_leaking_oos(
     tmp_path: Path, monkeypatch
 ):
-    """Peeks 1..3 evaluate OOS (fail_oos when OOS is negative); 4th peek short-circuits as
-    contaminated fail_oos with zero leaked OOS metrics (n_episodes=0, mean_excess=None)."""
+    """Peeks 1..3 evaluate OOS (fail_oos when OOS is negative); 4th peek is hard-blocked with
+    HTTP 409 before touching OOS (zero leaked OOS metrics and zero extra ledger contamination)."""
     db_path = tmp_path / "oos_peeks.sqlite"
     _seed_17y_db(db_path, oos_positive=False, oos_episodes=4)
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
@@ -589,28 +618,42 @@ def test_oos_peek_count_enforces_three_peek_cap_and_blocks_fourth_without_leakin
 
     try:
         with TestClient(app) as client:
-            # First run a noise spec in the same family -> fails Dev, burns 0 OOS peeks
+            # First run a noise spec in the same family -> fails Dev, burns 0 OOS peeks;
+            # attempting promote_check on a failed-Dev spec is blocked with 409.
+            noise_spec = _spec_payload(key="gold_noise", reading="GOLD", threshold=2500.0)
             r_fail = client.post(
                 "/api/events/trials",
                 json={
-                    "spec": _spec_payload(key="gold_noise", reading="GOLD", threshold=2500.0),
+                    "spec": noise_spec,
                     "hypothesis_family": "peek_fam",
-                    "mode": "promote_check",
+                    "mode": "explore",
                 },
             )
             assert r_fail.status_code == 200
             assert r_fail.json()["trial"]["verdict"] == "fail_dev"
             assert r_fail.json()["trial"]["oos_peek_count"] == 0
+            r_fail_prom = client.post(
+                "/api/events/trials",
+                json={
+                    "spec": noise_spec,
+                    "hypothesis_family": "peek_fam",
+                    "mode": "promote_check",
+                },
+            )
+            assert r_fail_prom.status_code == 409
 
             # Peeks 1, 2, 3 on passing-Dev specs (negative OOS -> fail_oos, burns 1 peek each)
             for idx, thr in enumerate((126.0, 128.0, 130.0), start=1):
+                sp = _spec_payload(key=f"dxy_p{idx}", threshold=thr)
+                r_exp = client.post(
+                    "/api/events/trials",
+                    json={"spec": sp, "hypothesis_family": "peek_fam", "mode": "explore"},
+                )
+                assert r_exp.status_code == 200
+                assert r_exp.json()["trial"]["verdict"] == "pass_dev"
                 res = client.post(
                     "/api/events/trials",
-                    json={
-                        "spec": _spec_payload(key=f"dxy_p{idx}", threshold=thr),
-                        "hypothesis_family": "peek_fam",
-                        "mode": "promote_check",
-                    },
+                    json={"spec": sp, "hypothesis_family": "peek_fam", "mode": "promote_check"},
                 )
                 assert res.status_code == 200
                 tr = res.json()["trial"]
@@ -619,25 +662,20 @@ def test_oos_peek_count_enforces_three_peek_cap_and_blocks_fourth_without_leakin
                 assert tr["report"]["oos"]["oos_contaminated"] is False
                 assert tr["report"]["oos"]["n_episodes"] >= 2
 
-            # 4th peek MUST short-circuit BEFORE touching OOS (n_episodes=0, mean_excess_pp=None)
+            # 4th spec passes explore, then promote_check MUST be hard-blocked with 409 (0 OOS leak)
+            sp4 = _spec_payload(key="dxy_p4", threshold=132.0)
+            r_exp4 = client.post(
+                "/api/events/trials",
+                json={"spec": sp4, "hypothesis_family": "peek_fam", "mode": "explore"},
+            )
+            assert r_exp4.status_code == 200
+            assert r_exp4.json()["trial"]["verdict"] == "pass_dev"
             res4 = client.post(
                 "/api/events/trials",
-                json={
-                    "spec": _spec_payload(key="dxy_p4", threshold=132.0),
-                    "hypothesis_family": "peek_fam",
-                    "mode": "promote_check",
-                },
+                json={"spec": sp4, "hypothesis_family": "peek_fam", "mode": "promote_check"},
             )
-            assert res4.status_code == 200
-            tr4 = res4.json()["trial"]
-            assert tr4["verdict"] == "fail_oos"
-            assert tr4["oos_peek_count"] == 4
-            assert tr4["n_episodes_oos"] == 0
-            assert tr4["report"]["oos"]["oos_contaminated"] is True
-            assert tr4["report"]["oos"]["status"] == "fail"
-            assert tr4["report"]["oos"]["mean_excess_pp"] is None
-            assert tr4["report"]["oos"]["onset_dates"] == []
-            assert res4.json()["current_family_fdr"]["oos_contaminated"] is True
+            assert res4.status_code == 409
+            assert "额度已用尽" in res4.json()["detail"]
     finally:
         app.dependency_overrides.clear()
 
@@ -861,6 +899,11 @@ def test_concurrent_publish_same_family_serializes_under_begin_immediate(ledger_
     client, _, _ = ledger_env
     spec_a = _spec_payload(key="race_key_a", threshold=130.0)
     spec_b = _spec_payload(key="race_key_b", threshold=130.0)
+    exp = client.post(
+        "/api/events/trials",
+        json={"spec": spec_a, "hypothesis_family": "race_fam", "mode": "explore"},
+    )
+    assert exp.status_code == 200 and exp.json()["trial"]["verdict"] == "pass_dev"
     tr = client.post(
         "/api/events/trials",
         json={"spec": spec_a, "hypothesis_family": "race_fam", "mode": "promote_check"},
@@ -1199,10 +1242,23 @@ def test_mixed_v20_and_v21_trial_chain_scopes_fdr_per_version_and_preserves_glob
     )
     assert bad_fam.status_code == 409
 
-    # 2. Running v2.1 promote_check on the SAME spec_hash & family MUST:
-    #    - start a clean v2.1 FDR pool (`fdr_m=1`, `is_first_for_hash=True`)
+    # 2. Running v2.1 explore -> promote_check on the SAME spec_hash & family MUST:
+    #    - start a clean v2.1 FDR pool (`fdr_m=1`, `is_first_for_hash=True` on explore)
     #    - carry forward global `oos_peek_count` (1 -> 2, NEVER reset to 1!)
     #    - keep full mixed v2.0 + v2.1 hash chain valid!
+    r_exp_v21 = client.post(
+        "/api/events/trials",
+        json={
+            "event_id": draft["id"],
+            "hypothesis_family": "usd_mixed_fam",
+            "mode": "explore",
+            "actor": "human",
+        },
+    )
+    assert r_exp_v21.status_code == 200, r_exp_v21.text
+    assert r_exp_v21.json()["trial"]["verdict"] == "pass_dev"
+    assert r_exp_v21.json()["trial"]["is_first_for_hash"] is True
+
     r_v21 = client.post(
         "/api/events/trials",
         json={
@@ -1215,18 +1271,18 @@ def test_mixed_v20_and_v21_trial_chain_scopes_fdr_per_version_and_preserves_glob
     assert r_v21.status_code == 200, r_v21.text
     tr_v21 = r_v21.json()["trial"]
     assert tr_v21["events_version"] == "v2.1"
-    assert tr_v21["is_first_for_hash"] is True
+    assert tr_v21["is_first_for_hash"] is False
     assert tr_v21["fdr_m"] == 1
     assert tr_v21["oos_peek_count"] == 2
     assert tr_v21["verdict"] == "promotable"
 
-    # 3. Default GET /api/events/trials shows v2.1; ?events_version=all returns all 3.
+    # 3. Default GET /api/events/trials shows v2.1 (2 rows); ?events_version=all returns all 4.
     list_v21 = client.get("/api/events/trials").json()
     assert list_v21["chain_valid"] is True
     assert list_v21["events_version"] == "v2.1"
     assert list_v21["fdr_m_families"] == 1
-    assert len(list_v21["trials"]) == 1
+    assert len(list_v21["trials"]) == 2
 
     list_all = client.get("/api/events/trials", params={"events_version": "all"}).json()
     assert list_all["chain_valid"] is True
-    assert len(list_all["trials"]) == 3
+    assert len(list_all["trials"]) == 4

@@ -1508,7 +1508,7 @@
     "/api/events/radar": {
       "get": {
         "summary": "Get Events Radar Endpoint",
-        "description": "Dual-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached).",
+        "description": "Three-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached).",
         "operationId": "getEventsRadar",
         "responses": {
           "200": {
@@ -1527,7 +1527,7 @@
     "/api/events/{event_id}/timeline": {
       "get": {
         "summary": "Get Event Timeline Endpoint",
-        "description": "Target-symbol historical price series, clustered trigger markers & 21/63/126/252d ledger.\n\nCached via `memo.cached_response` per database generation with ETag/304 support.\nEnforces strict anti-OOS-oracle protection: unpublished / non-promotable events are\ntruncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.",
+        "description": "Target-symbol historical price series, clustered trigger markers & 5/21/63/126/252d ledger.\n\nCached via `memo.cached_response` per database generation with ETag/304 support.\nEnforces strict anti-OOS-oracle protection: unpublished / non-promotable events are\ntruncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.",
         "operationId": "getEventTimeline",
         "parameters": [
           {
@@ -4618,6 +4618,39 @@
             "type": "number",
             "title": "Entry Close"
           },
+          "return_5d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 5D Pct"
+          },
+          "drawdown_5d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown 5D Pct"
+          },
+          "runup_5d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runup 5D Pct"
+          },
           "return_21d_pct": {
             "anyOf": [
               {
@@ -4639,6 +4672,17 @@
               }
             ],
             "title": "Drawdown 21D Pct"
+          },
+          "runup_21d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runup 21D Pct"
           },
           "return_63d_pct": {
             "anyOf": [
@@ -4759,6 +4803,119 @@
           "split"
         ],
         "title": "EventEpisodeRecord"
+      },
+      "EventOosSnapshotModel": {
+        "properties": {
+          "trial_id": {
+            "type": "integer",
+            "title": "Trial Id"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "promotable",
+              "insufficient_oos",
+              "fail_oos"
+            ],
+            "title": "Verdict"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start"
+          },
+          "oos_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oos End"
+          },
+          "evaluable_days": {
+            "type": "integer",
+            "title": "Evaluable Days"
+          },
+          "n_episodes": {
+            "type": "integer",
+            "title": "N Episodes"
+          },
+          "mean_excess_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Excess Pp"
+          },
+          "median_excess_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Excess Pp"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate"
+          },
+          "onset_dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Onset Dates"
+          },
+          "onset_excess_pp": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Onset Excess Pp"
+          },
+          "oos_peek_count": {
+            "type": "integer",
+            "title": "Oos Peek Count"
+          },
+          "recheck_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recheck After"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trial_id",
+          "verdict",
+          "oos_start",
+          "evaluable_days",
+          "n_episodes",
+          "oos_peek_count"
+        ],
+        "title": "EventOosSnapshotModel",
+        "description": "Frozen OOS snapshot read strictly from an uncontaminated `promote_check` ledger row."
       },
       "EventPrompt": {
         "properties": {
@@ -5014,6 +5171,85 @@
               }
             ]
           },
+          "legacy_trial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LegacyTrialSummaryModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "oos_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventOosSnapshotModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "live_fdr_passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Fdr Passed"
+          },
+          "live_fdr_q": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Fdr Q"
+          },
+          "oos_peek_count": {
+            "type": "integer",
+            "title": "Oos Peek Count",
+            "default": 0
+          },
+          "oos_peeks_remaining": {
+            "type": "integer",
+            "title": "Oos Peeks Remaining",
+            "default": 3
+          },
+          "promote_eligible": {
+            "type": "boolean",
+            "title": "Promote Eligible",
+            "default": false
+          },
+          "promote_block_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promote Block Reason"
+          },
+          "promote_recheck_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promote Recheck After"
+          },
           "fdr_warning": {
             "anyOf": [
               {
@@ -5161,6 +5397,30 @@
             },
             "type": "array",
             "title": "Episodes"
+          },
+          "episode_horizons_dev": {
+            "items": {
+              "$ref": "#/components/schemas/RadarHorizonImpact"
+            },
+            "type": "array",
+            "title": "Episode Horizons Dev"
+          },
+          "episode_horizons_oos": {
+            "items": {
+              "$ref": "#/components/schemas/RadarHorizonImpact"
+            },
+            "type": "array",
+            "title": "Episode Horizons Oos"
+          },
+          "oos_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventOosSnapshotModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -5772,6 +6032,13 @@
             },
             "type": "array",
             "title": "Published All"
+          },
+          "waiting_oos_pool": {
+            "items": {
+              "$ref": "#/components/schemas/WatchPoolRadarItem"
+            },
+            "type": "array",
+            "title": "Waiting Oos Pool"
           },
           "watch_pool": {
             "items": {
@@ -6764,6 +7031,64 @@
           "obs_count"
         ],
         "title": "IvPointModel"
+      },
+      "LegacyTrialSummaryModel": {
+        "properties": {
+          "events_version": {
+            "type": "string",
+            "title": "Events Version"
+          },
+          "trial_id": {
+            "type": "integer",
+            "title": "Trial Id"
+          },
+          "hypothesis_family": {
+            "type": "string",
+            "title": "Hypothesis Family"
+          },
+          "verdict": {
+            "type": "string",
+            "title": "Verdict"
+          },
+          "n_episodes_dev": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Episodes Dev"
+          },
+          "p_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P Value"
+          },
+          "failure_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failure Reasons"
+          }
+        },
+        "type": "object",
+        "required": [
+          "events_version",
+          "trial_id",
+          "hypothesis_family",
+          "verdict"
+        ],
+        "title": "LegacyTrialSummaryModel",
+        "description": "Read-only summary of an earlier protocol-version trial (e.g. v2.0 archive)."
       },
       "LeverageLegendModel": {
         "properties": {
@@ -9737,6 +10062,17 @@
               "oos"
             ],
             "title": "Split"
+          },
+          "return_5d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 5D Pct"
           },
           "return_21d_pct": {
             "anyOf": [
@@ -13939,6 +14275,70 @@
             ],
             "title": "Promotable Trial Id"
           },
+          "dev_passed": {
+            "type": "boolean",
+            "title": "Dev Passed",
+            "default": false
+          },
+          "live_fdr_passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Fdr Passed"
+          },
+          "live_fdr_q": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Fdr Q"
+          },
+          "oos_peek_count": {
+            "type": "integer",
+            "title": "Oos Peek Count",
+            "default": 0
+          },
+          "oos_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventOosSnapshotModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "promote_recheck_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promote Recheck After"
+          },
+          "legacy_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Version"
+          },
           "triggered_today": {
             "type": "boolean",
             "title": "Triggered Today"
@@ -13974,7 +14374,7 @@
           "triggered_last_30d"
         ],
         "title": "WatchPoolRadarItem",
-        "description": "Read-only watch pool item: near-30d trigger awareness ONLY, ZERO 2023+ OOS leakage."
+        "description": "Read-only watch pool item: near-30d trigger awareness ONLY, ZERO 2023+ live OOS leakage."
       },
       "Watchlist": {
         "properties": {

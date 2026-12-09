@@ -248,6 +248,9 @@ const publishedEventV2: EventRecordModel = {
   hypothesis_family: 'vol_mean_reversion',
   promotable_trial_id: samplePromotableTrial.id,
   latest_trial: samplePromotableTrial,
+  oos_peek_count: 1,
+  oos_peeks_remaining: 2,
+  promote_eligible: false,
   fdr_warning: null,
 }
 
@@ -263,6 +266,9 @@ const historicalEventV1: EventRecordModel = {
   },
   report: makeReport({ independent_episodes: 6 }),
   updated_at: '2026-11-01T10:00:00+00:00',
+  oos_peek_count: 0,
+  oos_peeks_remaining: 3,
+  promote_eligible: false,
 }
 
 const failedLowEpEvent: EventRecordModel = {
@@ -307,6 +313,9 @@ const failedLowEpEvent: EventRecordModel = {
     overfitting_warnings: ['虽然触发 64 个完整窗口日，但按 63 日去重叠仅对应 3 个独立事件轮次（< 5），存在样本聚集与过拟合风险'],
   }),
   updated_at: '2026-11-04T12:00:00+00:00',
+  oos_peek_count: 0,
+  oos_peeks_remaining: 3,
+  promote_eligible: false,
 }
 
 const driftedRefEvent: EventRecordModel = {
@@ -341,6 +350,9 @@ const driftedRefEvent: EventRecordModel = {
   hypothesis_family: 'composite_vol',
   promotable_trial_id: 202,
   latest_trial: makeTrial({ id: 202, event_id: 4, hypothesis_family: 'composite_vol' }),
+  oos_peek_count: 1,
+  oos_peeks_remaining: 2,
+  promote_eligible: false,
   fdr_warning: null,
 }
 
@@ -555,6 +567,9 @@ test('create form enforces threshold floors and forbidden prompt words, then cre
           hypothesis_family: null,
           promotable_trial_id: null,
           latest_trial: null,
+          oos_peek_count: 0,
+          oos_peeks_remaining: 3,
+          promote_eligible: false,
           fdr_warning: null,
         }
         eventsDb = [created, ...eventsDb]
@@ -1025,6 +1040,8 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
               status: 'backtested',
               latest_verdict: 'fail_dev',
               promotable_trial_id: null,
+              dev_passed: false,
+              oos_peek_count: 0,
               triggered_today: false,
               triggered_last_30d: true,
               recent_trigger_date: '2026-10-28',
@@ -1182,6 +1199,9 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
           definition: body as unknown as Record<string, unknown>,
           report: null,
           updated_at: '2026-11-05T17:30:00+00:00',
+          oos_peek_count: 0,
+          oos_peeks_remaining: 3,
+          promote_eligible: false,
         }
         eventsDb = [created, ...eventsDb]
         return json(created)
@@ -1448,6 +1468,8 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
         status: 'backtested',
         latest_verdict: 'fail_dev',
         promotable_trial_id: null,
+        dev_passed: false,
+        oos_peek_count: 0,
         triggered_today: false,
         triggered_last_30d: true,
         recent_trigger_date: '2026-10-29',
