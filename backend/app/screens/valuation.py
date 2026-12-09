@@ -140,6 +140,65 @@ class FinancialQualitySummaryModel(BaseModel):
     notes: list[str]
 
 
+class PriceBandItemModel(BaseModel):
+    metric: v.PriceBandMetricKey
+    label: str
+    is_primary: bool
+    current_multiple: float | None
+    p20_multiple: float | None
+    median_multiple: float | None
+    p80_multiple: float | None
+    percentile_5y: float | None
+    p20_price: float | None
+    median_price: float | None
+    p80_price: float | None
+    band_position_pct: float | None
+    position_zone: v.PriceBandZone | None
+    position_label: str | None
+    independent_quarters: int
+    sample_days: int
+    na_ratio_pct: float | None
+    suppressed: bool
+    suppression_reason: str | None
+    basis_note: str | None
+
+
+class ValuationPriceBandsModel(BaseModel):
+    primary_metric: v.PriceBandMetricKey | None
+    primary_label: str | None
+    primary_p20_price: float | None
+    primary_median_price: float | None
+    primary_p80_price: float | None
+    primary_percentile_5y: float | None
+    primary_position_zone: v.PriceBandZone | None
+    primary_position_label: str | None
+    primary_independent_quarters: int | None
+    bands: list[PriceBandItemModel]
+    reference_note: str
+
+
+class ReverseDcfCellModel(BaseModel):
+    discount_rate_pct: float
+    terminal_growth_pct: float
+    implied_start_growth_pct: float | None
+
+
+class ReverseDcfRangeModel(BaseModel):
+    eligible: bool
+    ineligible_reason: str | None
+    base_discount_rate_pct: float
+    base_terminal_growth_pct: float
+    base_implied_growth_pct: float | None
+    min_implied_growth_pct: float | None
+    max_implied_growth_pct: float | None
+    sbc_adjusted_fcf_ttm: float | None
+    sbc_adjusted_implied_growth_pct: float | None
+    revenue_cagr_3y_pct: float | None
+    expectation_gap_pp: float | None
+    grid: list[ReverseDcfCellModel]
+    horizon_note: str
+
+
 class ValuationFactsRow(BaseModel):
     symbol: str
     name: str | None
@@ -212,6 +271,8 @@ class ValuationFactsRow(BaseModel):
     cash_runway_months: float | None
     cash_runway_note: str | None
     quality_4q: FinancialQualitySummaryModel
+    price_bands: ValuationPriceBandsModel
+    reverse_dcf_range: ReverseDcfRangeModel
     limitations: list[str]
     facts_source: str | None = None
     estimates_source: str | None = None
@@ -380,6 +441,8 @@ def _facts_row(
     raw["limitations"] = lims
     raw["quality_4q"]["quarters"] = [asdict(q) for q in facts.quality_4q.quarters]
     raw["quality_4q"]["notes"] = list(facts.quality_4q.notes)
+    raw["price_bands"]["bands"] = [asdict(b) for b in facts.price_bands.bands]
+    raw["reverse_dcf_range"]["grid"] = [asdict(c) for c in facts.reverse_dcf_range.grid]
     raw["facts_source"] = facts_source
     raw["estimates_source"] = estimates_source
     return ValuationFactsRow(**raw)
@@ -870,7 +933,7 @@ def run_stateless_calc(
         ebitda=ebitda,
         book_value_per_share=bvps,
         fcf=fcf,
-        net_debt=net_debt if net_debt is not None else 0.0,
+        net_debt=net_debt,
         shares=shares,
         discount_rate=disc_rate,
         terminal_growth=req.terminal_growth,

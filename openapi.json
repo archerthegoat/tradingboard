@@ -9713,6 +9713,225 @@
         ],
         "title": "Positioning"
       },
+      "PriceBandItemModel": {
+        "properties": {
+          "metric": {
+            "type": "string",
+            "enum": [
+              "pe",
+              "pb",
+              "ps",
+              "ev_sales",
+              "normalized_pe"
+            ],
+            "title": "Metric"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "is_primary": {
+            "type": "boolean",
+            "title": "Is Primary"
+          },
+          "current_multiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Multiple"
+          },
+          "p20_multiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P20 Multiple"
+          },
+          "median_multiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Multiple"
+          },
+          "p80_multiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P80 Multiple"
+          },
+          "percentile_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percentile 5Y"
+          },
+          "p20_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P20 Price"
+          },
+          "median_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Price"
+          },
+          "p80_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P80 Price"
+          },
+          "band_position_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Band Position Pct"
+          },
+          "position_zone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "below_p20",
+                  "p20_to_p50",
+                  "p50_to_p80",
+                  "above_p80"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Zone"
+          },
+          "position_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Label"
+          },
+          "independent_quarters": {
+            "type": "integer",
+            "title": "Independent Quarters"
+          },
+          "sample_days": {
+            "type": "integer",
+            "title": "Sample Days"
+          },
+          "na_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Na Ratio Pct"
+          },
+          "suppressed": {
+            "type": "boolean",
+            "title": "Suppressed"
+          },
+          "suppression_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suppression Reason"
+          },
+          "basis_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric",
+          "label",
+          "is_primary",
+          "current_multiple",
+          "p20_multiple",
+          "median_multiple",
+          "p80_multiple",
+          "percentile_5y",
+          "p20_price",
+          "median_price",
+          "p80_price",
+          "band_position_pct",
+          "position_zone",
+          "position_label",
+          "independent_quarters",
+          "sample_days",
+          "na_ratio_pct",
+          "suppressed",
+          "suppression_reason",
+          "basis_note"
+        ],
+        "title": "PriceBandItemModel"
+      },
       "PublishedRadarEventItem": {
         "properties": {
           "event_id": {
@@ -10345,6 +10564,168 @@
           "results"
         ],
         "title": "RefreshResponse"
+      },
+      "ReverseDcfCellModel": {
+        "properties": {
+          "discount_rate_pct": {
+            "type": "number",
+            "title": "Discount Rate Pct"
+          },
+          "terminal_growth_pct": {
+            "type": "number",
+            "title": "Terminal Growth Pct"
+          },
+          "implied_start_growth_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implied Start Growth Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "discount_rate_pct",
+          "terminal_growth_pct",
+          "implied_start_growth_pct"
+        ],
+        "title": "ReverseDcfCellModel"
+      },
+      "ReverseDcfRangeModel": {
+        "properties": {
+          "eligible": {
+            "type": "boolean",
+            "title": "Eligible"
+          },
+          "ineligible_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ineligible Reason"
+          },
+          "base_discount_rate_pct": {
+            "type": "number",
+            "title": "Base Discount Rate Pct"
+          },
+          "base_terminal_growth_pct": {
+            "type": "number",
+            "title": "Base Terminal Growth Pct"
+          },
+          "base_implied_growth_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Implied Growth Pct"
+          },
+          "min_implied_growth_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Implied Growth Pct"
+          },
+          "max_implied_growth_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Implied Growth Pct"
+          },
+          "sbc_adjusted_fcf_ttm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sbc Adjusted Fcf Ttm"
+          },
+          "sbc_adjusted_implied_growth_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sbc Adjusted Implied Growth Pct"
+          },
+          "revenue_cagr_3y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Cagr 3Y Pct"
+          },
+          "expectation_gap_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectation Gap Pp"
+          },
+          "grid": {
+            "items": {
+              "$ref": "#/components/schemas/ReverseDcfCellModel"
+            },
+            "type": "array",
+            "title": "Grid"
+          },
+          "horizon_note": {
+            "type": "string",
+            "title": "Horizon Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "eligible",
+          "ineligible_reason",
+          "base_discount_rate_pct",
+          "base_terminal_growth_pct",
+          "base_implied_growth_pct",
+          "min_implied_growth_pct",
+          "max_implied_growth_pct",
+          "sbc_adjusted_fcf_ttm",
+          "sbc_adjusted_implied_growth_pct",
+          "revenue_cagr_3y_pct",
+          "expectation_gap_pp",
+          "grid",
+          "horizon_note"
+        ],
+        "title": "ReverseDcfRangeModel"
       },
       "RunwayCatalystModel": {
         "properties": {
@@ -13827,6 +14208,12 @@
           "quality_4q": {
             "$ref": "#/components/schemas/FinancialQualitySummaryModel"
           },
+          "price_bands": {
+            "$ref": "#/components/schemas/ValuationPriceBandsModel"
+          },
+          "reverse_dcf_range": {
+            "$ref": "#/components/schemas/ReverseDcfRangeModel"
+          },
           "limitations": {
             "items": {
               "type": "string"
@@ -13930,6 +14317,8 @@
           "cash_runway_months",
           "cash_runway_note",
           "quality_4q",
+          "price_bands",
+          "reverse_dcf_range",
           "limitations"
         ],
         "title": "ValuationFactsRow"
@@ -14072,6 +14461,148 @@
           "limitations"
         ],
         "title": "ValuationMultipleHistoryResponse"
+      },
+      "ValuationPriceBandsModel": {
+        "properties": {
+          "primary_metric": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pe",
+                  "pb",
+                  "ps",
+                  "ev_sales",
+                  "normalized_pe"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Metric"
+          },
+          "primary_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Label"
+          },
+          "primary_p20_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary P20 Price"
+          },
+          "primary_median_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Median Price"
+          },
+          "primary_p80_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary P80 Price"
+          },
+          "primary_percentile_5y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Percentile 5Y"
+          },
+          "primary_position_zone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "below_p20",
+                  "p20_to_p50",
+                  "p50_to_p80",
+                  "above_p80"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Position Zone"
+          },
+          "primary_position_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Position Label"
+          },
+          "primary_independent_quarters": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Independent Quarters"
+          },
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/PriceBandItemModel"
+            },
+            "type": "array",
+            "title": "Bands"
+          },
+          "reference_note": {
+            "type": "string",
+            "title": "Reference Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "primary_metric",
+          "primary_label",
+          "primary_p20_price",
+          "primary_median_price",
+          "primary_p80_price",
+          "primary_percentile_5y",
+          "primary_position_zone",
+          "primary_position_label",
+          "primary_independent_quarters",
+          "bands",
+          "reference_note"
+        ],
+        "title": "ValuationPriceBandsModel"
       },
       "ValuationScreen": {
         "properties": {

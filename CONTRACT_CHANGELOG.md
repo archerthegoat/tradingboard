@@ -129,6 +129,8 @@ for redesign while objective channel & reading facts remain stable:
 | `earnings_status` | `clear`, `blackout`, `unknown` | `valuation facts` (`earnings_status_enum`), `momentum scan` (`earnings_status_enum`) |
 | `revision_direction` | `up`, `flat`, `down` | `valuation facts` (`eps_revisions.rev_{30d,90d}.direction_enum`) |
 | `margin_trend` | `improving`, `stable`, `pressured` | `valuation facts` (`quality_4q.gross_margin_trend_enum`) |
+| `price_band_metric` | `pe`, `pb`, `ps`, `ev_sales`, `normalized_pe` | `valuation facts` (`price_bands.primary_metric_enum`, `price_bands.bands[].metric_enum`) |
+| `price_band_zone` | `below_p20`, `p20_to_p50`, `p50_to_p80`, `above_p80` | `valuation facts` (`price_bands.primary_position_zone_enum`, `price_bands.bands[].position_zone_enum`) |
 | `calc_method` | `forward_pe`, `ev_sales`, `ev_ebitda`, `pb`, `faded_dcf` | `valuation calc` (`method_enum`), `valuation dossier *` (`method_enum`, `basis_enum`) |
 | `scenario_case` | `bear`, `base`, `bull` | `valuation calc` (`scenarios[].case_enum`) |
 | `dossier_status` | `active`, `superseded`, `archived` | `valuation dossier {list,get,history}` (`status_enum`) |
@@ -156,6 +158,14 @@ for redesign while objective channel & reading facts remain stable:
 ---
 
 ## 4. Changelog
+
+### `tb.valuation.facts/1` (Additive Update · `v3.2-b1`)
+
+- **Additive fields on `valuation facts` (`tb.valuation.facts/1`)** (no major bump; fully backward-compatible):
+  - `data.rows[].price_bands`: objective 5-year own-history multiple-to-USD reference price bands (`primary_metric`, `primary_metric_enum`, `primary_label`, `primary_p20_price`, `primary_median_price`, `primary_p80_price`, `primary_percentile_5y`, `primary_position_zone`, `primary_position_zone_enum`, `primary_position_label`, `primary_independent_quarters`, `bands[]`, `reference_note`). Dispatched by business model with mandatory cycle PE suppression under `peak_low_pe_trap` or `> 30%` 5Y PE missing ratio, strict share-basis parity, and zero `net_debt` zero-fill.
+  - `data.rows[].reverse_dcf_range`: secondary gated 3×3 reverse DCF sensitivity range (`eligible`, `ineligible_reason`, `base_discount_rate_pct`, `base_terminal_growth_pct`, `base_implied_growth_pct`, `min_implied_growth_pct`, `max_implied_growth_pct`, `sbc_adjusted_fcf_ttm`, `sbc_adjusted_implied_growth_pct`, `revenue_cagr_3y_pct`, `expectation_gap_pp`, `grid[]`, `horizon_note`), restricted to `growth` / `saas_capex` with positive TTM FCF and known finite `net_debt`.
+  - Added canonical enum registries `price_band_metric` (`pe` / `pb` / `ps` / `ev_sales` / `normalized_pe`) and `price_band_zone` (`below_p20` / `p20_to_p50` / `p50_to_p80` / `above_p80`).
+- **Behavioral bug fix**: `valuation calc` and `valuation facts` no longer silently zero-fill missing `net_debt` for EV/DCF formulas (`ev_sales`, `ev_ebitda`, `faded_dcf`, and Reverse DCF).
 
 ### `tb.market/1` (Additive Update · `v2.7-p1a`)
 

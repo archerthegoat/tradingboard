@@ -827,6 +827,81 @@ def _valuation_facts_data_schema(used: set[str]) -> dict[str, Any]:
                     "notes": _arr(_str()),
                 }
             ),
+            "price_bands": _obj(
+                {
+                    "primary_metric": _str(nullable=True, enum=enum_codes("price_band_metric")),
+                    "primary_metric_enum": _enum_ref("price_band_metric", used, nullable=True),
+                    "primary_label": _str(nullable=True),
+                    "primary_p20_price": _num(nullable=True),
+                    "primary_median_price": _num(nullable=True),
+                    "primary_p80_price": _num(nullable=True),
+                    "primary_percentile_5y": _num(nullable=True),
+                    "primary_position_zone": _str(
+                        nullable=True, enum=enum_codes("price_band_zone")
+                    ),
+                    "primary_position_zone_enum": _enum_ref("price_band_zone", used, nullable=True),
+                    "primary_position_label": _str(nullable=True),
+                    "primary_independent_quarters": _int(nullable=True),
+                    "bands": _arr(
+                        _obj(
+                            {
+                                "metric": _str(enum=enum_codes("price_band_metric")),
+                                "metric_enum": _enum_ref("price_band_metric", used),
+                                "label": _str(),
+                                "is_primary": _bool(),
+                                "current_multiple": _num(nullable=True),
+                                "p20_multiple": _num(nullable=True),
+                                "median_multiple": _num(nullable=True),
+                                "p80_multiple": _num(nullable=True),
+                                "percentile_5y": _num(nullable=True),
+                                "p20_price": _num(nullable=True),
+                                "median_price": _num(nullable=True),
+                                "p80_price": _num(nullable=True),
+                                "band_position_pct": _num(nullable=True),
+                                "position_zone": _str(
+                                    nullable=True, enum=enum_codes("price_band_zone")
+                                ),
+                                "position_zone_enum": _enum_ref(
+                                    "price_band_zone", used, nullable=True
+                                ),
+                                "position_label": _str(nullable=True),
+                                "independent_quarters": _int(),
+                                "sample_days": _int(),
+                                "na_ratio_pct": _num(nullable=True),
+                                "suppressed": _bool(),
+                                "suppression_reason": _str(nullable=True),
+                                "basis_note": _str(nullable=True),
+                            }
+                        )
+                    ),
+                    "reference_note": _str(),
+                }
+            ),
+            "reverse_dcf_range": _obj(
+                {
+                    "eligible": _bool(),
+                    "ineligible_reason": _str(nullable=True),
+                    "base_discount_rate_pct": _num(),
+                    "base_terminal_growth_pct": _num(),
+                    "base_implied_growth_pct": _num(nullable=True),
+                    "min_implied_growth_pct": _num(nullable=True),
+                    "max_implied_growth_pct": _num(nullable=True),
+                    "sbc_adjusted_fcf_ttm": _num(nullable=True),
+                    "sbc_adjusted_implied_growth_pct": _num(nullable=True),
+                    "revenue_cagr_3y_pct": _num(nullable=True),
+                    "expectation_gap_pp": _num(nullable=True),
+                    "grid": _arr(
+                        _obj(
+                            {
+                                "discount_rate_pct": _num(),
+                                "terminal_growth_pct": _num(),
+                                "implied_start_growth_pct": _num(nullable=True),
+                            }
+                        )
+                    ),
+                    "horizon_note": _str(),
+                }
+            ),
             "limitations": _arr(_str()),
             "facts_source": _str(nullable=True),
             "estimates_source": _str(nullable=True),
