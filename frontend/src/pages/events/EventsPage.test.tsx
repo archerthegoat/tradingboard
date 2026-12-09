@@ -429,7 +429,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
     }),
   )
 
-  renderEvents('/events')
+  renderEvents('/events?view=lab')
   const overview = await screen.findByRole('region', { name: '事件实验室概览' })
   expect(overview).toHaveTextContent('3 条序列 / 2 个状态')
   expect(overview).toHaveTextContent('Protocol v2：Dev 63日独立轮次 ≥8 · 同向 ≥65% · 超额 ≥1.5pp')
@@ -538,6 +538,10 @@ test('create form enforces threshold floors and forbidden prompt words, then cre
                 hypothesis_family: body.hypothesis_family,
                 latest_trial: trial,
                 promotable_trial_id: isPromote ? trial.id : ev.promotable_trial_id,
+                promote_eligible: !isPromote,
+                promote_block_reason: isPromote ? '该规格已通过晋升检验' : null,
+                oos_peek_count: isPromote ? 1 : 0,
+                oos_peeks_remaining: isPromote ? 2 : 3,
               }
             : ev,
         )
@@ -676,7 +680,7 @@ test('create form enforces threshold floors and forbidden prompt words, then cre
   expect(screen.getByRole('button', { name: '挂到总览' })).toBeDisabled()
 
   // Run Promote Check -> promotable -> unlocks publish!
-  await userEvent.click(screen.getByRole('button', { name: '晋升检验' }))
+  await userEvent.click(screen.getByRole('button', { name: /^晋升检验/ }))
   await waitFor(() => expect(screen.getByRole('button', { name: '挂到总览' })).toBeEnabled())
   expect(capturedTrialBodies[1]).toMatchObject({
     event_id: 99,
@@ -832,7 +836,7 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
     }),
   )
 
-  renderEvents('/events')
+  renderEvents('/events?view=lab')
   const scorecard = await screen.findByRole('region', { name: '回测记分卡' })
   expect(scorecard).toHaveTextContent('该记录基于历史 v1.1 口径生成')
 
@@ -1099,6 +1103,9 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
   expect(radar).toHaveTextContent('SMH')
   expect(radar).toHaveTextContent('今日已触发')
 
+  // Clicking the published radar card opens Research Lab directly on SMH_PE_COMPRESS
+  await userEvent.click(within(radar).getByRole('button', { name: /SMH_PE_COMPRESS/ }))
+
   // Timeline header & episode ledger for SMH published event (OOS disclosed)
   const tl = await screen.findByRole('region', { name: '目标标的历史触发时间轴' })
   expect(tl).toHaveTextContent('目标标的 SMH 历史触发标点图')
@@ -1317,7 +1324,7 @@ test('spec-only trials workspace auto-lands on Inbox and allows switching to Rad
   expect(inbox).toHaveTextContent('spec-only-miner')
 
   // Clicking Radar toggle MUST explicitly switch to Radar even when groups.length === 0 && trials > 0
-  await userEvent.click(screen.getByRole('button', { name: /生效雷达与详情 \(0\)/ }))
+  await userEvent.click(screen.getByRole('button', { name: /实战雷达 \(0\)/ }))
   await screen.findByRole('region', { name: '生效事件雷达' })
   expect(screen.getByTestId('location')).toHaveTextContent('/events?view=radar')
 })
@@ -1540,6 +1547,9 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
   expect(radar).toHaveTextContent('研究观察池（未挂出 · 共 1 项）')
   expect(radar).toHaveTextContent('2026-10-29')
 
+  // Switch to Research Lab sub-page to inspect Event Definition Card, DSR/CI/WFE/Cycle & 6-Category Filter
+  await userEvent.click(screen.getByRole('button', { name: /研究实验室 \(2\)/ }))
+
   // Prominent Event Definition Card visible immediately on Scorecard tab
   const defCard = await screen.findByRole('region', { name: '事件规则定义摘要' })
   expect(defCard).toHaveTextContent('触发规则定义（全部 AND 同时成立）')
@@ -1564,4 +1574,323 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
   const list = screen.getByRole('complementary', { name: '事件列表' })
   expect(list).toHaveTextContent('CREDIT_SHOCK')
   expect(list).not.toHaveTextContent('VIX_HIGH')
+})
+
+test('v3.2 Slice A1: 3-tab IA separates Clean Radar (waiting_oos_pool), Promotion Review Dossier (5-horizon Dev vs frozen OOS snapshot + v2.0 archive), and 2-step human promote confirmation', async () => {
+  const waitingSnapshot = {
+    trial_id: 31,
+    verdict: 'insufficient_oos' as const,
+    oos_start: '2022-12-01',
+    oos_end: '2026-12-08',
+    evaluable_days: 945,
+    n_episodes: 1,
+    mean_excess_pp: 24.68,
+    median_excess_pp: 24.68,
+    win_rate: 1.0,
+    onset_dates: ['2025-04-04'],
+    onset_excess_pp: [24.68],
+    oos_peek_count: 1,
+    recheck_after: '2027-06-08',
+  }
+  const waitingEvent: EventRecordModel = {
+    ...publishedEventV2,
+    id: 16,
+    key: 'VOL_VIX_PANIC_DD63',
+    version: 1,
+    status: 'draft',
+    definition: {
+      ...publishedEventV2.definition,
+      key: 'VOL_VIX_PANIC_DD63',
+      name: 'VIX 急涨叠加 SPX 回撤',
+      rationale: '短期恐慌飙升且 63 日明显回撤后风险溢价补偿显著。',
+    },
+    protocol_version: 'v2.1',
+    hypothesis_family: 'vol_panic_tail',
+    promotable_trial_id: null,
+    latest_trial: makeTrial({
+      id: 31,
+      event_id: 16,
+      hypothesis_family: 'vol_panic_tail',
+      mode: 'promote_check',
+      verdict: 'insufficient_oos',
+      oos_peek_count: 1,
+      report: makeV2Report({
+        protocol_version: 'v2.1',
+        verdict: 'insufficient_oos',
+        n_episodes_dev: 9,
+        stat_obs: 6.13,
+      }),
+    }),
+    oos_snapshot: waitingSnapshot,
+    live_fdr_passed: true,
+    live_fdr_q: 0.0702,
+    oos_peek_count: 1,
+    oos_peeks_remaining: 2,
+    promote_eligible: false,
+    promote_block_reason: '该规格上次 OOS 样本不足（insufficient_oos），按固定周期锁定期须至 2027-06-08（含）后方可复检',
+    promote_recheck_after: '2027-06-08',
+  }
+  const readyCandidate: EventRecordModel = {
+    ...failedLowEpEvent,
+    id: 17,
+    key: 'READY_FOR_PROMOTE',
+    version: 1,
+    status: 'backtested',
+    definition: {
+      ...failedLowEpEvent.definition,
+      key: 'READY_FOR_PROMOTE',
+      name: '待人工确认晋升事件',
+      rationale: '验证二次确认消耗 OOS 额度。',
+    },
+    protocol_version: 'v2.1',
+    hypothesis_family: 'ready_fam',
+    promotable_trial_id: null,
+    latest_trial: makeTrial({
+      id: 40,
+      event_id: 17,
+      hypothesis_family: 'ready_fam',
+      mode: 'explore',
+      verdict: 'pass_dev',
+      oos_peek_count: 0,
+      report: makeV2Report({ protocol_version: 'v2.1', mode: 'explore', verdict: 'pass_dev', oos: null, fdr: null }),
+    }),
+    oos_snapshot: null,
+    live_fdr_passed: true,
+    live_fdr_q: 0.04,
+    oos_peek_count: 0,
+    oos_peeks_remaining: 3,
+    promote_eligible: true,
+    promote_block_reason: null,
+    promote_recheck_after: null,
+  }
+  const legacyV20Event: EventRecordModel = {
+    ...failedLowEpEvent,
+    id: 1,
+    key: 'LEGACY_V20_FAIL',
+    version: 1,
+    status: 'draft',
+    report: null,
+    latest_trial: null,
+    legacy_trial: {
+      events_version: 'v2.0',
+      trial_id: 1,
+      hypothesis_family: 'old_v20_fam',
+      verdict: 'fail_dev',
+      n_episodes_dev: 19,
+      p_value: 0.4465,
+      failure_reasons: ['Dev 同向独立事件仅 10/19 轮，低于要求 ≥ 13 轮（65%）'],
+    },
+    oos_peek_count: 0,
+    oos_peeks_remaining: 3,
+    promote_eligible: false,
+    promote_block_reason: '必须先通过 v2.1 探索试验（explore → pass_dev）后才允许执行晋升检验',
+  }
+
+  const capturedTrials: EventTrialCreateRequest[] = []
+  const fiveHorizonDev = [5, 21, 63, 126, 252].map((h) => ({
+    horizon_days: h,
+    n_episodes: 9,
+    win_rate_pct: 77.78,
+    median_return_pct: h === 5 ? 2.55 : h === 252 ? 22.85 : 7.87,
+    mean_return_pct: 5.2,
+    unconditional_median_return_pct: 1.5,
+    excess_median_return_pp: 4.94,
+    median_drawdown_pct: -2.5,
+    max_drawdown_pct: -12.0,
+    median_runup_pct: 8.0,
+    max_runup_pct: 18.0,
+    payoff_ratio: 1.8,
+    profit_factor: 3.23,
+  }))
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') {
+        return json({
+          events_version: 'v2.1',
+          catalog: sampleCatalog,
+          events: [waitingEvent, readyCandidate, legacyV20Event],
+        })
+      }
+      if (url.pathname === '/api/events/radar') {
+        const waitingRadarItem = {
+          event_id: 16,
+          key: 'VOL_VIX_PANIC_DD63',
+          version: 1,
+          name: 'VIX 急涨叠加 SPX 回撤',
+          category: 'volatility_tail' as const,
+          hypothesis_family: 'vol_panic_tail',
+          target_symbol: 'SPX',
+          direction: 'better' as const,
+          primary_horizon: 63,
+          status: 'draft' as const,
+          latest_verdict: 'insufficient_oos',
+          promotable_trial_id: null,
+          dev_passed: true,
+          live_fdr_passed: true,
+          live_fdr_q: 0.0702,
+          oos_peek_count: 1,
+          oos_snapshot: waitingSnapshot,
+          promote_recheck_after: '2027-06-08',
+          legacy_version: null,
+          triggered_today: false,
+          triggered_last_30d: false,
+          recent_trigger_date: null,
+        }
+        return json({
+          events_version: 'v2.1',
+          as_of: '2026-12-08',
+          recent_window_days: 30,
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          published_active: [],
+          published_all: [],
+          waiting_oos_pool: [waitingRadarItem],
+          watch_pool: [
+            waitingRadarItem,
+            {
+              ...waitingRadarItem,
+              event_id: 1,
+              key: 'LEGACY_V20_FAIL',
+              name: '历史旧规则',
+              latest_verdict: null,
+              dev_passed: false,
+              live_fdr_passed: null,
+              live_fdr_q: null,
+              oos_peek_count: 0,
+              oos_snapshot: null,
+              promote_recheck_after: null,
+              legacy_version: 'v2.0',
+            },
+          ],
+          confluence: {
+            as_of: '2026-12-08',
+            window_days: 5,
+            benchmark_symbol: 'SPX',
+            oos_start: '2022-12-01',
+            conflicting: false,
+            live_risk_warning: { direction: 'worse', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            live_opportunity: { direction: 'better', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            history_risk_warning: { direction: 'worse', dev: [], oos: [] },
+            history_opportunity: { direction: 'better', dev: [], oos: [] },
+          },
+        } satisfies EventsRadarResponse)
+      }
+      if (url.pathname === '/api/events/16/timeline' || url.pathname === '/api/events/17/timeline' || url.pathname === '/api/events/1/timeline') {
+        const eid = Number(url.pathname.split('/')[3])
+        return json({
+          event_id: eid,
+          key: eid === 16 ? 'VOL_VIX_PANIC_DD63' : eid === 17 ? 'READY_FOR_PROMOTE' : 'LEGACY_V20_FAIL',
+          version: 1,
+          name: eid === 16 ? 'VIX 急涨叠加 SPX 回撤' : eid === 17 ? '待人工确认晋升事件' : '历史旧规则',
+          category: 'volatility_tail',
+          target_symbol: 'SPX',
+          direction: 'better',
+          metric: 'return',
+          primary_horizon: 63,
+          oos_start: '2022-12-01',
+          oos_truncated: true,
+          as_of: '2022-11-30',
+          evaluated_days: 3200,
+          triggered_days: 90,
+          price_series: [{ date: '2020-03-16', close: 2386.1, triggered: true, episode_start: true }],
+          episodes: [
+            {
+              episode_index: 1,
+              start_date: '2020-03-16',
+              end_date: '2020-03-23',
+              active_days: 6,
+              span_days: 6,
+              entry_close: 2386.1,
+              split: 'dev',
+              return_5d_pct: 2.55,
+              drawdown_5d_pct: -0.29,
+              return_21d_pct: 12.1,
+              drawdown_21d_pct: -2.0,
+              return_63d_pct: 28.4,
+              drawdown_63d_pct: -4.1,
+              return_126d_pct: 38.0,
+              drawdown_126d_pct: -4.1,
+              return_252d_pct: 61.2,
+              drawdown_252d_pct: -4.1,
+            },
+          ],
+          episode_horizons_dev: fiveHorizonDev,
+          episode_horizons_oos: [],
+          oos_snapshot: eid === 16 ? waitingSnapshot : null,
+        } satisfies EventTimelineResponse)
+      }
+      if (url.pathname === '/api/events/trials' && request.method === 'GET') return json(emptyTrialsPayload)
+      if (url.pathname === '/api/events/trials' && request.method === 'POST') {
+        const body = (await request.json()) as EventTrialCreateRequest
+        capturedTrials.push(body)
+        return json({
+          trial: makeTrial({ id: 901, event_id: body.event_id ?? 17, hypothesis_family: body.hypothesis_family, mode: 'promote_check', verdict: 'promotable' }),
+          event: { ...readyCandidate, promotable_trial_id: 901, promote_eligible: false },
+          fdr_m_families: 2,
+          fdr_passing_families: 2,
+          current_family_fdr: null,
+        })
+      }
+      if (url.pathname === '/api/screens/market') return json({ ...marketPayload, event_prompts: [] })
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  // 1. Landing on /events shows ONLY clean Active Radar (no Research Lab sidebar!)
+  renderEvents('/events')
+  const radar = await screen.findByRole('region', { name: '生效事件雷达' })
+  expect(screen.queryByRole('complementary', { name: '事件列表' })).not.toBeInTheDocument()
+  expect(radar).toHaveTextContent('当前暂无已通过完整验证并挂出可用的事件（0 项）')
+  expect(radar).toHaveTextContent('Dev+FDR 已通过 · 待 OOS 样本（1 项）')
+  expect(radar).toHaveTextContent('VOL_VIX_PANIC_DD63')
+  expect(radar).toHaveTextContent('2025-04-04 (+24.68 pp)')
+  expect(radar).toHaveTextContent('复检解锁 2027-06-08')
+  expect(radar).toHaveTextContent('v2.0 归档')
+
+  // 2. Click "查看审核档案" -> opens Promotion Review Dossier directly on VOL_VIX_PANIC_DD63
+  await userEvent.click(within(radar).getByRole('button', { name: /查看审核档案/ }))
+  const dossier = await screen.findByRole('region', { name: '晋升审核档案' })
+  expect(dossier).toHaveTextContent('短期恐慌飙升且 63 日明显回撤后风险溢价补偿显著。')
+  expect(dossier).toHaveTextContent('5日')
+  expect(dossier).toHaveTextContent('252日')
+  expect(dossier).toHaveTextContent('+22.9%')
+  expect(dossier).toHaveTextContent('冻结账本快照 · Trial #31')
+  expect(dossier).toHaveTextContent('2025-04-04')
+  expect(dossier).toHaveTextContent('2027-06-08')
+  expect(within(dossier).getByRole('button', { name: '执行晋升检验' })).toBeDisabled()
+  expect(dossier).toHaveTextContent('晋升检验已门控锁定：该规格上次 OOS 样本不足')
+
+  // 3. Switch in queue to LEGACY_V20_FAIL -> displays v2.0 archive badge & legacy failure reason
+  const queue = screen.getByRole('complementary', { name: '晋升审核队列' })
+  await userEvent.click(within(queue).getByRole('button', { name: /LEGACY_V20_FAIL/ }))
+  await waitFor(() => expect(dossier).toHaveTextContent('v2.0 历史归档 · 需在 v2.1 重验'))
+  expect(dossier).toHaveTextContent('Dev 同向独立事件仅 10/19 轮')
+  expect(within(dossier).getByRole('button', { name: '执行晋升检验' })).toBeDisabled()
+
+  // 4. Switch to READY_FOR_PROMOTE -> requires 2-step confirmation before firing promote_check
+  await userEvent.click(within(queue).getByRole('button', { name: /READY_FOR_PROMOTE/ }))
+  const promoteBtn = await waitFor(() => {
+    const b = within(dossier).getByRole('button', { name: '执行晋升检验' })
+    expect(b).toBeEnabled()
+    return b
+  })
+  await userEvent.click(promoteBtn)
+  expect(capturedTrials).toHaveLength(0) // NOT fired until human clicks confirmation!
+  const confirmDialog = await screen.findByRole('alertdialog', { name: '确认消耗 OOS 额度' })
+  await userEvent.click(within(confirmDialog).getByRole('button', { name: '确认发起晋升检验' }))
+  await waitFor(() => expect(capturedTrials).toHaveLength(1))
+  expect(capturedTrials[0]).toMatchObject({ event_id: 17, hypothesis_family: 'ready_fam', mode: 'promote_check' })
+
+  // 5. Open Research Lab on VOL_VIX_PANIC_DD63 -> verify 5-horizon episode column & locked promote button
+  await userEvent.click(within(queue).getByRole('button', { name: /VOL_VIX_PANIC_DD63/ }))
+  await userEvent.click(within(dossier).getByRole('button', { name: /在研究实验室打开完整图谱/ }))
+  const tl = await screen.findByRole('region', { name: '目标标的历史触发时间轴' })
+  expect(tl).toHaveTextContent('5日收益 · 回撤')
+  expect(tl).toHaveTextContent('+2.5%')
+  expect(tl).toHaveTextContent('已冻结账本 OOS 快照（Trial #31 · insufficient_oos）')
+  expect(screen.getByRole('button', { name: /^晋升检验/ })).toBeDisabled()
 })
