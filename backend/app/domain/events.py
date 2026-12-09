@@ -33,7 +33,7 @@ MIN_GATE_SAMPLES = 100
 MIN_GATE_SPREAD_PP = 1.5
 MIN_PRIMARY_HORIZON = 63
 MIN_INDEPENDENT_EPISODES = 4
-DEFAULT_HORIZONS: tuple[int, ...] = (21, 63, 126, 252)
+DEFAULT_HORIZONS: tuple[int, ...] = (5, 21, 63, 126, 252)
 CONFLUENCE_WINDOW_DAYS = 5
 CONFLUENCE_MIN_DESCRIPTIVE_EPISODES = 8
 
@@ -1891,12 +1891,21 @@ def backtest_event(
     state_members: Mapping[str, Sequence[str]] | None = None,
     referenced_events: Mapping[str, EventSpec] | None = None,
     horizons: Sequence[int] = DEFAULT_HORIZONS,
-    as_of: str | None = None,
+    as_of: str,
 ) -> EventBacktestReport:
-    """Run point-in-time event-stream backtest aligned with `domain/risk.py:forward_stats`."""
+    """Run point-in-time event-stream backtest aligned with `domain/risk.py:forward_stats`.
+
+    `as_of` is strictly required so callers must explicitly bind the truncation boundary (e.g.
+    `< FINAL_OOS_START` for Dev-only descriptive checks) and cannot accidentally leak OOS data.
+    """
+    as_of_norm = as_of.strip()[:10] if isinstance(as_of, str) else ""
+    if not as_of_norm:
+        raise ValueError("backtest_event 必须显式指定非空截断日期 as_of（防无意读取全量 OOS）")
+    else:
+        pass
     validated = validate_spec(spec, eligible_series=eligible_series)
     clean_bench = sorted(
-        ((d, v) for d, v in benchmark_prices if math.isfinite(v) and (as_of is None or d <= as_of)),
+        ((d, v) for d, v in benchmark_prices if math.isfinite(v) and d <= as_of_norm),
         key=lambda item: item[0],
     )
     # Deduplicate benchmark dates while preserving latest value.
@@ -1923,7 +1932,7 @@ def backtest_event(
         eligible_series=eligible_series,
         state_members=state_members,
         referenced_events=referenced_events,
-        as_of=as_of,
+        as_of=as_of_norm,
     )
 
     triggered_mask: list[bool] = []
@@ -2852,6 +2861,60 @@ def evaluate_parameter_plateau(
         min_required_excess_pp=min_req_ex,
         variants=tuple(var_results),
         reason=reason,
+    )
+
+
+def compute_spec_dev_fingerprint(
+    spec: EventSpec,
+    *,
+    benchmark_prices: Series,
+    series: Mapping[str, Series],
+    states: Mapping[str, risk.History] | None = None,
+    cadences: Mapping[str, Cadence] | None = None,
+    avail_rules: Mapping[str, AvailRule] | None = None,
+    eligible_series: frozenset[str] | None = None,
+    referenced_events: Mapping[str, EventSpec] | None = None,
+    oos_start: str = FINAL_OOS_START,
+    as_of: str | None = None,
+) -> str:
+    """Compute exact Dev-only `data_fingerprint` matching `validate_event_v2` (no placebo)."""
+    oos_start_norm = oos_start.strip()[:10]
+    as_of_norm = as_of.strip()[:10] if as_of is not None and as_of.strip() else None
+    validated = validate_spec(spec, eligible_series=eligible_series)
+    refs = {
+        k: validate_spec(v, eligible_series=eligible_series)
+        for k, v in (referenced_events or {}).items()
+    }
+    topo_specs = _resolve_topo_order(validated, refs)
+    cadence_map = cadences or {}
+    rule_map = avail_rules or {}
+    dev_dates, dev_prices = _clean_benchmark(
+        benchmark_prices, as_of=as_of_norm, before_date=oos_start_norm
+    )
+    dev_series, dev_states = _truncate_inputs(
+        series=series,
+        states=states,
+        avail_rules=rule_map,
+        as_of=as_of_norm,
+        before_date=oos_start_norm,
+    )
+    dev_regime_cells = _extract_regime_cells(dev_dates, dev_states, cadence_map)
+    used_series_keys = sorted(
+        {
+            c.reading
+            for s in topo_specs
+            for c in s.conditions
+            if c.kind in ("percentile", "change", "drawdown_from_high", "value")
+            and c.reading in dev_series
+        }
+    )
+    extra_dev_series = {k: dev_series[k] for k in used_series_keys}
+    return ev_val.compute_data_fingerprint(
+        dev_dates,
+        dev_prices,
+        oos_start=oos_start_norm,
+        regime_cells=dev_regime_cells,
+        extra_series=extra_dev_series,
     )
 
 

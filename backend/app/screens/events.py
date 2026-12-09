@@ -245,6 +245,36 @@ class EventTrialCreateRequest(BaseModel):
     actor_id: str | None = None
 
 
+class LegacyTrialSummaryModel(BaseModel):
+    """Read-only summary of an earlier protocol-version trial (e.g. v2.0 archive)."""
+
+    events_version: str
+    trial_id: int
+    hypothesis_family: str
+    verdict: str
+    n_episodes_dev: int | None = None
+    p_value: float | None = None
+    failure_reasons: list[str] = Field(default_factory=list)
+
+
+class EventOosSnapshotModel(BaseModel):
+    """Frozen OOS snapshot read strictly from an uncontaminated `promote_check` ledger row."""
+
+    trial_id: int
+    verdict: Literal["promotable", "insufficient_oos", "fail_oos"]
+    oos_start: str
+    oos_end: str | None = None
+    evaluable_days: int
+    n_episodes: int
+    mean_excess_pp: float | None = None
+    median_excess_pp: float | None = None
+    win_rate: float | None = None
+    onset_dates: list[str] = Field(default_factory=list)
+    onset_excess_pp: list[float] = Field(default_factory=list)
+    oos_peek_count: int
+    recheck_after: str | None = None
+
+
 class EventRecordModel(BaseModel):
     id: int
     key: str
@@ -259,6 +289,15 @@ class EventRecordModel(BaseModel):
     hypothesis_family: str | None = None
     promotable_trial_id: int | None = None
     latest_trial: EventTrialModel | None = None
+    legacy_trial: LegacyTrialSummaryModel | None = None
+    oos_snapshot: EventOosSnapshotModel | None = None
+    live_fdr_passed: bool | None = None
+    live_fdr_q: float | None = None
+    oos_peek_count: int = 0
+    oos_peeks_remaining: int = ev_val.MAX_OOS_PEEKS_UNCONTAMINATED
+    promote_eligible: bool = False
+    promote_block_reason: str | None = None
+    promote_recheck_after: str | None = None
     fdr_warning: str | None = None
 
 
@@ -307,8 +346,12 @@ class EventEpisodeRecord(BaseModel):
     active_days: int
     span_days: int
     entry_close: float
+    return_5d_pct: float | None = None
+    drawdown_5d_pct: float | None = None
+    runup_5d_pct: float | None = None
     return_21d_pct: float | None = None
     drawdown_21d_pct: float | None = None
+    runup_21d_pct: float | None = None
     return_63d_pct: float | None = None
     drawdown_63d_pct: float | None = None
     runup_63d_pct: float | None = None
@@ -338,6 +381,9 @@ class EventTimelineResponse(BaseModel):
     triggered_days: int
     price_series: list[EventTimelinePoint]
     episodes: list[EventEpisodeRecord]
+    episode_horizons_dev: list[RadarHorizonImpact] = Field(default_factory=list)
+    episode_horizons_oos: list[RadarHorizonImpact] = Field(default_factory=list)
+    oos_snapshot: EventOosSnapshotModel | None = None
 
 
 class RadarHorizonImpact(BaseModel):
@@ -361,6 +407,7 @@ class RadarHistoricalAnalog(BaseModel):
     end_date: str
     active_days: int
     split: Literal["dev", "oos"]
+    return_5d_pct: float | None = None
     return_21d_pct: float | None = None
     return_63d_pct: float | None = None
     return_126d_pct: float | None = None
@@ -395,7 +442,7 @@ class PublishedRadarEventItem(BaseModel):
 
 
 class WatchPoolRadarItem(BaseModel):
-    """Read-only watch pool item: near-30d trigger awareness ONLY, ZERO 2023+ OOS leakage."""
+    """Read-only watch pool item: near-30d trigger awareness ONLY, ZERO 2023+ live OOS leakage."""
 
     event_id: int
     key: str
@@ -409,6 +456,13 @@ class WatchPoolRadarItem(BaseModel):
     status: EventStatus
     latest_verdict: str | None = None
     promotable_trial_id: int | None = None
+    dev_passed: bool = False
+    live_fdr_passed: bool | None = None
+    live_fdr_q: float | None = None
+    oos_peek_count: int = 0
+    oos_snapshot: EventOosSnapshotModel | None = None
+    promote_recheck_after: str | None = None
+    legacy_version: str | None = None
     triggered_today: bool
     triggered_last_30d: bool
     recent_trigger_date: str | None = None
@@ -477,6 +531,7 @@ class EventsRadarResponse(BaseModel):
     chain_valid: bool
     published_active: list[PublishedRadarEventItem]
     published_all: list[PublishedRadarEventItem]
+    waiting_oos_pool: list[WatchPoolRadarItem] = Field(default_factory=list)
     watch_pool: list[WatchPoolRadarItem]
     confluence: ConfluenceReportModel
 
@@ -1225,13 +1280,298 @@ def _is_published_legacy_v11(row: sqlite3.Row) -> bool:
     )
 
 
+def _legacy_trial_to_summary(row: sqlite3.Row) -> LegacyTrialSummaryModel | None:
+    """Build a read-only summary from an earlier protocol-version ledger row (e.g. v2.0)."""
+    try:
+        rep = json.loads(row["report_json"]) if row["report_json"] else {}
+    except json.JSONDecodeError:
+        rep = {}
+    reasons: list[str] = []
+    if isinstance(rep, dict) and isinstance(rep.get("failure_reasons"), list):
+        reasons = [str(x) for x in rep["failure_reasons"] if isinstance(x, str)]
+    else:
+        pass
+    return LegacyTrialSummaryModel(
+        events_version=str(row["events_version"]),
+        trial_id=int(row["id"]),
+        hypothesis_family=str(row["hypothesis_family"]),
+        verdict=str(row["verdict"]),
+        n_episodes_dev=int(row["n_episodes_dev"]) if row["n_episodes_dev"] is not None else None,
+        p_value=float(row["p_value"]) if row["p_value"] is not None else None,
+        failure_reasons=reasons,
+    )
+
+
+def _parse_trial_report_dict(row: sqlite3.Row) -> dict[str, Any]:
+    raw = row["report_json"]
+    if not raw:
+        return {}
+    else:
+        pass
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if isinstance(parsed, dict):
+        return parsed
+    else:
+        return {}
+
+
+def _compute_insufficient_recheck_date(hash_trials: Sequence[sqlite3.Row]) -> str | None:
+    """Compute fixed pre-committed re-check date anchored to the first `insufficient_oos` trial."""
+    insuff_rows = [
+        r
+        for r in hash_trials
+        if str(r["mode"]) == "promote_check" and str(r["verdict"]) == "insufficient_oos"
+    ]
+    if not insuff_rows:
+        return None
+    else:
+        pass
+    first_row = insuff_rows[0]
+    first_oos_end = (
+        str(first_row["oos_end"])[:10]
+        if first_row["oos_end"] is not None and str(first_row["oos_end"]).strip()
+        else str(first_row["created_at"])[:10]
+    )
+    return ev_val.compute_insufficient_oos_recheck_after(first_oos_end, len(insuff_rows))
+
+
+def _extract_uncontaminated_oos_snapshot(
+    hash_trials: Sequence[sqlite3.Row],
+) -> EventOosSnapshotModel | None:
+    """Extract frozen OOS snapshot strictly from an uncontaminated `promote_check` ledger row.
+
+    Never reads live post-freeze data and strictly returns `None` for contaminated trials.
+    """
+    recheck_after = _compute_insufficient_recheck_date(hash_trials)
+    for r in reversed(hash_trials):
+        if str(r["mode"]) != "promote_check":
+            continue
+        else:
+            pass
+        verdict = str(r["verdict"])
+        if verdict not in ("promotable", "insufficient_oos", "fail_oos"):
+            continue
+        else:
+            pass
+        rep = _parse_trial_report_dict(r)
+        oos = rep.get("oos")
+        if not isinstance(oos, dict) or oos.get("oos_contaminated") is not False:
+            return None
+        else:
+            pass
+        onset_dates_raw = oos.get("onset_dates")
+        onset_excess_raw = oos.get("onset_excess_pp")
+        onset_dates = (
+            [str(d) for d in onset_dates_raw if isinstance(d, str)]
+            if isinstance(onset_dates_raw, list)
+            else []
+        )
+        onset_excess = (
+            [float(x) for x in onset_excess_raw if isinstance(x, (int, float))]
+            if isinstance(onset_excess_raw, list)
+            else []
+        )
+        return EventOosSnapshotModel(
+            trial_id=int(r["id"]),
+            verdict=verdict,  # type: ignore[arg-type]
+            oos_start=str(oos.get("oos_start") or r["oos_start"]),
+            oos_end=str(oos["oos_end"]) if isinstance(oos.get("oos_end"), str) else None,
+            evaluable_days=int(oos.get("evaluable_days") or 0),
+            n_episodes=int(oos.get("n_episodes") or 0),
+            mean_excess_pp=(
+                float(oos["mean_excess_pp"])
+                if isinstance(oos.get("mean_excess_pp"), (int, float))
+                else None
+            ),
+            median_excess_pp=(
+                float(oos["median_excess_pp"])
+                if isinstance(oos.get("median_excess_pp"), (int, float))
+                else None
+            ),
+            win_rate=(
+                float(oos["win_rate"]) if isinstance(oos.get("win_rate"), (int, float)) else None
+            ),
+            onset_dates=onset_dates,
+            onset_excess_pp=onset_excess,
+            oos_peek_count=int(oos.get("oos_peek_count") or r["oos_peek_count"] or 0),
+            recheck_after=recheck_after if verdict == "insufficient_oos" else None,
+        )
+    return None
+
+
+def _evaluate_promote_eligibility(
+    conn: sqlite3.Connection,
+    *,
+    spec_hash: str,
+    hypothesis_family: str | None,
+    hash_trials: Sequence[sqlite3.Row],
+    chain_ok: bool,
+    current_as_of: str | None,
+    current_fingerprint: str | None = None,
+) -> tuple[bool, str | None, str | None, int]:
+    """Evaluate all 4 server-side `promote_check` hard guards.
+
+    Returns `(eligible, block_reason, recheck_after, family_oos_peek_count)`.
+    """
+    fam = hypothesis_family.strip() if hypothesis_family and hypothesis_family.strip() else None
+    prior_peeks = store.get_family_oos_peek_count(conn, fam) if fam is not None else 0
+    recheck_after = _compute_insufficient_recheck_date(hash_trials)
+
+    if not chain_ok:
+        return False, "试验账本哈希链异常，已阻断晋升检验", recheck_after, prior_peeks
+    else:
+        pass
+
+    if fam is not None:
+        promoted_hash = store.get_promoted_spec_in_family(
+            conn, fam, events_version=ev.EVENTS_VERSION
+        )
+        if promoted_hash is not None and promoted_hash != spec_hash:
+            return (
+                False,
+                (
+                    f"假设族「{fam}」已存在晋升通过规格 {promoted_hash[:12]}，"
+                    "按 Protocol v2 每族最多晋升 1 个规格"
+                ),
+                recheck_after,
+                prior_peeks,
+            )
+        else:
+            pass
+    else:
+        pass
+
+    # Guard 1: Latest v2.1 `explore` trial must be `pass_dev` (and match exact `data_fingerprint`).
+    explores = [r for r in hash_trials if str(r["mode"]) == "explore"]
+    latest_explore = explores[-1] if explores else None
+    if latest_explore is None or str(latest_explore["verdict"]) != "pass_dev":
+        return (
+            False,
+            f"必须先通过 {ev.EVENTS_VERSION} 探索试验（explore → pass_dev）后才允许执行晋升检验",
+            recheck_after,
+            prior_peeks,
+        )
+    else:
+        pass
+    if current_fingerprint is not None:
+        if str(latest_explore["data_fingerprint"]) != current_fingerprint:
+            return (
+                False,
+                (
+                    "Dev 区间底层数据指纹已变化，请先重新运行探索试验（explore）"
+                    "确认当前数据仍通过 Dev 后再执行晋升检验"
+                ),
+                recheck_after,
+                prior_peeks,
+            )
+        else:
+            pass
+    else:
+        pass
+
+    # Guard 2: Final OOS verdict lock (promotable or uncontaminated fail_oos cannot re-promote).
+    for r in hash_trials:
+        if str(r["mode"]) != "promote_check":
+            continue
+        else:
+            pass
+        v = str(r["verdict"])
+        if v == "promotable":
+            return (
+                False,
+                f"该规格已在 {ev.EVENTS_VERSION} 通过晋升检验（promotable），无需重复消耗 OOS 额度",
+                None,
+                prior_peeks,
+            )
+        elif v == "fail_oos":
+            rep = _parse_trial_report_dict(r)
+            oos_obj = rep.get("oos")
+            if isinstance(oos_obj, dict) and oos_obj.get("oos_contaminated") is False:
+                return (
+                    False,
+                    "该规格已在封存 OOS 验证中失败（fail_oos），按 Protocol v2 禁止重复晋升检验",
+                    None,
+                    prior_peeks,
+                )
+            else:
+                pass
+        else:
+            pass
+
+    # Guard 4 checked before Guard 3 so exhausted families show cap error rather than a future date.
+    if prior_peeks >= ev_val.MAX_OOS_PEEKS_UNCONTAMINATED:
+        return (
+            False,
+            (
+                f"假设族「{fam}」封存 OOS 查看额度已用尽"
+                f"（{prior_peeks}/{ev_val.MAX_OOS_PEEKS_UNCONTAMINATED}），"
+                "按 Protocol v2 禁止继续晋升检验"
+            ),
+            None,
+            prior_peeks,
+        )
+    else:
+        pass
+
+    # Guard 3: Fixed pre-committed re-check date for `insufficient_oos` (anchored to first check).
+    if recheck_after is not None:
+        if current_as_of is None or current_as_of < recheck_after:
+            return (
+                False,
+                (
+                    "该规格上次 OOS 样本不足（insufficient_oos），"
+                    f"按固定周期锁定期须至 {recheck_after}（含）后方可复检"
+                    f"（当前数据截止 {current_as_of or '未知'}）"
+                ),
+                recheck_after,
+                prior_peeks,
+            )
+        else:
+            pass
+    else:
+        pass
+
+    return True, None, recheck_after, prior_peeks
+
+
+def _resolve_event_eval_context(
+    definition: Mapping[str, Any],
+    report: Mapping[str, Any] | None,
+    *,
+    latest_specs: Mapping[str, ev.EventSpec],
+    latest_versions: Mapping[str, int],
+    by_kv: Mapping[tuple[str, int], ev.EventSpec],
+) -> tuple[ev.EventSpec | None, dict[str, ev.EventSpec], bool, str | None]:
+    """Resolve `(parsed_spec, eval_refs, refs_ok, spec_hash)` identically across all endpoints."""
+    try:
+        parsed_spec = ev.spec_from_dict(definition)
+    except ValueError:
+        return None, {}, False, None
+    if isinstance(report, Mapping):
+        refs_ok, pinned_specs, _ = _check_pinned_refs(parsed_spec, report, latest_versions, by_kv)
+    else:
+        refs_ok, pinned_specs = True, {}
+    eval_refs = pinned_specs if (refs_ok and pinned_specs) else dict(latest_specs)
+    try:
+        spec_hash = ev.compute_spec_hash(parsed_spec, referenced_events=eval_refs)
+    except ValueError:
+        spec_hash = None
+    return parsed_spec, eval_refs, refs_ok, spec_hash
+
+
 def _row_to_model(
     row: sqlite3.Row,
     *,
     conn: sqlite3.Connection | None = None,
     latest_specs: Mapping[str, ev.EventSpec] | None = None,
+    latest_versions: Mapping[str, int] | None = None,
+    by_kv: Mapping[tuple[str, int], ev.EventSpec] | None = None,
     fdr_table: ev_val.SimesBHFdrResult | None = None,
     chain_ok: bool = True,
+    current_as_of: str | None = None,
 ) -> EventRecordModel:
     definition = json.loads(row["definition"])
     report = json.loads(row["report"]) if row["report"] else None
@@ -1240,6 +1580,15 @@ def _row_to_model(
     hypothesis_family: str | None = None
     promotable_trial_id: int | None = None
     latest_trial_model: EventTrialModel | None = None
+    legacy_trial_summary: LegacyTrialSummaryModel | None = None
+    oos_snapshot: EventOosSnapshotModel | None = None
+    live_fdr_passed: bool | None = None
+    live_fdr_q: float | None = None
+    oos_peek_count = 0
+    oos_peeks_remaining = ev_val.MAX_OOS_PEEKS_UNCONTAMINATED
+    promote_eligible = False
+    promote_block_reason: str | None = None
+    promote_recheck_after: str | None = None
     fdr_warning: str | None = None
     category: ev.EventCategory = "custom"
     try:
@@ -1253,18 +1602,24 @@ def _row_to_model(
             category = "custom"
 
     if conn is not None:
-        refs = latest_specs if latest_specs is not None else _latest_specs_and_versions(conn)[0]
-        try:
-            parsed_spec = ev.spec_from_dict(definition)
-            spec_hash = ev.compute_spec_hash(parsed_spec, referenced_events=refs)
-        except ValueError:
-            spec_hash = None
+        if latest_specs is None or latest_versions is None or by_kv is None:
+            l_specs, l_vers, l_by_kv = _latest_specs_and_versions(conn)
+        else:
+            l_specs, l_vers, l_by_kv = dict(latest_specs), dict(latest_versions), dict(by_kv)
+        parsed_spec, _, refs_ok, spec_hash = _resolve_event_eval_context(
+            definition,
+            report if isinstance(report, Mapping) else None,
+            latest_specs=l_specs,
+            latest_versions=l_vers,
+            by_kv=l_by_kv,
+        )
 
         if spec_hash is not None:
             hypothesis_family = store.get_spec_hash_family(conn, spec_hash)
-            latest_row = store.get_latest_trial_for_hash(
+            hash_trials = store.list_trials_for_hash(
                 conn, spec_hash, events_version=ev.EVENTS_VERSION
             )
+            latest_row = hash_trials[-1] if hash_trials else None
             if latest_row is not None:
                 latest_trial_model = _try_trial_row_to_model(latest_row)
                 if latest_trial_model is not None and hypothesis_family is None:
@@ -1272,12 +1627,66 @@ def _row_to_model(
                 else:
                     pass
             else:
+                legacy_row = store.get_latest_legacy_trial_for_hash(
+                    conn, spec_hash, exclude_version=ev.EVENTS_VERSION
+                )
+                if legacy_row is not None:
+                    legacy_trial_summary = _legacy_trial_to_summary(legacy_row)
+                else:
+                    pass
+
+            if chain_ok and refs_ok:
+                oos_snapshot = _extract_uncontaminated_oos_snapshot(hash_trials)
+            else:
+                oos_snapshot = None
+
+            if fdr_table is not None:
+                spec_fdr = fdr_table.specs.get(spec_hash)
+                if spec_fdr is not None:
+                    live_fdr_passed = spec_fdr.passed
+                    fam_fdr = fdr_table.families.get(spec_fdr.hypothesis_family)
+                    live_fdr_q = (
+                        fam_fdr.q_value if fam_fdr is not None else spec_fdr.within_family_q
+                    )
+                else:
+                    pass
+            else:
                 pass
+
+            eff_as_of = current_as_of
+            if eff_as_of is None:
+                target_sym = (
+                    parsed_spec.target_symbol
+                    if parsed_spec is not None
+                    else ev.DEFAULT_TARGET_SYMBOL
+                )
+                eff_as_of = store.get_latest_bar_date(
+                    conn, target_sym
+                ) or store.get_latest_bar_date(conn, ev.DEFAULT_TARGET_SYMBOL)
+            else:
+                pass
+
+            (
+                promote_eligible,
+                promote_block_reason,
+                promote_recheck_after,
+                oos_peek_count,
+            ) = _evaluate_promote_eligibility(
+                conn,
+                spec_hash=spec_hash,
+                hypothesis_family=hypothesis_family,
+                hash_trials=hash_trials,
+                chain_ok=chain_ok and refs_ok,
+                current_as_of=eff_as_of,
+                current_fingerprint=None,
+            )
+            oos_peeks_remaining = max(0, ev_val.MAX_OOS_PEEKS_UNCONTAMINATED - oos_peek_count)
+
             prom_row = (
                 store.find_promotable_trial(
                     conn, spec_hash=spec_hash, events_version=ev.EVENTS_VERSION
                 )
-                if chain_ok
+                if (chain_ok and refs_ok)
                 else None
             )
             if prom_row is not None:
@@ -1308,6 +1717,8 @@ def _row_to_model(
         protocol_version = str(report["events_version"])
     elif latest_trial_model is not None:
         protocol_version = latest_trial_model.events_version
+    elif legacy_trial_summary is not None:
+        protocol_version = legacy_trial_summary.events_version
     else:
         protocol_version = None
 
@@ -1325,6 +1736,15 @@ def _row_to_model(
         hypothesis_family=hypothesis_family,
         promotable_trial_id=promotable_trial_id,
         latest_trial=latest_trial_model,
+        legacy_trial=legacy_trial_summary,
+        oos_snapshot=oos_snapshot,
+        live_fdr_passed=live_fdr_passed,
+        live_fdr_q=live_fdr_q,
+        oos_peek_count=oos_peek_count,
+        oos_peeks_remaining=oos_peeks_remaining,
+        promote_eligible=promote_eligible,
+        promote_block_reason=promote_block_reason,
+        promote_recheck_after=promote_recheck_after,
         fdr_warning=fdr_warning,
     )
 
@@ -1798,9 +2218,10 @@ def _build_dev_descriptive_report(
 
 @router.get("/api/events", operation_id="listEvents")
 def list_events_endpoint(conn: ReadConn) -> EventsListResponse:
-    latest_specs, _, _ = _latest_specs_and_versions(conn)
+    latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)
     fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    spx_as_of = store.get_latest_bar_date(conn, ev.DEFAULT_TARGET_SYMBOL)
     return EventsListResponse(
         events_version=ev.EVENTS_VERSION,
         catalog=catalog_items(),
@@ -1809,8 +2230,11 @@ def list_events_endpoint(conn: ReadConn) -> EventsListResponse:
                 row,
                 conn=conn,
                 latest_specs=latest_specs,
+                latest_versions=latest_versions,
+                by_kv=by_kv,
                 fdr_table=fdr_table,
                 chain_ok=chain_ok,
+                current_as_of=spx_as_of,
             )
             for row in store.list_events(conn)
         ],
@@ -2013,16 +2437,38 @@ def run_event_trial_endpoint(
             pass
 
         if body.mode == "promote_check":
-            promoted_hash = store.get_promoted_spec_in_family(
-                conn, fam, events_version=ev.EVENTS_VERSION
+            bench_series = inputs.benchmark_for(validated.target_symbol)
+            bench_dates_valid = [d for d, p in bench_series if math.isfinite(p) and p > 0.0]
+            current_bench_as_of = (
+                max(bench_dates_valid) if bench_dates_valid else now.date().isoformat()
             )
-            if promoted_hash is not None and promoted_hash != spec_hash:
+            current_fp = ev.compute_spec_dev_fingerprint(
+                validated,
+                benchmark_prices=bench_series,
+                series=inputs.series,
+                states=inputs.states,
+                cadences=inputs.cadences,
+                avail_rules=inputs.avail_rules,
+                eligible_series=series_keys,
+                referenced_events=refs,
+                oos_start=ev.FINAL_OOS_START,
+            )
+            hash_trials_v2 = store.list_trials_for_hash(
+                conn, spec_hash, events_version=ev.EVENTS_VERSION
+            )
+            elig, block_reason, _, _ = _evaluate_promote_eligibility(
+                conn,
+                spec_hash=spec_hash,
+                hypothesis_family=fam,
+                hash_trials=hash_trials_v2,
+                chain_ok=True,
+                current_as_of=current_bench_as_of,
+                current_fingerprint=current_fp,
+            )
+            if not elig:
                 raise HTTPException(
                     status_code=409,
-                    detail=(
-                        f"假设族「{fam}」已存在晋升通过规格 {promoted_hash[:12]}，"
-                        "按 Protocol v2 每族最多晋升 1 个规格"
-                    ),
+                    detail=block_reason or "当前规格不满足 Protocol v2 晋升检验前置门控",
                 )
             else:
                 pass
@@ -2324,6 +2770,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
     series_keys, state_keys = catalog_keys()
     latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
     all_rows = store.list_events(conn)
 
     verified_published: list[
@@ -2402,7 +2849,21 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
 
     # Collect latest non-published event per key for read-only watch pool (trigger awareness ONLY).
     watch_candidates: list[
-        tuple[sqlite3.Row, ev.EventSpec, str | None, str | None, int | None]
+        tuple[
+            sqlite3.Row,
+            ev.EventSpec,
+            dict[str, ev.EventSpec],
+            str | None,
+            str | None,
+            int | None,
+            bool,
+            bool | None,
+            float | None,
+            int,
+            EventOosSnapshotModel | None,
+            str | None,
+            str | None,
+        ]
     ] = []
     seen_watch_keys: set[str] = set()
     for row in all_rows:
@@ -2412,34 +2873,95 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
         else:
             pass
         seen_watch_keys.add(key)
+        raw_def = json.loads(row["definition"])
+        raw_rep = json.loads(row["report"]) if row["report"] else None
+        parsed_spec, eval_refs, refs_ok, cur_hash = _resolve_event_eval_context(
+            raw_def,
+            raw_rep if isinstance(raw_rep, Mapping) else None,
+            latest_specs=latest_specs,
+            latest_versions=latest_versions,
+            by_kv=by_kv,
+        )
+        if parsed_spec is None or cur_hash is None:
+            continue
+        else:
+            pass
         try:
             spec = ev.validate_spec(
-                ev.spec_from_dict(json.loads(row["definition"])),
+                parsed_spec,
                 available_series=series_keys,
                 eligible_series=series_keys,
                 available_states=state_keys,
                 allowed_targets=EVENT_TARGET_SYMBOLS,
             )
-            cur_hash = ev.compute_spec_hash(spec, referenced_events=latest_specs)
         except ValueError:
             continue
         fam_name = store.get_spec_hash_family(conn, cur_hash)
-        latest_trial = store.get_latest_trial_for_hash(
-            conn, cur_hash, events_version=ev.EVENTS_VERSION
-        )
+        hash_trials = store.list_trials_for_hash(conn, cur_hash, events_version=ev.EVENTS_VERSION)
+        latest_trial = hash_trials[-1] if hash_trials else None
         latest_verdict = str(latest_trial["verdict"]) if latest_trial is not None else None
         if fam_name is None and latest_trial is not None:
             fam_name = str(latest_trial["hypothesis_family"])
         else:
             pass
+        legacy_ver: str | None = None
+        if latest_trial is None:
+            leg_row = store.get_latest_legacy_trial_for_hash(
+                conn, cur_hash, exclude_version=ev.EVENTS_VERSION
+            )
+            if leg_row is not None:
+                legacy_ver = str(leg_row["events_version"])
+            else:
+                pass
+        else:
+            pass
+        explores_for_hash = [r for r in hash_trials if str(r["mode"]) == "explore"]
+        dev_passed = bool(explores_for_hash and str(explores_for_hash[-1]["verdict"]) == "pass_dev")
+        spec_fdr = fdr_table.specs.get(cur_hash) if (chain_ok and refs_ok) else None
+        live_fdr_passed = spec_fdr.passed if spec_fdr is not None else None
+        live_fdr_q: float | None = None
+        if spec_fdr is not None:
+            fam_fdr = fdr_table.families.get(spec_fdr.hypothesis_family)
+            live_fdr_q = fam_fdr.q_value if fam_fdr is not None else spec_fdr.within_family_q
+        else:
+            pass
+        fam_peeks = store.get_family_oos_peek_count(conn, fam_name) if fam_name else 0
+        oos_snap = (
+            _extract_uncontaminated_oos_snapshot(hash_trials) if (chain_ok and refs_ok) else None
+        )
+        recheck_after = (
+            oos_snap.recheck_after
+            if (
+                oos_snap is not None
+                and oos_snap.verdict == "insufficient_oos"
+                and fam_peeks < ev_val.MAX_OOS_PEEKS_UNCONTAMINATED
+            )
+            else None
+        )
         prom_row = (
             store.find_promotable_trial(conn, spec_hash=cur_hash, events_version=ev.EVENTS_VERSION)
-            if chain_ok
+            if (chain_ok and refs_ok)
             else None
         )
         prom_id = int(prom_row["id"]) if prom_row is not None else None
-        watch_candidates.append((row, spec, fam_name, latest_verdict, prom_id))
-        needed.update(_collect_needed_readings(spec, latest_specs))
+        watch_candidates.append(
+            (
+                row,
+                spec,
+                eval_refs,
+                fam_name,
+                latest_verdict,
+                prom_id,
+                dev_passed,
+                live_fdr_passed,
+                live_fdr_q,
+                fam_peeks,
+                oos_snap,
+                recheck_after,
+                legacy_ver,
+            )
+        )
+        needed.update(_collect_needed_readings(spec, eval_refs))
 
     inputs = load_event_inputs(
         conn,
@@ -2548,6 +3070,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
             b_prices, day_statuses, clusters, direction=spec.gate.direction
         )
 
+        ret_5 = ev_val.compute_forward_metrics(b_prices, 5, "return")
         ret_21 = ev_val.compute_forward_metrics(b_prices, 21, "return")
         ret_63 = ev_val.compute_forward_metrics(b_prices, 63, "return")
         dd_63 = ev_val.compute_forward_metrics(b_prices, 63, "drawdown")
@@ -2564,6 +3087,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
                     end_date=b_dates[e_idx],
                     active_days=a_days,
                     split="oos" if sd >= ev.FINAL_OOS_START else "dev",
+                    return_5d_pct=round(ret_5[s_idx], 2) if ret_5[s_idx] is not None else None,
                     return_21d_pct=round(ret_21[s_idx], 2) if ret_21[s_idx] is not None else None,
                     return_63d_pct=round(ret_63[s_idx], 2) if ret_63[s_idx] is not None else None,
                     return_126d_pct=(
@@ -2650,10 +3174,24 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
     published_active = [item for item in published_all if item.recently_active]
 
     # Watch pool: ONLY evaluate trailing `recent_window` sessions for trigger awareness.
-    # Never computes or returns any 2023+ forward returns / outcomes (zero OOS leakage).
+    # Never computes or returns any 5D/21D or 2023+ live forward outcomes (zero OOS leakage).
     watch_calendar = spx_dates[-recent_window:] if spx_dates else []
     watch_pool: list[WatchPoolRadarItem] = []
-    for row, spec, fam_name, latest_verdict, prom_id in watch_candidates:
+    for (
+        row,
+        spec,
+        eval_refs,
+        fam_name,
+        latest_verdict,
+        prom_id,
+        dev_passed,
+        live_fdr_passed,
+        live_fdr_q,
+        fam_peeks,
+        oos_snap,
+        recheck_after,
+        legacy_ver,
+    ) in watch_candidates:
         if watch_calendar:
             try:
                 w_st, _ = ev.evaluate_event_series(
@@ -2665,7 +3203,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
                     avail_rules=inputs.avail_rules,
                     eligible_series=series_keys,
                     state_members=inputs.state_members,
-                    referenced_events=latest_specs,
+                    referenced_events=eval_refs,
                     as_of=watch_calendar[-1],
                 )
             except ValueError:
@@ -2691,6 +3229,13 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
                 status=row["status"],
                 latest_verdict=latest_verdict,
                 promotable_trial_id=prom_id,
+                dev_passed=dev_passed,
+                live_fdr_passed=live_fdr_passed,
+                live_fdr_q=live_fdr_q,
+                oos_peek_count=fam_peeks,
+                oos_snapshot=oos_snap,
+                promote_recheck_after=recheck_after,
+                legacy_version=legacy_ver,
                 triggered_today=trig_today,
                 triggered_last_30d=trig_30d,
                 recent_trigger_date=recent_d,
@@ -2700,10 +3245,21 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
         key=lambda item: (
             not item.triggered_today,
             not item.triggered_last_30d,
-            item.latest_verdict not in ("promotable", "pass_dev"),
+            item.latest_verdict not in ("promotable", "pass_dev", "insufficient_oos"),
             item.key,
         )
     )
+    # Dev+FDR passed · waiting for OOS episodes (strictly live FDR, zero stale frozen FDR).
+    waiting_oos_pool = [
+        item
+        for item in watch_pool
+        if item.dev_passed
+        and item.live_fdr_passed is True
+        and item.promotable_trial_id is None
+        and item.oos_snapshot is not None
+        and item.oos_snapshot.verdict == "insufficient_oos"
+        and item.oos_peek_count < ev_val.MAX_OOS_PEEKS_UNCONTAMINATED
+    ]
 
     confluence_rep = ev.compute_orthogonal_confluence(
         confluence_inputs,
@@ -2720,6 +3276,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
         chain_valid=chain_ok,
         published_active=published_active,
         published_all=published_all,
+        waiting_oos_pool=waiting_oos_pool,
         watch_pool=watch_pool,
         confluence=_confluence_report_to_model(confluence_rep),
     )
@@ -2744,10 +3301,22 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
 
     series_keys, state_keys = catalog_keys()
     latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
+    raw_def = json.loads(row["definition"])
     report = json.loads(row["report"]) if row["report"] else None
+    parsed_spec, eval_refs, refs_ok, spec_hash = _resolve_event_eval_context(
+        raw_def,
+        report if isinstance(report, Mapping) else None,
+        latest_specs=latest_specs,
+        latest_versions=latest_versions,
+        by_kv=by_kv,
+    )
+    if parsed_spec is None or spec_hash is None:
+        raise HTTPException(status_code=422, detail=f"事件 #{event_id} 定义或哈希解析失败")
+    else:
+        pass
     try:
         spec = ev.validate_spec(
-            ev.spec_from_dict(json.loads(row["definition"])),
+            parsed_spec,
             available_series=series_keys,
             eligible_series=series_keys,
             available_states=state_keys,
@@ -2756,17 +3325,8 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    if isinstance(report, dict):
-        refs_ok, pinned_specs, _ = _check_pinned_refs(spec, report, latest_versions, by_kv)
-    else:
-        refs_ok, pinned_specs = True, {}
-
-    eval_refs = pinned_specs if (refs_ok and pinned_specs) else latest_specs
-    try:
-        spec_hash = ev.compute_spec_hash(spec, referenced_events=eval_refs)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
     chain_ok, _ = store.verify_event_trial_chain(conn)
+    hash_trials = store.list_trials_for_hash(conn, spec_hash, events_version=ev.EVENTS_VERSION)
     promotable = chain_ok and (
         store.find_promotable_trial(conn, spec_hash=spec_hash, events_version=ev.EVENTS_VERSION)
         is not None
@@ -2774,6 +3334,9 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
     legacy_v11 = _is_published_legacy_v11(row)
     allow_oos = refs_ok and (promotable or legacy_v11)
     oos_truncated = not allow_oos
+    oos_snapshot = (
+        _extract_uncontaminated_oos_snapshot(hash_trials) if (chain_ok and refs_ok) else None
+    )
 
     try:
         needed = _collect_needed_readings(spec, eval_refs)
@@ -2843,8 +3406,12 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
         last_trig = idx
 
     onset_indices = {c[0] for c in clusters}
+    ret_5 = ev_val.compute_forward_metrics(prices, 5, "return")
+    dd_5 = ev_val.compute_forward_metrics(prices, 5, "drawdown")
+    ru_5 = ev_val.compute_forward_runup(prices, 5)
     ret_21 = ev_val.compute_forward_metrics(prices, 21, "return")
     dd_21 = ev_val.compute_forward_metrics(prices, 21, "drawdown")
+    ru_21 = ev_val.compute_forward_runup(prices, 21)
     ret_63 = ev_val.compute_forward_metrics(prices, 63, "return")
     dd_63 = ev_val.compute_forward_metrics(prices, 63, "drawdown")
     ru_63 = ev_val.compute_forward_runup(prices, 63)
@@ -2858,8 +3425,12 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
     episodes: list[EventEpisodeRecord] = []
     for ep_i, (start_idx, end_idx, active_days) in enumerate(clusters, start=1):
         start_d = dates[start_idx]
+        r5 = ret_5[start_idx]
+        d5 = dd_5[start_idx]
+        u5 = ru_5[start_idx]
         r21 = ret_21[start_idx]
         d21 = dd_21[start_idx]
+        u21 = ru_21[start_idx]
         r63 = ret_63[start_idx]
         d63 = dd_63[start_idx]
         u63 = ru_63[start_idx]
@@ -2877,8 +3448,12 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
                 active_days=active_days,
                 span_days=end_idx - start_idx + 1,
                 entry_close=round(prices[start_idx], 4),
+                return_5d_pct=round(r5, 2) if r5 is not None else None,
+                drawdown_5d_pct=round(d5, 2) if d5 is not None else None,
+                runup_5d_pct=round(u5, 2) if u5 is not None else None,
                 return_21d_pct=round(r21, 2) if r21 is not None else None,
                 drawdown_21d_pct=round(d21, 2) if d21 is not None else None,
+                runup_21d_pct=round(u21, 2) if u21 is not None else None,
                 return_63d_pct=round(r63, 2) if r63 is not None else None,
                 drawdown_63d_pct=round(d63, 2) if d63 is not None else None,
                 runup_63d_pct=round(u63, 2) if u63 is not None else None,
@@ -2891,6 +3466,36 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
                 split="oos" if start_d >= ev.FINAL_OOS_START else "dev",
             )
         )
+
+    # Episode-level 5-horizon stats strictly partitioned at FINAL_OOS_START so Dev stats are
+    # mathematically invariant to OOS prices even for already-promoted events.
+    oos_split_idx = next(
+        (i for i, d in enumerate(dates) if d >= ev.FINAL_OOS_START),
+        len(dates),
+    )
+    dev_clusters = [c for c in clusters if c[0] < oos_split_idx]
+    episode_horizons_dev = _build_radar_horizon_impacts(
+        prices[:oos_split_idx],
+        day_statuses[:oos_split_idx],
+        dev_clusters,
+        direction=spec.gate.direction,
+        horizons=ev.DEFAULT_HORIZONS,
+    )
+    if allow_oos and oos_split_idx < len(dates):
+        oos_clusters = [
+            [c[0] - oos_split_idx, c[1] - oos_split_idx, c[2]]
+            for c in clusters
+            if c[0] >= oos_split_idx
+        ]
+        episode_horizons_oos = _build_radar_horizon_impacts(
+            prices[oos_split_idx:],
+            day_statuses[oos_split_idx:],
+            oos_clusters,
+            direction=spec.gate.direction,
+            horizons=ev.DEFAULT_HORIZONS,
+        )
+    else:
+        episode_horizons_oos = []
 
     first_eval = next(
         (i for i, st in enumerate(day_statuses) if st != "insufficient_data"),
@@ -2924,6 +3529,9 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
         triggered_days=len(triggered_indices),
         price_series=price_series,
         episodes=episodes,
+        episode_horizons_dev=episode_horizons_dev,
+        episode_horizons_oos=episode_horizons_oos,
+        oos_snapshot=oos_snapshot,
     )
 
 
