@@ -1,8 +1,10 @@
 import {
   AlertTriangle,
+  Archive,
   ArrowRight,
   ChevronDown,
   ChevronUp,
+  Clock,
   Layers,
   Lock,
   Radio,
@@ -10,7 +12,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type {
   ConfluenceHorizonStatsModel,
   EventsRadarResponse,
@@ -24,6 +26,7 @@ import {
   fmtSignedPp,
   fmtWinRate,
   normalizeEventCategory,
+  PROTOCOL_V2_MAX_OOS_PEEKS,
   TRIAL_VERDICT_META,
   type TrialVerdict,
 } from './eventsHelpers'
@@ -206,9 +209,9 @@ function PublishedRadarCard({
         </div>
       </div>
 
-      {/* 21D / 63D / 126D / 252D Historical Episode Impact Strip */}
+      {/* 5D / 21D / 63D / 126D / 252D Historical Episode Impact Strip */}
       {(item.historical_impact ?? []).length > 0 && (
-        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
           {(item.historical_impact ?? []).map((h) => (
             <div key={h.horizon_days} className="rounded border bg-background/90 px-2 py-1 tabular-nums">
               <div className="flex items-center justify-between text-[10px] text-muted-foreground">
@@ -321,15 +324,122 @@ function WatchPoolChip({
           )}
         </span>
         <span className="inline-flex items-center gap-1">
-          {verdictMeta && (
+          {verdictMeta ? (
             <span className={cn('rounded px-1 py-0 text-[9px] font-medium', verdictMeta.chip)}>
               {item.latest_verdict?.toUpperCase()}
             </span>
-          )}
+          ) : item.legacy_version ? (
+            <span className="inline-flex items-center gap-0.5 rounded bg-neutral-200 px-1 py-0 text-[9px] font-medium text-neutral-800">
+              <Archive className="h-2.5 w-2.5" aria-hidden="true" />
+              <span>{item.legacy_version} 归档</span>
+            </span>
+          ) : null}
           <Lock className="h-2.5 w-2.5 text-neutral-400" aria-hidden="true" />
         </span>
       </div>
     </button>
+  )
+}
+
+function WaitingOosCard({
+  item,
+  onReview,
+  onPrefetch,
+}: {
+  item: WatchPoolRadarItem
+  onReview: () => void
+  onPrefetch: () => void
+}) {
+  const catMeta = EVENT_CATEGORY_META[normalizeEventCategory(item.category)]
+  const snap = item.oos_snapshot ?? null
+
+  return (
+    <div
+      onMouseEnter={onPrefetch}
+      onFocus={onPrefetch}
+      className="flex flex-col gap-2 rounded-lg border border-amber-200/90 bg-amber-50/30 p-3 text-left text-xs"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span className="truncate font-mono font-semibold text-foreground">{item.key}</span>
+          <span className="rounded bg-neutral-100 px-1 py-0 font-mono text-[10px] text-foreground">
+            {item.target_symbol}
+          </span>
+          <span className={cn('rounded border px-1.5 py-0 text-[10px] font-medium', catMeta.chip)}>
+            {catMeta.shortLabel}
+          </span>
+          <span className="rounded bg-amber-100 px-1.5 py-0 text-[10px] font-medium text-amber-950">
+            Dev+FDR 已通过 · 待 OOS 样本
+          </span>
+        </div>
+        <span
+          className={cn(
+            'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium',
+            item.triggered_today
+              ? 'bg-sky-200/80 text-sky-950'
+              : item.triggered_last_30d
+                ? 'bg-neutral-200 text-neutral-800'
+                : 'bg-neutral-100 text-muted-foreground',
+          )}
+        >
+          {item.triggered_today ? '今日触发' : item.triggered_last_30d ? '近30日触发' : '近30日未触发'}
+        </span>
+      </div>
+
+      <div className="font-medium text-foreground">{item.name}</div>
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground tabular-nums">
+        {item.live_fdr_q != null && (
+          <span className="font-medium text-emerald-800">
+            实时 FDR q={item.live_fdr_q.toFixed(4)} (PASS)
+          </span>
+        )}
+        <span>
+          OOS 查看 {item.oos_peek_count}/{PROTOCOL_V2_MAX_OOS_PEEKS}
+        </span>
+        {item.promote_recheck_after && (
+          <span className="inline-flex items-center gap-1 text-amber-950">
+            <Clock className="h-3 w-3 text-amber-700" aria-hidden="true" />
+            <span>复检解锁 {item.promote_recheck_after}</span>
+          </span>
+        )}
+        {item.recent_trigger_date && (
+          <span>
+            最近触发 <span className="font-mono text-foreground">{item.recent_trigger_date}</span>
+          </span>
+        )}
+      </div>
+
+      {snap && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-200/70 bg-background/90 px-2.5 py-1.5 text-[11px] tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-950">
+              <Lock className="h-2.5 w-2.5 text-amber-700" aria-hidden="true" />
+              <span>冻结 OOS 快照 (Trial #{snap.trial_id})：</span>
+            </span>
+            <span className="font-medium text-foreground">
+              {snap.n_episodes}/2 轮 · {fmtSignedPp(snap.mean_excess_pp)}
+            </span>
+            {snap.win_rate != null && (
+              <span className="text-muted-foreground">胜率 {(snap.win_rate * 100).toFixed(0)}%</span>
+            )}
+            {(snap.onset_dates ?? []).map((dt, idx) => (
+              <span key={`${dt}-${idx}`} className="rounded bg-neutral-100 px-1.5 py-0 font-mono text-[10px] text-foreground">
+                {dt} ({fmtSignedPp(snap.onset_excess_pp?.[idx])})
+              </span>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={onReview}
+            className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline"
+          >
+            <span>查看审核档案</span>
+            <ArrowRight className="h-3 w-3" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -339,24 +449,31 @@ export function ActiveRadarPanel({
   selectedKey,
   pendingPromotableCount,
   onSelectEvent,
+  onReviewEvent,
   onPrefetchEvent,
-  onOpenInbox,
+  onOpenReview,
 }: {
   radar: EventsRadarResponse | undefined
   isPending: boolean
   selectedKey: string | null
   pendingPromotableCount: number
   onSelectEvent: (key: string, version: number) => void
+  onReviewEvent?: (key: string) => void
   onPrefetchEvent: (eventId: number) => void
-  onOpenInbox: () => void
+  onOpenReview: () => void
 }) {
   const [showAllPublished, setShowAllPublished] = useState(false)
   const [showConfluenceHistory, setShowConfluenceHistory] = useState(false)
-  const [showWatchPool, setShowWatchPool] = useState(true)
+  const watchPool = radar?.watch_pool ?? []
+  const waitingOosPool = radar?.waiting_oos_pool ?? []
+  const [showWatchPool, setShowWatchPool] = useState(() => watchPool.length <= 4)
+
+  useEffect(() => {
+    setShowWatchPool(watchPool.length <= 4)
+  }, [watchPool.length])
 
   const publishedActive = radar?.published_active ?? []
   const publishedAll = radar?.published_all ?? []
-  const watchPool = radar?.watch_pool ?? []
   const confluence = radar?.confluence
 
   const displayedPublished = showAllPublished
@@ -369,16 +486,17 @@ export function ActiveRadarPanel({
   const oppLive = confluence?.live_opportunity
 
   return (
-    <section aria-label="生效事件雷达" className="flex flex-col gap-2.5 rounded-lg border bg-background p-3.5">
-      {/* Top Bar: Active Radar Title + Confluence Pill Summary */}
+    <section aria-label="生效事件雷达" className="flex flex-col gap-3 rounded-lg border bg-background p-3.5">
+      {/* Top Bar: Active Radar Title + Summary */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <div className="flex items-center gap-1.5 font-semibold text-foreground">
             <Radio className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-            <span>生效事件雷达</span>
+            <span>实战雷达（已验证可用事件）</span>
           </div>
           <span className="text-muted-foreground tabular-nums">
-            已挂出 {publishedAll.length} 项 · 近{radar?.recent_window_days ?? 30}日生效 {publishedActive.length} 项
+            已挂出可用 {publishedAll.length} 项 · 近{radar?.recent_window_days ?? 30}日生效 {publishedActive.length} 项 ·
+            待 OOS 样本 {waitingOosPool.length} 项
           </span>
           {radar?.as_of && (
             <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
@@ -399,13 +517,13 @@ export function ActiveRadarPanel({
           )}
           <button
             type="button"
-            onClick={onOpenInbox}
+            onClick={onOpenReview}
             className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline"
           >
             <span>
               {pendingPromotableCount > 0
-                ? `前往 Agent 收件箱审批 ${pendingPromotableCount} 个候选`
-                : '查看 Agent 挖掘收件箱'}
+                ? `前往晋升审核（${pendingPromotableCount} 个候选可挂出）`
+                : '前往晋升审核与 Agent 流水'}
             </span>
             <ArrowRight className="h-3 w-3" aria-hidden="true" />
           </button>
@@ -522,14 +640,13 @@ export function ActiveRadarPanel({
       {isPending ? (
         <div className="h-[72px] animate-pulse rounded-md bg-neutral-100" />
       ) : displayedPublished.length === 0 ? (
-        <div className="flex items-start gap-2 rounded-md border border-dashed bg-neutral-50/70 px-3 py-2.5 text-xs text-muted-foreground">
+        <div className="flex items-start gap-2 rounded-md border border-dashed bg-neutral-50/70 px-3 py-3 text-xs text-muted-foreground">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
           <div className="space-y-0.5">
-            <p className="font-medium text-foreground">当前暂无已挂出生效事件</p>
+            <p className="font-medium text-foreground">当前暂无已通过完整验证并挂出可用的事件（0 项）</p>
             <p className="text-[11px] leading-relaxed">
-              严格遵循 Protocol {radar?.events_version ?? 'v2.1'} 封存样本外纪律：研究中的候选仅在下方「研究观察池」展示近 30
-              日触发感知（不泄露 2023+ OOS 收益），通过 Dev 稳健性 + 两级 FDR + 封存 OOS 晋升检验并手动挂出后，将在此面板完整呈现生效日期、21/63/126/252
-              日历史影响与正交多支柱共振。
+              严格遵循 Protocol {radar?.events_version ?? 'v2.1'} 封存样本外纪律：仅同时通过 Dev 稳健性 + 实时两级 FDR +
+              封存 OOS（≥ 2 轮独立触发）并由人工批准挂出的事件才会进入实战雷达并展示 5/21/63/126/252 日影响与正交多支柱共振。
             </p>
           </div>
         </div>
@@ -547,29 +664,56 @@ export function ActiveRadarPanel({
         </div>
       )}
 
-      {/* Layer 2: Read-Only Greyed Research Watch Pool (ZERO 2023+ OOS Outcome Leakage) */}
+      {/* Layer 2: Dev+FDR Passed · Waiting for OOS Episodes (live FDR gated, frozen OOS snapshot only) */}
+      {waitingOosPool.length > 0 && (
+        <div aria-label="待 OOS 样本候选池" className="flex flex-col gap-2 border-t pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Clock className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+              <span className="font-semibold text-foreground">
+                Dev+FDR 已通过 · 待 OOS 样本（{waitingOosPool.length} 项）
+              </span>
+              <span className="text-[11px] text-muted-foreground">
+                实时两级 FDR 通过，因封存 OOS 触发轮次尚不足 2 轮暂不挂出；仅展示上次入账冻结快照，零新增泄露
+              </span>
+            </div>
+          </div>
+          <div className="grid gap-2">
+            {waitingOosPool.map((item) => (
+              <WaitingOosCard
+                key={`${item.key}-v${item.version}`}
+                item={item}
+                onReview={() => (onReviewEvent ? onReviewEvent(item.key) : onSelectEvent(item.key, item.version))}
+                onPrefetch={() => onPrefetchEvent(item.event_id)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Layer 3: Read-Only Greyed Research Watch Pool (ZERO 2023+ OOS Outcome Leakage) */}
       {watchPool.length > 0 && (
-        <div className="border-t pt-2">
+        <div className="border-t pt-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-1.5 text-muted-foreground">
               <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span className="font-medium text-foreground/80">
                 研究观察池（未挂出 · 共 {watchPool.length} 项）
               </span>
-              <span>仅展示近 30 日触发感知，严禁泄露 ≥ {radar?.oos_start ?? '2022-12-01'} OOS 收益；点击可进入晋升检验</span>
+              <span>仅展示近 30 日触发感知，严禁泄露 ≥ {radar?.oos_start ?? '2022-12-01'} OOS 收益；点击可在实验室查看</span>
             </div>
             <button
               type="button"
               onClick={() => setShowWatchPool((v) => !v)}
-              className="text-[11px] text-muted-foreground hover:text-foreground"
+              className="rounded border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-neutral-50 hover:text-foreground"
             >
-              {showWatchPool ? '收起' : '展开'}
+              {showWatchPool ? '收起观察池' : `展开观察池 (${watchPool.length})`}
             </button>
           </div>
 
           {showWatchPool && (
             <div className="mt-2 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
-              {watchPool.slice(0, 8).map((item) => (
+              {watchPool.map((item) => (
                 <WatchPoolChip
                   key={`${item.key}-v${item.version}`}
                   item={item}

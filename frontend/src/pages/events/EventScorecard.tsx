@@ -1,6 +1,6 @@
-import { AlertTriangle, CheckCircle2, FlaskConical, Play, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react'
+import { AlertTriangle, Archive, CheckCircle2, FlaskConical, Play, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react'
 import { Fragment } from 'react'
-import type { EventTrialModel } from '@/api/queries'
+import type { EventTrialModel, LegacyTrialSummaryModel } from '@/api/queries'
 import { cn } from '@/lib/utils'
 import {
   type DriftedRef,
@@ -38,8 +38,11 @@ function horizonRows(h: ParsedHorizonComparison, controlLabel: string): BucketRo
 export function EventScorecard({
   report,
   latestTrial,
+  legacyTrial,
   protocolVersion,
   fdrWarning,
+  promoteEligible,
+  promoteBlockReason,
   driftedRefs,
   latestVersionByKey,
   onRunBacktest,
@@ -50,8 +53,11 @@ export function EventScorecard({
 }: {
   report: ParsedBacktestReport | null
   latestTrial?: EventTrialModel | null
+  legacyTrial?: LegacyTrialSummaryModel | null
   protocolVersion?: string | null
   fdrWarning?: string | null
+  promoteEligible?: boolean
+  promoteBlockReason?: string | null
   driftedRefs: DriftedRef[]
   latestVersionByKey: Map<string, number>
   onRunBacktest: () => void
@@ -69,13 +75,35 @@ export function EventScorecard({
         className="flex flex-col items-start gap-3 rounded-lg border border-dashed bg-neutral-50/70 p-6 text-xs"
       >
         <div className="space-y-1">
-          <h2 className="text-sm font-medium text-foreground">该版本尚未运行量化检验</h2>
+          <h2 className="text-sm font-medium text-foreground">该版本尚未在 Protocol v2.1 下运行量化检验</h2>
           <p className="text-muted-foreground">
             Protocol v2 要求先在 Dev（&lt; {PROTOCOL_V2_FINAL_OOS_START}）通过聚类独立轮次 ≥
             {PROTOCOL_V2_MIN_DEV_EPISODES}、同向 ≥{PROTOCOL_V2_MIN_SAME_SIGN_PCT}%、Stars-and-Bars 置换检验与
             4 项稳健性检验，再经两级 FDR（q ≤ {PROTOCOL_V2_FDR_ALPHA}）与封存 OOS 晋升检验（promotable）后方可挂出。
           </p>
         </div>
+        {legacyTrial && (
+          <div className="w-full rounded-md border border-neutral-200 bg-background px-3 py-2 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-foreground">
+              <span className="inline-flex items-center gap-1">
+                <Archive className="h-3.5 w-3.5 text-neutral-600" aria-hidden="true" />
+                <span>
+                  历史归档记录（{legacyTrial.events_version} · Trial #{legacyTrial.trial_id} · {legacyTrial.verdict}）
+                </span>
+              </span>
+              <span className="text-[10px] text-muted-foreground tabular-nums">
+                Dev {legacyTrial.n_episodes_dev ?? '—'} 轮 · p={legacyTrial.p_value?.toFixed(4) ?? '—'}
+              </span>
+            </div>
+            {(legacyTrial.failure_reasons ?? []).length > 0 && (
+              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-red-900">
+                {(legacyTrial.failure_reasons ?? []).map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           {onRunExplore && (
             <button
@@ -145,8 +173,13 @@ export function EventScorecard({
                   <button
                     type="button"
                     onClick={onRunPromote}
-                    disabled={Boolean(trialPending)}
-                    className="inline-flex h-6 items-center gap-1 rounded bg-foreground px-2 text-[11px] font-medium text-background hover:opacity-90 disabled:opacity-50"
+                    disabled={Boolean(trialPending) || promoteEligible === false}
+                    title={
+                      promoteEligible === false
+                        ? (promoteBlockReason ?? '当前不满足晋升检验前置门控')
+                        : '运行 Protocol v2 晋升检验'
+                    }
+                    className="inline-flex h-6 items-center gap-1 rounded bg-foreground px-2 text-[11px] font-medium text-background hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                     <span>{trialPending ? '检验中…' : '运行晋升检验'}</span>

@@ -374,6 +374,8 @@ export function useArchiveDossier() {
 
 export type EventsListResponse = components['schemas']['EventsListResponse']
 export type EventRecordModel = components['schemas']['EventRecordModel']
+export type EventOosSnapshotModel = components['schemas']['EventOosSnapshotModel']
+export type LegacyTrialSummaryModel = components['schemas']['LegacyTrialSummaryModel']
 export type CatalogItem = components['schemas']['CatalogItem']
 export type EventCreateRequest = components['schemas']['EventCreateRequest']
 export type EventConditionModel = components['schemas']['EventConditionModel']
