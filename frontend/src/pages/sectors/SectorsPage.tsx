@@ -14,7 +14,7 @@ import {
   volatilityQuery,
 } from '@/api/queries'
 import { Disclosure, MethodNote, PageSkeleton, Segmented, SortHeader } from '@/components/Primitives'
-import { RrgChart } from '@/components/RrgChart'
+import { RrgChart, type RrgScale } from '@/components/RrgChart'
 import { Sparkline } from '@/components/Sparkline'
 import { changeColor, money, percent, ratio } from '@/lib/format'
 import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
@@ -23,6 +23,7 @@ import { useLocalStorageState } from '@/lib/urlState'
 import { useRowCursor } from '@/lib/useRowCursor'
 import { cn } from '@/lib/utils'
 import { SectorDrawer } from './SectorDrawer'
+import { basketShortName, formatBasketTooltip } from './sectorDisplay'
 import { QUADRANT_STYLE, strength, TREND_STYLE } from './sectorStyles'
 import { StretchScorecard } from './StretchScorecard'
 
@@ -74,16 +75,23 @@ const RRG_PERIOD_OPTIONS = [
   { value: 'week', label: '周线' },
 ] as const
 
+const RRG_SCALE_OPTIONS = [
+  { value: 'balanced', label: '均衡' },
+  { value: 'linear', label: '线性' },
+] as const
+
 type TrailPrefs = {
   periodByGroup: Record<GroupKey, 'day' | 'week'>
   weeks: number
   days: number
+  scale?: RrgScale
 }
 
 const DEFAULT_TRAIL_PREFS: TrailPrefs = {
   periodByGroup: { xl: 'week', themes: 'day', styles: 'day' },
   weeks: 2,
   days: 3,
+  scale: 'balanced',
 }
 
 function subscribeDesktopXl(cb: () => void): () => void {
@@ -350,6 +358,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   const period = trailPrefs.periodByGroup[effectiveGroup] ?? (effectiveGroup === 'xl' ? 'week' : 'day')
   const length = period === 'week' ? trailPrefs.weeks : trailPrefs.days
+  const rrgScale: RrgScale = trailPrefs.scale === 'linear' ? 'linear' : 'balanced'
   const setPeriod = (next: 'day' | 'week') =>
     setTrailPrefs((prev) => ({
       ...prev,
@@ -357,6 +366,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     }))
   const setLength = (next: number) =>
     setTrailPrefs((prev) => (period === 'week' ? { ...prev, weeks: next } : { ...prev, days: next }))
+  const setRrgScale = (next: RrgScale) => setTrailPrefs((prev) => ({ ...prev, scale: next }))
 
   const visibleSet = new Set(rowKeys)
   const trails = data.trails.filter(
@@ -418,6 +428,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
             <div className="flex items-center gap-1.5">
               <span className="text-muted-foreground">RRG</span>
               <Segmented ariaLabel="四象限周期" value={period} options={RRG_PERIOD_OPTIONS} onChange={setPeriod} size="xs" />
+              <Segmented ariaLabel="RRG坐标" value={rrgScale} options={RRG_SCALE_OPTIONS} onChange={setRrgScale} size="xs" />
             </div>
             <label className="flex items-center gap-1.5 text-muted-foreground tabular-nums">
               <span>
@@ -463,7 +474,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
                   value={rightTab}
                   options={[
                     { value: 'rrg', label: 'RRG' },
-                    { value: 'detail', label: `详情 · ${selected}` },
+                    { value: 'detail', label: `详情 · ${basketShortName(selected) ?? selected}` },
                   ]}
                   onChange={(next) => setPreferRrgForSymbol(next === 'rrg' ? selected : null)}
                   size="xs"
@@ -485,6 +496,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 <RrgChart
                   trails={trails}
                   count={length}
+                  scale={rrgScale}
                   hovered={hovered}
                   selected={selected}
                   onHover={setHovered}
@@ -492,7 +504,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 />
                 <p className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
                   <span>
-                    {TABS.find((t) => t.value === effectiveGroup)?.label} · {period === 'week' ? '周线' : '日线'}（基准 SPY · {data.rrg_version}）
+                    {TABS.find((t) => t.value === effectiveGroup)?.label} · {period === 'week' ? '周线' : '日线'}（基准 SPY · {data.rrg_version} · {rrgScale === 'balanced' ? '均衡坐标' : '线性坐标'}）
                   </span>
                   <span>悬停联动 · 点击打开详情</span>
                 </p>
@@ -719,6 +731,7 @@ function Ranking({
                 <tr
                   key={row.symbol}
                   id={`sector-row-${row.symbol}`}
+                  data-symbol={row.symbol}
                   ref={rowRef(row.symbol)}
                   aria-selected={isSelected}
                   onClick={() => onSelect(row.symbol)}
@@ -740,8 +753,25 @@ function Ranking({
                 >
                   <td className="px-1.5 py-1 whitespace-nowrap">
                     <span className="inline-flex items-center gap-1">
-                      <span className="font-medium text-foreground">{row.symbol}</span>
-                      <span className="text-muted-foreground">{row.label}</span>
+                      {(() => {
+                        const shortName = basketShortName(row.symbol)
+                        if (shortName) {
+                          return (
+                            <span
+                              className="font-medium text-foreground"
+                              title={formatBasketTooltip(row.symbol, row.label)}
+                            >
+                              {shortName}
+                            </span>
+                          )
+                        }
+                        return (
+                          <>
+                            <span className="font-medium text-foreground">{row.symbol}</span>
+                            <span className="text-muted-foreground">{row.label}</span>
+                          </>
+                        )
+                      })()}
                       {row.is_local_hype && (
                         <span
                           aria-label="局部情绪警报"
