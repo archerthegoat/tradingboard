@@ -2035,6 +2035,62 @@ export interface components {
             rvol_1d: number | null;
             /** Large Net */
             large_net: number | null;
+            /** Large Net Pct Dv */
+            large_net_pct_dv?: number | null;
+            /** Market Cap */
+            market_cap?: number | null;
+            /**
+             * Tier
+             * @default unknown
+             * @enum {string}
+             */
+            tier: "leader" | "core_mid" | "speculative" | "unknown";
+            /** Scale */
+            scale?: ("L" | "M" | "S" | "u") | null;
+            /** Confidence */
+            confidence?: ("high" | "medium" | "low") | null;
+            /** Flags */
+            flags?: string[];
+            /**
+             * Is Theme Anchor
+             * @default false
+             */
+            is_theme_anchor: boolean;
+            /** Adv20 */
+            adv20?: number | null;
+            /** Adr20 Pct */
+            adr20_pct?: number | null;
+            /** Vol63 Pct */
+            vol63_pct?: number | null;
+            /** Rel 1W */
+            rel_1w?: number | null;
+            /** Rel Vs Sector 1M */
+            rel_vs_sector_1m?: number | null;
+            /** D Atr */
+            d_atr?: number | null;
+            /** S50 */
+            s50?: number | null;
+            /** Rr */
+            rr?: number | null;
+            /**
+             * Resilience Status
+             * @default inactive
+             * @enum {string}
+             */
+            resilience_status: "held_plus" | "held" | "broke_after_trough" | "normal" | "inactive";
+            /** Ema20 State */
+            ema20_state?: ("never_broke" | "reclaimed" | "below") | null;
+            /** Reclaim Ema20 Date */
+            reclaim_ema20_date?: string | null;
+            /** Sma50 State */
+            sma50_state?: ("never_broke" | "reclaimed" | "below") | null;
+            /** Reclaim Sma50 Date */
+            reclaim_sma50_date?: string | null;
+            /**
+             * Event Gap Flag
+             * @default false
+             */
+            event_gap_flag: boolean;
         };
         /** IndexSnapshotModel */
         IndexSnapshotModel: {
@@ -3060,6 +3116,39 @@ export interface components {
             /** Recent Analogs */
             recent_analogs?: components["schemas"]["RadarHistoricalAnalog"][];
         };
+        /** PullbackWindowModel */
+        PullbackWindowModel: {
+            /**
+             * Version
+             * @default resilience-v1
+             */
+            version: string;
+            /**
+             * Active
+             * @default false
+             */
+            active: boolean;
+            /**
+             * Phase
+             * @default none
+             * @enum {string}
+             */
+            phase: "none" | "drawdown" | "rebound";
+            /** As Of */
+            as_of?: string | null;
+            /** T High */
+            t_high?: string | null;
+            /** T Low */
+            t_low?: string | null;
+            /** Spx Drawdown Pct */
+            spx_drawdown_pct?: number | null;
+            /** Spx Rebound Pct */
+            spx_rebound_pct?: number | null;
+            /** Spx Atr Pct */
+            spx_atr_pct?: number | null;
+            /** Sessions Since High */
+            sessions_since_high?: number | null;
+        };
         /** QuarterMarkModel */
         QuarterMarkModel: {
             /** Date */
@@ -3319,6 +3408,43 @@ export interface components {
             holdings_as_of: string | null;
             /** Holdings Note */
             holdings_note?: string | null;
+            /**
+             * Holdings Mode
+             * @default issuer_official
+             * @enum {string}
+             */
+            holdings_mode: "issuer_official" | "custom_basket" | "curated_proxy";
+            /** Purity Note */
+            purity_note?: string | null;
+            /**
+             * Weighting Mode
+             * @default etf
+             * @enum {string}
+             */
+            weighting_mode: "etf" | "capped_cw" | "equal_weight_fallback";
+            /** Breadth Ema20 Pct */
+            breadth_ema20_pct?: number | null;
+            /** Breadth Sma50 Pct */
+            breadth_sma50_pct?: number | null;
+            /** Hype Share 1W */
+            hype_share_1w?: number | null;
+            /** Is Local Hype */
+            is_local_hype?: boolean | null;
+            /** Leader Count */
+            leader_count?: number | null;
+            /** Spec Count */
+            spec_count?: number | null;
+            /** Flow Coverage */
+            flow_coverage?: string | null;
+            pullback_window?: components["schemas"]["PullbackWindowModel"] | null;
+            /**
+             * Tier Benchmark Status
+             * @default insufficient_universe
+             * @enum {string}
+             */
+            tier_benchmark_status: "ok" | "insufficient_universe";
+            /** Tier Benchmark Warning */
+            tier_benchmark_warning?: string | null;
             /** As Of */
             as_of: string | null;
         };
@@ -3370,6 +3496,40 @@ export interface components {
             /** Gap */
             gap?: string | null;
             stretch?: components["schemas"]["SectorStretch"] | null;
+            /** Cluster */
+            cluster?: ("ai_infra" | "software_frontier" | "consumer_defense" | "cyclical_bio") | null;
+            /**
+             * Weighting Mode
+             * @default etf
+             * @enum {string}
+             */
+            weighting_mode: "etf" | "capped_cw" | "equal_weight_fallback";
+            /** Median 1W */
+            median_1w?: number | null;
+            /** Median 1M */
+            median_1m?: number | null;
+            /** Median 3M */
+            median_3m?: number | null;
+            /** Skew Gap 1W */
+            skew_gap_1w?: number | null;
+            /** Skew Gap 1M */
+            skew_gap_1m?: number | null;
+            /** Hype Share 1W */
+            hype_share_1w?: number | null;
+            /** Is Local Hype */
+            is_local_hype?: boolean | null;
+            /** Spec Spread 1W */
+            spec_spread_1w?: number | null;
+            /** Breadth Ema20 Pct */
+            breadth_ema20_pct?: number | null;
+            /** Breadth Sma50 Pct */
+            breadth_sma50_pct?: number | null;
+            /** Leader Count */
+            leader_count?: number | null;
+            /** Spec Count */
+            spec_count?: number | null;
+            /** Flow Coverage */
+            flow_coverage?: string | null;
         };
         /** SectorStretch */
         SectorStretch: {
@@ -3468,6 +3628,30 @@ export interface components {
              * @constant
              */
             evidence_status: "descriptive_only";
+            /**
+             * Tier Version
+             * @default tier-v1
+             */
+            tier_version: string;
+            /**
+             * Basket Version
+             * @default basket-v2
+             */
+            basket_version: string;
+            /**
+             * Resilience Version
+             * @default resilience-v1
+             */
+            resilience_version: string;
+            /**
+             * Tier Benchmark Status
+             * @default insufficient_universe
+             * @enum {string}
+             */
+            tier_benchmark_status: "ok" | "insufficient_universe";
+            /** Tier Benchmark Warning */
+            tier_benchmark_warning?: string | null;
+            pullback_window?: components["schemas"]["PullbackWindowModel"];
             /** Flows Connected */
             flows_connected: boolean;
             /** Summary */

@@ -6727,6 +6727,243 @@
               }
             ],
             "title": "Large Net"
+          },
+          "large_net_pct_dv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Large Net Pct Dv"
+          },
+          "market_cap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Cap"
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "leader",
+              "core_mid",
+              "speculative",
+              "unknown"
+            ],
+            "title": "Tier",
+            "default": "unknown"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "L",
+                  "M",
+                  "S",
+                  "u"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Flags"
+          },
+          "is_theme_anchor": {
+            "type": "boolean",
+            "title": "Is Theme Anchor",
+            "default": false
+          },
+          "adv20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adv20"
+          },
+          "adr20_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adr20 Pct"
+          },
+          "vol63_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol63 Pct"
+          },
+          "rel_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rel 1W"
+          },
+          "rel_vs_sector_1m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rel Vs Sector 1M"
+          },
+          "d_atr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "D Atr"
+          },
+          "s50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S50"
+          },
+          "rr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rr"
+          },
+          "resilience_status": {
+            "type": "string",
+            "enum": [
+              "held_plus",
+              "held",
+              "broke_after_trough",
+              "normal",
+              "inactive"
+            ],
+            "title": "Resilience Status",
+            "default": "inactive"
+          },
+          "ema20_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "never_broke",
+                  "reclaimed",
+                  "below"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ema20 State"
+          },
+          "reclaim_ema20_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reclaim Ema20 Date"
+          },
+          "sma50_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "never_broke",
+                  "reclaimed",
+                  "below"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sma50 State"
+          },
+          "reclaim_sma50_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reclaim Sma50 Date"
+          },
+          "event_gap_flag": {
+            "type": "boolean",
+            "title": "Event Gap Flag",
+            "default": false
           }
         },
         "type": "object",
@@ -10207,6 +10444,109 @@
         ],
         "title": "PublishedRadarEventItem"
       },
+      "PullbackWindowModel": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": "resilience-v1"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "default": false
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "none",
+              "drawdown",
+              "rebound"
+            ],
+            "title": "Phase",
+            "default": "none"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "t_high": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "T High"
+          },
+          "t_low": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "T Low"
+          },
+          "spx_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx Drawdown Pct"
+          },
+          "spx_rebound_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx Rebound Pct"
+          },
+          "spx_atr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx Atr Pct"
+          },
+          "sessions_since_high": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessions Since High"
+          }
+        },
+        "type": "object",
+        "title": "PullbackWindowModel"
+      },
       "QuarterMarkModel": {
         "properties": {
           "date": {
@@ -11161,6 +11501,144 @@
             ],
             "title": "Holdings Note"
           },
+          "holdings_mode": {
+            "type": "string",
+            "enum": [
+              "issuer_official",
+              "custom_basket",
+              "curated_proxy"
+            ],
+            "title": "Holdings Mode",
+            "default": "issuer_official"
+          },
+          "purity_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purity Note"
+          },
+          "weighting_mode": {
+            "type": "string",
+            "enum": [
+              "etf",
+              "capped_cw",
+              "equal_weight_fallback"
+            ],
+            "title": "Weighting Mode",
+            "default": "etf"
+          },
+          "breadth_ema20_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breadth Ema20 Pct"
+          },
+          "breadth_sma50_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breadth Sma50 Pct"
+          },
+          "hype_share_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hype Share 1W"
+          },
+          "is_local_hype": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Local Hype"
+          },
+          "leader_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leader Count"
+          },
+          "spec_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Count"
+          },
+          "flow_coverage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Coverage"
+          },
+          "pullback_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PullbackWindowModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tier_benchmark_status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "insufficient_universe"
+            ],
+            "title": "Tier Benchmark Status",
+            "default": "insufficient_universe"
+          },
+          "tier_benchmark_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier Benchmark Warning"
+          },
           "as_of": {
             "anyOf": [
               {
@@ -11405,6 +11883,176 @@
                 "type": "null"
               }
             ]
+          },
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ai_infra",
+                  "software_frontier",
+                  "consumer_defense",
+                  "cyclical_bio"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cluster"
+          },
+          "weighting_mode": {
+            "type": "string",
+            "enum": [
+              "etf",
+              "capped_cw",
+              "equal_weight_fallback"
+            ],
+            "title": "Weighting Mode",
+            "default": "etf"
+          },
+          "median_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median 1W"
+          },
+          "median_1m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median 1M"
+          },
+          "median_3m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median 3M"
+          },
+          "skew_gap_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skew Gap 1W"
+          },
+          "skew_gap_1m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skew Gap 1M"
+          },
+          "hype_share_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hype Share 1W"
+          },
+          "is_local_hype": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Local Hype"
+          },
+          "spec_spread_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Spread 1W"
+          },
+          "breadth_ema20_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breadth Ema20 Pct"
+          },
+          "breadth_sma50_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breadth Sma50 Pct"
+          },
+          "leader_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leader Count"
+          },
+          "spec_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Count"
+          },
+          "flow_coverage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Coverage"
           }
         },
         "type": "object",
@@ -11774,6 +12422,44 @@
             "const": "descriptive_only",
             "title": "Evidence Status",
             "default": "descriptive_only"
+          },
+          "tier_version": {
+            "type": "string",
+            "title": "Tier Version",
+            "default": "tier-v1"
+          },
+          "basket_version": {
+            "type": "string",
+            "title": "Basket Version",
+            "default": "basket-v2"
+          },
+          "resilience_version": {
+            "type": "string",
+            "title": "Resilience Version",
+            "default": "resilience-v1"
+          },
+          "tier_benchmark_status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "insufficient_universe"
+            ],
+            "title": "Tier Benchmark Status",
+            "default": "insufficient_universe"
+          },
+          "tier_benchmark_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier Benchmark Warning"
+          },
+          "pullback_window": {
+            "$ref": "#/components/schemas/PullbackWindowModel"
           },
           "flows_connected": {
             "type": "boolean",

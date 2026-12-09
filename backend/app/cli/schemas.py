@@ -628,6 +628,38 @@ def _sectors_data_schema(used: set[str]) -> dict[str, Any]:
             "as_of": _str(nullable=True),
             "gap": _str(nullable=True),
             "stretch": stretch,
+            "cluster": _str(nullable=True, enum=enum_codes("theme_cluster")),
+            "cluster_enum": _enum_ref("theme_cluster", used, nullable=True),
+            "weighting_mode": _str(enum=enum_codes("sector_weighting_mode")),
+            "weighting_mode_enum": _enum_ref("sector_weighting_mode", used),
+            "median_1w": _num(nullable=True),
+            "median_1m": _num(nullable=True),
+            "median_3m": _num(nullable=True),
+            "skew_gap_1w": _num(nullable=True),
+            "skew_gap_1m": _num(nullable=True),
+            "hype_share_1w": _num(nullable=True),
+            "is_local_hype": _bool(nullable=True),
+            "spec_spread_1w": _num(nullable=True),
+            "breadth_ema20_pct": _num(nullable=True),
+            "breadth_sma50_pct": _num(nullable=True),
+            "leader_count": _int(nullable=True),
+            "spec_count": _int(nullable=True),
+            "flow_coverage": _str(nullable=True),
+        }
+    )
+    pullback_window = _obj(
+        {
+            "version": _str(),
+            "active": _bool(),
+            "phase": _str(enum=enum_codes("pullback_phase")),
+            "phase_enum": _enum_ref("pullback_phase", used),
+            "as_of": _str(nullable=True),
+            "t_high": _str(nullable=True),
+            "t_low": _str(nullable=True),
+            "spx_drawdown_pct": _num(nullable=True),
+            "spx_rebound_pct": _num(nullable=True),
+            "spx_atr_pct": _num(nullable=True),
+            "sessions_since_high": _int(nullable=True),
         }
     )
     return _obj(
@@ -636,6 +668,13 @@ def _sectors_data_schema(used: set[str]) -> dict[str, Any]:
             "stretch_version": _str(),
             "stretch_min_obs": _int(),
             "evidence_status": _str(const="descriptive_only"),
+            "tier_version": _str(),
+            "basket_version": _str(),
+            "resilience_version": _str(),
+            "tier_benchmark_status": _str(enum=enum_codes("tier_benchmark_status")),
+            "tier_benchmark_status_enum": _enum_ref("tier_benchmark_status", used),
+            "tier_benchmark_warning": _str(nullable=True),
+            "pullback_window": pullback_window,
             "flows_connected": _bool(),
             "summary": _arr(
                 _obj(

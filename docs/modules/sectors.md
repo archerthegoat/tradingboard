@@ -52,12 +52,12 @@
 
 | 接口 | 用途 |
 | --- | --- |
-| `GET /api/screens/sectors` | 排名表（每行附纯描述性 `stretch` 伸展与波动分位卡字段）、顶层 `evidence_status: "descriptive_only"` / `stretch_version` / `stretch_min_obs`、RRG 坐标与轨迹、顶部摘要（复用 Memo v2 读缓存，零新增 DB 表） |
-| `GET /api/screens/sector?symbol=` | 抽屉：ETF 图表数据、比值序列、持仓及其指标 |
+| `GET /api/screens/sectors` | 排名表（每行附纯描述性 `stretch` 伸展与波动分位卡及 `TB-S3` 向后兼容增量字段：`cluster`、`weighting_mode`、`median_1w/1m/3m`、`skew_gap_1w/1m`、`hype_share_1w`、`is_local_hype`、`spec_spread_1w`、`breadth_ema20_pct`、`breadth_sma50_pct`、`leader_count`、`spec_count`、`flow_coverage`）、顶层 `evidence_status` / `stretch_version` / `stretch_min_obs` / `tier_version` / `basket_version` / `resilience_version` / `tier_benchmark_status` / `tier_benchmark_warning` / `pullback_window`、RRG 坐标与轨迹、顶部摘要（复用 Memo v2 读缓存与有界代际分层缓存，严格只读零写盘） |
+| `GET /api/screens/sector?symbol=` | 抽屉：ETF / 自定义篮子 / 标普代理成分图表数据、比值序列、顶层 `holdings_mode`（`issuer_official` / `custom_basket` / `curated_proxy`）/`purity_note`/`weighting_mode`/广度与情绪摘要/`flow_coverage`/`pullback_window`/`tier_benchmark_*`，以及逐行 `HoldingRow` 增量指标（`market_cap`、`tier`、`scale`、`confidence`、`flags`、`is_theme_anchor`、`adv20`、`adr20_pct`、`vol63_pct`、`rel_1w`、`rel_vs_sector_1m`、`d_atr`、`s50`、`rr`、`resilience_status`、`ema20_state`/`reclaim_ema20_date`、`sma50_state`/`reclaim_sma50_date`、`event_gap_flag`、`large_net_pct_dv`） |
 
-所需数据表（`daily_bars`、`etf_holdings`、`flow_snapshots`）见 [data](data.md)。指标全部现算，代码在 `domain/sectors.py`、`domain/rrg.py`，以及 v3.1 新增纯域模块 `domain/constituent_tier.py`、`domain/baskets.py`、`domain/resilience.py`。
+所需数据表（`daily_bars`、`etf_holdings`、`flow_snapshots`、`financial_facts`、`edgar_submissions`、`earnings_calendar`）见 [data](data.md)。指标全部现算，代码在 `domain/sectors.py`、`domain/rrg.py`，以及 v3.1 新增纯域模块 `domain/constituent_tier.py`、`domain/baskets.py`、`domain/resilience.py`。
 
-## v3.1 核心赛道底座（`TB-S1` / `TB-S2` 已落盘，`TB-S3/S4` 接入增量 API 与前端）
+## v3.1 核心赛道底座（`TB-S1` / `TB-S2` / `TB-S3` 已落盘，`TB-S4` 接入前端交互）
 
 1. **双轴动态机构分层（`domain/constituent_tier.py`，`tier-v1`）**：
    - 全部锚定官方门槛与点时 SPX 横截面分位（`>= 90%` 覆盖门禁，R-7 线性插值，显式披露静态名单幸存者偏差；日线强制 `max_bar_lag_days = 5` 新鲜度门禁并按日去重，拦截停牌/退市过期行情），每月首个交易日重算，零固定美元硬阈值：

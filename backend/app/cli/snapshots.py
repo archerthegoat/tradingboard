@@ -93,6 +93,12 @@ def sectors(conn: sqlite3.Connection, now: datetime) -> Snapshot:
         "stretch_version": screen.stretch_version,
         "stretch_min_obs": screen.stretch_min_obs,
         "evidence_status": screen.evidence_status,
+        "tier_version": screen.tier_version,
+        "basket_version": screen.basket_version,
+        "resilience_version": screen.resilience_version,
+        "tier_benchmark_status": screen.tier_benchmark_status,
+        "tier_benchmark_warning": screen.tier_benchmark_warning,
+        "pullback_window": screen.pullback_window.model_dump(),
         "flows_connected": screen.flows_connected,
         "summary": [c.model_dump(exclude={"sparkline"}) for c in screen.summary],
         "groups": [g.model_dump() for g in screen.groups],
@@ -105,6 +111,10 @@ def _sectors_warnings(screen: SectorsScreen) -> list[str]:
     warnings = []
     if screen.as_of is None:
         warnings.append("数据库没有 SPY 日线：as_of 为空，相对强弱、RRG 与摘要无法计算")
+    else:
+        pass
+    if screen.tier_benchmark_warning:
+        warnings.append(screen.tier_benchmark_warning)
     else:
         pass
     if not screen.flows_connected:
@@ -582,11 +592,23 @@ def _val_rank(st: dict[str, Any], vk: str, rk: str, sfx: str = "") -> str:
 def sectors_markdown(payload: dict[str, Any]) -> str:
     d = payload["data"]
     lines = markdown_header("板块快照", payload)
+    pw = d.get("pullback_window") or {}
+    if pw.get("active"):
+        pw_line = (
+            f"已激活（{pw.get('phase', '—')}）· "
+            f"{text(pw.get('t_high'))} → {text(pw.get('t_low'))} · "
+            f"回撤 {num(pw.get('spx_drawdown_pct'), suffix='%')} / "
+            f"反弹 {num(pw.get('spx_rebound_pct'), suffix='%')}"
+        )
+    else:
+        pw_line = f"未激活（{pw.get('phase', 'none')}）"
     lines += [
-        f"- RRG 版本：{d['rrg_version']}",
+        f"- RRG 版本：{d['rrg_version']} · 核心赛道引擎：{d.get('tier_version', '—')} / "
+        f"{d.get('basket_version', '—')} / {d.get('resilience_version', '—')}",
         f"- 伸展与波动分位卡：{d.get('stretch_version', '—')} · "
         f"证据级别 `{d.get('evidence_status', 'descriptive_only')}`"
         f"（纯描述性，非预测告警；最小分位窗口 {d.get('stretch_min_obs', 252)} 交易日）",
+        f"- 大盘回调窗口（SPX）：{pw_line}",
         f"- 长桥资金流：{'已连接' if d['flows_connected'] else '未连接'}",
         "",
         "## 摘要",
@@ -600,24 +622,44 @@ def sectors_markdown(payload: dict[str, Any]) -> str:
         ),
     ]
     headers = ["板块", "代码", "1日", "1周", "1月", "3月", "6月", "趋势", "距高点"]
-    headers += ["量比1日", "量比5日", "大单净额", "象限", "截至", "缺口"]
+    headers += [
+        "量比1日",
+        "量比5日",
+        "大单净额",
+        "大单覆盖",
+        "中位1周",
+        "EMA20广度",
+        "龙头/情绪",
+        "象限",
+        "截至",
+        "缺口",
+    ]
     for g in d["groups"]:
-        rows = [
-            [
-                r["label"],
-                r["symbol"],
-                *[num(r[f"rel_{p}"], suffix="%") for p in ("1d", "1w", "1m", "3m", "6m")],
-                text(r["trend"]),
-                num(r["drawdown"], suffix="%"),
-                num(r["rvol_1d"]),
-                num(r["rvol_5d"]),
-                num(r["large_net"], 0),
-                text(r["quadrant"]),
-                text(r["as_of"]),
-                text(r["gap"]),
-            ]
-            for r in g["rows"]
-        ]
+        rows = []
+        for r in g["rows"]:
+            lc = r.get("leader_count")
+            sc = r.get("spec_count")
+            tier_pair = f"{lc}/{sc}" if lc is not None and sc is not None else "—"
+            hype_mark = "🔥" if r.get("is_local_hype") else ""
+            rows.append(
+                [
+                    r["label"],
+                    r["symbol"],
+                    *[num(r[f"rel_{p}"], suffix="%") for p in ("1d", "1w", "1m", "3m", "6m")],
+                    text(r["trend"]),
+                    num(r["drawdown"], suffix="%"),
+                    num(r["rvol_1d"]),
+                    num(r["rvol_5d"]),
+                    num(r["large_net"], 0),
+                    text(r.get("flow_coverage")),
+                    num(r.get("median_1w"), suffix="%"),
+                    num(r.get("breadth_ema20_pct"), 0, suffix="%"),
+                    f"{tier_pair}{hype_mark}",
+                    text(r["quadrant"]),
+                    text(r["as_of"]),
+                    text(r["gap"]),
+                ]
+            )
         lines += ["", f"## {g['title']}（已计算 {g['computed']} / 共 {len(g['rows'])}）", ""]
         lines += table(headers, rows)
         stretch_rows = []

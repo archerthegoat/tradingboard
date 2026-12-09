@@ -80,6 +80,13 @@
         "stretch_version",
         "stretch_min_obs",
         "evidence_status",
+        "tier_version",
+        "basket_version",
+        "resilience_version",
+        "tier_benchmark_status",
+        "tier_benchmark_status_enum",
+        "tier_benchmark_warning",
+        "pullback_window",
         "flows_connected",
         "summary",
         "groups",
@@ -98,6 +105,109 @@
         "evidence_status": {
           "type": "string",
           "const": "descriptive_only"
+        },
+        "tier_version": {
+          "type": "string"
+        },
+        "basket_version": {
+          "type": "string"
+        },
+        "resilience_version": {
+          "type": "string"
+        },
+        "tier_benchmark_status": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "insufficient_universe"
+          ]
+        },
+        "tier_benchmark_status_enum": {
+          "$ref": "#/$defs/TierBenchmarkStatusEnum"
+        },
+        "tier_benchmark_warning": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pullback_window": {
+          "type": "object",
+          "required": [
+            "version",
+            "active",
+            "phase",
+            "phase_enum",
+            "as_of",
+            "t_high",
+            "t_low",
+            "spx_drawdown_pct",
+            "spx_rebound_pct",
+            "spx_atr_pct",
+            "sessions_since_high"
+          ],
+          "properties": {
+            "version": {
+              "type": "string"
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "none",
+                "drawdown",
+                "rebound"
+              ]
+            },
+            "phase_enum": {
+              "$ref": "#/$defs/PullbackPhaseEnum"
+            },
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "t_high": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "t_low": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "spx_drawdown_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "spx_rebound_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "spx_atr_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "sessions_since_high": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
         },
         "flows_connected": {
           "type": "boolean"
@@ -183,7 +293,24 @@
                     "quadrant_enum",
                     "as_of",
                     "gap",
-                    "stretch"
+                    "stretch",
+                    "cluster",
+                    "cluster_enum",
+                    "weighting_mode",
+                    "weighting_mode_enum",
+                    "median_1w",
+                    "median_1m",
+                    "median_3m",
+                    "skew_gap_1w",
+                    "skew_gap_1m",
+                    "hype_share_1w",
+                    "is_local_hype",
+                    "spec_spread_1w",
+                    "breadth_ema20_pct",
+                    "breadth_sma50_pct",
+                    "leader_count",
+                    "spec_count",
+                    "flow_coverage"
                   ],
                   "properties": {
                     "symbol": {
@@ -465,6 +592,118 @@
                         }
                       },
                       "additionalProperties": true
+                    },
+                    "cluster": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "ai_infra",
+                        "software_frontier",
+                        "consumer_defense",
+                        "cyclical_bio",
+                        null
+                      ]
+                    },
+                    "cluster_enum": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/ThemeClusterEnum"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "weighting_mode": {
+                      "type": "string",
+                      "enum": [
+                        "etf",
+                        "capped_cw",
+                        "equal_weight_fallback"
+                      ]
+                    },
+                    "weighting_mode_enum": {
+                      "$ref": "#/$defs/SectorWeightingModeEnum"
+                    },
+                    "median_1w": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "median_1m": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "median_3m": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "skew_gap_1w": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "skew_gap_1m": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "hype_share_1w": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "is_local_hype": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "spec_spread_1w": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "breadth_ema20_pct": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "breadth_sma50_pct": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "leader_count": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "spec_count": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "flow_coverage": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "additionalProperties": true
@@ -613,6 +852,43 @@
         }
       ]
     },
+    "PullbackPhaseEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "none",
+            "drawdown",
+            "rebound"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "pullback_phase",
+      "x-enum-entries": [
+        {
+          "code": "none",
+          "label": "未激活"
+        },
+        {
+          "code": "drawdown",
+          "label": "下跌期"
+        },
+        {
+          "code": "rebound",
+          "label": "反弹期"
+        }
+      ]
+    },
     "RrgQuadrantEnum": {
       "type": "object",
       "additionalProperties": false,
@@ -655,6 +931,43 @@
         }
       ]
     },
+    "SectorWeightingModeEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "etf",
+            "capped_cw",
+            "equal_weight_fallback"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "sector_weighting_mode",
+      "x-enum-entries": [
+        {
+          "code": "etf",
+          "label": "直连 ETF"
+        },
+        {
+          "code": "capped_cw",
+          "label": "截尾市值加权"
+        },
+        {
+          "code": "equal_weight_fallback",
+          "label": "等权回退"
+        }
+      ]
+    },
     "StretchNullReasonEnum": {
       "type": "object",
       "additionalProperties": false,
@@ -694,6 +1007,80 @@
         {
           "code": "incomplete_basket_membership",
           "label": "篮子成分未全员上市"
+        }
+      ]
+    },
+    "ThemeClusterEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "ai_infra",
+            "software_frontier",
+            "consumer_defense",
+            "cyclical_bio"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "theme_cluster",
+      "x-enum-entries": [
+        {
+          "code": "ai_infra",
+          "label": "AI底座"
+        },
+        {
+          "code": "software_frontier",
+          "label": "软件前沿"
+        },
+        {
+          "code": "consumer_defense",
+          "label": "消费防御"
+        },
+        {
+          "code": "cyclical_bio",
+          "label": "周期国防"
+        }
+      ]
+    },
+    "TierBenchmarkStatusEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "insufficient_universe"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "tier_benchmark_status",
+      "x-enum-entries": [
+        {
+          "code": "ok",
+          "label": "覆盖达标"
+        },
+        {
+          "code": "insufficient_universe",
+          "label": "覆盖不足"
         }
       ]
     }

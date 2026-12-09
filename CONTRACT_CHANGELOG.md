@@ -124,6 +124,10 @@ for redesign while objective channel & reading facts remain stable:
 | `plumbing_freshness_status` | `ok`, `stale`, `missing` | `snapshot volatility` (`series[].freshness_status_enum`) |
 | `leverage_sign_state` | `tight_stress`, `loose_expansion`, `neutral`, `unknown` | `snapshot volatility` (`leverage_legend.sign_state_enum`) |
 | `stretch_null_reason` | `insufficient_obs`, `stale`, `invalid_price`, `incomplete_basket_membership` | `snapshot sectors` (`stretch.rank_null_reason_enum`) |
+| `theme_cluster` | `ai_infra`, `software_frontier`, `consumer_defense`, `cyclical_bio` | `snapshot sectors` (`groups[].rows[].cluster_enum`) |
+| `sector_weighting_mode` | `etf`, `capped_cw`, `equal_weight_fallback` | `snapshot sectors` (`groups[].rows[].weighting_mode_enum`) |
+| `pullback_phase` | `none`, `drawdown`, `rebound` | `snapshot sectors` (`pullback_window.phase_enum`) |
+| `tier_benchmark_status` | `ok`, `insufficient_universe` | `snapshot sectors` (`tier_benchmark_status_enum`) |
 | `holdings_coverage_status` | `partial_top_holdings`, `full_holdings` | `snapshot holdings` (`etfs[].coverage_status_enum`) |
 | `business_model` | `growth`, `cycle`, `saas_capex`, `new` | `valuation facts` (`suggested_model_enum`, `active_model_enum`), `valuation dossier *` (`business_model_enum`), `momentum scan` (`valuation_brief.business_model_enum`) |
 | `earnings_status` | `clear`, `blackout`, `unknown` | `valuation facts` (`earnings_status_enum`), `momentum scan` (`earnings_status_enum`) |
@@ -167,6 +171,13 @@ for redesign while objective channel & reading facts remain stable:
 - **Additive `filing_since_research` & version-timeline summary fields on `valuation dossier` (`tb.valuation.dossier.{list,get,history,validate}/1`)** (`dossier/1` input schema & `content_sha256` unchanged):
   - `live.freshness.filing_since_research` & `items[].filing_since_research`: true when a `10-Q` / `10-K` / `10-Q/A` / `10-K/A` SEC filing falls in `(research_as_of, as_of]`.
   - `versions[]` on `valuation dossier history`: additive derived version-timeline fields (`method`, `method_enum`, `bear_multiple`, `base_multiple`, `bull_multiple`, `base_driver_label`, `base_driver_value`, `base_declared_target`, `pillar_count`, `trigger_count`) computed directly from immutable stored `dossier/1` rows.
+
+### `tb.sectors/1` (Additive Update · `v3.1-tb-s3`)
+
+- **Additive fields on `snapshot sectors` (`tb.sectors/1`)** (no major bump; fully backward-compatible):
+  - Top-level: `tier_version` (`"tier-v1"`), `basket_version` (`"basket-v2"`), `resilience_version` (`"resilience-v1"`), `tier_benchmark_status`, `tier_benchmark_status_enum`, `tier_benchmark_warning`, and `pullback_window` (`version`, `active`, `phase`, `phase_enum`, `as_of`, `t_high`, `t_low`, `spx_drawdown_pct`, `spx_rebound_pct`, `spx_atr_pct`, `sessions_since_high`; strictly derived from `SPX` daily bars with fail-closed inactive output when `SPX` is absent).
+  - Per-row (`groups[].rows[]`): `cluster`, `cluster_enum` (populated on `themes` rows, `null` on `xl` and `styles`), `weighting_mode`, `weighting_mode_enum` (`etf` / `capped_cw` / `equal_weight_fallback`), `median_1w`, `median_1m`, `median_3m`, `skew_gap_1w`, `skew_gap_1m`, `hype_share_1w`, `is_local_hype`, `spec_spread_1w`, `breadth_ema20_pct`, `breadth_sma50_pct`, `leader_count`, `spec_count`, and `flow_coverage` (`"X/N"` disclosure with `>= 70%` member flow coverage gate on custom baskets).
+  - Added canonical enum registries `theme_cluster`, `sector_weighting_mode`, `pullback_phase`, and `tier_benchmark_status`.
 
 ### `tb.valuation.facts/1` (Additive Update · `v3.2-b1`)
 

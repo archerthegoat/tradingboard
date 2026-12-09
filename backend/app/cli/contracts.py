@@ -502,6 +502,26 @@ ENUM_REGISTRIES: dict[str, dict[str, tuple[str, str]]] = {
         "stable": ("stable", "稳定契约"),
         "experimental": ("experimental", "实验契约"),
     },
+    "theme_cluster": {
+        "ai_infra": ("ai_infra", "AI底座"),
+        "software_frontier": ("software_frontier", "软件前沿"),
+        "consumer_defense": ("consumer_defense", "消费防御"),
+        "cyclical_bio": ("cyclical_bio", "周期国防"),
+    },
+    "sector_weighting_mode": {
+        "etf": ("etf", "直连 ETF"),
+        "capped_cw": ("capped_cw", "截尾市值加权"),
+        "equal_weight_fallback": ("equal_weight_fallback", "等权回退"),
+    },
+    "pullback_phase": {
+        "none": ("none", "未激活"),
+        "drawdown": ("drawdown", "下跌期"),
+        "rebound": ("rebound", "反弹期"),
+    },
+    "tier_benchmark_status": {
+        "ok": ("ok", "覆盖达标"),
+        "insufficient_universe": ("insufficient_universe", "覆盖不足"),
+    },
 }
 
 
@@ -690,6 +710,10 @@ def _enrich_sectors(data: dict[str, Any]) -> dict[str, Any]:
                     **row,
                     "trend_enum": coded("market_trend", row["trend"]),
                     "quadrant_enum": coded("rrg_quadrant", row["quadrant"]),
+                    "cluster_enum": coded("theme_cluster", row.get("cluster")),
+                    "weighting_mode_enum": coded(
+                        "sector_weighting_mode", row.get("weighting_mode")
+                    ),
                     "stretch": enriched_stretch,
                 }
             )
@@ -698,7 +722,23 @@ def _enrich_sectors(data: dict[str, Any]) -> dict[str, Any]:
         {**trail, "quadrant_enum": coded("rrg_quadrant", trail["quadrant"])}
         for trail in data["trails"]
     ]
-    return {**data, "groups": groups, "trails": trails}
+    pw = data.get("pullback_window")
+    if isinstance(pw, dict):
+        enriched_pw: dict[str, Any] | None = {
+            **pw,
+            "phase_enum": coded("pullback_phase", pw.get("phase")),
+        }
+    else:
+        enriched_pw = pw
+    return {
+        **data,
+        "tier_benchmark_status_enum": coded(
+            "tier_benchmark_status", data.get("tier_benchmark_status")
+        ),
+        "pullback_window": enriched_pw,
+        "groups": groups,
+        "trails": trails,
+    }
 
 
 def _enrich_holdings(data: dict[str, Any]) -> dict[str, Any]:

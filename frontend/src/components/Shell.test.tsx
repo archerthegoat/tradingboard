@@ -29,6 +29,10 @@ const sectorsPayload: SectorsScreen = {
   stretch_version: 'stretch-v1',
   stretch_min_obs: 252,
   evidence_status: 'descriptive_only',
+  tier_version: 'tier-v1',
+  basket_version: 'basket-v2',
+  resilience_version: 'resilience-v1',
+  tier_benchmark_status: 'insufficient_universe',
   flows_connected: true,
   summary: [],
   groups: [
@@ -55,6 +59,7 @@ const sectorsPayload: SectorsScreen = {
           quadrant: '领先',
           as_of: '2026-11-06',
           gap: null,
+          weighting_mode: 'etf',
         },
       ],
     },
@@ -239,6 +244,9 @@ const detailPayload: SectorDetail = {
   ratio: [],
   holdings: [],
   holdings_as_of: '2026-11-06',
+  holdings_mode: 'issuer_official',
+  weighting_mode: 'etf',
+  tier_benchmark_status: 'insufficient_universe',
   as_of: '2026-11-06',
 }
 
