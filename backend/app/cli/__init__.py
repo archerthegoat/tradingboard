@@ -13,7 +13,7 @@ from app.cli.envelope import envelope, to_json
 SNAPSHOTS = {
     "market": "最新客观市场态度、风险结论与宏观/风险/利率/商品读数",
     "breadth": "SP500 内部市场广度（≥95%覆盖门禁 + 幸存者偏差声明）、大小盘背离与进攻/防守比",
-    "sectors": "标准 11 + 13 个科技/AI 细分 + 风格的 RS、RRG 与资金流",
+    "sectors": "标准 11 + 17 个核心赛道（含 9 个自建篮子）+ 风格的 RS、RRG 与资金流",
     "volatility": "CBOE 期权 IV 期限曲线、信用/流动性与核心指数 ETF 盘中大单流向代理",
     "holdings": "公开 ETF 成分权重只读快照导出（不含任何个人持仓权重）",
 }

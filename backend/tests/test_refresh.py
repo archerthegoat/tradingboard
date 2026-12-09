@@ -677,21 +677,24 @@ def test_longbridge_scale_break_rejects_overlap_over_8pct_but_allows_real_15pct_
 
 
 def test_daily_refresh_scope_skips_inactive_etf_holdings_and_cash_indexes(conn):
-    """Daily bar & flow scopes cover fixed sectors + active watchlist, not inactive holdings."""
+    """Daily bar scope skips inactive ETF holdings; daily flow scope includes top-10 SSGA tail
+    holdings while still skipping rank > 10 holdings and cash indexes."""
     ensure_fixed(conn, NOW)
     store.upsert_instrument(conn, "STKA", "stock", "STOCK_A")
     store.insert_watchlist(conn, "STKA", "watch", False, NOW.isoformat(timespec="seconds"))
-    # Inactive SPX/ETF holding stock STKB is in etf_holdings & instruments, but NOT in watchlist.
+    # Inactive ETF holdings: STKB is rank #1 in SSGA XLK (top-10 flow tail), STKC is rank #11.
     store.ensure_instrument(conn, "STKB", "stock", "STOCK_B")
-    store.replace_holdings(
-        conn,
-        "XLK",
-        [
-            Holding("STKB", "STOCK_B", 5.0, "2026-11-05"),
-            Holding("STKA", "STOCK_A", 4.0, "2026-11-05"),
+    store.ensure_instrument(conn, "STKC", "stock", "STOCK_C")
+    xlk_holdings = [
+        Holding("STKB", "STOCK_B", 15.0, "2026-11-05"),
+        Holding("STKA", "STOCK_A", 14.0, "2026-11-05"),
+        *[
+            Holding(f"SYN{chr(ord('A') + i)}", f"SYNTH_{i}", 12.0 - i, "2026-11-05")
+            for i in range(8)
         ],
-        NOW.isoformat(timespec="seconds"),
-    )
+        Holding("STKC", "STOCK_C", 1.0, "2026-11-05"),
+    ]
+    store.replace_holdings(conn, "XLK", xlk_holdings, NOW.isoformat(timespec="seconds"))
     conn.commit()
 
     bar_targets = refresh.daily_bar_symbols(conn)
@@ -699,11 +702,14 @@ def test_daily_refresh_scope_skips_inactive_etf_holdings_and_cash_indexes(conn):
     assert "XLK" in bar_targets
     assert "SPX" in bar_targets
     assert "STKB" not in bar_targets
+    assert "STKC" not in bar_targets
 
-    flow_targets = refresh.daily_flow_symbols(conn)
-    assert "XLK" in flow_targets
-    assert "STKA" in flow_targets
-    assert "STKB" not in flow_targets
+    flow_targets, tail_set = refresh.daily_flow_plan(conn)
+    assert flow_targets == refresh.daily_flow_symbols(conn)
+    assert "XLK" in flow_targets and "XLK" not in tail_set
+    assert "STKA" in flow_targets and "STKA" not in tail_set
+    assert "STKB" in flow_targets and "STKB" in tail_set
+    assert "STKC" not in flow_targets
     assert "SPX" not in flow_targets
     assert "NDX" not in flow_targets
     assert "VIX" not in flow_targets
@@ -716,10 +722,12 @@ def test_daily_refresh_scope_skips_inactive_etf_holdings_and_cash_indexes(conn):
         NOW,
         fetch=lambda sym: (touched.append(sym), flow)[1],
         workers=1,
+        non_blocking_symbols=tail_set,
     )
     assert "STKA" in touched
     assert "XLK" in touched
-    assert "STKB" not in touched
+    assert "STKB" in touched
+    assert "STKC" not in touched
     assert "SPX" not in touched
 
 

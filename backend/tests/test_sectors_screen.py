@@ -37,7 +37,7 @@ def test_empty_database_lists_every_etf_without_values(client):
     body = client.get("/api/screens/sectors").json()
     assert [(g["key"], len(g["rows"]), g["computed"]) for g in body["groups"]] == [
         ("xl", 11, 0),
-        ("themes", 13, 0),
+        ("themes", 17, 0),
         ("styles", 7, 0),
     ]
     assert body["trails"] == []
@@ -167,7 +167,9 @@ def test_custom_basket_series_is_stored_on_materialize_not_on_get(client):
         "SELECT source FROM daily_bars WHERE symbol = 'AIDC' ORDER BY date DESC LIMIT 1"
     ).fetchone()[0]
     conn.close()
+    from app.universe import BASKET_MEMBERS
+
     assert [bar.date for bar in bars] == dates(3)
     assert bars[-1].close == pytest.approx((3 + 2 + 3) / 3 * 100)
-    assert set(holdings) == {"CRWV", "NBIS", "ORCL"}
+    assert set(holdings) == set(BASKET_MEMBERS["AIDC"])
     assert source == "basket"

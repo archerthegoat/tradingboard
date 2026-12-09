@@ -166,6 +166,7 @@ ST_ONLY_DEBT_CONCEPTS: tuple[str, ...] = (
 )
 TOTAL_DEBT_FALLBACK_CONCEPTS: tuple[str, ...] = ("DebtAndCapitalLeaseObligations",)
 COVER_PAGE_SHARES_CONCEPT = "EntityCommonStockSharesOutstanding"
+DEI_CONCEPTS: frozenset[str] = frozenset({COVER_PAGE_SHARES_CONCEPT})
 
 CURATED_CONCEPTS: frozenset[str] = frozenset(
     {
@@ -191,6 +192,7 @@ CURATED_CONCEPTS: frozenset[str] = frozenset(
         *LT_DEBT_TOTAL_CONCEPTS,
         *ST_DEBT_CONCEPTS,
         *TOTAL_DEBT_FALLBACK_CONCEPTS,
+        *DEI_CONCEPTS,
     }
 )
 

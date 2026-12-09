@@ -84,7 +84,7 @@ COMMAND_LIST: tuple[CommandContract, ...] = (
         schema_version="tb.sectors/1",
         stability="stable",
         aliases=("sectors", "snapshot sectors"),
-        summary="标准 11 板块、13 科技细分与 7 风格相对强弱、RRG 象限轨迹与伸展分位",
+        summary="标准 11 板块、17 核心赛道与 7 风格相对强弱、RRG 象限轨迹与伸展分位",
         fixture_name="tb.sectors.v1.schema.json",
     ),
     CommandContract(

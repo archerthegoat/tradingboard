@@ -646,8 +646,8 @@
       },
       {
         "key": "themes",
-        "title": "科技与 AI 产业链细分",
-        "computed": 0,
+        "title": "核心赛道",
+        "computed": 2,
         "rows": [
           {
             "symbol": "SMH",
@@ -813,7 +813,7 @@
           },
           {
             "symbol": "SERV",
-            "label": "服务器与配套",
+            "label": "服务器与液冷",
             "rel_1d": null,
             "rel_1w": null,
             "rel_1m": null,
@@ -866,8 +866,8 @@
             "quadrant_enum": null
           },
           {
-            "symbol": "SKYY",
-            "label": "云计算",
+            "symbol": "AIPOWER",
+            "label": "AI 电力与核电",
             "rel_1d": null,
             "rel_1w": null,
             "rel_1m": null,
@@ -904,13 +904,13 @@
               "rv20_rv60_ratio": null,
               "rel63_pct": null,
               "rel63_as_of": null,
-              "rank_null_reason": "insufficient_obs",
-              "is_custom_basket": false,
-              "basket_caveat": null,
+              "rank_null_reason": "incomplete_basket_membership",
+              "is_custom_basket": true,
+              "basket_caveat": "2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）",
               "evidence_status": "descriptive_only",
               "rank_null_reason_enum": {
-                "code": "insufficient_obs",
-                "label": "有效观测不足"
+                "code": "incomplete_basket_membership",
+                "label": "篮子成分未全员上市"
               }
             },
             "trend_enum": {
@@ -1028,7 +1028,7 @@
             "quadrant_enum": null
           },
           {
-            "symbol": "CIBR",
+            "symbol": "CYBERSEC",
             "label": "网络安全",
             "rel_1d": null,
             "rel_1w": null,
@@ -1066,6 +1066,222 @@
               "rv20_rv60_ratio": null,
               "rel63_pct": null,
               "rel63_as_of": null,
+              "rank_null_reason": "incomplete_basket_membership",
+              "is_custom_basket": true,
+              "basket_caveat": "2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）",
+              "evidence_status": "descriptive_only",
+              "rank_null_reason_enum": {
+                "code": "incomplete_basket_membership",
+                "label": "篮子成分未全员上市"
+              }
+            },
+            "trend_enum": {
+              "code": "insufficient_history",
+              "label": "历史不足"
+            },
+            "quadrant_enum": null
+          },
+          {
+            "symbol": "QUANTUM",
+            "label": "量子计算",
+            "rel_1d": null,
+            "rel_1w": null,
+            "rel_1m": null,
+            "rel_3m": null,
+            "rel_6m": null,
+            "trend": "历史不足",
+            "drawdown": null,
+            "rvol_1d": null,
+            "rvol_5d": null,
+            "large_net": null,
+            "large_net_5d": null,
+            "flow_date": null,
+            "quadrant": null,
+            "as_of": null,
+            "gap": "没有日线",
+            "stretch": {
+              "as_of": null,
+              "stale": true,
+              "obs_days": 0,
+              "history_start": null,
+              "rank_basis_start": null,
+              "ext50_pct": null,
+              "ext50_pct_rank": null,
+              "ext50_obs": 0,
+              "ext200_pct": null,
+              "ext200_pct_rank": null,
+              "ext200_obs": 0,
+              "sigma_200d": null,
+              "sigma_200d_pct_rank": null,
+              "sigma_200d_obs": 0,
+              "rv20_pct": null,
+              "rv20_pct_rank": null,
+              "rv20_obs": 0,
+              "rv20_rv60_ratio": null,
+              "rel63_pct": null,
+              "rel63_as_of": null,
+              "rank_null_reason": "incomplete_basket_membership",
+              "is_custom_basket": true,
+              "basket_caveat": "2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）",
+              "evidence_status": "descriptive_only",
+              "rank_null_reason_enum": {
+                "code": "incomplete_basket_membership",
+                "label": "篮子成分未全员上市"
+              }
+            },
+            "trend_enum": {
+              "code": "insufficient_history",
+              "label": "历史不足"
+            },
+            "quadrant_enum": null
+          },
+          {
+            "symbol": "ORBITAL",
+            "label": "商业航天与卫星",
+            "rel_1d": null,
+            "rel_1w": null,
+            "rel_1m": null,
+            "rel_3m": null,
+            "rel_6m": null,
+            "trend": "历史不足",
+            "drawdown": null,
+            "rvol_1d": null,
+            "rvol_5d": null,
+            "large_net": null,
+            "large_net_5d": null,
+            "flow_date": null,
+            "quadrant": null,
+            "as_of": null,
+            "gap": "没有日线",
+            "stretch": {
+              "as_of": null,
+              "stale": true,
+              "obs_days": 0,
+              "history_start": null,
+              "rank_basis_start": null,
+              "ext50_pct": null,
+              "ext50_pct_rank": null,
+              "ext50_obs": 0,
+              "ext200_pct": null,
+              "ext200_pct_rank": null,
+              "ext200_obs": 0,
+              "sigma_200d": null,
+              "sigma_200d_pct_rank": null,
+              "sigma_200d_obs": 0,
+              "rv20_pct": null,
+              "rv20_pct_rank": null,
+              "rv20_obs": 0,
+              "rv20_rv60_ratio": null,
+              "rel63_pct": null,
+              "rel63_as_of": null,
+              "rank_null_reason": "incomplete_basket_membership",
+              "is_custom_basket": true,
+              "basket_caveat": "2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）",
+              "evidence_status": "descriptive_only",
+              "rank_null_reason_enum": {
+                "code": "incomplete_basket_membership",
+                "label": "篮子成分未全员上市"
+              }
+            },
+            "trend_enum": {
+              "code": "insufficient_history",
+              "label": "历史不足"
+            },
+            "quadrant_enum": null
+          },
+          {
+            "symbol": "RETAIL",
+            "label": "核心消费零售",
+            "rel_1d": null,
+            "rel_1w": null,
+            "rel_1m": null,
+            "rel_3m": null,
+            "rel_6m": null,
+            "trend": "历史不足",
+            "drawdown": null,
+            "rvol_1d": null,
+            "rvol_5d": null,
+            "large_net": null,
+            "large_net_5d": null,
+            "flow_date": null,
+            "quadrant": null,
+            "as_of": null,
+            "gap": "没有日线",
+            "stretch": {
+              "as_of": null,
+              "stale": true,
+              "obs_days": 0,
+              "history_start": null,
+              "rank_basis_start": null,
+              "ext50_pct": null,
+              "ext50_pct_rank": null,
+              "ext50_obs": 0,
+              "ext200_pct": null,
+              "ext200_pct_rank": null,
+              "ext200_obs": 0,
+              "sigma_200d": null,
+              "sigma_200d_pct_rank": null,
+              "sigma_200d_obs": 0,
+              "rv20_pct": null,
+              "rv20_pct_rank": null,
+              "rv20_obs": 0,
+              "rv20_rv60_ratio": null,
+              "rel63_pct": null,
+              "rel63_as_of": null,
+              "rank_null_reason": "incomplete_basket_membership",
+              "is_custom_basket": true,
+              "basket_caveat": "2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）",
+              "evidence_status": "descriptive_only",
+              "rank_null_reason_enum": {
+                "code": "incomplete_basket_membership",
+                "label": "篮子成分未全员上市"
+              }
+            },
+            "trend_enum": {
+              "code": "insufficient_history",
+              "label": "历史不足"
+            },
+            "quadrant_enum": null
+          },
+          {
+            "symbol": "XLP",
+            "label": "必选消费",
+            "rel_1d": -0.1801232597322011,
+            "rel_1w": -0.9144214104035875,
+            "rel_1m": -4.087511678604794,
+            "rel_3m": -14.624164333466648,
+            "rel_6m": -39.80771754504493,
+            "trend": "上升",
+            "drawdown": 0.0,
+            "rvol_1d": 1.0,
+            "rvol_5d": 1.0,
+            "large_net": null,
+            "large_net_5d": null,
+            "flow_date": null,
+            "quadrant": "改善",
+            "as_of": "2025-09-17",
+            "gap": null,
+            "stretch": {
+              "as_of": "2025-09-17",
+              "stale": false,
+              "obs_days": 260,
+              "history_start": "2025-01-01",
+              "rank_basis_start": "2025-01-01",
+              "ext50_pct": 2.49,
+              "ext50_pct_rank": null,
+              "ext50_obs": 211,
+              "ext200_pct": 10.94,
+              "ext200_pct_rank": null,
+              "ext200_obs": 61,
+              "sigma_200d": 1.72,
+              "sigma_200d_pct_rank": null,
+              "sigma_200d_obs": 61,
+              "rv20_pct": 0.01,
+              "rv20_pct_rank": null,
+              "rv20_obs": 240,
+              "rv20_rv60_ratio": 0.325,
+              "rel63_pct": -14.62,
+              "rel63_as_of": "2025-09-17",
               "rank_null_reason": "insufficient_obs",
               "is_custom_basket": false,
               "basket_caveat": null,
@@ -1076,14 +1292,17 @@
               }
             },
             "trend_enum": {
-              "code": "insufficient_history",
-              "label": "历史不足"
+              "code": "uptrend",
+              "label": "上升"
             },
-            "quadrant_enum": null
+            "quadrant_enum": {
+              "code": "improving",
+              "label": "改善"
+            }
           },
           {
-            "symbol": "DTCR",
-            "label": "数据中心与数字基础设施",
+            "symbol": "XLV",
+            "label": "医疗",
             "rel_1d": null,
             "rel_1w": null,
             "rel_1m": null,
@@ -1136,8 +1355,65 @@
             "quadrant_enum": null
           },
           {
-            "symbol": "GRID",
-            "label": "电网与电力设备",
+            "symbol": "XLU",
+            "label": "公用事业",
+            "rel_1d": -0.17494547532685978,
+            "rel_1w": -0.8883203638560211,
+            "rel_1m": -3.974211781330017,
+            "rel_3m": -14.252533783783772,
+            "rel_6m": -38.95120279871604,
+            "trend": "上升",
+            "drawdown": 0.0,
+            "rvol_1d": 1.0,
+            "rvol_5d": 1.0,
+            "large_net": null,
+            "large_net_5d": null,
+            "flow_date": null,
+            "quadrant": "改善",
+            "as_of": "2025-09-17",
+            "gap": null,
+            "stretch": {
+              "as_of": "2025-09-17",
+              "stale": false,
+              "obs_days": 260,
+              "history_start": "2025-01-01",
+              "rank_basis_start": "2025-01-01",
+              "ext50_pct": 2.62,
+              "ext50_pct_rank": null,
+              "ext50_obs": 211,
+              "ext200_pct": 11.58,
+              "ext200_pct_rank": null,
+              "ext200_obs": 61,
+              "sigma_200d": 1.72,
+              "sigma_200d_pct_rank": null,
+              "sigma_200d_obs": 61,
+              "rv20_pct": 0.01,
+              "rv20_pct_rank": null,
+              "rv20_obs": 240,
+              "rv20_rv60_ratio": 0.324,
+              "rel63_pct": -14.25,
+              "rel63_as_of": "2025-09-17",
+              "rank_null_reason": "insufficient_obs",
+              "is_custom_basket": false,
+              "basket_caveat": null,
+              "evidence_status": "descriptive_only",
+              "rank_null_reason_enum": {
+                "code": "insufficient_obs",
+                "label": "有效观测不足"
+              }
+            },
+            "trend_enum": {
+              "code": "uptrend",
+              "label": "上升"
+            },
+            "quadrant_enum": {
+              "code": "improving",
+              "label": "改善"
+            }
+          },
+          {
+            "symbol": "XBI",
+            "label": "生物科技",
             "rel_1d": null,
             "rel_1w": null,
             "rel_1m": null,
@@ -1192,60 +1468,6 @@
           {
             "symbol": "ITA",
             "label": "航空国防",
-            "rel_1d": null,
-            "rel_1w": null,
-            "rel_1m": null,
-            "rel_3m": null,
-            "rel_6m": null,
-            "trend": "历史不足",
-            "drawdown": null,
-            "rvol_1d": null,
-            "rvol_5d": null,
-            "large_net": null,
-            "large_net_5d": null,
-            "flow_date": null,
-            "quadrant": null,
-            "as_of": null,
-            "gap": "没有日线",
-            "stretch": {
-              "as_of": null,
-              "stale": true,
-              "obs_days": 0,
-              "history_start": null,
-              "rank_basis_start": null,
-              "ext50_pct": null,
-              "ext50_pct_rank": null,
-              "ext50_obs": 0,
-              "ext200_pct": null,
-              "ext200_pct_rank": null,
-              "ext200_obs": 0,
-              "sigma_200d": null,
-              "sigma_200d_pct_rank": null,
-              "sigma_200d_obs": 0,
-              "rv20_pct": null,
-              "rv20_pct_rank": null,
-              "rv20_obs": 0,
-              "rv20_rv60_ratio": null,
-              "rel63_pct": null,
-              "rel63_as_of": null,
-              "rank_null_reason": "insufficient_obs",
-              "is_custom_basket": false,
-              "basket_caveat": null,
-              "evidence_status": "descriptive_only",
-              "rank_null_reason_enum": {
-                "code": "insufficient_obs",
-                "label": "有效观测不足"
-              }
-            },
-            "trend_enum": {
-              "code": "insufficient_history",
-              "label": "历史不足"
-            },
-            "quadrant_enum": null
-          },
-          {
-            "symbol": "XBI",
-            "label": "生物科技",
             "rel_1d": null,
             "rel_1w": null,
             "rel_1m": null,
@@ -1974,6 +2196,112 @@
         "symbol": "XLU",
         "label": "公用事业",
         "group": "xl",
+        "period": "week",
+        "quadrant": "改善",
+        "points": [
+          {
+            "date": "2025-07-28",
+            "ratio": 86.45254862547353,
+            "momentum": 100.41939860179893
+          },
+          {
+            "date": "2025-08-04",
+            "ratio": 86.8123672167755,
+            "momentum": 100.41620356718548
+          },
+          {
+            "date": "2025-08-11",
+            "ratio": 87.16915717255951,
+            "momentum": 100.41098977855665
+          },
+          {
+            "date": "2025-08-18",
+            "ratio": 87.52143779997444,
+            "momentum": 100.40413448843788
+          },
+          {
+            "date": "2025-08-25",
+            "ratio": 87.8679909041217,
+            "momentum": 100.39596367799544
+          },
+          {
+            "date": "2025-09-01",
+            "ratio": 88.20782772509887,
+            "momentum": 100.3867583832069
+          },
+          {
+            "date": "2025-09-08",
+            "ratio": 88.54015968337853,
+            "momentum": 100.37676016613331
+          },
+          {
+            "date": "2025-09-15",
+            "ratio": 88.9335027715526,
+            "momentum": 100.44425387257112
+          }
+        ],
+        "quadrant_enum": {
+          "code": "improving",
+          "label": "改善"
+        }
+      },
+      {
+        "symbol": "XLP",
+        "label": "必选消费",
+        "group": "themes",
+        "period": "week",
+        "quadrant": "改善",
+        "points": [
+          {
+            "date": "2025-07-28",
+            "ratio": 86.17674373184656,
+            "momentum": 100.42150381322925
+          },
+          {
+            "date": "2025-08-04",
+            "ratio": 86.53754308320767,
+            "momentum": 100.41867368820967
+          },
+          {
+            "date": "2025-08-11",
+            "ratio": 86.89561597273318,
+            "momentum": 100.41377750831361
+          },
+          {
+            "date": "2025-08-18",
+            "ratio": 87.24945143624467,
+            "momentum": 100.40719598975225
+          },
+          {
+            "date": "2025-08-25",
+            "ratio": 87.59780229382844,
+            "momentum": 100.3992585074742
+          },
+          {
+            "date": "2025-09-01",
+            "ratio": 87.93965219835876,
+            "momentum": 100.39024940760916
+          },
+          {
+            "date": "2025-09-08",
+            "ratio": 88.27418647405213,
+            "momentum": 100.38041346233526
+          },
+          {
+            "date": "2025-09-15",
+            "ratio": 88.67154719533609,
+            "momentum": 100.45014373641467
+          }
+        ],
+        "quadrant_enum": {
+          "code": "improving",
+          "label": "改善"
+        }
+      },
+      {
+        "symbol": "XLU",
+        "label": "公用事业",
+        "group": "themes",
         "period": "week",
         "quadrant": "改善",
         "points": [
@@ -2907,6 +3235,232 @@
         }
       },
       {
+        "symbol": "XLP",
+        "label": "必选消费",
+        "group": "themes",
+        "period": "day",
+        "quadrant": "改善",
+        "points": [
+          {
+            "date": "2025-08-29",
+            "ratio": 98.69186360568598,
+            "momentum": 100.00538908903529
+          },
+          {
+            "date": "2025-08-30",
+            "ratio": 98.69714703146538,
+            "momentum": 100.00535345628947
+          },
+          {
+            "date": "2025-08-31",
+            "ratio": 98.70239590124082,
+            "momentum": 100.00531815754894
+          },
+          {
+            "date": "2025-09-01",
+            "ratio": 98.70761053508411,
+            "momentum": 100.00528318871662
+          },
+          {
+            "date": "2025-09-02",
+            "ratio": 98.71279124918951,
+            "momentum": 100.00524854575784
+          },
+          {
+            "date": "2025-09-03",
+            "ratio": 98.71793835593196,
+            "momentum": 100.00521422469907
+          },
+          {
+            "date": "2025-09-04",
+            "ratio": 98.72305216392448,
+            "momentum": 100.00518022162707
+          },
+          {
+            "date": "2025-09-05",
+            "ratio": 98.72813297807419,
+            "momentum": 100.00514653268749
+          },
+          {
+            "date": "2025-09-06",
+            "ratio": 98.73318109963763,
+            "momentum": 100.00511315408403
+          },
+          {
+            "date": "2025-09-07",
+            "ratio": 98.73819682627501,
+            "momentum": 100.00508008207728
+          },
+          {
+            "date": "2025-09-08",
+            "ratio": 98.7431804521034,
+            "momentum": 100.0050473129838
+          },
+          {
+            "date": "2025-09-09",
+            "ratio": 98.74813226774907,
+            "momentum": 100.00501484317499
+          },
+          {
+            "date": "2025-09-10",
+            "ratio": 98.75305256039893,
+            "momentum": 100.00498266907623
+          },
+          {
+            "date": "2025-09-11",
+            "ratio": 98.7579416138509,
+            "momentum": 100.00495078716578
+          },
+          {
+            "date": "2025-09-12",
+            "ratio": 98.76279970856368,
+            "momentum": 100.00491919397405
+          },
+          {
+            "date": "2025-09-13",
+            "ratio": 98.76762712170539,
+            "momentum": 100.00488788608257
+          },
+          {
+            "date": "2025-09-14",
+            "ratio": 98.77242412720145,
+            "momentum": 100.00485686012294
+          },
+          {
+            "date": "2025-09-15",
+            "ratio": 98.7771909957817,
+            "momentum": 100.00482611277629
+          },
+          {
+            "date": "2025-09-16",
+            "ratio": 98.78192799502652,
+            "momentum": 100.004795640772
+          },
+          {
+            "date": "2025-09-17",
+            "ratio": 98.78663538941238,
+            "momentum": 100.00476544088721
+          }
+        ],
+        "quadrant_enum": {
+          "code": "improving",
+          "label": "改善"
+        }
+      },
+      {
+        "symbol": "XLU",
+        "label": "公用事业",
+        "group": "themes",
+        "period": "day",
+        "quadrant": "改善",
+        "points": [
+          {
+            "date": "2025-08-29",
+            "ratio": 98.72734499707695,
+            "momentum": 100.00531264287574
+          },
+          {
+            "date": "2025-08-30",
+            "ratio": 98.73255509354777,
+            "momentum": 100.00527725775565
+          },
+          {
+            "date": "2025-08-31",
+            "ratio": 98.73773085700537,
+            "momentum": 100.00524220552451
+          },
+          {
+            "date": "2025-09-01",
+            "ratio": 98.7428726066578,
+            "momentum": 100.005207482092
+          },
+          {
+            "date": "2025-09-02",
+            "ratio": 98.74798065783934,
+            "momentum": 100.00517308343042
+          },
+          {
+            "date": "2025-09-03",
+            "ratio": 98.75305532206862,
+            "momentum": 100.00513900557306
+          },
+          {
+            "date": "2025-09-04",
+            "ratio": 98.75809690710601,
+            "momentum": 100.00510524461339
+          },
+          {
+            "date": "2025-09-05",
+            "ratio": 98.76310571700962,
+            "momentum": 100.00507179670375
+          },
+          {
+            "date": "2025-09-06",
+            "ratio": 98.76808205219068,
+            "momentum": 100.00503865805447
+          },
+          {
+            "date": "2025-09-07",
+            "ratio": 98.77302620946763,
+            "momentum": 100.00500582493272
+          },
+          {
+            "date": "2025-09-08",
+            "ratio": 98.77793848211947,
+            "momentum": 100.00497329366158
+          },
+          {
+            "date": "2025-09-09",
+            "ratio": 98.78281915993796,
+            "momentum": 100.00494106061888
+          },
+          {
+            "date": "2025-09-10",
+            "ratio": 98.78766852927907,
+            "momentum": 100.00490912223638
+          },
+          {
+            "date": "2025-09-11",
+            "ratio": 98.7924868731135,
+            "momentum": 100.00487747499882
+          },
+          {
+            "date": "2025-09-12",
+            "ratio": 98.79727447107621,
+            "momentum": 100.00484611544283
+          },
+          {
+            "date": "2025-09-13",
+            "ratio": 98.80203159951509,
+            "momentum": 100.00481504015606
+          },
+          {
+            "date": "2025-09-14",
+            "ratio": 98.80675853153897,
+            "momentum": 100.00478424577648
+          },
+          {
+            "date": "2025-09-15",
+            "ratio": 98.81145553706457,
+            "momentum": 100.00475372899122
+          },
+          {
+            "date": "2025-09-16",
+            "ratio": 98.81612288286273,
+            "momentum": 100.00472348653584
+          },
+          {
+            "date": "2025-09-17",
+            "ratio": 98.82076083260382,
+            "momentum": 100.00469351519345
+          }
+        ],
+        "quadrant_enum": {
+          "code": "improving",
+          "label": "改善"
+        }
+      },
+      {
         "symbol": "QQQ",
         "label": "纳斯达克100 ETF",
         "group": "styles",
@@ -3587,6 +4141,6 @@
     ]
   },
   "warnings": [
-    "没有日线：XLC、XLF、XLV、XLI、XLB、XLRE、SMH、MEM、OPTX、SERV、SKYY、AIDC、IGV、CIBR、DTCR、GRID、ITA、XBI、KRE、DJI"
+    "没有日线：XLC、XLF、XLV、XLI、XLB、XLRE、SMH、MEM、OPTX、SERV、AIPOWER、AIDC、IGV、CYBERSEC、QUANTUM、ORBITAL、RETAIL、XLV、XBI、ITA、KRE、DJI"
   ]
 }

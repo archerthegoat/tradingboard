@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:tradingboard:cli:tb.sectors:v1",
   "title": "TradingBoard CLI: snapshot sectors (tb.sectors/1)",
-  "description": "标准 11 板块、13 科技细分与 7 风格相对强弱、RRG 象限轨迹与伸展分位",
+  "description": "标准 11 板块、17 核心赛道与 7 风格相对强弱、RRG 象限轨迹与伸展分位",
   "x-schema-version": "tb.sectors/1",
   "x-envelope-version": "1.0",
   "x-stability": "stable",

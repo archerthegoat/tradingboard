@@ -298,7 +298,8 @@ def evaluate_freshness(
     if include_spx:
         active_spx = _active_spx_universe()
         stored_stock_rows = conn.execute(
-            "SELECT DISTINCT symbol FROM daily_bars WHERE source != 'basket'"
+            "SELECT DISTINCT symbol FROM daily_bars "
+            "WHERE source NOT IN ('basket', 'basket-v2:capped_cw')"
         ).fetchall()
         seen_bars = set(bar_symbols)
         for row in stored_stock_rows:

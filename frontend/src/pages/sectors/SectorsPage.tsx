@@ -99,16 +99,22 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const data = query.data
   const sort: SortKey = data && !data.flows_connected && parsedSort === 'large_net' ? 'rel_1w' : parsedSort
 
-  // Symbol takes precedence over group: deep-linking `/sectors?group=xl&symbol=SMH` resolves `themes` immediately.
+  // Prefer the requested group when a symbol appears in multiple tabs (e.g. XLP/XLV/XLU in both
+  // `xl` and `themes`); otherwise fall back to the symbol's owning group for deep-links like
+  // `/sectors?group=xl&symbol=SMH`.
   const symbolOwnerGroup = useMemo(() => {
     if (!data || !parsedSymbol) return null
+    const requested = data.groups.find((g) => g.key === group)
+    if (requested && requested.rows.some((r) => r.symbol.toUpperCase() === parsedSymbol)) {
+      return requested.key as GroupKey
+    }
     for (const g of data.groups) {
       if (g.rows.some((r) => r.symbol.toUpperCase() === parsedSymbol)) {
         return g.key as GroupKey
       }
     }
     return null
-  }, [data, parsedSymbol])
+  }, [data, group, parsedSymbol])
 
   const selected: string | null = data ? (symbolOwnerGroup ? parsedSymbol : null) : parsedSymbol
   const effectiveGroup: GroupKey = symbolOwnerGroup ?? group

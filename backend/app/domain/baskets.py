@@ -38,7 +38,10 @@ import math
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 
+from app.domain import edgar_facts as ef
+from app.domain import share_basis as sb
 from app.domain.bars import Bar, ema
 
 BASKET_VERSION = "basket-v2"
@@ -47,6 +50,17 @@ MIN_CAP = 0.20
 CAP_NUMERATOR = 2.0
 DEFAULT_MIN_MCAP_COVERAGE_RATIO = 0.70
 DEFAULT_MIN_WEIGHTED_MEMBERS = 2
+DEFAULT_MAX_SHARE_STALE_DAYS = 210
+PIT_MCAP_SHARE_CONCEPTS: frozenset[str] = frozenset(
+    {
+        ef.COVER_PAGE_SHARES_CONCEPT,
+        *ef.DILUTED_SHARES_CONCEPTS,
+        *ef.DILUTED_EPS_CONCEPTS,
+    }
+)
+_DILUTED_CONCEPT_RANK: dict[str, int] = {
+    name: idx for idx, name in enumerate(ef.DILUTED_SHARES_CONCEPTS)
+}
 HYPE_SPEC_COUNT_SHARE_MAX = 0.30
 HYPE_GAIN_SHARE_MIN = 0.50
 HYPE_MIN_MEMBERS = 5
@@ -190,6 +204,313 @@ def _median_exact(values: Sequence[float]) -> float | None:
         return ordered[mid]
     else:
         return 0.5 * (ordered[mid - 1] + ordered[mid])
+
+
+def _parse_iso_day(raw: str) -> date | None:
+    if not raw or len(raw) < 10:
+        return None
+    else:
+        pass
+    try:
+        return date.fromisoformat(raw[:10])
+    except ValueError:
+        return None
+
+
+def _unexplained_step_cutoff(
+    dil_checkpoints: Sequence[tuple[str, date, int, int, str, float]],
+    split_events: Sequence[sb.SplitBasisEvent],
+) -> tuple[date | None, str | None]:
+    """Detect unexplained consecutive-quarter classic split jumps on split-aligned diluted shares.
+
+    Returns `(cutoff_end_dt, cutoff_filed_iso)` matching `domain/screener.py` +
+    `share_basis.find_unexplained_step_jump_cutoff` so un-restated step jumps cut off older
+    diluted quarters and pre-jump cover-page rows filed on/before `cutoff_filed_iso`.
+    """
+    best_q_by_end: dict[date, tuple[int, str, str, float]] = {}
+    for filed_iso, end_dt, is_q, neg_rank, accn, val in dil_checkpoints:
+        if is_q != 1:
+            continue
+        else:
+            pass
+        cand = (neg_rank, filed_iso, accn, val)
+        prev = best_q_by_end.get(end_dt)
+        if prev is None or cand[:3] >= prev[:3]:
+            best_q_by_end[end_dt] = cand
+        else:
+            pass
+    if len(best_q_by_end) < 2:
+        return None, None
+    else:
+        pass
+    rows: list[dict[str, object]] = []
+    for end_dt in sorted(best_q_by_end):
+        _, filed_iso, _, val = best_q_by_end[end_dt]
+        rows.append(
+            {
+                "date": end_dt.isoformat(),
+                "weightedAverageShsOutDil": val,
+                "sharesBasisFactor": sb.factor_for_filing(filed_iso, split_events),
+            }
+        )
+    cutoff_str, _ = sb.find_unexplained_step_jump_cutoff(rows)
+    if cutoff_str is None:
+        return None, None
+    else:
+        cutoff_dt = _parse_iso_day(cutoff_str)
+        cutoff_entry = best_q_by_end.get(cutoff_dt) if cutoff_dt is not None else None
+        cutoff_filed = cutoff_entry[1] if cutoff_entry is not None else None
+        return cutoff_dt, cutoff_filed
+
+
+def daily_pit_mcap_series(
+    bars: Sequence[Bar],
+    facts: Sequence[ef.FinancialFact],
+    basis: sb.ShareBasisReport | None = None,
+    *,
+    as_of: str | None = None,
+    max_stale_days: int = DEFAULT_MAX_SHARE_STALE_DAYS,
+) -> dict[str, float]:
+    """Compute O(N + F) daily point-in-time market caps (`close * split_aligned_shares`).
+
+    Invariants:
+    - Strictly pure Python (zero I/O, zero pandas/numpy).
+    - Zero lookahead: on bar date `d`, only SEC `10-K/10-Q` share facts with `filed <= d` and
+      `end_date <= filed` are visible. Point-in-time conflict gating uses strictly `filed <= as_of`
+      facts so post-`as_of` restatement conflicts never mutate historical `as_of` slices, while
+      retroactive split-ratio events (`split_events`) align historical shares to split-adjusted
+      daily closes (`P_adj * (S_old * k) == P_raw * S_old`).
+    - Prefers single-class cover-page `EntityCommonStockSharesOutstanding` ONLY when it is at
+      least as fresh as consolidated diluted shares (`cover_end >= diluted_end`, matching
+      `screener.py`, `constituent_tier.py`, and `sector_fundamentals.py`); drops multi-class
+      `(end_date, accn)` buckets fail-closed and falls back to consolidated diluted shares.
+    - Blocks conflict-covered filings, returns empty when point-in-time `status == "conflict"`,
+      and applies `share_basis.find_unexplained_step_jump_cutoff` to reject pre-jump observations.
+    - Enforces `(d - end_date).days <= max_stale_days` (default 210 calendar days).
+    """
+    if max_stale_days < 1:
+        raise ValueError("max_stale_days must be >= 1")
+    else:
+        pass
+    if not bars or not facts:
+        return {}
+    else:
+        pass
+
+    ordered_bars = _slice_bars_le(bars, as_of)
+    if not ordered_bars:
+        return {}
+    else:
+        pass
+
+    latest_bar_day = ordered_bars[-1].date[:10]
+    cutoff_day = as_of[:10] if as_of is not None else latest_bar_day
+
+    if basis is None:
+        pit_facts = [
+            f for f in facts if f.filed and len(f.filed) >= 10 and f.filed[:10] <= cutoff_day
+        ]
+        pit_basis = sb.infer_share_basis(pit_facts, latest_bar_date=latest_bar_day)
+        if as_of is not None:
+            full_basis = sb.infer_share_basis(facts, latest_bar_date=latest_bar_day)
+            split_events = full_basis.events
+        else:
+            split_events = pit_basis.events
+    else:
+        pit_basis = basis
+        split_events = basis.events
+
+    if pit_basis.status == "conflict":
+        return {}
+    else:
+        pass
+
+    # Stream A: cover-page instant share counts grouped by `(end_date, accn)` so multi-class
+    # filings with >1 distinct value on one cover page fail closed (`val = None`).
+    cover_raw_buckets: dict[tuple[date, str], list[tuple[str, float]]] = {}
+    # Stream B: consolidated quarterly/annual diluted weighted-average share checkpoints.
+    # Tuple: `(filed_iso, end_dt, is_quarterly, neg_rank, accn, value)`
+    dil_checkpoints: list[tuple[str, date, int, int, str, float]] = []
+
+    for fact in facts:
+        if fact.form not in ef.SEC_FORMS or fact.unit != "shares":
+            continue
+        else:
+            pass
+        if not fact.filed or len(fact.filed) < 10 or not fact.accn:
+            continue
+        else:
+            pass
+        filed_iso = fact.filed[:10]
+        if filed_iso > cutoff_day:
+            continue
+        else:
+            pass
+        filed_dt = _parse_iso_day(filed_iso)
+        end_dt = _parse_iso_day(fact.end_date)
+        if filed_dt is None or end_dt is None or end_dt > filed_dt:
+            continue
+        else:
+            pass
+        if sb.is_filing_blocked_by_conflict(filed_iso, pit_basis):
+            continue
+        else:
+            pass
+
+        if fact.concept == ef.COVER_PAGE_SHARES_CONCEPT:
+            if not math.isfinite(fact.value):
+                continue
+            else:
+                pass
+            cover_raw_buckets.setdefault((end_dt, fact.accn), []).append((filed_iso, fact.value))
+        elif fact.concept in _DILUTED_CONCEPT_RANK:
+            pos_val = _finite_pos(fact.value)
+            start_dt = _parse_iso_day(fact.start_date)
+            if pos_val is None or start_dt is None or start_dt > end_dt:
+                continue
+            else:
+                pass
+            dur_days = (end_dt - start_dt).days + 1
+            if 70 <= dur_days <= 110:
+                is_q = 1
+            elif 340 <= dur_days <= 385:
+                is_q = 0
+            else:
+                continue
+            dil_checkpoints.append(
+                (
+                    filed_iso,
+                    end_dt,
+                    is_q,
+                    -_DILUTED_CONCEPT_RANK[fact.concept],
+                    fact.accn,
+                    pos_val,
+                )
+            )
+        else:
+            pass
+
+    jump_cutoff_dt, jump_cutoff_filed = _unexplained_step_cutoff(dil_checkpoints, split_events)
+
+    # Build sorted cover-page checkpoints: `(filed_iso, end_dt, accn, unique_pos_val_or_None)`.
+    cover_checkpoints: list[tuple[str, date, str, float | None]] = []
+    for (end_dt, accn), entries in cover_raw_buckets.items():
+        filed_iso = max(f for f, _ in entries)
+        if (jump_cutoff_dt is not None and end_dt <= jump_cutoff_dt) or (
+            jump_cutoff_filed is not None and filed_iso <= jump_cutoff_filed
+        ):
+            continue
+        else:
+            pass
+        distinct_vals = {v for _, v in entries}
+        if len(distinct_vals) == 1:
+            only_val = next(iter(distinct_vals))
+            if only_val > 0.0:
+                cover_checkpoints.append((filed_iso, end_dt, accn, only_val))
+            else:
+                cover_checkpoints.append((filed_iso, end_dt, accn, None))
+        else:
+            cover_checkpoints.append((filed_iso, end_dt, accn, None))
+
+    if jump_cutoff_dt is not None:
+        dil_checkpoints = [cp for cp in dil_checkpoints if cp[1] > jump_cutoff_dt]
+    else:
+        pass
+
+    cover_checkpoints.sort(key=lambda item: (item[0], item[1], item[2]))
+    dil_checkpoints.sort(key=lambda item: (item[0], item[1], item[2], item[3], item[4]))
+
+    cover_idx = 0
+    cover_len = len(cover_checkpoints)
+    best_cover_key: tuple[date, str, str] | None = None
+    best_cover_val: float | None = None
+
+    dil_idx = 0
+    dil_len = len(dil_checkpoints)
+    best_dil_key: tuple[date, int, int, str, str] | None = None
+    best_dil_val: float | None = None
+    best_dil_filed: str | None = None
+    best_dil_end: date | None = None
+
+    factor_cache: dict[str, float] = {}
+    out: dict[str, float] = {}
+
+    for bar in ordered_bars:
+        day_iso = bar.date[:10]
+        day_dt = _parse_iso_day(day_iso)
+        close = _finite_pos(bar.close)
+        if day_dt is None or close is None:
+            continue
+        else:
+            pass
+
+        while cover_idx < cover_len and cover_checkpoints[cover_idx][0] <= day_iso:
+            c_filed, c_end, c_accn, c_val = cover_checkpoints[cover_idx]
+            cand_key = (c_end, c_filed, c_accn)
+            if best_cover_key is None or cand_key >= best_cover_key:
+                best_cover_key = cand_key
+                best_cover_val = c_val
+            else:
+                pass
+            cover_idx += 1
+
+        while dil_idx < dil_len and dil_checkpoints[dil_idx][0] <= day_iso:
+            d_filed, d_end, d_is_q, d_neg_rank, d_accn, d_val = dil_checkpoints[dil_idx]
+            cand_dil_key = (d_end, d_is_q, d_neg_rank, d_filed, d_accn)
+            if best_dil_key is None or cand_dil_key >= best_dil_key:
+                best_dil_key = cand_dil_key
+                best_dil_val = d_val
+                best_dil_filed = d_filed
+                best_dil_end = d_end
+            else:
+                pass
+            dil_idx += 1
+
+        cover_fresh = (
+            best_cover_key is not None
+            and best_cover_val is not None
+            and (day_dt - best_cover_key[0]).days <= max_stale_days
+        )
+        dil_fresh = (
+            best_dil_end is not None
+            and best_dil_val is not None
+            and best_dil_filed is not None
+            and (day_dt - best_dil_end).days <= max_stale_days
+        )
+
+        chosen_val: float | None = None
+        chosen_filed: str | None = None
+        if cover_fresh and (
+            not dil_fresh
+            or (
+                best_cover_key is not None
+                and best_dil_end is not None
+                and best_cover_key[0] >= best_dil_end
+            )
+        ):
+            chosen_val = best_cover_val
+            chosen_filed = best_cover_key[1] if best_cover_key is not None else None
+        elif dil_fresh:
+            chosen_val = best_dil_val
+            chosen_filed = best_dil_filed
+        else:
+            pass
+
+        if chosen_val is not None and chosen_filed is not None:
+            if chosen_filed in factor_cache:
+                factor = factor_cache[chosen_filed]
+            else:
+                factor = sb.factor_for_filing(chosen_filed, split_events)
+                factor_cache[chosen_filed] = factor
+            mcap = close * chosen_val * factor
+            if math.isfinite(mcap) and mcap > 0.0:
+                out[day_iso] = mcap
+            else:
+                pass
+        else:
+            pass
+
+    return out
 
 
 def capped_weights(

@@ -6,6 +6,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -53,7 +54,13 @@ from app.domain.bars import NEW_YORK, Bar, is_session_complete
 from app.domain.calendar import expected_obs_date
 from app.domain.momentum import build_universe
 from app.screens import memo
-from app.universe import BASKET_MEMBERS, CORE_INDEX_FLOW_ETFS, NON_STOCK_UNIVERSE, SECTOR_ETFS
+from app.universe import (
+    BASKET_MEMBERS,
+    CORE_INDEX_FLOW_ETFS,
+    INDUSTRY_PROXY_MEMBERS,
+    NON_STOCK_UNIVERSE,
+    SECTOR_ETFS,
+)
 
 RETRY_DELAY = 2.0
 HISTORY_START = "2010-01-01"
@@ -84,6 +91,8 @@ WEEKLY_HOLDINGS_MAX_AGE = timedelta(days=5)
 FLOW_WORKERS = 2
 FLOW_RETRY_DELAY = 3.0
 FLOW_MAX_RETRIES = 2
+DAILY_FLOW_MAX = 250
+SSGA_FLOW_TOP_N = 10
 DAILY_WORKERS = 1
 SPX_MIN_STORED_BARS = 260
 SPX_BACKFILL_CALENDAR_DAYS = 450
@@ -1857,25 +1866,97 @@ def daily_bar_symbols(conn: sqlite3.Connection) -> list[str]:
     return tracked_symbols(conn)
 
 
-def daily_flow_symbols(conn: sqlite3.Connection) -> list[str]:
-    """Daily Longbridge flow scope: core index ETFs + fixed sector ETFs + active US watchlist."""
+def _eligible_flow_symbol(raw: str) -> str | None:
+    """Normalize a US flow symbol (`BRK.B` -> `BRK-B`) or return None when non-US/excluded."""
+    cleaned = raw.strip().upper()
+    if (
+        not cleaned
+        or cleaned in holdings_free._SKIP_TICKERS
+        or cleaned in BASKET_MEMBERS
+        or cleaned in longbridge.INDEX_SYMBOL
+        or cleaned in longbridge.NO_DAILY
+        or not longbridge.US_SYMBOL.match(cleaned)
+    ):
+        return None
+    else:
+        pass
+    canon = cleaned.replace(".", "-")
+    if (
+        canon in holdings_free._SKIP_TICKERS
+        or canon in BASKET_MEMBERS
+        or canon in longbridge.INDEX_SYMBOL
+        or canon in longbridge.NO_DAILY
+    ):
+        return None
+    else:
+        return canon
+
+
+def daily_flow_plan(
+    conn: sqlite3.Connection,
+    *,
+    max_symbols: int = DAILY_FLOW_MAX,
+    ssga_top_n: int = SSGA_FLOW_TOP_N,
+) -> tuple[list[str], frozenset[str]]:
+    """Tiered daily Longbridge flow plan returning `(ordered_symbols, non_blocking_tail_set)`.
+
+    Priority order:
+    - Core tier (blocking, never truncated): `CORE_INDEX_FLOW_ETFS`, `SECTOR_ETFS`, active
+      watchlist (`stock`/`etf`).
+    - Tail tier (best-effort `non_blocking=True` on non-auth failures, capped at `max_symbols`):
+      custom basket members (`BASKET_MEMBERS`), industry proxy members (`INDUSTRY_PROXY_MEMBERS`),
+      and top-`ssga_top_n` US holdings per `holdings_free.SSGA_ETFS`.
+    """
     ordered: list[str] = []
     seen: set[str] = set()
     active = [
         row["symbol"] for row in store.watchlist_rows(conn) if row["kind"] in {"stock", "etf"}
     ]
-    for symbol in [*CORE_INDEX_FLOW_ETFS, *SECTOR_ETFS, *active]:
-        if (
-            symbol not in seen
-            and symbol not in BASKET_MEMBERS
-            and symbol not in longbridge.INDEX_SYMBOL
-            and symbol not in longbridge.NO_DAILY
-            and longbridge.US_SYMBOL.match(symbol)
-        ):
-            seen.add(symbol)
-            ordered.append(symbol)
+    for raw in [*CORE_INDEX_FLOW_ETFS, *SECTOR_ETFS, *active]:
+        canon = _eligible_flow_symbol(raw)
+        if canon is not None and canon not in seen:
+            seen.add(canon)
+            ordered.append(canon)
         else:
             pass
+
+    tail_candidates: list[str] = []
+    for members in BASKET_MEMBERS.values():
+        tail_candidates.extend(members)
+    for members in INDUSTRY_PROXY_MEMBERS.values():
+        tail_candidates.extend(members)
+    if ssga_top_n > 0:
+        for etf in holdings_free.SSGA_ETFS:
+            for row in store.get_holdings(conn, etf)[:ssga_top_n]:
+                tail_candidates.append(str(row["asset"]))
+    else:
+        pass
+
+    tail_set: set[str] = set()
+    cap = max(len(ordered), max_symbols)
+    for raw in tail_candidates:
+        if len(ordered) >= cap:
+            break
+        else:
+            pass
+        canon = _eligible_flow_symbol(raw)
+        if canon is not None and canon not in seen:
+            seen.add(canon)
+            ordered.append(canon)
+            tail_set.add(canon)
+        else:
+            pass
+    return ordered, frozenset(tail_set)
+
+
+def daily_flow_symbols(
+    conn: sqlite3.Connection,
+    *,
+    max_symbols: int = DAILY_FLOW_MAX,
+    ssga_top_n: int = SSGA_FLOW_TOP_N,
+) -> list[str]:
+    """Daily Longbridge flow scope: core ETFs/watchlist + capped basket/proxy/SSGA top-10 tail."""
+    ordered, _ = daily_flow_plan(conn, max_symbols=max_symbols, ssga_top_n=ssga_top_n)
     return ordered
 
 
@@ -1895,6 +1976,7 @@ def capture_flows(
     *,
     workers: int = FLOW_WORKERS,
     skip_fresh: bool = True,
+    non_blocking_symbols: AbstractSet[str] = frozenset(),
 ) -> list[SymbolResult]:
     """Latest-session capital distribution. Runs low-concurrency CLI workers with backoff on
     Longbridge WebSocket connection limits, skipping symbols already stored for SPY's latest day."""
@@ -1902,13 +1984,21 @@ def capture_flows(
     already_have = (
         store.flow_symbols_on_date(conn, spy_latest[0][0]) if skip_fresh and spy_latest else set()
     )
-    # Deduplicate preserving caller priority (core sector ETFs stay first); skip non-US baskets.
+    # Canonicalize `.`/`-` and deduplicate preserving caller priority; skip baskets/indices/non-US.
     ordered: list[str] = []
     seen: set[str] = set()
     for sym in symbols:
-        if sym not in seen and sym not in BASKET_MEMBERS and longbridge.US_SYMBOL.match(sym):
-            seen.add(sym)
-            ordered.append(sym)
+        canon = _eligible_flow_symbol(sym)
+        if canon is not None and canon not in seen:
+            seen.add(canon)
+            ordered.append(canon)
+        else:
+            pass
+    non_blocking_canon: set[str] = set()
+    for sym in non_blocking_symbols:
+        canon = _eligible_flow_symbol(sym)
+        if canon is not None:
+            non_blocking_canon.add(canon)
         else:
             pass
 
@@ -1941,13 +2031,20 @@ def capture_flows(
         with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
             for symbol, outcome in pool.map(one, pending):
                 if isinstance(outcome, Exception):
-                    if isinstance(outcome, longbridge.AuthError) or longbridge.is_auth_error(
-                        str(outcome)
-                    ):
+                    auth_fail = isinstance(
+                        outcome, longbridge.AuthError
+                    ) or longbridge.is_auth_error(str(outcome))
+                    if auth_fail:
                         message = f"{LONGBRIDGE_AUTH_HINT}（{outcome}）"
                     else:
                         message = f"无法从长桥取得资金分布：{outcome}"
-                    outcomes[symbol] = SymbolResult(symbol, "failed", 0, message)
+                    outcomes[symbol] = SymbolResult(
+                        symbol,
+                        "failed",
+                        0,
+                        message,
+                        non_blocking=(symbol in non_blocking_canon) and not auth_fail,
+                    )
                 else:
                     store.upsert_flow(conn, symbol, outcome, fetched_at)
                     outcomes[symbol] = SymbolResult(symbol, "updated", 1)

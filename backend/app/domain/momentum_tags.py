@@ -162,7 +162,9 @@ def assign_tags(
         matched_themes = tuple(t for t in themes if t in strong_themes)
         in_xl = matched_xl is not None
         in_theme = bool(matched_themes)
-        combined = ((matched_xl,) if matched_xl is not None else ()) + matched_themes
+        combined = tuple(
+            dict.fromkeys(((matched_xl,) if matched_xl is not None else ()) + matched_themes)
+        )
         out[symbol] = SymbolTags(
             primary_sector=primary,
             theme_tags=themes,

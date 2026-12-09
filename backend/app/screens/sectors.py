@@ -16,7 +16,15 @@ from app.domain import market, rrg, sectors
 from app.domain.bars import Bar, to_weekly
 from app.domain.market import Series
 from app.screens import memo
-from app.universe import BASKET_LABELS, BASKET_MEMBERS, DEFENSE, OFFENSE, SECTOR_GROUPS, TRACKED
+from app.universe import (
+    BASKET_LABELS,
+    BASKET_MEMBERS,
+    BASKET_PURITY_NOTES,
+    DEFENSE,
+    OFFENSE,
+    SECTOR_GROUPS,
+    TRACKED,
+)
 
 router = APIRouter()
 
@@ -577,8 +585,8 @@ def _trim_points(points: list[Point], cutoff: str | None) -> list[Point]:
 def _build_sector_detail(
     conn: sqlite3.Connection, now: datetime, symbol: str, period: Period
 ) -> SectorDetail:
-    basket = _basket_bars(conn, symbol)
-    bars = store.get_bars(conn, symbol) if basket is None else basket
+    built_basket = baskets.build_basket(conn, symbol)
+    bars = store.get_bars(conn, symbol) if built_basket is None else built_basket.bars
     spy_bars = store.get_bars(conn, "SPY")
     if period == "week":
         rows = to_weekly(bars, now)
@@ -605,13 +613,40 @@ def _build_sector_detail(
     spy_daily = _closes(spy_bars)
     session = spy_daily[-1][0] if spy_daily else None
     if symbol in BASKET_MEMBERS:
-        weight = 100 / len(BASKET_MEMBERS[symbol])
-        holdings: list[sqlite3.Row | dict] = [
-            {"asset": name, "name": None, "weight": weight, "as_of": None}
-            for name in BASKET_MEMBERS[symbol]
-        ]
-        holdings_as_of = None
-        holdings_note = None
+        if built_basket is not None and built_basket.weighting_mode == "capped_cw":
+            live_rows: list[tuple[int, dict[str, object]]] = [
+                (
+                    idx,
+                    {
+                        "asset": name,
+                        "name": store.instrument_name(conn, name),
+                        "weight": round(built_basket.latest_weights.get(name, 0.0) * 100.0, 4),
+                        "as_of": built_basket.bars[-1].date if built_basket.bars else None,
+                    },
+                )
+                for idx, name in enumerate(BASKET_MEMBERS[symbol])
+            ]
+            live_rows.sort(key=lambda item: (-float(item[1]["weight"]), item[0]))
+            holdings: list[sqlite3.Row | dict] = [row for _, row in live_rows]
+            holdings_as_of = built_basket.bars[-1].date if built_basket.bars else None
+        else:
+            weight = 100 / len(BASKET_MEMBERS[symbol])
+            ew_as_of = (
+                built_basket.bars[-1].date
+                if built_basket is not None and built_basket.bars
+                else None
+            )
+            holdings = [
+                {
+                    "asset": name,
+                    "name": store.instrument_name(conn, name),
+                    "weight": weight,
+                    "as_of": ew_as_of,
+                }
+                for name in BASKET_MEMBERS[symbol]
+            ]
+            holdings_as_of = ew_as_of
+        holdings_note = BASKET_PURITY_NOTES.get(symbol)
     else:
         holdings = list(store.get_holdings(conn, symbol)[:15])
         holdings_as_of = holdings[0]["as_of"] if holdings else None
