@@ -39,12 +39,15 @@ from app.universe import (
     EVENT_TARGET_SYMBOLS,
     INDUSTRY_PROXY_LABELS,
     INDUSTRY_PROXY_MEMBERS,
+    RETIRED_THEME_ETFS,
     SECTOR_ETFS,
     SECTOR_FUNDAMENTAL_GROUPS,
     XL,
 )
 
 SPX_SECTORS_PATH = Path(__file__).resolve().parents[1] / "data" / "spx_sectors.json"
+SPX_MEMBERS_PATH = Path(__file__).resolve().parents[1] / "data" / "spx_members.json"
+EVENT_SECTOR_ETFS: tuple[str, ...] = tuple(dict.fromkeys([*SECTOR_ETFS, *RETIRED_THEME_ETFS]))
 
 _SECTOR_FUND_CACHE_MAX = 64
 _SECTOR_FUND_CACHE_LOCK = threading.Lock()
@@ -588,10 +591,23 @@ def _spx_sector_members_map() -> dict[str, list[str]]:
         return {}
     else:
         pass
+    spx_allowed: set[str] | None = None
+    if SPX_MEMBERS_PATH.is_file():
+        raw_spx = json.loads(SPX_MEMBERS_PATH.read_text(encoding="utf-8"))
+        if isinstance(raw_spx, list):
+            spx_allowed = {s.strip().upper() for s in raw_spx if isinstance(s, str) and s.strip()}
+        else:
+            pass
+    else:
+        pass
     by_sector: dict[str, list[str]] = {}
     for sym, sec in loaded.items():
         if isinstance(sym, str) and isinstance(sec, str) and sec in XL:
-            by_sector.setdefault(sec, []).append(sym.strip().upper())
+            clean_sym = sym.strip().upper()
+            if spx_allowed is None or clean_sym in spx_allowed:
+                by_sector.setdefault(sec, []).append(clean_sym)
+            else:
+                pass
         else:
             pass
     return by_sector
@@ -629,7 +645,7 @@ def catalog_items() -> list[CatalogItem]:
         CatalogItem(key=key, label=label, kind="series", group=group, cadence=cadence)
         for key, label, cadence, group in SERIES_META
     ]
-    for sym in SECTOR_ETFS:
+    for sym in EVENT_SECTOR_ETFS:
         items.append(
             CatalogItem(
                 key=f"SECTOR_REL_1M:{sym}",
@@ -895,7 +911,7 @@ def load_event_inputs(
             }
         )
         if needed_readings is not None
-        else list(SECTOR_ETFS)
+        else list(EVENT_SECTOR_ETFS)
     )
     spy_for_sector = closes("SPY") if sector_syms else []
     for sym in sector_syms:

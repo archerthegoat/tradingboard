@@ -41,7 +41,7 @@ from app.domain.momentum import (
     WeeklyStatus,
 )
 from app.screens import memo, sectors
-from app.universe import BASKET_MEMBERS, THEMES, XL
+from app.universe import BASKET_MEMBERS, MOMENTUM_THEMES, XL
 
 router = APIRouter()
 
@@ -52,8 +52,8 @@ BENCHMARK = "SPY"
 BARS_LIMIT = 300
 # The refresh asks FMP for announcements from the fetch day through 21 days later.
 EARNINGS_HORIZON_DAYS = 21
-TAG_GROUPS: tuple[tuple[str, list[str]], ...] = (("xl", XL), ("themes", THEMES))
-TAG_SYMBOLS = (*XL, *THEMES)
+TAG_GROUPS: tuple[tuple[str, list[str]], ...] = (("xl", XL), ("themes", MOMENTUM_THEMES))
+TAG_SYMBOLS = (*XL, *MOMENTUM_THEMES)
 TagGroup = Literal["xl", "themes"]
 
 
@@ -393,9 +393,13 @@ def _tag_options(
     strong_xl: tuple[str, ...],
     strong_themes: tuple[str, ...],
 ) -> list[SectorTag]:
-    strong_set = set(strong_xl) | set(strong_themes)
+    strong_by_group: dict[str, set[str]] = {
+        "xl": set(strong_xl),
+        "themes": set(strong_themes),
+    }
     out = []
     for group, symbols in TAG_GROUPS:
+        group_strong = strong_by_group.get(group, set())
         for symbol in symbols:
             row = strengths.get(symbol)
             out.append(
@@ -403,7 +407,7 @@ def _tag_options(
                     symbol=symbol,
                     label=sectors.LABELS.get(symbol, symbol),
                     group=group,
-                    strong=symbol in strong_set,
+                    strong=symbol in group_strong,
                     quadrant=row.quadrant if row is not None else None,
                     trend=row.trend if row is not None else "—",
                     rel_1m=row.rel_1m if row is not None else None,
@@ -522,7 +526,9 @@ def read_momentum(
         pass
     tag = sector.strip().upper() if sector is not None else None
     if tag is not None and tag not in TAG_SYMBOLS:
-        raise ValueError(f"未知板块代码 {sector!r}：只支持标准 11 板块与 13 个科技细分代码")
+        raise ValueError(
+            f"未知板块代码 {sector!r}：只支持标准 11 板块与 {len(MOMENTUM_THEMES)} 个核心主题代码"
+        )
     else:
         pass
     universe = list(momentum.build_universe(_spx_members(), BASKET_MEMBERS))
@@ -536,7 +542,7 @@ def read_momentum(
     sector_as_of = alignment.as_of if alignment.as_of is not None else as_of
     strengths = _sector_strengths(conn, now, sector_as_of)
     xl_rows = [strengths[s] for s in XL if s in strengths]
-    theme_rows = [strengths[s] for s in THEMES if s in strengths]
+    theme_rows = [strengths[s] for s in MOMENTUM_THEMES if s in strengths]
     strong_xl = momentum.classify_strong_group(
         xl_rows, top_k=params.strong_xl_top_k, min_rel_1m=params.strong_sector_min_rel_1m
     )
@@ -544,12 +550,12 @@ def read_momentum(
         theme_rows, top_k=params.strong_theme_top_k, min_rel_1m=params.strong_sector_min_rel_1m
     )
     xl_holdings = _holdings(conn, XL)
-    theme_holdings = _holdings(conn, THEMES)
+    theme_holdings = _holdings(conn, MOMENTUM_THEMES)
     gics_sectors = _spx_sectors()
     tags = momentum.assign_tags(
         universe,
         XL,
-        THEMES,
+        MOMENTUM_THEMES,
         xl_holdings,
         theme_holdings,
         BASKET_MEMBERS,
@@ -572,14 +578,14 @@ def read_momentum(
                 min_rel_1m=params.strong_sector_min_rel_1m,
             )
             prior_themes = momentum.classify_strong_group(
-                [prior_strengths[s] for s in THEMES if s in prior_strengths],
+                [prior_strengths[s] for s in MOMENTUM_THEMES if s in prior_strengths],
                 top_k=params.strong_theme_top_k,
                 min_rel_1m=params.strong_sector_min_rel_1m,
             )
             prior_tags = momentum.assign_tags(
                 universe,
                 XL,
-                THEMES,
+                MOMENTUM_THEMES,
                 xl_holdings,
                 theme_holdings,
                 BASKET_MEMBERS,

@@ -74,6 +74,14 @@ _CLASSIC_SPLIT_RATIOS: tuple[tuple[int, int], ...] = (
     (40, 1),
     (50, 1),
 )
+# High-multiple classic split ratios above `MAX_CLEAN_FRACTION_DENOM` (e.g. 25:1, 50:1), snapped
+# strictly at `RESTATEMENT_SNAP_TOL` (1%) only when no smaller clean fraction matches.
+_EXTENDED_CLASSIC_SPLIT_RATIOS: tuple[tuple[int, int], ...] = (
+    (25, 1),
+    (30, 1),
+    (40, 1),
+    (50, 1),
+)
 STEP_JUMP_SNAP_TOL = 0.02
 
 ShareBasisStatus = Literal["verified", "unverified_after_filing", "conflict", "no_edgar_facts"]
@@ -170,6 +178,21 @@ def snap_clean_fraction(
                 pass
         else:
             pass
+    if best is None and max_term >= MAX_CLEAN_FRACTION_DENOM:
+        for p, q in _EXTENDED_CLASSIC_SPLIT_RATIOS:
+            for num, den in ((p, q), (q, p)):
+                cand = num / den
+                rel_err = abs(ratio / cand - 1.0)
+                if rel_err <= tolerance:
+                    rank = (num + den, rel_err, num, den)
+                    if best is None or rank < best:
+                        best = rank
+                    else:
+                        pass
+                else:
+                    pass
+    else:
+        pass
     if best is None:
         return None
     else:

@@ -19,6 +19,7 @@ import httpx
 
 from app.domain.edgar_facts import (
     CURATED_CONCEPTS,
+    DEI_CONCEPTS,
     IFRS_20F_FORMS,
     SEC_FORMS,
     FinancialFact,
@@ -287,6 +288,7 @@ def parse_company_facts(
     cik10 = format_cik(cik)
     facts_root = payload.get("facts") if isinstance(payload.get("facts"), dict) else {}
     us_gaap = facts_root.get("us-gaap") if isinstance(facts_root.get("us-gaap"), dict) else {}
+    dei = facts_root.get("dei") if isinstance(facts_root.get("dei"), dict) else {}
     out: list[FinancialFact] = []
     sym_upper = symbol.strip().upper()
 
@@ -344,6 +346,81 @@ def parse_company_facts(
                         filed=filed_raw,
                     )
                 )
+
+    # Parse curated `dei` instant cover-page concepts (e.g. `EntityCommonStockSharesOutstanding`).
+    # Group by `(concept, end_date, accn)` BEFORE returning so multi-class filings with >1 distinct
+    # share-class value on the same cover page are dropped fail-closed instead of collapsing onto a
+    # single SQLite PK row (`symbol, taxonomy, concept, start_date, end_date, unit, accn`).
+    dei_wanted = concepts & DEI_CONCEPTS
+    for concept, node in dei.items():
+        if concept not in dei_wanted or not isinstance(node, dict):
+            continue
+        else:
+            pass
+        units = node.get("units") if isinstance(node.get("units"), dict) else {}
+        rows = units.get("shares")
+        if not isinstance(rows, list):
+            continue
+        else:
+            pass
+        buckets: dict[tuple[str, str], list[tuple[float, str, str]]] = {}
+        for entry in rows:
+            if not isinstance(entry, dict):
+                continue
+            else:
+                pass
+            form = str(entry.get("form") or "").strip().upper()
+            if form not in SEC_FORMS:
+                continue
+            else:
+                pass
+            raw_val = entry.get("val")
+            if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
+                continue
+            else:
+                pass
+            val = float(raw_val)
+            if not math.isfinite(val):
+                continue
+            else:
+                pass
+            end_raw = str(entry.get("end") or "").strip()[:10]
+            filed_raw = str(entry.get("filed") or "").strip()[:10]
+            accn_raw = str(entry.get("accn") or "").strip()
+            if len(end_raw) != 10 or len(filed_raw) != 10 or not accn_raw or end_raw > filed_raw:
+                continue
+            else:
+                pass
+            buckets.setdefault((end_raw, accn_raw), []).append((val, form, filed_raw))
+
+        for (end_raw, accn_raw), bucket_entries in buckets.items():
+            distinct_vals = {v for v, _, _ in bucket_entries}
+            if len(distinct_vals) != 1:
+                continue
+            else:
+                pass
+            only_val = next(iter(distinct_vals))
+            if only_val <= 0.0:
+                continue
+            else:
+                pass
+            # Keep latest `(filed, form)` metadata when identical values duplicate.
+            _, best_form, best_filed = max(bucket_entries, key=lambda item: (item[2], item[1]))
+            out.append(
+                FinancialFact(
+                    symbol=sym_upper,
+                    cik=cik10,
+                    taxonomy="dei",
+                    concept=concept,
+                    start_date="",
+                    end_date=end_raw,
+                    value=only_val,
+                    unit="shares",
+                    form=best_form,
+                    accn=accn_raw,
+                    filed=best_filed,
+                )
+            )
     return out
 
 
