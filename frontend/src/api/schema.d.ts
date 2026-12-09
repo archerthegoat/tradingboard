@@ -343,7 +343,7 @@ export interface paths {
         };
         /**
          * Get Event Timeline Endpoint
-         * @description Target-symbol historical price series, clustered trigger markers & 21/63/126/252d ledger.
+         * @description Target-symbol historical price series, clustered trigger markers & 5/21/63/126/252d ledger.
          *
          *     Cached via `memo.cached_response` per database generation with ETag/304 support.
          *     Enforces strict anti-OOS-oracle protection: unpublished / non-promotable events are

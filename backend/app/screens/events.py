@@ -2222,10 +2222,20 @@ def list_events_endpoint(conn: ReadConn) -> EventsListResponse:
     chain_ok, _ = store.verify_event_trial_chain(conn)
     fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
     spx_as_of = store.get_latest_bar_date(conn, ev.DEFAULT_TARGET_SYMBOL)
-    return EventsListResponse(
-        events_version=ev.EVENTS_VERSION,
-        catalog=catalog_items(),
-        events=[
+    as_of_by_sym: dict[str, str | None] = {ev.DEFAULT_TARGET_SYMBOL: spx_as_of}
+    models: list[EventRecordModel] = []
+    for row in store.list_events(conn):
+        raw_def = json.loads(row["definition"])
+        raw_target = (
+            str(raw_def.get("target_symbol") or ev.DEFAULT_TARGET_SYMBOL).strip().upper()
+            if isinstance(raw_def, dict)
+            else ev.DEFAULT_TARGET_SYMBOL
+        )
+        if raw_target not in as_of_by_sym:
+            as_of_by_sym[raw_target] = store.get_latest_bar_date(conn, raw_target) or spx_as_of
+        else:
+            pass
+        models.append(
             _row_to_model(
                 row,
                 conn=conn,
@@ -2234,10 +2244,13 @@ def list_events_endpoint(conn: ReadConn) -> EventsListResponse:
                 by_kv=by_kv,
                 fdr_table=fdr_table,
                 chain_ok=chain_ok,
-                current_as_of=spx_as_of,
+                current_as_of=as_of_by_sym[raw_target],
             )
-            for row in store.list_events(conn)
-        ],
+        )
+    return EventsListResponse(
+        events_version=ev.EVENTS_VERSION,
+        catalog=catalog_items(),
+        events=models,
     )
 
 
@@ -2564,35 +2577,42 @@ def run_event_trial_endpoint(
         saved_trial = store.insert_event_trial(conn, fields=trial_fields)
 
         if event_row is not None:
-            # Preserve already-published legacy v1.1 events read-only (keep their v1.1 report and
-            # Overview visibility intact) unless this trial promotes them cleanly to v2.1.
-            preserve_legacy_v11 = (
-                _is_published_legacy_v11(event_row) and v2_report.verdict != "promotable"
-            )
-            if preserve_legacy_v11:
-                updated_event_row = store.get_event(conn, int(event_row["id"]))
+            fresh_event_row = store.get_event(conn, int(event_row["id"]))
+            if fresh_event_row is None:
+                updated_event_row = None
             else:
-                desc_report = _build_dev_descriptive_report(
-                    validated,
-                    inputs=inputs,
-                    series_keys=series_keys,
-                    refs=refs,
-                    latest_versions=latest_versions,
-                    protocol_v2_override=v2_dict,
+                # Preserve already-published legacy v1.1 events read-only (keep their v1.1 report
+                # and Overview visibility intact) unless this trial promotes them cleanly to v2.1.
+                preserve_legacy_v11 = (
+                    _is_published_legacy_v11(fresh_event_row) and v2_report.verdict != "promotable"
                 )
-                next_status = (
-                    "backtested" if event_row["status"] == "draft" else str(event_row["status"])
-                )
-                conn.execute(
-                    "UPDATE events SET status = ?, report = ?, updated_at = ? WHERE id = ?",
-                    (
-                        next_status,
-                        json.dumps(desc_report, ensure_ascii=False),
-                        ts,
-                        int(event_row["id"]),
-                    ),
-                )
-                updated_event_row = store.get_event(conn, int(event_row["id"]))
+                if preserve_legacy_v11:
+                    updated_event_row = fresh_event_row
+                else:
+                    fresh_refs, fresh_latest_versions, _ = _latest_specs_and_versions(conn)
+                    desc_report = _build_dev_descriptive_report(
+                        validated,
+                        inputs=inputs,
+                        series_keys=series_keys,
+                        refs=fresh_refs,
+                        latest_versions=fresh_latest_versions,
+                        protocol_v2_override=v2_dict,
+                    )
+                    next_status = (
+                        "backtested"
+                        if fresh_event_row["status"] == "draft"
+                        else str(fresh_event_row["status"])
+                    )
+                    conn.execute(
+                        "UPDATE events SET status = ?, report = ?, updated_at = ? WHERE id = ?",
+                        (
+                            next_status,
+                            json.dumps(desc_report, ensure_ascii=False),
+                            ts,
+                            int(fresh_event_row["id"]),
+                        ),
+                    )
+                    updated_event_row = store.get_event(conn, int(fresh_event_row["id"]))
         else:
             pass
 
@@ -2642,7 +2662,7 @@ def _build_radar_horizon_impacts(
     direction: ev.GateDirection,
     horizons: Sequence[int] = ev.DEFAULT_HORIZONS,
 ) -> list[RadarHorizonImpact]:
-    """Compute non-overlapping episode-level 21/63/126/252D impact stats for a published event."""
+    """Compute non-overlapping episode-level 5/21/63/126/252D impact stats for a published event."""
     dir_sign = 1 if direction == "better" else -1
     onset_indices = [c[0] for c in clusters]
     impacts: list[RadarHorizonImpact] = []
@@ -3541,7 +3561,7 @@ def _build_event_timeline(conn: sqlite3.Connection, event_id: int) -> EventTimel
     response_model=EventTimelineResponse,
 )
 def get_event_timeline_endpoint(event_id: int, request: Request, conn: ReadConn) -> Response:
-    """Target-symbol historical price series, clustered trigger markers & 21/63/126/252d ledger.
+    """Target-symbol historical price series, clustered trigger markers & 5/21/63/126/252d ledger.
 
     Cached via `memo.cached_response` per database generation with ETag/304 support.
     Enforces strict anti-OOS-oracle protection: unpublished / non-promotable events are

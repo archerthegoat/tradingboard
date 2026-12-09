@@ -1903,6 +1903,12 @@ def backtest_event(
         raise ValueError("backtest_event 必须显式指定非空截断日期 as_of（防无意读取全量 OOS）")
     else:
         pass
+    try:
+        date.fromisoformat(as_of_norm)
+    except ValueError as exc:
+        raise ValueError(
+            f"backtest_event 截断日期 as_of 格式非法（需 YYYY-MM-DD）: {as_of!r}"
+        ) from exc
     validated = validate_spec(spec, eligible_series=eligible_series)
     clean_bench = sorted(
         ((d, v) for d, v in benchmark_prices if math.isfinite(v) and d <= as_of_norm),

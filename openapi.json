@@ -1527,7 +1527,7 @@
     "/api/events/{event_id}/timeline": {
       "get": {
         "summary": "Get Event Timeline Endpoint",
-        "description": "Target-symbol historical price series, clustered trigger markers & 21/63/126/252d ledger.\n\nCached via `memo.cached_response` per database generation with ETag/304 support.\nEnforces strict anti-OOS-oracle protection: unpublished / non-promotable events are\ntruncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.",
+        "description": "Target-symbol historical price series, clustered trigger markers & 5/21/63/126/252d ledger.\n\nCached via `memo.cached_response` per database generation with ETag/304 support.\nEnforces strict anti-OOS-oracle protection: unpublished / non-promotable events are\ntruncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.",
         "operationId": "getEventTimeline",
         "parameters": [
           {

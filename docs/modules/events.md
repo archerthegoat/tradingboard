@@ -44,7 +44,7 @@
   - `return_pct = (close[i + h] / close[i] - 1) * 100`；
   - `drawdown_pct = (min(close[i : i + h + 1]) / close[i] - 1) * 100`（原始价格 MAE `≤ 0`）；
   - `runup_pct = (max(close[i : i + h + 1]) / close[i] - 1) * 100`（原始价格 MFE `≥ 0`，`direction == "worse"` 亦不反号）；
-  - 统一输出 **`21` / `63` / `126` / `252` 交易日**四个大周期前瞻窗口的样本数、胜率（`return > 0` 占比）、收益中位数、收益均值、回撤中位/最大回撤（MAE）、浮盈中位/最大浮盈（MFE）以及方向化盈亏比（`payoff_ratio`）与盈利因子（`profit_factor`，无亏损时返回 `null` 而非 `Infinity`），同时列出 **触发日（triggered）**、**对照日（control）** 与 **无条件全样本（unconditional）** 三组数据。
+  - 统一输出 **`5` / `21` / `63` / `126` / `252` 交易日**五个前瞻窗口的样本数、胜率（`return > 0` 占比）、收益中位数、收益均值、回撤中位/最大回撤（MAE）、浮盈中位/最大浮盈（MFE）以及方向化盈亏比（`payoff_ratio`）与盈利因子（`profit_factor`，无亏损时返回 `null` 而非 `Infinity`），同时列出 **触发日（triggered）**、**对照日（control）** 与 **无条件全样本（unconditional）** 三组数据。
 - **反过拟合诊断与历史大周期拆解（v3.1，严格仅诊断、零 OOS 偷看）**：
   - **紧缩夏普比率（DSR）**：仅在 `K ≥ 8` 轮非重叠独立 Dev 轮次超额收益上计算（绝不使用重叠日序列），采用当前 `events_version` 账本独立 `spec_hash` 计数 `N` 与零假设方差下界 `1 / (K - 1)` 及高阶矩分母 `> 1e-9` 守卫（异常时诚实置空），纯 Python 标准库（`math.erf` + Acklam 有理逼近 `norm_ppf`），仅作诊断不替代置换 `p_value`/FDR；
   - **确定性 Bootstrap 95% CI**：在 `K ≥ 4` 轮独立 Dev 超额上执行 `B = 1,000` 次重采样（种子 `perm_seed ^ 0xB007574A`）；
@@ -83,7 +83,7 @@
 | --- | --- |
 | `tb event-backtest --spec <file.json> [--as-of YYYY-MM-DD] [--legacy-panel <dir>] [--legacy-workstation <db>] [--format json\|md] [--db <path>]` | 只读运行 Dev 描述性事件流回测（强制 `< 2022-12-01`、`mode = "descriptive"`，不输出置换 p 值与 OOS）；绝不写库 |
 | `tb legacy check [--dir <path>] [--panel <path>] [--workstation <path>] [--format json\|md]` | 严格只读（SQLite `mode=ro`）核查本地可选历史源（`data/legacy/` 或显式参数/环境变量）的覆盖率、日期范围、重叠一致性与可读性；绝不写入源目录 |
-| `GET /api/events` | 列出所有事件版本（附 `category`、`spec_hash`、`protocol_version`、`hypothesis_family`、`promotable_trial_id`、`latest_trial`、`legacy_trial`、`oos_snapshot`、`live_fdr_passed`、`oos_peek_count`、`promote_eligible`、`promote_block_reason`、`promote_recheck_after`、`fdr_warning`）及可用读数目录 |
+| `GET /api/events` | 列出所有事件版本（附 `category`、`spec_hash`、`protocol_version`、`hypothesis_family`、`promotable_trial_id`、`latest_trial`、`legacy_trial`、`oos_snapshot`、`live_fdr_passed`、`live_fdr_q`、`oos_peek_count`、`oos_peeks_remaining`、`promote_eligible`、`promote_block_reason`、`promote_recheck_after`、`fdr_warning`）及可用读数目录 |
 | `GET /api/events/radar` | 三层生效雷达（按库 generation 走 `memo.cached_response` 缓存 + ETag/304）：（1）已挂出近期生效事件（精确生效起点、持续天数、`5/21/63/126/252` 日独立轮次影响与近次历史类比）；（2）`waiting_oos_pool`（仅实时 `live_fdr_passed == true` 且 Dev 通过、等待第 2 轮 OOS 的 `insufficient_oos` 候选）与全量只读 `watch_pool`（仅近 30 日触发感知，**零 2023+ 实时 OOS 泄露**）；（3）严格因果 `[t-4, t]` 正交多支柱共振实时状态与 Dev/OOS 历史对照 |
 | `GET /api/events/{id}/timeline` | 目标标的历史价格与聚类触发标点 + `5/21/63/126/252` 日独立轮次明细、现算 Dev 5 档统计 `episode_horizons_dev`（严格 `< 2022-12-01`）、晋升后 `episode_horizons_oos` 与未污染冻结快照 `oos_snapshot`（`memo.cached_response` ETag/304 缓存 + 惰性加载，未晋升事件严格 `oos_truncated = true`） |
 | `POST /api/events` | 保存新草稿版本（同 `key` 若有旧挂出版本自动摘下并级联摘下依赖事件，并立即失效 `market`/`event-timeline`/`events-radar` 缓存） |
@@ -93,7 +93,7 @@
 | `POST /api/events/{id}/publish` | 仅当哈希链完好、无引用漂移、账本存在匹配 `v2.1` `promotable` 记录且同族无冲突时挂出并刷新市场页缓存；否则 `409` |
 | `POST /api/events/{id}/unpublish` | 摘下提示（保留版本、回测报告与只增不改试验账本）并刷新市场页缓存 |
 | `GET /api/screens/market`（`event_prompts`） | 返回所有已挂出事件在最新交易日的实时判定结果（校验 `v2.1` 账本与哈希链，同时只读保留已挂出历史 `v1.1`），渲染于页 1 总览（点击事件卡直达 `/events?key=<KEY>`） |
-| Web UI `/events`（事件研究工作台，热键 `3`） | 双层生效雷达（近期生效卡 + 正交多支柱共振 + 零 OOS 泄露灰态观察池）、6 分类侧栏筛选 + 悬停预取、常驻规则定义摘要卡、零卸载复用的平滑标点图（`21/63/126/252` 日轮次表）、Protocol v2.1 记分卡（DSR/Bootstrap CI/WFE/大周期拆解/MFE/PF）、只增不改试验账本与 Agent 挖掘收件箱 |
+| Web UI `/events`（事件研究工作台，热键 `3`） | 生效雷达（近期生效卡 + 正交多支柱共振 + 零 OOS 泄露灰态观察池）、6 分类侧栏筛选 + 悬停预取、常驻规则定义摘要卡、零卸载复用的平滑标点图（`5/21/63/126/252` 日 5 档轮次明细与统计，v3.2 前端子页切分见下一切片 A1）、Protocol v2.1 记分卡（DSR/Bootstrap CI/WFE/大周期拆解/MFE/PF）、只增不改试验账本与 Agent 挖掘收件箱 |
 
 ## 数据
 

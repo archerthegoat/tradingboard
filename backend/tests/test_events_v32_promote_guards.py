@@ -401,6 +401,13 @@ def test_episode_horizons_dev_10x_oos_tamper_invariance_and_required_as_of(
             series={"DXY": [("2020-01-02", 100.0)]},
             as_of="",
         )
+    with pytest.raises(ValueError, match="as_of"):
+        ev.backtest_event(
+            ev.spec_from_dict(_spec_payload()),
+            benchmark_prices=[("2020-01-02", 100.0)],
+            series={"DXY": [("2020-01-02", 100.0)]},
+            as_of="latest",
+        )
 
     db_base = tmp_path / "inv_base.sqlite"
     db_mut = tmp_path / "inv_mut.sqlite"
