@@ -839,6 +839,20 @@
           "label": "高于自身 5Y P80"
         }
       ],
+      "pullback_phase": [
+        {
+          "code": "none",
+          "label": "未激活"
+        },
+        {
+          "code": "drawdown",
+          "label": "下跌期"
+        },
+        {
+          "code": "rebound",
+          "label": "反弹期"
+        }
+      ],
       "ratio_group": [
         {
           "code": "divergence",
@@ -961,6 +975,20 @@
           "label": "强行业或强主题"
         }
       ],
+      "sector_weighting_mode": [
+        {
+          "code": "etf",
+          "label": "直连 ETF"
+        },
+        {
+          "code": "capped_cw",
+          "label": "截尾市值加权"
+        },
+        {
+          "code": "equal_weight_fallback",
+          "label": "等权回退"
+        }
+      ],
       "stretch_null_reason": [
         {
           "code": "insufficient_obs",
@@ -977,6 +1005,34 @@
         {
           "code": "incomplete_basket_membership",
           "label": "篮子成分未全员上市"
+        }
+      ],
+      "theme_cluster": [
+        {
+          "code": "ai_infra",
+          "label": "AI底座"
+        },
+        {
+          "code": "software_frontier",
+          "label": "软件前沿"
+        },
+        {
+          "code": "consumer_defense",
+          "label": "消费防御"
+        },
+        {
+          "code": "cyclical_bio",
+          "label": "周期国防"
+        }
+      ],
+      "tier_benchmark_status": [
+        {
+          "code": "ok",
+          "label": "覆盖达标"
+        },
+        {
+          "code": "insufficient_universe",
+          "label": "覆盖不足"
         }
       ],
       "warm_overall_status": [

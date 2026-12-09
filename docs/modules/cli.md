@@ -94,9 +94,12 @@ CLI 只包装已有页面的读取逻辑，不另算一遍；不输出 1.0 市�
 | `stretch_version` | 伸展与波动分位卡口径版本（当前 `stretch-v1`） |
 | `stretch_min_obs` | 自身历史分位最小有效观测天数（当前 `252`） |
 | `evidence_status` | 固定 `"descriptive_only"`（纯描述性读数，非预测告警） |
+| `tier_version` / `basket_version` / `resilience_version` | 核心赛道 v2 三模块版本（当前 `tier-v1` / `basket-v2` / `resilience-v1`） |
+| `tier_benchmark_status` / `tier_benchmark_warning` | SPX 90% 覆盖门禁状态（`ok` / `insufficient_universe`）与静态成分幸存者偏差/覆盖不足说明 |
+| `pullback_window` | 全市场统一 SPX 因果回调窗口（`active`、`phase`、`t_high`、`t_low`、`spx_drawdown_pct`、`spx_rebound_pct`、`spx_atr_pct`、`sessions_since_high`；缺 `SPX` 严禁回退 `SPY`） |
 | `flows_connected` | 近 5 个交易日内是否有长桥大单快照 |
 | `summary` | 进攻相对防御、动量相对低波动：`change_1w`、`above_ma50` |
-| `groups` | `xl`（11）、`themes`（17）、`styles`（7）三组：`computed` 与每行 `rel_1d` … `rel_6m`、`trend`、`drawdown`、`rvol_1d` / `rvol_5d`、`large_net` / `large_net_5d`、`flow_date`、`quadrant`、`as_of`、`gap` 以及纯描述性 `stretch`（`ext50_pct` / `ext200_pct` / `sigma_200d` / `rv20_pct` 及各自点时分位与有效观测数、`rv20_rv60_ratio`、`rel63_pct`、`is_custom_basket`、`basket_caveat`） |
+| `groups` | `xl`（11）、`themes`（17）、`styles`（7）三组：`computed` 与每行 `rel_1d` … `rel_6m`、`trend`、`drawdown`、`rvol_1d` / `rvol_5d`、`large_net` / `large_net_5d`、`flow_date`、`flow_coverage`（自定义篮子 `X/N` 覆盖度与 `>=70%` 聚合门禁）、`quadrant`、`as_of`、`gap`、`stretch`，以及 `TB-S3` 增量字段：`cluster`（仅 `themes`）、`weighting_mode`（`etf` / `capped_cw` / `equal_weight_fallback`）、`median_1w/1m/3m`、`skew_gap_1w/1m`、`hype_share_1w`、`is_local_hype`、`spec_spread_1w`、`breadth_ema20_pct`、`breadth_sma50_pct`、`leader_count`、`spec_count` |
 | `trails` | RRG 轨迹：周线 8 周、日线 20 日，每点 `date` / `ratio` / `momentum` |
 
 ### `momentum scan` 的参数与 `data`

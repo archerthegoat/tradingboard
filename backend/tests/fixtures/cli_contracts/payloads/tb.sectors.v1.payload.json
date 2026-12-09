@@ -10,6 +10,27 @@
     "stretch_version": "stretch-v1",
     "stretch_min_obs": 252,
     "evidence_status": "descriptive_only",
+    "tier_version": "tier-v1",
+    "basket_version": "basket-v2",
+    "resilience_version": "resilience-v1",
+    "tier_benchmark_status": "insufficient_universe",
+    "tier_benchmark_warning": "SPX 分层覆盖率未达 90% 门禁（MCap 0/500、Vol63 0/500），个股分层与情绪诊断已保持空/unknown",
+    "pullback_window": {
+      "version": "resilience-v1",
+      "active": false,
+      "phase": "none",
+      "as_of": "2025-09-17",
+      "t_high": null,
+      "t_low": null,
+      "spx_drawdown_pct": null,
+      "spx_rebound_pct": null,
+      "spx_atr_pct": null,
+      "sessions_since_high": null,
+      "phase_enum": {
+        "code": "none",
+        "label": "未激活"
+      }
+    },
     "flows_connected": true,
     "summary": [
       {
@@ -81,6 +102,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "uptrend",
               "label": "上升"
@@ -88,6 +124,11 @@
             "quadrant_enum": {
               "code": "improving",
               "label": "改善"
+            },
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -138,11 +179,31 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           },
           {
             "symbol": "XLY",
@@ -192,6 +253,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "uptrend",
               "label": "上升"
@@ -199,6 +275,11 @@
             "quadrant_enum": {
               "code": "improving",
               "label": "改善"
+            },
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -249,6 +330,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "uptrend",
               "label": "上升"
@@ -256,6 +352,11 @@
             "quadrant_enum": {
               "code": "improving",
               "label": "改善"
+            },
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -306,6 +407,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "downtrend",
               "label": "下降"
@@ -313,6 +429,11 @@
             "quadrant_enum": {
               "code": "improving",
               "label": "改善"
+            },
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -363,11 +484,31 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           },
           {
             "symbol": "XLV",
@@ -417,11 +558,31 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           },
           {
             "symbol": "XLI",
@@ -471,11 +632,31 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           },
           {
             "symbol": "XLB",
@@ -525,11 +706,31 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           },
           {
             "symbol": "XLU",
@@ -579,6 +780,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "uptrend",
               "label": "上升"
@@ -586,6 +802,11 @@
             "quadrant_enum": {
               "code": "improving",
               "label": "改善"
+            },
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -636,11 +857,31 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           }
         ]
       },
@@ -697,11 +938,34 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": "ai_infra",
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "ai_infra",
+              "label": "AI底座"
+            },
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           },
           {
             "symbol": "MEM",
@@ -751,11 +1015,34 @@
                 "label": "篮子成分未全员上市"
               }
             },
+            "cluster": "ai_infra",
+            "weighting_mode": "equal_weight_fallback",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": "0/5",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "ai_infra",
+              "label": "AI底座"
+            },
+            "weighting_mode_enum": {
+              "code": "equal_weight_fallback",
+              "label": "等权回退"
+            }
           },
           {
             "symbol": "OPTX",
@@ -805,11 +1092,34 @@
                 "label": "篮子成分未全员上市"
               }
             },
+            "cluster": "ai_infra",
+            "weighting_mode": "equal_weight_fallback",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": "0/9",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "ai_infra",
+              "label": "AI底座"
+            },
+            "weighting_mode_enum": {
+              "code": "equal_weight_fallback",
+              "label": "等权回退"
+            }
           },
           {
             "symbol": "SERV",
@@ -859,11 +1169,34 @@
                 "label": "篮子成分未全员上市"
               }
             },
+            "cluster": "ai_infra",
+            "weighting_mode": "equal_weight_fallback",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": "0/6",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "ai_infra",
+              "label": "AI底座"
+            },
+            "weighting_mode_enum": {
+              "code": "equal_weight_fallback",
+              "label": "等权回退"
+            }
           },
           {
             "symbol": "AIPOWER",
@@ -913,11 +1246,34 @@
                 "label": "篮子成分未全员上市"
               }
             },
+            "cluster": "ai_infra",
+            "weighting_mode": "equal_weight_fallback",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": "0/8",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "ai_infra",
+              "label": "AI底座"
+            },
+            "weighting_mode_enum": {
+              "code": "equal_weight_fallback",
+              "label": "等权回退"
+            }
           },
           {
             "symbol": "AIDC",
@@ -967,11 +1323,34 @@
                 "label": "篮子成分未全员上市"
               }
             },
+            "cluster": "ai_infra",
+            "weighting_mode": "equal_weight_fallback",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": "0/6",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "ai_infra",
+              "label": "AI底座"
+            },
+            "weighting_mode_enum": {
+              "code": "equal_weight_fallback",
+              "label": "等权回退"
+            }
           },
           {
             "symbol": "IGV",
@@ -1021,11 +1400,34 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": "software_frontier",
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "software_frontier",
+              "label": "软件前沿"
+            },
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           },
           {
             "symbol": "CYBERSEC",
@@ -1075,11 +1477,34 @@
                 "label": "篮子成分未全员上市"
               }
             },
+            "cluster": "software_frontier",
+            "weighting_mode": "equal_weight_fallback",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": "0/10",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "software_frontier",
+              "label": "软件前沿"
+            },
+            "weighting_mode_enum": {
+              "code": "equal_weight_fallback",
+              "label": "等权回退"
+            }
           },
           {
             "symbol": "QUANTUM",
@@ -1129,11 +1554,34 @@
                 "label": "篮子成分未全员上市"
               }
             },
+            "cluster": "software_frontier",
+            "weighting_mode": "equal_weight_fallback",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": "0/5",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "software_frontier",
+              "label": "软件前沿"
+            },
+            "weighting_mode_enum": {
+              "code": "equal_weight_fallback",
+              "label": "等权回退"
+            }
           },
           {
             "symbol": "ORBITAL",
@@ -1183,11 +1631,34 @@
                 "label": "篮子成分未全员上市"
               }
             },
+            "cluster": "software_frontier",
+            "weighting_mode": "equal_weight_fallback",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": "0/8",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "software_frontier",
+              "label": "软件前沿"
+            },
+            "weighting_mode_enum": {
+              "code": "equal_weight_fallback",
+              "label": "等权回退"
+            }
           },
           {
             "symbol": "RETAIL",
@@ -1237,11 +1708,34 @@
                 "label": "篮子成分未全员上市"
               }
             },
+            "cluster": "consumer_defense",
+            "weighting_mode": "equal_weight_fallback",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": "0/8",
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "consumer_defense",
+              "label": "消费防御"
+            },
+            "weighting_mode_enum": {
+              "code": "equal_weight_fallback",
+              "label": "等权回退"
+            }
           },
           {
             "symbol": "XLP",
@@ -1291,6 +1785,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": "consumer_defense",
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "uptrend",
               "label": "上升"
@@ -1298,6 +1807,14 @@
             "quadrant_enum": {
               "code": "improving",
               "label": "改善"
+            },
+            "cluster_enum": {
+              "code": "consumer_defense",
+              "label": "消费防御"
+            },
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -1348,11 +1865,34 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": "consumer_defense",
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "consumer_defense",
+              "label": "消费防御"
+            },
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           },
           {
             "symbol": "XLU",
@@ -1402,6 +1942,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": "consumer_defense",
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "uptrend",
               "label": "上升"
@@ -1409,6 +1964,14 @@
             "quadrant_enum": {
               "code": "improving",
               "label": "改善"
+            },
+            "cluster_enum": {
+              "code": "consumer_defense",
+              "label": "消费防御"
+            },
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -1459,11 +2022,34 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": "cyclical_bio",
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "cyclical_bio",
+              "label": "周期国防"
+            },
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           },
           {
             "symbol": "ITA",
@@ -1513,11 +2099,34 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": "cyclical_bio",
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "cyclical_bio",
+              "label": "周期国防"
+            },
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           },
           {
             "symbol": "KRE",
@@ -1567,11 +2176,34 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": "cyclical_bio",
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": {
+              "code": "cyclical_bio",
+              "label": "周期国防"
+            },
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           }
         ]
       },
@@ -1628,6 +2260,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "uptrend",
               "label": "上升"
@@ -1635,6 +2282,11 @@
             "quadrant_enum": {
               "code": "improving",
               "label": "改善"
+            },
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -1685,6 +2337,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "uptrend",
               "label": "上升"
@@ -1692,6 +2359,11 @@
             "quadrant_enum": {
               "code": "improving",
               "label": "改善"
+            },
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -1742,6 +2414,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "uptrend",
               "label": "上升"
@@ -1749,6 +2436,11 @@
             "quadrant_enum": {
               "code": "improving",
               "label": "改善"
+            },
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -1799,6 +2491,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "uptrend",
               "label": "上升"
@@ -1806,6 +2513,11 @@
             "quadrant_enum": {
               "code": "improving",
               "label": "改善"
+            },
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -1856,6 +2568,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "uptrend",
               "label": "上升"
@@ -1863,6 +2590,11 @@
             "quadrant_enum": {
               "code": "improving",
               "label": "改善"
+            },
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -1913,6 +2645,21 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "uptrend",
               "label": "上升"
@@ -1920,6 +2667,11 @@
             "quadrant_enum": {
               "code": "leading",
               "label": "领先"
+            },
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
             }
           },
           {
@@ -1970,11 +2722,31 @@
                 "label": "有效观测不足"
               }
             },
+            "cluster": null,
+            "weighting_mode": "etf",
+            "median_1w": null,
+            "median_1m": null,
+            "median_3m": null,
+            "skew_gap_1w": null,
+            "skew_gap_1m": null,
+            "hype_share_1w": null,
+            "is_local_hype": null,
+            "spec_spread_1w": null,
+            "breadth_ema20_pct": null,
+            "breadth_sma50_pct": null,
+            "leader_count": null,
+            "spec_count": null,
+            "flow_coverage": null,
             "trend_enum": {
               "code": "insufficient_history",
               "label": "历史不足"
             },
-            "quadrant_enum": null
+            "quadrant_enum": null,
+            "cluster_enum": null,
+            "weighting_mode_enum": {
+              "code": "etf",
+              "label": "直连 ETF"
+            }
           }
         ]
       }
@@ -4138,9 +4910,14 @@
           "label": "领先"
         }
       }
-    ]
+    ],
+    "tier_benchmark_status_enum": {
+      "code": "insufficient_universe",
+      "label": "覆盖不足"
+    }
   },
   "warnings": [
+    "SPX 分层覆盖率未达 90% 门禁（MCap 0/500、Vol63 0/500），个股分层与情绪诊断已保持空/unknown",
     "没有日线：XLC、XLF、XLV、XLI、XLB、XLRE、SMH、MEM、OPTX、SERV、AIPOWER、AIDC、IGV、CYBERSEC、QUANTUM、ORBITAL、RETAIL、XLV、XBI、ITA、KRE、DJI"
   ]
 }
