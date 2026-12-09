@@ -2366,6 +2366,46 @@ def has_earnings_between(
     return row is not None
 
 
+SEC_PERIODIC_FORMS: tuple[str, ...] = ("10-Q", "10-K", "10-Q/A", "10-K/A")
+
+
+def has_sec_filing_between(
+    conn: sqlite3.Connection,
+    symbol: str,
+    start_exclusive: str,
+    end_inclusive: str,
+) -> bool:
+    """Return True if a 10-Q/10-K SEC filing has `filed` in `(start_exclusive, end_inclusive]`.
+
+    Checks both `edgar_submissions` (newly detected filings before facts sync) and
+    `financial_facts` (historical point-in-time filings under `?as_of=` replay).
+    """
+    placeholders = ",".join("?" for _ in SEC_PERIODIC_FORMS)
+    try:
+        sub_row = conn.execute(
+            f"SELECT 1 FROM edgar_submissions "
+            f"WHERE symbol = ? AND latest_form IN ({placeholders}) "
+            f"AND latest_filed > ? AND latest_filed <= ? LIMIT 1",
+            (symbol, *SEC_PERIODIC_FORMS, start_exclusive, end_inclusive),
+        ).fetchone()
+        if sub_row is not None:
+            return True
+        else:
+            pass
+    except sqlite3.OperationalError:
+        pass
+    try:
+        fact_row = conn.execute(
+            f"SELECT 1 FROM financial_facts "
+            f"WHERE symbol = ? AND form IN ({placeholders}) "
+            f"AND filed > ? AND filed <= ? LIMIT 1",
+            (symbol, *SEC_PERIODIC_FORMS, start_exclusive, end_inclusive),
+        ).fetchone()
+        return fact_row is not None
+    except sqlite3.OperationalError:
+        return False
+
+
 def get_active_dossier(conn: sqlite3.Connection, symbol: str) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT id, symbol, version, status, schema_version, content_json, content_sha256, "

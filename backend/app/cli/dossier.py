@@ -220,6 +220,7 @@ def _render_live_section(live: dict[str, Any]) -> list[str]:
         f"（距研究 {fresh['days_since_research']} 天；"
         f"超复核期={'是' if fresh['review_overdue'] else '否'}；"
         f"期间财报={'是' if fresh['earnings_since_research'] else '否'}；"
+        f"期间10-Q/10-K申报={'是' if fresh['filing_since_research'] else '否'}；"
         f"价格漂移={num(fresh['price_drift_pct'], 1, '%')}）",
         "",
     ]

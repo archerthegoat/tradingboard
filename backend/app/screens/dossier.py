@@ -234,6 +234,7 @@ class LiveFreshnessModel(BaseModel):
     days_since_research: int
     review_overdue: bool
     earnings_since_research: bool
+    filing_since_research: bool = False
     price_drift_pct: float | None
     price_drifted: bool
     state: d.FreshnessState
@@ -307,6 +308,7 @@ class DossierSummaryItem(BaseModel):
     manual_review_due_count: int
     freshness_state: d.FreshnessState
     earnings_since_research: bool
+    filing_since_research: bool = False
     review_overdue: bool
     price_drift_pct: float | None
     price_drifted: bool
@@ -329,6 +331,15 @@ class DossierVersionSummary(BaseModel):
     price_at_publish: float | None
     price_as_of_at_publish: str | None
     content_sha256: str
+    method: v.CalcMethod
+    bear_multiple: float | None = None
+    base_multiple: float | None = None
+    bull_multiple: float | None = None
+    base_driver_label: str | None = None
+    base_driver_value: float | None = None
+    base_declared_target: float | None = None
+    pillar_count: int = 0
+    trigger_count: int = 0
 
 
 class DossierVersionsResponse(BaseModel):
@@ -493,6 +504,7 @@ def _live_to_model(ev: d.DossierLiveEval) -> DossierLiveModel:
             days_since_research=ev.freshness.days_since_research,
             review_overdue=ev.freshness.review_overdue,
             earnings_since_research=ev.freshness.earnings_since_research,
+            filing_since_research=ev.freshness.filing_since_research,
             price_drift_pct=ev.freshness.price_drift_pct,
             price_drifted=ev.freshness.price_drifted,
             state=ev.freshness.state,
@@ -534,11 +546,15 @@ def _row_to_view(
     earnings_since = store.has_earnings_between(
         conn, content.symbol, content.research_as_of, eval_as_of
     )
+    filing_since = store.has_sec_filing_between(
+        conn, content.symbol, content.research_as_of, eval_as_of
+    )
     live_eval = d.evaluate_dossier_live(
         content,
         facts_map.get(content.symbol),
         as_of=eval_as_of,
         earnings_since_research=earnings_since,
+        filing_since_research=filing_since,
         price_at_publish=(
             float(row["price_at_publish"]) if row["price_at_publish"] is not None else None
         ),
@@ -647,11 +663,15 @@ def read_dossier_list(
         earnings_since = store.has_earnings_between(
             conn, content.symbol, content.research_as_of, eval_as_of
         )
+        filing_since = store.has_sec_filing_between(
+            conn, content.symbol, content.research_as_of, eval_as_of
+        )
         live = d.evaluate_dossier_live(
             content,
             facts_map.get(content.symbol),
             as_of=eval_as_of,
             earnings_since_research=earnings_since,
+            filing_since_research=filing_since,
             price_at_publish=(
                 float(row["price_at_publish"]) if row["price_at_publish"] is not None else None
             ),
@@ -685,6 +705,7 @@ def read_dossier_list(
             manual_review_due_count=manual_due,
             freshness_state=live.freshness.state,
             earnings_since_research=live.freshness.earnings_since_research,
+            filing_since_research=live.freshness.filing_since_research,
             review_overdue=live.freshness.review_overdue,
             price_drift_pct=live.freshness.price_drift_pct,
             price_drifted=live.freshness.price_drifted,
@@ -730,6 +751,21 @@ def read_dossier_versions(conn: sqlite3.Connection, symbol: str) -> DossierVersi
     out: list[DossierVersionSummary] = []
     for row in rows:
         raw: dict[str, Any] = json.loads(str(row["content_json"]))
+        val_raw = raw.get("valuation") if isinstance(raw.get("valuation"), dict) else {}
+        sc_raw = val_raw.get("scenarios") if isinstance(val_raw.get("scenarios"), dict) else {}
+        bear_sc = sc_raw.get("bear") if isinstance(sc_raw.get("bear"), dict) else {}
+        base_sc = sc_raw.get("base") if isinstance(sc_raw.get("base"), dict) else {}
+        bull_sc = sc_raw.get("bull") if isinstance(sc_raw.get("bull"), dict) else {}
+        thesis_raw = raw.get("thesis") if isinstance(raw.get("thesis"), dict) else {}
+        pillars_raw = (
+            thesis_raw.get("pillars") if isinstance(thesis_raw.get("pillars"), list) else []
+        )
+        triggers_raw = raw.get("triggers") if isinstance(raw.get("triggers"), list) else []
+        method_val = str(val_raw.get("method", "forward_pe"))
+        if method_val not in v.VALID_CALC_METHODS:
+            method_val = "forward_pe"
+        else:
+            pass
         out.append(
             DossierVersionSummary(
                 version=int(row["version"]),
@@ -746,6 +782,31 @@ def read_dossier_versions(conn: sqlite3.Connection, symbol: str) -> DossierVersi
                     str(row["price_as_of_at_publish"]) if row["price_as_of_at_publish"] else None
                 ),
                 content_sha256=str(row["content_sha256"]),
+                method=method_val,  # type: ignore[arg-type]
+                bear_multiple=(
+                    float(bear_sc["multiple"]) if bear_sc.get("multiple") is not None else None
+                ),
+                base_multiple=(
+                    float(base_sc["multiple"]) if base_sc.get("multiple") is not None else None
+                ),
+                bull_multiple=(
+                    float(bull_sc["multiple"]) if bull_sc.get("multiple") is not None else None
+                ),
+                base_driver_label=(
+                    str(base_sc["driver_label"]) if base_sc.get("driver_label") else None
+                ),
+                base_driver_value=(
+                    float(base_sc["driver_value"])
+                    if base_sc.get("driver_value") is not None
+                    else None
+                ),
+                base_declared_target=(
+                    float(base_sc["declared_target"])
+                    if base_sc.get("declared_target") is not None
+                    else None
+                ),
+                pillar_count=len(pillars_raw),
+                trigger_count=len(triggers_raw),
             )
         )
     return DossierVersionsResponse(symbol=sym, versions=out)
@@ -771,11 +832,17 @@ def run_dossier_validate(
         if conn is not None
         else False
     )
+    filing_since = (
+        store.has_sec_filing_between(conn, normalized.symbol, normalized.research_as_of, eval_as_of)
+        if conn is not None
+        else False
+    )
     live_eval = d.evaluate_dossier_live(
         normalized,
         facts_map.get(normalized.symbol),
         as_of=eval_as_of,
         earnings_since_research=earnings_since,
+        filing_since_research=filing_since,
         price_at_publish=None,
         peer_facts_map=facts_map,
     )

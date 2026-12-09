@@ -1038,6 +1038,11 @@ export interface components {
             freshness_state: "fresh" | "review_due" | "stale";
             /** Earnings Since Research */
             earnings_since_research: boolean;
+            /**
+             * Filing Since Research
+             * @default false
+             */
+            filing_since_research: boolean;
             /** Review Overdue */
             review_overdue: boolean;
             /** Price Drift Pct */
@@ -1136,6 +1141,33 @@ export interface components {
             price_as_of_at_publish: string | null;
             /** Content Sha256 */
             content_sha256: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "forward_pe" | "ev_sales" | "ev_ebitda" | "pb" | "faded_dcf";
+            /** Bear Multiple */
+            bear_multiple?: number | null;
+            /** Base Multiple */
+            base_multiple?: number | null;
+            /** Bull Multiple */
+            bull_multiple?: number | null;
+            /** Base Driver Label */
+            base_driver_label?: string | null;
+            /** Base Driver Value */
+            base_driver_value?: number | null;
+            /** Base Declared Target */
+            base_declared_target?: number | null;
+            /**
+             * Pillar Count
+             * @default 0
+             */
+            pillar_count: number;
+            /**
+             * Trigger Count
+             * @default 0
+             */
+            trigger_count: number;
         };
         /** DossierVersionsResponse */
         DossierVersionsResponse: {
@@ -2224,6 +2256,11 @@ export interface components {
             review_overdue: boolean;
             /** Earnings Since Research */
             earnings_since_research: boolean;
+            /**
+             * Filing Since Research
+             * @default false
+             */
+            filing_since_research: boolean;
             /** Price Drift Pct */
             price_drift_pct: number | null;
             /** Price Drifted */
@@ -4296,12 +4333,40 @@ export interface components {
             quality_4q: components["schemas"]["FinancialQualitySummaryModel"];
             price_bands: components["schemas"]["ValuationPriceBandsModel"];
             reverse_dcf_range: components["schemas"]["ReverseDcfRangeModel"];
+            sector_context: components["schemas"]["ValuationSectorContextModel"];
             /** Limitations */
             limitations: string[];
             /** Facts Source */
             facts_source?: string | null;
             /** Estimates Source */
             estimates_source?: string | null;
+        };
+        /**
+         * ValuationMacroContextModel
+         * @description Strictly objective point-in-time macro & risk regime readings (no subjective labels).
+         */
+        ValuationMacroContextModel: {
+            /** As Of */
+            as_of: string | null;
+            /** Real10Y Level Pct */
+            real10y_level_pct: number | null;
+            /** Real10Y As Of */
+            real10y_as_of: string | null;
+            /** Real10Y Percentile 5Y */
+            real10y_percentile_5y: number | null;
+            /** Real10Y Sample Days */
+            real10y_sample_days: number;
+            /** Risk Conclusion Key */
+            risk_conclusion_key: string;
+            /** Risk Conclusion Label */
+            risk_conclusion_label: string;
+            /**
+             * Risk Level
+             * @enum {string}
+             */
+            risk_level: "normal" | "alert" | "high" | "unknown";
+            /** Risk Duration Days */
+            risk_duration_days: number | null;
         };
         /** ValuationMultipleHistoryResponse */
         ValuationMultipleHistoryResponse: {
@@ -4368,11 +4433,36 @@ export interface components {
             as_of: string | null;
             /** Risk Free */
             risk_free: number | null;
+            macro_context: components["schemas"]["ValuationMacroContextModel"];
             earnings_coverage: components["schemas"]["EarningsCoverage"] | null;
             /** Warnings */
             warnings: string[];
             /** Rows */
             rows: components["schemas"]["ValuationFactsRow"][];
+        };
+        /**
+         * ValuationSectorContextModel
+         * @description Strictly objective point-in-time sector ETF RRG & relative-strength readings.
+         */
+        ValuationSectorContextModel: {
+            /** Sector Etf */
+            sector_etf: string | null;
+            /** Sector Etf Label */
+            sector_etf_label: string | null;
+            /** Mapping Source */
+            mapping_source: ("spx_constituent" | "gics_sector") | null;
+            /** As Of */
+            as_of: string | null;
+            /** Rrg Quadrant */
+            rrg_quadrant: ("领先" | "转弱" | "落后" | "改善") | null;
+            /** Rs Ratio */
+            rs_ratio: number | null;
+            /** Rs Momentum */
+            rs_momentum: number | null;
+            /** Rel 1M Pct */
+            rel_1m_pct: number | null;
+            /** Rel 3M Pct */
+            rel_3m_pct: number | null;
         };
         /** VolatilityScreen */
         VolatilityScreen: {

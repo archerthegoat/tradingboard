@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type {
   DossierListResponse,
   DossierSummaryItem,
+  DossierVersionsResponse,
   DossierViewResponse,
   SymbolRefreshResponse,
   ValuationCalcResponse,
@@ -14,7 +15,7 @@ import type {
   ValuationScreen,
 } from '@/api/queries'
 import App from '@/App'
-import { diffDossierVersions, evaluateAttention } from './helpers'
+import { diffDossierVersions, evaluateAttention, priceBandPrefillForMethod } from './helpers'
 
 const chartSetDataSpy = vi.fn()
 const chartPriceLineSpy = vi.fn(() => ({}))
@@ -201,6 +202,17 @@ function makeRow(symbol: string, overrides: Partial<ValuationFactsRow> = {}): Va
       horizon_note:
         '求解第 1 年起步 FCF 增速（5 年内线性衰减至永续增速，非 5 年复合年化增速）；结果对折现率与永续假设高度敏感，仅作次级参考',
     },
+    sector_context: {
+      sector_etf: 'XLK',
+      sector_etf_label: '科技',
+      mapping_source: 'gics_sector',
+      rrg_quadrant: '领先',
+      rs_ratio: 102.4,
+      rs_momentum: 101.1,
+      rel_1m_pct: 2.3,
+      rel_3m_pct: 5.8,
+      as_of: '2026-11-30',
+    },
     limitations: [],
     ...overrides,
   }
@@ -316,6 +328,17 @@ const screenPayload: ValuationScreen = {
   as_of: '2026-11-30',
   risk_free: 4.3,
   earnings_coverage: { start: '2026-11-30', end: '2026-12-21' },
+  macro_context: {
+    as_of: '2026-11-30',
+    real10y_level_pct: 1.85,
+    real10y_as_of: '2026-11-28',
+    real10y_percentile_5y: 68.0,
+    real10y_sample_days: 1250,
+    risk_conclusion_key: 'calm',
+    risk_conclusion_label: '顺势',
+    risk_level: 'normal',
+    risk_duration_days: 14,
+  },
   warnings: [],
   rows: [makeRow('STOCK_GROWTH'), cycleTrapRow],
 }
@@ -446,6 +469,7 @@ function stub(
     failSymbol?: string
     dossiers?: DossierListResponse
     dossierViews?: Record<string, DossierViewResponse>
+    dossierVersions?: Record<string, DossierVersionsResponse>
     dossierVersionViews?: Record<string, DossierViewResponse>
     histories?: Record<string, ValuationMultipleHistoryResponse>
     onAddWatchlist?: (sym: string) => { status: number; body: unknown }
@@ -495,6 +519,9 @@ function stub(
             if (!verView) return json({ detail: 'not found' }, 404)
             return json(verView)
           }
+          if (opts?.dossierVersions?.[sym]) {
+            return json(opts.dossierVersions[sym])
+          }
           const view = opts?.dossierViews?.[sym]
           if (!view) return json({ detail: 'not found' }, 404)
           return json({
@@ -511,6 +538,15 @@ function stub(
                 price_at_publish: view.dossier.price_at_publish,
                 price_as_of_at_publish: view.dossier.price_as_of_at_publish,
                 content_sha256: view.dossier.content_sha256,
+                method: view.dossier.valuation.method,
+                bear_multiple: view.dossier.valuation.scenarios.bear.multiple,
+                base_multiple: view.dossier.valuation.scenarios.base.multiple,
+                bull_multiple: view.dossier.valuation.scenarios.bull.multiple,
+                base_driver_label: view.dossier.valuation.scenarios.base.driver_label,
+                base_driver_value: view.dossier.valuation.scenarios.base.driver_value,
+                base_declared_target: view.dossier.valuation.scenarios.base.declared_target ?? null,
+                pillar_count: view.dossier.thesis.pillars.length,
+                trigger_count: view.dossier.triggers.length,
               },
             ],
           })
@@ -617,7 +653,7 @@ test('A11: starts in 7-column attention-sorted Inbox with single toggle, enters 
     '标的',
     '需关注↓',
     '现价',
-    '核心倍数',
+    '5Y 历史带',
     '目标价轨道',
     '财报日',
     '版本 / 复核',
@@ -880,6 +916,7 @@ function makeDossierSummary(symbol: string, overrides: Partial<DossierSummaryIte
     manual_review_due_count: 1,
     freshness_state: 'review_due',
     earnings_since_research: true,
+    filing_since_research: false,
     review_overdue: false,
     price_drift_pct: 9.1,
     price_drifted: false,
@@ -998,6 +1035,7 @@ function makeDossierView(symbol: string): DossierViewResponse {
         days_since_research: 10,
         review_overdue: false,
         earnings_since_research: true,
+        filing_since_research: false,
         price_drift_pct: 9.1,
         price_drifted: false,
         state: 'review_due',
@@ -1622,4 +1660,284 @@ test('v2.7-p1c regression: generation bump invalidates cached dossier-version so
   await waitFor(() => {
     expect(screen.getByRole('region', { name: '版本差异' })).toHaveTextContent('136.00 → 147.00')
   })
+})
+
+test('v3.2 Slice B2: renders objective ValuationContextStrip, 5Y PriceBandsCard with cycle PE suppression & What-If prefill, demoted ReverseDcfRangeCard, filing_since_research badge, and v1->v2->v3 timeline with zero forbidden wording', async () => {
+  const growthRow = makeRow('STOCK_GROWTH', { net_debt: null })
+  const cycleRow = makeRow('STOCK_CYCLE', {
+    suggested_model: 'cycle',
+    active_model: 'cycle',
+    model_label: '强周期',
+    price: 140.0,
+    sector_context: {
+      sector_etf: 'XLE',
+      sector_etf_label: '能源',
+      mapping_source: 'spx_constituent',
+      rrg_quadrant: '改善',
+      rs_ratio: 98.6,
+      rs_momentum: 102.4,
+      rel_1m_pct: 1.4,
+      rel_3m_pct: -2.1,
+      as_of: '2026-11-30',
+    },
+    price_bands: {
+      primary_metric: 'pb',
+      primary_label: 'PB (市净率)',
+      primary_p20_price: 54.0,
+      primary_median_price: 90.0,
+      primary_p80_price: 139.5,
+      primary_percentile_5y: 92.0,
+      primary_position_zone: 'above_p80',
+      primary_position_label: '高于自身 5Y P80',
+      primary_independent_quarters: 20,
+      bands: [
+        {
+          metric: 'pb',
+          label: 'PB (市净率)',
+          is_primary: true,
+          current_multiple: 4.67,
+          p20_multiple: 1.2,
+          median_multiple: 2.0,
+          p80_multiple: 3.1,
+          percentile_5y: 92.0,
+          p20_price: 54.0,
+          median_price: 90.0,
+          p80_price: 139.5,
+          band_position_pct: 100.6,
+          position_zone: 'above_p80',
+          position_label: '高于自身 5Y P80',
+          independent_quarters: 20,
+          sample_days: 1200,
+          na_ratio_pct: 0.0,
+          suppressed: false,
+          suppression_reason: null,
+          basis_note: null,
+        },
+        {
+          metric: 'pe',
+          label: 'PE (TTM 总额口径)',
+          is_primary: false,
+          current_multiple: 8.5,
+          p20_multiple: 7.0,
+          median_multiple: 14.0,
+          p80_multiple: 22.0,
+          percentile_5y: 25.0,
+          p20_price: null,
+          median_price: null,
+          p80_price: null,
+          band_position_pct: null,
+          position_zone: null,
+          position_label: null,
+          independent_quarters: 18,
+          sample_days: 1080,
+          na_ratio_pct: 10.0,
+          suppressed: true,
+          suppression_reason: '强周期模型抑制 PE 价格带：高盈利周期顶点往往呈现低 PE 陷阱，请以 PB 与正常化盈利为准',
+          basis_note: null,
+        },
+      ],
+      reference_note: '基于自身近 5 年 P20/P50/P80 历史估值倍数与当前同口径财务基数确定性换算',
+    },
+    reverse_dcf_range: {
+      eligible: false,
+      ineligible_reason: '强周期模型不适用线性衰减反向 DCF，请参考 PB 价格带与正常化盈利',
+      base_discount_rate_pct: 10.0,
+      base_terminal_growth_pct: 3.0,
+      base_implied_growth_pct: null,
+      min_implied_growth_pct: null,
+      max_implied_growth_pct: null,
+      sbc_adjusted_fcf_ttm: null,
+      sbc_adjusted_implied_growth_pct: null,
+      revenue_cagr_3y_pct: null,
+      expectation_gap_pp: null,
+      grid: [],
+      horizon_note: '仅作次级参考',
+    },
+  })
+
+  const filingSummary = makeDossierSummary('STOCK_GROWTH', {
+    fired_trigger_count: 0,
+    invalidate_fired_count: 0,
+    manual_review_due_count: 0,
+    earnings_since_research: false,
+    filing_since_research: true,
+    freshness_state: 'review_due',
+  })
+  const filingView = makeDossierView('STOCK_GROWTH')
+  filingView.live.freshness.earnings_since_research = false
+  filingView.live.freshness.filing_since_research = true
+
+  const versionsTimeline: DossierVersionsResponse = {
+    symbol: 'STOCK_GROWTH',
+    versions: [
+      {
+        version: 3,
+        status: 'active',
+        title: 'Q3 财报后复核上调基准倍数',
+        source_label: 'research-worker',
+        research_as_of: '2026-11-20',
+        review_by: '2027-02-15',
+        published_at: '2026-11-21T08:00:00Z',
+        price_at_publish: 110.0,
+        price_as_of_at_publish: '2026-11-20',
+        content_sha256: 'abc1234567890def',
+        method: 'forward_pe',
+        bear_multiple: 16.0,
+        base_multiple: 21.0,
+        bull_multiple: 25.0,
+        base_driver_label: 'FY2 EPS',
+        base_driver_value: 7.0,
+        base_declared_target: 147.0,
+        pillar_count: 3,
+        trigger_count: 3,
+      },
+      {
+        version: 2,
+        status: 'superseded',
+        title: 'Q2 财报复核',
+        source_label: 'research-worker',
+        research_as_of: '2026-08-20',
+        review_by: '2026-11-20',
+        published_at: '2026-08-21T08:00:00Z',
+        price_at_publish: 100.0,
+        price_as_of_at_publish: '2026-08-20',
+        content_sha256: 'def9876543210abc',
+        method: 'forward_pe',
+        bear_multiple: 15.0,
+        base_multiple: 19.0,
+        bull_multiple: 23.0,
+        base_driver_label: 'FY2 EPS',
+        base_driver_value: 6.5,
+        base_declared_target: 123.5,
+        pillar_count: 2,
+        trigger_count: 2,
+      },
+      {
+        version: 1,
+        status: 'superseded',
+        title: '首次建档',
+        source_label: 'research-worker',
+        research_as_of: '2026-05-15',
+        review_by: '2026-08-15',
+        published_at: '2026-05-16T08:00:00Z',
+        price_at_publish: 92.0,
+        price_as_of_at_publish: '2026-05-15',
+        content_sha256: '1112223334445556',
+        method: 'ev_sales',
+        bear_multiple: 5.0,
+        base_multiple: 6.5,
+        bull_multiple: 8.0,
+        base_driver_label: 'NTM Revenue',
+        base_driver_value: 90_000_000_000,
+        base_declared_target: 112.0,
+        pillar_count: 2,
+        trigger_count: 1,
+      },
+    ],
+  }
+
+  stub(
+    { ...screenPayload, rows: [growthRow, cycleRow] },
+    {
+      dossiers: {
+        dossier_version: 'v1.0',
+        as_of: '2026-11-30',
+        items: [filingSummary],
+      },
+      dossierViews: { STOCK_GROWTH: filingView },
+      dossierVersions: { STOCK_GROWTH: versionsTimeline },
+    },
+  )
+
+  renderAt('/valuation')
+  const inbox = await screen.findByRole('region', { name: '观察池研究收件箱' })
+  expect(within(inbox).getAllByRole('columnheader')).toHaveLength(7)
+  expect(within(inbox).getByRole('columnheader', { name: '5Y 历史带' })).toBeInTheDocument()
+
+  // Inbox row displays 5Y price band span + filing_since_research attention badge.
+  const growthInboxRow = within(inbox).getByRole('row', { name: /STOCK_GROWTH/ })
+  expect(growthInboxRow).toHaveTextContent('新定期财报')
+  expect(growthInboxRow).toHaveTextContent('P20–P50')
+  expect(growthInboxRow).toHaveTextContent('99.00–159.50')
+  expect(growthInboxRow).toHaveTextContent('20季')
+
+  // Inspect STOCK_GROWTH -> verify ValuationContextStrip, PriceBandsCard, filing_since_research freshness, and v1->v2->v3 timeline.
+  await userEvent.click(growthInboxRow)
+  const detail = await screen.findByRole('region', { name: '单票估值详情' })
+
+  const contextStrip = within(detail).getByRole('region', { name: '客观宏观与板块背景' })
+  expect(contextStrip).toHaveTextContent('1.85%')
+  expect(contextStrip).toHaveTextContent('5Y 68%')
+  expect(contextStrip).toHaveTextContent('XLK')
+  expect(contextStrip).toHaveTextContent('RRG 领先')
+  expect(contextStrip).toHaveTextContent('顺势')
+  expect(contextStrip).toHaveTextContent('持续 14 日')
+
+  const bandsCard = within(detail).getByRole('region', { name: '5 年自身历史估值价格带' })
+  expect(bandsCard).toHaveTextContent('99.00')
+  expect(bandsCard).toHaveTextContent('126.50')
+  expect(bandsCard).toHaveTextContent('159.50')
+  expect(bandsCard).toHaveTextContent('20 个独立财季')
+
+  // Freshness reason surfaces SEC 10-Q/10-K filing explicitly.
+  expect(await within(detail).findByText(/期间新 10-Q\/10-K 申报/)).toBeInTheDocument()
+
+  // Version-derived v1 -> v2 -> v3 timeline renders chronologically with method & multiple transitions.
+  const timeline = await within(detail).findByRole('region', { name: '版本演进时间轴' })
+  expect(timeline).toHaveTextContent('版本演进时间轴（v1 → v3）')
+  expect(timeline).toHaveTextContent('只增不改版本派生 · dossier/1')
+  expect(timeline).toHaveTextContent('假设 5.00 / 6.50 / 8.00x')
+  expect(timeline).toHaveTextContent('方法 EV / NTM Sales → 前瞻 PE')
+  expect(timeline).toHaveTextContent('Base 19.0x → 21.0x')
+  expect(timeline).toHaveTextContent('发布价 +10.0%')
+
+  // Suppressed PE band (e.g. >30% N/A censoring without peak_low_pe_trap) MUST NOT fall back to row.pe_5y prefill.
+  expect(priceBandPrefillForMethod({ ...cycleRow, peak_low_pe_trap: false }, 'forward_pe')).toBeNull()
+
+  // Forbidden wording audit across entire detail view (zero timing/subjective/position terms).
+  for (const forbidden of ['buy_zone', '买点价', '买入', '顺风', '逆风', 'flow_regime_adj', '击球区', '股数']) {
+    expect(detail.textContent).not.toContain(forbidden)
+  }
+
+  // Reverse DCF range is NOT on the top detail page; it is demoted inside ?drawer=facts.
+  expect(within(detail).queryByRole('region', { name: '反向 DCF 敏感性区间（次级参考）' })).toBeNull()
+
+  // Click one-click 5Y band prefill -> opens ?drawer=calc prefilled with 18.0 / 23.0 / 29.0.
+  await userEvent.click(within(bandsCard).getByRole('button', { name: '用 5Y 倍数带预填情景计算器' }))
+  const drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  expect(screen.getByTestId('location')).toHaveTextContent('drawer=calc')
+  const calcPanel = within(drawer).getByRole('region', { name: '无状态情景计算器' })
+  expect(within(calcPanel).getByRole('spinbutton', { name: '悲观假设' })).toHaveValue(18)
+  expect(within(calcPanel).getByRole('spinbutton', { name: '基准假设' })).toHaveValue(23)
+  expect(within(calcPanel).getByRole('spinbutton', { name: '乐观假设' })).toHaveValue(29)
+  expect(calcPanel.textContent).not.toContain('击球区')
+
+  // Switching to EV/Sales when net_debt is null shows honest no-zero-fill warning!
+  await userEvent.click(within(calcPanel).getByRole('button', { name: 'EV/Sales' }))
+  expect(within(calcPanel).getByText(/缺少净债务（net_debt）数据；EV 与 DCF 估值严禁补零/)).toBeInTheDocument()
+
+  // Switch drawer to 财务事实 -> ReverseDcfRangeCard renders secondary 3x3 sensitivity grid + SBC-adjusted growth + expectation gap.
+  await userEvent.click(within(drawer).getByRole('button', { name: '财务事实' }))
+  const rdcfCard = await within(drawer).findByRole('region', { name: '反向 DCF 敏感性区间（次级参考）' })
+  expect(rdcfCard).toHaveTextContent('WACC 8%–12% × 永续 2%–4%')
+  expect(rdcfCard).toHaveTextContent('区间 3.2% – 20.8%')
+  expect(rdcfCard).toHaveTextContent('13.8%')
+  expect(rdcfCard).toHaveTextContent('+1.0pp')
+  expect(rdcfCard).toHaveTextContent('WACC 10%')
+
+  // Close drawer, switch to STOCK_CYCLE -> PE price band is explicitly suppressed & Reverse DCF shows 暂不适用.
+  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
+  await userEvent.click(within(screen.getByRole('region', { name: '收件箱侧栏' })).getByText('STOCK_CYCLE'))
+  const cycleDetail = await screen.findByRole('region', { name: '单票估值详情' })
+  expect(within(cycleDetail).getByRole('region', { name: '客观宏观与板块背景' })).toHaveTextContent('XLE')
+  const cycleBands = within(cycleDetail).getByRole('region', { name: '5 年自身历史估值价格带' })
+  expect(cycleBands).toHaveTextContent('已抑制')
+  expect(cycleBands).toHaveTextContent('—（已抑制）')
+  expect(cycleBands).toHaveTextContent(/强周期模型抑制 PE 价格带/)
+
+  await userEvent.click(within(cycleDetail).getByRole('button', { name: '查看财务事实与 5Y 倍数带' }))
+  const cycleDrawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  const cycleRdcf = await within(cycleDrawer).findByRole('region', { name: '反向 DCF 敏感性区间（次级参考）' })
+  expect(cycleRdcf).toHaveTextContent('暂不适用')
+  expect(cycleRdcf).toHaveTextContent(/强周期模型不适用线性衰减反向 DCF/)
 })

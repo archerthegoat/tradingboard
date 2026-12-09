@@ -181,10 +181,14 @@ def _primary_multiple(row: dict[str, Any]) -> str:
 
 def facts_markdown(payload: dict[str, Any]) -> str:
     d = payload["data"]
+    mc = d["macro_context"]
     lines = markdown_header("无状态估值事实表", payload)
     lines += [
         f"- 规则版本：{d['version']}；10 年美债基准：{num(d['risk_free'], 2, '%')}；"
         f"标的数：{len(d['rows'])}",
+        f"- 客观宏观背景：10Y 实际利率 {num(mc['real10y_level_pct'], 2, '%')}"
+        f"（5Y 分位 {num(mc['real10y_percentile_5y'], 0, '%')}）；"
+        f"风险状态 {mc['risk_conclusion_label']}（级别 {mc['risk_level']}）",
         "",
         "## 观察池横向对比",
         "",

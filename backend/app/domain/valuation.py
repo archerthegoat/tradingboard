@@ -1875,7 +1875,8 @@ def multiple_to_price(
     if raw_px is None or not math.isfinite(raw_px) or raw_px <= 0.0:
         return None
     else:
-        return round(raw_px, 2)
+        rounded = round(raw_px, 2)
+        return rounded if rounded > 0.0 else None
 
 
 def _classify_band_position(
@@ -2509,13 +2510,17 @@ def analyze_symbol(
     basis = (
         share_basis if share_basis is not None else ShareBasisReport("no_edgar_facts", (), None, ())
     )
-    if income and not is_filing_blocked_by_conflict(
-        str(income[-1].get("sharesFiled") or "") or None, basis
+    if (
+        income
+        and basis.status != "conflict"
+        and not is_filing_blocked_by_conflict(
+            str(income[-1].get("sharesFiled") or "") or None, basis
+        )
     ):
         shares = effective_shares(income[-1])
     else:
         shares = None
-    if shares is None and price is not None:
+    if shares is None and price is not None and basis.status != "conflict":
         shares = listed_shares(
             _pos_float(profile.get("marketCap")), _pos_float(profile.get("price"))
         )
@@ -2794,7 +2799,11 @@ def analyze_symbol(
         and fcf_ttm > 0.0
         and net_debt is None
     ):
-        nd_note = "缺少净债务数据（严禁补零），反向 DCF 与 EV/Sales 价格带暂不出数"
+        nd_note = (
+            "缺少净债务数据（严禁补零），反向 DCF 暂不出数"
+            if active_model == "growth"
+            else "缺少净债务数据（严禁补零），反向 DCF 与 EV/Sales 价格带暂不出数"
+        )
         if nd_note not in limitations:
             limitations.append(nd_note)
         else:
