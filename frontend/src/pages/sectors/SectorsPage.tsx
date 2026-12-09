@@ -435,7 +435,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
           </div>
         </section>
 
-        <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,58fr)_minmax(0,42fr)]">
+        <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,62fr)_minmax(0,38fr)]">
           <Ranking
             data={data}
             effectiveGroup={effectiveGroup}
@@ -644,36 +644,36 @@ function Ranking({
       <table className="w-full text-xs tabular-nums" aria-activedescendant={cursorKey ? `sector-row-${cursorKey}` : undefined}>
         <thead className="sticky top-0 z-10 bg-background text-[11px] text-muted-foreground">
           <tr className="border-b">
-            <th className="px-2 py-1.5 text-left font-normal">板块</th>
-            <th className="px-1 py-1.5 text-right font-normal">
+            <th className="px-1.5 py-1.5 text-left font-normal">板块</th>
+            <th className="px-[3px] py-1.5 text-right font-normal">
               <SortHeader label="1日" active={sort === 'rel_1d'} onClick={() => onSort('rel_1d')} />
             </th>
-            <th className="px-1 py-1.5 text-right font-normal">
+            <th className="px-[3px] py-1.5 text-right font-normal">
               <SortHeader label="1周" active={sort === 'rel_1w'} onClick={() => onSort('rel_1w')} />
             </th>
             {showDiagCols && (
-              <th className="px-1 py-1.5 text-right font-normal">
+              <th className="px-[3px] py-1.5 text-right font-normal">
                 <SortHeader label="中位1周" active={sort === 'median_1w'} onClick={() => onSort('median_1w')} />
               </th>
             )}
-            <th className="px-1 py-1.5 text-right font-normal">
+            <th className="px-[3px] py-1.5 text-right font-normal">
               <SortHeader label="1月" active={sort === 'rel_1m'} onClick={() => onSort('rel_1m')} />
             </th>
-            <th className="px-1 py-1.5 text-right font-normal">
+            <th className="px-[3px] py-1.5 text-right font-normal">
               <SortHeader label="3月" active={sort === 'rel_3m'} onClick={() => onSort('rel_3m')} />
             </th>
-            <th className="px-1 py-1.5 text-right font-normal">
+            <th className="px-[3px] py-1.5 text-right font-normal">
               <SortHeader label="6月" active={sort === 'rel_6m'} onClick={() => onSort('rel_6m')} />
             </th>
             {showDiagCols && (
-              <th className="px-1 py-1.5 text-right font-normal">
+              <th className="px-[3px] py-1.5 text-right font-normal">
                 <SortHeader label="广度" active={sort === 'breadth_ema20_pct'} onClick={() => onSort('breadth_ema20_pct')} />
               </th>
             )}
-            <th className="px-1 py-1.5 text-right font-normal">
+            <th className="px-[3px] py-1.5 text-right font-normal">
               <SortHeader label="距52周高" active={sort === 'drawdown'} onClick={() => onSort('drawdown')} />
             </th>
-            <th className="px-1 py-1.5 text-right font-normal whitespace-nowrap">
+            <th className="px-[3px] py-1.5 text-right font-normal whitespace-nowrap">
               <span className="inline-flex items-center gap-0.5">
                 <SortHeader label="量比1d" active={sort === 'rvol_1d'} onClick={() => onSort('rvol_1d')} />
                 <span aria-hidden="true">/</span>
@@ -681,12 +681,12 @@ function Ranking({
               </span>
             </th>
             {showFlowCol && (
-              <th className="px-1 py-1.5 text-right font-normal">
+              <th className="px-[3px] py-1.5 text-right font-normal">
                 <SortHeader label="大单净额" active={sort === 'large_net'} onClick={() => onSort('large_net')} />
               </th>
             )}
-            <th className="px-1 py-1.5 text-left font-normal">趋势</th>
-            <th className="px-1.5 py-1.5 text-left font-normal">RRG</th>
+            <th className="px-[3px] py-1.5 text-left font-normal">趋势</th>
+            <th className="px-1 py-1.5 text-left font-normal">RRG</th>
           </tr>
         </thead>
         {activeGroup && (
@@ -745,7 +745,7 @@ function Ranking({
                           : 'hover:bg-neutral-50',
                   )}
                 >
-                  <td className="px-2 py-1 whitespace-nowrap">
+                  <td className="px-1.5 py-1 whitespace-nowrap">
                     <span className="inline-flex items-center gap-1">
                       <span className="font-medium text-foreground">{row.symbol}</span>
                       <span className="text-muted-foreground">{row.label}</span>
@@ -777,15 +777,15 @@ function Ranking({
                       )}
                     </span>
                   </td>
-                  <td className="px-1 py-1 text-right" style={strength(row.rel_1d)}>
+                  <td className="px-[3px] py-1 text-right" style={strength(row.rel_1d)}>
                     {percent(row.rel_1d)}
                   </td>
-                  <td className="px-1 py-1 text-right" style={strength(row.rel_1w)}>
+                  <td className="px-[3px] py-1 text-right" style={strength(row.rel_1w)}>
                     {percent(row.rel_1w)}
                   </td>
                   {showDiagCols && (
                     <td
-                      className="px-1 py-1 text-right"
+                      className="px-[3px] py-1 text-right"
                       style={strength(row.median_1w)}
                       title={medianTooltipParts.length > 0 ? medianTooltipParts.join(' · ') : undefined}
                     >
@@ -793,13 +793,13 @@ function Ranking({
                     </td>
                   )}
                   {(['rel_1m', 'rel_3m', 'rel_6m'] as const).map((k) => (
-                    <td key={k} className="px-1 py-1 text-right" style={strength(row[k])}>
+                    <td key={k} className="px-[3px] py-1 text-right" style={strength(row[k])}>
                       {percent(row[k])}
                     </td>
                   ))}
                   {showDiagCols && (
                     <td
-                      className="px-1 py-1 text-right text-muted-foreground"
+                      className="px-[3px] py-1 text-right text-muted-foreground"
                       title={breadthTooltipParts.length > 0 ? breadthTooltipParts.join(' · ') : undefined}
                     >
                       {row.breadth_ema20_pct != null ? (
@@ -811,15 +811,15 @@ function Ranking({
                       )}
                     </td>
                   )}
-                  <td className="px-1 py-1 text-right">{percent(row.drawdown)}</td>
-                  <td className="px-1 py-1 text-right whitespace-nowrap text-muted-foreground">
+                  <td className="px-[3px] py-1 text-right">{percent(row.drawdown)}</td>
+                  <td className="px-[3px] py-1 text-right whitespace-nowrap text-muted-foreground">
                     <span className="text-foreground">{ratio(row.rvol_1d)}</span>
                     <span className="mx-0.5 text-neutral-300">/</span>
                     <span>{ratio(row.rvol_5d)}</span>
                   </td>
                   {showFlowCol && (
                     <td
-                      className="px-1 py-1 text-right whitespace-nowrap"
+                      className="px-[3px] py-1 text-right whitespace-nowrap"
                       title={flowTooltipParts.length > 0 ? flowTooltipParts.join(' · ') : undefined}
                     >
                       {row.large_net != null ? (
@@ -831,8 +831,8 @@ function Ranking({
                       )}
                     </td>
                   )}
-                  <td className={cn('px-1 py-1 whitespace-nowrap', TREND_STYLE[row.trend])}>{row.trend}</td>
-                  <td className="px-1.5 py-1 whitespace-nowrap">
+                  <td className={cn('px-[3px] py-1 whitespace-nowrap', TREND_STYLE[row.trend])}>{row.trend}</td>
+                  <td className="px-1 py-1 whitespace-nowrap">
                     {row.quadrant ? (
                       <span className={cn('rounded px-1.5 py-0.5 text-[11px]', QUADRANT_STYLE[row.quadrant])}>
                         {row.quadrant}
