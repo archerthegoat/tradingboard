@@ -26,16 +26,46 @@ import { SectorDrawer } from './SectorDrawer'
 import { QUADRANT_STYLE, strength, TREND_STYLE } from './sectorStyles'
 import { StretchScorecard } from './StretchScorecard'
 
-const SORT_KEYS = ['rel_1d', 'rel_1w', 'rel_1m', 'rel_3m', 'rel_6m', 'drawdown', 'rvol_1d', 'rvol_5d', 'large_net'] as const
+const SORT_KEYS = [
+  'rel_1d',
+  'rel_1w',
+  'median_1w',
+  'rel_1m',
+  'rel_3m',
+  'rel_6m',
+  'breadth_ema20_pct',
+  'drawdown',
+  'rvol_1d',
+  'rvol_5d',
+  'large_net',
+] as const
 type SortKey = (typeof SORT_KEYS)[number]
 
-const GROUP_KEYS = ['xl', 'themes', 'styles'] as const
+const GROUP_KEYS = ['themes', 'xl', 'styles'] as const
 type GroupKey = (typeof GROUP_KEYS)[number]
 
+const DEFAULT_GROUP: GroupKey = 'themes'
+
 const TABS = [
+  { value: 'themes', label: '核心赛道' },
   { value: 'xl', label: '标准 11' },
-  { value: 'themes', label: '科技细分' },
   { value: 'styles', label: '风格' },
+] as const
+
+const CLUSTER_KEYS = ['all', 'ai_infra', 'software_frontier', 'consumer_defense', 'cyclical_bio'] as const
+type ClusterFilter = (typeof CLUSTER_KEYS)[number]
+
+const CLUSTER_PILLS: readonly { value: ClusterFilter; label: string }[] = [
+  { value: 'all', label: '全部' },
+  { value: 'ai_infra', label: 'AI底座' },
+  { value: 'software_frontier', label: '软件前沿' },
+  { value: 'consumer_defense', label: '消费防御' },
+  { value: 'cyclical_bio', label: '周期国防' },
+] as const
+
+const RANK_MODE_OPTIONS = [
+  { value: 'cw', label: 'Capped-CW' },
+  { value: 'median', label: 'Median' },
 ] as const
 
 const RRG_PERIOD_OPTIONS = [
@@ -86,7 +116,11 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   const rawGroup = searchParams.get('group')?.trim() ?? null
   const group: GroupKey =
-    rawGroup && (GROUP_KEYS as readonly string[]).includes(rawGroup) ? (rawGroup as GroupKey) : 'xl'
+    rawGroup && (GROUP_KEYS as readonly string[]).includes(rawGroup) ? (rawGroup as GroupKey) : DEFAULT_GROUP
+
+  const rawCluster = searchParams.get('cluster')?.trim() ?? null
+  const parsedCluster: ClusterFilter =
+    rawCluster && (CLUSTER_KEYS as readonly string[]).includes(rawCluster) ? (rawCluster as ClusterFilter) : 'all'
 
   const rawSymbol = searchParams.get('symbol')
   const rawLegacyEtf = searchParams.get('etf')
@@ -97,7 +131,6 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     rawSort && (SORT_KEYS as readonly string[]).includes(rawSort) ? (rawSort as SortKey) : 'rel_1w'
 
   const data = query.data
-  const sort: SortKey = data && !data.flows_connected && parsedSort === 'large_net' ? 'rel_1w' : parsedSort
 
   // Prefer the requested group when a symbol appears in multiple tabs (e.g. XLP/XLV/XLU in both
   // `xl` and `themes`); otherwise fall back to the symbol's owning group for deep-links like
@@ -118,6 +151,23 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   const selected: string | null = data ? (symbolOwnerGroup ? parsedSymbol : null) : parsedSymbol
   const effectiveGroup: GroupKey = symbolOwnerGroup ?? group
+  const selectedThemeCluster = useMemo(() => {
+    if (!data || !selected || effectiveGroup !== 'themes') return null
+    const themes = data.groups.find((g) => g.key === 'themes')
+    return themes?.rows.find((r) => r.symbol.toUpperCase() === selected)?.cluster ?? null
+  }, [data, effectiveGroup, selected])
+  const effectiveCluster: ClusterFilter =
+    effectiveGroup === 'themes'
+      ? parsedCluster !== 'all' && selected && selectedThemeCluster !== parsedCluster
+        ? 'all'
+        : parsedCluster
+      : 'all'
+  const sort: SortKey =
+    data && !data.flows_connected && parsedSort === 'large_net'
+      ? 'rel_1w'
+      : effectiveGroup === 'styles' && (parsedSort === 'median_1w' || parsedSort === 'breadth_ema20_pct')
+        ? 'rel_1w'
+        : parsedSort
 
   const [detailPeriod, setDetailPeriod] = useLocalStorageState<Period>('tb.sectors.detailPeriod', 'day')
   const [trailPrefs, setTrailPrefs] = useLocalStorageState<TrailPrefs>('tb.sectors.trail', DEFAULT_TRAIL_PREFS)
@@ -127,14 +177,22 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const rightTab: 'rrg' | 'detail' = selected && preferRrgForSymbol !== selected ? 'detail' : 'rrg'
 
   const patchParams = useCallback(
-    (patch: { group?: GroupKey; symbol?: string | null; sort?: SortKey }, replace = true) => {
+    (
+      patch: { group?: GroupKey; cluster?: ClusterFilter; symbol?: string | null; sort?: SortKey },
+      replace = true,
+    ) => {
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev)
           next.delete('etf')
           if (patch.group !== undefined) {
-            if (patch.group === 'xl') next.delete('group')
+            if (patch.group === DEFAULT_GROUP) next.delete('group')
             else next.set('group', patch.group)
+            if (patch.group !== 'themes') next.delete('cluster')
+          }
+          if (patch.cluster !== undefined) {
+            if (patch.cluster === 'all') next.delete('cluster')
+            else next.set('cluster', patch.cluster)
           }
           if (patch.symbol !== undefined) {
             if (!patch.symbol) next.delete('symbol')
@@ -153,11 +211,20 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   )
 
   // Single atomic URL normalization pass (eliminates multi-effect setSearchParams clobbering).
+  // Preserves explicit `?group=themes` deep-links (e.g. from CommandPalette) while keeping default
+  // `/market?tab=sectors` clean without forcing `?group=themes`.
   useEffect(() => {
     const desired = new URLSearchParams(searchParams)
     desired.delete('etf')
-    if (effectiveGroup === 'xl') desired.delete('group')
-    else desired.set('group', effectiveGroup)
+    if (effectiveGroup === DEFAULT_GROUP) {
+      if (searchParams.get('group') !== DEFAULT_GROUP) {
+        desired.delete('group')
+      }
+    } else {
+      desired.set('group', effectiveGroup)
+    }
+    if (effectiveCluster === 'all') desired.delete('cluster')
+    else desired.set('cluster', effectiveCluster)
     if (!selected) desired.delete('symbol')
     else desired.set('symbol', selected)
     if (sort === 'rel_1w') desired.delete('sort')
@@ -166,7 +233,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     if (desired.toString() !== searchParams.toString()) {
       setSearchParams(desired, { replace: true })
     }
-  }, [effectiveGroup, searchParams, selected, setSearchParams, sort])
+  }, [effectiveCluster, effectiveGroup, searchParams, selected, setSearchParams, sort])
 
   const selectSymbol = useCallback(
     (sym: string | null) => {
@@ -192,7 +259,10 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const changeGroup = useCallback(
     (next: GroupKey) => {
       const clearSelection = Boolean(selected && symbolOwnerGroup !== next)
-      patchParams(clearSelection ? { group: next, symbol: null } : { group: next }, true)
+      patchParams(
+        clearSelection ? { group: next, cluster: 'all', symbol: null } : { group: next, cluster: 'all' },
+        true,
+      )
       if (clearSelection) {
         setPreferRrgForSymbol(null)
         setHovered(null)
@@ -201,13 +271,37 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     [patchParams, selected, symbolOwnerGroup],
   )
 
+  const clusterCounts = useMemo(() => {
+    const counts: Record<ClusterFilter, number> = {
+      all: 0,
+      ai_infra: 0,
+      software_frontier: 0,
+      consumer_defense: 0,
+      cyclical_bio: 0,
+    }
+    const themes = data?.groups.find((g) => g.key === 'themes')
+    if (!themes) return counts
+    counts.all = themes.rows.length
+    for (const r of themes.rows) {
+      if (r.cluster && r.cluster in counts) {
+        counts[r.cluster as ClusterFilter] += 1
+      }
+    }
+    return counts
+  }, [data])
+
   const activeGroup = useMemo(() => {
     if (!data) return null
     const found = data.groups.find((g) => g.key === effectiveGroup)
     if (!found) return null
+    const filteredRows =
+      effectiveGroup === 'themes' && effectiveCluster !== 'all'
+        ? found.rows.filter((r) => r.cluster === effectiveCluster)
+        : found.rows
     return {
       ...found,
-      rows: [...found.rows].sort((a, b) => {
+      totalCount: found.rows.length,
+      rows: [...filteredRows].sort((a, b) => {
         const av = a[sort]
         const bv = b[sort]
         if (av == null && bv == null) return 0
@@ -216,7 +310,23 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
         return bv - av
       }),
     }
-  }, [data, effectiveGroup, sort])
+  }, [data, effectiveCluster, effectiveGroup, sort])
+
+  const changeCluster = useCallback(
+    (next: ClusterFilter) => {
+      const themes = data?.groups.find((g) => g.key === 'themes')
+      const keepSelected =
+        !selected ||
+        next === 'all' ||
+        Boolean(themes?.rows.some((r) => r.symbol.toUpperCase() === selected && r.cluster === next))
+      patchParams(keepSelected ? { cluster: next } : { cluster: next, symbol: null }, true)
+      if (!keepSelected) {
+        setPreferRrgForSymbol(null)
+        setHovered(null)
+      }
+    },
+    [data, patchParams, selected],
+  )
 
   const rowKeys = useMemo(() => (activeGroup ? activeGroup.rows.map((r) => r.symbol) : []), [activeGroup])
 
@@ -247,9 +357,16 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const setLength = (next: number) =>
     setTrailPrefs((prev) => (period === 'week' ? { ...prev, weeks: next } : { ...prev, days: next }))
 
-  const trails = data.trails.filter((t) => t.group === effectiveGroup && t.period === period)
+  const visibleSet = new Set(rowKeys)
+  const trails = data.trails.filter(
+    (t) =>
+      t.group === effectiveGroup &&
+      t.period === period &&
+      (effectiveGroup !== 'themes' || effectiveCluster === 'all' || visibleSet.has(t.symbol)),
+  )
   const showDockedDetail = isDesktop && Boolean(selected) && rightTab === 'detail'
   const showOverlayDetail = !isDesktop && Boolean(selected)
+  const pw = data.pullback_window
 
   const Heading = embedded ? 'h2' : 'h1'
   const content = (
@@ -260,15 +377,41 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
       >
         <div className="flex flex-wrap items-center gap-2.5">
           <Heading className="text-sm font-semibold">聪明钱与板块</Heading>
-            <MethodNote label="口径" title="板块强弱与 RRG 规则">
+            <MethodNote label="口径" title="板块强弱、核心赛道 v2 与 RRG 规则">
               <div className="space-y-1.5">
-                <p>截至 {data.as_of ?? '—'} · RRG 规则 {data.rrg_version}（基准 SPY）。</p>
-                <p>相对强弱 = ETF 区间涨跌幅 − SPY 区间涨跌幅（百分点）。量比 = 当日/5日均量 ÷ 前 20 日均量。</p>
-                <p>大单净额按单笔大小估算，属于盘中大单代理，不代表真实机构身份或一级市场申赎净流入。</p>
-                <p>周线 RRG 和公开 StockCharts 图参数尚未对齐，当前版本参数先不改；日线沿用同一规则，表中象限始终为周线。</p>
+                <p>
+                  截至 {data.as_of ?? '—'} · RRG {data.rrg_version} · 分层 {data.tier_version} · 篮子{' '}
+                  {data.basket_version} · 回调 {data.resilience_version}。
+                </p>
+                <p>
+                  相对强弱 = ETF/Capped-CW 篮子区间涨跌幅 − SPY 区间涨跌幅（百分点）；中位1周 = 成分股横截面 1W 相对 SPY 中位数，支持一键切换对比。
+                </p>
+                <p>
+                  🔥 情绪警报仅在非情绪主导板块内、情绪股正向贡献占比 &gt; 50% 且当周涨幅通过 52 周历史波动率显著性门禁时点亮，严禁将局部妖股暴涨当作机构主线追高。
+                </p>
+                <p>大单净额按单笔大小估算，属于盘中大单代理，不代表真实机构身份或一级市场申赎净流入；自定义篮子覆盖率 &lt; 70% 时保守置空并标出覆盖比例。</p>
+                {data.tier_benchmark_warning && <p>{data.tier_benchmark_warning}</p>}
               </div>
             </MethodNote>
             <Segmented ariaLabel="板块组" value={effectiveGroup} options={TABS} onChange={changeGroup} size="xs" />
+            {pw?.active && (
+              <span
+                aria-label="大盘回调窗口状态"
+                title={`SPX 回调窗口：${pw.t_high ?? '—'} → ${pw.t_low ?? '—'} · ATR% ${pw.spx_atr_pct ?? '—'}% · 距顶 ${pw.sessions_since_high ?? '—'} 交易日`}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums',
+                  pw.phase === 'rebound'
+                    ? 'border-sky-200 bg-sky-50 text-sky-800'
+                    : 'border-amber-200 bg-amber-50 text-amber-800',
+                )}
+              >
+                <span>SPX 回调·{pw.phase === 'rebound' ? '反弹期' : '下跌期'}</span>
+                <span>
+                  {percent(pw.spx_drawdown_pct)}
+                  {pw.phase === 'rebound' && pw.spx_rebound_pct != null ? ` / ${percent(pw.spx_rebound_pct)}` : ''}
+                </span>
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <div className="flex items-center gap-1.5">
@@ -295,6 +438,10 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
         <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,58fr)_minmax(0,42fr)]">
           <Ranking
             data={data}
+            effectiveGroup={effectiveGroup}
+            cluster={effectiveCluster}
+            clusterCounts={clusterCounts}
+            onClusterChange={changeCluster}
             activeGroup={activeGroup}
             sort={sort}
             onSort={(k) => patchParams({ sort: k }, true)}
@@ -356,6 +503,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
         <StretchScorecard
           data={data}
           groupKey={effectiveGroup}
+          clusterFilter={effectiveGroup === 'themes' ? effectiveCluster : 'all'}
           selected={selected}
           hovered={hovered}
           onHover={setHovered}
@@ -405,6 +553,10 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
 function Ranking({
   data,
+  effectiveGroup,
+  cluster,
+  clusterCounts,
+  onClusterChange,
   activeGroup,
   sort,
   onSort,
@@ -417,7 +569,11 @@ function Ranking({
   onSelect,
 }: {
   data: SectorsScreen
-  activeGroup: (SectorsScreen['groups'][number] & { rows: SectorRow[] }) | null
+  effectiveGroup: GroupKey
+  cluster: ClusterFilter
+  clusterCounts: Record<ClusterFilter, number>
+  onClusterChange: (c: ClusterFilter) => void
+  activeGroup: (SectorsScreen['groups'][number] & { rows: SectorRow[]; totalCount: number }) | null
   sort: SortKey
   onSort: (k: SortKey) => void
   selected: string | null
@@ -430,33 +586,94 @@ function Ranking({
 }) {
   const queryClient = useQueryClient()
   const showFlowCol = data.flows_connected
-  const colCount = showFlowCol ? 11 : 10
+  const showDiagCols = effectiveGroup !== 'styles'
+  const colCount = 10 + (showDiagCols ? 2 : 0) + (showFlowCol ? 1 : 0)
+  const rankMode: 'cw' | 'median' = sort === 'median_1w' ? 'median' : 'cw'
 
   return (
     <section aria-label="强弱排名" className="overflow-x-auto rounded-lg border bg-background">
+      {(effectiveGroup === 'themes' || showDiagCols) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/70 px-2.5 py-1.5">
+          {effectiveGroup === 'themes' ? (
+            <div role="group" aria-label="赛道集群筛选" className="flex flex-wrap items-center gap-1">
+              {CLUSTER_PILLS.map((pill) => {
+                const active = cluster === pill.value
+                const count = clusterCounts[pill.value]
+                return (
+                  <button
+                    key={pill.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onClusterChange(pill.value)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors whitespace-nowrap',
+                      active
+                        ? 'border-foreground bg-foreground font-medium text-background'
+                        : 'border-neutral-200 bg-background text-muted-foreground hover:border-neutral-300 hover:text-foreground',
+                    )}
+                  >
+                    <span>{pill.label}</span>
+                    {count > 0 && (
+                      <span className={cn('text-[10px] tabular-nums', active ? 'text-background/75' : 'text-neutral-400')}>
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          ) : (
+            <span className="text-[11px] font-medium text-muted-foreground">
+              {activeGroup?.title ?? ''}
+            </span>
+          )}
+          {showDiagCols && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-muted-foreground">排序</span>
+              <Segmented
+                ariaLabel="排序口径"
+                value={rankMode}
+                options={RANK_MODE_OPTIONS}
+                onChange={(next) => onSort(next === 'median' ? 'median_1w' : 'rel_1w')}
+                size="xs"
+              />
+            </div>
+          )}
+        </div>
+      )}
       <table className="w-full text-xs tabular-nums" aria-activedescendant={cursorKey ? `sector-row-${cursorKey}` : undefined}>
         <thead className="sticky top-0 z-10 bg-background text-[11px] text-muted-foreground">
           <tr className="border-b">
-            <th className="px-2.5 py-1.5 text-left font-normal">板块</th>
-            <th className="px-1.5 py-1.5 text-right font-normal">
+            <th className="px-2 py-1.5 text-left font-normal">板块</th>
+            <th className="px-1 py-1.5 text-right font-normal">
               <SortHeader label="1日" active={sort === 'rel_1d'} onClick={() => onSort('rel_1d')} />
             </th>
-            <th className="px-1.5 py-1.5 text-right font-normal">
+            <th className="px-1 py-1.5 text-right font-normal">
               <SortHeader label="1周" active={sort === 'rel_1w'} onClick={() => onSort('rel_1w')} />
             </th>
-            <th className="px-1.5 py-1.5 text-right font-normal">
+            {showDiagCols && (
+              <th className="px-1 py-1.5 text-right font-normal">
+                <SortHeader label="中位1周" active={sort === 'median_1w'} onClick={() => onSort('median_1w')} />
+              </th>
+            )}
+            <th className="px-1 py-1.5 text-right font-normal">
               <SortHeader label="1月" active={sort === 'rel_1m'} onClick={() => onSort('rel_1m')} />
             </th>
-            <th className="px-1.5 py-1.5 text-right font-normal">
+            <th className="px-1 py-1.5 text-right font-normal">
               <SortHeader label="3月" active={sort === 'rel_3m'} onClick={() => onSort('rel_3m')} />
             </th>
-            <th className="px-1.5 py-1.5 text-right font-normal">
+            <th className="px-1 py-1.5 text-right font-normal">
               <SortHeader label="6月" active={sort === 'rel_6m'} onClick={() => onSort('rel_6m')} />
             </th>
-            <th className="px-1.5 py-1.5 text-right font-normal">
+            {showDiagCols && (
+              <th className="px-1 py-1.5 text-right font-normal">
+                <SortHeader label="广度" active={sort === 'breadth_ema20_pct'} onClick={() => onSort('breadth_ema20_pct')} />
+              </th>
+            )}
+            <th className="px-1 py-1.5 text-right font-normal">
               <SortHeader label="距52周高" active={sort === 'drawdown'} onClick={() => onSort('drawdown')} />
             </th>
-            <th className="px-1.5 py-1.5 text-right font-normal whitespace-nowrap">
+            <th className="px-1 py-1.5 text-right font-normal whitespace-nowrap">
               <span className="inline-flex items-center gap-0.5">
                 <SortHeader label="量比1d" active={sort === 'rvol_1d'} onClick={() => onSort('rvol_1d')} />
                 <span aria-hidden="true">/</span>
@@ -464,25 +681,47 @@ function Ranking({
               </span>
             </th>
             {showFlowCol && (
-              <th className="px-1.5 py-1.5 text-right font-normal">
+              <th className="px-1 py-1.5 text-right font-normal">
                 <SortHeader label="大单净额" active={sort === 'large_net'} onClick={() => onSort('large_net')} />
               </th>
             )}
-            <th className="px-1.5 py-1.5 text-left font-normal">趋势</th>
-            <th className="px-2 py-1.5 text-left font-normal">RRG</th>
+            <th className="px-1 py-1.5 text-left font-normal">趋势</th>
+            <th className="px-1.5 py-1.5 text-left font-normal">RRG</th>
           </tr>
         </thead>
         {activeGroup && (
           <tbody>
             <tr className="border-b bg-neutral-50">
-              <td colSpan={colCount} className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                {activeGroup.title} · 已计算 {activeGroup.computed} / 共 {activeGroup.rows.length}
+              <td colSpan={colCount} className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                {activeGroup.title}
+                {effectiveGroup === 'themes' && cluster !== 'all'
+                  ? ` · ${CLUSTER_PILLS.find((p) => p.value === cluster)?.label ?? cluster}（${activeGroup.rows.length} / 共 ${activeGroup.totalCount}）`
+                  : ` · 已计算 ${activeGroup.computed} / 共 ${activeGroup.rows.length}`}
               </td>
             </tr>
             {activeGroup.rows.map((row: SectorRow) => {
               const isSelected = selected === row.symbol
               const isCursor = cursorKey === row.symbol && !isSelected
               const isHovered = hovered === row.symbol
+              const medianTooltipParts = [
+                row.median_1m != null ? `中位1M ${percent(row.median_1m)}` : null,
+                row.median_3m != null ? `中位3M ${percent(row.median_3m)}` : null,
+                row.skew_gap_1w != null ? `偏度差 ${percent(row.skew_gap_1w)}` : null,
+                row.spec_spread_1w != null ? `情绪-非情绪利差 ${percent(row.spec_spread_1w)}` : null,
+              ].filter(Boolean)
+              const breadthTooltipParts = [
+                row.breadth_ema20_pct != null ? `EMA20 ${Math.round(row.breadth_ema20_pct)}%` : null,
+                row.breadth_sma50_pct != null ? `SMA50 ${Math.round(row.breadth_sma50_pct)}%` : null,
+                row.leader_count != null && row.spec_count != null
+                  ? `机构龙头 ${row.leader_count} · 情绪股 ${row.spec_count}`
+                  : null,
+                row.hype_share_1w != null ? `情绪正向贡献 ${(row.hype_share_1w * 100).toFixed(0)}%` : null,
+              ].filter(Boolean)
+              const flowTooltipParts = [
+                row.flow_coverage ? `大单覆盖 ${row.flow_coverage}` : null,
+                row.large_net == null && row.flow_coverage ? '覆盖率 < 70% 保守置空' : null,
+                row.large_net_5d != null ? `5 日累计 ${money(row.large_net_5d)}` : null,
+              ].filter(Boolean)
               return (
                 <tr
                   key={row.symbol}
@@ -506,10 +745,27 @@ function Ranking({
                           : 'hover:bg-neutral-50',
                   )}
                 >
-                  <td className="px-2.5 py-1 whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1.5">
+                  <td className="px-2 py-1 whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1">
                       <span className="font-medium text-foreground">{row.symbol}</span>
                       <span className="text-muted-foreground">{row.label}</span>
+                      {row.is_local_hype && (
+                        <span
+                          aria-label="局部情绪警报"
+                          title={`局部情绪炒作警报：情绪股贡献 ${row.hype_share_1w != null ? `${(row.hype_share_1w * 100).toFixed(0)}%` : '—'}${row.spec_spread_1w != null ? ` · 利差 ${percent(row.spec_spread_1w)}` : ''}`}
+                          className="rounded border border-amber-200 bg-amber-50 px-1 py-0 text-[10px] font-medium text-amber-800"
+                        >
+                          🔥情绪
+                        </span>
+                      )}
+                      {row.weighting_mode === 'equal_weight_fallback' && (
+                        <span
+                          title="当前篮子因市值覆盖历史不足，整段回退等权基准（非 Capped-CW）"
+                          className="rounded border border-neutral-200 bg-neutral-50 px-1 py-0 text-[10px] text-neutral-500"
+                        >
+                          EW
+                        </span>
+                      )}
                       {row.gap && (
                         <span
                           title={row.gap}
@@ -521,27 +777,62 @@ function Ranking({
                       )}
                     </span>
                   </td>
-                  {(['rel_1d', 'rel_1w', 'rel_1m', 'rel_3m', 'rel_6m'] as const).map((k) => (
-                    <td key={k} className="px-1.5 py-1 text-right" style={strength(row[k])}>
+                  <td className="px-1 py-1 text-right" style={strength(row.rel_1d)}>
+                    {percent(row.rel_1d)}
+                  </td>
+                  <td className="px-1 py-1 text-right" style={strength(row.rel_1w)}>
+                    {percent(row.rel_1w)}
+                  </td>
+                  {showDiagCols && (
+                    <td
+                      className="px-1 py-1 text-right"
+                      style={strength(row.median_1w)}
+                      title={medianTooltipParts.length > 0 ? medianTooltipParts.join(' · ') : undefined}
+                    >
+                      {percent(row.median_1w)}
+                    </td>
+                  )}
+                  {(['rel_1m', 'rel_3m', 'rel_6m'] as const).map((k) => (
+                    <td key={k} className="px-1 py-1 text-right" style={strength(row[k])}>
                       {percent(row[k])}
                     </td>
                   ))}
-                  <td className="px-1.5 py-1 text-right">{percent(row.drawdown)}</td>
-                  <td className="px-1.5 py-1 text-right whitespace-nowrap text-muted-foreground">
+                  {showDiagCols && (
+                    <td
+                      className="px-1 py-1 text-right text-muted-foreground"
+                      title={breadthTooltipParts.length > 0 ? breadthTooltipParts.join(' · ') : undefined}
+                    >
+                      {row.breadth_ema20_pct != null ? (
+                        <span className={cn(row.breadth_ema20_pct >= 50 ? 'text-foreground' : 'text-muted-foreground')}>
+                          {Math.round(row.breadth_ema20_pct)}%
+                        </span>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                  )}
+                  <td className="px-1 py-1 text-right">{percent(row.drawdown)}</td>
+                  <td className="px-1 py-1 text-right whitespace-nowrap text-muted-foreground">
                     <span className="text-foreground">{ratio(row.rvol_1d)}</span>
                     <span className="mx-0.5 text-neutral-300">/</span>
                     <span>{ratio(row.rvol_5d)}</span>
                   </td>
                   {showFlowCol && (
                     <td
-                      className="px-1.5 py-1 text-right"
-                      title={row.large_net_5d != null ? `5 日累计 ${money(row.large_net_5d)}` : undefined}
+                      className="px-1 py-1 text-right whitespace-nowrap"
+                      title={flowTooltipParts.length > 0 ? flowTooltipParts.join(' · ') : undefined}
                     >
-                      {row.large_net == null ? '' : money(row.large_net)}
+                      {row.large_net != null ? (
+                        money(row.large_net)
+                      ) : row.flow_coverage ? (
+                        <span className="text-[10px] text-neutral-400">{row.flow_coverage}</span>
+                      ) : (
+                        ''
+                      )}
                     </td>
                   )}
-                  <td className={cn('px-1.5 py-1 whitespace-nowrap', TREND_STYLE[row.trend])}>{row.trend}</td>
-                  <td className="px-2 py-1 whitespace-nowrap">
+                  <td className={cn('px-1 py-1 whitespace-nowrap', TREND_STYLE[row.trend])}>{row.trend}</td>
+                  <td className="px-1.5 py-1 whitespace-nowrap">
                     {row.quadrant ? (
                       <span className={cn('rounded px-1.5 py-0.5 text-[11px]', QUADRANT_STYLE[row.quadrant])}>
                         {row.quadrant}

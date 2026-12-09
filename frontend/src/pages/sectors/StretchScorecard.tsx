@@ -95,6 +95,7 @@ function obsSummary(st: SectorStretch | null | undefined, minObs: number): { tex
 export function StretchScorecard({
   data,
   groupKey,
+  clusterFilter = 'all',
   selected,
   hovered,
   onHover,
@@ -102,6 +103,7 @@ export function StretchScorecard({
 }: {
   data: SectorsScreen
   groupKey: string
+  clusterFilter?: string
   selected: string | null
   hovered: string | null
   onHover: (symbol: string | null) => void
@@ -113,8 +115,12 @@ export function StretchScorecard({
 
   const rows = useMemo(() => {
     if (!rawGroup) return []
-    if (!sortKey) return rawGroup.rows
-    return [...rawGroup.rows].sort((a, b) => {
+    const base =
+      groupKey === 'themes' && clusterFilter !== 'all'
+        ? rawGroup.rows.filter((r) => r.cluster === clusterFilter)
+        : rawGroup.rows
+    if (!sortKey) return base
+    return [...base].sort((a, b) => {
       const av = a.stretch?.[sortKey]
       const bv = b.stretch?.[sortKey]
       if (av == null && bv == null) return 0
@@ -122,7 +128,7 @@ export function StretchScorecard({
       if (bv == null) return -1
       return bv - av
     })
-  }, [rawGroup, sortKey])
+  }, [clusterFilter, groupKey, rawGroup, sortKey])
 
   if (!rawGroup) return null
 
