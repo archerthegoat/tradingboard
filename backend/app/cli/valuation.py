@@ -229,11 +229,46 @@ def facts_markdown(payload: dict[str, Any]) -> str:
         else:
             pass
         lines.append(f"- 模式依据：{r['model_reason']}")
+        pb = r["price_bands"]
+        if pb["primary_metric"] is not None:
+            lines.append(
+                f"- 5 年自身历史估值价格带（主口径 {pb['primary_label']}，"
+                f"{pb['primary_independent_quarters']} 个独立财季）："
+                f"P20 {num(pb['primary_p20_price'])} / "
+                f"P50 {num(pb['primary_median_price'])} / "
+                f"P80 {num(pb['primary_p80_price'])}；"
+                f"位置：{text(pb['primary_position_label'])}"
+                f"（分位 {num(pb['primary_percentile_5y'], 0, '%')}）"
+            )
+        else:
+            lines.append("- 5 年自身历史估值价格带：有效历史样本或基础数据不足")
+        for band in pb["bands"]:
+            if band["suppressed"] and band["suppression_reason"]:
+                lines.append(f"  - 价格带抑制（{band['label']}）：{band['suppression_reason']}")
+            else:
+                pass
+        rdcf = r["reverse_dcf_range"]
+        if rdcf["eligible"]:
+            gap_txt = (
+                f"{rdcf['expectation_gap_pp']:+.1f}pp"
+                if rdcf["expectation_gap_pp"] is not None
+                else "—"
+            )
+            lines.append(
+                f"- 反向 DCF 隐含起步增速（次级参考，WACC 8%–12% × 永续 2%–4%）："
+                f"区间 {num(rdcf['min_implied_growth_pct'], 1, '%')}–"
+                f"{num(rdcf['max_implied_growth_pct'], 1, '%')}；"
+                f"基准(10%/3%) {num(rdcf['base_implied_growth_pct'], 1, '%')}；"
+                f"CAPM({num(r['discount_rate_pct'], 1, '%')}) "
+                f"{num(r['reverse_dcf_growth_pct'], 1, '%')}；"
+                f"扣 SBC {num(rdcf['sbc_adjusted_implied_growth_pct'], 1, '%')}；"
+                f"近 3 年营收 CAGR {num(rdcf['revenue_cagr_3y_pct'], 1, '%')}（预期差 {gap_txt}）"
+            )
+        else:
+            lines.append(f"- 反向 DCF（次级参考）：暂不适用（{text(rdcf['ineligible_reason'])}）")
         lines.append(
-            f"- 反向 DCF 隐含增速：{num(r['reverse_dcf_growth_pct'], 1, '%')}"
-            f"（折现率 {num(r['discount_rate_pct'], 1, '%')}）；"
-            f"SBC/市值：{num(r['sbc_to_mcap_pct'], 2, '%')}；"
-            f"正常化 PE：{num(r['normalized_pe'], 1, 'x')}"
+            f"- 稀释与常态化：SBC/市值 {num(r['sbc_to_mcap_pct'], 2, '%')}；"
+            f"正常化 PE {num(r['normalized_pe'], 1, 'x')}"
         )
         q4 = r["quality_4q"]
         lines.append(

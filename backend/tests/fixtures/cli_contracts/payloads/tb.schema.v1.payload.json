@@ -799,6 +799,46 @@
           "label": "空头拥挤"
         }
       ],
+      "price_band_metric": [
+        {
+          "code": "pe",
+          "label": "PE (TTM 总额口径)"
+        },
+        {
+          "code": "pb",
+          "label": "PB (市净率)"
+        },
+        {
+          "code": "ps",
+          "label": "PS (市销率)"
+        },
+        {
+          "code": "ev_sales",
+          "label": "EV / Sales"
+        },
+        {
+          "code": "normalized_pe",
+          "label": "常态化盈利 PE（5Y 中位净利率）"
+        }
+      ],
+      "price_band_zone": [
+        {
+          "code": "below_p20",
+          "label": "低于自身 5Y P20"
+        },
+        {
+          "code": "p20_to_p50",
+          "label": "自身 5Y P20–P50 区间"
+        },
+        {
+          "code": "p50_to_p80",
+          "label": "自身 5Y P50–P80 区间"
+        },
+        {
+          "code": "above_p80",
+          "label": "高于自身 5Y P80"
+        }
+      ],
       "ratio_group": [
         {
           "code": "divergence",

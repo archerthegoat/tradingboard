@@ -189,6 +189,8 @@
               "cash_runway_months",
               "cash_runway_note",
               "quality_4q",
+              "price_bands",
+              "reverse_dcf_range",
               "limitations",
               "facts_source",
               "estimates_source"
@@ -1000,6 +1002,388 @@
                 },
                 "additionalProperties": true
               },
+              "price_bands": {
+                "type": "object",
+                "required": [
+                  "primary_metric",
+                  "primary_metric_enum",
+                  "primary_label",
+                  "primary_p20_price",
+                  "primary_median_price",
+                  "primary_p80_price",
+                  "primary_percentile_5y",
+                  "primary_position_zone",
+                  "primary_position_zone_enum",
+                  "primary_position_label",
+                  "primary_independent_quarters",
+                  "bands",
+                  "reference_note"
+                ],
+                "properties": {
+                  "primary_metric": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "pe",
+                      "pb",
+                      "ps",
+                      "ev_sales",
+                      "normalized_pe",
+                      null
+                    ]
+                  },
+                  "primary_metric_enum": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/PriceBandMetricEnum"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "primary_label": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "primary_p20_price": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "primary_median_price": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "primary_p80_price": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "primary_percentile_5y": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "primary_position_zone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "below_p20",
+                      "p20_to_p50",
+                      "p50_to_p80",
+                      "above_p80",
+                      null
+                    ]
+                  },
+                  "primary_position_zone_enum": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/PriceBandZoneEnum"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "primary_position_label": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "primary_independent_quarters": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "bands": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "metric",
+                        "metric_enum",
+                        "label",
+                        "is_primary",
+                        "current_multiple",
+                        "p20_multiple",
+                        "median_multiple",
+                        "p80_multiple",
+                        "percentile_5y",
+                        "p20_price",
+                        "median_price",
+                        "p80_price",
+                        "band_position_pct",
+                        "position_zone",
+                        "position_zone_enum",
+                        "position_label",
+                        "independent_quarters",
+                        "sample_days",
+                        "na_ratio_pct",
+                        "suppressed",
+                        "suppression_reason",
+                        "basis_note"
+                      ],
+                      "properties": {
+                        "metric": {
+                          "type": "string",
+                          "enum": [
+                            "pe",
+                            "pb",
+                            "ps",
+                            "ev_sales",
+                            "normalized_pe"
+                          ]
+                        },
+                        "metric_enum": {
+                          "$ref": "#/$defs/PriceBandMetricEnum"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "is_primary": {
+                          "type": "boolean"
+                        },
+                        "current_multiple": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "p20_multiple": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "median_multiple": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "p80_multiple": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "percentile_5y": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "p20_price": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "median_price": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "p80_price": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "band_position_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "position_zone": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "below_p20",
+                            "p20_to_p50",
+                            "p50_to_p80",
+                            "above_p80",
+                            null
+                          ]
+                        },
+                        "position_zone_enum": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/PriceBandZoneEnum"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "position_label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "independent_quarters": {
+                          "type": "integer"
+                        },
+                        "sample_days": {
+                          "type": "integer"
+                        },
+                        "na_ratio_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "suppressed": {
+                          "type": "boolean"
+                        },
+                        "suppression_reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "basis_note": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  },
+                  "reference_note": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              },
+              "reverse_dcf_range": {
+                "type": "object",
+                "required": [
+                  "eligible",
+                  "ineligible_reason",
+                  "base_discount_rate_pct",
+                  "base_terminal_growth_pct",
+                  "base_implied_growth_pct",
+                  "min_implied_growth_pct",
+                  "max_implied_growth_pct",
+                  "sbc_adjusted_fcf_ttm",
+                  "sbc_adjusted_implied_growth_pct",
+                  "revenue_cagr_3y_pct",
+                  "expectation_gap_pp",
+                  "grid",
+                  "horizon_note"
+                ],
+                "properties": {
+                  "eligible": {
+                    "type": "boolean"
+                  },
+                  "ineligible_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "base_discount_rate_pct": {
+                    "type": "number"
+                  },
+                  "base_terminal_growth_pct": {
+                    "type": "number"
+                  },
+                  "base_implied_growth_pct": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "min_implied_growth_pct": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "max_implied_growth_pct": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "sbc_adjusted_fcf_ttm": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "sbc_adjusted_implied_growth_pct": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "revenue_cagr_3y_pct": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "expectation_gap_pp": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "grid": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "discount_rate_pct",
+                        "terminal_growth_pct",
+                        "implied_start_growth_pct"
+                      ],
+                      "properties": {
+                        "discount_rate_pct": {
+                          "type": "number"
+                        },
+                        "terminal_growth_pct": {
+                          "type": "number"
+                        },
+                        "implied_start_growth_pct": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  },
+                  "horizon_note": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              },
               "limitations": {
                 "type": "array",
                 "items": {
@@ -1164,6 +1548,95 @@
         {
           "code": "pressured",
           "label": "承压"
+        }
+      ]
+    },
+    "PriceBandMetricEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "pe",
+            "pb",
+            "ps",
+            "ev_sales",
+            "normalized_pe"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "price_band_metric",
+      "x-enum-entries": [
+        {
+          "code": "pe",
+          "label": "PE (TTM 总额口径)"
+        },
+        {
+          "code": "pb",
+          "label": "PB (市净率)"
+        },
+        {
+          "code": "ps",
+          "label": "PS (市销率)"
+        },
+        {
+          "code": "ev_sales",
+          "label": "EV / Sales"
+        },
+        {
+          "code": "normalized_pe",
+          "label": "常态化盈利 PE（5Y 中位净利率）"
+        }
+      ]
+    },
+    "PriceBandZoneEnum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "label"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "below_p20",
+            "p20_to_p50",
+            "p50_to_p80",
+            "above_p80"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-enum-registry": "price_band_zone",
+      "x-enum-entries": [
+        {
+          "code": "below_p20",
+          "label": "低于自身 5Y P20"
+        },
+        {
+          "code": "p20_to_p50",
+          "label": "自身 5Y P20–P50 区间"
+        },
+        {
+          "code": "p50_to_p80",
+          "label": "自身 5Y P50–P80 区间"
+        },
+        {
+          "code": "above_p80",
+          "label": "高于自身 5Y P80"
         }
       ]
     },

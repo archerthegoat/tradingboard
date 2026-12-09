@@ -44,6 +44,38 @@ MULTIPLE_LABELS: dict[MultipleMetricKey, str] = {
     "ps": "PS (市销率)",
     "ev_sales": "EV / Sales",
 }
+PriceBandMetricKey = Literal["pe", "pb", "ps", "ev_sales", "normalized_pe"]
+PRICE_BAND_LABELS: dict[PriceBandMetricKey, str] = {
+    "pe": "PE (TTM 总额口径)",
+    "pb": "PB (市净率)",
+    "ps": "PS (市销率)",
+    "ev_sales": "EV / Sales",
+    "normalized_pe": "常态化盈利 PE（5Y 中位净利率）",
+}
+PriceBandZone = Literal["below_p20", "p20_to_p50", "p50_to_p80", "above_p80"]
+PRICE_BAND_ZONE_LABELS: dict[PriceBandZone, str] = {
+    "below_p20": "低于自身 5Y P20",
+    "p20_to_p50": "自身 5Y P20–P50 区间",
+    "p50_to_p80": "自身 5Y P50–P80 区间",
+    "above_p80": "高于自身 5Y P80",
+}
+PRICE_BAND_REFERENCE_NOTE = (
+    "基于自身近 5 年 P20/P50/P80 历史估值倍数与当前同口径财务基数确定性换算，"
+    "仅表征现价在自身 5 年倍数区间中的历史位置（非择时信号或目标价承诺）"
+)
+CYCLE_PE_MAX_NA_RATIO_PCT = 30.0
+
+REVERSE_DCF_ELIGIBLE_MODELS = frozenset({"growth", "saas_capex"})
+REVERSE_DCF_DISCOUNT_GRID: tuple[float, ...] = (8.0, 10.0, 12.0)
+REVERSE_DCF_TERMINAL_GRID: tuple[float, ...] = (2.0, 3.0, 4.0)
+REVERSE_DCF_BASE_DISCOUNT_RATE = 10.0
+REVERSE_DCF_BASE_TERMINAL_GROWTH = 3.0
+REVERSE_DCF_HORIZON_NOTE = (
+    "求解第 1 年起步 FCF 增速（5 年内线性衰减至永续增速，非 5 年复合年化增速）；"
+    "结果对折现率与永续假设高度敏感，仅作次级参考"
+)
+REV_CAGR_3Y_MIN_SPAN_DAYS = 1050
+REV_CAGR_3Y_MAX_SPAN_DAYS = 1140
 
 FX_PAIR_BY_CURRENCY: dict[str, str] = {"TWD": "USDTWD", "JPY": "USDJPY"}
 STANDARD_ADR_RATIOS: tuple[float, ...] = (1.0, 2.0, 4.0, 5.0, 10.0)
@@ -206,6 +238,69 @@ class FinancialQualitySummary:
 
 
 @dataclass(frozen=True, slots=True)
+class PriceBandItem:
+    metric: PriceBandMetricKey
+    label: str
+    is_primary: bool
+    current_multiple: float | None
+    p20_multiple: float | None
+    median_multiple: float | None
+    p80_multiple: float | None
+    percentile_5y: float | None
+    p20_price: float | None
+    median_price: float | None
+    p80_price: float | None
+    band_position_pct: float | None
+    position_zone: PriceBandZone | None
+    position_label: str | None
+    independent_quarters: int
+    sample_days: int
+    na_ratio_pct: float | None
+    suppressed: bool
+    suppression_reason: str | None
+    basis_note: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ValuationPriceBands:
+    primary_metric: PriceBandMetricKey | None
+    primary_label: str | None
+    primary_p20_price: float | None
+    primary_median_price: float | None
+    primary_p80_price: float | None
+    primary_percentile_5y: float | None
+    primary_position_zone: PriceBandZone | None
+    primary_position_label: str | None
+    primary_independent_quarters: int | None
+    bands: tuple[PriceBandItem, ...]
+    reference_note: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReverseDcfCell:
+    discount_rate_pct: float
+    terminal_growth_pct: float
+    implied_start_growth_pct: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReverseDcfRange:
+    eligible: bool
+    ineligible_reason: str | None
+    base_discount_rate_pct: float
+    base_terminal_growth_pct: float
+    base_implied_growth_pct: float | None
+    min_implied_growth_pct: float | None
+    max_implied_growth_pct: float | None
+    sbc_adjusted_fcf_ttm: float | None
+    sbc_adjusted_implied_growth_pct: float | None
+    revenue_cagr_3y_pct: float | None
+    expectation_gap_pp: float | None
+    grid: tuple[ReverseDcfCell, ...]
+    horizon_note: str
+
+
+@dataclass(frozen=True, slots=True)
 class SymbolValuationFacts:
     symbol: str
     name: str | None
@@ -283,6 +378,9 @@ class SymbolValuationFacts:
     cash_runway_note: str | None
     # Common 4Q financial quality check
     quality_4q: FinancialQualitySummary
+    # v3.2 objective 5Y own-history multiple price bands & gated secondary reverse DCF range
+    price_bands: ValuationPriceBands
+    reverse_dcf_range: ReverseDcfRange
     limitations: tuple[str, ...]
 
 
@@ -299,7 +397,7 @@ class CalcSpec:
     ebitda: float | None = None
     book_value_per_share: float | None = None
     fcf: float | None = None
-    net_debt: float = 0.0
+    net_debt: float | None = None
     shares: float | None = None
     discount_rate: float | None = None
     terminal_growth: float = TERMINAL_GROWTH
@@ -632,7 +730,18 @@ def reverse_dcf(
     terminal: float = TERMINAL_GROWTH,
 ) -> float | None:
     """Solve for Year-1 starting FCF growth % (fading to terminal) implied by `price`."""
-    if fcf0 <= 0.0 or shares <= 0.0 or price <= 0.0 or rate <= terminal:
+    if (
+        not math.isfinite(price)
+        or not math.isfinite(fcf0)
+        or not math.isfinite(rate)
+        or not math.isfinite(net_debt)
+        or not math.isfinite(shares)
+        or not math.isfinite(terminal)
+        or fcf0 <= 0.0
+        or shares <= 0.0
+        or price <= 0.0
+        or rate <= terminal
+    ):
         return None
     else:
         pass
@@ -1164,6 +1273,18 @@ class _ParsedStatementRow:
 
 
 @dataclass(frozen=True, slots=True)
+class _LatestMultipleBasis:
+    price: float | None
+    shares: float | None
+    ni_ttm: float | None
+    rev_ttm: float | None
+    equity: float | None
+    net_debt: float | None
+    ev: float | None
+    total_window_days: int
+
+
+@dataclass(frozen=True, slots=True)
 class _MultipleSeriesCore:
     dates: tuple[str, ...]
     pe: MultipleBandSeries
@@ -1172,6 +1293,7 @@ class _MultipleSeriesCore:
     ev_sales: MultipleBandSeries
     quarter_marks: tuple[QuarterMark, ...]
     limitations: tuple[str, ...]
+    latest_basis: _LatestMultipleBasis
 
 
 def _parse_optional_iso_day(raw: object) -> date | None:
@@ -1389,8 +1511,19 @@ def _build_multiple_series_core(
     ps_na = _new_na()
     ev_na = _new_na()
     hit_conflict_cutoff = False
+    latest_basis = _LatestMultipleBasis(
+        price=None,
+        shares=None,
+        ni_ttm=None,
+        rev_ttm=None,
+        equity=None,
+        net_debt=None,
+        ev=None,
+        total_window_days=len(window_bars),
+    )
+    last_bar_idx = len(window_bars) - 1
 
-    for b in window_bars:
+    for bar_i, b in enumerate(window_bars):
         if global_unverified:
             pe_vals.append(None)
             pb_vals.append(None)
@@ -1400,6 +1533,19 @@ def _build_multiple_series_core(
             pb_na["basis_unverified"] += 1
             ps_na["basis_unverified"] += 1
             ev_na["basis_unverified"] += 1
+            if bar_i == last_bar_idx:
+                latest_basis = _LatestMultipleBasis(
+                    price=b.close,
+                    shares=None,
+                    ni_ttm=None,
+                    rev_ttm=None,
+                    equity=None,
+                    net_debt=None,
+                    ev=None,
+                    total_window_days=len(window_bars),
+                )
+            else:
+                pass
             continue
         else:
             pass
@@ -1411,6 +1557,7 @@ def _build_multiple_series_core(
         latest_bs = known_bs[-1] if known_bs else None
 
         mcap: float | None = None
+        eff_sh_used: float | None = None
         mcap_err: str | None = None
         if latest_inc is None:
             mcap_err = "missing_data"
@@ -1428,12 +1575,14 @@ def _build_multiple_series_core(
             if eff_sh is None:
                 mcap_err = "missing_data"
             else:
+                eff_sh_used = eff_sh
                 mcap = b.close * eff_sh
 
         has_4q = len(known_inc) >= 4 and _is_consecutive_4q([x.row for x in known_inc[-4:]])
         q4_rows = [x.row for x in known_inc[-4:]] if has_4q else []
 
         # 1. PE = split-adjusted Market Cap / TTM Net Income
+        ni_ttm_cached: float | None = None
         if mcap_err is not None or mcap is None:
             pe_vals.append(None)
             pe_na[mcap_err or "missing_data"] += 1
@@ -1447,6 +1596,7 @@ def _build_multiple_series_core(
                 pe_na["missing_data"] += 1
             else:
                 ni_ttm = sum(x for x in nis if x is not None)
+                ni_ttm_cached = ni_ttm
                 if ni_ttm <= 0.0:
                     pe_vals.append(None)
                     pe_na["non_positive_denominator"] += 1
@@ -1492,6 +1642,7 @@ def _build_multiple_series_core(
             pass
 
         # 3. PB = split-adjusted Market Cap / Stockholders' Equity
+        eq_cached: float | None = None
         if mcap_err is not None or mcap is None:
             pb_vals.append(None)
             pb_na[mcap_err or "missing_data"] += 1
@@ -1500,6 +1651,7 @@ def _build_multiple_series_core(
             pb_na[bs_err or "missing_data"] += 1
         else:
             eq = _finite_float(latest_bs.row.get("totalStockholdersEquity"))
+            eq_cached = eq
             if eq is None:
                 pb_vals.append(None)
                 pb_na["missing_data"] += 1
@@ -1511,6 +1663,8 @@ def _build_multiple_series_core(
                 pb_q.add(latest_bs.period_day)
 
         # 4. EV / Sales = (split-adjusted Market Cap + Net Debt) / TTM Revenue
+        nd_cached: float | None = None
+        ev_cached: float | None = None
         if mcap_err is not None or mcap is None:
             ev_vals.append(None)
             ev_na[mcap_err or "missing_data"] += 1
@@ -1522,17 +1676,41 @@ def _build_multiple_series_core(
             ev_na[bs_err or "missing_data"] += 1
         else:
             nd = _effective_net_debt(latest_bs.row)
+            nd_cached = nd
             if nd is None:
                 ev_vals.append(None)
                 ev_na["missing_data"] += 1
             else:
                 ev = mcap + nd
+                ev_cached = ev
                 if rev_ttm_cached <= 0.0 or ev <= 0.0:
                     ev_vals.append(None)
                     ev_na["non_positive_denominator"] += 1
                 else:
                     ev_vals.append(round(ev / rev_ttm_cached, 2))
                     ev_q.add(known_inc[-1].period_day)
+
+        if bar_i == last_bar_idx:
+            if nd_cached is None and bs_err is None and latest_bs is not None:
+                nd_cached = _effective_net_debt(latest_bs.row)
+            else:
+                pass
+            if ev_cached is None and mcap is not None and nd_cached is not None:
+                ev_cached = mcap + nd_cached
+            else:
+                pass
+            latest_basis = _LatestMultipleBasis(
+                price=b.close,
+                shares=eff_sh_used,
+                ni_ttm=ni_ttm_cached,
+                rev_ttm=rev_ttm_cached,
+                equity=eq_cached,
+                net_debt=nd_cached,
+                ev=ev_cached,
+                total_window_days=len(window_bars),
+            )
+        else:
+            pass
 
     if hit_conflict_cutoff and share_basis.conflict_cutoff_filed is not None:
         cutoff_note = (
@@ -1617,6 +1795,576 @@ def _build_multiple_series_core(
         ),
         quarter_marks=tuple(marks),
         limitations=tuple(limitations),
+        latest_basis=latest_basis,
+    )
+
+
+def multiple_to_price(
+    metric: PriceBandMetricKey,
+    multiple: float | None,
+    *,
+    shares: float | None,
+    ni_ttm: float | None = None,
+    equity: float | None = None,
+    rev_ttm: float | None = None,
+    net_debt: float | None = None,
+    normalized_earnings: float | None = None,
+) -> float | None:
+    """Deterministically convert an aggregate-basis valuation multiple into USD per share.
+
+    Guarantees share-basis identity `multiple_to_price(m_current) == current_price` when supplied
+    with the same split-adjusted share count and denominator used for market cap. Never zero-fills
+    missing `net_debt` and never returns non-positive implied share prices.
+    """
+    if (
+        multiple is None
+        or not math.isfinite(multiple)
+        or multiple <= 0.0
+        or shares is None
+        or not math.isfinite(shares)
+        or shares <= 0.0
+    ):
+        return None
+    else:
+        pass
+
+    raw_px: float | None = None
+    if metric == "pe":
+        if ni_ttm is not None and math.isfinite(ni_ttm) and ni_ttm > 0.0:
+            raw_px = (multiple * ni_ttm) / shares
+        else:
+            return None
+    elif metric == "pb":
+        if equity is not None and math.isfinite(equity) and equity > 0.0:
+            raw_px = (multiple * equity) / shares
+        else:
+            return None
+    elif metric == "ps":
+        if rev_ttm is not None and math.isfinite(rev_ttm) and rev_ttm > 0.0:
+            raw_px = (multiple * rev_ttm) / shares
+        else:
+            return None
+    elif metric == "ev_sales":
+        if (
+            rev_ttm is not None
+            and math.isfinite(rev_ttm)
+            and rev_ttm > 0.0
+            and net_debt is not None
+            and math.isfinite(net_debt)
+        ):
+            implied_ev = multiple * rev_ttm
+            implied_equity = implied_ev - net_debt
+            if implied_ev <= 0.0 or implied_equity <= 0.0:
+                return None
+            else:
+                raw_px = implied_equity / shares
+        else:
+            return None
+    elif metric == "normalized_pe":
+        if (
+            normalized_earnings is not None
+            and math.isfinite(normalized_earnings)
+            and normalized_earnings > 0.0
+        ):
+            raw_px = (multiple * normalized_earnings) / shares
+        else:
+            return None
+    else:
+        return None
+
+    if raw_px is None or not math.isfinite(raw_px) or raw_px <= 0.0:
+        return None
+    else:
+        return round(raw_px, 2)
+
+
+def _classify_band_position(
+    price: float | None,
+    p20_price: float | None,
+    median_price: float | None,
+    p80_price: float | None,
+) -> tuple[float | None, PriceBandZone | None, str | None]:
+    if (
+        price is None
+        or not math.isfinite(price)
+        or price <= 0.0
+        or p20_price is None
+        or median_price is None
+        or p80_price is None
+    ):
+        return None, None, None
+    else:
+        pass
+    pos_pct: float | None = None
+    if p80_price > p20_price:
+        pos_pct = round((price - p20_price) / (p80_price - p20_price) * 100.0, 1)
+    else:
+        pass
+    if price < p20_price:
+        zone: PriceBandZone = "below_p20"
+    elif price < median_price:
+        zone = "p20_to_p50"
+    elif price <= p80_price:
+        zone = "p50_to_p80"
+    else:
+        zone = "above_p80"
+    return pos_pct, zone, PRICE_BAND_ZONE_LABELS[zone]
+
+
+def _na_ratio_pct(na_days: int, total_window_days: int) -> float | None:
+    if total_window_days <= 0:
+        return None
+    else:
+        return round(na_days / total_window_days * 100.0, 2)
+
+
+def multiple_price_bands(
+    *,
+    active_model: BusinessModel,
+    pe_series: MultipleBandSeries,
+    pb_series: MultipleBandSeries,
+    ps_series: MultipleBandSeries,
+    ev_sales_series: MultipleBandSeries,
+    price: float | None,
+    shares: float | None,
+    ni_ttm: float | None,
+    rev_ttm: float | None,
+    equity: float | None,
+    net_debt: float | None,
+    ev: float | None,
+    total_window_days: int,
+    peak_low_pe_trap: bool = False,
+    normalized_net_margin_pct: float | None = None,
+) -> ValuationPriceBands:
+    """Convert existing 5Y P20/P50/P80 multiple bands into objective USD reference price bands.
+
+    Strictly represents current price location within the symbol's own 5-year multiple history
+    (never a timing/buy-zone signal). Dispatches by business model, enforces cycle PE suppression
+    under peak traps or >30% N/A censorship, never zero-fills `net_debt`, and preserves exact
+    share-basis consistency with aggregate market cap.
+    """
+    model_order: dict[BusinessModel, tuple[PriceBandMetricKey, ...]] = {
+        "growth": ("pe", "ps"),
+        "cycle": ("pb", "ps", "normalized_pe", "pe"),
+        "saas_capex": ("ev_sales", "ps"),
+        "new": ("ps", "ev_sales"),
+    }
+    ordered_metrics = model_order[active_model]
+
+    series_by_metric: dict[MultipleMetricKey, MultipleBandSeries] = {
+        "pe": pe_series,
+        "pb": pb_series,
+        "ps": ps_series,
+        "ev_sales": ev_sales_series,
+    }
+    pe_na_ratio = _na_ratio_pct(pe_series.stats.na_days, total_window_days)
+    pe_censored = pe_na_ratio is not None and pe_na_ratio > CYCLE_PE_MAX_NA_RATIO_PCT
+    norm_earnings: float | None = None
+    if (
+        rev_ttm is not None
+        and math.isfinite(rev_ttm)
+        and rev_ttm > 0.0
+        and normalized_net_margin_pct is not None
+        and math.isfinite(normalized_net_margin_pct)
+        and normalized_net_margin_pct > 0.0
+    ):
+        norm_earnings = rev_ttm * (normalized_net_margin_pct / 100.0)
+    else:
+        pass
+
+    pe_usable = [v for v in pe_series.values if v is not None and math.isfinite(v) and v > 0.0]
+
+    raw_items: list[PriceBandItem] = []
+    for metric in ordered_metrics:
+        if metric == "normalized_pe":
+            st = pe_series.stats
+            na_ratio = pe_na_ratio
+            cur_mult: float | None = None
+            pct_5y: float | None = None
+            if (
+                price is not None
+                and math.isfinite(price)
+                and price > 0.0
+                and shares is not None
+                and math.isfinite(shares)
+                and shares > 0.0
+                and norm_earnings is not None
+                and norm_earnings > 0.0
+            ):
+                cur_mult = round((price * shares) / norm_earnings, 2)
+                if st.p20 is not None:
+                    pct_5y = percentile_rank(pe_usable, cur_mult, min_points=MIN_HISTORY_POINTS)
+                else:
+                    pass
+            else:
+                pass
+        else:
+            st = series_by_metric[metric].stats
+            na_ratio = _na_ratio_pct(st.na_days, total_window_days)
+            cur_mult = st.current
+            pct_5y = st.percentile_5y
+
+        suppressed = False
+        suppression_reason: str | None = None
+        if active_model == "cycle" and metric == "pe":
+            if peak_low_pe_trap and pe_censored and pe_na_ratio is not None:
+                suppressed = True
+                suppression_reason = (
+                    f"同时触发强周期高峰低 PE 陷阱与近 5 年 PE 缺失占比 {pe_na_ratio:.1f}% "
+                    f"> {CYCLE_PE_MAX_NA_RATIO_PCT:.0f}%（截尾分布失真），"
+                    "已强制抑制原始 PE 价格带；请以 PB / PS 价格带为准"
+                )
+            elif peak_low_pe_trap:
+                suppressed = True
+                suppression_reason = (
+                    "触发强周期高峰低 PE 陷阱（高 PB/毛利率分位伴随表面低 PE），"
+                    "原始 TTM PE 价格带会放大周期顶点盈利假象，已强制抑制；"
+                    "请以 PB / PS 与常态化盈利 PE 价格带为准"
+                )
+            elif pe_censored and pe_na_ratio is not None:
+                suppressed = True
+                suppression_reason = (
+                    f"近 5 年 TTM PE 缺失占比 {pe_na_ratio:.1f}% > "
+                    f"{CYCLE_PE_MAX_NA_RATIO_PCT:.0f}%（周期亏损或基数不可用导致截尾分布失真），"
+                    "已强制抑制原始 PE 价格带；请以 PB / PS 价格带为准"
+                )
+            else:
+                pass
+        elif active_model == "cycle" and metric == "normalized_pe":
+            if pe_censored and pe_na_ratio is not None:
+                suppressed = True
+                suppression_reason = (
+                    f"近 5 年 PE 样本缺失占比 {pe_na_ratio:.1f}% > "
+                    f"{CYCLE_PE_MAX_NA_RATIO_PCT:.0f}%，历史 PE 分位带存在截尾失真，"
+                    "常态化盈利 PE 价格带一并抑制；请以 PB / PS 价格带为准"
+                )
+            else:
+                pass
+        else:
+            pass
+
+        p20_px: float | None = None
+        med_px: float | None = None
+        p80_px: float | None = None
+        basis_notes: list[str] = []
+
+        if suppressed:
+            pass
+        elif metric == "ev_sales" and (net_debt is None or not math.isfinite(net_debt)):
+            basis_notes.append("缺少净债务数据（严禁补零），EV/Sales 价格带暂不出数")
+        elif (
+            metric == "ev_sales"
+            and shares is not None
+            and math.isfinite(shares)
+            and shares > 0.0
+            and (ev is None or not math.isfinite(ev) or ev <= 0.0)
+        ):
+            basis_notes.append("当前企业价值非正（净现金超过市值），EV/Sales 价格带暂不出数")
+        elif st.p20 is None or st.median is None or st.p80 is None:
+            basis_notes.append(
+                f"5 年有效历史样本不足（当前 {st.sample_days} 交易日 / "
+                f"{st.independent_quarters} 个独立财季，需 ≥ {MIN_HISTORY_POINTS} 日且 ≥ "
+                f"{MIN_HISTORY_QUARTERS} 季）"
+            )
+        elif shares is None or not math.isfinite(shares) or shares <= 0.0:
+            basis_notes.append("当前拆股对齐股本基数不可用或已超期，暂不换算美元价格带")
+        elif metric == "normalized_pe" and (norm_earnings is None or norm_earnings <= 0.0):
+            basis_notes.append(
+                "缺少有效的 5 年中位正净利率或 TTM 营收，暂不换算常态化盈利 PE 价格带"
+            )
+        else:
+            p20_px = multiple_to_price(
+                metric,
+                st.p20,
+                shares=shares,
+                ni_ttm=ni_ttm,
+                equity=equity,
+                rev_ttm=rev_ttm,
+                net_debt=net_debt,
+                normalized_earnings=norm_earnings,
+            )
+            med_px = multiple_to_price(
+                metric,
+                st.median,
+                shares=shares,
+                ni_ttm=ni_ttm,
+                equity=equity,
+                rev_ttm=rev_ttm,
+                net_debt=net_debt,
+                normalized_earnings=norm_earnings,
+            )
+            p80_px = multiple_to_price(
+                metric,
+                st.p80,
+                shares=shares,
+                ni_ttm=ni_ttm,
+                equity=equity,
+                rev_ttm=rev_ttm,
+                net_debt=net_debt,
+                normalized_earnings=norm_earnings,
+            )
+            if metric == "ev_sales" and any(px is None for px in (p20_px, med_px, p80_px)):
+                basis_notes.append(
+                    "部分 EV/Sales 分位对应隐含股权价值非正（净债务高于分位隐含 EV），对应边界置空"
+                )
+            elif p20_px is None or med_px is None or p80_px is None:
+                basis_notes.append("当前财务分母非正或缺失，暂不换算美元价格带")
+            else:
+                pass
+            if metric == "normalized_pe" and normalized_net_margin_pct is not None:
+                basis_notes.append(
+                    f"按近 5 年中位净利率 {normalized_net_margin_pct:.1f}% × TTM 营收折算常态化盈利"
+                )
+            else:
+                pass
+            if na_ratio is not None and na_ratio > CYCLE_PE_MAX_NA_RATIO_PCT:
+                basis_notes.append(
+                    f"提示：近 5 年该倍数有效样本缺失占比 {na_ratio:.1f}%，分位带可能受截尾影响"
+                )
+            else:
+                pass
+
+        pos_pct, pos_zone, pos_label = _classify_band_position(price, p20_px, med_px, p80_px)
+        raw_items.append(
+            PriceBandItem(
+                metric=metric,
+                label=PRICE_BAND_LABELS[metric],
+                is_primary=False,
+                current_multiple=cur_mult,
+                p20_multiple=st.p20,
+                median_multiple=st.median,
+                p80_multiple=st.p80,
+                percentile_5y=pct_5y,
+                p20_price=p20_px,
+                median_price=med_px,
+                p80_price=p80_px,
+                band_position_pct=pos_pct,
+                position_zone=pos_zone,
+                position_label=pos_label,
+                independent_quarters=st.independent_quarters,
+                sample_days=st.sample_days,
+                na_ratio_pct=na_ratio,
+                suppressed=suppressed,
+                suppression_reason=suppression_reason,
+                basis_note="；".join(basis_notes) if basis_notes else None,
+            )
+        )
+
+    primary_idx: int | None = None
+    for idx, item in enumerate(raw_items):
+        if (
+            not item.suppressed
+            and item.p20_price is not None
+            and item.median_price is not None
+            and item.p80_price is not None
+        ):
+            primary_idx = idx
+            break
+        else:
+            pass
+
+    final_items: list[PriceBandItem] = []
+    for idx, item in enumerate(raw_items):
+        if idx == primary_idx:
+            final_items.append(
+                PriceBandItem(
+                    metric=item.metric,
+                    label=item.label,
+                    is_primary=True,
+                    current_multiple=item.current_multiple,
+                    p20_multiple=item.p20_multiple,
+                    median_multiple=item.median_multiple,
+                    p80_multiple=item.p80_multiple,
+                    percentile_5y=item.percentile_5y,
+                    p20_price=item.p20_price,
+                    median_price=item.median_price,
+                    p80_price=item.p80_price,
+                    band_position_pct=item.band_position_pct,
+                    position_zone=item.position_zone,
+                    position_label=item.position_label,
+                    independent_quarters=item.independent_quarters,
+                    sample_days=item.sample_days,
+                    na_ratio_pct=item.na_ratio_pct,
+                    suppressed=item.suppressed,
+                    suppression_reason=item.suppression_reason,
+                    basis_note=item.basis_note,
+                )
+            )
+        else:
+            final_items.append(item)
+
+    primary_item = final_items[primary_idx] if primary_idx is not None else None
+    return ValuationPriceBands(
+        primary_metric=primary_item.metric if primary_item is not None else None,
+        primary_label=primary_item.label if primary_item is not None else None,
+        primary_p20_price=primary_item.p20_price if primary_item is not None else None,
+        primary_median_price=primary_item.median_price if primary_item is not None else None,
+        primary_p80_price=primary_item.p80_price if primary_item is not None else None,
+        primary_percentile_5y=primary_item.percentile_5y if primary_item is not None else None,
+        primary_position_zone=primary_item.position_zone if primary_item is not None else None,
+        primary_position_label=primary_item.position_label if primary_item is not None else None,
+        primary_independent_quarters=(
+            primary_item.independent_quarters if primary_item is not None else None
+        ),
+        bands=tuple(final_items),
+        reference_note=PRICE_BAND_REFERENCE_NOTE,
+    )
+
+
+def compute_revenue_cagr_3y_pct(income: Sequence[Mapping[str, object]]) -> float | None:
+    """Compute trailing 3-year TTM revenue CAGR (%) when >=16 contiguous quarters exist."""
+    if len(income) < 16:
+        return None
+    else:
+        pass
+    rev_now = _sum_last_4(income, "revenue")
+    rev_3y = _sum_last_4(income[-16:-12], "revenue")
+    if (
+        rev_now is None
+        or rev_3y is None
+        or not math.isfinite(rev_now)
+        or not math.isfinite(rev_3y)
+        or rev_now <= 0.0
+        or rev_3y <= 0.0
+    ):
+        return None
+    else:
+        pass
+    end_now = _parse_optional_iso_day(income[-1].get("date"))
+    end_3y = _parse_optional_iso_day(income[-13].get("date"))
+    if end_now is None or end_3y is None:
+        return None
+    else:
+        pass
+    span_days = (end_now - end_3y).days
+    if span_days < REV_CAGR_3Y_MIN_SPAN_DAYS or span_days > REV_CAGR_3Y_MAX_SPAN_DAYS:
+        return None
+    else:
+        return round(((rev_now / rev_3y) ** (1.0 / 3.0) - 1.0) * 100.0, 2)
+
+
+def compute_reverse_dcf_range(
+    *,
+    active_model: BusinessModel,
+    price: float | None,
+    fcf_ttm: float | None,
+    net_debt: float | None,
+    shares: float | None,
+    sbc_ttm: float | None = None,
+    revenue_cagr_3y_pct: float | None = None,
+) -> ReverseDcfRange:
+    """Compute gated secondary 3x3 reverse DCF sensitivity range, SBC-adjusted FCF implied
+    starting growth, and expectation gap vs trailing 3Y revenue CAGR.
+
+    Strictly restricted to `growth` / `saas_capex` with positive TTM FCF, known finite `net_debt`
+    (never zero-filled), positive shares/price, and positive enterprise value.
+    """
+
+    def _ineligible(reason: str) -> ReverseDcfRange:
+        return ReverseDcfRange(
+            eligible=False,
+            ineligible_reason=reason,
+            base_discount_rate_pct=REVERSE_DCF_BASE_DISCOUNT_RATE,
+            base_terminal_growth_pct=REVERSE_DCF_BASE_TERMINAL_GROWTH,
+            base_implied_growth_pct=None,
+            min_implied_growth_pct=None,
+            max_implied_growth_pct=None,
+            sbc_adjusted_fcf_ttm=None,
+            sbc_adjusted_implied_growth_pct=None,
+            revenue_cagr_3y_pct=None,
+            expectation_gap_pp=None,
+            grid=(),
+            horizon_note=REVERSE_DCF_HORIZON_NOTE,
+        )
+
+    if active_model == "cycle":
+        return _ineligible("强周期商业模式盈利与现金流随周期剧烈波动，反向 DCF 暂不适用")
+    elif active_model == "new":
+        return _ineligible("新股/前瞻成长商业模式现金流尚未稳定，反向 DCF 暂不适用")
+    elif active_model not in REVERSE_DCF_ELIGIBLE_MODELS:
+        return _ineligible("当前商业模式不适用反向 DCF")
+    elif price is None or not math.isfinite(price) or price <= 0.0:
+        return _ineligible("缺少有效现价，无法求解反向 DCF")
+    elif shares is None or not math.isfinite(shares) or shares <= 0.0:
+        return _ineligible("缺少有效股本基数，无法求解反向 DCF")
+    elif fcf_ttm is None or not math.isfinite(fcf_ttm) or fcf_ttm <= 0.0:
+        return _ineligible("近 4 季自由现金流非正或缺失，反向 DCF 不适用")
+    elif net_debt is None or not math.isfinite(net_debt):
+        return _ineligible("缺少净债务数据（严禁补零），反向 DCF 暂不出数")
+    elif price * shares + net_debt <= 0.0:
+        return _ineligible("当前企业价值非正（净现金超过市值），反向 DCF 不适用")
+    else:
+        pass
+
+    cells: list[ReverseDcfCell] = []
+    solved: list[float] = []
+    base_implied: float | None = None
+    for rate in REVERSE_DCF_DISCOUNT_GRID:
+        for term in REVERSE_DCF_TERMINAL_GRID:
+            implied = reverse_dcf(price, fcf_ttm, rate, net_debt, shares, years=5, terminal=term)
+            cells.append(
+                ReverseDcfCell(
+                    discount_rate_pct=rate,
+                    terminal_growth_pct=term,
+                    implied_start_growth_pct=implied,
+                )
+            )
+            if implied is not None:
+                solved.append(implied)
+                if (
+                    rate == REVERSE_DCF_BASE_DISCOUNT_RATE
+                    and term == REVERSE_DCF_BASE_TERMINAL_GROWTH
+                ):
+                    base_implied = implied
+                else:
+                    pass
+            else:
+                pass
+
+    sbc_adj_fcf: float | None = None
+    sbc_adj_implied: float | None = None
+    if sbc_ttm is not None and math.isfinite(sbc_ttm) and sbc_ttm >= 0.0:
+        sbc_adj_fcf = round(fcf_ttm - sbc_ttm, 2)
+        if sbc_adj_fcf > 0.0:
+            sbc_adj_implied = reverse_dcf(
+                price,
+                sbc_adj_fcf,
+                REVERSE_DCF_BASE_DISCOUNT_RATE,
+                net_debt,
+                shares,
+                years=5,
+                terminal=REVERSE_DCF_BASE_TERMINAL_GROWTH,
+            )
+        else:
+            pass
+    else:
+        pass
+
+    clean_cagr = (
+        round(revenue_cagr_3y_pct, 2)
+        if revenue_cagr_3y_pct is not None and math.isfinite(revenue_cagr_3y_pct)
+        else None
+    )
+    expectation_gap: float | None = None
+    if base_implied is not None and clean_cagr is not None:
+        expectation_gap = round(base_implied - clean_cagr, 2)
+    else:
+        pass
+
+    return ReverseDcfRange(
+        eligible=True,
+        ineligible_reason=None,
+        base_discount_rate_pct=REVERSE_DCF_BASE_DISCOUNT_RATE,
+        base_terminal_growth_pct=REVERSE_DCF_BASE_TERMINAL_GROWTH,
+        base_implied_growth_pct=base_implied,
+        min_implied_growth_pct=min(solved) if solved else None,
+        max_implied_growth_pct=max(solved) if solved else None,
+        sbc_adjusted_fcf_ttm=sbc_adj_fcf,
+        sbc_adjusted_implied_growth_pct=sbc_adj_implied,
+        revenue_cagr_3y_pct=clean_cagr,
+        expectation_gap_pp=expectation_gap,
+        grid=tuple(cells),
+        horizon_note=REVERSE_DCF_HORIZON_NOTE,
     )
 
 
@@ -1920,19 +2668,8 @@ def analyze_symbol(
     else:
         pass
 
-    # Growth lens: Reverse DCF, FCF Yield, SBC dilution
+    # Growth lens: CAPM discount rate, FCF Yield, SBC (Reverse DCF gated after model selection)
     disc_rate = discount_rate(risk_free, beta) if risk_free is not None else None
-    rev_dcf_g: float | None = None
-    if (
-        price is not None
-        and fcf_ttm is not None
-        and fcf_ttm > 0.0
-        and disc_rate is not None
-        and shares is not None
-    ):
-        rev_dcf_g = reverse_dcf(price, fcf_ttm, disc_rate, net_debt or 0.0, shares)
-    else:
-        pass
 
     fcf_yield_pct = (
         round(fcf_ttm / market_cap * 100.0, 2)
@@ -2026,6 +2763,64 @@ def analyze_symbol(
     else:
         pass
 
+    # Gated Reverse DCF (growth/saas_capex, positive FCF, finite net_debt — never zero-filled)
+    rev_dcf_g: float | None = None
+    if (
+        active_model in REVERSE_DCF_ELIGIBLE_MODELS
+        and price is not None
+        and fcf_ttm is not None
+        and fcf_ttm > 0.0
+        and disc_rate is not None
+        and shares is not None
+        and net_debt is not None
+    ):
+        rev_dcf_g = reverse_dcf(price, fcf_ttm, disc_rate, net_debt, shares)
+    else:
+        pass
+
+    revenue_cagr_3y_pct = compute_revenue_cagr_3y_pct(income)
+    reverse_dcf_range = compute_reverse_dcf_range(
+        active_model=active_model,
+        price=price,
+        fcf_ttm=fcf_ttm,
+        net_debt=net_debt,
+        shares=shares,
+        sbc_ttm=sbc_ttm,
+        revenue_cagr_3y_pct=revenue_cagr_3y_pct,
+    )
+    if (
+        active_model in REVERSE_DCF_ELIGIBLE_MODELS
+        and fcf_ttm is not None
+        and fcf_ttm > 0.0
+        and net_debt is None
+    ):
+        nd_note = "缺少净债务数据（严禁补零），反向 DCF 与 EV/Sales 价格带暂不出数"
+        if nd_note not in limitations:
+            limitations.append(nd_note)
+        else:
+            pass
+    else:
+        pass
+
+    lb = series_core.latest_basis
+    price_bands = multiple_price_bands(
+        active_model=active_model,
+        pe_series=series_core.pe,
+        pb_series=series_core.pb,
+        ps_series=series_core.ps,
+        ev_sales_series=series_core.ev_sales,
+        price=lb.price,
+        shares=lb.shares,
+        ni_ttm=lb.ni_ttm,
+        rev_ttm=lb.rev_ttm,
+        equity=lb.equity,
+        net_debt=lb.net_debt,
+        ev=lb.ev,
+        total_window_days=lb.total_window_days,
+        peak_low_pe_trap=trap_flag,
+        normalized_net_margin_pct=norm_nm_pct,
+    )
+
     # For `new` lens, explicitly suppress meaningless negative/extreme PE presentation.
     shown_ttm_pe = None if active_model == "new" else ttm_pe
     shown_fwd_pe_1 = None if active_model == "new" else fwd_pe_1
@@ -2109,6 +2904,8 @@ def analyze_symbol(
         cash_runway_months=runway_m,
         cash_runway_note=runway_note,
         quality_4q=quality_4q,
+        price_bands=price_bands,
+        reverse_dcf_range=reverse_dcf_range,
         limitations=tuple(limitations),
     )
 
@@ -2224,6 +3021,15 @@ def _require_finite(val: float | None, name: str) -> float:
         return val
 
 
+def _require_net_debt(val: float | None) -> float:
+    if val is None:
+        raise ValueError("缺少 net_debt：EV 与 DCF 估值严禁将缺失净债务补零")
+    elif not math.isfinite(val):
+        raise ValueError("net_debt 必须为有限数值")
+    else:
+        return val
+
+
 def calculate_scenarios(spec: CalcSpec) -> CalcResult:
     """Pure stateless Bear/Base/Bull valuation & sensitivity calc (zero I/O, never persists)."""
     if spec.method not in VALID_CALC_METHODS:
@@ -2236,7 +3042,10 @@ def calculate_scenarios(spec: CalcSpec) -> CalcResult:
     bear = _require_finite(spec.bear, "bear")
     base = _require_finite(spec.base, "base")
     bull = _require_finite(spec.bull, "bull")
-    net_debt = _require_finite(spec.net_debt, "net_debt")
+    if spec.net_debt is not None and not math.isfinite(spec.net_debt):
+        raise ValueError("net_debt 必须为有限数值")
+    else:
+        pass
     if not (bear <= base <= bull):
         raise ValueError("情景假设必须满足 bear <= base <= bull")
     else:
@@ -2319,6 +3128,7 @@ def calculate_scenarios(spec: CalcSpec) -> CalcResult:
         )
     elif spec.method in {"ev_sales", "ev_ebitda"}:
         shares = _require_pos(spec.shares, "shares")
+        net_debt = _require_net_debt(spec.net_debt)
         if bear <= 0.0:
             raise ValueError(f"{spec.method} 倍数必须 > 0")
         else:
@@ -2393,6 +3203,7 @@ def calculate_scenarios(spec: CalcSpec) -> CalcResult:
             raise ValueError("bear_fcf_haircut 不能超过 1.0")
         else:
             pass
+        net_debt = _require_net_debt(spec.net_debt)
 
         def _dcf_px(fcf0: float, g: float, r: float) -> float:
             return round(

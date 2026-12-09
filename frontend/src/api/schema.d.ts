@@ -2918,6 +2918,52 @@ export interface components {
             /** Rows */
             rows: components["schemas"]["CotRow"][];
         };
+        /** PriceBandItemModel */
+        PriceBandItemModel: {
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "pe" | "pb" | "ps" | "ev_sales" | "normalized_pe";
+            /** Label */
+            label: string;
+            /** Is Primary */
+            is_primary: boolean;
+            /** Current Multiple */
+            current_multiple: number | null;
+            /** P20 Multiple */
+            p20_multiple: number | null;
+            /** Median Multiple */
+            median_multiple: number | null;
+            /** P80 Multiple */
+            p80_multiple: number | null;
+            /** Percentile 5Y */
+            percentile_5y: number | null;
+            /** P20 Price */
+            p20_price: number | null;
+            /** Median Price */
+            median_price: number | null;
+            /** P80 Price */
+            p80_price: number | null;
+            /** Band Position Pct */
+            band_position_pct: number | null;
+            /** Position Zone */
+            position_zone: ("below_p20" | "p20_to_p50" | "p50_to_p80" | "above_p80") | null;
+            /** Position Label */
+            position_label: string | null;
+            /** Independent Quarters */
+            independent_quarters: number;
+            /** Sample Days */
+            sample_days: number;
+            /** Na Ratio Pct */
+            na_ratio_pct: number | null;
+            /** Suppressed */
+            suppressed: boolean;
+            /** Suppression Reason */
+            suppression_reason: string | null;
+            /** Basis Note */
+            basis_note: string | null;
+        };
         /** PublishedRadarEventItem */
         PublishedRadarEventItem: {
             /** Event Id */
@@ -3084,6 +3130,44 @@ export interface components {
         RefreshResponse: {
             /** Results */
             results: components["schemas"]["RefreshItem"][];
+        };
+        /** ReverseDcfCellModel */
+        ReverseDcfCellModel: {
+            /** Discount Rate Pct */
+            discount_rate_pct: number;
+            /** Terminal Growth Pct */
+            terminal_growth_pct: number;
+            /** Implied Start Growth Pct */
+            implied_start_growth_pct: number | null;
+        };
+        /** ReverseDcfRangeModel */
+        ReverseDcfRangeModel: {
+            /** Eligible */
+            eligible: boolean;
+            /** Ineligible Reason */
+            ineligible_reason: string | null;
+            /** Base Discount Rate Pct */
+            base_discount_rate_pct: number;
+            /** Base Terminal Growth Pct */
+            base_terminal_growth_pct: number;
+            /** Base Implied Growth Pct */
+            base_implied_growth_pct: number | null;
+            /** Min Implied Growth Pct */
+            min_implied_growth_pct: number | null;
+            /** Max Implied Growth Pct */
+            max_implied_growth_pct: number | null;
+            /** Sbc Adjusted Fcf Ttm */
+            sbc_adjusted_fcf_ttm: number | null;
+            /** Sbc Adjusted Implied Growth Pct */
+            sbc_adjusted_implied_growth_pct: number | null;
+            /** Revenue Cagr 3Y Pct */
+            revenue_cagr_3y_pct: number | null;
+            /** Expectation Gap Pp */
+            expectation_gap_pp: number | null;
+            /** Grid */
+            grid: components["schemas"]["ReverseDcfCellModel"][];
+            /** Horizon Note */
+            horizon_note: string;
         };
         /** RunwayCatalystModel */
         RunwayCatalystModel: {
@@ -4026,6 +4110,8 @@ export interface components {
             /** Cash Runway Note */
             cash_runway_note: string | null;
             quality_4q: components["schemas"]["FinancialQualitySummaryModel"];
+            price_bands: components["schemas"]["ValuationPriceBandsModel"];
+            reverse_dcf_range: components["schemas"]["ReverseDcfRangeModel"];
             /** Limitations */
             limitations: string[];
             /** Facts Source */
@@ -4064,6 +4150,31 @@ export interface components {
             share_basis: components["schemas"]["ShareBasisReportModel"];
             /** Limitations */
             limitations: string[];
+        };
+        /** ValuationPriceBandsModel */
+        ValuationPriceBandsModel: {
+            /** Primary Metric */
+            primary_metric: ("pe" | "pb" | "ps" | "ev_sales" | "normalized_pe") | null;
+            /** Primary Label */
+            primary_label: string | null;
+            /** Primary P20 Price */
+            primary_p20_price: number | null;
+            /** Primary Median Price */
+            primary_median_price: number | null;
+            /** Primary P80 Price */
+            primary_p80_price: number | null;
+            /** Primary Percentile 5Y */
+            primary_percentile_5y: number | null;
+            /** Primary Position Zone */
+            primary_position_zone: ("below_p20" | "p20_to_p50" | "p50_to_p80" | "above_p80") | null;
+            /** Primary Position Label */
+            primary_position_label: string | null;
+            /** Primary Independent Quarters */
+            primary_independent_quarters: number | null;
+            /** Bands */
+            bands: components["schemas"]["PriceBandItemModel"][];
+            /** Reference Note */
+            reference_note: string;
         };
         /** ValuationScreen */
         ValuationScreen: {
