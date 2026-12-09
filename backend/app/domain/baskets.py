@@ -8,9 +8,11 @@ theme curve) with two complementary views plus zero-parameter anti-distortion di
      (never `MCap_i(t)`, zero look-ahead).
    - Hard single-name cap `c = min(1.0, max(0.20, 2.0 / n_valid(t)))` solved via exact iterative
      water-filling redistribution until `sum(w_i) == 1` and `max(w_i) <= c`.
-   - Enforces a `>= 70%` prior-day market-cap coverage gate (`n_valid / n_active >= 0.70` and
-     `n_valid >= 2`); coverage gaps break the chained segment cleanly (new `segment_id` restarting
-     at `100.0`) rather than silently imputing or falling back to equal-weight mid-series.
+   - Enforces a `>= 70%` member-count coverage gate (`n_valid / n_listed >= 0.70` and
+     `n_valid >= 2`, where `n_listed` counts all configured members with any bar on or before
+     `t-1` so bar gaps/halts lower coverage instead of shrinking the denominator); coverage gaps
+     break the chained segment cleanly (new `segment_id` restarting at `100.0`) rather than
+     silently imputing or falling back to equal-weight mid-series.
 2. **Line B — `Median` (典型个股中位数)**:
    - Cross-sectional median of cumulative member returns over each window (`1D/1W/1M/3M/6M`) on
      aligned sessions. Daily medians are NEVER chained.
@@ -18,9 +20,10 @@ theme curve) with two complementary views plus zero-parameter anti-distortion di
    - `skew_gap_1w` / `skew_gap_1m`: `ew_mean - ew_median` (percentage points).
    - `hype_share_1w`: bounded positive-gain share `sum_{spec} max(r_i, 0) / sum_{all} max(r_i, 0)`
      in `[0, 1]` (eliminates near-zero denominator blow-ups), paired with a basket-volatility
-     materiality gate (`ew_mean_1w >= 1.0 * sigma_w` over trailing 52 weekly EW returns, >=40 obs)
-     before setting `is_local_hype = True`. Raw signed `sum_{spec} r_i / sum_{all} r_i` (when
-     `sum_{all} r_i > 0`) is exposed separately as `hype_share_signed_1w`.
+     materiality gate (`ew_mean_1w >= 1.0 * sigma_w` over trailing 52 strictly prior weekly EW
+     returns excluding the current week, >=40 obs) before setting `is_local_hype = True`. Raw
+     signed `sum_{spec} r_i / sum_{all} r_i` (when `sum_{all} r_i > 0`) is exposed separately as
+     `hype_share_signed_1w`.
    - `spec_spread_1w`: `mean(r_spec) - mean(r_non_spec)` with explicit `spec_count` &
      `non_spec_count`.
    - `breadth_ema20_pct` / `breadth_sma50_pct`: fraction of aligned constituents closing above
@@ -145,11 +148,15 @@ def _finite_pos(raw: object) -> float | None:
 
 
 def _slice_bars_le(bars: Sequence[Bar], as_of: str | None) -> list[Bar]:
+    """Chronologically sort, deduplicate by date (keeping last entry), and truncate `<= as_of`."""
     if not bars:
         return []
     else:
         pass
-    ordered = sorted(bars, key=lambda b: b.date)
+    by_day: dict[str, Bar] = {}
+    for bar in sorted(bars, key=lambda b: b.date):
+        by_day[bar.date[:10]] = bar
+    ordered = [by_day[d] for d in sorted(by_day)]
     if as_of is None:
         return ordered
     else:
@@ -270,10 +277,13 @@ def capped_cw_series(
     """Build chained `Capped-CW` basket series using strictly prior-session `MCap_i(t-1)`.
 
     - Truncates member bars and market caps strictly `<= as_of` BEFORE any computation.
-    - On session `t`, an active member must have valid closes on both `t-1` and `t`.
-    - A weighted member must be active AND have a valid positive `MCap_i(t-1)` (never `t`).
-    - When `n_valid < min_weighted_members` or `n_valid / n_active < min_coverage_ratio`, day `t`
-      is omitted and the next passing day begins a fresh `segment_id` rebased to `100.0` (never
+    - Denominator `active_count` on session `t` counts every configured member that has already
+      started trading on or before `t-1` (so missing bars/halts lower coverage instead of silently
+      bypassing the 70% gate, while pre-IPO names do not break earlier history).
+    - A weighted member must have valid closes on both `t-1` and `t` AND a valid positive
+      `MCap_i(t-1)` (never `t`).
+    - When `n_valid < min_weighted_members` or `n_valid / active_count < min_coverage_ratio`, day
+      `t` is omitted and the next passing day begins a fresh `segment_id` rebased to `100.0` (never
       chaining across coverage breaks and never falling back to equal-weight).
     """
     if not math.isfinite(min_coverage_ratio) or not (0.0 < min_coverage_ratio <= 1.0):
@@ -328,6 +338,9 @@ def capped_cw_series(
     else:
         pass
 
+    first_date_by_sym: dict[str, str] = {
+        sym: min(close_maps[sym].keys()) for sym in configured if close_maps[sym]
+    }
     points: list[CappedCwPoint] = []
     segment_id = 0
     in_segment = False
@@ -336,10 +349,12 @@ def capped_cw_series(
     for idx in range(1, len(cal)):
         prev_day = cal[idx - 1]
         day = cal[idx]
-        active = [
-            sym for sym in configured if prev_day in close_maps[sym] and day in close_maps[sym]
+        listed = [
+            sym
+            for sym in configured
+            if sym in first_date_by_sym and first_date_by_sym[sym] <= prev_day
         ]
-        if not active:
+        if not listed:
             in_segment = False
             continue
         else:
@@ -347,14 +362,15 @@ def capped_cw_series(
 
         weighted_mcaps: dict[str, float] = {}
         excluded: list[str] = []
-        for sym in active:
-            m_prev = mcap_maps[sym].get(prev_day)
+        for sym in listed:
+            has_bars = prev_day in close_maps[sym] and day in close_maps[sym]
+            m_prev = mcap_maps[sym].get(prev_day) if has_bars else None
             if m_prev is not None:
                 weighted_mcaps[sym] = m_prev
             else:
                 excluded.append(sym)
 
-        n_active = len(active)
+        n_active = len(listed)
         n_valid = len(weighted_mcaps)
         cov = n_valid / n_active
         if n_valid < min_weighted_members or cov < min_coverage_ratio:
@@ -644,9 +660,13 @@ def _trailing_weekly_ew_sigma(
     lookback_weeks: int = HYPE_VOL_LOOKBACK_WEEKS,
     min_weeks: int = HYPE_VOL_MIN_WEEKS,
 ) -> tuple[float | None, int]:
-    """Sample stdev (`ddof=1`, in %) of trailing non-overlapping 5-session EW basket returns."""
+    """Sample stdev (`ddof=1`, in %) of strictly prior non-overlapping 5-session EW returns.
+
+    Excludes the current evaluation week (`cal[-1 - step] -> cal[-1]`) so an extreme current-week
+    speculative spike cannot inflate its own volatility gate `sigma_w`.
+    """
     weekly_rets: list[float] = []
-    end_idx = len(cal) - 1
+    end_idx = len(cal) - 1 - step
     for _ in range(lookback_weeks):
         start_idx = end_idx - step
         if start_idx < 0:

@@ -12,8 +12,10 @@ with a single market-wide SPX pullback window and 3 transparent descriptive metr
      - Once active, freezes `T_H` until either `SPX[t] >= SPX[T_H]` (full recovery) OR `126`
        sessions have elapsed since `T_H` (prevents 63-day rolling peak drift during multi-month
        drawdowns such as 2025-02 -> 2025-05).
-     - Transitions `drawdown -> rebound` only once `U_m = ln(SPX[t] / SPX[T_L]) >= 1.0 *
-       ATR%_SPX(T_H)` (prevents near-zero `U_m` denominator explosions on `T_L + 1`).
+     - `phase == "rebound"` holds whenever `t > T_L` AND `U_m = ln(SPX[t] / SPX[T_L]) >= 1.0 *
+       ATR%_SPX(T_H)` (non-latching: if SPX sags back within `< 1.0 * ATR%` of `T_L` or makes a
+       new low, `phase` reverts cleanly to `"drawdown"` with `rr = None` so tiny `U_m` never blows
+       up the `RR` denominator).
 2. **Constituent Metrics (`evaluate_constituent_resilience`)**:
    - `M1` Drawdown depth in own frozen ATR units: `d_atr = ln(C_i[t] / C_i[T_H]) / ATR%_i(T_H)`.
    - `M2` Structural standing: `s50 = (C_i[t] - SMA50_i[t]) / ATR20_i(T_H)` plus explicit MA states
@@ -23,10 +25,13 @@ with a single market-wide SPX pullback window and 3 transparent descriptive metr
      `rr = (U_i / |D_i|) / (U_m / |D_m|)`. Under a pure zero-alpha single-factor model
      (`D_i = beta * D_m`, `U_i = beta * U_m`), `beta` cancels exactly (`rr == 1.00`).
 3. **Fail-Closed Status & Path Guards**:
-   - `held_plus`: `D_i >= 0`, current `d_atr >= 0`, path drawdown `mdd_atr > -2.0` (`rr = None`).
-   - `held`: `D_i > -1.0 * ATR%_i(T_H)`, current `d_atr > -1.0`, and `mdd_atr > -2.0` (`rr = None`).
-   - `broke_after_trough`: passed `held` at `T_L` (so `|D_i| < 1 ATR`), but broke down during
-     `[T_L, t]` (`d_atr <= -1.0`), demoted below `held` with `rr = None`.
+   - `held_plus`: `D_i >= 0`, current `d_atr >= 0`, and full-window `[T_H, t]` path drawdown
+     `mdd_atr > -2.0` (`rr = None`).
+   - `held`: `D_i > -1.0 * ATR%_i(T_H)`, current `d_atr > -1.0`, and full-window `[T_H, t]` path
+     drawdown `mdd_atr > -2.0` (`rr = None`).
+   - `broke_after_trough`: passed `held` at `T_L` (both `D_i > -1 ATR` and `[T_H, T_L]` drawdown
+     `> -2.0 ATR`), but broke down during `[T_L, t]` (`d_atr <= -1.0` or post-trough path trough
+     `<= -2.0 ATR`), demoted below `held` with `rr = None`.
    - `event_gap_flag`: earnings date in `[T_H, t]` or single-day jump
      `max(|O_d / C_{d-1} - 1|, |C_d / C_{d-1} - 1|) >= 15%`.
 
@@ -122,11 +127,15 @@ def _finite_pos(raw: object) -> float | None:
 
 
 def _slice_bars_le(bars: Sequence[Bar], as_of: str | None) -> list[Bar]:
+    """Chronologically sort, deduplicate by date (keeping last entry), and truncate `<= as_of`."""
     if not bars:
         return []
     else:
         pass
-    ordered = sorted(bars, key=lambda b: b.date)
+    by_day: dict[str, Bar] = {}
+    for bar in sorted(bars, key=lambda b: b.date):
+        by_day[bar.date[:10]] = bar
+    ordered = [by_day[d] for d in sorted(by_day)]
     if as_of is None:
         return ordered
     else:
@@ -228,8 +237,8 @@ def detect_pullback_window(
         raise ValueError("lookback_sessions must be >= 2 and <= max_episode_sessions")
     else:
         pass
-    if activation_atr_mult <= 0.0 or rebound_atr_mult <= 0.0:
-        raise ValueError("ATR multipliers must be positive")
+    if _finite_pos(activation_atr_mult) is None or _finite_pos(rebound_atr_mult) is None:
+        raise ValueError("ATR multipliers must be positive and finite")
     else:
         pass
 
@@ -553,6 +562,14 @@ def evaluate_constituent_resilience(
     gap_threshold: float = EVENT_GAP_THRESHOLD,
 ) -> ConstituentResilience:
     """Evaluate beta-invariant pullback depth, structural level, and recovery rate for `symbol`."""
+    if (
+        _finite_pos(held_atr_mult) is None
+        or _finite_pos(held_path_mdd_atr_mult) is None
+        or _finite_pos(gap_threshold) is None
+    ):
+        raise ValueError("held_atr_mult, held_path_mdd_atr_mult, and gap_threshold must be > 0")
+    else:
+        pass
     eff_as_of = as_of[:10] if as_of is not None else window.as_of
     if not window.active or window.t_high is None or window.t_low is None or window.as_of is None:
         return _empty_resilience(symbol, eff_as_of, "none", "inactive")
@@ -561,7 +578,7 @@ def evaluate_constituent_resilience(
 
     bars_le = _slice_bars_le(bars, eff_as_of)
     if not bars_le:
-        return _empty_resilience(symbol, eff_as_of, window.phase, "normal")
+        return _empty_resilience(symbol, window.as_of, window.phase, "normal")
     else:
         pass
 
@@ -571,7 +588,7 @@ def evaluate_constituent_resilience(
     tl_idx = date_to_idx.get(window.t_low)
     t_idx = date_to_idx.get(window.as_of)
     if th_idx is None or tl_idx is None or t_idx is None or not (th_idx <= tl_idx <= t_idx):
-        return _empty_resilience(symbol, eff_as_of, window.phase, "normal")
+        return _empty_resilience(symbol, window.as_of, window.phase, "normal")
     else:
         pass
 
@@ -591,16 +608,21 @@ def evaluate_constituent_resilience(
     else:
         pass
 
-    # Path MDD across [T_H, T_L] in frozen ATR units.
-    min_path_log = 0.0
-    for idx in range(th_idx, tl_idx + 1):
+    # Path MDD across [T_H, T_L] and post-trough [T_L, t] in frozen ATR units.
+    min_pre_trough_log = 0.0
+    min_post_trough_log = 0.0
+    for idx in range(th_idx, t_idx + 1):
         c_d = _finite_pos(closes[idx])
         if c_d is None:
             return _empty_resilience(symbol, window.as_of, window.phase, "normal")
         else:
             step_log = math.log(c_d / c_th)
-            if step_log < min_path_log:
-                min_path_log = step_log
+            if idx <= tl_idx and step_log < min_pre_trough_log:
+                min_pre_trough_log = step_log
+            else:
+                pass
+            if idx >= tl_idx and step_log < min_post_trough_log:
+                min_post_trough_log = step_log
             else:
                 pass
 
@@ -608,7 +630,9 @@ def evaluate_constituent_resilience(
     u_i = math.log(c_t / c_tl)
     d_cur = math.log(c_t / c_th)
     d_atr = d_cur / atr20_pct
-    mdd_atr = min_path_log / atr20_pct
+    pre_trough_mdd_atr = min_pre_trough_log / atr20_pct
+    post_trough_mdd_atr = min_post_trough_log / atr20_pct
+    mdd_atr = min(pre_trough_mdd_atr, post_trough_mdd_atr)
 
     ema20_vals = _compute_bounded_ema20(closes, th_idx, t_idx)
     sma50_vals = _compute_sma50_slice(closes, th_idx, t_idx)
@@ -625,14 +649,15 @@ def evaluate_constituent_resilience(
         gap_threshold=gap_threshold,
     )
 
-    passed_path = mdd_atr > -held_path_mdd_atr_mult
-    passed_held_plus_at_trough = d_i >= 0.0 and passed_path
-    passed_held_at_trough = d_i > -held_atr_mult * atr20_pct and passed_path
+    passed_pre_path = pre_trough_mdd_atr > -held_path_mdd_atr_mult
+    passed_post_path = post_trough_mdd_atr > -held_path_mdd_atr_mult
+    passed_held_plus_at_trough = d_i >= 0.0 and passed_pre_path
+    passed_held_at_trough = d_i > -held_atr_mult * atr20_pct and passed_pre_path
 
     rr: float | None = None
-    if passed_held_plus_at_trough and d_atr >= 0.0:
+    if passed_held_plus_at_trough and passed_post_path and d_atr >= 0.0:
         status: ResilienceStatus = "held_plus"
-    elif passed_held_at_trough and d_atr > -held_atr_mult:
+    elif passed_held_at_trough and passed_post_path and d_atr > -held_atr_mult:
         status = "held"
     elif passed_held_at_trough:
         status = "broke_after_trough"

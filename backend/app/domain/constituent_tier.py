@@ -8,11 +8,11 @@ index eligibility floors and point-in-time S&P 500 quantiles (`<= as_of`):
    (`MCap20d`) with monotonic downgrade hysteresis (`L_in >= L_out >= M_in > M_out`, `0.8x`).
 2. **Fundamental fragility (`FundWeak`)** from strictly point-in-time SEC EDGAR filings
    (`filed <= as_of`, consecutive 4Q TTM <= 210d stale, or 20-F FY <= 548d stale):
-   - Non-financials: exact Kleene 3-valued evaluation of
+   - Non-financials: exact Kleene 3-valued logic over
      `[(NI_TTM <= 0 OR OpInc_TTM <= 0) AND FCF_TTM <= 0] OR (Rev_TTM <= 0.02 * MCap20d)`.
    - Financials (SIC 6000-6799, where OperatingIncomeLoss and standard CapEx are non-standard):
-     `FundWeak_fin = (NI_TTM <= 0) OR (Rev_TTM <= 0.02 * MCap20d)` (NI alone if Rev absent;
-     REITs within SIC 6798 carry an explicit `reit_ni_caveat` flag).
+     `FundWeak_fin = (NI_TTM <= 0) OR (Rev_TTM <= 0.02 * MCap20d)` (evaluating NI alone when
+     generic `Revenues` is absent; REITs within SIC 6798 carry an explicit `reit_ni_caveat` flag).
    - Missing SEC (`fundamentals_status == "unknown"`): market-only fallback
      `Spec_mkt = HighVol AND (Turnover20 >= SPX_P90)` where `Turnover20 = ADV20 / MCap20d`,
      explicitly flagged `data_lag_or_unknown` with `confidence = "low"`.
@@ -58,6 +58,7 @@ DEFAULT_ADV_WINDOW = 20
 DEFAULT_VOL_WINDOW = 63
 DEFAULT_MAX_SEC_STALE_DAYS = scr.MAX_PIT_STALE_DAYS
 DEFAULT_MAX_FOREIGN_FY_STALE_DAYS = 548
+DEFAULT_MAX_BAR_LAG_DAYS = 5
 DEFAULT_FOLD_WARMUP_SESSIONS = 252
 FINANCIAL_SIC_MIN = 6000
 FINANCIAL_SIC_MAX = 6799
@@ -99,6 +100,7 @@ class TierParams:
     vol_window: int = DEFAULT_VOL_WINDOW
     max_sec_stale_days: int = DEFAULT_MAX_SEC_STALE_DAYS
     max_foreign_fy_stale_days: int = DEFAULT_MAX_FOREIGN_FY_STALE_DAYS
+    max_bar_lag_days: int = DEFAULT_MAX_BAR_LAG_DAYS
 
 
 DEFAULT_TIER_PARAMS = TierParams()
@@ -237,6 +239,10 @@ def validate_tier_params(params: TierParams) -> None:
         raise ValueError("mcap_window/adv_window must be >= 1 and vol_window >= 2")
     else:
         pass
+    if params.max_bar_lag_days < 0:
+        raise ValueError("max_bar_lag_days must be >= 0")
+    else:
+        pass
 
 
 def _finite_real(raw: object) -> float | None:
@@ -311,9 +317,10 @@ def tri_or(a: Tri, b: Tri) -> Tri:
 
 
 def _tri_le_zero(val: float | None) -> Tri:
-    if val is None or not math.isfinite(val):
+    num = _finite_real(val)
+    if num is None:
         return "unknown"
-    elif val <= 0.0:
+    elif num <= 0.0:
         return "true"
     else:
         return "false"
@@ -329,7 +336,7 @@ def evaluate_fund_weak(
     is_financial: bool = False,
     rev_to_mcap_min: float = DEFAULT_REV_TO_MCAP_MIN,
 ) -> Tri:
-    """Evaluate `FundWeak` under exact Kleene 3-valued logic with SIC financial branching.
+    """Evaluate `FundWeak` under exact Kleene 3-valued logic (non-financials) or SIC financial rule.
 
     Non-financials:
       `[(NI_TTM <= 0 OR OpInc_TTM <= 0) AND FCF_TTM <= 0] OR (Rev_TTM <= rev_to_mcap_min * MCap20d)`
@@ -338,8 +345,10 @@ def evaluate_fund_weak(
       missing, since banks frequently omit generic `Revenues` tags while reporting `NetIncomeLoss`).
     """
     rev_weak: Tri = "unknown"
-    if rev_ttm is not None and math.isfinite(rev_ttm) and mcap20d is not None and mcap20d > 0.0:
-        rev_weak = "true" if rev_ttm <= rev_to_mcap_min * mcap20d else "false"
+    rev_num = _finite_real(rev_ttm)
+    mcap_pos = _finite_pos(mcap20d)
+    if rev_num is not None and mcap_pos is not None:
+        rev_weak = "true" if rev_num <= rev_to_mcap_min * mcap_pos else "false"
     else:
         pass
 
@@ -389,11 +398,15 @@ def quantile_linear(values: Sequence[float], q: float) -> float | None:
 
 
 def _slice_bars_le(bars: Sequence[Bar], as_of: str | None) -> list[Bar]:
+    """Chronologically sort, deduplicate by date (keeping last entry), and cut `<= as_of`."""
     if not bars:
         return []
     else:
         pass
-    ordered = sorted(bars, key=lambda b: b.date)
+    by_day: dict[str, Bar] = {}
+    for bar in sorted(bars, key=lambda b: b.date):
+        by_day[bar.date[:10]] = bar
+    ordered = [by_day[d] for d in sorted(by_day)]
     if as_of is None:
         return ordered
     else:
@@ -404,6 +417,24 @@ def _slice_bars_le(bars: Sequence[Bar], as_of: str | None) -> list[Bar]:
     return ordered[:pos]
 
 
+def _bars_are_fresh(bars_le: Sequence[Bar], as_of: str | None, max_bar_lag_days: int) -> bool:
+    """True when `bars_le` ends within `max_bar_lag_days` calendar days of `as_of`."""
+    if not bars_le:
+        return False
+    else:
+        pass
+    if as_of is None:
+        return True
+    else:
+        pass
+    latest_dt = ef._parse_iso(bars_le[-1].date[:10])
+    target_dt = ef._parse_iso(as_of[:10])
+    if latest_dt is None or target_dt is None:
+        return False
+    else:
+        return 0 <= (target_dt - latest_dt).days <= max_bar_lag_days
+
+
 def compute_mcap20d(
     bars: Sequence[Bar],
     adj_shares: float | None,
@@ -411,10 +442,12 @@ def compute_mcap20d(
     as_of: str | None = None,
     adr_ratio: float = 1.0,
     window: int = DEFAULT_MCAP_WINDOW,
+    max_bar_lag_days: int = DEFAULT_MAX_BAR_LAG_DAYS,
 ) -> float | None:
     """Trailing `window`-session mean market cap: `mean(close[-window:]) * shares / adr_ratio`.
 
-    Fail-closed when fewer than `window` valid positive closes exist or shares/ADR ratio invalid.
+    Fail-closed when fewer than `window` valid positive closes exist, bars are stale relative to
+    `as_of` (`> max_bar_lag_days`), or shares/ADR ratio invalid.
     """
     if window < 1:
         raise ValueError("window must be >= 1")
@@ -427,7 +460,7 @@ def compute_mcap20d(
     else:
         pass
     seg_all = _slice_bars_le(bars, as_of)
-    if len(seg_all) < window:
+    if len(seg_all) < window or not _bars_are_fresh(seg_all, as_of, max_bar_lag_days):
         return None
     else:
         pass
@@ -452,6 +485,7 @@ def compute_adv20(
     *,
     as_of: str | None = None,
     window: int = DEFAULT_ADV_WINDOW,
+    max_bar_lag_days: int = DEFAULT_MAX_BAR_LAG_DAYS,
 ) -> float | None:
     """Trailing `window`-session mean dollar volume `mean(close * volume)` in USD/day."""
     if window < 1:
@@ -459,7 +493,7 @@ def compute_adv20(
     else:
         pass
     seg_all = _slice_bars_le(bars, as_of)
-    if len(seg_all) < window:
+    if len(seg_all) < window or not _bars_are_fresh(seg_all, as_of, max_bar_lag_days):
         return None
     else:
         pass
@@ -488,6 +522,7 @@ def _extract_20f_fy_metrics(
     target_dt: date,
     *,
     max_stale_days: int,
+    is_financial: bool = False,
 ) -> tuple[float | None, float | None, float | None, float | None, bool]:
     """Extract latest point-in-time annual FY revenue/NI/OpInc/FCF from SEC `20-F` filings.
 
@@ -542,7 +577,12 @@ def _extract_20f_fy_metrics(
                 pass
         return None
 
-    rev = _pick(ef.REVENUE_CONCEPTS)
+    rev_concepts = (
+        (*ef.FINANCIAL_REVENUE_CONCEPTS, *ef.REVENUE_CONCEPTS)
+        if is_financial
+        else ef.REVENUE_CONCEPTS
+    )
+    rev = _pick(rev_concepts)
     ni = _pick(ef.NET_INCOME_CONCEPTS)
     opinc = _pick(ef.OPERATING_INCOME_CONCEPTS)
     ocf = _pick(ef.OCF_CONCEPTS)
@@ -578,8 +618,18 @@ def extract_constituent_metrics(
     cutoff = as_of[:10]
     target_dt = date.fromisoformat(cutoff)
     bars_le = _slice_bars_le(bars, cutoff)
-    adv20 = compute_adv20(bars_le, window=params.adv_window)
-    vol63_pct = mom.ann_vol_63d(bars_le, window=params.vol_window)
+    bars_fresh = _bars_are_fresh(bars_le, cutoff, params.max_bar_lag_days)
+    adv20 = (
+        compute_adv20(
+            bars_le,
+            as_of=cutoff,
+            window=params.adv_window,
+            max_bar_lag_days=params.max_bar_lag_days,
+        )
+        if bars_fresh
+        else None
+    )
+    vol63_pct = mom.ann_vol_63d(bars_le, window=params.vol_window) if bars_fresh else None
 
     sub = inputs.edgar_submission if inputs is not None else None
     sic = parse_sic_code(sub.get("sic")) if sub is not None else None
@@ -687,6 +737,7 @@ def extract_constituent_metrics(
                 facts_pit,
                 target_dt,
                 max_stale_days=params.max_foreign_fy_stale_days,
+                is_financial=fin_flag,
             )
             if has_20f:
                 ttm_rev = rev_fy
@@ -715,15 +766,21 @@ def extract_constituent_metrics(
 
     # Compute 20-day mean market cap; for ADR explicit shares apply `adr_ratio`.
     eff_ratio = adr_ratio if shares_source == "explicit" else 1.0
-    mcap20d = compute_mcap20d(
-        bars_le,
-        adj_shares,
-        adr_ratio=eff_ratio,
-        window=params.mcap_window,
+    mcap20d = (
+        compute_mcap20d(
+            bars_le,
+            adj_shares,
+            as_of=cutoff,
+            adr_ratio=eff_ratio,
+            window=params.mcap_window,
+            max_bar_lag_days=params.max_bar_lag_days,
+        )
+        if bars_fresh
+        else None
     )
 
     # Optional Tier-2 / Tier-3 PIT share fallback when SEC shares are missing.
-    if mcap20d is None and inputs is not None and bars_le:
+    if mcap20d is None and bars_fresh and inputs is not None and bars_le:
         pit = scr.resolve_pit_metrics(
             target_date=cutoff,
             close_at_date=bars_le[-1].close,
@@ -736,8 +793,10 @@ def extract_constituent_metrics(
             mcap20d = compute_mcap20d(
                 bars_le,
                 implied_shares,
+                as_of=cutoff,
                 adr_ratio=1.0,
                 window=params.mcap_window,
+                max_bar_lag_days=params.max_bar_lag_days,
             )
             if mcap20d is not None:
                 if pit.mcap_source == "fmp_quarter":
@@ -761,6 +820,11 @@ def extract_constituent_metrics(
             pass
     else:
         turnover20 = None
+
+    if not bars_fresh and bars_le and note is None:
+        note = "stale_bars"
+    else:
+        pass
 
     return ConstituentMetrics(
         symbol=symbol,
@@ -1204,6 +1268,7 @@ def replay_monthly_tiers(
 
     prior_state: dict[str, PriorTierState] = {}
     prev_results: dict[str, ConstituentTierResult] | None = None
+    prev_step_ok = False
     steps: list[MonthlyTierStep] = []
     tier_churns: list[float] = []
     scale_churns: list[float] = []
@@ -1221,6 +1286,10 @@ def replay_monthly_tiers(
         for sym in eval_symbols:
             m = day_metrics.get(sym)
             if m is None:
+                if sym in prior_state:
+                    next_prior[sym] = prior_state[sym]
+                else:
+                    pass
                 continue
             else:
                 pass
@@ -1243,7 +1312,7 @@ def replay_monthly_tiers(
         scale_changed = 0
         tier_churn: float | None = None
         scale_churn: float | None = None
-        if prev_results is not None and benchmarks.status == "ok":
+        if prev_results is not None and prev_step_ok and benchmarks.status == "ok":
             for sym, cur in day_results.items():
                 old = prev_results.get(sym)
                 if old is None or old.tier == "unknown" or cur.tier == "unknown":
@@ -1282,10 +1351,8 @@ def replay_monthly_tiers(
             )
         )
         prior_state = next_prior
-        if benchmarks.status == "ok":
-            prev_results = day_results
-        else:
-            pass
+        prev_step_ok = benchmarks.status == "ok"
+        prev_results = day_results if prev_step_ok else None
 
     mean_tc = round(math.fsum(tier_churns) / len(tier_churns), 4) if tier_churns else None
     max_tc = round(max(tier_churns), 4) if tier_churns else None

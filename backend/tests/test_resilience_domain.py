@@ -392,3 +392,47 @@ def test_never_broke_below_missing_open_inactive_and_missing_bar_fail_closed():
     )
     assert r_inact.resilience_status == "inactive"
     assert r_inact.phase == "none"
+
+
+def test_non_latching_phase_reversion_post_trough_path_mdd_and_param_guards():
+    # A1: Non-latching phase: rebound reverts cleanly to `drawdown` (rr=None) when SPX sags back
+    # within < 1.0 * ATR%_SPX of T_L without making a new low (preventing tiny-U_m RR blow-up).
+    dates, spx, th_idx, tl_idx = _build_spx_pullback_scenario(
+        warmup=81, drop_days=10, drop_log=-0.10, rebound_days=8, rebound_log=0.05
+    )
+    win_mid = res.detect_pullback_window(spx)
+    assert win_mid.phase == "rebound"
+    # Append 2 sessions sagging back to +0.2% above T_L (still > T_L, but < 1.0 * ATR%_SPX ~1%)
+    extra_dates = _trading_dates(
+        3, start=(date.fromisoformat(dates[-1]) + timedelta(days=3)).isoformat()
+    )
+    tl_close = spx[tl_idx].close
+    sag_c = tl_close * 1.002
+    spx_sag = [
+        *spx,
+        Bar(extra_dates[0], sag_c, sag_c * 1.005, sag_c * 0.995, sag_c, 1e6),
+    ]
+    win_sag = res.detect_pullback_window(spx_sag)
+    assert win_sag.active is True
+    assert win_sag.t_high == dates[th_idx]
+    assert win_sag.t_low == dates[tl_idx]
+    assert win_sag.phase == "drawdown"
+
+    # M3: Stock that held at T_L, then plunged -6% (-3 ATR) mid-rebound and recovered to -0.5% at t
+    # MUST be demoted to `broke_after_trough` (not `held`).
+    n = len(dates)
+    c_post_v = [100.0] * (th_idx + 1) + [100.5] * (tl_idx - th_idx) + [99.5] * (n - 1 - tl_idx)
+    c_post_v[tl_idx + 3] = 88.0  # > -2 ATR crash during [T_L, t]
+    r_post_v = res.evaluate_constituent_resilience(
+        "STOCK_POST_V", _bars_with_hl_spread(dates, c_post_v, spread_pct=0.01), win_mid
+    )
+    assert r_post_v.resilience_status == "broke_after_trough"
+    assert r_post_v.rr is None
+
+    # Hydrogen Nit 3: NaN / non-positive parameter guards raise ValueError fail-closed.
+    with pytest.raises(ValueError):
+        res.detect_pullback_window(spx, activation_atr_mult=float("nan"))
+    with pytest.raises(ValueError):
+        res.evaluate_constituent_resilience(
+            "STOCK_BAD_PARAM", _bars_with_hl_spread(dates, c_post_v), win_mid, held_atr_mult=0.0
+        )

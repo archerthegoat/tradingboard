@@ -963,3 +963,102 @@ def test_split_basis_alignment_first_trading_days_and_missing_turnover_fail_clos
     assert res_no_turn.tier == "unknown"
     assert res_no_turn.scale == "L"
     assert "data_lag_or_unknown" in res_no_turn.flags
+
+
+def test_bar_freshness_gate_dedup_replay_state_carry_and_tier_pit_concepts():
+    # A3: Stale/delisted bars from 2020 must fail closed when evaluated at 2026-12-01.
+    old_dates = _trading_dates(80, start="2020-01-02")
+    old_bars = _make_bars(old_dates, [100.0] * 80, volume=1_000_000.0)
+    assert ct.compute_mcap20d(old_bars, 500_000_000.0, as_of="2026-12-01") is None
+    assert ct.compute_adv20(old_bars, as_of="2026-12-01") is None
+    m_stale = ct.extract_constituent_metrics(
+        "STOCK_DELISTED",
+        old_bars,
+        as_of="2026-12-01",
+        explicit_shares=500_000_000.0,
+    )
+    assert m_stale.mcap20d is None
+    assert m_stale.adv20 is None
+    assert m_stale.vol63_pct is None
+    assert m_stale.note == "stale_bars"
+
+    # N5: Duplicate bar dates must be deduplicated so they never shrink the 20-day window.
+    short_dates = _trading_dates(19, start="2026-11-02")
+    dup_bars = _make_bars(short_dates, [100.0] * 19) + [
+        Bar(short_dates[-1], 100.0, 101.0, 99.0, 100.0, 1_000_000.0)
+    ]
+    assert ct.compute_mcap20d(dup_bars, 100_000_000.0, as_of=short_dates[-1]) is None
+
+    # Hydrogen Nit 1: bool values rejected by `_tri_le_zero` & `evaluate_fund_weak`
+    assert (
+        ct.evaluate_fund_weak(
+            ni_ttm=True,  # type: ignore[arg-type]
+            opinc_ttm=True,  # type: ignore[arg-type]
+            fcf_ttm=True,  # type: ignore[arg-type]
+            rev_ttm=10e9,
+            mcap20d=float("nan"),
+        )
+        == "unknown"
+    )
+
+    # M4: Missing symbol in one month carries prior hysteresis state forward (no cold reset),
+    # and a non-ok month resets consecutive churn comparison (`tier_churn_rate is None`).
+    spx_syms = [f"SPX_{i:02d}" for i in range(10)]
+
+    def _day_metrics(
+        as_of: str, s9_mcap: float, drop_s9: bool = False
+    ) -> dict[str, ct.ConstituentMetrics]:
+        out: dict[str, ct.ConstituentMetrics] = {}
+        for i, sym in enumerate(spx_syms):
+            if drop_s9 and sym == "SPX_09":
+                continue
+            mcap = s9_mcap if sym == "SPX_09" else (20.0 + i * 12.0) * 1e9
+            out[sym] = ct.ConstituentMetrics(
+                symbol=sym,
+                as_of=as_of,
+                mcap20d=mcap,
+                adv20=200e6,
+                turnover20=200e6 / mcap,
+                vol63_pct=25.0 + i * 2.0,
+                ttm_revenue=mcap * 0.25,
+                ttm_net_income=mcap * 0.03,
+                ttm_operating_income=mcap * 0.04,
+                ttm_fcf=mcap * 0.03,
+                fundamentals_status="sec_10kq",
+            )
+        return out
+
+    # SPX_09 starts at $150B (L, since P75 ~$105B), is absent in month 2 (still 9/10=90% ok),
+    # and returns in month 3 at $92B (below P75 ~$105B, above 0.8*P75 ~$84B -> must hold L!).
+    replay = ct.replay_monthly_tiers(
+        ["2026-01-02", "2026-02-02", "2026-03-02"],
+        {
+            "2026-01-02": _day_metrics("2026-01-02", 150e9),
+            "2026-02-02": _day_metrics("2026-02-02", 150e9, drop_s9=True),
+            "2026-03-02": _day_metrics("2026-03-02", 92e9),
+        },
+        spx_syms,
+    )
+    assert replay.steps[0].results["SPX_09"].scale == "L"
+    assert replay.steps[2].results["SPX_09"].scale == "L"
+
+    # M6: `TIER_PIT_CONCEPTS` must be lossless for `extract_constituent_metrics`
+    dates = _trading_dates(80, start="2026-08-03")
+    bars = _make_bars(dates, [100.0] * 80, volume=1_000_000.0)
+    full_facts = _sec_4q_facts("STOCK_CONCEPT", cover_shares=500_000_000.0)
+    narrowed_facts = [f for f in full_facts if f.concept in ef.TIER_PIT_CONCEPTS]
+    assert len(narrowed_facts) == len(full_facts)
+    m_full = ct.extract_constituent_metrics(
+        "STOCK_CONCEPT",
+        bars,
+        as_of=dates[-1],
+        inputs=scr.SymbolFundamentalInputs(financial_facts=full_facts),
+    )
+    m_narrow = ct.extract_constituent_metrics(
+        "STOCK_CONCEPT",
+        bars,
+        as_of=dates[-1],
+        inputs=scr.SymbolFundamentalInputs(financial_facts=narrowed_facts),
+    )
+    assert m_full == m_narrow
+    assert "OperatingIncomeLoss" in ef.TIER_PIT_CONCEPTS

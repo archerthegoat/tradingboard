@@ -271,3 +271,51 @@ def test_basket_breadth_ema20_and_sma50():
     assert br.sma50_total == 3
     assert br.sma50_above == 2
     assert br.sma50_pct == pytest.approx(66.67, abs=0.01)
+
+
+def test_bar_gaps_lower_coverage_and_trigger_segment_break_and_sigma_excludes_current_week():
+    # A2: 10 listed members where 8 are missing bars on day 2 must FAIL the 70% coverage gate
+    # instead of silently running on 2/2 = 100%!
+    dates = _trading_dates(6)
+    syms = [f"S{i:02d}" for i in range(10)]
+    member_bars: dict[str, list[Bar]] = {}
+    member_mcaps: dict[str, dict[str, float]] = {}
+    for i, s in enumerate(syms):
+        if i < 2:
+            member_bars[s] = _bars_from_closes(dates, [100.0 + d_i for d_i in range(6)])
+        else:
+            # Missing day 2 bar (gap/halt)
+            kept_dates = [d for j, d in enumerate(dates) if j != 2]
+            kept_closes = [100.0 + j for j in range(6) if j != 2]
+            member_bars[s] = _bars_from_closes(kept_dates, kept_closes)
+        member_mcaps[s] = {d: 50e9 for d in dates}
+
+    cw = b2.capped_cw_series(member_bars, member_mcaps, sessions=dates)
+    assert cw.has_segment_breaks is True
+    by_date = {p.date: p for p in cw.points}
+    # Day 2 (2/10 = 20% < 70%) MUST be omitted, breaking segment 1; segment 2 restarts on day 3->4.
+    assert dates[2] not in by_date
+    assert by_date[dates[4]].segment_id == 2
+    assert by_date[dates[4]].coverage_ratio == pytest.approx(1.0)
+
+    # N6: Current-week spike must NOT inflate prior-52-week `hype_vol_sigma_1w`.
+    long_dates = _trading_dates(270, start="2025-10-01")
+    tiers = {f"CORE_{i}": "leader" for i in range(8)}
+    tiers["SPEC_0"] = "speculative"
+    tiers["SPEC_1"] = "speculative"
+    bars_a: dict[str, list[Bar]] = {}
+    for sym in tiers:
+        closes = [100.0]
+        for t in range(1, len(long_dates)):
+            step = 0.002 if (t // 5) % 2 == 0 else -0.0018
+            closes.append(closes[-1] * (1.0 + step))
+        bars_a[sym] = _bars_from_closes(long_dates, closes)
+    bars_b = {sym: list(bs) for sym, bs in bars_a.items()}
+    # Inject massive +200% current-week spike in bars_b only; prior sigma_w must be identical!
+    for sym in ("SPEC_0", "SPEC_1"):
+        c0 = bars_b[sym][-6].close
+        bars_b[sym][-1] = Bar(long_dates[-1], c0 * 3.0, c0 * 3.0, c0 * 3.0, c0 * 3.0, 1e6)
+    diag_a = b2.compute_basket_diagnostics(bars_a, tiers)
+    diag_b = b2.compute_basket_diagnostics(bars_b, tiers)
+    assert diag_a.hype_vol_sigma_1w is not None
+    assert diag_b.hype_vol_sigma_1w == diag_a.hype_vol_sigma_1w
