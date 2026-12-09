@@ -220,12 +220,12 @@ def _parse_iso_day(raw: str) -> date | None:
 def _unexplained_step_cutoff(
     dil_checkpoints: Sequence[tuple[str, date, int, int, str, float]],
     split_events: Sequence[sb.SplitBasisEvent],
-) -> date | None:
+) -> tuple[date | None, str | None]:
     """Detect unexplained consecutive-quarter classic split jumps on split-aligned diluted shares.
 
-    Mirrors `domain/screener.py` + `share_basis.find_unexplained_step_jump_cutoff` so un-restated
-    step jumps cut off older share observations fail-closed rather than mis-weighting historical
-    baskets.
+    Returns `(cutoff_end_dt, cutoff_filed_iso)` matching `domain/screener.py` +
+    `share_basis.find_unexplained_step_jump_cutoff` so un-restated step jumps cut off older
+    diluted quarters and pre-jump cover-page rows filed on/before `cutoff_filed_iso`.
     """
     best_q_by_end: dict[date, tuple[int, str, str, float]] = {}
     for filed_iso, end_dt, is_q, neg_rank, accn, val in dil_checkpoints:
@@ -240,7 +240,7 @@ def _unexplained_step_cutoff(
         else:
             pass
     if len(best_q_by_end) < 2:
-        return None
+        return None, None
     else:
         pass
     rows: list[dict[str, object]] = []
@@ -255,9 +255,12 @@ def _unexplained_step_cutoff(
         )
     cutoff_str, _ = sb.find_unexplained_step_jump_cutoff(rows)
     if cutoff_str is None:
-        return None
+        return None, None
     else:
-        return _parse_iso_day(cutoff_str)
+        cutoff_dt = _parse_iso_day(cutoff_str)
+        cutoff_entry = best_q_by_end.get(cutoff_dt) if cutoff_dt is not None else None
+        cutoff_filed = cutoff_entry[1] if cutoff_entry is not None else None
+        return cutoff_dt, cutoff_filed
 
 
 def daily_pit_mcap_series(
@@ -387,17 +390,19 @@ def daily_pit_mcap_series(
         else:
             pass
 
-    jump_cutoff_dt = _unexplained_step_cutoff(dil_checkpoints, split_events)
+    jump_cutoff_dt, jump_cutoff_filed = _unexplained_step_cutoff(dil_checkpoints, split_events)
 
     # Build sorted cover-page checkpoints: `(filed_iso, end_dt, accn, unique_pos_val_or_None)`.
     cover_checkpoints: list[tuple[str, date, str, float | None]] = []
     for (end_dt, accn), entries in cover_raw_buckets.items():
-        if jump_cutoff_dt is not None and end_dt <= jump_cutoff_dt:
+        filed_iso = max(f for f, _ in entries)
+        if (jump_cutoff_dt is not None and end_dt <= jump_cutoff_dt) or (
+            jump_cutoff_filed is not None and filed_iso <= jump_cutoff_filed
+        ):
             continue
         else:
             pass
         distinct_vals = {v for _, v in entries}
-        filed_iso = max(f for f, _ in entries)
         if len(distinct_vals) == 1:
             only_val = next(iter(distinct_vals))
             if only_val > 0.0:

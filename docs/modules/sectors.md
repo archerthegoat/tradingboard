@@ -18,7 +18,7 @@
 
 ## 指标
 
-只用完成日线；ETF 用拆股调整后的收盘价，不含分红。自定义篮子经 `app.data.baskets.build_basket_series` 统一走 `basket-v2` 截尾市值加权（`Capped-CW`，点时 `daily_pit_mcap_series` 消费 `filed <= d` 的 SEC 股本与拆股对齐因子，`source = 'basket-v2:capped_cw'`，并将最新 `Capped-CW` 权重落入 `etf_holdings`，抽屉始终按实时 `BuiltBasket` 权重展示）；当最新连续 `Capped-CW` 段不足 `MIN_CAPPED_CW_BARS`（`252` 交易日，覆盖 6M 收益、30 周 RRG 与 252 日伸展分位；若等权历史本身不足 252 日则取 `min(252, len(ew))`）或滞后于成员最新日线时，在**整条序列层面**回退至等权基准（`source = 'basket'`），绝不在序列中途拼接。v3.1 `TB-S2` 保留 `MEM / OPTX / SERV / AIDC` 旧键名以维持 URL/CLI/API 连续性（`SERV` 剥离电力至 `AIPOWER`、`AIDC` 扩容至 6 只，并全量升级 `basket-v2`），退役旧主题 ETF（`SKYY / CIBR / DTCR / GRID`）保留原日线与事件目录。`BuiltBasket.unverified_after_filing_members` 记录最新 10-Q/10-K 后尚未经新申报复核拆股的成员，供 `TB-S3` 透明披露。这些代码不从行情接口覆盖。
+只用完成日线；ETF 用拆股调整后的收盘价，不含分红。自定义篮子经 `app.data.baskets.build_basket_series` 统一走 `basket-v2` 截尾市值加权（`Capped-CW`，点时 `daily_pit_mcap_series` 消费 `filed <= d` 的 SEC 股本与拆股对齐因子，`source = 'basket-v2:capped_cw'`，并将最新 `Capped-CW` 权重落入 `etf_holdings`，抽屉始终按实时 `BuiltBasket` 权重展示）；当最新连续 `Capped-CW` 段不足 `MIN_CAPPED_CW_BARS`（`252` 交易日，覆盖 6M 收益、30 周 RRG 与 252 日伸展分位；若等权历史本身不足 252 日则取 `min(252, len(ew))`）或滞后于成员最新日线时，在**整条序列层面**回退至等权基准（`source = 'basket'`），绝不在序列中途拼接。v3.1 `TB-S2` 保留 `MEM / OPTX / SERV / AIDC` 旧键名以维持 URL/CLI/API 连续性（`SERV` 剥离电力至 `AIPOWER`、`AIDC` 扩容至 6 只，并全量升级 `basket-v2`），退役旧主题 ETF（`SKYY / CIBR / DTCR / GRID`）保留原日线与事件目录。`BuiltBasket.unverified_after_filing_members` 仅机械列出最新日线晚于最近一次 SEC 申报日的全部加权成员（财报空窗期内常态为非空，无法在下一份 10-Q/10-K 申报前自动探测窗口内拆股；`TB-S2` 暂不改变 HTTP/CLI 响应结构，预留供 `TB-S3` 视需要披露）。这些代码不从行情接口覆盖。
 
 | 指标 | 计算与显示 |
 | --- | --- |

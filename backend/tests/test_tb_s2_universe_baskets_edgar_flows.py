@@ -889,7 +889,8 @@ def test_r1_audit_cover_freshness_as_of_conflict_isolation_and_step_jump():
     # Whereas live (after 2026-08-15) sees the unresolved conflict and fails closed.
     assert domain_baskets.daily_pit_mcap_series(hist_bars, with_future_conflict) == {}
 
-    # (S-A2) Unexplained consecutive-quarter classic 2:1 step jump blocks pre-jump observations.
+    # (S-A2 / N-R2-a) Unexplained consecutive-quarter classic 2:1 step jump blocks pre-jump
+    # diluted quarters AND pre-jump cover-page rows filed on/before the pre-jump quarter filing.
     jump_days = ["2026-05-05", "2026-08-10"]
     jump_bars = _bars(jump_days, [40.0, 42.0])
     jump_facts = [
@@ -900,6 +901,15 @@ def test_r1_audit_cover_freshness_as_of_conflict_isolation_and_step_jump():
             start_date="2026-01-01",
             end_date="2026-03-31",
             filed="2026-05-01",
+            accn="j-q1",
+        ),
+        _fact(
+            "STOCK_JUMP",
+            ef.COVER_PAGE_SHARES_CONCEPT,
+            value=100_000_000.0,
+            end_date="2026-04-25",
+            filed="2026-05-01",
+            taxonomy="dei",
             accn="j-q1",
         ),
         _fact(
