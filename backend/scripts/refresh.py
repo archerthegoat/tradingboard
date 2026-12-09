@@ -24,7 +24,7 @@ from app.actions.refresh import (
     _lb_fallback_allowed,
     capture_flows,
     daily_bar_symbols,
-    daily_flow_symbols,
+    daily_flow_plan,
     has_blocking_failure,
     reconcile_edgar_symbols,
     refresh_catchup,
@@ -215,21 +215,25 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refresh at {now.isoformat(timespec='seconds')} source={source}")
 
         if args.flows_only:
+            flow_targets, tail_flow_symbols = daily_flow_plan(conn)
             flows = capture_flows(
                 conn,
-                daily_flow_symbols(conn),
+                flow_targets,
                 now,
                 workers=args.workers if args.workers is not None else FLOW_WORKERS,
                 skip_fresh=not args.force,
+                non_blocking_symbols=tail_flow_symbols,
             )
             report("capital distribution", [r for r in flows if r.status == "failed"])
             updated_n = sum(r.status == "updated" for r in flows)
             unchanged_n = sum(r.status == "unchanged" for r in flows)
+            non_blocking_failed = sum(r.status == "failed" and r.non_blocking for r in flows)
             print(
                 f"capital distribution: updated={updated_n} "
-                f"unchanged={unchanged_n} total={len(flows)}"
+                f"unchanged={unchanged_n} non_blocking_failed={non_blocking_failed} "
+                f"total={len(flows)}"
             )
-            flow_failed = any(r.status == "failed" for r in flows)
+            flow_failed = has_blocking_failure(flows)
             return 1 if flow_failed else 0
         else:
             pass
@@ -605,7 +609,8 @@ def main(argv: list[str] | None = None) -> int:
             core += refresh_cboe(conn, http, now)
         with cftc.client() as http:
             core += refresh_cftc(conn, http, now)
-        flows = capture_flows(conn, daily_flow_symbols(conn), now)
+        flow_targets, tail_flow_symbols = daily_flow_plan(conn)
+        flows = capture_flows(conn, flow_targets, now, non_blocking_symbols=tail_flow_symbols)
         materialize_baskets(conn, now.isoformat(timespec="seconds"))
 
         freshness.record_fetch_errors(conn, holdings + core, now)
@@ -636,13 +641,15 @@ def main(argv: list[str] | None = None) -> int:
         report("capital distribution", [r for r in flows if r.status == "failed"])
         updated_n = sum(r.status == "updated" for r in flows)
         unchanged_n = sum(r.status == "unchanged" for r in flows)
+        non_blocking_failed = sum(r.status == "failed" and r.non_blocking for r in flows)
         print(
-            f"capital distribution: updated={updated_n} unchanged={unchanged_n} total={len(flows)}"
+            f"capital distribution: updated={updated_n} unchanged={unchanged_n} "
+            f"non_blocking_failed={non_blocking_failed} total={len(flows)}"
         )
         _report_freshness(snap)
 
         failed = has_blocking_failure(holdings + core)
-        flow_failed = any(r.status == "failed" for r in flows)
+        flow_failed = has_blocking_failure(flows)
         exclude = (
             MASSIVE_NON_BLOCKING_KEYS | freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
             if source == "massive"

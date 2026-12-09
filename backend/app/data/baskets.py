@@ -1,17 +1,38 @@
-"""Custom equal-weight tech basket bar computation and write-side materialization."""
+"""Custom theme basket synthesis (`basket-v2` Capped-CW + whole-series EW fallback) and
+write-side materialization."""
 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
+from typing import Literal
 
 from app.data import store
 from app.data.fmp import Holding
+from app.domain import baskets as domain_baskets
+from app.domain import edgar_facts as ef
 from app.domain import market
 from app.domain.bars import Bar
 from app.domain.market import Series
 from app.universe import BASKET_LABELS, BASKET_MEMBERS, SECTOR_GROUPS
+
+WeightingMode = Literal["capped_cw", "equal_weight_fallback"]
+
+MIN_CAPPED_CW_BARS = 22  # >= 1M (21-session) return window
+BASKET_V2_SOURCE = "basket-v2:capped_cw"
+BASKET_EW_SOURCE = "basket"
+
+
+@dataclass(frozen=True, slots=True)
+class BuiltBasket:
+    symbol: str
+    bars: list[Bar]
+    weighting_mode: WeightingMode
+    latest_weights: dict[str, float]
+    excluded_symbols: tuple[str, ...]
+    has_segment_breaks: bool
 
 
 def _closes(bars: list[Bar]) -> Series:
@@ -58,94 +79,266 @@ def full_membership_since(
     return None
 
 
-def basket_bars(
+def build_basket_series(
+    symbol: str,
+    members: Sequence[str],
+    member_bars: Mapping[str, list[Bar]],
+    member_facts: Mapping[str, Sequence[ef.FinancialFact]],
+    *,
+    as_of: str | None = None,
+    min_capped_cw_bars: int = MIN_CAPPED_CW_BARS,
+) -> BuiltBasket:
+    """Synthesize a custom basket via `basket-v2` `Capped-CW`, with whole-series EW fallback.
+
+    - Uses the latest contiguous `Capped-CW` segment ONLY when it has `>= 2` bars, reaches the
+      latest equal-weight trading session, and spans at least `min(min_capped_cw_bars, len(ew))`
+      sessions (preventing short post-gap fragments from blanking 1M+ metrics or RRG).
+    - Otherwise falls back at the whole-series level to equal-weight (`equal_weight_fallback`).
+      Never stitches `Capped-CW` and equal-weight curves mid-series.
+    """
+    truncated: dict[str, list[Bar]] = {
+        name: _truncate_bars(member_bars.get(name, []), as_of) for name in members
+    }
+    parts = [truncated[name] for name in members if truncated[name]]
+    if len(parts) < 2:
+        return BuiltBasket(
+            symbol=symbol,
+            bars=[],
+            weighting_mode="equal_weight_fallback",
+            latest_weights={},
+            excluded_symbols=tuple(members),
+            has_segment_breaks=False,
+        )
+    else:
+        pass
+
+    closes = [_closes(part) for part in parts]
+    ew_series = market.linked_basket(closes) if symbol == "MEM" else market.basket(closes)
+    max_member_day = max(part[-1].date for part in parts)
+
+    mcaps_by_sym: dict[str, dict[str, float]] = {}
+    for name in members:
+        facts = member_facts.get(name) or ()
+        full_bars = member_bars.get(name, [])
+        if facts and full_bars:
+            mcaps_by_sym[name] = domain_baskets.daily_pit_mcap_series(
+                full_bars,
+                facts,
+                as_of=as_of,
+            )
+        else:
+            mcaps_by_sym[name] = {}
+
+    cw = domain_baskets.capped_cw_series(
+        truncated,
+        mcaps_by_sym,
+        as_of=as_of,
+        used_total_mcap_fallback=True,
+    )
+    if cw.latest_segment_id is not None:
+        latest_seg = [pt for pt in cw.points if pt.segment_id == cw.latest_segment_id]
+    else:
+        latest_seg = []
+
+    if len(ew_series) >= 2:
+        min_needed = min(max(2, min_capped_cw_bars), len(ew_series))
+        fresh_floor = ew_series[-1][0]
+    else:
+        min_needed = 2
+        fresh_floor = max_member_day
+
+    if (
+        len(latest_seg) >= 2
+        and len(latest_seg) >= min_needed
+        and latest_seg[-1].date >= fresh_floor
+    ):
+        cw_bars = [Bar(pt.date, pt.level, pt.level, pt.level, pt.level, None) for pt in latest_seg]
+        return BuiltBasket(
+            symbol=symbol,
+            bars=cw_bars,
+            weighting_mode="capped_cw",
+            latest_weights=dict(latest_seg[-1].weights),
+            excluded_symbols=latest_seg[-1].excluded_symbols,
+            has_segment_breaks=cw.has_segment_breaks,
+        )
+    else:
+        eq_w = 1.0 / len(members)
+        return BuiltBasket(
+            symbol=symbol,
+            bars=[Bar(d, v, v, v, v, None) for d, v in ew_series],
+            weighting_mode="equal_weight_fallback",
+            latest_weights={m: eq_w for m in members},
+            excluded_symbols=(),
+            has_segment_breaks=cw.has_segment_breaks,
+        )
+
+
+def build_basket(
     conn: sqlite3.Connection,
     symbol: str,
     as_of: str | None = None,
-) -> list[Bar] | None:
-    """Equal-weight closes for a custom basket. None when the symbol is a real instrument."""
+) -> BuiltBasket | None:
+    """Compute a single custom basket series (`Capped-CW` or whole-series EW fallback).
+
+    Returns `None` when `symbol` is a real instrument rather than a configured custom basket.
+    """
     members = BASKET_MEMBERS.get(symbol)
     if members is None:
         return None
     else:
         pass
-    parts: list[list[Bar]] = []
-    for name in members:
-        bars = _truncate_bars(store.get_bars(conn, name), as_of)
-        if bars:
-            parts.append(bars)
+    raw_bars = {name: store.get_bars(conn, name) for name in members}
+    facts_map = store.list_financial_facts_for_symbols(
+        conn,
+        list(members),
+        concepts=domain_baskets.PIT_MCAP_SHARE_CONCEPTS,
+    )
+    return build_basket_series(symbol, members, raw_bars, facts_map, as_of=as_of)
+
+
+def basket_bars(
+    conn: sqlite3.Connection,
+    symbol: str,
+    as_of: str | None = None,
+) -> list[Bar] | None:
+    """Custom basket closes (`Capped-CW` with whole-series EW fallback). None for real ETFs."""
+    built = build_basket(conn, symbol, as_of=as_of)
+    if built is None:
+        return None
+    else:
+        return built.bars
+
+
+def build_screen_baskets(
+    conn: sqlite3.Connection,
+    as_of: str | None = None,
+) -> tuple[dict[str, list[Bar]], dict[str, list[Bar]], dict[str, BuiltBasket]]:
+    """Load daily bars for all sector-group instruments and synthesize custom baskets.
+
+    Returns `(bars_by_symbol, truncated_raw_member_bars, built_baskets)`. Both `basket_bars` and
+    `screen_bars` share the exact same `build_basket_series` path with zero lookahead.
+    """
+    symbols = list(dict.fromkeys(s for _, _, members in SECTOR_GROUPS for s in members))
+    needed = {name for s in symbols for name in BASKET_MEMBERS.get(s, (s,))}
+    full_raw = {s: store.get_bars(conn, s) for s in needed}
+    truncated_raw = {s: _truncate_bars(bars, as_of) for s, bars in full_raw.items()}
+
+    basket_member_syms = sorted(
+        {name for sym in symbols if sym in BASKET_MEMBERS for name in BASKET_MEMBERS[sym]}
+    )
+    facts_map = (
+        store.list_financial_facts_for_symbols(
+            conn,
+            basket_member_syms,
+            concepts=domain_baskets.PIT_MCAP_SHARE_CONCEPTS,
+        )
+        if basket_member_syms
+        else {}
+    )
+
+    out: dict[str, list[Bar]] = {}
+    built_map: dict[str, BuiltBasket] = {}
+    for symbol in symbols:
+        members = BASKET_MEMBERS.get(symbol)
+        if members is None:
+            out[symbol] = truncated_raw[symbol]
+            continue
         else:
             pass
-    if len(parts) < 2:
-        return []
-    else:
-        pass
-    closes = [_closes(part) for part in parts]
-    series = market.linked_basket(closes) if symbol == "MEM" else market.basket(closes)
-    return [Bar(d, v, v, v, v, None) for d, v in series]
+        built = build_basket_series(symbol, members, full_raw, facts_map, as_of=as_of)
+        out[symbol] = built.bars
+        built_map[symbol] = built
+    return out, truncated_raw, built_map
 
 
 def screen_bars(
     conn: sqlite3.Connection,
     as_of: str | None = None,
 ) -> tuple[dict[str, list[Bar]], dict[str, list[Bar]]]:
-    """Load daily bars for all sector-group instruments and synthesize custom baskets.
+    """Load daily bars for all sector-group instruments and synthesize custom baskets."""
+    bars, truncated_raw, _ = build_screen_baskets(conn, as_of=as_of)
+    return bars, truncated_raw
 
-    When `as_of` is given, member bars are strictly truncated `<= as_of` BEFORE calling
-    `linked_basket`/`basket` so future IPOs or future sessions never leak into point-in-time
-    basket history or rebase anchors.
-    """
-    symbols = [s for _, _, members in SECTOR_GROUPS for s in members]
-    needed = {name for s in symbols for name in BASKET_MEMBERS.get(s, (s,))}
-    raw = {s: _truncate_bars(store.get_bars(conn, s), as_of) for s in needed}
-    out: dict[str, list[Bar]] = {}
-    for symbol in symbols:
-        members = BASKET_MEMBERS.get(symbol)
-        if members is None:
-            out[symbol] = raw[symbol]
-            continue
-        else:
-            pass
-        parts = [raw[name] for name in members if raw.get(name)]
-        if len(parts) < 2:
-            out[symbol] = []
-            continue
-        else:
-            pass
-        closes = [_closes(part) for part in parts]
-        series = market.linked_basket(closes) if symbol == "MEM" else market.basket(closes)
-        out[symbol] = [Bar(d, v, v, v, v, None) for d, v in series]
-    return out, raw
+
+def _desired_holdings(
+    conn: sqlite3.Connection,
+    symbol: str,
+    built: BuiltBasket,
+    as_of: str,
+) -> list[Holding]:
+    members = BASKET_MEMBERS[symbol]
+    if built.weighting_mode == "capped_cw":
+        rows = [
+            (
+                idx,
+                Holding(
+                    asset=name,
+                    name=store.instrument_name(conn, name),
+                    weight=round(built.latest_weights.get(name, 0.0) * 100.0, 4),
+                    as_of=as_of,
+                ),
+            )
+            for idx, name in enumerate(members)
+        ]
+        rows.sort(key=lambda item: (-item[1].weight, item[0]))
+        return [holding for _, holding in rows]
+    else:
+        eq_weight = 100.0 / len(members)
+        return [
+            Holding(
+                asset=name,
+                name=store.instrument_name(conn, name),
+                weight=eq_weight,
+                as_of=as_of,
+            )
+            for name in members
+        ]
 
 
 def materialize_baskets(conn: sqlite3.Connection, fetched_at: str) -> int:
-    """Persist custom equal-weight basket bars/holdings during write-side refresh workflows."""
-    bars, _ = screen_bars(conn)
+    """Persist custom basket bars and latest `Capped-CW` (or EW fallback) holdings."""
+    _, _, built_map = build_screen_baskets(conn)
     updated = 0
     for symbol in BASKET_MEMBERS:
-        series = bars.get(symbol) or []
-        if len(series) < 2:
+        built = built_map.get(symbol)
+        if built is None or len(built.bars) < 2:
             continue
         else:
             pass
-        stored = store.get_bars(conn, symbol)
-        if len(stored) == len(series) and all(
-            a.date == b.date and abs(a.close - b.close) < 1e-6
-            for a, b in zip(stored, series, strict=True)
-        ):
+        series = built.bars
+        source = BASKET_V2_SOURCE if built.weighting_mode == "capped_cw" else BASKET_EW_SOURCE
+        as_of = series[-1].date
+        desired = _desired_holdings(conn, symbol, built, as_of)
+
+        stored_bars = store.get_bars(conn, symbol)
+        source_row = conn.execute(
+            "SELECT source FROM daily_bars WHERE symbol = ? ORDER BY date DESC LIMIT 1",
+            (symbol,),
+        ).fetchone()
+        stored_source = str(source_row[0]) if source_row is not None else None
+        bars_match = (
+            stored_source == source
+            and len(stored_bars) == len(series)
+            and all(
+                a.date == b.date and abs(a.close - b.close) < 1e-6
+                for a, b in zip(stored_bars, series, strict=True)
+            )
+        )
+
+        stored_holdings = store.get_holdings(conn, symbol)
+        stored_weights = {h["asset"]: float(h["weight"]) for h in stored_holdings}
+        desired_weights = {d.asset: d.weight for d in desired}
+        holdings_match = set(stored_weights) == set(desired_weights) and all(
+            abs(stored_weights[k] - desired_weights[k]) < 1e-4 for k in desired_weights
+        )
+
+        if bars_match and holdings_match:
             continue
         else:
             pass
         store.upsert_instrument(conn, symbol, "etf", BASKET_LABELS[symbol])
-        store.replace_bars(conn, symbol, series, "basket", fetched_at)
-        weight = 100 / len(BASKET_MEMBERS[symbol])
-        as_of = series[-1].date
-        store.replace_holdings(
-            conn,
-            symbol,
-            [Holding(name, None, weight, as_of) for name in BASKET_MEMBERS[symbol]],
-            fetched_at,
-        )
+        store.replace_bars(conn, symbol, series, source, fetched_at)
+        store.replace_holdings(conn, symbol, desired, fetched_at)
         updated += 1
     if updated > 0:
         store.bump_generation(conn)
