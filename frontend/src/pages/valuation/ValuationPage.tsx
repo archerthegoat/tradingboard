@@ -304,6 +304,7 @@ export function ValuationPage() {
   const selectSymbol = useCallback(
     (sym: string | null, opts?: { drawer?: DrawerTab | null; adHocSymbol?: string | null }) => {
       setConfirmRemoveSym(null)
+      setCalcPrefillState(null)
       const updates: Record<string, string | null> = {
         symbol: sym,
         drawer: sym ? (opts?.drawer ?? null) : null,
@@ -347,6 +348,7 @@ export function ValuationPage() {
   }
 
   const handleModelOverride = (symbol: string, model: BusinessModel, suggested: BusinessModel) => {
+    setCalcPrefillState(null)
     const next = { ...overrides }
     if (model === suggested) delete next[symbol]
     else next[symbol] = model
@@ -1006,7 +1008,10 @@ export function ValuationPage() {
               watchlistSymbols={watchlistSymbols}
               pendingAddSymbols={pendingAddSymbols}
               onChangeTab={(tab) => patchParams({ drawer: tab, tab: null }, { replace: true })}
-              onClose={() => patchParams({ drawer: null, tab: null }, { replace: true })}
+              onClose={() => {
+                setCalcPrefillState(null)
+                patchParams({ drawer: null, tab: null }, { replace: true })
+              }}
               onSwitchModel={(m) => handleModelOverride(selected.symbol, m, selected.suggested_model)}
               onAddPeer={(sym) => void handleAddStock(sym)}
               onInspectPeer={(sym) => selectSymbol(sym, { drawer: 'facts', adHocSymbol: watchlistSymbols.has(sym) ? null : sym })}

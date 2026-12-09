@@ -376,6 +376,7 @@ export function DossierPanel({
               {chronological.map((ver, idx) => {
                 const prev = idx > 0 ? chronological[idx - 1] : null
                 const unit = ver.method === 'faded_dcf' ? '%' : 'x'
+                const multDigits = ver.method === 'pb' || ver.method === 'ev_sales' ? 2 : 1
                 const priceChg =
                   prev?.price_at_publish != null &&
                   ver.price_at_publish != null &&
@@ -414,7 +415,9 @@ export function DossierPanel({
                       <span>方法 {METHOD_LABELS[ver.method]}</span>
                       {ver.bear_multiple != null && ver.base_multiple != null && ver.bull_multiple != null && (
                         <span>
-                          假设 {ver.bear_multiple.toFixed(1)} / <strong className="text-foreground">{ver.base_multiple.toFixed(1)}</strong> / {ver.bull_multiple.toFixed(1)}
+                          假设 {ver.bear_multiple.toFixed(multDigits)} /{' '}
+                          <strong className="text-foreground">{ver.base_multiple.toFixed(multDigits)}</strong> /{' '}
+                          {ver.bull_multiple.toFixed(multDigits)}
                           {unit}
                         </span>
                       )}
@@ -433,7 +436,7 @@ export function DossierPanel({
                           )}
                           {baseMultChanged && prev.method === ver.method && prev.base_multiple != null && ver.base_multiple != null && (
                             <span className="rounded border border-sky-200 bg-sky-50 px-1 py-0 text-[10px] text-sky-900">
-                              Base {prev.base_multiple.toFixed(1)}{unit} → {ver.base_multiple.toFixed(1)}{unit}
+                              Base {prev.base_multiple.toFixed(multDigits)}{unit} → {ver.base_multiple.toFixed(multDigits)}{unit}
                             </span>
                           )}
                           {priceChg != null && (

@@ -15,7 +15,7 @@ import type {
   ValuationScreen,
 } from '@/api/queries'
 import App from '@/App'
-import { diffDossierVersions, evaluateAttention } from './helpers'
+import { diffDossierVersions, evaluateAttention, priceBandPrefillForMethod } from './helpers'
 
 const chartSetDataSpy = vi.fn()
 const chartPriceLineSpy = vi.fn(() => ({}))
@@ -1886,9 +1886,13 @@ test('v3.2 Slice B2: renders objective ValuationContextStrip, 5Y PriceBandsCard 
   const timeline = await within(detail).findByRole('region', { name: '版本演进时间轴' })
   expect(timeline).toHaveTextContent('版本演进时间轴（v1 → v3）')
   expect(timeline).toHaveTextContent('只增不改版本派生 · dossier/1')
+  expect(timeline).toHaveTextContent('假设 5.00 / 6.50 / 8.00x')
   expect(timeline).toHaveTextContent('方法 EV / NTM Sales → 前瞻 PE')
   expect(timeline).toHaveTextContent('Base 19.0x → 21.0x')
   expect(timeline).toHaveTextContent('发布价 +10.0%')
+
+  // Suppressed PE band (e.g. >30% N/A censoring without peak_low_pe_trap) MUST NOT fall back to row.pe_5y prefill.
+  expect(priceBandPrefillForMethod({ ...cycleRow, peak_low_pe_trap: false }, 'forward_pe')).toBeNull()
 
   // Forbidden wording audit across entire detail view (zero timing/subjective/position terms).
   for (const forbidden of ['buy_zone', '买点价', '买入', '顺风', '逆风', 'flow_regime_adj', '击球区', '股数']) {

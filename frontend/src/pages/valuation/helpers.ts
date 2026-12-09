@@ -145,7 +145,14 @@ export function priceBandPrefillForMethod(row: ValuationFactsRow, method: CalcMe
   if (method === 'forward_pe') {
     const peBand = bands.find((b) => (b.metric === 'pe' || b.metric === 'normalized_pe') && !b.suppressed)
     if (peBand) return bandPrefillFromItem(peBand)
-    if (row.pe_5y.p20 != null && row.pe_5y.median != null && row.pe_5y.p80 != null && !row.peak_low_pe_trap) {
+    const peSuppressed = bands.some((b) => b.metric === 'pe' && b.suppressed)
+    if (
+      !peSuppressed &&
+      !row.peak_low_pe_trap &&
+      row.pe_5y.p20 != null &&
+      row.pe_5y.median != null &&
+      row.pe_5y.p80 != null
+    ) {
       return {
         method,
         ...orderedTriple(row.pe_5y.p20, row.pe_5y.median, row.pe_5y.p80, 1),
