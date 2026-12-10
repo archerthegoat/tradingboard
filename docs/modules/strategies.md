@@ -36,11 +36,11 @@
 
 将 `domain/events_validation.py` 中的通用协议原语无行为变更下沉至 `domain/verify_core.py`，Events 与 Strategy 分层共享：
 
-| 层级 | 共享核（`domain/verify_core.py`） | Events 专属（`domain/events_validation.py`） | Strategy 专属（`domain/strategy_validation.py`） |
+| 层级 | 共享核（`domain/verify_core.py` · 纯 Python 零 I/O） | Events 专属（`domain/events_validation.py`） | Strategy 专属（`domain/strategy_validation.py`） |
 | :--- | :--- | :--- | :--- |
-| **协议不变量** | `canonical_json` / `canonical_spec_hash`、`compute_data_fingerprint`、`derive_perm_seed`、`FINAL_OOS_START = "2022-12-01"`、`DEFAULT_EMBARGO_DAYS = 21`、OOS `<= 3` 次查看与 `182` 日固定复检步进、`CRISIS_WINDOWS`、`MACRO_CYCLE_BUCKETS` | 既有事件协议常量与版本兼容映射（`v2.0` / `v2.1` 逐字节不变） | `STRATEGY_PROTOCOL_VERSION`、血缘 OOS 新鲜尾起点规则 |
-| **统计与校验原语** | `norm_cdf` / `norm_ppf`、两级 Simes + BH + BB FDR（`q <= 0.10`）、DSR、WFE、3 折 Purged WF 框架、单危机剔除与参数高原框架、不可篡改哈希链摘要算法 | 聚类独立轮次抽出、`RegimeBaselineTable`、`Stars-and-Bars` 非重叠置换 | 分窗 Benchmark B、枚举/早停环形时间平移、单标的离散阶梯 Spell-Shuffle、Politis-Romano 1-D 块自助 95% CI、Bartlett 核 Lo(2002) 夏普修正、抄底随机买入置换、非矛盾 OOS 裁决 |
-| **持久化账本** | 4 触发器不可篡改哈希链 SQLite 模板（`no_update` / `no_delete` / `family_immutable` / `append_only_insert`） | `event_trials`（不动既有迁移与历史行） | `strategy_trials`（Migration #20 独立新表） |
+| **协议不变量与共享类型** | `canonical_json` / `canonical_spec_hash`、`compute_data_fingerprint`、`derive_perm_seed`、`effective_embargo_sessions`、`FINAL_OOS_START = "2022-12-01"`、`DEFAULT_EMBARGO_DAYS = 21`、OOS `<= 3` 次查看与 `182` 日固定复检步进（`compute_insufficient_oos_recheck_after`）、`CRISIS_WINDOWS`、`MACRO_CYCLE_BUCKETS`、高原/WFE 常量与状态类型（`FoldStatus` / `CrisisStatus` / `PlateauStatus` / `CycleBucketResult` 等） | 既有事件协议常量与版本兼容映射（`v2.0` / `v2.1` 逐字节不变） | `STRATEGY_PROTOCOL_VERSION`、血缘 OOS 新鲜尾起点规则 |
+| **统计与检验原语** | `norm_cdf` / `norm_ppf`、两级 Simes + BH + BB FDR（`evaluate_simes_bh_fdr`，`q <= 0.10`）、DSR（`compute_deflated_sharpe_ratio`）、确定性 Bootstrap 95% CI（`compute_bootstrap_ci`） | 聚类独立轮次抽出、`RegimeBaselineTable`、`Stars-and-Bars` 非重叠置换，以及与离散轮次耦合的 3 折 WF / 单危机剔除 / `compute_walk_forward_efficiency` / `evaluate_cycle_breakdown` | 分窗 Benchmark B、枚举/早停环形时间平移、单标的离散阶梯 Spell-Shuffle、Politis-Romano 1-D 块自助 95% CI、Bartlett 核 Lo(2002) 夏普修正、抄底随机买入置换、连续暴露 3 折 WF / 危机解剖与非矛盾 OOS 裁决 |
+| **持久化账本（存储层 `db.py` / `store.py`）** | 4 触发器不可篡改哈希链 SQLite 规范（`no_update` / `no_delete` / `family_immutable` / `append_only_insert`，属存储层实现，`v3.3-p2b` 落地 `strategy_trials` 时严禁改动既有 `event_trials` 触发器文本） | `event_trials`（不动既有迁移与历史行） | `strategy_trials`（Migration #20 独立新表） |
 
 ### 3.2 分红事实、两段式全收益核算与 `US3M` 硬闸门（`domain/total_return.py`）
 
