@@ -50,8 +50,32 @@ def test_verify_core_imports_only_allowlisted_stdlib() -> None:
 
 
 def test_events_validation_reexports_all_verify_core_symbols_identically() -> None:
-    """Every symbol moved to `verify_core` stays identically re-exported on `events_validation`."""
-    assert verify_core.__all__, "verify_core.__all__ must be non-empty"
+    """Every symbol defined in `verify_core` is in `__all__` and re-exported identically."""
+    path = Path(verify_core.__file__).resolve()
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    defined: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.add(node.name)
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id != "__all__":
+                    defined.add(target.id)
+                else:
+                    pass
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if node.target.id != "__all__":
+                defined.add(node.target.id)
+            else:
+                pass
+        else:
+            pass
+
+    exported = set(verify_core.__all__)
+    assert exported == defined, (
+        f"verify_core.__all__ drift: missing={sorted(defined - exported)}, "
+        f"extra={sorted(exported - defined)}"
+    )
     for name in verify_core.__all__:
         assert hasattr(ev_val, name), f"events_validation missing re-export: {name}"
         assert getattr(ev_val, name) is getattr(verify_core, name), (
