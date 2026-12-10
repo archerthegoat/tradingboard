@@ -2731,7 +2731,7 @@ def get_dividend_coverage(conn: sqlite3.Connection, symbol: str) -> tuple[str, s
 STRATEGIES_TRIGGER_SQL: dict[str, str] = {
     "trg_strategies_immutable_spec": (
         "CREATE TRIGGER trg_strategies_immutable_spec "
-        "BEFORE UPDATE OF key, version, spec_hash, definition_json ON strategies "
+        "BEFORE UPDATE OF id, key, version, spec_hash, definition_json, created_at ON strategies "
         "BEGIN SELECT RAISE(ABORT, 'strategies identity and definition are immutable'); END"
     ),
     "trg_strategies_no_delete": (
@@ -2744,7 +2744,8 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "CREATE TRIGGER trg_strategies_no_replace "
         "BEFORE INSERT ON strategies "
         "WHEN EXISTS (SELECT 1 FROM strategies "
-        "WHERE id = NEW.id OR (key = NEW.key AND version = NEW.version)) "
+        "WHERE id = NEW.id OR (key = NEW.key AND version = NEW.version) "
+        "OR (NEW.status = 'promoted' AND key = NEW.key AND status = 'promoted')) "
         "BEGIN SELECT RAISE(ABORT, 'strategies version is immutable: REPLACE is forbidden'); END"
     ),
     "trg_strategies_promote_requires_trial_insert": (
@@ -2761,13 +2762,18 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
     "trg_strategies_promote_requires_trial_update": (
         "CREATE TRIGGER trg_strategies_promote_requires_trial_update "
         "BEFORE UPDATE OF status ON strategies "
-        "WHEN NEW.status = 'promoted' AND NOT EXISTS (SELECT 1 FROM strategy_trials "
+        "WHEN NEW.status = 'promoted' "
+        "BEGIN SELECT CASE "
+        "WHEN EXISTS (SELECT 1 FROM strategies "
+        "WHERE key = NEW.key AND status = 'promoted' AND id != NEW.id) "
+        "THEN RAISE(ABORT, 'strategies promotion conflict: another version is promoted') "
+        "WHEN NOT EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
         "AND evidence_grade = 'dev_significant_oos_consistent') "
-        "BEGIN SELECT RAISE(ABORT, 'strategies promotion requires a verified promotable trial'); "
-        "END"
+        "THEN RAISE(ABORT, 'strategies promotion requires a verified promotable trial') "
+        "END; END"
     ),
 }
 
@@ -3414,6 +3420,16 @@ def compute_strategy_lineage_snapshot(
     `spec_json` + immutable `event_trials <= watermark` (never trusting caller-supplied refs).
     """
     _validate_iso_date(oos_start, "oos_start")
+    if (
+        protocol_version == sp.STRATEGY_PROTOCOL_VERSION
+        and oos_start != verify_core.FINAL_OOS_START
+    ):
+        raise ValueError(
+            f"sealed oos_start mismatch for {protocol_version}: "
+            f"expected {verify_core.FINAL_OOS_START}, got {oos_start}"
+        )
+    else:
+        pass
     tail = conn.execute("SELECT id, row_hash FROM event_trials ORDER BY id DESC LIMIT 1").fetchone()
     watermark_id = int(tail["id"]) if tail is not None else 0
     head_hash = str(tail["row_hash"]) if tail is not None else None
@@ -3608,7 +3624,12 @@ def evaluate_strategy_promote_eligibility(
     data_tier: str = "tradeable_etf",
     survivorship_unverified: bool = False,
 ) -> StrategyPromoteEligibility:
-    """Evaluate pre-guards and 4-way 409 lock (G1–G4) for strategy `promote_check`."""
+    """Evaluate pre-guards and 4-way 409 lock (G1–G4) for strategy `promote_check`.
+
+    `as_of` MUST be the dataset's latest common market bar date (`YYYY-MM-DD`, matching
+    `strategy_trials.oos_end` and `screens/events.py`) rather than wall-clock date so G3
+    182-day recheck checks remain identical between eligibility and ledger replay.
+    """
     _validate_iso_date(as_of, "as_of")
 
     if data_tier != "tradeable_etf":
@@ -4200,9 +4221,19 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
             else:
                 pass
 
-            # Fresh-Tail lower-bound replay verification
+            # Fresh-Tail lower-bound & sealed OOS boundary replay verification
             max_peek_end, _ = compute_fresh_tail_anchor({"event_families": ev_fams_recomputed})
             row_oos_start = str(row["oos_start"])
+            if (
+                proto_ver == sp.STRATEGY_PROTOCOL_VERSION
+                and row_oos_start != verify_core.FINAL_OOS_START
+            ):
+                errors.append(
+                    f"strategy_trial #{row_id} oos_start 篡改"
+                    f"（期望 {verify_core.FINAL_OOS_START}，实测 {row_oos_start}）"
+                )
+            else:
+                pass
             min_fresh_start = (
                 max(row_oos_start, _add_weekdays(max_peek_end, exp_emb + 1))
                 if max_peek_end is not None
@@ -4265,7 +4296,7 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
             gate_key = (eng_ver, proto_ver, sh, data_fp)
             if mode == "explore":
                 latest_explore_by_spec[spec_key] = (verdict, data_fp)
-            elif mode == "promote_check" and dev_pass_raw == 1:
+            elif mode == "promote_check":
                 prev_exp = latest_explore_by_spec.get(spec_key)
                 if prev_exp != ("pass_dev", data_fp):
                     errors.append(

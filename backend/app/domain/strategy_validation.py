@@ -2736,7 +2736,7 @@ def evaluate_crisis_anatomy(
     """Build Stage B 6-window Crisis Anatomy table with ZigZag 10% `n_bear_episodes`."""
     days = backtest.days
     m_len = len(days)
-    synthetic_flag = data_tier != "tradeable_etf"
+    synthetic_flag = data_tier == "synthetic_tr"
 
     # Compute full-timeline Benchmark A Stage B equity (from index 2..M-1) for ZigZag 10%.
     zigzag_troughs_global: set[int] = set()
@@ -3615,6 +3615,8 @@ def validate_strategy(
             fail_reasons.append("fdr_failed")
         elif fdr_pass is None:
             raise ValueError("promote_check requires explicit fdr_pass (True/False)")
+        elif oos_peek_count < 1:
+            raise ValueError("promote_check with fdr_pass=True requires oos_peek_count >= 1")
         else:
             fdr_pass_out = True
             if (

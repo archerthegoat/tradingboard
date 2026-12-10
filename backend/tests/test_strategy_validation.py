@@ -844,6 +844,10 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
         sv.validate_strategy(spec, bundle, mode="explore", null_max_draws=300)
     with pytest.raises(ValueError, match="pinned to protocol constants"):
         sv.validate_strategy(spec, bundle, mode="explore", bootstrap_resamples=300)
+    # Hydrogen M1 regression: `promote_check` with `fdr_pass=True` and `oos_peek_count < 1`
+    # MUST fail closed BEFORE reading OOS!
+    with pytest.raises(ValueError, match="requires oos_peek_count >= 1"):
+        sv.validate_strategy(spec, bundle, mode="promote_check", fdr_pass=True, oos_peek_count=0)
 
     # `survivorship_unverified=True` or `untradeable_index` block BEFORE unsealing OOS!
     rep_surv = sv.validate_strategy(
@@ -886,6 +890,8 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
     assert rep_idx.verdict != "promotable"
     assert rep_idx.oos is None and rep_idx.oos_pass is None and rep_idx.fdr_pass is None
     assert rep_idx.promotion_blocked_reason == "data_tier_untradeable_index_cannot_promote"
+    # Hydrogen Nit 2 regression: `untradeable_index` does NOT set `synthetic_tr=True` on anatomy.
+    assert all(row.synthetic_tr is False for row in rep_idx.crisis_anatomy)
 
     # `synthetic_tr` raises ValueError on `promote_check` (forbidden for OOS/promotion).
     synth_bundle = eng.MarketDataBundle(

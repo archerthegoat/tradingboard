@@ -470,7 +470,7 @@ MIGRATIONS = [
     CREATE UNIQUE INDEX IF NOT EXISTS idx_strategies_one_promoted_per_key
         ON strategies (key) WHERE status = 'promoted';
     CREATE TRIGGER IF NOT EXISTS trg_strategies_immutable_spec
-    BEFORE UPDATE OF key, version, spec_hash, definition_json ON strategies
+    BEFORE UPDATE OF id, key, version, spec_hash, definition_json, created_at ON strategies
     BEGIN
         SELECT RAISE(ABORT, 'strategies identity and definition are immutable');
     END;
@@ -483,7 +483,9 @@ MIGRATIONS = [
     BEFORE INSERT ON strategies
     WHEN EXISTS (
         SELECT 1 FROM strategies
-        WHERE id = NEW.id OR (key = NEW.key AND version = NEW.version)
+        WHERE id = NEW.id
+           OR (key = NEW.key AND version = NEW.version)
+           OR (NEW.status = 'promoted' AND key = NEW.key AND status = 'promoted')
     )
     BEGIN
         SELECT RAISE(ABORT, 'strategies version is immutable: REPLACE is forbidden');
@@ -507,20 +509,28 @@ MIGRATIONS = [
     END;
     CREATE TRIGGER IF NOT EXISTS trg_strategies_promote_requires_trial_update
     BEFORE UPDATE OF status ON strategies
-    WHEN NEW.status = 'promoted' AND NOT EXISTS (
-        SELECT 1 FROM strategy_trials
-        WHERE spec_hash = NEW.spec_hash
-          AND verdict = 'promotable'
-          AND mode = 'promote_check'
-          AND dev_pass = 1
-          AND fdr_pass = 1
-          AND oos_pass = 1
-          AND data_tier = 'tradeable_etf'
-          AND survivorship_unverified = 0
-          AND evidence_grade = 'dev_significant_oos_consistent'
-    )
+    WHEN NEW.status = 'promoted'
     BEGIN
-        SELECT RAISE(ABORT, 'strategies promotion requires a verified promotable trial');
+        SELECT CASE
+            WHEN EXISTS (
+                SELECT 1 FROM strategies
+                WHERE key = NEW.key AND status = 'promoted' AND id != NEW.id
+            )
+                THEN RAISE(ABORT, 'strategies promotion conflict: another version is promoted')
+            WHEN NOT EXISTS (
+                SELECT 1 FROM strategy_trials
+                WHERE spec_hash = NEW.spec_hash
+                  AND verdict = 'promotable'
+                  AND mode = 'promote_check'
+                  AND dev_pass = 1
+                  AND fdr_pass = 1
+                  AND oos_pass = 1
+                  AND data_tier = 'tradeable_etf'
+                  AND survivorship_unverified = 0
+                  AND evidence_grade = 'dev_significant_oos_consistent'
+            )
+                THEN RAISE(ABORT, 'strategies promotion requires a verified promotable trial')
+        END;
     END;
 
     CREATE TABLE IF NOT EXISTS strategy_trials (

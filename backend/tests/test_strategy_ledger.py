@@ -11,6 +11,7 @@ import pytest
 from app import db
 from app.data import store
 from app.domain import strategy_spec as sp
+from app.domain import strategy_validation as sv
 from app.domain import verify_core
 
 HASH_E1 = "a" * 64
@@ -462,6 +463,15 @@ def test_strategies_immutability_ledger_guard_and_one_promoted_per_key_index(
             ("9" * 64, s1["id"]),
         )
     conn.rollback()
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        conn.execute("UPDATE strategies SET id = 99 WHERE id = ?", (s1["id"],))
+    conn.rollback()
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        conn.execute(
+            "UPDATE strategies SET created_at = '2020-01-01T00:00:00+00:00' WHERE id = ?",
+            (s1["id"],),
+        )
+    conn.rollback()
 
     # Seed verified `promotable` trials for both S1 and S2 (different families).
     _seed_promotable_trial(
@@ -475,10 +485,34 @@ def test_strategies_immutability_ledger_guard_and_one_promoted_per_key_index(
     conn.commit()
     assert s1_prom is not None and s1_prom["status"] == "promoted"
 
-    # Second promoted row for same key MUST abort via partial unique index.
+    # Second promoted row for same key MUST abort (normal UPDATE, UPDATE OR REPLACE, and
+    # INSERT OR REPLACE must NEVER delete v1 via partial unique index conflict!).
     with pytest.raises(sqlite3.IntegrityError):
         store.update_strategy_status(conn, int(s2["id"]), "promoted", "2026-12-03T00:00:00+00:00")
     conn.rollback()
+    with pytest.raises(sqlite3.IntegrityError, match="another version is promoted"):
+        conn.execute(
+            "UPDATE OR REPLACE strategies SET status = 'promoted' WHERE id = ?",
+            (s2["id"],),
+        )
+    conn.rollback()
+    with pytest.raises(sqlite3.IntegrityError, match="REPLACE is forbidden"):
+        conn.execute(
+            "INSERT OR REPLACE INTO strategies (key, version, spec_hash, status, "
+            "definition_json, latest_report_json, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, NULL, ?, ?)",
+            (
+                "synth_trend_v1",
+                3,
+                SPEC_S2.spec_hash(),
+                "promoted",
+                SPEC_JSON_S2,
+                "2026-12-04T00:00:00+00:00",
+                "2026-12-04T00:00:00+00:00",
+            ),
+        )
+    conn.rollback()
+    assert store.get_strategy(conn, int(s1["id"])) is not None
 
     # After unpublishing v1, v2 can be promoted cleanly.
     store.update_strategy_status(conn, int(s1["id"]), "unpublished", "2026-12-03T00:00:00+00:00")
@@ -1085,3 +1119,52 @@ def test_upstream_event_newer_fail_dev_invalidates_dev_fdr_and_g1_replay(
     ok_g1, errs_g1 = store.verify_strategy_trial_chain(conn)
     assert ok_g1 is False
     assert any("违背 G1" in e for e in errs_g1)
+
+
+def test_sealed_oos_start_pinned_and_family_derivation_parity(conn: sqlite3.Connection):
+    """Sonnet M1 & N3 regressions: `oos_start` is pinned to `FINAL_OOS_START` in snapshot+replay,
+    and store family derivation matches `strategy_validation.derive_strategy_hypothesis_family`."""
+    # Family derivation parity across pure-price and event_ref specs.
+    assert store._derive_expected_family_from_resolved_refs(
+        SPEC_S1, []
+    ) == sv.derive_strategy_hypothesis_family(SPEC_S1, {})
+    assert store._derive_expected_family_from_resolved_refs(
+        SPEC_E1, [{"hypothesis_family": "vol_term"}]
+    ) == sv.derive_strategy_hypothesis_family(
+        SPEC_E1,
+        {
+            "synth_vol_inv": sp.EventOrthogonalityMeta(
+                event_key="synth_vol_inv",
+                category="vol",
+                hypothesis_family="vol_term",
+                reading_roots=frozenset({"VOL_VIX"}),
+            )
+        },
+    )
+
+    # Snapshot rejects forged `oos_start != FINAL_OOS_START`.
+    with pytest.raises(ValueError, match="sealed oos_start mismatch"):
+        store.compute_strategy_lineage_snapshot(
+            conn,
+            spec_json=SPEC_JSON_S1,
+            hypothesis_family="strategy:risk_adjusted:EQUITY_SPX",
+            protocol_version="strategy-proto-v1.0",
+            spec_hash=SPEC_S1.spec_hash(),
+            oos_start="2015-01-01",
+            is_new_first_for_hash=True,
+        )
+
+    # Even if inserted directly, replay catches `oos_start != FINAL_OOS_START`.
+    forged = _build_strategy_trial_fields(
+        conn,
+        spec=SPEC_S1,
+        spec_json=SPEC_JSON_S1,
+        family="strategy:risk_adjusted:EQUITY_SPX",
+        oos_start="2015-01-01",
+        bypass_lineage_family_check=True,
+    )
+    store.insert_strategy_trial(conn, fields=forged)
+    conn.commit()
+    ok, errs = store.verify_strategy_trial_chain(conn)
+    assert ok is False
+    assert any("oos_start 篡改" in e for e in errs)
