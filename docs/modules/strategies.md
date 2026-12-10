@@ -56,8 +56,9 @@
    - 组合经过隔夜段后，各资产权重漂移至 $w_{i,t-1}^{\text{drift}} = w_{i,t-1}^{\text{close}}(1+r_{\text{on},i}(t)) / G_{\text{on}}(t)$，开盘调仓风险资产双边合并换手为 $\text{turnover}_t = \sum_i \lvert w_{i,t} - w_{i,t-1}^{\text{drift}} \rvert$（全仓从 A 切至 B 记 `2.0`）。
    - **Stage A（无摩擦）**：
      $$r_{\text{port}}^{\text{A}}(t) = \underbrace{\left[1 + \sum_i w_{i,t-1}^{\text{close}} r_{\text{on},i}(t) + \left(1 - \sum_i w_{i,t-1}^{\text{close}}\right) c_{\text{on}}(t)\right]}_{G_{\text{on}}(t)} \underbrace{\left[1 + \sum_i w_{i,t} r_{\text{id},i}(t)\right]}_{G_{\text{id}}(t)} - 1$$
-   - **Stage B（同权重算术摩擦扣减）**：使用与 Stage A **完全相同的 $w_{i,t}$**，按算术方式每日扣除双边摩擦，确保 **Reality Gap 瀑布拆解精确可加且与扣减顺序无关**：
+   - **Stage B（同权重算术摩擦扣减）**：使用与 Stage A **完全相同的 $w_{i,t}$**，按算术方式每日基于前收权益基数扣除双边摩擦（保持 Stage B 日收益对摩擦倍数 $m$ 严格线性）：
      $$r_{\text{port}}^{\text{B}}(t) = r_{\text{port}}^{\text{A}}(t) - \text{turnover}_t \cdot \frac{\text{commission\_bps} + \frac{1}{2}\text{spread\_bps} + \text{slippage\_bps}}{10000}$$
+   - **Reality Gap 双表披露**：(a) **算术精确可加表**：$\sum r_A - \sum r_B = \sum c_{\text{comm}} + \sum c_{\text{spread}} + \sum c_{\text{slip}}$（残差显式披露并断言 $\le 10^{-12}$，绝不把残差强塞末项）；(b) **复利净值表**：披露 $E_A / E_B$、双 CAGR 与 $\ln E_A - \ln E_B$，并按固定费率占比 $s_k = \text{rate}_k / \text{one\_way\_rate}$ 做顺序无关归因（显式标注归因口径，不宣称与算术表直接对账）。
 3. **`next_close` 撮合公式与禁止回测内切换口径**：
    - 当 `execution.fill_convention == "next_close"` 时，信号于 $t-1$ 收盘确立，于 $t$ 日收盘调仓（完整 1 日收盘滞后）：整日收益 $r_{\text{cc},i}(t) = (C_{i,t} + D_{i,t}) / C_{i,t-1} - 1$ 严格按旧权重 $w_{i,t-1}^{\text{close}}$ 计提，收盘漂移后按 $\lvert w_{i,t} - w_{i,t-1}^{\text{drift}} \rvert$ 扣摩擦。
    - `fill_convention` 必须在 `StrategySpec` 中对整次回测统一声明（`"next_open"` 或 `"next_close"`），**严禁在同一次评估中按日自动切换撮合模型**。选择 `"next_open"` 时，评估窗口内**每一交易日**均须满足 `has_real_open(bar) == True`（有限正 OHLC 且 `high > low`，过滤 2010 年前 FRED 平棒同时放行合法十字星），否则直接 fail-closed（`ValueError` / HTTP `422`）。
@@ -71,38 +72,38 @@
 
 ### 3.3 封闭声明式 `StrategySpec`（`schema_version = "strategy/1"`）与原语
 
-全层 Pydantic v2 校验（`extra="forbid"`），纯展示字段（`name` / `description` / `category`）排除在 `semantic_spec_dict → spec_hash` 之外；**主目标 `objective_enum`（`risk_adjusted` | `drawdown` | `dip_buy`）必须预注册并纳入 `spec_hash`**。
+`domain/strategy_spec.py` 沿用 `domain/dossier.py` 规范采用 **100% 纯 stdlib 不可变 dataclass 与手写闭集解析器（零 Pydantic）**；`screens/strategies.py`（`v3.3-p3`）仅在 OpenAPI 边界镜像 Pydantic v2 `extra="forbid"` 模型并由单测锁定字段与枚举一致。纯展示字段（`name` / `description` / `category`）排除在 `semantic_spec_dict → spec_hash` 之外并禁含交易指令词与本机绝对路径；**主目标 `objective_enum`（`risk_adjusted` | `drawdown` | `dip_buy`）与 `return_basis`（`total_return` | `price_return_only`）必须预注册并纳入 `spec_hash`**（禁止缺分红时静默回退原始价；分红覆盖须贯穿 `[anchor, end]`）。规范哈希前先显式填满全部默认值、按声明类型强制定型（拒绝超 10 位小数）、大写标的并对交换律节点（`and` / `or` / `k_of_n` / `vote_ladder` / `universe`）按规范子哈希排序，防止重排逃逸 409 锁与 OOS 预算；可调实数参数锁定为粗粒度离散格（暴露阶梯步长 `0.05`、`k_atr ∈ {1.5..4.0}`、阈值整百分点）。
 
 #### 统一管线
 ```text
-signals (9 封闭纯函数原语，全部严格 <= t 因果)
-  → combine (AND / OR / NOT / 等权 k-of-n 投票，严禁可拟合实数权重；含 persist_days / min_hold_days / cooldown_days)
-  → exposure_ladder (离散状态/票数 → 归一化暴露 [0.0, 1.0])
-  → sizing (single_asset | equal_weight | inv_vol | vol_target | atr_risk，受 max_single_weight 约束)
-  → stops (none | atr_trail | fixed_dd_stop)
-  → execution (单一引擎生成 w_t；Stage A 无摩擦 vs Stage B 同权重算术摩擦扣减)
+signals (9 封闭纯函数原语，全部严格 <= t 因果；`regime` 管组合级暴露阶梯，`selection` 管单腿准入/Top-K)
+  → combine (AND / OR / NOT / 等权 k-of-n / vote_ladder，严禁可拟合实数权重；含 persist_days / min_hold_days / cooldown_days)
+  → exposure_ladder (离散状态/票数 → 归一化暴露 [0.0, 1.0]，步长 0.05)
+  → sizing (single_asset | equal_weight | inv_vol | vol_target | atr_risk，先截断 clip 至 max_single_weight 余量留现金，再施加止损/冷却掩码；v1 暂缓 rebalance_band)
+  → stops (none | atr_trail [单腿] | fixed_dd_stop [组合级单轮持仓峰值])
+  → execution (与 `total_return.advance_session` 共享同一单步核算引擎；Stage A 无摩擦 vs Stage B 同权重算术摩擦扣减)
 ```
 
 #### 9 个封闭原语目录（`domain/strategy_primitives.py`）
-每个原语强制配备**10× 未来数据篡改负向单测**（将 `> t` 全部行情乘以 10× 或随机扰动，断言 `<= t` 输出逐字节一致）：
+所有原语严格使用 `math.fsum` 与交易日索引，窗口内任一缺失返回 `None`（不补零、不沿用前值），严格比较（`>`，平局为 `False`），并强制配备 **10× / 随机 / 未来分红 / 单日 `t+1` / 上游事件未来篡改负向单测 + 当日 `t` 正向对照 + 尺度不变性（`c > 0`）测试**。除 `atr` 留在原始可交易价尺度外，其余 7 个价格原语在 `return_basis == "total_return"` 下统一运行于严格因果前推全收益指数（$TR_0 = 1.0, TR_t = TR_{t-1}(C_t + D_t)/C_{t-1}$，仅依赖 $\le t$）：
 
-1. `close_above_sma(window)`：收盘价相对 `N` 日均线位置
-2. `ema_cross(fast, slow)`：双指数均线趋势方向
-3. `tsmom(lookback, skip_days=0)`：时间序列动量符号（`[t - lookback, t - skip_days]`）
-4. `donchian_breakout(entry_n, exit_n)`：唐奇安通道突破状态
-5. `realized_vol(window)`：年化已实现波动率及阈值/扩展因果分位判定
-6. `atr(window)`：真实波幅（原始可交易价尺度，用于止损与风险定容）
-7. `drawdown_from_high(window)`：相对过去 `N` 日高点回撤
-8. `rel_strength(benchmark, window)`：相对指定基准超额强度（用于 `N ≤ 50` 轮动）
-9. `event_ref(event_key, event_version, event_spec_hash, events_version, hold_days, exit_event_ref=None)`：Merkle 锁定具体版本与 `spec_hash` 的上游事件信号窗
+1. `close_above_sma(window)`：收盘价（TR）严格大于近 `N` 日均线
+2. `ema_cross(fast, slow)`：双指数均线（`SMA_n` 起种，$\alpha = 2/(n+1)$，`EMA_fast > EMA_slow`）
+3. `tsmom(lookback, skip_days=0)`：时间序列动量（$P_{t-k}/P_{t-L} - 1 > 0$）
+4. `donchian_breakout(entry_n, exit_n)`：v1 仅用收盘价的有状态锁存（latch，严格对比前窗 `[t-n..t-1]` 不含当日 `t`，长/空仓二态）
+5. `realized_vol(window)`：近 `N` 日对数收益样本标准差年化（`ddof=1`, `×√252`, `%`），支持固定整百分点阈值或**滚动窗口 `pct_lookback` 因果分位**（弃用扩张分位，消除上市日依赖）
+6. `atr(window)`：原始可交易价尺度 Wilder 平滑真实波幅（前收减除息 $TR_t = \max(H-L, |H-(C_{t-1}-D_t)|, |L-(C_{t-1}-D_t)|)$，平棒返回 `None`；用于止损、风险定容及无量纲 `ATR/C` 信号）
+7. `drawdown_from_high(window)`：相对过去 `N` 日高点回撤（`<= 0` 百分比，与 `events._precompute_rolling_drawdowns` 逐值一致，触发 `dd <= threshold_pct` 且 `threshold_pct < 0`）
+8. `rel_strength(benchmark, window)`：对数比动量 $\ln(P_t/P_{t-n}) - \ln(B_t/B_{t-n})$（基准与标的同复权口径；`top_k` 横截面选股归属 `selection` 阶段，平局按代码升序）
+9. `event_ref(event_key, event_version, event_spec_hash, events_version, hold_days, exit_event_ref=None)`：Merkle 锁定上游事件窗（`0 <= idx(t) - idx(trigger) < hold_days`，新触发顺延，同日 `exit_event_ref` 优先于入场，上游 `insufficient_data` 传播为 `None`）
 
 #### 止损状态机不变量
-- **`atr_trail`**：严格在**原始可交易价尺度（`split_adj_div_unadj`）**计算；遇除息日 `ex_date == t` 自动将追踪高水位下调 `D_t`（`hwm ← hwm - D_t`），防止除息跳空触发虚假止损；输出 `reference_stop` 必须带 `level_raw`、`price_basis_enum = split_adj_div_unadj` 与 `valid_for_session`（仅下一交易日有效，因未来拆股会重定历史价格尺度），**严禁输出全收益尺度止损价**。
-- **`fixed_dd_stop`**：回撤触发基准必须锁定在 **Stage A 净值或标的原始价格**上，**严禁读取 Stage B 净值**（杜绝扣费后 Stage B 提前触发止损导致 Stage A 与 Stage B 权重序列 `w_t` 分叉）。
+- **`atr_trail`（单腿所有权）**：严格在**原始可交易价尺度（`split_adj_div_unadj`）**计算；遇除息日 `ex_date == t` 先下调高水位（`hwm ← hwm - D_t`），按昨日已发布参考位 $L_{t-1} - D_t$ 以当日收盘价触发（$C_t < L_{t-1} - D_t$），未触发则更新 `hwm = max(hwm, C_t)` 并发布 $L_t = \text{hwm} - k \cdot \text{ATR}_t$；输出 `reference_stop` 必须带 `level_raw`、`hwm_raw`、`trigger_basis = "close"`、`price_basis_enum = split_adj_div_unadj`、`valid_for_session == signal_for_session`、`atr_value`、`atr_window` 与 `k_atr`，**严禁输出全收益尺度止损价**。
+- **`fixed_dd_stop`（组合级所有权，单轮持仓峰值）**：回撤触发基准严格锁定在 **Stage A 净值**（单轮持仓 episode 峰值，冷却重入时重置为当时 $E_{A,t}$，防止全历史高点与 `US3M` 计息永久锁死策略），**严禁读取 Stage B 净值**（由 AST 静态测试与高费率不变性单测双重锁死）。
 
 #### `event_ref` 血缘与防二次过拟合硬约束
-1. **Merkle 版本锁定**：`(event_key, event_version, event_spec_hash, events_version)` 全部写入策略 `spec_hash`，策略不可覆写事件参数。
-2. **数量与正交上限**：单策略最多引用 **`<= 2` 个 `event_ref`**；自动调用 `events.py` 的 `category` / `hypothesis_family` / `reading_roots` 正交检验，同源重复引用报 `collinear_event_warning` 且默认不重复计票。
+1. **Merkle 版本锁定**：`(event_key, event_version, event_spec_hash, events_version)`（含可选 `exit_event_ref`）全部写入策略 `spec_hash`，策略不可覆写事件参数。
+2. **数量与正交上限**：单策略最多引用 **`<= 2` 个 `event_ref`**；自动调用 `events.py` 的 `category` / `hypothesis_family` / `reading_roots` 正交检验并将策略自身价格原语映射至因子根；同源共线引用在 `k_of_n` / `vote_ladder` 投票中**直接拒绝**（`collinear_event_in_vote`），在 `and` / `or` 树中放行并发出 `collinear_event_warning`。
 3. **上游 Dev + FDR 前置**：被引用事件必须在 `event_trials` 中具备通过 Dev + FDR 的有效记录（不强制已晋升，以便保留未窥探 OOS 尾部）。
 4. **探索期物理截断**：`explore` 模式下数据加载层强制物理截断至 `FINAL_OOS_START - embargo`，同时作用于上游事件评估与策略原语（绝不仅靠隐藏得分）。
 5. **血缘合并试次与共享查看预算**：DSR 试验总数 `N = 策略家族试次数 + 全部引用事件家族试次数`；封存 OOS 查看预算 `<= 3` 次跨血缘共享。
@@ -126,7 +127,7 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果)
    - **抄底专用 Null**：仅 `objective_enum == "dip_buy"` 时启用“同 `US3M` 现金池同频率/同金额随机买入”置换。
 5. **Stage B 确定性 Reality Gap 闸门**：
    - Stage B 相对计费 Benchmark B 的净主动目标指标严格 `> 0`；
-   - **保本摩擦倍数 `>= 2.0×`**（即假设佣金/点差/滑点翻倍后净主动收益仍为正）。
+   - **保本摩擦倍数 `>= 2.0×`**：因同权重算术扣费使 $r_B(m)_t = r_{A,t} - m \cdot c_t$ 严格线性，`risk_adjusted` 与 `dip_buy` 采用解析闭式 $m^* = a / b$（$a = \overline{r_{A,\text{strat}} - r_{A,\text{benchB}}}, b = \overline{c_{\text{strat}} - c_{\text{benchB}}}$；当 $b \le 0$ 且 $a > 0$ 时标 $+\infty$；不做非单调夏普二分）；`drawdown`（Martin Ratio）在固定网格 $m \in \{0, 0.25, \dots, 4.0\}$ 上扫描首败下界。
 6. **Bartlett 核 Lo(2002) 自相关夏普修正**：
    - 采用 Newey-West / Bartlett 核自动滞后阶数 $L = \lfloor 4 (T / 100)^{2/9} \rfloor$（$T=10\text{k}$ 时 $L=11$，$T=1\text{k}$ 时 $L=6$，保证长程方差非负）：
      $$\text{SR}_{\text{ann}}^{\text{Lo}} = \frac{\sqrt{252} \cdot \text{SR}_d}{\sqrt{1 + 2 \sum_{k=1}^{L} \left(1 - \frac{k}{L+1}\right) \hat{\rho}_k}}$$
@@ -211,14 +212,20 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果)
       "symbol": "ETF_BROAD",
       "weight": 0.40,
       "prev_weight": 1.00,
-      "state": "risk_off_tier_2",
-      "reason_codes": ["trend_off", "vol_evt"],
+      "state": {"code": "active_reduced", "label": "降档持仓"},
+      "reason_codes": [
+        {"code": "regime_ladder_step", "label": "状态阶梯降档"},
+        {"code": "event_ref_active", "label": "上游事件窗生效"}
+      ],
       "reference_stop": {
         "type": "atr_trail",
         "level_raw": 512.30,
+        "hwm_raw": 541.85,
+        "trigger_basis": "close",
         "price_basis_enum": {"code": "split_adj_div_unadj", "label": "拆股复权原始交易价（不含分红）"},
         "valid_for_session": "2026-12-10",
-        "atr_14": 9.85,
+        "atr_value": 9.85,
+        "atr_window": 14,
         "k_atr": 3.0
       }
     }
@@ -247,7 +254,8 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果)
 2. **多标的原生表达**：同时输出聚合 `sleeve_exposure` 与 `legs[]`，且当 `complete == true` 时恒满足 `sleeve_exposure == sum(leg.weight)`（误差 `<= 1e-9`）及 `0.0 <= sleeve_exposure <= 1.0`；
 3. **缺失绝不伪装空仓**：`complete == false` 时，`sleeve_exposure` 必须为 **`null`（严禁为 `0.0`）**，`legs` 为 `[]`，`actionable` 为 `false`，`missing_reasons` 列出全部闭集 `{code, label}` 缺失原因；
 4. **服务端统一裁决可行动位**：`actionable = complete and trial.promoted and (not stale)`，下游不必各自重写判定逻辑；
-5. **契约一致性**：`tb strategy signal` 信封内 `data` 与 HTTP `GET /api/strategies/{id}/signal` 响应体规范 JSON 逐字节等价。
+5. **契约一致性**：`tb strategy signal` 信封内 `data` 与 HTTP `GET /api/strategies/{id}/signal` 响应体规范 JSON 逐字节等价；
+6. **目标权重与止损位语义唯一**：`prev_weight` 严格定义为上一交易日目标权重 `target[t-1]`（非隔夜漂移持仓），`state` 与 `reason_codes` 均为闭集 `EnumItem`；单腿 `reference_stop` 仅承载 `atr_trail`（含 `hwm_raw`、`atr_value`、`atr_window`、`trigger_basis: "close"` 与 `valid_for_session == signal_for_session`），绝不混入组合级 `fixed_dd_stop`。
 
 #### `target_exposure/1` Draft 2020-12 JSON Schema 草案
 ```json
@@ -317,22 +325,35 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果)
           "symbol": {"type": "string", "minLength": 1},
           "weight": {"type": "number", "minimum": 0.0, "maximum": 1.0},
           "prev_weight": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
-          "state": {"type": "string", "minLength": 1},
-          "reason_codes": {"type": "array", "items": {"type": "string"}},
+          "state": {"$ref": "#/$defs/EnumItem"},
+          "reason_codes": {"type": "array", "items": {"$ref": "#/$defs/EnumItem"}},
           "reference_stop": {
             "anyOf": [
               {"type": "null"},
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["type", "level_raw", "price_basis_enum", "valid_for_session"],
+                "required": [
+                  "type",
+                  "level_raw",
+                  "hwm_raw",
+                  "trigger_basis",
+                  "price_basis_enum",
+                  "valid_for_session",
+                  "atr_value",
+                  "atr_window",
+                  "k_atr"
+                ],
                 "properties": {
-                  "type": {"enum": ["atr_trail", "fixed_dd_stop"]},
+                  "type": {"const": "atr_trail"},
                   "level_raw": {"type": "number", "exclusiveMinimum": 0.0},
+                  "hwm_raw": {"type": "number", "exclusiveMinimum": 0.0},
+                  "trigger_basis": {"const": "close"},
                   "price_basis_enum": {"$ref": "#/$defs/EnumItem"},
                   "valid_for_session": {"type": "string", "format": "date"},
-                  "atr_14": {"type": ["number", "null"]},
-                  "k_atr": {"type": ["number", "null"]}
+                  "atr_value": {"type": "number", "exclusiveMinimum": 0.0},
+                  "atr_window": {"type": "integer", "minimum": 2, "maximum": 2520},
+                  "k_atr": {"type": "number", "exclusiveMinimum": 0.0}
                 }
               }
             ]
