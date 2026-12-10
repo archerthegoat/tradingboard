@@ -429,11 +429,8 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果)
 
 ---
 
-## 7. 待定（PR-0 人工签字确认项）
+## 7. 待定
 
-以下 4 项在原始提案 `TB-2026-12-10-01` 基础上经 Track C 只读架构复核后做了收紧，待 PR-0 审阅时由人工最终确认：
-
-1. **分红事实表替代 `adjclose` / `TR:<SYMBOL>`**：确认 Migration #19 采用 `dividends(symbol, ex_date, cash_amount)` + 两段式原始价撮合，而非存储派生复权序列，并全局禁用 `adjclose` 进入计算层。
-2. **UI 维持 3 顶层工作台**：确认策略验证作为 `/events` 下的第 4 子页签（`?view=strategies`，热键 3），不新增第 4 顶层工作台。
-3. **v1 可晋升宇宙限定公开可交易 ETF**：确认不可交易指数（`SPX`/`NDX`）标 `untradeable_index`、Pre-1993 `SPX` 标 `synthetic_tr` 仅作上下文/危机表、人工自选单股标 `survivorship_unverified` 默认禁晋升。
-4. **8 切片串行拆解**：确认将 PR-1 拆为 `v3.3-p1a`（`verify_core`）+ `v3.3-p1b`（`dividends`），PR-2 拆为 `v3.3-p2a`（引擎）+ `v3.3-p2b`（验证协议与账本），PR-4 拆为 `v3.3-p4a`（UI，T2）+ `v3.3-p4b`（`verify-tradingboard`，T1）。
+- `target_exposure/1` 契约稳定性升级：v3.3 初期以 `stability: "experimental"` 发布，待 `v3.3-p3` 联调与下游只读回归稳定后再评估升格 `stable` 并锁定黄金 Fixture。
+- 未来扩展点时成分表：若后续版本引入点时历史成分股清单（规避当前名单幸存者偏差），再评估放开单股 `N ≤ 50` 池的 `promotable` 晋升通道。
+- `v3.3-p4b` 后评估是否将工作台 3 标题微调为「研究台」（当前为保护既有 `verify-tradingboard` 路由与场景基线，保持 `/events` 与热键 `3` 不变）。
