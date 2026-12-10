@@ -1,0 +1,439 @@
+# 声明式量化策略验证引擎与 `target_exposure/1` 只读契约（v3.3 · `strategy-v1.0`）
+
+> **开源纯净与跨平面边界声明**：本模块 100% 面向独立开源纯软件引擎 `tradingboard`（零个人账户、零券商凭据、零持仓/股数/美元金额、零自动下单、零后台无人值守循环）。文中除公开市场基准与宏观序列（`SPX / NDX / SPY / QQQ / US3M / VIX / VIX3M`）外，全部标的与事件示例一律采用 **100% 合成代号**（`ETF_BROAD`、`ETF_SECTOR_A`、`SYNTH_VOL_INVERSION`）。
+
+---
+
+## 1. 用户结果
+
+在现有 Events Protocol v2.1（固定前瞻窗口离散事件收益检验）基础上，补齐两类纯研究级量化验证能力与一条单向只读信号契约：
+
+1. **事件组合为目标暴露规则（Event Composition）**：将最多 `2` 个已通过 Events Protocol v2.1 Dev + FDR 校验的正交事件（风险预警 / 机会窗口）与确定性技术原语组合为阶梯或连续目标暴露路径，检验完整净值曲线、回撤改善与换手磨损。
+2. **美股日频低频 CTA / 择时策略验证**：在公开可交易宽基/板块 ETF（或 `N ≤ 50` 标的池）上，验证封闭声明式规则在扣除双边佣金、点差与滑点后，相对**暴露匹配静态基准（Benchmark B）**是否具备统计显著性与样本外非矛盾性。
+3. **无状态只读信号读回（`target_exposure/1`）**：向人工或外部消费工作区提供确定性、可复现、失败闭环（fail-closed）的归一化目标暴露序列与客观技术参考止损位，下游自行决定影跑、仓位换算与人工确认流程，永不回写 `tradingboard`。
+
+**v1 显式非目标**：不做自由表达式 AST / 遗传编程（GP）因子挖掘、不做机器学习模型训练或全市场 500+ 股票横截面自动选股、不做加密货币/盘口撮合/日内高频/期权定价回测、不做账户管理与自动下单。
+
+---
+
+## 2. 页面
+
+**维持顶栏 3 核心工作台不变**（`市场` / `估值台` / `事件研究`，热键 `1–3`；暂不新增第 4 顶层工作台，也不改动现有路由名以保护 `verify-tradingboard` 基线）。在 `/events`（事件研究工作台）内新增第 4 子页签 **`策略验证`（`?view=strategies`）**：
+
+- **策略规格定义卡**：不可变语义参数、`spec_hash`、`objective_enum`、锁定 `event_spec_hash` 的上游血缘与适用宇宙标签（如 `etf_tradeable` / `untradeable_index` / `survivorship_unverified`）。
+- **Stage A vs. Stage B 双曲线 & Reality Gap 瀑布图**：同一权重路径 `w_t` 下的无摩擦与含摩擦净值对照、算术精确可加的摩擦瀑布（`Stage A → 佣金 → 点差 → 滑点 → Stage B`）、年化换手率与保本摩擦倍数（`>= 2.0×` 闸门）。
+- **双基准记分卡**：Benchmark A（买入持有全收益背景）vs. **Benchmark B（分窗暴露匹配静态组合）**、`ΔUlcer` / Martin Ratio / 主动 Lo(2002) 夏普、Politis-Romano 平稳块自助 95% CI、3 折 Purged WF、`±20%` 参数高原与两级 FDR / DSR 诊断。
+- **逐轮危机解剖表**：固定列出 `2000–02`、`2008`、`2011`、`2018Q4`、`2020`、`2022` 各轮触发状态、相对满仓少跌百分点、回补耗时、震荡期假信号磨损、`n_bear_episodes` 及 `synthetic_tr` 上下文标识。
+- **晋升审核与试验账本**：复用与 Events 同等级的二次确认与服务端四重 `HTTP 409` 硬锁，展示 4 触发器不可篡改 `strategy_trials` 哈希链完整性与血缘 OOS 查看剩余次数。
+
+---
+
+## 3. 规则与计算（`STRATEGY_VERSION = "strategy-v1.0"`，`STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.0"`）
+
+全部核心领域模块（`domain/verify_core.py`、`domain/total_return.py`、`domain/strategy_spec.py`、`domain/strategy_primitives.py`、`domain/strategy_engine.py`、`domain/strategy_validation.py`）严格遵守：**100% 纯 Python、零 `pandas`/`numpy`、零 I/O、零 `adjclose`、符合 `BARE_IF_LIMIT = 0`**。
+
+### 3.1 `verify_core` 分层复用
+
+将 `domain/events_validation.py` 中的通用协议原语无行为变更下沉至 `domain/verify_core.py`，Events 与 Strategy 分层共享：
+
+| 层级 | 共享核（`domain/verify_core.py`） | Events 专属（`domain/events_validation.py`） | Strategy 专属（`domain/strategy_validation.py`） |
+| :--- | :--- | :--- | :--- |
+| **协议不变量** | `canonical_json` / `canonical_spec_hash`、`compute_data_fingerprint`、`derive_perm_seed`、`FINAL_OOS_START = "2022-12-01"`、`DEFAULT_EMBARGO_DAYS = 21`、OOS `<= 3` 次查看与 `182` 日固定复检步进、`CRISIS_WINDOWS`、`MACRO_CYCLE_BUCKETS` | 既有事件协议常量与版本兼容映射（`v2.0` / `v2.1` 逐字节不变） | `STRATEGY_PROTOCOL_VERSION`、血缘 OOS 新鲜尾起点规则 |
+| **统计与校验原语** | `norm_cdf` / `norm_ppf`、两级 Simes + BH + BB FDR（`q <= 0.10`）、DSR、WFE、3 折 Purged WF 框架、单危机剔除与参数高原框架、不可篡改哈希链摘要算法 | 聚类独立轮次抽出、`RegimeBaselineTable`、`Stars-and-Bars` 非重叠置换 | 分窗 Benchmark B、枚举/早停环形时间平移、单标的离散阶梯 Spell-Shuffle、Politis-Romano 1-D 块自助 95% CI、Bartlett 核 Lo(2002) 夏普修正、抄底随机买入置换、非矛盾 OOS 裁决 |
+| **持久化账本** | 4 触发器不可篡改哈希链 SQLite 模板（`no_update` / `no_delete` / `family_immutable` / `append_only_insert`） | `event_trials`（不动既有迁移与历史行） | `strategy_trials`（Migration #20 独立新表） |
+
+### 3.2 分红事实、两段式全收益核算与 `US3M` 硬闸门（`domain/total_return.py`）
+
+1. **只存不可变分红事实，绝不存派生 `adjclose` 或累积 `tr_factor`**：
+   - `daily_bars` 保持拆股调整、不含现金分红的原始可交易价基准（零改动）。
+   - Migration #19 新增 `dividends(symbol, ex_date, cash_amount, source, fetched_at)`，采集自 Yahoo v8 `events=div`（与 `daily_bars` 同属拆股调整口径；拆股自愈 `replace_bars` 时原子联动重刷 `dividends`）。不从 `adjclose` 反推分红，不存随未来分红不断改写全历史的累积复权系数（确保历史 `data_fingerprint` 永久稳定可复现）。
+   - **硬禁令**：单测与代码风格门控禁止 `adjclose` 标识符出现在 `backend/app/data/yahoo.py` 以外任何计算或存储模块中（根绝 `open_t / adjclose_{t-1}` 跨尺度混合导致的逐日隔夜收益系统性高估）。
+2. **两段式 `next_open` 精确撮合公式（全在原始交易价尺度）**：
+   - 信号于交易日 $t-1$ 收盘确立，于交易日 $t$ 开盘执行调仓；隔夜段严格使用**旧权重** $w_{i,t-1}$，绝不将新权重 $w_{i,t}$ 提前套用到隔夜跳空：
+     $$r_{\text{on},i}(t) = \frac{O_{i,t} + D_{i,t}}{C_{i,t-1}} - 1, \qquad r_{\text{id},i}(t) = \frac{C_{i,t}}{O_{i,t}} - 1$$
+     其中 $D_{i,t}$ 为 `ex_date == t` 的每股现金分红（非除息日为 `0`）。
+   - 组合经过隔夜段后，各资产权重漂移至 $w_{i,t-1}^{\text{drift}}$，开盘调仓单边换手为 $\text{turnover}_t = \sum_i \lvert w_{i,t} - w_{i,t-1}^{\text{drift}} \rvert$。
+   - **Stage A（无摩擦）**：
+     $$r_{\text{port}}^{\text{A}}(t) = \left[1 + \sum_i w_{i,t-1} r_{\text{on},i}(t) + \left(1 - \sum_i w_{i,t-1}\right) c_{\text{on}}(t)\right]\left[1 + \sum_i w_{i,t} r_{\text{id},i}(t) + \left(1 - \sum_i w_{i,t}\right) c_{\text{id}}(t)\right] - 1$$
+   - **Stage B（同权重算术摩擦扣减）**：使用与 Stage A **完全相同的 $w_{i,t}$**，按算术方式每日扣除双边摩擦，确保 **Reality Gap 瀑布拆解精确可加且与扣减顺序无关**：
+     $$r_{\text{port}}^{\text{B}}(t) = r_{\text{port}}^{\text{A}}(t) - \text{turnover}_t \cdot \frac{\text{commission\_bps} + \frac{1}{2}\text{spread\_bps} + \text{slippage\_bps}}{10000}$$
+3. **`next_close` 撮合公式与禁止回测内切换口径**：
+   - 当 `execution.fill_convention == "next_close"` 时，信号于 $t-1$ 收盘确立，于 $t$ 日收盘调仓（完整 1 日收盘滞后）：整日收益 $r_{\text{cc},i}(t) = (C_{i,t} + D_{i,t}) / C_{i,t-1} - 1$ 严格按旧权重 $w_{i,t-1}$ 计提，收盘漂移后按 $\lvert w_{i,t} - w_{i,t-1}^{\text{drift}} \rvert$ 扣摩擦。
+   - `fill_convention` 必须在 `StrategySpec` 中对整次回测统一声明（`"next_open"` 或 `"next_close"`），**严禁在同一次评估中按日自动切换撮合模型**。选择 `"next_open"` 时，评估窗口内**每一交易日**均须满足 `has_real_open == True`（排除 2010 年前 FRED 平棒等无真实开盘价区间），否则直接 fail-closed（`ValueError` / HTTP `422`）。
+4. **全收益 vs. `US3M` 现金计息硬闸门与债市假期定盘计息**：
+   - **Fail-Closed 硬闸门**：当 `execution.cash_yield == "US3M"` 时，若任一目标标的缺少连续覆盖评估区间的分红事实核验（`return_basis == "total_return"`），直接拒绝（`ValueError("total_return_required_for_cash_yield")` / HTTP `422`）。未接入全收益的标的仅允许 `cash_yield == "none"` 并显式标注 `price_return_only`。
+   - **货币市场定盘计息（Act/365）**：现金端按最新可用 `US3M` 定盘利率在隔夜段计提 $c_{\text{on}}(t) = (y_{\text{last}} / 100) \times (\Delta \text{calendar\_days} / 365)$（$c_{\text{id}}(t) = 0$）。为兼容美股开市而美债休市的哥伦布日/退伍军人节，允许定盘日滞后 `<= 5` 个自然日（超过 `5` 个自然日即 fail-closed）。**该规则仅适用于现金利率计息，不属于市场行情/信号沿用前值**；若 `US3M` 被用作策略信号原语输入，仍强制遵守 FRED `T+1` 因果滞后。
+5. **基准分层、Pre-1993 历史与幸存者偏差门禁**：
+   - **可交易 ETF 优先**：`SPX` / `NDX` 等现金指数标记 `untradeable_index`，Stage B 实证与晋升要求可交易公开 ETF（如 `SPY` / `QQQ` / `XL*` / 行业 ETF）并在整个评估窗具备真实开盘价。
+   - **Pre-1993 `SPX` 与 `^SP500TR`**：Yahoo `^SP500TR`（1988+，无真实开盘价）仅作为离线交叉校验夹具（重叠期跟踪 `SPY` 全收益误差在费率 + 20 bp/年内）。1993 年前 `SPX` 用 Shiller 月频股息率按月内交易日均匀摊销并打标签 `data_tier = "synthetic_tr"`，**仅可用于背景展示与危机解剖表，严禁计入 Stage B、OOS 或晋升裁决**。
+   - **单票池幸存者偏差**：v1 **可晋升宇宙限定为公开可交易 ETF 池（`N ≤ 50`）**；用户人工指定的当前单股列表允许探索试算但强制打 `survivorship_unverified` 告警并默认阻断 `promotable`（待未来接入点时成分表后放开）。
+
+### 3.3 封闭声明式 `StrategySpec`（`schema_version = "strategy/1"`）与原语
+
+全层 Pydantic v2 校验（`extra="forbid"`），纯展示字段（`name` / `description` / `category`）排除在 `semantic_spec_dict → spec_hash` 之外；**主目标 `objective_enum`（`risk_adjusted` | `drawdown` | `dip_buy`）必须预注册并纳入 `spec_hash`**。
+
+#### 统一管线
+```text
+signals (9 封闭纯函数原语，全部严格 <= t 因果)
+  → combine (AND / OR / NOT / 等权 k-of-n 投票，严禁可拟合实数权重；含 persist_days / min_hold_days / cooldown_days)
+  → exposure_ladder (离散状态/票数 → 归一化暴露 [0.0, 1.0])
+  → sizing (single_asset | equal_weight | inv_vol | vol_target | atr_risk，受 max_single_weight 约束)
+  → stops (none | atr_trail | fixed_dd_stop)
+  → execution (单一引擎生成 w_t；Stage A 无摩擦 vs Stage B 同权重算术摩擦扣减)
+```
+
+#### 9 个封闭原语目录（`domain/strategy_primitives.py`）
+每个原语强制配备**10× 未来数据篡改负向单测**（将 `> t` 全部行情乘以 10× 或随机扰动，断言 `<= t` 输出逐字节一致）：
+
+1. `close_above_sma(window)`：收盘价相对 `N` 日均线位置
+2. `ema_cross(fast, slow)`：双指数均线趋势方向
+3. `tsmom(lookback, skip_days=0)`：时间序列动量符号（`[t - lookback, t - skip_days]`）
+4. `donchian_breakout(entry_n, exit_n)`：唐奇安通道突破状态
+5. `realized_vol(window)`：年化已实现波动率及阈值/扩展因果分位判定
+6. `atr(window)`：真实波幅（原始可交易价尺度，用于止损与风险定容）
+7. `drawdown_from_high(window)`：相对过去 `N` 日高点回撤
+8. `rel_strength(benchmark, window)`：相对指定基准超额强度（用于 `N ≤ 50` 轮动）
+9. `event_ref(event_key, event_version, event_spec_hash, events_version, hold_days, exit_event_ref=None)`：Merkle 锁定具体版本与 `spec_hash` 的上游事件信号窗
+
+#### 止损状态机不变量
+- **`atr_trail`**：严格在**原始可交易价尺度（`split_adj_div_unadj`）**计算；遇除息日 `ex_date == t` 自动将追踪高水位下调 `D_t`（`hwm ← hwm - D_t`），防止除息跳空触发虚假止损；输出 `reference_stop` 必须带 `level_raw`、`price_basis_enum = split_adj_div_unadj` 与 `valid_for_session`（仅下一交易日有效，因未来拆股会重定历史价格尺度），**严禁输出全收益尺度止损价**。
+- **`fixed_dd_stop`**：回撤触发基准必须锁定在 **Stage A 净值或标的原始价格**上，**严禁读取 Stage B 净值**（杜绝扣费后 Stage B 提前触发止损导致 Stage A 与 Stage B 权重序列 `w_t` 分叉）。
+
+#### `event_ref` 血缘与防二次过拟合硬约束
+1. **Merkle 版本锁定**：`(event_key, event_version, event_spec_hash, events_version)` 全部写入策略 `spec_hash`，策略不可覆写事件参数。
+2. **数量与正交上限**：单策略最多引用 **`<= 2` 个 `event_ref`**；自动调用 `events.py` 的 `category` / `hypothesis_family` / `reading_roots` 正交检验，同源重复引用报 `collinear_event_warning` 且默认不重复计票。
+3. **上游 Dev + FDR 前置**：被引用事件必须在 `event_trials` 中具备通过 Dev + FDR 的有效记录（不强制已晋升，以便保留未窥探 OOS 尾部）。
+4. **探索期物理截断**：`explore` 模式下数据加载层强制物理截断至 `FINAL_OOS_START - embargo`，同时作用于上游事件评估与策略原语（绝不仅靠隐藏得分）。
+5. **血缘合并试次与共享查看预算**：DSR 试验总数 `N = 策略家族试次数 + 全部引用事件家族试次数`；封存 OOS 查看预算 `<= 3` 次跨血缘共享。
+6. **新鲜尾 OOS（Fresh-Tail OOS）**：若任一引用事件已执行过 OOS 查看，策略的 OOS 起点顺延至 `max(FINAL_OOS_START, max(ref_event.last_peek_oos_end) + embargo)`，仅从未被窥探的新增交易日计入策略 OOS；尾部不足则诚实返回 `insufficient_oos` 并走 182 日固定复检步进。
+
+### 3.4 策略验证协议 v1（`domain/strategy_validation.py`）
+
+1. **Dev 活跃度前置门禁**：Dev 区间须满足平均暴露 $\bar{e} \in [0.10, 0.95]$ 且至少 `10` 次暴露往返切换（round-trips），否则判定 `insufficient_dev`（避免常年近满仓或近空仓导致退化零分布）。
+2. **双基准体系**：
+   - **Benchmark A（买入持有全收益）**：仅作背景展示，不要求择时 CAGR 跑赢它。
+   - **Benchmark B（真门槛 · 分窗暴露匹配静态组合）**：在**每一个被评估窗口内**（全 Dev、3 折 WF 各折、OOS 段）按策略自身该窗实现平均暴露 $\bar{e}$ 构造每日再平衡静态组合 $\bar{e} \cdot R_{\text{asset},t} + (1 - \bar{e}) \cdot R_{\text{cash},t}$，Stage B 中 Benchmark B 同样计提自身漂移再平衡摩擦。OOS 段额外附报基于 Dev-$\bar{e}$ 的 Benchmark B 敏感性对照行。
+3. **预注册主检验统计量（绑定 `objective_enum`）**：
+   - `risk_adjusted`：相对 Benchmark B 的主动夏普（Lo 修正）；
+   - `drawdown`：Martin Ratio（相对 Benchmark B 改善 / Ulcer 指数）与 `ΔUlcer`，同时受 `max_cagr_giveup_pp` 约束；
+   - `dip_buy`：现金储备抄底相对同频率/同金额随机投放的超额收益。
+4. **匹配零假设（全部运行于 Stage A 净值；Stage B 走确定性 Reality Gap 闸门）**：
+   - **Null 1（主零假设 · 环形时间平移 Circular Time-Shift）**：在合法平移集 $s \in [252, T - 252]$ 上执行确定性平移（多资产使用相同 $s$ 联合平移，保留跨资产协动、自相关与换手结构）。支持按 `derive_perm_seed` 确定性洗牌平移顺序并结合 **Besag–Clifford 顺序早停**（达 `10` 次超越即停，显著候选跑满全集），兼顾纯 Python 速度与精确超均匀 p 值。
+   - **Null 2（条件零假设 · 区间洗牌 Spell-Shuffle，B = 5,000）**：**仅当 `N == 1` 且为离散分段常值暴露阶梯**（`sizing.mode == "single_asset"`，无连续波动率定容）时启用，严格保持每个 `(level, length)` 区间对；多资产或连续定容下 Spell-Shuffle 会破坏协动/持续性导致反保守偏差，显式标 `not_applicable`。
+   - **送入两级 FDR 的家族 p 值**：当 Null 2 适用时取保守交并检验值 $p_{\text{family}} = \max(p_{\text{shift}}, p_{\text{spell}})$，否则 $p_{\text{family}} = p_{\text{shift}}$，输入 `verify_core` 两级 Simes + BH + BB FDR（`q <= 0.10`）。
+   - **Politis-Romano 平稳块自助法（B = 2,000，平均块长 20–60d）**：**仅作为 1-D 日主动收益差 $(r_{\text{strat},t} - r_{\text{benchB},t})$ 的 95% 置信区间**（绝不重跑 2,000 次完整策略引擎）。
+   - **抄底专用 Null**：仅 `objective_enum == "dip_buy"` 时启用“同 `US3M` 现金池同频率/同金额随机买入”置换。
+5. **Stage B 确定性 Reality Gap 闸门**：
+   - Stage B 相对计费 Benchmark B 的净主动目标指标严格 `> 0`；
+   - **保本摩擦倍数 `>= 2.0×`**（即假设佣金/点差/滑点翻倍后净主动收益仍为正）。
+6. **Bartlett 核 Lo(2002) 自相关夏普修正**：
+   - 采用 Newey-West / Bartlett 核自动滞后阶数 $L = \lfloor 4 (T / 100)^{2/9} \rfloor$（$T=10\text{k}$ 时 $L=11$，$T=1\text{k}$ 时 $L=6$，保证长程方差非负）：
+     $$\text{SR}_{\text{ann}}^{\text{Lo}} = \frac{\sqrt{252} \cdot \text{SR}_d}{\sqrt{1 + 2 \sum_{k=1}^{L} \left(1 - \frac{k}{L+1}\right) \hat{\rho}_k}}$$
+   - 当 $T < 252$ 或分母 $\le 10^{-12}$ 时返回 `null` 并写 `missing_reason = "lo_variance_degenerate"`；将 Lo 修正夏普、偏度、峰度与账本血缘试次 `N` 一并输入 DSR。
+7. **3 折 Purged Walk-Forward、单危机剔除、参数高原与逐轮危机解剖**：
+   - 声明式固定参数单遍运行全历史状态机后切分 3 折，仅对折内统计量施加 `embargo = max(21, max_lookback, persist + min_hold + cooldown)` 清洗；Dev/OOS 交界保持状态连续、剔除 embargo 日计分并标记跨界持仓；要求 `>= 2/3` 折优于 Benchmark B。
+   - 剔除任一已覆盖固定危机窗口后仍保持正向改善；`±20%` 参数高原仅计算点指标（严禁嵌套运行零假设）。
+   - 逐轮危机解剖表固定按 `2000–02`、`2008`、`2011`、`2018Q4`、`2020`、`2022` 披露触发表现、回补耗时、震荡磨损与 `n_bear_episodes`。
+8. **诚实封存 OOS 非矛盾检验（`2022-12-01+`）**：
+   - 约 4 年（~1,000 交易日）样本无法独立确立高统计显著性，因此 OOS 定位为**非矛盾检验（Non-Contradiction Test）**，过关标签固定为 `evidence_grade = "dev_significant_oos_consistent"`（**永不标 `"validated"`**）。
+   - 触发以下任一即判 `insufficient_oos`：
+     - OOS 有效交易日 `< 504`；
+     - OOS 期间暴露切换 `< 4` 次；
+     - `objective_enum == "drawdown"` 且 OOS 期间基准无 `>= 10%` 回调段。
+   - 同时满足以下全部 4 项方判 `oos_pass`（否则 `fail_oos`）：
+     1. `(SR_oos - SR_dev) / SE_Lo(SR_oos) >= -1.645`（单侧 95% 非显著退化）；
+     2. Stage B 年化净主动收益相对 Benchmark B `>= -0.5%`；
+     3. `MaxDD_oos <= 1.25 × BenchmarkB_MaxDD_oos`；
+     4. `turnover_oos <= 1.5 × turnover_dev`。
+   - 服务端 `POST /api/strategies/trials` 在 `mode = "promote_check"` 下复用与 Events 同等级的**四重 `HTTP 409` 硬锁**（同 `spec_hash` + `data_fingerprint` 已有 `pass_dev`、无终局裁决、182 日固定复检步进、血缘累计查看 `< 3` 次）。
+9. **纯 Python 性能预算与批处理边界**：
+   - 权益、最大回撤与 Ulcer 指数均用 C 级内建原语（`map(mul, ...)`、`itertools.accumulate`、`map(truediv, ...)`）实现单遍 $O(T)$ 扫描，绝不预先物化 `B` 份完整矩阵。
+   - 性能基准门禁：合成 `N = 50, T = 10,000` 夹具单次完整试验 `<= 5 min`；重型多资产试验支持经由离线/批处理试验入口写入 `strategy_trials`（不阻塞同步短超时 HTTP 请求）；每行账本记录 `python_version` 与 `perm_seed` 保证复现审计。
+
+---
+
+## 4. 数据
+
+- **只读既有表**：`daily_bars`（拆股调整、不含分红原始 OHLCV，零改动）、`series_points`（`US3M`、`SPX_CAPE` 及事件目录序列）、`events`、`event_trials`。
+- **Migration #19（`dividends`，v3.3-p1b）**：
+  - 字段：`symbol TEXT NOT NULL`、`ex_date TEXT NOT NULL`、`cash_amount REAL NOT NULL CHECK (cash_amount > 0)`、`source TEXT NOT NULL`、`fetched_at TEXT NOT NULL`，`PRIMARY KEY (symbol, ex_date)`。
+  - 来源：Yahoo v8 `events=div`（与 `daily_bars` 同拆股基数）；常规 `make refresh` 对受管 ETF 增量同步；拆股自愈重写 `daily_bars` 时原子重刷该标的 `dividends`；配套 `^SP500TR` 离线交叉核验测试夹具。
+- **Migration #20（`strategies` 与 `strategy_trials`，v3.3-p2b）**：
+  - `strategies`：`id`、`key`、`version`、`status`（`draft` / `backtested` / `promoted` / `unpublished`）、`definition_json`、`latest_report_json`、`updated_at`，`UNIQUE(key, version)`。
+  - `strategy_trials`：只增不改试验账本，镜像 `event_trials` 结构并增补 `protocol_version`、`objective_enum`、`data_tier`、`lineage_json`、`evidence_grade`、`python_version`、`prev_row_hash`、`row_hash`，配表级 `CHECK` 约束与 4 个 SQLite 防篡改触发器（`trg_strategy_trials_no_update`、`trg_strategy_trials_no_delete`、`trg_strategy_trials_family_immutable`、`trg_strategy_trials_append_only_insert`）。
+
+---
+
+## 5. 接口与表
+
+### 5.1 HTTP 与只读 `tb` CLI 入口
+
+| 入口 | 性质 | 说明 |
+| :--- | :---: | :--- |
+| `GET /api/strategies` | 只读 | 列出策略版本、当前账本状态、晋升门控状态（`promote_eligible` / `promote_block_reason` / `promote_recheck_after`）与只读 `strategy_trials` 摘要 |
+| `POST /api/strategies` | 写入 | 保存新策略草稿版本（修改参数生成新版本并自动摘下旧晋升状态） |
+| `POST /api/strategies/trials` | 写入 | 服务端单事务 `BEGIN IMMEDIATE` 原子执行 `explore` / `promote_check` 并追加 `strategy_trials` 哈希链（忽略客户端伪造统计，实施四重 `409` 硬锁） |
+| `GET /api/strategies/trials` | 只读 | 查询只增不改试验账本、`chain_valid` / `chain_errors` 哈希链与触发器校验结果及实时两级 FDR 汇总 |
+| `POST /api/strategies/{id}/promote` / `unpublish` | 写入 | 仅当哈希链完好、上游引用事件未漂移、存在匹配 `spec_hash` 的 `promotable` 记录且同族无冲突时生效，否则 `HTTP 409` |
+| `GET /api/strategies/{id}/signal?as_of=YYYY-MM-DD` | 只读 | 使用 `PRAGMA query_only = ON` 连接，由单一服务层构造器直接返回裸 `target_exposure/1` JSON（遵循 `dossier/1` 先例） |
+| `tb strategy backtest --spec <file.json> [--as-of YYYY-MM-DD] [--format json\|md] [--db <path>]` | 严格只读 | 物理截断 `< 2022-12-01 - embargo` 的 Dev 描述性试算（`tb.strategy.backtest/1`，`stability: experimental`，绝不写库、不泄露 OOS） |
+| `tb strategy signal --spec <id\|hash\|file> [--as-of YYYY-MM-DD] [--format json\|md] [--db <path>]` | 严格只读 | 标准 `tb.strategy.signal/1` 信封（`envelope_version = "1.0"`、`stability: experimental`），其 `data` 字段与 HTTP `GET /api/strategies/{id}/signal` 返回的 `target_exposure/1` **规范 JSON 逐字节一致**（数据缺失时 `complete = false` 且退出码仍为 `0`；仅规格/库/参数错返回非 `0`） |
+
+### 5.2 跨平面只读契约：`target_exposure/1`
+
+#### 负载示例（100% 合成代号）
+```json
+{
+  "schema_version": "target_exposure/1",
+  "producer": "tradingboard",
+  "engine_version": "strategy-v1.0",
+  "protocol_version": "strategy-proto-v1.0",
+  "stability": "experimental",
+  "strategy_id": "idx_riskoff_v1",
+  "strategy_spec_hash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "data_hash": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+  "return_basis": "total_return",
+  "return_basis_enum": {"code": "total_return", "label": "全收益（含分红）"},
+  "data_as_of": "2026-12-09",
+  "signal_for_session": "2026-12-10",
+  "signal_basis": "close",
+  "fill_convention": "next_open",
+  "stale": false,
+  "complete": true,
+  "actionable": true,
+  "missing_reasons": [],
+  "sleeve_exposure": 0.40,
+  "prev_sleeve_exposure": 1.00,
+  "legs": [
+    {
+      "symbol": "ETF_BROAD",
+      "weight": 0.40,
+      "prev_weight": 1.00,
+      "state": "risk_off_tier_2",
+      "reason_codes": ["trend_off", "vol_evt"],
+      "reference_stop": {
+        "type": "atr_trail",
+        "level_raw": 512.30,
+        "price_basis_enum": {"code": "split_adj_div_unadj", "label": "拆股复权原始交易价（不含分红）"},
+        "valid_for_session": "2026-12-10",
+        "atr_14": 9.85,
+        "k_atr": 3.0
+      }
+    }
+  ],
+  "trial": {
+    "trial_id": 42,
+    "ledger_head_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "verdict_enum": {"code": "promotable", "label": "可晋升"},
+    "oos_status_enum": {"code": "oos_pass", "label": "OOS 非矛盾通过"},
+    "evidence_grade": "dev_significant_oos_consistent",
+    "peeks_used": 1,
+    "promoted": true,
+    "promoted_at": "2026-12-09T12:00:00+00:00"
+  },
+  "cost_assumptions": {
+    "commission_bps": 1.0,
+    "spread_bps": 2.0,
+    "slippage_bps": 3.0,
+    "cash_yield": "US3M"
+  }
+}
+```
+
+#### Fail-Closed 硬安全不变量
+1. **无操作指令、无账户字段**：严禁出现股数、美元金额、账户总资产、账户占比或 `BUY/SELL` 等交易指令词；
+2. **多标的原生表达**：同时输出聚合 `sleeve_exposure` 与 `legs[]`，且当 `complete == true` 时恒满足 `sleeve_exposure == sum(leg.weight)`（误差 `<= 1e-9`）及 `0.0 <= sleeve_exposure <= 1.0`；
+3. **缺失绝不伪装空仓**：`complete == false` 时，`sleeve_exposure` 必须为 **`null`（严禁为 `0.0`）**，`legs` 为 `[]`，`actionable` 为 `false`，`missing_reasons` 列出全部闭集 `{code, label}` 缺失原因；
+4. **服务端统一裁决可行动位**：`actionable = complete and trial.promoted and (not stale)`，下游不必各自重写判定逻辑；
+5. **契约一致性**：`tb strategy signal` 信封内 `data` 与 HTTP `GET /api/strategies/{id}/signal` 响应体规范 JSON 逐字节等价。
+
+#### `target_exposure/1` Draft 2020-12 JSON Schema 草案
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tradingboard:contract:target_exposure:v1",
+  "title": "TradingBoard target_exposure/1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "producer",
+    "engine_version",
+    "protocol_version",
+    "stability",
+    "strategy_id",
+    "strategy_spec_hash",
+    "data_hash",
+    "return_basis",
+    "return_basis_enum",
+    "data_as_of",
+    "signal_for_session",
+    "signal_basis",
+    "fill_convention",
+    "stale",
+    "complete",
+    "actionable",
+    "missing_reasons",
+    "sleeve_exposure",
+    "prev_sleeve_exposure",
+    "legs",
+    "trial",
+    "cost_assumptions"
+  ],
+  "properties": {
+    "schema_version": {"const": "target_exposure/1"},
+    "producer": {"const": "tradingboard"},
+    "engine_version": {"type": "string", "minLength": 1},
+    "protocol_version": {"type": "string", "minLength": 1},
+    "stability": {"enum": ["experimental", "stable"]},
+    "strategy_id": {"type": "string", "minLength": 1},
+    "strategy_spec_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "data_hash": {"type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$"},
+    "return_basis": {"enum": ["total_return", "price_return_only"]},
+    "return_basis_enum": {"$ref": "#/$defs/EnumItem"},
+    "data_as_of": {"type": ["string", "null"], "format": "date"},
+    "signal_for_session": {"type": ["string", "null"], "format": "date"},
+    "signal_basis": {"const": "close"},
+    "fill_convention": {"enum": ["next_open", "next_close"]},
+    "stale": {"type": "boolean"},
+    "complete": {"type": "boolean"},
+    "actionable": {"type": "boolean"},
+    "missing_reasons": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/EnumItem"}
+    },
+    "sleeve_exposure": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+    "prev_sleeve_exposure": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+    "legs": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["symbol", "weight", "prev_weight", "state", "reason_codes", "reference_stop"],
+        "properties": {
+          "symbol": {"type": "string", "minLength": 1},
+          "weight": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+          "prev_weight": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+          "state": {"type": "string", "minLength": 1},
+          "reason_codes": {"type": "array", "items": {"type": "string"}},
+          "reference_stop": {
+            "anyOf": [
+              {"type": "null"},
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "level_raw", "price_basis_enum", "valid_for_session"],
+                "properties": {
+                  "type": {"enum": ["atr_trail", "fixed_dd_stop"]},
+                  "level_raw": {"type": "number", "exclusiveMinimum": 0.0},
+                  "price_basis_enum": {"$ref": "#/$defs/EnumItem"},
+                  "valid_for_session": {"type": "string", "format": "date"},
+                  "atr_14": {"type": ["number", "null"]},
+                  "k_atr": {"type": ["number", "null"]}
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "trial": {
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "trial_id",
+            "ledger_head_hash",
+            "verdict_enum",
+            "oos_status_enum",
+            "evidence_grade",
+            "peeks_used",
+            "promoted",
+            "promoted_at"
+          ],
+          "properties": {
+            "trial_id": {"type": "integer", "minimum": 1},
+            "ledger_head_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+            "verdict_enum": {"$ref": "#/$defs/EnumItem"},
+            "oos_status_enum": {"$ref": "#/$defs/EnumItem"},
+            "evidence_grade": {"type": ["string", "null"]},
+            "peeks_used": {"type": "integer", "minimum": 0, "maximum": 3},
+            "promoted": {"type": "boolean"},
+            "promoted_at": {"type": ["string", "null"]}
+          }
+        }
+      ]
+    },
+    "cost_assumptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commission_bps", "spread_bps", "slippage_bps", "cash_yield"],
+      "properties": {
+        "commission_bps": {"type": "number", "minimum": 0.0},
+        "spread_bps": {"type": "number", "minimum": 0.0},
+        "slippage_bps": {"type": "number", "minimum": 0.0},
+        "cash_yield": {"enum": ["US3M", "none"]}
+      }
+    }
+  },
+  "$defs": {
+    "EnumItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "label"],
+      "properties": {
+        "code": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+        "label": {"type": "string", "minLength": 1}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"complete": {"const": false}}, "required": ["complete"]},
+      "then": {
+        "properties": {
+          "sleeve_exposure": {"type": "null"},
+          "actionable": {"const": false},
+          "legs": {"maxItems": 0},
+          "missing_reasons": {"minItems": 1}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"complete": {"const": true}}, "required": ["complete"]},
+      "then": {
+        "properties": {
+          "sleeve_exposure": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+          "missing_reasons": {"maxItems": 0}
+        }
+      }
+    }
+  ]
+}
+```
+
+---
+
+## 6. 完成标准
+
+- **`v3.3-p0`（PRD & 模块设计对齐）**：人工明确审批 `docs/PRD.md`、`docs/GOVERNANCE.md` 与本文档范围、5 项统计/会计红线及 8 切片排期；`make check` 全绿。
+- **`v3.3-p1a`（`verify_core` 纯重构）**：`events_validation.py` 抽离 `verify_core.py` 后，Events 全部单测与合成夹具下 `event_trials` 哈希链/裁决**逐字节一致**。
+- **`v3.3-p1b`（Migration #19 `dividends` + 两段式全收益）**：Yahoo `events=div` 采集与拆股联动重刷单测通过；`^SP500TR` 交叉校验在费率 + 20 bp/年内；全局禁用 `adjclose` 单测生效；隔夜旧权重、除息调高水位与 `US3M` Act/365（`<= 5d` 债市假期宽限 / `> 5d` fail-closed）边界单测全绿。
+- **`v3.3-p2a`（策略规格、原语与单引擎）**：9 个封闭原语 10× 未来篡改逐字节一致；Stage A/B 共享完全相同 `w_t`（含 `fixed_dd_stop` 不读 Stage B 验证）；Reality Gap 瀑布精确求和；零 `numpy`、零 I/O、`BARE_IF_LIMIT = 0`。
+- **`v3.3-p2b`（验证协议 v1 + Migration #20 账本）**：分窗 Benchmark B、环形平移 + 条件 Spell-Shuffle、`max(p_shift, p_spell)` 两级 FDR、Bartlett 核 Lo(2002)、`event_ref` 血缘合并试次与新鲜尾 OOS、非矛盾 OOS、4 触发器防篡改单测与 `N = 50, T = 10,000 <= 5 min` 性能基准全部通过。
+- **`v3.3-p3`（API + `tb` CLI + `target_exposure/1` 契约）**：四重 409 硬锁、客户端伪造统计忽略、`canonical_json(cli.data) == canonical_json(http_body)`、`complete=false → sleeve_exposure=null, actionable=false` 及 `openapi.json` / `schema.d.ts` / `CONTRACT_CHANGELOG.md` 零漂移通过。
+- **`v3.3-p4a` & `v3.3-p4b`（React UI 与 `verify-tradingboard`）**：`/events?view=strategies` 浏览器零报错端到端验收；`verify-tradingboard` 同步更新并通过孤立合成库全量实测与异构盲审。
+
+---
+
+## 7. 待定（PR-0 人工签字确认项）
+
+以下 4 项在原始提案 `TB-2026-12-10-01` 基础上经 Track C 只读架构复核后做了收紧，待 PR-0 审阅时由人工最终确认：
+
+1. **分红事实表替代 `adjclose` / `TR:<SYMBOL>`**：确认 Migration #19 采用 `dividends(symbol, ex_date, cash_amount)` + 两段式原始价撮合，而非存储派生复权序列，并全局禁用 `adjclose` 进入计算层。
+2. **UI 维持 3 顶层工作台**：确认策略验证作为 `/events` 下的第 4 子页签（`?view=strategies`，热键 3），不新增第 4 顶层工作台。
+3. **v1 可晋升宇宙限定公开可交易 ETF**：确认不可交易指数（`SPX`/`NDX`）标 `untradeable_index`、Pre-1993 `SPX` 标 `synthetic_tr` 仅作上下文/危机表、人工自选单股标 `survivorship_unverified` 默认禁晋升。
+4. **8 切片串行拆解**：确认将 PR-1 拆为 `v3.3-p1a`（`verify_core`）+ `v3.3-p1b`（`dividends`），PR-2 拆为 `v3.3-p2a`（引擎）+ `v3.3-p2b`（验证协议与账本），PR-4 拆为 `v3.3-p4a`（UI，T2）+ `v3.3-p4b`（`verify-tradingboard`，T1）。
