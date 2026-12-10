@@ -423,6 +423,28 @@ MIGRATIONS = [
         END;
     END;
     """,
+    # Migration #19: immutable cash dividend facts & contiguous sync coverage for pure-domain
+    # total-return accounting without modifying `daily_bars` (v3.3-p1b).
+    """
+    CREATE TABLE IF NOT EXISTS dividends (
+        symbol TEXT NOT NULL CHECK (typeof(symbol) = 'text' AND length(trim(symbol)) > 0),
+        ex_date TEXT NOT NULL CHECK (typeof(ex_date) = 'text' AND length(ex_date) = 10),
+        cash_amount REAL NOT NULL CHECK (
+            typeof(cash_amount) IN ('integer', 'real') AND cash_amount > 0.0
+        ),
+        source TEXT NOT NULL CHECK (typeof(source) = 'text' AND length(trim(source)) > 0),
+        fetched_at TEXT NOT NULL CHECK (typeof(fetched_at) = 'text'),
+        PRIMARY KEY (symbol, ex_date)
+    );
+    CREATE TABLE IF NOT EXISTS dividend_coverage (
+        symbol TEXT PRIMARY KEY CHECK (typeof(symbol) = 'text' AND length(trim(symbol)) > 0),
+        synced_from TEXT NOT NULL CHECK (typeof(synced_from) = 'text' AND length(synced_from) = 10),
+        synced_to TEXT NOT NULL CHECK (typeof(synced_to) = 'text' AND length(synced_to) = 10),
+        source TEXT NOT NULL CHECK (typeof(source) = 'text' AND length(trim(source)) > 0),
+        fetched_at TEXT NOT NULL CHECK (typeof(fetched_at) = 'text'),
+        CHECK (synced_from <= synced_to)
+    );
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()

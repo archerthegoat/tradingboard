@@ -6,6 +6,7 @@ import math
 import re
 import sqlite3
 from collections.abc import Iterable, Mapping
+from datetime import date, timedelta
 from typing import Any
 
 from app.domain import events_validation as ev_val
@@ -2538,3 +2539,177 @@ def purge_dossier(conn: sqlite3.Connection, symbol: str) -> int:
     """Hard-delete all dossier versions for `symbol`."""
     cur = conn.execute("DELETE FROM valuation_dossiers WHERE symbol = ?", (symbol,))
     return cur.rowcount
+
+
+def _validate_dividend_rows(
+    symbol: str,
+    start_date: str,
+    end_date: str,
+    dividends: Iterable[tuple[str, float]],
+    source: str,
+    fetched_at: str,
+) -> list[tuple[str, str, float, str, str]]:
+    if len(start_date) != 10 or len(end_date) != 10 or start_date > end_date:
+        raise ValueError(f"invalid dividend coverage window: {start_date!r}..{end_date!r}")
+    else:
+        pass
+    rows: list[tuple[str, str, float, str, str]] = []
+    for ex_date, raw_amount in dividends:
+        amt = float(raw_amount)
+        if not math.isfinite(amt) or amt <= 0.0:
+            raise ValueError(
+                f"invalid dividend cash_amount for {symbol} on {ex_date}: {raw_amount}"
+            )
+        else:
+            pass
+        if ex_date < start_date or ex_date > end_date:
+            raise ValueError(
+                f"dividend ex_date {ex_date} outside coverage [{start_date}, {end_date}]"
+            )
+        else:
+            pass
+        rows.append((symbol, ex_date, amt, source, fetched_at))
+    return rows
+
+
+def replace_dividends(
+    conn: sqlite3.Connection,
+    symbol: str,
+    synced_from: str,
+    synced_to: str,
+    dividends: Iterable[tuple[str, float]],
+    source: str,
+    fetched_at: str,
+) -> int:
+    """Atomically replace all dividend facts and coverage for `symbol` (caller commits).
+
+    Uses plain `INSERT` (never `OR REPLACE`) so duplicate `ex_date` collisions raise
+    `sqlite3.IntegrityError` rather than silently dropping a cash distribution.
+    """
+    sym = symbol.strip().upper()
+    rows = _validate_dividend_rows(sym, synced_from, synced_to, dividends, source, fetched_at)
+    conn.execute("DELETE FROM dividends WHERE symbol = ?", (sym,))
+    if rows:
+        conn.executemany(
+            "INSERT INTO dividends (symbol, ex_date, cash_amount, source, fetched_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            rows,
+        )
+    else:
+        pass
+    conn.execute(
+        "INSERT INTO dividend_coverage (symbol, synced_from, synced_to, source, fetched_at) "
+        "VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT (symbol) DO UPDATE SET synced_from = excluded.synced_from, "
+        "synced_to = excluded.synced_to, source = excluded.source, "
+        "fetched_at = excluded.fetched_at",
+        (sym, synced_from, synced_to, source, fetched_at),
+    )
+    return len(rows)
+
+
+def replace_dividends_in_range(
+    conn: sqlite3.Connection,
+    symbol: str,
+    start_date: str,
+    end_date: str,
+    dividends: Iterable[tuple[str, float]],
+    source: str,
+    fetched_at: str,
+) -> int:
+    """Replace dividend facts within `[start_date, end_date]` and extend contiguous coverage.
+
+    Raises `ValueError("non_contiguous_dividend_coverage_gap")` if an existing coverage
+    window does not overlap or touch `[start_date, end_date]` (never merges disjoint ranges).
+    Caller owns transaction commit.
+    """
+    sym = symbol.strip().upper()
+    rows = _validate_dividend_rows(sym, start_date, end_date, dividends, source, fetched_at)
+    existing = get_dividend_coverage(conn, sym)
+    if existing is not None:
+        prev_from, prev_to, _ = existing
+        s_dt = date.fromisoformat(start_date)
+        e_dt = date.fromisoformat(end_date)
+        pf_dt = date.fromisoformat(prev_from)
+        pt_dt = date.fromisoformat(prev_to)
+        if s_dt > pt_dt + timedelta(days=1) or e_dt < pf_dt - timedelta(days=1):
+            raise ValueError(
+                f"non_contiguous_dividend_coverage_gap: {sym} existing={prev_from}..{prev_to} "
+                f"new={start_date}..{end_date}"
+            )
+        else:
+            pass
+        new_from = min(prev_from, start_date)
+        new_to = max(prev_to, end_date)
+    else:
+        new_from = start_date
+        new_to = end_date
+
+    conn.execute(
+        "DELETE FROM dividends WHERE symbol = ? AND ex_date >= ? AND ex_date <= ?",
+        (sym, start_date, end_date),
+    )
+    if rows:
+        conn.executemany(
+            "INSERT INTO dividends (symbol, ex_date, cash_amount, source, fetched_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            rows,
+        )
+    else:
+        pass
+    conn.execute(
+        "INSERT INTO dividend_coverage (symbol, synced_from, synced_to, source, fetched_at) "
+        "VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT (symbol) DO UPDATE SET synced_from = excluded.synced_from, "
+        "synced_to = excluded.synced_to, source = excluded.source, "
+        "fetched_at = excluded.fetched_at",
+        (sym, new_from, new_to, source, fetched_at),
+    )
+    return len(rows)
+
+
+def clear_dividends(conn: sqlite3.Connection, symbol: str) -> None:
+    """Invalidate stored dividends & coverage for `symbol` (e.g. after Massive split-heal)."""
+    sym = symbol.strip().upper()
+    conn.execute("DELETE FROM dividends WHERE symbol = ?", (sym,))
+    conn.execute("DELETE FROM dividend_coverage WHERE symbol = ?", (sym,))
+
+
+def get_dividends(
+    conn: sqlite3.Connection,
+    symbol: str,
+    *,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> list[tuple[str, float]]:
+    """Return sorted `(ex_date, cash_amount)` tuples for `symbol`."""
+    sym = symbol.strip().upper()
+    clauses = ["symbol = ?"]
+    params: list[Any] = [sym]
+    if start_date is not None:
+        clauses.append("ex_date >= ?")
+        params.append(start_date)
+    else:
+        pass
+    if end_date is not None:
+        clauses.append("ex_date <= ?")
+        params.append(end_date)
+    else:
+        pass
+    sql = (
+        f"SELECT ex_date, cash_amount FROM dividends WHERE {' AND '.join(clauses)} ORDER BY ex_date"
+    )
+    return [(str(r[0]), float(r[1])) for r in conn.execute(sql, params)]
+
+
+def get_dividend_coverage(conn: sqlite3.Connection, symbol: str) -> tuple[str, str, str] | None:
+    """Return `(synced_from, synced_to, source)` for `symbol`, or None if never synced."""
+    sym = symbol.strip().upper()
+    row = conn.execute(
+        "SELECT synced_from, synced_to, source FROM dividend_coverage WHERE symbol = ?",
+        (sym,),
+    ).fetchone()
+    if row is None:
+        return None
+    else:
+        return str(row[0]), str(row[1]), str(row[2])

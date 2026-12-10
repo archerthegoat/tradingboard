@@ -46,23 +46,24 @@
 
 1. **只存不可变分红事实，绝不存派生 `adjclose` 或累积 `tr_factor`**：
    - `daily_bars` 保持拆股调整、不含现金分红的原始可交易价基准（零改动）。
-   - Migration #19 新增 `dividends(symbol, ex_date, cash_amount, source, fetched_at)`，采集自 Yahoo v8 `events=div`（与 `daily_bars` 同属拆股调整口径；拆股自愈 `replace_bars` 时原子联动重刷 `dividends`）。不从 `adjclose` 反推分红，不存随未来分红不断改写全历史的累积复权系数（确保历史 `data_fingerprint` 永久稳定可复现）。
-   - **硬禁令**：单测与代码风格门控禁止 `adjclose` 标识符出现在 `backend/app/data/yahoo.py` 以外任何计算或存储模块中（根绝 `open_t / adjclose_{t-1}` 跨尺度混合导致的逐日隔夜收益系统性高估）。
-2. **两段式 `next_open` 精确撮合公式（全在原始交易价尺度）**：
-   - 信号于交易日 $t-1$ 收盘确立，于交易日 $t$ 开盘执行调仓；隔夜段严格使用**旧权重** $w_{i,t-1}$，绝不将新权重 $w_{i,t}$ 提前套用到隔夜跳空：
+   - Migration #19 新增 `dividends(symbol, ex_date, cash_amount, source, fetched_at)` 与配套 `dividend_coverage(symbol, synced_from, synced_to, source, fetched_at)`（区分「已同步但零分红 ETF」与「从未同步」），采集自 Yahoo v8 `events=div,split`（与 `daily_bars` 同请求同拆股基数；同 `ex_date` 多笔派息求和入库、普通 `INSERT` 禁 `OR REPLACE`；Yahoo 拆股自愈时原子重刷，Massive 拆股自愈时原子清空待重同步）。不从 `adjclose` 反推分红，不存随未来分红不断改写全历史的累积复权系数（确保历史 `data_fingerprint` 永久稳定可复现）。
+   - **硬禁令**：单测门控禁止 `adjclose` / `adjClose` / `adj_close` 代码标识符或非文档字符串字面量出现在 `backend/app/` 中（根绝 `open_t / adjclose_{t-1}` 跨尺度混合导致的逐日隔夜收益系统性高估）。
+2. **两段式 `next_open` 精确撮合公式（全在原始交易价尺度，含收盘漂移持仓与第 0 日全现金起步）**：
+   - **第 0 日起步**：评估窗首日 $d_0$ 收盘时净值为 $1.0$、全现金（$w_{i,0}^{\text{close}} = 0$），在 $d_0$ 收盘确立的目标权重 $w_1$ 于 $d_1$ 按选定撮合口径建仓并承担真实建仓换手成本。
+   - 信号于交易日 $t-1$ 收盘确立，于交易日 $t$ 开盘执行调仓；隔夜段严格使用 **$t-1$ 收盘自然漂移后的实际持仓权重** $w_{i,t-1}^{\text{close}} = w_{i,t-1}(1+r_{\text{id},i}(t-1)) / G_{\text{id}}(t-1)$（绝不误用未漂移目标权重 $w_{i,t-1}$ 导致隐形零成本收盘再平衡，亦绝不将新权重 $w_{i,t}$ 提前套用到隔夜跳空）：
      $$r_{\text{on},i}(t) = \frac{O_{i,t} + D_{i,t}}{C_{i,t-1}} - 1, \qquad r_{\text{id},i}(t) = \frac{C_{i,t}}{O_{i,t}} - 1$$
-     其中 $D_{i,t}$ 为 `ex_date == t` 的每股现金分红（非除息日为 `0`）。
-   - 组合经过隔夜段后，各资产权重漂移至 $w_{i,t-1}^{\text{drift}}$，开盘调仓单边换手为 $\text{turnover}_t = \sum_i \lvert w_{i,t} - w_{i,t-1}^{\text{drift}} \rvert$。
+     其中 $D_{i,t}$ 为 `ex_date == t` 的每股现金分红合计（非除息日为 `0`）。
+   - 组合经过隔夜段后，各资产权重漂移至 $w_{i,t-1}^{\text{drift}} = w_{i,t-1}^{\text{close}}(1+r_{\text{on},i}(t)) / G_{\text{on}}(t)$，开盘调仓风险资产双边合并换手为 $\text{turnover}_t = \sum_i \lvert w_{i,t} - w_{i,t-1}^{\text{drift}} \rvert$（全仓从 A 切至 B 记 `2.0`）。
    - **Stage A（无摩擦）**：
-     $$r_{\text{port}}^{\text{A}}(t) = \left[1 + \sum_i w_{i,t-1} r_{\text{on},i}(t) + \left(1 - \sum_i w_{i,t-1}\right) c_{\text{on}}(t)\right]\left[1 + \sum_i w_{i,t} r_{\text{id},i}(t) + \left(1 - \sum_i w_{i,t}\right) c_{\text{id}}(t)\right] - 1$$
+     $$r_{\text{port}}^{\text{A}}(t) = \underbrace{\left[1 + \sum_i w_{i,t-1}^{\text{close}} r_{\text{on},i}(t) + \left(1 - \sum_i w_{i,t-1}^{\text{close}}\right) c_{\text{on}}(t)\right]}_{G_{\text{on}}(t)} \underbrace{\left[1 + \sum_i w_{i,t} r_{\text{id},i}(t)\right]}_{G_{\text{id}}(t)} - 1$$
    - **Stage B（同权重算术摩擦扣减）**：使用与 Stage A **完全相同的 $w_{i,t}$**，按算术方式每日扣除双边摩擦，确保 **Reality Gap 瀑布拆解精确可加且与扣减顺序无关**：
      $$r_{\text{port}}^{\text{B}}(t) = r_{\text{port}}^{\text{A}}(t) - \text{turnover}_t \cdot \frac{\text{commission\_bps} + \frac{1}{2}\text{spread\_bps} + \text{slippage\_bps}}{10000}$$
 3. **`next_close` 撮合公式与禁止回测内切换口径**：
-   - 当 `execution.fill_convention == "next_close"` 时，信号于 $t-1$ 收盘确立，于 $t$ 日收盘调仓（完整 1 日收盘滞后）：整日收益 $r_{\text{cc},i}(t) = (C_{i,t} + D_{i,t}) / C_{i,t-1} - 1$ 严格按旧权重 $w_{i,t-1}$ 计提，收盘漂移后按 $\lvert w_{i,t} - w_{i,t-1}^{\text{drift}} \rvert$ 扣摩擦。
-   - `fill_convention` 必须在 `StrategySpec` 中对整次回测统一声明（`"next_open"` 或 `"next_close"`），**严禁在同一次评估中按日自动切换撮合模型**。选择 `"next_open"` 时，评估窗口内**每一交易日**均须满足 `has_real_open == True`（排除 2010 年前 FRED 平棒等无真实开盘价区间），否则直接 fail-closed（`ValueError` / HTTP `422`）。
+   - 当 `execution.fill_convention == "next_close"` 时，信号于 $t-1$ 收盘确立，于 $t$ 日收盘调仓（完整 1 日收盘滞后）：整日收益 $r_{\text{cc},i}(t) = (C_{i,t} + D_{i,t}) / C_{i,t-1} - 1$ 严格按旧权重 $w_{i,t-1}^{\text{close}}$ 计提，收盘漂移后按 $\lvert w_{i,t} - w_{i,t-1}^{\text{drift}} \rvert$ 扣摩擦。
+   - `fill_convention` 必须在 `StrategySpec` 中对整次回测统一声明（`"next_open"` 或 `"next_close"`），**严禁在同一次评估中按日自动切换撮合模型**。选择 `"next_open"` 时，评估窗口内**每一交易日**均须满足 `has_real_open(bar) == True`（有限正 OHLC 且 `high > low`，过滤 2010 年前 FRED 平棒同时放行合法十字星），否则直接 fail-closed（`ValueError` / HTTP `422`）。
 4. **全收益 vs. `US3M` 现金计息硬闸门与债市假期定盘计息**：
    - **Fail-Closed 硬闸门**：当 `execution.cash_yield == "US3M"` 时，若任一目标标的缺少连续覆盖评估区间的分红事实核验（`return_basis == "total_return"`），直接拒绝（`ValueError("total_return_required_for_cash_yield")` / HTTP `422`）。未接入全收益的标的仅允许 `cash_yield == "none"` 并显式标注 `price_return_only`。
-   - **货币市场定盘计息（Act/365）**：现金端按最新可用 `US3M` 定盘利率在隔夜段计提 $c_{\text{on}}(t) = (y_{\text{last}} / 100) \times (\Delta \text{calendar\_days} / 365)$（$c_{\text{id}}(t) = 0$）。为兼容美股开市而美债休市的哥伦布日/退伍军人节，允许定盘日滞后 `<= 5` 个自然日（超过 `5` 个自然日即 fail-closed）。**该规则仅适用于现金利率计息，不属于市场行情/信号沿用前值**；若 `US3M` 被用作策略信号原语输入，仍强制遵守 FRED `T+1` 因果滞后。
+   - **货币市场定盘计息（Act/365）**：现金端按最新可用 `US3M` 定盘利率在隔夜段按完整跨自然日间隔计提 $c_{\text{on}}(t) = (y_{\text{last}} / 100) \times (\Delta \text{calendar\_days} / 365)$（加权在 $t-1$ 收盘漂移后现金权重 $1 - \sum_i w_{i,t-1}^{\text{close}}$ 上；`next_open` 日内段 $c_{\text{id}}(t) = 0$，即开盘调仓新释放或新占用的日内现金当日不另计息，符合美股日频货币市场计息惯例）。为兼容美股开市而美债休市的哥伦布日/退伍军人节，允许定盘日滞后 `<= 5` 个自然日（超过 `5` 个自然日即 fail-closed）。**该规则仅适用于现金利率计息，不属于市场行情/信号沿用前值**；若 `US3M` 被用作策略信号原语输入，仍强制遵守 FRED `T+1` 因果滞后。
 5. **基准分层、Pre-1993 历史与幸存者偏差门禁**：
    - **可交易 ETF 优先**：`SPX` / `NDX` 等现金指数标记 `untradeable_index`，Stage B 实证与晋升要求可交易公开 ETF（如 `SPY` / `QQQ` / `XL*` / 行业 ETF）并在整个评估窗具备真实开盘价。
    - **Pre-1993 `SPX` 与 `^SP500TR`**：Yahoo `^SP500TR`（1988+，无真实开盘价）仅作为离线交叉校验夹具（重叠期跟踪 `SPY` 全收益误差在费率 + 20 bp/年内）。1993 年前 `SPX` 用 Shiller 月频股息率按月内交易日均匀摊销并打标签 `data_tier = "synthetic_tr"`，**仅可用于背景展示与危机解剖表，严禁计入 Stage B、OOS 或晋升裁决**。
@@ -155,9 +156,10 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果)
 ## 4. 数据
 
 - **只读既有表**：`daily_bars`（拆股调整、不含分红原始 OHLCV，零改动）、`series_points`（`US3M`、`SPX_CAPE` 及事件目录序列）、`events`、`event_trials`。
-- **Migration #19（`dividends`，v3.3-p1b）**：
-  - 字段：`symbol TEXT NOT NULL`、`ex_date TEXT NOT NULL`、`cash_amount REAL NOT NULL CHECK (cash_amount > 0)`、`source TEXT NOT NULL`、`fetched_at TEXT NOT NULL`，`PRIMARY KEY (symbol, ex_date)`。
-  - 来源：Yahoo v8 `events=div`（与 `daily_bars` 同拆股基数）；常规 `make refresh` 对受管 ETF 增量同步；拆股自愈重写 `daily_bars` 时原子重刷该标的 `dividends`；配套 `^SP500TR` 离线交叉核验测试夹具。
+- **Migration #19（`dividends` 与 `dividend_coverage`，v3.3-p1b）**：
+  - `dividends`：`symbol TEXT NOT NULL`、`ex_date TEXT NOT NULL`、`cash_amount REAL NOT NULL CHECK (cash_amount > 0)`、`source TEXT NOT NULL`、`fetched_at TEXT NOT NULL`，`PRIMARY KEY (symbol, ex_date)`。
+  - `dividend_coverage`：`symbol TEXT PRIMARY KEY`、`synced_from TEXT NOT NULL`、`synced_to TEXT NOT NULL`、`source TEXT NOT NULL`、`fetched_at TEXT NOT NULL`、`CHECK (synced_from <= synced_to)`，仅在有效 HTTP 200 响应解析后写入连续区间（404/429/空响应/隔离态绝不写入），用以严格区分「已同步但零分红」与「从未同步」。
+  - 来源：Yahoo v8 `events=div,split`（与 `daily_bars` 同拆股基数）；Yahoo 日刷随 K 线零额外请求同步，`--source massive` 下经周刷与 `--dividends` 非阻塞同步；Yahoo 拆股自愈原子重刷，Massive 拆股自愈原子清空待重同步；配套 `^SP500TR` 离线交叉核验测试夹具。
 - **Migration #20（`strategies` 与 `strategy_trials`，v3.3-p2b）**：
   - `strategies`：`id`、`key`、`version`、`status`（`draft` / `backtested` / `promoted` / `unpublished`）、`definition_json`、`latest_report_json`、`updated_at`，`UNIQUE(key, version)`。
   - `strategy_trials`：只增不改试验账本，镜像 `event_trials` 结构并增补 `protocol_version`、`objective_enum`、`data_tier`、`lineage_json`、`evidence_grade`、`python_version`、`prev_row_hash`、`row_hash`，配表级 `CHECK` 约束与 4 个 SQLite 防篡改触发器（`trg_strategy_trials_no_update`、`trg_strategy_trials_no_delete`、`trg_strategy_trials_family_immutable`、`trg_strategy_trials_append_only_insert`）。
