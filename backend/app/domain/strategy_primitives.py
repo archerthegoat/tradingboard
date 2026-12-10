@@ -213,8 +213,7 @@ def eval_tsmom(
         if not _is_valid_positive(p_end) or not _is_valid_positive(p_start):
             out[t] = None
         else:
-            ret = float(p_end) / float(p_start) - 1.0  # type: ignore[arg-type]
-            out[t] = ret > 0.0
+            out[t] = float(p_end) > float(p_start)  # type: ignore[arg-type]
     return tuple(out)
 
 
@@ -562,6 +561,7 @@ def eval_event_ref(
         pass
     out: list[bool | None] = [None] * len(dates)
     active_until_idx: int | None = None
+    unknown_until_idx: int | None = None
 
     for idx, d in enumerate(dates):
         en_st = entry_statuses.get(d)
@@ -570,6 +570,14 @@ def eval_event_ref(
             "triggered",
             "not_triggered",
         }:
+            # Unknown entry/exit contaminates [idx .. idx + hold_days - 1], which strictly covers
+            # any earlier active window since j < idx => j + hold_days - 1 < idx + hold_days - 1.
+            active_until_idx = None
+            contam_end = idx + hold_days - 1
+            if unknown_until_idx is None or contam_end > unknown_until_idx:
+                unknown_until_idx = contam_end
+            else:
+                pass
             out[idx] = None
         else:
             if en_st == "triggered":
@@ -584,7 +592,9 @@ def eval_event_ref(
                 active_until_idx = None
             else:
                 pass
-            if active_until_idx is not None and idx <= active_until_idx:
+            if unknown_until_idx is not None and idx <= unknown_until_idx:
+                out[idx] = None
+            elif active_until_idx is not None and idx <= active_until_idx:
                 out[idx] = True
             else:
                 out[idx] = False

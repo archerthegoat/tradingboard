@@ -208,6 +208,21 @@ def test_json_boundary_traps_duplicate_keys_nan_inf_and_size_cap():
     with pytest.raises(sp.StrategySpecError, match="non_finite_json_float"):
         sp.parse_strategy_spec_json(raw_overflow)
 
+    # Hostile inputs MUST all wrap cleanly into StrategySpecError (never Overflow/Recursion/Unicode)
+    huge_int_spec = _base_spec_dict()
+    huge_int_spec["execution"]["commission_bps"] = 10**400
+    with pytest.raises(sp.StrategySpecError, match="numeric overflow"):
+        sp.parse_strategy_spec(huge_int_spec)
+
+    with pytest.raises(sp.StrategySpecError, match="invalid_json"):
+        sp.parse_strategy_spec_json("[" * 30_000)
+
+    with pytest.raises(sp.StrategySpecError, match="invalid_json"):
+        sp.parse_strategy_spec_json('{"x": ' + ("9" * 20_000) + "}")
+
+    with pytest.raises(sp.StrategySpecError, match="invalid_utf8"):
+        sp.parse_strategy_spec_json('{"name": "\ud800"}')
+
     big_payload = " " * (sp.MAX_SPEC_BYTES + 1)
     with pytest.raises(sp.StrategySpecError, match="spec_too_large"):
         sp.parse_strategy_spec_json(big_payload)
@@ -443,6 +458,31 @@ def test_event_ref_cap_and_orthogonality_reject_in_vote_warn_in_and():
     assert len(warns) == 1
     assert warns[0].code == "collinear_event_warning"
     assert warns[0].shared_roots == ("VOL_VIX",)
+
+    # Distinct entry + exit events are also counted against MAX_EVENT_REFS=2
+    ev_with_exit = {
+        **_ev_node("evt_vix_1", SPEC_HASH_A),
+        "exit_event_ref": {
+            "event_key": "evt_spx_dd",
+            "event_version": "v1",
+            "event_spec_hash": SPEC_HASH_C,
+            "events_version": "v2.1",
+        },
+    }
+    with pytest.raises(sp.StrategySpecError, match="distinct referenced events"):
+        sp.parse_strategy_spec(
+            _base_spec_dict(
+                regime={
+                    "mode": "signal",
+                    "signal": {
+                        "type": "combine",
+                        "op": "and",
+                        "children": [ev_with_exit, _ev_node("evt_credit", SPEC_HASH_B)],
+                    },
+                    "exposure_ladder": [0.0, 1.0],
+                }
+            )
+        )
 
 
 def test_perturbable_params_and_referenced_symbols():

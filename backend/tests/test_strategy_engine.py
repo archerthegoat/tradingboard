@@ -527,8 +527,9 @@ def test_sizing_modes_clip_cap_and_top_k_tie_break_and_mask_commutativity():
         res_sz = eng.run_strategy_backtest(spec_sz, bundle)
         cap = sizing_cfg["max_single_weight"]
         for d in res_sz.days:
-            assert all(0.0 <= w <= cap + 1e-12 for w in d.decision.target_weights.values())
-            assert d.decision.sleeve_exposure <= 1.0 + 1e-12
+            assert all(0.0 <= w <= cap for w in d.decision.target_weights.values())
+            assert 0.0 <= d.decision.sleeve_exposure <= 1.0
+            assert d.decision.sleeve_exposure == math.fsum(leg.weight for leg in d.decision.legs)
 
 
 def test_reality_gap_two_tables_and_closed_form_breakeven_and_drawdown_grid():
@@ -778,3 +779,126 @@ def test_multileg_atr_trail_stop_never_redistributes_freed_weight():
     assert by_date[dates[6]].decision.target_weights == {"ETF_A": 0.0, "ETF_B": 0.45}
     assert abs(by_date[dates[6]].decision.sleeve_exposure - 0.45) < 1e-12
     assert by_date[dates[7]].decision.target_weights == {"ETF_A": 0.0, "ETF_B": 0.45}
+
+
+def test_seven_asset_inv_vol_and_atr_risk_strictly_bounded_by_one_and_single_day_us3m_gate():
+    """Regression locks for Round-1 Material findings:
+    1) 7-asset `inv_vol` & `atr_risk` with ladder=1.0, max_single_weight=1.0 NEVER exceed
+       exact `1.0` (zero IEEE-754 1.0000000000000002 overshoot).
+    2) Single-day `len(eval_dates) == 1` (`t0 == len(dates) - 1`) with empty/stale US3M
+       returns `complete=False`, `sleeve_exposure=None`, `missing_us3m_fixing`.
+    3) `data_hash` reflects `symbol_data_tiers` changes.
+    """
+    dates = _make_nyse_dates(date(2024, 1, 2), 200)
+    syms = [f"ETF_{i}" for i in range(7)]
+    bars_by_sym = {
+        s: _make_series(dates, seed=300 + i, start_px=50.0 + 17.3 * i, vol=0.008 + 0.004 * i)
+        for i, s in enumerate(syms)
+    }
+    cov = {s: tr.DividendCoverageWindow(dates[0], dates[-1]) for s in syms}
+    bundle = eng.MarketDataBundle(
+        bars_by_symbol=bars_by_sym,
+        dividends_by_symbol={s: {} for s in syms},
+        coverage_by_symbol=cov,
+        us3m_fixings=_us3m_for(dates, 4.5),
+    )
+
+    for sz_cfg in (
+        {"mode": "inv_vol", "max_single_weight": 1.0, "vol_window": 10},
+        {
+            "mode": "atr_risk",
+            "max_single_weight": 1.0,
+            "atr_window": 10,
+            "k_atr": 2.0,
+            "risk_budget_pct": 5.0,
+        },
+    ):
+        spec = sp.parse_strategy_spec(
+            {
+                "schema_version": "strategy/1",
+                "name": f"七标的浮点上界校验 {sz_cfg['mode']}",
+                "objective_enum": "risk_adjusted",
+                "return_basis": "total_return",
+                "universe": {"symbols": syms},
+                "regime": {
+                    "mode": "signal",
+                    "signal": {
+                        "type": "primitive",
+                        "kind": "close_above_sma",
+                        "symbol": "ETF_0",
+                        "window": 5,
+                    },
+                    "exposure_ladder": [0.0, 1.0],
+                },
+                "sizing": sz_cfg,
+                "execution": {"fill_convention": "next_open", "cash_yield": "US3M"},
+            }
+        )
+        res = eng.run_strategy_backtest(spec, bundle)
+        for d in res.days:
+            assert 0.0 <= d.decision.sleeve_exposure <= 1.0
+            assert sum(d.decision.target_weights.values()) <= 1.0
+            assert d.decision.sleeve_exposure == math.fsum(leg.weight for leg in d.decision.legs)
+
+    # Single-day eval window: window=10 -> t0 = 9 = len(dates10) - 1 -> len(eval_dates) == 1
+    dates10 = dates[:10]
+    spec_1d = sp.parse_strategy_spec(
+        {
+            "schema_version": "strategy/1",
+            "name": "单日评估窗口 US3M 门禁",
+            "objective_enum": "risk_adjusted",
+            "return_basis": "total_return",
+            "universe": {"symbols": ["ETF_0"]},
+            "regime": {
+                "mode": "signal",
+                "signal": {
+                    "type": "primitive",
+                    "kind": "close_above_sma",
+                    "symbol": "ETF_0",
+                    "window": 10,
+                },
+                "exposure_ladder": [0.0, 1.0],
+            },
+            "sizing": {"mode": "single_asset", "max_single_weight": 1.0},
+            "execution": {"fill_convention": "next_open", "cash_yield": "US3M"},
+        }
+    )
+    snap_empty_us3m = eng.evaluate_strategy_signal(
+        spec_1d,
+        eng.MarketDataBundle(
+            bars_by_symbol={"ETF_0": bars_by_sym["ETF_0"][:10]},
+            coverage_by_symbol={"ETF_0": tr.DividendCoverageWindow(dates10[0], dates10[-1])},
+            us3m_fixings=(),
+        ),
+    )
+    assert snap_empty_us3m.complete is False
+    assert snap_empty_us3m.sleeve_exposure is None
+    assert [r.code for r in snap_empty_us3m.missing_reasons] == ["missing_us3m_fixing"]
+
+    snap_stale_us3m = eng.evaluate_strategy_signal(
+        spec_1d,
+        eng.MarketDataBundle(
+            bars_by_symbol={"ETF_0": bars_by_sym["ETF_0"][:10]},
+            coverage_by_symbol={"ETF_0": tr.DividendCoverageWindow(dates10[0], dates10[-1])},
+            us3m_fixings=[("2023-12-01", 4.5)],
+        ),
+    )
+    assert snap_stale_us3m.complete is False
+    assert [r.code for r in snap_stale_us3m.missing_reasons] == ["missing_us3m_fixing"]
+
+    # data_hash reflects symbol_data_tiers changes
+    b_etf = eng.MarketDataBundle(
+        bars_by_symbol={"ETF_0": bars_by_sym["ETF_0"][:10]},
+        coverage_by_symbol={"ETF_0": tr.DividendCoverageWindow(dates10[0], dates10[-1])},
+        us3m_fixings=_us3m_for(dates10, 4.5),
+        symbol_data_tiers={"ETF_0": "tradeable_etf"},
+    )
+    b_idx = eng.MarketDataBundle(
+        bars_by_symbol={"ETF_0": bars_by_sym["ETF_0"][:10]},
+        coverage_by_symbol={"ETF_0": tr.DividendCoverageWindow(dates10[0], dates10[-1])},
+        us3m_fixings=_us3m_for(dates10, 4.5),
+        symbol_data_tiers={"ETF_0": "untradeable_index"},
+    )
+    h1 = b_etf.compute_data_hash(spec_1d, anchor_date=dates10[0], end_date=dates10[-1])
+    h2 = b_idx.compute_data_hash(spec_1d, anchor_date=dates10[0], end_date=dates10[-1])
+    assert h1 != h2

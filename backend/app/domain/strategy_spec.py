@@ -396,7 +396,10 @@ def _require_float(
         raise StrategySpecError(f"{ctx}.{key}: expected finite number (bool rejected)")
     else:
         pass
-    fval = float(val)
+    try:
+        fval = float(val)
+    except (OverflowError, ValueError) as exc:
+        raise StrategySpecError(f"{ctx}.{key}: numeric overflow or invalid float") from exc
     if not math.isfinite(fval):
         raise StrategySpecError(f"{ctx}.{key}: must be finite")
     else:
@@ -426,7 +429,10 @@ def _require_grid_float(
         raise StrategySpecError(f"{ctx}: expected finite number (bool rejected)")
     else:
         pass
-    fval = float(val)
+    try:
+        fval = float(val)
+    except (OverflowError, ValueError) as exc:
+        raise StrategySpecError(f"{ctx}: numeric overflow or invalid float") from exc
     if not math.isfinite(fval):
         raise StrategySpecError(f"{ctx}: must be finite")
     else:
@@ -1088,6 +1094,23 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
         )
     else:
         pass
+    distinct_ev_keys: set[str] = set()
+    for er in event_refs:
+        if er.event_key is not None:
+            distinct_ev_keys.add(er.event_key)
+        else:
+            pass
+        if er.exit_event_ref is not None:
+            distinct_ev_keys.add(er.exit_event_ref.event_key)
+        else:
+            pass
+    if len(distinct_ev_keys) > MAX_EVENT_REFS:
+        raise StrategySpecError(
+            f"spec: at most {MAX_EVENT_REFS} distinct referenced events (entry+exit) allowed, "
+            f"got {len(distinct_ev_keys)}"
+        )
+    else:
+        pass
 
     # Hysteresis (optional)
     raw_hyst = raw.get("hysteresis")
@@ -1401,7 +1424,15 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
 
 def parse_strategy_spec_json(raw: str | bytes) -> StrategySpec:
     """Parse a JSON string/bytes into `StrategySpec`, rejecting duplicates, NaN/Inf, >64 KiB."""
-    raw_bytes = raw.encode("utf-8") if isinstance(raw, str) else raw
+    if isinstance(raw, str):
+        try:
+            raw_bytes = raw.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise StrategySpecError(f"invalid_utf8: {exc}") from exc
+    elif isinstance(raw, (bytes, bytearray)):
+        raw_bytes = bytes(raw)
+    else:
+        raise StrategySpecError("spec: expected JSON str or bytes")
     if len(raw_bytes) > MAX_SPEC_BYTES:
         raise StrategySpecError(
             f"spec_too_large: {len(raw_bytes)} bytes exceeds {MAX_SPEC_BYTES} byte cap"
@@ -1416,7 +1447,15 @@ def parse_strategy_spec_json(raw: str | bytes) -> StrategySpec:
             parse_constant=_reject_non_finite_constant,
             parse_float=_parse_finite_float,
         )
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except StrategySpecError:
+        raise
+    except (
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        RecursionError,
+        OverflowError,
+        ValueError,
+    ) as exc:
         raise StrategySpecError(f"invalid_json: {exc}") from exc
     if not isinstance(parsed, Mapping):
         raise StrategySpecError("spec: top-level JSON value must be an object")
@@ -1734,6 +1773,16 @@ def _node_factor_profile(
                 raise StrategySpecError(f"missing_event_orthogonality_metadata: {p.event_key!r}")
             else:
                 ev_metas.append(meta)
+            if p.exit_event_ref is not None:
+                ex_meta = event_metadata.get(p.exit_event_ref.event_key)
+                if ex_meta is None:
+                    raise StrategySpecError(
+                        f"missing_event_orthogonality_metadata: {p.exit_event_ref.event_key!r}"
+                    )
+                else:
+                    ev_metas.append(ex_meta)
+            else:
+                pass
         else:
             prim_roots.update(_primitive_factor_roots(p, universe_symbols))
     return ev_metas, frozenset(prim_roots)

@@ -238,6 +238,34 @@ def _prepare_fixings(
     return ordered_days, [by_day[d] for d in ordered_days]
 
 
+def validate_us3m_fixings_for_dates(
+    dates: Sequence[str],
+    fix_dates: Sequence[str],
+    *,
+    max_stale_calendar_days: int = MAX_US3M_FIXING_STALE_CALENDAR_DAYS,
+) -> None:
+    """Validate O(T log T) that every date in `dates` has a non-stale US3M fixing `<= d`."""
+    if not fix_dates:
+        raise ValueError("us3m_fixing_stale_or_missing: empty us3m_fixings")
+    else:
+        pass
+    for d in dates:
+        pos = bisect.bisect_right(fix_dates, d) - 1
+        if pos < 0:
+            raise ValueError(f"us3m_fixing_stale_or_missing: no US3M fixing <= {d}")
+        else:
+            pass
+        fixing_date = fix_dates[pos]
+        gap_days = (date.fromisoformat(d) - date.fromisoformat(fixing_date)).days
+        if gap_days > max_stale_calendar_days:
+            raise ValueError(
+                f"us3m_fixing_stale_or_missing: latest fixing {fixing_date} trails {d} "
+                f"by {gap_days} calendar days (> {max_stale_calendar_days})"
+            )
+        else:
+            pass
+
+
 def _accrue_from_indexed_fixings(
     prev_date: str,
     cur_date: str,
@@ -404,6 +432,14 @@ def prepare_accounting_context(
     else:
         return_basis = inferred_basis
 
+    if cash_yield == "US3M" and return_basis != "total_return":
+        raise ValueError(
+            "total_return_required_for_cash_yield: cash_yield='US3M' requires "
+            "return_basis='total_return'"
+        )
+    else:
+        pass
+
     if cash_yield == "US3M":
         if us3m_fixings is None:
             raise ValueError("us3m_fixing_stale_or_missing: us3m_fixings required for US3M mode")
@@ -412,6 +448,9 @@ def prepare_accounting_context(
         fix_dates_list, fix_rates_list = _prepare_fixings(us3m_fixings)
         fix_dates = tuple(fix_dates_list)
         fix_rates = tuple(fix_rates_list)
+        validate_us3m_fixings_for_dates(
+            dates, fix_dates, max_stale_calendar_days=max_stale_calendar_days
+        )
     else:
         fix_dates = ()
         fix_rates = ()
@@ -839,5 +878,6 @@ __all__ = [
     "prepare_accounting_context",
     "simulate_portfolio_returns",
     "validate_real_open_window",
+    "validate_us3m_fixings_for_dates",
     "verify_total_return_coverage",
 ]

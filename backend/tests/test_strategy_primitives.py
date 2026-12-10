@@ -153,15 +153,26 @@ def test_exact_primitive_formulas_and_events_drawdown_parity():
     assert rs[0] is None and rs[1] is None
     assert abs((rs[2] or 0.0) - (math.log(1.21) - math.log(1.10))) < 1e-12
 
-    # 8. event_ref hold extension, same-day exit wins, unknown -> None
-    d_ev = ["2026-01-02", "2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09"]
+    # 8. event_ref hold extension, same-day exit wins, unknown contaminates hold_days window
+    d_ev = [
+        "2026-01-02",
+        "2026-01-05",
+        "2026-01-06",
+        "2026-01-07",
+        "2026-01-08",
+        "2026-01-09",
+        "2026-01-12",
+        "2026-01-13",
+    ]
     entries = {
         "2026-01-02": "not_triggered",
         "2026-01-05": "triggered",
         "2026-01-06": "not_triggered",
         "2026-01-07": "triggered",  # Same day as exit -> exit wins!
-        "2026-01-08": "insufficient_data",  # Unknown -> None!
+        "2026-01-08": "insufficient_data",  # Unknown contaminates idx 4, 5, 6 (hold_days=3)!
         "2026-01-09": "not_triggered",
+        "2026-01-12": "not_triggered",
+        "2026-01-13": "not_triggered",
     }
     exits = {
         "2026-01-02": "not_triggered",
@@ -170,6 +181,8 @@ def test_exact_primitive_formulas_and_events_drawdown_parity():
         "2026-01-07": "triggered",
         "2026-01-08": "not_triggered",
         "2026-01-09": "not_triggered",
+        "2026-01-12": "not_triggered",
+        "2026-01-13": "not_triggered",
     }
     assert prim.eval_event_ref(d_ev, entries, hold_days=3, exit_statuses=exits) == (
         False,
@@ -177,6 +190,22 @@ def test_exact_primitive_formulas_and_events_drawdown_parity():
         True,
         False,
         None,
+        None,
+        None,
+        False,
+    )
+
+    # Unknown exit while active MUST clear active window and contaminate [idx .. idx+hold_days-1]
+    entries_u = {d: ("triggered" if i == 1 else "not_triggered") for i, d in enumerate(d_ev)}
+    exits_u = {d: ("insufficient_data" if i == 2 else "not_triggered") for i, d in enumerate(d_ev)}
+    assert prim.eval_event_ref(d_ev, entries_u, hold_days=3, exit_statuses=exits_u) == (
+        False,
+        True,
+        None,
+        None,
+        None,
+        False,
+        False,
         False,
     )
 

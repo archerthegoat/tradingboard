@@ -691,3 +691,41 @@ def test_advance_session_extraction_golden_repr_parity():
     # Unsorted bars rejected in compute_cumulative_tr_index.
     with pytest.raises(ValueError, match="strictly ascending"):
         tr.compute_cumulative_tr_index([bars_a["2026-06-05"], bars_a["2026-06-04"]], {})
+
+    # cash_yield="US3M" + required_return_basis="price_return_only" rejected even when covered.
+    with pytest.raises(ValueError, match="total_return_required_for_cash_yield"):
+        tr.prepare_accounting_context(
+            dates,
+            bars,
+            divs,
+            fill_convention="next_open",
+            cash_yield="US3M",
+            costs=costs,
+            us3m_fixings=us3m,
+            coverage_by_symbol=cov,
+            required_return_basis="price_return_only",
+        )
+
+    # Single-day window (len(dates) == 1) with empty or stale US3M fixings MUST fail closed.
+    with pytest.raises(ValueError, match="us3m_fixing_stale_or_missing"):
+        tr.prepare_accounting_context(
+            [dates[0]],
+            bars,
+            divs,
+            fill_convention="next_open",
+            cash_yield="US3M",
+            costs=costs,
+            us3m_fixings=(),
+            coverage_by_symbol=cov,
+        )
+    with pytest.raises(ValueError, match="us3m_fixing_stale_or_missing"):
+        tr.prepare_accounting_context(
+            [dates[0]],
+            bars,
+            divs,
+            fill_convention="next_open",
+            cash_yield="US3M",
+            costs=costs,
+            us3m_fixings=[("2026-05-20", 4.5)],
+            coverage_by_symbol=cov,
+        )

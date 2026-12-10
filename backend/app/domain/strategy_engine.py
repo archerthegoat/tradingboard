@@ -94,6 +94,8 @@ MISSING_REASON_ENUMS: Mapping[str, EnumItem] = {
     "collinear_event_in_vote": EnumItem("collinear_event_in_vote", "投票组合中存在共线事件"),
     "missing_signal_value": EnumItem("missing_signal_value", "评估窗口内存在缺失信号值"),
     "no_overlapping_sessions": EnumItem("no_overlapping_sessions", "标的之间无重叠交易日"),
+    "invalid_bar_data": EnumItem("invalid_bar_data", "行情或分红数据非法（非正/无序）"),
+    "accounting_error": EnumItem("accounting_error", "收益核算或定容数值异常"),
 }
 
 
@@ -191,6 +193,20 @@ class MarketDataBundle:
             ]
             for ek in req_events
         }
+        ev_meta_part: dict[str, dict[str, Any] | None] = {}
+        for ek in req_events:
+            meta = self.event_metadata.get(ek)
+            if meta is not None:
+                ev_meta_part[ek] = {
+                    "category": meta.category,
+                    "hypothesis_family": meta.hypothesis_family,
+                    "reading_roots": sorted(meta.reading_roots),
+                }
+            else:
+                ev_meta_part[ek] = None
+        tiers_part = {
+            sym: self.symbol_data_tiers.get(sym, "tradeable_etf") for sym in spec.universe.symbols
+        }
         return {
             "anchor_date": anchor_date,
             "end_date": end_date,
@@ -201,6 +217,8 @@ class MarketDataBundle:
             "coverage": cov_part,
             "us3m_fixings": us3m_part,
             "event_timelines": ev_part,
+            "event_metadata": ev_meta_part,
+            "symbol_data_tiers": tiers_part,
         }
 
     def compute_data_hash(
@@ -490,15 +508,14 @@ def _update_stops_before_signals(
                 pass
             hwm_prev = tracker.leg_hwm.get(sym)
             lvl_prev = tracker.leg_stop_level.get(sym)
-            if hwm_prev is None or lvl_prev is None:
+            if hwm_prev is None:
                 continue
             else:
                 pass
             div_t = cur_divs.get(sym, 0.0)
             hwm_adj = tr.adjust_high_water_mark_for_dividend(hwm_prev, div_t)
-            eff_stop = lvl_prev - div_t
             cur_close = cur_bars[sym].close
-            if cur_close < eff_stop:
+            if lvl_prev is not None and cur_close < lvl_prev - div_t:
                 stopped_today_legs.add(sym)
                 tracker.leg_hwm[sym] = None
                 tracker.leg_stop_level[sym] = None
@@ -611,6 +628,25 @@ def _compute_sized_weights(
             clipped_legs.add(sym)
         else:
             pass
+    # Strictly enforce both math.fsum and built-in sum <= min(1.0, sleeve_exposure).
+    target_cap = min(1.0, sleeve_exposure)
+    total_w = max(math.fsum(weights.values()), sum(weights.values()))
+    if total_w > target_cap:
+        shrink = target_cap / total_w
+        for sym in spec.universe.symbols:
+            weights[sym] *= shrink
+        while math.fsum(weights.values()) > target_cap or sum(weights.values()) > target_cap:
+            max_sym = max(spec.universe.symbols, key=lambda s: weights[s])
+            cur_v = weights[max_sym]
+            if cur_v <= 0.0:
+                break
+            else:
+                pass
+            excess = max(math.fsum(weights.values()), sum(weights.values())) - target_cap
+            step = max(excess, math.ulp(cur_v))
+            weights[max_sym] = max(0.0, cur_v - step)
+    else:
+        pass
     return weights, clipped_legs
 
 
@@ -726,6 +762,12 @@ def build_reality_gap_report(
     sum_slip = math.fsum(d.cost_slippage for d in ret_days)
     sum_total = sum_comm + sum_spread + sum_slip
     residual = (sum_r_a - sum_r_b) - sum_total
+    if abs(residual) > REALITY_GAP_RESIDUAL_TOLERANCE:
+        raise ValueError(
+            f"reality_gap_residual_exceeded: {residual!r} > {REALITY_GAP_RESIDUAL_TOLERANCE}"
+        )
+    else:
+        pass
 
     mean_a = sum_r_a / n_ret if n_ret > 0 else 0.0
     mean_b = sum_r_b / n_ret if n_ret > 0 else 0.0
@@ -1041,6 +1083,8 @@ def _prepare_engine_inputs(
                 reasons.append("missing_dividend_coverage")
             elif "unmatched_dividend_ex_date" in msg:
                 reasons.append("unmatched_dividend_ex_date")
+            elif "invalid_close" in msg or "bars_not_ascending" in msg or "invalid_dividend" in msg:
+                reasons.append("invalid_bar_data")
             else:
                 reasons.append("missing_symbol_bars")
             return None, reasons
@@ -1245,23 +1289,10 @@ def _prepare_engine_inputs(
             return None, ["missing_dividend_coverage"]
         elif "unmatched_dividend_ex_date" in msg:
             return None, ["unmatched_dividend_ex_date"]
+        elif "invalid close" in msg or "invalid dividend" in msg or "strictly ascending" in msg:
+            return None, ["invalid_bar_data"]
         else:
             return None, ["missing_symbol_bars"]
-
-    # Validate US3M fixings up front across all eval_dates transitions if cash_yield == "US3M"
-    if spec.execution.cash_yield == "US3M":
-        for k in range(1, len(eval_dates)):
-            try:
-                tr.accrue_us3m_cash_return(
-                    eval_dates[k - 1],
-                    eval_dates[k],
-                    bundle.us3m_fixings,
-                    max_stale_calendar_days=acct_ctx.max_stale_calendar_days,
-                )
-            except ValueError:
-                return None, ["missing_us3m_fixing"]
-    else:
-        pass
 
     data_hash = bundle.compute_data_hash(spec, anchor_date=anchor_date, end_date=end_date)
     prepared = _PreparedEngineInputs(
@@ -1620,7 +1651,27 @@ def evaluate_strategy_signal(
     else:
         pass
 
-    _, decisions = _run_core_engine(spec, prepared)
+    try:
+        _, decisions = _run_core_engine(spec, prepared)
+    except ValueError:
+        return StrategySignalSnapshot(
+            engine_version=sp.STRATEGY_VERSION,
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+            spec_hash=spec.spec_hash(),
+            data_hash=None,
+            return_basis=spec.return_basis,
+            return_basis_enum=RETURN_BASIS_ENUMS[spec.return_basis],
+            data_as_of=None,
+            signal_for_session=None,
+            signal_basis="close",
+            fill_convention=spec.execution.fill_convention,
+            complete=False,
+            missing_reasons=(MISSING_REASON_ENUMS["accounting_error"],),
+            sleeve_exposure=None,
+            prev_sleeve_exposure=None,
+            legs=(),
+            collinear_warnings=(),
+        )
     last = decisions[-1]
     return StrategySignalSnapshot(
         engine_version=sp.STRATEGY_VERSION,
