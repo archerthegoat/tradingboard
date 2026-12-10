@@ -300,6 +300,9 @@ def _apply_massive_stock_bars(
     older_adjusted = _cumulative_split_adjust(stored, applicable_splits, window_bars[0].date)
     merged = [*older_adjusted, *window_bars]
     store.replace_bars(conn, symbol, merged, "massive", fetched_at)
+    # Invalidate any pre-split cached dividends/coverage atomically so stale pre-split
+    # dividend amounts can never be mixed with newly split-adjusted Massive bars.
+    store.clear_dividends(conn, symbol)
     _record_freshness_state(conn, symbol, "massive", window_bars[-1].date, "ok", None, now)
     store.bump_generation(conn)
     conn.commit()

@@ -31,6 +31,7 @@ from app.actions.refresh import (
     refresh_catchup,
     refresh_cboe,
     refresh_cftc,
+    refresh_dividends,
     refresh_earnings,
     refresh_earnings_nasdaq,
     refresh_fundamentals,
@@ -136,6 +137,11 @@ def _build_parser() -> argparse.ArgumentParser:
             "Max short-history symbols (<260 bars) to backfill per --spx run "
             f"(default: {SPX_DEFAULT_BACKFILL_LIMIT})"
         ),
+    )
+    parser.add_argument(
+        "--dividends",
+        action="store_true",
+        help="Sync split-adjusted cash dividends & coverage via Yahoo v8 (non-blocking on 429)",
     )
     parser.add_argument(
         "--max-symbols",
@@ -338,9 +344,17 @@ def main(argv: list[str] | None = None) -> int:
         else:
             pass
 
+        if args.dividends:
+            targets = [s.strip().upper() for s in args.symbols if s.strip()] or None
+            with yahoo.client() as y_http:
+                div_results = refresh_dividends(conn, y_http, targets, now, force=args.force)
+            report("dividends (Yahoo events=div,split)", div_results)
+            return 1 if has_blocking_failure(div_results) else 0
+        else:
+            pass
+
         if args.weekly:
             edgar_ctx = edgar.client() if edgar.is_configured() else nullcontext(None)
-            yahoo_ctx = yahoo.client() if yahoo.estimates_enabled() else nullcontext(None)
             if not edgar.is_configured():
                 print("INFO: SEC_USER_AGENT unset; skipping weekly EDGAR submissions sweep")
             else:
@@ -349,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
                 holdings_free.client() as h_http,
                 cftc.client() as cf_http,
                 edgar_ctx as e_http,
-                yahoo_ctx as y_http,
+                yahoo.client() as y_http,
                 shiller.client() as sh_http,
             ):
                 weekly_results = refresh_weekly(
@@ -361,6 +375,7 @@ def main(argv: list[str] | None = None) -> int:
                     force=args.force,
                     yahoo_http=y_http,
                     edgar_symbols=[s.strip().upper() for s in args.symbols if s.strip()] or None,
+                    enable_yahoo_estimates=yahoo.estimates_enabled(),
                     shiller_http=sh_http,
                 )
             report("weekly (CFTC + issuer holdings + EDGAR)", weekly_results)

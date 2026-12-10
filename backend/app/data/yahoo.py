@@ -7,6 +7,7 @@ and relative strength stay on one consistent scale.
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import random
@@ -20,6 +21,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 
 from app.domain.bars import NEW_YORK, Bar
+
+logger = logging.getLogger(__name__)
 
 BASE_URL = "https://query1.finance.yahoo.com"
 USER_AGENT = (
@@ -89,6 +92,15 @@ class SplitEvent:
     numerator: float
     denominator: float
     ratio: float
+
+
+@dataclass(frozen=True)
+class DividendEvent:
+    """Split-adjusted cash dividend fact on local exchange `ex_date` (summed per ex-date)."""
+
+    ex_date: str
+    cash_amount: float
+    raw_count: int = 1
 
 
 def provider_symbol(symbol: str) -> str:
@@ -226,11 +238,15 @@ def _to_epoch_range(start: str, end: str) -> tuple[int, int]:
     return int(start_dt.timestamp()), int(end_dt.timestamp())
 
 
-def parse_chart(payload: object) -> tuple[list[Bar], list[SplitEvent]]:
-    """Parse Yahoo v8 `/v8/finance/chart/{symbol}` JSON into split-adjusted Bars and SplitEvents.
+def parse_chart_with_events(
+    payload: object,
+) -> tuple[list[Bar], list[SplitEvent], list[DividendEvent], bool]:
+    """Parse Yahoo v8 chart JSON into split-adjusted Bars, SplitEvents, DividendEvents, and ok.
 
-    Drops any row with null/non-finite OHLC (never zero-fills). Maps timestamps using the
-    exchange timezone reported in `meta.exchangeTimezoneName`.
+    `valid_result` is True iff Yahoo returned a valid `chart.result[0]` object (used to
+    distinguish verified zero-dividend ETFs from empty/404 responses). Multiple cash
+    distributions sharing the same local exchange `ex_date` are summed into one `DividendEvent`.
+    Drops any bar row with null/non-finite OHLC (never zero-fills) and never reads `adjclose`.
     """
     if not isinstance(payload, dict):
         raise ValueError("Yahoo chart returned non-object JSON")
@@ -249,12 +265,12 @@ def parse_chart(payload: object) -> tuple[list[Bar], list[SplitEvent]]:
         pass
     results = chart.get("result")
     if not isinstance(results, list) or not results:
-        return [], []
+        return [], [], [], False
     else:
         pass
     item = results[0]
     if not isinstance(item, dict):
-        return [], []
+        return [], [], [], False
     else:
         pass
 
@@ -321,11 +337,52 @@ def parse_chart(payload: object) -> tuple[list[Bar], list[SplitEvent]]:
         splits.append(SplitEvent(day, num, den, num / den))
     splits.sort(key=lambda s: s.date)
 
+    div_sums: dict[str, float] = {}
+    div_counts: dict[str, int] = {}
+    raw_divs = events.get("dividends") if isinstance(events.get("dividends"), dict) else {}
+    for entry in raw_divs.values():
+        if not isinstance(entry, dict):
+            continue
+        else:
+            pass
+        ts = entry.get("date")
+        amt = _finite_float(entry.get("amount"))
+        if not isinstance(ts, (int, float)) or isinstance(ts, bool) or amt is None or amt <= 0.0:
+            continue
+        else:
+            pass
+        ex_day = datetime.fromtimestamp(float(ts), tz=UTC).astimezone(tz).date().isoformat()
+        div_sums[ex_day] = div_sums.get(ex_day, 0.0) + amt
+        div_counts[ex_day] = div_counts.get(ex_day, 0) + 1
+
+    sym_label = str(meta.get("symbol") or "").strip() or "unknown"
+    dividends: list[DividendEvent] = []
+    for ex_day in sorted(div_sums):
+        cnt = div_counts[ex_day]
+        total_amt = div_sums[ex_day]
+        if cnt > 1:
+            logger.info(
+                "Yahoo returned %d dividend entries on %s for %s; summed cash_amount=%.8f",
+                cnt,
+                ex_day,
+                sym_label,
+                total_amt,
+            )
+        else:
+            pass
+        dividends.append(DividendEvent(ex_date=ex_day, cash_amount=total_amt, raw_count=cnt))
+
     ordered_bars = [bars_by_date[d] for d in sorted(bars_by_date)]
-    return ordered_bars, splits
+    return ordered_bars, splits, dividends, True
 
 
-def fetch_daily_with_splits(
+def parse_chart(payload: object) -> tuple[list[Bar], list[SplitEvent]]:
+    """Parse Yahoo v8 `/v8/finance/chart/{symbol}` JSON into split-adjusted Bars and SplitEvents."""
+    bars, splits, _, _ = parse_chart_with_events(payload)
+    return bars, splits
+
+
+def fetch_daily_with_events(
     http: httpx.Client,
     symbol: str,
     start: str,
@@ -335,8 +392,8 @@ def fetch_daily_with_splits(
     breaker: YahooCircuitBreaker | None = None,
     sleeper: Callable[[float], None] = time.sleep,
     backoff_seconds: tuple[float, ...] | None = None,
-) -> tuple[list[Bar], list[SplitEvent]]:
-    """Fetch split-adjusted daily bars and split events from Yahoo Finance v8 chart API."""
+) -> tuple[list[Bar], list[SplitEvent], list[DividendEvent], bool]:
+    """Fetch split-adjusted daily bars, splits, and dividends from Yahoo v8 in one request."""
     if breaker is not None and breaker.is_open:
         raise YahooRateLimitError("Yahoo 429 熔断已开启，跳过本次剩余请求")
     else:
@@ -348,7 +405,7 @@ def fetch_daily_with_splits(
         "period1": str(period1),
         "period2": str(period2),
         "interval": "1d",
-        "events": "split",
+        "events": "div,split",
         "includePrePost": "false",
     }
     bucket = RATE_LIMITER if limiter is None else limiter
@@ -375,16 +432,67 @@ def fetch_daily_with_splits(
                 breaker.record_success()
             else:
                 pass
-            return [], []
+            return [], [], [], False
         else:
             response.raise_for_status()
             if breaker is not None:
                 breaker.record_success()
             else:
                 pass
-            bars, splits = parse_chart(response.json())
-            filtered = [b for b in bars if start <= b.date <= end]
-            return filtered, splits
+            bars, splits, dividends, valid_result = parse_chart_with_events(response.json())
+            filtered_bars = [b for b in bars if start <= b.date <= end]
+            filtered_divs = [d for d in dividends if start <= d.ex_date <= end]
+            return filtered_bars, splits, filtered_divs, valid_result
+
+
+def fetch_daily_with_splits(
+    http: httpx.Client,
+    symbol: str,
+    start: str,
+    end: str,
+    *,
+    limiter: YahooRateLimiter | None = None,
+    breaker: YahooCircuitBreaker | None = None,
+    sleeper: Callable[[float], None] = time.sleep,
+    backoff_seconds: tuple[float, ...] | None = None,
+) -> tuple[list[Bar], list[SplitEvent]]:
+    """Fetch split-adjusted daily bars and split events from Yahoo Finance v8 chart API."""
+    bars, splits, _, _ = fetch_daily_with_events(
+        http,
+        symbol,
+        start,
+        end,
+        limiter=limiter,
+        breaker=breaker,
+        sleeper=sleeper,
+        backoff_seconds=backoff_seconds,
+    )
+    return bars, splits
+
+
+def fetch_dividends(
+    http: httpx.Client,
+    symbol: str,
+    start: str,
+    end: str,
+    *,
+    limiter: YahooRateLimiter | None = None,
+    breaker: YahooCircuitBreaker | None = None,
+    sleeper: Callable[[float], None] = time.sleep,
+    backoff_seconds: tuple[float, ...] | None = None,
+) -> tuple[list[DividendEvent], list[Bar], bool]:
+    """Fetch split-adjusted cash dividends (and corresponding bars) from Yahoo v8 chart API."""
+    bars, _, dividends, valid_result = fetch_daily_with_events(
+        http,
+        symbol,
+        start,
+        end,
+        limiter=limiter,
+        breaker=breaker,
+        sleeper=sleeper,
+        backoff_seconds=backoff_seconds,
+    )
+    return dividends, bars, valid_result
 
 
 def fetch_daily(
