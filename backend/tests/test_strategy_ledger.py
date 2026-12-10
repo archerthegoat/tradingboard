@@ -1156,7 +1156,7 @@ def test_sealed_oos_start_pinned_and_family_derivation_parity(conn: sqlite3.Conn
         },
     )
 
-    # Snapshot rejects forged `oos_start != FINAL_OOS_START`.
+    # Snapshot rejects forged `oos_start != FINAL_OOS_START` and unsupported `protocol_version`.
     with pytest.raises(ValueError, match="sealed oos_start mismatch"):
         store.compute_strategy_lineage_snapshot(
             conn,
@@ -1167,9 +1167,31 @@ def test_sealed_oos_start_pinned_and_family_derivation_parity(conn: sqlite3.Conn
             oos_start="2015-01-01",
             is_new_first_for_hash=True,
         )
+    with pytest.raises(ValueError, match="unsupported protocol_version"):
+        store.compute_strategy_lineage_snapshot(
+            conn,
+            spec_json=SPEC_JSON_S1,
+            hypothesis_family="strategy:risk_adjusted:EQUITY_SPX",
+            protocol_version="custom-v0",
+            spec_hash=SPEC_S1.spec_hash(),
+            oos_start=verify_core.FINAL_OOS_START,
+            is_new_first_for_hash=True,
+        )
+    el_bad_proto = store.evaluate_strategy_promote_eligibility(
+        conn,
+        engine_version="strategy-v1.0",
+        protocol_version="custom-v0",
+        spec_hash=SPEC_S1.spec_hash(),
+        spec_json=SPEC_JSON_S1,
+        hypothesis_family="strategy:risk_adjusted:EQUITY_SPX",
+        data_fingerprint=FP_DEV_1,
+        as_of="2026-12-10",
+    )
+    assert el_bad_proto.eligible is False
+    assert el_bad_proto.block_code == "unsupported_protocol_version"
 
-    # Even if inserted directly, replay catches `oos_start != FINAL_OOS_START`.
-    forged = _build_strategy_trial_fields(
+    # DDL CHECK blocks `oos_start != FINAL_OOS_START` AND unpinned `protocol_version` on INSERT!
+    forged_oos = _build_strategy_trial_fields(
         conn,
         spec=SPEC_S1,
         spec_json=SPEC_JSON_S1,
@@ -1177,11 +1199,21 @@ def test_sealed_oos_start_pinned_and_family_derivation_parity(conn: sqlite3.Conn
         oos_start="2015-01-01",
         bypass_lineage_family_check=True,
     )
-    store.insert_strategy_trial(conn, fields=forged)
-    conn.commit()
-    ok, errs = store.verify_strategy_trial_chain(conn)
-    assert ok is False
-    assert any("oos_start 篡改" in e for e in errs)
+    with pytest.raises(sqlite3.IntegrityError):
+        store.insert_strategy_trial(conn, fields=forged_oos)
+    conn.rollback()
+
+    forged_proto = _build_strategy_trial_fields(
+        conn,
+        spec=SPEC_S1,
+        spec_json=SPEC_JSON_S1,
+        family="strategy:risk_adjusted:EQUITY_SPX",
+        protocol_version="custom-v0",
+        bypass_lineage_family_check=True,
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        store.insert_strategy_trial(conn, fields=forged_proto)
+    conn.rollback()
 
 
 def test_replay_catches_unverified_upstream_event_and_non_iso_scored_start(
@@ -1375,3 +1407,212 @@ def test_strategies_table_audit_and_zero_oos_g3_created_at_fallback(conn: sqlite
     assert ok_tamp is False
     assert any("definition_json 与 spec_hash 不一致" in e for e in errs_tamp)
     assert any("status=promoted 缺少匹配的已核验 promotable" in e for e in errs_tamp)
+
+
+def test_iso_week_dates_and_malformed_oos_end_rejected_across_gates_and_replay(
+    conn: sqlite3.Connection,
+):
+    """Sonnet R5 A1 + Hydrogen R5 A1/A3 regressions:
+    - ISO week dates (`2022-W01-1`, `2099-W01-1`) are rejected in snapshot, eligibility, and replay.
+    - Non-ISO `oos_end` (`9999-99-99`, `2026-W50-1`) cannot defeat G3 182-day cadence in replay.
+    - Contradictory `explore` (`verdict='pass_dev', dev_pass=0` or `p_value=None`) blocked by DDL.
+    """
+    fam = "strategy:risk_adjusted:EQUITY_SPX"
+
+    # Sonnet A1: ISO week date rejected in snapshot & eligibility (never sorts > YYYY-MM-DD).
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        store.compute_strategy_lineage_snapshot(
+            conn,
+            spec_json=SPEC_JSON_S1,
+            hypothesis_family=fam,
+            protocol_version="strategy-proto-v1.0",
+            spec_hash=SPEC_S1.spec_hash(),
+            oos_scored_start="2022-W01-1",
+            is_new_first_for_hash=True,
+        )
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        store.evaluate_strategy_promote_eligibility(
+            conn,
+            engine_version="strategy-v1.0",
+            protocol_version="strategy-proto-v1.0",
+            spec_hash=SPEC_S1.spec_hash(),
+            spec_json=SPEC_JSON_S1,
+            hypothesis_family=fam,
+            data_fingerprint=FP_DEV_1,
+            as_of="2099-W01-1",
+        )
+
+    # Hydrogen A3: contradictory explore verdicts rejected by Migration #20 CHECK constraints.
+    for bad_exp in (
+        {"verdict": "pass_dev", "dev_pass": 0, "p_value": 0.004},
+        {"verdict": "pass_dev", "dev_pass": 1, "p_value": None},
+        {"verdict": "fail_dev", "dev_pass": 1, "p_value": 0.5},
+    ):
+        bad_fields = _build_strategy_trial_fields(
+            conn,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="explore",
+            verdict=str(bad_exp["verdict"]),
+            dev_pass=bad_exp["dev_pass"],
+            p_value=bad_exp["p_value"],
+            is_first_for_hash=1,
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            store.insert_strategy_trial(conn, fields=bad_fields)
+        conn.rollback()
+
+    # Hydrogen A1: forged `oos_end='9999-99-99'` after `insufficient_oos` caught by replay!
+    store.insert_strategy_trial(
+        conn,
+        fields=_build_strategy_trial_fields(
+            conn,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="explore",
+            verdict="pass_dev",
+            dev_pass=1,
+            is_first_for_hash=1,
+        ),
+    )
+    store.insert_strategy_trial(
+        conn,
+        fields=_build_strategy_trial_fields(
+            conn,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="promote_check",
+            verdict="insufficient_oos",
+            dev_pass=1,
+            fdr_pass=1,
+            oos_pass=0,
+            fdr_m=1,
+            fdr_threshold=0.10,
+            is_first_for_hash=0,
+            oos_end="2026-06-01",
+        ),
+    )
+    forged_g3 = _build_strategy_trial_fields(
+        conn,
+        spec=SPEC_S1,
+        spec_json=SPEC_JSON_S1,
+        family=fam,
+        mode="promote_check",
+        verdict="promotable",
+        dev_pass=1,
+        fdr_pass=1,
+        oos_pass=1,
+        fdr_m=1,
+        fdr_threshold=0.99,  # Forged fdr_threshold (Nit 1/3)
+        is_first_for_hash=0,
+        oos_end="9999-99-99",  # Malformed oos_end attempting to defeat G3!
+        evidence_grade="dev_significant_oos_consistent",
+    )
+    lin_obj = json.loads(forged_g3["lineage_json"])
+    lin_obj["oos_scored_start"] = "2022-W01-1"  # Week-date bypass attempt!
+    forged_g3["lineage_json"] = verify_core.canonical_json(lin_obj)
+    rep_obj = json.loads(forged_g3["report_json"])
+    rep_obj["p_family"] = None  # Contradicts non-null p_value (Nit 2)
+    rep_obj["oos"] = {"oos_scored_start": "2022-W01-1"}
+    forged_g3["report_json"] = verify_core.canonical_json(rep_obj)
+    store.insert_strategy_trial(conn, fields=forged_g3)
+    conn.commit()
+
+    ok, errs = store.verify_strategy_trial_chain(conn)
+    assert ok is False
+    assert any("oos_end 非合法 YYYY-MM-DD" in e for e in errs)
+    assert any("违背 G3：复检日期非合法 YYYY-MM-DD" in e for e in errs)
+    assert any("fdr_threshold 与重放不一致" in e for e in errs)
+    assert any("lineage_json.oos_scored_start 非合法 ISO 日期" in e for e in errs)
+    assert any("report_json.p_family 为空但 p_value 非空" in e for e in errs)
+    assert any("report_json.oos.oos_scored_start 非合法 ISO 日期" in e for e in errs)
+
+
+def test_stale_watermark_and_missing_scored_start_on_consumed_peek_caught(
+    conn: sqlite3.Connection,
+):
+    """Sonnet R5 M1 + M2 & Hydrogen R5 N2 regressions:
+    - Stale `event_trials_watermark_id=0` hiding an already-persisted `event_trials` row fails.
+    - `fail_oos` row that consumed a peek with `lineage_json.oos_scored_start=None` fails.
+    - Mismatched `report_json.oos.oos_scored_start != lineage_json.oos_scored_start` fails.
+    """
+    _insert_event_trial_row(
+        conn,
+        spec_hash=HASH_E1,
+        family="vol_term",
+        mode="explore",
+        verdict="pass_dev",
+        dev_pass=1,
+        fdr_pass=None,
+        oos_pass=None,
+        oos_peek_count=0,
+        p_value=0.005,
+        is_first_for_hash=1,
+    )
+    conn.commit()
+
+    fam = "strategy:risk_adjusted:EQUITY_SPX"
+    # Forge an explore row claiming watermark 0 despite event_trials #1 existing 9 days earlier.
+    stale_exp = _build_strategy_trial_fields(
+        conn,
+        spec=SPEC_S1,
+        spec_json=SPEC_JSON_S1,
+        family=fam,
+        mode="explore",
+        verdict="pass_dev",
+        dev_pass=1,
+        is_first_for_hash=1,
+        bypass_lineage_family_check=True,
+    )
+    store.insert_strategy_trial(conn, fields=stale_exp)
+
+    # Forge a `fail_oos` row that consumed a peek with `oos_scored_start = None` AND a separate
+    # row where `report_json.oos.oos_scored_start` disagrees with `lineage_json`.
+    no_scored = _build_strategy_trial_fields(
+        conn,
+        spec=SPEC_S1,
+        spec_json=SPEC_JSON_S1,
+        family=fam,
+        mode="promote_check",
+        verdict="fail_oos",
+        dev_pass=1,
+        fdr_pass=1,
+        oos_pass=0,
+        fdr_m=1,
+        fdr_threshold=0.10,
+        is_first_for_hash=0,
+        oos_end="2026-12-01",
+    )
+    lin_no_s = json.loads(no_scored["lineage_json"])
+    lin_no_s["oos_scored_start"] = None
+    no_scored["lineage_json"] = verify_core.canonical_json(lin_no_s)
+    store.insert_strategy_trial(conn, fields=no_scored)
+
+    # Separate family row with mismatched `report_json.oos.oos_scored_start` vs `lineage_json`.
+    fam2 = "strategy:drawdown:QQQ"
+    exp2 = _build_strategy_trial_fields(
+        conn,
+        spec=SPEC_S2,
+        spec_json=SPEC_JSON_S2,
+        family=fam2,
+        mode="explore",
+        verdict="pass_dev",
+        dev_pass=1,
+        is_first_for_hash=1,
+    )
+    rep2 = json.loads(exp2["report_json"])
+    rep2["oos"] = {"oos_scored_start": "2024-01-02"}
+    exp2["report_json"] = verify_core.canonical_json(rep2)
+    store.insert_strategy_trial(conn, fields=exp2)
+    conn.commit()
+
+    ok, errs = store.verify_strategy_trial_chain(conn)
+    assert ok is False
+    assert any("滞后于已落库事件行" in e for e in errs)
+    assert any("消耗 OOS 窥探但缺少有效 lineage_json.oos_scored_start" in e for e in errs)
+    assert any(
+        "report_json.oos.oos_scored_start 与 lineage_json.oos_scored_start" in e for e in errs
+    )

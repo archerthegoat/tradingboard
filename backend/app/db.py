@@ -307,7 +307,9 @@ MIGRATIONS = [
         data_fingerprint TEXT NOT NULL CHECK (typeof(data_fingerprint) = 'text'),
         dev_start TEXT CHECK (dev_start IS NULL OR typeof(dev_start) = 'text'),
         dev_end TEXT CHECK (dev_end IS NULL OR typeof(dev_end) = 'text'),
-        oos_start TEXT NOT NULL CHECK (typeof(oos_start) = 'text'),
+        oos_start TEXT NOT NULL CHECK (
+            typeof(oos_start) = 'text' AND oos_start = '2022-12-01'
+        ),
         oos_end TEXT CHECK (oos_end IS NULL OR typeof(oos_end) = 'text'),
         primary_horizon INTEGER NOT NULL CHECK (
             typeof(primary_horizon) = 'integer' AND primary_horizon >= 1
@@ -501,6 +503,8 @@ MIGRATIONS = [
     WHEN NEW.status = 'promoted' AND NOT EXISTS (
         SELECT 1 FROM strategy_trials
         WHERE spec_hash = NEW.spec_hash
+          AND protocol_version = 'strategy-proto-v1.0'
+          AND oos_start = '2022-12-01'
           AND verdict = 'promotable'
           AND mode = 'promote_check'
           AND dev_pass = 1
@@ -526,6 +530,8 @@ MIGRATIONS = [
             WHEN NOT EXISTS (
                 SELECT 1 FROM strategy_trials
                 WHERE spec_hash = NEW.spec_hash
+                  AND protocol_version = 'strategy-proto-v1.0'
+                  AND oos_start = '2022-12-01'
                   AND verdict = 'promotable'
                   AND mode = 'promote_check'
                   AND dev_pass = 1
@@ -546,7 +552,8 @@ MIGRATIONS = [
             typeof(engine_version) = 'text' AND length(trim(engine_version)) > 0
         ),
         protocol_version TEXT NOT NULL CHECK (
-            typeof(protocol_version) = 'text' AND length(trim(protocol_version)) > 0
+            typeof(protocol_version) = 'text'
+            AND protocol_version IN ('strategy-proto-v1.0')
         ),
         spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
         spec_json TEXT NOT NULL CHECK (typeof(spec_json) = 'text'),
@@ -573,7 +580,9 @@ MIGRATIONS = [
         ),
         dev_start TEXT CHECK (dev_start IS NULL OR typeof(dev_start) = 'text'),
         dev_end TEXT CHECK (dev_end IS NULL OR typeof(dev_end) = 'text'),
-        oos_start TEXT NOT NULL CHECK (typeof(oos_start) = 'text'),
+        oos_start TEXT NOT NULL CHECK (
+            typeof(oos_start) = 'text' AND oos_start = '2022-12-01'
+        ),
         oos_end TEXT CHECK (oos_end IS NULL OR typeof(oos_end) = 'text'),
         n_sessions_dev INTEGER CHECK (
             n_sessions_dev IS NULL OR typeof(n_sessions_dev) = 'integer'
@@ -638,6 +647,8 @@ MIGRATIONS = [
         CHECK (
             verdict != 'promotable' OR (
                 mode IS 'promote_check'
+                AND protocol_version IS 'strategy-proto-v1.0'
+                AND oos_start IS '2022-12-01'
                 AND dev_pass IS 1
                 AND fdr_pass IS 1
                 AND oos_pass IS 1
@@ -646,6 +657,30 @@ MIGRATIONS = [
                 AND data_tier IS 'tradeable_etf'
                 AND survivorship_unverified IS 0
                 AND evidence_grade IS 'dev_significant_oos_consistent'
+            )
+        ),
+        CHECK (
+            verdict != 'pass_dev' OR (dev_pass IS 1 AND p_value IS NOT NULL)
+        ),
+        CHECK (
+            verdict != 'fail_dev' OR dev_pass IS 0
+        ),
+        CHECK (
+            verdict != 'fail_fdr' OR (
+                mode IS 'promote_check'
+                AND dev_pass IS 1
+                AND fdr_pass IS 0
+                AND oos_pass IS NULL
+                AND p_value IS NOT NULL
+            )
+        ),
+        CHECK (
+            verdict NOT IN ('fail_oos', 'insufficient_oos') OR (
+                mode IS 'promote_check'
+                AND dev_pass IS 1
+                AND fdr_pass IS 1
+                AND oos_pass IS 0
+                AND p_value IS NOT NULL
             )
         ),
         CHECK (

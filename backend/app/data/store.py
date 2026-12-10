@@ -7,7 +7,7 @@ import re
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from app.domain import events as ev
@@ -2758,7 +2758,8 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "CREATE TRIGGER trg_strategies_promote_requires_trial_insert "
         "BEFORE INSERT ON strategies "
         "WHEN NEW.status = 'promoted' AND NOT EXISTS (SELECT 1 FROM strategy_trials "
-        "WHERE spec_hash = NEW.spec_hash AND verdict = 'promotable' "
+        "WHERE spec_hash = NEW.spec_hash AND protocol_version = 'strategy-proto-v1.0' "
+        "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
         "AND evidence_grade = 'dev_significant_oos_consistent') "
@@ -2774,7 +2775,8 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "WHERE key = NEW.key AND status = 'promoted' AND id != NEW.id) "
         "THEN RAISE(ABORT, 'strategies promotion conflict: another version is promoted') "
         "WHEN NOT EXISTS (SELECT 1 FROM strategy_trials "
-        "WHERE spec_hash = NEW.spec_hash AND verdict = 'promotable' "
+        "WHERE spec_hash = NEW.spec_hash AND protocol_version = 'strategy-proto-v1.0' "
+        "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
         "AND evidence_grade = 'dev_significant_oos_consistent') "
@@ -2896,12 +2898,13 @@ def _assert_strategy_can_be_promoted(
         pass
     prom_row = conn.execute(
         "SELECT id FROM strategy_trials "
-        "WHERE spec_hash = ? AND verdict = 'promotable' AND mode = 'promote_check' "
+        "WHERE spec_hash = ? AND protocol_version = ? AND oos_start = ? "
+        "AND verdict = 'promotable' AND mode = 'promote_check' "
         "AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
         "AND evidence_grade = 'dev_significant_oos_consistent' "
         "ORDER BY id DESC LIMIT 1",
-        (spec_hash,),
+        (spec_hash, sp.STRATEGY_PROTOCOL_VERSION, verify_core.FINAL_OOS_START),
     ).fetchone()
     if prom_row is None:
         raise ValueError(
@@ -3095,15 +3098,45 @@ def list_strategy_trials(
     )
 
 
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 def _validate_iso_date(raw: str, label: str) -> date:
-    if not isinstance(raw, str) or len(raw) != 10:
+    if not isinstance(raw, str) or _ISO_DATE_RE.fullmatch(raw) is None:
         raise ValueError(f"{label} 必须为 YYYY-MM-DD 格式日期，实测 {raw!r}")
     else:
         pass
     try:
-        return date.fromisoformat(raw)
+        parsed = date.fromisoformat(raw)
     except ValueError as exc:
         raise ValueError(f"{label} 非合法 ISO 日期：{raw!r}") from exc
+    if parsed.isoformat() != raw:
+        raise ValueError(f"{label} 非规范 YYYY-MM-DD 日期：{raw!r}")
+    else:
+        pass
+    return parsed
+
+
+def _is_canonical_iso_date(raw: Any) -> bool:
+    if not isinstance(raw, str) or _ISO_DATE_RE.fullmatch(raw) is None:
+        return False
+    else:
+        pass
+    try:
+        return date.fromisoformat(raw).isoformat() == raw
+    except ValueError:
+        return False
+
+
+def _parse_iso_ts_opt(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    else:
+        pass
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def _add_weekdays(iso_date: str, n_weekdays: int) -> str:
@@ -3311,8 +3344,8 @@ def compute_fresh_tail_anchor(lineage: Mapping[str, Any]) -> tuple[str | None, b
         else:
             pass
         lpe = item.get("last_peek_oos_end")
-        if isinstance(lpe, str) and len(lpe) == 10 and (max_end is None or lpe > max_end):
-            max_end = lpe
+        if _is_canonical_iso_date(lpe) and (max_end is None or str(lpe) > max_end):
+            max_end = str(lpe)
         else:
             pass
     return max_end, any_null
@@ -3426,10 +3459,14 @@ def compute_strategy_lineage_snapshot(
     `spec_json` + immutable `event_trials <= watermark` (never trusting caller-supplied refs).
     """
     _validate_iso_date(oos_start, "oos_start")
-    if (
-        protocol_version == sp.STRATEGY_PROTOCOL_VERSION
-        and oos_start != verify_core.FINAL_OOS_START
-    ):
+    if protocol_version != sp.STRATEGY_PROTOCOL_VERSION:
+        raise ValueError(
+            f"unsupported protocol_version: expected {sp.STRATEGY_PROTOCOL_VERSION!r}, "
+            f"got {protocol_version!r}"
+        )
+    else:
+        pass
+    if oos_start != verify_core.FINAL_OOS_START:
         raise ValueError(
             f"sealed oos_start mismatch for {protocol_version}: "
             f"expected {verify_core.FINAL_OOS_START}, got {oos_start}"
@@ -3660,6 +3697,21 @@ def evaluate_strategy_promote_eligibility(
     """
     _validate_iso_date(as_of, "as_of")
 
+    if protocol_version != sp.STRATEGY_PROTOCOL_VERSION:
+        return StrategyPromoteEligibility(
+            eligible=False,
+            block_code="unsupported_protocol_version",
+            block_reason=(
+                f"不支持的策略验证协议版本：{protocol_version}（仅限 "
+                f"{sp.STRATEGY_PROTOCOL_VERSION}）"
+            ),
+            recheck_after=None,
+            lineage_peeks_before=0,
+            latest_explore_trial_id=None,
+        )
+    else:
+        pass
+
     if data_tier != "tradeable_etf":
         return StrategyPromoteEligibility(
             eligible=False,
@@ -3819,16 +3871,25 @@ def evaluate_strategy_promote_eligibility(
     lineage_peeks_before = strat_fam_peeks + ev_peeks
 
     # G1: Latest explore row for (engine_version, protocol_version, spec_hash) must be pass_dev
-    # with matching data_fingerprint.
+    # with dev_pass = 1, valid p_value, and matching data_fingerprint.
     latest_exp = conn.execute(
-        "SELECT id, verdict, data_fingerprint FROM strategy_trials "
+        "SELECT id, verdict, dev_pass, p_value, data_fingerprint FROM strategy_trials "
         "WHERE engine_version = ? AND protocol_version = ? AND spec_hash = ? "
         "AND mode = 'explore' ORDER BY id DESC LIMIT 1",
         (engine_version, protocol_version, spec_hash),
     ).fetchone()
+    exp_p = latest_exp["p_value"] if latest_exp is not None else None
+    exp_p_ok = (
+        isinstance(exp_p, (int, float))
+        and not isinstance(exp_p, bool)
+        and math.isfinite(float(exp_p))
+        and 0.0 <= float(exp_p) <= 1.0
+    )
     if (
         latest_exp is None
         or str(latest_exp["verdict"]) != "pass_dev"
+        or latest_exp["dev_pass"] != 1
+        or not exp_p_ok
         or str(latest_exp["data_fingerprint"]) != data_fingerprint
     ):
         return StrategyPromoteEligibility(
@@ -3886,8 +3947,8 @@ def evaluate_strategy_promote_eligibility(
     if insuff_rows:
         raw_anchor_end = insuff_rows[0]["oos_end"]
         anchor_end = (
-            raw_anchor_end
-            if isinstance(raw_anchor_end, str) and len(raw_anchor_end) == 10
+            str(raw_anchor_end)
+            if raw_anchor_end is not None
             else str(insuff_rows[0]["created_at"])[:10]
         )
         try:
@@ -3988,12 +4049,15 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
     # Pre-load `event_trials` once for O(E + S) replay instead of per-row SQLite scans.
     ev_all_rows = list(
         conn.execute(
-            "SELECT id, row_hash, events_version, spec_hash, hypothesis_family, "
+            "SELECT id, created_at, row_hash, events_version, spec_hash, hypothesis_family, "
             "event_id, mode, p_value, dev_pass, fdr_pass, is_first_for_hash, oos_end "
             "FROM event_trials ORDER BY id ASC"
         )
     )
     ev_hash_by_id: dict[int, str] = {int(r["id"]): str(r["row_hash"]) for r in ev_all_rows}
+    ev_ts_by_id: list[tuple[int, datetime | None]] = [
+        (int(r["id"]), _parse_iso_ts_opt(r["created_at"])) for r in ev_all_rows
+    ]
     strategy_rows = list(
         conn.execute(
             "SELECT id, key, version, spec_hash, status, definition_json "
@@ -4010,7 +4074,7 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
     registered_fdr_by_proto: dict[str, list[verify_core.FdrTrialInput]] = {}
     strat_family_peeks: dict[str, int] = {}
     promoted_by_family_proto: dict[tuple[str, str], str] = {}
-    latest_explore_by_spec: dict[tuple[str, str, str], tuple[str, str]] = {}
+    latest_explore_by_spec: dict[tuple[str, str, str], tuple[str, Any, bool, str]] = {}
     terminal_by_key: dict[tuple[str, str, str, str], str] = {}
     insuff_by_key: dict[tuple[str, str, str, str], tuple[str, int]] = {}
     prev_watermark = 0
@@ -4155,6 +4219,21 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                     )
                 else:
                     pass
+                row_dt = _parse_iso_ts_opt(row["created_at"])
+                if row_dt is not None:
+                    for ev_id, ev_dt in ev_ts_by_id:
+                        if ev_id <= wm_int or ev_dt is None:
+                            continue
+                        elif (ev_dt.tzinfo is None) == (row_dt.tzinfo is None) and ev_dt <= row_dt:
+                            errors.append(
+                                f"strategy_trial #{row_id} event_trials_watermark_id={wm_int} "
+                                f"滞后于已落库事件行 #{ev_id}"
+                            )
+                            break
+                        else:
+                            pass
+                else:
+                    pass
 
             # Authoritatively parse `spec_json` and verify `spec_hash`, `objective_enum`,
             # `refs`, `hypothesis_family`, and `embargo_sessions`.
@@ -4263,23 +4342,42 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
 
             # Fresh-Tail lower-bound & sealed OOS boundary replay verification
             max_peek_end, _ = compute_fresh_tail_anchor({"event_families": ev_fams_recomputed})
+            if proto_ver != sp.STRATEGY_PROTOCOL_VERSION:
+                errors.append(
+                    f"strategy_trial #{row_id} protocol_version 不受支持"
+                    f"（期望 {sp.STRATEGY_PROTOCOL_VERSION}，实测 {proto_ver}）"
+                )
+            else:
+                pass
             row_oos_start = str(row["oos_start"])
             _validate_iso_date(row_oos_start, "oos_start")
-            if (
-                proto_ver == sp.STRATEGY_PROTOCOL_VERSION
-                and row_oos_start != verify_core.FINAL_OOS_START
-            ):
+            if row_oos_start != verify_core.FINAL_OOS_START:
                 errors.append(
                     f"strategy_trial #{row_id} oos_start 篡改"
                     f"（期望 {verify_core.FINAL_OOS_START}，实测 {row_oos_start}）"
                 )
             else:
                 pass
+            for opt_date_col in ("dev_start", "dev_end", "oos_end"):
+                opt_val = row[opt_date_col]
+                if opt_val is not None:
+                    if not _is_canonical_iso_date(opt_val):
+                        errors.append(
+                            f"strategy_trial #{row_id} {opt_date_col} 非合法 YYYY-MM-DD 日期："
+                            f"{opt_val!r}"
+                        )
+                    else:
+                        pass
+                else:
+                    pass
             min_fresh_start = (
                 max(row_oos_start, _add_weekdays(max_peek_end, exp_emb + 1))
                 if max_peek_end is not None
                 else row_oos_start
             )
+            dev_pass_raw = row["dev_pass"]
+            fdr_pass_raw = row["fdr_pass"]
+            oos_pass_raw = row["oos_pass"]
             lin_oos_scored = lin_obj.get("oos_scored_start")
             if lin_oos_scored is not None:
                 if not isinstance(lin_oos_scored, str):
@@ -4302,16 +4400,41 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                             )
                         else:
                             pass
-            elif mode == "promote_check" and row["oos_pass"] == 1:
+            elif mode == "promote_check" and (
+                (dev_pass_raw == 1 and fdr_pass_raw == 1) or oos_pass_raw == 1
+            ):
                 errors.append(
-                    f"strategy_trial #{row_id} oos_pass=1 缺少有效 lineage_json.oos_scored_start"
+                    f"strategy_trial #{row_id} 消耗 OOS 窥探但缺少有效 "
+                    "lineage_json.oos_scored_start"
                 )
             else:
                 pass
 
-            dev_pass_raw = row["dev_pass"]
-            fdr_pass_raw = row["fdr_pass"]
-            oos_pass_raw = row["oos_pass"]
+            # Verdict <-> flag consistency audit (mirrors DDL CHECKs in defense-in-depth)
+            if verdict == "pass_dev" and (dev_pass_raw != 1 or not p_valid):
+                errors.append(
+                    f"strategy_trial #{row_id} verdict=pass_dev 要求 dev_pass=1 且存在有效 p_value"
+                )
+            elif verdict == "fail_dev" and dev_pass_raw != 0:
+                errors.append(f"strategy_trial #{row_id} verdict=fail_dev 要求 dev_pass=0")
+            elif verdict == "fail_fdr" and (
+                mode != "promote_check"
+                or dev_pass_raw != 1
+                or fdr_pass_raw != 0
+                or oos_pass_raw is not None
+                or not p_valid
+            ):
+                errors.append(f"strategy_trial #{row_id} verdict=fail_fdr 与阶段标记矛盾")
+            elif verdict in ("fail_oos", "insufficient_oos") and (
+                mode != "promote_check"
+                or dev_pass_raw != 1
+                or fdr_pass_raw != 1
+                or oos_pass_raw != 0
+                or not p_valid
+            ):
+                errors.append(f"strategy_trial #{row_id} verdict={verdict} 与阶段标记矛盾")
+            else:
+                pass
             raw_peeks = row["oos_peek_count"]
             if not isinstance(raw_peeks, int) or isinstance(raw_peeks, bool) or raw_peeks < 0:
                 errors.append(f"strategy_trial #{row_id} oos_peek_count 异常：{raw_peeks}")
@@ -4345,10 +4468,10 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
             spec_key = (eng_ver, proto_ver, sh)
             gate_key = (eng_ver, proto_ver, sh, data_fp)
             if mode == "explore":
-                latest_explore_by_spec[spec_key] = (verdict, data_fp)
+                latest_explore_by_spec[spec_key] = (verdict, dev_pass_raw, p_valid, data_fp)
             elif mode == "promote_check":
                 prev_exp = latest_explore_by_spec.get(spec_key)
-                if prev_exp != ("pass_dev", data_fp):
+                if prev_exp != ("pass_dev", 1, True, data_fp):
                     errors.append(
                         f"strategy_trial #{row_id} 违背 G1：缺少前置匹配的 explore pass_dev 行"
                     )
@@ -4367,18 +4490,27 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                     req_recheck = verify_core.compute_insufficient_oos_recheck_after(
                         anchor_d, prior_cnt
                     )
+                    raw_cur_check = row["oos_end"]
                     cur_check_d = (
-                        str(row["oos_end"])
-                        if isinstance(row["oos_end"], str) and len(row["oos_end"]) == 10
+                        str(raw_cur_check)
+                        if raw_cur_check is not None
                         else str(row["created_at"])[:10]
                     )
-                    if cur_check_d < req_recheck:
+                    try:
+                        _validate_iso_date(cur_check_d, "g3_check_date")
+                    except ValueError:
                         errors.append(
-                            f"strategy_trial #{row_id} 违背 G3：未达 182 日复检期"
-                            f"（{cur_check_d} < {req_recheck}）"
+                            f"strategy_trial #{row_id} 违背 G3：复检日期非合法 YYYY-MM-DD"
+                            f"（{cur_check_d!r}）"
                         )
                     else:
-                        pass
+                        if cur_check_d < req_recheck:
+                            errors.append(
+                                f"strategy_trial #{row_id} 违背 G3：未达 182 日复检期"
+                                f"（{cur_check_d} < {req_recheck}）"
+                            )
+                        else:
+                            pass
                 else:
                     pass
             else:
@@ -4433,6 +4565,20 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                             )
                         else:
                             pass
+                        raw_fdr_thr = row["fdr_threshold"]
+                        if (
+                            not isinstance(raw_fdr_thr, (int, float))
+                            or isinstance(raw_fdr_thr, bool)
+                            or not math.isfinite(float(raw_fdr_thr))
+                            or abs(float(raw_fdr_thr) - spec_fdr.within_family_threshold) > 1e-10
+                        ):
+                            errors.append(
+                                f"strategy_trial #{row_id} fdr_threshold 与重放不一致"
+                                f"（期望 {spec_fdr.within_family_threshold:.6g}，"
+                                f"实测 {raw_fdr_thr}）"
+                            )
+                        else:
+                            pass
                         exp_fdr_pass = 1 if spec_fdr.passed else 0
                         if fdr_pass_raw != exp_fdr_pass:
                             errors.append(
@@ -4482,8 +4628,8 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 elif verdict == "insufficient_oos":
                     raw_cur_anchor = row["oos_end"]
                     cur_anchor = (
-                        raw_cur_anchor
-                        if isinstance(raw_cur_anchor, str) and len(raw_cur_anchor) == 10
+                        str(raw_cur_anchor)
+                        if raw_cur_anchor is not None
                         else str(row["created_at"])[:10]
                     )
                     try:
@@ -4504,6 +4650,8 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
             if verdict == "promotable":
                 if (
                     mode != "promote_check"
+                    or proto_ver != sp.STRATEGY_PROTOCOL_VERSION
+                    or row_oos_start != verify_core.FINAL_OOS_START
                     or dev_pass_raw != 1
                     or fdr_pass_raw != 1
                     or oos_pass_raw != 1
@@ -4586,14 +4734,25 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                             pass
                     else:
                         pass
-                if "p_family" in rep_obj and rep_obj.get("p_family") is not None:
-                    rep_p = normalize_trial_p_value(float(rep_obj["p_family"]))
-                    if p_val is None or abs(rep_p - p_val) > 1e-10:
-                        errors.append(
-                            f"strategy_trial #{row_id} report_json.p_family 与 p_value 不一致"
-                        )
+                if "p_family" in rep_obj:
+                    rep_p_raw = rep_obj.get("p_family")
+                    if rep_p_raw is None:
+                        if p_val is not None:
+                            errors.append(
+                                f"strategy_trial #{row_id} report_json.p_family 为空但 p_value 非空"
+                            )
+                        else:
+                            pass
+                    elif isinstance(rep_p_raw, (int, float)) and not isinstance(rep_p_raw, bool):
+                        rep_p = normalize_trial_p_value(float(rep_p_raw))
+                        if p_val is None or abs(rep_p - p_val) > 1e-10:
+                            errors.append(
+                                f"strategy_trial #{row_id} report_json.p_family 与 p_value 不一致"
+                            )
+                        else:
+                            pass
                     else:
-                        pass
+                        errors.append(f"strategy_trial #{row_id} report_json.p_family 类型异常")
                 else:
                     pass
                 rep_oos = rep_obj.get("oos")
@@ -4619,6 +4778,17 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                                         f"strategy_trial #{row_id} "
                                         "report_json.oos.oos_scored_start "
                                         f"违背 Fresh-Tail 下界（{rep_scored} < {min_fresh_start}）"
+                                    )
+                                elif (
+                                    isinstance(lin_oos_scored, str)
+                                    and _is_canonical_iso_date(lin_oos_scored)
+                                    and rep_scored != lin_oos_scored
+                                ):
+                                    errors.append(
+                                        f"strategy_trial #{row_id} "
+                                        "report_json.oos.oos_scored_start 与 "
+                                        "lineage_json.oos_scored_start 不一致"
+                                        f"（{rep_scored} != {lin_oos_scored}）"
                                     )
                                 else:
                                     pass
