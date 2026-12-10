@@ -331,6 +331,14 @@ def _reject_non_finite_constant(token: str) -> Any:
     raise StrategySpecError(f"non_finite_json_constant: {token!r}")
 
 
+def _parse_finite_float(token: str) -> float:
+    val = float(token)
+    if not math.isfinite(val):
+        raise StrategySpecError(f"non_finite_json_float: {token!r}")
+    else:
+        return val
+
+
 def _check_allowed_keys(raw: Mapping[str, Any], allowed: frozenset[str], ctx: str) -> None:
     if not isinstance(raw, Mapping):
         raise StrategySpecError(f"{ctx}: expected JSON object")
@@ -1406,6 +1414,7 @@ def parse_strategy_spec_json(raw: str | bytes) -> StrategySpec:
             text,
             object_pairs_hook=_reject_duplicate_keys,
             parse_constant=_reject_non_finite_constant,
+            parse_float=_parse_finite_float,
         )
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise StrategySpecError(f"invalid_json: {exc}") from exc

@@ -204,6 +204,10 @@ def test_json_boundary_traps_duplicate_keys_nan_inf_and_size_cap():
     with pytest.raises(sp.StrategySpecError, match="non_finite_json_constant"):
         sp.parse_strategy_spec_json(raw_inf)
 
+    raw_overflow = json.dumps(_base_spec_dict()).replace("1.0", "1e309", 1)
+    with pytest.raises(sp.StrategySpecError, match="non_finite_json_float"):
+        sp.parse_strategy_spec_json(raw_overflow)
+
     big_payload = " " * (sp.MAX_SPEC_BYTES + 1)
     with pytest.raises(sp.StrategySpecError, match="spec_too_large"):
         sp.parse_strategy_spec_json(big_payload)
