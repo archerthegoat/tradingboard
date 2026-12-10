@@ -92,6 +92,40 @@ class DailyLegAccounting:
 
 
 @dataclass(frozen=True)
+class PortfolioState:
+    """Immutable running portfolio accounting state carried between sessions."""
+
+    close_weights: Mapping[str, float]
+    equity_a: float
+    equity_b: float
+    total_turnover: float
+    total_cost_commission: float
+    total_cost_spread: float
+    total_cost_slippage: float
+
+
+@dataclass(frozen=True)
+class SessionAccountingContext:
+    """Validated per-run market/dividend/fixing inputs shared by `advance_session`."""
+
+    dates: tuple[str, ...]
+    symbols: tuple[str, ...]
+    sym_set: frozenset[str]
+    bars_by_symbol: Mapping[str, Mapping[str, Bar]]
+    dividends_by_symbol: Mapping[str, Mapping[str, float]]
+    fill_convention: FillConvention
+    cash_yield: CashYieldMode
+    return_basis: ReturnBasis
+    costs: CostAssumptions
+    fix_dates: tuple[str, ...]
+    fix_rates: tuple[float, ...]
+    max_stale_calendar_days: int
+    comm_rate: float
+    half_spread_rate: float
+    slip_rate: float
+
+
+@dataclass(frozen=True)
 class PortfolioReturnSeries:
     """Complete deterministic Stage A vs Stage B daily accounting series."""
 
@@ -303,11 +337,10 @@ def _validate_target_weights(
     return cleaned
 
 
-def simulate_portfolio_returns(
+def prepare_accounting_context(
     dates: Sequence[str],
     bars_by_symbol: Mapping[str, Mapping[str, Bar]],
     dividends_by_symbol: Mapping[str, Mapping[str, float]],
-    target_weights: Sequence[Mapping[str, float]],
     *,
     fill_convention: FillConvention,
     cash_yield: CashYieldMode,
@@ -316,23 +349,9 @@ def simulate_portfolio_returns(
     coverage_by_symbol: Mapping[str, DividendCoverageWindow | None] | None = None,
     symbols: Sequence[str] | None = None,
     max_stale_calendar_days: int = MAX_US3M_FIXING_STALE_CALENDAR_DAYS,
-) -> PortfolioReturnSeries:
-    """Compute Stage A (frictionless) and Stage B (arithmetic friction) returns on identical `w_t`.
-
-    Accounting conventions (docs/modules/strategies.md §3.2):
-    - Day 0 starts at close of `dates[0]` with equity = 1.0 and 100% cash (`w_close = 0`).
-      `target_weights[t]` is decided at close of `dates[t]` and executed on `dates[t + 1]`.
-    - `next_open`: requires `has_real_open` on every bar in `dates` (zero per-date fallback).
-      Overnight leg `t` uses close-drifted holdings `w_{t-1}^{close}` from end of session `t-1`,
-      drifts overnight to `w_{t-1}^{drift}`, rebalances at open `t` to `w_t = target_weights[t-1]`
-      incurring `turnover_t = sum_i |w_t[i] - w_{t-1}^{drift}[i]|`, then earns intraday returns
-      at `w_t` and closes at `w_t^{close}`.
-    - `next_close`: full 1-session lag; close-to-close leg `t` uses `w_{t-1}^{close}` (held from
-      close `t-1`), drifts to `w_{t-1}^{drift}`, and rebalances at close `t` to
-      `w_t = target_weights[t-1]`.
-    - Stage B deducts commission, half-spread, and slippage arithmetically each session so the
-      Reality Gap waterfall is exact and order-independent.
-    """
+    required_return_basis: ReturnBasis | None = None,
+) -> SessionAccountingContext:
+    """Validate all market/dividend/US3M inputs once and build a reusable step context."""
     if fill_convention not in {"next_open", "next_close"}:
         raise ValueError(f"unsupported fill_convention: {fill_convention!r}")
     else:
@@ -343,12 +362,6 @@ def simulate_portfolio_returns(
         pass
     if not dates:
         raise ValueError("dates must be non-empty")
-    else:
-        pass
-    if len(target_weights) != len(dates):
-        raise ValueError(
-            f"target_weights length ({len(target_weights)}) != dates length ({len(dates)})"
-        )
     else:
         pass
     for idx in range(1, len(dates)):
@@ -368,24 +381,42 @@ def simulate_portfolio_returns(
     else:
         pass
 
-    return_basis = verify_total_return_coverage(
+    inferred_basis = verify_total_return_coverage(
         dates[0],
         dates[-1],
         coverage_by_symbol or {},
         ordered_syms,
         cash_yield=cash_yield,
     )
+    if required_return_basis is not None:
+        if required_return_basis not in {"total_return", "price_return_only"}:
+            raise ValueError(f"unsupported return_basis: {required_return_basis!r}")
+        else:
+            pass
+        if required_return_basis == "total_return" and inferred_basis != "total_return":
+            raise ValueError(
+                f"total_return_coverage_missing: declared total_return but dividend coverage "
+                f"does not span [{dates[0]}, {dates[-1]}]"
+            )
+        else:
+            pass
+        return_basis: ReturnBasis = required_return_basis
+    else:
+        return_basis = inferred_basis
 
     if cash_yield == "US3M":
         if us3m_fixings is None:
             raise ValueError("us3m_fixing_stale_or_missing: us3m_fixings required for US3M mode")
         else:
             pass
-        fix_dates, fix_rates = _prepare_fixings(us3m_fixings)
+        fix_dates_list, fix_rates_list = _prepare_fixings(us3m_fixings)
+        fix_dates = tuple(fix_dates_list)
+        fix_rates = tuple(fix_rates_list)
     else:
-        fix_dates, fix_rates = [], []
+        fix_dates = ()
+        fix_rates = ()
 
-    # Validate complete bar & dividend availability across the evaluated window (no forward fill).
+    date_set = frozenset(dates)
     for sym in ordered_syms:
         sym_bars = bars_by_symbol.get(sym)
         if sym_bars is None:
@@ -409,7 +440,6 @@ def simulate_portfolio_returns(
         else:
             pass
         sym_divs = dividends_by_symbol.get(sym, {})
-        date_set = frozenset(dates)
         for ex_d, raw_div in sym_divs.items():
             div_val = float(raw_div)
             if not math.isfinite(div_val) or div_val < 0.0:
@@ -429,166 +459,247 @@ def simulate_portfolio_returns(
             else:
                 pass
 
-    validated_targets = [
-        _validate_target_weights(target_weights[i], sym_set, ordered_syms, dates[i])
-        for i in range(len(dates))
-    ]
-
-    w_close: dict[str, float] = {sym: 0.0 for sym in ordered_syms}
-    equity_a = 1.0
-    equity_b = 1.0
-    total_turnover = 0.0
-    total_comm = 0.0
-    total_spread = 0.0
-    total_slip = 0.0
-
-    day_records: list[DailyLegAccounting] = [
-        DailyLegAccounting(
-            date=dates[0],
-            r_stage_a=0.0,
-            r_stage_b=0.0,
-            turnover=0.0,
-            cost_commission=0.0,
-            cost_spread=0.0,
-            cost_slippage=0.0,
-            cash_accrual=0.0,
-            equity_a=1.0,
-            equity_b=1.0,
-            close_weights=dict(w_close),
-            drifted_rebalance_weights=dict(w_close),
-        )
-    ]
-
-    comm_rate = costs.commission_bps / 10_000.0
-    half_spread_rate = (0.5 * costs.spread_bps) / 10_000.0
-    slip_rate = costs.slippage_bps / 10_000.0
-
-    for t in range(1, len(dates)):
-        prev_d = dates[t - 1]
-        cur_d = dates[t]
-        c_on = (
-            _accrue_from_indexed_fixings(
-                prev_d, cur_d, fix_dates, fix_rates, max_stale_calendar_days
-            )
-            if cash_yield == "US3M"
-            else 0.0
-        )
-        w_target = validated_targets[t - 1]
-        cash_prev = max(0.0, 1.0 - sum(w_close.values()))
-
-        if fill_convention == "next_open":
-            r_on_by_sym: dict[str, float] = {}
-            risky_on = 0.0
-            for sym in ordered_syms:
-                prev_bar = bars_by_symbol[sym][prev_d]
-                cur_bar = bars_by_symbol[sym][cur_d]
-                div_t = (
-                    float(dividends_by_symbol.get(sym, {}).get(cur_d, 0.0))
-                    if return_basis == "total_return"
-                    else 0.0
-                )
-                r_on = (cur_bar.open + div_t) / prev_bar.close - 1.0
-                r_on_by_sym[sym] = r_on
-                risky_on += w_close[sym] * r_on
-            g_on = 1.0 + risky_on + cash_prev * c_on
-            if not math.isfinite(g_on) or g_on <= 0.0:
-                raise ValueError(f"non-positive overnight gross factor on {cur_d}: {g_on!r}")
-            else:
-                pass
-            w_drift = {
-                sym: (w_close[sym] * (1.0 + r_on_by_sym[sym])) / g_on for sym in ordered_syms
-            }
-            turnover = sum(abs(w_target[sym] - w_drift[sym]) for sym in ordered_syms)
-
-            r_id_by_sym: dict[str, float] = {}
-            risky_id = 0.0
-            for sym in ordered_syms:
-                cur_bar = bars_by_symbol[sym][cur_d]
-                r_id = cur_bar.close / cur_bar.open - 1.0
-                r_id_by_sym[sym] = r_id
-                risky_id += w_target[sym] * r_id
-            g_id = 1.0 + risky_id
-            if not math.isfinite(g_id) or g_id <= 0.0:
-                raise ValueError(f"non-positive intraday gross factor on {cur_d}: {g_id!r}")
-            else:
-                pass
-            w_close_next = {
-                sym: (w_target[sym] * (1.0 + r_id_by_sym[sym])) / g_id for sym in ordered_syms
-            }
-            r_a = g_on * g_id - 1.0
-        else:
-            r_cc_by_sym: dict[str, float] = {}
-            risky_cc = 0.0
-            for sym in ordered_syms:
-                prev_bar = bars_by_symbol[sym][prev_d]
-                cur_bar = bars_by_symbol[sym][cur_d]
-                div_t = (
-                    float(dividends_by_symbol.get(sym, {}).get(cur_d, 0.0))
-                    if return_basis == "total_return"
-                    else 0.0
-                )
-                r_cc = (cur_bar.close + div_t) / prev_bar.close - 1.0
-                r_cc_by_sym[sym] = r_cc
-                risky_cc += w_close[sym] * r_cc
-            g_cc = 1.0 + risky_cc + cash_prev * c_on
-            if not math.isfinite(g_cc) or g_cc <= 0.0:
-                raise ValueError(f"non-positive close-to-close gross factor on {cur_d}: {g_cc!r}")
-            else:
-                pass
-            w_drift = {
-                sym: (w_close[sym] * (1.0 + r_cc_by_sym[sym])) / g_cc for sym in ordered_syms
-            }
-            turnover = sum(abs(w_target[sym] - w_drift[sym]) for sym in ordered_syms)
-            w_close_next = dict(w_target)
-            r_a = g_cc - 1.0
-
-        cost_comm = turnover * comm_rate
-        cost_spread = turnover * half_spread_rate
-        cost_slip = turnover * slip_rate
-        r_b = r_a - (cost_comm + cost_spread + cost_slip)
-        if not math.isfinite(r_b) or 1.0 + r_b <= 0.0:
-            raise ValueError(f"non-positive Stage B gross factor on {cur_d}: {1.0 + r_b!r}")
-        else:
-            pass
-
-        equity_a *= 1.0 + r_a
-        equity_b *= 1.0 + r_b
-        total_turnover += turnover
-        total_comm += cost_comm
-        total_spread += cost_spread
-        total_slip += cost_slip
-        w_close = w_close_next
-
-        day_records.append(
-            DailyLegAccounting(
-                date=cur_d,
-                r_stage_a=r_a,
-                r_stage_b=r_b,
-                turnover=turnover,
-                cost_commission=cost_comm,
-                cost_spread=cost_spread,
-                cost_slippage=cost_slip,
-                cash_accrual=c_on,
-                equity_a=equity_a,
-                equity_b=equity_b,
-                close_weights=dict(w_close),
-                drifted_rebalance_weights=dict(w_drift),
-            )
-        )
-
-    return PortfolioReturnSeries(
+    return SessionAccountingContext(
         dates=tuple(dates),
         symbols=ordered_syms,
+        sym_set=sym_set,
+        bars_by_symbol=bars_by_symbol,
+        dividends_by_symbol=dividends_by_symbol,
         fill_convention=fill_convention,
         cash_yield=cash_yield,
         return_basis=return_basis,
+        costs=costs,
+        fix_dates=fix_dates,
+        fix_rates=fix_rates,
+        max_stale_calendar_days=max_stale_calendar_days,
+        comm_rate=costs.commission_bps / 10_000.0,
+        half_spread_rate=(0.5 * costs.spread_bps) / 10_000.0,
+        slip_rate=costs.slippage_bps / 10_000.0,
+    )
+
+
+def init_portfolio_state(
+    ctx: SessionAccountingContext,
+) -> tuple[PortfolioState, DailyLegAccounting]:
+    """Initialize Day-0 all-cash accounting state (`equity = 1.0`, `close_weights = 0`)."""
+    zero_weights = {sym: 0.0 for sym in ctx.symbols}
+    state = PortfolioState(
+        close_weights=dict(zero_weights),
+        equity_a=1.0,
+        equity_b=1.0,
+        total_turnover=0.0,
+        total_cost_commission=0.0,
+        total_cost_spread=0.0,
+        total_cost_slippage=0.0,
+    )
+    day0 = DailyLegAccounting(
+        date=ctx.dates[0],
+        r_stage_a=0.0,
+        r_stage_b=0.0,
+        turnover=0.0,
+        cost_commission=0.0,
+        cost_spread=0.0,
+        cost_slippage=0.0,
+        cash_accrual=0.0,
+        equity_a=1.0,
+        equity_b=1.0,
+        close_weights=dict(zero_weights),
+        drifted_rebalance_weights=dict(zero_weights),
+    )
+    return state, day0
+
+
+def advance_session(
+    state: PortfolioState,
+    prev_d: str,
+    cur_d: str,
+    target_weights: Mapping[str, float],
+    ctx: SessionAccountingContext,
+) -> tuple[PortfolioState, DailyLegAccounting]:
+    """Advance portfolio accounting across one session `prev_d -> cur_d` using `target_weights`.
+
+    Single source of truth shared by `simulate_portfolio_returns` and `strategy_engine`:
+    Stage B deducts arithmetic friction against prior-close equity so Stage B returns remain
+    strictly linear in any scalar cost multiplier `m`.
+    """
+    w_target = _validate_target_weights(target_weights, ctx.sym_set, ctx.symbols, prev_d)
+    w_close = state.close_weights
+    c_on = (
+        _accrue_from_indexed_fixings(
+            prev_d, cur_d, ctx.fix_dates, ctx.fix_rates, ctx.max_stale_calendar_days
+        )
+        if ctx.cash_yield == "US3M"
+        else 0.0
+    )
+    cash_prev = max(0.0, 1.0 - sum(w_close.values()))
+
+    if ctx.fill_convention == "next_open":
+        r_on_by_sym: dict[str, float] = {}
+        risky_on = 0.0
+        for sym in ctx.symbols:
+            prev_bar = ctx.bars_by_symbol[sym][prev_d]
+            cur_bar = ctx.bars_by_symbol[sym][cur_d]
+            div_t = (
+                float(ctx.dividends_by_symbol.get(sym, {}).get(cur_d, 0.0))
+                if ctx.return_basis == "total_return"
+                else 0.0
+            )
+            r_on = (cur_bar.open + div_t) / prev_bar.close - 1.0
+            r_on_by_sym[sym] = r_on
+            risky_on += w_close[sym] * r_on
+        g_on = 1.0 + risky_on + cash_prev * c_on
+        if not math.isfinite(g_on) or g_on <= 0.0:
+            raise ValueError(f"non-positive overnight gross factor on {cur_d}: {g_on!r}")
+        else:
+            pass
+        w_drift = {sym: (w_close[sym] * (1.0 + r_on_by_sym[sym])) / g_on for sym in ctx.symbols}
+        turnover = sum(abs(w_target[sym] - w_drift[sym]) for sym in ctx.symbols)
+
+        r_id_by_sym: dict[str, float] = {}
+        risky_id = 0.0
+        for sym in ctx.symbols:
+            cur_bar = ctx.bars_by_symbol[sym][cur_d]
+            r_id = cur_bar.close / cur_bar.open - 1.0
+            r_id_by_sym[sym] = r_id
+            risky_id += w_target[sym] * r_id
+        g_id = 1.0 + risky_id
+        if not math.isfinite(g_id) or g_id <= 0.0:
+            raise ValueError(f"non-positive intraday gross factor on {cur_d}: {g_id!r}")
+        else:
+            pass
+        w_close_next = {
+            sym: (w_target[sym] * (1.0 + r_id_by_sym[sym])) / g_id for sym in ctx.symbols
+        }
+        r_a = g_on * g_id - 1.0
+    else:
+        r_cc_by_sym: dict[str, float] = {}
+        risky_cc = 0.0
+        for sym in ctx.symbols:
+            prev_bar = ctx.bars_by_symbol[sym][prev_d]
+            cur_bar = ctx.bars_by_symbol[sym][cur_d]
+            div_t = (
+                float(ctx.dividends_by_symbol.get(sym, {}).get(cur_d, 0.0))
+                if ctx.return_basis == "total_return"
+                else 0.0
+            )
+            r_cc = (cur_bar.close + div_t) / prev_bar.close - 1.0
+            r_cc_by_sym[sym] = r_cc
+            risky_cc += w_close[sym] * r_cc
+        g_cc = 1.0 + risky_cc + cash_prev * c_on
+        if not math.isfinite(g_cc) or g_cc <= 0.0:
+            raise ValueError(f"non-positive close-to-close gross factor on {cur_d}: {g_cc!r}")
+        else:
+            pass
+        w_drift = {sym: (w_close[sym] * (1.0 + r_cc_by_sym[sym])) / g_cc for sym in ctx.symbols}
+        turnover = sum(abs(w_target[sym] - w_drift[sym]) for sym in ctx.symbols)
+        w_close_next = dict(w_target)
+        r_a = g_cc - 1.0
+
+    cost_comm = turnover * ctx.comm_rate
+    cost_spread = turnover * ctx.half_spread_rate
+    cost_slip = turnover * ctx.slip_rate
+    r_b = r_a - (cost_comm + cost_spread + cost_slip)
+    if not math.isfinite(r_b) or 1.0 + r_b <= 0.0:
+        raise ValueError(f"non-positive Stage B gross factor on {cur_d}: {1.0 + r_b!r}")
+    else:
+        pass
+
+    next_equity_a = state.equity_a * (1.0 + r_a)
+    next_equity_b = state.equity_b * (1.0 + r_b)
+    next_state = PortfolioState(
+        close_weights=dict(w_close_next),
+        equity_a=next_equity_a,
+        equity_b=next_equity_b,
+        total_turnover=state.total_turnover + turnover,
+        total_cost_commission=state.total_cost_commission + cost_comm,
+        total_cost_spread=state.total_cost_spread + cost_spread,
+        total_cost_slippage=state.total_cost_slippage + cost_slip,
+    )
+    record = DailyLegAccounting(
+        date=cur_d,
+        r_stage_a=r_a,
+        r_stage_b=r_b,
+        turnover=turnover,
+        cost_commission=cost_comm,
+        cost_spread=cost_spread,
+        cost_slippage=cost_slip,
+        cash_accrual=c_on,
+        equity_a=next_equity_a,
+        equity_b=next_equity_b,
+        close_weights=dict(w_close_next),
+        drifted_rebalance_weights=dict(w_drift),
+    )
+    return next_state, record
+
+
+def simulate_portfolio_returns(
+    dates: Sequence[str],
+    bars_by_symbol: Mapping[str, Mapping[str, Bar]],
+    dividends_by_symbol: Mapping[str, Mapping[str, float]],
+    target_weights: Sequence[Mapping[str, float]],
+    *,
+    fill_convention: FillConvention,
+    cash_yield: CashYieldMode,
+    costs: CostAssumptions,
+    us3m_fixings: Sequence[tuple[str, float]] | None = None,
+    coverage_by_symbol: Mapping[str, DividendCoverageWindow | None] | None = None,
+    symbols: Sequence[str] | None = None,
+    max_stale_calendar_days: int = MAX_US3M_FIXING_STALE_CALENDAR_DAYS,
+    required_return_basis: ReturnBasis | None = None,
+) -> PortfolioReturnSeries:
+    """Compute Stage A (frictionless) and Stage B (arithmetic friction) returns on identical `w_t`.
+
+    Thin loop over `advance_session` (docs/modules/strategies.md §3.2).
+    """
+    if not dates:
+        raise ValueError("dates must be non-empty")
+    else:
+        pass
+    if len(target_weights) != len(dates):
+        raise ValueError(
+            f"target_weights length ({len(target_weights)}) != dates length ({len(dates)})"
+        )
+    else:
+        pass
+
+    ctx = prepare_accounting_context(
+        dates,
+        bars_by_symbol,
+        dividends_by_symbol,
+        fill_convention=fill_convention,
+        cash_yield=cash_yield,
+        costs=costs,
+        us3m_fixings=us3m_fixings,
+        coverage_by_symbol=coverage_by_symbol,
+        symbols=symbols,
+        max_stale_calendar_days=max_stale_calendar_days,
+        required_return_basis=required_return_basis,
+    )
+    validated_targets = [
+        _validate_target_weights(target_weights[i], ctx.sym_set, ctx.symbols, ctx.dates[i])
+        for i in range(len(ctx.dates))
+    ]
+    state, day0 = init_portfolio_state(ctx)
+    day_records: list[DailyLegAccounting] = [day0]
+    for t in range(1, len(ctx.dates)):
+        state, rec = advance_session(
+            state, ctx.dates[t - 1], ctx.dates[t], validated_targets[t - 1], ctx
+        )
+        day_records.append(rec)
+
+    return PortfolioReturnSeries(
+        dates=ctx.dates,
+        symbols=ctx.symbols,
+        fill_convention=ctx.fill_convention,
+        cash_yield=ctx.cash_yield,
+        return_basis=ctx.return_basis,
         days=tuple(day_records),
-        final_equity_a=equity_a,
-        final_equity_b=equity_b,
-        total_turnover=total_turnover,
-        total_cost_commission=total_comm,
-        total_cost_spread=total_spread,
-        total_cost_slippage=total_slip,
+        final_equity_a=state.equity_a,
+        final_equity_b=state.equity_b,
+        total_turnover=state.total_turnover,
+        total_cost_commission=state.total_cost_commission,
+        total_cost_spread=state.total_cost_spread,
+        total_cost_slippage=state.total_cost_slippage,
     )
 
 
@@ -598,10 +709,12 @@ def compute_cumulative_tr_index(
     *,
     base: float = 100.0,
 ) -> list[tuple[str, float]]:
-    """Compute a close-to-close cumulative total-return index from raw bars + cash dividends.
+    """Compute a strictly causal forward cumulative total-return index from raw bars + dividends.
 
-    Used strictly for diagnostic/cross-check validation (e.g. comparing reconstructed SPY TR
-    against `^SP500TR` within expense ratio + 20 bp/yr). Never persisted to SQLite.
+    `TR_0 = base`, `TR_t = TR_{t-1} * (C_t + D_t) / C_{t-1}`. Depends exclusively on bars and
+    dividends up to `<= t` (zero lookahead; unlike backward Yahoo `adjclose`, future dividends
+    never mutate past values). Shared by causal strategy signal primitives and `^SP500TR`
+    cross-check fixtures. Never persisted to SQLite.
     """
     if not bars:
         return []
@@ -611,9 +724,19 @@ def compute_cumulative_tr_index(
         raise ValueError(f"base must be finite positive, got {base!r}")
     else:
         pass
+    if not math.isfinite(bars[0].close) or bars[0].close <= 0.0:
+        raise ValueError(f"invalid close around {bars[0].date}")
+    else:
+        pass
     out: list[tuple[str, float]] = [(bars[0].date, float(base))]
     level = float(base)
     for idx in range(1, len(bars)):
+        if bars[idx].date <= bars[idx - 1].date:
+            raise ValueError(
+                f"bars must be strictly ascending: {bars[idx - 1].date} >= {bars[idx].date}"
+            )
+        else:
+            pass
         prev_c = bars[idx - 1].close
         cur_c = bars[idx].close
         if not math.isfinite(prev_c) or prev_c <= 0.0 or not math.isfinite(cur_c) or cur_c <= 0.0:
@@ -649,6 +772,17 @@ def build_synthetic_shiller_tr_index(
         raise ValueError(f"base must be finite positive, got {base!r}")
     else:
         pass
+    if not math.isfinite(bars[0].close) or bars[0].close <= 0.0:
+        raise ValueError(f"invalid close around {bars[0].date}")
+    else:
+        pass
+    for idx in range(1, len(bars)):
+        if bars[idx].date <= bars[idx - 1].date:
+            raise ValueError(
+                f"bars must be strictly ascending: {bars[idx - 1].date} >= {bars[idx].date}"
+            )
+        else:
+            pass
 
     month_counts: dict[str, int] = {}
     for b in bars:
@@ -692,12 +826,17 @@ __all__ = [
     "DividendCoverageWindow",
     "FillConvention",
     "PortfolioReturnSeries",
+    "PortfolioState",
     "ReturnBasis",
+    "SessionAccountingContext",
     "accrue_us3m_cash_return",
     "adjust_high_water_mark_for_dividend",
+    "advance_session",
     "build_synthetic_shiller_tr_index",
     "compute_cumulative_tr_index",
     "has_real_open",
+    "init_portfolio_state",
+    "prepare_accounting_context",
     "simulate_portfolio_returns",
     "validate_real_open_window",
     "verify_total_return_coverage",

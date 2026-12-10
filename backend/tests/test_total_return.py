@@ -583,3 +583,111 @@ def test_unmatched_dividend_ex_date_duplicate_symbols_and_price_return_only() ->
     )
     assert res_pr.return_basis == "price_return_only"
     assert abs(res_pr.days[2].r_stage_a - (-0.02)) < 1e-12
+
+
+def test_advance_session_extraction_golden_repr_parity():
+    """Pre-refactor golden repr(float) lock proving `advance_session` is bit-identical."""
+    dates = ["2026-06-04", "2026-06-05", "2026-06-08", "2026-06-09", "2026-06-10"]
+    bars_a = {
+        "2026-06-04": Bar("2026-06-04", 100.0, 102.0, 99.0, 101.0, 1e6),
+        "2026-06-05": Bar("2026-06-05", 101.5, 103.0, 100.5, 102.5, 1e6),
+        "2026-06-08": Bar("2026-06-08", 100.8, 103.5, 100.2, 103.0, 1e6),
+        "2026-06-09": Bar("2026-06-09", 103.2, 104.0, 101.0, 101.8, 1e6),
+        "2026-06-10": Bar("2026-06-10", 102.0, 104.5, 101.5, 104.0, 1e6),
+    }
+    bars_b = {
+        "2026-06-04": Bar("2026-06-04", 50.0, 51.0, 49.5, 50.5, 1e6),
+        "2026-06-05": Bar("2026-06-05", 50.8, 52.0, 50.2, 51.2, 1e6),
+        "2026-06-08": Bar("2026-06-08", 51.0, 51.8, 50.1, 50.4, 1e6),
+        "2026-06-09": Bar("2026-06-09", 50.2, 51.5, 49.8, 51.1, 1e6),
+        "2026-06-10": Bar("2026-06-10", 51.3, 52.5, 51.0, 52.0, 1e6),
+    }
+    bars = {"ETF_A": bars_a, "ETF_B": bars_b}
+    divs = {"ETF_A": {"2026-06-08": 1.25}, "ETF_B": {}}
+    cov = {
+        "ETF_A": tr.DividendCoverageWindow("2026-06-01", "2026-06-30"),
+        "ETF_B": tr.DividendCoverageWindow("2026-06-01", "2026-06-30"),
+    }
+    us3m = [("2026-06-04", 4.50), ("2026-06-05", 4.55), ("2026-06-08", 4.45), ("2026-06-09", 4.40)]
+    targets = [
+        {"ETF_A": 0.60, "ETF_B": 0.20},
+        {"ETF_A": 0.40, "ETF_B": 0.40},
+        {"ETF_A": 0.00, "ETF_B": 0.50},
+        {"ETF_A": 0.70, "ETF_B": 0.10},
+        {"ETF_A": 0.50, "ETF_B": 0.00},
+    ]
+    costs = tr.CostAssumptions(commission_bps=1.5, spread_bps=2.0, slippage_bps=3.0)
+
+    res_open = tr.simulate_portfolio_returns(
+        dates,
+        bars,
+        divs,
+        targets,
+        fill_convention="next_open",
+        cash_yield="US3M",
+        costs=costs,
+        us3m_fixings=us3m,
+        coverage_by_symbol=cov,
+    )
+    assert repr(res_open.final_equity_a) == "1.0339951734888642"
+    assert repr(res_open.final_equity_b) == "1.0324077858910097"
+    assert repr(res_open.total_turnover) == "2.8219504629772985"
+    assert repr(res_open.total_cost_commission) == "0.00042329256944659467"
+    assert repr(res_open.total_cost_spread) == "0.0002821950462977298"
+    assert repr(res_open.total_cost_slippage) == "0.0008465851388931893"
+    assert repr(res_open.days[2].r_stage_a) == "0.0006631598673063621"
+    assert repr(res_open.days[2].r_stage_b) == "0.0004427115589933384"
+    assert repr(res_open.days[4].close_weights["ETF_A"]) == "0.7031154689017916"
+
+    # Direct step-by-step advance_session must match simulate_portfolio_returns byte for byte.
+    ctx = tr.prepare_accounting_context(
+        dates,
+        bars,
+        divs,
+        fill_convention="next_open",
+        cash_yield="US3M",
+        costs=costs,
+        us3m_fixings=us3m,
+        coverage_by_symbol=cov,
+    )
+    state, day0 = tr.init_portfolio_state(ctx)
+    stepped = [day0]
+    for i in range(1, len(dates)):
+        state, rec = tr.advance_session(state, dates[i - 1], dates[i], targets[i - 1], ctx)
+        stepped.append(rec)
+    assert tuple(stepped) == res_open.days
+    assert repr(state.equity_a) == repr(res_open.final_equity_a)
+    assert repr(state.equity_b) == repr(res_open.final_equity_b)
+
+    res_close = tr.simulate_portfolio_returns(
+        dates,
+        bars,
+        divs,
+        targets,
+        fill_convention="next_close",
+        cash_yield="none",
+        costs=costs,
+        coverage_by_symbol=None,
+    )
+    assert repr(res_close.final_equity_a) == "1.0095094135267375"
+    assert repr(res_close.final_equity_b) == "1.0079610051592172"
+    assert repr(res_close.total_turnover) == "2.8002903961523957"
+    assert repr(res_close.days[2].r_stage_a) == "-0.00019817073170735888"
+    assert repr(res_close.days[2].r_stage_b) == "-0.0004215435037505992"
+
+    # Explicit required_return_basis="total_return" fails closed when coverage is missing.
+    with pytest.raises(ValueError, match="total_return_coverage_missing"):
+        tr.prepare_accounting_context(
+            dates,
+            bars,
+            divs,
+            fill_convention="next_close",
+            cash_yield="none",
+            costs=costs,
+            coverage_by_symbol=None,
+            required_return_basis="total_return",
+        )
+
+    # Unsorted bars rejected in compute_cumulative_tr_index.
+    with pytest.raises(ValueError, match="strictly ascending"):
+        tr.compute_cumulative_tr_index([bars_a["2026-06-05"], bars_a["2026-06-04"]], {})
