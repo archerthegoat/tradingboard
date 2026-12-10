@@ -777,13 +777,7 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
     )
     spec = _trend_spec(symbols=("ETF_BROAD",), objective="risk_adjusted", window=20)
 
-    rep_explore = sv.validate_strategy(
-        spec,
-        bundle,
-        mode="explore",
-        null_max_draws=300,
-        bootstrap_resamples=300,
-    )
+    rep_explore = sv.validate_strategy(spec, bundle, mode="explore")
     assert rep_explore.verdict == "pass_dev"
     assert rep_explore.dev_pass is True
     assert rep_explore.oos is None and rep_explore.oos_end is None
@@ -792,6 +786,13 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
     assert rep_explore.plateau.status == "pass"
     assert len(rep_explore.crisis_anatomy) == 6
     assert any(r.crisis_key == "GFC_2008" and r.covered for r in rep_explore.crisis_anatomy)
+
+    # Hydrogen A1 regression: public `compute_strategy_data_fingerprint` auto-applies embargo
+    # so full bundle, truncated Dev bundle, and `validate_strategy` all yield the exact same hash!
+    dev_cut, _ = sv.resolve_dev_scored_cutoff(spec, bundle)
+    fp_full = sv.compute_strategy_data_fingerprint(spec, bundle)
+    fp_trunc = sv.compute_strategy_data_fingerprint(spec, bundle.truncate_as_of(dev_cut))
+    assert fp_full == fp_trunc == rep_explore.data_fingerprint
 
     # Wildly mutate ALL OOS bars (>= 2022-12-01) -> `explore` output must be 100% byte-identical!
     mut_bars = list(bundle.bars_by_symbol["ETF_BROAD"])
@@ -805,13 +806,7 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
         us3m_fixings=bundle.us3m_fixings,
         symbol_data_tiers=bundle.symbol_data_tiers,
     )
-    rep_explore_mut = sv.validate_strategy(
-        spec,
-        mut_bundle,
-        mode="explore",
-        null_max_draws=300,
-        bootstrap_resamples=300,
-    )
+    rep_explore_mut = sv.validate_strategy(spec, mut_bundle, mode="explore")
     assert verify_core.canonical_json(rep_explore.to_dict()) == verify_core.canonical_json(
         rep_explore_mut.to_dict()
     )
@@ -823,8 +818,6 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
         mode="promote_check",
         fdr_pass=True,
         oos_peek_count=1,
-        null_max_draws=300,
-        bootstrap_resamples=300,
     )
     assert rep_prom.data_fingerprint == rep_explore.data_fingerprint
     assert rep_prom.perm_seed == rep_explore.perm_seed
@@ -838,7 +831,7 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
     rep_json = verify_core.canonical_json(rep_prom.to_dict())
     assert '"verdict":"promotable"' in rep_json
 
-    # `run_plateau=False` and `run_nulls=False` MUST raise ValueError outside `descriptive` mode.
+    # Disabling nulls/plateau or overriding resample counts outside `descriptive` raises ValueError.
     with pytest.raises(ValueError, match="cannot be disabled outside descriptive mode"):
         sv.validate_strategy(spec, bundle, mode="explore", run_plateau=False)
     with pytest.raises(ValueError, match="cannot be disabled outside descriptive mode"):
@@ -847,6 +840,10 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
         )
     with pytest.raises(ValueError, match="cannot be disabled outside descriptive mode"):
         sv.validate_strategy(spec, bundle, mode="explore", run_nulls=False)
+    with pytest.raises(ValueError, match="pinned to protocol constants"):
+        sv.validate_strategy(spec, bundle, mode="explore", null_max_draws=300)
+    with pytest.raises(ValueError, match="pinned to protocol constants"):
+        sv.validate_strategy(spec, bundle, mode="explore", bootstrap_resamples=300)
 
     # `survivorship_unverified=True` or `untradeable_index` block BEFORE unsealing OOS!
     rep_surv = sv.validate_strategy(
@@ -856,8 +853,6 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
         fdr_pass=True,
         oos_peek_count=1,
         survivorship_unverified=True,
-        null_max_draws=300,
-        bootstrap_resamples=300,
     )
     rep_surv_clean = sv.validate_strategy(
         spec,
@@ -866,8 +861,6 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
         fdr_pass=True,
         oos_peek_count=1,
         survivorship_unverified=True,
-        null_max_draws=300,
-        bootstrap_resamples=300,
     )
     assert rep_surv.verdict != "promotable"
     assert rep_surv.oos is None and rep_surv.oos_pass is None and rep_surv.fdr_pass is None
@@ -889,8 +882,6 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
         mode="promote_check",
         fdr_pass=True,
         oos_peek_count=1,
-        null_max_draws=300,
-        bootstrap_resamples=300,
     )
     assert rep_idx.verdict != "promotable"
     assert rep_idx.oos is None and rep_idx.oos_pass is None and rep_idx.fdr_pass is None
@@ -1079,6 +1070,74 @@ def test_fresh_tail_oos_triggers_and_fail_closed_guards():
     assert r_flip.dev_wbar_ann_net_active_b is not None
     assert isinstance(r_flip.benchb_dev_wbar_sign_flip, bool)
 
+    # 9) Hydrogen Nit 2: `switches_oos < 4` -> `insufficient_oos` on smooth non-switching OOS.
+    spec_ra_calm = _trend_spec(symbols=("ETF_BROAD",), objective="risk_adjusted", window=20)
+    bt_calm = eng.run_strategy_backtest(spec_ra_calm, calm_bundle)
+    mats_calm = sv._build_market_matrices(spec_ra_calm, calm_bundle, bt_calm)
+    r_sw_insuff = sv.evaluate_fresh_tail_oos(
+        spec_ra_calm,
+        calm_bundle,
+        bt_calm,
+        mats_calm,
+        oos_start=verify_core.FINAL_OOS_START,
+        dev_sr_stage_a=0.5,
+        dev_turn_ann=10.0,
+        dev_w_bar={"ETF_BROAD": 0.5},
+        oos_peek_count=1,
+    )
+    assert r_sw_insuff.status == "insufficient_oos" and r_sw_insuff.switches < sv.MIN_OOS_SWITCHES
+
+    # 10) Hydrogen Nit 2: Check #2 (`ann_net_active_b < -0.5%`) & Check #3 (`MDD > 1.25x Bench B`).
+    # Inverted trend (`not(close_above_sma(20))`) holds strictly in bear phases -> fails both!
+    spec_inv = sp.parse_strategy_spec(
+        {
+            "schema_version": "strategy/1",
+            "name": "Inverted Trend Fail OOS",
+            "description": "Buys strictly below SMA(20) to trigger OOS checks 2 and 3",
+            "category": "custom",
+            "objective_enum": "risk_adjusted",
+            "return_basis": "total_return",
+            "universe": {"symbols": ["ETF_BROAD"]},
+            "regime": {
+                "mode": "signal",
+                "signal": {
+                    "type": "combine",
+                    "op": "not",
+                    "children": [
+                        {
+                            "type": "primitive",
+                            "kind": "close_above_sma",
+                            "symbol": "ETF_BROAD",
+                            "window": 20,
+                        }
+                    ],
+                },
+                "exposure_ladder": [0.0, 1.0],
+            },
+            "selection": {},
+            "hysteresis": {"persist_days": 1, "min_hold_days": 0, "cooldown_days": 0},
+            "sizing": {"mode": "single_asset", "max_single_weight": 1.0},
+            "stops": {"mode": "none"},
+            "execution": {"fill_convention": "next_open", "cash_yield": "US3M"},
+        }
+    )
+    bt_inv = eng.run_strategy_backtest(spec_inv, bundle)
+    mats_inv = sv._build_market_matrices(spec_inv, bundle, bt_inv)
+    r_c23 = sv.evaluate_fresh_tail_oos(
+        spec_inv,
+        bundle,
+        bt_inv,
+        mats_inv,
+        oos_start=verify_core.FINAL_OOS_START,
+        dev_sr_stage_a=0.5,
+        dev_turn_ann=50.0,
+        dev_w_bar={"ETF_BROAD": 0.5},
+        oos_peek_count=1,
+    )
+    assert r_c23.status == "fail"
+    assert r_c23.check2_net_active_pass is False
+    assert r_c23.check3_mdd_pass is False
+
 
 def test_descriptive_mode_and_crisis_anatomy_synthetic_tr_and_zigzag():
     bundle = _make_cyclic_regime_bundle(
@@ -1112,13 +1171,7 @@ def test_drawdown_objective_cagr_giveup_constraint():
         symbols=("ETF_BROAD",), start_date=date(2006, 1, 2), n_days=5_200, strong_trend_signal=True
     )
     spec_dd = _trend_spec(symbols=("ETF_BROAD",), objective="drawdown", window=20)
-    rep_dd = sv.validate_strategy(
-        spec_dd,
-        bundle,
-        mode="explore",
-        null_max_draws=200,
-        bootstrap_resamples=200,
-    )
+    rep_dd = sv.validate_strategy(spec_dd, bundle, mode="explore")
     assert rep_dd.breakeven_drawdown is not None and rep_dd.breakeven_linear is None
     assert rep_dd.delta_ulcer_dev_stage_b_pct is not None
     assert rep_dd.cagr_giveup_dev_stage_b_pp is not None
@@ -1206,7 +1259,7 @@ def test_perf_gate_n50_t10000_within_5_minute_budget():
 
     # Also time 100 unstopped `eval_stage_a_kernel` + `_fast_hac_sharpe_ann` shifts to prove
     # worst-case full 5,000-draw Null 1 stays strictly within the 300s (5-minute) gate.
-    dev_cut, _ = sv._resolve_dev_scored_cutoff(spec, bundle, oos_start=verify_core.FINAL_OOS_START)
+    dev_cut, _ = sv.resolve_dev_scored_cutoff(spec, bundle, oos_start=verify_core.FINAL_OOS_START)
     dev_b = bundle.truncate_as_of(dev_cut)
     bt = eng.run_strategy_backtest(spec, dev_b)
     mats = sv._build_market_matrices(spec, dev_b, bt)

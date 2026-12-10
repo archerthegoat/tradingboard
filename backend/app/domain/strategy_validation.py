@@ -755,19 +755,29 @@ def compute_strategy_data_fingerprint(
     oos_start: str = verify_core.FINAL_OOS_START,
     dev_end_date: str | None = None,
 ) -> str:
-    """Compute Dev-only multi-series SHA-256 fingerprint strictly below `oos_start`.
+    """Compute Dev-only multi-series SHA-256 fingerprint strictly over scored Dev data.
 
     Covers `close:/open:/high:/low:/div:` for every referenced symbol, `us3m` fixings when
-    `cash_yield == "US3M"`, and `event:<key>` timelines. Never reads any entry `>= oos_start`
-    (or `> dev_end_date` when specified), guaranteeing byte-identical fingerprints across
-    truncated `explore` runs, mutated OOS runs, and full `promote_check` runs.
+    `cash_yield == "US3M"`, and `event:<key>` timelines. When `dev_end_date` is omitted,
+    automatically applies `resolve_dev_scored_cutoff` (purging `effective_embargo_sessions`
+    before `oos_start`) so calling this helper directly on a full bundle, a truncated `explore`
+    bundle, or a mutated-OOS bundle always yields the exact same fingerprint as `validate_strategy`.
     """
     req_syms = sp.referenced_symbols(spec)
     primary_sym = spec.universe.symbols[0]
     primary_bars = bundle.bars_by_symbol.get(primary_sym, ())
 
+    eff_dev_end = dev_end_date
+    if eff_dev_end is None:
+        try:
+            eff_dev_end, _ = resolve_dev_scored_cutoff(spec, bundle, oos_start=oos_start)
+        except ValueError:
+            eff_dev_end = None
+    else:
+        pass
+
     def _in_dev(d: str) -> bool:
-        return d < oos_start and (dev_end_date is None or d <= dev_end_date)
+        return d < oos_start and (eff_dev_end is None or d <= eff_dev_end)
 
     primary_dates: list[str] = []
     primary_closes: list[float] = []
@@ -2863,18 +2873,23 @@ def evaluate_crisis_anatomy(
         triggered = first_l_rel is not None
         lead_lag = (first_l_rel - a_peak_rel) if first_l_rel is not None else None
 
-        # Short round-trips (<= 21 sessions) & whipsaw drag (100 * sum d^B).
+        # Short defensive round-trips (`H -> L -> H` <= 21 sessions) & whipsaw drag (100 * sum d^B).
         d_b_win = [r_b_strat[i] - bench.r_b_bench_b[i] for i in range(len(r_b_strat))]
         false_cnt = 0
         whipsaw_sum = 0.0
-        for p_idx in range(0, len(sw_rel) - 1, 2):
-            s0 = sw_rel[p_idx]
-            s1 = sw_rel[p_idx + 1]
-            if s1 - s0 <= WHIPSAW_MAX_ROUND_TRIP_SESSIONS:
-                false_cnt += 1
-                whipsaw_sum += math.fsum(d_b_win[s0 : s1 + 1])
+        sw_pos = 0
+        while sw_pos < len(sw_rel):
+            s0 = sw_rel[sw_pos]
+            if states_win[s0] == "L" and sw_pos + 1 < len(sw_rel):
+                s1 = sw_rel[sw_pos + 1]
+                if s1 - s0 <= WHIPSAW_MAX_ROUND_TRIP_SESSIONS:
+                    false_cnt += 1
+                    whipsaw_sum += math.fsum(d_b_win[s0 : s1 + 1])
+                else:
+                    pass
+                sw_pos += 2
             else:
-                pass
+                sw_pos += 1
         whipsaw_drag_pp = whipsaw_sum * 100.0
 
         n_bear = sum(1 for g_t in zigzag_troughs_global if w_s <= g_t <= w_e)
@@ -3244,11 +3259,11 @@ def evaluate_fresh_tail_oos(
 # ---------------------------------------------------------------------------
 
 
-def _resolve_dev_scored_cutoff(
+def resolve_dev_scored_cutoff(
     spec: sp.StrategySpec,
     bundle: eng.MarketDataBundle,
     *,
-    oos_start: str,
+    oos_start: str = verify_core.FINAL_OOS_START,
 ) -> tuple[str, int]:
     """Compute `(dev_scored_end_date, n_purge)` strictly from common pre-OOS trading sessions."""
     req_syms = sp.referenced_symbols(spec)
@@ -3302,14 +3317,26 @@ def validate_strategy(
     - In `promote_check` mode, Dev fingerprint and Dev validation strictly use `[2 .. dev_end_idx]`
       yielding bit-identical Dev metrics, fingerprint, and `perm_seed` as `explore`.
     """
-    if mode != "descriptive" and (run_nulls is False or run_plateau is False):
-        raise ValueError("run_nulls and run_plateau cannot be disabled outside descriptive mode")
+    if mode != "descriptive":
+        if run_nulls is False or run_plateau is False:
+            raise ValueError(
+                "run_nulls and run_plateau cannot be disabled outside descriptive mode"
+            )
+        else:
+            pass
+        if null_max_draws != NULL_MAX_DRAWS or bootstrap_resamples != BOOTSTRAP_RESAMPLES:
+            raise ValueError(
+                "null_max_draws and bootstrap_resamples are pinned to protocol constants "
+                "outside descriptive mode"
+            )
+        else:
+            pass
     else:
         pass
 
     hypothesis_family = derive_strategy_hypothesis_family(spec, bundle.event_metadata)
     spec_hash = spec.spec_hash()
-    dev_scored_end, _ = _resolve_dev_scored_cutoff(spec, bundle, oos_start=oos_start)
+    dev_scored_end, _ = resolve_dev_scored_cutoff(spec, bundle, oos_start=oos_start)
     emb = sp.effective_embargo_sessions(spec)
 
     # Physical Dev truncation: `descriptive`, `explore`, and the entire Dev phase of
@@ -3783,6 +3810,7 @@ __all__ = [
     "evaluate_strategy_loco",
     "evaluate_strategy_plateau",
     "extract_dip_buy_episodes",
+    "resolve_dev_scored_cutoff",
     "resolve_strategy_data_tier",
     "run_matched_nulls",
     "validate_strategy",

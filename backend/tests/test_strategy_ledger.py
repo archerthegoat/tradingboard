@@ -357,7 +357,27 @@ def test_migration_20_idempotent_and_event_trials_sql_byte_identical():
 def test_strategies_immutability_ledger_guard_and_one_promoted_per_key_index(
     conn: sqlite3.Connection,
 ):
-    # Promoting without a verified `promotable` ledger row MUST fail closed.
+    # Mismatched `definition_json` vs `spec_hash` or invalid JSON MUST fail closed.
+    with pytest.raises(ValueError, match="strategy_spec_hash_mismatch"):
+        store.create_strategy_version(
+            conn,
+            key="evil_mismatch",
+            spec_hash=SPEC_S1.spec_hash(),
+            definition_json=SPEC_JSON_S2,
+            created_at="2026-12-01T00:00:00+00:00",
+            status="draft",
+        )
+    with pytest.raises(sp.StrategySpecError):
+        store.create_strategy_version(
+            conn,
+            key="evil_bad_json",
+            spec_hash=SPEC_S1.spec_hash(),
+            definition_json="not json",
+            created_at="2026-12-01T00:00:00+00:00",
+            status="draft",
+        )
+
+    # Promoting without a verified `promotable` ledger row MUST fail closed (store AND raw SQL!).
     with pytest.raises(ValueError, match="strategy_promote_requires_promotable_trial"):
         store.create_strategy_version(
             conn,
@@ -388,6 +408,46 @@ def test_strategies_immutability_ledger_guard_and_one_promoted_per_key_index(
 
     with pytest.raises(ValueError, match="strategy_promote_requires_promotable_trial"):
         store.update_strategy_status(conn, int(s1["id"]), "promoted", "2026-12-03T00:00:00+00:00")
+
+    # Raw SQL promotion without ledger backing, REPLACE, DELETE, and spec mutation ALL abort!
+    with pytest.raises(sqlite3.IntegrityError, match="verified promotable trial"):
+        conn.execute("UPDATE strategies SET status = 'promoted' WHERE id = ?", (s1["id"],))
+    conn.rollback()
+    with pytest.raises(sqlite3.IntegrityError, match="verified promotable trial"):
+        conn.execute(
+            "INSERT INTO strategies (key, version, spec_hash, status, definition_json, "
+            "latest_report_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)",
+            (
+                "raw_evil",
+                1,
+                SPEC_S1.spec_hash(),
+                "promoted",
+                SPEC_JSON_S1,
+                "2026-12-01T00:00:00+00:00",
+                "2026-12-01T00:00:00+00:00",
+            ),
+        )
+    conn.rollback()
+    with pytest.raises(sqlite3.IntegrityError, match="REPLACE is forbidden"):
+        conn.execute(
+            "INSERT OR REPLACE INTO strategies (id, key, version, spec_hash, status, "
+            "definition_json, latest_report_json, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+            (
+                int(s1["id"]),
+                "synth_trend_v1",
+                1,
+                SPEC_S1.spec_hash(),
+                "draft",
+                SPEC_JSON_S2,
+                "2026-12-01T00:00:00+00:00",
+                "2026-12-01T00:00:00+00:00",
+            ),
+        )
+    conn.rollback()
+    with pytest.raises(sqlite3.IntegrityError, match="unpublish instead of delete"):
+        conn.execute("DELETE FROM strategies WHERE id = ?", (s1["id"],))
+    conn.rollback()
 
     # Mutating immutable identity/definition columns on `strategies` MUST abort via trigger.
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
@@ -945,3 +1005,83 @@ def test_null_event_peek_oos_end_blocks_fresh_tail_fail_closed(conn: sqlite3.Con
         as_of="2026-12-10",
     )
     assert el.eligible is False and el.block_code == "lineage_peek_end_unknown"
+
+
+def test_upstream_event_newer_fail_dev_invalidates_dev_fdr_and_g1_replay(
+    conn: sqlite3.Connection,
+):
+    """Hydrogen A2 & Sonnet M1/Nit2 regressions:
+    - Newer upstream `explore` `fail_dev` invalidates older `pass_dev`.
+    - Invalid `spec_json` maps to `spec_invalid` block code (no uncaught exception).
+    - Forged `promote_check/promotable` without preceding `explore/pass_dev` fails G1 replay.
+    """
+    _insert_event_trial_row(
+        conn,
+        spec_hash=HASH_E1,
+        family="vol_term",
+        mode="explore",
+        verdict="pass_dev",
+        dev_pass=1,
+        fdr_pass=None,
+        oos_pass=None,
+        oos_peek_count=0,
+        p_value=0.005,
+        is_first_for_hash=1,
+    )
+    _insert_event_trial_row(
+        conn,
+        spec_hash=HASH_E1,
+        family="vol_term",
+        mode="explore",
+        verdict="fail_dev",
+        dev_pass=0,
+        fdr_pass=None,
+        oos_pass=None,
+        oos_peek_count=0,
+        p_value=0.45,
+        is_first_for_hash=0,
+    )
+    conn.commit()
+    assert (
+        store._upstream_event_has_verified_dev_fdr(
+            conn, event_spec_hash=HASH_E1, events_version="v2.1"
+        )
+        is False
+    )
+
+    el_bad_spec = store.evaluate_strategy_promote_eligibility(
+        conn,
+        engine_version="strategy-v1.0",
+        protocol_version="strategy-proto-v1.0",
+        spec_hash=SPEC_S1.spec_hash(),
+        spec_json="{not valid json",
+        hypothesis_family="strategy:risk_adjusted:EQUITY_SPX",
+        data_fingerprint=FP_DEV_1,
+        as_of="2026-12-10",
+    )
+    assert el_bad_spec.eligible is False and el_bad_spec.block_code == "spec_invalid"
+
+    # Forged `promote_check/promotable` inserted with NO preceding `explore/pass_dev` row!
+    store.insert_strategy_trial(
+        conn,
+        fields=_build_strategy_trial_fields(
+            conn,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family="strategy:risk_adjusted:EQUITY_SPX",
+            mode="promote_check",
+            verdict="promotable",
+            dev_pass=1,
+            fdr_pass=1,
+            oos_pass=1,
+            fdr_m=1,
+            fdr_threshold=0.10,
+            is_first_for_hash=1,
+            oos_end="2026-12-01",
+            evidence_grade="dev_significant_oos_consistent",
+        ),
+    )
+    conn.commit()
+    ok_g1, errs_g1 = store.verify_strategy_trial_chain(conn)
+    assert ok_g1 is False
+    assert any("违背 G1" in e for e in errs_g1)

@@ -474,6 +474,54 @@ MIGRATIONS = [
     BEGIN
         SELECT RAISE(ABORT, 'strategies identity and definition are immutable');
     END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_no_delete
+    BEFORE DELETE ON strategies
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies rows are immutable; unpublish instead of delete');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_no_replace
+    BEFORE INSERT ON strategies
+    WHEN EXISTS (
+        SELECT 1 FROM strategies
+        WHERE id = NEW.id OR (key = NEW.key AND version = NEW.version)
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies version is immutable: REPLACE is forbidden');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_promote_requires_trial_insert
+    BEFORE INSERT ON strategies
+    WHEN NEW.status = 'promoted' AND NOT EXISTS (
+        SELECT 1 FROM strategy_trials
+        WHERE spec_hash = NEW.spec_hash
+          AND verdict = 'promotable'
+          AND mode = 'promote_check'
+          AND dev_pass = 1
+          AND fdr_pass = 1
+          AND oos_pass = 1
+          AND data_tier = 'tradeable_etf'
+          AND survivorship_unverified = 0
+          AND evidence_grade = 'dev_significant_oos_consistent'
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies promotion requires a verified promotable trial');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_promote_requires_trial_update
+    BEFORE UPDATE OF status ON strategies
+    WHEN NEW.status = 'promoted' AND NOT EXISTS (
+        SELECT 1 FROM strategy_trials
+        WHERE spec_hash = NEW.spec_hash
+          AND verdict = 'promotable'
+          AND mode = 'promote_check'
+          AND dev_pass = 1
+          AND fdr_pass = 1
+          AND oos_pass = 1
+          AND data_tier = 'tradeable_etf'
+          AND survivorship_unverified = 0
+          AND evidence_grade = 'dev_significant_oos_consistent'
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies promotion requires a verified promotable trial');
+    END;
 
     CREATE TABLE IF NOT EXISTS strategy_trials (
         id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
