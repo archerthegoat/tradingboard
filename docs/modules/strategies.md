@@ -107,50 +107,56 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果；`regime` 管组合
 3. **上游 Dev + FDR 前置**：被引用事件必须在 `event_trials` 中具备通过 Dev + FDR 的有效记录（不强制已晋升，以便保留未窥探 OOS 尾部）。
 4. **探索期物理截断**：`explore` 模式下数据加载层强制物理截断至 `FINAL_OOS_START - embargo`，同时作用于上游事件评估与策略原语（绝不仅靠隐藏得分）。
 5. **血缘合并试次与共享查看预算**：DSR 试验总数 `N = 策略家族试次数 + 全部引用事件家族试次数`；封存 OOS 查看预算 `<= 3` 次跨血缘共享。
-6. **新鲜尾 OOS（Fresh-Tail OOS）**：若任一引用事件已执行过 OOS 查看，策略的 OOS 起点顺延至 `max(FINAL_OOS_START, max(ref_event.last_peek_oos_end) + embargo)`，仅从未被窥探的新增交易日计入策略 OOS；尾部不足则诚实返回 `insufficient_oos` 并走 182 日固定复检步进。
+6. **新鲜尾 OOS（Fresh-Tail OOS）**：若任一引用事件家族已执行过 OOS 窥探（`promote_check` 且 `dev_pass = 1 ∧ fdr_pass = 1`），策略 OOS 起点按**交易日步进**顺延至 `max(idx(FINAL_OOS_START), last_peek_oos_end_idx + 1 + embargo)`；若任一上游窥探行 `oos_end IS NULL` 则直接 fail-closed（`lineage_peek_end_unknown`）；尾部不足则诚实返回 `insufficient_oos` 并走 182 日固定复检步进。
 
 ### 3.4 策略验证协议 v1（`domain/strategy_validation.py`）
 
-1. **Dev 活跃度前置门禁**：Dev 区间须满足平均暴露 $\bar{e} \in [0.10, 0.95]$ 且至少 `10` 次暴露往返切换（round-trips），否则判定 `insufficient_dev`（避免常年近满仓或近空仓导致退化零分布）。
-2. **双基准体系**：
-   - **Benchmark A（买入持有全收益）**：仅作背景展示，不要求择时 CAGR 跑赢它。
-   - **Benchmark B（真门槛 · 分窗暴露匹配静态组合）**：在**每一个被评估窗口内**（全 Dev、3 折 WF 各折、OOS 段）按策略自身该窗实现平均暴露 $\bar{e}$ 构造每日再平衡静态组合 $\bar{e} \cdot R_{\text{asset},t} + (1 - \bar{e}) \cdot R_{\text{cash},t}$，Stage B 中 Benchmark B 同样计提自身漂移再平衡摩擦。OOS 段额外附报基于 Dev-$\bar{e}$ 的 Benchmark B 敏感性对照行。
-3. **预注册主检验统计量（绑定 `objective_enum`）**：
-   - `risk_adjusted`：相对 Benchmark B 的主动夏普（Lo 修正）；
-   - `drawdown`：Martin Ratio（相对 Benchmark B 改善 / Ulcer 指数）与 `ΔUlcer`，同时受 `max_cagr_giveup_pp` 约束；
-   - `dip_buy`：现金储备抄底相对同频率/同金额随机投放的超额收益。
-4. **匹配零假设（全部运行于 Stage A 净值；Stage B 走确定性 Reality Gap 闸门）**：
-   - **Null 1（主零假设 · 环形时间平移 Circular Time-Shift）**：在合法平移集 $s \in [252, T - 252]$ 上执行确定性平移（多资产使用相同 $s$ 联合平移，保留跨资产协动、自相关与换手结构）。支持按 `derive_perm_seed` 确定性洗牌平移顺序并结合 **Besag–Clifford 顺序早停**（达 `10` 次超越即停，显著候选跑满全集），兼顾纯 Python 速度与精确超均匀 p 值。
-   - **Null 2（条件零假设 · 区间洗牌 Spell-Shuffle，B = 5,000）**：**仅当 `N == 1` 且为离散分段常值暴露阶梯**（`sizing.mode == "single_asset"`，无连续波动率定容）时启用，严格保持每个 `(level, length)` 区间对；多资产或连续定容下 Spell-Shuffle 会破坏协动/持续性导致反保守偏差，显式标 `not_applicable`。
-   - **送入两级 FDR 的家族 p 值**：当 Null 2 适用时取保守交并检验值 $p_{\text{family}} = \max(p_{\text{shift}}, p_{\text{spell}})$，否则 $p_{\text{family}} = p_{\text{shift}}$，输入 `verify_core` 两级 Simes + BH + BB FDR（`q <= 0.10`）。
-   - **Politis-Romano 平稳块自助法（B = 2,000，平均块长 20–60d）**：**仅作为 1-D 日主动收益差 $(r_{\text{strat},t} - r_{\text{benchB},t})$ 的 95% 置信区间**（绝不重跑 2,000 次完整策略引擎）。
-   - **抄底专用 Null**：仅 `objective_enum == "dip_buy"` 时启用“同 `US3M` 现金池同频率/同金额随机买入”置换。
+0. **服务端假设族派生与 `dev_pass` 显式合取**：
+   - `hypothesis_family` 由服务端按语义规格确定性派生为 `strategy:{objective}:{'+'.join(sorted(price_factor_roots ∪ ref_event_families))}`，严禁客户端自选族名逃逸两级 FDR。
+   - **`dev_pass` 显式合取**：同时满足 Dev 活跃度门禁 ∧ $p_{\text{family}} \le 0.10$ ∧ 3 折 Purged WF `>= 2/3` 折通过 ∧ 4 窗危机 LOCO 全部 `> 0` ∧ `±20%` 参数高原 `∈ {pass, not_applicable}`（全部非重复变体 `> 0` 且 `>= 0.50 × base`）∧ Stage B 净主动指标 `> 0` ∧ 保本摩擦倍数 `>= 2.0×` ∧ `drawdown` 专属约束（`ΔUlcer > 0` 且 `CAGR_B - CAGR_strat <= MAX_CAGR_GIVEUP_PP`），其中协议常量 `MAX_CAGR_GIVEUP_PP = 1.0` pp/yr（随 `STRATEGY_PROTOCOL_VERSION` 锁定）。
+1. **Dev 活跃度前置门禁与 Schmitt 切换口径**：
+   - 围绕被评窗实现均值 $\bar{e} = \text{mean}_t(\sum_i w_{i,t})$ 施加 Schmitt 迟滞带 $\delta = 0.05$（高态 $e_t \ge \bar{e} + \delta$，低态 $e_t \le \bar{e} - \delta$，带内保持，首次定态不计切换；`round_trips = floor(switches / 2)`）。
+   - Dev 区间须满足 $\bar{e} \in [0.10, 0.95]$ 且 `round_trips >= 10`（`dip_buy` 另须投放段数 $K \ge 10$），否则判定 `insufficient_dev` / `exposure_out_of_band`（明确 v1 验证**择时型**策略，常年满仓纯轮动因 $\bar{e} > 0.95$ 暂不支持）。
+2. **双基准体系（暖启动 + 逐资产均值权重）**：
+   - **Benchmark A（满仓买入持有全收益）**：单标的为该标的满仓；多资产为满仓静态 $\bar{w}_i / \bar{e}$ 日频再平衡组合（与 $B = \bar{e} A + (1-\bar{e})\text{cash}$ 成分一致），仅作背景展示及 `drawdown` 目标 OOS `>= 10%` 回调判定基准。
+   - **Benchmark B（真门槛 · 分窗逐资产暴露匹配静态组合）**：在**每一个被评估窗口内**（全 Dev、3 折 WF 各折、4 窗 LOCO、OOS 段）按策略自身该窗实现逐资产均值权重 $\bar{w}_i = \text{mean}_{t \in W}(w_{i,t})$（$\sum_i \bar{w}_i = \bar{e}$，在全部行置换零假设下严格不变）构造每日再平衡静态组合，采用 `[a-2..b]` 暖启动并仅计分 `[a..b]`（消除窗首建仓偏差），Stage B 同步计提漂移再平衡摩擦；多资产均匀 $\bar{e}/N$ 仅作诊断行 `selection_tilt_attribution`。OOS 段另附基于 Dev 计分窗 $\bar{w}_i^{\text{Dev}}$ 的敏感性诊断行（若校验 #2 变号则打标 `benchB_dev_wbar_sign_flip`）。
+3. **预注册主检验统计量（绑定 `objective_enum`，全部在 Stage A 上计算）**：
+   - `risk_adjusted`：相对 Benchmark B 的 Newey–West / Bartlett HAC 主动夏普 `sr_hac`；
+   - `drawdown`：Martin Ratio 改善 `MR(strat) - MR(B)`（沿用 `strategy_engine._martin_ratio`，若 `CAGR_B <= 0` 或 `Ulcer <= 1e-12` 则为 `None`），辅以 Stage B 约束 `ΔUlcer = U_B - U_strat > 0` 与 `CAGR_B - CAGR_strat <= 1.0 pp/yr`；
+   - `dip_buy`：年化算术主动收益 `252 · mean(d_t)`。
+4. **三类匹配零假设（统一不变量 N0：Stage A 行置换 + 固定 Benchmark B）**：
+   - **Null 1（主零假设 · 环形时间平移 Circular Time-Shift）**：在合法平移集 $s \in [252, T_W - 252]$ 上使用与 `advance_session` 代数等价的 `math.sumprod` 精准核（单测锁误差 `<= 1e-12`）联合平移全部资产目标权重，`B_shift_max = min(|S_valid|, 5,000)` 无放回确定性采样并结合 **Besag–Clifford 顺序早停**（达 `10` 次超越即停，有效保守 p 值 `(k+1)/(n+1)`）。
+   - **Null 2（条件零假设 · 区间洗牌 Spell-Shuffle，B = 5,000）**：**仅当 `exposure_is_discrete_ladder == True`**（`N == 1` 且 `single_asset`）时启用，严格保持每个极大常值 `(level, length)` 区间对并结合 Besag–Clifford 早停；其余显式标 `not_applicable`。
+   - **Null 3（`dip_buy` 专用 · 投放段重排 Deployment Relocation，B = 5,000）**：仅当 `objective_enum == "dip_buy"` 时启用，以 `e_base = min_t e_t` 提取全部 `e_t > e_base + 0.025` 极大连续投放段（保留多资产目标权重与长度，要求 `K >= 10`），用 Stars-and-Bars 非重叠随机安放至空闲槽并结合早停。
+   - **送入两级 FDR 的家族 p 值**：取全部适用零假设的保守交并检验值 $p_{\text{family}} = \max(p_{\text{applicable}})$，Dev 门槛 `p_family <= 0.10`，并输入 `verify_core` 两级 Simes + BH + BB FDR（`q <= 0.10`）。
+   - **Politis–Romano 平稳块自助法（B = 2,000，固定平均块长 `BOOTSTRAP_MEAN_BLOCK = 40`）**：采用双倍前缀和 $O(B \cdot T / L)$ 精准实现，在 Stage B 净主动日收益 $d_t^B$ 上输出年化主动收益 95% CI（pp）。
 5. **Stage B 确定性 Reality Gap 闸门**：
    - Stage B 相对计费 Benchmark B 的净主动目标指标严格 `> 0`；
    - **保本摩擦倍数 `>= 2.0×`**：因同权重算术扣费使 $r_B(m)_t = r_{A,t} - m \cdot c_t$ 严格线性，`risk_adjusted` 与 `dip_buy` 采用解析闭式 $m^* = a / b$（$a = \overline{r_{A,\text{strat}} - r_{A,\text{benchB}}}, b = \overline{c_{\text{strat}} - c_{\text{benchB}}}$；当 $b \le 0$ 且 $a > 0$ 时标 $+\infty$；不做非单调夏普二分）；`drawdown`（Martin Ratio）在固定网格 $m \in \{0, 0.25, \dots, 4.0\}$ 上扫描首败下界。
-6. **Bartlett 核 Lo(2002) 自相关夏普修正**：
-   - 采用 Newey-West / Bartlett 核自动滞后阶数 $L = \lfloor 4 (T / 100)^{2/9} \rfloor$（$T=10\text{k}$ 时 $L=11$，$T=1\text{k}$ 时 $L=6$，保证长程方差非负）：
-     $$\text{SR}_{\text{ann}}^{\text{Lo}} = \frac{\sqrt{252} \cdot \text{SR}_d}{\sqrt{1 + 2 \sum_{k=1}^{L} \left(1 - \frac{k}{L+1}\right) \hat{\rho}_k}}$$
-   - 当 $T < 252$ 或分母 $\le 10^{-12}$ 时返回 `null` 并写 `missing_reason = "lo_variance_degenerate"`；将 Lo 修正夏普、偏度、峰度与账本血缘试次 `N` 一并输入 DSR。
-7. **3 折 Purged Walk-Forward、单危机剔除、参数高原与逐轮危机解剖**：
-   - 声明式固定参数单遍运行全历史状态机后切分 3 折，仅对折内统计量施加 `embargo = max(21, max_lookback, persist + min_hold + cooldown)` 清洗；Dev/OOS 交界保持状态连续、剔除 embargo 日计分并标记跨界持仓；要求 `>= 2/3` 折优于 Benchmark B。
-   - 剔除任一已覆盖固定危机窗口后仍保持正向改善；`±20%` 参数高原仅计算点指标（严禁嵌套运行零假设）。
-   - 逐轮危机解剖表固定按 `2000–02`、`2008`、`2011`、`2018Q4`、`2020`、`2022` 披露触发表现、回补耗时、震荡磨损与 `n_bear_episodes`。
+6. **Lo(2002)-style Newey–West / Bartlett HAC 夏普、Mertens SE 与策略本地 DSR**：
+   - 统一采用 $1/T$ 分母自协方差保证长程方差半正定（自动滞后 $L = \lfloor 4 (T / 100)^{2/9} \rfloor$，$T=10\text{k} \to 11, T=1\text{k} \to 6, T=504 \to 5$）：
+     $$\eta = 1 + 2 \sum_{k=1}^{L} \left(1 - \frac{k}{L+1}\right) \hat{\rho}_k, \qquad \text{SR}_{\text{ann}}^{\text{HAC}} = \frac{\sqrt{252} \cdot \bar{d}}{\sqrt{\hat{\gamma}_0 \cdot \eta}}$$
+   - 当 $T < 252$、$\hat{\gamma}_0 \le 10^{-18}$ 或 $\eta \le 10^{-12}$ 时返回 `null` 并写 `missing_reason = "lo_variance_degenerate"`。
+   - OOS 校验 #1 使用 HAC 膨胀 Mertens 标准误 $\text{SE}_{\text{ann}} = \sqrt{252 / T} \cdot \sqrt{1 + (-\gamma_3 \text{SR}_d + \frac{\gamma_4 - 1}{4}\text{SR}_d^2) / \eta}$（根号内非正直接判 `fail` / `se_degenerate`）；策略本地 DSR 在 `strategy_validation.py` 中使用有效样本量 $T_{\text{eff}} = T / \eta$ 与血缘合并试次 `N` 计算（纯诊断，不改 `verify_core`）。
+7. **3 折 Purged Walk-Forward、4 窗单危机剔除、参数高原与 6 窗逐轮危机解剖**：
+   - 声明式固定参数单遍运行全历史状态机后在 Dev 计分窗切分 3 折，第 2/3 折头部剔除 `embargo = sp.effective_embargo_sessions(spec)` 交易日；要求 `>= 2/3` 折通过（`na` 不计通过），并标记 Dev→OOS 跨界持仓 `cross_boundary_holding`（诚实披露固定参数单遍切片仅度量分期稳定性）。
+   - LOCO 复用 `verify_core.CRISIS_WINDOWS` 4 窗（剔除任一已覆盖窗并重算 $\bar{w}$ 后仍 `S > 0`）；`±20%` 参数高原仅重跑点指标（不嵌套零假设，遍历 `sp.perturbable_params`，要求全部非重复变体 `> 0` 且 `>= 0.50 × base`）。
+   - 逐轮危机解剖表采用策略本地 6 窗常量（`DOTCOM_2000`、`GFC_2008`、`EURO_DEBT_2011: 2011-04-29..2011-10-03`、`QT_2018Q4: 2018-09-20..2018-12-24`、`COVID_2020`、`RATE_SHOCK_2022`），披露 Stage B MDD（A/B/策略）、`less_dd_pp`、`triggered`、`lead_lag_sessions`、`recovery_sessions`（未回本标 `censored`）、`<= 21d` 假信号次数与震荡磨损 `whipsaw_drag_pp`、10% ZigZag `n_bear_episodes` 及 `synthetic_tr` 标识。
 8. **诚实封存 OOS 非矛盾检验（`2022-12-01+`）**：
    - 约 4 年（~1,000 交易日）样本无法独立确立高统计显著性，因此 OOS 定位为**非矛盾检验（Non-Contradiction Test）**，过关标签固定为 `evidence_grade = "dev_significant_oos_consistent"`（**永不标 `"validated"`**）。
-   - 触发以下任一即判 `insufficient_oos`：
+   - 触发以下任一即判 `insufficient_oos`（任何到达 OOS 的 `promote_check` 均消耗 1 次血缘窥探预算）：
      - OOS 有效交易日 `< 504`；
-     - OOS 期间暴露切换 `< 4` 次；
-     - `objective_enum == "drawdown"` 且 OOS 期间基准无 `>= 10%` 回调段。
+     - OOS 期间 Schmitt 暴露切换 `< 4` 次；
+     - `objective_enum == "drawdown"` 且 OOS 期间 **Benchmark A** 无 `>= 10%` 峰谷回调段。
    - 同时满足以下全部 4 项方判 `oos_pass`（否则 `fail_oos`）：
-     1. `(SR_oos - SR_dev) / SE_Lo(SR_oos) >= -1.645`（单侧 95% 非显著退化）；
-     2. Stage B 年化净主动收益相对 Benchmark B `>= -0.5%`；
-     3. `MaxDD_oos <= 1.25 × BenchmarkB_MaxDD_oos`；
-     4. `turnover_oos <= 1.5 × turnover_dev`。
-   - 服务端 `POST /api/strategies/trials` 在 `mode = "promote_check"` 下复用与 Events 同等级的**四重 `HTTP 409` 硬锁**（同 `spec_hash` + `data_fingerprint` 已有 `pass_dev`、无终局裁决、182 日固定复检步进、血缘累计查看 `< 3` 次）。
+     1. `(SR_oos - SR_dev) / SE_ann >= -1.645`（Stage A 主动 HAC 夏普单侧 95% 非显著退化）；
+     2. Stage B 年化净主动收益 `252 · mean(d^B_oos) >= -0.5%`；
+     3. `MDD^B_strat <= 1.25 × MDD^B_benchB`；
+     4. `turn_ann_oos <= 1.5 × turn_ann_dev`。
+   - 服务端 `POST /api/strategies/trials` 在 `mode = "promote_check"` 下按 `(engine_version, protocol_version, spec_hash, data_fingerprint)` 键实施与 Events 同等级的**四重 `HTTP 409` 硬锁**（G1 最新 explore 为 `pass_dev` 且多序列指纹匹配、G2 无终局裁决、G3 182 日固定复检步进、G4 血缘累计窥探 `< 3` 次），并在 `v3.3-p3` 同步让 `screens/events.py` 资格检查计入 `strategy_trials` 血缘窥探实现跨表双向闭环。
 9. **纯 Python 性能预算与批处理边界**：
-   - 权益、最大回撤与 Ulcer 指数均用 C 级内建原语（`map(mul, ...)`、`itertools.accumulate`、`map(truediv, ...)`）实现单遍 $O(T)$ 扫描，绝不预先物化 `B` 份完整矩阵。
-   - 性能基准门禁：合成 `N = 50, T = 10,000` 夹具单次完整试验 `<= 5 min`；重型多资产试验支持经由离线/批处理试验入口写入 `strategy_trials`（不阻塞同步短超时 HTTP 请求）；每行账本记录 `python_version` 与 `perm_seed` 保证复现审计。
+   - 权益、最大回撤、Ulcer、零假设与自助法均用 C 级内建原语（`math.sumprod`、`map`、双倍前缀和）实现，绝不预先物化 `B` 份完整矩阵。
+   - 性能基准门禁：合成 `N = 50, T = 10,000` 夹具单次完整试验 `<= 5 min`；每行账本记录 `python_version` 与 `perm_seed` 保证复现审计。
 
 ---
 
@@ -162,8 +168,8 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果；`regime` 管组合
   - `dividend_coverage`：`symbol TEXT PRIMARY KEY`、`synced_from TEXT NOT NULL`、`synced_to TEXT NOT NULL`、`source TEXT NOT NULL`、`fetched_at TEXT NOT NULL`、`CHECK (synced_from <= synced_to)`，仅在有效 HTTP 200 响应解析后写入连续区间（404/429/空响应/隔离态绝不写入），用以严格区分「已同步但零分红」与「从未同步」。
   - 来源：Yahoo v8 `events=div,split`（与 `daily_bars` 同拆股基数）；Yahoo 日刷随 K 线零额外请求同步，`--source massive` 下经周刷与 `--dividends` 非阻塞同步；Yahoo 拆股自愈原子重刷，Massive 拆股自愈原子清空待重同步；配套 `^SP500TR` 离线交叉核验测试夹具。
 - **Migration #20（`strategies` 与 `strategy_trials`，v3.3-p2b）**：
-  - `strategies`：`id`、`key`、`version`、`status`（`draft` / `backtested` / `promoted` / `unpublished`）、`definition_json`、`latest_report_json`、`updated_at`，`UNIQUE(key, version)`。
-  - `strategy_trials`：只增不改试验账本，镜像 `event_trials` 结构并增补 `protocol_version`、`objective_enum`、`data_tier`、`lineage_json`、`evidence_grade`、`python_version`、`prev_row_hash`、`row_hash`，配表级 `CHECK` 约束与 4 个 SQLite 防篡改触发器（`trg_strategy_trials_no_update`、`trg_strategy_trials_no_delete`、`trg_strategy_trials_family_immutable`、`trg_strategy_trials_append_only_insert`）。
+  - `strategies`：`id`、`key`、`version`、`spec_hash`、`status`（`draft` / `backtested` / `promoted` / `unpublished`）、`definition_json`、`latest_report_json`、`created_at`、`updated_at`，`UNIQUE(key, version)` 与部分唯一索引 `idx_strategies_one_promoted_per_key`（每 `key` 至多 1 条 `promoted`）。
+  - `strategy_trials`：只增不改试验账本，镜像 `event_trials` `typeof` 约束并增补 `engine_version`、`protocol_version`、`objective_enum`、`data_tier`、`survivorship_unverified`、`n_sessions_dev`、`n_sessions_oos`、`lineage_json`（锚定 `event_trials_watermark_id` + `event_trials_head_hash` 支持确定性跨表复放）、`evidence_grade`、`python_version`、`prev_row_hash`、`row_hash`（含 `"table": "strategy_trials"` 域隔离），配表级 `CHECK` 约束（`oos_peek_count >= 0` 沿用累积血缘计数语义，消耗窥探与 `promotable` 强制 `BETWEEN 1 AND 3`、`tradeable_etf` 且 `survivorship_unverified = 0`）与 4 个 SQLite 防篡改触发器（`trg_strategy_trials_no_update`、`trg_strategy_trials_no_delete`、`trg_strategy_trials_family_immutable`、`trg_strategy_trials_append_only_insert`），严禁改动既有 `event_trials` 表与触发器。
 
 ---
 

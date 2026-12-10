@@ -5,11 +5,13 @@ import json
 import math
 import re
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
 from app.domain import events_validation as ev_val
+from app.domain import verify_core
 from app.domain.bars import Bar
 from app.domain.edgar_facts import FinancialFact
 
@@ -2713,3 +2715,1075 @@ def get_dividend_coverage(conn: sqlite3.Connection, symbol: str) -> tuple[str, s
         return None
     else:
         return str(row[0]), str(row[1]), str(row[2])
+
+
+# ---------------------------------------------------------------------------
+# Declarative Strategies & Append-Only 4-Trigger `strategy_trials` Ledger (v3.3-p2b)
+# ---------------------------------------------------------------------------
+
+STRATEGY_TRIAL_TRIGGER_SQL: dict[str, str] = {
+    "trg_strategy_trials_no_update": (
+        "CREATE TRIGGER trg_strategy_trials_no_update BEFORE UPDATE ON strategy_trials "
+        "BEGIN SELECT RAISE(ABORT, 'strategy_trials is append-only'); END"
+    ),
+    "trg_strategy_trials_no_delete": (
+        "CREATE TRIGGER trg_strategy_trials_no_delete BEFORE DELETE ON strategy_trials "
+        "BEGIN SELECT RAISE(ABORT, 'strategy_trials is append-only'); END"
+    ),
+    "trg_strategy_trials_family_immutable": (
+        "CREATE TRIGGER trg_strategy_trials_family_immutable BEFORE INSERT ON strategy_trials "
+        "WHEN EXISTS (SELECT 1 FROM strategy_trials WHERE spec_hash = NEW.spec_hash "
+        "AND hypothesis_family != NEW.hypothesis_family) "
+        "BEGIN SELECT RAISE(ABORT, 'strategy spec_hash hypothesis_family is immutable'); END"
+    ),
+    "trg_strategy_trials_append_only_insert": (
+        "CREATE TRIGGER trg_strategy_trials_append_only_insert BEFORE INSERT ON strategy_trials "
+        "BEGIN SELECT CASE "
+        "WHEN EXISTS (SELECT 1 FROM strategy_trials WHERE id = NEW.id) "
+        "THEN RAISE(ABORT, 'strategy_trials is append-only: REPLACE is forbidden') "
+        "WHEN EXISTS (SELECT 1 FROM strategy_trials WHERE row_hash = NEW.row_hash) "
+        "THEN RAISE(ABORT, 'strategy_trials is append-only: duplicate row_hash is forbidden') "
+        "WHEN NEW.id != -1 "
+        "THEN RAISE(ABORT, 'strategy_trials is append-only: explicit id is forbidden') "
+        "WHEN NEW.prev_row_hash IS NOT "
+        "(SELECT row_hash FROM strategy_trials ORDER BY id DESC LIMIT 1) "
+        "THEN RAISE(ABORT, 'strategy_trials hash chain mismatch on insert') "
+        "END; END"
+    ),
+}
+
+STRATEGY_TRIAL_TRIGGERS: tuple[str, ...] = tuple(STRATEGY_TRIAL_TRIGGER_SQL.keys())
+
+_STRATEGY_TRIAL_HASH_COLUMNS: tuple[str, ...] = (
+    "created_at",
+    "engine_version",
+    "protocol_version",
+    "spec_hash",
+    "spec_json",
+    "hypothesis_family",
+    "objective_enum",
+    "mode",
+    "actor",
+    "actor_id",
+    "strategy_id",
+    "data_fingerprint",
+    "data_tier",
+    "survivorship_unverified",
+    "dev_start",
+    "dev_end",
+    "oos_start",
+    "oos_end",
+    "n_sessions_dev",
+    "n_sessions_oos",
+    "stat_obs",
+    "p_value",
+    "n_perm",
+    "perm_seed",
+    "is_first_for_hash",
+    "fdr_m",
+    "fdr_threshold",
+    "fdr_pass",
+    "dev_pass",
+    "oos_pass",
+    "oos_peek_count",
+    "verdict",
+    "evidence_grade",
+    "lineage_json",
+    "python_version",
+    "report_json",
+)
+
+
+def compute_strategy_trial_row_hash(
+    prev_row_hash: str | None,
+    fields: Mapping[str, Any],
+) -> str:
+    """Compute domain-separated SHA-256 chain digest for one `strategy_trials` row."""
+    payload: dict[str, Any] = {
+        "table": "strategy_trials",
+        "prev_row_hash": prev_row_hash,
+    }
+    for col in _STRATEGY_TRIAL_HASH_COLUMNS:
+        payload[col] = _norm_trial_field(col, fields.get(col))
+    return hashlib.sha256(verify_core.canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+def create_strategy_version(
+    conn: sqlite3.Connection,
+    *,
+    key: str,
+    spec_hash: str,
+    definition_json: str,
+    created_at: str,
+    status: str = "draft",
+    updated_at: str | None = None,
+    latest_report_json: str | None = None,
+) -> sqlite3.Row:
+    """Create the next monotonically versioned row for `strategies.key` (caller commits)."""
+    cleaned_key = key.strip()
+    if not cleaned_key:
+        raise ValueError("strategy key must be non-empty")
+    else:
+        pass
+    row = conn.execute(
+        "SELECT COALESCE(MAX(version), 0) FROM strategies WHERE key = ?",
+        (cleaned_key,),
+    ).fetchone()
+    next_version = int(row[0]) + 1 if row is not None else 1
+    ts_upd = created_at if updated_at is None else updated_at
+    cur = conn.execute(
+        "INSERT INTO strategies "
+        "(key, version, spec_hash, status, definition_json, latest_report_json, "
+        "created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            cleaned_key,
+            next_version,
+            spec_hash,
+            status,
+            definition_json,
+            latest_report_json,
+            created_at,
+            ts_upd,
+        ),
+    )
+    saved = conn.execute("SELECT * FROM strategies WHERE id = ?", (cur.lastrowid,)).fetchone()
+    assert saved is not None
+    return saved
+
+
+def get_strategy(conn: sqlite3.Connection, strategy_id: int) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM strategies WHERE id = ?", (strategy_id,)).fetchone()
+
+
+def get_latest_strategy_by_key(conn: sqlite3.Connection, key: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM strategies WHERE key = ? ORDER BY version DESC LIMIT 1",
+        (key.strip(),),
+    ).fetchone()
+
+
+def list_strategies(
+    conn: sqlite3.Connection,
+    *,
+    key: str | None = None,
+    status: str | None = None,
+    limit: int = 200,
+) -> list[sqlite3.Row]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if key is not None:
+        clauses.append("key = ?")
+        params.append(key.strip())
+    else:
+        pass
+    if status is not None:
+        clauses.append("status = ?")
+        params.append(status)
+    else:
+        pass
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    safe_limit = max(1, min(int(limit), 1000))
+    params.append(safe_limit)
+    return list(
+        conn.execute(
+            f"SELECT * FROM strategies {where_sql} ORDER BY key ASC, version DESC LIMIT ?",
+            params,
+        )
+    )
+
+
+def update_strategy_status(
+    conn: sqlite3.Connection,
+    strategy_id: int,
+    status: str,
+    updated_at: str,
+) -> sqlite3.Row | None:
+    conn.execute(
+        "UPDATE strategies SET status = ?, updated_at = ? WHERE id = ?",
+        (status, updated_at, strategy_id),
+    )
+    return get_strategy(conn, strategy_id)
+
+
+def update_strategy_report(
+    conn: sqlite3.Connection,
+    strategy_id: int,
+    latest_report_json: str,
+    updated_at: str,
+    *,
+    status: str | None = None,
+) -> sqlite3.Row | None:
+    if status is not None:
+        conn.execute(
+            "UPDATE strategies SET latest_report_json = ?, status = ?, updated_at = ? WHERE id = ?",
+            (latest_report_json, status, updated_at, strategy_id),
+        )
+    else:
+        conn.execute(
+            "UPDATE strategies SET latest_report_json = ?, updated_at = ? WHERE id = ?",
+            (latest_report_json, updated_at, strategy_id),
+        )
+    return get_strategy(conn, strategy_id)
+
+
+def list_strategy_trials(
+    conn: sqlite3.Connection,
+    *,
+    spec_hash: str | None = None,
+    hypothesis_family: str | None = None,
+    protocol_version: str | None = None,
+    limit: int = 200,
+) -> list[sqlite3.Row]:
+    """List `strategy_trials` newest-first with optional hash/family/protocol filters."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    if spec_hash is not None:
+        clauses.append("spec_hash = ?")
+        params.append(spec_hash)
+    else:
+        pass
+    if hypothesis_family is not None:
+        clauses.append("hypothesis_family = ?")
+        params.append(hypothesis_family)
+    else:
+        pass
+    if protocol_version is not None and protocol_version != "all":
+        clauses.append("protocol_version = ?")
+        params.append(protocol_version)
+    else:
+        pass
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    safe_limit = max(1, min(int(limit), 1000))
+    params.append(safe_limit)
+    return list(
+        conn.execute(
+            f"SELECT * FROM strategy_trials {where_sql} ORDER BY id DESC LIMIT ?",
+            params,
+        )
+    )
+
+
+def _canonical_ref_entries(ref_events: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for ref in ref_events:
+        normalized.append(
+            {
+                "event_key": str(ref["event_key"]),
+                "event_version": str(ref["event_version"]),
+                "event_spec_hash": str(ref["event_spec_hash"]),
+                "events_version": str(ref["events_version"]),
+                "event_id": int(ref["event_id"]) if ref.get("event_id") is not None else None,
+                "hypothesis_family": str(ref["hypothesis_family"]),
+            }
+        )
+    normalized.sort(
+        key=lambda r: (
+            r["event_key"],
+            r["event_spec_hash"],
+            r["events_version"],
+            r["hypothesis_family"],
+        )
+    )
+    return normalized
+
+
+def _recompute_event_lineage_at_watermark(
+    conn: sqlite3.Connection,
+    refs_sorted: Sequence[Mapping[str, Any]],
+    watermark_id: int,
+) -> tuple[list[dict[str, Any]], int, int, bool]:
+    """Deterministically replay event-side family trials, peeks, and last_peek_oos_end at watermark.
+
+    Reads ONLY immutable prefix `event_trials WHERE id <= watermark_id`.
+    Each distinct event `hypothesis_family` is counted at most once across referenced events.
+    """
+    fam_versions: dict[str, set[str]] = {}
+    for ref in refs_sorted:
+        efam = str(ref["hypothesis_family"])
+        ever = str(ref["events_version"])
+        fam_versions.setdefault(efam, set()).add(ever)
+
+    if not fam_versions:
+        return [], 0, 0, False
+    else:
+        pass
+
+    ev_rows = list(
+        conn.execute(
+            "SELECT id, events_version, spec_hash, hypothesis_family, mode, "
+            "dev_pass, fdr_pass, is_first_for_hash, oos_end "
+            "FROM event_trials WHERE id <= ? ORDER BY id ASC",
+            (watermark_id,),
+        )
+    )
+
+    fam_summaries: list[dict[str, Any]] = []
+    total_ev_trials = 0
+    total_ev_peeks = 0
+    any_null_peek_end = False
+
+    for efam in sorted(fam_versions):
+        vers = fam_versions[efam]
+        trial_hashes: set[tuple[str, str]] = set()
+        peeks = 0
+        last_peek_end: str | None = None
+        has_null_end = False
+
+        for r in ev_rows:
+            if str(r["hypothesis_family"]) != efam:
+                continue
+            else:
+                pass
+            r_ver = str(r["events_version"])
+            if r["is_first_for_hash"] == 1 and r_ver in vers:
+                trial_hashes.add((r_ver, str(r["spec_hash"])))
+            else:
+                pass
+            if r["mode"] == "promote_check" and r["dev_pass"] == 1 and r["fdr_pass"] == 1:
+                peeks += 1
+                o_end = r["oos_end"]
+                if o_end is None or not isinstance(o_end, str) or not o_end.strip():
+                    has_null_end = True
+                    any_null_peek_end = True
+                elif last_peek_end is None or o_end > last_peek_end:
+                    last_peek_end = o_end
+                else:
+                    pass
+            else:
+                pass
+
+        n_t = len(trial_hashes)
+        total_ev_trials += n_t
+        total_ev_peeks += peeks
+        fam_summaries.append(
+            {
+                "hypothesis_family": efam,
+                "events_versions": sorted(vers),
+                "trials": n_t,
+                "peeks": peeks,
+                "last_peek_oos_end": last_peek_end,
+                "has_null_peek_oos_end": has_null_end,
+            }
+        )
+
+    return fam_summaries, total_ev_trials, total_ev_peeks, any_null_peek_end
+
+
+def compute_strategy_lineage_snapshot(
+    conn: sqlite3.Connection,
+    *,
+    hypothesis_family: str,
+    protocol_version: str,
+    spec_hash: str,
+    ref_events: Sequence[Mapping[str, Any]],
+    oos_scored_start: str,
+    embargo_sessions: int,
+    is_new_first_for_hash: bool,
+) -> dict[str, Any]:
+    """Build canonical cross-table `lineage_json` payload inside `BEGIN IMMEDIATE`."""
+    tail = conn.execute("SELECT id, row_hash FROM event_trials ORDER BY id DESC LIMIT 1").fetchone()
+    watermark_id = int(tail["id"]) if tail is not None else 0
+    head_hash = str(tail["row_hash"]) if tail is not None else None
+
+    refs_sorted = _canonical_ref_entries(ref_events)
+    ev_fams, total_ev_trials, total_ev_peeks, _ = _recompute_event_lineage_at_watermark(
+        conn, refs_sorted, watermark_id
+    )
+
+    strat_rows = list(
+        conn.execute(
+            "SELECT protocol_version, spec_hash, hypothesis_family, mode, "
+            "dev_pass, fdr_pass, is_first_for_hash "
+            "FROM strategy_trials ORDER BY id ASC"
+        )
+    )
+    strat_fam_hashes: set[str] = set()
+    strat_fam_peeks_before = 0
+    for sr in strat_rows:
+        if str(sr["hypothesis_family"]) != hypothesis_family:
+            continue
+        else:
+            pass
+        if sr["is_first_for_hash"] == 1 and str(sr["protocol_version"]) == protocol_version:
+            strat_fam_hashes.add(str(sr["spec_hash"]))
+        else:
+            pass
+        if sr["mode"] == "promote_check" and sr["dev_pass"] == 1 and sr["fdr_pass"] == 1:
+            strat_fam_peeks_before += 1
+        else:
+            pass
+
+    strat_trials_incl = len(strat_fam_hashes) + (
+        1 if is_new_first_for_hash and spec_hash not in strat_fam_hashes else 0
+    )
+    return {
+        "refs": refs_sorted,
+        "event_trials_watermark_id": watermark_id,
+        "event_trials_head_hash": head_hash,
+        "event_families": ev_fams,
+        "strategy_family_trials_incl": strat_trials_incl,
+        "strategy_family_peeks_before": strat_fam_peeks_before,
+        "n_trials_lineage": strat_trials_incl + total_ev_trials,
+        "lineage_peeks_before": strat_fam_peeks_before + total_ev_peeks,
+        "oos_scored_start": oos_scored_start,
+        "embargo_sessions": int(embargo_sessions),
+    }
+
+
+def insert_strategy_trial(
+    conn: sqlite3.Connection,
+    *,
+    fields: Mapping[str, Any],
+) -> sqlite3.Row:
+    """Append one hash-chained row into `strategy_trials` (caller holds `BEGIN IMMEDIATE`)."""
+    prev = conn.execute("SELECT row_hash FROM strategy_trials ORDER BY id DESC LIMIT 1").fetchone()
+    prev_hash = str(prev["row_hash"]) if prev is not None else None
+    normalized = {col: _norm_trial_field(col, fields[col]) for col in _STRATEGY_TRIAL_HASH_COLUMNS}
+    row_hash = compute_strategy_trial_row_hash(prev_hash, normalized)
+
+    cols = (*_STRATEGY_TRIAL_HASH_COLUMNS, "prev_row_hash", "row_hash")
+    placeholders = ", ".join("?" for _ in cols)
+    values = [normalized[col] for col in _STRATEGY_TRIAL_HASH_COLUMNS] + [prev_hash, row_hash]
+    cursor = conn.execute(
+        f"INSERT INTO strategy_trials ({', '.join(cols)}) VALUES ({placeholders})",
+        values,
+    )
+    row_id = int(cursor.lastrowid or 0)
+    saved = conn.execute("SELECT * FROM strategy_trials WHERE id = ?", (row_id,)).fetchone()
+    assert saved is not None
+    return saved
+
+
+@dataclass(frozen=True)
+class StrategyPromoteEligibility:
+    """Server-side 4-way HTTP 409 precondition evaluation result for `promote_check`."""
+
+    eligible: bool
+    block_code: str | None
+    block_reason: str | None
+    recheck_after: str | None
+    lineage_peeks_before: int
+    latest_explore_trial_id: int | None
+
+
+def _upstream_event_has_verified_dev_fdr(
+    conn: sqlite3.Connection,
+    *,
+    event_spec_hash: str,
+    events_version: str,
+) -> bool:
+    """True iff `event_trials` has a verified `pass_dev` + FDR-passing record for this ref."""
+    rows = list(
+        conn.execute(
+            "SELECT spec_hash, hypothesis_family, p_value, is_first_for_hash, "
+            "dev_pass, fdr_pass, verdict "
+            "FROM event_trials WHERE events_version = ? ORDER BY id ASC",
+            (events_version,),
+        )
+    )
+    has_dev_pass = False
+    fdr_inputs: list[verify_core.FdrTrialInput] = []
+    for r in rows:
+        if r["is_first_for_hash"] == 1 and r["p_value"] is not None:
+            fdr_inputs.append(
+                verify_core.FdrTrialInput(
+                    spec_hash=str(r["spec_hash"]),
+                    hypothesis_family=str(r["hypothesis_family"]),
+                    p_value=float(r["p_value"]),
+                    is_first_for_hash=True,
+                )
+            )
+        else:
+            pass
+        if str(r["spec_hash"]) == event_spec_hash and r["dev_pass"] == 1:
+            has_dev_pass = True
+        else:
+            pass
+    if not has_dev_pass:
+        return False
+    else:
+        pass
+    fdr_res = verify_core.evaluate_simes_bh_fdr(fdr_inputs, alpha=verify_core.FDR_ALPHA)
+    spec_fdr = fdr_res.specs.get(event_spec_hash)
+    return spec_fdr is not None and spec_fdr.passed
+
+
+def evaluate_strategy_promote_eligibility(
+    conn: sqlite3.Connection,
+    *,
+    engine_version: str,
+    protocol_version: str,
+    spec_hash: str,
+    hypothesis_family: str,
+    data_fingerprint: str,
+    ref_events: Sequence[Mapping[str, Any]],
+    as_of: str,
+) -> StrategyPromoteEligibility:
+    """Evaluate pre-guards and 4-way 409 lock (G1–G4) for strategy `promote_check`."""
+    chain_ok, chain_errs = verify_strategy_trial_chain(conn)
+    if not chain_ok:
+        return StrategyPromoteEligibility(
+            eligible=False,
+            block_code="ledger_chain_invalid",
+            block_reason=f"账本防篡改校验失败：{'; '.join(chain_errs[:3])}",
+            recheck_after=None,
+            lineage_peeks_before=0,
+            latest_explore_trial_id=None,
+        )
+    else:
+        pass
+
+    refs_sorted = _canonical_ref_entries(ref_events)
+    for ref in refs_sorted:
+        if not _upstream_event_has_verified_dev_fdr(
+            conn,
+            event_spec_hash=ref["event_spec_hash"],
+            events_version=ref["events_version"],
+        ):
+            return StrategyPromoteEligibility(
+                eligible=False,
+                block_code="upstream_event_unverified_or_drifted",
+                block_reason=(
+                    f"引用事件 {ref['event_key']}（{ref['event_spec_hash'][:12]}）"
+                    f"缺少通过 Dev + FDR 的有效账本记录"
+                ),
+                recheck_after=None,
+                lineage_peeks_before=0,
+                latest_explore_trial_id=None,
+            )
+        else:
+            pass
+
+    tail = conn.execute("SELECT id FROM event_trials ORDER BY id DESC LIMIT 1").fetchone()
+    wm_id = int(tail["id"]) if tail is not None else 0
+    _, _, ev_peeks, any_null_peek_end = _recompute_event_lineage_at_watermark(
+        conn, refs_sorted, wm_id
+    )
+    if any_null_peek_end:
+        return StrategyPromoteEligibility(
+            eligible=False,
+            block_code="lineage_peek_end_unknown",
+            block_reason="上游引用事件存在 oos_end 为空的 OOS 窥探记录，无法确定新鲜尾起点",
+            recheck_after=None,
+            lineage_peeks_before=ev_peeks,
+            latest_explore_trial_id=None,
+        )
+    else:
+        pass
+
+    # Pre-guard: at most one promoted spec per (hypothesis_family, protocol_version)
+    other_prom = conn.execute(
+        "SELECT spec_hash FROM strategy_trials "
+        "WHERE hypothesis_family = ? AND protocol_version = ? AND verdict = 'promotable' "
+        "AND spec_hash != ? LIMIT 1",
+        (hypothesis_family, protocol_version, spec_hash),
+    ).fetchone()
+    if other_prom is not None:
+        return StrategyPromoteEligibility(
+            eligible=False,
+            block_code="family_already_promoted",
+            block_reason=(
+                f"假设族「{hypothesis_family}」已存在可晋升规格 {str(other_prom['spec_hash'])[:12]}"
+            ),
+            recheck_after=None,
+            lineage_peeks_before=ev_peeks,
+            latest_explore_trial_id=None,
+        )
+    else:
+        pass
+
+    strat_fam_peeks_row = conn.execute(
+        "SELECT COUNT(*) FROM strategy_trials "
+        "WHERE hypothesis_family = ? AND mode = 'promote_check' "
+        "AND dev_pass = 1 AND fdr_pass = 1",
+        (hypothesis_family,),
+    ).fetchone()
+    strat_fam_peeks = int(strat_fam_peeks_row[0]) if strat_fam_peeks_row is not None else 0
+    lineage_peeks_before = strat_fam_peeks + ev_peeks
+
+    # G1: Latest explore row for (engine_version, protocol_version, spec_hash) must be pass_dev
+    # with matching data_fingerprint.
+    latest_exp = conn.execute(
+        "SELECT id, verdict, data_fingerprint FROM strategy_trials "
+        "WHERE engine_version = ? AND protocol_version = ? AND spec_hash = ? "
+        "AND mode = 'explore' ORDER BY id DESC LIMIT 1",
+        (engine_version, protocol_version, spec_hash),
+    ).fetchone()
+    if (
+        latest_exp is None
+        or str(latest_exp["verdict"]) != "pass_dev"
+        or str(latest_exp["data_fingerprint"]) != data_fingerprint
+    ):
+        return StrategyPromoteEligibility(
+            eligible=False,
+            block_code="missing_matching_pass_dev",
+            block_reason="缺少匹配当前引擎版本、协议版本与 Dev 数据指纹的 pass_dev 探索记录",
+            recheck_after=None,
+            lineage_peeks_before=lineage_peeks_before,
+            latest_explore_trial_id=int(latest_exp["id"]) if latest_exp is not None else None,
+        )
+    else:
+        pass
+    latest_exp_id = int(latest_exp["id"])
+
+    # G2: No terminal verdict (`promotable` or uncontaminated `fail_oos`) for this 4-tuple key.
+    key_rows = list(
+        conn.execute(
+            "SELECT id, verdict, oos_end, oos_peek_count FROM strategy_trials "
+            "WHERE engine_version = ? AND protocol_version = ? AND spec_hash = ? "
+            "AND data_fingerprint = ? ORDER BY id ASC",
+            (engine_version, protocol_version, spec_hash, data_fingerprint),
+        )
+    )
+    for kr in key_rows:
+        kv = str(kr["verdict"])
+        kp = int(kr["oos_peek_count"])
+        if kv == "promotable" or (
+            kv == "fail_oos" and kp <= verify_core.MAX_OOS_PEEKS_UNCONTAMINATED
+        ):
+            return StrategyPromoteEligibility(
+                eligible=False,
+                block_code="terminal_verdict_exists",
+                block_reason=f"当前规格与数据指纹已存在终局裁决：{kv}",
+                recheck_after=None,
+                lineage_peeks_before=lineage_peeks_before,
+                latest_explore_trial_id=latest_exp_id,
+            )
+        else:
+            pass
+
+    # G3: 182-day fixed recheck step anchored at the first insufficient_oos row's oos_end.
+    insuff_rows = [kr for kr in key_rows if str(kr["verdict"]) == "insufficient_oos"]
+    recheck_after: str | None = None
+    if insuff_rows:
+        anchor_end = insuff_rows[0]["oos_end"]
+        if not isinstance(anchor_end, str) or len(anchor_end) != 10:
+            return StrategyPromoteEligibility(
+                eligible=False,
+                block_code="insufficient_oos_anchor_missing",
+                block_reason="既有 insufficient_oos 记录缺少有效 oos_end 锚点",
+                recheck_after=None,
+                lineage_peeks_before=lineage_peeks_before,
+                latest_explore_trial_id=latest_exp_id,
+            )
+        else:
+            pass
+        recheck_after = verify_core.compute_insufficient_oos_recheck_after(
+            anchor_end, len(insuff_rows)
+        )
+        if as_of < recheck_after:
+            return StrategyPromoteEligibility(
+                eligible=False,
+                block_code="recheck_cadence_not_reached",
+                block_reason=f"未达 182 日固定复检日期（需 >= {recheck_after}）",
+                recheck_after=recheck_after,
+                lineage_peeks_before=lineage_peeks_before,
+                latest_explore_trial_id=latest_exp_id,
+            )
+        else:
+            pass
+    else:
+        pass
+
+    # G4: Lineage cumulative peek count must be strictly < 3 before consuming a new peek.
+    if lineage_peeks_before >= verify_core.MAX_OOS_PEEKS_UNCONTAMINATED:
+        return StrategyPromoteEligibility(
+            eligible=False,
+            block_code="oos_peek_budget_exhausted",
+            block_reason=(
+                f"血缘累计 OOS 查看次数已达上限（{lineage_peeks_before} / "
+                f"{verify_core.MAX_OOS_PEEKS_UNCONTAMINATED}）"
+            ),
+            recheck_after=recheck_after,
+            lineage_peeks_before=lineage_peeks_before,
+            latest_explore_trial_id=latest_exp_id,
+        )
+    else:
+        return StrategyPromoteEligibility(
+            eligible=True,
+            block_code=None,
+            block_reason=None,
+            recheck_after=recheck_after,
+            lineage_peeks_before=lineage_peeks_before,
+            latest_explore_trial_id=latest_exp_id,
+        )
+
+
+def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[str]]:
+    """Verify 4 triggers, sequence tail, hash chain, cross-table lineage, FDR, & event chain."""
+    errors: list[str] = []
+
+    # 1) Exact 4-trigger SQL verification
+    triggers = {
+        str(row[0]): _norm_trigger_sql(str(row[1] or ""))
+        for row in conn.execute(
+            "SELECT name, sql FROM sqlite_master "
+            "WHERE type = 'trigger' AND tbl_name = 'strategy_trials'"
+        )
+    }
+    for req, expected_sql in STRATEGY_TRIAL_TRIGGER_SQL.items():
+        actual_sql = triggers.get(req)
+        if actual_sql is None:
+            errors.append(f"缺少策略账本防篡改触发器：{req}")
+        elif actual_sql != _norm_trigger_sql(expected_sql):
+            errors.append(f"策略账本防篡改触发器定义被修改：{req}")
+        else:
+            pass
+
+    # 2) sqlite_sequence tail check
+    rows = list(conn.execute("SELECT * FROM strategy_trials ORDER BY id ASC"))
+    try:
+        seq_row = conn.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name = 'strategy_trials'"
+        ).fetchone()
+    except sqlite3.OperationalError:
+        seq_row = None
+    seq_val = int(seq_row[0]) if seq_row is not None and isinstance(seq_row[0], int) else 0
+    last_raw_id = rows[-1]["id"] if rows else 0
+    max_id = last_raw_id if isinstance(last_raw_id, int) else -1
+    if seq_val != max_id:
+        errors.append(
+            f"strategy_trials 尾部截断或序号异常（sqlite_sequence={seq_val}，max_id={max_id}）"
+        )
+    else:
+        pass
+
+    # Cache event_trials id -> row_hash for O(1) watermark head_hash verification
+    ev_hash_by_id: dict[int, str] = {
+        int(r[0]): str(r[1])
+        for r in conn.execute("SELECT id, row_hash FROM event_trials ORDER BY id ASC")
+    }
+
+    expected_prev: str | None = None
+    seen_families: dict[str, str] = {}
+    seen_first_hashes: set[tuple[str, str]] = set()
+    strat_fam_first_by_proto: dict[tuple[str, str], set[str]] = {}
+    registered_fdr_by_proto: dict[str, list[verify_core.FdrTrialInput]] = {}
+    strat_family_peeks: dict[str, int] = {}
+    promoted_by_family_proto: dict[tuple[str, str], str] = {}
+    prev_watermark = 0
+
+    for idx, row in enumerate(rows, start=1):
+        raw_id = row["id"]
+        row_label = str(raw_id) if isinstance(raw_id, int) else f"row#{idx}"
+        try:
+            if not isinstance(raw_id, int) or isinstance(raw_id, bool) or raw_id != idx:
+                errors.append(f"strategy_trial #{row_label} 主键不连续或类型异常（期望 #{idx}）")
+            else:
+                pass
+            row_id = raw_id if isinstance(raw_id, int) else idx
+
+            actual_prev = row["prev_row_hash"]
+            if actual_prev is not None and not isinstance(actual_prev, str):
+                errors.append(f"strategy_trial #{row_id} prev_row_hash 类型异常")
+            elif actual_prev != expected_prev:
+                errors.append(
+                    f"strategy_trial #{row_id} prev_row_hash 断裂"
+                    f"（期望 {expected_prev}，实测 {actual_prev}）"
+                )
+            else:
+                pass
+
+            raw_row_hash = row["row_hash"]
+            recomputed = compute_strategy_trial_row_hash(
+                actual_prev if isinstance(actual_prev, str) or actual_prev is None else None,
+                dict(row),
+            )
+            if not isinstance(raw_row_hash, str) or recomputed != raw_row_hash:
+                errors.append(f"strategy_trial #{row_id} row_hash 校验失败（疑似被绕过触发器篡改）")
+            else:
+                pass
+
+            sh = row["spec_hash"]
+            fam = row["hypothesis_family"]
+            proto_ver = row["protocol_version"]
+            mode = row["mode"]
+            verdict = row["verdict"]
+            if not (
+                isinstance(sh, str)
+                and isinstance(fam, str)
+                and isinstance(proto_ver, str)
+                and isinstance(mode, str)
+                and isinstance(verdict, str)
+            ):
+                errors.append(f"strategy_trial #{row_id} 关键文本列类型异常")
+                expected_prev = raw_row_hash if isinstance(raw_row_hash, str) else None
+                continue
+            else:
+                pass
+
+            prev_fam = seen_families.get(sh)
+            if prev_fam is not None and prev_fam != fam:
+                errors.append(
+                    f"strategy_trial #{row_id} spec_hash {sh[:12]} 跨假设族漂移："
+                    f"{prev_fam} -> {fam}"
+                )
+            else:
+                seen_families[sh] = fam
+
+            raw_p = row["p_value"]
+            p_valid = False
+            if raw_p is None:
+                p_val: float | None = None
+            elif isinstance(raw_p, (int, float)) and not isinstance(raw_p, bool):
+                p_val = float(raw_p)
+                if not math.isfinite(p_val) or p_val < 0.0 or p_val > 1.0:
+                    errors.append(f"strategy_trial #{row_id} p_value 越界：{raw_p}")
+                else:
+                    p_valid = True
+            else:
+                p_val = None
+                errors.append(f"strategy_trial #{row_id} p_value 类型异常")
+
+            raw_first = row["is_first_for_hash"]
+            if (
+                not isinstance(raw_first, int)
+                or isinstance(raw_first, bool)
+                or raw_first not in (0, 1)
+            ):
+                errors.append(f"strategy_trial #{row_id} is_first_for_hash 异常：{raw_first}")
+                actual_first = -1
+            else:
+                actual_first = raw_first
+            first_key = (proto_ver, sh)
+            expected_first = 1 if (first_key not in seen_first_hashes and p_val is not None) else 0
+            if actual_first != expected_first:
+                errors.append(
+                    f"strategy_trial #{row_id} is_first_for_hash 不一致"
+                    f"（期望 {expected_first}，实测 {actual_first}）"
+                )
+            else:
+                pass
+            if actual_first == 1 and p_valid and p_val is not None:
+                seen_first_hashes.add(first_key)
+                strat_fam_first_by_proto.setdefault((proto_ver, fam), set()).add(sh)
+                registered_fdr_by_proto.setdefault(proto_ver, []).append(
+                    verify_core.FdrTrialInput(
+                        spec_hash=sh,
+                        hypothesis_family=fam,
+                        p_value=p_val,
+                        is_first_for_hash=True,
+                    )
+                )
+            else:
+                pass
+
+            # Cross-table lineage replay
+            raw_lin_json = row["lineage_json"]
+            lin_obj = json.loads(raw_lin_json) if isinstance(raw_lin_json, str) else None
+            if not isinstance(lin_obj, dict) or exceeds_json_depth(lin_obj):
+                errors.append(f"strategy_trial #{row_id} lineage_json 非法或嵌套过深")
+                expected_prev = raw_row_hash if isinstance(raw_row_hash, str) else None
+                continue
+            else:
+                pass
+
+            wm_id = lin_obj.get("event_trials_watermark_id")
+            wm_hash = lin_obj.get("event_trials_head_hash")
+            if not isinstance(wm_id, int) or isinstance(wm_id, bool) or wm_id < 0:
+                errors.append(f"strategy_trial #{row_id} event_trials_watermark_id 非法：{wm_id}")
+            elif wm_id < prev_watermark:
+                errors.append(
+                    f"strategy_trial #{row_id} event_trials_watermark_id 倒退："
+                    f"{wm_id} < {prev_watermark}"
+                )
+            else:
+                prev_watermark = wm_id
+                exp_wm_hash = ev_hash_by_id.get(wm_id) if wm_id > 0 else None
+                if wm_id > 0 and exp_wm_hash is None:
+                    errors.append(
+                        f"strategy_trial #{row_id} watermark #{wm_id} 在 event_trials 中不存在"
+                    )
+                elif wm_hash != exp_wm_hash:
+                    errors.append(
+                        f"strategy_trial #{row_id} event_trials_head_hash 与水印 #{wm_id} 不匹配"
+                    )
+                else:
+                    pass
+
+            refs_list = lin_obj.get("refs")
+            if not isinstance(refs_list, list):
+                errors.append(f"strategy_trial #{row_id} lineage_json.refs 必须为列表")
+                ev_fams_recomputed: list[dict[str, Any]] = []
+                tot_ev_t = 0
+                tot_ev_p = 0
+            else:
+                ev_fams_recomputed, tot_ev_t, tot_ev_p, _ = _recompute_event_lineage_at_watermark(
+                    conn, refs_list, wm_id if isinstance(wm_id, int) else 0
+                )
+                if lin_obj.get("event_families") != ev_fams_recomputed:
+                    errors.append(
+                        f"strategy_trial #{row_id} lineage_json.event_families 复放不匹配"
+                    )
+                else:
+                    pass
+
+            exp_strat_trials_incl = len(strat_fam_first_by_proto.get((proto_ver, fam), set()))
+            exp_strat_peeks_before = strat_family_peeks.get(fam, 0)
+            exp_n_trials_lineage = exp_strat_trials_incl + tot_ev_t
+            exp_lineage_peeks_before = exp_strat_peeks_before + tot_ev_p
+            if lin_obj.get("strategy_family_trials_incl") != exp_strat_trials_incl:
+                errors.append(
+                    f"strategy_trial #{row_id} strategy_family_trials_incl 不匹配"
+                    f"（期望 {exp_strat_trials_incl}，实测 "
+                    f"{lin_obj.get('strategy_family_trials_incl')}）"
+                )
+            else:
+                pass
+            if lin_obj.get("strategy_family_peeks_before") != exp_strat_peeks_before:
+                errors.append(
+                    f"strategy_trial #{row_id} strategy_family_peeks_before 不匹配"
+                    f"（期望 {exp_strat_peeks_before}，实测 "
+                    f"{lin_obj.get('strategy_family_peeks_before')}）"
+                )
+            else:
+                pass
+            if lin_obj.get("n_trials_lineage") != exp_n_trials_lineage:
+                errors.append(
+                    f"strategy_trial #{row_id} n_trials_lineage 不匹配"
+                    f"（期望 {exp_n_trials_lineage}，实测 {lin_obj.get('n_trials_lineage')}）"
+                )
+            else:
+                pass
+            if lin_obj.get("lineage_peeks_before") != exp_lineage_peeks_before:
+                errors.append(
+                    f"strategy_trial #{row_id} lineage_peeks_before 不匹配"
+                    f"（期望 {exp_lineage_peeks_before}，实测 "
+                    f"{lin_obj.get('lineage_peeks_before')}）"
+                )
+            else:
+                pass
+
+            dev_pass_raw = row["dev_pass"]
+            fdr_pass_raw = row["fdr_pass"]
+            oos_pass_raw = row["oos_pass"]
+            raw_peeks = row["oos_peek_count"]
+            if not isinstance(raw_peeks, int) or isinstance(raw_peeks, bool) or raw_peeks < 0:
+                errors.append(f"strategy_trial #{row_id} oos_peek_count 异常：{raw_peeks}")
+                actual_peeks = -1
+            else:
+                actual_peeks = raw_peeks
+
+            # Two-level FDR replay
+            if mode == "promote_check" and dev_pass_raw == 1 and p_valid:
+                fdr_table = verify_core.evaluate_simes_bh_fdr(
+                    registered_fdr_by_proto.get(proto_ver, []), alpha=verify_core.FDR_ALPHA
+                )
+                spec_fdr = fdr_table.specs.get(sh)
+                if spec_fdr is None:
+                    errors.append(f"strategy_trial #{row_id} FDR 重放缺少 spec_hash {sh[:12]}")
+                else:
+                    if row["fdr_m"] != fdr_table.m_families:
+                        errors.append(
+                            f"strategy_trial #{row_id} fdr_m 不一致"
+                            f"（期望 {fdr_table.m_families}，实测 {row['fdr_m']}）"
+                        )
+                    else:
+                        pass
+                    exp_fdr_pass = 1 if spec_fdr.passed else 0
+                    if fdr_pass_raw != exp_fdr_pass:
+                        errors.append(
+                            f"strategy_trial #{row_id} fdr_pass 与重放不一致"
+                            f"（期望 {exp_fdr_pass}，实测 {fdr_pass_raw}）"
+                        )
+                    else:
+                        pass
+            else:
+                pass
+
+            consumed_peek = mode == "promote_check" and dev_pass_raw == 1 and fdr_pass_raw == 1
+            expected_peeks = exp_lineage_peeks_before + (1 if consumed_peek else 0)
+            if actual_peeks != expected_peeks:
+                errors.append(
+                    f"strategy_trial #{row_id} oos_peek_count 异常"
+                    f"（期望 {expected_peeks}，实测 {actual_peeks}）"
+                )
+            else:
+                pass
+            if consumed_peek:
+                if actual_peeks > verify_core.MAX_OOS_PEEKS_UNCONTAMINATED:
+                    errors.append(
+                        f"strategy_trial #{row_id} 消耗血缘 OOS 窥探后超上限 "
+                        f"({actual_peeks} > {verify_core.MAX_OOS_PEEKS_UNCONTAMINATED})"
+                    )
+                else:
+                    pass
+                strat_family_peeks[fam] = exp_strat_peeks_before + 1
+            else:
+                pass
+
+            if verdict == "promotable":
+                if (
+                    mode != "promote_check"
+                    or dev_pass_raw != 1
+                    or fdr_pass_raw != 1
+                    or oos_pass_raw != 1
+                    or not p_valid
+                    or row["data_tier"] != "tradeable_etf"
+                    or row["survivorship_unverified"] != 0
+                    or row["evidence_grade"] != "dev_significant_oos_consistent"
+                    or not (1 <= actual_peeks <= verify_core.MAX_OOS_PEEKS_UNCONTAMINATED)
+                ):
+                    errors.append(
+                        f"strategy_trial #{row_id} verdict=promotable 与前置条件/数据层级矛盾"
+                    )
+                else:
+                    pass
+                fam_key = (fam, proto_ver)
+                prev_prom = promoted_by_family_proto.get(fam_key)
+                if prev_prom is not None and prev_prom != sh:
+                    errors.append(f"strategy_trial #{row_id} 假设族「{fam}」存在多个晋升规格")
+                else:
+                    promoted_by_family_proto[fam_key] = sh
+            else:
+                pass
+
+            raw_rep_json = row["report_json"]
+            if not isinstance(raw_rep_json, str):
+                errors.append(f"strategy_trial #{row_id} report_json 类型异常")
+                rep_obj = None
+            else:
+                rep_obj = json.loads(raw_rep_json)
+            if rep_obj is not None and exceeds_json_depth(rep_obj):
+                errors.append(
+                    f"strategy_trial #{row_id} report_json 嵌套深度超过上限 "
+                    f"{MAX_TRIAL_REPORT_JSON_DEPTH}"
+                )
+            else:
+                pass
+            if isinstance(rep_obj, dict):
+                if (
+                    rep_obj.get("verdict") != verdict
+                    or rep_obj.get("spec_hash") != sh
+                    or rep_obj.get("mode") != mode
+                    or rep_obj.get("hypothesis_family") != fam
+                ):
+                    errors.append(f"strategy_trial #{row_id} report_json 元数据与行字段不一致")
+                else:
+                    pass
+            elif rep_obj is not None:
+                errors.append(f"strategy_trial #{row_id} report_json 根结构非对象")
+            else:
+                pass
+        except (
+            ValueError,
+            TypeError,
+            RecursionError,
+            json.JSONDecodeError,
+            KeyError,
+            OverflowError,
+        ) as exc:
+            errors.append(f"strategy_trial #{row_label} 行校验异常：{type(exc).__name__}: {exc}")
+
+        expected_prev = raw_row_hash if isinstance(raw_row_hash, str) else None
+
+    # 9) Also verify upstream event_trials chain integrity
+    ev_ok, ev_errs = verify_event_trial_chain(conn)
+    if not ev_ok:
+        for e in ev_errs:
+            errors.append(f"上游 event_trials 链异常：{e}")
+    else:
+        pass
+
+    return len(errors) == 0, errors
