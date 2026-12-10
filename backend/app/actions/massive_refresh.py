@@ -155,6 +155,7 @@ def _apply_massive_stock_bars(
 
     if not stored:
         store.replace_bars(conn, symbol, bars, "massive", fetched_at)
+        store.clear_dividends(conn, symbol)
         _record_freshness_state(conn, symbol, "massive", bars[-1].date, "ok", None, now)
         store.bump_generation(conn)
         conn.commit()
@@ -188,6 +189,7 @@ def _apply_massive_stock_bars(
             adjusted_old = _cumulative_split_adjust(stored, pending_splits, bars[0].date)
             merged_gap = [*adjusted_old, *bars]
             store.replace_bars(conn, symbol, merged_gap, "massive", fetched_at)
+            store.clear_dividends(conn, symbol)
             _record_freshness_state(conn, symbol, "massive", bars[-1].date, "ok", None, now)
             store.bump_generation(conn)
             conn.commit()

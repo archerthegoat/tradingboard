@@ -337,6 +337,10 @@ def simulate_portfolio_returns(
         raise ValueError(f"unsupported fill_convention: {fill_convention!r}")
     else:
         pass
+    if max_stale_calendar_days < 0:
+        raise ValueError("max_stale_calendar_days must be >= 0")
+    else:
+        pass
     if not dates:
         raise ValueError("dates must be non-empty")
     else:
@@ -359,6 +363,10 @@ def simulate_portfolio_returns(
     else:
         pass
     sym_set = frozenset(ordered_syms)
+    if len(sym_set) != len(ordered_syms):
+        raise ValueError("symbols must not contain duplicates")
+    else:
+        pass
 
     return_basis = verify_total_return_coverage(
         dates[0],
@@ -401,11 +409,23 @@ def simulate_portfolio_returns(
         else:
             pass
         sym_divs = dividends_by_symbol.get(sym, {})
-        for d in dates:
-            raw_div = sym_divs.get(d, 0.0)
+        date_set = frozenset(dates)
+        for ex_d, raw_div in sym_divs.items():
             div_val = float(raw_div)
             if not math.isfinite(div_val) or div_val < 0.0:
-                raise ValueError(f"invalid dividend for {sym} on {d}: {raw_div!r}")
+                raise ValueError(f"invalid dividend for {sym} on {ex_d}: {raw_div!r}")
+            else:
+                pass
+            if (
+                return_basis == "total_return"
+                and div_val > 0.0
+                and dates[0] < ex_d <= dates[-1]
+                and ex_d not in date_set
+            ):
+                raise ValueError(
+                    f"unmatched_dividend_ex_date: {sym} has dividend on {ex_d} "
+                    f"absent from simulation dates"
+                )
             else:
                 pass
 
@@ -462,7 +482,11 @@ def simulate_portfolio_returns(
             for sym in ordered_syms:
                 prev_bar = bars_by_symbol[sym][prev_d]
                 cur_bar = bars_by_symbol[sym][cur_d]
-                div_t = float(dividends_by_symbol.get(sym, {}).get(cur_d, 0.0))
+                div_t = (
+                    float(dividends_by_symbol.get(sym, {}).get(cur_d, 0.0))
+                    if return_basis == "total_return"
+                    else 0.0
+                )
                 r_on = (cur_bar.open + div_t) / prev_bar.close - 1.0
                 r_on_by_sym[sym] = r_on
                 risky_on += w_close[sym] * r_on
@@ -498,7 +522,11 @@ def simulate_portfolio_returns(
             for sym in ordered_syms:
                 prev_bar = bars_by_symbol[sym][prev_d]
                 cur_bar = bars_by_symbol[sym][cur_d]
-                div_t = float(dividends_by_symbol.get(sym, {}).get(cur_d, 0.0))
+                div_t = (
+                    float(dividends_by_symbol.get(sym, {}).get(cur_d, 0.0))
+                    if return_basis == "total_return"
+                    else 0.0
+                )
                 r_cc = (cur_bar.close + div_t) / prev_bar.close - 1.0
                 r_cc_by_sym[sym] = r_cc
                 risky_cc += w_close[sym] * r_cc

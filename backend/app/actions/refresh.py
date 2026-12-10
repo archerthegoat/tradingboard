@@ -2,6 +2,7 @@
 series, Longbridge capital distribution."""
 
 import json
+import logging
 import re
 import sqlite3
 import time
@@ -64,6 +65,7 @@ from app.universe import (
 )
 
 RETRY_DELAY = 2.0
+logger = logging.getLogger(__name__)
 HISTORY_START = "2010-01-01"
 # Stored history starting later than this is treated as short and backfilled from HISTORY_START.
 SHORT_HISTORY_AFTER = "2010-01-31"
@@ -301,6 +303,10 @@ def _refresh_one(
             )
         else:
             store.replace_bars_from(conn, symbol, bars[0].date, bars, source, fetched_at)
+            if symbol not in _NON_SPLIT_BAR_SYMBOLS:
+                store.clear_dividends(conn, symbol)
+            else:
+                pass
             status = "revised"
     else:
         if source == "longbridge" and stored and _scale_break(stored, bars):
@@ -495,22 +501,39 @@ def _sync_yahoo_dividends_in_tx(
 ) -> None:
     """Persist Yahoo cash dividends & coverage in the caller's open transaction.
 
-    Never writes coverage on invalid/empty results, non-equity/index symbols, or disjoint
-    incremental windows. Drops any dividend whose `ex_date` is after `synced_to` or does not
-    fall on a stored bar session (fail-closed against partial-session lookahead or orphan rows).
+    Fail-closed: never writes dividends or coverage on invalid/empty results, non-equity/index
+    symbols, disjoint incremental windows, or when any ex_date inside `[synced_from, synced_to]`
+    lacks a matching stored bar date.
     """
-    if not valid_result or not completed_bars or symbol in _NON_SPLIT_BAR_SYMBOLS:
+    if symbol in _NON_SPLIT_BAR_SYMBOLS:
+        return
+    else:
+        pass
+    if full_replace:
+        # Caller already replaced full bar history (e.g. split-heal); always invalidate stale
+        # pre-replace dividends first so fail-closed skips never leave mis-scaled dividends behind.
+        store.clear_dividends(conn, symbol)
+    else:
+        pass
+    if not valid_result or not completed_bars:
         return
     else:
         pass
     synced_from = completed_bars[0].date
     synced_to = completed_bars[-1].date
     valid_dates = stored_bar_dates | {b.date for b in completed_bars}
-    div_rows = [
-        (d.ex_date, d.cash_amount)
-        for d in raw_dividends
-        if synced_from <= d.ex_date <= synced_to and d.ex_date in valid_dates
-    ]
+    in_window = [d for d in raw_dividends if synced_from <= d.ex_date <= synced_to]
+    orphan_dates = [d.ex_date for d in in_window if d.ex_date not in valid_dates]
+    if orphan_dates:
+        logger.warning(
+            "Skipping dividend_coverage for %s: orphan ex_date(s) absent from bars: %s",
+            symbol,
+            ", ".join(orphan_dates[:5]),
+        )
+        return
+    else:
+        pass
+    div_rows = [(d.ex_date, d.cash_amount) for d in in_window]
     if full_replace:
         store.replace_dividends(conn, symbol, synced_from, synced_to, div_rows, "yahoo", fetched_at)
     else:
@@ -537,6 +560,41 @@ def dividend_eligible_symbols() -> tuple[str, ...]:
     return tuple(dict.fromkeys(sym for sym, _, kind in TRACKED if kind == "etf"))
 
 
+def _validate_dividend_sync_payload(
+    symbol: str,
+    completed: list[Bar],
+    raw_divs: list[yahoo.DividendEvent],
+    stored_by_date: dict[str, Bar],
+    bar_max: str,
+) -> tuple[str, str, list[tuple[str, float]]] | str:
+    """Validate Yahoo dividend sync payload against stored bars (fail-closed).
+
+    Returns `(synced_from, synced_to, div_rows)` on success, or an error message string.
+    """
+    if not any(b.date in stored_by_date for b in completed):
+        return "Yahoo 返回日线与本地日线无重叠交易日，拒绝混写分红"
+    else:
+        pass
+    if _overlap_mismatch(symbol, stored_by_date, completed) is not None:
+        return "Yahoo 复权基准与本地日线不一致，拒绝混写分红"
+    else:
+        pass
+    synced_from = completed[0].date
+    # Never advance synced_to past local bar_max (avoids Yahoo 17:00 ET outrunning Massive EOD).
+    synced_to = min(completed[-1].date, bar_max)
+    if synced_from > synced_to:
+        return "Yahoo 返回窗口晚于本地最新日线，暂不写入分红覆盖"
+    else:
+        pass
+    in_window = [d for d in raw_divs if synced_from <= d.ex_date <= synced_to]
+    orphan_dates = [d.ex_date for d in in_window if d.ex_date not in stored_by_date]
+    if orphan_dates:
+        return f"存在缺少对应日线的除息日（{', '.join(orphan_dates[:3])}），拒绝写入覆盖"
+    else:
+        pass
+    return synced_from, synced_to, [(d.ex_date, d.cash_amount) for d in in_window]
+
+
 def refresh_dividends(
     conn: sqlite3.Connection,
     yahoo_http: httpx.Client,
@@ -550,13 +608,15 @@ def refresh_dividends(
 ) -> list[SymbolResult]:
     """Sync split-adjusted cash dividend facts from Yahoo v8 `events=div,split`.
 
-    Always `non_blocking=True` on Yahoo 429/404/network failure so cloud `--source massive`
-    SLA is never impacted; never writes `dividend_coverage` on 404/429/empty responses.
+    Always emits `DIV_<SYM>` keys and `non_blocking=True` on failure so cloud `--source massive`
+    SLA and `dataset_freshness` bars rows are never affected. Never writes `dividend_coverage`
+    on 404/429/empty responses, quarantined symbols, price-scale mismatches, or orphan ex-dates.
     """
     targets = list(dividend_eligible_symbols()) if symbols is None else list(symbols)
     today = now.astimezone(NEW_YORK).date().isoformat()
     fetched_at = now.isoformat(timespec="seconds")
     active_breaker = yahoo.YahooCircuitBreaker() if breaker is None else breaker
+    freshness_map = store.list_freshness(conn)
     results: list[SymbolResult] = []
 
     for raw_sym in targets:
@@ -565,34 +625,45 @@ def refresh_dividends(
             continue
         else:
             pass
+        res_key = f"DIV_{symbol}"
+        f_row = freshness_map.get(symbol)
+        if f_row is not None and f_row.get("state") == "quarantined":
+            results.append(
+                SymbolResult(
+                    res_key,
+                    "failed",
+                    0,
+                    "标的处于隔离态，跳过分红同步并保留既有覆盖",
+                    non_blocking=True,
+                )
+            )
+            continue
+        else:
+            pass
+
         stored_bars = store.get_bars(conn, symbol)
         if not stored_bars:
-            results.append(SymbolResult(symbol, "unchanged", 0, "无本地日线，跳过分红同步"))
+            results.append(SymbolResult(res_key, "unchanged", 0, "无本地日线，跳过分红同步"))
             continue
         else:
             pass
 
         bar_min = stored_bars[0].date
         bar_max = stored_bars[-1].date
-        stored_dates = {b.date for b in stored_bars}
+        stored_by_date = {b.date: b for b in stored_bars}
         cov = store.get_dividend_coverage(conn, symbol)
         if not force and cov is not None and cov[0] <= bar_min and cov[1] >= bar_max:
-            results.append(SymbolResult(symbol, "unchanged", 0))
+            results.append(SymbolResult(res_key, "unchanged", 0))
             continue
         else:
             pass
 
         need_full = force or cov is None or cov[0] > bar_min
         if not need_full and cov is not None:
-            inc_start = (date.fromisoformat(cov[1]) - timedelta(days=OVERLAP_DAYS)).isoformat()
-            if inc_start > cov[1]:
-                need_full = True
-            else:
-                pass
+            fetch_start = (date.fromisoformat(cov[1]) - timedelta(days=OVERLAP_DAYS)).isoformat()
         else:
-            inc_start = bar_min
+            fetch_start = bar_min
 
-        fetch_start = bar_min if need_full else inc_start
         try:
             raw_divs, raw_bars, valid_result = yahoo.fetch_dividends(
                 yahoo_http,
@@ -606,7 +677,7 @@ def refresh_dividends(
         except (yahoo.YahooRateLimitError, httpx.HTTPError, ValueError) as exc:
             results.append(
                 SymbolResult(
-                    symbol,
+                    res_key,
                     "failed",
                     0,
                     f"Yahoo 分红拉取失败：{_safe_error(exc)}",
@@ -619,7 +690,7 @@ def refresh_dividends(
         if not valid_result or not completed:
             results.append(
                 SymbolResult(
-                    symbol,
+                    res_key,
                     "failed",
                     0,
                     "Yahoo 分红响应为空或 404，保留既有覆盖状态",
@@ -630,25 +701,26 @@ def refresh_dividends(
         else:
             pass
 
-        synced_from = completed[0].date
-        synced_to = completed[-1].date
-        div_rows = [
-            (d.ex_date, d.cash_amount)
-            for d in raw_divs
-            if synced_from <= d.ex_date <= synced_to and d.ex_date in stored_dates
-        ]
-        if need_full:
-            n_written = store.replace_dividends(
-                conn, symbol, synced_from, synced_to, div_rows, "yahoo", fetched_at
-            )
+        validated = _validate_dividend_sync_payload(
+            symbol, completed, raw_divs, stored_by_date, bar_max
+        )
+        if isinstance(validated, str):
+            results.append(SymbolResult(res_key, "failed", 0, validated, non_blocking=True))
+            continue
         else:
-            try:
-                n_written = store.replace_dividends_in_range(
+            synced_from, synced_to, div_rows = validated
+
+        try:
+            if need_full:
+                n_written = store.replace_dividends(
                     conn, symbol, synced_from, synced_to, div_rows, "yahoo", fetched_at
                 )
-            except ValueError:
-                # Non-contiguous gap: fall back cleanly to full resync from bar_min.
+            else:
                 try:
+                    n_written = store.replace_dividends_in_range(
+                        conn, symbol, synced_from, synced_to, div_rows, "yahoo", fetched_at
+                    )
+                except ValueError:
                     full_divs, full_raw_bars, full_ok = yahoo.fetch_dividends(
                         yahoo_http,
                         symbol,
@@ -658,45 +730,49 @@ def refresh_dividends(
                         breaker=active_breaker,
                         backoff_seconds=backoff_seconds,
                     )
-                except (yahoo.YahooRateLimitError, httpx.HTTPError, ValueError) as exc:
-                    results.append(
-                        SymbolResult(
-                            symbol,
-                            "failed",
-                            0,
-                            f"Yahoo 分红全量补齐失败：{_safe_error(exc)}",
-                            non_blocking=True,
+                    full_completed = _complete(full_raw_bars, now)
+                    if not full_ok or not full_completed:
+                        results.append(
+                            SymbolResult(
+                                res_key,
+                                "failed",
+                                0,
+                                "Yahoo 分红全量补齐为空，保留既有覆盖状态",
+                                non_blocking=True,
+                            )
                         )
+                        continue
+                    else:
+                        pass
+                    full_val = _validate_dividend_sync_payload(
+                        symbol, full_completed, full_divs, stored_by_date, bar_max
                     )
-                    continue
-                full_completed = _complete(full_raw_bars, now)
-                if not full_ok or not full_completed:
-                    results.append(
-                        SymbolResult(
-                            symbol,
-                            "failed",
-                            0,
-                            "Yahoo 分红全量补齐为空，保留既有覆盖状态",
-                            non_blocking=True,
+                    if isinstance(full_val, str):
+                        results.append(
+                            SymbolResult(res_key, "failed", 0, full_val, non_blocking=True)
                         )
+                        continue
+                    else:
+                        f_from, f_to, full_rows = full_val
+                    n_written = store.replace_dividends(
+                        conn, symbol, f_from, f_to, full_rows, "yahoo", fetched_at
                     )
-                    continue
-                else:
-                    pass
-                f_from = full_completed[0].date
-                f_to = full_completed[-1].date
-                full_rows = [
-                    (d.ex_date, d.cash_amount)
-                    for d in full_divs
-                    if f_from <= d.ex_date <= f_to and d.ex_date in stored_dates
-                ]
-                n_written = store.replace_dividends(
-                    conn, symbol, f_from, f_to, full_rows, "yahoo", fetched_at
+            store.bump_generation(conn)
+            conn.commit()
+        except (yahoo.YahooRateLimitError, httpx.HTTPError, ValueError, sqlite3.Error) as exc:
+            conn.rollback()
+            results.append(
+                SymbolResult(
+                    res_key,
+                    "failed",
+                    0,
+                    f"Yahoo 分红入库失败：{_safe_error(exc)}",
+                    non_blocking=True,
                 )
+            )
+            continue
 
-        store.bump_generation(conn)
-        conn.commit()
-        results.append(SymbolResult(symbol, "updated", n_written))
+        results.append(SymbolResult(res_key, "updated", n_written))
 
     return results
 
@@ -2849,8 +2925,9 @@ def refresh_weekly(
         results += refresh_shiller(conn, shiller_http, now, force=force)
     else:
         pass
+    div_results: list[SymbolResult] = []
     if yahoo_http is not None:
-        results += refresh_dividends(
+        div_results = refresh_dividends(
             conn,
             yahoo_http,
             dividend_symbols,
@@ -2897,7 +2974,7 @@ def refresh_weekly(
     freshness.persist_freshness(conn, snap, now)
     store.bump_generation(conn)
     conn.commit()
-    return results
+    return results + div_results
 
 
 def _keep(pull: Callable[[], None]) -> None:

@@ -63,7 +63,7 @@
    - `fill_convention` 必须在 `StrategySpec` 中对整次回测统一声明（`"next_open"` 或 `"next_close"`），**严禁在同一次评估中按日自动切换撮合模型**。选择 `"next_open"` 时，评估窗口内**每一交易日**均须满足 `has_real_open(bar) == True`（有限正 OHLC 且 `high > low`，过滤 2010 年前 FRED 平棒同时放行合法十字星），否则直接 fail-closed（`ValueError` / HTTP `422`）。
 4. **全收益 vs. `US3M` 现金计息硬闸门与债市假期定盘计息**：
    - **Fail-Closed 硬闸门**：当 `execution.cash_yield == "US3M"` 时，若任一目标标的缺少连续覆盖评估区间的分红事实核验（`return_basis == "total_return"`），直接拒绝（`ValueError("total_return_required_for_cash_yield")` / HTTP `422`）。未接入全收益的标的仅允许 `cash_yield == "none"` 并显式标注 `price_return_only`。
-   - **货币市场定盘计息（Act/365）**：现金端按最新可用 `US3M` 定盘利率在隔夜段计提 $c_{\text{on}}(t) = (y_{\text{last}} / 100) \times (\Delta \text{calendar\_days} / 365)$（$c_{\text{id}}(t) = 0$）。为兼容美股开市而美债休市的哥伦布日/退伍军人节，允许定盘日滞后 `<= 5` 个自然日（超过 `5` 个自然日即 fail-closed）。**该规则仅适用于现金利率计息，不属于市场行情/信号沿用前值**；若 `US3M` 被用作策略信号原语输入，仍强制遵守 FRED `T+1` 因果滞后。
+   - **货币市场定盘计息（Act/365）**：现金端按最新可用 `US3M` 定盘利率在隔夜段按完整跨自然日间隔计提 $c_{\text{on}}(t) = (y_{\text{last}} / 100) \times (\Delta \text{calendar\_days} / 365)$（加权在 $t-1$ 收盘漂移后现金权重 $1 - \sum_i w_{i,t-1}^{\text{close}}$ 上；`next_open` 日内段 $c_{\text{id}}(t) = 0$，即开盘调仓新释放或新占用的日内现金当日不另计息，符合美股日频货币市场计息惯例）。为兼容美股开市而美债休市的哥伦布日/退伍军人节，允许定盘日滞后 `<= 5` 个自然日（超过 `5` 个自然日即 fail-closed）。**该规则仅适用于现金利率计息，不属于市场行情/信号沿用前值**；若 `US3M` 被用作策略信号原语输入，仍强制遵守 FRED `T+1` 因果滞后。
 5. **基准分层、Pre-1993 历史与幸存者偏差门禁**：
    - **可交易 ETF 优先**：`SPX` / `NDX` 等现金指数标记 `untradeable_index`，Stage B 实证与晋升要求可交易公开 ETF（如 `SPY` / `QQQ` / `XL*` / 行业 ETF）并在整个评估窗具备真实开盘价。
    - **Pre-1993 `SPX` 与 `^SP500TR`**：Yahoo `^SP500TR`（1988+，无真实开盘价）仅作为离线交叉校验夹具（重叠期跟踪 `SPY` 全收益误差在费率 + 20 bp/年内）。1993 年前 `SPX` 用 Shiller 月频股息率按月内交易日均匀摊销并打标签 `data_tier = "synthetic_tr"`，**仅可用于背景展示与危机解剖表，严禁计入 Stage B、OOS 或晋升裁决**。

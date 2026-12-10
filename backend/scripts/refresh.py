@@ -26,6 +26,7 @@ from app.actions.refresh import (
     capture_flows,
     daily_bar_symbols,
     daily_flow_plan,
+    dividend_eligible_symbols,
     has_blocking_failure,
     reconcile_edgar_symbols,
     refresh_catchup,
@@ -366,6 +367,11 @@ def main(argv: list[str] | None = None) -> int:
                 yahoo.client() as y_http,
                 shiller.client() as sh_http,
             ):
+                explicit_syms = [s.strip().upper() for s in args.symbols if s.strip()]
+                eligible_etfs = set(dividend_eligible_symbols())
+                div_targets = (
+                    [s for s in explicit_syms if s in eligible_etfs] if explicit_syms else None
+                )
                 weekly_results = refresh_weekly(
                     conn,
                     h_http,
@@ -374,9 +380,10 @@ def main(argv: list[str] | None = None) -> int:
                     now,
                     force=args.force,
                     yahoo_http=y_http,
-                    edgar_symbols=[s.strip().upper() for s in args.symbols if s.strip()] or None,
+                    edgar_symbols=explicit_syms or None,
                     enable_yahoo_estimates=yahoo.estimates_enabled(),
                     shiller_http=sh_http,
+                    dividend_symbols=div_targets,
                 )
             report("weekly (CFTC + issuer holdings + EDGAR)", weekly_results)
             snap = freshness.evaluate_freshness(conn, now, include_spx=False)

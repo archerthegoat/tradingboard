@@ -91,6 +91,17 @@ def test_global_adjclose_ban_across_backend_app() -> None:
                 violations.append(f"{rel}:{node.lineno} Attr={node.attr}")
             elif isinstance(node, ast.arg) and "adjclose" in node.arg.lower().replace("_", ""):
                 violations.append(f"{rel}:{node.lineno} Arg={node.arg}")
+            elif (
+                isinstance(node, ast.keyword)
+                and node.arg is not None
+                and "adjclose" in node.arg.lower().replace("_", "")
+            ):
+                violations.append(f"{rel}:{node.lineno} Kwarg={node.arg}")
+            elif isinstance(node, ast.alias) and (
+                "adjclose" in node.name.lower().replace("_", "")
+                or (node.asname is not None and "adjclose" in node.asname.lower().replace("_", ""))
+            ):
+                violations.append(f"{rel}:{node.lineno} Alias={node.name} as {node.asname}")
             elif isinstance(
                 node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
             ) and "adjclose" in node.name.lower().replace("_", ""):
@@ -498,3 +509,77 @@ def test_sp500tr_cross_check_fixture_and_synthetic_shiller_tier() -> None:
     assert tier == "synthetic_tr"
     assert len(synth_series) == 3
     assert synth_series[-1][1] > 100.0 * (355.67 / 359.69)
+
+
+def test_unmatched_dividend_ex_date_duplicate_symbols_and_price_return_only() -> None:
+    """Fail closed on unmatched dividends in simulation window, reject duplicate symbols,
+    and ensure `price_return_only` never silently mixes partial dividends."""
+    dates = ["2025-01-02", "2025-01-06"]
+    bars = {
+        "ETF_A": {
+            "2025-01-02": _bar("2025-01-02", 100.0, 100.0),
+            "2025-01-06": _bar("2025-01-06", 100.0, 100.0),
+        }
+    }
+    cov = {"ETF_A": tr.DividendCoverageWindow("2025-01-02", "2025-01-06")}
+
+    # Dividend on 2025-01-03 falls inside (2025-01-02, 2025-01-06] but absent from `dates`.
+    with pytest.raises(ValueError, match="unmatched_dividend_ex_date.*2025-01-03"):
+        tr.simulate_portfolio_returns(
+            dates,
+            bars,
+            {"ETF_A": {"2025-01-03": 1.25}},
+            [{"ETF_A": 1.0}, {"ETF_A": 1.0}],
+            fill_convention="next_open",
+            cash_yield="US3M",
+            costs=tr.CostAssumptions(),
+            us3m_fixings=[("2025-01-02", 4.0)],
+            coverage_by_symbol=cov,
+        )
+
+    # Duplicate explicit symbols rejected.
+    with pytest.raises(ValueError, match="must not contain duplicates"):
+        tr.simulate_portfolio_returns(
+            dates,
+            bars,
+            {},
+            [{"ETF_A": 0.5}, {"ETF_A": 0.5}],
+            fill_convention="next_open",
+            cash_yield="none",
+            costs=tr.CostAssumptions(),
+            symbols=["ETF_A", "ETF_A"],
+        )
+
+    # Negative max_stale_calendar_days rejected even on 1-day window.
+    with pytest.raises(ValueError, match="max_stale_calendar_days"):
+        tr.simulate_portfolio_returns(
+            ["2025-01-02"],
+            {"ETF_A": {"2025-01-02": _bar("2025-01-02", 100.0, 100.0)}},
+            {},
+            [{"ETF_A": 0.5}],
+            fill_convention="next_open",
+            cash_yield="none",
+            costs=tr.CostAssumptions(),
+            max_stale_calendar_days=-1,
+        )
+
+    # Without coverage under cash_yield="none", return_basis="price_return_only" ignores
+    # any partial dividend dict so price_return_only stays strictly dividend-free.
+    res_pr = tr.simulate_portfolio_returns(
+        ["2025-01-02", "2025-01-03", "2025-01-06"],
+        {
+            "ETF_A": {
+                "2025-01-02": _bar("2025-01-02", 100.0, 100.0),
+                "2025-01-03": _bar("2025-01-03", 100.0, 100.0),
+                "2025-01-06": _bar("2025-01-06", 98.0, 98.0),
+            }
+        },
+        {"ETF_A": {"2025-01-06": 2.0}},
+        [{"ETF_A": 1.0}, {"ETF_A": 1.0}, {"ETF_A": 1.0}],
+        fill_convention="next_open",
+        cash_yield="none",
+        costs=tr.CostAssumptions(),
+        coverage_by_symbol={},
+    )
+    assert res_pr.return_basis == "price_return_only"
+    assert abs(res_pr.days[2].r_stage_a - (-0.02)) < 1e-12
