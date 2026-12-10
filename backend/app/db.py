@@ -470,7 +470,13 @@ MIGRATIONS = [
     CREATE UNIQUE INDEX IF NOT EXISTS idx_strategies_one_promoted_per_key
         ON strategies (key) WHERE status = 'promoted';
     CREATE TRIGGER IF NOT EXISTS trg_strategies_immutable_spec
-    BEFORE UPDATE OF id, key, version, spec_hash, definition_json, created_at ON strategies
+    BEFORE UPDATE ON strategies
+    WHEN NEW.id IS NOT OLD.id
+      OR NEW.key IS NOT OLD.key
+      OR NEW.version IS NOT OLD.version
+      OR NEW.spec_hash IS NOT OLD.spec_hash
+      OR NEW.definition_json IS NOT OLD.definition_json
+      OR NEW.created_at IS NOT OLD.created_at
     BEGIN
         SELECT RAISE(ABORT, 'strategies identity and definition are immutable');
     END;

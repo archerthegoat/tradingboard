@@ -466,6 +466,20 @@ def test_strategies_immutability_ledger_guard_and_one_promoted_per_key_index(
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
         conn.execute("UPDATE strategies SET id = 99 WHERE id = ?", (s1["id"],))
     conn.rollback()
+    # SQLite rowid aliases (`rowid`, `oid`, `_rowid_`) MUST NOT bypass
+    # `trg_strategies_immutable_spec` or trigger `UPDATE OR REPLACE` silent deletion!
+    for alias in ("rowid", "oid", "_rowid_"):
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            conn.execute(f"UPDATE strategies SET {alias} = 99 WHERE id = ?", (s1["id"],))
+        conn.rollback()
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        conn.execute(
+            "UPDATE OR REPLACE strategies SET rowid = ? WHERE id = ?",
+            (s2["id"], s1["id"]),
+        )
+    conn.rollback()
+    assert store.get_strategy(conn, int(s1["id"])) is not None
+    assert store.get_strategy(conn, int(s2["id"])) is not None
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
         conn.execute(
             "UPDATE strategies SET created_at = '2020-01-01T00:00:00+00:00' WHERE id = ?",
@@ -1168,3 +1182,196 @@ def test_sealed_oos_start_pinned_and_family_derivation_parity(conn: sqlite3.Conn
     ok, errs = store.verify_strategy_trial_chain(conn)
     assert ok is False
     assert any("oos_start 篡改" in e for e in errs)
+
+
+def test_replay_catches_unverified_upstream_event_and_non_iso_scored_start(
+    conn: sqlite3.Connection,
+):
+    """Hydrogen R4 A1 + N1 + N2 regressions:
+    - Newer upstream `promote_check` `dev_pass=0` invalidates earlier `explore` `pass_dev`.
+    - Forged `promote_check/promotable` referencing an unverified upstream event fails chain replay.
+    - Non-ISO `oos_scored_start` ('zzzz-zz-zz') in `lineage_json` / `report_json` fails replay.
+    """
+    _insert_event_trial_row(
+        conn,
+        spec_hash=HASH_E1,
+        family="vol_term",
+        mode="explore",
+        verdict="pass_dev",
+        dev_pass=1,
+        fdr_pass=None,
+        oos_pass=None,
+        oos_peek_count=0,
+        p_value=0.005,
+        is_first_for_hash=1,
+    )
+    # Newer `promote_check` with `dev_pass = 0` invalidates earlier `explore` `pass_dev`.
+    _insert_event_trial_row(
+        conn,
+        spec_hash=HASH_E1,
+        family="vol_term",
+        mode="promote_check",
+        verdict="fail_dev",
+        dev_pass=0,
+        fdr_pass=None,
+        oos_pass=None,
+        oos_peek_count=0,
+        p_value=0.45,
+        is_first_for_hash=0,
+    )
+    conn.commit()
+    assert (
+        store._upstream_event_has_verified_dev_fdr(
+            conn, event_spec_hash=HASH_E1, events_version="v2.1"
+        )
+        is False
+    )
+
+    strat_fam = "strategy:risk_adjusted:EQUITY_SPX+vol_term"
+    store.insert_strategy_trial(
+        conn,
+        fields=_build_strategy_trial_fields(
+            conn,
+            spec=SPEC_E1,
+            spec_json=SPEC_JSON_E1,
+            family=strat_fam,
+            mode="explore",
+            verdict="pass_dev",
+            dev_pass=1,
+            is_first_for_hash=1,
+        ),
+    )
+    # Forge a `promote_check/promotable` referencing the failed upstream event + bogus scored start.
+    forged_prom = _build_strategy_trial_fields(
+        conn,
+        spec=SPEC_E1,
+        spec_json=SPEC_JSON_E1,
+        family=strat_fam,
+        mode="promote_check",
+        verdict="promotable",
+        dev_pass=1,
+        fdr_pass=1,
+        oos_pass=1,
+        fdr_m=1,
+        fdr_threshold=0.10,
+        is_first_for_hash=0,
+        oos_end="2026-12-01",
+        evidence_grade="dev_significant_oos_consistent",
+    )
+    lin_obj = json.loads(forged_prom["lineage_json"])
+    lin_obj["oos_scored_start"] = "zzzz-zz-zz"
+    forged_prom["lineage_json"] = verify_core.canonical_json(lin_obj)
+    rep_obj = json.loads(forged_prom["report_json"])
+    rep_obj["oos"] = {"oos_scored_start": "zzzz-zz-zz"}
+    forged_prom["report_json"] = verify_core.canonical_json(rep_obj)
+    store.insert_strategy_trial(conn, fields=forged_prom)
+    conn.commit()
+
+    ok, errs = store.verify_strategy_trial_chain(conn)
+    assert ok is False
+    assert any("未通过 Dev + FDR 校验" in e for e in errs)
+    assert any("lineage_json.oos_scored_start 非合法 ISO 日期" in e for e in errs)
+    assert any("report_json.oos.oos_scored_start 非合法 ISO 日期" in e for e in errs)
+
+
+def test_strategies_table_audit_and_zero_oos_g3_created_at_fallback(conn: sqlite3.Connection):
+    """Sonnet R4 N1 + N3 regressions:
+    - `verify_strategy_trial_chain` audits `strategies` for `definition_json <-> spec_hash` parity
+      and verified `promotable` trial backing even after trigger drop + recreate.
+    - `insufficient_oos` with `oos_end = None` falls back to `created_at[:10]` in G3 eligibility
+      and replay (never permanently bricking G3).
+    """
+    fam = "strategy:risk_adjusted:EQUITY_SPX"
+    store.insert_strategy_trial(
+        conn,
+        fields=_build_strategy_trial_fields(
+            conn,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="explore",
+            verdict="pass_dev",
+            dev_pass=1,
+            is_first_for_hash=1,
+        ),
+    )
+    insuff_fields = _build_strategy_trial_fields(
+        conn,
+        spec=SPEC_S1,
+        spec_json=SPEC_JSON_S1,
+        family=fam,
+        mode="promote_check",
+        verdict="insufficient_oos",
+        dev_pass=1,
+        fdr_pass=1,
+        oos_pass=0,
+        fdr_m=1,
+        fdr_threshold=0.10,
+        is_first_for_hash=0,
+        oos_end=None,
+    )
+    insuff_fields["created_at"] = "2026-01-10T00:00:00+00:00"
+    store.insert_strategy_trial(conn, fields=insuff_fields)
+    conn.commit()
+
+    ok0, errs0 = store.verify_strategy_trial_chain(conn)
+    assert ok0 is True and errs0 == []
+
+    # Before 2026-01-10 + 182 days -> G3 blocks cleanly with computed recheck_after.
+    el_early = store.evaluate_strategy_promote_eligibility(
+        conn,
+        engine_version="strategy-v1.0",
+        protocol_version="strategy-proto-v1.0",
+        spec_hash=SPEC_S1.spec_hash(),
+        spec_json=SPEC_JSON_S1,
+        hypothesis_family=fam,
+        data_fingerprint=FP_DEV_1,
+        as_of="2026-04-01",
+    )
+    assert el_early.eligible is False and el_early.block_code == "recheck_cadence_not_reached"
+    expected_recheck = verify_core.compute_insufficient_oos_recheck_after("2026-01-10", 1)
+    assert el_early.recheck_after == expected_recheck
+
+    # On/after 2026-01-10 + 182 days -> eligible (NOT permanently bricked!).
+    el_ready = store.evaluate_strategy_promote_eligibility(
+        conn,
+        engine_version="strategy-v1.0",
+        protocol_version="strategy-proto-v1.0",
+        spec_hash=SPEC_S1.spec_hash(),
+        spec_json=SPEC_JSON_S1,
+        hypothesis_family=fam,
+        data_fingerprint=FP_DEV_1,
+        as_of=expected_recheck,
+    )
+    assert el_ready.eligible is True and el_ready.recheck_after == expected_recheck
+
+    # Tamper `strategies` by dropping + recreating triggers to forge `promoted` + wrong definition.
+    s1 = store.create_strategy_version(
+        conn,
+        key="synth_audit_v1",
+        spec_hash=SPEC_S1.spec_hash(),
+        definition_json=SPEC_JSON_S1,
+        created_at="2026-01-10T00:00:00+00:00",
+        status="draft",
+    )
+    conn.commit()
+    for trig in (
+        "trg_strategies_immutable_spec",
+        "trg_strategies_promote_requires_trial_update",
+    ):
+        conn.execute(f"DROP TRIGGER {trig}")
+    conn.execute(
+        "UPDATE strategies SET definition_json = ?, status = 'promoted' WHERE id = ?",
+        (SPEC_JSON_S2, s1["id"]),
+    )
+    for trig in (
+        "trg_strategies_immutable_spec",
+        "trg_strategies_promote_requires_trial_update",
+    ):
+        conn.execute(store.STRATEGIES_TRIGGER_SQL[trig])
+    conn.commit()
+
+    ok_tamp, errs_tamp = store.verify_strategy_trial_chain(conn)
+    assert ok_tamp is False
+    assert any("definition_json 与 spec_hash 不一致" in e for e in errs_tamp)
+    assert any("status=promoted 缺少匹配的已核验 promotable" in e for e in errs_tamp)
