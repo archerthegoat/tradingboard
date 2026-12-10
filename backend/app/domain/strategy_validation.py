@@ -1261,6 +1261,7 @@ def _primary_stat_from_returns(
     *,
     bench_mr: float | None = None,
     bench_cagr_pct: float | None = None,
+    bench_precomputed: bool = False,
 ) -> float | None:
     """Compute pre-registered primary statistic `S` for `objective` on `(r_strat, r_bench)`."""
     n = len(r_strat)
@@ -1277,7 +1278,10 @@ def _primary_stat_from_returns(
     else:
         # `drawdown`: MR(strat) - MR(B), strictly matching `strategy_engine._martin_ratio`.
         # Negative-CAGR Martin Ratio is non-monotone in Ulcer -> fail-closed `None`.
-        if bench_cagr_pct is None or bench_mr is None:
+        if bench_precomputed:
+            b_cagr = bench_cagr_pct
+            b_mr = bench_mr
+        elif bench_cagr_pct is None or bench_mr is None:
             b_cagr, _, _, b_mr = _curve_drawdown_ulcer_cagr(r_bench)
         else:
             b_cagr = bench_cagr_pct
@@ -1957,6 +1961,7 @@ def run_matched_nulls(
                 r_a_bench_b,
                 bench_mr=bench_mr_a,
                 bench_cagr_pct=bench_cagr_a,
+                bench_precomputed=True,
             )
 
     results: list[NullTestResult] = []
@@ -2622,14 +2627,20 @@ def evaluate_strategy_plateau(
                 continue
             else:
                 pass
-            pert_spec = apply_perturbed_param(spec, param.path, new_val)
-            pert_hash = pert_spec.spec_hash()
-            if pert_hash in seen_hashes:
-                continue
-            else:
-                seen_hashes.add(pert_hash)
-
             try:
+                raw_pert = apply_perturbed_param(spec, param.path, new_val)
+                pert_payload = {
+                    **sp.semantic_spec_dict(raw_pert),
+                    "name": spec.name,
+                    "description": spec.description,
+                    "category": spec.category,
+                }
+                pert_spec = sp.parse_strategy_spec(pert_payload)
+                pert_hash = pert_spec.spec_hash()
+                if pert_hash in seen_hashes:
+                    continue
+                else:
+                    seen_hashes.add(pert_hash)
                 pert_bt = eng.run_strategy_backtest(pert_spec, dev_bundle, as_of=dev_end_date)
                 pert_mats = _build_market_matrices(pert_spec, dev_bundle, pert_bt)
                 p_end = len(pert_bt.days) - 1
@@ -2651,7 +2662,7 @@ def evaluate_strategy_plateau(
                         s_var = _primary_stat_from_returns(
                             pert_spec.objective_enum, r_a_s_p, r_a_b_p
                         )
-            except ValueError:
+            except (ValueError, sp.StrategySpecError):
                 s_var = None
 
             if s_var is None or not math.isfinite(s_var):
@@ -3291,6 +3302,11 @@ def validate_strategy(
     - In `promote_check` mode, Dev fingerprint and Dev validation strictly use `[2 .. dev_end_idx]`
       yielding bit-identical Dev metrics, fingerprint, and `perm_seed` as `explore`.
     """
+    if mode != "descriptive" and (run_nulls is False or run_plateau is False):
+        raise ValueError("run_nulls and run_plateau cannot be disabled outside descriptive mode")
+    else:
+        pass
+
     hypothesis_family = derive_strategy_hypothesis_family(spec, bundle.event_metadata)
     spec_hash = spec.spec_hash()
     dev_scored_end, _ = _resolve_dev_scored_cutoff(spec, bundle, oos_start=oos_start)
@@ -3395,12 +3411,15 @@ def validate_strategy(
         else:
             be_pass = False
 
-    # Dev Reality Gap strictly over `[dev_start_idx - 1 .. dev_end_idx]`.
+    # Dev Reality Gap strictly over `[dev_start_idx - 1 .. dev_end_idx]`, rebasing Day-1 equity
+    # to 1.0 so `compounded` matches `r_a_dev` / `r_b_dev` without unscored Day-1 build-up bleed.
     costs = tr.CostAssumptions(
         commission_bps=spec.execution.commission_bps,
         spread_bps=spec.execution.spread_bps,
         slippage_bps=spec.execution.slippage_bps,
     )
+    base_eq_a = dev_backtest.days[dev_start_idx - 1].equity_a
+    base_eq_b = dev_backtest.days[dev_start_idx - 1].equity_b
     dev_acct_slice = [
         tr.DailyLegAccounting(
             date=d.date,
@@ -3411,8 +3430,8 @@ def validate_strategy(
             cost_spread=d.cost_spread,
             cost_slippage=d.cost_slippage,
             cash_accrual=d.cash_accrual,
-            equity_a=d.equity_a,
-            equity_b=d.equity_b,
+            equity_a=d.equity_a / base_eq_a,
+            equity_b=d.equity_b / base_eq_b,
             close_weights=d.close_weights,
             drifted_rebalance_weights=d.drifted_rebalance_weights,
         )
@@ -3555,6 +3574,14 @@ def validate_strategy(
         dev_pass_out = dev_passed_bool
         if not dev_passed_bool:
             verdict = "fail_dev"
+        elif data_tier != "tradeable_etf":
+            # Static non-promotable guard: block BEFORE touching sealed OOS or consuming a peek.
+            verdict = "pass_dev"
+            prom_blocked = f"data_tier_{data_tier}_cannot_promote"
+        elif survivorship_unverified:
+            # Static non-promotable guard: block BEFORE touching sealed OOS or consuming a peek.
+            verdict = "pass_dev"
+            prom_blocked = "survivorship_unverified_cannot_promote"
         elif fdr_pass is False:
             fdr_pass_out = False
             verdict = "fail_fdr"
@@ -3636,13 +3663,7 @@ def validate_strategy(
             else:
                 oos_pass_out = True
                 ev_grade = EVIDENCE_GRADE_CONSISTENT
-                if data_tier != "tradeable_etf":
-                    verdict = "pass_dev"
-                    prom_blocked = f"data_tier_{data_tier}_cannot_promote"
-                elif survivorship_unverified:
-                    verdict = "pass_dev"
-                    prom_blocked = "survivorship_unverified_cannot_promote"
-                elif not (1 <= oos_peek_count <= verify_core.MAX_OOS_PEEKS_UNCONTAMINATED):
+                if not (1 <= oos_peek_count <= verify_core.MAX_OOS_PEEKS_UNCONTAMINATED):
                     verdict = "pass_dev"
                     prom_blocked = "invalid_oos_peek_count_for_promotion"
                 else:

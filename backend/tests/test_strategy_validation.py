@@ -838,8 +838,28 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
     rep_json = verify_core.canonical_json(rep_prom.to_dict())
     assert '"verdict":"promotable"' in rep_json
 
-    # `survivorship_unverified=True` or `untradeable_index` must NEVER become `promotable`.
+    # `run_plateau=False` and `run_nulls=False` MUST raise ValueError outside `descriptive` mode.
+    with pytest.raises(ValueError, match="cannot be disabled outside descriptive mode"):
+        sv.validate_strategy(spec, bundle, mode="explore", run_plateau=False)
+    with pytest.raises(ValueError, match="cannot be disabled outside descriptive mode"):
+        sv.validate_strategy(
+            spec, bundle, mode="promote_check", fdr_pass=True, oos_peek_count=1, run_plateau=False
+        )
+    with pytest.raises(ValueError, match="cannot be disabled outside descriptive mode"):
+        sv.validate_strategy(spec, bundle, mode="explore", run_nulls=False)
+
+    # `survivorship_unverified=True` or `untradeable_index` block BEFORE unsealing OOS!
     rep_surv = sv.validate_strategy(
+        spec,
+        mut_bundle,
+        mode="promote_check",
+        fdr_pass=True,
+        oos_peek_count=1,
+        survivorship_unverified=True,
+        null_max_draws=300,
+        bootstrap_resamples=300,
+    )
+    rep_surv_clean = sv.validate_strategy(
         spec,
         bundle,
         mode="promote_check",
@@ -850,7 +870,31 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
         bootstrap_resamples=300,
     )
     assert rep_surv.verdict != "promotable"
+    assert rep_surv.oos is None and rep_surv.oos_pass is None and rep_surv.fdr_pass is None
     assert rep_surv.promotion_blocked_reason == "survivorship_unverified_cannot_promote"
+    assert verify_core.canonical_json(rep_surv.to_dict()) == verify_core.canonical_json(
+        rep_surv_clean.to_dict()
+    )
+
+    idx_bundle = eng.MarketDataBundle(
+        bars_by_symbol=bundle.bars_by_symbol,
+        dividends_by_symbol=bundle.dividends_by_symbol,
+        coverage_by_symbol=bundle.coverage_by_symbol,
+        us3m_fixings=bundle.us3m_fixings,
+        symbol_data_tiers={"ETF_BROAD": "untradeable_index"},
+    )
+    rep_idx = sv.validate_strategy(
+        spec,
+        idx_bundle,
+        mode="promote_check",
+        fdr_pass=True,
+        oos_peek_count=1,
+        null_max_draws=300,
+        bootstrap_resamples=300,
+    )
+    assert rep_idx.verdict != "promotable"
+    assert rep_idx.oos is None and rep_idx.oos_pass is None and rep_idx.fdr_pass is None
+    assert rep_idx.promotion_blocked_reason == "data_tier_untradeable_index_cannot_promote"
 
     # `synthetic_tr` raises ValueError on `promote_check` (forbidden for OOS/promotion).
     synth_bundle = eng.MarketDataBundle(
@@ -1078,6 +1122,14 @@ def test_drawdown_objective_cagr_giveup_constraint():
     assert rep_dd.breakeven_drawdown is not None and rep_dd.breakeven_linear is None
     assert rep_dd.delta_ulcer_dev_stage_b_pct is not None
     assert rep_dd.cagr_giveup_dev_stage_b_pp is not None
+    # Hydrogen M2 regression: compounded CAGR matches scored Dev CAGR to <= 1e-12.
+    assert rep_dd.dev_benchmark.cagr_b_stage_b_pct is not None
+    assert rep_dd.reality_gap_dev.compounded.cagr_b is not None
+    scored_strat_cagr_pct = (
+        rep_dd.dev_benchmark.cagr_b_stage_b_pct - rep_dd.cagr_giveup_dev_stage_b_pp
+    )
+    rg_cagr_pct = rep_dd.reality_gap_dev.compounded.cagr_b * 100.0
+    assert abs(scored_strat_cagr_pct - rg_cagr_pct) <= 1e-12
 
 
 # ---------------------------------------------------------------------------

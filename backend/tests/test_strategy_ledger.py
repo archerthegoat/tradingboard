@@ -10,14 +10,104 @@ import pytest
 
 from app import db
 from app.data import store
+from app.domain import strategy_spec as sp
 from app.domain import verify_core
 
-HASH_S1 = "1" * 64
-HASH_S2 = "2" * 64
 HASH_E1 = "a" * 64
 HASH_E2 = "b" * 64
 FP_DEV_1 = "f" * 64
 FP_DEV_2 = "e" * 64
+
+
+def _make_price_spec(
+    *,
+    symbol: str = "SPY",
+    window: int = 20,
+    objective: sp.ObjectiveEnum = "risk_adjusted",
+) -> tuple[sp.StrategySpec, str]:
+    raw = {
+        "schema_version": "strategy/1",
+        "name": f"Synth Price {symbol} {window}",
+        "description": "Synthetic price trend spec for ledger tests",
+        "category": "trend_following",
+        "objective_enum": objective,
+        "return_basis": "total_return",
+        "universe": {"symbols": [symbol]},
+        "regime": {
+            "mode": "signal",
+            "signal": {
+                "type": "primitive",
+                "kind": "close_above_sma",
+                "symbol": symbol,
+                "window": window,
+            },
+            "exposure_ladder": [0.0, 1.0],
+        },
+        "selection": {},
+        "hysteresis": {"persist_days": 1, "min_hold_days": 0, "cooldown_days": 0},
+        "sizing": {"mode": "single_asset", "max_single_weight": 1.0},
+        "stops": {"mode": "none"},
+        "execution": {"fill_convention": "next_open", "cash_yield": "US3M"},
+    }
+    parsed = sp.parse_strategy_spec(raw)
+    return parsed, json.dumps(raw, sort_keys=True, separators=(",", ":"))
+
+
+def _make_event_combo_spec(
+    *,
+    event_key: str,
+    event_spec_hash: str,
+    symbol: str = "SPY",
+    window: int = 20,
+    objective: sp.ObjectiveEnum = "risk_adjusted",
+) -> tuple[sp.StrategySpec, str]:
+    raw = {
+        "schema_version": "strategy/1",
+        "name": f"Synth Event Combo {event_key}",
+        "description": "Synthetic event combo spec for ledger lineage tests",
+        "category": "event_composition",
+        "objective_enum": objective,
+        "return_basis": "total_return",
+        "universe": {"symbols": [symbol]},
+        "regime": {
+            "mode": "signal",
+            "signal": {
+                "type": "combine",
+                "op": "and",
+                "children": [
+                    {
+                        "type": "primitive",
+                        "kind": "close_above_sma",
+                        "symbol": symbol,
+                        "window": window,
+                    },
+                    {
+                        "type": "primitive",
+                        "kind": "event_ref",
+                        "event_key": event_key,
+                        "event_version": "v1",
+                        "event_spec_hash": event_spec_hash,
+                        "events_version": "v2.1",
+                        "hold_days": 15,
+                    },
+                ],
+            },
+            "exposure_ladder": [0.0, 1.0],
+        },
+        "selection": {},
+        "hysteresis": {"persist_days": 1, "min_hold_days": 0, "cooldown_days": 0},
+        "sizing": {"mode": "single_asset", "max_single_weight": 1.0},
+        "stops": {"mode": "none"},
+        "execution": {"fill_convention": "next_open", "cash_yield": "US3M"},
+    }
+    parsed = sp.parse_strategy_spec(raw)
+    return parsed, json.dumps(raw, sort_keys=True, separators=(",", ":"))
+
+
+SPEC_S1, SPEC_JSON_S1 = _make_price_spec(symbol="SPY", window=20, objective="risk_adjusted")
+SPEC_S2, SPEC_JSON_S2 = _make_price_spec(symbol="QQQ", window=30, objective="drawdown")
+SPEC_E1, SPEC_JSON_E1 = _make_event_combo_spec(event_key="synth_vol_inv", event_spec_hash=HASH_E1)
+SPEC_E2, SPEC_JSON_E2 = _make_event_combo_spec(event_key="synth_credit", event_spec_hash=HASH_E2)
 
 
 @pytest.fixture()
@@ -90,9 +180,9 @@ def _insert_event_trial_row(
 def _build_strategy_trial_fields(
     conn: sqlite3.Connection,
     *,
-    spec_hash: str = HASH_S1,
+    spec: sp.StrategySpec = SPEC_S1,
+    spec_json: str = SPEC_JSON_S1,
     family: str = "strategy:risk_adjusted:EQUITY_SPX",
-    objective_enum: str = "risk_adjusted",
     mode: str = "explore",
     verdict: str = "pass_dev",
     dev_pass: int | None = 1,
@@ -107,22 +197,38 @@ def _build_strategy_trial_fields(
     survivorship_unverified: int = 0,
     evidence_grade: str | None = None,
     oos_start: str = verify_core.FINAL_OOS_START,
+    oos_scored_start: str | None = None,
     oos_end: str | None = None,
-    ref_events: list[dict] | None = None,
     engine_version: str = "strategy-v1.0",
     protocol_version: str = "strategy-proto-v1.0",
     strategy_id: int | None = None,
+    bypass_lineage_family_check: bool = False,
 ) -> dict:
-    lineage = store.compute_strategy_lineage_snapshot(
-        conn,
-        hypothesis_family=family,
-        protocol_version=protocol_version,
-        spec_hash=spec_hash,
-        ref_events=ref_events or [],
-        oos_scored_start=oos_start,
-        embargo_sessions=21,
-        is_new_first_for_hash=(is_first_for_hash == 1 and p_value is not None),
-    )
+    spec_hash = spec.spec_hash()
+    if bypass_lineage_family_check:
+        lineage = {
+            "refs": [],
+            "event_trials_watermark_id": 0,
+            "event_trials_head_hash": None,
+            "event_families": [],
+            "strategy_family_trials_incl": 1,
+            "strategy_family_peeks_before": 0,
+            "n_trials_lineage": 1,
+            "lineage_peeks_before": 0,
+            "oos_scored_start": oos_scored_start or oos_start,
+            "embargo_sessions": sp.effective_embargo_sessions(spec),
+        }
+    else:
+        lineage = store.compute_strategy_lineage_snapshot(
+            conn,
+            spec_json=spec_json,
+            hypothesis_family=family,
+            protocol_version=protocol_version,
+            spec_hash=spec_hash,
+            oos_start=oos_start,
+            oos_scored_start=oos_scored_start,
+            is_new_first_for_hash=(is_first_for_hash == 1 and p_value is not None),
+        )
     consumed = 1 if (mode == "promote_check" and dev_pass == 1 and fdr_pass == 1) else 0
     oos_peek_count = int(lineage["lineage_peeks_before"]) + consumed
     rep = {
@@ -136,9 +242,9 @@ def _build_strategy_trial_fields(
         "engine_version": engine_version,
         "protocol_version": protocol_version,
         "spec_hash": spec_hash,
-        "spec_json": "{}",
+        "spec_json": spec_json,
         "hypothesis_family": family,
-        "objective_enum": objective_enum,
+        "objective_enum": spec.objective_enum,
         "mode": mode,
         "actor": "human",
         "actor_id": "tester",
@@ -173,6 +279,49 @@ def _build_strategy_trial_fields(
     }
 
 
+def _seed_promotable_trial(
+    conn: sqlite3.Connection,
+    spec: sp.StrategySpec,
+    spec_json: str,
+    family: str,
+    *,
+    fdr_m: int = 1,
+) -> None:
+    store.insert_strategy_trial(
+        conn,
+        fields=_build_strategy_trial_fields(
+            conn,
+            spec=spec,
+            spec_json=spec_json,
+            family=family,
+            mode="explore",
+            verdict="pass_dev",
+            dev_pass=1,
+            is_first_for_hash=1,
+        ),
+    )
+    store.insert_strategy_trial(
+        conn,
+        fields=_build_strategy_trial_fields(
+            conn,
+            spec=spec,
+            spec_json=spec_json,
+            family=family,
+            mode="promote_check",
+            verdict="promotable",
+            dev_pass=1,
+            fdr_pass=1,
+            oos_pass=1,
+            fdr_m=fdr_m,
+            fdr_threshold=0.10,
+            is_first_for_hash=0,
+            oos_end="2026-12-01",
+            evidence_grade="dev_significant_oos_consistent",
+        ),
+    )
+    conn.commit()
+
+
 def test_migration_20_idempotent_and_event_trials_sql_byte_identical():
     """Migration #20 leaves `event_trials` table & trigger SQL 100% byte-identical."""
     c_pre = sqlite3.connect(":memory:")
@@ -188,7 +337,6 @@ def test_migration_20_idempotent_and_event_trials_sql_byte_identical():
     )
     pre_snapshot = [(r[0], r[1], r[2]) for r in pre_sql]
 
-    # Apply Migration #20 and re-run _ensure_schema (idempotency check)
     db._ensure_schema(c_pre, memory=True)
     db._ensure_schema(c_pre, memory=True)
     assert c_pre.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
@@ -206,32 +354,73 @@ def test_migration_20_idempotent_and_event_trials_sql_byte_identical():
     c_pre.close()
 
 
-def test_strategies_versioning_and_one_promoted_per_key_index(conn: sqlite3.Connection):
+def test_strategies_immutability_ledger_guard_and_one_promoted_per_key_index(
+    conn: sqlite3.Connection,
+):
+    # Promoting without a verified `promotable` ledger row MUST fail closed.
+    with pytest.raises(ValueError, match="strategy_promote_requires_promotable_trial"):
+        store.create_strategy_version(
+            conn,
+            key="synth_trend_v1",
+            spec_hash=SPEC_S1.spec_hash(),
+            definition_json=SPEC_JSON_S1,
+            created_at="2026-12-01T00:00:00+00:00",
+            status="promoted",
+        )
     s1 = store.create_strategy_version(
         conn,
         key="synth_trend_v1",
-        spec_hash=HASH_S1,
-        definition_json="{}",
+        spec_hash=SPEC_S1.spec_hash(),
+        definition_json=SPEC_JSON_S1,
         created_at="2026-12-01T00:00:00+00:00",
-        status="promoted",
+        status="draft",
     )
     s2 = store.create_strategy_version(
         conn,
         key="synth_trend_v1",
-        spec_hash=HASH_S2,
-        definition_json="{}",
+        spec_hash=SPEC_S2.spec_hash(),
+        definition_json=SPEC_JSON_S2,
         created_at="2026-12-02T00:00:00+00:00",
         status="draft",
     )
     conn.commit()
     assert s1["version"] == 1 and s2["version"] == 2
 
-    # Second promoted row for same key MUST abort via partial unique index
+    with pytest.raises(ValueError, match="strategy_promote_requires_promotable_trial"):
+        store.update_strategy_status(conn, int(s1["id"]), "promoted", "2026-12-03T00:00:00+00:00")
+
+    # Mutating immutable identity/definition columns on `strategies` MUST abort via trigger.
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        conn.execute(
+            "UPDATE strategies SET definition_json = '{}' WHERE id = ?",
+            (s1["id"],),
+        )
+    conn.rollback()
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        conn.execute(
+            "UPDATE strategies SET spec_hash = ? WHERE id = ?",
+            ("9" * 64, s1["id"]),
+        )
+    conn.rollback()
+
+    # Seed verified `promotable` trials for both S1 and S2 (different families).
+    _seed_promotable_trial(
+        conn, SPEC_S1, SPEC_JSON_S1, "strategy:risk_adjusted:EQUITY_SPX", fdr_m=1
+    )
+    _seed_promotable_trial(conn, SPEC_S2, SPEC_JSON_S2, "strategy:drawdown:QQQ", fdr_m=2)
+
+    s1_prom = store.update_strategy_status(
+        conn, int(s1["id"]), "promoted", "2026-12-03T00:00:00+00:00"
+    )
+    conn.commit()
+    assert s1_prom is not None and s1_prom["status"] == "promoted"
+
+    # Second promoted row for same key MUST abort via partial unique index.
     with pytest.raises(sqlite3.IntegrityError):
         store.update_strategy_status(conn, int(s2["id"]), "promoted", "2026-12-03T00:00:00+00:00")
     conn.rollback()
 
-    # After unpublishing v1, v2 can be promoted cleanly
+    # After unpublishing v1, v2 can be promoted cleanly.
     store.update_strategy_status(conn, int(s1["id"]), "unpublished", "2026-12-03T00:00:00+00:00")
     s2_prom = store.update_strategy_status(
         conn, int(s2["id"]), "promoted", "2026-12-03T00:00:00+00:00"
@@ -259,7 +448,9 @@ def test_four_triggers_and_table_checks_and_tamper_detection(conn: sqlite3.Conne
 
     # 3) Explicit id aborts
     cols = (*store._STRATEGY_TRIAL_HASH_COLUMNS, "prev_row_hash", "row_hash")
-    f2 = _build_strategy_trial_fields(conn, spec_hash=HASH_S2, family="strategy:drawdown:VOL_VIX")
+    f2 = _build_strategy_trial_fields(
+        conn, spec=SPEC_S2, spec_json=SPEC_JSON_S2, family="strategy:drawdown:QQQ"
+    )
     bad_hash = store.compute_strategy_trial_row_hash(str(row1["row_hash"]), f2)
     with pytest.raises(sqlite3.IntegrityError, match="explicit id is forbidden"):
         conn.execute(
@@ -299,15 +490,21 @@ def test_four_triggers_and_table_checks_and_tamper_detection(conn: sqlite3.Conne
         )
     conn.rollback()
 
-    # 7) Family drift on same spec_hash aborts
+    # 7) Family drift on same spec_hash aborts via trigger
     f_drift = _build_strategy_trial_fields(
-        conn, spec_hash=HASH_S1, family="strategy:risk_adjusted:CREDIT", is_first_for_hash=0
+        conn,
+        spec=SPEC_S1,
+        spec_json=SPEC_JSON_S1,
+        family="strategy:risk_adjusted:CREDIT",
+        is_first_for_hash=0,
+        bypass_lineage_family_check=True,
     )
     with pytest.raises(sqlite3.IntegrityError, match="hypothesis_family is immutable"):
         store.insert_strategy_trial(conn, fields=f_drift)
     conn.rollback()
 
     # 8) Table CHECK blocks promotable on synthetic_tr / survivorship_unverified=1 / missing grade
+    #    AND blocks promote_check + dev_pass=1 with p_value IS NULL.
     for bad_kw in (
         {"data_tier": "synthetic_tr"},
         {"data_tier": "untradeable_index"},
@@ -333,6 +530,21 @@ def test_four_triggers_and_table_checks_and_tamper_detection(conn: sqlite3.Conne
             store.insert_strategy_trial(conn, fields=f_bad_prom)
         conn.rollback()
 
+    f_null_p = _build_strategy_trial_fields(
+        conn,
+        mode="promote_check",
+        verdict="fail_oos",
+        dev_pass=1,
+        fdr_pass=1,
+        oos_pass=0,
+        p_value=None,
+        is_first_for_hash=0,
+        oos_end="2026-12-01",
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        store.insert_strategy_trial(conn, fields=f_null_p)
+    conn.rollback()
+
     # 9) DROP TRIGGER + direct tamper detected by verify_strategy_trial_chain
     conn.execute("DROP TRIGGER trg_strategy_trials_no_update")
     conn.execute("UPDATE strategy_trials SET stat_obs = 9.99 WHERE id = ?", (row1["id"],))
@@ -356,9 +568,8 @@ def test_tail_truncation_detected_after_drop_delete_trigger(conn: sqlite3.Connec
 
 
 def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connection):
-    """Verifies cross-table watermark replay, shared <=3 OOS peek budget, NULL oos_end fail-closed,
-    and all four HTTP 409 preconditions (G1–G4) including 182-day recheck cadence."""
-    # Seed upstream event_trials: family `vol_term` has 1 explore + 2 promote_check peeks
+    """Verifies authoritative spec-derived refs, watermark replay, Fresh-Tail lower bound,
+    shared <=3 OOS peek budget, static tier/survivorship guards, and G1–G4 409 gates."""
     _insert_event_trial_row(
         conn,
         spec_hash=HASH_E1,
@@ -399,43 +610,86 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
     )
     conn.commit()
 
-    refs = [
-        {
-            "event_key": "synth_vol_inv",
-            "event_version": "v1",
-            "event_spec_hash": HASH_E1,
-            "events_version": "v2.1",
-            "event_id": None,
-            "hypothesis_family": "vol_term",
-        }
-    ]
     strat_fam = "strategy:risk_adjusted:EQUITY_SPX+vol_term"
 
-    # G1 fails before any explore pass_dev row exists
+    # Malformed `as_of` rejected fail-closed.
+    with pytest.raises(ValueError, match="ISO"):
+        store.evaluate_strategy_promote_eligibility(
+            conn,
+            engine_version="strategy-v1.0",
+            protocol_version="strategy-proto-v1.0",
+            spec_hash=SPEC_E1.spec_hash(),
+            spec_json=SPEC_JSON_E1,
+            hypothesis_family=strat_fam,
+            data_fingerprint=FP_DEV_1,
+            as_of="9999-99-99",
+        )
+
+    # Static non-promotable tier / survivorship rejected BEFORE OOS.
+    el_tier = store.evaluate_strategy_promote_eligibility(
+        conn,
+        engine_version="strategy-v1.0",
+        protocol_version="strategy-proto-v1.0",
+        spec_hash=SPEC_E1.spec_hash(),
+        spec_json=SPEC_JSON_E1,
+        hypothesis_family=strat_fam,
+        data_fingerprint=FP_DEV_1,
+        as_of="2026-12-10",
+        data_tier="untradeable_index",
+    )
+    assert el_tier.eligible is False and el_tier.block_code == "data_tier_not_tradeable_etf"
+
+    el_surv = store.evaluate_strategy_promote_eligibility(
+        conn,
+        engine_version="strategy-v1.0",
+        protocol_version="strategy-proto-v1.0",
+        spec_hash=SPEC_E1.spec_hash(),
+        spec_json=SPEC_JSON_E1,
+        hypothesis_family=strat_fam,
+        data_fingerprint=FP_DEV_1,
+        as_of="2026-12-10",
+        survivorship_unverified=True,
+    )
+    assert el_surv.eligible is False and el_surv.block_code == "survivorship_unverified"
+
+    # G1 fails before any explore pass_dev row exists.
     el_g1 = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
         protocol_version="strategy-proto-v1.0",
-        spec_hash=HASH_S1,
+        spec_hash=SPEC_E1.spec_hash(),
+        spec_json=SPEC_JSON_E1,
         hypothesis_family=strat_fam,
         data_fingerprint=FP_DEV_1,
-        ref_events=refs,
         as_of="2026-12-10",
     )
     assert el_g1.eligible is False and el_g1.block_code == "missing_matching_pass_dev"
+    assert el_g1.fresh_tail_last_peek_oos_end == "2025-01-15"
 
-    # Insert matching explore pass_dev row (lineage_peeks_before=2 carried forward!)
+    # Fresh-Tail violation (< 2025-01-15 + 22 weekdays) rejected by lineage snapshot!
+    with pytest.raises(ValueError, match="Fresh-Tail"):
+        store.compute_strategy_lineage_snapshot(
+            conn,
+            spec_json=SPEC_JSON_E1,
+            hypothesis_family=strat_fam,
+            protocol_version="strategy-proto-v1.0",
+            spec_hash=SPEC_E1.spec_hash(),
+            is_new_first_for_hash=True,
+            oos_scored_start="2022-12-01",
+        )
+
+    # Insert matching explore pass_dev row (refs derived authoritatively from spec_json!).
     exp_row = store.insert_strategy_trial(
         conn,
         fields=_build_strategy_trial_fields(
             conn,
-            spec_hash=HASH_S1,
+            spec=SPEC_E1,
+            spec_json=SPEC_JSON_E1,
             family=strat_fam,
             mode="explore",
             verdict="pass_dev",
             dev_pass=1,
             is_first_for_hash=1,
-            ref_events=refs,
         ),
     )
     conn.commit()
@@ -444,39 +698,42 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
     assert lin["n_trials_lineage"] == 2  # 1 strategy trial + 1 event trial
     assert lin["lineage_peeks_before"] == 2
     assert lin["event_trials_watermark_id"] == 3
+    assert len(lin["refs"]) == 1 and lin["refs"][0]["event_key"] == "synth_vol_inv"
+    assert lin["oos_scored_start"] > "2025-01-15"
 
-    # Mismatched engine_version or data_fingerprint STILL fails G1
+    # Mismatched engine_version STILL fails G1.
     el_ver = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.1",
         protocol_version="strategy-proto-v1.0",
-        spec_hash=HASH_S1,
+        spec_hash=SPEC_E1.spec_hash(),
+        spec_json=SPEC_JSON_E1,
         hypothesis_family=strat_fam,
         data_fingerprint=FP_DEV_1,
-        ref_events=refs,
         as_of="2026-12-10",
     )
     assert el_ver.eligible is False and el_ver.block_code == "missing_matching_pass_dev"
 
-    # Matching key is eligible (lineage_peeks_before = 2 < 3 -> 1 peek left!)
+    # Matching key is eligible (lineage_peeks_before = 2 < 3 -> 1 peek left!).
     el_ok = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
         protocol_version="strategy-proto-v1.0",
-        spec_hash=HASH_S1,
+        spec_hash=SPEC_E1.spec_hash(),
+        spec_json=SPEC_JSON_E1,
         hypothesis_family=strat_fam,
         data_fingerprint=FP_DEV_1,
-        ref_events=refs,
         as_of="2026-12-10",
     )
     assert el_ok.eligible is True and el_ok.lineage_peeks_before == 2
 
-    # Consume 3rd (final) peek as insufficient_oos
+    # Consume 3rd (final) peek as insufficient_oos.
     prom_insuff = store.insert_strategy_trial(
         conn,
         fields=_build_strategy_trial_fields(
             conn,
-            spec_hash=HASH_S1,
+            spec=SPEC_E1,
+            spec_json=SPEC_JSON_E1,
             family=strat_fam,
             mode="promote_check",
             verdict="insufficient_oos",
@@ -487,25 +744,24 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
             fdr_threshold=0.10,
             is_first_for_hash=0,
             oos_end="2026-06-01",
-            ref_events=refs,
         ),
     )
     conn.commit()
     assert prom_insuff["oos_peek_count"] == 3
 
-    # Verify full chain replays cleanly across both tables!
+    # Full cross-table replay passes cleanly!
     ok, errs = store.verify_strategy_trial_chain(conn)
     assert ok is True and errs == []
 
-    # Before 182 days -> G3 blocks with recheck_cadence_not_reached
+    # Before 182 days -> G3 blocks with recheck_cadence_not_reached.
     el_g3 = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
         protocol_version="strategy-proto-v1.0",
-        spec_hash=HASH_S1,
+        spec_hash=SPEC_E1.spec_hash(),
+        spec_json=SPEC_JSON_E1,
         hypothesis_family=strat_fam,
         data_fingerprint=FP_DEV_1,
-        ref_events=refs,
         as_of="2026-09-01",
     )
     assert el_g3.eligible is False and el_g3.block_code == "recheck_cadence_not_reached"
@@ -518,13 +774,136 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
         conn,
         engine_version="strategy-v1.0",
         protocol_version="strategy-proto-v1.0",
-        spec_hash=HASH_S1,
+        spec_hash=SPEC_E1.spec_hash(),
+        spec_json=SPEC_JSON_E1,
         hypothesis_family=strat_fam,
         data_fingerprint=FP_DEV_1,
-        ref_events=refs,
         as_of="2026-12-10",
     )
     assert el_g4.eligible is False and el_g4.block_code == "oos_peek_budget_exhausted"
+
+
+def test_g2_blocks_repeat_promote_check_after_oos_pass_even_when_verdict_pass_dev(
+    conn: sqlite3.Connection,
+):
+    """Hydrogen M1 regression: uncontaminated promote_check with oos_pass=1 is terminal in G2."""
+    fam = "strategy:risk_adjusted:EQUITY_SPX"
+    store.insert_strategy_trial(
+        conn,
+        fields=_build_strategy_trial_fields(
+            conn,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="explore",
+            verdict="pass_dev",
+            dev_pass=1,
+            is_first_for_hash=1,
+        ),
+    )
+    store.insert_strategy_trial(
+        conn,
+        fields=_build_strategy_trial_fields(
+            conn,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="promote_check",
+            verdict="pass_dev",
+            dev_pass=1,
+            fdr_pass=1,
+            oos_pass=1,
+            fdr_m=1,
+            fdr_threshold=0.10,
+            is_first_for_hash=0,
+            oos_end="2026-12-01",
+            data_tier="untradeable_index",
+            evidence_grade="dev_significant_oos_consistent",
+        ),
+    )
+    conn.commit()
+    ok, errs = store.verify_strategy_trial_chain(conn)
+    assert ok is True and errs == []
+
+    el = store.evaluate_strategy_promote_eligibility(
+        conn,
+        engine_version="strategy-v1.0",
+        protocol_version="strategy-proto-v1.0",
+        spec_hash=SPEC_S1.spec_hash(),
+        spec_json=SPEC_JSON_S1,
+        hypothesis_family=fam,
+        data_fingerprint=FP_DEV_1,
+        as_of="2026-12-10",
+        data_tier="tradeable_etf",
+    )
+    assert el.eligible is False and el.block_code == "terminal_verdict_exists"
+
+
+def test_replay_catches_omitted_spec_refs_and_stale_fresh_tail(conn: sqlite3.Connection):
+    """Sonnet A2 & M3 regression: omitting event_refs or forging stale Fresh-Tail fails replay."""
+    _insert_event_trial_row(
+        conn,
+        spec_hash=HASH_E1,
+        family="vol_term",
+        mode="explore",
+        verdict="pass_dev",
+        dev_pass=1,
+        fdr_pass=None,
+        oos_pass=None,
+        oos_peek_count=0,
+        is_first_for_hash=1,
+    )
+    _insert_event_trial_row(
+        conn,
+        spec_hash=HASH_E1,
+        family="vol_term",
+        mode="promote_check",
+        verdict="insufficient_oos",
+        dev_pass=1,
+        fdr_pass=1,
+        oos_pass=0,
+        oos_peek_count=1,
+        is_first_for_hash=0,
+        oos_end="2025-01-15",
+    )
+    conn.commit()
+
+    # Craft a row that omits `refs` from `lineage_json` despite `spec_json` referencing HASH_E1.
+    forged_lineage = {
+        "refs": [],
+        "event_trials_watermark_id": 2,
+        "event_trials_head_hash": conn.execute(
+            "SELECT row_hash FROM event_trials WHERE id = 2"
+        ).fetchone()[0],
+        "event_families": [],
+        "strategy_family_trials_incl": 1,
+        "strategy_family_peeks_before": 0,
+        "n_trials_lineage": 1,
+        "lineage_peeks_before": 0,
+        "oos_scored_start": "2022-12-01",
+        "embargo_sessions": sp.effective_embargo_sessions(SPEC_E1),
+    }
+    fam = "strategy:risk_adjusted:EQUITY_SPX+vol_term"
+    fields = _build_strategy_trial_fields(
+        conn,
+        spec=SPEC_E1,
+        spec_json=SPEC_JSON_E1,
+        family=fam,
+        mode="explore",
+        verdict="pass_dev",
+        dev_pass=1,
+        is_first_for_hash=1,
+        bypass_lineage_family_check=True,
+    )
+    fields["lineage_json"] = verify_core.canonical_json(forged_lineage)
+    fields["oos_peek_count"] = 0
+    store.insert_strategy_trial(conn, fields=fields)
+    conn.commit()
+
+    ok, errs = store.verify_strategy_trial_chain(conn)
+    assert ok is False
+    assert any("lineage_json.refs" in e for e in errs)
+    assert any("Fresh-Tail" in e for e in errs)
 
 
 def test_null_event_peek_oos_end_blocks_fresh_tail_fail_closed(conn: sqlite3.Connection):
@@ -555,24 +934,14 @@ def test_null_event_peek_oos_end_blocks_fresh_tail_fail_closed(conn: sqlite3.Con
         oos_end=None,  # NULL oos_end!
     )
     conn.commit()
-    refs = [
-        {
-            "event_key": "synth_credit",
-            "event_version": "v1",
-            "event_spec_hash": HASH_E2,
-            "events_version": "v2.1",
-            "event_id": None,
-            "hypothesis_family": "credit_spread",
-        }
-    ]
     el = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
         protocol_version="strategy-proto-v1.0",
-        spec_hash=HASH_S2,
+        spec_hash=SPEC_E2.spec_hash(),
+        spec_json=SPEC_JSON_E2,
         hypothesis_family="strategy:risk_adjusted:EQUITY_SPX+credit_spread",
         data_fingerprint=FP_DEV_1,
-        ref_events=refs,
         as_of="2026-12-10",
     )
     assert el.eligible is False and el.block_code == "lineage_peek_end_unknown"

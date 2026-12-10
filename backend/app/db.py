@@ -469,6 +469,11 @@ MIGRATIONS = [
         ON strategies (spec_hash);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_strategies_one_promoted_per_key
         ON strategies (key) WHERE status = 'promoted';
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_immutable_spec
+    BEFORE UPDATE OF key, version, spec_hash, definition_json ON strategies
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies identity and definition are immutable');
+    END;
 
     CREATE TABLE IF NOT EXISTS strategy_trials (
         id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
@@ -589,6 +594,9 @@ MIGRATIONS = [
         ),
         CHECK (
             evidence_grade IS NULL OR oos_pass IS 1
+        ),
+        CHECK (
+            mode != 'promote_check' OR dev_pass != 1 OR p_value IS NOT NULL
         )
     );
     CREATE INDEX IF NOT EXISTS idx_strategy_trials_spec_hash
