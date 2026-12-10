@@ -307,9 +307,7 @@ MIGRATIONS = [
         data_fingerprint TEXT NOT NULL CHECK (typeof(data_fingerprint) = 'text'),
         dev_start TEXT CHECK (dev_start IS NULL OR typeof(dev_start) = 'text'),
         dev_end TEXT CHECK (dev_end IS NULL OR typeof(dev_end) = 'text'),
-        oos_start TEXT NOT NULL CHECK (
-            typeof(oos_start) = 'text' AND oos_start = '2022-12-01'
-        ),
+        oos_start TEXT NOT NULL CHECK (typeof(oos_start) = 'text'),
         oos_end TEXT CHECK (oos_end IS NULL OR typeof(oos_end) = 'text'),
         primary_horizon INTEGER NOT NULL CHECK (
             typeof(primary_horizon) = 'integer' AND primary_horizon >= 1
