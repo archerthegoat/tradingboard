@@ -1232,8 +1232,10 @@ export function isFailedArchiveEventGroup(group: EventGroup): boolean {
   const rec = group.latest
   if (rec.promotable_trial_id != null) return false
   if (rec.oos_snapshot?.verdict === 'insufficient_oos' && rec.live_fdr_passed === true) return false
-  if (rec.live_fdr_passed === true) return false
-  return isFailedArchiveTrialVerdict(rec.latest_trial?.verdict)
+  const verdict = rec.latest_trial?.verdict
+  if (verdict === 'fail_dev') return true
+  if (verdict === 'fail_fdr') return rec.live_fdr_passed !== true
+  return false
 }
 
 export function summarizeCondition(cond: EventConditionModel, catalogByKey: Map<string, CatalogItem>): string {

@@ -73,6 +73,10 @@ const BUCKET_ORDER: ReviewBucketKey[] = ['ready', 'waiting_oos', 'promotable', '
 
 function classifyReviewBucket(rec: EventRecordModel): ReviewBucketKey {
   if (rec.promotable_trial_id != null || rec.status === 'published') return 'promotable'
+  if (rec.latest_trial?.verdict === 'fail_fdr' && rec.live_fdr_passed !== true) {
+    return 'archive'
+  }
+  if (rec.promote_eligible) return 'ready'
   if (
     rec.oos_snapshot != null &&
     rec.oos_snapshot.verdict === 'insufficient_oos' &&
@@ -80,10 +84,6 @@ function classifyReviewBucket(rec: EventRecordModel): ReviewBucketKey {
   ) {
     return 'waiting_oos'
   }
-  if (rec.latest_trial?.verdict === 'fail_fdr' && rec.live_fdr_passed === false) {
-    return 'archive'
-  }
-  if (rec.promote_eligible) return 'ready'
   return 'archive'
 }
 
@@ -312,7 +312,7 @@ export function PromotionReviewPanel({
                             <span className={cn('rounded border px-1 py-0 text-[9px]', catMeta.chip)}>
                               {catMeta.shortLabel}
                             </span>
-                            {record.promote_eligible ? (
+                            {bucketKey === 'ready' && record.promote_eligible ? (
                               <span className="rounded bg-sky-100 px-1.5 py-0 font-medium text-sky-950">
                                 可晋升检验
                               </span>

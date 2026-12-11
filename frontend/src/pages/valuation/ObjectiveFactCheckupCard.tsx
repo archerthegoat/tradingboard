@@ -184,10 +184,14 @@ export function ObjectiveFactCheckupCard({
         <div className="rounded-md border bg-neutral-50/70 p-2.5">
           <div className="text-[11px] text-muted-foreground">财报日 · 现价</div>
           <div className="mt-0.5 text-sm font-semibold text-foreground">
-            {row.next_earnings ? `${row.next_earnings.slice(5)} (${row.days_to_earnings ?? '—'}天)` : row.earnings_status === 'clear' ? '安全窗' : '未知'}
+            {row.next_earnings
+              ? `${row.next_earnings.slice(5)} (${typeof row.days_to_earnings === 'number' && Number.isFinite(row.days_to_earnings) ? row.days_to_earnings : '—'}天)`
+              : row.earnings_status === 'clear'
+                ? '安全窗'
+                : '未知'}
           </div>
           <div className="mt-0.5 text-[11px] text-muted-foreground">
-            现价 {price(row.price)} · 截至 {row.as_of ?? '—'}
+            现价 {typeof row.price === 'number' && Number.isFinite(row.price) ? price(row.price) : '—'} · 截至 {row.as_of ?? '—'}
           </div>
         </div>
       </div>

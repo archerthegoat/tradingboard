@@ -210,15 +210,21 @@ export function EventsPage() {
       if (g.publishedVersion) published += 1
       if (g.latest.status === 'draft') draft += 1
       if (g.latest.status === 'backtested') backtested += 1
-      if (
+      const isPromotable = rec.promotable_trial_id != null || rec.status === 'published'
+      const isArchivedFailFdr =
+        rec.latest_trial?.verdict === 'fail_fdr' && rec.live_fdr_passed !== true
+      const isReadyPromote = !isPromotable && !isArchivedFailFdr && Boolean(rec.promote_eligible)
+      if (isReadyPromote) {
+        readyPromote += 1
+      } else if (
+        !isPromotable &&
+        !isArchivedFailFdr &&
         rec.oos_snapshot != null &&
         rec.oos_snapshot.verdict === 'insufficient_oos' &&
-        rec.live_fdr_passed === true &&
-        rec.promotable_trial_id == null
+        rec.live_fdr_passed === true
       ) {
         waitingOos += 1
       }
-      if (rec.promote_eligible) readyPromote += 1
     }
     return { all: groups.length, draft, backtested, published, waitingOos, readyPromote }
   }, [groups])

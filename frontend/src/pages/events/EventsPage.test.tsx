@@ -1960,11 +1960,46 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
       failure_reasons: ['旧版失败'],
     },
   }
+  const unlockedWaitingOosTrial = makeTrial({
+    id: 203,
+    event_id: 24,
+    hypothesis_family: 'fam_waiting_unlocked',
+    mode: 'promote_check',
+    verdict: 'insufficient_oos',
+    dev_pass: true,
+    fdr_pass: true,
+    oos_pass: null,
+    oos_peek_count: 1,
+    p_value: 0.002,
+    stat_obs: 3.4,
+    report: makeV2Report({ verdict: 'insufficient_oos', mode: 'promote_check', dev_pass: true, fdr_pass: true, oos_pass: null }),
+  })
+  const unlockedWaitingOosEvent: EventRecordModel = {
+    ...failedLowEpEvent,
+    id: 24,
+    key: 'SYNTH_WAIT_UNLOCKED',
+    definition: { ...failedLowEpEvent.definition, key: 'SYNTH_WAIT_UNLOCKED', name: '解锁复检的 OOS 候补事件' },
+    latest_trial: unlockedWaitingOosTrial,
+    hypothesis_family: 'fam_waiting_unlocked',
+    promote_eligible: true,
+    live_fdr_passed: true,
+    oos_snapshot: {
+      trial_id: 203,
+      verdict: 'insufficient_oos',
+      oos_start: '2022-12-01',
+      oos_end: '2026-12-08',
+      evaluable_days: 600,
+      n_episodes: 1,
+      mean_excess_pp: null,
+      win_rate: null,
+      oos_peek_count: 1,
+    },
+  }
   const trialsPayload: EventTrialsListResponse = {
     ...emptyTrialsPayload,
-    fdr_m_families: 3,
-    fdr_passing_families: 1,
-    trials: [samplePromotableTrial, failDevTrial, failFdrTrial],
+    fdr_m_families: 4,
+    fdr_passing_families: 2,
+    trials: [samplePromotableTrial, failDevTrial, failFdrTrial, unlockedWaitingOosTrial],
   }
 
   vi.stubGlobal(
@@ -1975,7 +2010,7 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
         return json({
           events_version: 'v2.1',
           catalog: sampleCatalog,
-          events: [publishedEventV2, failDevEvent, failFdrEvent, legacyV20ArchiveEvent],
+          events: [publishedEventV2, failDevEvent, failFdrEvent, legacyV20ArchiveEvent, unlockedWaitingOosEvent],
         })
       }
       if (url.pathname === '/api/events/trials') return json(trialsPayload)
@@ -2034,13 +2069,18 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
 
   renderEvents('/events?view=lab')
   const list = await screen.findByRole('complementary', { name: '事件列表' })
-  // 1. Both fail_dev & fail_fdr events are collapsed by default in Research Lab sidebar while legacy v2.0 stays visible
+  // 1. Both fail_dev & fail_fdr events are collapsed by default in Research Lab sidebar while legacy v2.0 & unlocked waiting_oos stay visible
   expect(list).toHaveTextContent('VIX_HIGH')
   expect(list).toHaveTextContent('Z_LEGACY_V20')
+  expect(list).toHaveTextContent('SYNTH_WAIT_UNLOCKED')
   expect(list).not.toHaveTextContent('SYNTH_FAIL_DEV')
   expect(list).not.toHaveTextContent('SYNTH_FAIL_FDR')
   const labToggle = within(list).getByRole('button', { name: /已折叠 2 条 fail_dev\/fail_fdr 归档/ })
   expect(labToggle).toHaveAttribute('aria-pressed', 'false')
+
+  // Top Promotion Review tab badge counts ONLY active ready/waiting_oos items (= 1 for SYNTH_WAIT_UNLOCKED; excludes archived SYNTH_FAIL_FDR and avoids double-counting)
+  const reviewTabBtn = screen.getByRole('button', { name: /晋升审核/ })
+  expect(reviewTabBtn).toHaveTextContent('晋升审核 · 1')
 
   // 2. Typing in search box reveals matching failed archive event and hides the redundant toggle button
   const searchInput = within(list).getByRole('textbox', { name: '筛选事件' })
@@ -2057,28 +2097,33 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
   await userEvent.click(within(list).getByRole('button', { name: /已展开 fail_dev\/fail_fdr 归档 \(2\)/ }))
   expect(list).not.toHaveTextContent('SYNTH_FAIL_DEV')
 
-  // 4. Trial Ledger tab keeps immutable total count (3) and M=3 while collapsing 2 failed rows by default
-  await userEvent.click(screen.getByRole('button', { name: /试验账本 \(3\)/ }))
+  // 4. Trial Ledger tab keeps immutable total count (4) and M=4 while collapsing 2 failed rows by default
+  await userEvent.click(screen.getByRole('button', { name: /试验账本 \(4\)/ }))
   const ledger = await screen.findByRole('region', { name: '试验账本' })
-  expect(ledger).toHaveTextContent('假设族 M=3')
-  expect(ledger).toHaveTextContent('共 3 条')
+  expect(ledger).toHaveTextContent('假设族 M=4')
+  expect(ledger).toHaveTextContent('共 4 条')
   expect(ledger).toHaveTextContent('vol_mean_reversion')
   expect(ledger).not.toHaveTextContent('fam_fail_dev')
   expect(ledger).not.toHaveTextContent('fam_fail_fdr')
-  await userEvent.click(within(ledger).getByRole('button', { name: /展开 fail_dev\/fail_fdr（已折叠 2\/3 条）/ }))
+  await userEvent.click(within(ledger).getByRole('button', { name: /展开 fail_dev\/fail_fdr（已折叠 2\/4 条）/ }))
   expect(ledger).toHaveTextContent('fam_fail_dev')
   expect(ledger).toHaveTextContent('fam_fail_fdr')
 
-  // 5. Promotion Review archive bucket collapses current-protocol fail_dev/fail_fdr (even when promote_eligible=true + live_fdr_passed=false) while keeping Z_LEGACY_V20 visible
-  await userEvent.click(screen.getByRole('button', { name: /晋升审核/ }))
+  // 5. Promotion Review: 182d-unlocked waiting_oos routes to ready (可发起晋升检验), archive collapses fail_dev/fail_fdr while keeping Z_LEGACY_V20 visible, and expanded fail_fdr shows FAIL_FDR (NOT 可晋升检验)
+  await userEvent.click(reviewTabBtn)
   const reviewQueue = await screen.findByRole('complementary', { name: '晋升审核队列' })
+  expect(reviewQueue).toHaveTextContent('可发起晋升检验')
+  expect(reviewQueue).toHaveTextContent('SYNTH_WAIT_UNLOCKED')
+  expect(reviewQueue).not.toHaveTextContent('等待 OOS 新样本')
   expect(reviewQueue).toHaveTextContent('VIX_HIGH')
   expect(reviewQueue).toHaveTextContent('Z_LEGACY_V20')
   expect(reviewQueue).not.toHaveTextContent('SYNTH_FAIL_DEV')
   expect(reviewQueue).not.toHaveTextContent('SYNTH_FAIL_FDR')
   await userEvent.click(within(reviewQueue).getByRole('button', { name: /已折叠 2 条 fail_dev\/fail_fdr 归档/ }))
   expect(reviewQueue).toHaveTextContent('SYNTH_FAIL_DEV')
-  expect(reviewQueue).toHaveTextContent('SYNTH_FAIL_FDR')
+  const failFdrBtn = within(reviewQueue).getByRole('button', { name: /SYNTH_FAIL_FDR/ })
+  expect(failFdrBtn).toHaveTextContent('FAIL_FDR')
+  expect(failFdrBtn).not.toHaveTextContent('可晋升检验')
 })
 
 test('Phase 0: deep-link to collapsed fail_dev works in Lab & Review, and Review default-selection avoids split-brain', async () => {

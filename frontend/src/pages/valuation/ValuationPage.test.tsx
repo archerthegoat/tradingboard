@@ -1975,6 +1975,9 @@ test('Phase 0: evaluateForensicChecks classifies pass, warn, and honest N/A with
     ['margin_cycle', 'warn'],
     ['balance_dilution', 'warn'],
   ])
+  expect(warned[1]?.summary).toContain('高峰低 PE 陷阱警示')
+  expect(warned[1]?.summary).toContain('+1 项')
+  expect(warned[1]?.detail).toContain('毛利率承压')
   expect(warned[2]?.summary).toContain('5.0x')
 
   const marginPressure = evaluateForensicChecks(

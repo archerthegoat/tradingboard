@@ -619,25 +619,22 @@ export function evaluateForensicChecks(row: ValuationFactsRow): ForensicCheckIte
   const grossMarginTtm = isFiniteNum(row.gross_margin_ttm_pct) ? row.gross_margin_ttm_pct : null
   const grossMargin5y = isFiniteNum(row.gross_margin_5y_pct) ? row.gross_margin_5y_pct : null
   const marginWeak = q4.gross_margin_trend === '承压'
-  if (row.peak_low_pe_trap) {
+  const marginIssues: string[] = []
+  if (row.peak_low_pe_trap) marginIssues.push('高峰低 PE 陷阱警示')
+  if (marginWeak) marginIssues.push(`毛利率承压 (${fmtPct(grossMarginTtm, 1)})`)
+
+  if (marginIssues.length > 0) {
+    const baseDetail = row.peak_low_pe_trap_reason
+      ? `${row.peak_low_pe_trap_reason} · 5Y 分位 ${fmtPct(grossMargin5y, 0)}`
+      : `近 4 季毛利率呈${q4.gross_margin_trend}态势 · 5Y 分位 ${fmtPct(grossMargin5y, 0)}`
+    const { summary, detail } = summarizeIssues(marginIssues, baseDetail)
     marginItem = {
       key: 'margin_cycle',
       title: '毛利与周期位置',
       status: 'warn',
       statusLabel: FORENSIC_STATUS_LABEL.warn,
-      summary: '高峰低 PE 陷阱警示',
-      detail:
-        row.peak_low_pe_trap_reason ??
-        `毛利率 ${fmtPct(grossMarginTtm, 1)}（5Y 分位 ${fmtPct(grossMargin5y, 0)}）`,
-    }
-  } else if (marginWeak) {
-    marginItem = {
-      key: 'margin_cycle',
-      title: '毛利与周期位置',
-      status: 'warn',
-      statusLabel: FORENSIC_STATUS_LABEL.warn,
-      summary: `毛利率 ${fmtPct(grossMarginTtm, 1)}（${q4.gross_margin_trend}）`,
-      detail: `近 4 季毛利率呈${q4.gross_margin_trend}态势 · 5Y 分位 ${fmtPct(grossMargin5y, 0)}`,
+      summary,
+      detail,
     }
   } else if (grossMarginTtm == null && q4.gross_margin_trend == null) {
     marginItem = {
