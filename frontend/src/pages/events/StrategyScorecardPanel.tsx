@@ -696,7 +696,8 @@ export function StrategyScorecardPanel({
                   <PassChip pass={oos.check3_mdd_pass} />
                 </div>
                 <div className="mt-1 font-semibold text-foreground">
-                  -{fmtFracAsPct(oos.mdd_b_strat_frac, 1)} vs -{fmtFracAsPct(oos.mdd_b_bench_b_frac, 1)}
+                  {oos.mdd_b_strat_frac != null ? `-${fmtFracAsPct(oos.mdd_b_strat_frac, 1)}` : '—'} vs{' '}
+                  {oos.mdd_b_bench_b_frac != null ? `-${fmtFracAsPct(oos.mdd_b_bench_b_frac, 1)}` : '—'}
                 </div>
                 <div className="text-[10px] text-muted-foreground">门槛 ≤ 1.25× Bench B</div>
               </div>

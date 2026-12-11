@@ -70,7 +70,7 @@ export function StrategyCreateDrawer({
                   type: 'primitive',
                   kind: 'event_ref',
                   event_key: ev.key,
-                  event_version: `v${ev.version}`,
+                  event_version: String(ev.version),
                   event_spec_hash: ev.spec_hash,
                   events_version: ev.protocol_version ?? 'v2.1',
                   hold_days: 21,
@@ -89,7 +89,7 @@ export function StrategyCreateDrawer({
         cash_yield: 'US3M',
         commission_bps: 1.0,
         spread_bps: 2.0,
-        slippage_bps: 2.0,
+        slippage_bps: 3.0,
       },
     }
     setSpecText(JSON.stringify(spec, null, 2))

@@ -253,6 +253,23 @@ export function extractReferencedEvents(definition: Record<string, unknown> | nu
   return refs
 }
 
+const COMPARE_OP_SYMBOL: Record<string, string> = {
+  gt: '>',
+  ge: '≥',
+  lt: '<',
+  le: '≤',
+}
+
+function formatCompareOp(op: unknown, fallback: string): string {
+  return typeof op === 'string' ? (COMPARE_OP_SYMBOL[op] ?? fallback) : fallback
+}
+
+export function formatEventVersionTag(version: unknown): string {
+  const s = typeof version === 'string' || typeof version === 'number' ? String(version).trim() : ''
+  if (!s) return ''
+  return `v${s.replace(/^v/i, '')}`
+}
+
 export function summarizeSignalNode(node: unknown): string {
   if (!node || typeof node !== 'object') return '—'
   const rec = node as Record<string, unknown>
@@ -279,7 +296,7 @@ export function summarizeSignalNode(node: unknown): string {
       case 'donchian_breakout':
         return `${sym ? `${sym} ` : ''}Donchian(in=${rec.entry_n ?? '?'}, out=${rec.exit_n ?? '?'})`
       case 'realized_vol': {
-        const opStr = rec.op === 'lt' ? '<' : '>'
+        const opStr = formatCompareOp(rec.op, '>')
         const thr =
           rec.pct_lookback != null
             ? `P${rec.pct_threshold ?? '?'}(${rec.pct_lookback}d)`
@@ -287,11 +304,13 @@ export function summarizeSignalNode(node: unknown): string {
         return `${sym ? `${sym} ` : ''}RVol(${rec.window ?? '?'}) ${opStr} ${thr}`
       }
       case 'atr': {
-        const opStr = rec.op === 'lt' ? '<' : '>'
+        const opStr = formatCompareOp(rec.op, '>')
         return `${sym ? `${sym} ` : ''}ATR(${rec.window ?? '?'})/C ${opStr} ${rec.threshold_pct ?? '?'}%`
       }
-      case 'drawdown_from_high':
-        return `${sym ? `${sym} ` : ''}DD(${rec.window ?? '?'}) ≤ ${rec.threshold_pct ?? '?'}%`
+      case 'drawdown_from_high': {
+        const opStr = formatCompareOp(rec.op, '≤')
+        return `${sym ? `${sym} ` : ''}DD(${rec.window ?? '?'}) ${opStr} ${rec.threshold_pct ?? '?'}%`
+      }
       case 'rel_strength':
         return `${sym ? `${sym} ` : ''}RelStr(vs ${rec.benchmark ?? '?'}, ${rec.window ?? '?'}d) > 0`
       case 'event_ref': {
@@ -299,7 +318,8 @@ export function summarizeSignalNode(node: unknown): string {
           rec.exit_event_ref && typeof rec.exit_event_ref === 'object'
             ? `, exit=${(rec.exit_event_ref as Record<string, unknown>).event_key ?? '?'}`
             : ''
-        return `event_ref(${rec.event_key ?? '?'} ${rec.event_version ?? ''}, hold=${rec.hold_days ?? '?'}d${exitPart})`
+        const verTag = formatEventVersionTag(rec.event_version)
+        return `event_ref(${rec.event_key ?? '?'}${verTag ? ` ${verTag}` : ''}, hold=${rec.hold_days ?? '?'}d${exitPart})`
       }
       default:
         return kind
@@ -1036,7 +1056,7 @@ export function buildSmaTimingTemplate(symbol = 'SPY'): { key: string; spec: Str
         cash_yield: 'US3M',
         commission_bps: 1.0,
         spread_bps: 2.0,
-        slippage_bps: 2.0,
+        slippage_bps: 3.0,
       },
     },
   }
@@ -1069,7 +1089,7 @@ export function buildVolManagedTemplate(symbol = 'SPY'): { key: string; spec: St
         cash_yield: 'US3M',
         commission_bps: 1.0,
         spread_bps: 2.0,
-        slippage_bps: 2.0,
+        slippage_bps: 3.0,
       },
     },
   }
@@ -1099,7 +1119,7 @@ export function buildAtrTrailTemplate(symbol = 'SPY'): { key: string; spec: Stra
         cash_yield: 'US3M',
         commission_bps: 1.0,
         spread_bps: 2.0,
-        slippage_bps: 2.0,
+        slippage_bps: 3.0,
       },
     },
   }

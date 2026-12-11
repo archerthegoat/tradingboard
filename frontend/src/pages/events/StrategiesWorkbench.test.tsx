@@ -17,6 +17,7 @@ import type {
   TargetExposureSignalResponse,
 } from '@/api/queries'
 import App from '@/App'
+import { summarizeSignalNode } from './strategyHelpers'
 
 vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
 
@@ -976,4 +977,211 @@ test('creates declarative strategy via slide-over drawer and locks promotion whe
   expect(createdBodies[0]?.key).toBe('evt_synth_vol_inversion_timing')
   expect(createdBodies[0]?.spec.schema_version).toBe('strategy/1')
   expect(createdBodies[0]?.spec.category).toBe('event_composition')
+  // Regression for Act On #1: event_version must be raw integer string ("1"), never "v1"
+  const regSignal = createdBodies[0]?.spec.regime.signal as {
+    children?: Array<{ children?: Array<{ event_version?: string }> }>
+  }
+  expect(regSignal.children?.[1]?.children?.[0]?.event_version).toBe('1')
+})
+
+test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal as_of reset across strategy switches, dip_buy ledger scale, trials error alert, and null OOS MDD', async () => {
+  const user = userEvent.setup()
+
+  // 1. CompareOp regression across realized_vol, atr, and drawdown_from_high (Act On #2)
+  expect(
+    summarizeSignalNode({ type: 'primitive', kind: 'realized_vol', symbol: 'SPY', window: 21, op: 'le', threshold_pct: 20 }),
+  ).toBe('SPY RVol(21) ≤ 20%')
+  expect(
+    summarizeSignalNode({ type: 'primitive', kind: 'realized_vol', symbol: 'SPY', window: 21, op: 'ge', threshold_pct: 30 }),
+  ).toBe('SPY RVol(21) ≥ 30%')
+  expect(
+    summarizeSignalNode({ type: 'primitive', kind: 'atr', symbol: 'SPY', window: 14, op: 'le', threshold_pct: 3 }),
+  ).toBe('SPY ATR(14)/C ≤ 3%')
+  expect(
+    summarizeSignalNode({ type: 'primitive', kind: 'drawdown_from_high', symbol: 'SPY', window: 63, op: 'lt', threshold_pct: -10 }),
+  ).toBe('SPY DD(63) < -10%')
+  expect(
+    summarizeSignalNode({ type: 'primitive', kind: 'event_ref', event_key: 'SYNTH_VOL_INVERSION', event_version: '1', hold_days: 21 }),
+  ).toBe('event_ref(SYNTH_VOL_INVERSION v1, hold=21d)')
+
+  // 2. Setup 2 strategies + 1 Dev-pass/FDR-fail event + null OOS MDD + dip_buy trial + trials error toggle
+  const signalCalls: Array<{ path: string; asOf: string | null }> = []
+  let failTrialsFetch = false
+
+  const eventsWithFdrFail: EventsListResponse = {
+    ...eventsPayload,
+    events: [
+      ...eventsPayload.events,
+      {
+        ...eventsPayload.events[0]!,
+        id: 10,
+        key: 'DEV_ONLY_NO_FDR',
+        status: 'backtested',
+        promotable_trial_id: null,
+        live_fdr_passed: false,
+        latest_trial: {
+          id: 502,
+          created_at: '2026-11-05T12:00:00+00:00',
+          events_version: 'v2.1',
+          spec_hash: 'aaaa1111222233334444555566667777888899990000aaaabbbbccccddddeeee',
+          hypothesis_family: 'dev_only_fam',
+          mode: 'explore',
+          actor: 'human',
+          actor_id: null,
+          event_id: 10,
+          data_fingerprint: 'ff',
+          dev_start: '2010-01-01',
+          dev_end: '2022-11-30',
+          oos_start: '2022-12-01',
+          oos_end: null,
+          primary_horizon: 63,
+          direction: 1,
+          n_episodes_dev: 10,
+          n_episodes_oos: 0,
+          stat_obs: 3.1,
+          p_value: 0.08,
+          n_perm: 5000,
+          perm_seed: 'abc',
+          is_first_for_hash: true,
+          fdr_m: 1,
+          fdr_threshold: 0.05,
+          fdr_pass: false,
+          dev_pass: true,
+          oos_pass: null,
+          oos_peek_count: 0,
+          verdict: 'fail_fdr',
+          report: {},
+          prev_row_hash: null,
+          row_hash: 'bbbb',
+        },
+      },
+    ],
+  }
+
+  const nullOosStrat = makeStrategy1({
+    latest_report: makeStrategyReport({
+      verdict: 'insufficient_oos',
+      oos: {
+        oos_start: '2022-12-01',
+        oos_scored_start: null,
+        oos_end: null,
+        n_sessions: 0,
+        oos_peek_count: 1,
+        oos_contaminated: false,
+        status: 'insufficient_oos',
+        passed: false,
+        evidence_grade: null,
+        switches: 0,
+        e_bar_oos: null,
+        sr_oos_stage_a: null,
+        se_ann_oos: null,
+        sharpe_z_score: null,
+        ann_net_active_b: null,
+        mdd_b_strat_frac: null,
+        mdd_b_bench_b_frac: null,
+        mdd_b_bench_a_frac: null,
+        turn_ann_oos: null,
+        turn_ann_dev: 2.85,
+        check1_sharpe_pass: null,
+        check2_net_active_pass: null,
+        check3_mdd_pass: null,
+        check4_turnover_pass: null,
+        dev_wbar_ann_net_active_b: null,
+        benchb_dev_wbar_sign_flip: false,
+        reason: 'OOS 样本不足',
+      },
+    }),
+    latest_trial: null,
+  })
+  const strat2 = makeStrategy2Blocked()
+  const dipBuyTrial = makeStrategyTrial({
+    id: 405,
+    objective_enum: 'dip_buy',
+    stat_obs: 0.0425,
+    strategy_id: 1,
+  })
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') return json(eventsWithFdrFail)
+      if (url.pathname === '/api/events/trials') return json(eventTrialsPayload)
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      if (url.pathname === '/api/strategies') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          items: [nullOosStrat, strat2],
+        })
+      }
+      if (url.pathname === '/api/strategies/trials') {
+        if (failTrialsFetch) return json({ detail: '账本数据库繁忙' }, 500)
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          families: [],
+          trials: [dipBuyTrial],
+        })
+      }
+      if (url.pathname === '/api/strategies/1/signal' || url.pathname === '/api/strategies/2/signal') {
+        signalCalls.push({ path: url.pathname, asOf: url.searchParams.get('as_of') })
+        return json(completeSignalPayload)
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderApp('/events?view=strategies')
+
+  // Null OOS MDD renders '— vs —' instead of '-— vs -—' (Nit #6)
+  const scorecard = await screen.findByRole('region', { name: '双基准记分卡' })
+  expect(scorecard).toHaveTextContent('— vs —')
+  expect(scorecard).not.toHaveTextContent('-—')
+
+  // Dev-pass/FDR-fail event must NOT appear in Create Drawer quick-insert buttons (Act On #1)
+  await user.click(screen.getByRole('button', { name: '新建策略' }))
+  const drawer = await screen.findByRole('complementary', { name: '新建声明式策略抽屉' })
+  expect(within(drawer).getByRole('button', { name: '+ event_ref(SYNTH_VOL_INVERSION v1)' })).toBeInTheDocument()
+  expect(within(drawer).queryByRole('button', { name: /DEV_ONLY_NO_FDR/ })).not.toBeInTheDocument()
+  await user.click(within(drawer).getByRole('button', { name: '取消' }))
+
+  // dip_buy trial stat_obs renders as '+4.25 pp/yr' in Trials Ledger (Nit #4)
+  const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
+  await user.click(within(subTabs).getByRole('button', { name: /试验账本/ }))
+  const ledger = await screen.findByRole('region', { name: '策略试验账本' })
+  expect(ledger).toHaveTextContent('+4.25 pp/yr')
+
+  // Stale as_of replay date resets when switching from Strategy 1 to Strategy 2 (Material #3)
+  await user.click(within(subTabs).getByRole('button', { name: /实时信号/ }))
+  const asOfInput = await screen.findByRole('textbox', { name: '信号回放日期 as_of' })
+  await user.type(asOfInput, '2026-10-15')
+  await user.click(screen.getByRole('button', { name: '回放' }))
+  await waitFor(() =>
+    expect(signalCalls.some((c) => c.path === '/api/strategies/1/signal' && c.asOf === '2026-10-15')).toBe(true),
+  )
+
+  const stratList = screen.getByRole('complementary', { name: '策略列表' })
+  await user.click(within(stratList).getByRole('button', { name: /index_drawdown_guard/i }))
+  await waitFor(() =>
+    expect(signalCalls.some((c) => c.path === '/api/strategies/2/signal' && c.asOf === null)).toBe(true),
+  )
+  expect(screen.getByRole('textbox', { name: '信号回放日期 as_of' })).toHaveValue('')
+
+  // Trials fetch error displays alert banner instead of misleading empty state (Nit #5)
+  failTrialsFetch = true
+  renderApp('/events?view=strategies&stab=trials')
+  const errAlert = await screen.findByRole('alert', { name: '策略试验账本加载失败' })
+  expect(errAlert).toHaveTextContent('账本数据库繁忙')
 })

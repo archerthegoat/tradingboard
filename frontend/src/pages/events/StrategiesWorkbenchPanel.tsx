@@ -15,12 +15,14 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   type EventRecordModel,
   type StrategyCreateRequest,
+  type StrategyFamilyFdrSummaryModel,
   type StrategyRecordModel,
+  type StrategyTrialModel,
   strategiesQuery,
   strategyTrialsQuery,
   useCreateStrategy,
@@ -39,6 +41,8 @@ import { StrategySignalCard } from './StrategySignalCard'
 import {
   extractReferencedEvents,
   fmtExposurePct,
+  fmtPrimaryStat,
+  formatEventVersionTag,
   groupStrategiesByKey,
   parseStrategyReport,
   readStrategyDescription,
@@ -60,6 +64,8 @@ type StrategyStatusFilter = 'all' | StrategyStatus
 type StrategyObjectiveFilter = 'all' | StrategyObjective
 
 const EMPTY_STRATEGIES: StrategyRecordModel[] = []
+const EMPTY_STRATEGY_TRIALS: StrategyTrialModel[] = []
+const EMPTY_STRATEGY_FAMILIES: StrategyFamilyFdrSummaryModel[] = []
 
 export function StrategiesWorkbenchPanel({
   events,
@@ -78,7 +84,7 @@ export function StrategiesWorkbenchPanel({
   const [statusFilter, setStatusFilter] = useState<StrategyStatusFilter>('all')
   const [objectiveFilter, setObjectiveFilter] = useState<StrategyObjectiveFilter>('all')
   const [searchText, setSearchText] = useState('')
-  const [confirmPromoteCheck, setConfirmPromoteCheck] = useState(false)
+  const [confirmPromoteStrategyId, setConfirmPromoteStrategyId] = useState<number | null>(null)
   const [showAllLedgerTrials, setShowAllLedgerTrials] = useState(false)
   const [drawerState, setDrawerState] = useState<{
     open: boolean
@@ -90,8 +96,8 @@ export function StrategiesWorkbenchPanel({
   const [drawerError, setDrawerError] = useState<string | null>(null)
 
   const items = listQuery.data?.items ?? EMPTY_STRATEGIES
-  const allTrials = trialsQuery.data?.trials ?? []
-  const families = trialsQuery.data?.families ?? []
+  const allTrials = trialsQuery.data?.trials ?? EMPTY_STRATEGY_TRIALS
+  const families = trialsQuery.data?.families ?? EMPTY_STRATEGY_FAMILIES
   const groups = useMemo(() => groupStrategiesByKey(items), [items])
 
   const verifiedEvents = useMemo(
@@ -99,7 +105,8 @@ export function StrategiesWorkbenchPanel({
       events.filter(
         (ev) =>
           Boolean(ev.spec_hash) &&
-          (ev.promotable_trial_id != null || ev.live_fdr_passed === true || ev.latest_trial?.dev_pass === true),
+          (ev.promotable_trial_id != null ||
+            (ev.live_fdr_passed === true && (ev.latest_trial?.dev_pass === true || ev.oos_snapshot != null))),
       ),
     [events],
   )
@@ -165,9 +172,8 @@ export function StrategiesWorkbenchPanel({
     return selectedGroup.promotedVersion ?? selectedGroup.latest
   }, [selectedGroup, urlVersion])
 
-  useEffect(() => {
-    setConfirmPromoteCheck(false)
-  }, [selectedStrategy?.id])
+  const confirmPromoteCheck =
+    selectedStrategy != null && confirmPromoteStrategyId === selectedStrategy.id
 
   const selectedReport = useMemo(
     () => parseStrategyReport(selectedStrategy?.latest_trial?.report ?? selectedStrategy?.latest_report),
@@ -179,10 +185,11 @@ export function StrategiesWorkbenchPanel({
     [selectedStrategy?.definition],
   )
 
+  const selectedFamily = selectedStrategy?.hypothesis_family ?? null
   const familyFdr = useMemo(() => {
-    if (!selectedStrategy?.hypothesis_family) return null
-    return families.find((f) => f.hypothesis_family === selectedStrategy.hypothesis_family) ?? null
-  }, [families, selectedStrategy?.hypothesis_family])
+    if (!selectedFamily) return null
+    return families.find((f) => f.hypothesis_family === selectedFamily) ?? null
+  }, [families, selectedFamily])
 
   const visibleLedgerTrials = useMemo(() => {
     if (showAllLedgerTrials || !selectedStrategy) return allTrials
@@ -615,13 +622,14 @@ export function StrategiesWorkbenchPanel({
                   <span>新建声明式策略</span>
                 </button>
               </div>
-              {allTrials.length > 0 && (
+              {(allTrials.length > 0 || trialsQuery.isError) && (
                 <StrategyTrialsLedgerSection
                   trials={allTrials}
                   families={families}
                   versions={[]}
                   selectedStrategyId={null}
                   showAll={true}
+                  trialsError={trialsQuery.isError ? trialsQuery.error.message : null}
                   onToggleShowAll={() => {}}
                   onSelectVersion={() => {}}
                 />
@@ -713,7 +721,7 @@ export function StrategiesWorkbenchPanel({
                           ? '审阅双基准与 Reality Gap 后点击，二次确认后方可消耗 1 次血缘 OOS 额度'
                           : (selectedStrategy.promote_block_reason ?? '当前不满足四重 HTTP 409 晋升检验前置门控')
                       }
-                      onClick={() => setConfirmPromoteCheck(true)}
+                      onClick={() => setConfirmPromoteStrategyId(selectedStrategy.id)}
                       className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-950 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       {selectedStrategy.promote_eligible ? (
@@ -783,7 +791,7 @@ export function StrategiesWorkbenchPanel({
                         type="button"
                         disabled={trialMutation.isPending}
                         onClick={() => {
-                          setConfirmPromoteCheck(false)
+                          setConfirmPromoteStrategyId(null)
                           void handleRunTrial('promote_check')
                         }}
                         className="inline-flex h-7 items-center gap-1 rounded bg-emerald-800 px-2.5 text-xs font-medium text-white hover:bg-emerald-900 disabled:opacity-50"
@@ -792,7 +800,7 @@ export function StrategiesWorkbenchPanel({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setConfirmPromoteCheck(false)}
+                        onClick={() => setConfirmPromoteStrategyId(null)}
                         className="inline-flex h-7 items-center rounded border bg-background px-2 text-xs text-muted-foreground hover:text-foreground"
                       >
                         取消
@@ -874,6 +882,7 @@ export function StrategiesWorkbenchPanel({
 
               {activeTab === 'signal' && (
                 <StrategySignalCard
+                  key={selectedStrategy.id}
                   strategyId={selectedStrategy.id}
                   strategyKey={selectedStrategy.key}
                   version={selectedStrategy.version}
@@ -887,6 +896,7 @@ export function StrategiesWorkbenchPanel({
                   versions={selectedGroup.versions}
                   selectedStrategyId={selectedStrategy.id}
                   showAll={showAllLedgerTrials}
+                  trialsError={trialsQuery.isError ? trialsQuery.error.message : null}
                   onToggleShowAll={() => setShowAllLedgerTrials((v) => !v)}
                   onSelectVersion={(ver) => selectStrategyTarget(ver.key, ver.version, 'scorecard')}
                 />
@@ -998,7 +1008,7 @@ function StrategySpecDefinitionCard({
           </div>
           <div className="mt-0.5 text-[10px] text-muted-foreground">
             佣 {String(execution.commission_bps ?? 1)} / 差 {String(execution.spread_bps ?? 2)} / 滑{' '}
-            {String(execution.slippage_bps ?? 2)} bps
+            {String(execution.slippage_bps ?? 3)} bps
           </div>
         </div>
       </div>
@@ -1018,7 +1028,7 @@ function StrategySpecDefinitionCard({
             >
               <span>
                 {ref.is_exit_ref ? 'exit:' : ''}
-                {ref.event_key} {ref.event_version}
+                {ref.event_key} {formatEventVersionTag(ref.event_version)}
               </span>
               <span className="text-sky-700">#{ref.event_spec_hash.slice(0, 10)}</span>
               <span>({ref.events_version})</span>
@@ -1037,19 +1047,30 @@ function StrategyTrialsLedgerSection({
   versions,
   selectedStrategyId,
   showAll,
+  trialsError,
   onToggleShowAll,
   onSelectVersion,
 }: {
-  trials: import('@/api/queries').StrategyTrialModel[]
-  families: import('@/api/queries').StrategyFamilyFdrSummaryModel[]
+  trials: StrategyTrialModel[]
+  families: StrategyFamilyFdrSummaryModel[]
   versions: StrategyRecordModel[]
   selectedStrategyId: number | null
   showAll: boolean
+  trialsError?: string | null
   onToggleShowAll: () => void
   onSelectVersion: (ver: StrategyRecordModel) => void
 }) {
   return (
     <div className="flex flex-col gap-3">
+      {trialsError && (
+        <div
+          role="alert"
+          aria-label="策略试验账本加载失败"
+          className="rounded-lg border border-red-200 bg-red-50/80 px-3 py-2 text-xs text-red-950"
+        >
+          策略试验账本读取失败：{trialsError}
+        </div>
+      )}
       {/* Two-Level Family FDR Summary */}
       {families.length > 0 && (
         <section aria-label="策略假设族两级 FDR 汇总" className="overflow-x-auto rounded-lg border bg-background">
@@ -1165,7 +1186,7 @@ function StrategyTrialsLedgerSection({
                       )}
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono">
-                      {t.stat_obs != null ? t.stat_obs.toFixed(3) : '—'}
+                      {fmtPrimaryStat(t.stat_obs, t.objective_enum)}
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono">
                       {t.p_value != null ? t.p_value.toFixed(4) : '—'}
