@@ -1263,8 +1263,25 @@ def test_perf_gate_n50_t10000_within_5_minute_budget():
     assert rep.n_sessions_dev >= 9_000
     assert elapsed_explore < 120.0, f"N=50, T=10k explore took {elapsed_explore:.1f}s >= 120s"
 
-    # Also time 100 unstopped `eval_stage_a_kernel` + `_fast_hac_sharpe_ann` shifts to prove
-    # worst-case full 5,000-draw Null 1 stays strictly within the 300s (5-minute) gate.
+    # Measure the additional `promote_check` full-history backtest + OOS scoring overhead AND
+    # 100 unstopped `eval_stage_a_kernel` + `_fast_hac_sharpe_ann` circular-shift draws
+    # (linearly extrapolated to worst-case full 5,000 unstopped draws) to bound total `<= 300s`.
+    t_full = time.perf_counter()
+    bt_full = eng.run_strategy_backtest(spec, bundle)
+    mats_full = sv._build_market_matrices(spec, bundle, bt_full)
+    sv.evaluate_fresh_tail_oos(
+        spec,
+        bundle,
+        bt_full,
+        mats_full,
+        oos_start=verify_core.FINAL_OOS_START,
+        dev_sr_stage_a=rep.dev_hac_stage_a.sr_ann,
+        dev_turn_ann=rep.dev_turn_ann,
+        dev_w_bar=rep.dev_benchmark.w_bar,
+        oos_peek_count=1,
+    )
+    elapsed_promote_extra = time.perf_counter() - t_full
+
     dev_cut, _ = sv.resolve_dev_scored_cutoff(spec, bundle, oos_start=verify_core.FINAL_OOS_START)
     dev_b = bundle.truncate_as_of(dev_cut)
     bt = eng.run_strategy_backtest(spec, dev_b)
@@ -1297,6 +1314,8 @@ def test_perf_gate_n50_t10000_within_5_minute_budget():
         sv._fast_hac_sharpe_ann(d_null)
     elapsed_100 = time.perf_counter() - t1
     extrapolated_5000 = elapsed_100 * 50.0
-    assert elapsed_explore + extrapolated_5000 < 300.0, (
-        f"N=50, T=10k worst-case {elapsed_explore:.1f}s + {extrapolated_5000:.1f}s >= 300s"
+    worst_case_total = elapsed_explore + elapsed_promote_extra + extrapolated_5000
+    assert worst_case_total < 300.0, (
+        f"N=50, T=10k worst-case promote_check {elapsed_explore:.1f}s + "
+        f"{elapsed_promote_extra:.1f}s + {extrapolated_5000:.1f}s = {worst_case_total:.1f}s >= 300s"
     )

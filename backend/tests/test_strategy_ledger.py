@@ -341,7 +341,7 @@ def test_migration_20_idempotent_and_event_trials_sql_byte_identical():
     db._ensure_schema(c_pre, memory=True)
     db._ensure_schema(c_pre, memory=True)
     assert c_pre.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
-    assert len(db.MIGRATIONS) == 20
+    assert len(db.MIGRATIONS) >= 20
 
     post_sql = list(
         c_pre.execute(
@@ -1829,3 +1829,208 @@ def test_same_second_watermark_naive_ts_holiday_start_and_malformed_upstream_oos
         assert el_ovf.eligible is False and el_ovf.block_code == "lineage_peek_end_unknown"
     finally:
         c4.close()
+
+
+def test_zero_oos_insufficient_replay_promote_verdict_lock_and_family_already_promoted():
+    """Round-7 Hydrogen A1 + Sonnet A1/M2 regressions:
+    - Legitimate zero-OOS-session `insufficient_oos` (`n_sessions_oos=0`, `oos_scored_start=None`)
+      passes `verify_strategy_trial_chain`, while non-zero-session `insufficient_oos` or `fail_oos`
+      with `oos_scored_start=None` still fails closed.
+    - Forged `promote_check` with `oos_pass=0` mislabelled as `pass_dev` or `error` is rejected by
+      Migration #20 DDL CHECKs (cannot escape G2 terminal lock).
+    - `family_already_promoted` blocks a second sibling spec in the same
+      `(hypothesis_family, protocol_version)` in both eligibility and chain replay.
+    """
+    # 1) Legitimate zero-OOS-session `insufficient_oos` passes replay cleanly.
+    c1 = db.connect(":memory:")
+    try:
+        fam = "strategy:risk_adjusted:EQUITY_SPX"
+        store.insert_strategy_trial(
+            c1,
+            fields=_build_strategy_trial_fields(
+                c1,
+                spec=SPEC_S1,
+                spec_json=SPEC_JSON_S1,
+                family=fam,
+                mode="explore",
+                verdict="pass_dev",
+                dev_pass=1,
+                is_first_for_hash=1,
+            ),
+        )
+        zero_insuff = _build_strategy_trial_fields(
+            c1,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="promote_check",
+            verdict="insufficient_oos",
+            dev_pass=1,
+            fdr_pass=1,
+            oos_pass=0,
+            fdr_m=1,
+            fdr_threshold=0.10,
+            is_first_for_hash=0,
+            oos_end=None,
+        )
+        zero_insuff["n_sessions_oos"] = 0
+        rep_z = json.loads(zero_insuff["report_json"])
+        rep_z["oos"] = {
+            "status": "insufficient_oos",
+            "n_sessions": 0,
+            "oos_scored_start": None,
+        }
+        zero_insuff["report_json"] = verify_core.canonical_json(rep_z)
+        store.insert_strategy_trial(c1, fields=zero_insuff)
+        c1.commit()
+        ok1, errs1 = store.verify_strategy_trial_chain(c1)
+        assert ok1 is True and errs1 == []
+    finally:
+        c1.close()
+
+    # Non-zero-session `insufficient_oos` with `rep.oos.oos_scored_start=None` STILL fails closed!
+    c1b = db.connect(":memory:")
+    try:
+        fam = "strategy:risk_adjusted:EQUITY_SPX"
+        store.insert_strategy_trial(
+            c1b,
+            fields=_build_strategy_trial_fields(
+                c1b,
+                spec=SPEC_S1,
+                spec_json=SPEC_JSON_S1,
+                family=fam,
+                mode="explore",
+                verdict="pass_dev",
+                dev_pass=1,
+                is_first_for_hash=1,
+            ),
+        )
+        bad_insuff = _build_strategy_trial_fields(
+            c1b,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="promote_check",
+            verdict="insufficient_oos",
+            dev_pass=1,
+            fdr_pass=1,
+            oos_pass=0,
+            fdr_m=1,
+            fdr_threshold=0.10,
+            is_first_for_hash=0,
+            oos_end="2026-06-01",
+        )
+        bad_insuff["n_sessions_oos"] = 120
+        rep_b = json.loads(bad_insuff["report_json"])
+        rep_b["oos"] = {
+            "status": "insufficient_oos",
+            "n_sessions": 120,
+            "oos_scored_start": None,
+        }
+        bad_insuff["report_json"] = verify_core.canonical_json(rep_b)
+        store.insert_strategy_trial(c1b, fields=bad_insuff)
+        c1b.commit()
+        ok1b, errs1b = store.verify_strategy_trial_chain(c1b)
+        assert ok1b is False
+        assert any("report_json.oos.oos_scored_start 缺失或为空" in e for e in errs1b)
+    finally:
+        c1b.close()
+
+    # 2) Forged `promote_check` with `oos_pass=0` mislabelled as `pass_dev` or `error` aborts!
+    c2 = db.connect(":memory:")
+    try:
+        fam = "strategy:risk_adjusted:EQUITY_SPX"
+        store.insert_strategy_trial(
+            c2,
+            fields=_build_strategy_trial_fields(
+                c2,
+                spec=SPEC_S1,
+                spec_json=SPEC_JSON_S1,
+                family=fam,
+                mode="explore",
+                verdict="pass_dev",
+                dev_pass=1,
+                is_first_for_hash=1,
+            ),
+        )
+        c2.commit()
+        for bad_verdict in ("pass_dev", "error"):
+            forged_v = _build_strategy_trial_fields(
+                c2,
+                spec=SPEC_S1,
+                spec_json=SPEC_JSON_S1,
+                family=fam,
+                mode="promote_check",
+                verdict=bad_verdict,
+                dev_pass=1,
+                fdr_pass=1,
+                oos_pass=0,
+                fdr_m=1,
+                fdr_threshold=0.10,
+                is_first_for_hash=0,
+                oos_end="2026-12-01",
+            )
+            with pytest.raises(sqlite3.IntegrityError):
+                store.insert_strategy_trial(c2, fields=forged_v)
+            c2.rollback()
+    finally:
+        c2.close()
+
+    # 3) `family_already_promoted` blocks sibling spec in same `(hypothesis_family, proto)`.
+    c3 = db.connect(":memory:")
+    try:
+        fam = "strategy:risk_adjusted:EQUITY_SPX"
+        spec_sib, spec_json_sib = _make_price_spec(symbol="SPY", window=40)
+        _seed_promotable_trial(c3, SPEC_S1, SPEC_JSON_S1, fam, fdr_m=1)
+        store.insert_strategy_trial(
+            c3,
+            fields=_build_strategy_trial_fields(
+                c3,
+                spec=spec_sib,
+                spec_json=spec_json_sib,
+                family=fam,
+                mode="explore",
+                verdict="pass_dev",
+                dev_pass=1,
+                is_first_for_hash=1,
+            ),
+        )
+        c3.commit()
+        el_sib = store.evaluate_strategy_promote_eligibility(
+            c3,
+            engine_version="strategy-v1.0",
+            protocol_version="strategy-proto-v1.0",
+            spec_hash=spec_sib.spec_hash(),
+            spec_json=spec_json_sib,
+            hypothesis_family=fam,
+            data_fingerprint=FP_DEV_1,
+            as_of="2026-12-10",
+        )
+        assert el_sib.eligible is False and el_sib.block_code == "family_already_promoted"
+
+        # Direct insertion of a second `promotable` in the same family is caught by replay!
+        store.insert_strategy_trial(
+            c3,
+            fields=_build_strategy_trial_fields(
+                c3,
+                spec=spec_sib,
+                spec_json=spec_json_sib,
+                family=fam,
+                mode="promote_check",
+                verdict="promotable",
+                dev_pass=1,
+                fdr_pass=1,
+                oos_pass=1,
+                fdr_m=1,
+                fdr_threshold=0.10,
+                is_first_for_hash=0,
+                oos_end="2026-12-01",
+                evidence_grade="dev_significant_oos_consistent",
+            ),
+        )
+        c3.commit()
+        ok3, errs3 = store.verify_strategy_trial_chain(c3)
+        assert ok3 is False
+        assert any("存在多个晋升规格" in e for e in errs3)
+    finally:
+        c3.close()

@@ -687,6 +687,28 @@ MIGRATIONS = [
             )
         ),
         CHECK (
+            NOT (mode IS 'promote_check' AND oos_pass IS 0)
+            OR verdict IN ('fail_oos', 'insufficient_oos')
+        ),
+        CHECK (
+            NOT (mode IS 'promote_check' AND verdict IS 'pass_dev')
+            OR (
+                dev_pass IS 1
+                AND (data_tier != 'tradeable_etf' OR survivorship_unverified IS 1)
+                AND (
+                    (fdr_pass IS NULL AND oos_pass IS NULL)
+                    OR (fdr_pass IS 1 AND oos_pass IS 1)
+                )
+            )
+        ),
+        CHECK (
+            verdict != 'error' OR (
+                fdr_pass IS NULL
+                AND oos_pass IS NULL
+                AND evidence_grade IS NULL
+            )
+        ),
+        CHECK (
             mode != 'explore' OR (
                 fdr_pass IS NULL
                 AND oos_pass IS NULL
