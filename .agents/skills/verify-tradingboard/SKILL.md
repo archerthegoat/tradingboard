@@ -197,7 +197,8 @@ Proof standards:
   `backend` `uv` environment. Subcommands: `launch`, `doctor`, `http`, `cli`,
   `cleanup`, `smoke`.
 - [features/README.md](features/README.md): maintained verification feature map
-  indexing all 3 v3.0 UI workbenches (plus legacy/retired route redirects),
-  headless quality screener engine (`GET /api/screens/momentum` + `tb momentum scan`),
-  Protocol v2 declarative event hub & immutable trial ledger API, and all 16
-  read-only `tb` CLI surfaces.
+  indexing all 3 v3.3 UI workbenches (incl. `/events?view=strategies`, plus
+  legacy/retired route redirects), headless quality screener engine
+  (`GET /api/screens/momentum` + `tb momentum scan`), Protocol v2.1 declarative
+  event hub & Strategy Verification Engine (`strategy-v1.0` + `target_exposure/1`)
+  immutable trial ledger APIs, and all 18 read-only `tb` CLI surfaces.

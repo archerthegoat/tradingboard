@@ -848,8 +848,15 @@ def test_control_tb_seed_supports_v33_strategy_total_return_and_fail_closed_sign
         assert live_sig["schema_version"] == "target_exposure/1"
         assert live_sig["complete"] is True
         assert live_sig["return_basis"] == "total_return"
+        assert live_sig["sleeve_exposure"] == 1.0
         assert len(live_sig["legs"]) == 1
         assert live_sig["legs"][0]["symbol"] == "SPY"
+        assert live_sig["legs"][0]["state"]["code"] == "active_full"
+        ref_stop = live_sig["legs"][0]["reference_stop"]
+        assert ref_stop is not None
+        assert ref_stop["type"] == "atr_trail"
+        assert ref_stop["price_basis_enum"]["code"] == "split_adj_div_unadj"
+        assert ref_stop["valid_for_session"] == live_sig["signal_for_session"]
 
         fc_sig = strategies_screen.build_target_exposure_signal(
             conn, spec=parsed_spec, strategy_row=strat_row, as_of="2019-04-01", now=now

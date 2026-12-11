@@ -658,7 +658,9 @@ def _seed_synthetic_db(db_path: Path) -> str:
                 (100.0 + (idx % 9) * 18.0, 0.06 + (idx % 7) * 0.035, 0.02, 6_500_000.0),
             )
             if sym == "SPY":
-                bars = _synth_bars(strat_days, 310.0, 0.92, 0.045, phase=idx * 0.4, vol=vol)
+                # Phase 3.30 finishes near a local peak above 50DMA so the seeded total-return
+                # strategy is active (`active_full`) with a live `atr_trail` reference_stop.
+                bars = _synth_bars(strat_days, 310.0, 0.92, 0.045, phase=3.3, vol=vol)
             else:
                 bars = _synth_bars(days, base, drift, amp, phase=idx * 0.4, vol=vol)
             store.upsert_bars(conn, sym, bars, "synthetic", stamp)
@@ -1590,17 +1592,17 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                     or payload.get("producer") != "tradingboard"
                     or payload.get("complete") is not True
                     or payload.get("return_basis") != "total_return"
+                    or payload.get("sleeve_exposure") != 1.0
                     or not isinstance(legs, list)
                     or len(legs) != 1
                     or first_leg.get("symbol") != "SPY"
-                    or (
-                        ref_stop is not None
-                        and ref_stop.get("price_basis_enum", {}).get("code")
-                        != "split_adj_div_unadj"
-                    )
+                    or first_leg.get("state", {}).get("code") != "active_full"
+                    or not isinstance(ref_stop, dict)
+                    or ref_stop.get("type") != "atr_trail"
+                    or ref_stop.get("price_basis_enum", {}).get("code") != "split_adj_div_unadj"
                 ):
                     failures.append(
-                        "GET /api/strategies/1/signal invalid target_exposure/1 payload"
+                        "GET /api/strategies/1/signal invalid active target_exposure/1 payload"
                     )
                 else:
                     pass
@@ -2047,6 +2049,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                         or sb_data.get("verdict") != "descriptive"
                         or not isinstance(dev_end, str)
                         or dev_end >= "2022-12-01"
+                        or sb_data.get("report", {}).get("oos") is not None
                         or sb_data.get("return_basis") != "total_return"
                         or sb_data.get("data_tier") != "tradeable_etf"
                     ):
