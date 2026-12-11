@@ -1,0 +1,979 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useLocation } from 'react-router'
+import { afterEach, expect, test, vi } from 'vitest'
+import type {
+  EventsListResponse,
+  EventTrialsListResponse,
+  MarketScreen,
+  StatusResponse,
+  StrategyCreateRequest,
+  StrategyListResponse,
+  StrategyRecordModel,
+  StrategyTrialCreateRequest,
+  StrategyTrialModel,
+  StrategyTrialsListResponse,
+  TargetExposureSignalResponse,
+} from '@/api/queries'
+import App from '@/App'
+
+vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
+
+function LocationProbe() {
+  const loc = useLocation()
+  return <output data-testid="location">{`${loc.pathname}${loc.search}`}</output>
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+afterEach(() => vi.unstubAllGlobals())
+
+const statusPayload: StatusResponse = {
+  generation: 12,
+  as_of: '2026-11-05',
+  generated_at: '2026-11-05T18:00:00+00:00',
+  cache_entries: 6,
+  cache_bytes: 120_000,
+  freshness: {
+    expected_session: '2026-11-05',
+    groups: [{ key: 'bars', label: '日线', fresh: 10, total: 10, state: 'ok', has_quarantined: false }],
+    stale: [],
+    stale_total: 0,
+    stale_truncated: false,
+  },
+}
+
+const marketPayload: Partial<MarketScreen> = {
+  as_of: '2026-11-05',
+  event_prompts: [],
+}
+
+const eventsPayload: EventsListResponse = {
+  events_version: 'v2.1',
+  catalog: [{ key: 'SPX', label: '标普500', kind: 'series', group: 'market', cadence: 'daily' }],
+  allowed_targets: ['SPX', 'SPY'],
+  events: [
+    {
+      id: 9,
+      key: 'SYNTH_VOL_INVERSION',
+      version: 1,
+      status: 'published',
+      category: 'volatility_tail',
+      definition: { key: 'SYNTH_VOL_INVERSION', name: '合成波动率倒挂' },
+      report: null,
+      updated_at: '2026-11-05T12:00:00+00:00',
+      spec_hash: 'eeee1111222233334444555566667777888899990000aaaabbbbccccddddeeee',
+      protocol_version: 'v2.1',
+      hypothesis_family: 'vol_term_structure',
+      promotable_trial_id: 501,
+      latest_trial: null,
+      oos_peek_count: 1,
+      oos_peeks_remaining: 2,
+      promote_eligible: false,
+      fdr_warning: null,
+    },
+  ],
+}
+
+const eventTrialsPayload: EventTrialsListResponse = {
+  events_version: 'v2.1',
+  oos_start: '2022-12-01',
+  chain_valid: true,
+  chain_errors: [],
+  fdr_m_families: 1,
+  fdr_passing_families: 1,
+  families: [],
+  trials: [],
+}
+
+const SPEC_HASH_1 = '1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff'
+const SPEC_HASH_2 = '9999888877776666555544443333222211110000ffffeeeeddddccccbbbbaaaa'
+
+function makeStrategyReport(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
+  return {
+    engine_version: 'strategy-v1.0',
+    protocol_version: 'strategy-proto-v1.0',
+    spec_hash: SPEC_HASH_1,
+    hypothesis_family: 'strategy:risk_adjusted:trend+vol_term_structure',
+    objective_enum: 'risk_adjusted',
+    mode: 'explore',
+    data_fingerprint: 'aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899',
+    perm_seed: '0123456789abcdef',
+    data_tier: 'tradeable_etf',
+    survivorship_unverified: false,
+    dev_start: '2000-01-03',
+    dev_end: '2022-10-28',
+    oos_start: '2022-12-01',
+    oos_end: null,
+    n_sessions_dev: 5740,
+    n_sessions_oos: 0,
+    embargo_sessions: 21,
+    dev_activity: {
+      e_bar: 0.68,
+      low_band: 0.63,
+      high_band: 0.73,
+      switches: 44,
+      round_trips: 22,
+      n_dip_episodes: null,
+      passed: true,
+      block_code: null,
+    },
+    dev_benchmark: {
+      start_date: '2000-01-03',
+      end_date: '2022-10-28',
+      n_sessions: 5740,
+      w_bar: { SPY: 0.68 },
+      e_bar: 0.68,
+      cagr_b_stage_a_pct: 6.45,
+      cagr_b_stage_b_pct: 6.41,
+      ulcer_b_stage_a_pct: 8.9,
+      ulcer_b_stage_b_pct: 8.95,
+      mdd_b_stage_b_frac: 0.342,
+      mdd_a_stage_b_frac: 0.508,
+      selection_tilt_ann_stage_b_pp: null,
+    },
+    dev_hac_stage_a: {
+      sr_ann: 0.74,
+      sr_daily_hac: 0.0466,
+      sr_daily_raw: 0.051,
+      mean_daily: 0.00018,
+      gamma_0: 0.000015,
+      eta: 1.18,
+      lag_l: 10,
+      n_obs: 5740,
+      skewness: -0.18,
+      kurtosis: 4.82,
+      missing_reason: null,
+    },
+    dev_hac_stage_b: {
+      sr_ann: 0.69,
+      sr_daily_hac: 0.0435,
+      sr_daily_raw: 0.047,
+      mean_daily: 0.000165,
+      gamma_0: 0.000015,
+      eta: 1.18,
+      lag_l: 10,
+      n_obs: 5740,
+      skewness: -0.19,
+      kurtosis: 4.85,
+      missing_reason: null,
+    },
+    stat_obs_stage_a: 0.74,
+    stat_obs_stage_b: 0.69,
+    delta_ulcer_dev_stage_b_pct: 2.35,
+    cagr_giveup_dev_stage_b_pp: -1.85,
+    drawdown_constraints_pass: true,
+    breakeven_linear: {
+      status: 'finite',
+      multiplier: 4.65,
+      stage_a_mean_active: 0.00018,
+      mean_net_unit_cost: 0.0000387,
+    },
+    breakeven_drawdown: null,
+    breakeven_pass: true,
+    null_tests: [
+      {
+        null_id: 'circular_shift',
+        applicable: true,
+        status: 'ok',
+        p_value: 0.0042,
+        stat_obs: 0.74,
+        exceedances: 20,
+        n_draws: 5000,
+        b_max: 5000,
+        early_stopped: false,
+        note: '环形平移 5000 次',
+      },
+      {
+        null_id: 'spell_shuffle',
+        applicable: true,
+        status: 'ok',
+        p_value: 0.0068,
+        stat_obs: 0.74,
+        exceedances: 33,
+        n_draws: 5000,
+        b_max: 5000,
+        early_stopped: false,
+        note: '单标的离散阶梯区间洗牌',
+      },
+      {
+        null_id: 'deployment_relocation',
+        applicable: false,
+        status: 'not_applicable',
+        p_value: null,
+        stat_obs: null,
+        exceedances: 0,
+        n_draws: 0,
+        b_max: 0,
+        early_stopped: false,
+        note: '仅 dip_buy 目标启用',
+      },
+    ],
+    p_family: 0.0068,
+    n_perm_total: 10000,
+    bootstrap_ci: {
+      mean_ann_pp: 3.12,
+      ci_low_pp: 0.85,
+      ci_high_pp: 5.41,
+      mean_block_length: 40,
+      n_boot: 2000,
+      n_obs: 5740,
+      excludes_zero: true,
+    },
+    dsr: {
+      dsr: 0.962,
+      sr_d: 0.0466,
+      sr_star: 0.015,
+      eta: 1.18,
+      t_eff: 4864,
+      n_trials_lineage: 3,
+      used_empirical_var: false,
+      valid: true,
+      reason: null,
+    },
+    walk_forward: {
+      folds: [
+        { fold_index: 1, start_date: '2000-01-03', end_date: '2007-08-10', n_sessions: 1913, e_bar: 0.65, stat_stage_a: 0.62, delta_ulcer_stage_b_pct: 2.1, status: 'pass' },
+        { fold_index: 2, start_date: '2007-09-12', end_date: '2015-04-20', n_sessions: 1892, e_bar: 0.69, stat_stage_a: 0.81, delta_ulcer_stage_b_pct: 3.4, status: 'pass' },
+        { fold_index: 3, start_date: '2015-05-21', end_date: '2022-10-28', n_sessions: 1892, e_bar: 0.71, stat_stage_a: 0.54, delta_ulcer_stage_b_pct: 1.5, status: 'pass' },
+      ],
+      passed_folds: 3,
+      embargo_sessions: 21,
+      cross_boundary_holding: false,
+      passed: true,
+      note: '固定参数单遍切片度量分期稳定性',
+    },
+    loco: {
+      crises: [
+        { crisis_key: 'DOTCOM_2000', start_date: '2000-03-24', end_date: '2002-10-09', covered: true, removed_sessions: 638, remaining_sessions: 5102, stat_remaining: 0.58, status: 'pass' },
+        { crisis_key: 'GFC_2008', start_date: '2007-10-09', end_date: '2009-03-09', covered: true, removed_sessions: 356, remaining_sessions: 5384, stat_remaining: 0.52, status: 'pass' },
+        { crisis_key: 'COVID_2020', start_date: '2020-02-19', end_date: '2020-03-23', covered: true, removed_sessions: 24, remaining_sessions: 5716, stat_remaining: 0.71, status: 'pass' },
+        { crisis_key: 'RATE_SHOCK_2022', start_date: '2022-01-03', end_date: '2022-10-12', covered: true, removed_sessions: 196, remaining_sessions: 5544, stat_remaining: 0.66, status: 'pass' },
+      ],
+      covered_crises: 4,
+      passed: true,
+      reason: null,
+    },
+    plateau: {
+      status: 'pass',
+      base_stat: 0.74,
+      min_retention_ratio: 0.84,
+      variants: [
+        { param_path: 'regime.signal.window', direction: 'minus_20', base_value: 200, perturbed_value: 160, stat_stage_a: 0.65, retention_ratio: 0.88, passed: true },
+        { param_path: 'regime.signal.window', direction: 'plus_20', base_value: 200, perturbed_value: 240, stat_stage_a: 0.62, retention_ratio: 0.84, passed: true },
+      ],
+      reason: null,
+    },
+    crisis_anatomy: [
+      { crisis_key: 'DOTCOM_2000', start_date: '2000-03-24', end_date: '2002-10-09', covered: true, n_sessions: 638, mdd_a_pct: 46.2, mdd_b_pct: 31.4, mdd_strat_pct: 18.5, less_dd_pp: 27.7, triggered: true, lead_lag_sessions: -8, recovery_sessions: 145, recovery_censored: false, false_signal_count: 2, whipsaw_drag_pp: -1.15, n_bear_episodes: 3, synthetic_tr: true },
+      { crisis_key: 'GFC_2008', start_date: '2007-10-09', end_date: '2009-03-09', covered: true, n_sessions: 356, mdd_a_pct: 55.1, mdd_b_pct: 37.8, mdd_strat_pct: 19.2, less_dd_pp: 35.9, triggered: true, lead_lag_sessions: 12, recovery_sessions: 210, recovery_censored: false, false_signal_count: 1, whipsaw_drag_pp: -0.45, n_bear_episodes: 2, synthetic_tr: false },
+      { crisis_key: 'EURO_DEBT_2011', start_date: '2011-04-29', end_date: '2011-10-03', covered: true, n_sessions: 109, mdd_a_pct: 18.6, mdd_b_pct: 12.8, mdd_strat_pct: 10.2, less_dd_pp: 8.4, triggered: true, lead_lag_sessions: 18, recovery_sessions: 64, recovery_censored: false, false_signal_count: 1, whipsaw_drag_pp: -0.62, n_bear_episodes: 1, synthetic_tr: false },
+      { crisis_key: 'QT_2018Q4', start_date: '2018-09-20', end_date: '2018-12-24', covered: true, n_sessions: 66, mdd_a_pct: 19.3, mdd_b_pct: 13.1, mdd_strat_pct: 11.4, less_dd_pp: 7.9, triggered: true, lead_lag_sessions: 15, recovery_sessions: 52, recovery_censored: false, false_signal_count: 0, whipsaw_drag_pp: 0.0, n_bear_episodes: 1, synthetic_tr: false },
+      { crisis_key: 'COVID_2020', start_date: '2020-02-19', end_date: '2020-03-23', covered: true, n_sessions: 24, mdd_a_pct: 33.7, mdd_b_pct: 22.9, mdd_strat_pct: 16.4, less_dd_pp: 17.3, triggered: true, lead_lag_sessions: 7, recovery_sessions: 38, recovery_censored: false, false_signal_count: 0, whipsaw_drag_pp: 0.0, n_bear_episodes: 1, synthetic_tr: false },
+      { crisis_key: 'RATE_SHOCK_2022', start_date: '2022-01-03', end_date: '2022-10-12', covered: true, n_sessions: 196, mdd_a_pct: 24.5, mdd_b_pct: 16.9, mdd_strat_pct: 12.1, less_dd_pp: 12.4, triggered: true, lead_lag_sessions: 19, recovery_sessions: null, recovery_censored: true, false_signal_count: 2, whipsaw_drag_pp: -0.88, n_bear_episodes: 1, synthetic_tr: false },
+    ],
+    reality_gap_dev: {
+      annualized_turnover: 2.85,
+      total_turnover: 64.9,
+      arithmetic: {
+        n_return_sessions: 5740,
+        ann_252_a: 0.0942,
+        ann_252_b: 0.0928,
+        ann_252_commission: 0.0003,
+        ann_252_spread: 0.0005,
+        ann_252_slippage: 0.0006,
+        arithmetic_residual: 0.0,
+      },
+      compounded: {
+        attribution_convention: 'fixed_cost_rate_shares',
+        final_equity_a: 6.425,
+        final_equity_b: 6.218,
+        cagr_a: 0.0851,
+        cagr_b: 0.0836,
+        log_gap: 0.0327,
+        total_return_gap: 0.207,
+      },
+    },
+    dev_turn_ann: 2.85,
+    dev_pass: true,
+    fdr_pass: null,
+    oos_pass: null,
+    oos: null,
+    verdict: 'pass_dev',
+    evidence_grade: null,
+    fail_reasons: [],
+    promotion_blocked_reason: null,
+    ...overrides,
+  }
+}
+
+function makeStrategyTrial(overrides: Partial<StrategyTrialModel> = {}): StrategyTrialModel {
+  return {
+    id: 301,
+    created_at: '2026-11-05T15:00:00+00:00',
+    engine_version: 'strategy-v1.0',
+    protocol_version: 'strategy-proto-v1.0',
+    spec_hash: SPEC_HASH_1,
+    hypothesis_family: 'strategy:risk_adjusted:trend+vol_term_structure',
+    objective_enum: 'risk_adjusted',
+    mode: 'explore',
+    actor: 'human',
+    actor_id: null,
+    strategy_id: 1,
+    data_fingerprint: 'aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899',
+    data_tier: 'tradeable_etf',
+    survivorship_unverified: false,
+    dev_start: '2000-01-03',
+    dev_end: '2022-10-28',
+    oos_start: '2022-12-01',
+    oos_end: null,
+    n_sessions_dev: 5740,
+    n_sessions_oos: 0,
+    stat_obs: 0.74,
+    p_value: 0.0068,
+    n_perm: 10000,
+    perm_seed: '0123456789abcdef',
+    is_first_for_hash: true,
+    fdr_m: null,
+    fdr_threshold: null,
+    fdr_pass: null,
+    dev_pass: true,
+    oos_pass: null,
+    oos_peek_count: 1,
+    verdict: 'pass_dev',
+    evidence_grade: null,
+    lineage: { oos_start: '2022-12-01', lineage_peeks_before: 1 },
+    python_version: '3.12.8',
+    report: makeStrategyReport(),
+    prev_row_hash: null,
+    row_hash: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+    ...overrides,
+  }
+}
+
+function makeStrategy1(overrides: Partial<StrategyRecordModel> = {}): StrategyRecordModel {
+  const trial = makeStrategyTrial()
+  return {
+    id: 1,
+    key: 'etf_event_combo',
+    version: 1,
+    spec_hash: SPEC_HASH_1,
+    status: 'backtested',
+    definition: {
+      schema_version: 'strategy/1',
+      name: 'ETF 均线与合成波动事件组合',
+      description: 'SPY 200日均线叠加 SYNTH_VOL_INVERSION 上游事件风险减仓',
+      category: 'event_composition',
+      objective_enum: 'risk_adjusted',
+      return_basis: 'total_return',
+      universe: { symbols: ['SPY'] },
+      regime: {
+        mode: 'signal',
+        signal: {
+          type: 'combine',
+          op: 'and',
+          children: [
+            { type: 'primitive', kind: 'close_above_sma', symbol: 'SPY', window: 200 },
+            {
+              type: 'combine',
+              op: 'not',
+              children: [
+                {
+                  type: 'primitive',
+                  kind: 'event_ref',
+                  event_key: 'SYNTH_VOL_INVERSION',
+                  event_version: 'v1',
+                  event_spec_hash: 'eeee1111222233334444555566667777888899990000aaaabbbbccccddddeeee',
+                  events_version: 'v2.1',
+                  hold_days: 21,
+                },
+              ],
+            },
+          ],
+        },
+        exposure_ladder: [0.0, 1.0],
+      },
+      hysteresis: { persist_days: 3, min_hold_days: 5, cooldown_days: 0 },
+      sizing: { mode: 'single_asset', max_single_weight: 1.0 },
+      stops: { mode: 'atr_trail', atr_window: 14, k_atr: 3.0, reentry_policy: 'signal_on_after_cooldown' },
+      execution: {
+        fill_convention: 'next_open',
+        cash_yield: 'US3M',
+        commission_bps: 1.0,
+        spread_bps: 2.0,
+        slippage_bps: 2.0,
+      },
+    },
+    objective_enum: 'risk_adjusted',
+    return_basis: 'total_return',
+    data_tier: 'tradeable_etf',
+    survivorship_unverified: false,
+    hypothesis_family: 'strategy:risk_adjusted:trend+vol_term_structure',
+    promotable_trial_id: null,
+    latest_trial: trial,
+    latest_report: trial.report,
+    live_fdr_passed: true,
+    live_fdr_q: 0.0068,
+    lineage_peeks_used: 1,
+    oos_peeks_remaining: 2,
+    promote_eligible: true,
+    promote_block_code: null,
+    promote_block_reason: null,
+    promote_recheck_after: null,
+    created_at: '2026-11-05T14:00:00+00:00',
+    updated_at: '2026-11-05T15:00:00+00:00',
+    ...overrides,
+  }
+}
+
+function makeStrategy2Blocked(): StrategyRecordModel {
+  return {
+    id: 2,
+    key: 'index_drawdown_guard',
+    version: 1,
+    spec_hash: SPEC_HASH_2,
+    status: 'draft',
+    definition: {
+      schema_version: 'strategy/1',
+      name: '合成单股控回撤草案',
+      description: '验证 survivorship_unverified 与 drawdown 网格门禁',
+      category: 'volatility_managed',
+      objective_enum: 'drawdown',
+      return_basis: 'price_return_only',
+      universe: { symbols: ['ETF_SECTOR_A'] },
+      regime: {
+        mode: 'signal',
+        signal: { type: 'primitive', kind: 'close_above_sma', symbol: 'ETF_SECTOR_A', window: 150 },
+        exposure_ladder: [0.2, 1.0],
+      },
+      hysteresis: { persist_days: 2, min_hold_days: 5, cooldown_days: 5 },
+      sizing: { mode: 'single_asset', max_single_weight: 1.0 },
+      stops: { mode: 'fixed_dd_stop', dd_threshold_pct: 12, reentry_policy: 'signal_on_after_cooldown' },
+      execution: {
+        fill_convention: 'next_close',
+        cash_yield: 'none',
+        commission_bps: 1.0,
+        spread_bps: 2.0,
+        slippage_bps: 2.0,
+      },
+    },
+    objective_enum: 'drawdown',
+    return_basis: 'price_return_only',
+    data_tier: 'untradeable_index',
+    survivorship_unverified: true,
+    hypothesis_family: 'strategy:drawdown:trend',
+    promotable_trial_id: null,
+    latest_trial: null,
+    latest_report: makeStrategyReport({
+      objective_enum: 'drawdown',
+      verdict: 'fail_dev',
+      dev_pass: false,
+      breakeven_linear: null,
+      breakeven_drawdown: {
+        grid_multipliers: [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75, 4],
+        passing_flags: [true, true, true, true, true, true, true, true, true, true, false, false, false, false, false, false, false],
+        lower_bound_multiplier: 2.25,
+        first_failing_multiplier: 2.5,
+      },
+      breakeven_pass: true,
+      fail_reasons: ['drawdown_constraints_failed'],
+    }),
+    live_fdr_passed: null,
+    live_fdr_q: null,
+    lineage_peeks_used: 0,
+    oos_peeks_remaining: 3,
+    promote_eligible: false,
+    promote_block_code: 'survivorship_unverified_cannot_promote',
+    promote_block_reason: '未核验幸存者偏差标的池禁止晋升；且需等待 182 日复检解锁',
+    promote_recheck_after: '2027-06-10',
+    created_at: '2026-11-05T14:30:00+00:00',
+    updated_at: '2026-11-05T14:30:00+00:00',
+  }
+}
+
+const completeSignalPayload: TargetExposureSignalResponse = {
+  schema_version: 'target_exposure/1',
+  producer: 'tradingboard',
+  engine_version: 'strategy-v1.0',
+  protocol_version: 'strategy-proto-v1.0',
+  stability: 'experimental',
+  strategy_id: 'etf_event_combo:v1',
+  strategy_spec_hash: SPEC_HASH_1,
+  data_hash: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  return_basis: 'total_return',
+  return_basis_enum: { code: 'total_return', label: '全收益（含分红）' },
+  data_as_of: '2026-11-05',
+  signal_for_session: '2026-11-06',
+  signal_basis: 'close',
+  fill_convention: 'next_open',
+  stale: false,
+  complete: true,
+  actionable: true,
+  missing_reasons: [],
+  sleeve_exposure: 1.0,
+  prev_sleeve_exposure: 0.5,
+  legs: [
+    {
+      symbol: 'SPY',
+      weight: 1.0,
+      prev_weight: 0.5,
+      state: { code: 'active_full', label: '满额持仓' },
+      reason_codes: [{ code: 'regime_signal_on', label: '状态信号开启' }],
+      reference_stop: {
+        type: 'atr_trail',
+        level_raw: 548.25,
+        hwm_raw: 572.4,
+        trigger_basis: 'close',
+        price_basis_enum: { code: 'split_adj_div_unadj', label: '拆股复权原始交易价（不含分红）' },
+        valid_for_session: '2026-11-06',
+        atr_value: 8.05,
+        atr_window: 14,
+        k_atr: 3.0,
+      },
+    },
+  ],
+  trial: {
+    trial_id: 302,
+    ledger_head_hash: 'aaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999',
+    verdict_enum: { code: 'promotable', label: '可晋升' },
+    oos_status_enum: { code: 'oos_pass', label: 'OOS 非矛盾通过' },
+    evidence_grade: 'dev_significant_oos_consistent',
+    peeks_used: 2,
+    promoted: true,
+    promoted_at: '2026-11-05T15:30:00+00:00',
+  },
+  cost_assumptions: {
+    commission_bps: 1.0,
+    spread_bps: 2.0,
+    slippage_bps: 2.0,
+    cash_yield: 'US3M',
+  },
+}
+
+const failClosedSignalPayload: TargetExposureSignalResponse = {
+  ...completeSignalPayload,
+  data_hash: null,
+  data_as_of: '2026-11-01',
+  signal_for_session: null,
+  complete: false,
+  actionable: false,
+  sleeve_exposure: null,
+  prev_sleeve_exposure: null,
+  legs: [],
+  missing_reasons: [{ code: 'missing_dividend_coverage', label: '缺少覆盖全区间的分红核验' }],
+}
+
+function renderApp(initialPath: string) {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[initialPath]}>
+        <LocationProbe />
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+test('keeps 3 top-level workbenches, lazy-loads strategies only on ?view=strategies, and renders spec card, scorecard, waterfall & 6-window crisis anatomy', async () => {
+  const user = userEvent.setup()
+  const strategyRequests: string[] = []
+  const listRes: StrategyListResponse = {
+    engine_version: 'strategy-v1.0',
+    protocol_version: 'strategy-proto-v1.0',
+    oos_start: '2022-12-01',
+    chain_valid: true,
+    chain_errors: [],
+    fdr_m_families: 1,
+    fdr_passing_families: 1,
+    items: [makeStrategy1(), makeStrategy2Blocked()],
+  }
+  const trialsRes: StrategyTrialsListResponse = {
+    engine_version: 'strategy-v1.0',
+    protocol_version: 'strategy-proto-v1.0',
+    oos_start: '2022-12-01',
+    chain_valid: true,
+    chain_errors: [],
+    fdr_m_families: 1,
+    fdr_passing_families: 1,
+    families: [
+      {
+        hypothesis_family: 'strategy:risk_adjusted:trend+vol_term_structure',
+        n_specs: 1,
+        simes_p: 0.0068,
+        rank: 1,
+        bh_threshold: 0.1,
+        q_value: 0.0068,
+        passed: true,
+        oos_peek_count: 1,
+        oos_contaminated: false,
+        promoted_spec_hash: null,
+      },
+    ],
+    trials: [makeStrategyTrial()],
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname.startsWith('/api/strategies')) {
+        strategyRequests.push(url.pathname)
+      }
+      if (url.pathname === '/api/events') return json(eventsPayload)
+      if (url.pathname === '/api/events/trials') return json(eventTrialsPayload)
+      if (url.pathname === '/api/events/radar') {
+        return json({
+          events_version: 'v2.1',
+          as_of: '2026-11-05',
+          published: [],
+          watch_pool: [],
+          confluence: {
+            window_sessions: 5,
+            as_of: '2026-11-05',
+            risk_off: { active_count: 0, active_pillars: [], active_events: [], horizons: [] },
+            risk_on: { active_count: 0, active_pillars: [], active_events: [], horizons: [] },
+          },
+        })
+      }
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      if (url.pathname === '/api/strategies') return json(listRes)
+      if (url.pathname === '/api/strategies/trials') return json(trialsRes)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderApp('/events')
+  const viewSwitch = await screen.findByRole('group', { name: '事件研究视图切换' })
+
+  // Verify top bar keeps strictly 3 core workbenches (市场 / 估值台 / 事件研究)
+  const nav = screen.getByRole('navigation')
+  expect(within(nav).getAllByRole('link')).toHaveLength(3)
+  expect(strategyRequests).toHaveLength(0)
+
+  // Switch to the 4th sub-tab: 策略验证
+  await user.click(within(viewSwitch).getByRole('button', { name: '策略验证' }))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/events?view=strategies'))
+
+  // Strategy Spec Definition Card with Merkle-locked upstream event_ref
+  const specCard = await screen.findByRole('region', { name: '策略规格定义卡' })
+  expect(specCard).toHaveTextContent('SYNTH_VOL_INVERSION v1')
+  expect(specCard).toHaveTextContent('#eeee111122')
+  expect(specCard).toHaveTextContent('hold=21d')
+  expect(specCard).toHaveTextContent('atr_trail (3×ATR(14))')
+
+  // Dual Benchmark Scorecard
+  const scorecard = screen.getByRole('region', { name: '双基准记分卡' })
+  expect(scorecard).toHaveTextContent('Benchmark B（分窗逐资产暴露匹配）')
+  expect(scorecard).toHaveTextContent('A: +0.74')
+  expect(scorecard).toHaveTextContent('B: +0.69')
+  expect(scorecard).toHaveTextContent('[+0.85 pp, +5.41 pp]')
+  expect(scorecard).toHaveTextContent('3/3 折')
+
+  // Switch to Stage A/B & Reality Gap waterfall
+  const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
+  await user.click(within(subTabs).getByRole('button', { name: 'Stage A/B 与 Reality Gap' }))
+  const rgPanel = await screen.findByRole('region', { name: 'Stage A 与 Stage B 及 Reality Gap' })
+  expect(within(rgPanel).getByRole('img', { name: 'Reality Gap 算术瀑布图' })).toBeInTheDocument()
+  expect(rgPanel).toHaveTextContent('6.425×')
+  expect(rgPanel).toHaveTextContent('6.218×')
+  expect(rgPanel).toHaveTextContent('4.65×')
+  expect(rgPanel).toHaveTextContent('≤ 1e-12 精确闭环')
+
+  // Switch to 6-window Crisis Anatomy table
+  await user.click(within(subTabs).getByRole('button', { name: '逐轮危机解剖' }))
+  const crisisTable = await screen.findByRole('region', { name: '逐轮危机解剖表' })
+  expect(crisisTable).toHaveTextContent('DOTCOM_2000')
+  expect(crisisTable).toHaveTextContent('GFC_2008')
+  expect(crisisTable).toHaveTextContent('EURO_DEBT_2011')
+  expect(crisisTable).toHaveTextContent('QT_2018Q4')
+  expect(crisisTable).toHaveTextContent('COVID_2020')
+  expect(crisisTable).toHaveTextContent('RATE_SHOCK_2022')
+  expect(crisisTable).toHaveTextContent('synthetic_tr')
+  expect(crisisTable).toHaveTextContent('未回本(截尾)')
+
+  // Select blocked strategy #2 and verify survivorship_unverified + 17-point drawdown break-even grid
+  const stratList = screen.getByRole('complementary', { name: '策略列表' })
+  await user.click(within(stratList).getByRole('button', { name: /index_drawdown_guard/i }))
+  expect(screen.getByText(/survivorship_unverified_cannot_promote/)).toBeInTheDocument()
+  expect(screen.getByText(/182日复检解锁 2027-06-10/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '执行晋升检验 (OOS)' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '晋升发布' })).toBeDisabled()
+
+  await user.click(within(subTabs).getByRole('button', { name: 'Stage A/B 与 Reality Gap' }))
+  expect(screen.getByText(/首次失效于 2.50×/)).toBeInTheDocument()
+})
+
+test('enforces 2-step OOS promote_check confirmation, runs promote -> unpublish, and verifies target_exposure/1 complete vs fail-closed states', async () => {
+  const user = userEvent.setup()
+  let currentStrategy = makeStrategy1()
+  let trialsList: StrategyTrialModel[] = [makeStrategyTrial()]
+  const postedTrials: StrategyTrialCreateRequest[] = []
+  let promotedCalled = false
+  let unpublishedCalled = false
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') return json(eventsPayload)
+      if (url.pathname === '/api/events/trials') return json(eventTrialsPayload)
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+
+      if (url.pathname === '/api/strategies' && request.method === 'GET') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          items: [currentStrategy],
+        })
+      }
+      if (url.pathname === '/api/strategies/trials' && request.method === 'GET') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          families: [],
+          trials: trialsList,
+        })
+      }
+      if (url.pathname === '/api/strategies/trials' && request.method === 'POST') {
+        const body = (await request.json()) as StrategyTrialCreateRequest
+        postedTrials.push(body)
+        const oosReport = makeStrategyReport({
+          mode: 'promote_check',
+          verdict: 'promotable',
+          evidence_grade: 'dev_significant_oos_consistent',
+          fdr_pass: true,
+          oos_pass: true,
+          oos_end: '2026-11-05',
+          n_sessions_oos: 980,
+          oos: {
+            oos_start: '2022-12-01',
+            oos_scored_start: '2022-12-01',
+            oos_end: '2026-11-05',
+            n_sessions: 980,
+            oos_peek_count: 2,
+            oos_contaminated: false,
+            status: 'pass',
+            passed: true,
+            evidence_grade: 'dev_significant_oos_consistent',
+            switches: 8,
+            e_bar_oos: 0.72,
+            sr_oos_stage_a: 0.52,
+            se_ann_oos: 0.45,
+            sharpe_z_score: -0.49,
+            ann_net_active_b: 0.0185,
+            mdd_b_strat_frac: 0.125,
+            mdd_b_bench_b_frac: 0.142,
+            mdd_b_bench_a_frac: 0.189,
+            turn_ann_oos: 3.1,
+            turn_ann_dev: 2.85,
+            check1_sharpe_pass: true,
+            check2_net_active_pass: true,
+            check3_mdd_pass: true,
+            check4_turnover_pass: true,
+            dev_wbar_ann_net_active_b: -0.008,
+            benchb_dev_wbar_sign_flip: true,
+            reason: null,
+          },
+        })
+        const promoTrial = makeStrategyTrial({
+          id: 302,
+          mode: 'promote_check',
+          verdict: 'promotable',
+          evidence_grade: 'dev_significant_oos_consistent',
+          fdr_pass: true,
+          oos_pass: true,
+          oos_peek_count: 2,
+          report: oosReport,
+        })
+        trialsList = [promoTrial, ...trialsList]
+        currentStrategy = {
+          ...currentStrategy,
+          promotable_trial_id: 302,
+          latest_trial: promoTrial,
+          latest_report: oosReport,
+          lineage_peeks_used: 2,
+          oos_peeks_remaining: 1,
+          promote_eligible: false,
+          promote_block_code: 'already_terminal_verdict',
+          promote_block_reason: '该 spec_hash 已存在 promotable 终局裁决',
+        }
+        return json({
+          trial: promoTrial,
+          strategy: currentStrategy,
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          current_family_fdr: null,
+        })
+      }
+      if (url.pathname === '/api/strategies/1/promote' && request.method === 'POST') {
+        promotedCalled = true
+        currentStrategy = { ...currentStrategy, status: 'promoted' }
+        return json(currentStrategy)
+      }
+      if (url.pathname === '/api/strategies/1/unpublish' && request.method === 'POST') {
+        unpublishedCalled = true
+        currentStrategy = { ...currentStrategy, status: 'unpublished' }
+        return json(currentStrategy)
+      }
+      if (url.pathname === '/api/strategies/1/signal') {
+        const asOf = url.searchParams.get('as_of')
+        if (asOf === '2026-11-01') return json(failClosedSignalPayload)
+        return json(completeSignalPayload)
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderApp('/events?view=strategies')
+  const promoteCheckBtn = await screen.findByRole('button', { name: '执行晋升检验 (OOS)' })
+
+  // Step 1: clicking opens inline alertdialog without posting yet
+  await user.click(promoteCheckBtn)
+  const dialog = screen.getByRole('alertdialog', { name: '确认消耗策略血缘 OOS 额度' })
+  expect(dialog).toHaveTextContent('第 2/3 次封存 Fresh-Tail OOS 查看额度')
+  expect(postedTrials).toHaveLength(0)
+
+  // Step 2: confirm triggers promote_check
+  await user.click(within(dialog).getByRole('button', { name: '确认发起晋升检验' }))
+  await waitFor(() => expect(postedTrials).toHaveLength(1))
+  expect(postedTrials[0]).toEqual({ strategy_id: 1, mode: 'promote_check', actor: 'human' })
+
+  // Verify OOS non-contradiction card + sign-flip sensitivity warning rendered inside Scorecard
+  const scorecard = screen.getByRole('region', { name: '双基准记分卡' })
+  await within(scorecard).findByText('dev_significant_oos_consistent')
+  expect(within(scorecard).getByText(/benchb_dev_wbar_sign_flip/)).toBeInTheDocument()
+
+  // Switch to Trials Ledger tab and verify immutable hash-chain row & family FDR rendering
+  const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
+  await user.click(within(subTabs).getByRole('button', { name: /试验账本/ }))
+  const ledger = await screen.findByRole('region', { name: '策略试验账本' })
+  expect(ledger).toHaveTextContent('#302')
+  expect(ledger).toHaveTextContent('promote_check')
+  expect(ledger).toHaveTextContent('fedcba98765432')
+
+  // Promote -> Unpublish flow
+  const promoteBtn = screen.getByRole('button', { name: '晋升发布' })
+  expect(promoteBtn).not.toBeDisabled()
+  await user.click(promoteBtn)
+  await waitFor(() => expect(promotedCalled).toBe(true))
+
+  const unpubBtn = await screen.findByRole('button', { name: '撤下策略' })
+  await user.click(unpubBtn)
+  await waitFor(() => expect(unpublishedCalled).toBe(true))
+
+  // Switch to Live target_exposure/1 Signal tab
+  await user.click(within(subTabs).getByRole('button', { name: /实时信号/ }))
+  const signalPanel = await screen.findByRole('region', { name: '实时只读信号契约预览' })
+  expect(signalPanel).toHaveTextContent('complete=true')
+  expect(signalPanel).toHaveTextContent('actionable=true')
+  expect(signalPanel).toHaveTextContent('548.25')
+  expect(signalPanel).toHaveTextContent('split_adj_div_unadj')
+
+  // Replay historical as_of returning fail-closed complete=false
+  const asOfInput = screen.getByRole('textbox', { name: '信号回放日期 as_of' })
+  await user.type(asOfInput, '2026-11-01')
+  await user.click(screen.getByRole('button', { name: '回放' }))
+  const failAlert = await screen.findByRole('alert', { name: '失败闭环告警' })
+  expect(failAlert).toHaveTextContent('complete=false')
+  expect(failAlert).toHaveTextContent('sleeve_exposure=null')
+  expect(failAlert).toHaveTextContent('missing_dividend_coverage')
+})
+
+test('creates declarative strategy via slide-over drawer and locks promotion when strategy_trials hash chain is invalid', async () => {
+  const user = userEvent.setup()
+  const createdBodies: StrategyCreateRequest[] = []
+  let items: StrategyRecordModel[] = [
+    makeStrategy1({
+      promotable_trial_id: 302,
+      status: 'backtested',
+    }),
+  ]
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') return json(eventsPayload)
+      if (url.pathname === '/api/events/trials') return json(eventTrialsPayload)
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      if (url.pathname === '/api/strategies' && request.method === 'GET') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: false,
+          chain_errors: ['trial #301 row_hash mismatch'],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          items,
+        })
+      }
+      if (url.pathname === '/api/strategies/trials' && request.method === 'GET') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: false,
+          chain_errors: ['trial #301 row_hash mismatch'],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          families: [],
+          trials: [makeStrategyTrial()],
+        })
+      }
+      if (url.pathname === '/api/strategies' && request.method === 'POST') {
+        const body = (await request.json()) as StrategyCreateRequest
+        createdBodies.push(body)
+        const saved: StrategyRecordModel = {
+          ...makeStrategy1(),
+          id: 99,
+          key: body.key,
+          version: 1,
+          status: 'draft',
+          definition: body.spec as unknown as Record<string, unknown>,
+          promotable_trial_id: null,
+          latest_trial: null,
+          latest_report: null,
+          promote_eligible: false,
+          promote_block_code: 'missing_explore_trial',
+          promote_block_reason: '请先运行 Dev 探索试验',
+        }
+        items = [saved, ...items]
+        return json(saved, 201)
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderApp('/events?view=strategies')
+  await screen.findByText(/trial #301 row_hash mismatch/)
+
+  // Chain tampered locks promote publish button even though promotable_trial_id is set
+  expect(screen.getByRole('button', { name: '晋升发布' })).toBeDisabled()
+
+  // Open create drawer, inject verified upstream event template, and save
+  await user.click(screen.getByRole('button', { name: '新建策略' }))
+  const drawer = await screen.findByRole('complementary', { name: '新建声明式策略抽屉' })
+  await user.click(within(drawer).getByRole('button', { name: '+ event_ref(SYNTH_VOL_INVERSION v1)' }))
+  await user.click(within(drawer).getByRole('button', { name: '保存草稿版本' }))
+
+  await waitFor(() => expect(createdBodies).toHaveLength(1))
+  expect(createdBodies[0]?.key).toBe('evt_synth_vol_inversion_timing')
+  expect(createdBodies[0]?.spec.schema_version).toBe('strategy/1')
+  expect(createdBodies[0]?.spec.category).toBe('event_composition')
+})
