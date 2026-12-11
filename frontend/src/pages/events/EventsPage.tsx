@@ -55,6 +55,8 @@ import {
   fmtSignedPp,
   formatShortTimestamp,
   groupEventsByKey,
+  isFailedArchiveEventGroup,
+  isFailedArchiveTrialVerdict,
   MIN_GATE_SPREAD_PP,
   MIN_PRIMARY_HORIZON,
   normalizeEventCategory,
@@ -134,6 +136,8 @@ export function EventsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all')
   const [searchText, setSearchText] = useState('')
+  const [showFailedArchive, setShowFailedArchive] = useState(false)
+  const [showFailedTrials, setShowFailedTrials] = useState(false)
   const [creating, setCreating] = useState(false)
   const [familyDraftByEvent, setFamilyDraftByEvent] = useState<Record<number, string>>({})
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -206,15 +210,21 @@ export function EventsPage() {
       if (g.publishedVersion) published += 1
       if (g.latest.status === 'draft') draft += 1
       if (g.latest.status === 'backtested') backtested += 1
-      if (
+      const isPromotable = rec.promotable_trial_id != null || rec.status === 'published'
+      const isArchivedFailFdr =
+        rec.latest_trial?.verdict === 'fail_fdr' && rec.live_fdr_passed !== true
+      const isReadyPromote = !isPromotable && !isArchivedFailFdr && Boolean(rec.promote_eligible)
+      if (isReadyPromote) {
+        readyPromote += 1
+      } else if (
+        !isPromotable &&
+        !isArchivedFailFdr &&
         rec.oos_snapshot != null &&
         rec.oos_snapshot.verdict === 'insufficient_oos' &&
-        rec.live_fdr_passed === true &&
-        rec.promotable_trial_id == null
+        rec.live_fdr_passed === true
       ) {
         waitingOos += 1
       }
-      if (rec.promote_eligible) readyPromote += 1
     }
     return { all: groups.length, draft, backtested, published, waitingOos, readyPromote }
   }, [groups])
@@ -235,7 +245,14 @@ export function EventsPage() {
     return counts
   }, [groups])
 
-  const filteredGroups = useMemo(() => {
+  const urlKey = searchParams.get('key')
+  const urlViewRaw = searchParams.get('view')
+  const urlSubRaw = searchParams.get('sub')
+  const urlVersionRaw = searchParams.get('v')
+  const urlVersion = urlVersionRaw != null && /^\d+$/.test(urlVersionRaw) ? Number(urlVersionRaw) : null
+  const urlTabRaw = searchParams.get('tab')
+
+  const baseFilteredGroups = useMemo(() => {
     const q = searchText.trim().toLowerCase()
     return groups.filter((g) => {
       const displayRec = g.publishedVersion ?? g.latest
@@ -259,12 +276,35 @@ export function EventsPage() {
     })
   }, [categoryFilter, groups, searchText, statusFilter])
 
-  const urlKey = searchParams.get('key')
-  const urlViewRaw = searchParams.get('view')
-  const urlSubRaw = searchParams.get('sub')
-  const urlVersionRaw = searchParams.get('v')
-  const urlVersion = urlVersionRaw != null && /^\d+$/.test(urlVersionRaw) ? Number(urlVersionRaw) : null
-  const urlTabRaw = searchParams.get('tab')
+  const { filteredGroups, hiddenFailedGroupCount, totalFailedGroupCount } = useMemo(() => {
+    const hasSearch = searchText.trim().length > 0
+    const totalFailed = baseFilteredGroups.filter((g) => isFailedArchiveEventGroup(g)).length
+    if (showFailedArchive || hasSearch) {
+      return {
+        filteredGroups: baseFilteredGroups,
+        hiddenFailedGroupCount: 0,
+        totalFailedGroupCount: totalFailed,
+      }
+    }
+    const visible = baseFilteredGroups.filter((g) => !(isFailedArchiveEventGroup(g) && g.key !== urlKey))
+    const hidden = baseFilteredGroups.length - visible.length
+    return {
+      filteredGroups: visible,
+      hiddenFailedGroupCount: hidden,
+      totalFailedGroupCount: totalFailed,
+    }
+  }, [baseFilteredGroups, searchText, showFailedArchive, urlKey])
+
+  const { visibleTrials, failedTrialCount } = useMemo(() => {
+    const failed = allTrials.filter((t) => isFailedArchiveTrialVerdict(t.verdict)).length
+    if (showFailedTrials) {
+      return { visibleTrials: allTrials, failedTrialCount: failed }
+    }
+    return {
+      visibleTrials: allTrials.filter((t) => !isFailedArchiveTrialVerdict(t.verdict)),
+      failedTrialCount: failed,
+    }
+  }, [allTrials, showFailedTrials])
 
   const activeView: HubView =
     urlViewRaw === 'strategies'
@@ -818,6 +858,30 @@ export function EventsPage() {
                     className="h-7 w-full rounded-md border bg-background pr-2 pl-7 text-xs outline-none focus:border-neutral-500"
                   />
                 </div>
+                {!searchText.trim() &&
+                  (hiddenFailedGroupCount > 0 || (showFailedArchive && totalFailedGroupCount > 0)) && (
+                  <button
+                    type="button"
+                    aria-pressed={showFailedArchive}
+                    onClick={() => setShowFailedArchive((prev) => !prev)}
+                    className={cn(
+                      'flex items-center justify-between gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors tabular-nums',
+                      showFailedArchive
+                        ? 'border-neutral-300 bg-neutral-100 text-foreground'
+                        : 'border-dashed border-neutral-300 bg-neutral-50/70 text-muted-foreground hover:bg-neutral-100 hover:text-foreground',
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <Archive className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>
+                        {showFailedArchive
+                          ? `已展开 fail_dev/fail_fdr 归档 (${totalFailedGroupCount})`
+                          : `已折叠 ${hiddenFailedGroupCount} 条 fail_dev/fail_fdr 归档`}
+                      </span>
+                    </span>
+                    <span className="font-medium text-foreground">{showFailedArchive ? '收起' : '展开全部'}</span>
+                  </button>
+                )}
 
                 {filteredGroups.length === 0 ? (
                   <div className="rounded-md border border-dashed bg-neutral-50/70 px-3 py-6 text-center text-xs text-muted-foreground">
@@ -831,6 +895,18 @@ export function EventsPage() {
                         >
                           <Plus className="h-3 w-3" aria-hidden="true" />
                           <span>创建首个事件规则</span>
+                        </button>
+                      </div>
+                    ) : hiddenFailedGroupCount > 0 ? (
+                      <div className="space-y-2">
+                        <p>当前筛选下仅有 {hiddenFailedGroupCount} 条已证伪归档（默认折叠，底层账本完整保留）。</p>
+                        <button
+                          type="button"
+                          onClick={() => setShowFailedArchive(true)}
+                          className="inline-flex h-7 items-center gap-1 rounded border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-100"
+                        >
+                          <Archive className="h-3 w-3" aria-hidden="true" />
+                          <span>展开 {hiddenFailedGroupCount} 条已证伪归档</span>
                         </button>
                       </div>
                     ) : (
@@ -1355,13 +1431,44 @@ export function EventsPage() {
                         )}
 
                         <div className="overflow-x-auto rounded-lg border bg-background">
-                          <div className="border-b bg-neutral-50/80 px-3 py-1.5 text-xs font-medium text-foreground">
-                            试验流水（只增不改，最新在前）
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
+                            <span className="font-medium text-foreground">
+                              试验流水（只增不改，最新在前 · 共 {allTrials.length} 条）
+                            </span>
+                            {failedTrialCount > 0 && (
+                              <button
+                                type="button"
+                                aria-pressed={showFailedTrials}
+                                onClick={() => setShowFailedTrials((prev) => !prev)}
+                                className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-neutral-100 tabular-nums"
+                              >
+                                <Archive className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                                <span>
+                                  {showFailedTrials
+                                    ? `折叠 fail_dev/fail_fdr (${failedTrialCount} 条)`
+                                    : `展开 fail_dev/fail_fdr（已折叠 ${failedTrialCount}/${allTrials.length} 条）`}
+                                </span>
+                              </button>
+                            )}
                           </div>
                           {allTrials.length === 0 ? (
                             <p className="px-3 py-6 text-center text-xs text-muted-foreground">
                               尚无已记录的 Protocol v2 试验流水；点击上方「探索试验」即可写入账本。
                             </p>
+                          ) : visibleTrials.length === 0 ? (
+                            <div className="space-y-2 px-3 py-6 text-center text-xs text-muted-foreground">
+                              <p>
+                                当前全部 {failedTrialCount} 条流水均为 fail_dev / fail_fdr 已默认折叠（底层 4 触发器防篡改账本与两级 FDR 试次分母 M 完整保留）。
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setShowFailedTrials(true)}
+                                className="inline-flex h-7 items-center gap-1 rounded border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-100"
+                              >
+                                <Archive className="h-3 w-3" aria-hidden="true" />
+                                <span>展开全部 {allTrials.length} 条账本流水</span>
+                              </button>
+                            </div>
                           ) : (
                             <table className="w-full text-xs tabular-nums">
                               <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
@@ -1379,7 +1486,7 @@ export function EventsPage() {
                                 </tr>
                               </thead>
                               <tbody>
-                                {allTrials.map((t) => {
+                                {visibleTrials.map((t) => {
                                   const vm =
                                     TRIAL_VERDICT_META[(t.verdict as TrialVerdict) ?? 'error'] ??
                                     TRIAL_VERDICT_META.error

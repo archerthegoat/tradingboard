@@ -1223,6 +1223,21 @@ export function formatShortTimestamp(iso: string | null | undefined): string {
   return iso.slice(0, 16).replace('T', ' ')
 }
 
+export function isFailedArchiveTrialVerdict(verdict: string | null | undefined): boolean {
+  return verdict === 'fail_dev' || verdict === 'fail_fdr'
+}
+
+export function isFailedArchiveEventGroup(group: EventGroup): boolean {
+  if (group.publishedVersion != null) return false
+  const rec = group.latest
+  if (rec.promotable_trial_id != null) return false
+  if (rec.oos_snapshot?.verdict === 'insufficient_oos' && rec.live_fdr_passed === true) return false
+  const verdict = rec.latest_trial?.verdict
+  if (verdict === 'fail_dev') return true
+  if (verdict === 'fail_fdr') return rec.live_fdr_passed !== true
+  return false
+}
+
 export function summarizeCondition(cond: EventConditionModel, catalogByKey: Map<string, CatalogItem>): string {
   const item = catalogByKey.get(cond.reading)
   const readingLabel = item ? `${item.label} (${cond.reading})` : cond.reading

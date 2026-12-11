@@ -3,7 +3,8 @@ import type { CatalogItem, EventConditionModel, EventCreateRequest, EventRecordM
 import {
   EVENT_CATEGORY_OPTIONS, buildLatestVersionMap, findForbiddenPromptWords,
   fmtSignedPct, fmtSignedPp, fmtWinRate, formatShortTimestamp,
-  groupEventsByKey, normalizeEventCategory, summarizeCondition, validateEventDraft,
+  groupEventsByKey, isFailedArchiveEventGroup, isFailedArchiveTrialVerdict,
+  normalizeEventCategory, summarizeCondition, validateEventDraft,
 } from './eventsHelpers'
 
 function makeDraft(overrides: Partial<EventCreateRequest> = {}): EventCreateRequest {
@@ -145,5 +146,61 @@ describe('groupEventsByKey, buildLatestVersionMap & summarizeCondition', () => {
     for (const [cond, expected] of cases) {
       expect(summarizeCondition(cond, catalog)).toBe(expected)
     }
+  })
+
+  it('identifies fail_dev and fail_fdr archive verdicts and event groups without hiding promoted/legacy items', () => {
+    expect(isFailedArchiveTrialVerdict('fail_dev')).toBe(true)
+    expect(isFailedArchiveTrialVerdict('fail_fdr')).toBe(true)
+    for (const active of ['pass_dev', 'promotable', 'insufficient_oos', 'fail_oos', 'error', null, undefined]) {
+      expect(isFailedArchiveTrialVerdict(active)).toBe(false)
+    }
+
+    const baseTrial = {
+      id: 1, created_at: '2026-11-01T00:00:00Z', events_version: 'v2.1',
+      spec_hash: 'a'.repeat(64), hypothesis_family: 'fam_a', mode: 'explore' as const,
+      actor: 'human' as const, actor_id: null, event_id: 1, data_fingerprint: 'b'.repeat(64),
+      dev_start: '2010-01-04', dev_end: '2022-11-30', oos_start: '2022-12-01', oos_end: null,
+      primary_horizon: 63, direction: 1, n_episodes_dev: 8, n_episodes_oos: null,
+      stat_obs: 0.5, p_value: 0.42, n_perm: 5000, perm_seed: 'seed', is_first_for_hash: true,
+      fdr_m: null, fdr_threshold: null, fdr_pass: null, dev_pass: false, oos_pass: null,
+      oos_peek_count: 0, verdict: 'fail_dev' as const, report: {}, prev_row_hash: null, row_hash: 'c'.repeat(64),
+    }
+
+    const groups = groupEventsByKey([
+      makeEventRecord({ id: 1, key: 'fail_dev_evt', status: 'backtested', latest_trial: baseTrial }),
+      makeEventRecord({ id: 2, key: 'fail_fdr_evt', status: 'backtested', live_fdr_passed: false, latest_trial: { ...baseTrial, id: 2, verdict: 'fail_fdr' } }),
+      makeEventRecord({ id: 3, key: 'pass_dev_evt', status: 'backtested', latest_trial: { ...baseTrial, id: 3, verdict: 'pass_dev' } }),
+      makeEventRecord({ id: 4, key: 'published_evt', status: 'published', latest_trial: baseTrial }),
+      makeEventRecord({ id: 5, key: 'no_trial_evt', status: 'backtested', latest_trial: null }),
+      makeEventRecord({ id: 6, key: 'recovered_fdr_evt', status: 'backtested', live_fdr_passed: true, latest_trial: { ...baseTrial, id: 6, verdict: 'fail_fdr' } }),
+      makeEventRecord({ id: 7, key: 'fail_dev_in_passing_fam', status: 'backtested', live_fdr_passed: true, latest_trial: { ...baseTrial, id: 7, verdict: 'fail_dev' } }),
+      makeEventRecord({
+        id: 8,
+        key: 'waiting_oos_evt',
+        status: 'backtested',
+        live_fdr_passed: true,
+        oos_snapshot: {
+          trial_id: 8,
+          verdict: 'insufficient_oos',
+          oos_start: '2022-12-01',
+          oos_end: '2026-11-05',
+          evaluable_days: 600,
+          n_episodes: 1,
+          mean_excess_pp: null,
+          win_rate: null,
+          oos_peek_count: 1,
+        },
+        latest_trial: { ...baseTrial, id: 8, verdict: 'insufficient_oos' },
+      }),
+    ])
+    const byKey = new Map(groups.map((g) => [g.key, isFailedArchiveEventGroup(g)]))
+    expect(byKey.get('fail_dev_evt')).toBe(true)
+    expect(byKey.get('fail_fdr_evt')).toBe(true)
+    expect(byKey.get('pass_dev_evt')).toBe(false)
+    expect(byKey.get('published_evt')).toBe(false)
+    expect(byKey.get('no_trial_evt')).toBe(false)
+    expect(byKey.get('recovered_fdr_evt')).toBe(false)
+    expect(byKey.get('fail_dev_in_passing_fam')).toBe(true)
+    expect(byKey.get('waiting_oos_evt')).toBe(false)
   })
 })

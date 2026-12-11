@@ -527,3 +527,210 @@ export function isSafeHttpsUrl(url: string | null | undefined): url is string {
     return false
   }
 }
+
+export type ForensicStatus = 'pass' | 'warn' | 'na'
+
+export type ForensicCheckItem = {
+  key: 'cash_quality' | 'margin_cycle' | 'balance_dilution'
+  title: string
+  status: ForensicStatus
+  statusLabel: string
+  summary: string
+  detail: string
+}
+
+const FORENSIC_STATUS_LABEL: Record<ForensicStatus, string> = {
+  pass: '通过',
+  warn: '需警惕',
+  na: '数据缺失',
+}
+
+const isFiniteNum = (v: number | null | undefined): v is number =>
+  typeof v === 'number' && Number.isFinite(v)
+
+function summarizeIssues(issues: string[], baseDetail: string): { summary: string; detail: string } {
+  if (issues.length <= 1) {
+    return { summary: issues[0] ?? '需警惕', detail: baseDetail }
+  }
+  const rest = issues.slice(1).join(' · ')
+  return {
+    summary: `${issues[0]}（+${issues.length - 1} 项）`,
+    detail: `${rest} · ${baseDetail}`,
+  }
+}
+
+export function evaluateForensicChecks(row: ValuationFactsRow): ForensicCheckItem[] {
+  const q4 = row.quality_4q
+  const fcfTtm = isFiniteNum(row.fcf_ttm) ? row.fcf_ttm : null
+  const ocfTtm = isFiniteNum(row.ocf_ttm) ? row.ocf_ttm : null
+  const ttmCfoNi = isFiniteNum(q4.ttm_cfo_to_net_income) ? q4.ttm_cfo_to_net_income : null
+
+  // 1. Earnings & cash flow quality
+  let cashItem: ForensicCheckItem
+  const hasCashFact =
+    fcfTtm != null ||
+    ocfTtm != null ||
+    ttmCfoNi != null ||
+    q4.cfo_quality_warning ||
+    q4.ar_outpacing_revenue_warning
+  if (!hasCashFact) {
+    cashItem = {
+      key: 'cash_quality',
+      title: '盈利与现金流质量',
+      status: 'na',
+      statusLabel: FORENSIC_STATUS_LABEL.na,
+      summary: '数据缺失 (N/A)',
+      detail: '缺少近 4 季现金流与盈利质量事实（不补零）',
+    }
+  } else {
+    const cashIssues: string[] = []
+    if (q4.cfo_quality_warning) cashIssues.push('CFO/净利润背离预警')
+    if (q4.ar_outpacing_revenue_warning) cashIssues.push('应收增速快于营收')
+    if (ocfTtm != null && ocfTtm <= 0) cashIssues.push(`TTM OCF 非正 (${fmtBillions(ocfTtm)})`)
+    if (fcfTtm != null && fcfTtm <= 0) cashIssues.push(`TTM FCF 非正 (${fmtBillions(fcfTtm)})`)
+
+    if (cashIssues.length > 0) {
+      const { summary, detail } = summarizeIssues(
+        cashIssues,
+        `TTM FCF ${fmtBillions(fcfTtm)} · OCF ${fmtBillions(ocfTtm)} · CFO/净利 ${fmtMult(ttmCfoNi, 2)}`,
+      )
+      cashItem = {
+        key: 'cash_quality',
+        title: '盈利与现金流质量',
+        status: 'warn',
+        statusLabel: FORENSIC_STATUS_LABEL.warn,
+        summary,
+        detail,
+      }
+    } else {
+      cashItem = {
+        key: 'cash_quality',
+        title: '盈利与现金流质量',
+        status: 'pass',
+        statusLabel: FORENSIC_STATUS_LABEL.pass,
+        summary: `FCF ${fmtBillions(fcfTtm)} · CFO/净利 ${fmtMult(ttmCfoNi, 2)}`,
+        detail: `TTM OCF ${fmtBillions(ocfTtm)} · 无现金流背离或应收异动`,
+      }
+    }
+  }
+
+  // 2. Gross margin trend & cyclical valuation position
+  let marginItem: ForensicCheckItem
+  const grossMarginTtm = isFiniteNum(row.gross_margin_ttm_pct) ? row.gross_margin_ttm_pct : null
+  const grossMargin5y = isFiniteNum(row.gross_margin_5y_pct) ? row.gross_margin_5y_pct : null
+  const marginWeak = q4.gross_margin_trend === '承压'
+  const marginIssues: string[] = []
+  if (row.peak_low_pe_trap) marginIssues.push('高峰低 PE 陷阱警示')
+  if (marginWeak) marginIssues.push(`毛利率承压 (${fmtPct(grossMarginTtm, 1)})`)
+
+  if (marginIssues.length > 0) {
+    const baseDetail = row.peak_low_pe_trap_reason
+      ? `${row.peak_low_pe_trap_reason} · 5Y 分位 ${fmtPct(grossMargin5y, 0)}`
+      : `近 4 季毛利率呈${q4.gross_margin_trend}态势 · 5Y 分位 ${fmtPct(grossMargin5y, 0)}`
+    const { summary, detail } = summarizeIssues(marginIssues, baseDetail)
+    marginItem = {
+      key: 'margin_cycle',
+      title: '毛利与周期位置',
+      status: 'warn',
+      statusLabel: FORENSIC_STATUS_LABEL.warn,
+      summary,
+      detail,
+    }
+  } else if (grossMarginTtm == null && q4.gross_margin_trend == null) {
+    marginItem = {
+      key: 'margin_cycle',
+      title: '毛利与周期位置',
+      status: 'na',
+      statusLabel: FORENSIC_STATUS_LABEL.na,
+      summary: '数据缺失 (N/A)',
+      detail: '缺少 TTM 毛利率与近 4 季趋势事实（不补零）',
+    }
+  } else {
+    const trendTxt = q4.gross_margin_trend ? q4.gross_margin_trend : '趋势 —'
+    marginItem = {
+      key: 'margin_cycle',
+      title: '毛利与周期位置',
+      status: 'pass',
+      statusLabel: FORENSIC_STATUS_LABEL.pass,
+      summary: `毛利率 ${fmtPct(grossMarginTtm, 1)} · ${trendTxt}`,
+      detail: `5Y 毛利分位 ${fmtPct(grossMargin5y, 0)} · 未触发强周期高峰低 PE 陷阱`,
+    }
+  }
+
+  // 3. Balance sheet leverage & SBC dilution
+  let balanceItem: ForensicCheckItem
+  const netDebt = isFiniteNum(row.net_debt) ? row.net_debt : null
+  const netCash = isFiniteNum(row.net_cash) ? row.net_cash : null
+  const ebitdaTtm = isFiniteNum(row.ebitda_ttm) ? row.ebitda_ttm : null
+  const runwayMonths = isFiniteNum(row.cash_runway_months) ? row.cash_runway_months : null
+  const sbcToMcap = isFiniteNum(row.sbc_to_mcap_pct) ? row.sbc_to_mcap_pct : null
+  const sbcToFcf = isFiniteNum(row.sbc_to_fcf_pct) ? row.sbc_to_fcf_pct : null
+
+  const hasBalanceFact =
+    netDebt != null || netCash != null || runwayMonths != null || sbcToMcap != null
+  if (!hasBalanceFact) {
+    balanceItem = {
+      key: 'balance_dilution',
+      title: '杠杆与稀释压力',
+      status: 'na',
+      statusLabel: FORENSIC_STATUS_LABEL.na,
+      summary: '数据缺失 (N/A)',
+      detail: '缺少净债务、现金跑道与 SBC 事实（不补零）',
+    }
+  } else {
+    const rawRatio = netDebt != null && ebitdaTtm != null && ebitdaTtm > 0 ? netDebt / ebitdaTtm : null
+    const netDebtToEbitda = isFiniteNum(rawRatio) ? rawRatio : null
+    const balanceIssues: string[] = []
+    if (runwayMonths != null && runwayMonths < 18) {
+      balanceIssues.push(`现金跑道偏短 (${cashRunwayHeadline(row)})`)
+    }
+    if (netDebtToEbitda != null && netDebtToEbitda > 3.0) {
+      balanceIssues.push(`净债/EBITDA 偏高 (${netDebtToEbitda.toFixed(1)}x)`)
+    } else if (netDebt != null && netDebt > 0 && ebitdaTtm != null && ebitdaTtm <= 0) {
+      balanceIssues.push('有净债务且 EBITDA 非正')
+    }
+    if (sbcToMcap != null && sbcToMcap >= 5.0) {
+      balanceIssues.push(`SBC/市值偏高 (${fmtPct(sbcToMcap, 2)})`)
+    }
+
+    const leverageTxt =
+      netCash != null && netCash > 0
+        ? `净现金 ${fmtBillions(netCash)}`
+        : netDebtToEbitda != null
+          ? `净债/EBITDA ${netDebtToEbitda.toFixed(1)}x`
+          : netDebt != null
+            ? `净债务 ${fmtBillions(netDebt)}`
+            : runwayMonths != null
+              ? `跑道 ${cashRunwayHeadline(row)}`
+              : '净债务 —'
+
+    if (balanceIssues.length > 0) {
+      const { summary, detail } = summarizeIssues(
+        balanceIssues,
+        `${leverageTxt} · SBC/市值 ${fmtPct(sbcToMcap, 2)}`,
+      )
+      balanceItem = {
+        key: 'balance_dilution',
+        title: '杠杆与稀释压力',
+        status: 'warn',
+        statusLabel: FORENSIC_STATUS_LABEL.warn,
+        summary,
+        detail,
+      }
+    } else {
+      balanceItem = {
+        key: 'balance_dilution',
+        title: '杠杆与稀释压力',
+        status: 'pass',
+        statusLabel: FORENSIC_STATUS_LABEL.pass,
+        summary: `${leverageTxt} · SBC ${fmtPct(sbcToMcap, 2)}`,
+        detail:
+          sbcToFcf != null
+            ? `SBC/FCF ${fmtPct(sbcToFcf, 1)} · 财务杠杆与稀释在常态区间`
+            : '财务杠杆与稀释在常态区间',
+      }
+    }
+  }
+
+  return [cashItem, marginItem, balanceItem]
+}

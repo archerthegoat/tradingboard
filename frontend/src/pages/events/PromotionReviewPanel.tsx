@@ -26,6 +26,7 @@ import {
   type EventCategory,
   type EventGroup,
   evaluatePublishReadiness,
+  isFailedArchiveEventGroup,
   normalizeEventCategory,
   parseEventDefinition,
   parseEventReport,
@@ -71,8 +72,11 @@ const BUCKET_META: Record<
 const BUCKET_ORDER: ReviewBucketKey[] = ['ready', 'waiting_oos', 'promotable', 'archive']
 
 function classifyReviewBucket(rec: EventRecordModel): ReviewBucketKey {
-  if (rec.promote_eligible) return 'ready'
   if (rec.promotable_trial_id != null || rec.status === 'published') return 'promotable'
+  if (rec.latest_trial?.verdict === 'fail_fdr' && rec.live_fdr_passed !== true) {
+    return 'archive'
+  }
+  if (rec.promote_eligible) return 'ready'
   if (
     rec.oos_snapshot != null &&
     rec.oos_snapshot.verdict === 'insufficient_oos' &&
@@ -153,6 +157,7 @@ export function PromotionReviewPanel({
 
   const [selectedKey, setSelectedKey] = useState<string | null>(initialKey ?? null)
   const [confirmPromote, setConfirmPromote] = useState(false)
+  const [showFailedArchive, setShowFailedArchive] = useState(false)
   const [familyDraftByEvent, setFamilyDraftByEvent] = useState<Record<number, string>>({})
 
   useEffect(() => {
@@ -164,8 +169,14 @@ export function PromotionReviewPanel({
       const match = prioritizedFlat.find((i) => i.group.key === selectedKey)
       if (match) return match
     }
+    if (!showFailedArchive) {
+      const firstVisible = prioritizedFlat.find(
+        (i) => i.bucket !== 'archive' || !isFailedArchiveEventGroup(i.group),
+      )
+      if (firstVisible) return firstVisible
+    }
     return prioritizedFlat[0] ?? null
-  }, [prioritizedFlat, selectedKey])
+  }, [prioritizedFlat, selectedKey, showFailedArchive])
 
   const selectedRecord = selectedItem?.record ?? null
   useEffect(() => {
@@ -230,6 +241,17 @@ export function PromotionReviewPanel({
         {BUCKET_ORDER.map((bucketKey) => {
           const items = groupedByBucket[bucketKey]
           const meta = BUCKET_META[bucketKey]
+          const isArchiveBucket = bucketKey === 'archive'
+          const failedCurrentCount = isArchiveBucket
+            ? items.filter((i) => isFailedArchiveEventGroup(i.group)).length
+            : 0
+          const visibleItems =
+            isArchiveBucket && !showFailedArchive
+              ? items.filter(
+                  (i) => !isFailedArchiveEventGroup(i.group) || i.group.key === selectedItem?.group.key,
+                )
+              : items
+          const hiddenArchiveCount = isArchiveBucket ? items.length - visibleItems.length : 0
           return (
             <div key={bucketKey} className="space-y-1">
               <div className="flex items-center justify-between px-1 text-[11px]">
@@ -238,13 +260,28 @@ export function PromotionReviewPanel({
                   {items.length}
                 </span>
               </div>
+              {isArchiveBucket && (hiddenArchiveCount > 0 || (showFailedArchive && failedCurrentCount > 0)) && (
+                <button
+                  type="button"
+                  aria-pressed={showFailedArchive}
+                  onClick={() => setShowFailedArchive((prev) => !prev)}
+                  className="flex w-full items-center justify-between gap-1 rounded border border-dashed border-neutral-300 bg-neutral-50/70 px-2 py-1 text-[10px] text-muted-foreground hover:bg-neutral-100 hover:text-foreground tabular-nums"
+                >
+                  <span>
+                    {showFailedArchive
+                      ? `已展开当前协议 fail_dev/fail_fdr (${failedCurrentCount})`
+                      : `已折叠 ${hiddenArchiveCount} 条 fail_dev/fail_fdr 归档`}
+                  </span>
+                  <span className="font-medium text-foreground">{showFailedArchive ? '收起' : '展开'}</span>
+                </button>
+              )}
               {items.length === 0 ? (
                 <p className="rounded border border-dashed px-2 py-1.5 text-[10px] text-muted-foreground">
                   {meta.emptyHint}
                 </p>
-              ) : (
+              ) : visibleItems.length === 0 ? null : (
                 <ul className="flex flex-col gap-1">
-                  {items.map(({ group, record }) => {
+                  {visibleItems.map(({ group, record }) => {
                     const isSelected = selectedRecord?.id === record.id
                     const targetSym = readTargetSymbol(record)
                     const catMeta = EVENT_CATEGORY_META[readCategory(record)]
@@ -275,7 +312,7 @@ export function PromotionReviewPanel({
                             <span className={cn('rounded border px-1 py-0 text-[9px]', catMeta.chip)}>
                               {catMeta.shortLabel}
                             </span>
-                            {record.promote_eligible ? (
+                            {bucketKey === 'ready' && record.promote_eligible ? (
                               <span className="rounded bg-sky-100 px-1.5 py-0 font-medium text-sky-950">
                                 可晋升检验
                               </span>
