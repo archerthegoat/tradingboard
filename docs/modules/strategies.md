@@ -119,7 +119,7 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果；`regime` 管组合
    - Dev 区间须满足 $\bar{e} \in [0.10, 0.95]$ 且 `round_trips >= 10`（`dip_buy` 另须投放段数 $K \ge 10$），否则判定 `insufficient_dev` / `exposure_out_of_band`（明确 v1 验证**择时型**策略，常年满仓纯轮动因 $\bar{e} > 0.95$ 暂不支持）。
 2. **双基准体系（暖启动 + 逐资产均值权重）**：
    - **Benchmark A（满仓买入持有全收益）**：单标的为该标的满仓；多资产为满仓静态 $\bar{w}_i / \bar{e}$ 日频再平衡组合（与 $B = \bar{e} A + (1-\bar{e})\text{cash}$ 成分一致），仅作背景展示及 `drawdown` 目标 OOS `>= 10%` 回调判定基准。
-   - **Benchmark B（真门槛 · 分窗逐资产暴露匹配静态组合）**：在**每一个被评估窗口内**（全 Dev、3 折 WF 各折、4 窗 LOCO、OOS 段）按策略自身该窗实现逐资产均值权重 $\bar{w}_i = \text{mean}_{t \in W}(w_{i,t})$（$\sum_i \bar{w}_i = \bar{e}$，在全部行置换零假设下严格不变）构造每日再平衡静态组合，采用 `[a-2..b]` 暖启动并仅计分 `[a..b]`（消除窗首建仓偏差），Stage B 同步计提漂移再平衡摩擦；多资产均匀 $\bar{e}/N$ 仅作诊断行 `selection_tilt_attribution`。OOS 段另附基于 Dev 计分窗 $\bar{w}_i^{\text{Dev}}$ 的敏感性诊断行（若校验 #2 变号则打标 `benchB_dev_wbar_sign_flip`）。
+   - **Benchmark B（真门槛 · 分窗逐资产暴露匹配静态组合）**：在**每一个被评估窗口内**（全 Dev、3 折 WF 各折、4 窗 LOCO、OOS 段）按策略自身该窗实现逐资产均值权重 $\bar{w}_i = \text{mean}_{t \in W}(w_{i,t})$（$\sum_i \bar{w}_i = \bar{e}$，在全部行置换零假设下严格不变）构造每日再平衡静态组合，采用 `[a-2..b]` 暖启动并仅计分 `[a..b]`（消除窗首建仓偏差），Stage B 同步计提漂移再平衡摩擦；多资产均匀 $\bar{e}/N$ 仅作诊断行 `selection_tilt_attribution`。OOS 段另附基于 Dev 计分窗 $\bar{w}_i^{\text{Dev}}$ 的敏感性诊断行（若校验 #2 变号则打标 `benchb_dev_wbar_sign_flip`）。
 3. **预注册主检验统计量（绑定 `objective_enum`，全部在 Stage A 上计算）**：
    - `risk_adjusted`：相对 Benchmark B 的 Newey–West / Bartlett HAC 主动夏普 `sr_hac`；
    - `drawdown`：Martin Ratio 改善 `MR(strat) - MR(B)`（沿用 `strategy_engine._martin_ratio`，若 `CAGR_B <= 0` 或 `Ulcer <= 1e-12` 则为 `None`），辅以 Stage B 约束 `ΔUlcer = U_B - U_strat > 0` 与 `CAGR_B - CAGR_strat <= 1.0 pp/yr`；

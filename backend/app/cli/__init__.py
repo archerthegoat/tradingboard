@@ -7,7 +7,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app import db
-from app.cli import contracts, dossier, events, momentum, schemas, snapshots, valuation, warm
+from app.cli import (
+    contracts,
+    dossier,
+    events,
+    momentum,
+    schemas,
+    snapshots,
+    strategies,
+    valuation,
+    warm,
+)
 from app.cli.envelope import envelope, to_json
 
 SNAPSHOTS = {
@@ -28,6 +38,13 @@ VALUATION_CALC = "纯函数无状态估值情景与击球区敏感性反算（�
 VALUATION_DOSSIER = "只读查询与试算已发布的估值研究档案（dossier/1，写入统一走 HTTP PUT）"
 EVENT_BACKTEST = (
     "声明式事件流历史回测（点时防前瞻、5/21/63日收益/胜率/回撤对照、硬门槛与失效条件，绝不写库）"
+)
+STRATEGY_BACKTEST = (
+    "声明式策略 Dev 描述性回测（严格只读、物理截断于 OOS 封存日之前，绝不写库、不泄露 OOS）"
+)
+STRATEGY_SIGNAL = (
+    "声明式策略目标暴露只读信号 target_exposure/1"
+    "（严格只读，data 与 HTTP /signal 规范 JSON 逐字节等价）"
 )
 LEGACY_CHECK = "严格只读（mode=ro）校验本地可选历史数据源覆盖率、日期范围与重叠一致性"
 WARM_CACHE = "通过本机回环 HTTP 串行预热全站 6 页与状态缓存（供定时刷新后调用）"
@@ -112,6 +129,23 @@ def _parser() -> argparse.ArgumentParser:
     sub_eb = commands.add_parser("event-backtest", help=EVENT_BACKTEST, description=EVENT_BACKTEST)
     _common(sub_eb)
     events.add_backtest_arguments(sub_eb)
+
+    strat = commands.add_parser(
+        "strategy",
+        help="声明式策略验证只读回测与目标暴露信号",
+        description="声明式策略验证只读回测与目标暴露信号",
+    )
+    strat_actions = strat.add_subparsers(dest="kind", required=True, metavar="<action>")
+    sub_strat_bt = strat_actions.add_parser(
+        "backtest", help=STRATEGY_BACKTEST, description=STRATEGY_BACKTEST
+    )
+    _common(sub_strat_bt)
+    strategies.add_backtest_arguments(sub_strat_bt)
+    sub_strat_sig = strat_actions.add_parser(
+        "signal", help=STRATEGY_SIGNAL, description=STRATEGY_SIGNAL
+    )
+    _common(sub_strat_sig)
+    strategies.add_signal_arguments(sub_strat_sig)
 
     leg = commands.add_parser(
         "legacy", help="本地历史数据源只读校验", description="本地历史数据源只读校验"
@@ -275,6 +309,20 @@ def _run(args: argparse.Namespace, now: datetime) -> tuple[str, int]:
                 raise CliError(f"参数无效：{exc}") from exc
             render = events.event_backtest_markdown
             cmd_name = "event-backtest"
+        elif args.command == "strategy" and args.kind == "backtest":
+            try:
+                as_of, data, warnings = strategies.run_strategy_backtest_cmd(conn, args, now)
+            except ValueError as exc:
+                raise CliError(f"参数无效：{exc}") from exc
+            render = strategies.strategy_backtest_markdown
+            cmd_name = "strategy backtest"
+        elif args.command == "strategy" and args.kind == "signal":
+            try:
+                as_of, data, warnings = strategies.run_strategy_signal_cmd(conn, args, now)
+            except ValueError as exc:
+                raise CliError(f"参数无效：{exc}") from exc
+            render = strategies.strategy_signal_markdown
+            cmd_name = "strategy signal"
         elif args.command == "momentum":
             as_of, data, warnings = _momentum(conn, args, now)
             render = momentum.momentum_markdown

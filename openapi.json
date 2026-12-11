@@ -1683,6 +1683,381 @@
         }
       }
     },
+    "/api/strategies": {
+      "get": {
+        "summary": "List Strategies Endpoint",
+        "operationId": "listStrategies",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Key"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "draft",
+                    "backtested",
+                    "promoted",
+                    "unpublished"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Strategy Endpoint",
+        "operationId": "createStrategy",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyRecordModel"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/strategies/trials": {
+      "get": {
+        "summary": "List Strategy Trials Endpoint",
+        "operationId": "listStrategyTrials",
+        "parameters": [
+          {
+            "name": "spec_hash",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spec Hash"
+            }
+          },
+          {
+            "name": "hypothesis_family",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hypothesis Family"
+            }
+          },
+          {
+            "name": "protocol_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Protocol Version"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyTrialsListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Run Strategy Trial Endpoint",
+        "operationId": "runStrategyTrial",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyTrialCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyTrialResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/strategies/{strategy_id}/promote": {
+      "post": {
+        "summary": "Promote Strategy Endpoint",
+        "operationId": "promoteStrategy",
+        "parameters": [
+          {
+            "name": "strategy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Strategy Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyRecordModel"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/strategies/{strategy_id}/unpublish": {
+      "post": {
+        "summary": "Unpublish Strategy Endpoint",
+        "operationId": "unpublishStrategy",
+        "parameters": [
+          {
+            "name": "strategy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Strategy Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyRecordModel"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/strategies/{strategy_id}/signal": {
+      "get": {
+        "summary": "Get Strategy Signal Endpoint",
+        "operationId": "getStrategySignal",
+        "parameters": [
+          {
+            "name": "strategy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Strategy Id"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetExposureSignalResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/screens/watchlist": {
       "get": {
         "summary": "Watchlist Screen",
@@ -2478,6 +2853,65 @@
         ],
         "title": "ChannelState"
       },
+      "CombineNodeInput": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "combine",
+            "title": "Type",
+            "default": "combine"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "and",
+              "or",
+              "not",
+              "k_of_n"
+            ],
+            "title": "Op"
+          },
+          "children": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/PrimitiveNodeInput"
+                },
+                {
+                  "$ref": "#/components/schemas/CombineNodeInput"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "type",
+                "mapping": {
+                  "combine": "#/components/schemas/CombineNodeInput",
+                  "primitive": "#/components/schemas/PrimitiveNodeInput"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Children"
+          },
+          "k": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "K"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "op",
+          "children"
+        ],
+        "title": "CombineNodeInput"
+      },
       "Conclusion": {
         "properties": {
           "key": {
@@ -2862,6 +3296,39 @@
           "history_opportunity"
         ],
         "title": "ConfluenceReportModel"
+      },
+      "CostAssumptionsModel": {
+        "properties": {
+          "commission_bps": {
+            "type": "number",
+            "title": "Commission Bps"
+          },
+          "spread_bps": {
+            "type": "number",
+            "title": "Spread Bps"
+          },
+          "slippage_bps": {
+            "type": "number",
+            "title": "Slippage Bps"
+          },
+          "cash_yield": {
+            "type": "string",
+            "enum": [
+              "US3M",
+              "none"
+            ],
+            "title": "Cash Yield"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "commission_bps",
+          "spread_bps",
+          "slippage_bps",
+          "cash_yield"
+        ],
+        "title": "CostAssumptionsModel"
       },
       "CotRow": {
         "properties": {
@@ -4071,6 +4538,25 @@
         ],
         "title": "EarningsCoverage"
       },
+      "EnumItemModel": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "label"
+        ],
+        "title": "EnumItemModel"
+      },
       "Environment": {
         "properties": {
           "conclusion": {
@@ -4896,6 +5382,35 @@
           "split"
         ],
         "title": "EventEpisodeRecord"
+      },
+      "EventExitRefInput": {
+        "properties": {
+          "event_key": {
+            "type": "string",
+            "title": "Event Key"
+          },
+          "event_version": {
+            "type": "string",
+            "title": "Event Version"
+          },
+          "event_spec_hash": {
+            "type": "string",
+            "title": "Event Spec Hash"
+          },
+          "events_version": {
+            "type": "string",
+            "title": "Events Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_key",
+          "event_version",
+          "event_spec_hash",
+          "events_version"
+        ],
+        "title": "EventExitRefInput"
       },
       "EventOosSnapshotModel": {
         "properties": {
@@ -6208,6 +6723,64 @@
         ],
         "title": "EvidenceItemModel"
       },
+      "ExecutionSpecInput": {
+        "properties": {
+          "fill_convention": {
+            "type": "string",
+            "enum": [
+              "next_open",
+              "next_close"
+            ],
+            "title": "Fill Convention",
+            "default": "next_open"
+          },
+          "cash_yield": {
+            "type": "string",
+            "enum": [
+              "US3M",
+              "none"
+            ],
+            "title": "Cash Yield",
+            "default": "US3M"
+          },
+          "commission_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commission Bps"
+          },
+          "spread_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread Bps"
+          },
+          "slippage_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slippage Bps"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ExecutionSpecInput"
+      },
       "FinancialQualitySummaryModel": {
         "properties": {
           "quarters": {
@@ -6978,6 +7551,46 @@
           "large_net"
         ],
         "title": "HoldingRow"
+      },
+      "HysteresisSpecInput": {
+        "properties": {
+          "persist_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persist Days"
+          },
+          "min_hold_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Hold Days"
+          },
+          "cooldown_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cooldown Days"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "HysteresisSpecInput"
       },
       "IndexSnapshotModel": {
         "properties": {
@@ -10267,6 +10880,251 @@
         ],
         "title": "PriceBandItemModel"
       },
+      "PrimitiveNodeInput": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "primitive",
+            "title": "Type",
+            "default": "primitive"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "close_above_sma",
+              "ema_cross",
+              "tsmom",
+              "donchian_breakout",
+              "realized_vol",
+              "atr",
+              "drawdown_from_high",
+              "rel_strength",
+              "event_ref"
+            ],
+            "title": "Kind"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window"
+          },
+          "fast": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fast"
+          },
+          "slow": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slow"
+          },
+          "lookback": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lookback"
+          },
+          "skip_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip Days"
+          },
+          "entry_n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry N"
+          },
+          "exit_n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit N"
+          },
+          "op": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "gt",
+                  "ge",
+                  "lt",
+                  "le"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Op"
+          },
+          "threshold_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Pct"
+          },
+          "pct_lookback": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Lookback"
+          },
+          "pct_threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Threshold"
+          },
+          "benchmark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark"
+          },
+          "event_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Key"
+          },
+          "event_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Version"
+          },
+          "event_spec_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Spec Hash"
+          },
+          "events_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events Version"
+          },
+          "hold_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Days"
+          },
+          "exit_event_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventExitRefInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "PrimitiveNodeInput"
+      },
       "PublishedRadarEventItem": {
         "properties": {
           "event_id": {
@@ -10946,6 +11804,61 @@
         ],
         "title": "RadarHorizonImpact"
       },
+      "ReferenceStopModel": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "atr_trail",
+            "title": "Type"
+          },
+          "level_raw": {
+            "type": "number",
+            "title": "Level Raw"
+          },
+          "hwm_raw": {
+            "type": "number",
+            "title": "Hwm Raw"
+          },
+          "trigger_basis": {
+            "type": "string",
+            "const": "close",
+            "title": "Trigger Basis"
+          },
+          "price_basis_enum": {
+            "$ref": "#/components/schemas/EnumItemModel"
+          },
+          "valid_for_session": {
+            "type": "string",
+            "title": "Valid For Session"
+          },
+          "atr_value": {
+            "type": "number",
+            "title": "Atr Value"
+          },
+          "atr_window": {
+            "type": "integer",
+            "title": "Atr Window"
+          },
+          "k_atr": {
+            "type": "number",
+            "title": "K Atr"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "level_raw",
+          "hwm_raw",
+          "trigger_basis",
+          "price_basis_enum",
+          "valid_for_session",
+          "atr_value",
+          "atr_window",
+          "k_atr"
+        ],
+        "title": "ReferenceStopModel"
+      },
       "RefreshItem": {
         "properties": {
           "symbol": {
@@ -11002,6 +11915,85 @@
           "results"
         ],
         "title": "RefreshResponse"
+      },
+      "RegimeSpecInput": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "signal",
+              "vote_ladder"
+            ],
+            "title": "Mode",
+            "default": "signal"
+          },
+          "signal": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PrimitiveNodeInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CombineNodeInput"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "type",
+                  "mapping": {
+                    "combine": "#/components/schemas/CombineNodeInput",
+                    "primitive": "#/components/schemas/PrimitiveNodeInput"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal"
+          },
+          "votes": {
+            "anyOf": [
+              {
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PrimitiveNodeInput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CombineNodeInput"
+                    }
+                  ],
+                  "discriminator": {
+                    "propertyName": "type",
+                    "mapping": {
+                      "combine": "#/components/schemas/CombineNodeInput",
+                      "primitive": "#/components/schemas/PrimitiveNodeInput"
+                    }
+                  }
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Votes"
+          },
+          "exposure_ladder": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Exposure Ladder"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "exposure_ladder"
+        ],
+        "title": "RegimeSpecInput"
       },
       "ReverseDcfCellModel": {
         "properties": {
@@ -12498,6 +13490,71 @@
         ],
         "title": "SectorsScreen"
       },
+      "SelectionSpecInput": {
+        "properties": {
+          "filter_signal": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PrimitiveNodeInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CombineNodeInput"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "type",
+                  "mapping": {
+                    "combine": "#/components/schemas/CombineNodeInput",
+                    "primitive": "#/components/schemas/PrimitiveNodeInput"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Signal"
+          },
+          "rank_by_rel_strength_benchmark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank By Rel Strength Benchmark"
+          },
+          "rank_window": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Window"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top K"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SelectionSpecInput"
+      },
       "SensitivityRowModel": {
         "properties": {
           "row_label": {
@@ -12588,6 +13645,93 @@
           "conflict_notes"
         ],
         "title": "ShareBasisReportModel"
+      },
+      "SizingSpecInput": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "single_asset",
+              "equal_weight",
+              "inv_vol",
+              "vol_target",
+              "atr_risk"
+            ],
+            "title": "Mode"
+          },
+          "max_single_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Single Weight"
+          },
+          "vol_window": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol Window"
+          },
+          "target_vol_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Vol Pct"
+          },
+          "atr_window": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr Window"
+          },
+          "k_atr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "K Atr"
+          },
+          "risk_budget_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Budget Pct"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "SizingSpecInput"
       },
       "SplitBasisEventModel": {
         "properties": {
@@ -12734,6 +13878,62 @@
         ],
         "title": "StatusStaleResponse"
       },
+      "StopsSpecInput": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "none",
+              "atr_trail",
+              "fixed_dd_stop"
+            ],
+            "title": "Mode",
+            "default": "none"
+          },
+          "atr_window": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr Window"
+          },
+          "k_atr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "K Atr"
+          },
+          "dd_threshold_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dd Threshold Pct"
+          },
+          "reentry_policy": {
+            "type": "string",
+            "const": "signal_on_after_cooldown",
+            "title": "Reentry Policy",
+            "default": "signal_on_after_cooldown"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StopsSpecInput"
+      },
       "StoredDossierMeta": {
         "properties": {
           "schema_version": {
@@ -12876,6 +14076,948 @@
           "dossier_version"
         ],
         "title": "StoredDossierMeta"
+      },
+      "StrategyCreateRequest": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/StrategySpecInput"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "spec"
+        ],
+        "title": "StrategyCreateRequest"
+      },
+      "StrategyFamilyFdrSummaryModel": {
+        "properties": {
+          "hypothesis_family": {
+            "type": "string",
+            "title": "Hypothesis Family"
+          },
+          "n_specs": {
+            "type": "integer",
+            "title": "N Specs"
+          },
+          "simes_p": {
+            "type": "number",
+            "title": "Simes P"
+          },
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "bh_threshold": {
+            "type": "number",
+            "title": "Bh Threshold"
+          },
+          "q_value": {
+            "type": "number",
+            "title": "Q Value"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          },
+          "oos_peek_count": {
+            "type": "integer",
+            "title": "Oos Peek Count"
+          },
+          "oos_contaminated": {
+            "type": "boolean",
+            "title": "Oos Contaminated"
+          },
+          "promoted_spec_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promoted Spec Hash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hypothesis_family",
+          "n_specs",
+          "simes_p",
+          "rank",
+          "bh_threshold",
+          "q_value",
+          "passed",
+          "oos_peek_count",
+          "oos_contaminated"
+        ],
+        "title": "StrategyFamilyFdrSummaryModel"
+      },
+      "StrategyListResponse": {
+        "properties": {
+          "engine_version": {
+            "type": "string",
+            "title": "Engine Version"
+          },
+          "protocol_version": {
+            "type": "string",
+            "title": "Protocol Version"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start"
+          },
+          "chain_valid": {
+            "type": "boolean",
+            "title": "Chain Valid"
+          },
+          "chain_errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Chain Errors"
+          },
+          "fdr_m_families": {
+            "type": "integer",
+            "title": "Fdr M Families"
+          },
+          "fdr_passing_families": {
+            "type": "integer",
+            "title": "Fdr Passing Families"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyRecordModel"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine_version",
+          "protocol_version",
+          "oos_start",
+          "chain_valid",
+          "chain_errors",
+          "fdr_m_families",
+          "fdr_passing_families",
+          "items"
+        ],
+        "title": "StrategyListResponse"
+      },
+      "StrategyRecordModel": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "spec_hash": {
+            "type": "string",
+            "title": "Spec Hash"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "backtested",
+              "promoted",
+              "unpublished"
+            ],
+            "title": "Status"
+          },
+          "definition": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Definition"
+          },
+          "objective_enum": {
+            "type": "string",
+            "enum": [
+              "risk_adjusted",
+              "drawdown",
+              "dip_buy"
+            ],
+            "title": "Objective Enum"
+          },
+          "return_basis": {
+            "type": "string",
+            "enum": [
+              "total_return",
+              "price_return_only"
+            ],
+            "title": "Return Basis"
+          },
+          "data_tier": {
+            "type": "string",
+            "enum": [
+              "tradeable_etf",
+              "untradeable_index",
+              "synthetic_tr"
+            ],
+            "title": "Data Tier"
+          },
+          "survivorship_unverified": {
+            "type": "boolean",
+            "title": "Survivorship Unverified"
+          },
+          "hypothesis_family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypothesis Family"
+          },
+          "promotable_trial_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promotable Trial Id"
+          },
+          "latest_trial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrategyTrialModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_report": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Report"
+          },
+          "live_fdr_passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Fdr Passed"
+          },
+          "live_fdr_q": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Fdr Q"
+          },
+          "lineage_peeks_used": {
+            "type": "integer",
+            "title": "Lineage Peeks Used",
+            "default": 0
+          },
+          "oos_peeks_remaining": {
+            "type": "integer",
+            "title": "Oos Peeks Remaining",
+            "default": 3
+          },
+          "promote_eligible": {
+            "type": "boolean",
+            "title": "Promote Eligible",
+            "default": false
+          },
+          "promote_block_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promote Block Code"
+          },
+          "promote_block_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promote Block Reason"
+          },
+          "promote_recheck_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promote Recheck After"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "key",
+          "version",
+          "spec_hash",
+          "status",
+          "definition",
+          "objective_enum",
+          "return_basis",
+          "data_tier",
+          "survivorship_unverified",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "StrategyRecordModel"
+      },
+      "StrategySpecInput": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "strategy/1",
+            "title": "Schema Version",
+            "default": "strategy/1"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "default": ""
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "event_composition",
+              "trend_following",
+              "volatility_managed",
+              "cross_sectional",
+              "dip_buy",
+              "custom"
+            ],
+            "title": "Category",
+            "default": "custom"
+          },
+          "objective_enum": {
+            "type": "string",
+            "enum": [
+              "risk_adjusted",
+              "drawdown",
+              "dip_buy"
+            ],
+            "title": "Objective Enum"
+          },
+          "return_basis": {
+            "type": "string",
+            "enum": [
+              "total_return",
+              "price_return_only"
+            ],
+            "title": "Return Basis"
+          },
+          "universe": {
+            "$ref": "#/components/schemas/UniverseSpecInput"
+          },
+          "regime": {
+            "$ref": "#/components/schemas/RegimeSpecInput"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelectionSpecInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hysteresis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HysteresisSpecInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/SizingSpecInput"
+          },
+          "stops": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StopsSpecInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExecutionSpecInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "objective_enum",
+          "return_basis",
+          "universe",
+          "regime",
+          "sizing"
+        ],
+        "title": "StrategySpecInput"
+      },
+      "StrategyTrialCreateRequest": {
+        "properties": {
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrategySpecInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "explore",
+              "promote_check"
+            ],
+            "title": "Mode",
+            "default": "explore"
+          },
+          "actor": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "title": "Actor",
+            "default": "human"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          }
+        },
+        "type": "object",
+        "title": "StrategyTrialCreateRequest",
+        "description": "Server-computed trial request. Any client-supplied stats/p_value/verdict are ignored."
+      },
+      "StrategyTrialModel": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "engine_version": {
+            "type": "string",
+            "title": "Engine Version"
+          },
+          "protocol_version": {
+            "type": "string",
+            "title": "Protocol Version"
+          },
+          "spec_hash": {
+            "type": "string",
+            "title": "Spec Hash"
+          },
+          "hypothesis_family": {
+            "type": "string",
+            "title": "Hypothesis Family"
+          },
+          "objective_enum": {
+            "type": "string",
+            "enum": [
+              "risk_adjusted",
+              "drawdown",
+              "dip_buy"
+            ],
+            "title": "Objective Enum"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "explore",
+              "promote_check"
+            ],
+            "title": "Mode"
+          },
+          "actor": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "title": "Actor"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "data_fingerprint": {
+            "type": "string",
+            "title": "Data Fingerprint"
+          },
+          "data_tier": {
+            "type": "string",
+            "enum": [
+              "tradeable_etf",
+              "untradeable_index",
+              "synthetic_tr"
+            ],
+            "title": "Data Tier"
+          },
+          "survivorship_unverified": {
+            "type": "boolean",
+            "title": "Survivorship Unverified"
+          },
+          "dev_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Start"
+          },
+          "dev_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev End"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start"
+          },
+          "oos_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oos End"
+          },
+          "n_sessions_dev": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Sessions Dev"
+          },
+          "n_sessions_oos": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Sessions Oos"
+          },
+          "stat_obs": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stat Obs"
+          },
+          "p_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P Value"
+          },
+          "n_perm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Perm"
+          },
+          "perm_seed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Perm Seed"
+          },
+          "is_first_for_hash": {
+            "type": "boolean",
+            "title": "Is First For Hash"
+          },
+          "fdr_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fdr M"
+          },
+          "fdr_threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fdr Threshold"
+          },
+          "fdr_pass": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fdr Pass"
+          },
+          "dev_pass": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Pass"
+          },
+          "oos_pass": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oos Pass"
+          },
+          "oos_peek_count": {
+            "type": "integer",
+            "title": "Oos Peek Count"
+          },
+          "verdict": {
+            "type": "string",
+            "title": "Verdict"
+          },
+          "evidence_grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Grade"
+          },
+          "lineage": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Lineage"
+          },
+          "python_version": {
+            "type": "string",
+            "title": "Python Version"
+          },
+          "report": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Report"
+          },
+          "prev_row_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Row Hash"
+          },
+          "row_hash": {
+            "type": "string",
+            "title": "Row Hash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "engine_version",
+          "protocol_version",
+          "spec_hash",
+          "hypothesis_family",
+          "objective_enum",
+          "mode",
+          "actor",
+          "data_fingerprint",
+          "data_tier",
+          "survivorship_unverified",
+          "oos_start",
+          "is_first_for_hash",
+          "oos_peek_count",
+          "verdict",
+          "lineage",
+          "python_version",
+          "report",
+          "row_hash"
+        ],
+        "title": "StrategyTrialModel"
+      },
+      "StrategyTrialResponse": {
+        "properties": {
+          "trial": {
+            "$ref": "#/components/schemas/StrategyTrialModel"
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrategyRecordModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fdr_m_families": {
+            "type": "integer",
+            "title": "Fdr M Families"
+          },
+          "fdr_passing_families": {
+            "type": "integer",
+            "title": "Fdr Passing Families"
+          },
+          "current_family_fdr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrategyFamilyFdrSummaryModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "trial",
+          "fdr_m_families",
+          "fdr_passing_families"
+        ],
+        "title": "StrategyTrialResponse"
+      },
+      "StrategyTrialsListResponse": {
+        "properties": {
+          "engine_version": {
+            "type": "string",
+            "title": "Engine Version"
+          },
+          "protocol_version": {
+            "type": "string",
+            "title": "Protocol Version"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start"
+          },
+          "chain_valid": {
+            "type": "boolean",
+            "title": "Chain Valid"
+          },
+          "chain_errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Chain Errors"
+          },
+          "fdr_m_families": {
+            "type": "integer",
+            "title": "Fdr M Families"
+          },
+          "fdr_passing_families": {
+            "type": "integer",
+            "title": "Fdr Passing Families"
+          },
+          "families": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyFamilyFdrSummaryModel"
+            },
+            "type": "array",
+            "title": "Families"
+          },
+          "trials": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyTrialModel"
+            },
+            "type": "array",
+            "title": "Trials"
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine_version",
+          "protocol_version",
+          "oos_start",
+          "chain_valid",
+          "chain_errors",
+          "fdr_m_families",
+          "fdr_passing_families",
+          "families",
+          "trials"
+        ],
+        "title": "StrategyTrialsListResponse"
       },
       "StructureRatioModel": {
         "properties": {
@@ -13376,6 +15518,306 @@
         ],
         "title": "SymbolRefreshResponse"
       },
+      "TargetExposureLegModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "weight": {
+            "type": "number",
+            "title": "Weight"
+          },
+          "prev_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Weight"
+          },
+          "state": {
+            "$ref": "#/components/schemas/EnumItemModel"
+          },
+          "reason_codes": {
+            "items": {
+              "$ref": "#/components/schemas/EnumItemModel"
+            },
+            "type": "array",
+            "title": "Reason Codes"
+          },
+          "reference_stop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReferenceStopModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol",
+          "weight",
+          "prev_weight",
+          "state",
+          "reason_codes",
+          "reference_stop"
+        ],
+        "title": "TargetExposureLegModel"
+      },
+      "TargetExposureSignalResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "target_exposure/1",
+            "title": "Schema Version"
+          },
+          "producer": {
+            "type": "string",
+            "const": "tradingboard",
+            "title": "Producer"
+          },
+          "engine_version": {
+            "type": "string",
+            "title": "Engine Version"
+          },
+          "protocol_version": {
+            "type": "string",
+            "title": "Protocol Version"
+          },
+          "stability": {
+            "type": "string",
+            "enum": [
+              "experimental",
+              "stable"
+            ],
+            "title": "Stability"
+          },
+          "strategy_id": {
+            "type": "string",
+            "title": "Strategy Id"
+          },
+          "strategy_spec_hash": {
+            "type": "string",
+            "title": "Strategy Spec Hash"
+          },
+          "data_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Hash"
+          },
+          "return_basis": {
+            "type": "string",
+            "enum": [
+              "total_return",
+              "price_return_only"
+            ],
+            "title": "Return Basis"
+          },
+          "return_basis_enum": {
+            "$ref": "#/components/schemas/EnumItemModel"
+          },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "signal_for_session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal For Session"
+          },
+          "signal_basis": {
+            "type": "string",
+            "const": "close",
+            "title": "Signal Basis"
+          },
+          "fill_convention": {
+            "type": "string",
+            "enum": [
+              "next_open",
+              "next_close"
+            ],
+            "title": "Fill Convention"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete"
+          },
+          "actionable": {
+            "type": "boolean",
+            "title": "Actionable"
+          },
+          "missing_reasons": {
+            "items": {
+              "$ref": "#/components/schemas/EnumItemModel"
+            },
+            "type": "array",
+            "title": "Missing Reasons"
+          },
+          "sleeve_exposure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sleeve Exposure"
+          },
+          "prev_sleeve_exposure": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Sleeve Exposure"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/TargetExposureLegModel"
+            },
+            "type": "array",
+            "title": "Legs"
+          },
+          "trial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TargetExposureTrialModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost_assumptions": {
+            "$ref": "#/components/schemas/CostAssumptionsModel"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "schema_version",
+          "producer",
+          "engine_version",
+          "protocol_version",
+          "stability",
+          "strategy_id",
+          "strategy_spec_hash",
+          "data_hash",
+          "return_basis",
+          "return_basis_enum",
+          "data_as_of",
+          "signal_for_session",
+          "signal_basis",
+          "fill_convention",
+          "stale",
+          "complete",
+          "actionable",
+          "missing_reasons",
+          "sleeve_exposure",
+          "prev_sleeve_exposure",
+          "legs",
+          "trial",
+          "cost_assumptions"
+        ],
+        "title": "TargetExposureSignalResponse",
+        "description": "Exact bare `target_exposure/1` contract response (`docs/modules/strategies.md` §5.2)."
+      },
+      "TargetExposureTrialModel": {
+        "properties": {
+          "trial_id": {
+            "type": "integer",
+            "title": "Trial Id"
+          },
+          "ledger_head_hash": {
+            "type": "string",
+            "title": "Ledger Head Hash"
+          },
+          "verdict_enum": {
+            "$ref": "#/components/schemas/EnumItemModel"
+          },
+          "oos_status_enum": {
+            "$ref": "#/components/schemas/EnumItemModel"
+          },
+          "evidence_grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Grade"
+          },
+          "peeks_used": {
+            "type": "integer",
+            "title": "Peeks Used"
+          },
+          "promoted": {
+            "type": "boolean",
+            "title": "Promoted"
+          },
+          "promoted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promoted At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "trial_id",
+          "ledger_head_hash",
+          "verdict_enum",
+          "oos_status_enum",
+          "evidence_grade",
+          "peeks_used",
+          "promoted",
+          "promoted_at"
+        ],
+        "title": "TargetExposureTrialModel"
+      },
       "TermRatioModel": {
         "properties": {
           "key": {
@@ -13707,6 +16149,23 @@
           "drawdown"
         ],
         "title": "TrendRow"
+      },
+      "UniverseSpecInput": {
+        "properties": {
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbols"
+        ],
+        "title": "UniverseSpecInput"
       },
       "UpdateRequest": {
         "properties": {

@@ -85,6 +85,8 @@ tb schema <command> --format md
 | `schema` | `tb.schema/1` | `stable` | `schema`, `schema list` | `tb.schema.v1.schema.json` |
 | `momentum scan` | `tb.momentum.scan/1` | `experimental` | `momentum`, `momentum scan` | — (self-validated via `tb schema momentum`) |
 | `event-backtest` | `tb.event_backtest/1` | `experimental` | `event-backtest`, `events` | — (self-validated via `tb schema event-backtest`) |
+| `strategy backtest` | `tb.strategy.backtest/1` | `experimental` | `strategy backtest`, `strategy-backtest` | — (self-validated via `tb schema strategy backtest`) |
+| `strategy signal` | `tb.strategy.signal/1` | `experimental` | `strategy signal`, `strategy-signal` | — (self-validated via `tb schema strategy signal`; `data` matches bare HTTP `target_exposure/1` byte-for-byte) |
 
 > Every command also resolves by its exact `schema_version` ID (e.g. `tb schema tb.market/1`).
 
@@ -158,10 +160,26 @@ for redesign while objective channel & reading facts remain stable:
 | `event_gate_direction` | `better`, `worse` | `event-backtest` (`report.gate.direction_enum`) |
 | `event_gate_status` | `passed`, `failed` | `event-backtest` (`report.gate.status_enum`) |
 | `contract_stability` | `stable`, `experimental` | `schema` (`commands[].stability_enum`) |
+| `strategy_return_basis` | `total_return`, `price_return_only` | `strategy backtest` / `strategy signal` (`return_basis_enum`) |
+| `strategy_price_basis` | `split_adj_div_unadj` | `strategy signal` (`legs[].reference_stop.price_basis_enum`) |
+| `strategy_leg_state` | `active_full`, `active_reduced`, `flat_signal_off`, `flat_filtered_out`, `flat_stopped_atr`, `flat_stopped_dd` | `strategy signal` (`legs[].state`) |
+| `strategy_reason_code` | `regime_signal_on`, `regime_signal_off`, `regime_ladder_step`, `hysteresis_persist_hold`, `hysteresis_min_hold`, `selection_passed`, `selection_filtered`, `selection_top_k_excluded`, `sizing_clipped`, `atr_trail_stopped`, `atr_trail_cooldown`, `fixed_dd_stopped`, `fixed_dd_cooldown`, `event_ref_active` | `strategy signal` (`legs[].reason_codes[]`) |
+| `strategy_missing_reason` | `missing_symbol_bars`, `missing_benchmark_bars`, `non_aligned_symbol_dates`, `insufficient_warmup`, `missing_dividend_coverage`, `unmatched_dividend_ex_date`, `missing_real_open`, `atr_requires_real_range`, `missing_us3m_fixing`, `missing_event_timeline`, `missing_event_metadata`, `collinear_event_in_vote`, `missing_signal_value`, `no_overlapping_sessions`, `invalid_bar_data`, `accounting_error` | `strategy signal` (`missing_reasons[]`) |
+| `strategy_verdict` | `descriptive`, `pass_dev`, `fail_dev`, `fail_fdr`, `insufficient_oos`, `fail_oos`, `promotable`, `error` | `strategy backtest` (`verdict_enum`), `strategy signal` (`trial.verdict_enum`) |
+| `strategy_oos_status` | `oos_pass`, `oos_fail`, `insufficient_oos`, `not_evaluated` | `strategy signal` (`trial.oos_status_enum`) |
+| `strategy_objective` | `risk_adjusted`, `drawdown`, `dip_buy` | `strategy backtest` (`objective_detail_enum`) |
+| `strategy_data_tier` | `tradeable_etf`, `untradeable_index`, `synthetic_tr` | `strategy backtest` (`data_tier_enum`) |
 
 ---
 
 ## 4. Changelog
+
+### `tb.strategy.{backtest,signal}/1` & `target_exposure/1` (Additive Experimental Release · `v3.3-p3`)
+
+- **Added two strictly read-only experimental CLI commands** (`PRAGMA query_only = ON`, never write to SQLite):
+  - `tb strategy backtest --spec <file.json> [--as-of YYYY-MM-DD]` (`tb.strategy.backtest/1`, `stability: "experimental"`): physically Dev-truncated strictly before `2022-12-01 - embargo`, running descriptive Stage A/B Reality Gap, Benchmark B, HAC Sharpe, Politis–Romano CI, 3-fold Purged WF, 4-window LOCO, and 6-window Crisis Anatomy with zero OOS leakage.
+  - `tb strategy signal --spec <id|hash|key|file> [--as-of YYYY-MM-DD]` (`tb.strategy.signal/1`, `stability: "experimental"`): wraps the exact `target_exposure/1` payload built by the single shared service builder (`screens/strategies.py:build_target_exposure_signal`), guaranteeing `canonical_json(cli.data) == canonical_json(http_body)` byte-for-byte against bare HTTP `GET /api/strategies/{id}/signal`. Emits fail-closed `complete=false, sleeve_exposure=null, legs=[], actionable=false` with exit code `0` on missing market/dividend/event data (non-zero only on invalid spec/DB/arguments).
+- **Added 9 closed strategy `{code, label}` enum registries** (`strategy_return_basis`, `strategy_price_basis`, `strategy_leg_state`, `strategy_reason_code`, `strategy_missing_reason`, `strategy_verdict`, `strategy_oos_status`, `strategy_objective`, `strategy_data_tier`) and updated `tb.schema/1` catalog payload (`tb.schema.v1.schema.json` unchanged).
 
 ### `tb.valuation.{facts,dossier.*}/1` (Additive Update · `v3.2-b2`)
 

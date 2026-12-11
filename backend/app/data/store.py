@@ -3099,6 +3099,287 @@ def list_strategy_trials(
     )
 
 
+def list_strategy_fdr_registered_trials(
+    conn: sqlite3.Connection,
+    *,
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+) -> list[sqlite3.Row]:
+    """Return `is_first_for_hash = 1` strategy trials with finite `p_value` for live FDR."""
+    return list(
+        conn.execute(
+            "SELECT id, spec_hash, hypothesis_family, p_value, is_first_for_hash "
+            "FROM strategy_trials "
+            "WHERE protocol_version = ? AND is_first_for_hash = 1 AND p_value IS NOT NULL "
+            "ORDER BY id ASC",
+            (protocol_version,),
+        )
+    )
+
+
+def has_first_strategy_trial_for_hash(
+    conn: sqlite3.Connection,
+    spec_hash: str,
+    *,
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM strategy_trials "
+        "WHERE protocol_version = ? AND spec_hash = ? AND is_first_for_hash = 1 LIMIT 1",
+        (protocol_version, spec_hash),
+    ).fetchone()
+    return row is not None
+
+
+def get_strategy_family_oos_peek_count(
+    conn: sqlite3.Connection,
+    hypothesis_family: str,
+) -> int:
+    row = conn.execute(
+        "SELECT COUNT(*) FROM strategy_trials "
+        "WHERE hypothesis_family = ? AND mode = 'promote_check' "
+        "AND dev_pass = 1 AND fdr_pass = 1",
+        (hypothesis_family,),
+    ).fetchone()
+    return int(row[0]) if row is not None else 0
+
+
+def count_strategy_lineage_peeks_for_event_family(
+    conn: sqlite3.Connection,
+    event_hypothesis_family: str,
+) -> int:
+    """Count OOS peeks consumed by `strategy_trials` referencing `event_hypothesis_family`.
+
+    Closes the cross-table bidirectional OOS budget (`<= 3` peeks shared between upstream event
+    families and downstream strategies referencing them) without mutating `event_trials`.
+    """
+    fam = event_hypothesis_family.strip()
+    if not fam:
+        return 0
+    else:
+        pass
+    try:
+        rows = list(
+            conn.execute(
+                "SELECT lineage_json FROM strategy_trials "
+                "WHERE mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1"
+            )
+        )
+    except sqlite3.OperationalError:
+        return 0
+    count = 0
+    for r in rows:
+        raw = r["lineage_json"]
+        if not isinstance(raw, str):
+            continue
+        else:
+            pass
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        else:
+            pass
+        ev_fams = obj.get("event_families")
+        if not isinstance(ev_fams, list):
+            continue
+        else:
+            pass
+        if any(
+            isinstance(item, dict) and str(item.get("hypothesis_family", "")) == fam
+            for item in ev_fams
+        ):
+            count += 1
+        else:
+            pass
+    return count
+
+
+def get_promoted_strategy_spec_in_family(
+    conn: sqlite3.Connection,
+    hypothesis_family: str,
+    *,
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+) -> str | None:
+    row = conn.execute(
+        "SELECT spec_hash FROM strategy_trials "
+        "WHERE hypothesis_family = ? AND protocol_version = ? AND verdict = 'promotable' "
+        "ORDER BY id DESC LIMIT 1",
+        (hypothesis_family, protocol_version),
+    ).fetchone()
+    return str(row["spec_hash"]) if row is not None else None
+
+
+def find_promotable_strategy_trial(
+    conn: sqlite3.Connection,
+    *,
+    spec_hash: str,
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM strategy_trials "
+        "WHERE spec_hash = ? AND protocol_version = ? AND oos_start = ? "
+        "AND verdict = 'promotable' AND mode = 'promote_check' "
+        "AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
+        "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
+        "AND evidence_grade = 'dev_significant_oos_consistent' "
+        "ORDER BY id DESC LIMIT 1",
+        (spec_hash, protocol_version, verify_core.FINAL_OOS_START),
+    ).fetchone()
+
+
+def get_latest_strategy_trial_for_hash(
+    conn: sqlite3.Connection,
+    spec_hash: str,
+    *,
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM strategy_trials "
+        "WHERE spec_hash = ? AND protocol_version = ? ORDER BY id DESC LIMIT 1",
+        (spec_hash, protocol_version),
+    ).fetchone()
+
+
+def get_strategy_ledger_head_hash(conn: sqlite3.Connection) -> str | None:
+    row = conn.execute("SELECT row_hash FROM strategy_trials ORDER BY id DESC LIMIT 1").fetchone()
+    return str(row["row_hash"]) if row is not None else None
+
+
+def get_strategy_by_spec_hash(conn: sqlite3.Connection, spec_hash: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM strategies WHERE spec_hash = ? "
+        "ORDER BY CASE WHEN status = 'promoted' THEN 0 ELSE 1 END, version DESC, id DESC LIMIT 1",
+        (spec_hash,),
+    ).fetchone()
+
+
+def get_promoted_strategy_by_key(conn: sqlite3.Connection, key: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM strategies WHERE key = ? AND status = 'promoted' "
+        "ORDER BY version DESC, id DESC LIMIT 1",
+        (key.strip(),),
+    ).fetchone()
+
+
+def unpublish_promoted_strategies_for_key(
+    conn: sqlite3.Connection,
+    key: str,
+    updated_at: str,
+    *,
+    exclude_id: int | None = None,
+) -> int:
+    """Demote any currently promoted version of `key` to `unpublished` inside caller transaction."""
+    cleaned_key = key.strip()
+    if exclude_id is not None:
+        cur = conn.execute(
+            "UPDATE strategies SET status = 'unpublished', updated_at = ? "
+            "WHERE key = ? AND status = 'promoted' AND id != ?",
+            (updated_at, cleaned_key, exclude_id),
+        )
+    else:
+        cur = conn.execute(
+            "UPDATE strategies SET status = 'unpublished', updated_at = ? "
+            "WHERE key = ? AND status = 'promoted'",
+            (updated_at, cleaned_key),
+        )
+    return int(cur.rowcount or 0)
+
+
+def get_strategy_family_empirical_sr_stats(
+    conn: sqlite3.Connection,
+    hypothesis_family: str,
+    *,
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+) -> tuple[float | None, int]:
+    """Compute `(empirical_sr_d_variance, same_family_first_rows)` for strategy-local DSR."""
+    rows = list(
+        conn.execute(
+            "SELECT report_json FROM strategy_trials "
+            "WHERE hypothesis_family = ? AND protocol_version = ? AND is_first_for_hash = 1 "
+            "ORDER BY id ASC",
+            (hypothesis_family, protocol_version),
+        )
+    )
+    sr_vals: list[float] = []
+    for r in rows:
+        raw = r["report_json"]
+        if not isinstance(raw, str):
+            continue
+        else:
+            pass
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        else:
+            pass
+        cand = obj.get("sr_d")
+        if cand is None and isinstance(obj.get("dev_hac_stage_a"), dict):
+            cand = obj["dev_hac_stage_a"].get("sr_daily_raw")
+        else:
+            pass
+        if isinstance(cand, (int, float)) and not isinstance(cand, bool) and math.isfinite(cand):
+            sr_vals.append(float(cand))
+        else:
+            pass
+    n_rows = len(sr_vals)
+    if n_rows < 2:
+        return None, n_rows
+    else:
+        mean_sr = math.fsum(sr_vals) / n_rows
+        var_sr = math.fsum((x - mean_sr) ** 2 for x in sr_vals) / (n_rows - 1)
+        return var_sr, n_rows
+
+
+def get_max_trial_timestamp_utc(conn: sqlite3.Connection) -> float | None:
+    """Return latest UTC epoch seconds across `event_trials` and `strategy_trials` tails."""
+    candidates: list[float] = []
+    for tbl in ("event_trials", "strategy_trials"):
+        try:
+            row = conn.execute(f"SELECT created_at FROM {tbl} ORDER BY id DESC LIMIT 1").fetchone()
+        except sqlite3.OperationalError:
+            continue
+        if row is None:
+            continue
+        else:
+            pass
+        parsed = _parse_iso_ts_utc(row["created_at"], require_tz=False)
+        if parsed is not None:
+            candidates.append(parsed)
+        else:
+            pass
+    return max(candidates) if candidates else None
+
+
+def resolve_locked_trial_timestamp(
+    conn: sqlite3.Connection,
+    injected_now: datetime,
+    *,
+    clock_overridden: bool,
+) -> str:
+    """Stamp UTC ISO-8601 timestamp AFTER `BEGIN IMMEDIATE` to prevent cross-table races.
+
+    Preserves fixed-clock `get_now` test overrides while guaranteeing production writes never
+    invert timestamps across `event_trials` / `strategy_trials` under lock contention or NTP steps.
+    """
+    if clock_overridden:
+        dt = injected_now if injected_now.tzinfo is not None else injected_now.replace(tzinfo=UTC)
+        return dt.astimezone(UTC).isoformat(timespec="seconds")
+    else:
+        now_dt = datetime.now(UTC).replace(microsecond=0)
+        max_prev = get_max_trial_timestamp_utc(conn)
+        if max_prev is not None and now_dt.timestamp() < max_prev:
+            bumped_sec = math.ceil(max_prev)
+            now_dt = datetime.fromtimestamp(bumped_sec, tz=UTC)
+        else:
+            pass
+        return now_dt.isoformat(timespec="seconds")
+
+
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 

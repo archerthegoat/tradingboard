@@ -236,6 +236,34 @@
         }
       },
       {
+        "command": "strategy backtest",
+        "schema_version": "tb.strategy.backtest/1",
+        "stability": "experimental",
+        "aliases": [
+          "strategy backtest",
+          "strategy-backtest"
+        ],
+        "summary": "声明式策略 Dev 描述性回测（严格只读、物理截断于 OOS 封存日之前，实验契约）",
+        "stability_enum": {
+          "code": "experimental",
+          "label": "实验契约"
+        }
+      },
+      {
+        "command": "strategy signal",
+        "schema_version": "tb.strategy.signal/1",
+        "stability": "experimental",
+        "aliases": [
+          "strategy signal",
+          "strategy-signal"
+        ],
+        "summary": "读取策略目标暴露信号 target_exposure/1（严格只读，data 与 HTTP /signal 规范 JSON 逐字节等价，实验契约）",
+        "stability_enum": {
+          "code": "experimental",
+          "label": "实验契约"
+        }
+      },
+      {
         "command": "schema",
         "schema_version": "tb.schema/1",
         "stability": "stable",
@@ -987,6 +1015,252 @@
         {
           "code": "equal_weight_fallback",
           "label": "等权回退"
+        }
+      ],
+      "strategy_data_tier": [
+        {
+          "code": "tradeable_etf",
+          "label": "可交易 ETF"
+        },
+        {
+          "code": "untradeable_index",
+          "label": "不可交易指数"
+        },
+        {
+          "code": "synthetic_tr",
+          "label": "合成全收益背景"
+        }
+      ],
+      "strategy_leg_state": [
+        {
+          "code": "active_full",
+          "label": "满额持仓"
+        },
+        {
+          "code": "active_reduced",
+          "label": "降档持仓"
+        },
+        {
+          "code": "flat_signal_off",
+          "label": "信号空仓"
+        },
+        {
+          "code": "flat_filtered_out",
+          "label": "选股过滤空仓"
+        },
+        {
+          "code": "flat_stopped_atr",
+          "label": "ATR 追踪止损空仓"
+        },
+        {
+          "code": "flat_stopped_dd",
+          "label": "组合回撤止损空仓"
+        }
+      ],
+      "strategy_missing_reason": [
+        {
+          "code": "missing_symbol_bars",
+          "label": "缺少标的日线行情"
+        },
+        {
+          "code": "missing_benchmark_bars",
+          "label": "缺少基准日线行情"
+        },
+        {
+          "code": "non_aligned_symbol_dates",
+          "label": "多标的交易日历不对齐"
+        },
+        {
+          "code": "insufficient_warmup",
+          "label": "历史交易日不足原语预热窗口"
+        },
+        {
+          "code": "missing_dividend_coverage",
+          "label": "缺少覆盖全区间的分红核验"
+        },
+        {
+          "code": "unmatched_dividend_ex_date",
+          "label": "存在无对应日线的除息日"
+        },
+        {
+          "code": "missing_real_open",
+          "label": "缺少真实开盘价（平棒）"
+        },
+        {
+          "code": "atr_requires_real_range",
+          "label": "ATR 需要真实日内振幅"
+        },
+        {
+          "code": "missing_us3m_fixing",
+          "label": "缺少或过期的 US3M 定盘利率"
+        },
+        {
+          "code": "missing_event_timeline",
+          "label": "缺少上游事件时间线"
+        },
+        {
+          "code": "missing_event_metadata",
+          "label": "缺少上游事件正交元数据"
+        },
+        {
+          "code": "collinear_event_in_vote",
+          "label": "投票组合中存在共线事件"
+        },
+        {
+          "code": "missing_signal_value",
+          "label": "评估窗口内存在缺失信号值"
+        },
+        {
+          "code": "no_overlapping_sessions",
+          "label": "标的之间无重叠交易日"
+        },
+        {
+          "code": "invalid_bar_data",
+          "label": "行情或分红数据非法（非正/无序）"
+        },
+        {
+          "code": "accounting_error",
+          "label": "收益核算或定容数值异常"
+        }
+      ],
+      "strategy_objective": [
+        {
+          "code": "risk_adjusted",
+          "label": "风险调整主动夏普"
+        },
+        {
+          "code": "drawdown",
+          "label": "回撤控制 Martin Ratio"
+        },
+        {
+          "code": "dip_buy",
+          "label": "择时抄底年化超额"
+        }
+      ],
+      "strategy_oos_status": [
+        {
+          "code": "oos_pass",
+          "label": "OOS 非矛盾通过"
+        },
+        {
+          "code": "oos_fail",
+          "label": "OOS 未通过"
+        },
+        {
+          "code": "insufficient_oos",
+          "label": "OOS 样本不足"
+        },
+        {
+          "code": "not_evaluated",
+          "label": "尚未评估 OOS"
+        }
+      ],
+      "strategy_price_basis": [
+        {
+          "code": "split_adj_div_unadj",
+          "label": "拆股复权原始交易价（不含分红）"
+        }
+      ],
+      "strategy_reason_code": [
+        {
+          "code": "regime_signal_on",
+          "label": "状态信号开启"
+        },
+        {
+          "code": "regime_signal_off",
+          "label": "状态信号关闭"
+        },
+        {
+          "code": "regime_ladder_step",
+          "label": "状态阶梯降档"
+        },
+        {
+          "code": "hysteresis_persist_hold",
+          "label": "确认期防抖保持"
+        },
+        {
+          "code": "hysteresis_min_hold",
+          "label": "最短持有期锁定"
+        },
+        {
+          "code": "selection_passed",
+          "label": "单腿准入通过"
+        },
+        {
+          "code": "selection_filtered",
+          "label": "单腿过滤剔除"
+        },
+        {
+          "code": "selection_top_k_excluded",
+          "label": "相对强度排名未入选"
+        },
+        {
+          "code": "sizing_clipped",
+          "label": "单标的权重上限截断"
+        },
+        {
+          "code": "atr_trail_stopped",
+          "label": "触发单腿 ATR 追踪止损"
+        },
+        {
+          "code": "atr_trail_cooldown",
+          "label": "单腿 ATR 止损冷却中"
+        },
+        {
+          "code": "fixed_dd_stopped",
+          "label": "触发组合 Stage A 回撤止损"
+        },
+        {
+          "code": "fixed_dd_cooldown",
+          "label": "组合回撤止损冷却中"
+        },
+        {
+          "code": "event_ref_active",
+          "label": "上游事件窗生效"
+        }
+      ],
+      "strategy_return_basis": [
+        {
+          "code": "total_return",
+          "label": "全收益（含分红）"
+        },
+        {
+          "code": "price_return_only",
+          "label": "仅价格收益（不含分红）"
+        }
+      ],
+      "strategy_verdict": [
+        {
+          "code": "descriptive",
+          "label": "描述性试算"
+        },
+        {
+          "code": "pass_dev",
+          "label": "Dev 通过"
+        },
+        {
+          "code": "fail_dev",
+          "label": "Dev 未通过"
+        },
+        {
+          "code": "fail_fdr",
+          "label": "FDR 未通过"
+        },
+        {
+          "code": "insufficient_oos",
+          "label": "OOS 样本不足"
+        },
+        {
+          "code": "fail_oos",
+          "label": "OOS 未通过"
+        },
+        {
+          "code": "promotable",
+          "label": "可晋升"
+        },
+        {
+          "code": "error",
+          "label": "执行异常"
         }
       ],
       "stretch_null_reason": [
