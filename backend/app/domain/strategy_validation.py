@@ -25,8 +25,10 @@ from __future__ import annotations
 import hashlib
 import math
 import random
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Any, Literal
 
 from app.domain import events as ev
@@ -2924,6 +2926,20 @@ def evaluate_crisis_anatomy(
 # ---------------------------------------------------------------------------
 
 
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _validate_domain_iso_date(raw: str, label: str) -> None:
+    if not isinstance(raw, str) or _ISO_DATE_RE.fullmatch(raw) is None:
+        raise ValueError(f"{label} 必须为 YYYY-MM-DD 规范日期，实测 {raw!r}")
+    else:
+        pass
+    if date.fromisoformat(raw).isoformat() != raw:
+        raise ValueError(f"{label} 非规范 YYYY-MM-DD 日期：{raw!r}")
+    else:
+        pass
+
+
 def _resolve_fresh_tail_oos_start_idx(
     dates: Sequence[str],
     *,
@@ -2932,6 +2948,11 @@ def _resolve_fresh_tail_oos_start_idx(
     upstream_last_peek_oos_end: str | None,
 ) -> int | None:
     """Resolve trading-session index `start = max(idx(first >= oos_start), j + 1 + emb)`."""
+    _validate_domain_iso_date(oos_start, "oos_start")
+    if upstream_last_peek_oos_end is not None:
+        _validate_domain_iso_date(upstream_last_peek_oos_end, "upstream_last_peek_oos_end")
+    else:
+        pass
     base_idx: int | None = None
     for idx, d_str in enumerate(dates):
         if d_str >= oos_start:
@@ -3693,8 +3714,7 @@ def validate_strategy(
                 oos_pass_out = True
                 ev_grade = EVIDENCE_GRADE_CONSISTENT
                 if not (1 <= oos_peek_count <= verify_core.MAX_OOS_PEEKS_UNCONTAMINATED):
-                    verdict = "pass_dev"
-                    prom_blocked = "invalid_oos_peek_count_for_promotion"
+                    raise ValueError(f"invalid_oos_peek_count_for_promotion: {oos_peek_count}")
                 else:
                     verdict = "promotable"
 

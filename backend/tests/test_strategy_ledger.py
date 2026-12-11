@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import sys
+from datetime import date, timedelta
 
 import pytest
 
 from app import db
 from app.data import store
+from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
 from app.domain import strategy_validation as sv
+from app.domain import total_return as tr
 from app.domain import verify_core
+from app.domain.bars import Bar
 
 HASH_E1 = "a" * 64
 HASH_E2 = "b" * 64
@@ -278,6 +283,21 @@ def _build_strategy_trial_fields(
         ),
         "report_json": verify_core.canonical_json(rep),
     }
+
+
+def _raw_insert_strategy_trial(conn: sqlite3.Connection, fields: dict) -> None:
+    """Bypass `insert_strategy_trial` pre-validation via raw SQL (to test DDL + chain defense)."""
+    prev = conn.execute("SELECT row_hash FROM strategy_trials ORDER BY id DESC LIMIT 1").fetchone()
+    prev_hash = str(prev["row_hash"]) if prev is not None else None
+    normalized = {
+        col: store._norm_trial_field(col, fields[col], table_name="strategy_trials")
+        for col in store._STRATEGY_TRIAL_HASH_COLUMNS
+    }
+    row_hash = store.compute_strategy_trial_row_hash(prev_hash, normalized)
+    cols = (*store._STRATEGY_TRIAL_HASH_COLUMNS, "prev_row_hash", "row_hash")
+    placeholders = ", ".join("?" for _ in cols)
+    values = [normalized[col] for col in store._STRATEGY_TRIAL_HASH_COLUMNS] + [prev_hash, row_hash]
+    conn.execute(f"INSERT INTO strategy_trials ({', '.join(cols)}) VALUES ({placeholders})", values)
 
 
 def _seed_promotable_trial(
@@ -896,19 +916,18 @@ def test_g2_blocks_repeat_promote_check_after_oos_pass_even_when_verdict_pass_de
 ):
     """Hydrogen M1 regression: uncontaminated promote_check with oos_pass=1 is terminal in G2."""
     fam = "strategy:risk_adjusted:EQUITY_SPX"
-    store.insert_strategy_trial(
+    exp_f = _build_strategy_trial_fields(
         conn,
-        fields=_build_strategy_trial_fields(
-            conn,
-            spec=SPEC_S1,
-            spec_json=SPEC_JSON_S1,
-            family=fam,
-            mode="explore",
-            verdict="pass_dev",
-            dev_pass=1,
-            is_first_for_hash=1,
-        ),
+        spec=SPEC_S1,
+        spec_json=SPEC_JSON_S1,
+        family=fam,
+        mode="explore",
+        verdict="pass_dev",
+        dev_pass=1,
+        is_first_for_hash=1,
     )
+    exp_f["created_at"] = "2026-01-10T00:00:00+00:00"
+    store.insert_strategy_trial(conn, fields=exp_f)
     store.insert_strategy_trial(
         conn,
         fields=_build_strategy_trial_fields(
@@ -1190,7 +1209,7 @@ def test_sealed_oos_start_pinned_and_family_derivation_parity(conn: sqlite3.Conn
     assert el_bad_proto.eligible is False
     assert el_bad_proto.block_code == "unsupported_protocol_version"
 
-    # DDL CHECK blocks `oos_start != FINAL_OOS_START` AND unpinned `protocol_version` on INSERT!
+    # Writer pre-validation AND DDL CHECK both block `oos_start != FINAL_OOS_START` & bad proto!
     forged_oos = _build_strategy_trial_fields(
         conn,
         spec=SPEC_S1,
@@ -1199,8 +1218,10 @@ def test_sealed_oos_start_pinned_and_family_derivation_parity(conn: sqlite3.Conn
         oos_start="2015-01-01",
         bypass_lineage_family_check=True,
     )
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(ValueError, match="sealed oos_start mismatch"):
         store.insert_strategy_trial(conn, fields=forged_oos)
+    with pytest.raises(sqlite3.IntegrityError):
+        _raw_insert_strategy_trial(conn, forged_oos)
     conn.rollback()
 
     forged_proto = _build_strategy_trial_fields(
@@ -1314,19 +1335,18 @@ def test_strategies_table_audit_and_zero_oos_g3_created_at_fallback(conn: sqlite
       and replay (never permanently bricking G3).
     """
     fam = "strategy:risk_adjusted:EQUITY_SPX"
-    store.insert_strategy_trial(
+    exp_f = _build_strategy_trial_fields(
         conn,
-        fields=_build_strategy_trial_fields(
-            conn,
-            spec=SPEC_S1,
-            spec_json=SPEC_JSON_S1,
-            family=fam,
-            mode="explore",
-            verdict="pass_dev",
-            dev_pass=1,
-            is_first_for_hash=1,
-        ),
+        spec=SPEC_S1,
+        spec_json=SPEC_JSON_S1,
+        family=fam,
+        mode="explore",
+        verdict="pass_dev",
+        dev_pass=1,
+        is_first_for_hash=1,
     )
+    exp_f["created_at"] = "2026-01-10T00:00:00+00:00"
+    store.insert_strategy_trial(conn, fields=exp_f)
     insuff_fields = _build_strategy_trial_fields(
         conn,
         spec=SPEC_S1,
@@ -1518,7 +1538,11 @@ def test_iso_week_dates_and_malformed_oos_end_rejected_across_gates_and_replay(
     rep_obj["p_family"] = None  # Contradicts non-null p_value (Nit 2)
     rep_obj["oos"] = {"oos_scored_start": "2022-W01-1"}
     forged_g3["report_json"] = verify_core.canonical_json(rep_obj)
-    store.insert_strategy_trial(conn, fields=forged_g3)
+    # Writer pre-validation blocks malformed `oos_end` upfront (Sonnet M1); raw SQL bypass is
+    # still caught by chain replay defense-in-depth!
+    with pytest.raises(ValueError, match="ISO"):
+        store.insert_strategy_trial(conn, fields=forged_g3)
+    _raw_insert_strategy_trial(conn, forged_g3)
     conn.commit()
 
     ok, errs = store.verify_strategy_trial_chain(conn)
@@ -1708,7 +1732,11 @@ def test_same_second_watermark_naive_ts_holiday_start_and_malformed_upstream_oos
             bypass_lineage_family_check=True,
         )
         naive_st["created_at"] = "2026-12-10T00:00:00"  # Naive (missing tz offset)!
-        store.insert_strategy_trial(c2, fields=naive_st)
+        # Writer pre-validation rejects naive `created_at` upfront (Sonnet M1); raw SQL bypass
+        # is still caught fail-closed by chain replay!
+        with pytest.raises(ValueError, match="ISO-8601"):
+            store.insert_strategy_trial(c2, fields=naive_st)
+        _raw_insert_strategy_trial(c2, naive_st)
         c2.commit()
         ok2, errs2 = store.verify_strategy_trial_chain(c2)
         assert ok2 is False
@@ -2034,3 +2062,356 @@ def test_zero_oos_insufficient_replay_promote_verdict_lock_and_family_already_pr
         assert any("存在多个晋升规格" in e for e in errs3)
     finally:
         c3.close()
+
+
+def test_error_verdict_writer_prevalidation_monotonic_ts_and_strategies_json_check():
+    """Round-8 Sonnet A1 + M1 + M2 + M3 regressions:
+    - `mode='promote_check', verdict='error', dev_pass=1` blocked by DDL CHECK (cannot brick FDR).
+    - `insert_strategy_trial` rejects week dates, non-ISO dates, and backdated `created_at`.
+    - Backdated `created_at` inserted via raw SQL is caught by `verify_strategy_trial_chain`.
+    - Raw SQL `INSERT INTO strategies ... definition_json='not-json'` blocked by `json_valid`.
+    """
+    c = db.connect(":memory:")
+    try:
+        fam = "strategy:risk_adjusted:EQUITY_SPX"
+        exp1 = _build_strategy_trial_fields(
+            c,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="explore",
+            verdict="pass_dev",
+            dev_pass=1,
+            is_first_for_hash=1,
+        )
+        exp1["created_at"] = "2026-12-10T12:00:00+00:00"
+        store.insert_strategy_trial(c, fields=exp1)
+        c.commit()
+
+        # Sonnet A1: `mode='promote_check', verdict='error', dev_pass=1` aborts at DDL CHECK.
+        bad_err = _build_strategy_trial_fields(
+            c,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="promote_check",
+            verdict="error",
+            dev_pass=1,
+            fdr_pass=None,
+            oos_pass=None,
+            p_value=0.004,
+            is_first_for_hash=0,
+        )
+        bad_err["created_at"] = "2026-12-10T12:01:00+00:00"
+        with pytest.raises(sqlite3.IntegrityError):
+            store.insert_strategy_trial(c, fields=bad_err)
+        c.rollback()
+
+        # Clean `error` row with NULL dev/fdr/oos/grade inserts cleanly AND keeps chain valid!
+        clean_err = _build_strategy_trial_fields(
+            c,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="promote_check",
+            verdict="error",
+            dev_pass=None,
+            fdr_pass=None,
+            oos_pass=None,
+            fdr_m=None,
+            fdr_threshold=None,
+            p_value=None,
+            is_first_for_hash=0,
+        )
+        clean_err["created_at"] = "2026-12-10T12:05:00+00:00"
+        store.insert_strategy_trial(c, fields=clean_err)
+        c.commit()
+        ok_ce, errs_ce = store.verify_strategy_trial_chain(c)
+        assert ok_ce is True and errs_ce == []
+
+        # Sonnet M1: `insert_strategy_trial` rejects week dates and compact dates upfront.
+        for bad_field, bad_val in (("oos_end", "2024-W01-1"), ("dev_end", "20221130")):
+            f_bad = _build_strategy_trial_fields(
+                c,
+                spec=SPEC_S1,
+                spec_json=SPEC_JSON_S1,
+                family=fam,
+                mode="explore",
+                verdict="pass_dev",
+                dev_pass=1,
+                is_first_for_hash=0,
+            )
+            f_bad["created_at"] = "2026-12-10T12:10:00+00:00"
+            f_bad[bad_field] = bad_val
+            with pytest.raises(ValueError, match="YYYY-MM-DD"):
+                store.insert_strategy_trial(c, fields=f_bad)
+
+        # Sonnet M3: raw SQL `definition_json='not-json'` blocked by `json_valid` CHECK.
+        with pytest.raises(sqlite3.IntegrityError):
+            c.execute(
+                "INSERT INTO strategies (key, version, spec_hash, status, definition_json, "
+                "latest_report_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)",
+                (
+                    "bad_raw_draft",
+                    1,
+                    SPEC_S1.spec_hash(),
+                    "draft",
+                    "not-json",
+                    "2026-12-10T12:00:00+00:00",
+                    "2026-12-10T12:00:00+00:00",
+                ),
+            )
+        c.rollback()
+
+        # Sonnet M2: backdated `created_at` rejected by writer AND caught by replay on raw SQL.
+        backdated = _build_strategy_trial_fields(
+            c,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="explore",
+            verdict="pass_dev",
+            dev_pass=1,
+            is_first_for_hash=0,
+        )
+        backdated["created_at"] = "2026-12-09T00:00:00+00:00"
+        with pytest.raises(ValueError, match="倒退"):
+            store.insert_strategy_trial(c, fields=backdated)
+        _raw_insert_strategy_trial(c, backdated)
+        c.commit()
+        ok_bd, errs_bd = store.verify_strategy_trial_chain(c)
+        assert ok_bd is False
+        assert any("created_at 倒退" in e for e in errs_bd)
+    finally:
+        c.close()
+
+
+def _build_e2e_cyclic_bundle(*, n_days: int = 3_900) -> eng.MarketDataBundle:
+    """Fast synthetic cyclic regime market bundle spanning 2011..2026 for real report-to-ledger."""
+    days: list[str] = []
+    cur = date(2011, 1, 3)
+    while len(days) < n_days:
+        if cur.weekday() < 5:
+            days.append(cur.isoformat())
+        else:
+            pass
+        cur += timedelta(days=1)
+    bars: list[Bar] = []
+    divs: dict[str, float] = {}
+    px = 100.0
+    for i, d_str in enumerate(days):
+        phase = (i // 110) % 2
+        drift = 0.0020 if phase == 0 else -0.0014
+        wave = 0.003 * math.sin(i * 0.27) + 0.002 * math.cos(i * 0.13)
+        r = drift + wave
+        o_p = px
+        c_p = max(5.0, px * (1.0 + r))
+        hi = max(o_p, c_p) * 1.003
+        lo = min(o_p, c_p) * 0.997
+        bars.append(Bar(d_str, o_p, hi, lo, c_p, 1_000_000.0))
+        if i > 0 and i % 63 == 0:
+            divs[d_str] = round(c_p * 0.004, 4)
+        else:
+            pass
+        px = c_p
+    us3m = tuple((d, 3.0) for d in days)
+    return eng.MarketDataBundle(
+        bars_by_symbol={"SPY": tuple(bars)},
+        dividends_by_symbol={"SPY": divs},
+        coverage_by_symbol={"SPY": tr.DividendCoverageWindow(days[0], days[-1])},
+        us3m_fixings=us3m,
+        symbol_data_tiers={"SPY": "tradeable_etf"},
+    )
+
+
+def _trial_fields_from_report(
+    conn: sqlite3.Connection,
+    *,
+    spec_json: str,
+    rep: sv.StrategyValidationReport,
+    created_at: str,
+    is_first_for_hash: int,
+    fdr_m: int | None = None,
+    fdr_threshold: float | None = None,
+) -> dict:
+    oos_scored = rep.oos.oos_scored_start if rep.oos is not None else None
+    lineage = store.compute_strategy_lineage_snapshot(
+        conn,
+        spec_json=spec_json,
+        hypothesis_family=rep.hypothesis_family,
+        protocol_version=rep.protocol_version,
+        spec_hash=rep.spec_hash,
+        oos_start=rep.oos_start,
+        oos_scored_start=oos_scored,
+        is_new_first_for_hash=(is_first_for_hash == 1 and rep.p_family is not None),
+    )
+    fdr_int = None if rep.fdr_pass is None else (1 if rep.fdr_pass else 0)
+    dev_int = None if rep.dev_pass is None else (1 if rep.dev_pass else 0)
+    oos_int = None if rep.oos_pass is None else (1 if rep.oos_pass else 0)
+    consumed = 1 if (rep.mode == "promote_check" and dev_int == 1 and fdr_int == 1) else 0
+    return {
+        "created_at": created_at,
+        "engine_version": rep.engine_version,
+        "protocol_version": rep.protocol_version,
+        "spec_hash": rep.spec_hash,
+        "spec_json": spec_json,
+        "hypothesis_family": rep.hypothesis_family,
+        "objective_enum": rep.objective_enum,
+        "mode": rep.mode,
+        "actor": "human",
+        "actor_id": "e2e-tester",
+        "strategy_id": None,
+        "data_fingerprint": rep.data_fingerprint,
+        "data_tier": rep.data_tier,
+        "survivorship_unverified": 1 if rep.survivorship_unverified else 0,
+        "dev_start": rep.dev_start,
+        "dev_end": rep.dev_end,
+        "oos_start": rep.oos_start,
+        "oos_end": rep.oos_end,
+        "n_sessions_dev": rep.n_sessions_dev,
+        "n_sessions_oos": rep.n_sessions_oos if rep.mode == "promote_check" else None,
+        "stat_obs": rep.stat_obs_stage_a,
+        "p_value": rep.p_family,
+        "n_perm": rep.n_perm_total,
+        "perm_seed": rep.perm_seed,
+        "is_first_for_hash": is_first_for_hash,
+        "fdr_m": fdr_m,
+        "fdr_threshold": fdr_threshold,
+        "fdr_pass": fdr_int,
+        "dev_pass": dev_int,
+        "oos_pass": oos_int,
+        "oos_peek_count": int(lineage["lineage_peeks_before"]) + consumed,
+        "verdict": rep.verdict,
+        "evidence_grade": rep.evidence_grade,
+        "lineage_json": verify_core.canonical_json(lineage),
+        "python_version": (
+            f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+        ),
+        "report_json": verify_core.canonical_json(rep.to_dict()),
+    }
+
+
+def test_real_validate_strategy_report_to_ledger_and_promote_e2e():
+    """Sonnet R8 M4 + Hydrogen R7 A1 real E2E regression:
+    Feeds real `sv.validate_strategy(...)` reports (`explore` -> `promote_check/promotable` AND
+    zero-OOS-session `insufficient_oos`) through `compute_strategy_lineage_snapshot` ->
+    `insert_strategy_trial` -> `verify_strategy_trial_chain` -> `create_strategy_version`.
+    """
+    bundle = _build_e2e_cyclic_bundle(n_days=3_900)
+    as_of = bundle.bars_by_symbol["SPY"][-1].date
+
+    # 1) Full E2E: explore -> eligibility -> promote_check/promotable -> promoted strategy row!
+    c1 = db.connect(":memory:")
+    try:
+        rep_exp = sv.validate_strategy(SPEC_S1, bundle, mode="explore")
+        assert rep_exp.verdict == "pass_dev" and rep_exp.dev_pass is True
+        store.insert_strategy_trial(
+            c1,
+            fields=_trial_fields_from_report(
+                c1,
+                spec_json=SPEC_JSON_S1,
+                rep=rep_exp,
+                created_at="2026-12-10T10:00:00+00:00",
+                is_first_for_hash=1,
+            ),
+        )
+        c1.commit()
+
+        el = store.evaluate_strategy_promote_eligibility(
+            c1,
+            engine_version=rep_exp.engine_version,
+            protocol_version=rep_exp.protocol_version,
+            spec_hash=rep_exp.spec_hash,
+            spec_json=SPEC_JSON_S1,
+            hypothesis_family=rep_exp.hypothesis_family,
+            data_fingerprint=rep_exp.data_fingerprint,
+            as_of=as_of,
+            data_tier=rep_exp.data_tier,
+            survivorship_unverified=rep_exp.survivorship_unverified,
+        )
+        assert el.eligible is True
+
+        rep_prom = sv.validate_strategy(
+            SPEC_S1,
+            bundle,
+            mode="promote_check",
+            fdr_pass=True,
+            oos_peek_count=el.lineage_peeks_before + 1,
+        )
+        assert rep_prom.verdict == "promotable" and rep_prom.oos_pass is True
+        store.insert_strategy_trial(
+            c1,
+            fields=_trial_fields_from_report(
+                c1,
+                spec_json=SPEC_JSON_S1,
+                rep=rep_prom,
+                created_at="2026-12-10T10:05:00+00:00",
+                is_first_for_hash=0,
+                fdr_m=1,
+                fdr_threshold=verify_core.FDR_ALPHA,
+            ),
+        )
+        c1.commit()
+
+        ok, errs = store.verify_strategy_trial_chain(c1)
+        assert ok is True and errs == []
+
+        promoted = store.create_strategy_version(
+            c1,
+            key="synth_e2e_spy",
+            spec_hash=SPEC_S1.spec_hash(),
+            definition_json=SPEC_JSON_S1,
+            created_at="2026-12-10T10:10:00+00:00",
+            status="promoted",
+            latest_report_json=verify_core.canonical_json(rep_prom.to_dict()),
+        )
+        c1.commit()
+        assert promoted["status"] == "promoted"
+        ok_post, errs_post = store.verify_strategy_trial_chain(c1)
+        assert ok_post is True and errs_post == []
+    finally:
+        c1.close()
+
+    # 2) Real zero-OOS-session `insufficient_oos` from `validate_strategy` persists & replays OK!
+    c2 = db.connect(":memory:")
+    try:
+        dev_only_bundle = bundle.truncate_as_of("2022-11-30")
+        rep_e = sv.validate_strategy(SPEC_S1, dev_only_bundle, mode="explore")
+        assert rep_e.verdict == "pass_dev"
+        store.insert_strategy_trial(
+            c2,
+            fields=_trial_fields_from_report(
+                c2,
+                spec_json=SPEC_JSON_S1,
+                rep=rep_e,
+                created_at="2026-12-10T11:00:00+00:00",
+                is_first_for_hash=1,
+            ),
+        )
+        rep_z = sv.validate_strategy(
+            SPEC_S1,
+            dev_only_bundle,
+            mode="promote_check",
+            fdr_pass=True,
+            oos_peek_count=1,
+        )
+        assert rep_z.verdict == "insufficient_oos"
+        assert rep_z.n_sessions_oos == 0 and rep_z.oos is not None
+        assert rep_z.oos.oos_scored_start is None
+        store.insert_strategy_trial(
+            c2,
+            fields=_trial_fields_from_report(
+                c2,
+                spec_json=SPEC_JSON_S1,
+                rep=rep_z,
+                created_at="2026-12-10T11:05:00+00:00",
+                is_first_for_hash=0,
+                fdr_m=1,
+                fdr_threshold=verify_core.FDR_ALPHA,
+            ),
+        )
+        c2.commit()
+        ok_z, errs_z = store.verify_strategy_trial_chain(c2)
+        assert ok_z is True and errs_z == []
+    finally:
+        c2.close()

@@ -457,7 +457,9 @@ MIGRATIONS = [
             typeof(status) = 'text'
             AND status IN ('draft', 'backtested', 'promoted', 'unpublished')
         ),
-        definition_json TEXT NOT NULL CHECK (typeof(definition_json) = 'text'),
+        definition_json TEXT NOT NULL CHECK (
+            typeof(definition_json) = 'text' AND json_valid(definition_json) = 1
+        ),
         latest_report_json TEXT CHECK (
             latest_report_json IS NULL OR typeof(latest_report_json) = 'text'
         ),
@@ -703,7 +705,10 @@ MIGRATIONS = [
         ),
         CHECK (
             verdict != 'error' OR (
-                fdr_pass IS NULL
+                dev_pass IS NULL
+                AND fdr_pass IS NULL
+                AND fdr_m IS NULL
+                AND fdr_threshold IS NULL
                 AND oos_pass IS NULL
                 AND evidence_grade IS NULL
             )

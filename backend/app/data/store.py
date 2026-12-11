@@ -3589,13 +3589,52 @@ def insert_strategy_trial(
     *,
     fields: Mapping[str, Any],
 ) -> sqlite3.Row:
-    """Append one hash-chained row into `strategy_trials` (caller holds `BEGIN IMMEDIATE`)."""
-    prev = conn.execute("SELECT row_hash FROM strategy_trials ORDER BY id DESC LIMIT 1").fetchone()
+    """Append one hash-chained row into `strategy_trials` (caller holds `BEGIN IMMEDIATE`).
+
+    Pre-validates canonical dates, tz-aware monotonic `created_at`, and sealed `oos_start`
+    before inserting so caller bugs cannot permanently poison the append-only ledger.
+    """
+    prev = conn.execute(
+        "SELECT row_hash, created_at FROM strategy_trials ORDER BY id DESC LIMIT 1"
+    ).fetchone()
     prev_hash = str(prev["row_hash"]) if prev is not None else None
     normalized = {
         col: _norm_trial_field(col, fields[col], table_name="strategy_trials")
         for col in _STRATEGY_TRIAL_HASH_COLUMNS
     }
+    new_ts = _parse_iso_ts_utc(normalized["created_at"], require_tz=True)
+    if new_ts is None:
+        raise ValueError(
+            f"created_at 必须为带时区的合法 ISO-8601 时间戳：{normalized['created_at']!r}"
+        )
+    else:
+        pass
+    if prev is not None:
+        prev_ts = _parse_iso_ts_utc(prev["created_at"], require_tz=True)
+        if prev_ts is not None and new_ts < prev_ts:
+            raise ValueError(
+                f"strategy_trials created_at 不得倒退："
+                f"{normalized['created_at']!r} < {prev['created_at']!r}"
+            )
+        else:
+            pass
+    else:
+        pass
+    _validate_iso_date(str(normalized["oos_start"]), "oos_start")
+    if normalized["oos_start"] != verify_core.FINAL_OOS_START:
+        raise ValueError(
+            f"sealed oos_start mismatch: expected {verify_core.FINAL_OOS_START}, "
+            f"got {normalized['oos_start']!r}"
+        )
+    else:
+        pass
+    for opt_col in ("dev_start", "dev_end", "oos_end"):
+        opt_v = normalized[opt_col]
+        if opt_v is not None:
+            _validate_iso_date(str(opt_v), opt_col)
+        else:
+            pass
+
     row_hash = compute_strategy_trial_row_hash(prev_hash, normalized)
 
     cols = (*_STRATEGY_TRIAL_HASH_COLUMNS, "prev_row_hash", "row_hash")
@@ -4056,6 +4095,14 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
             errors.append(f"策略账本防篡改触发器定义被修改：{req}")
         else:
             pass
+    prom_idx = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND tbl_name = 'strategies' "
+        "AND name = 'idx_strategies_one_promoted_per_key'"
+    ).fetchone()
+    if prom_idx is None:
+        errors.append("缺少 strategies 部分唯一索引：idx_strategies_one_promoted_per_key")
+    else:
+        pass
 
     # 2) sqlite_sequence tail check
     rows = list(conn.execute("SELECT * FROM strategy_trials ORDER BY id ASC"))
@@ -4119,6 +4166,7 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
     terminal_by_key: dict[tuple[str, str, str, str], str] = {}
     insuff_by_key: dict[tuple[str, str, str, str], tuple[str, int]] = {}
     prev_watermark = 0
+    prev_row_ts: float | None = None
     ev_cursor = 0
     ev_by_ver_hash: dict[tuple[str, str], tuple[str, int | None]] = {}
     ev_fam_trial_hashes: dict[tuple[str, str], set[str]] = {}
@@ -4333,6 +4381,12 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                         f"{row['created_at']!r}"
                     )
                 else:
+                    if prev_row_ts is not None and row_ts < prev_row_ts:
+                        errors.append(
+                            f"strategy_trial #{row_id} created_at 倒退：{row['created_at']!r}"
+                        )
+                    else:
+                        prev_row_ts = row_ts
                     ev_pos = bisect.bisect_right(ev_ids, wm_int)
                     smin = ev_suffix_min[ev_pos]
                     if smin is not None and smin[0] < row_ts:
@@ -4640,11 +4694,14 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
             ):
                 errors.append(f"strategy_trial #{row_id} verdict={verdict} 与阶段标记矛盾")
             elif verdict == "error" and (
-                fdr_pass_raw is not None
+                dev_pass_raw is not None
+                or fdr_pass_raw is not None
+                or row["fdr_m"] is not None
+                or row["fdr_threshold"] is not None
                 or oos_pass_raw is not None
                 or row["evidence_grade"] is not None
             ):
-                errors.append(f"strategy_trial #{row_id} verdict=error 不得携带 FDR/OOS 标记")
+                errors.append(f"strategy_trial #{row_id} verdict=error 不得携带 Dev/FDR/OOS 标记")
             else:
                 pass
             if (
@@ -4791,7 +4848,12 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 and verdict == "pass_dev"
                 and (row["data_tier"] != "tradeable_etf" or row["survivorship_unverified"] == 1)
             )
-            if mode == "promote_check" and dev_pass_raw == 1 and not static_blocked_row:
+            if (
+                mode == "promote_check"
+                and dev_pass_raw == 1
+                and not static_blocked_row
+                and verdict != "error"
+            ):
                 if not p_valid:
                     errors.append(
                         f"strategy_trial #{row_id} promote_check 且 dev_pass=1 缺少有效 p_value"
@@ -4965,6 +5027,7 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                     pass
                 for flag_key, col_val in (
                     ("dev_pass", dev_pass_raw),
+                    ("fdr_pass", fdr_pass_raw),
                     ("oos_pass", oos_pass_raw),
                 ):
                     if flag_key in rep_obj:
