@@ -661,7 +661,12 @@ MIGRATIONS = [
             verdict != 'pass_dev' OR (dev_pass IS 1 AND p_value IS NOT NULL)
         ),
         CHECK (
-            verdict != 'fail_dev' OR dev_pass IS 0
+            verdict != 'fail_dev' OR (
+                dev_pass IS 0
+                AND fdr_pass IS NULL
+                AND oos_pass IS NULL
+                AND evidence_grade IS NULL
+            )
         ),
         CHECK (
             verdict != 'fail_fdr' OR (

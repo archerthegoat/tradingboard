@@ -1,5 +1,6 @@
 """All database access. SQL stays within the SQLite dialect that D1 also accepts."""
 
+import bisect
 import hashlib
 import json
 import math
@@ -7,7 +8,7 @@ import re
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from app.domain import events as ev
@@ -3128,15 +3129,24 @@ def _is_canonical_iso_date(raw: Any) -> bool:
         return False
 
 
-def _parse_iso_ts_opt(raw: Any) -> datetime | None:
+def _parse_iso_ts_utc(raw: Any, *, require_tz: bool = False) -> float | None:
+    """Parse an ISO-8601 timestamp into UTC epoch seconds (`None` if malformed or naive)."""
     if not isinstance(raw, str) or not raw.strip():
         return None
     else:
         pass
     try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         return None
+    if dt.tzinfo is None:
+        if require_tz:
+            return None
+        else:
+            dt = dt.replace(tzinfo=UTC)
+    else:
+        pass
+    return dt.timestamp()
 
 
 def _add_weekdays(iso_date: str, n_weekdays: int) -> str:
@@ -3144,7 +3154,10 @@ def _add_weekdays(iso_date: str, n_weekdays: int) -> str:
     cur = _validate_iso_date(iso_date, "date")
     rem = max(0, int(n_weekdays))
     while rem > 0:
-        cur += timedelta(days=1)
+        try:
+            cur += timedelta(days=1)
+        except OverflowError as exc:
+            raise ValueError(f"日期溢出超出合法范围：{iso_date!r}") from exc
         if cur.weekday() < 5:
             rem -= 1
         else:
@@ -3344,10 +3357,15 @@ def compute_fresh_tail_anchor(lineage: Mapping[str, Any]) -> tuple[str | None, b
         else:
             pass
         lpe = item.get("last_peek_oos_end")
-        if _is_canonical_iso_date(lpe) and (max_end is None or str(lpe) > max_end):
-            max_end = str(lpe)
-        else:
+        if lpe is None:
             pass
+        elif _is_canonical_iso_date(lpe):
+            if max_end is None or str(lpe) > max_end:
+                max_end = str(lpe)
+            else:
+                pass
+        else:
+            any_null = True
     return max_end, any_null
 
 
@@ -3415,11 +3433,11 @@ def _recompute_event_lineage_at_watermark(
             if r["mode"] == "promote_check" and r["dev_pass"] == 1 and r["fdr_pass"] == 1:
                 peeks += 1
                 o_end = r["oos_end"]
-                if o_end is None or not isinstance(o_end, str) or not o_end.strip():
+                if not _is_canonical_iso_date(o_end):
                     has_null_end = True
                     any_null_peek_end = True
-                elif last_peek_end is None or o_end > last_peek_end:
-                    last_peek_end = o_end
+                elif last_peek_end is None or str(o_end) > last_peek_end:
+                    last_peek_end = str(o_end)
                 else:
                     pass
             else:
@@ -3501,21 +3519,24 @@ def compute_strategy_lineage_snapshot(
         pass
 
     embargo_sessions = sp.effective_embargo_sessions(parsed_spec)
-    ev_fams, total_ev_trials, total_ev_peeks, _ = _recompute_event_lineage_at_watermark(
-        conn, refs_sorted, watermark_id
+    ev_fams, total_ev_trials, total_ev_peeks, any_null_peek_end = (
+        _recompute_event_lineage_at_watermark(conn, refs_sorted, watermark_id)
     )
 
-    max_peek_end, _ = compute_fresh_tail_anchor({"event_families": ev_fams})
+    max_peek_end, anchor_unknown = compute_fresh_tail_anchor({"event_families": ev_fams})
+    has_unknown_peek_end = any_null_peek_end or anchor_unknown
     min_fresh_start = (
         max(oos_start, _add_weekdays(max_peek_end, embargo_sessions + 1))
         if max_peek_end is not None
         else oos_start
     )
     if oos_scored_start is None:
-        eff_oos_scored_start: str | None = min_fresh_start
+        eff_oos_scored_start: str | None = None if has_unknown_peek_end else min_fresh_start
     else:
         _validate_iso_date(oos_scored_start, "oos_scored_start")
-        if oos_scored_start < min_fresh_start:
+        if has_unknown_peek_end:
+            raise ValueError("upstream_peek_oos_end_unknown: 上游引用事件存在缺失或非规范 oos_end")
+        elif oos_scored_start < min_fresh_start:
             raise ValueError(
                 f"oos_scored_start {oos_scored_start} violates Fresh-Tail lower bound "
                 f"{min_fresh_start}"
@@ -3825,12 +3846,20 @@ def evaluate_strategy_promote_eligibility(
     ev_fams, _, ev_peeks, any_null_peek_end = _recompute_event_lineage_at_watermark(
         conn, refs_sorted, wm_id
     )
-    fresh_anchor, _ = compute_fresh_tail_anchor({"event_families": ev_fams})
-    if any_null_peek_end:
+    fresh_anchor, anchor_unknown = compute_fresh_tail_anchor({"event_families": ev_fams})
+    anchor_overflow = False
+    if fresh_anchor is not None:
+        try:
+            _add_weekdays(fresh_anchor, sp.effective_embargo_sessions(parsed_spec) + 1)
+        except ValueError:
+            anchor_overflow = True
+    else:
+        pass
+    if any_null_peek_end or anchor_unknown or anchor_overflow:
         return StrategyPromoteEligibility(
             eligible=False,
             block_code="lineage_peek_end_unknown",
-            block_reason="上游引用事件存在 oos_end 为空的 OOS 窥探记录，无法确定新鲜尾起点",
+            block_reason="上游引用事件存在缺失、非规范或溢出的 OOS 窥探日期，无法确定新鲜尾起点",
             recheck_after=None,
             lineage_peeks_before=ev_peeks,
             latest_explore_trial_id=None,
@@ -4055,9 +4084,21 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
         )
     )
     ev_hash_by_id: dict[int, str] = {int(r["id"]): str(r["row_hash"]) for r in ev_all_rows}
-    ev_ts_by_id: list[tuple[int, datetime | None]] = [
-        (int(r["id"]), _parse_iso_ts_opt(r["created_at"])) for r in ev_all_rows
+    ev_ids: list[int] = [int(r["id"]) for r in ev_all_rows]
+    ev_utc_ts: list[float | None] = [
+        _parse_iso_ts_utc(r["created_at"], require_tz=False) for r in ev_all_rows
     ]
+    n_ev = len(ev_all_rows)
+    ev_suffix_min: list[tuple[float, int] | None] = [None] * (n_ev + 1)
+    for k in range(n_ev - 1, -1, -1):
+        nxt = ev_suffix_min[k + 1]
+        cur_ts = ev_utc_ts[k]
+        if cur_ts is None:
+            ev_suffix_min[k] = nxt
+        elif nxt is None or cur_ts <= nxt[0]:
+            ev_suffix_min[k] = (cur_ts, ev_ids[k])
+        else:
+            ev_suffix_min[k] = nxt
     strategy_rows = list(
         conn.execute(
             "SELECT id, key, version, spec_hash, status, definition_json "
@@ -4219,21 +4260,22 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                     )
                 else:
                     pass
-                row_dt = _parse_iso_ts_opt(row["created_at"])
-                if row_dt is not None:
-                    for ev_id, ev_dt in ev_ts_by_id:
-                        if ev_id <= wm_int or ev_dt is None:
-                            continue
-                        elif (ev_dt.tzinfo is None) == (row_dt.tzinfo is None) and ev_dt <= row_dt:
-                            errors.append(
-                                f"strategy_trial #{row_id} event_trials_watermark_id={wm_int} "
-                                f"滞后于已落库事件行 #{ev_id}"
-                            )
-                            break
-                        else:
-                            pass
+                row_ts = _parse_iso_ts_utc(row["created_at"], require_tz=True)
+                if row_ts is None:
+                    errors.append(
+                        f"strategy_trial #{row_id} created_at 非带时区的合法 ISO-8601 时间戳："
+                        f"{row['created_at']!r}"
+                    )
                 else:
-                    pass
+                    ev_pos = bisect.bisect_right(ev_ids, wm_int)
+                    smin = ev_suffix_min[ev_pos]
+                    if smin is not None and smin[0] < row_ts:
+                        errors.append(
+                            f"strategy_trial #{row_id} event_trials_watermark_id={wm_int} "
+                            f"滞后于已落库事件行 #{smin[1]}"
+                        )
+                    else:
+                        pass
 
             # Authoritatively parse `spec_json` and verify `spec_hash`, `objective_enum`,
             # `refs`, `hypothesis_family`, and `embargo_sessions`.
@@ -4415,8 +4457,13 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 errors.append(
                     f"strategy_trial #{row_id} verdict=pass_dev 要求 dev_pass=1 且存在有效 p_value"
                 )
-            elif verdict == "fail_dev" and dev_pass_raw != 0:
-                errors.append(f"strategy_trial #{row_id} verdict=fail_dev 要求 dev_pass=0")
+            elif verdict == "fail_dev" and (
+                dev_pass_raw != 0
+                or fdr_pass_raw is not None
+                or oos_pass_raw is not None
+                or row["evidence_grade"] is not None
+            ):
+                errors.append(f"strategy_trial #{row_id} verdict=fail_dev 与阶段标记矛盾")
             elif verdict == "fail_fdr" and (
                 mode != "promote_check"
                 or dev_pass_raw != 1
@@ -4442,9 +4489,12 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
             else:
                 actual_peeks = raw_peeks
 
-            if any_null_peek_end and oos_pass_raw == 1:
+            if any_null_peek_end and (
+                oos_pass_raw == 1
+                or (mode == "promote_check" and dev_pass_raw == 1 and fdr_pass_raw == 1)
+            ):
                 errors.append(
-                    f"strategy_trial #{row_id} 上游存在 oos_end 为空窥探记录时禁止 oos_pass=1"
+                    f"strategy_trial #{row_id} 上游存在缺失或非规范 oos_end 窥探记录时禁止进入 OOS"
                 )
             else:
                 pass
@@ -4758,42 +4808,54 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 rep_oos = rep_obj.get("oos")
                 if isinstance(rep_oos, dict):
                     rep_scored = rep_oos.get("oos_scored_start")
-                    if rep_scored is not None:
-                        if not isinstance(rep_scored, str):
+                    if rep_scored is None:
+                        if (
+                            consumed_peek
+                            or oos_pass_raw == 1
+                            or (
+                                "oos_scored_start" in rep_oos
+                                and isinstance(lin_oos_scored, str)
+                                and _is_canonical_iso_date(lin_oos_scored)
+                            )
+                        ):
                             errors.append(
                                 f"strategy_trial #{row_id} "
-                                "report_json.oos.oos_scored_start 格式非法"
+                                "report_json.oos.oos_scored_start 缺失或为空"
                             )
                         else:
-                            try:
-                                _validate_iso_date(rep_scored, "oos_scored_start")
-                            except ValueError:
+                            pass
+                    elif not isinstance(rep_scored, str):
+                        errors.append(
+                            f"strategy_trial #{row_id} report_json.oos.oos_scored_start 格式非法"
+                        )
+                    else:
+                        try:
+                            _validate_iso_date(rep_scored, "oos_scored_start")
+                        except ValueError:
+                            errors.append(
+                                f"strategy_trial #{row_id} "
+                                "report_json.oos.oos_scored_start 非合法 ISO 日期"
+                            )
+                        else:
+                            if rep_scored < min_fresh_start:
                                 errors.append(
                                     f"strategy_trial #{row_id} "
-                                    "report_json.oos.oos_scored_start 非合法 ISO 日期"
+                                    "report_json.oos.oos_scored_start "
+                                    f"违背 Fresh-Tail 下界（{rep_scored} < {min_fresh_start}）"
+                                )
+                            elif (
+                                isinstance(lin_oos_scored, str)
+                                and _is_canonical_iso_date(lin_oos_scored)
+                                and rep_scored < lin_oos_scored
+                            ):
+                                errors.append(
+                                    f"strategy_trial #{row_id} "
+                                    "report_json.oos.oos_scored_start 早于 "
+                                    "lineage_json.oos_scored_start"
+                                    f"（{rep_scored} < {lin_oos_scored}）"
                                 )
                             else:
-                                if rep_scored < min_fresh_start:
-                                    errors.append(
-                                        f"strategy_trial #{row_id} "
-                                        "report_json.oos.oos_scored_start "
-                                        f"违背 Fresh-Tail 下界（{rep_scored} < {min_fresh_start}）"
-                                    )
-                                elif (
-                                    isinstance(lin_oos_scored, str)
-                                    and _is_canonical_iso_date(lin_oos_scored)
-                                    and rep_scored != lin_oos_scored
-                                ):
-                                    errors.append(
-                                        f"strategy_trial #{row_id} "
-                                        "report_json.oos.oos_scored_start 与 "
-                                        "lineage_json.oos_scored_start 不一致"
-                                        f"（{rep_scored} != {lin_oos_scored}）"
-                                    )
-                                else:
-                                    pass
-                    else:
-                        pass
+                                pass
                 else:
                     pass
             elif rep_obj is not None:

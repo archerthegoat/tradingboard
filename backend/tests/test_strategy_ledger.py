@@ -1591,7 +1591,8 @@ def test_stale_watermark_and_missing_scored_start_on_consumed_peek_caught(
     no_scored["lineage_json"] = verify_core.canonical_json(lin_no_s)
     store.insert_strategy_trial(conn, fields=no_scored)
 
-    # Separate family row with mismatched `report_json.oos.oos_scored_start` vs `lineage_json`.
+    # Separate family row with `report_json.oos.oos_scored_start` EARLIER than `lineage_json`
+    # AND another with `report_json.oos.oos_scored_start = None` (Hydrogen N1).
     fam2 = "strategy:drawdown:QQQ"
     exp2 = _build_strategy_trial_fields(
         conn,
@@ -1602,11 +1603,27 @@ def test_stale_watermark_and_missing_scored_start_on_consumed_peek_caught(
         verdict="pass_dev",
         dev_pass=1,
         is_first_for_hash=1,
+        oos_scored_start="2025-02-03",
     )
     rep2 = json.loads(exp2["report_json"])
     rep2["oos"] = {"oos_scored_start": "2024-01-02"}
     exp2["report_json"] = verify_core.canonical_json(rep2)
     store.insert_strategy_trial(conn, fields=exp2)
+
+    exp3 = _build_strategy_trial_fields(
+        conn,
+        spec=SPEC_S2,
+        spec_json=SPEC_JSON_S2,
+        family=fam2,
+        mode="explore",
+        verdict="pass_dev",
+        dev_pass=1,
+        is_first_for_hash=0,
+    )
+    rep3 = json.loads(exp3["report_json"])
+    rep3["oos"] = {"oos_scored_start": None}
+    exp3["report_json"] = verify_core.canonical_json(rep3)
+    store.insert_strategy_trial(conn, fields=exp3)
     conn.commit()
 
     ok, errs = store.verify_strategy_trial_chain(conn)
@@ -1614,5 +1631,201 @@ def test_stale_watermark_and_missing_scored_start_on_consumed_peek_caught(
     assert any("滞后于已落库事件行" in e for e in errs)
     assert any("消耗 OOS 窥探但缺少有效 lineage_json.oos_scored_start" in e for e in errs)
     assert any(
-        "report_json.oos.oos_scored_start 与 lineage_json.oos_scored_start" in e for e in errs
+        "report_json.oos.oos_scored_start 早于 lineage_json.oos_scored_start" in e for e in errs
     )
+    assert any("report_json.oos.oos_scored_start 缺失或为空" in e for e in errs)
+
+
+def test_same_second_watermark_naive_ts_holiday_start_and_malformed_upstream_oos_end():
+    """Round-6 Hydrogen A1/M1/N1 + Sonnet A1/M1 regressions:
+    - Same-second `strategy -> event` ordering (`wm=0`, equal UTC ts) does NOT false-positive.
+    - Naive / non-ISO `strategy_trials.created_at` fails closed (never bypasses watermark check).
+    - Holiday-pushed `report_json.oos.oos_scored_start > lineage_json.oos_scored_start` passes.
+    - Non-canonical upstream `event_trials.oos_end` (`2024-W30-1`, `zzz` shadow, `9999-12-31`
+      overflow) fails closed (`lineage_peek_end_unknown`, never drops Fresh-Tail to 2022-12-01).
+    """
+    # 1) Same-second strategy -> event ordering + holiday-pushed engine `oos_scored_start` PASSES.
+    c1 = db.connect(":memory:")
+    try:
+        fam = "strategy:risk_adjusted:EQUITY_SPX"
+        st_fields = _build_strategy_trial_fields(
+            c1,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family=fam,
+            mode="explore",
+            verdict="pass_dev",
+            dev_pass=1,
+            is_first_for_hash=1,
+        )
+        st_fields["created_at"] = "2026-12-01T00:00:00+00:00"
+        rep_hol = json.loads(st_fields["report_json"])
+        rep_hol["oos"] = {"oos_scored_start": "2023-01-05"}  # >= default 2022-12-01
+        st_fields["report_json"] = verify_core.canonical_json(rep_hol)
+        store.insert_strategy_trial(c1, fields=st_fields)
+        _insert_event_trial_row(
+            c1,
+            spec_hash=HASH_E1,
+            family="vol_term",
+            mode="explore",
+            verdict="pass_dev",
+            dev_pass=1,
+            fdr_pass=None,
+            oos_pass=None,
+            oos_peek_count=0,
+            is_first_for_hash=1,
+        )
+        c1.commit()
+        ok1, errs1 = store.verify_strategy_trial_chain(c1)
+        assert ok1 is True and errs1 == []
+    finally:
+        c1.close()
+
+    # 2) Naive `strategy_trials.created_at` cannot bypass stale-watermark check.
+    c2 = db.connect(":memory:")
+    try:
+        _insert_event_trial_row(
+            c2,
+            spec_hash=HASH_E1,
+            family="vol_term",
+            mode="explore",
+            verdict="pass_dev",
+            dev_pass=1,
+            fdr_pass=None,
+            oos_pass=None,
+            oos_peek_count=0,
+            is_first_for_hash=1,
+        )
+        naive_st = _build_strategy_trial_fields(
+            c2,
+            spec=SPEC_S1,
+            spec_json=SPEC_JSON_S1,
+            family="strategy:risk_adjusted:EQUITY_SPX",
+            mode="explore",
+            verdict="pass_dev",
+            dev_pass=1,
+            is_first_for_hash=1,
+            bypass_lineage_family_check=True,
+        )
+        naive_st["created_at"] = "2026-12-10T00:00:00"  # Naive (missing tz offset)!
+        store.insert_strategy_trial(c2, fields=naive_st)
+        c2.commit()
+        ok2, errs2 = store.verify_strategy_trial_chain(c2)
+        assert ok2 is False
+        assert any("created_at 非带时区的合法 ISO-8601" in e for e in errs2)
+    finally:
+        c2.close()
+
+    # 3) Malformed upstream `event_trials.oos_end` (`2024-W30-1`, `zzz` shadowing valid date,
+    #    and `9999-12-31` overflow) NEVER drops Fresh-Tail embargo to 2022-12-01.
+    for bad_ends in (["2024-W30-1"], ["2024/06/30"], ["2024-06-30", "zzz"]):
+        c3 = db.connect(":memory:")
+        try:
+            _insert_event_trial_row(
+                c3,
+                spec_hash=HASH_E1,
+                family="vol_term",
+                mode="explore",
+                verdict="pass_dev",
+                dev_pass=1,
+                fdr_pass=None,
+                oos_pass=None,
+                oos_peek_count=0,
+                is_first_for_hash=1,
+            )
+            for idx_b, bad_end in enumerate(bad_ends, start=1):
+                _insert_event_trial_row(
+                    c3,
+                    spec_hash=HASH_E1,
+                    family="vol_term",
+                    mode="promote_check",
+                    verdict="insufficient_oos",
+                    dev_pass=1,
+                    fdr_pass=1,
+                    oos_pass=0,
+                    oos_peek_count=idx_b,
+                    is_first_for_hash=0,
+                    oos_end=bad_end,
+                )
+            c3.commit()
+            strat_fam = "strategy:risk_adjusted:EQUITY_SPX+vol_term"
+            snap = store.compute_strategy_lineage_snapshot(
+                c3,
+                spec_json=SPEC_JSON_E1,
+                hypothesis_family=strat_fam,
+                protocol_version="strategy-proto-v1.0",
+                spec_hash=SPEC_E1.spec_hash(),
+                is_new_first_for_hash=True,
+            )
+            assert snap["oos_scored_start"] is None
+            assert snap["event_families"][0]["has_null_peek_oos_end"] is True
+            if "2024-06-30" in bad_ends:
+                assert snap["event_families"][0]["last_peek_oos_end"] == "2024-06-30"
+            else:
+                assert snap["event_families"][0]["last_peek_oos_end"] is None
+            el_bad = store.evaluate_strategy_promote_eligibility(
+                c3,
+                engine_version="strategy-v1.0",
+                protocol_version="strategy-proto-v1.0",
+                spec_hash=SPEC_E1.spec_hash(),
+                spec_json=SPEC_JSON_E1,
+                hypothesis_family=strat_fam,
+                data_fingerprint=FP_DEV_1,
+                as_of="2026-12-10",
+            )
+            assert el_bad.eligible is False and el_bad.block_code == "lineage_peek_end_unknown"
+        finally:
+            c3.close()
+
+    # 4) `9999-12-31` overflow raises ValueError (never uncaught OverflowError) & blocks promote.
+    c4 = db.connect(":memory:")
+    try:
+        _insert_event_trial_row(
+            c4,
+            spec_hash=HASH_E1,
+            family="vol_term",
+            mode="explore",
+            verdict="pass_dev",
+            dev_pass=1,
+            fdr_pass=None,
+            oos_pass=None,
+            oos_peek_count=0,
+            is_first_for_hash=1,
+        )
+        _insert_event_trial_row(
+            c4,
+            spec_hash=HASH_E1,
+            family="vol_term",
+            mode="promote_check",
+            verdict="insufficient_oos",
+            dev_pass=1,
+            fdr_pass=1,
+            oos_pass=0,
+            oos_peek_count=1,
+            is_first_for_hash=0,
+            oos_end="9999-12-31",
+        )
+        c4.commit()
+        strat_fam = "strategy:risk_adjusted:EQUITY_SPX+vol_term"
+        with pytest.raises(ValueError, match="日期溢出"):
+            store.compute_strategy_lineage_snapshot(
+                c4,
+                spec_json=SPEC_JSON_E1,
+                hypothesis_family=strat_fam,
+                protocol_version="strategy-proto-v1.0",
+                spec_hash=SPEC_E1.spec_hash(),
+                is_new_first_for_hash=True,
+            )
+        el_ovf = store.evaluate_strategy_promote_eligibility(
+            c4,
+            engine_version="strategy-v1.0",
+            protocol_version="strategy-proto-v1.0",
+            spec_hash=SPEC_E1.spec_hash(),
+            spec_json=SPEC_JSON_E1,
+            hypothesis_family=strat_fam,
+            data_fingerprint=FP_DEV_1,
+            as_of="2026-12-10",
+        )
+        assert el_ovf.eligible is False and el_ovf.block_code == "lineage_peek_end_unknown"
+    finally:
+        c4.close()

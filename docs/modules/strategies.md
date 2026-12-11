@@ -452,7 +452,7 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果；`regime` 管组合
 - **`v3.3-p1a`（`verify_core` 纯重构）**：`events_validation.py` 抽离 `verify_core.py` 后，Events 全部单测与合成夹具下 `event_trials` 哈希链/裁决**逐字节一致**。
 - **`v3.3-p1b`（Migration #19 `dividends` + 两段式全收益）**：Yahoo `events=div` 采集与拆股联动重刷单测通过；`^SP500TR` 交叉校验在费率 + 20 bp/年内；全局禁用 `adjclose` 单测生效；隔夜旧权重、除息调高水位与 `US3M` Act/365（`<= 5d` 债市假期宽限 / `> 5d` fail-closed）边界单测全绿。
 - **`v3.3-p2a`（策略规格、原语与单引擎）**：9 个封闭原语 10× 未来篡改逐字节一致；Stage A/B 共享完全相同 `w_t`（含 `fixed_dd_stop` 不读 Stage B 验证）；Reality Gap 瀑布精确求和；零 `numpy`、零 I/O、`BARE_IF_LIMIT = 0`。
-- **`v3.3-p2b`（验证协议 v1 + Migration #20 账本）**：分窗 Benchmark B、环形平移 + 条件 Spell-Shuffle、`max(p_shift, p_spell)` 两级 FDR、Bartlett 核 Lo(2002)、`event_ref` 血缘合并试次与新鲜尾 OOS、非矛盾 OOS、4 触发器防篡改单测与 `N = 50, T = 10,000 <= 5 min` 性能基准全部通过。
+- **`v3.3-p2b`（验证协议 v1 + Migration #20 账本）**：分窗 Benchmark B、环形平移 + 条件 Spell-Shuffle + 抄底 `deployment_relocation`、`max(p_applicable)` 两级 FDR、Bartlett 核 Lo(2002)、`event_ref` 血缘合并试次与新鲜尾 OOS、非矛盾 OOS、4 触发器防篡改单测与 `N = 50, T = 10,000 <= 5 min` 性能基准全部通过。
 - **`v3.3-p3`（API + `tb` CLI + `target_exposure/1` 契约）**：四重 409 硬锁、客户端伪造统计忽略、`canonical_json(cli.data) == canonical_json(http_body)`、`complete=false → sleeve_exposure=null, actionable=false` 及 `openapi.json` / `schema.d.ts` / `CONTRACT_CHANGELOG.md` 零漂移通过。
 - **`v3.3-p4a` & `v3.3-p4b`（React UI 与 `verify-tradingboard`）**：`/events?view=strategies` 浏览器零报错端到端验收；`verify-tradingboard` 同步更新并通过孤立合成库全量实测与异构盲审。
 
