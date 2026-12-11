@@ -166,6 +166,62 @@ TB_DEPLOY_HOST=<ssh-alias> make deploy
 
 ---
 
+## 7. Mode B 7×24 隔离 PR 工厂运维指南
+
+用于运行 Loop (a) 无人值守公仓 Draft PR 工厂（`tb-agent-pr-worker.timer` / `tb-agent-pr-worker.service`，详见 [`docs/GOVERNANCE.md §5.5`](GOVERNANCE.md#55-远程代理--模式-b-身份隔离与-bot-pr-守卫bot-path-guard)），与生产 `:4200` 服务及外部私有研究闭环严格物理/权限隔离。
+
+### 7.1 安全与资源隔离边界
+
+- **低权运行账号与资源上限**：以独立无 `sudo` 系统账号运行于隔离工作目录（`<agent-home>/tradingboard`），`systemd` 服务强制 `MemoryMax=3G` 资源上限；主机内核防火墙阻断该账号访问本机 `:4200` 与云元数据服务，绝不接触生产数据库或私有 `.env`。
+- **最小权限 GitHub App 身份**：仅持有专用非 Owner GitHub App（`[bot]` 身份），仓库权限限定 `contents: write`、`pull_requests: write`、`issues: read`，**严禁授予 `workflows` 或 `administration`**。
+- **分支与改动范围硬锁**：配合 GitHub Repository Ruleset 仅允许推送 `agent/issue-*`（`agent/**`）分支并提交 **Draft PR**（`main` 零 Bypass，须经全部 4 项 Required CI 且仅允许 `--no-ff` 合入）；每次提交同时受 `scripts/check_bot_pr_guard.py` 强制限制：单 PR **≤ 5 个非生成文件、≤ 200 净增行**，严禁触碰 `backend/app/domain/**`、`tier-map.yaml` 中 `T1` 与 `gate_infra` 路径、`docs/PRD.md` 及依赖锁文件。
+
+### 7.2 日常巡检、手动触发与日志排障
+
+以下运维命令在主机管理员会话下执行（状态与逐单日志目录以占位路径 `<worker-state-dir>` 表示，切勿在文档或脚本中硬编码真实账号路径、主机名、IP、App ID 或私钥路径）：
+
+```bash
+# 1) 查看 7×24 定时器与服务状态
+systemctl status tb-agent-pr-worker.timer tb-agent-pr-worker.service
+
+# 2) 手动立即触发一次单轮巡检（无需等待下一次定时窗口）
+sudo systemctl start tb-agent-pr-worker.service
+
+# 3) 查看最近 100 行 systemd 执行日志
+journalctl -u tb-agent-pr-worker.service -n 100 --no-pager
+
+# 4) 检查工作器状态计数与逐单运行日志（只读）
+cat <worker-state-dir>/state.json
+ls -lt <worker-state-dir>/logs | head -n 20
+```
+
+### 7.3 紧急暂停与恢复
+
+- **软熔断（推荐，不改 systemd 状态）**：通过状态目录下的 `PAUSE` 熔断文件即时暂停派单，定时触发将直接空转退出：
+  ```bash
+  # 暂停派单
+  touch <worker-state-dir>/PAUSE
+
+  # 恢复派单
+  rm -f <worker-state-dir>/PAUSE
+  ```
+- **停用定时器（彻底停止定时唤醒）**：
+  ```bash
+  # 紧急停止定时器
+  sudo systemctl stop tb-agent-pr-worker.timer
+
+  # 恢复定时唤醒
+  sudo systemctl start tb-agent-pr-worker.timer
+  ```
+
+### 7.4 认领门槛、幂等防重与配额保护
+
+- **Owner 白名单认领**：仅认领由仓库 Owner 打标 `agent-ok` 的开放 Issue，且仅在隔离工作树干净拉取最新 `origin/main` 后开工；无合规任务时输出 `IDLE` 并以 `0` 退出。
+- **幂等防重**：若仓库已存在对应 `agent/issue-<N>` 开放 PR（无论草稿或就绪），自动以 `open_pr_exists` 跳过，绝不重复建分支或重复提 PR。
+- **每日配额与失败上限**：受每日最大派单配额上限（触顶返回 `DAILY_CAP_REACHED` 待次日 UTC 归零）与单 Issue 失败重试次数上限约束，避免异常环境（如测试超时）引发死循环重试。
+
+---
+
 ## 附录：历史备选方案（2026-11-06 Cloudflare 调研）
 
 > 以下为早期评估全 Serverless（Cloudflare Workers + D1 + Containers）的调研记录与架构移植约束；当前已选择常开 Linux VM 方案（下表方案 C），但以下纯 Python / D1 SQL 约束仍继续保留以便未来迁移。
