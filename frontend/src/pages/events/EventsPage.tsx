@@ -852,7 +852,8 @@ export function EventsPage() {
                     className="h-7 w-full rounded-md border bg-background pr-2 pl-7 text-xs outline-none focus:border-neutral-500"
                   />
                 </div>
-                {(hiddenFailedGroupCount > 0 || (showFailedArchive && totalFailedGroupCount > 0)) && (
+                {!searchText.trim() &&
+                  (hiddenFailedGroupCount > 0 || (showFailedArchive && totalFailedGroupCount > 0)) && (
                   <button
                     type="button"
                     aria-pressed={showFailedArchive}

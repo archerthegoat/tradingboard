@@ -991,6 +991,7 @@ export function ValuationPage() {
               />
 
               {!selectedDossierView &&
+                !dossiersList.isPending &&
                 !(selectedDossierQuery.isPending && Boolean(selectedSummary)) &&
                 !selectedDossierQuery.error && (
                   <ObjectiveFactCheckupCard

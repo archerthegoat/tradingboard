@@ -168,10 +168,11 @@ describe('groupEventsByKey, buildLatestVersionMap & summarizeCondition', () => {
 
     const groups = groupEventsByKey([
       makeEventRecord({ id: 1, key: 'fail_dev_evt', status: 'backtested', latest_trial: baseTrial }),
-      makeEventRecord({ id: 2, key: 'fail_fdr_evt', status: 'backtested', latest_trial: { ...baseTrial, id: 2, verdict: 'fail_fdr' } }),
+      makeEventRecord({ id: 2, key: 'fail_fdr_evt', status: 'backtested', live_fdr_passed: false, latest_trial: { ...baseTrial, id: 2, verdict: 'fail_fdr' } }),
       makeEventRecord({ id: 3, key: 'pass_dev_evt', status: 'backtested', latest_trial: { ...baseTrial, id: 3, verdict: 'pass_dev' } }),
       makeEventRecord({ id: 4, key: 'published_evt', status: 'published', latest_trial: baseTrial }),
       makeEventRecord({ id: 5, key: 'no_trial_evt', status: 'backtested', latest_trial: null }),
+      makeEventRecord({ id: 6, key: 'recovered_fdr_evt', status: 'backtested', live_fdr_passed: true, latest_trial: { ...baseTrial, id: 6, verdict: 'fail_fdr' } }),
     ])
     const byKey = new Map(groups.map((g) => [g.key, isFailedArchiveEventGroup(g)]))
     expect(byKey.get('fail_dev_evt')).toBe(true)
@@ -179,5 +180,6 @@ describe('groupEventsByKey, buildLatestVersionMap & summarizeCondition', () => {
     expect(byKey.get('pass_dev_evt')).toBe(false)
     expect(byKey.get('published_evt')).toBe(false)
     expect(byKey.get('no_trial_evt')).toBe(false)
+    expect(byKey.get('recovered_fdr_evt')).toBe(false)
   })
 })

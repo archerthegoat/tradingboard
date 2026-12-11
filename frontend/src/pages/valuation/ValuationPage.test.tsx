@@ -2023,14 +2023,82 @@ test('Phase 0: evaluateForensicChecks classifies pass, warn, and honest N/A with
   for (const item of missing) {
     expect(item.summary).toContain('数据缺失')
   }
+
+  // AO-2 / MAT-2 / MAT-3 / NIT-3: null gross_margin_trend never fabricates '平稳', NaN -> 'na', concurrent issues never dropped, 0 renders '非正'.
+  const nullTrendAndConcurrent = evaluateForensicChecks(
+    makeRow('SYNTH_EDGE', {
+      fcf_ttm: 0,
+      ocf_ttm: 100_000_000,
+      gross_margin_ttm_pct: 48.2,
+      net_debt: 500_000_000,
+      net_cash: -500_000_000,
+      ebitda_ttm: -10_000_000,
+      cash_runway_months: 10,
+      sbc_to_mcap_pct: 2.0,
+      peak_low_pe_trap: false,
+      quality_4q: {
+        quarters: [],
+        gross_margin_trend: null,
+        ttm_cfo_to_net_income: 0.4,
+        cfo_quality_warning: true,
+        ar_outpacing_revenue_warning: true,
+        notes: [],
+      },
+    }),
+  )
+  expect(nullTrendAndConcurrent[0]?.summary).toContain('+2 项')
+  expect(nullTrendAndConcurrent[0]?.detail).toContain('应收增速快于营收')
+  expect(nullTrendAndConcurrent[0]?.detail).toContain('TTM FCF 非正')
+  expect(nullTrendAndConcurrent[1]?.summary).toContain('趋势 —')
+  expect(nullTrendAndConcurrent[1]?.summary).not.toContain('平稳')
+  expect(nullTrendAndConcurrent[2]?.summary).toContain('+1 项')
+  expect(nullTrendAndConcurrent[2]?.detail).toContain('EBITDA 非正')
+
+  const nanRow = evaluateForensicChecks(
+    makeRow('SYNTH_NAN', {
+      fcf_ttm: Number.NaN,
+      ocf_ttm: Number.NaN,
+      gross_margin_ttm_pct: Number.NaN,
+      net_debt: Number.NaN,
+      net_cash: Number.NaN,
+      ebitda_ttm: Number.NaN,
+      cash_runway_months: Number.NaN,
+      sbc_to_mcap_pct: Number.NaN,
+      sbc_to_fcf_pct: Number.NaN,
+      peak_low_pe_trap: false,
+      quality_4q: {
+        quarters: [],
+        gross_margin_trend: null,
+        ttm_cfo_to_net_income: Number.NaN,
+        cfo_quality_warning: false,
+        ar_outpacing_revenue_warning: false,
+        notes: [],
+      },
+    }),
+  )
+  expect(nanRow.map((c) => c.status)).toEqual(['na', 'na', 'na'])
 })
 
-test('Phase 0: no-dossier symbol defaults to Zero-Manual Objective Fact View inline while dossier-backed symbol keeps dossier-first view', async () => {
+test('Phase 0: no-dossier symbol defaults to Zero-Manual Objective Fact View inline with honest partial-N/A header while dossier-backed symbol keeps dossier-first view', async () => {
   const growthRow = makeRow('SYNTH_NODOS', {
     fcf_ttm: 12_000_000_000,
     ocf_ttm: 15_000_000_000,
     revenue_ttm: 60_000_000_000,
     revenue_yoy_pct: 18.5,
+    net_debt: null,
+    net_cash: null,
+    ebitda_ttm: null,
+    cash_runway_months: null,
+    sbc_to_mcap_pct: null,
+    sbc_to_fcf_pct: null,
+    quality_4q: {
+      quarters: makeRow('SYNTH_NODOS').quality_4q.quarters,
+      gross_margin_trend: null,
+      ttm_cfo_to_net_income: 1.12,
+      cfo_quality_warning: false,
+      ar_outpacing_revenue_warning: false,
+      notes: [],
+    },
   })
   const dossierRow = makeRow('SYNTH_HASDOS')
   stub(
@@ -2051,6 +2119,10 @@ test('Phase 0: no-dossier symbol defaults to Zero-Manual Objective Fact View inl
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
   const checkup = await within(detail).findByRole('region', { name: '零人工客观体检' })
   expect(checkup).toHaveTextContent('自动事实 · 无需外部档案')
+  expect(checkup).toHaveTextContent('2 项通过 · 1 项数据缺失')
+  expect(checkup).not.toHaveTextContent('3 项无红灯')
+  expect(checkup).toHaveTextContent('趋势 —')
+  expect(checkup).not.toHaveTextContent('平稳')
   expect(checkup).toHaveTextContent('盈利与现金流质量')
   expect(checkup).toHaveTextContent('毛利与周期位置')
   expect(checkup).toHaveTextContent('杠杆与稀释压力')
@@ -2058,7 +2130,7 @@ test('Phase 0: no-dossier symbol defaults to Zero-Manual Objective Fact View inl
   expect(checkup).toHaveTextContent('近 4 季财报事实速览')
   expect(checkup).toHaveTextContent('2026-09-30 Q3')
   expect(screen.queryByRole('dialog', { name: '财务事实与情景抽屉' })).toBeNull()
-  for (const forbidden of ['buy_zone', '买点价', '买入', '顺风', '逆风', 'flow_regime_adj', '击球区', '股数']) {
+  for (const forbidden of ['buy_zone', '买点价', '买入', '顺风', '逆风', 'flow_regime_adj', '击球区', '股数', 'trading-assistant']) {
     expect(checkup.textContent).not.toContain(forbidden)
   }
 

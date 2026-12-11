@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, HelpCircle } from 'lucide-react'
 import type { BusinessModel, ValuationFactsRow } from '@/api/queries'
-import { percent, price } from '@/lib/format'
+import { price } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import {
   type ForensicStatus,
@@ -9,6 +9,7 @@ import {
   fmtBillions,
   fmtMult,
   fmtPct,
+  fmtSignedPct,
   primaryMultiple,
 } from './helpers'
 
@@ -37,8 +38,30 @@ export function ObjectiveFactCheckupCard({
   const checks = evaluateForensicChecks(row)
   const prim = primaryMultiple(row)
   const rdcf = row.reverse_dcf_range
+  const passCount = checks.filter((c) => c.status === 'pass').length
   const warnCount = checks.filter((c) => c.status === 'warn').length
   const naCount = checks.filter((c) => c.status === 'na').length
+  const checkHeadline =
+    naCount === checks.length
+      ? '财务事实待补拉'
+      : warnCount > 0 && naCount > 0
+        ? `${warnCount} 项需警惕 · ${naCount} 项数据缺失`
+        : warnCount > 0
+          ? `${warnCount} 项需警惕`
+          : naCount > 0
+            ? `${passCount} 项通过 · ${naCount} 项数据缺失`
+            : `${passCount} 项全部通过`
+  const hasRdcfBase = typeof rdcf.base_implied_growth_pct === 'number' && Number.isFinite(rdcf.base_implied_growth_pct)
+  const hasRdcfBounds =
+    typeof rdcf.min_implied_growth_pct === 'number' &&
+    Number.isFinite(rdcf.min_implied_growth_pct) &&
+    typeof rdcf.max_implied_growth_pct === 'number' &&
+    Number.isFinite(rdcf.max_implied_growth_pct)
+  const hasRdcfSbc =
+    typeof rdcf.sbc_adjusted_implied_growth_pct === 'number' &&
+    Number.isFinite(rdcf.sbc_adjusted_implied_growth_pct)
+  const hasRdcfGap =
+    typeof rdcf.expectation_gap_pp === 'number' && Number.isFinite(rdcf.expectation_gap_pp)
 
   return (
     <section
@@ -63,8 +86,7 @@ export function ObjectiveFactCheckupCard({
           </div>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
             {row.sector ?? '未分类'} · {row.industry ?? '—'} · 市值 {fmtBillions(row.market_cap)} · EV{' '}
-            {fmtBillions(row.enterprise_value)} · 排雷结果：
-            {warnCount > 0 ? ` ${warnCount} 项需警惕` : naCount === checks.length ? ' 财务事实待补拉' : ' 3 项无红灯'}
+            {fmtBillions(row.enterprise_value)} · 排雷结果：{checkHeadline}
           </p>
         </div>
 
@@ -173,21 +195,31 @@ export function ObjectiveFactCheckupCard({
       {/* Compact Reverse DCF Fact Summary (full 3x3 grid remains in secondary drawer) */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-neutral-50/60 px-3 py-2 text-[11px] tabular-nums">
         <span className="font-medium text-foreground">反向 DCF 隐含增速（次级参考）</span>
-        {rdcf.eligible && rdcf.base_implied_growth_pct != null ? (
-          <span className="text-muted-foreground">
-            基准 <strong className="text-foreground">{rdcf.base_implied_growth_pct.toFixed(1)}%</strong>
-            {rdcf.min_implied_growth_pct != null && rdcf.max_implied_growth_pct != null && (
-              <>
-                {' '}· WACC 8%–12% 区间 {rdcf.min_implied_growth_pct.toFixed(1)}% – {rdcf.max_implied_growth_pct.toFixed(1)}%
-              </>
-            )}
-            {rdcf.sbc_adjusted_implied_growth_pct != null && (
-              <> · SBC 调整 {rdcf.sbc_adjusted_implied_growth_pct.toFixed(1)}%</>
-            )}
-            {rdcf.expectation_gap_pp != null && (
-              <> · 较 3Y 营收 CAGR {rdcf.expectation_gap_pp > 0 ? '+' : ''}{rdcf.expectation_gap_pp.toFixed(1)}pp</>
-            )}
-          </span>
+        {rdcf.eligible ? (
+          hasRdcfBase || hasRdcfBounds ? (
+            <span className="text-muted-foreground">
+              {hasRdcfBase && (
+                <>
+                  基准 <strong className="text-foreground">{fmtPct(rdcf.base_implied_growth_pct, 1)}</strong>
+                </>
+              )}
+              {hasRdcfBounds && (
+                <>
+                  {hasRdcfBase ? ' · ' : ''}WACC 8%–12% 区间 {fmtPct(rdcf.min_implied_growth_pct, 1)} –{' '}
+                  {fmtPct(rdcf.max_implied_growth_pct, 1)}
+                </>
+              )}
+              {hasRdcfSbc && <> · SBC 调整 {fmtPct(rdcf.sbc_adjusted_implied_growth_pct, 1)}</>}
+              {hasRdcfGap && (
+                <>
+                  {' '}· 较 3Y 营收 CAGR {rdcf.expectation_gap_pp! > 0 ? '+' : ''}
+                  {rdcf.expectation_gap_pp!.toFixed(1)}pp
+                </>
+              )}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">样本不足（未解出有效网格）</span>
+          )
         ) : (
           <span className="text-muted-foreground">
             暂不适用{rdcf.ineligible_reason ? `（${rdcf.ineligible_reason}）` : ''}
@@ -224,8 +256,8 @@ export function ObjectiveFactCheckupCard({
                     </td>
                     <td className="py-1 px-2 text-right whitespace-nowrap">
                       {fmtBillions(q.revenue)}{' '}
-                      {q.revenue_yoy_pct != null && (
-                        <span className="text-muted-foreground">({percent(q.revenue_yoy_pct)})</span>
+                      {typeof q.revenue_yoy_pct === 'number' && Number.isFinite(q.revenue_yoy_pct) && (
+                        <span className="text-muted-foreground">({fmtSignedPct(q.revenue_yoy_pct, 1)})</span>
                       )}
                     </td>
                     <td className="py-1 px-2 text-right whitespace-nowrap">{fmtPct(q.gross_margin_pct, 1)}</td>

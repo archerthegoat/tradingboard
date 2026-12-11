@@ -72,7 +72,6 @@ const BUCKET_META: Record<
 const BUCKET_ORDER: ReviewBucketKey[] = ['ready', 'waiting_oos', 'promotable', 'archive']
 
 function classifyReviewBucket(rec: EventRecordModel): ReviewBucketKey {
-  if (rec.promote_eligible) return 'ready'
   if (rec.promotable_trial_id != null || rec.status === 'published') return 'promotable'
   if (
     rec.oos_snapshot != null &&
@@ -81,6 +80,10 @@ function classifyReviewBucket(rec: EventRecordModel): ReviewBucketKey {
   ) {
     return 'waiting_oos'
   }
+  if (rec.latest_trial?.verdict === 'fail_fdr' && rec.live_fdr_passed === false) {
+    return 'archive'
+  }
+  if (rec.promote_eligible) return 'ready'
   return 'archive'
 }
 
@@ -166,8 +169,14 @@ export function PromotionReviewPanel({
       const match = prioritizedFlat.find((i) => i.group.key === selectedKey)
       if (match) return match
     }
+    if (!showFailedArchive) {
+      const firstVisible = prioritizedFlat.find(
+        (i) => i.bucket !== 'archive' || !isFailedArchiveEventGroup(i.group),
+      )
+      if (firstVisible) return firstVisible
+    }
     return prioritizedFlat[0] ?? null
-  }, [prioritizedFlat, selectedKey])
+  }, [prioritizedFlat, selectedKey, showFailedArchive])
 
   const selectedRecord = selectedItem?.record ?? null
   useEffect(() => {
@@ -239,7 +248,7 @@ export function PromotionReviewPanel({
           const visibleItems =
             isArchiveBucket && !showFailedArchive
               ? items.filter(
-                  (i) => !isFailedArchiveEventGroup(i.group) || i.group.key === selectedKey,
+                  (i) => !isFailedArchiveEventGroup(i.group) || i.group.key === selectedItem?.group.key,
                 )
               : items
           const hiddenArchiveCount = isArchiveBucket ? items.length - visibleItems.length : 0
