@@ -600,6 +600,8 @@ def _seed_synthetic_db(db_path: Path) -> str:
     from app.actions.watchlist import ensure_fixed
     from app.data import cftc, fmp, longbridge, store
     from app.db import connect
+    from app.domain import strategy_spec as sp
+    from app.screens import strategies as strategies_screen
     from app.universe import (
         BASKET_MEMBERS,
         CORE_INDEX_FLOW_ETFS,
@@ -610,6 +612,7 @@ def _seed_synthetic_db(db_path: Path) -> str:
 
     end_day = date(2026, 11, 27)
     days = _business_days(end_day, 280)
+    strat_days = _business_days(end_day, 2000)
     as_of = days[-1]
     now = datetime(2026, 11, 28, 0, 0, tzinfo=UTC)
     stamp = now.isoformat(timespec="seconds")
@@ -654,9 +657,30 @@ def _seed_synthetic_db(db_path: Path) -> str:
                 sym,
                 (100.0 + (idx % 9) * 18.0, 0.06 + (idx % 7) * 0.035, 0.02, 6_500_000.0),
             )
-            bars = _synth_bars(days, base, drift, amp, phase=idx * 0.4, vol=vol)
+            if sym == "SPY":
+                # Phase 3.30 finishes near a local peak above 50DMA so the seeded total-return
+                # strategy is active (`active_full`) with a live `atr_trail` reference_stop.
+                bars = _synth_bars(strat_days, 310.0, 0.92, 0.045, phase=3.3, vol=vol)
+            else:
+                bars = _synth_bars(days, base, drift, amp, phase=idx * 0.4, vol=vol)
             store.upsert_bars(conn, sym, bars, "synthetic", stamp)
             store.mark_full_history(conn, sym, stamp)
+
+        # Synthetic total-return dividends + contiguous coverage for SPY (v3.3 strategies).
+        spy_divs = [
+            (day, round(1.35 + 0.02 * (i // 63), 4))
+            for i, day in enumerate(strat_days)
+            if i > 0 and i % 63 == 0
+        ]
+        store.replace_dividends(
+            conn,
+            "SPY",
+            strat_days[0],
+            as_of,
+            spy_divs,
+            "synthetic",
+            stamp,
+        )
 
         spx_path = BACKEND_DIR / "app" / "data" / "spx_members.json"
         spx_loaded = json.loads(spx_path.read_text()) if spx_path.is_file() else []
@@ -779,6 +803,17 @@ def _seed_synthetic_db(db_path: Path) -> str:
             if i % 5 == 4
         ]
         store.upsert_series(conn, "NFCI", nfci_pts, "fred", stamp)
+        us3m_pts = [
+            (
+                day,
+                round(
+                    4.25 * (1.0 + 0.08 * math.sin(i / 120.0)),
+                    3,
+                ),
+            )
+            for i, day in enumerate(strat_days)
+        ]
+        store.upsert_series(conn, "US3M", us3m_pts, "fred", stamp)
 
         # CBOE official IV curve series (Page 3 /volatility + TB-P4 events).
         cboe_profiles = {
@@ -845,6 +880,54 @@ def _seed_synthetic_db(db_path: Path) -> str:
                 *((sym, future_day) for sym in equity_pool[:10]),
             ],
             stamp,
+        )
+
+        # Pre-seed 1 synthetic declarative strategy (v3.3 strategy/1: TR + US3M + atr_trail).
+        seeded_spec_raw: dict[str, Any] = {
+            "schema_version": "strategy/1",
+            "name": "合成 SPY 50日均线全收益择时",
+            "description": "隔离合成库验证策略（total_return + US3M + 原始价 atr_trail）",
+            "category": "trend_following",
+            "objective_enum": "risk_adjusted",
+            "return_basis": "total_return",
+            "universe": {"symbols": ["SPY"]},
+            "regime": {
+                "mode": "signal",
+                "signal": {
+                    "type": "primitive",
+                    "kind": "close_above_sma",
+                    "symbol": "SPY",
+                    "window": 50,
+                },
+                "exposure_ladder": [0.0, 1.0],
+            },
+            "hysteresis": {"persist_days": 2, "min_hold_days": 5, "cooldown_days": 0},
+            "sizing": {"mode": "single_asset", "max_single_weight": 1.0},
+            "stops": {
+                "mode": "atr_trail",
+                "atr_window": 14,
+                "k_atr": 3.0,
+                "reentry_policy": "signal_on_after_cooldown",
+            },
+            "execution": {
+                "fill_convention": "next_open",
+                "cash_yield": "US3M",
+                "commission_bps": 1.0,
+                "spread_bps": 2.0,
+                "slippage_bps": 3.0,
+            },
+        }
+        seeded_spec = sp.parse_strategy_spec(seeded_spec_raw)
+        store.create_strategy_version(
+            conn,
+            key="synth_spy_sma50_tr",
+            spec_hash=seeded_spec.spec_hash(),
+            definition_json=json.dumps(
+                strategies_screen.spec_to_full_dict(seeded_spec),
+                ensure_ascii=False,
+            ),
+            created_at=stamp,
+            status="draft",
         )
         conn.commit()
     finally:
@@ -1041,6 +1124,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "/api/events",
         "/api/events/radar",
         "/api/events/trials",
+        "/api/strategies",
+        "/api/strategies/trials",
+        "/api/strategies/1/signal",
     ):
         try:
             code, body, _ = _http_get(f"{url}{ep}", timeout=5.0)
@@ -1072,6 +1158,41 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 detail["events_version"] = tr_obj.get("events_version")
                 detail["chain_valid"] = tr_obj.get("chain_valid")
                 ok = ok and detail["events_version"] == "v2.1" and detail["chain_valid"] is True
+            elif ep == "/api/strategies" and code == 200:
+                st_obj = json.loads(body.decode("utf-8"))
+                detail["engine_version"] = st_obj.get("engine_version")
+                detail["protocol_version"] = st_obj.get("protocol_version")
+                detail["chain_valid"] = st_obj.get("chain_valid")
+                detail["count"] = len(st_obj.get("items", []))
+                ok = (
+                    ok
+                    and detail["engine_version"] == "strategy-v1.0"
+                    and detail["protocol_version"] == "strategy-proto-v1.0"
+                    and detail["chain_valid"] is True
+                    and detail["count"] >= 1
+                )
+            elif ep == "/api/strategies/trials" and code == 200:
+                str_obj = json.loads(body.decode("utf-8"))
+                detail["engine_version"] = str_obj.get("engine_version")
+                detail["protocol_version"] = str_obj.get("protocol_version")
+                detail["chain_valid"] = str_obj.get("chain_valid")
+                ok = (
+                    ok
+                    and detail["engine_version"] == "strategy-v1.0"
+                    and detail["protocol_version"] == "strategy-proto-v1.0"
+                    and detail["chain_valid"] is True
+                )
+            elif ep == "/api/strategies/1/signal" and code == 200:
+                sig_obj = json.loads(body.decode("utf-8"))
+                detail["schema_version"] = sig_obj.get("schema_version")
+                detail["complete"] = sig_obj.get("complete")
+                detail["return_basis"] = sig_obj.get("return_basis")
+                ok = (
+                    ok
+                    and detail["schema_version"] == "target_exposure/1"
+                    and detail["complete"] is True
+                    and detail["return_basis"] == "total_return"
+                )
             else:
                 ok = ok and code == 200
             checks["endpoints"][ep] = detail
@@ -1309,6 +1430,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             ("/market", "spa-market"),
             ("/valuation", "spa-valuation"),
             ("/events", "spa-events"),
+            ("/events?view=strategies", "spa-events-strategies"),
             ("/overview", "spa-overview-legacy"),
             ("/breadth", "spa-breadth-legacy"),
             ("/volatility", "spa-volatility-legacy"),
@@ -1329,7 +1451,11 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             "/api/valuation/dossiers",
             "/api/events",
             "/api/events/trials",
+            "/api/strategies",
+            "/api/strategies/trials",
+            "/api/strategies/1/signal",
         }
+        http_strategy_signal: dict[str, Any] | None = None
         for api_path, name in (
             ("/api/status", "api-status"),
             ("/api/status/stale", "api-status-stale"),
@@ -1343,6 +1469,9 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             ("/api/events", "api-events"),
             ("/api/events/radar", "api-events-radar"),
             ("/api/events/trials", "api-events-trials"),
+            ("/api/strategies", "api-strategies"),
+            ("/api/strategies/trials", "api-strategies-trials"),
+            ("/api/strategies/1/signal", "api-strategy-signal"),
         ):
             code, body, _ = _http_get(f"{url}{api_path}")
             if code != 200:
@@ -1429,6 +1558,51 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                     failures.append(
                         "GET /api/events/trials invalid version or chain_valid "
                         f"(v={payload.get('events_version')}, chain={payload.get('chain_valid')})"
+                    )
+                else:
+                    pass
+            elif api_path == "/api/strategies":
+                if (
+                    payload.get("engine_version") != "strategy-v1.0"
+                    or payload.get("protocol_version") != "strategy-proto-v1.0"
+                    or payload.get("chain_valid") is not True
+                    or not isinstance(payload.get("items"), list)
+                    or len(payload.get("items", [])) < 1
+                ):
+                    failures.append("GET /api/strategies invalid strategy-v1.0 list response")
+                else:
+                    pass
+            elif api_path == "/api/strategies/trials":
+                if (
+                    payload.get("engine_version") != "strategy-v1.0"
+                    or payload.get("protocol_version") != "strategy-proto-v1.0"
+                    or payload.get("chain_valid") is not True
+                    or not isinstance(payload.get("trials"), list)
+                ):
+                    failures.append("GET /api/strategies/trials invalid version or chain_valid")
+                else:
+                    pass
+            elif api_path == "/api/strategies/1/signal":
+                http_strategy_signal = payload
+                legs = payload.get("legs")
+                first_leg = legs[0] if isinstance(legs, list) and legs else {}
+                ref_stop = first_leg.get("reference_stop") if isinstance(first_leg, dict) else None
+                if (
+                    payload.get("schema_version") != "target_exposure/1"
+                    or payload.get("producer") != "tradingboard"
+                    or payload.get("complete") is not True
+                    or payload.get("return_basis") != "total_return"
+                    or payload.get("sleeve_exposure") != 1.0
+                    or not isinstance(legs, list)
+                    or len(legs) != 1
+                    or first_leg.get("symbol") != "SPY"
+                    or first_leg.get("state", {}).get("code") != "active_full"
+                    or not isinstance(ref_stop, dict)
+                    or ref_stop.get("type") != "atr_trail"
+                    or ref_stop.get("price_basis_enum", {}).get("code") != "split_adj_div_unadj"
+                ):
+                    failures.append(
+                        "GET /api/strategies/1/signal invalid active target_exposure/1 payload"
                     )
                 else:
                     pass
@@ -1619,6 +1793,47 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             ),
             encoding="utf-8",
         )
+        tmp_strategy_spec = db_path.parent / "smoke-strategy-spec.json"
+        tmp_strategy_spec.write_text(
+            json.dumps(
+                {
+                    "schema_version": "strategy/1",
+                    "name": "合成 SPY 50日均线全收益择时",
+                    "description": "验证只读 tb strategy backtest 物理截断 Dev 试算",
+                    "category": "trend_following",
+                    "objective_enum": "risk_adjusted",
+                    "return_basis": "total_return",
+                    "universe": {"symbols": ["SPY"]},
+                    "regime": {
+                        "mode": "signal",
+                        "signal": {
+                            "type": "primitive",
+                            "kind": "close_above_sma",
+                            "symbol": "SPY",
+                            "window": 50,
+                        },
+                        "exposure_ladder": [0.0, 1.0],
+                    },
+                    "hysteresis": {"persist_days": 2, "min_hold_days": 5, "cooldown_days": 0},
+                    "sizing": {"mode": "single_asset", "max_single_weight": 1.0},
+                    "stops": {
+                        "mode": "atr_trail",
+                        "atr_window": 14,
+                        "k_atr": 3.0,
+                        "reentry_policy": "signal_on_after_cooldown",
+                    },
+                    "execution": {
+                        "fill_convention": "next_open",
+                        "cash_yield": "US3M",
+                        "commission_bps": 1.0,
+                        "spread_bps": 2.0,
+                        "slippage_bps": 3.0,
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
         absent_legacy = db_path.parent / "absent-legacy-dir"
 
         cli_cases: tuple[tuple[list[str], str, str, bool, bool], ...] = (
@@ -1715,6 +1930,43 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                 True,
             ),
             (
+                [
+                    "strategy",
+                    "backtest",
+                    "--spec",
+                    str(tmp_strategy_spec),
+                    "--format",
+                    "json",
+                ],
+                "tb-strategy-backtest-json",
+                "envelope",
+                True,
+                True,
+            ),
+            (
+                ["strategy", "signal", "--spec", "1", "--format", "json"],
+                "tb-strategy-signal-json",
+                "envelope",
+                True,
+                True,
+            ),
+            (
+                [
+                    "strategy",
+                    "signal",
+                    "--spec",
+                    "1",
+                    "--as-of",
+                    "2019-04-01",
+                    "--format",
+                    "json",
+                ],
+                "tb-strategy-signal-failclosed-json",
+                "envelope",
+                True,
+                False,
+            ),
+            (
                 ["legacy", "check", "--dir", str(absent_legacy), "--format", "json"],
                 "tb-legacy-check-json",
                 "envelope",
@@ -1787,6 +2039,58 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                     env_block = env_obj.get("data", {}).get("environment", {})
                     if "cash_floor" in env_block:
                         failures.append("tb snapshot market leaked cash_floor")
+                    else:
+                        pass
+                elif save_name == "tb-strategy-backtest-json":
+                    sb_data = env_obj.get("data", {})
+                    dev_end = sb_data.get("dev_end")
+                    if (
+                        schema_ver != "tb.strategy.backtest/1"
+                        or sb_data.get("verdict") != "descriptive"
+                        or not isinstance(dev_end, str)
+                        or dev_end >= "2022-12-01"
+                        or sb_data.get("report", {}).get("oos") is not None
+                        or sb_data.get("return_basis") != "total_return"
+                        or sb_data.get("data_tier") != "tradeable_etf"
+                    ):
+                        failures.append(
+                            "tb strategy backtest invalid Dev-truncated output "
+                            f"(dev_end={dev_end!r})"
+                        )
+                    else:
+                        pass
+                elif save_name == "tb-strategy-signal-json":
+                    cli_sig = env_obj.get("data")
+                    cli_canon = json.dumps(
+                        cli_sig, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                    )
+                    http_canon = json.dumps(
+                        http_strategy_signal,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        ensure_ascii=False,
+                    )
+                    if schema_ver != "tb.strategy.signal/1" or cli_canon != http_canon:
+                        failures.append(
+                            "tb strategy signal data is not byte-identical to HTTP GET /signal"
+                        )
+                    else:
+                        pass
+                elif save_name == "tb-strategy-signal-failclosed-json":
+                    fc = env_obj.get("data", {})
+                    if (
+                        schema_ver != "tb.strategy.signal/1"
+                        or fc.get("schema_version") != "target_exposure/1"
+                        or fc.get("complete") is not False
+                        or fc.get("sleeve_exposure") is not None
+                        or fc.get("actionable") is not False
+                        or not fc.get("missing_reasons")
+                    ):
+                        failures.append(
+                            "tb strategy signal fail-closed check failed "
+                            f"(complete={fc.get('complete')!r}, "
+                            f"exposure={fc.get('sleeve_exposure')!r})"
+                        )
                     else:
                         pass
                 else:
