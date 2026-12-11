@@ -2129,6 +2129,52 @@ def test_error_verdict_writer_prevalidation_monotonic_ts_and_strategies_json_che
         ok_ce, errs_ce = store.verify_strategy_trial_chain(c)
         assert ok_ce is True and errs_ce == []
 
+        # Hydrogen M1: `report_json="null"` / `"[]"` rejected by BOTH writer and DDL CHECK!
+        for bad_rep_json in ("null", "[]"):
+            f_null_rep = _build_strategy_trial_fields(
+                c,
+                spec=SPEC_S1,
+                spec_json=SPEC_JSON_S1,
+                family=fam,
+                mode="explore",
+                verdict="pass_dev",
+                dev_pass=1,
+                is_first_for_hash=0,
+            )
+            f_null_rep["created_at"] = "2026-12-10T12:08:00+00:00"
+            f_null_rep["report_json"] = bad_rep_json
+            with pytest.raises(ValueError, match="JSON 对象"):
+                store.insert_strategy_trial(c, fields=f_null_rep)
+            with pytest.raises(sqlite3.IntegrityError):
+                _raw_insert_strategy_trial(c, f_null_rep)
+            c.rollback()
+
+        # Hydrogen M2: compact / week-date `created_at` prefixes rejected by writer upfront!
+        for bad_ts in ("20261210T12:10:00+00:00", "2026-W50-1T12:10:00+00:00"):
+            f_bad_ts = _build_strategy_trial_fields(
+                c,
+                spec=SPEC_S1,
+                spec_json=SPEC_JSON_S1,
+                family=fam,
+                mode="explore",
+                verdict="pass_dev",
+                dev_pass=1,
+                is_first_for_hash=0,
+            )
+            f_bad_ts["created_at"] = bad_ts
+            with pytest.raises(ValueError, match="ISO-8601"):
+                store.insert_strategy_trial(c, fields=f_bad_ts)
+
+        # Hydrogen M3: domain `resolve_dev_scored_cutoff` / `compute_strategy_data_fingerprint` /
+        # `validate_strategy` reject non-canonical `oos_start='2022-W01-1'` upfront.
+        tiny_b = _build_e2e_cyclic_bundle(n_days=60)
+        with pytest.raises(ValueError, match="YYYY-MM-DD"):
+            sv.resolve_dev_scored_cutoff(SPEC_S1, tiny_b, oos_start="2022-W01-1")
+        with pytest.raises(ValueError, match="YYYY-MM-DD"):
+            sv.compute_strategy_data_fingerprint(SPEC_S1, tiny_b, oos_start="2022-W01-1")
+        with pytest.raises(ValueError, match="YYYY-MM-DD"):
+            sv.validate_strategy(SPEC_S1, tiny_b, mode="explore", oos_start="2022-W01-1")
+
         # Sonnet M1: `insert_strategy_trial` rejects week dates and compact dates upfront.
         for bad_field, bad_val in (("oos_end", "2024-W01-1"), ("dev_end", "20221130")):
             f_bad = _build_strategy_trial_fields(

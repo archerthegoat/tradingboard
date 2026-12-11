@@ -458,10 +458,17 @@ MIGRATIONS = [
             AND status IN ('draft', 'backtested', 'promoted', 'unpublished')
         ),
         definition_json TEXT NOT NULL CHECK (
-            typeof(definition_json) = 'text' AND json_valid(definition_json) = 1
+            typeof(definition_json) = 'text'
+            AND json_valid(definition_json) = 1
+            AND json_type(definition_json) = 'object'
         ),
         latest_report_json TEXT CHECK (
-            latest_report_json IS NULL OR typeof(latest_report_json) = 'text'
+            latest_report_json IS NULL
+            OR (
+                typeof(latest_report_json) = 'text'
+                AND json_valid(latest_report_json) = 1
+                AND json_type(latest_report_json) = 'object'
+            )
         ),
         created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
         updated_at TEXT NOT NULL CHECK (typeof(updated_at) = 'text'),
@@ -635,11 +642,19 @@ MIGRATIONS = [
                 AND evidence_grade = 'dev_significant_oos_consistent'
             )
         ),
-        lineage_json TEXT NOT NULL CHECK (typeof(lineage_json) = 'text'),
+        lineage_json TEXT NOT NULL CHECK (
+            typeof(lineage_json) = 'text'
+            AND json_valid(lineage_json) = 1
+            AND json_type(lineage_json) = 'object'
+        ),
         python_version TEXT NOT NULL CHECK (
             typeof(python_version) = 'text' AND length(trim(python_version)) > 0
         ),
-        report_json TEXT NOT NULL CHECK (typeof(report_json) = 'text'),
+        report_json TEXT NOT NULL CHECK (
+            typeof(report_json) = 'text'
+            AND json_valid(report_json) = 1
+            AND json_type(report_json) = 'object'
+        ),
         prev_row_hash TEXT CHECK (prev_row_hash IS NULL OR typeof(prev_row_hash) = 'text'),
         row_hash TEXT NOT NULL UNIQUE CHECK (
             typeof(row_hash) = 'text' AND length(row_hash) = 64

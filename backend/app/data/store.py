@@ -3135,6 +3135,12 @@ def _parse_iso_ts_utc(raw: Any, *, require_tz: bool = False) -> float | None:
         return None
     else:
         pass
+    if require_tz and (
+        len(raw) < 11 or not _is_canonical_iso_date(raw[:10]) or raw[10] not in ("T", " ")
+    ):
+        return None
+    else:
+        pass
     try:
         dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
@@ -3632,6 +3638,17 @@ def insert_strategy_trial(
         opt_v = normalized[opt_col]
         if opt_v is not None:
             _validate_iso_date(str(opt_v), opt_col)
+        else:
+            pass
+    for obj_col in ("lineage_json", "report_json"):
+        raw_obj = normalized[obj_col]
+        if not isinstance(raw_obj, str):
+            raise ValueError(f"{obj_col} 必须为 JSON 对象文本")
+        else:
+            pass
+        parsed_obj = json.loads(raw_obj)
+        if not isinstance(parsed_obj, dict):
+            raise ValueError(f"{obj_col} 根结构必须为 JSON 对象（禁止 null/array/标量）")
         else:
             pass
 
@@ -5126,7 +5143,7 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                                 pass
                 else:
                     pass
-            elif rep_obj is not None:
+            elif isinstance(raw_rep_json, str):
                 errors.append(f"strategy_trial #{row_id} report_json 根结构非对象")
             else:
                 pass

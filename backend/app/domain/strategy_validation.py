@@ -765,6 +765,11 @@ def compute_strategy_data_fingerprint(
     before `oos_start`) so calling this helper directly on a full bundle, a truncated `explore`
     bundle, or a mutated-OOS bundle always yields the exact same fingerprint as `validate_strategy`.
     """
+    _validate_domain_iso_date(oos_start, "oos_start")
+    if dev_end_date is not None:
+        _validate_domain_iso_date(dev_end_date, "dev_end_date")
+    else:
+        pass
     req_syms = sp.referenced_symbols(spec)
     primary_sym = spec.universe.symbols[0]
     primary_bars = bundle.bars_by_symbol.get(primary_sym, ())
@@ -3287,6 +3292,7 @@ def resolve_dev_scored_cutoff(
     oos_start: str = verify_core.FINAL_OOS_START,
 ) -> tuple[str, int]:
     """Compute `(dev_scored_end_date, n_purge)` strictly from common pre-OOS trading sessions."""
+    _validate_domain_iso_date(oos_start, "oos_start")
     req_syms = sp.referenced_symbols(spec)
     common_dates: set[str] | None = None
     for sym in req_syms:
@@ -3338,6 +3344,11 @@ def validate_strategy(
     - In `promote_check` mode, Dev fingerprint and Dev validation strictly use `[2 .. dev_end_idx]`
       yielding bit-identical Dev metrics, fingerprint, and `perm_seed` as `explore`.
     """
+    _validate_domain_iso_date(oos_start, "oos_start")
+    if upstream_last_peek_oos_end is not None:
+        _validate_domain_iso_date(upstream_last_peek_oos_end, "upstream_last_peek_oos_end")
+    else:
+        pass
     if mode != "descriptive":
         if run_nulls is False or run_plateau is False:
             raise ValueError(
