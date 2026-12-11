@@ -17,6 +17,7 @@ from app.screens import (
     momentum,
     sectors,
     status,
+    strategies,
     valuation,
     volatility,
 )
@@ -83,6 +84,7 @@ modules = (
     valuation,
     dossier,
     events,
+    strategies,
     watchlist_screen,
     watchlist,
     refresh,

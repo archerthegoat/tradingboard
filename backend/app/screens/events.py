@@ -24,7 +24,7 @@ from app.data import baskets as data_baskets
 from app.data import fred as fred_data
 from app.data import shiller as shiller_data
 from app.data import store
-from app.deps import Conn, Now, ReadConn
+from app.deps import Conn, Now, ReadConn, get_now
 from app.domain import events as ev
 from app.domain import events_validation as ev_val
 from app.domain import market as market_domain
@@ -1222,7 +1222,9 @@ def _compute_current_fdr(
     for fam_res in sorted(
         table.families.values(), key=lambda item: (item.rank, item.hypothesis_family)
     ):
-        peeks = store.get_family_oos_peek_count(conn, fam_res.hypothesis_family)
+        peeks = store.get_family_oos_peek_count(
+            conn, fam_res.hypothesis_family
+        ) + store.count_strategy_lineage_peeks_for_event_family(conn, fam_res.hypothesis_family)
         promoted_hash = store.get_promoted_spec_in_family(
             conn, fam_res.hypothesis_family, events_version=ev.EVENTS_VERSION
         )
@@ -1425,7 +1427,11 @@ def _evaluate_promote_eligibility(
     Returns `(eligible, block_reason, recheck_after, family_oos_peek_count)`.
     """
     fam = hypothesis_family.strip() if hypothesis_family and hypothesis_family.strip() else None
-    prior_peeks = store.get_family_oos_peek_count(conn, fam) if fam is not None else 0
+    ev_peeks = store.get_family_oos_peek_count(conn, fam) if fam is not None else 0
+    strat_lineage_peeks = (
+        store.count_strategy_lineage_peeks_for_event_family(conn, fam) if fam is not None else 0
+    )
+    prior_peeks = ev_peeks + strat_lineage_peeks
     recheck_after = _compute_insufficient_recheck_date(hash_trials)
 
     if not chain_ok:
@@ -2363,7 +2369,7 @@ def list_event_trials_endpoint(
 
 @router.post("/api/events/trials", operation_id="runEventTrial")
 def run_event_trial_endpoint(
-    body: EventTrialCreateRequest, conn: Conn, now: Now
+    body: EventTrialCreateRequest, conn: Conn, now: Now, request: Request
 ) -> EventTrialResponse:
     fam = body.hypothesis_family.strip()
     if not fam:
@@ -2385,10 +2391,11 @@ def run_event_trial_endpoint(
     else:
         pass
 
-    ts = _now_iso(now)
+    clock_overridden = get_now in request.app.dependency_overrides
     updated_event_row: sqlite3.Row | None = None
     try:
         conn.execute("BEGIN IMMEDIATE")
+        ts = store.resolve_locked_trial_timestamp(conn, now, clock_overridden=clock_overridden)
 
         refs, latest_versions, _ = _latest_specs_and_versions(conn)
         known_keys = frozenset(refs.keys())
@@ -2963,7 +2970,14 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
             live_fdr_q = fam_fdr.q_value if fam_fdr is not None else spec_fdr.within_family_q
         else:
             pass
-        fam_peeks = store.get_family_oos_peek_count(conn, fam_name) if fam_name else 0
+        fam_peeks = (
+            (
+                store.get_family_oos_peek_count(conn, fam_name)
+                + store.count_strategy_lineage_peeks_for_event_family(conn, fam_name)
+            )
+            if fam_name
+            else 0
+        )
         fam_promoted_hash = (
             store.get_promoted_spec_in_family(conn, fam_name, events_version=ev.EVENTS_VERSION)
             if (fam_name and chain_ok)

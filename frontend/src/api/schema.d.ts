@@ -415,6 +415,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/strategies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Strategies Endpoint */
+        get: operations["listStrategies"];
+        put?: never;
+        /** Create Strategy Endpoint */
+        post: operations["createStrategy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/strategies/trials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Strategy Trials Endpoint */
+        get: operations["listStrategyTrials"];
+        put?: never;
+        /** Run Strategy Trial Endpoint */
+        post: operations["runStrategyTrial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/strategies/{strategy_id}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Promote Strategy Endpoint */
+        post: operations["promoteStrategy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/strategies/{strategy_id}/unpublish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unpublish Strategy Endpoint */
+        post: operations["unpublishStrategy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/strategies/{strategy_id}/signal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Strategy Signal Endpoint */
+        get: operations["getStrategySignal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screens/watchlist": {
         parameters: {
             query?: never;
@@ -703,6 +790,23 @@ export interface components {
             /** Readings */
             readings: string[];
         };
+        /** CombineNodeInput */
+        CombineNodeInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "combine";
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "and" | "or" | "not" | "k_of_n";
+            /** Children */
+            children: (components["schemas"]["PrimitiveNodeInput"] | components["schemas"]["CombineNodeInput"])[];
+            /** K */
+            k?: number | null;
+        };
         /** Conclusion */
         Conclusion: {
             /** Key */
@@ -823,6 +927,20 @@ export interface components {
             live_opportunity: components["schemas"]["ConfluenceLivePolarityModel"];
             history_risk_warning: components["schemas"]["ConfluencePolarityHistoryModel"];
             history_opportunity: components["schemas"]["ConfluencePolarityHistoryModel"];
+        };
+        /** CostAssumptionsModel */
+        CostAssumptionsModel: {
+            /** Commission Bps */
+            commission_bps: number;
+            /** Spread Bps */
+            spread_bps: number;
+            /** Slippage Bps */
+            slippage_bps: number;
+            /**
+             * Cash Yield
+             * @enum {string}
+             */
+            cash_yield: "US3M" | "none";
         };
         /** CotRow */
         CotRow: {
@@ -1204,6 +1322,13 @@ export interface components {
             /** End */
             end: string;
         };
+        /** EnumItemModel */
+        EnumItemModel: {
+            /** Code */
+            code: string;
+            /** Label */
+            label: string;
+        };
         /** Environment */
         Environment: {
             /** Conclusion */
@@ -1437,6 +1562,17 @@ export interface components {
              * @enum {string}
              */
             split: "dev" | "oos";
+        };
+        /** EventExitRefInput */
+        EventExitRefInput: {
+            /** Event Key */
+            event_key: string;
+            /** Event Version */
+            event_version: string;
+            /** Event Spec Hash */
+            event_spec_hash: string;
+            /** Events Version */
+            events_version: string;
         };
         /**
          * EventOosSnapshotModel
@@ -1846,6 +1982,27 @@ export interface components {
             /** Url */
             url?: string | null;
         };
+        /** ExecutionSpecInput */
+        ExecutionSpecInput: {
+            /**
+             * Fill Convention
+             * @default next_open
+             * @enum {string}
+             */
+            fill_convention: "next_open" | "next_close";
+            /**
+             * Cash Yield
+             * @default US3M
+             * @enum {string}
+             */
+            cash_yield: "US3M" | "none";
+            /** Commission Bps */
+            commission_bps?: number | null;
+            /** Spread Bps */
+            spread_bps?: number | null;
+            /** Slippage Bps */
+            slippage_bps?: number | null;
+        };
         /** FinancialQualitySummaryModel */
         FinancialQualitySummaryModel: {
             /** Quarters */
@@ -2091,6 +2248,15 @@ export interface components {
              * @default false
              */
             event_gap_flag: boolean;
+        };
+        /** HysteresisSpecInput */
+        HysteresisSpecInput: {
+            /** Persist Days */
+            persist_days?: number | null;
+            /** Min Hold Days */
+            min_hold_days?: number | null;
+            /** Cooldown Days */
+            cooldown_days?: number | null;
         };
         /** IndexSnapshotModel */
         IndexSnapshotModel: {
@@ -3057,6 +3223,56 @@ export interface components {
             /** Basis Note */
             basis_note: string | null;
         };
+        /** PrimitiveNodeInput */
+        PrimitiveNodeInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "primitive";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "close_above_sma" | "ema_cross" | "tsmom" | "donchian_breakout" | "realized_vol" | "atr" | "drawdown_from_high" | "rel_strength" | "event_ref";
+            /** Symbol */
+            symbol?: string | null;
+            /** Window */
+            window?: number | null;
+            /** Fast */
+            fast?: number | null;
+            /** Slow */
+            slow?: number | null;
+            /** Lookback */
+            lookback?: number | null;
+            /** Skip Days */
+            skip_days?: number | null;
+            /** Entry N */
+            entry_n?: number | null;
+            /** Exit N */
+            exit_n?: number | null;
+            /** Op */
+            op?: ("gt" | "ge" | "lt" | "le") | null;
+            /** Threshold Pct */
+            threshold_pct?: number | null;
+            /** Pct Lookback */
+            pct_lookback?: number | null;
+            /** Pct Threshold */
+            pct_threshold?: number | null;
+            /** Benchmark */
+            benchmark?: string | null;
+            /** Event Key */
+            event_key?: string | null;
+            /** Event Version */
+            event_version?: string | null;
+            /** Event Spec Hash */
+            event_spec_hash?: string | null;
+            /** Events Version */
+            events_version?: string | null;
+            /** Hold Days */
+            hold_days?: number | null;
+            exit_event_ref?: components["schemas"]["EventExitRefInput"] | null;
+        };
         /** PublishedRadarEventItem */
         PublishedRadarEventItem: {
             /** Event Id */
@@ -3238,6 +3454,32 @@ export interface components {
             /** Profit Factor */
             profit_factor?: number | null;
         };
+        /** ReferenceStopModel */
+        ReferenceStopModel: {
+            /**
+             * Type
+             * @constant
+             */
+            type: "atr_trail";
+            /** Level Raw */
+            level_raw: number;
+            /** Hwm Raw */
+            hwm_raw: number;
+            /**
+             * Trigger Basis
+             * @constant
+             */
+            trigger_basis: "close";
+            price_basis_enum: components["schemas"]["EnumItemModel"];
+            /** Valid For Session */
+            valid_for_session: string;
+            /** Atr Value */
+            atr_value: number;
+            /** Atr Window */
+            atr_window: number;
+            /** K Atr */
+            k_atr: number;
+        };
         /** RefreshItem */
         RefreshItem: {
             /** Symbol */
@@ -3256,6 +3498,21 @@ export interface components {
         RefreshResponse: {
             /** Results */
             results: components["schemas"]["RefreshItem"][];
+        };
+        /** RegimeSpecInput */
+        RegimeSpecInput: {
+            /**
+             * Mode
+             * @default signal
+             * @enum {string}
+             */
+            mode: "signal" | "vote_ladder";
+            /** Signal */
+            signal?: (components["schemas"]["PrimitiveNodeInput"] | components["schemas"]["CombineNodeInput"]) | null;
+            /** Votes */
+            votes?: (components["schemas"]["PrimitiveNodeInput"] | components["schemas"]["CombineNodeInput"])[] | null;
+            /** Exposure Ladder */
+            exposure_ladder: number[];
         };
         /** ReverseDcfCellModel */
         ReverseDcfCellModel: {
@@ -3661,6 +3918,17 @@ export interface components {
             /** Trails */
             trails: components["schemas"]["Trail"][];
         };
+        /** SelectionSpecInput */
+        SelectionSpecInput: {
+            /** Filter Signal */
+            filter_signal?: (components["schemas"]["PrimitiveNodeInput"] | components["schemas"]["CombineNodeInput"]) | null;
+            /** Rank By Rel Strength Benchmark */
+            rank_by_rel_strength_benchmark?: string | null;
+            /** Rank Window */
+            rank_window?: number | null;
+            /** Top K */
+            top_k?: number | null;
+        };
         /** SensitivityRowModel */
         SensitivityRowModel: {
             /** Row Label */
@@ -3689,6 +3957,26 @@ export interface components {
             conflict_notes: string[];
             /** Conflict Cutoff Filed */
             conflict_cutoff_filed?: string | null;
+        };
+        /** SizingSpecInput */
+        SizingSpecInput: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "single_asset" | "equal_weight" | "inv_vol" | "vol_target" | "atr_risk";
+            /** Max Single Weight */
+            max_single_weight?: number | null;
+            /** Vol Window */
+            vol_window?: number | null;
+            /** Target Vol Pct */
+            target_vol_pct?: number | null;
+            /** Atr Window */
+            atr_window?: number | null;
+            /** K Atr */
+            k_atr?: number | null;
+            /** Risk Budget Pct */
+            risk_budget_pct?: number | null;
         };
         /** SplitBasisEventModel */
         SplitBasisEventModel: {
@@ -3741,6 +4029,27 @@ export interface components {
             /** Items */
             items: components["schemas"]["FreshnessStaleModel"][];
         };
+        /** StopsSpecInput */
+        StopsSpecInput: {
+            /**
+             * Mode
+             * @default none
+             * @enum {string}
+             */
+            mode: "none" | "atr_trail" | "fixed_dd_stop";
+            /** Atr Window */
+            atr_window?: number | null;
+            /** K Atr */
+            k_atr?: number | null;
+            /** Dd Threshold Pct */
+            dd_threshold_pct?: number | null;
+            /**
+             * Reentry Policy
+             * @default signal_on_after_cooldown
+             * @constant
+             */
+            reentry_policy: "signal_on_after_cooldown";
+        };
         /** StoredDossierMeta */
         StoredDossierMeta: {
             /** Schema Version */
@@ -3787,6 +4096,317 @@ export interface components {
             content_sha256: string;
             /** Dossier Version */
             dossier_version: string;
+        };
+        /** StrategyCreateRequest */
+        StrategyCreateRequest: {
+            /** Key */
+            key: string;
+            spec: components["schemas"]["StrategySpecInput"];
+        };
+        /** StrategyFamilyFdrSummaryModel */
+        StrategyFamilyFdrSummaryModel: {
+            /** Hypothesis Family */
+            hypothesis_family: string;
+            /** N Specs */
+            n_specs: number;
+            /** Simes P */
+            simes_p: number;
+            /** Rank */
+            rank: number;
+            /** Bh Threshold */
+            bh_threshold: number;
+            /** Q Value */
+            q_value: number;
+            /** Passed */
+            passed: boolean;
+            /** Oos Peek Count */
+            oos_peek_count: number;
+            /** Oos Contaminated */
+            oos_contaminated: boolean;
+            /** Promoted Spec Hash */
+            promoted_spec_hash?: string | null;
+        };
+        /** StrategyListResponse */
+        StrategyListResponse: {
+            /** Engine Version */
+            engine_version: string;
+            /** Protocol Version */
+            protocol_version: string;
+            /** Oos Start */
+            oos_start: string;
+            /** Chain Valid */
+            chain_valid: boolean;
+            /** Chain Errors */
+            chain_errors: string[];
+            /** Fdr M Families */
+            fdr_m_families: number;
+            /** Fdr Passing Families */
+            fdr_passing_families: number;
+            /** Items */
+            items: components["schemas"]["StrategyRecordModel"][];
+        };
+        /** StrategyRecordModel */
+        StrategyRecordModel: {
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /** Version */
+            version: number;
+            /** Spec Hash */
+            spec_hash: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "backtested" | "promoted" | "unpublished";
+            /** Definition */
+            definition: {
+                [key: string]: unknown;
+            };
+            /**
+             * Objective Enum
+             * @enum {string}
+             */
+            objective_enum: "risk_adjusted" | "drawdown" | "dip_buy";
+            /**
+             * Return Basis
+             * @enum {string}
+             */
+            return_basis: "total_return" | "price_return_only";
+            /**
+             * Data Tier
+             * @enum {string}
+             */
+            data_tier: "tradeable_etf" | "untradeable_index" | "synthetic_tr";
+            /** Survivorship Unverified */
+            survivorship_unverified: boolean;
+            /** Hypothesis Family */
+            hypothesis_family?: string | null;
+            /** Promotable Trial Id */
+            promotable_trial_id?: number | null;
+            latest_trial?: components["schemas"]["StrategyTrialModel"] | null;
+            /** Latest Report */
+            latest_report?: {
+                [key: string]: unknown;
+            } | null;
+            /** Live Fdr Passed */
+            live_fdr_passed?: boolean | null;
+            /** Live Fdr Q */
+            live_fdr_q?: number | null;
+            /**
+             * Lineage Peeks Used
+             * @default 0
+             */
+            lineage_peeks_used: number;
+            /**
+             * Oos Peeks Remaining
+             * @default 3
+             */
+            oos_peeks_remaining: number;
+            /**
+             * Promote Eligible
+             * @default false
+             */
+            promote_eligible: boolean;
+            /** Promote Block Code */
+            promote_block_code?: string | null;
+            /** Promote Block Reason */
+            promote_block_reason?: string | null;
+            /** Promote Recheck After */
+            promote_recheck_after?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** StrategySpecInput */
+        StrategySpecInput: {
+            /**
+             * Schema Version
+             * @default strategy/1
+             * @constant
+             */
+            schema_version: "strategy/1";
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string | null;
+            /**
+             * Category
+             * @default custom
+             * @enum {string}
+             */
+            category: "event_composition" | "trend_following" | "volatility_managed" | "cross_sectional" | "dip_buy" | "custom";
+            /**
+             * Objective Enum
+             * @enum {string}
+             */
+            objective_enum: "risk_adjusted" | "drawdown" | "dip_buy";
+            /**
+             * Return Basis
+             * @enum {string}
+             */
+            return_basis: "total_return" | "price_return_only";
+            universe: components["schemas"]["UniverseSpecInput"];
+            regime: components["schemas"]["RegimeSpecInput"];
+            selection?: components["schemas"]["SelectionSpecInput"] | null;
+            hysteresis?: components["schemas"]["HysteresisSpecInput"] | null;
+            sizing: components["schemas"]["SizingSpecInput"];
+            stops?: components["schemas"]["StopsSpecInput"] | null;
+            execution?: components["schemas"]["ExecutionSpecInput"] | null;
+        };
+        /**
+         * StrategyTrialCreateRequest
+         * @description Server-computed trial request. Any client-supplied stats/p_value/verdict are ignored.
+         */
+        StrategyTrialCreateRequest: {
+            /** Strategy Id */
+            strategy_id?: number | null;
+            spec?: components["schemas"]["StrategySpecInput"] | null;
+            /**
+             * Mode
+             * @default explore
+             * @enum {string}
+             */
+            mode: "explore" | "promote_check";
+            /**
+             * Actor
+             * @default human
+             * @enum {string}
+             */
+            actor: "human" | "agent";
+            /** Actor Id */
+            actor_id?: string | null;
+        };
+        /** StrategyTrialModel */
+        StrategyTrialModel: {
+            /** Id */
+            id: number;
+            /** Created At */
+            created_at: string;
+            /** Engine Version */
+            engine_version: string;
+            /** Protocol Version */
+            protocol_version: string;
+            /** Spec Hash */
+            spec_hash: string;
+            /** Hypothesis Family */
+            hypothesis_family: string;
+            /**
+             * Objective Enum
+             * @enum {string}
+             */
+            objective_enum: "risk_adjusted" | "drawdown" | "dip_buy";
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "explore" | "promote_check";
+            /**
+             * Actor
+             * @enum {string}
+             */
+            actor: "human" | "agent";
+            /** Actor Id */
+            actor_id?: string | null;
+            /** Strategy Id */
+            strategy_id?: number | null;
+            /** Data Fingerprint */
+            data_fingerprint: string;
+            /**
+             * Data Tier
+             * @enum {string}
+             */
+            data_tier: "tradeable_etf" | "untradeable_index" | "synthetic_tr";
+            /** Survivorship Unverified */
+            survivorship_unverified: boolean;
+            /** Dev Start */
+            dev_start?: string | null;
+            /** Dev End */
+            dev_end?: string | null;
+            /** Oos Start */
+            oos_start: string;
+            /** Oos End */
+            oos_end?: string | null;
+            /** N Sessions Dev */
+            n_sessions_dev?: number | null;
+            /** N Sessions Oos */
+            n_sessions_oos?: number | null;
+            /** Stat Obs */
+            stat_obs?: number | null;
+            /** P Value */
+            p_value?: number | null;
+            /** N Perm */
+            n_perm?: number | null;
+            /** Perm Seed */
+            perm_seed?: string | null;
+            /** Is First For Hash */
+            is_first_for_hash: boolean;
+            /** Fdr M */
+            fdr_m?: number | null;
+            /** Fdr Threshold */
+            fdr_threshold?: number | null;
+            /** Fdr Pass */
+            fdr_pass?: boolean | null;
+            /** Dev Pass */
+            dev_pass?: boolean | null;
+            /** Oos Pass */
+            oos_pass?: boolean | null;
+            /** Oos Peek Count */
+            oos_peek_count: number;
+            /** Verdict */
+            verdict: string;
+            /** Evidence Grade */
+            evidence_grade?: string | null;
+            /** Lineage */
+            lineage: {
+                [key: string]: unknown;
+            };
+            /** Python Version */
+            python_version: string;
+            /** Report */
+            report: {
+                [key: string]: unknown;
+            };
+            /** Prev Row Hash */
+            prev_row_hash?: string | null;
+            /** Row Hash */
+            row_hash: string;
+        };
+        /** StrategyTrialResponse */
+        StrategyTrialResponse: {
+            trial: components["schemas"]["StrategyTrialModel"];
+            strategy?: components["schemas"]["StrategyRecordModel"] | null;
+            /** Fdr M Families */
+            fdr_m_families: number;
+            /** Fdr Passing Families */
+            fdr_passing_families: number;
+            current_family_fdr?: components["schemas"]["StrategyFamilyFdrSummaryModel"] | null;
+        };
+        /** StrategyTrialsListResponse */
+        StrategyTrialsListResponse: {
+            /** Engine Version */
+            engine_version: string;
+            /** Protocol Version */
+            protocol_version: string;
+            /** Oos Start */
+            oos_start: string;
+            /** Chain Valid */
+            chain_valid: boolean;
+            /** Chain Errors */
+            chain_errors: string[];
+            /** Fdr M Families */
+            fdr_m_families: number;
+            /** Fdr Passing Families */
+            fdr_passing_families: number;
+            /** Families */
+            families: components["schemas"]["StrategyFamilyFdrSummaryModel"][];
+            /** Trials */
+            trials: components["schemas"]["StrategyTrialModel"][];
         };
         /** StructureRatioModel */
         StructureRatioModel: {
@@ -3934,6 +4554,103 @@ export interface components {
             /** Calendar Message */
             calendar_message?: string | null;
         };
+        /** TargetExposureLegModel */
+        TargetExposureLegModel: {
+            /** Symbol */
+            symbol: string;
+            /** Weight */
+            weight: number;
+            /** Prev Weight */
+            prev_weight: number | null;
+            state: components["schemas"]["EnumItemModel"];
+            /** Reason Codes */
+            reason_codes: components["schemas"]["EnumItemModel"][];
+            reference_stop: components["schemas"]["ReferenceStopModel"] | null;
+        };
+        /**
+         * TargetExposureSignalResponse
+         * @description Exact bare `target_exposure/1` contract response (`docs/modules/strategies.md` §5.2).
+         */
+        TargetExposureSignalResponse: {
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "target_exposure/1";
+            /**
+             * Producer
+             * @constant
+             */
+            producer: "tradingboard";
+            /** Engine Version */
+            engine_version: string;
+            /** Protocol Version */
+            protocol_version: string;
+            /**
+             * Stability
+             * @enum {string}
+             */
+            stability: "experimental" | "stable";
+            /** Strategy Id */
+            strategy_id: string;
+            /** Strategy Spec Hash */
+            strategy_spec_hash: string;
+            /** Data Hash */
+            data_hash: string | null;
+            /**
+             * Return Basis
+             * @enum {string}
+             */
+            return_basis: "total_return" | "price_return_only";
+            return_basis_enum: components["schemas"]["EnumItemModel"];
+            /** Data As Of */
+            data_as_of: string | null;
+            /** Signal For Session */
+            signal_for_session: string | null;
+            /**
+             * Signal Basis
+             * @constant
+             */
+            signal_basis: "close";
+            /**
+             * Fill Convention
+             * @enum {string}
+             */
+            fill_convention: "next_open" | "next_close";
+            /** Stale */
+            stale: boolean;
+            /** Complete */
+            complete: boolean;
+            /** Actionable */
+            actionable: boolean;
+            /** Missing Reasons */
+            missing_reasons: components["schemas"]["EnumItemModel"][];
+            /** Sleeve Exposure */
+            sleeve_exposure: number | null;
+            /** Prev Sleeve Exposure */
+            prev_sleeve_exposure: number | null;
+            /** Legs */
+            legs: components["schemas"]["TargetExposureLegModel"][];
+            trial: components["schemas"]["TargetExposureTrialModel"] | null;
+            cost_assumptions: components["schemas"]["CostAssumptionsModel"];
+        };
+        /** TargetExposureTrialModel */
+        TargetExposureTrialModel: {
+            /** Trial Id */
+            trial_id: number;
+            /** Ledger Head Hash */
+            ledger_head_hash: string;
+            verdict_enum: components["schemas"]["EnumItemModel"];
+            oos_status_enum: components["schemas"]["EnumItemModel"];
+            /** Evidence Grade */
+            evidence_grade: string | null;
+            /** Peeks Used */
+            peeks_used: number;
+            /** Promoted */
+            promoted: boolean;
+            /** Promoted At */
+            promoted_at: string | null;
+        };
         /** TermRatioModel */
         TermRatioModel: {
             /** Key */
@@ -4031,6 +4748,11 @@ export interface components {
             vs_ma200: number | null;
             /** Drawdown */
             drawdown: number | null;
+        };
+        /** UniverseSpecInput */
+        UniverseSpecInput: {
+            /** Symbols */
+            symbols: string[];
         };
         /** UpdateRequest */
         UpdateRequest: {
@@ -5451,6 +6173,234 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventRecordModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listStrategies: {
+        parameters: {
+            query?: {
+                key?: string | null;
+                status?: ("draft" | "backtested" | "promoted" | "unpublished") | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createStrategy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRecordModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listStrategyTrials: {
+        parameters: {
+            query?: {
+                spec_hash?: string | null;
+                hypothesis_family?: string | null;
+                protocol_version?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyTrialsListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runStrategyTrial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyTrialCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyTrialResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promoteStrategy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                strategy_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRecordModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unpublishStrategy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                strategy_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRecordModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getStrategySignal: {
+        parameters: {
+            query?: {
+                as_of?: string | null;
+            };
+            header?: never;
+            path: {
+                strategy_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetExposureSignalResponse"];
                 };
             };
             /** @description Validation Error */

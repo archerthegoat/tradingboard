@@ -26,11 +26,13 @@ from app.actions.refresh import (
     capture_flows,
     daily_bar_symbols,
     daily_flow_plan,
+    dividend_eligible_symbols,
     has_blocking_failure,
     reconcile_edgar_symbols,
     refresh_catchup,
     refresh_cboe,
     refresh_cftc,
+    refresh_dividends,
     refresh_earnings,
     refresh_earnings_nasdaq,
     refresh_fundamentals,
@@ -136,6 +138,11 @@ def _build_parser() -> argparse.ArgumentParser:
             "Max short-history symbols (<260 bars) to backfill per --spx run "
             f"(default: {SPX_DEFAULT_BACKFILL_LIMIT})"
         ),
+    )
+    parser.add_argument(
+        "--dividends",
+        action="store_true",
+        help="Sync split-adjusted cash dividends & coverage via Yahoo v8 (non-blocking on 429)",
     )
     parser.add_argument(
         "--max-symbols",
@@ -338,9 +345,17 @@ def main(argv: list[str] | None = None) -> int:
         else:
             pass
 
+        if args.dividends:
+            targets = [s.strip().upper() for s in args.symbols if s.strip()] or None
+            with yahoo.client() as y_http:
+                div_results = refresh_dividends(conn, y_http, targets, now, force=args.force)
+            report("dividends (Yahoo events=div,split)", div_results)
+            return 1 if has_blocking_failure(div_results) else 0
+        else:
+            pass
+
         if args.weekly:
             edgar_ctx = edgar.client() if edgar.is_configured() else nullcontext(None)
-            yahoo_ctx = yahoo.client() if yahoo.estimates_enabled() else nullcontext(None)
             if not edgar.is_configured():
                 print("INFO: SEC_USER_AGENT unset; skipping weekly EDGAR submissions sweep")
             else:
@@ -349,9 +364,14 @@ def main(argv: list[str] | None = None) -> int:
                 holdings_free.client() as h_http,
                 cftc.client() as cf_http,
                 edgar_ctx as e_http,
-                yahoo_ctx as y_http,
+                yahoo.client() as y_http,
                 shiller.client() as sh_http,
             ):
+                explicit_syms = [s.strip().upper() for s in args.symbols if s.strip()]
+                eligible_etfs = set(dividend_eligible_symbols())
+                div_targets = (
+                    [s for s in explicit_syms if s in eligible_etfs] if explicit_syms else None
+                )
                 weekly_results = refresh_weekly(
                     conn,
                     h_http,
@@ -360,8 +380,10 @@ def main(argv: list[str] | None = None) -> int:
                     now,
                     force=args.force,
                     yahoo_http=y_http,
-                    edgar_symbols=[s.strip().upper() for s in args.symbols if s.strip()] or None,
+                    edgar_symbols=explicit_syms or None,
+                    enable_yahoo_estimates=yahoo.estimates_enabled(),
                     shiller_http=sh_http,
+                    dividend_symbols=div_targets,
                 )
             report("weekly (CFTC + issuer holdings + EDGAR)", weekly_results)
             snap = freshness.evaluate_freshness(conn, now, include_spx=False)

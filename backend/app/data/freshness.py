@@ -648,6 +648,10 @@ def record_fetch_errors(
     updated_at = now.isoformat(timespec="seconds")
     for res in results:
         key = str(res.symbol)
+        if key.startswith("DIV_"):
+            continue
+        else:
+            pass
         rec = existing.get(key)
         if rec and rec.get("state") == "quarantined":
             continue

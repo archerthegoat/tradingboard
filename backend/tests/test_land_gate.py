@@ -680,6 +680,8 @@ def test_control_tb_known_full_flags_exact_parity_with_tb_cli_parser():
         "--min-revenue-yoy",
         "--min-gross-margin",
         "--max-ttm-pe",
+        "--spec",
+        "--as-of",
     } <= control_tb.KNOWN_FULL_FLAGS
 
 
@@ -733,6 +735,21 @@ def test_control_tb_isolation_guards_paths_abbreviations_base_url_env_and_wal_di
     assert has_db is True
     assert digested == [iso_file.resolve()]
 
+    # Strategy CLI `--spec` accepts IDs/keys and isolated spec files while blocking `data/`.
+    strat_digested, strat_has_db = control_tb._extract_db_args(
+        ["strategy", "signal", "--spec", "1", "--as-of", "2026-11-27", "--format", "json"]
+    )
+    assert strat_has_db is False
+    assert strat_digested == []
+    strat_key_digested, _ = control_tb._extract_db_args(
+        ["strategy", "signal", "--spec", "synth_spy_sma50_tr", "--format", "json"]
+    )
+    assert strat_key_digested == []
+    with pytest.raises(ValueError, match="refused non-isolated database path"):
+        control_tb._extract_db_args(["strategy", "backtest", "--spec", "data/evil-spec.json"])
+    with pytest.raises(ValueError, match="abbreviated path option"):
+        control_tb._extract_db_args(["strategy", "backtest", "--sp", str(iso_file)])
+
     # 3. `--base` URL guard refuses 4200, non-loopback, wrong port, creds, missing port & abbrevs.
     expected = "http://127.0.0.1:4291"
     for bad_url in (
@@ -785,3 +802,68 @@ def test_control_tb_isolation_guards_paths_abbreviations_base_url_env_and_wal_di
     wal.write_bytes(b"wal-frame-2")
     d2 = control_tb._db_state_digest(iso_db)
     assert len({d0, d1, d2}) == 3
+
+
+def test_control_tb_seed_supports_v33_strategy_total_return_and_fail_closed_signal(tmp_path):
+    """Verify synthetic verification DB seeds SPY TR dividends, US3M, and strategy #1 cleanly."""
+    from datetime import UTC, datetime
+
+    from app.data import store
+    from app.db import connect
+    from app.domain import strategy_spec as sp
+    from app.screens import strategies as strategies_screen
+
+    db_path = tmp_path / "verify.sqlite"
+    as_of = control_tb._seed_synthetic_db(db_path)
+    assert as_of == "2026-11-27"
+
+    conn = connect(db_path, readonly=True)
+    try:
+        spy_bars = store.get_bars(conn, "SPY")
+        assert len(spy_bars) >= 1800
+        assert spy_bars[0].date < "2020-01-01"
+        assert spy_bars[-1].date == as_of
+
+        cov = store.get_dividend_coverage(conn, "SPY")
+        assert cov is not None
+        assert cov[0] == spy_bars[0].date
+        assert cov[1] == as_of
+        assert len(store.get_dividends(conn, "SPY")) >= 25
+
+        us3m_pts = store.get_series(conn, "US3M")
+        assert len(us3m_pts) >= 1800
+        assert us3m_pts[0][0] == spy_bars[0].date
+
+        strat_row = store.get_strategy(conn, 1)
+        assert strat_row is not None
+        assert strat_row["key"] == "synth_spy_sma50_tr"
+        parsed_spec = sp.parse_strategy_spec_json(str(strat_row["definition_json"]))
+        assert parsed_spec.return_basis == "total_return"
+        assert parsed_spec.execution.cash_yield == "US3M"
+
+        now = datetime(2026, 11, 28, 0, 0, tzinfo=UTC)
+        live_sig = strategies_screen.build_target_exposure_signal(
+            conn, spec=parsed_spec, strategy_row=strat_row, as_of=None, now=now
+        )
+        assert live_sig["schema_version"] == "target_exposure/1"
+        assert live_sig["complete"] is True
+        assert live_sig["return_basis"] == "total_return"
+        assert live_sig["sleeve_exposure"] == 1.0
+        assert len(live_sig["legs"]) == 1
+        assert live_sig["legs"][0]["symbol"] == "SPY"
+        assert live_sig["legs"][0]["state"]["code"] == "active_full"
+        ref_stop = live_sig["legs"][0]["reference_stop"]
+        assert ref_stop is not None
+        assert ref_stop["type"] == "atr_trail"
+        assert ref_stop["price_basis_enum"]["code"] == "split_adj_div_unadj"
+        assert ref_stop["valid_for_session"] == live_sig["signal_for_session"]
+
+        fc_sig = strategies_screen.build_target_exposure_signal(
+            conn, spec=parsed_spec, strategy_row=strat_row, as_of="2019-04-01", now=now
+        )
+        assert fc_sig["complete"] is False
+        assert fc_sig["sleeve_exposure"] is None
+        assert fc_sig["actionable"] is False
+        assert len(fc_sig["missing_reasons"]) >= 1
+    finally:
+        conn.close()

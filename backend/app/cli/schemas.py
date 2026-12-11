@@ -2037,6 +2037,134 @@ def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
     )
 
 
+def _strategy_backtest_data_schema(used: set[str]) -> dict[str, Any]:
+    return _obj(
+        {
+            "engine_version": _str(minLength=1),
+            "protocol_version": _str(minLength=1),
+            "spec_hash": _str(pattern=r"^sha256:[0-9a-f]{64}$"),
+            "hypothesis_family": _str(minLength=1),
+            "objective_enum": _str(enum=enum_codes("strategy_objective")),
+            "objective_detail_enum": _enum_ref("strategy_objective", used),
+            "return_basis": _str(enum=enum_codes("strategy_return_basis")),
+            "return_basis_enum": _enum_ref("strategy_return_basis", used),
+            "data_tier": _str(enum=enum_codes("strategy_data_tier")),
+            "data_tier_enum": _enum_ref("strategy_data_tier", used),
+            "survivorship_unverified": _bool(),
+            "oos_start": _str(pattern=ISO_DATE_PATTERN),
+            "dev_start": _str(nullable=True, pattern=ISO_DATE_PATTERN),
+            "dev_end": _str(nullable=True, pattern=ISO_DATE_PATTERN),
+            "n_sessions_dev": _int(minimum=0),
+            "embargo_sessions": _int(minimum=0),
+            "verdict": _str(enum=enum_codes("strategy_verdict")),
+            "verdict_enum": _enum_ref("strategy_verdict", used),
+            "report": {"type": "object"},
+        }
+    )
+
+
+def _strategy_signal_data_schema(used: set[str]) -> dict[str, Any]:
+    """Exact Draft 2020-12 JSON Schema for `target_exposure/1` (strategies.md §5.2)."""
+    sha_pat = r"^sha256:[0-9a-f]{64}$"
+    ref_stop_obj = _obj(
+        {
+            "type": _str(const="atr_trail"),
+            "level_raw": _num(exclusiveMinimum=0.0),
+            "hwm_raw": _num(exclusiveMinimum=0.0),
+            "trigger_basis": _str(const="close"),
+            "price_basis_enum": _enum_ref("strategy_price_basis", used),
+            "valid_for_session": _str(pattern=ISO_DATE_PATTERN),
+            "atr_value": _num(exclusiveMinimum=0.0),
+            "atr_window": _int(minimum=2, maximum=2520),
+            "k_atr": _num(exclusiveMinimum=0.0),
+        },
+        additional=False,
+    )
+    leg_obj = _obj(
+        {
+            "symbol": _str(minLength=1),
+            "weight": _num(minimum=0.0, maximum=1.0),
+            "prev_weight": _num(nullable=True, minimum=0.0, maximum=1.0),
+            "state": _enum_ref("strategy_leg_state", used),
+            "reason_codes": _arr(_enum_ref("strategy_reason_code", used)),
+            "reference_stop": {"anyOf": [{"type": "null"}, ref_stop_obj]},
+        },
+        additional=False,
+    )
+    trial_obj = _obj(
+        {
+            "trial_id": _int(minimum=1),
+            "ledger_head_hash": _str(pattern=sha_pat),
+            "verdict_enum": _enum_ref("strategy_verdict", used),
+            "oos_status_enum": _enum_ref("strategy_oos_status", used),
+            "evidence_grade": _str(nullable=True),
+            "peeks_used": _int(minimum=0, maximum=3),
+            "promoted": _bool(),
+            "promoted_at": _str(nullable=True),
+        },
+        additional=False,
+    )
+    cost_obj = _obj(
+        {
+            "commission_bps": _num(minimum=0.0),
+            "spread_bps": _num(minimum=0.0),
+            "slippage_bps": _num(minimum=0.0),
+            "cash_yield": _str(enum=["US3M", "none"]),
+        },
+        additional=False,
+    )
+    return _obj(
+        {
+            "schema_version": _str(const="target_exposure/1"),
+            "producer": _str(const="tradingboard"),
+            "engine_version": _str(minLength=1),
+            "protocol_version": _str(minLength=1),
+            "stability": _str(enum=["experimental", "stable"]),
+            "strategy_id": _str(minLength=1),
+            "strategy_spec_hash": _str(pattern=sha_pat),
+            "data_hash": _str(nullable=True, pattern=sha_pat),
+            "return_basis": _str(enum=enum_codes("strategy_return_basis")),
+            "return_basis_enum": _enum_ref("strategy_return_basis", used),
+            "data_as_of": _str(nullable=True, pattern=ISO_DATE_PATTERN),
+            "signal_for_session": _str(nullable=True, pattern=ISO_DATE_PATTERN),
+            "signal_basis": _str(const="close"),
+            "fill_convention": _str(enum=["next_open", "next_close"]),
+            "stale": _bool(),
+            "complete": _bool(),
+            "actionable": _bool(),
+            "missing_reasons": _arr(_enum_ref("strategy_missing_reason", used)),
+            "sleeve_exposure": _num(nullable=True, minimum=0.0, maximum=1.0),
+            "prev_sleeve_exposure": _num(nullable=True, minimum=0.0, maximum=1.0),
+            "legs": _arr(leg_obj, maxItems=50),
+            "trial": {"anyOf": [{"type": "null"}, trial_obj]},
+            "cost_assumptions": cost_obj,
+        },
+        additional=False,
+        allOf=[
+            {
+                "if": {"properties": {"complete": {"const": False}}, "required": ["complete"]},
+                "then": {
+                    "properties": {
+                        "sleeve_exposure": {"type": "null"},
+                        "actionable": {"const": False},
+                        "legs": {"maxItems": 0},
+                        "missing_reasons": {"minItems": 1},
+                    }
+                },
+            },
+            {
+                "if": {"properties": {"complete": {"const": True}}, "required": ["complete"]},
+                "then": {
+                    "properties": {
+                        "sleeve_exposure": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                        "missing_reasons": {"maxItems": 0},
+                    }
+                },
+            },
+        ],
+    )
+
+
 def _schema_list_data_schema(used: set[str]) -> dict[str, Any]:
     return _obj(
         {
@@ -2078,6 +2206,8 @@ _DATA_BUILDERS: dict[str, Callable[[set[str]], dict[str, Any]]] = {
     "warm": _warm_data_schema,
     "momentum scan": _momentum_scan_data_schema,
     "event-backtest": _event_backtest_data_schema,
+    "strategy backtest": _strategy_backtest_data_schema,
+    "strategy signal": _strategy_signal_data_schema,
     "schema": _schema_list_data_schema,
 }
 
