@@ -933,11 +933,58 @@ def test_cross_table_bidirectional_oos_peek_closure_and_event_drift(tmp_path: Pa
                     ),
                 },
             )
+            # Consume 1 upstream OOS peek (`insufficient_oos` at 2023-03-01) so 1 event peek +
+            # 2 strategy peeks = 3 total cross-table peeks (testing both directions non-trivially).
+            store.insert_event_trial(
+                conn,
+                fields={
+                    "created_at": "2025-11-01T10:05:00+00:00",
+                    "events_version": ev.EVENTS_VERSION,
+                    "spec_hash": ev_hash,
+                    "spec_json": json.dumps(ev.spec_to_dict(ev_spec), ensure_ascii=False),
+                    "hypothesis_family": ev_fam,
+                    "mode": "promote_check",
+                    "actor": "human",
+                    "actor_id": None,
+                    "event_id": ev_id,
+                    "data_fingerprint": ev_fp,
+                    "dev_start": "2016-06-01",
+                    "dev_end": "2022-11-30",
+                    "oos_start": verify_core.FINAL_OOS_START,
+                    "oos_end": "2023-03-01",
+                    "primary_horizon": 63,
+                    "direction": -1,
+                    "n_episodes_dev": 25,
+                    "n_episodes_oos": 1,
+                    "stat_obs": 2.5,
+                    "p_value": 0.01,
+                    "n_perm": 1000,
+                    "perm_seed": "c" * 64,
+                    "is_first_for_hash": 0,
+                    "fdr_m": 1,
+                    "fdr_threshold": 0.1,
+                    "fdr_pass": 1,
+                    "dev_pass": 1,
+                    "oos_pass": 0,
+                    "oos_peek_count": 1,
+                    "verdict": "insufficient_oos",
+                    "report_json": json.dumps(
+                        {
+                            "verdict": "insufficient_oos",
+                            "spec_hash": ev_hash,
+                            "mode": "promote_check",
+                            "hypothesis_family": ev_fam,
+                        },
+                        ensure_ascii=False,
+                    ),
+                },
+            )
             conn.commit()
         finally:
             conn.close()
 
-        # Create 3 distinct strategies referencing `synth_vix_regime` v1 and consume 3 OOS peeks.
+        # Create 2 distinct strategies referencing `synth_vix_regime` v1 and consume 2 OOS peeks
+        # (1 upstream event peek + 2 strategy peeks = 3 total cross-table peeks).
         ev_ref_node = {
             "type": "primitive",
             "kind": "event_ref",
@@ -948,7 +995,7 @@ def test_cross_table_bidirectional_oos_peek_closure_and_event_drift(tmp_path: Pa
             "hold_days": 10,
         }
         strat_v1_id: int | None = None
-        for idx, hold_d in enumerate((10, 12, 15), start=1):
+        for idx, hold_d in enumerate((10, 12), start=1):
             node_i = {**ev_ref_node, "hold_days": hold_d}
             spec_i_dict = _sample_spec_dict(
                 symbol="ETF_SYNTH_A",
@@ -974,6 +1021,7 @@ def test_cross_table_bidirectional_oos_peek_closure_and_event_drift(tmp_path: Pa
                     created_at_explore=f"2025-11-0{idx + 1}T10:00:00+00:00",
                     created_at_promote=f"2025-11-0{idx + 1}T10:01:00+00:00",
                     oos_end=last_day,
+                    oos_scored_start="2023-06-01",
                     verdict="promotable" if idx == 1 else "fail_oos",
                     oos_pass=1 if idx == 1 else 0,
                     n_sessions_oos=600,
@@ -982,11 +1030,12 @@ def test_cross_table_bidirectional_oos_peek_closure_and_event_drift(tmp_path: Pa
             finally:
                 conn.close()
 
-        # Cross-table bidirectional closure: `event_trials` has 0 peeks, `strategy_trials` has 3
-        # peeks referencing `synth_vix_fam` -> upstream event `promote_check` MUST fail with 409!
+        # Cross-table bidirectional closure: `event_trials` has 1 peek, `strategy_trials` has 2
+        # peeks referencing `synth_vix_fam` (1 + 2 = 3) -> upstream event `promote_check` -> 409!
         conn = connect(db_path)
         try:
-            assert store.count_strategy_lineage_peeks_for_event_family(conn, ev_fam) == 3
+            assert store.get_family_oos_peek_count(conn, ev_fam) == 1
+            assert store.count_strategy_lineage_peeks_for_event_family(conn, ev_fam) == 2
             assert store.verify_event_trial_chain(conn)[0] is True
             assert store.verify_strategy_trial_chain(conn)[0] is True
         finally:
@@ -1020,6 +1069,43 @@ def test_cross_table_bidirectional_oos_peek_closure_and_event_drift(tmp_path: Pa
         r_drift = client.post(f"/api/strategies/{strat_v1_id}/promote")
         assert r_drift.status_code == 409
         assert "漂移" in r_drift.json()["detail"]
+
+        # Upstream event_ref key mismatch against ledger returns HTTP 409 (not 422) on /trials.
+        bad_key_ref = {
+            "type": "primitive",
+            "kind": "event_ref",
+            "event_key": "wrong_ev_key",
+            "event_version": "1",
+            "event_spec_hash": ev_hash,
+            "events_version": ev.EVENTS_VERSION,
+            "hold_days": 10,
+        }
+        r_bad_key = client.post(
+            "/api/strategies/trials",
+            json={
+                "spec": _sample_spec_dict(
+                    symbol="ETF_SYNTH_A", event_ref_node=bad_key_ref, stop_mode="none"
+                ),
+                "mode": "explore",
+            },
+        )
+        assert r_bad_key.status_code == 409
+        assert "不匹配" in r_bad_key.json()["detail"]
+
+        # Strategy trials FDR summary `families[].oos_peek_count` includes upstream event peeks:
+        # 2 strategy peeks + 1 upstream event peek = 3 (not 2!).
+        strat_trials_resp = client.get("/api/strategies/trials").json()
+        sfam = f"strategy:risk_adjusted:ETF_SYNTH_A+{ev_fam}"
+        sfam_entry = next(
+            f for f in strat_trials_resp["families"] if f["hypothesis_family"] == sfam
+        )
+        assert sfam_entry["oos_peek_count"] == 3
+        conn = connect(db_path)
+        try:
+            assert store.get_strategy_family_oos_peek_count(conn, sfam) == 2
+            assert store.get_strategy_family_combined_oos_peek_count(conn, sfam) == 3
+        finally:
+            conn.close()
     finally:
         app.dependency_overrides.clear()
 

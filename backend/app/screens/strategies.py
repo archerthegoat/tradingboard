@@ -1139,7 +1139,7 @@ def _compute_current_strategy_fdr(
     for fam_res in sorted(
         table.families.values(), key=lambda item: (item.rank, item.hypothesis_family)
     ):
-        peeks = store.get_strategy_family_oos_peek_count(conn, fam_res.hypothesis_family)
+        peeks = store.get_strategy_family_combined_oos_peek_count(conn, fam_res.hypothesis_family)
         promoted_hash = store.get_promoted_strategy_spec_in_family(
             conn, fam_res.hypothesis_family, protocol_version=sp.STRATEGY_PROTOCOL_VERSION
         )
@@ -1561,6 +1561,33 @@ def run_strategy_trial_endpoint(
                 )
             else:
                 pass
+        if resolved_refs:
+            latest_ev_specs, _, ev_by_kv = events_screen._latest_specs_and_versions(conn)
+            for ek, ever_str, esh, evs_ver in _collect_spec_event_ref_tuples(validated_spec):
+                if (
+                    _resolve_event_spec_and_meta(
+                        conn,
+                        event_key=ek,
+                        event_version=ever_str,
+                        event_spec_hash=esh,
+                        events_version=evs_ver,
+                        latest_specs=latest_ev_specs,
+                        by_kv=ev_by_kv,
+                        require_ledger=True,
+                    )
+                    is None
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            f"上游引用事件 {ek}（{esh[:12]}）定义键不匹配或子事件哈希已漂移，"
+                            "禁止进入策略试验"
+                        ),
+                    )
+                else:
+                    pass
+        else:
+            pass
 
         hypothesis_family = store._derive_expected_family_from_resolved_refs(
             validated_spec, resolved_refs

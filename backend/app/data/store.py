@@ -3143,6 +3143,51 @@ def get_strategy_family_oos_peek_count(
     return int(row[0]) if row is not None else 0
 
 
+def get_strategy_family_combined_oos_peek_count(
+    conn: sqlite3.Connection,
+    hypothesis_family: str,
+) -> int:
+    """Count strategy family OOS peeks PLUS distinct referenced upstream `event_trials` peeks."""
+    strat_peeks = get_strategy_family_oos_peek_count(conn, hypothesis_family)
+    rows = list(
+        conn.execute(
+            "SELECT lineage_json FROM strategy_trials WHERE hypothesis_family = ?",
+            (hypothesis_family,),
+        )
+    )
+    ev_fams: set[str] = set()
+    for r in rows:
+        raw = r["lineage_json"]
+        if not isinstance(raw, str):
+            continue
+        else:
+            pass
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        else:
+            pass
+        items = obj.get("event_families")
+        if not isinstance(items, list):
+            continue
+        else:
+            pass
+        for item in items:
+            if isinstance(item, dict):
+                ef = str(item.get("hypothesis_family", "")).strip()
+                if ef:
+                    ev_fams.add(ef)
+                else:
+                    pass
+            else:
+                pass
+    ev_peeks = sum(get_family_oos_peek_count(conn, ef) for ef in sorted(ev_fams))
+    return strat_peeks + ev_peeks
+
+
 def count_strategy_lineage_peeks_for_event_family(
     conn: sqlite3.Connection,
     event_hypothesis_family: str,
