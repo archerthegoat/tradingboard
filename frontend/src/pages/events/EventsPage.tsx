@@ -71,8 +71,9 @@ import {
   type TrialVerdict,
 } from './eventsHelpers'
 import { PromotionReviewPanel } from './PromotionReviewPanel'
+import { StrategiesWorkbenchPanel } from './StrategiesWorkbenchPanel'
 
-type HubView = 'radar' | 'review' | 'lab'
+type HubView = 'radar' | 'review' | 'lab' | 'strategies'
 type ReviewSubTab = 'dossier' | 'inbox'
 type StatusFilter = 'all' | 'published' | 'waiting_oos' | 'backtested' | 'draft'
 type CategoryFilter = 'all' | EventCategory
@@ -266,17 +267,19 @@ export function EventsPage() {
   const urlTabRaw = searchParams.get('tab')
 
   const activeView: HubView =
-    urlViewRaw === 'review' || urlViewRaw === 'inbox'
-      ? 'review'
-      : urlViewRaw === 'lab'
-        ? 'lab'
-        : urlViewRaw === 'radar'
-          ? 'radar'
-          : urlKey || urlTabRaw
-            ? 'lab'
-            : groups.length === 0 && allTrials.length > 0
-              ? 'review'
-              : 'radar'
+    urlViewRaw === 'strategies'
+      ? 'strategies'
+      : urlViewRaw === 'review' || urlViewRaw === 'inbox'
+        ? 'review'
+        : urlViewRaw === 'lab'
+          ? 'lab'
+          : urlViewRaw === 'radar'
+            ? 'radar'
+            : urlKey || urlTabRaw
+              ? 'lab'
+              : groups.length === 0 && allTrials.length > 0
+                ? 'review'
+                : 'radar'
 
   const activeReviewSub: ReviewSubTab =
     urlSubRaw === 'dossier'
@@ -350,6 +353,8 @@ export function EventsPage() {
     } else if (view === 'review') {
       next.set('view', 'review')
       if (sub) next.set('sub', sub)
+    } else if (view === 'strategies') {
+      next.set('view', 'strategies')
     } else {
       next.set('view', 'lab')
       if (selectedGroup) next.set('key', selectedGroup.key)
@@ -571,6 +576,7 @@ export function EventsPage() {
           : `晋升审核 (${inboxFamilyCount})`,
     },
     { value: 'lab', label: `研究实验室 (${groups.length})` },
+    { value: 'strategies', label: '策略验证' },
   ]
 
   const reviewSubOptions: ReadonlyArray<{ value: ReviewSubTab; label: string }> = [
@@ -635,14 +641,16 @@ export function EventsPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Segmented ariaLabel="事件研究视图切换" value={activeView} options={viewOptions} onChange={setHubView} />
-              <button
-                type="button"
-                onClick={handleStartCreate}
-                className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-neutral-50"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>新建事件</span>
-              </button>
+              {activeView !== 'strategies' && (
+                <button
+                  type="button"
+                  onClick={handleStartCreate}
+                  className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-neutral-50"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>新建事件</span>
+                </button>
+              )}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
@@ -1519,6 +1527,9 @@ export function EventsPage() {
             </div>
           </>
         )}
+
+        {/* View 4: Declarative Quantitative Strategy Verification Workbench (v3.3) */}
+        {activeView === 'strategies' && <StrategiesWorkbenchPanel events={events} />}
       </div>
 
       {/* Secondary Slide-Over Create Event Drawer */}

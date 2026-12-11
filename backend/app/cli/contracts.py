@@ -176,6 +176,25 @@ COMMAND_LIST: tuple[CommandContract, ...] = (
         fixture_name=None,
     ),
     CommandContract(
+        command="strategy backtest",
+        schema_version="tb.strategy.backtest/1",
+        stability="experimental",
+        aliases=("strategy backtest", "strategy-backtest"),
+        summary="声明式策略 Dev 描述性回测（严格只读、物理截断于 OOS 封存日之前，实验契约）",
+        fixture_name=None,
+    ),
+    CommandContract(
+        command="strategy signal",
+        schema_version="tb.strategy.signal/1",
+        stability="experimental",
+        aliases=("strategy signal", "strategy-signal"),
+        summary=(
+            "读取策略目标暴露信号 target_exposure/1"
+            "（严格只读，data 与 HTTP /signal 规范 JSON 逐字节等价，实验契约）"
+        ),
+        fixture_name=None,
+    ),
+    CommandContract(
         command="schema",
         schema_version="tb.schema/1",
         stability="stable",
@@ -521,6 +540,81 @@ ENUM_REGISTRIES: dict[str, dict[str, tuple[str, str]]] = {
     "tier_benchmark_status": {
         "ok": ("ok", "覆盖达标"),
         "insufficient_universe": ("insufficient_universe", "覆盖不足"),
+    },
+    "strategy_return_basis": {
+        "total_return": ("total_return", "全收益（含分红）"),
+        "price_return_only": ("price_return_only", "仅价格收益（不含分红）"),
+    },
+    "strategy_price_basis": {
+        "split_adj_div_unadj": ("split_adj_div_unadj", "拆股复权原始交易价（不含分红）"),
+    },
+    "strategy_leg_state": {
+        "active_full": ("active_full", "满额持仓"),
+        "active_reduced": ("active_reduced", "降档持仓"),
+        "flat_signal_off": ("flat_signal_off", "信号空仓"),
+        "flat_filtered_out": ("flat_filtered_out", "选股过滤空仓"),
+        "flat_stopped_atr": ("flat_stopped_atr", "ATR 追踪止损空仓"),
+        "flat_stopped_dd": ("flat_stopped_dd", "组合回撤止损空仓"),
+    },
+    "strategy_reason_code": {
+        "regime_signal_on": ("regime_signal_on", "状态信号开启"),
+        "regime_signal_off": ("regime_signal_off", "状态信号关闭"),
+        "regime_ladder_step": ("regime_ladder_step", "状态阶梯降档"),
+        "hysteresis_persist_hold": ("hysteresis_persist_hold", "确认期防抖保持"),
+        "hysteresis_min_hold": ("hysteresis_min_hold", "最短持有期锁定"),
+        "selection_passed": ("selection_passed", "单腿准入通过"),
+        "selection_filtered": ("selection_filtered", "单腿过滤剔除"),
+        "selection_top_k_excluded": ("selection_top_k_excluded", "相对强度排名未入选"),
+        "sizing_clipped": ("sizing_clipped", "单标的权重上限截断"),
+        "atr_trail_stopped": ("atr_trail_stopped", "触发单腿 ATR 追踪止损"),
+        "atr_trail_cooldown": ("atr_trail_cooldown", "单腿 ATR 止损冷却中"),
+        "fixed_dd_stopped": ("fixed_dd_stopped", "触发组合 Stage A 回撤止损"),
+        "fixed_dd_cooldown": ("fixed_dd_cooldown", "组合回撤止损冷却中"),
+        "event_ref_active": ("event_ref_active", "上游事件窗生效"),
+    },
+    "strategy_missing_reason": {
+        "missing_symbol_bars": ("missing_symbol_bars", "缺少标的日线行情"),
+        "missing_benchmark_bars": ("missing_benchmark_bars", "缺少基准日线行情"),
+        "non_aligned_symbol_dates": ("non_aligned_symbol_dates", "多标的交易日历不对齐"),
+        "insufficient_warmup": ("insufficient_warmup", "历史交易日不足原语预热窗口"),
+        "missing_dividend_coverage": ("missing_dividend_coverage", "缺少覆盖全区间的分红核验"),
+        "unmatched_dividend_ex_date": ("unmatched_dividend_ex_date", "存在无对应日线的除息日"),
+        "missing_real_open": ("missing_real_open", "缺少真实开盘价（平棒）"),
+        "atr_requires_real_range": ("atr_requires_real_range", "ATR 需要真实日内振幅"),
+        "missing_us3m_fixing": ("missing_us3m_fixing", "缺少或过期的 US3M 定盘利率"),
+        "missing_event_timeline": ("missing_event_timeline", "缺少上游事件时间线"),
+        "missing_event_metadata": ("missing_event_metadata", "缺少上游事件正交元数据"),
+        "collinear_event_in_vote": ("collinear_event_in_vote", "投票组合中存在共线事件"),
+        "missing_signal_value": ("missing_signal_value", "评估窗口内存在缺失信号值"),
+        "no_overlapping_sessions": ("no_overlapping_sessions", "标的之间无重叠交易日"),
+        "invalid_bar_data": ("invalid_bar_data", "行情或分红数据非法（非正/无序）"),
+        "accounting_error": ("accounting_error", "收益核算或定容数值异常"),
+    },
+    "strategy_verdict": {
+        "descriptive": ("descriptive", "描述性试算"),
+        "pass_dev": ("pass_dev", "Dev 通过"),
+        "fail_dev": ("fail_dev", "Dev 未通过"),
+        "fail_fdr": ("fail_fdr", "FDR 未通过"),
+        "insufficient_oos": ("insufficient_oos", "OOS 样本不足"),
+        "fail_oos": ("fail_oos", "OOS 未通过"),
+        "promotable": ("promotable", "可晋升"),
+        "error": ("error", "执行异常"),
+    },
+    "strategy_oos_status": {
+        "oos_pass": ("oos_pass", "OOS 非矛盾通过"),
+        "oos_fail": ("oos_fail", "OOS 未通过"),
+        "insufficient_oos": ("insufficient_oos", "OOS 样本不足"),
+        "not_evaluated": ("not_evaluated", "尚未评估 OOS"),
+    },
+    "strategy_objective": {
+        "risk_adjusted": ("risk_adjusted", "风险调整主动夏普"),
+        "drawdown": ("drawdown", "回撤控制 Martin Ratio"),
+        "dip_buy": ("dip_buy", "择时抄底年化超额"),
+    },
+    "strategy_data_tier": {
+        "tradeable_etf": ("tradeable_etf", "可交易 ETF"),
+        "untradeable_index": ("untradeable_index", "不可交易指数"),
+        "synthetic_tr": ("synthetic_tr", "合成全收益背景"),
     },
 }
 
@@ -1025,6 +1119,20 @@ def _enrich_event_backtest(data: dict[str, Any]) -> dict[str, Any]:
     return {**data, "report": rep, "live": live}
 
 
+def _enrich_strategy_backtest(data: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **data,
+        "objective_detail_enum": coded("strategy_objective", data["objective_enum"]),
+        "data_tier_enum": coded("strategy_data_tier", data["data_tier"]),
+        "verdict_enum": coded("strategy_verdict", data["verdict"]),
+    }
+
+
+def _enrich_strategy_signal(data: dict[str, Any]) -> dict[str, Any]:
+    # Preserve `target_exposure/1` byte-for-byte identical to HTTP `/signal`.
+    return dict(data)
+
+
 def _enrich_schema_list(data: dict[str, Any]) -> dict[str, Any]:
     return {
         **data,
@@ -1051,6 +1159,8 @@ _ENRICHERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "warm": _enrich_warm,
     "momentum scan": _enrich_momentum_scan,
     "event-backtest": _enrich_event_backtest,
+    "strategy backtest": _enrich_strategy_backtest,
+    "strategy signal": _enrich_strategy_signal,
     "schema": _enrich_schema_list,
 }
 
