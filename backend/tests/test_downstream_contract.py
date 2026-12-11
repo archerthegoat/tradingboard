@@ -1315,7 +1315,8 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
     output strictly against its own `tb schema <cmd>` Draft 2020-12 schema."""
     client, db_path = contract_env
 
-    # Seed synthetic ETF holdings + valuation stock + published dossier for 16-command coverage.
+    # Seed synthetic ETF holdings + valuation stock + published dossier + Dev-window ETF for
+    # 18-command CLI schema & subprocess parity coverage.
     conn = connect(db_path)
     try:
         stamp = NOW.isoformat(timespec="seconds")
@@ -1336,6 +1337,28 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
             volume=2_000_000.0,
         )
         store.insert_watchlist(conn, "STOCK_GROWTH", "watch", False, stamp)
+
+        # Synthetic pre-2022 weekday bars for read-only `tb strategy backtest` / `signal`.
+        store.upsert_instrument(conn, "ETF_STRAT_SYNTH", "etf", "Synth Strategy ETF")
+        strat_bars: list[Bar] = []
+        cur_d = date(2020, 1, 2)
+        px = 100.0
+        for idx in range(700):
+            while cur_d.weekday() >= 5:
+                cur_d += timedelta(days=1)
+            px = max(20.0, px * (1.0 + 0.0005 + (0.004 if (idx % 20) < 12 else -0.003)))
+            strat_bars.append(
+                Bar(
+                    date=cur_d.isoformat(),
+                    open=round(px * 0.998, 4),
+                    high=round(px * 1.006, 4),
+                    low=round(px * 0.992, 4),
+                    close=round(px, 4),
+                    volume=1_500_000.0,
+                )
+            )
+            cur_d += timedelta(days=1)
+        store.upsert_bars(conn, "ETF_STRAT_SYNTH", strat_bars, "synthetic", stamp)
         conn.commit()
     finally:
         conn.close()
@@ -1389,6 +1412,41 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
         ),
         encoding="utf-8",
     )
+    strategy_file = tmp_path / "strategy.json"
+    strategy_file.write_text(
+        json.dumps(
+            {
+                "schema_version": "strategy/1",
+                "name": "合成趋势示例策略",
+                "description": "离线契约测试用合成策略",
+                "category": "trend_following",
+                "objective_enum": "risk_adjusted",
+                "return_basis": "price_return_only",
+                "universe": {"symbols": ["ETF_STRAT_SYNTH"]},
+                "regime": {
+                    "mode": "signal",
+                    "signal": {
+                        "type": "primitive",
+                        "kind": "close_above_sma",
+                        "symbol": "ETF_STRAT_SYNTH",
+                        "window": 20,
+                    },
+                    "exposure_ladder": [0.0, 1.0],
+                },
+                "sizing": {"mode": "single_asset", "max_single_weight": 1.0},
+                "stops": {"mode": "atr_trail", "atr_window": 14, "k_atr": 3.0},
+                "execution": {
+                    "fill_convention": "next_open",
+                    "cash_yield": "none",
+                    "commission_bps": 1.0,
+                    "spread_bps": 2.0,
+                    "slippage_bps": 3.0,
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
     absent_legacy = tmp_path / "absent-legacy"
 
     tb_bin = str(Path(sys.executable).with_name("tb"))
@@ -1421,6 +1479,14 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
         ("legacy check", ["legacy", "check", "--dir", str(absent_legacy)]),
         ("momentum scan", ["momentum", "scan", "--db", str(db_path)]),
         ("event-backtest", ["event-backtest", "--spec", str(event_file), "--db", str(db_path)]),
+        (
+            "strategy backtest",
+            ["strategy", "backtest", "--spec", str(strategy_file), "--db", str(db_path)],
+        ),
+        (
+            "strategy signal",
+            ["strategy", "signal", "--spec", str(strategy_file), "--db", str(db_path)],
+        ),
         ("schema", ["schema", "list"]),
     )
 
