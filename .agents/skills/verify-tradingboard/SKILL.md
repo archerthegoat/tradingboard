@@ -1,31 +1,37 @@
 ---
 name: verify-tradingboard
 description: >-
-  Project-local verification skill for TradingBoard v3.0 (3 core Web UI
-  workbenches, legacy & retired route redirects, headless screener + screen
-  FastAPI HTTP APIs, and read-only `tb` CLI). Launches an isolated local
-  instance against a 100% synthetic disposable SQLite database (never port 4200
-  and never `data/tradingboard.sqlite`), runs doctor health checks, drives all
-  3 workbenches and 16 `tb` CLI commands, captures surviving proof artifacts,
-  and cleans up only the PID it started.
+  Project-local verification skill for TradingBoard v3.3 (3 core Web UI
+  workbenches incl. `/events?view=strategies`, legacy & retired route
+  redirects, headless screener + screen + strategy FastAPI HTTP APIs,
+  `target_exposure/1` read-only signal contract, and 18 read-only `tb` CLI
+  commands). Launches an isolated local instance against a 100% synthetic
+  disposable SQLite database (never port 4200 and never
+  `data/tradingboard.sqlite`), runs doctor health checks, drives all 3
+  workbenches (including the Strategy Verification sub-tab) and 18 `tb` CLI
+  commands, captures surviving proof artifacts, and cleans up only the PID it
+  started.
 ---
 
 # Verify TradingBoard
 
 Drive TradingBoard the way a user uses it: a single FastAPI server hosting the
-built Vite/React 19 v3.0 3-workbench SPA (`/market` [sub-tabs `overview` /
-`breadth` / `volatility` / `sectors`], `/valuation`, `/events`; `/` redirects
-to `/market`, legacy market routes `/overview`, `/breadth`, `/volatility`, and
-`/sectors` redirect via `LegacyRedirect` preserving query/hash, while retired
-screener Web routes `/screener` and `/momentum` redirect cleanly to `/market`),
-JSON screen, headless screener, status, dossier, and event APIs
+built Vite/React 19 v3.3 3-workbench SPA (`/market` [sub-tabs `overview` /
+`breadth` / `volatility` / `sectors`], `/valuation`, `/events` [sub-tabs
+`radar` / `review` / `lab` / `strategies`]; `/` redirects to `/market`, legacy
+market routes `/overview`, `/breadth`, `/volatility`, and `/sectors` redirect
+via `LegacyRedirect` preserving query/hash, while retired screener Web routes
+`/screener` and `/momentum` redirect cleanly to `/market`), JSON screen,
+headless screener, status, dossier, event, and declarative strategy APIs
 (`/api/status`, `/api/status/stale`, `/api/screens/*`, `/api/valuation/calc`,
 `/api/valuation/history/{symbol}`, `/api/valuation/dossiers*`,
 `/api/watchlist*`, `/api/events`, `/api/events/{event_id}/timeline`,
-`/api/events/trials`), and the read-only `tb` CLI (`snapshot
-{market,breadth,volatility,sectors,holdings}`, `momentum scan`, `valuation
-{facts,calc}`, `valuation dossier {list,get,history,validate}`,
-`event-backtest`, `legacy check`, `warm`, `schema`).
+`/api/events/trials`, `/api/strategies`, `/api/strategies/trials`,
+`/api/strategies/{strategy_id}/promote|unpublish|signal`), and the 18 read-only
+`tb` CLI commands (`snapshot {market,breadth,volatility,sectors,holdings}`,
+`momentum scan`, `valuation {facts,calc}`, `valuation dossier
+{list,get,history,validate}`, `event-backtest`, `strategy {backtest,signal}`,
+`legacy check`, `warm`, `schema`).
 
 **Hard isolation rules:**
 - **Never target port `4200` or any other running server** (port `4200` is
@@ -86,14 +92,19 @@ Doctor returns exit `0` and `"healthy": true` only when:
 - HTTP `200` is observed on `/`, `/openapi.json` (`info.title == "tradingboard"`),
   `/api/status` (`freshness` present), `/api/status/stale`, all 6 screen APIs
   (`/api/screens/{market,breadth,volatility,sectors,momentum,valuation}`),
-  `/api/valuation/dossiers`, `/api/events` (`events_version == "v2.1"`), and
-  `/api/events/trials` (`events_version == "v2.1"` and `chain_valid == true`);
+  `/api/valuation/dossiers`, `/api/events` (`events_version == "v2.1"`),
+  `/api/events/radar` (`chain_valid == true`), `/api/events/trials`
+  (`events_version == "v2.1"` and `chain_valid == true`), `/api/strategies`
+  (`engine_version == "strategy-v1.0"`, `protocol_version == "strategy-proto-v1.0"`,
+  `chain_valid == true`), `/api/strategies/trials` (`chain_valid == true`), and
+  `/api/strategies/1/signal` (`schema_version == "target_exposure/1"`,
+  `complete == true`, `return_basis == "total_return"`);
 - `launched_git_head` and `current_git_head` are printed so stale builds are
   caught immediately.
 
 ## Drive
 
-1. **Automated offline smoke (all 3 v3.0 SPA workbenches + legacy/retired route shells + 11 GET APIs incl. headless `/api/screens/momentum` + `POST /api/valuation/calc` + retired 404 check + `tb` CLI + cleanup):**
+1. **Automated offline smoke (all 3 v3.3 SPA workbenches incl. `/events?view=strategies` + legacy/retired route shells + 15 GET APIs incl. headless `/api/screens/momentum` & `/api/strategies*` + `POST /api/valuation/calc` + retired 404 check + `tb` CLI incl. `tb strategy {backtest,signal}` byte-parity & fail-closed checks + cleanup):**
    ```bash
    make verify-smoke
    ```
@@ -124,9 +135,9 @@ Doctor returns exit `0` and `"healthy": true` only when:
      never `4200`).
    - Delegate browser interaction to the `browser` subagent (`Model: "flash"`)
      targeting `http://127.0.0.1:<port>/market` (and `?tab=breadth|volatility|sectors`),
-     `/valuation`, or `/events` (plus legacy/retired redirect verification for
-     `/overview`, `/breadth`, `/volatility`, `/sectors`, `/screener`, and
-     `/momentum`).
+     `/valuation`, or `/events` (and `?view=radar|review|lab|strategies`, plus
+     legacy/retired redirect verification for `/overview`, `/breadth`,
+     `/volatility`, `/sectors`, `/screener`, and `/momentum`).
    - Use stable ARIA landmarks and accessible names from the feature map
      (`nav[aria-label="主导航"]` links `市场` / `估值台` / `事件研究`
      with hotkeys `1`–`3`, `div[role="tablist"][aria-label="市场工作台视角"]`
