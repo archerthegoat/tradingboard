@@ -74,19 +74,24 @@ export function DossierPanel({
   }
   if (!view) {
     return (
-      <section aria-label="研究档案" className="flex flex-col items-start gap-3 rounded-lg border border-dashed bg-background p-5 text-xs">
-        <div>
-          <h3 className="text-sm font-semibold text-foreground">{symbol} 尚无已发布研究档案</h3>
-          <p className="mt-1 max-w-2xl leading-relaxed text-muted-foreground">
-            研究推演在外部研究工作区或事件驱动研究代理中完成；经 <code className="rounded bg-neutral-100 px-1 py-0.5">tb valuation dossier validate</code> 校验后通过 <code className="rounded bg-neutral-100 px-1 py-0.5">PUT /api/valuation/dossiers/{symbol}</code> 发布至运行库，本台每日按实时现价与财报事实确定性重算空间、触发器与版本差异。
+      <section aria-label="研究档案" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed bg-neutral-50/70 px-4 py-3 text-xs">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-xs font-semibold text-foreground">{symbol} 尚无已发布研究档案</h3>
+            <span className="rounded border border-neutral-200 bg-background px-1.5 py-0 text-[10px] text-muted-foreground">
+              可选 · 仅建议为少数高确信标的建档
+            </span>
+          </div>
+          <p className="mt-1 max-w-2xl leading-relaxed text-[11px] text-muted-foreground">
+            上方「零人工客观体检」与 5Y 历史带已自动覆盖事实数据；如需挂出深度论点与触发器，可在外部研究工作区校验后经 <code className="rounded bg-neutral-100 px-1 py-0.5">PUT /api/valuation/dossiers/{symbol}</code> 发布。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => onOpenDrawer('facts')} className="inline-flex items-center gap-1.5 rounded bg-foreground px-3 py-1.5 text-xs font-medium text-background hover:opacity-90">
+          <button type="button" onClick={() => onOpenDrawer('facts')} className="inline-flex items-center gap-1.5 rounded bg-foreground px-2.5 py-1 text-xs font-medium text-background hover:opacity-90">
             <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
             <span>查看财务事实与 5Y 倍数带</span>
           </button>
-          <button type="button" onClick={() => onOpenDrawer('calc')} className="inline-flex items-center gap-1.5 rounded border border-neutral-300 bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-neutral-100">
+          <button type="button" onClick={() => onOpenDrawer('calc')} className="inline-flex items-center gap-1.5 rounded border border-neutral-300 bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-neutral-100">
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
             <span>打开无状态情景计算器</span>
           </button>

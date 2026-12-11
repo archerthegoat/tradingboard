@@ -1894,3 +1894,165 @@ test('v3.2 Slice A1: 3-tab IA separates Clean Radar (waiting_oos_pool), Promotio
   expect(tl).toHaveTextContent('已冻结账本 OOS 快照（Trial #31 · insufficient_oos）')
   expect(screen.getByRole('button', { name: /^晋升检验/ })).toBeDisabled()
 })
+
+test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse fail_dev/fail_fdr rows with 1-click toggle and preserve immutable ledger totals', async () => {
+  const failDevTrial = makeTrial({
+    id: 201,
+    event_id: 21,
+    hypothesis_family: 'fam_fail_dev',
+    mode: 'explore',
+    verdict: 'fail_dev',
+    dev_pass: false,
+    fdr_pass: null,
+    oos_pass: null,
+    oos_peek_count: 0,
+    p_value: 0.42,
+    stat_obs: 0.4,
+    report: makeV2Report({ verdict: 'fail_dev', mode: 'explore', dev_pass: false, fdr_pass: null, oos_pass: null }),
+  })
+  const failFdrTrial = makeTrial({
+    id: 202,
+    event_id: 22,
+    hypothesis_family: 'fam_fail_fdr',
+    mode: 'promote_check',
+    verdict: 'fail_fdr',
+    dev_pass: true,
+    fdr_pass: false,
+    oos_pass: null,
+    oos_peek_count: 0,
+    p_value: 0.08,
+    stat_obs: 2.1,
+    report: makeV2Report({ verdict: 'fail_fdr', mode: 'promote_check', dev_pass: true, fdr_pass: false, oos_pass: null }),
+  })
+  const failDevEvent: EventRecordModel = {
+    ...failedLowEpEvent,
+    id: 21,
+    key: 'SYNTH_FAIL_DEV',
+    definition: { ...failedLowEpEvent.definition, key: 'SYNTH_FAIL_DEV', name: '合成失败 Dev 事件' },
+    latest_trial: failDevTrial,
+    hypothesis_family: 'fam_fail_dev',
+  }
+  const failFdrEvent: EventRecordModel = {
+    ...failedLowEpEvent,
+    id: 22,
+    key: 'SYNTH_FAIL_FDR',
+    definition: { ...failedLowEpEvent.definition, key: 'SYNTH_FAIL_FDR', name: '合成失败 FDR 事件' },
+    latest_trial: failFdrTrial,
+    hypothesis_family: 'fam_fail_fdr',
+  }
+  const trialsPayload: EventTrialsListResponse = {
+    ...emptyTrialsPayload,
+    fdr_m_families: 3,
+    fdr_passing_families: 1,
+    trials: [samplePromotableTrial, failDevTrial, failFdrTrial],
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') {
+        return json({
+          events_version: 'v2.1',
+          catalog: sampleCatalog,
+          events: [publishedEventV2, failDevEvent, failFdrEvent],
+        })
+      }
+      if (url.pathname === '/api/events/trials') return json(trialsPayload)
+      if (url.pathname === '/api/events/radar') {
+        return json({
+          events_version: 'v2.1',
+          as_of: '2026-12-08',
+          recent_window_days: 30,
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          published_active: [],
+          published_all: [],
+          waiting_oos_pool: [],
+          watch_pool: [],
+          confluence: {
+            as_of: '2026-12-08',
+            window_days: 5,
+            benchmark_symbol: 'SPX',
+            oos_start: '2022-12-01',
+            conflicting: false,
+            live_risk_warning: { direction: 'worse', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            live_opportunity: { direction: 'better', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            history_risk_warning: { direction: 'worse', dev: [], oos: [] },
+            history_opportunity: { direction: 'better', dev: [], oos: [] },
+          },
+        } satisfies EventsRadarResponse)
+      }
+      if (url.pathname.endsWith('/timeline')) {
+        return json({
+          event_id: 2,
+          key: 'VIX_HIGH',
+          version: 2,
+          name: '波动率高位均值回归',
+          category: 'volatility_tail',
+          target_symbol: 'SPX',
+          direction: 'better',
+          metric: 'return',
+          primary_horizon: 63,
+          oos_start: '2022-12-01',
+          oos_truncated: false,
+          as_of: '2026-12-08',
+          evaluated_days: 2450,
+          triggered_days: 158,
+          price_series: [],
+          episodes: [],
+          episode_horizons_dev: [],
+          episode_horizons_oos: [],
+          oos_snapshot: null,
+        } satisfies EventTimelineResponse)
+      }
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderEvents('/events?view=lab')
+  const list = await screen.findByRole('complementary', { name: '事件列表' })
+  // 1. Both fail_dev & fail_fdr events are collapsed by default in Research Lab sidebar
+  expect(list).toHaveTextContent('VIX_HIGH')
+  expect(list).not.toHaveTextContent('SYNTH_FAIL_DEV')
+  expect(list).not.toHaveTextContent('SYNTH_FAIL_FDR')
+  const labToggle = within(list).getByRole('button', { name: /已折叠 2 条 fail_dev\/fail_fdr 归档/ })
+  expect(labToggle).toHaveAttribute('aria-pressed', 'false')
+
+  // 2. Typing in search box reveals matching failed archive event without losing toggle state
+  const searchInput = within(list).getByRole('textbox', { name: '筛选事件' })
+  await userEvent.type(searchInput, 'SYNTH_FAIL_DEV')
+  expect(list).toHaveTextContent('SYNTH_FAIL_DEV')
+  await userEvent.clear(searchInput)
+  expect(list).not.toHaveTextContent('SYNTH_FAIL_DEV')
+
+  // 3. 1-click expand reveals both archived events and 1-click re-collapse hides them
+  await userEvent.click(within(list).getByRole('button', { name: /已折叠 2 条 fail_dev\/fail_fdr 归档/ }))
+  expect(list).toHaveTextContent('SYNTH_FAIL_DEV')
+  expect(list).toHaveTextContent('SYNTH_FAIL_FDR')
+  await userEvent.click(within(list).getByRole('button', { name: /已展开 fail_dev\/fail_fdr 归档 \(2\)/ }))
+  expect(list).not.toHaveTextContent('SYNTH_FAIL_DEV')
+
+  // 4. Trial Ledger tab keeps immutable total count (3) and M=3 while collapsing 2 failed rows by default
+  await userEvent.click(screen.getByRole('button', { name: /试验账本 \(3\)/ }))
+  const ledger = await screen.findByRole('region', { name: '试验账本' })
+  expect(ledger).toHaveTextContent('假设族 M=3')
+  expect(ledger).toHaveTextContent('共 3 条')
+  expect(ledger).toHaveTextContent('vol_mean_reversion')
+  expect(ledger).not.toHaveTextContent('fam_fail_dev')
+  expect(ledger).not.toHaveTextContent('fam_fail_fdr')
+  await userEvent.click(within(ledger).getByRole('button', { name: /展开 fail_dev\/fail_fdr（已折叠 2\/3 条）/ }))
+  expect(ledger).toHaveTextContent('fam_fail_dev')
+  expect(ledger).toHaveTextContent('fam_fail_fdr')
+
+  // 5. Promotion Review archive bucket also collapses current-protocol fail_dev/fail_fdr by default
+  await userEvent.click(screen.getByRole('button', { name: /晋升审核/ }))
+  const reviewQueue = await screen.findByRole('complementary', { name: '晋升审核队列' })
+  expect(reviewQueue).toHaveTextContent('VIX_HIGH')
+  expect(reviewQueue).not.toHaveTextContent('SYNTH_FAIL_DEV')
+  await userEvent.click(within(reviewQueue).getByRole('button', { name: /已折叠 2 条 fail_dev\/fail_fdr 归档/ }))
+  expect(reviewQueue).toHaveTextContent('SYNTH_FAIL_DEV')
+  expect(reviewQueue).toHaveTextContent('SYNTH_FAIL_FDR')
+})

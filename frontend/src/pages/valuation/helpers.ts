@@ -527,3 +527,183 @@ export function isSafeHttpsUrl(url: string | null | undefined): url is string {
     return false
   }
 }
+
+export type ForensicStatus = 'pass' | 'warn' | 'na'
+
+export type ForensicCheckItem = {
+  key: 'cash_quality' | 'margin_cycle' | 'balance_dilution'
+  title: string
+  status: ForensicStatus
+  statusLabel: string
+  summary: string
+  detail: string
+}
+
+const FORENSIC_STATUS_LABEL: Record<ForensicStatus, string> = {
+  pass: '通过',
+  warn: '需警惕',
+  na: '数据缺失',
+}
+
+export function evaluateForensicChecks(row: ValuationFactsRow): ForensicCheckItem[] {
+  const q4 = row.quality_4q
+
+  // 1. Earnings & cash flow quality
+  let cashItem: ForensicCheckItem
+  const hasCashFact =
+    row.fcf_ttm != null ||
+    row.ocf_ttm != null ||
+    q4.ttm_cfo_to_net_income != null ||
+    q4.cfo_quality_warning ||
+    q4.ar_outpacing_revenue_warning
+  if (!hasCashFact) {
+    cashItem = {
+      key: 'cash_quality',
+      title: '盈利与现金流质量',
+      status: 'na',
+      statusLabel: FORENSIC_STATUS_LABEL.na,
+      summary: '数据缺失 (N/A)',
+      detail: '缺少近 4 季现金流与盈利质量事实（不补零）',
+    }
+  } else {
+    const cashIssues: string[] = []
+    if (q4.cfo_quality_warning) cashIssues.push('CFO/净利润背离预警')
+    if (q4.ar_outpacing_revenue_warning) cashIssues.push('应收增速快于营收')
+    if (row.ocf_ttm != null && row.ocf_ttm <= 0) cashIssues.push(`TTM OCF 为负 (${fmtBillions(row.ocf_ttm)})`)
+    if (row.fcf_ttm != null && row.fcf_ttm <= 0) cashIssues.push(`TTM FCF 为负 (${fmtBillions(row.fcf_ttm)})`)
+
+    if (cashIssues.length > 0) {
+      cashItem = {
+        key: 'cash_quality',
+        title: '盈利与现金流质量',
+        status: 'warn',
+        statusLabel: FORENSIC_STATUS_LABEL.warn,
+        summary: cashIssues[0]!,
+        detail: `TTM FCF ${fmtBillions(row.fcf_ttm)} · OCF ${fmtBillions(row.ocf_ttm)} · CFO/净利 ${fmtMult(q4.ttm_cfo_to_net_income, 2)}`,
+      }
+    } else {
+      cashItem = {
+        key: 'cash_quality',
+        title: '盈利与现金流质量',
+        status: 'pass',
+        statusLabel: FORENSIC_STATUS_LABEL.pass,
+        summary: `FCF ${fmtBillions(row.fcf_ttm)} · CFO/净利 ${fmtMult(q4.ttm_cfo_to_net_income, 2)}`,
+        detail: `TTM OCF ${fmtBillions(row.ocf_ttm)} · 无现金流背离或应收异动`,
+      }
+    }
+  }
+
+  // 2. Gross margin trend & cyclical valuation position
+  let marginItem: ForensicCheckItem
+  const marginWeak = q4.gross_margin_trend === '承压'
+  if (row.peak_low_pe_trap) {
+    marginItem = {
+      key: 'margin_cycle',
+      title: '毛利与周期位置',
+      status: 'warn',
+      statusLabel: FORENSIC_STATUS_LABEL.warn,
+      summary: '高峰低 PE 陷阱警示',
+      detail:
+        row.peak_low_pe_trap_reason ??
+        `毛利率 ${fmtPct(row.gross_margin_ttm_pct, 1)}（5Y 分位 ${fmtPct(row.gross_margin_5y_pct, 0)}）`,
+    }
+  } else if (marginWeak) {
+    marginItem = {
+      key: 'margin_cycle',
+      title: '毛利与周期位置',
+      status: 'warn',
+      statusLabel: FORENSIC_STATUS_LABEL.warn,
+      summary: `毛利率 ${fmtPct(row.gross_margin_ttm_pct, 1)}（${q4.gross_margin_trend}）`,
+      detail: `近 4 季毛利率呈${q4.gross_margin_trend}态势 · 5Y 分位 ${fmtPct(row.gross_margin_5y_pct, 0)}`,
+    }
+  } else if (row.gross_margin_ttm_pct == null && q4.gross_margin_trend == null) {
+    marginItem = {
+      key: 'margin_cycle',
+      title: '毛利与周期位置',
+      status: 'na',
+      statusLabel: FORENSIC_STATUS_LABEL.na,
+      summary: '数据缺失 (N/A)',
+      detail: '缺少 TTM 毛利率与近 4 季趋势事实（不补零）',
+    }
+  } else {
+    marginItem = {
+      key: 'margin_cycle',
+      title: '毛利与周期位置',
+      status: 'pass',
+      statusLabel: FORENSIC_STATUS_LABEL.pass,
+      summary: `毛利率 ${fmtPct(row.gross_margin_ttm_pct, 1)} · ${q4.gross_margin_trend ?? '平稳'}`,
+      detail: `5Y 毛利分位 ${fmtPct(row.gross_margin_5y_pct, 0)} · 未触发强周期高峰低 PE 陷阱`,
+    }
+  }
+
+  // 3. Balance sheet leverage & SBC dilution
+  let balanceItem: ForensicCheckItem
+  const hasBalanceFact =
+    row.net_debt != null ||
+    row.net_cash != null ||
+    row.cash_runway_months != null ||
+    row.sbc_to_mcap_pct != null
+  if (!hasBalanceFact) {
+    balanceItem = {
+      key: 'balance_dilution',
+      title: '杠杆与稀释压力',
+      status: 'na',
+      statusLabel: FORENSIC_STATUS_LABEL.na,
+      summary: '数据缺失 (N/A)',
+      detail: '缺少净债务、现金跑道与 SBC 事实（不补零）',
+    }
+  } else {
+    const netDebtToEbitda =
+      row.net_debt != null && row.ebitda_ttm != null && row.ebitda_ttm > 0
+        ? row.net_debt / row.ebitda_ttm
+        : null
+    const balanceIssues: string[] = []
+    if (row.cash_runway_months != null && row.cash_runway_months < 18) {
+      balanceIssues.push(`现金跑道偏短 (${cashRunwayHeadline(row)})`)
+    }
+    if (netDebtToEbitda != null && netDebtToEbitda > 3.0) {
+      balanceIssues.push(`净债/EBITDA 偏高 (${netDebtToEbitda.toFixed(1)}x)`)
+    } else if (row.net_debt != null && row.net_debt > 0 && row.ebitda_ttm != null && row.ebitda_ttm <= 0) {
+      balanceIssues.push('有净债务且 EBITDA 非正')
+    }
+    if (row.sbc_to_mcap_pct != null && row.sbc_to_mcap_pct >= 5.0) {
+      balanceIssues.push(`SBC/市值偏高 (${fmtPct(row.sbc_to_mcap_pct, 2)})`)
+    }
+
+    const leverageTxt =
+      row.net_cash != null && row.net_cash > 0
+        ? `净现金 ${fmtBillions(row.net_cash)}`
+        : netDebtToEbitda != null
+          ? `净债/EBITDA ${netDebtToEbitda.toFixed(1)}x`
+          : row.net_debt != null
+            ? `净债务 ${fmtBillions(row.net_debt)}`
+            : row.cash_runway_months != null
+              ? `跑道 ${cashRunwayHeadline(row)}`
+              : '净债务 —'
+
+    if (balanceIssues.length > 0) {
+      balanceItem = {
+        key: 'balance_dilution',
+        title: '杠杆与稀释压力',
+        status: 'warn',
+        statusLabel: FORENSIC_STATUS_LABEL.warn,
+        summary: balanceIssues[0]!,
+        detail: `${leverageTxt} · SBC/市值 ${fmtPct(row.sbc_to_mcap_pct, 2)}`,
+      }
+    } else {
+      balanceItem = {
+        key: 'balance_dilution',
+        title: '杠杆与稀释压力',
+        status: 'pass',
+        statusLabel: FORENSIC_STATUS_LABEL.pass,
+        summary: `${leverageTxt} · SBC ${fmtPct(row.sbc_to_mcap_pct, 2)}`,
+        detail:
+          row.sbc_to_fcf_pct != null
+            ? `SBC/FCF ${fmtPct(row.sbc_to_fcf_pct, 1)} · 财务杠杆与稀释在常态区间`
+            : '财务杠杆与稀释在常态区间',
+      }
+    }
+  }
+
+  return [cashItem, marginItem, balanceItem]
+}

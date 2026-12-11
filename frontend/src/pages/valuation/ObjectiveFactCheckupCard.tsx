@@ -1,0 +1,248 @@
+import { AlertTriangle, CheckCircle2, HelpCircle } from 'lucide-react'
+import type { BusinessModel, ValuationFactsRow } from '@/api/queries'
+import { percent, price } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import {
+  type ForensicStatus,
+  MODELS,
+  evaluateForensicChecks,
+  fmtBillions,
+  fmtMult,
+  fmtPct,
+  primaryMultiple,
+} from './helpers'
+
+const STATUS_STYLE: Record<ForensicStatus, { badge: string; border: string }> = {
+  pass: {
+    badge: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+    border: 'border-neutral-200 bg-neutral-50/60',
+  },
+  warn: {
+    badge: 'border-amber-300 bg-amber-50 text-amber-900',
+    border: 'border-amber-200 bg-amber-50/30',
+  },
+  na: {
+    badge: 'border-neutral-200 bg-neutral-100 text-muted-foreground',
+    border: 'border-dashed border-neutral-200 bg-neutral-50/40',
+  },
+}
+
+export function ObjectiveFactCheckupCard({
+  row,
+  onSwitchModel,
+}: {
+  row: ValuationFactsRow
+  onSwitchModel: (m: BusinessModel) => void
+}) {
+  const checks = evaluateForensicChecks(row)
+  const prim = primaryMultiple(row)
+  const rdcf = row.reverse_dcf_range
+  const warnCount = checks.filter((c) => c.status === 'warn').length
+  const naCount = checks.filter((c) => c.status === 'na').length
+
+  return (
+    <section
+      aria-label="零人工客观体检"
+      className="flex flex-col gap-3 rounded-lg border bg-background p-3.5 text-xs"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b pb-2.5">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-semibold text-foreground">零人工客观体检</h3>
+            <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0 text-[10px] font-medium text-sky-900">
+              自动事实 · 无需外部档案
+            </span>
+            <span className="rounded border bg-neutral-50 px-1.5 py-0 text-[10px] text-muted-foreground tabular-nums">
+              财报截至 {row.data_date ?? '—'}
+            </span>
+            {row.facts_source && (
+              <span className="rounded border bg-neutral-50 px-1.5 py-0 text-[10px] text-muted-foreground">
+                {row.facts_source}
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            {row.sector ?? '未分类'} · {row.industry ?? '—'} · 市值 {fmtBillions(row.market_cap)} · EV{' '}
+            {fmtBillions(row.enterprise_value)} · 排雷结果：
+            {warnCount > 0 ? ` ${warnCount} 项需警惕` : naCount === checks.length ? ' 财务事实待补拉' : ' 3 项无红灯'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="切换体检估值视角">
+          {MODELS.map((m) => (
+            <button
+              key={m.key}
+              type="button"
+              aria-pressed={row.active_model === m.key}
+              onClick={() => onSwitchModel(m.key)}
+              className={cn(
+                'rounded border px-2 py-0.5 text-[11px] transition-colors',
+                row.active_model === m.key
+                  ? 'border-foreground bg-foreground text-background'
+                  : 'border-neutral-200 bg-background text-neutral-700 hover:bg-neutral-100',
+              )}
+            >
+              {m.short}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 3 Objective Forensic Red-Flag Checks (Pass / Warn / N/A) */}
+      <div
+        role="list"
+        aria-label="三项客观排雷核查"
+        className="grid grid-cols-1 gap-2 md:grid-cols-3"
+      >
+        {checks.map((item) => {
+          const st = STATUS_STYLE[item.status]
+          return (
+            <div
+              key={item.key}
+              role="listitem"
+              data-check-key={item.key}
+              data-check-status={item.status}
+              className={cn('rounded-md border p-2.5', st.border)}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="font-medium text-foreground">{item.title}</span>
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded border px-1.5 py-0 text-[10px] font-medium whitespace-nowrap',
+                    st.badge,
+                  )}
+                >
+                  {item.status === 'pass' ? (
+                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                  ) : item.status === 'warn' ? (
+                    <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <HelpCircle className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  <span>{item.statusLabel}</span>
+                </span>
+              </div>
+              <div className="mt-1 font-semibold text-foreground tabular-nums">{item.summary}</div>
+              <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground tabular-nums">
+                {item.detail}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      {/* 4-Column Compact Financial Facts Strip */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 tabular-nums">
+        <div className="rounded-md border bg-neutral-50/70 p-2.5">
+          <div className="text-[11px] text-muted-foreground">主倍数 · 5Y 分位</div>
+          <div className="mt-0.5 text-sm font-semibold text-foreground">
+            {prim.label} {prim.value}
+          </div>
+          <div className="mt-0.5 text-[11px] text-muted-foreground">
+            5Y 分位 {fmtPct(prim.stats?.percentile_5y, 0)} · 中位 {fmtMult(prim.stats?.median)}
+          </div>
+        </div>
+
+        <div className="rounded-md border bg-neutral-50/70 p-2.5">
+          <div className="text-[11px] text-muted-foreground">TTM 营收 · 同比</div>
+          <div className="mt-0.5 text-sm font-semibold text-foreground">{fmtBillions(row.revenue_ttm)}</div>
+          <div className="mt-0.5 text-[11px] text-muted-foreground">
+            营收 YoY {fmtPct(row.revenue_yoy_pct, 1)} · 盈利口径 {row.model_label}
+          </div>
+        </div>
+
+        <div className="rounded-md border bg-neutral-50/70 p-2.5">
+          <div className="text-[11px] text-muted-foreground">TTM FCF · 收益率</div>
+          <div className="mt-0.5 text-sm font-semibold text-foreground">{fmtBillions(row.fcf_ttm)}</div>
+          <div className="mt-0.5 text-[11px] text-muted-foreground">
+            FCF Yield {fmtPct(row.fcf_yield_pct, 2)} · 利润率 {fmtPct(row.fcf_margin_pct, 1)}
+          </div>
+        </div>
+
+        <div className="rounded-md border bg-neutral-50/70 p-2.5">
+          <div className="text-[11px] text-muted-foreground">财报日 · 现价</div>
+          <div className="mt-0.5 text-sm font-semibold text-foreground">
+            {row.next_earnings ? `${row.next_earnings.slice(5)} (${row.days_to_earnings ?? '—'}天)` : row.earnings_status === 'clear' ? '安全窗' : '未知'}
+          </div>
+          <div className="mt-0.5 text-[11px] text-muted-foreground">
+            现价 {price(row.price)} · 截至 {row.as_of ?? '—'}
+          </div>
+        </div>
+      </div>
+
+      {/* Compact Reverse DCF Fact Summary (full 3x3 grid remains in secondary drawer) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-neutral-50/60 px-3 py-2 text-[11px] tabular-nums">
+        <span className="font-medium text-foreground">反向 DCF 隐含增速（次级参考）</span>
+        {rdcf.eligible && rdcf.base_implied_growth_pct != null ? (
+          <span className="text-muted-foreground">
+            基准 <strong className="text-foreground">{rdcf.base_implied_growth_pct.toFixed(1)}%</strong>
+            {rdcf.min_implied_growth_pct != null && rdcf.max_implied_growth_pct != null && (
+              <>
+                {' '}· WACC 8%–12% 区间 {rdcf.min_implied_growth_pct.toFixed(1)}% – {rdcf.max_implied_growth_pct.toFixed(1)}%
+              </>
+            )}
+            {rdcf.sbc_adjusted_implied_growth_pct != null && (
+              <> · SBC 调整 {rdcf.sbc_adjusted_implied_growth_pct.toFixed(1)}%</>
+            )}
+            {rdcf.expectation_gap_pp != null && (
+              <> · 较 3Y 营收 CAGR {rdcf.expectation_gap_pp > 0 ? '+' : ''}{rdcf.expectation_gap_pp.toFixed(1)}pp</>
+            )}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">
+            暂不适用{rdcf.ineligible_reason ? `（${rdcf.ineligible_reason}）` : ''}
+          </span>
+        )}
+      </div>
+
+      {/* Inline 4-Quarter Financial Quality Table */}
+      <div className="rounded-md border p-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-medium text-foreground">近 4 季财报事实速览</span>
+          <span className="text-[11px] text-muted-foreground tabular-nums">
+            毛利率趋势：{row.quality_4q.gross_margin_trend ?? '—'} · TTM CFO/净利：{fmtMult(row.quality_4q.ttm_cfo_to_net_income, 2)}
+          </span>
+        </div>
+        {row.quality_4q.quarters.length > 0 ? (
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full border-collapse text-[11px]">
+              <thead>
+                <tr className="border-b text-left text-muted-foreground">
+                  <th className="py-1 pr-2 font-medium">季度</th>
+                  <th className="py-1 px-2 text-right font-medium">营收 (YoY)</th>
+                  <th className="py-1 px-2 text-right font-medium">毛利率</th>
+                  <th className="py-1 px-2 text-right font-medium">经营现金流</th>
+                  <th className="py-1 px-2 text-right font-medium">净利润</th>
+                  <th className="py-1 pl-2 text-right font-medium">CFO/净利</th>
+                </tr>
+              </thead>
+              <tbody>
+                {row.quality_4q.quarters.map((q) => (
+                  <tr key={q.date} className="border-b last:border-b-0 tabular-nums">
+                    <td className="py-1 pr-2 whitespace-nowrap">
+                      {q.date} {q.period ?? ''}
+                    </td>
+                    <td className="py-1 px-2 text-right whitespace-nowrap">
+                      {fmtBillions(q.revenue)}{' '}
+                      {q.revenue_yoy_pct != null && (
+                        <span className="text-muted-foreground">({percent(q.revenue_yoy_pct)})</span>
+                      )}
+                    </td>
+                    <td className="py-1 px-2 text-right whitespace-nowrap">{fmtPct(q.gross_margin_pct, 1)}</td>
+                    <td className="py-1 px-2 text-right whitespace-nowrap">{fmtBillions(q.operating_cash_flow)}</td>
+                    <td className="py-1 px-2 text-right whitespace-nowrap">{fmtBillions(q.net_income)}</td>
+                    <td className="py-1 pl-2 text-right whitespace-nowrap">{fmtMult(q.cfo_to_net_income, 2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="mt-1.5 text-[11px] text-muted-foreground">
+            暂无季度 SEC EDGAR 明细（可点击上方「补拉数据」刷新）
+          </p>
+        )}
+      </div>
+    </section>
+  )
+}

@@ -26,6 +26,7 @@ import {
   type EventCategory,
   type EventGroup,
   evaluatePublishReadiness,
+  isFailedArchiveEventGroup,
   normalizeEventCategory,
   parseEventDefinition,
   parseEventReport,
@@ -153,6 +154,7 @@ export function PromotionReviewPanel({
 
   const [selectedKey, setSelectedKey] = useState<string | null>(initialKey ?? null)
   const [confirmPromote, setConfirmPromote] = useState(false)
+  const [showFailedArchive, setShowFailedArchive] = useState(false)
   const [familyDraftByEvent, setFamilyDraftByEvent] = useState<Record<number, string>>({})
 
   useEffect(() => {
@@ -230,6 +232,17 @@ export function PromotionReviewPanel({
         {BUCKET_ORDER.map((bucketKey) => {
           const items = groupedByBucket[bucketKey]
           const meta = BUCKET_META[bucketKey]
+          const isArchiveBucket = bucketKey === 'archive'
+          const failedCurrentCount = isArchiveBucket
+            ? items.filter((i) => isFailedArchiveEventGroup(i.group)).length
+            : 0
+          const visibleItems =
+            isArchiveBucket && !showFailedArchive
+              ? items.filter(
+                  (i) => !isFailedArchiveEventGroup(i.group) || i.group.key === selectedKey,
+                )
+              : items
+          const hiddenArchiveCount = isArchiveBucket ? items.length - visibleItems.length : 0
           return (
             <div key={bucketKey} className="space-y-1">
               <div className="flex items-center justify-between px-1 text-[11px]">
@@ -238,13 +251,28 @@ export function PromotionReviewPanel({
                   {items.length}
                 </span>
               </div>
+              {isArchiveBucket && (hiddenArchiveCount > 0 || (showFailedArchive && failedCurrentCount > 0)) && (
+                <button
+                  type="button"
+                  aria-pressed={showFailedArchive}
+                  onClick={() => setShowFailedArchive((prev) => !prev)}
+                  className="flex w-full items-center justify-between gap-1 rounded border border-dashed border-neutral-300 bg-neutral-50/70 px-2 py-1 text-[10px] text-muted-foreground hover:bg-neutral-100 hover:text-foreground tabular-nums"
+                >
+                  <span>
+                    {showFailedArchive
+                      ? `已展开当前协议 fail_dev/fail_fdr (${failedCurrentCount})`
+                      : `已折叠 ${hiddenArchiveCount} 条 fail_dev/fail_fdr 归档`}
+                  </span>
+                  <span className="font-medium text-foreground">{showFailedArchive ? '收起' : '展开'}</span>
+                </button>
+              )}
               {items.length === 0 ? (
                 <p className="rounded border border-dashed px-2 py-1.5 text-[10px] text-muted-foreground">
                   {meta.emptyHint}
                 </p>
-              ) : (
+              ) : visibleItems.length === 0 ? null : (
                 <ul className="flex flex-col gap-1">
-                  {items.map(({ group, record }) => {
+                  {visibleItems.map(({ group, record }) => {
                     const isSelected = selectedRecord?.id === record.id
                     const targetSym = readTargetSymbol(record)
                     const catMeta = EVENT_CATEGORY_META[readCategory(record)]

@@ -15,7 +15,7 @@ import type {
   ValuationScreen,
 } from '@/api/queries'
 import App from '@/App'
-import { diffDossierVersions, evaluateAttention, priceBandPrefillForMethod } from './helpers'
+import { diffDossierVersions, evaluateAttention, evaluateForensicChecks, priceBandPrefillForMethod } from './helpers'
 
 const chartSetDataSpy = vi.fn()
 const chartPriceLineSpy = vi.fn(() => ({}))
@@ -1940,4 +1940,137 @@ test('v3.2 Slice B2: renders objective ValuationContextStrip, 5Y PriceBandsCard 
   const cycleRdcf = await within(cycleDrawer).findByRole('region', { name: '反向 DCF 敏感性区间（次级参考）' })
   expect(cycleRdcf).toHaveTextContent('暂不适用')
   expect(cycleRdcf).toHaveTextContent(/强周期模型不适用线性衰减反向 DCF/)
+})
+
+test('Phase 0: evaluateForensicChecks classifies pass, warn, and honest N/A without zero-fill', () => {
+  const healthy = evaluateForensicChecks(makeRow('SYNTH_OK'))
+  expect(healthy.map((c) => [c.key, c.status])).toEqual([
+    ['cash_quality', 'pass'],
+    ['margin_cycle', 'pass'],
+    ['balance_dilution', 'pass'],
+  ])
+
+  const warned = evaluateForensicChecks(
+    makeRow('SYNTH_WARN', {
+      fcf_ttm: -500_000_000,
+      ocf_ttm: -100_000_000,
+      net_debt: 40_000_000_000,
+      net_cash: -40_000_000_000,
+      ebitda_ttm: 8_000_000_000,
+      sbc_to_mcap_pct: 6.2,
+      peak_low_pe_trap: true,
+      peak_low_pe_trap_reason: '强周期高峰低 PE 警示',
+      quality_4q: {
+        quarters: [],
+        gross_margin_trend: '承压',
+        ttm_cfo_to_net_income: 0.4,
+        cfo_quality_warning: true,
+        ar_outpacing_revenue_warning: false,
+        notes: [],
+      },
+    }),
+  )
+  expect(warned.map((c) => [c.key, c.status])).toEqual([
+    ['cash_quality', 'warn'],
+    ['margin_cycle', 'warn'],
+    ['balance_dilution', 'warn'],
+  ])
+  expect(warned[2]?.summary).toContain('5.0x')
+
+  const marginPressure = evaluateForensicChecks(
+    makeRow('SYNTH_PRESSURE', {
+      peak_low_pe_trap: false,
+      quality_4q: {
+        quarters: [],
+        gross_margin_trend: '承压',
+        ttm_cfo_to_net_income: 1.1,
+        cfo_quality_warning: false,
+        ar_outpacing_revenue_warning: false,
+        notes: [],
+      },
+    }),
+  )
+  expect(marginPressure[1]?.status).toBe('warn')
+
+  const missing = evaluateForensicChecks(
+    makeRow('SYNTH_MISSING', {
+      fcf_ttm: null,
+      ocf_ttm: null,
+      gross_margin_ttm_pct: null,
+      gross_margin_5y_pct: null,
+      net_debt: null,
+      net_cash: null,
+      ebitda_ttm: null,
+      cash_runway_months: null,
+      sbc_to_mcap_pct: null,
+      sbc_to_fcf_pct: null,
+      peak_low_pe_trap: false,
+      quality_4q: {
+        quarters: [],
+        gross_margin_trend: null,
+        ttm_cfo_to_net_income: null,
+        cfo_quality_warning: false,
+        ar_outpacing_revenue_warning: false,
+        notes: [],
+      },
+    }),
+  )
+  expect(missing.map((c) => [c.key, c.status])).toEqual([
+    ['cash_quality', 'na'],
+    ['margin_cycle', 'na'],
+    ['balance_dilution', 'na'],
+  ])
+  for (const item of missing) {
+    expect(item.summary).toContain('数据缺失')
+  }
+})
+
+test('Phase 0: no-dossier symbol defaults to Zero-Manual Objective Fact View inline while dossier-backed symbol keeps dossier-first view', async () => {
+  const growthRow = makeRow('SYNTH_NODOS', {
+    fcf_ttm: 12_000_000_000,
+    ocf_ttm: 15_000_000_000,
+    revenue_ttm: 60_000_000_000,
+    revenue_yoy_pct: 18.5,
+  })
+  const dossierRow = makeRow('SYNTH_HASDOS')
+  stub(
+    { ...screenPayload, rows: [growthRow, dossierRow] },
+    {
+      dossiers: {
+        dossier_version: 'v1.0',
+        as_of: '2026-11-30',
+        items: [makeDossierSummary('SYNTH_HASDOS')],
+      },
+      dossierViews: {
+        SYNTH_HASDOS: makeDossierView('SYNTH_HASDOS'),
+      },
+    },
+  )
+
+  renderAt('/valuation?symbol=SYNTH_NODOS')
+  const detail = await screen.findByRole('region', { name: '单票估值详情' })
+  const checkup = await within(detail).findByRole('region', { name: '零人工客观体检' })
+  expect(checkup).toHaveTextContent('自动事实 · 无需外部档案')
+  expect(checkup).toHaveTextContent('盈利与现金流质量')
+  expect(checkup).toHaveTextContent('毛利与周期位置')
+  expect(checkup).toHaveTextContent('杠杆与稀释压力')
+  expect(checkup).toHaveTextContent('反向 DCF 隐含增速（次级参考）')
+  expect(checkup).toHaveTextContent('近 4 季财报事实速览')
+  expect(checkup).toHaveTextContent('2026-09-30 Q3')
+  expect(screen.queryByRole('dialog', { name: '财务事实与情景抽屉' })).toBeNull()
+  for (const forbidden of ['buy_zone', '买点价', '买入', '顺风', '逆风', 'flow_regime_adj', '击球区', '股数']) {
+    expect(checkup.textContent).not.toContain(forbidden)
+  }
+
+  // Inline perspective switch works directly from the Objective Fact View.
+  const switcher = within(checkup).getByRole('group', { name: '切换体检估值视角' })
+  await userEvent.click(within(switcher).getByRole('button', { name: '周期' }))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('models=SYNTH_NODOS%3Acycle'))
+
+  // Switching to dossier-backed symbol hides ObjectiveFactCheckupCard and shows full dossier.
+  await userEvent.click(within(screen.getByRole('region', { name: '收件箱侧栏' })).getByText('SYNTH_HASDOS'))
+  await waitFor(() =>
+    expect(within(detail).getByRole('region', { name: '研究档案' })).toHaveTextContent('SYNTH_HASDOS 合成深度研究'),
+  )
+  expect(within(detail).queryByRole('region', { name: '零人工客观体检' })).toBeNull()
 })

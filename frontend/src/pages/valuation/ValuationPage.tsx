@@ -28,6 +28,7 @@ import { ESC_PRIORITY, useEscHandler, useSearchFocusTarget } from '@/lib/hotkeys
 import { useRowCursor } from '@/lib/useRowCursor'
 import { cn } from '@/lib/utils'
 import { DossierPanel } from './DossierPanel'
+import { ObjectiveFactCheckupCard } from './ObjectiveFactCheckupCard'
 import {
   type AttentionSummary,
   type BandCalcPrefill,
@@ -988,6 +989,15 @@ export function ValuationPage() {
                   patchParams({ drawer: 'calc', tab: null }, { replace: true })
                 }}
               />
+
+              {!selectedDossierView &&
+                !(selectedDossierQuery.isPending && Boolean(selectedSummary)) &&
+                !selectedDossierQuery.error && (
+                  <ObjectiveFactCheckupCard
+                    row={selected}
+                    onSwitchModel={(m) => handleModelOverride(selected.symbol, m, selected.suggested_model)}
+                  />
+                )}
 
               <DossierPanel
                 symbol={selected.symbol}
