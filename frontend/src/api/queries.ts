@@ -472,6 +472,8 @@ export function useRunEventTrial() {
       void queryClient.invalidateQueries({ queryKey: ['event-trials'] })
       void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
       void queryClient.invalidateQueries({ queryKey: ['events-radar'] })
+      void queryClient.invalidateQueries({ queryKey: ['strategies'] })
+      void queryClient.invalidateQueries({ queryKey: ['strategy-trials'] })
       return queryClient.invalidateQueries({ queryKey: ['events'] })
     },
   })
@@ -559,6 +561,146 @@ export function useUnpublishEvent() {
   })
 }
 
+export type StrategyListResponse = components['schemas']['StrategyListResponse']
+export type StrategyRecordModel = components['schemas']['StrategyRecordModel']
+export type StrategyCreateRequest = components['schemas']['StrategyCreateRequest']
+export type StrategySpecInput = components['schemas']['StrategySpecInput']
+export type StrategyTrialCreateRequest = components['schemas']['StrategyTrialCreateRequest']
+export type StrategyTrialModel = components['schemas']['StrategyTrialModel']
+export type StrategyTrialResponse = components['schemas']['StrategyTrialResponse']
+export type StrategyTrialsListResponse = components['schemas']['StrategyTrialsListResponse']
+export type StrategyFamilyFdrSummaryModel = components['schemas']['StrategyFamilyFdrSummaryModel']
+export type TargetExposureSignalResponse = components['schemas']['TargetExposureSignalResponse']
+export type TargetExposureLegModel = components['schemas']['TargetExposureLegModel']
+export type TargetExposureTrialModel = components['schemas']['TargetExposureTrialModel']
+export type ReferenceStopModel = components['schemas']['ReferenceStopModel']
+export type EnumItemModel = components['schemas']['EnumItemModel']
+
+export const strategiesQuery = queryOptions({
+  queryKey: ['strategies'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: async ({ signal }): Promise<StrategyListResponse> => {
+    const { data, error } = await api.GET('/api/strategies', {
+      params: { query: { limit: 200 } },
+      signal,
+    })
+    if (error || !data) throw new ApiError(detail(error, '策略列表读取失败'))
+    return data
+  },
+})
+
+export const strategyTrialsQuery = queryOptions({
+  queryKey: ['strategy-trials'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: async ({ signal }): Promise<StrategyTrialsListResponse> => {
+    const { data, error } = await api.GET('/api/strategies/trials', {
+      params: { query: { limit: 500 } },
+      signal,
+    })
+    if (error || !data) throw new ApiError(detail(error, '策略试验账本读取失败'))
+    return data
+  },
+})
+
+export const strategySignalQuery = (strategyId: number, asOf?: string | null) =>
+  queryOptions({
+    queryKey: ['strategy-signal', strategyId, asOf?.trim() || 'latest'],
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }): Promise<TargetExposureSignalResponse> => {
+      const cleanedAsOf = asOf?.trim()
+      const { data, error } = await api.GET('/api/strategies/{strategy_id}/signal', {
+        params: {
+          path: { strategy_id: strategyId },
+          query: cleanedAsOf ? { as_of: cleanedAsOf } : undefined,
+        },
+        signal,
+      })
+      if (error || !data) throw new ApiError(detail(error, '策略实时信号读取失败'))
+      return data
+    },
+  })
+
+export function useCreateStrategy() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (body: StrategyCreateRequest): Promise<StrategyRecordModel> => {
+      const { data, error } = await api.POST('/api/strategies', { body })
+      if (error || !data) throw new ApiError(detail(error, '保存策略规格失败，请检查声明式参数'))
+      return data
+    },
+    onSuccess: () => {
+      clearWarmCache()
+      void queryClient.invalidateQueries({ queryKey: ['status'] })
+      void queryClient.invalidateQueries({ queryKey: ['strategy-trials'] })
+      return queryClient.invalidateQueries({ queryKey: ['strategies'] })
+    },
+  })
+}
+
+export function useRunStrategyTrial() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (body: StrategyTrialCreateRequest): Promise<StrategyTrialResponse> => {
+      const { data, error } = await api.POST('/api/strategies/trials', { body })
+      if (error || !data) throw new ApiError(detail(error, '运行策略量化试验失败'))
+      return data
+    },
+    onSuccess: () => {
+      clearWarmCache()
+      void queryClient.invalidateQueries({ queryKey: ['status'] })
+      void queryClient.invalidateQueries({ queryKey: ['strategy-trials'] })
+      void queryClient.invalidateQueries({ queryKey: ['strategy-signal'] })
+      void queryClient.invalidateQueries({ queryKey: ['events'] })
+      void queryClient.invalidateQueries({ queryKey: ['event-trials'] })
+      return queryClient.invalidateQueries({ queryKey: ['strategies'] })
+    },
+  })
+}
+
+export function usePromoteStrategy() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (strategyId: number): Promise<StrategyRecordModel> => {
+      const { data, error } = await api.POST('/api/strategies/{strategy_id}/promote', {
+        params: { path: { strategy_id: strategyId } },
+      })
+      if (error || !data) throw new ApiError(detail(error, '晋升策略失败'))
+      return data
+    },
+    onSuccess: () => {
+      clearWarmCache()
+      void queryClient.invalidateQueries({ queryKey: ['status'] })
+      void queryClient.invalidateQueries({ queryKey: ['strategy-trials'] })
+      void queryClient.invalidateQueries({ queryKey: ['strategy-signal'] })
+      return queryClient.invalidateQueries({ queryKey: ['strategies'] })
+    },
+  })
+}
+
+export function useUnpublishStrategy() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (strategyId: number): Promise<StrategyRecordModel> => {
+      const { data, error } = await api.POST('/api/strategies/{strategy_id}/unpublish', {
+        params: { path: { strategy_id: strategyId } },
+      })
+      if (error || !data) throw new ApiError(detail(error, '撤下策略失败'))
+      return data
+    },
+    onSuccess: () => {
+      clearWarmCache()
+      void queryClient.invalidateQueries({ queryKey: ['status'] })
+      void queryClient.invalidateQueries({ queryKey: ['strategy-trials'] })
+      void queryClient.invalidateQueries({ queryKey: ['strategy-signal'] })
+      return queryClient.invalidateQueries({ queryKey: ['strategies'] })
+    },
+  })
+}
+
 function useInvalidateScreens() {
   const queryClient = useQueryClient()
   return useCallback(
@@ -582,6 +724,9 @@ function useInvalidateScreens() {
             'events-radar',
             'event-trials',
             'event-timeline',
+            'strategies',
+            'strategy-trials',
+            'strategy-signal',
             'status-stale',
           ].includes(q.queryKey[0] as string),
       }),
