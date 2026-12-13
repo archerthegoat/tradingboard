@@ -175,10 +175,12 @@ class ExecutionSpecInput(_StrictModel):
     commission_bps: float | None = None
     spread_bps: float | None = None
     slippage_bps: float | None = None
+    rebalance_cadence: sp.RebalanceCadence | None = None
+    rebalance_band: float | None = None
 
 
 class StrategySpecInput(_StrictModel):
-    schema_version: Literal["strategy/1"] = "strategy/1"
+    schema_version: Literal["strategy/1", "strategy/2"] = "strategy/1"
     name: str
     description: str | None = ""
     category: sp.StrategyCategory = "custom"
@@ -1278,7 +1280,7 @@ def _strategy_row_to_model(
                 )
                 elig = store.evaluate_strategy_promote_eligibility(
                     conn,
-                    engine_version=sp.STRATEGY_VERSION,
+                    engine_version=sp.engine_version_for_spec(parsed_spec),
                     protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
                     spec_hash=spec_hash,
                     spec_json=raw_def_str,
@@ -1698,7 +1700,7 @@ def run_strategy_trial_endpoint(
             current_market_as_of = _latest_common_bar_date(conn, validated_spec) or ts[:10]
             elig = store.evaluate_strategy_promote_eligibility(
                 conn,
-                engine_version=sp.STRATEGY_VERSION,
+                engine_version=sp.engine_version_for_spec(validated_spec),
                 protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
                 spec_hash=spec_hash,
                 spec_json=spec_json_str,

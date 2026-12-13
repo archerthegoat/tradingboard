@@ -2483,6 +2483,10 @@ export interface components {
             spread_bps?: number | null;
             /** Slippage Bps */
             slippage_bps?: number | null;
+            /** Rebalance Cadence */
+            rebalance_cadence?: ("daily" | "weekly" | "monthly") | null;
+            /** Rebalance Band */
+            rebalance_band?: number | null;
         };
         /** FinancialQualitySummaryModel */
         FinancialQualitySummaryModel: {
@@ -5037,7 +5041,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "single_asset" | "equal_weight" | "inv_vol" | "vol_target" | "atr_risk";
+            mode: "single_asset" | "equal_weight" | "inv_vol" | "vol_target" | "cov_vol_target" | "atr_risk";
             /** Max Single Weight */
             max_single_weight?: number | null;
             /** Vol Window */
@@ -5298,9 +5302,9 @@ export interface components {
             /**
              * Schema Version
              * @default strategy/1
-             * @constant
+             * @enum {string}
              */
-            schema_version: "strategy/1";
+            schema_version: "strategy/1" | "strategy/2";
             /** Name */
             name: string;
             /**

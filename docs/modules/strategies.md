@@ -463,3 +463,20 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果；`regime` 管组合
 - `target_exposure/1` 契约稳定性升级：v3.3 初期以 `stability: "experimental"` 发布，待 `v3.3-p3` 联调与下游只读回归稳定后再评估升格 `stable` 并锁定黄金 Fixture。
 - 未来扩展点时成分表：若后续版本引入点时历史成分股清单（规避当前名单幸存者偏差），再评估放开单股 `N ≤ 50` 池的 `promotable` 晋升通道。
 - `v3.3-p4b` 后评估是否将工作台 3 标题微调为「研究台」（当前为保护既有 `verify-tradingboard` 路由与场景基线，保持 `/events` 与热键 `3` 不变）。
+
+---
+
+## 8. 增补：`strategy/2`（`engine_version = "strategy-v2.0"`，100% 向后兼容冻结 `strategy/1`）
+
+在不修改既有 `strategy-proto-v1.0` 账本协议、不改动数据库表结构、且保持全部 `strategy/1` 规格 `semantic_spec_dict` 与 SHA-256 `spec_hash` 逐字节冻结不变的前提下，新增 `schema_version = "strategy/2"`（引擎版本 `engine_version = "strategy-v2.0"`）：
+
+1. **严格因果再平衡频率（`execution.rebalance_cadence ∈ {"daily", "weekly", "monthly"}`，默认 `"daily"`）**：
+   - 严禁前视 `dates[k + 1]`：`"daily"` 每交易日再平衡；`"weekly"` 仅在 `k == 0` 或 `dates[k]` 与 `dates[k - 1]` ISO `(year, week)` 变化时再平衡；`"monthly"` 仅在 `k == 0` 或 `dates[k][:7] != dates[k - 1][:7]` 时再平衡。
+   - **非再平衡日保护性止损优先**：非再平衡日仍立即执行 `atr_trail` / `fixed_dd_stop`（触发或冷却中标的立即归零），其余未止损标的维持 `prev_targets` 并发出原因码 `rebalance_cadence_hold`。
+2. **因果再平衡死区（`execution.rebalance_band`，`0.01` 粗粒度格 `[0.00, 0.25]`，默认 `0.0`）**：
+   - 在已排期再平衡日（`k > 0`）、当日无止损触发、且非零持仓标的集合未变化时，若目标权重 L1 变动 `sum_i |w_masked[i] - prev_targets[i]|` 严格小于 `rebalance_band`（且 `> 0`），维持 `prev_targets` 并发出原因码 `rebalance_band_hold`。
+   - 当 `rebalance_band > 0.0` 时纳入 `±20%` 参数高原扰动（按 `0.01` 格截断至 `[0.01, 0.25]`，与基准重合则去重）。
+3. **纯 stdlib Ledoit–Wolf 协方差波动率定容（`sizing.mode = "cov_vol_target"`）**：
+   - 参数要求 `vol_window ∈ [20, 2520]`、`target_vol_pct ∈ [2, 60]`、`max_single_weight ∈ [0.05, 1.00]`（`0.05` 格），禁用 `atr_window` / `k_atr` / `risk_budget_pct`。
+   - 在 `domain/strategy_engine.py` 内以 100% 纯 Python stdlib 实现 Ledoit–Wolf (2004b) 等相关系数收缩日频协方差 `_ledoit_wolf_const_corr_cov`（与 `quant_math.compute_ledoit_wolf_cov(..., target="constant_corr")` 数值一致 `<= 1e-10`，优雅处理 `N == 1`、零方差及 `T < 2`），仅消费 `[idx - vol_window + 1 .. idx]` 因果对数收益，以逆波基权 `b_i = sleeve_exposure * (1/v_i) / sum(1/v_j)` 核算组合年化波动率并缩放 `min(1.0, target_vol_pct / port_vol_ann_pct)`，随后复用统一单标的上限截断与总暴露约束。
+4. **冻结 `strategy/1` 隔离**：`schema_version == "strategy/1"` 显式拒绝 `sizing.mode == "cov_vol_target"` 及 `execution` 中出现 `rebalance_cadence` / `rebalance_band` 键（`StrategySpecError` / HTTP `422`）。

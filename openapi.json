@@ -8108,6 +8108,33 @@
               }
             ],
             "title": "Slippage Bps"
+          },
+          "rebalance_cadence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "daily",
+                  "weekly",
+                  "monthly"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebalance Cadence"
+          },
+          "rebalance_band": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebalance Band"
           }
         },
         "additionalProperties": false,
@@ -16739,6 +16766,7 @@
               "equal_weight",
               "inv_vol",
               "vol_target",
+              "cov_vol_target",
               "atr_risk"
             ],
             "title": "Mode"
@@ -17505,7 +17533,10 @@
         "properties": {
           "schema_version": {
             "type": "string",
-            "const": "strategy/1",
+            "enum": [
+              "strategy/1",
+              "strategy/2"
+            ],
             "title": "Schema Version",
             "default": "strategy/1"
           },
