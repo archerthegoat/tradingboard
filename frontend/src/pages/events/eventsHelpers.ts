@@ -121,6 +121,11 @@ export const EVENT_STATUS_META: Record<
     dot: 'bg-amber-500',
     chip: 'bg-amber-100 text-amber-950',
   },
+  archived: {
+    label: '已归档',
+    dot: 'bg-neutral-300',
+    chip: 'bg-neutral-100 text-neutral-500',
+  },
 }
 
 export type EventCategory =
@@ -768,6 +773,7 @@ const GROUP_STATUS_ORDER: Record<EventRecordModel['status'], number> = {
   backtested: 1,
   draft: 2,
   unpublished: 3,
+  archived: 4,
 }
 
 export function groupEventsByKey(events: EventRecordModel[]): EventGroup[] {

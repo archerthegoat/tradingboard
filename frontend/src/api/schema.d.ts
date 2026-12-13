@@ -415,6 +415,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Event Endpoint
+         * @description Fetch a single event version with live FDR, OOS snapshot & promote eligibility.
+         */
+        get: operations["getEvent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/events/{event_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive Event Endpoint
+         * @description Soft-archive a non-published event without deleting rows or touching `event_trials`.
+         */
+        post: operations["archiveEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/strategies": {
         parameters: {
             query?: never;
@@ -494,6 +534,294 @@ export interface paths {
         };
         /** Get Strategy Signal Endpoint */
         get: operations["getStrategySignal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/strategies/{strategy_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Strategy Endpoint
+         * @description Fetch a single strategy version with live FDR, lineage peek count & promote eligibility.
+         */
+        get: operations["getStrategy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/strategies/{strategy_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive Strategy Endpoint
+         * @description Soft-archive a non-promoted strategy without deleting rows (`trg_strategies_no_delete`).
+         */
+        post: operations["archiveStrategy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ledger/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Verify Ledger Endpoint
+         * @description Read-only mirror of `tb ledger verify` (4-trigger hash chains + dividend sanity).
+         */
+        get: operations["verifyLedger"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/math/cross-asset-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Cross Asset Profile Endpoint
+         * @description Read-only cross-asset PCA, Ledoit-Wolf correlation & causal EWMA/GARCH vol panel.
+         */
+        get: operations["getCrossAssetProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/math/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute Math Metrics Endpoint
+         * @description Stateless read-only MinTRL, Time-Under-Water, VaR/ES & Volatility Drag calculator.
+         */
+        post: operations["computeMathMetrics"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/math/factors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute Math Factors Endpoint
+         * @description Stateless read-only Newey-West HAC multi-factor OLS attribution.
+         */
+        post: operations["computeMathFactors"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/math/vol": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute Math Vol Endpoint
+         * @description Stateless read-only causal EWMA, GARCH(1,1) MLE / causal filter, and vol-drag.
+         */
+        post: operations["computeMathVol"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/math/cov": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute Math Cov Endpoint
+         * @description Stateless read-only Ledoit-Wolf shrinkage covariance & correlation matrix.
+         */
+        post: operations["computeMathCov"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/math/pca": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute Math Pca Endpoint
+         * @description Stateless read-only PCA / Effective Independent Bets / Absorption Ratio calculator.
+         */
+        post: operations["computeMathPca"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/math/stationarity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute Math Stationarity Endpoint
+         * @description Stateless read-only ADF unit-root, OU/AR(1) half-life, ACF & Ljung-Box diagnostics.
+         */
+        post: operations["computeMathStationarity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/math/regime-matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Math Regime Matrix Endpoint
+         * @description Read-only GET convenience endpoint powering `VolRegimeHeatmapCard.tsx`.
+         */
+        get: operations["getMathRegimeMatrix"];
+        put?: never;
+        /**
+         * Compute Math Regime Matrix Endpoint
+         * @description Stateless read-only volatility-regime & cross-asset stability matrix calculator.
+         */
+        post: operations["computeMathRegimeMatrix"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/simulations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Simulations Endpoint
+         * @description List persisted Monte Carlo simulation snapshots (newest first).
+         */
+        get: operations["listSimulations"];
+        put?: never;
+        /**
+         * Run Simulation Endpoint
+         * @description Execute deterministic non-Gaussian Monte Carlo simulation (optional persistent save).
+         */
+        post: operations["runSimulation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/simulations/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare Simulations Endpoint
+         * @description Compare two persisted simulation runs (`deltas_b_minus_a` across key risk quantiles).
+         */
+        get: operations["compareSimulations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/simulations/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Simulation Endpoint
+         * @description Fetch a single persisted Monte Carlo simulation snapshot by ID.
+         */
+        get: operations["getSimulation"];
         put?: never;
         post?: never;
         delete?: never;
@@ -582,6 +910,126 @@ export interface paths {
         put?: never;
         /** Refresh */
         post: operations["refreshData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data/refresh/spx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Spx Endpoint
+         * @description Incrementally refresh S&P 500 constituents & custom tech baskets.
+         */
+        post: operations["refreshSpx"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data/refresh/catchup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Catchup Endpoint
+         * @description Idempotently refresh only lagging or out-of-SLA datasets.
+         */
+        post: operations["refreshCatchup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data/refresh/weekly": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Weekly Endpoint
+         * @description Weekly sweep: CFTC COT, free issuer ETF holdings, SEC EDGAR, Shiller & dividends.
+         */
+        post: operations["refreshWeekly"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data/refresh/fundamentals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Fundamentals Endpoint
+         * @description Refresh point-in-time SEC EDGAR fundamentals (or legacy FMP if requested).
+         */
+        post: operations["refreshFundamentals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data/refresh/dividends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Dividends Endpoint
+         * @description Sync split-adjusted cash dividend facts & contiguous coverage via Yahoo v8.
+         */
+        post: operations["refreshDividends"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data/refresh/flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Flows Endpoint
+         * @description Capture latest-session Longbridge intraday block/active capital flow distribution.
+         */
+        post: operations["refreshFlows"];
         delete?: never;
         options?: never;
         head?: never;
@@ -992,6 +1440,37 @@ export interface components {
             change_1m: number | null;
             /** Pct 1Y */
             pct_1y: number | null;
+        };
+        /** CrossAssetProfileResponse */
+        CrossAssetProfileResponse: {
+            /**
+             * Schema Version
+             * @default tb.math.cross_asset/1
+             * @constant
+             */
+            schema_version: "tb.math.cross_asset/1";
+            /** As Of */
+            as_of: string | null;
+            /** Window */
+            window: number;
+            /**
+             * Return Basis
+             * @enum {string}
+             */
+            return_basis: "total_return" | "price_return_only" | "mixed";
+            /** Symbols */
+            symbols: string[];
+            /** Asset Classes */
+            asset_classes: {
+                [key: string]: string;
+            };
+            /** Pca */
+            pca: {
+                [key: string]: unknown;
+            } | null;
+            ledoit_wolf: components["schemas"]["LedoitWolfSummaryModel"] | null;
+            /** Vol Series */
+            vol_series: components["schemas"]["VolSeriesItemModel"][];
         };
         /** CurveHistorySeries */
         CurveHistorySeries: {
@@ -1659,7 +2138,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "draft" | "backtested" | "published" | "unpublished";
+            status: "draft" | "backtested" | "published" | "unpublished" | "archived";
             /**
              * Category
              * @default custom
@@ -1798,6 +2277,8 @@ export interface components {
             actor: "human" | "agent";
             /** Actor Id */
             actor_id?: string | null;
+            /** Expected Peeks Used */
+            expected_peeks_used?: number | null;
         };
         /** EventTrialFamilySummary */
         EventTrialFamilySummary: {
@@ -2348,6 +2829,85 @@ export interface components {
             /** Obs Count */
             obs_count: number;
         };
+        /** LedgerChainSectionModel */
+        LedgerChainSectionModel: {
+            /** Valid */
+            valid: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "corrupt";
+            /** Count */
+            count: number;
+            /** Head Id */
+            head_id: number | null;
+            /** Head Hash */
+            head_hash: string | null;
+            /** Errors */
+            errors: string[];
+        };
+        /** LedgerDividendsSectionModel */
+        LedgerDividendsSectionModel: {
+            /** Checked */
+            checked: boolean;
+            /** Sanity Ok */
+            sanity_ok: boolean;
+            /** Coverage Symbols */
+            coverage_symbols: number;
+            /** Dividend Rows */
+            dividend_rows: number;
+            /** Invalid Coverage Rows */
+            invalid_coverage_rows: number;
+            /** Orphan Dividend Rows */
+            orphan_dividend_rows: number;
+            /** Non Positive Rows */
+            non_positive_rows: number;
+            /** Unmatched Ex Date Rows */
+            unmatched_ex_date_rows: number;
+            /** Errors */
+            errors: string[];
+        };
+        /** LedgerVerifyResponse */
+        LedgerVerifyResponse: {
+            /**
+             * Schema Version
+             * @default tb.ledger.verify/1
+             * @constant
+             */
+            schema_version: "tb.ledger.verify/1";
+            /** All Valid */
+            all_valid: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "corrupt";
+            /** As Of */
+            as_of: string | null;
+            /** Db User Version */
+            db_user_version: number | null;
+            /** Generation */
+            generation: number;
+            event_trials: components["schemas"]["LedgerChainSectionModel"];
+            strategy_trials: components["schemas"]["LedgerChainSectionModel"];
+            dividends: components["schemas"]["LedgerDividendsSectionModel"];
+            /** Warnings */
+            warnings?: string[];
+        };
+        /** LedoitWolfSummaryModel */
+        LedoitWolfSummaryModel: {
+            /** Shrinkage Delta */
+            shrinkage_delta: number | null;
+            /** Cond Sample */
+            cond_sample: number | null;
+            /** Cond Shrunk */
+            cond_shrunk: number | null;
+            /** Symbols */
+            symbols: string[];
+            /** Corr Matrix */
+            corr_matrix: number[][];
+        };
         /**
          * LegacyTrialSummaryModel
          * @description Read-only summary of an earlier protocol-version trial (e.g. v2.0 archive).
@@ -2559,6 +3119,233 @@ export interface components {
             /** Charts */
             charts: components["schemas"]["MiniChart"][];
             positioning: components["schemas"]["Positioning"];
+        };
+        /** MathCovRequest */
+        MathCovRequest: {
+            /** Symbols */
+            symbols?: string[];
+            /** Returns 2D */
+            returns_2d?: number[][] | null;
+            /**
+             * Target
+             * @default scaled_identity
+             * @enum {string}
+             */
+            target: "scaled_identity" | "constant_corr";
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Window
+             * @default 252
+             */
+            window: number;
+        };
+        /** MathFactorsRequest */
+        MathFactorsRequest: {
+            /** Strategy Returns */
+            strategy_returns?: number[] | null;
+            /** Strategy Id */
+            strategy_id?: number | null;
+            /** Symbol */
+            symbol?: string | null;
+            /** Factor Returns */
+            factor_returns?: {
+                [key: string]: number[];
+            } | null;
+            /** Factor Symbols */
+            factor_symbols?: string[] | null;
+            /** As Of */
+            as_of?: string | null;
+            /** Window */
+            window?: number | null;
+        };
+        /** MathMetricsRequest */
+        MathMetricsRequest: {
+            /** Returns */
+            returns?: number[] | null;
+            /** Symbol */
+            symbol?: string | null;
+            /** Strategy Id */
+            strategy_id?: number | null;
+            /** As Of */
+            as_of?: string | null;
+            /** Window */
+            window?: number | null;
+            /**
+             * Sr Benchmark Ann
+             * @default 0
+             */
+            sr_benchmark_ann: number;
+            /**
+             * Alpha
+             * @default 0.05
+             */
+            alpha: number;
+            /**
+             * Use Hac
+             * @default true
+             */
+            use_hac: boolean;
+            /**
+             * Top N
+             * @default 5
+             */
+            top_n: number;
+            /** Levels */
+            levels?: number[];
+        };
+        /** MathPcaRequest */
+        MathPcaRequest: {
+            /** Symbols */
+            symbols?: string[];
+            /** Returns 2D */
+            returns_2d?: number[][] | null;
+            /**
+             * Use Ledoit Wolf
+             * @default true
+             */
+            use_ledoit_wolf: boolean;
+            /**
+             * Target
+             * @default scaled_identity
+             * @enum {string}
+             */
+            target: "scaled_identity" | "constant_corr";
+            /** Portfolio Weights */
+            portfolio_weights?: {
+                [key: string]: number;
+            } | number[] | null;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Window
+             * @default 252
+             */
+            window: number;
+        };
+        /** MathRegimeMatrixRequest */
+        MathRegimeMatrixRequest: {
+            /** Strategy Id */
+            strategy_id?: number | null;
+            /** Event Id */
+            event_id?: number | null;
+            /** Dates */
+            dates?: string[] | null;
+            /** Strategy Returns */
+            strategy_returns?: number[] | null;
+            /** Benchmark Returns */
+            benchmark_returns?: number[] | null;
+            /** Regime Labels */
+            regime_labels?: ("low_vol" | "normal_vol" | "high_vol" | "crisis" | "unknown")[] | null;
+            /** Exposures */
+            exposures?: number[] | null;
+            /** Turnovers */
+            turnovers?: number[] | null;
+            /**
+             * Basis
+             * @default vix_hybrid
+             * @enum {string}
+             */
+            basis: "vix_hybrid" | "asset_rv_percentile" | "asset_ewma_ratio";
+            /**
+             * Split
+             * @default dev_only
+             * @enum {string}
+             */
+            split: "dev_only" | "full_unsealed";
+            /**
+             * Include Cross Asset
+             * @default false
+             */
+            include_cross_asset: boolean;
+            /** Cross Asset Symbols */
+            cross_asset_symbols?: string[] | null;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Min Regime Covered Sessions
+             * @default 63
+             */
+            min_regime_covered_sessions: number;
+        };
+        /** MathStationarityRequest */
+        MathStationarityRequest: {
+            /** Series */
+            series?: number[] | null;
+            /** Symbol */
+            symbol?: string | null;
+            /** Series Key */
+            series_key?: string | null;
+            /**
+             * Use Returns
+             * @default false
+             */
+            use_returns: boolean;
+            /** As Of */
+            as_of?: string | null;
+            /** Window */
+            window?: number | null;
+            /**
+             * Max Acf Lag
+             * @default 21
+             */
+            max_acf_lag: number;
+            /**
+             * Adf Regression
+             * @default c
+             * @enum {string}
+             */
+            adf_regression: "c" | "ct";
+            /**
+             * Adf Autolag
+             * @default AIC
+             * @enum {string}
+             */
+            adf_autolag: "AIC" | "BIC";
+            /** Adf Max Lag */
+            adf_max_lag?: number | null;
+        };
+        /** MathVolRequest */
+        MathVolRequest: {
+            /** Returns */
+            returns?: number[] | null;
+            /** Symbol */
+            symbol?: string | null;
+            /** As Of */
+            as_of?: string | null;
+            /** Window */
+            window?: number | null;
+            /**
+             * Lam
+             * @default 0.94
+             */
+            lam: number;
+            /**
+             * Seed Window
+             * @default 20
+             */
+            seed_window: number;
+            /**
+             * Dist
+             * @default normal
+             * @enum {string}
+             */
+            dist: "normal" | "student_t";
+            /**
+             * Fit Mle
+             * @default true
+             */
+            fit_mle: boolean;
+            /**
+             * Causal Garch
+             * @default false
+             */
+            causal_garch: boolean;
+            /**
+             * Tail Points
+             * @default 63
+             */
+            tail_points: number;
         };
         /** MetricTriggerCheckModel */
         MetricTriggerCheckModel: {
@@ -3480,6 +4267,57 @@ export interface components {
             /** K Atr */
             k_atr: number;
         };
+        /** RefreshCatchupRequest */
+        RefreshCatchupRequest: {
+            /** Source */
+            source?: ("massive" | "yahoo" | "auto" | "longbridge" | "fmp") | null;
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+        };
+        /** RefreshDividendsRequest */
+        RefreshDividendsRequest: {
+            /** Symbols */
+            symbols?: string[] | null;
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+        };
+        /** RefreshFlowsRequest */
+        RefreshFlowsRequest: {
+            /** Symbols */
+            symbols?: string[] | null;
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+            /**
+             * Workers
+             * @default 2
+             */
+            workers: number;
+        };
+        /** RefreshFundamentalsRequest */
+        RefreshFundamentalsRequest: {
+            /** Symbols */
+            symbols?: string[] | null;
+            /**
+             * Source
+             * @default edgar
+             * @enum {string}
+             */
+            source: "edgar" | "fmp";
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+        };
         /** RefreshItem */
         RefreshItem: {
             /** Symbol */
@@ -3498,6 +4336,63 @@ export interface components {
         RefreshResponse: {
             /** Results */
             results: components["schemas"]["RefreshItem"][];
+        };
+        /** RefreshSpxRequest */
+        RefreshSpxRequest: {
+            /** Symbols */
+            symbols?: string[] | null;
+            /** Source */
+            source?: ("massive" | "yahoo" | "auto" | "longbridge" | "fmp") | null;
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+            /**
+             * Backfill Limit
+             * @default 25
+             */
+            backfill_limit: number | null;
+            /** Max Symbols */
+            max_symbols?: number | null;
+        };
+        /** RefreshWeeklyRequest */
+        RefreshWeeklyRequest: {
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+            /** Edgar Symbols */
+            edgar_symbols?: string[] | null;
+            /** Dividend Symbols */
+            dividend_symbols?: string[] | null;
+        };
+        /** RegimeMatrixResponse */
+        RegimeMatrixResponse: {
+            /**
+             * Schema Version
+             * @default tb.math.regime_matrix/1
+             * @constant
+             */
+            schema_version: "tb.math.regime_matrix/1";
+            /**
+             * Split
+             * @enum {string}
+             */
+            split: "dev_only" | "full_unsealed";
+            /** Basis */
+            basis: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Stability */
+            stability: {
+                [key: string]: unknown;
+            } | null;
+            /** Cross Asset */
+            cross_asset: {
+                [key: string]: unknown;
+            } | null;
         };
         /** RegimeSpecInput */
         RegimeSpecInput: {
@@ -3958,6 +4853,184 @@ export interface components {
             /** Conflict Cutoff Filed */
             conflict_cutoff_filed?: string | null;
         };
+        /** SimulationCompareResponse */
+        SimulationCompareResponse: {
+            /**
+             * Schema Version
+             * @default tb.simulations.compare/1
+             * @constant
+             */
+            schema_version: "tb.simulations.compare/1";
+            run_a: components["schemas"]["SimulationRunItem"];
+            run_b: components["schemas"]["SimulationRunItem"];
+            /** Deltas B Minus A */
+            deltas_b_minus_a: {
+                [key: string]: number | null;
+            };
+        };
+        /** SimulationRunItem */
+        SimulationRunItem: {
+            /** Id */
+            id: number | null;
+            /** Created At */
+            created_at: string;
+            /** Mc Version */
+            mc_version: string;
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "block_bootstrap" | "cbb" | "timing_jitter" | "regime_stress" | "garch_fhs";
+            /** Scenario Id */
+            scenario_id: string;
+            /** Strategy Id */
+            strategy_id: number | null;
+            /** Event Id */
+            event_id: number | null;
+            /** Spec Hash */
+            spec_hash: string;
+            /** Data Fingerprint */
+            data_fingerprint: string;
+            /** Config Hash */
+            config_hash: string;
+            /** Mc Seed */
+            mc_seed: string;
+            /**
+             * Split
+             * @enum {string}
+             */
+            split: "dev_only" | "full_unsealed";
+            /** N Paths */
+            n_paths: number;
+            /** Horizon Sessions */
+            horizon_sessions: number;
+            /**
+             * Actor
+             * @enum {string}
+             */
+            actor: "human" | "agent";
+            /** Actor Id */
+            actor_id: string | null;
+            /**
+             * Saved
+             * @default true
+             */
+            saved: boolean;
+            /**
+             * Idempotent Replay
+             * @default false
+             */
+            idempotent_replay: boolean;
+            /** Report */
+            report: {
+                [key: string]: unknown;
+            };
+        };
+        /** SimulationRunRequest */
+        SimulationRunRequest: {
+            /** Strategy Id */
+            strategy_id?: number | null;
+            /** Event Id */
+            event_id?: number | null;
+            /** Strategy Returns */
+            strategy_returns?: number[] | null;
+            /** Benchmark Returns */
+            benchmark_returns?: number[] | null;
+            /** Dates */
+            dates?: string[] | null;
+            /** Target Weights */
+            target_weights?: number[][] | null;
+            /** Asset Tr Returns */
+            asset_tr_returns?: number[][] | null;
+            /** Cash Returns */
+            cash_returns?: number[] | null;
+            /** Spec Hash */
+            spec_hash?: string | null;
+            /**
+             * Method
+             * @default block_bootstrap
+             * @enum {string}
+             */
+            method: "block_bootstrap" | "cbb" | "timing_jitter" | "regime_stress" | "garch_fhs";
+            /**
+             * Scenario
+             * @default empirical_markov
+             * @enum {string}
+             */
+            scenario: "empirical_markov" | "crisis_2x_overweight" | "vol_shock_onset";
+            /**
+             * Innovations
+             * @default empirical_fhs
+             * @enum {string}
+             */
+            innovations: "empirical_fhs" | "student_t";
+            /**
+             * Student T Df
+             * @default 4
+             */
+            student_t_df: number;
+            /**
+             * Vol Scale
+             * @default 1
+             */
+            vol_scale: number;
+            /** Mean Block Length */
+            mean_block_length?: number | null;
+            /**
+             * Base Friction Bps
+             * @default 6
+             */
+            base_friction_bps: number;
+            /**
+             * N Paths
+             * @default 2000
+             */
+            n_paths: number;
+            /** Horizon Sessions */
+            horizon_sessions?: number | null;
+            /**
+             * Ruin Threshold Pct
+             * @default 50
+             */
+            ruin_threshold_pct: number;
+            /**
+             * Split
+             * @default dev_only
+             * @enum {string}
+             */
+            split: "dev_only" | "full_unsealed";
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Save
+             * @default false
+             */
+            save: boolean;
+            /**
+             * Force New
+             * @default false
+             */
+            force_new: boolean;
+            /**
+             * Actor
+             * @default agent
+             * @enum {string}
+             */
+            actor: "human" | "agent";
+            /** Actor Id */
+            actor_id?: string | null;
+        };
+        /** SimulationsListResponse */
+        SimulationsListResponse: {
+            /**
+             * Schema Version
+             * @default tb.simulations/1
+             * @constant
+             */
+            schema_version: "tb.simulations/1";
+            /** Items */
+            items: components["schemas"]["SimulationRunItem"][];
+        };
         /** SizingSpecInput */
         SizingSpecInput: {
             /**
@@ -4159,7 +5232,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "draft" | "backtested" | "promoted" | "unpublished";
+            status: "draft" | "backtested" | "promoted" | "unpublished" | "archived";
             /** Definition */
             definition: {
                 [key: string]: unknown;
@@ -4281,6 +5354,8 @@ export interface components {
             actor: "human" | "agent";
             /** Actor Id */
             actor_id?: string | null;
+            /** Expected Peeks Used */
+            expected_peeks_used?: number | null;
         };
         /** StrategyTrialModel */
         StrategyTrialModel: {
@@ -5186,6 +6261,35 @@ export interface components {
             /** Rel 3M Pct */
             rel_3m_pct: number | null;
         };
+        /** VolRecentPointModel */
+        VolRecentPointModel: {
+            /** Date */
+            date: string;
+            /** Ewma Vol Pct */
+            ewma_vol_pct: number | null;
+            /** Realized 21D Pct */
+            realized_21d_pct: number | null;
+        };
+        /** VolSeriesItemModel */
+        VolSeriesItemModel: {
+            /** Symbol */
+            symbol: string;
+            /** Ann Vol Pct */
+            ann_vol_pct: number | null;
+            /** Ewma Vol Pct */
+            ewma_vol_pct: number | null;
+            /** Garch Vol Pct */
+            garch_vol_pct: number | null;
+            /** Vol Drag Pct */
+            vol_drag_pct: number | null;
+            /**
+             * Regime Label
+             * @enum {string}
+             */
+            regime_label: "low_vol" | "normal_vol" | "high_vol" | "crisis" | "unknown";
+            /** Recent Points */
+            recent_points: components["schemas"]["VolRecentPointModel"][];
+        };
         /** VolatilityScreen */
         VolatilityScreen: {
             /** As Of */
@@ -5232,7 +6336,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "draft" | "backtested" | "published" | "unpublished";
+            status: "draft" | "backtested" | "published" | "unpublished" | "archived";
             /** Latest Verdict */
             latest_verdict?: string | null;
             /** Promotable Trial Id */
@@ -5924,7 +7028,9 @@ export interface operations {
     };
     listEvents: {
         parameters: {
-            query?: never;
+            query?: {
+                include_archived?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5938,6 +7044,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventsListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6126,7 +7241,9 @@ export interface operations {
     };
     publishEvent: {
         parameters: {
-            query?: never;
+            query?: {
+                actor?: ("human" | "agent") | null;
+            };
             header?: never;
             path: {
                 event_id: number;
@@ -6186,11 +7303,74 @@ export interface operations {
             };
         };
     };
+    getEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventRecordModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archiveEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventRecordModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listStrategies: {
         parameters: {
             query?: {
                 key?: string | null;
-                status?: ("draft" | "backtested" | "promoted" | "unpublished") | null;
+                status?: ("draft" | "backtested" | "promoted" | "unpublished" | "archived") | null;
+                include_archived?: boolean;
                 limit?: number;
             };
             header?: never;
@@ -6321,7 +7501,9 @@ export interface operations {
     };
     promoteStrategy: {
         parameters: {
-            query?: never;
+            query?: {
+                actor?: ("human" | "agent") | null;
+            };
             header?: never;
             path: {
                 strategy_id: number;
@@ -6401,6 +7583,530 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TargetExposureSignalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getStrategy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                strategy_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRecordModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archiveStrategy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                strategy_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRecordModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verifyLedger: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerVerifyResponse"];
+                };
+            };
+        };
+    };
+    getCrossAssetProfile: {
+        parameters: {
+            query?: {
+                window?: number;
+                as_of?: string | null;
+                symbols?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrossAssetProfileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    computeMathMetrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MathMetricsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    computeMathFactors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MathFactorsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    computeMathVol: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MathVolRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    computeMathCov: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MathCovRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    computeMathPca: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MathPcaRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    computeMathStationarity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MathStationarityRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getMathRegimeMatrix: {
+        parameters: {
+            query?: {
+                strategy_id?: number | null;
+                event_id?: number | null;
+                basis?: "vix_hybrid" | "asset_rv_percentile" | "asset_ewma_ratio";
+                include_cross_asset?: boolean;
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegimeMatrixResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    computeMathRegimeMatrix: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MathRegimeMatrixRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegimeMatrixResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listSimulations: {
+        parameters: {
+            query?: {
+                strategy_id?: number | null;
+                event_id?: number | null;
+                spec_hash?: string | null;
+                engine?: ("block_bootstrap" | "cbb" | "timing_jitter" | "regime_stress" | "garch_fhs") | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimulationsListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runSimulation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulationRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimulationRunItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compareSimulations: {
+        parameters: {
+            query: {
+                a: number;
+                b: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimulationCompareResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSimulation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimulationRunItem"];
                 };
             };
             /** @description Validation Error */
@@ -6578,6 +8284,204 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RefreshResponse"];
+                };
+            };
+        };
+    };
+    refreshSpx: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RefreshSpxRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refreshCatchup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RefreshCatchupRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refreshWeekly: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RefreshWeeklyRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refreshFundamentals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RefreshFundamentalsRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refreshDividends: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RefreshDividendsRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refreshFlows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RefreshFlowsRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
