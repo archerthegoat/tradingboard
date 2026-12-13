@@ -23,14 +23,6 @@ export const MODEL_BADGE: Record<BusinessModel, string> = {
   new: 'bg-neutral-100 text-neutral-700 border-neutral-200',
 }
 
-export const CALC_METHODS: { key: CalcMethod; label: string; unit: string }[] = [
-  { key: 'forward_pe', label: '前瞻 PE', unit: 'x' },
-  { key: 'pb', label: '市净率 PB', unit: 'x' },
-  { key: 'ev_sales', label: 'EV/Sales', unit: 'x' },
-  { key: 'ev_ebitda', label: 'EV/EBITDA', unit: 'x' },
-  { key: 'faded_dcf', label: '衰退 DCF', unit: '%' },
-]
-
 export const METHOD_LABELS: Record<CalcMethod, string> = {
   forward_pe: '前瞻 PE',
   pb: '市净率 PB',
@@ -43,7 +35,7 @@ export type SortKey = 'attention' | 'symbol' | 'price' | 'base_upside_pct' | 'da
 export type SortDir = 'asc' | 'desc'
 export type PoolScope = 'watch' | 'archive'
 export type InboxFilter = 'all' | 'attention' | BusinessModel
-export type DrawerTab = 'facts' | 'peers' | 'calc'
+export type DrawerTab = 'facts' | 'peers'
 
 export type AttentionBadge = {
   key: string
@@ -89,14 +81,6 @@ export type DossierVersionDiff = {
   hasAnyChange: boolean
 }
 
-export type BandCalcPrefill = {
-  method: CalcMethod
-  bear: string
-  base: string
-  bull: string
-  sourceLabel: string
-}
-
 export function zoneBadgeStyle(zone: PriceBandItemModel['position_zone']): string {
   if (zone === 'below_p20') return 'border-emerald-200 bg-emerald-50 text-emerald-800'
   if (zone === 'p20_to_p50') return 'border-sky-200 bg-sky-50 text-sky-800'
@@ -111,74 +95,6 @@ export function zoneShortLabel(zone: PriceBandItemModel['position_zone']): strin
   if (zone === 'p50_to_p80') return 'P50–P80'
   if (zone === 'above_p80') return '> P80'
   return '—'
-}
-
-export function bandPrefillFromItem(item: PriceBandItemModel): BandCalcPrefill | null {
-  if (item.suppressed) return null
-  if (item.p20_multiple == null || item.median_multiple == null || item.p80_multiple == null) {
-    return null
-  }
-  let method: CalcMethod | null = null
-  let digits = 1
-  if (item.metric === 'pe' || item.metric === 'normalized_pe') {
-    method = 'forward_pe'
-    digits = 1
-  } else if (item.metric === 'pb') {
-    method = 'pb'
-    digits = 2
-  } else if (item.metric === 'ev_sales') {
-    method = 'ev_sales'
-    digits = 2
-  } else {
-    return null
-  }
-  const triple = orderedTriple(item.p20_multiple, item.median_multiple, item.p80_multiple, digits)
-  return {
-    method,
-    ...triple,
-    sourceLabel: `5Y ${item.label} (P20/P50/P80)`,
-  }
-}
-
-export function priceBandPrefillForMethod(row: ValuationFactsRow, method: CalcMethod): BandCalcPrefill | null {
-  const bands = row.price_bands.bands
-  if (method === 'forward_pe') {
-    const peBand = bands.find((b) => (b.metric === 'pe' || b.metric === 'normalized_pe') && !b.suppressed)
-    if (peBand) return bandPrefillFromItem(peBand)
-    const peSuppressed = bands.some((b) => b.metric === 'pe' && b.suppressed)
-    if (
-      !peSuppressed &&
-      !row.peak_low_pe_trap &&
-      row.pe_5y.p20 != null &&
-      row.pe_5y.median != null &&
-      row.pe_5y.p80 != null
-    ) {
-      return {
-        method,
-        ...orderedTriple(row.pe_5y.p20, row.pe_5y.median, row.pe_5y.p80, 1),
-        sourceLabel: '5Y PE (P20/P50/P80)',
-      }
-    }
-    return null
-  }
-  if (method === 'pb') {
-    const pbBand = bands.find((b) => b.metric === 'pb' && !b.suppressed)
-    if (pbBand) return bandPrefillFromItem(pbBand)
-    if (row.pb_5y.p20 != null && row.pb_5y.median != null && row.pb_5y.p80 != null) {
-      return {
-        method,
-        ...orderedTriple(row.pb_5y.p20, row.pb_5y.median, row.pb_5y.p80, 2),
-        sourceLabel: '5Y PB (P20/P50/P80)',
-      }
-    }
-    return null
-  }
-  if (method === 'ev_sales') {
-    const evsBand = bands.find((b) => b.metric === 'ev_sales' && !b.suppressed)
-    if (evsBand) return bandPrefillFromItem(evsBand)
-    return null
-  }
-  return null
 }
 
 export function defaultMultipleMetricFor(model: BusinessModel): MultipleMetricKey {
@@ -419,41 +335,6 @@ export function primaryMultiple(row: ValuationFactsRow): { label: string; value:
   }
   const pe = row.forward_pe_fy1 ?? row.ttm_pe
   return { label: row.forward_pe_fy1 != null ? 'Fwd PE' : 'TTM PE', value: fmtMult(pe, 1), stats: row.pe_5y }
-}
-
-export function defaultMethodFor(model: BusinessModel): CalcMethod {
-  if (model === 'cycle') return 'pb'
-  if (model === 'saas_capex' || model === 'new') return 'ev_sales'
-  return 'forward_pe'
-}
-
-export function orderedTriple(a: number, b: number, c: number, digits: number): { bear: string; base: string; bull: string } {
-  const [lo = a, mid = b, hi = c] = [a, b, c].sort((x, y) => x - y)
-  return { bear: lo.toFixed(digits), base: mid.toFixed(digits), bull: hi.toFixed(digits) }
-}
-
-export function defaultAssumptions(row: ValuationFactsRow, method: CalcMethod): { bear: string; base: string; bull: string } {
-  if (method === 'forward_pe') {
-    return orderedTriple(row.pe_5y.p20 ?? 15, row.pe_5y.median ?? 22, row.pe_5y.p80 ?? 30, 1)
-  }
-  if (method === 'pb') {
-    return orderedTriple(row.pb_5y.p20 ?? 1.2, row.pb_5y.median ?? 2.2, row.pb_5y.p80 ?? 3.5, 2)
-  }
-  if (method === 'ev_sales') {
-    return orderedTriple(row.ps_5y.p20 ?? 4.0, row.ps_5y.median ?? 7.0, row.ps_5y.p80 ?? 10.0, 1)
-  }
-  if (method === 'ev_ebitda') {
-    return { bear: '10.0', base: '14.0', bull: '18.0' }
-  }
-  const baseG =
-    row.revenue_yoy_pct != null && Number.isFinite(row.revenue_yoy_pct)
-      ? Math.max(3, Math.min(35, row.revenue_yoy_pct))
-      : 10
-  return {
-    bear: Math.max(-5, baseG - 5).toFixed(1),
-    base: baseG.toFixed(1),
-    bull: (baseG + 5).toFixed(1),
-  }
 }
 
 export function compareRows(

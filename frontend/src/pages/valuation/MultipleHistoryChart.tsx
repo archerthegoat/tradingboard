@@ -81,15 +81,16 @@ export function MultipleHistoryChart({
 }) {
   const defaultMetric = defaultMultipleMetricFor(activeModel)
   const [selectedMetric, setSelectedMetric] = useState<MultipleMetricKey>(defaultMetric)
+  const [hovered, setHovered] = useState<{ date: string; value: number | null } | null>(null)
   const [lastSymbol, setLastSymbol] = useState(symbol)
   const [lastModel, setLastModel] = useState(activeModel)
   if (symbol !== lastSymbol || activeModel !== lastModel) {
     setLastSymbol(symbol)
     setLastModel(activeModel)
     setSelectedMetric(defaultMetric)
+    setHovered(null)
   }
 
-  const [hovered, setHovered] = useState<{ date: string; value: number | null } | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const historyQuery = useQuery(valuationHistoryQuery(symbol))
 
@@ -108,10 +109,6 @@ export function MultipleHistoryChart({
   }, [activeSeries, data])
 
   const hasValidPoints = (activeSeries?.stats.sample_days ?? 0) > 0
-
-  useEffect(() => {
-    setHovered(null)
-  }, [symbol, selectedMetric])
 
   useEffect(() => {
     if (!containerRef.current || !data || !activeSeries || !hasValidPoints) return
@@ -217,7 +214,7 @@ export function MultipleHistoryChart({
   return (
     <section
       aria-label="5 年历史估值倍数带"
-      className="flex flex-col gap-2.5 rounded-md border p-3 text-xs"
+      className="flex flex-col gap-2.5 rounded-lg border bg-background p-3.5 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -240,7 +237,10 @@ export function MultipleHistoryChart({
           size="xs"
           value={selectedMetric}
           options={METRIC_OPTIONS}
-          onChange={setSelectedMetric}
+          onChange={(next) => {
+            setSelectedMetric(next)
+            setHovered(null)
+          }}
         />
       </div>
 

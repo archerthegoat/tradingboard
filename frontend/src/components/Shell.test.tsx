@@ -344,7 +344,7 @@ test('v3.0 3-workbench pill nav exposes 1-3 hotkeys, redirects legacy routes cle
   await screen.findByRole('region', { name: '强弱排名' })
   // Legacy /sectors deep-link redirects to canonical /market?tab=sectors preserving group & symbol.
   expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
-  expect(await screen.findByRole('button', { name: '数据新鲜度与更新' })).toHaveTextContent('收盘 11-06')
+  expect(await screen.findByRole('button', { name: '数据新鲜度账本' })).toHaveTextContent('收盘 11-06')
 
   // Top nav renders strictly 3 core workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
   const nav = screen.getByRole('navigation', { name: '主导航' })
@@ -485,7 +485,7 @@ test('Tier-2 FreshnessIndicator shows only late groups neutrally, opens ledger p
   )
 
   renderShell('/sectors')
-  const trigger = await screen.findByRole('button', { name: '数据新鲜度与更新' })
+  const trigger = await screen.findByRole('button', { name: '数据新鲜度账本' })
   await waitFor(() => {
     expect(trigger).toHaveTextContent('日线 39/40')
     expect(trigger).toHaveTextContent('宏观 10/12')
@@ -502,7 +502,8 @@ test('Tier-2 FreshnessIndicator shows only late groups neutrally, opens ledger p
   expect(ledger).toHaveTextContent('滞后')
   expect(ledger).toHaveTextContent('SNDK')
   expect(ledger).toHaveTextContent('隔离')
-  expect(screen.getByRole('button', { name: '立即补拉' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '立即补拉' })).toBeNull()
+  expect(screen.getByRole('dialog', { name: '数据新鲜度账本' })).toHaveTextContent('CLI: tb data status')
 
   await userEvent.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('table', { name: '异常数据集列表' })).toBeNull())
@@ -520,25 +521,22 @@ test('FreshnessIndicator renders 状态未知 without checkmark when /api/status
   )
 
   renderShell('/sectors')
-  const trigger = await screen.findByRole('button', { name: '数据新鲜度与更新' })
+  const trigger = await screen.findByRole('button', { name: '数据新鲜度账本' })
   await waitFor(() => {
     expect(trigger).toHaveTextContent('状态未知')
   })
   expect(trigger).not.toHaveTextContent('✓')
 })
 
-test('FreshnessIndicator lazily loads /api/status/stale only when popover opens on truncated status and clears stale rows after recovery', async () => {
+test('FreshnessIndicator lazily loads /api/status/stale only when popover opens on truncated status and clears stale rows when generation advances', async () => {
   let staleEndpointCalls = 0
   let recovered = false
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   vi.stubGlobal(
     'fetch',
     vi.fn(async (request: Request) => {
       const url = new URL(request.url)
       if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
-      if (url.pathname === '/api/data/refresh' && request.method === 'POST') {
-        recovered = true
-        return json({ results: [{ symbol: 'SPY', status: 'updated', new_bars: 1, message: null }] })
-      }
       if (url.pathname === '/api/status') {
         if (recovered) {
           return json({
@@ -628,8 +626,15 @@ test('FreshnessIndicator lazily loads /api/status/stale only when popover opens 
     }),
   )
 
-  renderShell('/sectors')
-  const trigger = await screen.findByRole('button', { name: '数据新鲜度与更新' })
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/sectors']}>
+        <LocationProbe />
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  const trigger = await screen.findByRole('button', { name: '数据新鲜度账本' })
   await waitFor(() => expect(trigger).toHaveTextContent('日线 10/35'))
   // Before opening the popover, `/api/status/stale` must NOT be fetched.
   expect(staleEndpointCalls).toBe(0)
@@ -643,9 +648,10 @@ test('FreshnessIndicator lazily loads /api/status/stale only when popover opens 
   })
   expect(screen.getByText('已展开全部 25 项异常数据集')).toBeInTheDocument()
 
-  // Trigger refresh -> gen advances 22 -> 23 and stale_truncated flips true -> false:
+  // Simulate background CLI/Agent sync advancing generation 22 -> 23 and clearing stale_truncated:
   // stale gen-22 rows MUST disappear immediately!
-  await userEvent.click(screen.getByRole('button', { name: '立即补拉' }))
+  recovered = true
+  await qc.invalidateQueries({ queryKey: ['status'] })
   await waitFor(() => {
     expect(trigger).toHaveTextContent('全部最新')
     expect(screen.queryByRole('table', { name: '异常数据集列表' })).toBeNull()

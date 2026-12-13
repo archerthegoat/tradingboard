@@ -1,4 +1,3 @@
-import { Plus } from 'lucide-react'
 import type {
   CalcMethod,
   DossierViewResponse,
@@ -110,18 +109,12 @@ export function PeersPanel({
   row,
   view,
   isLoading = false,
-  watchlistSymbols,
-  onAddPeer,
   onInspectPeer,
-  pendingAddSymbols,
 }: {
   row: ValuationFactsRow
   view: DossierViewResponse | null
   isLoading?: boolean
-  watchlistSymbols: Set<string>
-  onAddPeer: (symbol: string) => void
   onInspectPeer?: (symbol: string) => void
-  pendingAddSymbols: Record<string, true>
 }) {
   if (isLoading) {
     return (
@@ -216,7 +209,7 @@ export function PeersPanel({
                   {col.label}
                 </th>
               ))}
-              <th className="px-2 py-1.5 font-medium whitespace-nowrap">数据来源 / 截至日 / 操作</th>
+              <th className="px-2 py-1.5 font-medium whitespace-nowrap">数据来源 / 截至日</th>
             </tr>
           </thead>
           <tbody>
@@ -244,10 +237,8 @@ export function PeersPanel({
 
             {/* Peer rows */}
             {view.live.peers.map((peer) => {
-              const inWatch = watchlistSymbols.has(peer.symbol)
               const authoredDate = latestAuthoredAsOf(peer)
               const hasAuthored = Object.keys(peer.authored_metrics).length > 0
-              const isBusy = Boolean(pendingAddSymbols[peer.symbol])
 
               return (
                 <tr key={peer.symbol} data-peer-symbol={peer.symbol} className="border-b last:border-b-0">
@@ -316,17 +307,6 @@ export function PeersPanel({
                         <span className="inline-flex rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0 text-[10px] text-muted-foreground">
                           未入库
                         </span>
-                      )}
-                      {!inWatch && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => onAddPeer(peer.symbol)}
-                          className="inline-flex items-center gap-0.5 rounded border border-neutral-300 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-neutral-100 disabled:opacity-50"
-                        >
-                          <Plus className="h-2.5 w-2.5" aria-hidden="true" />
-                          <span>{isBusy ? '加入中…' : '加入观察池'}</span>
-                        </button>
                       )}
                     </div>
                   </td>

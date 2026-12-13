@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ExternalLink, FileSpreadsheet, SlidersHorizontal } from 'lucide-react'
+import { ExternalLink, FileSpreadsheet } from 'lucide-react'
 import {
   type DossierViewResponse,
   type LiveTriggerEvalModel,
@@ -89,11 +89,7 @@ export function DossierPanel({
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => onOpenDrawer('facts')} className="inline-flex items-center gap-1.5 rounded bg-foreground px-2.5 py-1 text-xs font-medium text-background hover:opacity-90">
             <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>查看财务事实与 5Y 倍数带</span>
-          </button>
-          <button type="button" onClick={() => onOpenDrawer('calc')} className="inline-flex items-center gap-1.5 rounded border border-neutral-300 bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-neutral-100">
-            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>打开无状态情景计算器</span>
+            <span>查看财务详情与同业对标</span>
           </button>
         </div>
       </section>

@@ -1,14 +1,7 @@
-import { SlidersHorizontal } from 'lucide-react'
 import type { DossierViewResponse, PriceBandItemModel, ValuationFactsRow } from '@/api/queries'
 import { price } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import {
-  type BandCalcPrefill,
-  bandPrefillFromItem,
-  fmtMult,
-  fmtPct,
-  zoneBadgeStyle,
-} from './helpers'
+import { fmtMult, fmtPct, zoneBadgeStyle } from './helpers'
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
@@ -22,15 +15,12 @@ function formatBandSpan(item: PriceBandItemModel): string {
 export function PriceBandsCard({
   row,
   dossierView,
-  onPrefillCalc,
 }: {
   row: ValuationFactsRow
   dossierView: DossierViewResponse | null
-  onPrefillCalc?: (prefill: BandCalcPrefill) => void
 }) {
   const pb = row.price_bands
   const primaryBand = pb.bands.find((b) => b.is_primary) ?? null
-  const primaryPrefill = primaryBand ? bandPrefillFromItem(primaryBand) : null
 
   const hasRail =
     row.price != null &&
@@ -81,17 +71,6 @@ export function PriceBandsCard({
             </span>
           )}
         </div>
-
-        {onPrefillCalc && primaryPrefill && (
-          <button
-            type="button"
-            onClick={() => onPrefillCalc(primaryPrefill)}
-            className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-neutral-100"
-          >
-            <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
-            <span>用 5Y 倍数带预填情景计算器</span>
-          </button>
-        )}
       </div>
 
       {hasRail && railBounds && pb.primary_p20_price != null && pb.primary_median_price != null && pb.primary_p80_price != null && row.price != null && (
@@ -172,7 +151,6 @@ export function PriceBandsCard({
           <tbody>
             {pb.bands.map((item) => {
               const digits = item.metric === 'pe' || item.metric === 'normalized_pe' ? 1 : 2
-              const prefill = onPrefillCalc ? bandPrefillFromItem(item) : null
               return (
                 <tr key={item.metric} className="border-b last:border-b-0">
                   <td className="py-1.5 pr-2 whitespace-nowrap">
@@ -212,15 +190,6 @@ export function PriceBandsCard({
                         {item.independent_quarters} 季 · {item.sample_days} 日
                         {item.na_ratio_pct != null ? ` · 缺 ${item.na_ratio_pct.toFixed(0)}%` : ''}
                       </span>
-                      {prefill && !item.is_primary && (
-                        <button
-                          type="button"
-                          onClick={() => onPrefillCalc?.(prefill)}
-                          className="rounded border border-neutral-200 px-1 py-0 text-[10px] text-neutral-700 hover:bg-neutral-100"
-                        >
-                          预填
-                        </button>
-                      )}
                     </div>
                     {item.suppressed && item.suppression_reason && (
                       <div className="mt-0.5 text-[10px] leading-snug text-red-700">{item.suppression_reason}</div>

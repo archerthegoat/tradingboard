@@ -1,18 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, PanelRightOpen, Plus, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react'
+import { ArrowLeft, PanelRightOpen } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   type BusinessModel,
   type DossierSummaryItem,
-  type SymbolRefreshItem,
   type ValuationFactsRow,
   dossierQuery,
   dossiersQuery,
-  useAddWatchlistStock,
-  useArchiveDossier,
-  useRefreshSymbols,
-  useRemoveWatchlistStock,
   valuationQuery,
 } from '@/api/queries'
 import {
@@ -28,10 +23,10 @@ import { ESC_PRIORITY, useEscHandler, useSearchFocusTarget } from '@/lib/hotkeys
 import { useRowCursor } from '@/lib/useRowCursor'
 import { cn } from '@/lib/utils'
 import { DossierPanel } from './DossierPanel'
+import { MultipleHistoryChart } from './MultipleHistoryChart'
 import { ObjectiveFactCheckupCard } from './ObjectiveFactCheckupCard'
 import {
   type AttentionSummary,
-  type BandCalcPrefill,
   type DrawerTab,
   type InboxFilter,
   MODEL_BADGE,
@@ -56,7 +51,7 @@ import { ValuationContextStrip } from './ValuationContextStrip'
 const VALID_MODELS = new Set<BusinessModel>(['growth', 'cycle', 'saas_capex', 'new'])
 const VALID_FILTERS = new Set<InboxFilter>(['all', 'attention', 'growth', 'cycle', 'saas_capex', 'new'])
 const VALID_SORTS = new Set<SortKey>(['attention', 'symbol', 'price', 'base_upside_pct', 'days_to_earnings'])
-const VALID_DRAWERS = new Set<DrawerTab>(['facts', 'peers', 'calc'])
+const VALID_DRAWERS = new Set<DrawerTab>(['facts', 'peers'])
 const defaultSortDir = (key: SortKey): SortDir => (key === 'symbol' || key === 'days_to_earnings' ? 'asc' : 'desc')
 
 function parseSymbolsParam(raw: string | null): string {
@@ -64,58 +59,9 @@ function parseSymbolsParam(raw: string | null): string {
   return [...new Set(raw.split(/[,\s]+/).map((t) => t.trim().toUpperCase()).filter(Boolean))].join(',')
 }
 
-function parseModelsParam(raw: string | null): Record<string, BusinessModel> {
-  const out: Record<string, BusinessModel> = {}
-  if (!raw) return out
-  for (const pair of raw.split(',')) {
-    const [symRaw, modRaw] = pair.split(pair.includes(':') ? ':' : '=')
-    const sym = symRaw?.trim().toUpperCase()
-    const mod = modRaw?.trim() as BusinessModel | undefined
-    if (sym && mod && VALID_MODELS.has(mod)) out[sym] = mod
-  }
-  return out
-}
-
-const serializeModels = (overrides: Record<string, BusinessModel>, sep: ':' | '='): string =>
-  Object.entries(overrides)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([sym, mod]) => `${sym}${sep}${mod}`)
-    .join(',')
-
-function dropKey(prev: Record<string, true>, key: string): Record<string, true> {
-  if (!prev[key]) return prev
-  const next = { ...prev }
-  delete next[key]
-  return next
-}
-
-function summarizeRefreshItem(item: SymbolRefreshItem): { tone: 'emerald' | 'amber' | 'red'; text: string } {
-  if (item.status === 'rejected') {
-    return { tone: 'red', text: item.message ?? `${item.symbol} 非个股${item.rolled_back ? '，已自动移出观察池' : ''}` }
-  }
-  if (item.status === 'failed') {
-    return { tone: 'amber', text: `${item.symbol} 补拉失败（已保留观察池）：${item.message ?? '请稍后重试'}` }
-  }
-  const edgar =
-    item.edgar_status === 'updated'
-      ? `EDGAR 新增 ${item.edgar_facts} 条事实`
-      : item.edgar_status === 'unchanged'
-        ? 'EDGAR 已最新'
-        : item.edgar_status === 'failed'
-          ? 'EDGAR 拉取失败'
-          : 'EDGAR 已跳过'
-  const bars = item.new_bars > 0 ? `日线 +${item.new_bars}` : `日线${item.bars_status === 'unchanged' ? '已最新' : item.bars_status}`
-  return {
-    tone: item.edgar_status === 'failed' ? 'amber' : 'emerald',
-    text: `${item.symbol} 补拉完成（${bars} · ${edgar}）${item.message ? `：${item.message}` : ''}`,
-  }
-}
-
 export function ValuationPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const searchInputRef = useRef<HTMLInputElement>(null)
-  const inFlightAddRef = useRef<Set<string>>(new Set())
-  const inFlightRefreshRef = useRef<Set<string>>(new Set())
 
   useSearchFocusTarget(() => {
     queueMicrotask(() => {
@@ -131,18 +77,6 @@ export function ValuationPage() {
     setLastSyncedSymbols(activeSymbols)
     setDraftSymbols(activeSymbols)
   }
-
-  const [addDraft, setAddDraft] = useState('')
-  const [pendingAddSymbols, setPendingAddSymbols] = useState<Record<string, true>>({})
-  const [refreshingSymbols, setRefreshingSymbols] = useState<Record<string, true>>({})
-  const [confirmRemoveSym, setConfirmRemoveSym] = useState<string | null>(null)
-  const [actionBanner, setActionBanner] = useState<{ tone: 'emerald' | 'amber' | 'red'; text: string } | null>(null)
-  const [calcPrefillState, setCalcPrefillState] = useState<{ symbol: string; prefill: BandCalcPrefill; seq: number } | null>(null)
-
-  const rawModels = searchParams.get('models')
-  const overrides = useMemo(() => parseModelsParam(rawModels), [rawModels])
-  const canonicalModelsUrl = serializeModels(overrides, ':')
-  const overridesApiQuery = serializeModels(overrides, '=')
 
   const rawPool = searchParams.get('pool')
   const rawFilter = searchParams.get('filter')
@@ -171,15 +105,9 @@ export function ValuationPage() {
         ? (rawLegacyTab as DrawerTab)
         : null
 
-  const { data, isPending, isPlaceholderData, error } = useQuery(
-    valuationQuery(activeSymbols || undefined, overridesApiQuery || undefined),
-  )
+  const { data, isPending, isPlaceholderData, error } = useQuery(valuationQuery(activeSymbols || undefined))
   const defaultWatchQuery = useQuery({ ...valuationQuery(), enabled: Boolean(activeSymbols) })
   const dossiersList = useQuery(dossiersQuery(true))
-  const addStock = useAddWatchlistStock()
-  const removeStock = useRemoveWatchlistStock()
-  const refreshSymbols = useRefreshSymbols()
-  const archiveDossier = useArchiveDossier()
 
   const { dossierBySymbol, activeDossierBySymbol } = useMemo(() => {
     const allMap = new Map<string, DossierSummaryItem>()
@@ -265,7 +193,7 @@ export function ValuationPage() {
     const symbolMissing = Boolean(data && !isPlaceholderData && rawSymbol && !selected)
     const desired: Record<string, string | null> = {
       symbols: activeSymbols || null,
-      models: canonicalModelsUrl || null,
+      models: null,
       pool: poolScope === 'archive' ? 'archive' : null,
       filter: inboxFilter === 'all' ? null : inboxFilter,
       model: null,
@@ -288,7 +216,6 @@ export function ValuationPage() {
     if (dirty) patchParams(updates, { replace: true })
   }, [
     activeSymbols,
-    canonicalModelsUrl,
     data,
     drawerTab,
     inboxFilter,
@@ -304,8 +231,6 @@ export function ValuationPage() {
 
   const selectSymbol = useCallback(
     (sym: string | null, opts?: { drawer?: DrawerTab | null; adHocSymbol?: string | null }) => {
-      setConfirmRemoveSym(null)
-      setCalcPrefillState(null)
       const updates: Record<string, string | null> = {
         symbol: sym,
         drawer: sym ? (opts?.drawer ?? null) : null,
@@ -348,97 +273,8 @@ export function ValuationPage() {
     patchParams({ symbols: cleaned || null, models: null, symbol: null, drawer: null, tab: null, pool: null }, { replace: false })
   }
 
-  const handleModelOverride = (symbol: string, model: BusinessModel, suggested: BusinessModel) => {
-    setCalcPrefillState(null)
-    const next = { ...overrides }
-    if (model === suggested) delete next[symbol]
-    else next[symbol] = model
-    patchParams({ models: serializeModels(next, ':') || null }, { replace: true })
-  }
-
-  const handleAddStock = async (raw: string) => {
-    const sym = raw.trim().toUpperCase()
-    if (!sym || inFlightAddRef.current.has(sym)) return
-    inFlightAddRef.current.add(sym)
-    setPendingAddSymbols((prev) => ({ ...prev, [sym]: true }))
-    setActionBanner({ tone: 'amber', text: `正在添加 ${sym} 至观察池…` })
-    try {
-      const added = await addStock.mutateAsync(sym)
-      setAddDraft((prev) => (prev.trim().toUpperCase() === sym ? '' : prev))
-      if (!added.has_bars) {
-        setActionBanner({ tone: 'amber', text: `${sym} 已加入，正在校验个股并补拉行情与财报…` })
-        const resp = await refreshSymbols.mutateAsync({ symbols: [added.symbol], scopes: ['bars', 'edgar'], validate_stock: true, force: false })
-        const first = resp.results[0]
-        setActionBanner(first ? summarizeRefreshItem(first) : { tone: 'emerald', text: `${added.symbol} 已加入观察池` })
-      } else {
-        setActionBanner({ tone: 'emerald', text: `${added.symbol} 已加入观察池（已有库内历史行情）` })
-      }
-    } catch (err) {
-      setActionBanner({ tone: 'red', text: err instanceof Error ? err.message : `${sym} 加入观察池失败` })
-    } finally {
-      inFlightAddRef.current.delete(sym)
-      setPendingAddSymbols((prev) => dropKey(prev, sym))
-    }
-  }
-
-  const handleRefreshSingle = async (symbol: string) => {
-    if (inFlightRefreshRef.current.has(symbol)) return
-    inFlightRefreshRef.current.add(symbol)
-    setRefreshingSymbols((prev) => ({ ...prev, [symbol]: true }))
-    setActionBanner({ tone: 'amber', text: `正在为 ${symbol} 补拉行情、SEC 财报与财报日历…` })
-    try {
-      const resp = await refreshSymbols.mutateAsync({ symbols: [symbol], scopes: ['bars', 'edgar', 'calendar'], validate_stock: true, force: true })
-      const first = resp.results[0]
-      if (first) {
-        const baseMsg = summarizeRefreshItem(first)
-        const calNote =
-          resp.calendar_status === 'updated'
-            ? ` · 日历更新 ${resp.calendar_count} 条`
-            : resp.calendar_status === 'failed'
-              ? ` · 日历拉取失败（${resp.calendar_message ?? '请稍后重试'}）`
-              : ''
-        setActionBanner({
-          tone: resp.calendar_status === 'failed' && baseMsg.tone === 'emerald' ? 'amber' : baseMsg.tone,
-          text: `${baseMsg.text}${calNote}`,
-        })
-      }
-    } catch (err) {
-      setActionBanner({ tone: 'red', text: err instanceof Error ? err.message : `${symbol} 补拉数据失败` })
-    } finally {
-      inFlightRefreshRef.current.delete(symbol)
-      setRefreshingSymbols((prev) => dropKey(prev, symbol))
-    }
-  }
-
-  const handleConfirmRemove = async (symbol: string) => {
-    setConfirmRemoveSym(null)
-    try {
-      await removeStock.mutateAsync(symbol)
-      setActionBanner({
-        tone: 'emerald',
-        text: dossierBySymbol.has(symbol)
-          ? `${symbol} 已移出观察池（研究档案已保留在「研究归档」，可随时恢复）`
-          : `${symbol} 已移出观察池`,
-      })
-      if (selected?.symbol === symbol && !activeSymbols) selectSymbol(null)
-    } catch (err) {
-      setActionBanner({ tone: 'red', text: err instanceof Error ? err.message : `${symbol} 移出观察池失败` })
-    }
-  }
-
-  const handleArchiveSelected = async (symbol: string) => {
-    try {
-      await archiveDossier.mutateAsync(symbol)
-      setActionBanner({ tone: 'emerald', text: `${symbol} 研究档案已软归档（历史版本完整保留在「研究归档」）` })
-    } catch (err) {
-      setActionBanner({ tone: 'red', text: err instanceof Error ? err.message : `${symbol} 归档失败` })
-    }
-  }
-
   const firedCount = allRows.filter((r) => (activeDossierBySymbol.get(r.symbol)?.fired_trigger_count ?? 0) > 0).length
   const blackoutCount = allRows.filter((r) => r.earnings_status === 'blackout').length
-  const addDraftUpper = addDraft.trim().toUpperCase()
-  const isAddDraftPending = Boolean(addDraftUpper && pendingAddSymbols[addDraftUpper])
   const poolOptions: readonly SegmentedOption<PoolScope>[] = [
     { value: 'watch', label: `观察池 (${allRows.length})` },
     { value: 'archive', label: `研究归档 (${archivedDossiers.length})` },
@@ -448,8 +284,6 @@ export function ValuationPage() {
     selectedAttentionIdx >= 0 && attentionRows.length > 1
       ? attentionRows[(selectedAttentionIdx + 1) % attentionRows.length] ?? null
       : null
-  const selectedInWatchlist = selected ? (!activeSymbols || watchlistSymbols.has(selected.symbol)) : false
-  const selectedRefreshing = selected ? Boolean(refreshingSymbols[selected.symbol]) : false
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
@@ -464,30 +298,11 @@ export function ValuationPage() {
           </Disclosure>
         )}
 
-        {actionBanner && (
-          <div
-            role={actionBanner.tone === 'red' ? 'alert' : 'status'}
-            className={cn(
-              'flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs',
-              actionBanner.tone === 'red'
-                ? 'border-red-200 bg-red-50 text-red-800'
-                : actionBanner.tone === 'amber'
-                  ? 'border-amber-300 bg-amber-50 text-amber-950'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-900',
-            )}
-          >
-            <span>{actionBanner.text}</span>
-            <button type="button" aria-label="关闭提示" onClick={() => setActionBanner(null)} className="rounded p-0.5 opacity-70 hover:opacity-100">
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        )}
-
         {/* 2-line Inbox Header + Single Primary Toggle */}
         <section aria-label="估值研究收件箱" className="flex flex-col gap-2 rounded-lg border bg-background px-4 py-2.5 text-xs">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 tabular-nums">
-              <h1 className="text-lg font-semibold tracking-tight text-foreground">估值研究台</h1>
+              <h1 className="text-lg font-semibold tracking-tight text-foreground">估值事实台</h1>
               {data && (
                 <span className="text-xs text-muted-foreground">
                   · 截至 {data.as_of ?? '—'} · 观察 {allRows.length} 只 · 需关注{' '}
@@ -501,10 +316,10 @@ export function ValuationPage() {
               )}
             </div>
             {data && (
-              <MethodNote label="口径" title={`估值研究收件箱口径 · 规则 ${data.version}`}>
+              <MethodNote label="口径" title={`估值事实台只读口径 · 规则 ${data.version}`}>
                 <div className="space-y-1.5">
                   <p>列表默认按「需关注优先级」置顶排序：触发器命中 &gt; 7 日内财报 / 财报后未复核 &gt; 价格破 Bear/Bull 区间或漂移 ≥25% &gt; 超复核期 / 过期 &gt; 财务风险标红 &gt; 正常档案 / 待建档。</p>
-                  <p>单票聚焦 3 条核心论点、实时 Bear/Base/Bull 目标价轨道、触发器账本与版本差异；原始财报事实、5 年倍数带、同业对标矩阵与无状态情景计算器收于右侧抽屉。</p>
+                  <p>单票始终直接呈现完整的「零人工客观体检」、5 年自身历史估值价格带与 5 年倍数带曲线；如外部 Agent 已发布研究档案，则同步展示只读 Agent 档案区；完整财报指标、反向 DCF 网格与同业矩阵收于右侧抽屉。</p>
                   <p>反向 DCF 折现率基于 US10Y（{fmtPct(data.risk_free, 2)}）CAPM 折算并限定 8%–12%；前瞻预期标「非官方」并与 SEC 财报事实严格隔离。</p>
                 </div>
               </MethodNote>
@@ -542,7 +357,7 @@ export function ValuationPage() {
                   ))}
                 </select>
               )}
-              {(activeSymbols || canonicalModelsUrl || inboxFilter !== 'all') && (
+              {(activeSymbols || inboxFilter !== 'all') && (
                 <button type="button" onClick={resetToWatchlist} className="h-7 rounded-md border px-2 text-xs text-muted-foreground hover:text-foreground">
                   恢复自选
                 </button>
@@ -550,24 +365,6 @@ export function ValuationPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <form onSubmit={(e) => { e.preventDefault(); void handleAddStock(addDraft) }} className="flex items-center gap-1">
-                <input
-                  type="text"
-                  aria-label="添加观察池股票"
-                  value={addDraft}
-                  onChange={(e) => setAddDraft(e.target.value)}
-                  placeholder="+ 添加个股…"
-                  className="h-7 w-28 rounded-md border px-2 text-xs uppercase focus:outline-none focus:ring-1 focus:ring-foreground"
-                />
-                <button
-                  type="submit"
-                  disabled={!addDraftUpper || isAddDraftPending}
-                  className="inline-flex h-7 items-center gap-0.5 rounded-md border border-neutral-300 bg-background px-2 text-xs font-medium text-foreground hover:bg-neutral-100 disabled:opacity-50"
-                >
-                  <Plus className="h-3 w-3" aria-hidden="true" />
-                  <span>{isAddDraftPending ? '处理中…' : '添加'}</span>
-                </button>
-              </form>
               <form onSubmit={handleSymbolSubmit} className="flex items-center gap-1">
                 <input
                   ref={searchInputRef}
@@ -591,7 +388,7 @@ export function ValuationPage() {
         {error && (
           <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
             <span>{error instanceof Error ? error.message : '估值研究台读取失败'}</span>
-            {(activeSymbols || canonicalModelsUrl) && (
+            {activeSymbols && (
               <button type="button" onClick={resetToWatchlist} className="rounded border border-red-300 bg-background px-2.5 py-1 font-medium text-red-700 hover:bg-red-100">
                 清除临时参数并重试
               </button>
@@ -599,7 +396,7 @@ export function ValuationPage() {
           </div>
         )}
 
-        {/* Archive Table (Strictly 7 Columns) */}
+        {/* Archive Table (Strictly 6 Read-Only Columns) */}
         {data && !selected && !waitingForAdHocSymbol && poolScope === 'archive' && (
           <section aria-label="研究归档" className="overflow-x-auto rounded-lg border bg-background">
             {archivedDossiers.length === 0 ? (
@@ -613,8 +410,7 @@ export function ValuationPage() {
                     <th className="px-2.5 py-2 text-right font-medium">现价</th>
                     <th className="px-2.5 py-2 font-medium">目标价轨道</th>
                     <th className="px-2.5 py-2 font-medium">触发 / 新鲜度</th>
-                    <th className="px-2.5 py-2 font-medium">研究截止</th>
-                    <th className="px-3 py-2 text-right font-medium">操作</th>
+                    <th className="px-3 py-2 text-right font-medium">研究截止</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -646,20 +442,7 @@ export function ValuationPage() {
                             <span className={cn('rounded border px-1 py-0 text-[10px]', fresh.cls)}>{fresh.text}</span>
                           </div>
                         </td>
-                        <td className="px-2.5 py-2 whitespace-nowrap text-muted-foreground">{ds.research_as_of}</td>
-                        <td className="px-3 py-2 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                          {!inWatch && (
-                            <button
-                              type="button"
-                              disabled={Boolean(pendingAddSymbols[ds.symbol])}
-                              onClick={() => void handleAddStock(ds.symbol)}
-                              className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-neutral-100 disabled:opacity-50"
-                            >
-                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                              <span>恢复到观察池</span>
-                            </button>
-                          )}
-                        </td>
+                        <td className="px-3 py-2 text-right whitespace-nowrap text-muted-foreground">{ds.research_as_of}</td>
                       </tr>
                     )
                   })}
@@ -868,18 +651,6 @@ export function ValuationPage() {
                           <span className="truncate">{ds.symbol}</span>
                           <span className="text-[10px] text-muted-foreground">v{ds.version}</span>
                         </button>
-                        {!watchlistSymbols.has(ds.symbol) && (
-                          <button
-                            type="button"
-                            title="恢复到观察池"
-                            aria-label={`恢复 ${ds.symbol} 到观察池`}
-                            disabled={Boolean(pendingAddSymbols[ds.symbol])}
-                            onClick={() => void handleAddStock(ds.symbol)}
-                            className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
-                          >
-                            <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                          </button>
-                        )}
                       </li>
                     ))}
                   </ul>
@@ -914,51 +685,8 @@ export function ValuationPage() {
                     className="inline-flex items-center gap-1 rounded bg-foreground px-2.5 py-1 text-[11px] font-medium text-background hover:opacity-90"
                   >
                     <PanelRightOpen className="h-3 w-3" aria-hidden="true" />
-                    <span>财务与情景抽屉</span>
+                    <span>财务与同业抽屉</span>
                   </button>
-                  <button
-                    type="button"
-                    disabled={selectedRefreshing}
-                    onClick={() => void handleRefreshSingle(selected.symbol)}
-                    className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-neutral-100 disabled:opacity-50"
-                  >
-                    <RefreshCw className={cn('h-3 w-3', selectedRefreshing && 'animate-spin')} aria-hidden="true" />
-                    <span>{selectedRefreshing ? '补拉中…' : '补拉数据'}</span>
-                  </button>
-                  {selectedInWatchlist ? (
-                    confirmRemoveSym === selected.symbol ? (
-                      <div className="flex items-center gap-1.5 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px]">
-                        <span className="text-amber-950">
-                          {selectedSummary ? `移出后研究档案 v${selectedSummary.version} 将保留在「研究归档」` : `确认将 ${selected.symbol} 移出观察池？`}
-                        </span>
-                        <button type="button" disabled={removeStock.isPending} onClick={() => void handleConfirmRemove(selected.symbol)} className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-red-700 disabled:opacity-50">
-                          确认移出
-                        </button>
-                        <button type="button" onClick={() => setConfirmRemoveSym(null)} className="rounded border bg-background px-1.5 py-0.5 text-[10px] text-neutral-700">
-                          取消
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmRemoveSym(selected.symbol)}
-                        className="inline-flex items-center gap-1 rounded border border-neutral-200 bg-background px-2 py-1 text-[11px] text-muted-foreground hover:border-red-300 hover:bg-red-50 hover:text-red-700"
-                      >
-                        <Trash2 className="h-3 w-3" aria-hidden="true" />
-                        <span>移出观察池</span>
-                      </button>
-                    )
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={Boolean(pendingAddSymbols[selected.symbol])}
-                      onClick={() => void handleAddStock(selected.symbol)}
-                      className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-neutral-100 disabled:opacity-50"
-                    >
-                      <Plus className="h-3 w-3" aria-hidden="true" />
-                      <span>{pendingAddSymbols[selected.symbol] ? '加入中…' : '加入观察池'}</span>
-                    </button>
-                  )}
                 </div>
               </div>
 
@@ -967,46 +695,43 @@ export function ValuationPage() {
                 sectorContext={selected.sector_context}
               />
 
-              {selectedDossierView && (
-                <TargetRangeTrackCard
-                  key={`${selected.symbol}-${selectedDossierView.dossier.version}`}
-                  view={selectedDossierView}
-                  row={selected}
-                  onArchive={() => void handleArchiveSelected(selected.symbol)}
-                  isArchiving={archiveDossier.isPending}
-                />
-              )}
+              {/* Zero-Manual Always-On Objective Fact Stack (never hidden when a dossier exists) */}
+              <PriceBandsCard row={selected} dossierView={selectedDossierView} />
 
-              <PriceBandsCard
-                row={selected}
-                dossierView={selectedDossierView}
-                onPrefillCalc={(prefill) => {
-                  setCalcPrefillState((prev) => ({
-                    symbol: selected.symbol,
-                    prefill,
-                    seq: (prev?.seq ?? 0) + 1,
-                  }))
-                  patchParams({ drawer: 'calc', tab: null }, { replace: true })
-                }}
-              />
+              <ObjectiveFactCheckupCard row={selected} />
 
-              {!selectedDossierView &&
-                !dossiersList.isPending &&
-                !(selectedDossierQuery.isPending && Boolean(selectedSummary)) &&
-                !selectedDossierQuery.error && (
-                  <ObjectiveFactCheckupCard
-                    row={selected}
-                    onSwitchModel={(m) => handleModelOverride(selected.symbol, m, selected.suggested_model)}
-                  />
+              <MultipleHistoryChart symbol={selected.symbol} activeModel={selected.active_model} />
+
+              {/* Read-Only Agent Dossier Section */}
+              <div aria-label="Agent 档案" className="flex flex-col gap-3">
+                {selectedDossierView && (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-xs font-semibold uppercase tracking-wide text-foreground">Agent 档案</h2>
+                        <span className="rounded border border-neutral-200 bg-background px-1.5 py-0 text-[10px] text-muted-foreground">
+                          只读视图 · 外部研究工作区发布
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-muted-foreground tabular-nums">
+                        v{selectedDossierView.dossier.version} · 来源 {selectedDossierView.dossier.source_label}
+                      </span>
+                    </div>
+                    <TargetRangeTrackCard
+                      key={`${selected.symbol}-${selectedDossierView.dossier.version}`}
+                      view={selectedDossierView}
+                      row={selected}
+                    />
+                  </>
                 )}
-
-              <DossierPanel
-                symbol={selected.symbol}
-                view={selectedDossierView}
-                isLoading={selectedDossierQuery.isPending && Boolean(selectedSummary)}
-                error={selectedDossierQuery.error}
-                onOpenDrawer={(tab) => patchParams({ drawer: tab, tab: null }, { replace: true })}
-              />
+                <DossierPanel
+                  symbol={selected.symbol}
+                  view={selectedDossierView}
+                  isLoading={selectedDossierQuery.isPending && Boolean(selectedSummary)}
+                  error={selectedDossierQuery.error}
+                  onOpenDrawer={(tab) => patchParams({ drawer: tab, tab: null }, { replace: true })}
+                />
+              </div>
             </section>
 
             <ResearchDrawer
@@ -1014,17 +739,8 @@ export function ValuationPage() {
               row={selected}
               dossierView={selectedDossierView}
               dossierLoading={selectedDossierQuery.isPending && Boolean(selectedSummary)}
-              calcPrefill={calcPrefillState?.symbol === selected.symbol ? calcPrefillState.prefill : null}
-              calcPrefillSeq={calcPrefillState?.symbol === selected.symbol ? calcPrefillState.seq : 0}
-              watchlistSymbols={watchlistSymbols}
-              pendingAddSymbols={pendingAddSymbols}
               onChangeTab={(tab) => patchParams({ drawer: tab, tab: null }, { replace: true })}
-              onClose={() => {
-                setCalcPrefillState(null)
-                patchParams({ drawer: null, tab: null }, { replace: true })
-              }}
-              onSwitchModel={(m) => handleModelOverride(selected.symbol, m, selected.suggested_model)}
-              onAddPeer={(sym) => void handleAddStock(sym)}
+              onClose={() => patchParams({ drawer: null, tab: null }, { replace: true })}
               onInspectPeer={(sym) => selectSymbol(sym, { drawer: 'facts', adHocSymbol: watchlistSymbols.has(sym) ? null : sym })}
             />
           </div>
