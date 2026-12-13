@@ -343,54 +343,75 @@ def run_ledger_verify(
                 write_token=runtime.resolve_write_token(),
             )
         )
-        ev_resp = client.get_json("/api/events/trials", params={"limit": 1})
-        st_resp = client.get_json("/api/strategies/trials", params={"limit": 1})
-        status_resp = client.get_json("/api/status")
+        ledger_resp: dict[str, Any] | None = None
+        try:
+            cand = client.get_json("/api/ledger/verify")
+            if isinstance(cand, dict) and "event_trials" in cand and "strategy_trials" in cand:
+                ledger_resp = cand
+            else:
+                ledger_resp = None
+        except Exception:
+            ledger_resp = None
 
-        ev_trials = ev_resp.get("trials") or []
-        st_trials = st_resp.get("trials") or []
-        ev_head = ev_trials[0] if ev_trials else None
-        st_head = st_trials[0] if st_trials else None
-        ev_ok = bool(ev_resp.get("chain_valid", False))
-        st_ok = bool(st_resp.get("chain_valid", False))
-        ev_errors = list(ev_resp.get("chain_errors") or [])
-        st_errors = list(st_resp.get("chain_errors") or [])
+        if ledger_resp is not None:
+            event_section = dict(ledger_resp["event_trials"])
+            strategy_section = dict(ledger_resp["strategy_trials"])
+            div_section = dict(ledger_resp["dividends"])
+            warnings.extend(list(ledger_resp.get("warnings") or []))
+            as_of = ledger_resp.get("as_of")
+            generation = int(ledger_resp["generation"])
+            raw_uv = ledger_resp.get("db_user_version")
+            schema_user_version = int(raw_uv) if raw_uv is not None else None
+            transport = "api"
+        else:
+            ev_resp = client.get_json("/api/events/trials", params={"limit": 1})
+            st_resp = client.get_json("/api/strategies/trials", params={"limit": 1})
+            status_resp = client.get_json("/api/status")
 
-        event_section: dict[str, Any] = {
-            "valid": ev_ok,
-            "status": "ok" if ev_ok else "corrupt",
-            "count": None,
-            "head_id": int(ev_head["id"]) if isinstance(ev_head, dict) else None,
-            "head_hash": str(ev_head["row_hash"]) if isinstance(ev_head, dict) else None,
-            "errors": ev_errors,
-        }
-        strategy_section: dict[str, Any] = {
-            "valid": st_ok,
-            "status": "ok" if st_ok else "corrupt",
-            "count": None,
-            "head_id": int(st_head["id"]) if isinstance(st_head, dict) else None,
-            "head_hash": str(st_head["row_hash"]) if isinstance(st_head, dict) else None,
-            "errors": st_errors,
-        }
-        div_section: dict[str, Any] = {
-            "checked": False,
-            "sanity_ok": True,
-            "coverage_symbols": None,
-            "dividend_rows": None,
-            "invalid_coverage_rows": None,
-            "orphan_dividend_rows": None,
-            "non_positive_rows": None,
-            "unmatched_ex_date_rows": None,
-            "errors": [],
-        }
-        warnings.append(
-            "经由 HTTP API 仅校验 event_trials 与 strategy_trials 哈希链；"
-            "分红覆盖完整性审计请使用 --db 直接只读执行"
-        )
-        as_of = status_resp.get("as_of")
-        generation = int(status_resp["generation"])
-        schema_user_version: int | None = None
-        transport = "api"
+            ev_trials = ev_resp.get("trials") or []
+            st_trials = st_resp.get("trials") or []
+            ev_head = ev_trials[0] if ev_trials else None
+            st_head = st_trials[0] if st_trials else None
+            ev_ok = bool(ev_resp.get("chain_valid", False))
+            st_ok = bool(st_resp.get("chain_valid", False))
+            ev_errors = list(ev_resp.get("chain_errors") or [])
+            st_errors = list(st_resp.get("chain_errors") or [])
+
+            event_section = {
+                "valid": ev_ok,
+                "status": "ok" if ev_ok else "corrupt",
+                "count": None,
+                "head_id": int(ev_head["id"]) if isinstance(ev_head, dict) else None,
+                "head_hash": str(ev_head["row_hash"]) if isinstance(ev_head, dict) else None,
+                "errors": ev_errors,
+            }
+            strategy_section = {
+                "valid": st_ok,
+                "status": "ok" if st_ok else "corrupt",
+                "count": None,
+                "head_id": int(st_head["id"]) if isinstance(st_head, dict) else None,
+                "head_hash": str(st_head["row_hash"]) if isinstance(st_head, dict) else None,
+                "errors": st_errors,
+            }
+            div_section = {
+                "checked": False,
+                "sanity_ok": True,
+                "coverage_symbols": None,
+                "dividend_rows": None,
+                "invalid_coverage_rows": None,
+                "orphan_dividend_rows": None,
+                "non_positive_rows": None,
+                "unmatched_ex_date_rows": None,
+                "errors": [],
+            }
+            warnings.append(
+                "经由 HTTP API 仅校验 event_trials 与 strategy_trials 哈希链；"
+                "分红覆盖完整性审计请使用 --db 直接只读执行"
+            )
+            as_of = status_resp.get("as_of")
+            generation = int(status_resp["generation"])
+            schema_user_version = None
+            transport = "api"
     else:
         if conn is None:
             raise data_or_sla_error(
