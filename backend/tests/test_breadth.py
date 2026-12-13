@@ -298,11 +298,12 @@ def test_breadth_api_and_cli_json_md_empty_and_populated_with_readonly_invarianc
     assert "SOXX ÷ SPY" in out_md
     assert "幸存者偏差" in out_md
 
-    # Invalid CLI --as-of returns exit 1 cleanly.
+    # Invalid CLI --as-of returns semantic validation exit 10 cleanly.
     assert (
         cli_main(["snapshot", "breadth", "--as-of", "2026/11/05", "--db", str(db_file)], now=NOW)
-        == 1
+        == 10
     )
+    assert json.loads(capsys.readouterr().err)["schema_version"] == "tb.error/1"
     assert hashlib.sha256(db_file.read_bytes()).hexdigest() == before_sha
 
 
@@ -362,13 +363,15 @@ def test_holdings_cli_exports_public_etf_weights_readonly_and_rejects_unknown(tm
     assert "包含个人持仓权重：否" in md_out
     assert "ETF_BROAD" in md_out and "ETF_FULL" in md_out
 
-    # 3. Unknown ETF fails cleanly with exit code 1
+    # 3. Unknown ETF fails cleanly with semantic not-found exit code 11
     rc_bad = cli_main(
         ["snapshot", "holdings", "--etf", "UNKNOWN_ETF", "--db", str(db_file)],
         now=NOW,
     )
-    assert rc_bad == 1
-    assert "UNKNOWN_ETF" in capsys.readouterr().err
+    assert rc_bad == 11
+    err_bad = json.loads(capsys.readouterr().err)
+    assert err_bad["schema_version"] == "tb.error/1"
+    assert "UNKNOWN_ETF" in err_bad["error"]["message"]
 
     assert hashlib.sha256(db_file.read_bytes()).hexdigest() == before_sha
 

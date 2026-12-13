@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.cli.envelope import markdown_header, markdown_warnings, num, table, text
+from app.cli.transport import read_spec_text
 from app.data import legacy as legacy_data
 from app.domain import events as ev
 from app.screens import events as event_screen
@@ -52,12 +53,6 @@ def add_backtest_arguments(sub: argparse.ArgumentParser) -> None:
 
 def add_legacy_check_arguments(sub: argparse.ArgumentParser) -> None:
     sub.add_argument(
-        "--format",
-        choices=("json", "md"),
-        default="json",
-        help="输出格式（默认 json）",
-    )
-    sub.add_argument(
         "--dir",
         type=Path,
         default=None,
@@ -88,14 +83,11 @@ def _validate_iso_date(raw: str | None) -> str | None:
         raise ValueError(f"--as-of 不是合法日期 YYYY-MM-DD：{raw}") from exc
 
 
-def _load_spec_bundle(path: Path) -> tuple[ev.EventSpec, dict[str, ev.EventSpec]]:
-    if not path.is_file():
-        raise ValueError(f"事件规格文件不存在：{path}")
-    else:
-        pass
+def _load_spec_bundle(path: Path | str) -> tuple[ev.EventSpec, dict[str, ev.EventSpec]]:
+    raw_text = read_spec_text(path, label="事件规格文件")
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
         raise ValueError(f"无法解析事件规格 JSON（{path}）：{exc}") from exc
 
     if not isinstance(raw, dict):

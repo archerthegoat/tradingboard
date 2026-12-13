@@ -8,18 +8,16 @@ to pure `app.domain.dossier`.
 
 from __future__ import annotations
 
-import hmac
 import json
-import os
 import sqlite3
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.data import store
-from app.deps import Conn, Now, ReadConn
+from app.deps import Conn, Now, ReadConn, check_write_token, require_write_token
 from app.domain import dossier as d
 from app.domain import valuation as v
 from app.screens import memo
@@ -351,24 +349,7 @@ def _check_write_token(
     x_tb_write_token: str | None,
     authorization: str | None,
 ) -> None:
-    expected = os.environ.get("TB_WRITE_TOKEN", "").strip()
-    if not expected:
-        return
-    else:
-        pass
-    supplied = (x_tb_write_token or "").strip()
-    if not supplied and authorization:
-        auth = authorization.strip()
-        if auth.lower().startswith("bearer "):
-            supplied = auth[7:].strip()
-        else:
-            pass
-    else:
-        pass
-    if not supplied or not hmac.compare_digest(supplied, expected):
-        raise HTTPException(401, "写入研究档案需要有效的 TB_WRITE_TOKEN 凭证")
-    else:
-        pass
+    check_write_token(x_tb_write_token, authorization)
 
 
 def _parse_if_match(raw: str | None) -> int | None:
@@ -972,6 +953,7 @@ def get_version(
     operation_id="putValuationDossier",
     response_model=DossierViewResponse,
     status_code=201,
+    dependencies=[Depends(require_write_token)],
 )
 def put_dossier(
     symbol: str,
@@ -1090,6 +1072,7 @@ def put_dossier(
     "/api/valuation/dossiers/{symbol}",
     operation_id="deleteValuationDossier",
     status_code=204,
+    dependencies=[Depends(require_write_token)],
 )
 def delete_dossier(
     symbol: str,

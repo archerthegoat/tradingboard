@@ -60,19 +60,26 @@ DIGESTED_PATH_OPTIONS: frozenset[str] = frozenset(
 )
 KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
     {
+        "--actor",
+        "--actor-id",
+        "--api",
         "--as-of",
         "--base",
         "--blackout-days",
+        "--compact",
         "--db",
         "--delta-lookback",
         "--dir",
+        "--dry-run",
         "--etf",
         "--exclude-sectors",
         "--exclude-subindustries",
         "--file",
         "--format",
+        "--group",
         "--help",
         "--include-archived",
+        "--json",
         "--legacy-panel",
         "--legacy-workstation",
         "--list",
@@ -115,6 +122,7 @@ KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
         "--w63",
         "--with-valuation-brief",
         "--workstation",
+        "--write-token-env",
     }
 )
 PROXY_ENV_KEYS: tuple[str, ...] = (
@@ -133,6 +141,9 @@ SCRUBBED_ENV_KEYS: tuple[str, ...] = (
     "FRED_API_KEY",
     "SEC_USER_AGENT",
     "TB_WRITE_TOKEN",
+    "TB_ACTOR",
+    "TB_ACTOR_ID",
+    "TRADINGBOARD_API_URL",
     "TB_ENABLE_YAHOO_ESTIMATES",
     "LONGBRIDGE",
 )
@@ -294,9 +305,49 @@ def _assert_isolated_base_url(raw_url: str, *, expected_url: str | None = None) 
     return text
 
 
-def _extract_base_args(tb_args: list[str], *, expected_url: str) -> bool:
-    """Validate every `--base <url>` / `--base=<url>` against this run's isolated server URL."""
+GLOBAL_FLAG_NO_VALUE: frozenset[str] = frozenset(
+    {"--json", "--compact", "--dry-run", "--help"}
+)
+GLOBAL_FLAG_WITH_VALUE: frozenset[str] = frozenset(
+    {"--format", "--db", "--api", "--write-token-env", "--actor", "--actor-id"}
+)
+
+
+def _extract_cli_subcommand(tb_args: list[str]) -> tuple[str | None, str | None]:
+    """Extract `(command, subcommand)` skipping any leading global flags and their values."""
+    positionals: list[str] = []
+    i = 0
+    while i < len(tb_args) and len(positionals) < 2:
+        tok = tb_args[i]
+        if tok == "--":
+            raise ValueError("embedded '--' separator is not allowed in tb arguments")
+        else:
+            pass
+        if tok.startswith("--"):
+            opt, has_eq, _ = tok.partition("=")
+            if has_eq or opt in GLOBAL_FLAG_NO_VALUE:
+                i += 1
+            elif opt in GLOBAL_FLAG_WITH_VALUE:
+                i += 2
+            else:
+                i += 1
+        elif tok.startswith("-") and tok != "-":
+            i += 1
+        else:
+            positionals.append(tok)
+            i += 1
+    first = positionals[0] if len(positionals) >= 1 else None
+    second = positionals[1] if len(positionals) >= 2 else None
+    return first, second
+
+
+def _extract_url_args(tb_args: list[str], *, expected_url: str) -> tuple[bool, bool]:
+    """Validate every `--base` and `--api` option (plus abbreviations) against `expected_url`.
+
+    Returns `(has_base, has_api)`.
+    """
     has_base = False
+    has_api = False
     i = 0
     while i < len(tb_args):
         tok = tb_args[i]
@@ -305,14 +356,17 @@ def _extract_base_args(tb_args: list[str], *, expected_url: str) -> bool:
         else:
             pass
         opt, has_eq, inline_val = tok.partition("=")
-        if opt == "--base":
-            has_base = True
+        if opt in ("--base", "--api"):
+            if opt == "--base":
+                has_base = True
+            else:
+                has_api = True
             if has_eq:
                 raw_val = inline_val
                 step = 1
             else:
                 if i + 1 >= len(tb_args):
-                    raise ValueError("--base requires a URL argument")
+                    raise ValueError(f"{opt} requires a URL argument")
                 else:
                     pass
                 raw_val = tb_args[i + 1]
@@ -323,14 +377,59 @@ def _extract_base_args(tb_args: list[str], *, expected_url: str) -> bool:
             opt.startswith("--")
             and len(opt) >= 3
             and opt not in KNOWN_FULL_FLAGS
-            and "--base".startswith(opt)
+            and ("--base".startswith(opt) or "--api".startswith(opt))
         ):
+            matched_flag = "--base" if "--base".startswith(opt) else "--api"
             raise ValueError(
-                f"abbreviated --base option {opt!r} is not allowed; pass explicit --base"
+                f"abbreviated {matched_flag} option {opt!r} is not allowed; "
+                f"pass explicit {matched_flag}"
             )
         else:
             i += 1
+    return has_base, has_api
+
+
+def _extract_base_args(tb_args: list[str], *, expected_url: str) -> bool:
+    """Validate every `--base` / `--api` option against `expected_url` and return `has_base`."""
+    has_base, _ = _extract_url_args(tb_args, expected_url=expected_url)
     return has_base
+
+
+def _prepare_cli_args(
+    raw_tb_args: list[str],
+    *,
+    db_path: Path,
+    isolated_url: str,
+) -> tuple[list[str], list[Path]]:
+    """Validate isolation guards unconditionally and inject isolated `--base` / `--db` as needed."""
+    tb_args = list(raw_tb_args)
+    if tb_args and tb_args[0] == "--":
+        tb_args = tb_args[1:]
+    else:
+        pass
+    validated_url = _assert_isolated_base_url(isolated_url)
+    override_dbs, has_db_flag = _extract_db_args(tb_args)
+    has_base, has_api = _extract_url_args(tb_args, expected_url=validated_url)
+    cmd_first, cmd_second = _extract_cli_subcommand(tb_args)
+    is_legacy_check = cmd_first == "legacy" and cmd_second == "check"
+    is_warm = cmd_first == "warm"
+    is_schema = cmd_first == "schema"
+    if is_warm and not has_base:
+        tb_args = [*tb_args, "--base", validated_url]
+    else:
+        pass
+    uses_isolated_db = (
+        not has_db_flag
+        and not has_api
+        and not is_legacy_check
+        and not is_warm
+        and not is_schema
+    )
+    if uses_isolated_db:
+        tb_args = [*tb_args, "--db", str(db_path)]
+    else:
+        pass
+    return tb_args, override_dbs
 
 
 def _isolated_env(db_path: Path) -> dict[str, str]:
@@ -1252,30 +1351,12 @@ def cmd_http(args: argparse.Namespace) -> int:
 
 def cmd_cli(args: argparse.Namespace) -> int:
     state = _load_state(args.run_id)
-    tb_args = list(args.tb_args)
-    if tb_args and tb_args[0] == "--":
-        tb_args = tb_args[1:]
-    else:
-        pass
     db_path = _assert_isolated_db_path(state["db_path"])
-    override_dbs, has_db_flag = _extract_db_args(tb_args)
-    is_legacy_check = len(tb_args) >= 2 and tb_args[0] == "legacy" and tb_args[1] == "check"
-    is_warm = len(tb_args) >= 1 and tb_args[0] == "warm"
-    is_schema = len(tb_args) >= 1 and tb_args[0] == "schema"
-    if is_warm:
-        isolated_url = _assert_isolated_base_url(str(state["url"]))
-        has_base = _extract_base_args(tb_args, expected_url=isolated_url)
-        if not has_base:
-            tb_args = [*tb_args, "--base", isolated_url]
-        else:
-            pass
-    else:
-        pass
-    uses_isolated_db = not has_db_flag and not is_legacy_check and not is_warm and not is_schema
-    if uses_isolated_db:
-        tb_args = [*tb_args, "--db", str(db_path)]
-    else:
-        pass
+    tb_args, override_dbs = _prepare_cli_args(
+        list(args.tb_args),
+        db_path=db_path,
+        isolated_url=str(state["url"]),
+    )
 
     before_file_sha = _sha256(db_path) if db_path.is_file() else None
     before_sha = _db_state_digest(db_path) if db_path.is_file() else None

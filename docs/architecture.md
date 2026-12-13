@@ -6,10 +6,10 @@
 
 | 层 | 选择 |
 | --- | --- |
-| 后端 | Python 3.12（uv 管理）、FastAPI、Pydantic v2、标准库 `sqlite3`、httpx；计算用纯 Python，不用 pandas、numpy |
-| LLM | DeepSeek API（OpenAI 兼容），`openai` SDK；默认 `deepseek-flash`，详见 [analysis](modules/analysis.md) |
-| 外部数据 | FMP（日线、ETF 持仓）、FRED 公开 CSV、长桥命令行 `longbridge`（OAuth 登录由它自己保存），详见 [data](modules/data.md) |
-| 定时任务 | macOS launchd：每日数据更新（含 ETF 持仓与长桥资金分布） |
+| 后端 | Python 3.12（uv 管理）、FastAPI、Pydantic v2、标准库 `sqlite3`、httpx、PyPI `numpy>=2.2` + `scipy>=1.15`（v4 数值量化、协方差/PCA、因果 GARCH 与蒙特卡洛引擎；后续有充分依据的表格/横截面/研究模块允许引入 `pandas` 或可选研究框架如 `qlib`；既有 v3.3 账本耦合纯 Python 模块冻结保哈希连续；systemd 与 CI 固定单线程 BLAS 保障确定性与内存边界） |
+| AI / Agent 分层 | 后端永不无人值守调用 LLM（1.0 DeepSeek 模块已退役）；所有研究与判断由外部独立 Agent 工作区经由 AI-Native `tb` CLI / HTTP JSON API 控制面驱动 |
+| 外部数据 | 零付费 FMP 公开管道：Massive、Yahoo v8（含 `events=div,split` 分红事实）、FRED、CBOE、CFTC、SEC EDGAR、长桥命令行 `longbridge`（OAuth 登录由其本机保存），详见 [data](modules/data.md) |
+| 定时任务 | 生产为 Linux `systemd` 定时器（`2 vCPU / 8 GB RAM` 轻量云主机），本机兼容 macOS `launchd` |
 | 前端 | Vite、React 19、TypeScript 5.9（openapi-typescript 依赖 TypeScript 5 的编译器 API，暂不升级到 7）、TanStack Query、React Router、Tailwind CSS、shadcn/ui |
 | 图表 | lightweight-charts v5（K 线、比值图、截图）；RRG 用自写 SVG 组件 |
 | 契约 | FastAPI 导出 `openapi.json` → `openapi-typescript` 生成前端类型 → `openapi-fetch` 调用 |
@@ -21,12 +21,11 @@
 ```
 backend/
   app/
-    domain/      纯计算，不做 I/O：周线聚合、均线、转折点、风险状态、板块指标、RRG、分析核对与状态跟踪、规则与回测
-    data/        外部来源（fmp.py 等）与全部 SQL（store.py）
-    analysis/    组装 LLM 输入、提示词、调用与解析
-    screens/     每个页面一个读接口，返回模型与路由写在同一个文件里
-    actions/     写操作：名单、更新数据、生成与保存分析、对冲规则
-    cli/         标准只读 CLI `tb`（亦可 `python -m app.cli`）：复用 screens 读逻辑，输出 JSON / Markdown 标准信封，见 modules/cli.md
+    domain/      纯计算，严格零 I/O、零 adjclose、零全局 RNG、BARE_IF_LIMIT=0：v3.3 冻结纯 stdlib 账本模块 + v4 numpy/scipy 数值量化（quant_math）、波动周期稳定性（regime_stability）与蒙特卡洛（monte_carlo）模块
+    data/        外部公开数据源适配器与全部 SQL（store.py）
+    screens/     读视图与事件/策略/档案/模拟接口，返回模型与路由同文件维护
+    actions/     受控写操作（观察池、数据刷新等，开启 TB_WRITE_TOKEN 时统一鉴权）
+    cli/         AI-Native 控制面 CLI `tb`（亦可 `python -m app.cli`）：支持 `--db`/`--api` 双通道、结构化 JSON/错误信封与语义退出码，见 modules/cli.md
     db.py        连接、schema.sql、迁移
     deps.py      请求依赖：数据库连接、FMP 客户端、当前时间（测试中替换）
     universe.py  代码中固定的名单分区
@@ -36,14 +35,15 @@ backend/
     fixtures/    K 线样本、算法标准答案
 frontend/
   src/
-    api/         schema.d.ts（生成）、client.ts、queries.ts（全部查询与写操作）
-    pages/       每个页面一个目录，对应一个 screens 接口
-    components/  图表等可复用组件；ui/ 为 shadcn 组件
-ops/launchd/     定时任务配置
+    api/         schema.d.ts（生成）、client.ts、queries.ts（纯只读查询，v4 强制 0 useMutation）
+    pages/       4 大纯只读核心工作台（市场 / 估值事实 / 实战雷达 / 量化验证）
+    components/  图表等可复用纯只读组件
+ops/systemd/     Linux 生产 systemd 服务与定时器模板（含单线程 BLAS 环境变量）
+ops/launchd/     macOS 本地定时任务配置
 openapi.json     由后端导出，提交入库，用于漂移检查
 ```
 
-依赖方向：`cli/screens/actions → analysis → data → domain`（`cli` 只调用 `screens` 的读函数）。`domain` 不依赖任何其他层。
+依赖方向：`cli/screens/actions → data → domain`（`domain` 严格零 I/O 且不依赖任何其他层；v3.3 账本耦合模块保持纯 stdlib，v4 数值模块授权依赖 `numpy` / `scipy` 及获批研究库并禁止全局 RNG）。
 
 ## 运行方式
 
@@ -59,7 +59,7 @@ openapi.json     由后端导出，提交入库，用于漂移检查
 
 1. 后端每个路由声明 Pydantic 返回模型和 `operation_id`。
 2. `make api`：导出 `openapi.json`，再用 openapi-typescript 生成 `frontend/src/api/schema.d.ts`。
-3. 前端只通过 `api/queries.ts` 调用接口，类型全部来自生成文件。写操作成功后统一让名单和图表查询失效，由 TanStack Query 重新读取，前端不手动修改缓存。
+3. 前端为 100% 纯只读可视化驾驶舱（`0 useMutation`），只通过 `api/queries.ts` 读取接口，类型全部来自生成文件；所有写操作统一由外部 Agent 或终端经 `tb` CLI / HTTP API 执行。
 4. `make check` 重新生成一份契约，与工作区中的文件比对，不一致即失败。
 
 ## 接口约定
@@ -77,11 +77,12 @@ openapi.json     由后端导出，提交入库，用于漂移检查
 
 ## 运行与可迁移性
 
-v0.1 在本机运行。云端部署暂时搁置，调研和方案见 [部署](deployment.md)。为了以后能迁移，现在就遵守：
+现行生产方案为常开轻量 Linux 云主机（Ubuntu 24.04 LTS、`2 vCPU / 8 GB RAM`，详见 [部署](deployment.md)），仅监听回环 `127.0.0.1:4200`；早期 Cloudflare Python Workers 调研所遗留的“零 `numpy`/`pandas`”约束已在 v4.0 正式退役，以下良好工程隔离约束继续保留：
 
-- 数据库访问只在 `data/store.py` 里，SQL 只用 D1 也支持的 SQLite 写法。
-- 定时任务写成普通函数，由命令或 launchd 调用。
-- 处理请求时不读写本机文件，数据库除外；密钥只从环境变量读取。
+- 数据库访问集中在 `data/store.py`，保持单文件 SQLite 简洁可迁移。
+- 定时任务写成普通函数，由命令、Linux `systemd` 或 macOS `launchd` 调用。
+- 处理 HTTP 请求时不读写额外本机文件（SQLite 数据库除外）；密钥与 `TB_WRITE_TOKEN` 只从环境变量读取。
+- `ops/systemd/tradingboard-server.service.tmpl` 与 CI 统一注入 `OPENBLAS_NUM_THREADS=1`、`OMP_NUM_THREADS=1`、`MKL_NUM_THREADS=1`，保障 BLAS 归约确定性与低内存占用。
 
 ## 算法版本
 
