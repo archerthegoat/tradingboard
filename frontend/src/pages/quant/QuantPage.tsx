@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowRight,
   CheckCircle2,
+  Clock,
   FlaskConical,
   Lock,
   Search,
@@ -456,7 +457,9 @@ export function QuantPage() {
                           : 'bg-red-100 text-red-900',
                     )}
                   >
-                    {evChainValid ? (
+                    {trialsQuery.isPending ? (
+                      <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    ) : evChainValid ? (
                       <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
                     ) : (
                       <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -474,7 +477,9 @@ export function QuantPage() {
                           : 'bg-red-100 text-red-900',
                     )}
                   >
-                    {stChainValid ? (
+                    {stratTrialsQuery.isPending ? (
+                      <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    ) : stChainValid ? (
                       <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
                     ) : (
                       <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -1199,7 +1204,7 @@ export function QuantPage() {
           </div>
         )}
 
-        {/* Tab 2: Strategy Verification (lazy-mounted so /api/strategies only fetches on demand) */}
+        {/* Tab 2: Strategy Verification (panel mounted on demand; list & trial counts shared with header) */}
         {activeQuantTab === 'strategies' && (
           <StrategiesWorkbenchPanel urlTabParam={{ key: 'tab', value: 'strategies' }} />
         )}

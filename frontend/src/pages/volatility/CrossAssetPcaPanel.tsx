@@ -689,7 +689,10 @@ function LedoitWolfHeatmapCard({
 
       {hasMatrix ? (
         <div className="overflow-x-auto">
-          <table className="w-full table-fixed border-separate border-spacing-[2px] text-center font-mono text-[10px] tabular-nums">
+          <table
+            style={{ minWidth: `${48 + symbols.length * 38}px` }}
+            className="w-full table-fixed border-separate border-spacing-[2px] text-center font-mono text-[10px] tabular-nums"
+          >
             <thead>
               <tr>
                 <th className="w-11 px-0.5 py-0.5 text-left font-normal text-muted-foreground" />

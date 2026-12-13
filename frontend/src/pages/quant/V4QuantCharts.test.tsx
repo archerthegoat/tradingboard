@@ -492,8 +492,9 @@ describe('CrossAssetPcaPanel', () => {
     expect(screen.getByTestId('pca-scree-tooltip')).toHaveTextContent('PC2：单项 24.8% · 累计 79.0%')
     expect(screen.getByTestId('pca-scree-tooltip')).toHaveTextContent('TLT +0.74')
 
-    // Ledoit-Wolf heatmap hover/click shows pair & exact rho
+    // Ledoit-Wolf heatmap hover/click shows pair & exact rho, with deterministic table minWidth guard
     const corrRegion = within(panel).getByRole('region', { name: 'Ledoit-Wolf 收缩相关系数矩阵' })
+    expect(within(corrRegion).getByRole('table')).toHaveStyle({ minWidth: '200px' })
     const spyTltBtn = within(corrRegion).getByRole('button', { name: /SPY 与 TLT 相关系数/ })
     await user.click(spyTltBtn)
     expect(screen.getByTestId('lw-corr-tooltip')).toHaveTextContent('SPY × TLT：ρ = -0.342')

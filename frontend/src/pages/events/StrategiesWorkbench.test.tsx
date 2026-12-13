@@ -1361,7 +1361,11 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
       ...makeStrategy1().definition,
       schema_version: 'strategy/2',
       name: '已回测未通过策略',
-      rebalance: { frequency: 'monthly', day: 'last' },
+      execution: {
+        ...(makeStrategy1().definition.execution as Record<string, unknown>),
+        rebalance_cadence: 'weekly',
+        rebalance_band: 0.05,
+      },
     },
   })
   const passDevStrat = makeStrategy1({
@@ -1454,7 +1458,7 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
   const specCard = await screen.findByRole('region', { name: '策略规格定义卡' })
   expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('已回测未通过策略')
   expect(specCard).toHaveTextContent('strategy/2')
-  expect(specCard).toHaveTextContent('调仓 monthly last')
+  expect(specCard).toHaveTextContent('调仓 weekly ±5%')
 
   // /radar renders crisp 1-line empty promoted strategies card with link to /quant?tab=strategies
   const user = userEvent.setup()

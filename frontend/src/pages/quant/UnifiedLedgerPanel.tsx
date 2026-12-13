@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Archive, ArrowRight, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { Archive, ArrowRight, Clock, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   type EventRecordModel,
@@ -163,7 +163,9 @@ export function UnifiedLedgerPanel({
                       : 'bg-red-100 text-red-950',
               )}
             >
-              {evTrialsQuery.data?.chain_valid ? (
+              {evTrialsQuery.isPending ? (
+                <Clock className="h-3 w-3" aria-hidden="true" />
+              ) : evTrialsQuery.data?.chain_valid ? (
                 <ShieldCheck className="h-3 w-3" aria-hidden="true" />
               ) : (
                 <ShieldAlert className="h-3 w-3" aria-hidden="true" />
@@ -206,7 +208,9 @@ export function UnifiedLedgerPanel({
                       : 'bg-red-100 text-red-950',
               )}
             >
-              {stTrialsQuery.data?.chain_valid ? (
+              {stTrialsQuery.isPending ? (
+                <Clock className="h-3 w-3" aria-hidden="true" />
+              ) : stTrialsQuery.data?.chain_valid ? (
                 <ShieldCheck className="h-3 w-3" aria-hidden="true" />
               ) : (
                 <ShieldAlert className="h-3 w-3" aria-hidden="true" />

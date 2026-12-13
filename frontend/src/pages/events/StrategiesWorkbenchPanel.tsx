@@ -714,23 +714,23 @@ function StrategyPromotionLockStrip({
 
 function formatRebalanceSummary(def: Record<string, unknown>): string | null {
   const execObj = def.execution as Record<string, unknown> | undefined
-  const raw = def.rebalance ?? execObj?.rebalance
-  if (typeof raw === 'string' && raw.trim()) return raw.trim()
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    const r = raw as Record<string, unknown>
-    const parts = [
-      typeof r.frequency === 'string'
-        ? r.frequency
-        : typeof r.cadence === 'string'
-          ? r.cadence
-          : typeof r.mode === 'string'
-            ? r.mode
-            : null,
-      typeof r.day === 'string' || typeof r.day === 'number' ? String(r.day) : null,
-      typeof r.band_pct === 'number' ? `±${r.band_pct}%` : null,
-    ].filter((x): x is string => Boolean(x))
-    if (parts.length > 0) return parts.join(' ')
-  }
+  const cadence =
+    typeof execObj?.rebalance_cadence === 'string' && execObj.rebalance_cadence.trim()
+      ? execObj.rebalance_cadence.trim()
+      : null
+  const bandRaw = execObj?.rebalance_band
+  const band = typeof bandRaw === 'number' && Number.isFinite(bandRaw) && bandRaw > 0 ? bandRaw : null
+  const bandText =
+    band != null
+      ? (() => {
+          const pct = band * 100
+          const formatted = Math.abs(pct - Math.round(pct)) < 1e-6 ? String(Math.round(pct)) : String(Number(pct.toFixed(1)))
+          return `±${formatted}%`
+        })()
+      : null
+  if (cadence && bandText) return `${cadence} ${bandText}`
+  if (cadence) return cadence
+  if (bandText) return bandText
   return null
 }
 
