@@ -7,6 +7,11 @@ export type SimulationEngineId =
   | 'timing_jitter'
   | 'regime_stress'
   | 'garch_fhs'
+  | 'stationary_block_bootstrap'
+  | 'circular_block_bootstrap'
+  | 'timing_friction_jitter'
+  | 'regime_markov_stress'
+  | 'garch_fhs_stress'
 
 export interface PcaLoadingItem {
   component?: number

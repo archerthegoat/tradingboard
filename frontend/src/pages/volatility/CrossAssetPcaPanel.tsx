@@ -485,12 +485,22 @@ function LedoitWolfHeatmapCard({
   const matrix = ledoitWolf?.corr_matrix ?? []
   const hasMatrix = symbols.length >= 2 && matrix.length === symbols.length
 
+  const validHover =
+    hasMatrix &&
+    hoveredCell != null &&
+    hoveredCell.row >= 0 &&
+    hoveredCell.col >= 0 &&
+    hoveredCell.row < symbols.length &&
+    hoveredCell.col < symbols.length
+      ? hoveredCell
+      : null
+
   const activePair =
-    hasMatrix && hoveredCell
+    hasMatrix && validHover
       ? {
-          a: symbols[hoveredCell.row]!,
-          b: symbols[hoveredCell.col]!,
-          rho: matrix[hoveredCell.row]?.[hoveredCell.col],
+          a: symbols[validHover.row]!,
+          b: symbols[validHover.col]!,
+          rho: matrix[validHover.row]?.[validHover.col],
         }
       : hasMatrix
         ? {
@@ -571,7 +581,7 @@ function LedoitWolfHeatmapCard({
                     const rho = matrix[rIdx]?.[cIdx]
                     const isDiag = rIdx === cIdx
                     const cellStyle = corrCellStyle(rho, isDiag)
-                    const isFocused = hoveredCell?.row === rIdx && hoveredCell?.col === cIdx
+                    const isFocused = validHover?.row === rIdx && validHover?.col === cIdx
                     const displayVal = isDiag ? '1.00' : fmtFiniteFixed(rho, 2)
                     return (
                       <td key={`${rowSym}-${colSym}`} className="p-0">

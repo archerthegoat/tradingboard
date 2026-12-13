@@ -176,7 +176,19 @@ export const MC_ENGINE_META: Record<
     shortLabel: 'Block Bootstrap',
     description: '配对 Politis–Romano 平稳块自助抽样（保留收益自相关与跨资产同步性）',
   },
+  stationary_block_bootstrap: {
+    groupKey: 'block_bootstrap',
+    label: 'Block Bootstrap',
+    shortLabel: 'Block Bootstrap',
+    description: '配对 Politis–Romano 平稳块自助抽样（保留收益自相关与跨资产同步性）',
+  },
   cbb: {
+    groupKey: 'block_bootstrap',
+    label: 'Block Bootstrap (CBB)',
+    shortLabel: 'Block Bootstrap (CBB)',
+    description: '固定块长循环块自助抽样（Circular Block Bootstrap）',
+  },
+  circular_block_bootstrap: {
     groupKey: 'block_bootstrap',
     label: 'Block Bootstrap (CBB)',
     shortLabel: 'Block Bootstrap (CBB)',
@@ -188,13 +200,31 @@ export const MC_ENGINE_META: Record<
     shortLabel: 'Timing & Param Jitter',
     description: '因果非负执行延迟与摩擦冲击（检验调仓时点与费用脆弱性）',
   },
+  timing_friction_jitter: {
+    groupKey: 'timing_jitter',
+    label: 'Timing & Param Jitter',
+    shortLabel: 'Timing & Param Jitter',
+    description: '因果非负执行延迟与摩擦冲击（检验调仓时点与费用脆弱性）',
+  },
   regime_stress: {
     groupKey: 'regime_stress',
     label: 'Vol-Regime Stress',
     shortLabel: 'Vol-Regime Stress',
     description: '因果波动率分期马尔可夫块压力测试（含危机加权与高波突袭情境）',
   },
+  regime_markov_stress: {
+    groupKey: 'regime_stress',
+    label: 'Vol-Regime Stress',
+    shortLabel: 'Vol-Regime Stress',
+    description: '因果波动率分期马尔可夫块压力测试（含危机加权与高波突袭情境）',
+  },
   garch_fhs: {
+    groupKey: 'garch_fhs',
+    label: 'GARCH-FHS',
+    shortLabel: 'GARCH-FHS',
+    description: 'Dev 拟合 GARCH(1,1) 过滤历史模拟与厚尾压力测试',
+  },
+  garch_fhs_stress: {
     groupKey: 'garch_fhs',
     label: 'GARCH-FHS',
     shortLabel: 'GARCH-FHS',

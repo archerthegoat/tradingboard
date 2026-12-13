@@ -466,7 +466,7 @@ export function VolRegimeHeatmapCard({
                                 style={cellStyle}
                                 title={
                                   cell
-                                    ? `${formatAssetClassLabel(ac)} × ${VOL_REGIME_META[regKey].shortLabel}：样本 ${cell.n_sessions}日 · 超额 ${fmtFinitePp(cell.ann_active_pp, 2, true)} · 夏普 ${fmtFiniteFixed(cell.hac_sharpe, 2, true)} · ES95 ${fmtEs95Loss(cell.hist_es_95_pct, 2)}`
+                                    ? `${formatAssetClassLabel(ac)} × ${VOL_REGIME_META[regKey].shortLabel}${cell.low_sample ? '（低样本）' : ''}：样本 ${cell.n_sessions}日 · 超额 ${cell.low_sample ? 'N/A' : fmtFinitePp(cell.ann_active_pp, 2, true)} · 夏普 ${cell.low_sample ? 'N/A' : fmtFiniteFixed(cell.hac_sharpe, 2, true)} · ES95 ${cell.low_sample ? 'N/A' : fmtEs95Loss(cell.hist_es_95_pct, 2)}`
                                     : `${formatAssetClassLabel(ac)} × ${VOL_REGIME_META[regKey].shortLabel}：N/A`
                                 }
                                 className={cn(
@@ -499,7 +499,7 @@ export function VolRegimeHeatmapCard({
                 >
                   <span className="font-medium text-foreground">
                     {formatAssetClassLabel(hoveredCell.asset_class)} ×{' '}
-                    {VOL_REGIME_META[hoveredCell.regime].label}
+                    {VOL_REGIME_META[hoveredCell.regime]?.label ?? hoveredCell.regime}
                     {hoveredCell.low_sample && '（低样本）'}
                   </span>
                   <span>

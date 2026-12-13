@@ -327,7 +327,7 @@ export function MonteCarloPanel({
                   )}
                 >
                   {run.scenario_id}
-                  {run.engine === 'cbb' ? ' [CBB]' : ''} · #{run.id}
+                  {run.engine === 'cbb' || run.engine === 'circular_block_bootstrap' ? ' [CBB]' : ''} · #{run.id}
                 </button>
               )
             })}

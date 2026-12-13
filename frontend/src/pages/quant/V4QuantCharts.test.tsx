@@ -571,6 +571,54 @@ describe('CrossAssetPcaPanel', () => {
     expect(panel.textContent ?? '').not.toContain('-—')
     expect(panel).toHaveTextContent('暂无近期波动轨迹')
   })
+
+  test('guards stale hoveredCell bounds when switching to a smaller symbol matrix without rendering undefined', async () => {
+    const user = userEvent.setup()
+    const twoSymProfile: CrossAssetProfileResponse = {
+      ...sampleCrossAssetProfile,
+      window: 504,
+      symbols: ['SPY', 'TLT'],
+      ledoit_wolf: {
+        shrinkage_delta: 0.12,
+        cond_sample: 10.2,
+        cond_shrunk: 3.1,
+        symbols: ['SPY', 'TLT'],
+        corr_matrix: [
+          [1.0, -0.41],
+          [-0.41, 1.0],
+        ],
+      },
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/math/cross-asset-profile') {
+          const win = Number(url.searchParams.get('window') ?? '252')
+          return jsonResponse(win === 504 ? twoSymProfile : sampleCrossAssetProfile)
+        }
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    renderWithQuery(<CrossAssetPcaPanel />, (qc) => {
+      qc.setQueryData(crossAssetProfileQuery(252).queryKey, sampleCrossAssetProfile)
+      qc.setQueryData(crossAssetProfileQuery(504).queryKey, twoSymProfile)
+    })
+
+    const panel = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
+    const corrRegion = within(panel).getByRole('region', { name: 'Ledoit-Wolf 收缩相关系数矩阵' })
+    // Hover/click index (3, 3) GLD x GLD on 4-symbol matrix
+    await user.click(within(corrRegion).getByRole('button', { name: /GLD 与 GLD 相关系数/ }))
+    expect(screen.getByTestId('lw-corr-tooltip')).toHaveTextContent('GLD × GLD')
+
+    // Switch to cached 504d 2-symbol matrix -> hoveredCell (3,3) is out of bounds and must fall back cleanly
+    await user.click(within(panel).getByRole('button', { name: '504日' }))
+    const tooltip = screen.getByTestId('lw-corr-tooltip')
+    expect(tooltip.textContent ?? '').not.toContain('undefined')
+    expect(tooltip).toHaveTextContent('SPY × TLT：ρ = -0.410')
+  })
 })
 
 describe('VolRegimeHeatmapCard', () => {
@@ -613,6 +661,15 @@ describe('VolRegimeHeatmapCard', () => {
     const usEqCrisis = heatmapRegion.querySelector('[data-cell="us_equities:crisis"]')!
     expect(usEqCrisis).toHaveAttribute('data-na', 'true')
     expect(usEqCrisis).toHaveTextContent('N/A')
+    // Material #2 regression: native title tooltip must mask raw metrics on low_sample cells
+    const crisisTitle = usEqCrisis.getAttribute('title') ?? ''
+    expect(crisisTitle).toContain('（低样本）')
+    expect(crisisTitle).toContain('超额 N/A')
+    expect(crisisTitle).toContain('夏普 N/A')
+    expect(crisisTitle).toContain('ES95 N/A')
+    expect(crisisTitle).not.toContain('+8.50')
+    expect(crisisTitle).not.toContain('+1.20')
+    expect(crisisTitle).not.toContain('-5.40')
     const tsyNormal = heatmapRegion.querySelector('[data-cell="treasuries:normal_vol"]')!
     expect(tsyNormal).toHaveAttribute('data-na', 'true')
     expect(tsyNormal).toHaveTextContent('N/A')
@@ -883,6 +940,37 @@ describe('MonteCarloPanel', () => {
     expect(panel.textContent ?? '').not.toContain('Infinity')
     expect(panel.textContent ?? '').not.toContain('-—')
     expect(panel).toHaveTextContent('暂无足够净值分位扇形轨迹点')
+  })
+
+  test('routes full domain McEngineId names into their canonical engine groups', async () => {
+    const user = userEvent.setup()
+    const baseItem = sampleSimulations.items[0]!
+    const fullDomainPayload: SimulationsListResponse = {
+      schema_version: 'tb.simulations/1',
+      items: [
+        { ...baseItem, id: 101, engine: 'circular_block_bootstrap', scenario_id: 'cbb_full' },
+        { ...baseItem, id: 102, engine: 'timing_friction_jitter', scenario_id: 'jitter_full' },
+        { ...baseItem, id: 103, engine: 'regime_markov_stress', scenario_id: 'markov_full' },
+        { ...baseItem, id: 104, engine: 'garch_fhs_stress', scenario_id: 'garch_full' },
+      ],
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(fullDomainPayload)))
+    renderWithQuery(<MonteCarloPanel strategyId={11} strategyKey="full_ids" />)
+    const panel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
+    const engineGroup = within(panel).getByRole('group', { name: '蒙特卡洛引擎切换' })
+
+    expect(within(engineGroup).getByRole('button', { name: /Block Bootstrap/ })).toBeEnabled()
+    expect(within(engineGroup).getByRole('button', { name: /Timing & Param Jitter/ })).toBeEnabled()
+    expect(within(engineGroup).getByRole('button', { name: /Vol-Regime Stress/ })).toBeEnabled()
+    expect(within(engineGroup).getByRole('button', { name: /GARCH-FHS/ })).toBeEnabled()
+
+    await user.click(within(engineGroup).getByRole('button', { name: /Timing & Param Jitter/ }))
+    expect(panel).toHaveTextContent('jitter_full')
+    await user.click(within(engineGroup).getByRole('button', { name: /Vol-Regime Stress/ }))
+    expect(panel).toHaveTextContent('markov_full')
+    await user.click(within(engineGroup).getByRole('button', { name: /GARCH-FHS/ }))
+    expect(panel).toHaveTextContent('garch_full')
   })
 })
 
