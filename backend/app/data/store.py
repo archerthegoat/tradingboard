@@ -1324,14 +1324,26 @@ def insert_event_version(
     return saved
 
 
-def list_events(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """Return all event versions ordered by key and newest version first."""
-    return list(
-        conn.execute(
-            "SELECT id, key, version, status, definition, report, updated_at "
-            "FROM events ORDER BY key ASC, version DESC"
+def list_events(
+    conn: sqlite3.Connection,
+    *,
+    include_archived: bool = False,
+) -> list[sqlite3.Row]:
+    """Return event versions ordered by key and newest version (archived hidden by default)."""
+    if include_archived:
+        return list(
+            conn.execute(
+                "SELECT id, key, version, status, definition, report, updated_at "
+                "FROM events ORDER BY key ASC, version DESC"
+            )
         )
-    )
+    else:
+        return list(
+            conn.execute(
+                "SELECT id, key, version, status, definition, report, updated_at "
+                "FROM events WHERE status != 'archived' ORDER BY key ASC, version DESC"
+            )
+        )
 
 
 def get_event(conn: sqlite3.Connection, event_id: int) -> sqlite3.Row | None:
@@ -1390,6 +1402,33 @@ def set_event_status(
     conn.execute(
         "UPDATE events SET status = ?, updated_at = ? WHERE id = ?",
         (status, updated_at, event_id),
+    )
+    return get_event(conn, event_id)
+
+
+def archive_event(
+    conn: sqlite3.Connection,
+    *,
+    event_id: int,
+    updated_at: str,
+) -> sqlite3.Row | None:
+    """Soft-archive an event row without deleting it (requires non-published status)."""
+    existing = get_event(conn, event_id)
+    if existing is None:
+        return None
+    else:
+        pass
+    if str(existing["status"]) == "published":
+        raise ValueError("已挂出事件禁止直接归档，请先执行下线（unpublish）")
+    else:
+        pass
+    if str(existing["status"]) == "archived":
+        return existing
+    else:
+        pass
+    conn.execute(
+        "UPDATE events SET status = 'archived', updated_at = ? WHERE id = ?",
+        (updated_at, event_id),
     )
     return get_event(conn, event_id)
 
@@ -2981,6 +3020,7 @@ def list_strategies(
     *,
     key: str | None = None,
     status: str | None = None,
+    include_archived: bool = False,
     limit: int = 200,
 ) -> list[sqlite3.Row]:
     clauses: list[str] = []
@@ -2993,6 +3033,8 @@ def list_strategies(
     if status is not None:
         clauses.append("status = ?")
         params.append(status)
+    elif not include_archived:
+        clauses.append("status != 'archived'")
     else:
         pass
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
@@ -3004,6 +3046,33 @@ def list_strategies(
             params,
         )
     )
+
+
+def archive_strategy(
+    conn: sqlite3.Connection,
+    *,
+    strategy_id: int,
+    updated_at: str,
+) -> sqlite3.Row | None:
+    """Soft-archive a strategy row without deleting it (preserves `trg_strategies_no_delete`)."""
+    existing = get_strategy(conn, strategy_id)
+    if existing is None:
+        return None
+    else:
+        pass
+    if str(existing["status"]) == "promoted":
+        raise ValueError("已晋升策略禁止直接归档，请先执行下线（unpublish）")
+    else:
+        pass
+    if str(existing["status"]) == "archived":
+        return existing
+    else:
+        pass
+    conn.execute(
+        "UPDATE strategies SET status = 'archived', updated_at = ? WHERE id = ?",
+        (updated_at, strategy_id),
+    )
+    return get_strategy(conn, strategy_id)
 
 
 def update_strategy_status(
@@ -5529,3 +5598,159 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
         pass
 
     return len(errors) == 0, errors
+
+
+# ---------------------------------------------------------------------------
+# Persisted Monte Carlo Simulation Snapshots (`simulation_runs`, Migration #21)
+# ---------------------------------------------------------------------------
+
+
+def get_simulation_run(conn: sqlite3.Connection, run_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM simulation_runs WHERE id = ?",
+        (int(run_id),),
+    ).fetchone()
+
+
+def find_simulation_run_by_dedup(
+    conn: sqlite3.Connection,
+    *,
+    spec_hash: str,
+    data_fingerprint: str,
+    config_hash: str,
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM simulation_runs "
+        "WHERE spec_hash = ? AND data_fingerprint = ? AND config_hash = ?",
+        (spec_hash, data_fingerprint, config_hash),
+    ).fetchone()
+
+
+def save_simulation_run(
+    conn: sqlite3.Connection,
+    *,
+    created_at: str,
+    mc_version: str,
+    engine: str,
+    scenario_id: str,
+    strategy_id: int | None,
+    event_id: int | None,
+    spec_hash: str,
+    data_fingerprint: str,
+    config_hash: str,
+    mc_seed: str,
+    split: str,
+    n_paths: int,
+    horizon_sessions: int,
+    actor: str,
+    actor_id: str | None,
+    report_json: str,
+    force_new: bool = False,
+) -> tuple[sqlite3.Row, bool]:
+    """Persist a Monte Carlo simulation run with deterministic dedup unless `force_new=True`.
+
+    Returns `(row, replayed)` where `replayed=True` indicates an existing deduplicated snapshot
+    was returned without inserting a duplicate row. Caller owns commit / generation bump.
+    """
+    existing = find_simulation_run_by_dedup(
+        conn,
+        spec_hash=spec_hash,
+        data_fingerprint=data_fingerprint,
+        config_hash=config_hash,
+    )
+    if existing is not None and not force_new:
+        return existing, True
+    else:
+        pass
+
+    effective_config_hash = config_hash
+    if existing is not None and force_new:
+        attempt = 1
+        while True:
+            cand = hashlib.sha256(f"{config_hash}|force_new={attempt}".encode()).hexdigest()
+            if (
+                find_simulation_run_by_dedup(
+                    conn,
+                    spec_hash=spec_hash,
+                    data_fingerprint=data_fingerprint,
+                    config_hash=cand,
+                )
+                is None
+            ):
+                effective_config_hash = cand
+                break
+            else:
+                attempt += 1
+    else:
+        pass
+
+    cur = conn.execute(
+        "INSERT INTO simulation_runs ("
+        "created_at, mc_version, engine, scenario_id, strategy_id, event_id, "
+        "spec_hash, data_fingerprint, config_hash, mc_seed, split, n_paths, "
+        "horizon_sessions, actor, actor_id, report_json"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            created_at,
+            mc_version,
+            engine,
+            scenario_id,
+            strategy_id,
+            event_id,
+            spec_hash,
+            data_fingerprint,
+            effective_config_hash,
+            mc_seed,
+            split,
+            int(n_paths),
+            int(horizon_sessions),
+            actor,
+            actor_id,
+            report_json,
+        ),
+    )
+    saved = get_simulation_run(conn, int(cur.lastrowid or 0))
+    assert saved is not None
+    return saved, False
+
+
+def list_simulation_runs(
+    conn: sqlite3.Connection,
+    *,
+    strategy_id: int | None = None,
+    event_id: int | None = None,
+    spec_hash: str | None = None,
+    engine: str | None = None,
+    limit: int = 20,
+) -> list[sqlite3.Row]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if strategy_id is not None:
+        clauses.append("strategy_id = ?")
+        params.append(int(strategy_id))
+    else:
+        pass
+    if event_id is not None:
+        clauses.append("event_id = ?")
+        params.append(int(event_id))
+    else:
+        pass
+    if spec_hash is not None and spec_hash.strip():
+        clauses.append("spec_hash = ?")
+        params.append(spec_hash.strip())
+    else:
+        pass
+    if engine is not None and engine.strip():
+        clauses.append("engine = ?")
+        params.append(engine.strip())
+    else:
+        pass
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    safe_limit = max(1, min(int(limit), 500))
+    params.append(safe_limit)
+    return list(
+        conn.execute(
+            f"SELECT * FROM simulation_runs {where_sql} ORDER BY created_at DESC, id DESC LIMIT ?",
+            params,
+        )
+    )
