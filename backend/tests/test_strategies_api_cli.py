@@ -1620,3 +1620,268 @@ def test_signal_endpoint_uses_query_only_conn_and_http_explore_isolates_oos(tmp_
         assert t2["is_first_for_hash"] is False
     finally:
         app.dependency_overrides.clear()
+
+
+# ---------------------------------------------------------------------------
+# 8. US3M `daily_bars` Primary Loader, Anti-Lookahead Truncation & Precedence
+# ---------------------------------------------------------------------------
+
+
+def test_us3m_daily_bars_loader_parity_truncation_and_precedence(tmp_path: Path):
+    """Production DBs store `US3M` in `daily_bars` (not `series_points`).
+
+    Proves:
+    1) `daily_bars`-only `US3M` (zero `series_points` rows) executes `POST /api/strategies/trials`
+       (`mode="explore"`) and `GET /api/strategies/{id}/signal` cleanly with `cash_yield="US3M"`
+       and matches the equivalent `series_points`-only fixture on `spec_hash`, `data_fingerprint`,
+       and Stage A/B returns/reports;
+    2) `as_of` and `max_bar_date_exclusive` strictly truncate future `daily_bars` `US3M` rows;
+    3) When both `daily_bars` and `series_points` carry `US3M`, `daily_bars` takes precedence,
+       and removing `daily_bars` falls back cleanly to `series_points`.
+    """
+    stamp = "2025-12-31T00:00:00+00:00"
+    db_series = tmp_path / "us3m_series_only.sqlite"
+    dates, last_day = _seed_strategy_db(db_series, n_sessions=2100, include_us3m=True)
+
+    db_bars = tmp_path / "us3m_daily_bars_only.sqlite"
+    dates_b, last_day_b = _seed_strategy_db(db_bars, n_sessions=2100, include_us3m=False)
+    assert dates_b == dates
+    assert last_day_b == last_day
+
+    conn_b = connect(db_bars)
+    try:
+        store.upsert_instrument(conn_b, "US3M", "rate", "3个月美债收益率")
+        us3m_bars = [Bar(d, 3.0, 3.0, 3.0, 3.0, None) for d in dates]
+        store.upsert_bars(conn_b, "US3M", us3m_bars, "synthetic", stamp)
+        conn_b.commit()
+        assert store.get_series(conn_b, "US3M") == []
+        assert len(store.get_bars(conn_b, "US3M")) == len(dates)
+    finally:
+        conn_b.close()
+
+    fixed_now = datetime.fromisoformat(f"{last_day}T21:00:00+00:00")
+    spec_d = _sample_spec_dict(symbol="ETF_SYNTH_A", window=20, cash_yield="US3M")
+    parsed_spec = sp.parse_strategy_spec(spec_d)
+
+    # (1) Parity: `series_points`-only vs `daily_bars`-only DB.
+    client_series = _make_client(db_series, fixed_now)
+    try:
+        s_ser = client_series.post("/api/strategies", json={"key": "us3m_parity", "spec": spec_d})
+        assert s_ser.status_code == 201, s_ser.text
+        sid_ser = s_ser.json()["id"]
+
+        res_tr_ser = client_series.post(
+            "/api/strategies/trials",
+            json={"strategy_id": sid_ser, "mode": "explore"},
+        )
+        assert res_tr_ser.status_code == 200, res_tr_ser.text
+        trial_series = res_tr_ser.json()["trial"]
+
+        res_sig_ser = client_series.get(
+            f"/api/strategies/{sid_ser}/signal",
+            params={"as_of": last_day},
+        )
+        assert res_sig_ser.status_code == 200, res_sig_ser.text
+        sig_series = res_sig_ser.json()
+        _validate_target_exposure_schema(sig_series)
+        assert sig_series["complete"] is True
+    finally:
+        app.dependency_overrides.clear()
+
+    client_bars = _make_client(db_bars, fixed_now)
+    try:
+        s_bar = client_bars.post("/api/strategies", json={"key": "us3m_parity", "spec": spec_d})
+        assert s_bar.status_code == 201, s_bar.text
+        sid_bar = s_bar.json()["id"]
+
+        res_tr_bar = client_bars.post(
+            "/api/strategies/trials",
+            json={"strategy_id": sid_bar, "mode": "explore"},
+        )
+        assert res_tr_bar.status_code == 200, res_tr_bar.text
+        trial_bars = res_tr_bar.json()["trial"]
+
+        res_sig_bar = client_bars.get(
+            f"/api/strategies/{sid_bar}/signal",
+            params={"as_of": last_day},
+        )
+        assert res_sig_bar.status_code == 200, res_sig_bar.text
+        sig_bars = res_sig_bar.json()
+        _validate_target_exposure_schema(sig_bars)
+        assert sig_bars["complete"] is True
+        assert sig_bars["missing_reasons"] == []
+
+        assert trial_bars["verdict"] != "error"
+        assert trial_bars["spec_hash"] == trial_series["spec_hash"]
+        assert trial_bars["data_fingerprint"] == trial_series["data_fingerprint"]
+        assert trial_bars["stat_obs"] == trial_series["stat_obs"]
+        assert trial_bars["p_value"] == trial_series["p_value"]
+        assert trial_bars["verdict"] == trial_series["verdict"]
+        rep_bars = trial_bars["report"]
+        rep_series = trial_series["report"]
+        assert rep_bars["stat_obs_stage_a"] == rep_series["stat_obs_stage_a"]
+        assert rep_bars["stat_obs_stage_b"] == rep_series["stat_obs_stage_b"]
+        assert rep_bars["dev_benchmark"] == rep_series["dev_benchmark"]
+        assert rep_bars["dev_hac_stage_a"] == rep_series["dev_hac_stage_a"]
+        assert rep_bars["dev_hac_stage_b"] == rep_series["dev_hac_stage_b"]
+        assert rep_bars == rep_series
+
+        assert sig_bars["strategy_spec_hash"] == sig_series["strategy_spec_hash"]
+        assert sig_bars["data_hash"] == sig_series["data_hash"]
+        assert sig_bars["data_as_of"] == sig_series["data_as_of"]
+        assert sig_bars["sleeve_exposure"] == sig_series["sleeve_exposure"]
+        assert sig_bars["prev_sleeve_exposure"] == sig_series["prev_sleeve_exposure"]
+        assert sig_bars["legs"] == sig_series["legs"]
+
+        # (2) Anti-lookahead truncation: `as_of` and `max_bar_date_exclusive` exclude future rows.
+        mid_day = dates[600]
+        conn_check = connect(db_bars, readonly=True)
+        try:
+            bundle_asof, _, _ = strat_screen.load_strategy_market_bundle(
+                conn_check,
+                parsed_spec,
+                as_of=mid_day,
+            )
+            assert len(bundle_asof.us3m_fixings) == 601
+            assert all(d <= mid_day for d, _ in bundle_asof.us3m_fixings)
+            assert bundle_asof.us3m_fixings[-1] == (mid_day, 3.0)
+
+            bundle_dev, _, _ = strat_screen.load_strategy_market_bundle(
+                conn_check,
+                parsed_spec,
+                max_bar_date_exclusive=verify_core.FINAL_OOS_START,
+            )
+            assert len(bundle_dev.us3m_fixings) > 0
+            assert all(d < verify_core.FINAL_OOS_START for d, _ in bundle_dev.us3m_fixings)
+        finally:
+            conn_check.close()
+
+        sig_mid_before = client_bars.get(
+            f"/api/strategies/{sid_bar}/signal",
+            params={"as_of": mid_day},
+        ).json()
+        assert sig_mid_before["complete"] is True
+
+        # Mutate OOS `daily_bars` US3M rows (>= FINAL_OOS_START) & add future post-`last_day` row.
+        conn_mut = connect(db_bars)
+        try:
+            conn_mut.execute(
+                "UPDATE daily_bars SET open = 42.0, high = 42.0, low = 42.0, close = 42.0 "
+                "WHERE symbol = 'US3M' AND date >= ?",
+                (verify_core.FINAL_OOS_START,),
+            )
+            conn_mut.execute(
+                "INSERT INTO daily_bars (symbol, date, open, high, low, close, volume, source, "
+                "fetched_at) VALUES ('US3M', '2099-01-02', 99.0, 99.0, 99.0, 99.0, NULL, "
+                "'synthetic', ?)",
+                (stamp,),
+            )
+            conn_mut.commit()
+        finally:
+            conn_mut.close()
+
+        # Re-run HTTP `explore`: Dev fingerprint & Stage A/B report MUST remain identical!
+        res_tr_after = client_bars.post(
+            "/api/strategies/trials",
+            json={"strategy_id": sid_bar, "mode": "explore"},
+        )
+        assert res_tr_after.status_code == 200, res_tr_after.text
+        trial_after = res_tr_after.json()["trial"]
+        assert trial_after["data_fingerprint"] == trial_bars["data_fingerprint"]
+        assert trial_after["report"] == trial_bars["report"]
+
+        # `as_of=mid_day` signal & bundle remain completely unaffected by post-`mid_day` mutations.
+        conn_check2 = connect(db_bars, readonly=True)
+        try:
+            bundle_asof_after, _, _ = strat_screen.load_strategy_market_bundle(
+                conn_check2,
+                parsed_spec,
+                as_of=mid_day,
+            )
+            assert bundle_asof_after.us3m_fixings == bundle_asof.us3m_fixings
+
+            bundle_dev_after, _, _ = strat_screen.load_strategy_market_bundle(
+                conn_check2,
+                parsed_spec,
+                max_bar_date_exclusive=verify_core.FINAL_OOS_START,
+            )
+            assert bundle_dev_after.us3m_fixings == bundle_dev.us3m_fixings
+        finally:
+            conn_check2.close()
+
+        sig_mid_after = client_bars.get(
+            f"/api/strategies/{sid_bar}/signal",
+            params={"as_of": mid_day},
+        ).json()
+        assert sig_mid_after["sleeve_exposure"] == sig_mid_before["sleeve_exposure"]
+        assert sig_mid_after["legs"] == sig_mid_before["legs"]
+    finally:
+        app.dependency_overrides.clear()
+
+    # (3) Precedence: when both `daily_bars` (3.0%) and `series_points` (9.5%) exist, `daily_bars`
+    # wins cleanly; once `daily_bars` US3M rows are removed, fallback to `series_points` activates.
+    db_both = tmp_path / "us3m_both_sources.sqlite"
+    _seed_strategy_db(db_both, n_sessions=2100, include_us3m=False)
+    conn_both = connect(db_both)
+    try:
+        store.upsert_instrument(conn_both, "US3M", "rate", "3个月美债收益率")
+        store.upsert_bars(
+            conn_both,
+            "US3M",
+            [Bar(d, 3.0, 3.0, 3.0, 3.0, None) for d in dates],
+            "synthetic",
+            stamp,
+        )
+        store.upsert_series(
+            conn_both,
+            "US3M",
+            [(d, 9.5) for d in dates],
+            "synthetic",
+            stamp,
+        )
+        conn_both.commit()
+
+        bundle_both, _, _ = strat_screen.load_strategy_market_bundle(
+            conn_both,
+            parsed_spec,
+            max_bar_date_exclusive=verify_core.FINAL_OOS_START,
+        )
+        assert len(bundle_both.us3m_fixings) > 0
+        assert all(val == 3.0 for _, val in bundle_both.us3m_fixings)
+    finally:
+        conn_both.close()
+
+    client_both = _make_client(db_both, fixed_now)
+    try:
+        s_both = client_both.post("/api/strategies", json={"key": "us3m_prec", "spec": spec_d})
+        assert s_both.status_code == 201, s_both.text
+        sid_both = s_both.json()["id"]
+
+        res_tr_both = client_both.post(
+            "/api/strategies/trials",
+            json={"strategy_id": sid_both, "mode": "explore"},
+        )
+        assert res_tr_both.status_code == 200, res_tr_both.text
+        trial_both = res_tr_both.json()["trial"]
+        assert trial_both["spec_hash"] == trial_bars["spec_hash"]
+        assert trial_both["data_fingerprint"] == trial_bars["data_fingerprint"]
+        assert trial_both["report"] == trial_bars["report"]
+
+        # Remove `daily_bars` US3M rows -> falls back cleanly to `series_points` (9.5%).
+        conn_del = connect(db_both)
+        try:
+            conn_del.execute("DELETE FROM daily_bars WHERE symbol = 'US3M'")
+            conn_del.commit()
+        finally:
+            conn_del.close()
+
+        res_tr_fb = client_both.post(
+            "/api/strategies/trials",
+            json={"strategy_id": sid_both, "mode": "explore"},
+        )
+        assert res_tr_fb.status_code == 200, res_tr_fb.text
+        trial_fb = res_tr_fb.json()["trial"]
+        assert trial_fb["data_fingerprint"] != trial_bars["data_fingerprint"]
+        assert trial_fb["report"]["dev_benchmark"] != trial_bars["report"]["dev_benchmark"]
+    finally:
+        app.dependency_overrides.clear()

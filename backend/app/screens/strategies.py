@@ -713,13 +713,29 @@ def load_strategy_market_bundle(
 
     us3m_fixings: list[tuple[str, float]] = []
     if spec.execution.cash_yield == "US3M":
-        for d, v in store.get_series(conn, "US3M"):
-            if (as_of is not None and d > as_of) or (
-                max_bar_date_exclusive is not None and d >= max_bar_date_exclusive
+        us3m_bars: list[Bar] = []
+        for b in store.get_bars(conn, "US3M"):
+            if (as_of is not None and b.date > as_of) or (
+                max_bar_date_exclusive is not None and b.date >= max_bar_date_exclusive
             ):
                 continue
             else:
-                us3m_fixings.append((d, float(v)))
+                us3m_bars.append(b)
+        if us3m_bars:
+            for b in us3m_bars:
+                close_val = float(b.close)
+                if math.isfinite(close_val):
+                    us3m_fixings.append((b.date, close_val))
+                else:
+                    pass
+        else:
+            for d, v in store.get_series(conn, "US3M"):
+                if (as_of is not None and d > as_of) or (
+                    max_bar_date_exclusive is not None and d >= max_bar_date_exclusive
+                ):
+                    continue
+                else:
+                    us3m_fixings.append((d, float(v)))
     else:
         pass
 
