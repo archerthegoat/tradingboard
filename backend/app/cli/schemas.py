@@ -2300,6 +2300,208 @@ def _schema_list_data_schema(used: set[str]) -> dict[str, Any]:
     )
 
 
+def _exp_obj(
+    properties: dict[str, dict[str, Any]],
+    *,
+    optional: set[str] | None = None,
+) -> dict[str, Any]:
+    """Experimental v4 command payload schema: strict on declared fields, open to additions."""
+    return _obj(properties, optional=optional, additional={})
+
+
+def _math_metrics_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "schema_version": _str(),
+            "as_of": _str(nullable=True),
+            "return_basis": _str(),
+            "n_obs": _int(),
+            "min_trl": {"type": "object", "additionalProperties": {}},
+            "time_under_water": {"type": "object", "additionalProperties": {}},
+            "var_es": {"type": "object", "additionalProperties": {}},
+            "vol_drag": {"type": "object", "additionalProperties": {}},
+        },
+        optional={"as_of"},
+    )
+
+
+def _math_factors_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "schema_version": _str(),
+            "as_of": _str(nullable=True),
+            "return_basis": _str(),
+            "factor_ols": {"type": "object", "additionalProperties": {}},
+        },
+        optional={"as_of"},
+    )
+
+
+def _math_vol_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "schema_version": _str(),
+            "as_of": _str(nullable=True),
+            "return_basis": _str(),
+            "n_obs": _int(),
+            "ewma_vol_ann_pct": _num(nullable=True),
+            "garch_vol_ann_pct": _num(nullable=True),
+            "vol_drag": {"type": "object", "additionalProperties": {}},
+            "garch_fit": {"type": ["object", "null"], "additionalProperties": {}},
+            "recent_points": _arr({"type": "object", "additionalProperties": {}}),
+        },
+        optional={"as_of", "ewma_vol_ann_pct", "garch_vol_ann_pct", "garch_fit"},
+    )
+
+
+def _math_cov_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "schema_version": _str(),
+            "as_of": _str(nullable=True),
+            "return_basis": _str(),
+            "ledoit_wolf": {"type": "object", "additionalProperties": {}},
+        },
+        optional={"as_of"},
+    )
+
+
+def _math_pca_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "schema_version": _str(),
+            "as_of": _str(nullable=True),
+            "return_basis": _str(),
+            "pca": {"type": "object", "additionalProperties": {}},
+        },
+        optional={"as_of"},
+    )
+
+
+def _math_stationarity_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "schema_version": _str(),
+            "as_of": _str(nullable=True),
+            "n_obs": _int(),
+            "stationarity": {"type": "object", "additionalProperties": {}},
+        },
+        optional={"as_of"},
+    )
+
+
+def _math_regime_matrix_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "schema_version": _str(),
+            "as_of": _str(nullable=True),
+            "split": _str(enum=["dev_only", "full_unsealed"]),
+            "basis": _str(),
+            "stability": {"type": "object", "additionalProperties": {}},
+            "cross_asset": {"type": ["object", "null"], "additionalProperties": {}},
+        },
+        optional={"as_of", "cross_asset"},
+    )
+
+
+def _math_cross_asset_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "schema_version": _str(),
+            "as_of": _str(nullable=True),
+            "window": _int(),
+            "return_basis": _str(),
+            "symbols": _arr(_str()),
+            "asset_classes": {"type": "object", "additionalProperties": _str()},
+            "pca": {"type": "object", "additionalProperties": {}},
+            "ledoit_wolf": {"type": "object", "additionalProperties": {}},
+            "vol_series": _arr({"type": "object", "additionalProperties": {}}),
+        },
+        optional={"as_of"},
+    )
+
+
+def _simulate_run_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "id": _int(nullable=True),
+            "engine": _str(),
+            "scenario_id": _str(),
+            "split": _str(enum=["dev_only", "full_unsealed"]),
+            "n_paths": _int(),
+            "horizon_sessions": _int(),
+            "saved": _bool(),
+            "report": {"type": "object", "additionalProperties": {}},
+        },
+        optional={"id"},
+    )
+
+
+def _simulate_list_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "schema_version": _str(),
+            "items": _arr({"type": "object", "additionalProperties": {}}),
+        }
+    )
+
+
+def _simulate_compare_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "schema_version": _str(),
+            "run_a": {"type": "object", "additionalProperties": {}},
+            "run_b": {"type": "object", "additionalProperties": {}},
+            "deltas_b_minus_a": {"type": "object", "additionalProperties": _num(nullable=True)},
+        }
+    )
+
+
+def _ops_generic_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj({})
+
+
+def _watchlist_list_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "lists": _arr({"type": "object", "additionalProperties": {}}),
+        },
+        optional={"lists"},
+    )
+
+
+def _events_catalog_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "events_version": _str(),
+            "catalog": _arr({"type": "object", "additionalProperties": {}}),
+            "allowed_targets": _arr(_str()),
+        }
+    )
+
+
+def _events_list_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "events_version": _str(),
+            "catalog": _arr({"type": "object", "additionalProperties": {}}),
+            "events": _arr({"type": "object", "additionalProperties": {}}),
+        }
+    )
+
+
+def _strategies_list_data_schema(_used: set[str]) -> dict[str, Any]:
+    return _exp_obj(
+        {
+            "engine_version": _str(),
+            "protocol_version": _str(),
+            "oos_start": _str(),
+            "chain_valid": _bool(),
+            "items": _arr({"type": "object", "additionalProperties": {}}),
+        }
+    )
+
+
 _DATA_BUILDERS: dict[str, Callable[[set[str]], dict[str, Any]]] = {
     "snapshot market": _market_data_schema,
     "snapshot breadth": _breadth_data_schema,
@@ -2321,6 +2523,58 @@ _DATA_BUILDERS: dict[str, Callable[[set[str]], dict[str, Any]]] = {
     "data status": _data_status_data_schema,
     "data stale": _data_stale_data_schema,
     "ledger verify": _ledger_verify_data_schema,
+    "math metrics": _math_metrics_data_schema,
+    "math factors": _math_factors_data_schema,
+    "math vol": _math_vol_data_schema,
+    "math cov": _math_cov_data_schema,
+    "math pca": _math_pca_data_schema,
+    "math stationarity": _math_stationarity_data_schema,
+    "math regime-matrix": _math_regime_matrix_data_schema,
+    "math cross-asset": _math_cross_asset_data_schema,
+    "simulate run": _simulate_run_data_schema,
+    "simulate list": _simulate_list_data_schema,
+    "simulate get": _simulate_run_data_schema,
+    "simulate compare": _simulate_compare_data_schema,
+    "data refresh": _ops_generic_data_schema,
+    "data sync-symbols": _ops_generic_data_schema,
+    "data sync-spx": _ops_generic_data_schema,
+    "data catchup": _ops_generic_data_schema,
+    "data sync-weekly": _ops_generic_data_schema,
+    "data sync-fundamentals": _ops_generic_data_schema,
+    "data sync-dividends": _ops_generic_data_schema,
+    "data sync-flows": _ops_generic_data_schema,
+    "watchlist list": _watchlist_list_data_schema,
+    "watchlist add": _ops_generic_data_schema,
+    "watchlist star": _ops_generic_data_schema,
+    "watchlist remove": _ops_generic_data_schema,
+    "market sector": _ops_generic_data_schema,
+    "valuation history": _ops_generic_data_schema,
+    "valuation dossier put": _ops_generic_data_schema,
+    "valuation dossier archive": _ops_generic_data_schema,
+    "events catalog": _events_catalog_data_schema,
+    "events list": _events_list_data_schema,
+    "events get": _ops_generic_data_schema,
+    "events radar": _ops_generic_data_schema,
+    "events timeline": _ops_generic_data_schema,
+    "events create": _ops_generic_data_schema,
+    "events backtest": _ops_generic_data_schema,
+    "events explore": _ops_generic_data_schema,
+    "events promote-check": _ops_generic_data_schema,
+    "events publish": _ops_generic_data_schema,
+    "events unpublish": _ops_generic_data_schema,
+    "events archive": _ops_generic_data_schema,
+    "events trials": _ops_generic_data_schema,
+    "strategies list": _strategies_list_data_schema,
+    "strategies get": _ops_generic_data_schema,
+    "strategies create": _ops_generic_data_schema,
+    "strategies backtest": _ops_generic_data_schema,
+    "strategies explore": _ops_generic_data_schema,
+    "strategies promote-check": _ops_generic_data_schema,
+    "strategies promote": _ops_generic_data_schema,
+    "strategies unpublish": _ops_generic_data_schema,
+    "strategies archive": _ops_generic_data_schema,
+    "strategies signal": _ops_generic_data_schema,
+    "strategies trials": _ops_generic_data_schema,
     "schema": _schema_list_data_schema,
 }
 

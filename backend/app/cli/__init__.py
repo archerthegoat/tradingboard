@@ -19,8 +19,11 @@ from app.cli import (
     control,
     dossier,
     events,
+    math_cmd,
     momentum,
+    ops_cmd,
     schemas,
+    simulate_cmd,
     snapshots,
     strategies,
     valuation,
@@ -176,6 +179,35 @@ def _parser() -> argparse.ArgumentParser:
     sub_data_stale = data_actions.add_parser("stale", help=DATA_STALE, description=DATA_STALE)
     _common(sub_data_stale)
     control.add_stale_arguments(sub_data_stale)
+    ops_cmd.add_data_ops_subcommands(data_actions, _common)
+
+    wl_cmd = commands.add_parser(
+        "watchlist", help="观察池名单管理与查询（严禁写入个人持仓）", description="观察池名单管理"
+    )
+    wl_actions = wl_cmd.add_subparsers(dest="kind", required=True, metavar="<action>")
+    ops_cmd.add_watchlist_subcommands(wl_actions, _common)
+
+    mkt_cmd = commands.add_parser(
+        "market", help="市场板块/主题明细查询", description="市场板块/主题明细查询"
+    )
+    mkt_actions = mkt_cmd.add_subparsers(dest="kind", required=True, metavar="<action>")
+    ops_cmd.add_market_subcommands(mkt_actions, _common)
+
+    math_parser = commands.add_parser(
+        "math",
+        help="量化数学、波动建模、PCA 与状态稳定性分析（无状态只读）",
+        description="量化数学、波动建模、PCA 与状态稳定性分析",
+    )
+    math_actions = math_parser.add_subparsers(dest="kind", required=True, metavar="<action>")
+    math_cmd.add_math_subcommands(math_actions, _common)
+
+    sim_parser = commands.add_parser(
+        "simulate",
+        help="确定性非高斯蒙特卡洛模拟与快照管理",
+        description="确定性非高斯蒙特卡洛模拟与快照管理",
+    )
+    sim_actions = sim_parser.add_subparsers(dest="kind", required=True, metavar="<action>")
+    simulate_cmd.add_simulate_subcommands(sim_actions, _common)
 
     ledger_cmd = commands.add_parser(
         "ledger", help="不可篡改账本与数据完整性核验", description="不可篡改账本与数据完整性核验"
@@ -222,6 +254,25 @@ def _parser() -> argparse.ArgumentParser:
     )
     _common(sub_d_val)
     dossier.add_validate_arguments(sub_d_val)
+    ops_cmd.add_valuation_ops_subcommands(val_actions, dossier_actions, _common)
+
+    events_cmd = commands.add_parser(
+        "events",
+        help="事件全生命周期管理（目录/列表/雷达/探索/受门控晋升检验/挂出/归档）",
+        description="事件全生命周期管理",
+    )
+    events_actions = events_cmd.add_subparsers(dest="kind", required=True, metavar="<action>")
+    ops_cmd.add_events_subcommands(events_actions, _common)
+
+    strategies_cmd = commands.add_parser(
+        "strategies",
+        help="策略全生命周期管理（列表/创建/探索/受门控晋升检验/晋升/归档/信号）",
+        description="策略全生命周期管理",
+    )
+    strategies_actions = strategies_cmd.add_subparsers(
+        dest="kind", required=True, metavar="<action>"
+    )
+    ops_cmd.add_strategies_subcommands(strategies_actions, _common)
 
     sub_eb = commands.add_parser("event-backtest", help=EVENT_BACKTEST, description=EVENT_BACKTEST)
     _common(sub_eb)
@@ -279,7 +330,21 @@ def _resolved_command_name(args: argparse.Namespace) -> str | None:
     elif cmd == "valuation" and getattr(args, "kind", None) == "dossier":
         action = getattr(args, "dossier_action", None)
         return f"valuation dossier {action}" if action else "valuation dossier"
-    elif cmd in ("snapshot", "data", "ledger", "momentum", "valuation", "strategy", "legacy"):
+    elif cmd in (
+        "snapshot",
+        "data",
+        "ledger",
+        "momentum",
+        "valuation",
+        "strategy",
+        "legacy",
+        "math",
+        "simulate",
+        "watchlist",
+        "market",
+        "events",
+        "strategies",
+    ):
         kind = getattr(args, "kind", None)
         return f"{cmd} {kind}" if kind else cmd
     else:
@@ -309,6 +374,29 @@ def _open(path: Path | None) -> sqlite3.Connection:
         ) from exc
 
 
+def _open_rw(path: Path | None) -> sqlite3.Connection:
+    """Open an existing database in read-write mode for mutating CLI operations."""
+    target = path if path is not None else db.db_path()
+    if not target.is_file():
+        raise data_or_sla_error(
+            f"数据库不存在：{target}（先运行 make refresh，或用 --db 指定）",
+            code="db_not_found",
+            retryable=False,
+            details={"db_path": str(target)},
+        )
+    else:
+        pass
+    try:
+        return db.connect(target, readonly=False)
+    except sqlite3.Error as exc:
+        raise data_or_sla_error(
+            f"无法以可写模式打开数据库 {target}：{exc}",
+            code="db_unreadable",
+            retryable=False,
+            details={"db_path": str(target)},
+        ) from exc
+
+
 def _momentum(
     conn: sqlite3.Connection, args: argparse.Namespace, now: datetime
 ) -> momentum.Snapshot:
@@ -322,7 +410,58 @@ _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
     {
         "data status",
         "data stale",
+        "data refresh",
+        "data sync-symbols",
+        "data sync-spx",
+        "data catchup",
+        "data sync-weekly",
+        "data sync-fundamentals",
+        "data sync-dividends",
+        "data sync-flows",
         "ledger verify",
+        "math metrics",
+        "math factors",
+        "math vol",
+        "math cov",
+        "math pca",
+        "math stationarity",
+        "math regime-matrix",
+        "math cross-asset",
+        "simulate run",
+        "simulate list",
+        "simulate get",
+        "simulate compare",
+        "watchlist list",
+        "watchlist add",
+        "watchlist star",
+        "watchlist remove",
+        "market sector",
+        "valuation history",
+        "valuation dossier put",
+        "valuation dossier archive",
+        "events catalog",
+        "events list",
+        "events get",
+        "events radar",
+        "events timeline",
+        "events create",
+        "events backtest",
+        "events explore",
+        "events promote-check",
+        "events publish",
+        "events unpublish",
+        "events archive",
+        "events trials",
+        "strategies list",
+        "strategies get",
+        "strategies create",
+        "strategies explore",
+        "strategies promote-check",
+        "strategies promote",
+        "strategies unpublish",
+        "strategies archive",
+        "strategies signal",
+        "strategies trials",
     }
 )
 
@@ -397,6 +536,174 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
         payload = envelope("legacy check", as_of, data, warnings, now)
         out = (
             events.legacy_check_markdown(payload)
+            if fmt == "md"
+            else to_json(payload, compact=compact) + "\n"
+        )
+        return out, EXIT_OK
+    else:
+        pass
+
+    if args.command == "math":
+        conn_math: sqlite3.Connection | None = None
+        if not runtime.use_api():
+            conn_math = _open(runtime.db_path)
+        else:
+            pass
+        try:
+            as_of, data, warnings, db_gen = math_cmd.run_math_command(
+                args.kind, runtime, args, now, conn=conn_math
+            )
+        except sqlite3.Error as exc:
+            raise data_or_sla_error(
+                f"无法读取数据库 {runtime.db_path or db.db_path()}：{exc}",
+                code="db_unreadable",
+                retryable=False,
+            ) from exc
+        finally:
+            if conn_math is not None:
+                conn_math.close()
+            else:
+                pass
+        payload = envelope(
+            f"math {args.kind}",
+            as_of,
+            data,
+            warnings,
+            now,
+            ok=True,
+            dry_run=runtime.dry_run,
+            idempotent_replay=False,
+            db_generation=db_gen,
+            actor=runtime.actor.to_dict(),
+        )
+        out = (
+            math_cmd.math_markdown(payload)
+            if fmt == "md"
+            else to_json(payload, compact=compact) + "\n"
+        )
+        return out, EXIT_OK
+    else:
+        pass
+
+    if args.command == "simulate":
+        conn_sim: sqlite3.Connection | None = None
+        if not runtime.use_api():
+            needs_rw = simulate_cmd.simulate_needs_write(args.kind, args, runtime)
+            conn_sim = _open_rw(runtime.db_path) if needs_rw else _open(runtime.db_path)
+        else:
+            pass
+        try:
+            as_of, data, warnings, db_gen, replayed = simulate_cmd.run_simulate_command(
+                args.kind, runtime, args, now, conn=conn_sim
+            )
+        except sqlite3.Error as exc:
+            raise data_or_sla_error(
+                f"无法访问数据库 {runtime.db_path or db.db_path()}：{exc}",
+                code="db_unreadable",
+                retryable=False,
+            ) from exc
+        finally:
+            if conn_sim is not None:
+                conn_sim.close()
+            else:
+                pass
+        payload = envelope(
+            f"simulate {args.kind}",
+            as_of,
+            data,
+            warnings,
+            now,
+            ok=True,
+            dry_run=runtime.dry_run,
+            idempotent_replay=replayed,
+            db_generation=db_gen,
+            actor=runtime.actor.to_dict(),
+        )
+        out = (
+            simulate_cmd.simulate_markdown(payload)
+            if fmt == "md"
+            else to_json(payload, compact=compact) + "\n"
+        )
+        return out, EXIT_OK
+    else:
+        pass
+
+    is_v4_ops = (
+        (args.command == "data" and args.kind not in ("status", "stale"))
+        or args.command in ("watchlist", "market", "events", "strategies")
+        or (args.command == "valuation" and args.kind == "history")
+        or (
+            args.command == "valuation"
+            and args.kind == "dossier"
+            and args.dossier_action in ("put", "archive")
+        )
+    )
+    if is_v4_ops:
+        assert cmd_label is not None
+        conn_ops: sqlite3.Connection | None = None
+        if not runtime.use_api():
+            needs_rw = ops_cmd.command_needs_write(cmd_label, runtime)
+            conn_ops = _open_rw(runtime.db_path) if needs_rw else _open(runtime.db_path)
+        else:
+            pass
+        try:
+            if args.command == "data":
+                as_of, data, warnings, db_gen, replayed = ops_cmd.run_data_ops(
+                    args.kind, runtime, args, now, conn=conn_ops
+                )
+            elif args.command == "watchlist":
+                as_of, data, warnings, db_gen, replayed = ops_cmd.run_watchlist_ops(
+                    args.kind, runtime, args, now, conn=conn_ops
+                )
+            elif args.command == "market":
+                as_of, data, warnings, db_gen, replayed = ops_cmd.run_market_sector(
+                    runtime, args, now, conn=conn_ops
+                )
+            elif args.command == "valuation" and args.kind == "history":
+                as_of, data, warnings, db_gen, replayed = ops_cmd.run_valuation_history(
+                    runtime, args, now, conn=conn_ops
+                )
+            elif args.command == "valuation" and args.dossier_action == "put":
+                as_of, data, warnings, db_gen, replayed = ops_cmd.run_dossier_put(
+                    runtime, args, now, conn=conn_ops
+                )
+            elif args.command == "valuation" and args.dossier_action == "archive":
+                as_of, data, warnings, db_gen, replayed = ops_cmd.run_dossier_archive(
+                    runtime, args, now, conn=conn_ops
+                )
+            elif args.command == "events":
+                as_of, data, warnings, db_gen, replayed = ops_cmd.run_events_ops(
+                    args.kind, runtime, args, now, conn=conn_ops
+                )
+            else:
+                as_of, data, warnings, db_gen, replayed = ops_cmd.run_strategies_ops(
+                    args.kind, runtime, args, now, conn=conn_ops
+                )
+        except sqlite3.Error as exc:
+            raise data_or_sla_error(
+                f"无法访问数据库 {runtime.db_path or db.db_path()}：{exc}",
+                code="db_unreadable",
+                retryable=False,
+            ) from exc
+        finally:
+            if conn_ops is not None:
+                conn_ops.close()
+            else:
+                pass
+        payload = envelope(
+            cmd_label,
+            as_of,
+            data,
+            warnings,
+            now,
+            ok=True,
+            dry_run=runtime.dry_run,
+            idempotent_replay=replayed,
+            db_generation=db_gen,
+            actor=runtime.actor.to_dict(),
+        )
+        out = (
+            ops_cmd.ops_markdown(payload)
             if fmt == "md"
             else to_json(payload, compact=compact) + "\n"
         )

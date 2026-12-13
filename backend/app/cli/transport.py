@@ -250,11 +250,15 @@ class ApiClient:
         base_url: str,
         *,
         write_token: str | None = None,
+        actor: str | None = None,
+        actor_id: str | None = None,
         timeout: float = DEFAULT_API_TIMEOUT_SECONDS,
         client: httpx.Client | None = None,
     ) -> None:
         self.base_url = validate_api_url(base_url)
         self.write_token = write_token
+        self.actor = actor
+        self.actor_id = actor_id
         self.timeout = timeout
         self._injected = client
 
@@ -262,6 +266,14 @@ class ApiClient:
         headers: dict[str, str] = {"Accept": "application/json"}
         if self.write_token:
             headers["X-TB-Write-Token"] = self.write_token
+        else:
+            pass
+        if self.actor:
+            headers["X-TB-Actor"] = self.actor
+        else:
+            pass
+        if self.actor_id:
+            headers["X-TB-Actor-Id"] = self.actor_id
         else:
             pass
         if extra is not None:
