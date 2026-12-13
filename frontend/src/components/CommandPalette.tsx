@@ -27,7 +27,7 @@ type PaletteEntry = {
 const PAGES: PaletteEntry[] = [
   { id: 'page:/market', kind: 'page', code: '1', label: '市场 · 概览与轮动', subtitle: '市场裁决 · 四维灯号 · 核心锚点与板块精华', badges: ['工作台'], defaultTo: '/market' },
   { id: 'page:/market?tab=breadth', kind: 'page', code: 'M2', label: '市场 · 广度结构', subtitle: '标普 500 内部广度 ≥95% 门禁与等权背离', badges: ['市场视角'], defaultTo: '/market?tab=breadth' },
-  { id: 'page:/market?tab=volatility', kind: 'page', code: 'M3', label: '市场 · 波动与流动性', subtitle: 'CBOE IV 期限结构、信用表与资金管道', badges: ['市场视角'], defaultTo: '/market?tab=volatility' },
+  { id: 'page:/market?tab=volatility', kind: 'page', code: 'M3', label: '市场 · 波动与跨资产', subtitle: 'CBOE IV 期限结构、跨资产 PCA/相关性、信用表与资金管道', badges: ['市场视角'], defaultTo: '/market?tab=volatility' },
   { id: 'page:/market?tab=sectors', kind: 'page', code: 'M4', label: '市场 · 板块与聪明钱', subtitle: '板块强弱排名 · RRG 轮动 · 伸展分位 · COT/大单', badges: ['市场视角'], defaultTo: '/market?tab=sectors' },
   { id: 'page:/valuation', kind: 'page', code: '2', label: '估值事实', subtitle: '零手工客观财务事实、历史估值分位与只读 Agent 档案', badges: ['工作台'], defaultTo: '/valuation' },
   { id: 'page:/radar', kind: 'page', code: '3', label: '实战雷达', subtitle: '生效事件、正交多支柱共振与已晋升策略实时暴露', badges: ['工作台'], defaultTo: '/radar' },
