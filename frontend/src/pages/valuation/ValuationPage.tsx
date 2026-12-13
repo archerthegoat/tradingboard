@@ -39,6 +39,7 @@ import {
   fmtPct,
   fmtSignedPct,
   freshnessLabel,
+  normalizeFundamentalsHint,
   primaryMultiple,
   zoneBadgeStyle,
   zoneShortLabel,
@@ -289,10 +290,15 @@ export function ValuationPage() {
     <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
         {data && data.warnings.length > 0 && (
-          <Disclosure ariaLabel="告警" label={`告警 (${data.warnings.length})`} summary={data.warnings[0]} className="border-amber-300 bg-amber-50/60">
+          <Disclosure
+            ariaLabel="告警"
+            label={`告警 (${data.warnings.length})`}
+            summary={normalizeFundamentalsHint(data.warnings[0] ?? '')}
+            className="border-amber-300 bg-amber-50/60"
+          >
             <ul className="flex flex-col gap-0.5 px-3 py-2 text-xs text-amber-950">
               {data.warnings.map((w) => (
-                <li key={w}>{w}</li>
+                <li key={w}>{normalizeFundamentalsHint(w)}</li>
               ))}
             </ul>
           </Disclosure>

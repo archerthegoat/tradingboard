@@ -479,16 +479,22 @@ describe('CrossAssetPcaPanel', () => {
     expect(within(panel).getByRole('article', { name: 'Ledoit-Wolf 收缩与条件数' })).toHaveTextContent('δ = 0.184')
     expect(within(panel).getByRole('article', { name: 'Ledoit-Wolf 收缩与条件数' })).toHaveTextContent('38.4 → 7.2')
 
-    // PCA Scree interactive tooltip
+    // PCA Scree interactive tooltip + paired PC1/PC2/PC3 Top Loadings breakdown
     const screeSvg = within(panel).getByRole('img', { name: 'PCA 碎石图与累计解释方差' })
     expect(screeSvg.querySelector('[data-series="cumulative"]')).not.toBeNull()
+    const loadingsPanel = within(panel).getByRole('region', { name: '主成分载荷拆解' })
+    expect(loadingsPanel).toHaveTextContent('PC1')
+    expect(loadingsPanel).toHaveTextContent('SPY')
+    expect(loadingsPanel).toHaveTextContent('PC2')
+    expect(loadingsPanel).toHaveTextContent('TLT')
     const pc2Group = screeSvg.querySelector('[data-pc="2"]') as Element
     await user.click(pc2Group)
     expect(screen.getByTestId('pca-scree-tooltip')).toHaveTextContent('PC2：单项 24.8% · 累计 79.0%')
     expect(screen.getByTestId('pca-scree-tooltip')).toHaveTextContent('TLT +0.74')
 
-    // Ledoit-Wolf heatmap hover/click shows pair & exact rho
+    // Ledoit-Wolf heatmap hover/click shows pair & exact rho, with deterministic table minWidth guard
     const corrRegion = within(panel).getByRole('region', { name: 'Ledoit-Wolf 收缩相关系数矩阵' })
+    expect(within(corrRegion).getByRole('table')).toHaveStyle({ minWidth: '200px' })
     const spyTltBtn = within(corrRegion).getByRole('button', { name: /SPY 与 TLT 相关系数/ })
     await user.click(spyTltBtn)
     expect(screen.getByTestId('lw-corr-tooltip')).toHaveTextContent('SPY × TLT：ρ = -0.342')
@@ -792,6 +798,60 @@ describe('VolRegimeHeatmapCard', () => {
     expect(card).toHaveTextContent('正超额大类 2/4')
     expect(card).toHaveTextContent('黄金贵金属')
     expect(card).toHaveTextContent('+3.25 pp')
+  })
+
+  test('omits all-N/A cross-asset rows with zero evaluated assets (n_valid_assets === 0 or all low_sample/null)', async () => {
+    const sparseMatrix: RegimeMatrixResponse = {
+      ...sampleRegimeMatrix,
+      cross_asset: {
+        ...sampleRegimeMatrix.cross_asset!,
+        asset_class_summaries: {
+          us_equities: { n_assets: 3, n_valid_assets: 3 },
+          treasuries: { n_assets: 2, n_valid_assets: 1 },
+          credit: { n_assets: 2, n_valid_assets: 0 },
+          commodities_fx: { n_assets: 1, n_valid_assets: 1 },
+        },
+        heatmap: [
+          ...sampleRegimeMatrix.cross_asset!.heatmap!,
+          {
+            asset_class: 'credit',
+            regime: 'low_vol',
+            n_sessions: 0,
+            low_sample: true,
+            ann_active_pp: null,
+            hac_sharpe: null,
+            hist_es_95_pct: null,
+          },
+          {
+            asset_class: 'commodities_fx',
+            regime: 'low_vol',
+            n_sessions: 12,
+            low_sample: true,
+            ann_active_pp: 1.5,
+            hac_sharpe: 0.2,
+            hist_es_95_pct: 1.8,
+          },
+          {
+            asset_class: 'commodities_fx',
+            regime: 'normal_vol',
+            n_sessions: 8,
+            low_sample: true,
+            ann_active_pp: null,
+            hac_sharpe: null,
+            hist_es_95_pct: null,
+          },
+        ],
+      },
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(sparseMatrix)))
+    renderWithQuery(<VolRegimeHeatmapCard strategyId={21} />)
+    const card = await screen.findByRole('region', { name: '波动率分期稳定性热力图' })
+    const heatmapRegion = within(card).getByRole('region', { name: '跨资产与波动分期二维热力矩阵' })
+    expect(heatmapRegion).toHaveTextContent('美股宽基')
+    expect(heatmapRegion).toHaveTextContent('美债利率')
+    expect(heatmapRegion).not.toHaveTextContent('信用利差')
+    expect(heatmapRegion).not.toHaveTextContent('大宗与外汇')
+    expect(heatmapRegion).toHaveTextContent('已隐藏 2 个无有效样本大类')
   })
 })
 

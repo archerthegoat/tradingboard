@@ -176,6 +176,7 @@ export function Disclosure({
   label,
   summary,
   badge,
+  openBadge,
   defaultOpen = false,
   children,
   className,
@@ -184,11 +185,13 @@ export function Disclosure({
   label: ReactNode
   summary: ReactNode
   badge?: ReactNode
+  openBadge?: ReactNode
   defaultOpen?: boolean
   children: ReactNode
   className?: string
 }) {
   const [open, setOpen] = useState(defaultOpen)
+  const activeBadge = open && openBadge !== undefined ? openBadge : badge
   return (
     <section aria-label={ariaLabel} className={cn('rounded-lg border bg-background', className)}>
       <button
@@ -206,7 +209,7 @@ export function Disclosure({
           <span className="shrink-0 font-medium text-foreground">{label}</span>
           <span className="min-w-0 truncate text-muted-foreground tabular-nums">{summary}</span>
         </div>
-        {badge && <span className="shrink-0">{badge}</span>}
+        {activeBadge && <span className="shrink-0">{activeBadge}</span>}
       </button>
       {open && <div className="border-t">{children}</div>}
     </section>

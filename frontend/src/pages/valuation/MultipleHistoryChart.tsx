@@ -16,7 +16,7 @@ import {
 } from '@/api/queries'
 import { Segmented, type SegmentedOption } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
-import { defaultMultipleMetricFor, fmtMult, fmtPct } from './helpers'
+import { defaultMultipleMetricFor, fmtMult, fmtPct, normalizeFundamentalsHint } from './helpers'
 
 const METRIC_OPTIONS: readonly SegmentedOption<MultipleMetricKey>[] = [
   { value: 'pe', label: 'PE' },
@@ -331,7 +331,7 @@ export function MultipleHistoryChart({
             {data.limitations.length > 0 && (
               <ul className="flex flex-col gap-0.5">
                 {data.limitations.map((lim) => (
-                  <li key={lim}>口径注：{lim}</li>
+                  <li key={lim}>口径注：{normalizeFundamentalsHint(lim)}</li>
                 ))}
               </ul>
             )}

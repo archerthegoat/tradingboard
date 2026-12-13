@@ -944,13 +944,18 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
   renderEvents('/events?view=inbox')
   const inbox = await screen.findByRole('region', { name: 'Agent 挖掘收件箱' })
   await waitFor(() => expect(inbox).toHaveTextContent('semi_pe_cycle'))
-  expect(inbox).toHaveTextContent('noisy_credit_guess')
-  expect(inbox).toHaveTextContent('Dev 独立触发轮次仅 4 轮，低于底线 8 轮')
-  expect(inbox).toHaveTextContent('private-miner-v3')
+  // Active promotable family stays expanded while failed (fail_dev) family is collapsed by default
+  expect(inbox).not.toHaveTextContent('noisy_credit_guess')
   expect(inbox).toHaveTextContent('标的 SMH')
   expect(inbox).toHaveTextContent('PROMOTABLE · 待 CLI 挂出')
   expect(within(inbox).queryByRole('button', { name: '批准挂出' })).toBeNull()
   expect(screen.queryByRole('button', { name: '新建事件' })).toBeNull()
+
+  // 1-click expand reveals collapsed failed hypothesis family & rejection reason
+  await userEvent.click(within(inbox).getAllByRole('button', { name: /展开全部失败试验 \(1\)/ })[0]!)
+  expect(inbox).toHaveTextContent('noisy_credit_guess')
+  expect(inbox).toHaveTextContent('Dev 独立触发轮次仅 4 轮，低于底线 8 轮')
+  expect(inbox).toHaveTextContent('private-miner-v3')
 
   // Read-only jump to scorecard/timeline works cleanly
   await userEvent.click(within(inbox).getByRole('button', { name: '查看标点图' }))
@@ -1046,6 +1051,11 @@ test('spec-only trials workspace renders cleanly on /quant?tab=ledger and naviga
 
   renderEvents('/quant?tab=ledger')
   const inbox = await screen.findByRole('region', { name: 'Agent 挖掘收件箱' })
+  // Pure fail_dev spec-only family is collapsed by default with 1-click toggle
+  await waitFor(() =>
+    expect(within(inbox).getAllByRole('button', { name: /展开全部失败试验 \(1\)/ }).length).toBeGreaterThan(0),
+  )
+  await userEvent.click(within(inbox).getAllByRole('button', { name: /展开全部失败试验 \(1\)/ })[0]!)
   await waitFor(() => expect(inbox).toHaveTextContent('spec-only-miner'))
 
   // Switching to Radar workbench via top nav shows clean empty radar
