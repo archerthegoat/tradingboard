@@ -307,8 +307,11 @@ def test_ledger_verify_clean_vs_tampered_exits_21_and_dividend_sanity_exits_20(
     )
     assert lv_api_data["transport"] == "api"
     assert lv_api_data["all_valid"] is True
-    assert lv_api_data["dividends"]["checked"] is False
-    assert any("HTTP API" in w for w in lv_api_warns)
+    assert lv_api_data["dividends"]["checked"] is True
+    assert lv_api_data["dividends"]["sanity_ok"] is True
+    assert lv_api_data["dividends"]["coverage_symbols"] == 1
+    assert lv_api_data["dividends"]["dividend_rows"] == 1
+    assert lv_api_warns == []
 
     # 3. Tamper event_trials trigger -> MUST exit 21 with tb.error/1 JSON on stderr and empty stdout
     tampered_ev = seeded_db.with_name("tampered_event.sqlite")

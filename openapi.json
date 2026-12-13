@@ -1329,6 +1329,18 @@
       "get": {
         "summary": "List Events Endpoint",
         "operationId": "listEvents",
+        "parameters": [
+          {
+            "name": "include_archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Archived"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1339,6 +1351,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
         }
       },
@@ -1346,14 +1368,14 @@
         "summary": "Create Event Endpoint",
         "operationId": "createEvent",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/EventCreateRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -1618,6 +1640,26 @@
               "type": "integer",
               "title": "Event Id"
             }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "human",
+                    "agent"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
           }
         ],
         "responses": {
@@ -1648,6 +1690,86 @@
       "post": {
         "summary": "Unpublish Event Endpoint",
         "operationId": "unpublishEvent",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventRecordModel"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/events/{event_id}": {
+      "get": {
+        "summary": "Get Event Endpoint",
+        "description": "Fetch a single event version with live FDR, OOS snapshot & promote eligibility.",
+        "operationId": "getEvent",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventRecordModel"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/events/{event_id}/archive": {
+      "post": {
+        "summary": "Archive Event Endpoint",
+        "description": "Soft-archive a non-published event without deleting rows or touching `event_trials`.",
+        "operationId": "archiveEvent",
         "parameters": [
           {
             "name": "event_id",
@@ -1715,7 +1837,8 @@
                     "draft",
                     "backtested",
                     "promoted",
-                    "unpublished"
+                    "unpublished",
+                    "archived"
                   ],
                   "type": "string"
                 },
@@ -1724,6 +1847,16 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "name": "include_archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Archived"
             }
           },
           {
@@ -1938,6 +2071,26 @@
               "type": "integer",
               "title": "Strategy Id"
             }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "human",
+                    "agent"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
           }
         ],
         "responses": {
@@ -2041,6 +2194,809 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TargetExposureSignalResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/strategies/{strategy_id}": {
+      "get": {
+        "summary": "Get Strategy Endpoint",
+        "description": "Fetch a single strategy version with live FDR, lineage peek count & promote eligibility.",
+        "operationId": "getStrategy",
+        "parameters": [
+          {
+            "name": "strategy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Strategy Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyRecordModel"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/strategies/{strategy_id}/archive": {
+      "post": {
+        "summary": "Archive Strategy Endpoint",
+        "description": "Soft-archive a non-promoted strategy without deleting rows (`trg_strategies_no_delete`).",
+        "operationId": "archiveStrategy",
+        "parameters": [
+          {
+            "name": "strategy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Strategy Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyRecordModel"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ledger/verify": {
+      "get": {
+        "summary": "Verify Ledger Endpoint",
+        "description": "Read-only mirror of `tb ledger verify` (4-trigger hash chains + dividend sanity).",
+        "operationId": "verifyLedger",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerVerifyResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/math/cross-asset-profile": {
+      "get": {
+        "summary": "Get Cross Asset Profile Endpoint",
+        "description": "Read-only cross-asset PCA, Ledoit-Wolf correlation & causal EWMA/GARCH vol panel.",
+        "operationId": "getCrossAssetProfile",
+        "parameters": [
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2520,
+              "minimum": 20,
+              "default": 252,
+              "title": "Window"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
+            }
+          },
+          {
+            "name": "symbols",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbols"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrossAssetProfileResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/math/metrics": {
+      "post": {
+        "summary": "Compute Math Metrics Endpoint",
+        "description": "Stateless read-only MinTRL, Time-Under-Water, VaR/ES & Volatility Drag calculator.",
+        "operationId": "computeMathMetrics",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MathMetricsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Computemathmetrics"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/math/factors": {
+      "post": {
+        "summary": "Compute Math Factors Endpoint",
+        "description": "Stateless read-only Newey-West HAC multi-factor OLS attribution.",
+        "operationId": "computeMathFactors",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MathFactorsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Computemathfactors"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/math/vol": {
+      "post": {
+        "summary": "Compute Math Vol Endpoint",
+        "description": "Stateless read-only causal EWMA, GARCH(1,1) MLE / causal filter, and vol-drag.",
+        "operationId": "computeMathVol",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MathVolRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Computemathvol"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/math/cov": {
+      "post": {
+        "summary": "Compute Math Cov Endpoint",
+        "description": "Stateless read-only Ledoit-Wolf shrinkage covariance & correlation matrix.",
+        "operationId": "computeMathCov",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MathCovRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Computemathcov"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/math/pca": {
+      "post": {
+        "summary": "Compute Math Pca Endpoint",
+        "description": "Stateless read-only PCA / Effective Independent Bets / Absorption Ratio calculator.",
+        "operationId": "computeMathPca",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MathPcaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Computemathpca"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/math/stationarity": {
+      "post": {
+        "summary": "Compute Math Stationarity Endpoint",
+        "description": "Stateless read-only ADF unit-root, AR(1) half-life, Hurst & ACF diagnostics.",
+        "operationId": "computeMathStationarity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MathStationarityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Computemathstationarity"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/math/regime-matrix": {
+      "get": {
+        "summary": "Get Math Regime Matrix Endpoint",
+        "description": "Read-only GET convenience endpoint powering `VolRegimeHeatmapCard.tsx`.",
+        "operationId": "getMathRegimeMatrix",
+        "parameters": [
+          {
+            "name": "strategy_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Strategy Id"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "basis",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "vix_hybrid",
+                "asset_rv_percentile",
+                "asset_ewma_ratio"
+              ],
+              "type": "string",
+              "default": "vix_hybrid",
+              "title": "Basis"
+            }
+          },
+          {
+            "name": "include_cross_asset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Cross Asset"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegimeMatrixResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Compute Math Regime Matrix Endpoint",
+        "description": "Stateless read-only volatility-regime & cross-asset stability matrix calculator.",
+        "operationId": "computeMathRegimeMatrix",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MathRegimeMatrixRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegimeMatrixResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/simulations": {
+      "post": {
+        "summary": "Run Simulation Endpoint",
+        "description": "Execute deterministic non-Gaussian Monte Carlo simulation (optional persistent save).",
+        "operationId": "runSimulation",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulationRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationRunItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "List Simulations Endpoint",
+        "description": "List persisted Monte Carlo simulation snapshots (newest first).",
+        "operationId": "listSimulations",
+        "parameters": [
+          {
+            "name": "strategy_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Strategy Id"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "spec_hash",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spec Hash"
+            }
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "block_bootstrap",
+                    "cbb",
+                    "timing_jitter",
+                    "regime_stress",
+                    "garch_fhs"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Engine"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationsListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/simulations/compare": {
+      "get": {
+        "summary": "Compare Simulations Endpoint",
+        "description": "Compare two persisted simulation runs (`deltas_b_minus_a` across key risk quantiles).",
+        "operationId": "compareSimulations",
+        "parameters": [
+          {
+            "name": "a",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "A"
+            }
+          },
+          {
+            "name": "b",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "B"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationCompareResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/simulations/{run_id}": {
+      "get": {
+        "summary": "Get Simulation Endpoint",
+        "description": "Fetch a single persisted Monte Carlo simulation snapshot by ID.",
+        "operationId": "getSimulation",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationRunItem"
                 }
               }
             }
@@ -2235,6 +3191,282 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RefreshResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/data/refresh/spx": {
+      "post": {
+        "summary": "Refresh Spx Endpoint",
+        "description": "Incrementally refresh S&P 500 constituents & custom tech baskets.",
+        "operationId": "refreshSpx",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RefreshSpxRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/data/refresh/catchup": {
+      "post": {
+        "summary": "Refresh Catchup Endpoint",
+        "description": "Idempotently refresh only lagging or out-of-SLA datasets.",
+        "operationId": "refreshCatchup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RefreshCatchupRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/data/refresh/weekly": {
+      "post": {
+        "summary": "Refresh Weekly Endpoint",
+        "description": "Weekly sweep: CFTC COT, free issuer ETF holdings, SEC EDGAR, Shiller & dividends.",
+        "operationId": "refreshWeekly",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RefreshWeeklyRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/data/refresh/fundamentals": {
+      "post": {
+        "summary": "Refresh Fundamentals Endpoint",
+        "description": "Refresh point-in-time SEC EDGAR fundamentals (or legacy FMP if requested).",
+        "operationId": "refreshFundamentals",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RefreshFundamentalsRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/data/refresh/dividends": {
+      "post": {
+        "summary": "Refresh Dividends Endpoint",
+        "description": "Sync split-adjusted cash dividend facts & contiguous coverage via Yahoo v8.",
+        "operationId": "refreshDividends",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RefreshDividendsRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/data/refresh/flows": {
+      "post": {
+        "summary": "Refresh Flows Endpoint",
+        "description": "Capture latest-session Longbridge intraday block/active capital flow distribution.",
+        "operationId": "refreshFlows",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RefreshFlowsRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -3518,6 +4750,95 @@
           "pct_1y"
         ],
         "title": "CreditLiquidityCard"
+      },
+      "CrossAssetProfileResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.math.cross_asset/1",
+            "title": "Schema Version",
+            "default": "tb.math.cross_asset/1"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "window": {
+            "type": "integer",
+            "title": "Window"
+          },
+          "return_basis": {
+            "type": "string",
+            "enum": [
+              "total_return",
+              "price_return_only",
+              "mixed"
+            ],
+            "title": "Return Basis"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols"
+          },
+          "asset_classes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Asset Classes"
+          },
+          "pca": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pca"
+          },
+          "ledoit_wolf": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LedoitWolfSummaryModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vol_series": {
+            "items": {
+              "$ref": "#/components/schemas/VolSeriesItemModel"
+            },
+            "type": "array",
+            "title": "Vol Series"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "window",
+          "return_basis",
+          "symbols",
+          "asset_classes",
+          "pca",
+          "ledoit_wolf",
+          "vol_series"
+        ],
+        "title": "CrossAssetProfileResponse"
       },
       "CurveHistorySeries": {
         "properties": {
@@ -5687,7 +7008,8 @@
               "draft",
               "backtested",
               "published",
-              "unpublished"
+              "unpublished",
+              "archived"
             ],
             "title": "Status"
           },
@@ -6105,6 +7427,17 @@
               }
             ],
             "title": "Actor Id"
+          },
+          "expected_peeks_used": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Peeks Used"
           }
         },
         "type": "object",
@@ -7975,6 +9308,260 @@
         ],
         "title": "IvPointModel"
       },
+      "LedgerChainSectionModel": {
+        "properties": {
+          "valid": {
+            "type": "boolean",
+            "title": "Valid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "corrupt"
+            ],
+            "title": "Status"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "head_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Id"
+          },
+          "head_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Hash"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "valid",
+          "status",
+          "count",
+          "head_id",
+          "head_hash",
+          "errors"
+        ],
+        "title": "LedgerChainSectionModel"
+      },
+      "LedgerDividendsSectionModel": {
+        "properties": {
+          "checked": {
+            "type": "boolean",
+            "title": "Checked"
+          },
+          "sanity_ok": {
+            "type": "boolean",
+            "title": "Sanity Ok"
+          },
+          "coverage_symbols": {
+            "type": "integer",
+            "title": "Coverage Symbols"
+          },
+          "dividend_rows": {
+            "type": "integer",
+            "title": "Dividend Rows"
+          },
+          "invalid_coverage_rows": {
+            "type": "integer",
+            "title": "Invalid Coverage Rows"
+          },
+          "orphan_dividend_rows": {
+            "type": "integer",
+            "title": "Orphan Dividend Rows"
+          },
+          "non_positive_rows": {
+            "type": "integer",
+            "title": "Non Positive Rows"
+          },
+          "unmatched_ex_date_rows": {
+            "type": "integer",
+            "title": "Unmatched Ex Date Rows"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "checked",
+          "sanity_ok",
+          "coverage_symbols",
+          "dividend_rows",
+          "invalid_coverage_rows",
+          "orphan_dividend_rows",
+          "non_positive_rows",
+          "unmatched_ex_date_rows",
+          "errors"
+        ],
+        "title": "LedgerDividendsSectionModel"
+      },
+      "LedgerVerifyResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.ledger.verify/1",
+            "title": "Schema Version",
+            "default": "tb.ledger.verify/1"
+          },
+          "all_valid": {
+            "type": "boolean",
+            "title": "All Valid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "corrupt"
+            ],
+            "title": "Status"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "db_user_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db User Version"
+          },
+          "generation": {
+            "type": "integer",
+            "title": "Generation"
+          },
+          "event_trials": {
+            "$ref": "#/components/schemas/LedgerChainSectionModel"
+          },
+          "strategy_trials": {
+            "$ref": "#/components/schemas/LedgerChainSectionModel"
+          },
+          "dividends": {
+            "$ref": "#/components/schemas/LedgerDividendsSectionModel"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "all_valid",
+          "status",
+          "as_of",
+          "db_user_version",
+          "generation",
+          "event_trials",
+          "strategy_trials",
+          "dividends"
+        ],
+        "title": "LedgerVerifyResponse"
+      },
+      "LedoitWolfSummaryModel": {
+        "properties": {
+          "shrinkage_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shrinkage Delta"
+          },
+          "cond_sample": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cond Sample"
+          },
+          "cond_shrunk": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cond Shrunk"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols"
+          },
+          "corr_matrix": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Corr Matrix"
+          }
+        },
+        "type": "object",
+        "required": [
+          "shrinkage_delta",
+          "cond_sample",
+          "cond_shrunk",
+          "symbols",
+          "corr_matrix"
+        ],
+        "title": "LedoitWolfSummaryModel"
+      },
       "LegacyTrialSummaryModel": {
         "properties": {
           "events_version": {
@@ -8600,6 +10187,725 @@
           "positioning"
         ],
         "title": "MarketScreen"
+      },
+      "MathCovRequest": {
+        "properties": {
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols"
+          },
+          "returns_2d": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Returns 2D"
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "scaled_identity",
+              "constant_corr"
+            ],
+            "title": "Target",
+            "default": "scaled_identity"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "window": {
+            "type": "integer",
+            "maximum": 2520.0,
+            "minimum": 20.0,
+            "title": "Window",
+            "default": 252
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MathCovRequest"
+      },
+      "MathFactorsRequest": {
+        "properties": {
+          "strategy_returns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Returns"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "factor_returns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Factor Returns"
+          },
+          "factor_symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Factor Symbols"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 5000.0,
+                "minimum": 20.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MathFactorsRequest"
+      },
+      "MathMetricsRequest": {
+        "properties": {
+          "returns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Returns"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 5000.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window"
+          },
+          "sr_benchmark_ann": {
+            "type": "number",
+            "title": "Sr Benchmark Ann",
+            "default": 0.0
+          },
+          "alpha": {
+            "type": "number",
+            "exclusiveMaximum": 0.5,
+            "exclusiveMinimum": 0.0,
+            "title": "Alpha",
+            "default": 0.05
+          },
+          "use_hac": {
+            "type": "boolean",
+            "title": "Use Hac",
+            "default": true
+          },
+          "top_n": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Top N",
+            "default": 5
+          },
+          "levels": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Levels"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MathMetricsRequest"
+      },
+      "MathPcaRequest": {
+        "properties": {
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols"
+          },
+          "returns_2d": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Returns 2D"
+          },
+          "use_ledoit_wolf": {
+            "type": "boolean",
+            "title": "Use Ledoit Wolf",
+            "default": true
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "scaled_identity",
+              "constant_corr"
+            ],
+            "title": "Target",
+            "default": "scaled_identity"
+          },
+          "portfolio_weights": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Weights"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "window": {
+            "type": "integer",
+            "maximum": 2520.0,
+            "minimum": 20.0,
+            "title": "Window",
+            "default": 252
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MathPcaRequest"
+      },
+      "MathRegimeMatrixRequest": {
+        "properties": {
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "dates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dates"
+          },
+          "strategy_returns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Returns"
+          },
+          "benchmark_returns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Returns"
+          },
+          "regime_labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "low_vol",
+                    "normal_vol",
+                    "high_vol",
+                    "crisis",
+                    "unknown"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regime Labels"
+          },
+          "exposures": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposures"
+          },
+          "turnovers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnovers"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "vix_hybrid",
+              "asset_rv_percentile",
+              "asset_ewma_ratio"
+            ],
+            "title": "Basis",
+            "default": "vix_hybrid"
+          },
+          "split": {
+            "type": "string",
+            "enum": [
+              "dev_only",
+              "full_unsealed"
+            ],
+            "title": "Split",
+            "default": "dev_only"
+          },
+          "include_cross_asset": {
+            "type": "boolean",
+            "title": "Include Cross Asset",
+            "default": false
+          },
+          "cross_asset_symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cross Asset Symbols"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "min_regime_covered_sessions": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 2.0,
+            "title": "Min Regime Covered Sessions",
+            "default": 63
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MathRegimeMatrixRequest"
+      },
+      "MathStationarityRequest": {
+        "properties": {
+          "series": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "series_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Key"
+          },
+          "use_returns": {
+            "type": "boolean",
+            "title": "Use Returns",
+            "default": false
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 5000.0,
+                "minimum": 20.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window"
+          },
+          "max_acf_lag": {
+            "type": "integer",
+            "maximum": 63.0,
+            "minimum": 1.0,
+            "title": "Max Acf Lag",
+            "default": 21
+          },
+          "adf_regression": {
+            "type": "string",
+            "enum": [
+              "c",
+              "ct"
+            ],
+            "title": "Adf Regression",
+            "default": "c"
+          },
+          "adf_autolag": {
+            "type": "string",
+            "enum": [
+              "AIC",
+              "BIC"
+            ],
+            "title": "Adf Autolag",
+            "default": "AIC"
+          },
+          "adf_max_lag": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 60.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adf Max Lag"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MathStationarityRequest"
+      },
+      "MathVolRequest": {
+        "properties": {
+          "returns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Returns"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 5000.0,
+                "minimum": 20.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window"
+          },
+          "lam": {
+            "type": "number",
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Lam",
+            "default": 0.94
+          },
+          "seed_window": {
+            "type": "integer",
+            "maximum": 252.0,
+            "minimum": 2.0,
+            "title": "Seed Window",
+            "default": 20
+          },
+          "dist": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "student_t"
+            ],
+            "title": "Dist",
+            "default": "normal"
+          },
+          "fit_mle": {
+            "type": "boolean",
+            "title": "Fit Mle",
+            "default": true
+          },
+          "causal_garch": {
+            "type": "boolean",
+            "title": "Causal Garch",
+            "default": false
+          },
+          "tail_points": {
+            "type": "integer",
+            "maximum": 504.0,
+            "minimum": 1.0,
+            "title": "Tail Points",
+            "default": 63
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MathVolRequest"
       },
       "MetricTriggerCheckModel": {
         "properties": {
@@ -11859,6 +14165,130 @@
         ],
         "title": "ReferenceStopModel"
       },
+      "RefreshCatchupRequest": {
+        "properties": {
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "massive",
+                  "yahoo",
+                  "auto",
+                  "longbridge",
+                  "fmp"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RefreshCatchupRequest"
+      },
+      "RefreshDividendsRequest": {
+        "properties": {
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RefreshDividendsRequest"
+      },
+      "RefreshFlowsRequest": {
+        "properties": {
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          },
+          "workers": {
+            "type": "integer",
+            "maximum": 8.0,
+            "minimum": 1.0,
+            "title": "Workers",
+            "default": 2
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RefreshFlowsRequest"
+      },
+      "RefreshFundamentalsRequest": {
+        "properties": {
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "edgar",
+              "fmp"
+            ],
+            "title": "Source",
+            "default": "edgar"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RefreshFundamentalsRequest"
+      },
       "RefreshItem": {
         "properties": {
           "symbol": {
@@ -11915,6 +14345,182 @@
           "results"
         ],
         "title": "RefreshResponse"
+      },
+      "RefreshSpxRequest": {
+        "properties": {
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "massive",
+                  "yahoo",
+                  "auto",
+                  "longbridge",
+                  "fmp"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          },
+          "backfill_limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 600.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backfill Limit",
+            "default": 25
+          },
+          "max_symbols": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 600.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Symbols"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RefreshSpxRequest"
+      },
+      "RefreshWeeklyRequest": {
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          },
+          "edgar_symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edgar Symbols"
+          },
+          "dividend_symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dividend Symbols"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RefreshWeeklyRequest"
+      },
+      "RegimeMatrixResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.math.regime_matrix/1",
+            "title": "Schema Version",
+            "default": "tb.math.regime_matrix/1"
+          },
+          "split": {
+            "type": "string",
+            "enum": [
+              "dev_only",
+              "full_unsealed"
+            ],
+            "title": "Split"
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "stability": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stability"
+          },
+          "cross_asset": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cross Asset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "split",
+          "basis",
+          "stability",
+          "cross_asset"
+        ],
+        "title": "RegimeMatrixResponse"
       },
       "RegimeSpecInput": {
         "properties": {
@@ -13646,6 +16252,484 @@
         ],
         "title": "ShareBasisReportModel"
       },
+      "SimulationCompareResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.simulations.compare/1",
+            "title": "Schema Version",
+            "default": "tb.simulations.compare/1"
+          },
+          "run_a": {
+            "$ref": "#/components/schemas/SimulationRunItem"
+          },
+          "run_b": {
+            "$ref": "#/components/schemas/SimulationRunItem"
+          },
+          "deltas_b_minus_a": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Deltas B Minus A"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_a",
+          "run_b",
+          "deltas_b_minus_a"
+        ],
+        "title": "SimulationCompareResponse"
+      },
+      "SimulationRunItem": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "mc_version": {
+            "type": "string",
+            "title": "Mc Version"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "block_bootstrap",
+              "cbb",
+              "timing_jitter",
+              "regime_stress",
+              "garch_fhs"
+            ],
+            "title": "Engine"
+          },
+          "scenario_id": {
+            "type": "string",
+            "title": "Scenario Id"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "spec_hash": {
+            "type": "string",
+            "title": "Spec Hash"
+          },
+          "data_fingerprint": {
+            "type": "string",
+            "title": "Data Fingerprint"
+          },
+          "config_hash": {
+            "type": "string",
+            "title": "Config Hash"
+          },
+          "mc_seed": {
+            "type": "string",
+            "title": "Mc Seed"
+          },
+          "split": {
+            "type": "string",
+            "enum": [
+              "dev_only",
+              "full_unsealed"
+            ],
+            "title": "Split"
+          },
+          "n_paths": {
+            "type": "integer",
+            "title": "N Paths"
+          },
+          "horizon_sessions": {
+            "type": "integer",
+            "title": "Horizon Sessions"
+          },
+          "actor": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "title": "Actor"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "default": true
+          },
+          "idempotent_replay": {
+            "type": "boolean",
+            "title": "Idempotent Replay",
+            "default": false
+          },
+          "report": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Report"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "mc_version",
+          "engine",
+          "scenario_id",
+          "strategy_id",
+          "event_id",
+          "spec_hash",
+          "data_fingerprint",
+          "config_hash",
+          "mc_seed",
+          "split",
+          "n_paths",
+          "horizon_sessions",
+          "actor",
+          "actor_id",
+          "report"
+        ],
+        "title": "SimulationRunItem"
+      },
+      "SimulationRunRequest": {
+        "properties": {
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "strategy_returns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Returns"
+          },
+          "benchmark_returns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Returns"
+          },
+          "dates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dates"
+          },
+          "target_weights": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Weights"
+          },
+          "asset_tr_returns": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Tr Returns"
+          },
+          "cash_returns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Returns"
+          },
+          "spec_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Hash"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "block_bootstrap",
+              "cbb",
+              "timing_jitter",
+              "regime_stress",
+              "garch_fhs"
+            ],
+            "title": "Method",
+            "default": "block_bootstrap"
+          },
+          "scenario": {
+            "type": "string",
+            "enum": [
+              "empirical_markov",
+              "crisis_2x_overweight",
+              "vol_shock_onset"
+            ],
+            "title": "Scenario",
+            "default": "empirical_markov"
+          },
+          "innovations": {
+            "type": "string",
+            "enum": [
+              "empirical_fhs",
+              "student_t"
+            ],
+            "title": "Innovations",
+            "default": "empirical_fhs"
+          },
+          "student_t_df": {
+            "type": "number",
+            "maximum": 100.0,
+            "exclusiveMinimum": 2.0,
+            "title": "Student T Df",
+            "default": 4.0
+          },
+          "vol_scale": {
+            "type": "number",
+            "maximum": 10.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Vol Scale",
+            "default": 1.0
+          },
+          "mean_block_length": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 252.0,
+                "minimum": 2.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Block Length"
+          },
+          "base_friction_bps": {
+            "type": "number",
+            "maximum": 200.0,
+            "minimum": 0.0,
+            "title": "Base Friction Bps",
+            "default": 6.0
+          },
+          "n_paths": {
+            "type": "integer",
+            "maximum": 20000.0,
+            "minimum": 50.0,
+            "title": "N Paths",
+            "default": 2000
+          },
+          "horizon_sessions": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2520.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Horizon Sessions"
+          },
+          "ruin_threshold_pct": {
+            "type": "number",
+            "maximum": 100.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Ruin Threshold Pct",
+            "default": 50.0
+          },
+          "split": {
+            "type": "string",
+            "enum": [
+              "dev_only",
+              "full_unsealed"
+            ],
+            "title": "Split",
+            "default": "dev_only"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "save": {
+            "type": "boolean",
+            "title": "Save",
+            "default": false
+          },
+          "force_new": {
+            "type": "boolean",
+            "title": "Force New",
+            "default": false
+          },
+          "actor": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "title": "Actor",
+            "default": "agent"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SimulationRunRequest"
+      },
+      "SimulationsListResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.simulations/1",
+            "title": "Schema Version",
+            "default": "tb.simulations/1"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SimulationRunItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SimulationsListResponse"
+      },
       "SizingSpecInput": {
         "properties": {
           "mode": {
@@ -14237,7 +17321,8 @@
               "draft",
               "backtested",
               "promoted",
-              "unpublished"
+              "unpublished",
+              "archived"
             ],
             "title": "Status"
           },
@@ -14583,6 +17668,17 @@
               }
             ],
             "title": "Actor Id"
+          },
+          "expected_peeks_used": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Peeks Used"
           }
         },
         "type": "object",
@@ -18141,6 +21237,124 @@
         "title": "ValuationSectorContextModel",
         "description": "Strictly objective point-in-time sector ETF RRG & relative-strength readings."
       },
+      "VolRecentPointModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "ewma_vol_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ewma Vol Pct"
+          },
+          "realized_21d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized 21D Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "ewma_vol_pct",
+          "realized_21d_pct"
+        ],
+        "title": "VolRecentPointModel"
+      },
+      "VolSeriesItemModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "ann_vol_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ann Vol Pct"
+          },
+          "ewma_vol_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ewma Vol Pct"
+          },
+          "garch_vol_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Garch Vol Pct"
+          },
+          "vol_drag_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol Drag Pct"
+          },
+          "regime_label": {
+            "type": "string",
+            "enum": [
+              "low_vol",
+              "normal_vol",
+              "high_vol",
+              "crisis",
+              "unknown"
+            ],
+            "title": "Regime Label"
+          },
+          "recent_points": {
+            "items": {
+              "$ref": "#/components/schemas/VolRecentPointModel"
+            },
+            "type": "array",
+            "title": "Recent Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "ann_vol_pct",
+          "ewma_vol_pct",
+          "garch_vol_pct",
+          "vol_drag_pct",
+          "regime_label",
+          "recent_points"
+        ],
+        "title": "VolSeriesItemModel"
+      },
       "VolatilityScreen": {
         "properties": {
           "as_of": {
@@ -18253,7 +21467,8 @@
               "draft",
               "backtested",
               "published",
-              "unpublished"
+              "unpublished",
+              "archived"
             ],
             "title": "Status"
           },

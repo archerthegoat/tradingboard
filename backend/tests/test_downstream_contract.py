@@ -1533,6 +1533,282 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
     )
     validated_commands.add("warm")
 
+    # v4 experimental control-plane, math, and Monte Carlo commands validated against their
+    # own `tb schema <cmd>` Draft 2020-12 contracts on an isolated copy of the synthetic DB.
+    import contextlib
+    import io
+    import shutil
+
+    v4_db = tmp_path / "v4_contract_copy.sqlite"
+    shutil.copy2(db_path, v4_db)
+    v4_conn = connect(v4_db)
+    try:
+        stamp = NOW.isoformat(timespec="seconds")
+        for sym, drift, phase in (("TLT", -0.0001, 3), ("GLD", 0.0002, 5), ("XLK", 0.0004, 7)):
+            if not store.has_bars(v4_conn, sym):
+                _seed_bars(
+                    v4_conn,
+                    sym,
+                    "etf",
+                    [
+                        100.0 * ((1.0 + drift + 0.002 * (((i + phase) % 7) - 3) / 3.0) ** 1)
+                        for i in range(SESSION_COUNT)
+                    ],
+                    volume=2_000_000.0,
+                )
+            else:
+                pass
+        v4_conn.commit()
+    finally:
+        v4_conn.close()
+
+    def _run_v4_cli(cmd_name: str, argv: list[str]) -> dict[str, Any]:
+        buf = io.StringIO()
+        err_buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err_buf):
+            rc = cli_main([*argv, "--format", "json"], now=NOW)
+        assert rc == 0, f"v4 CLI `{cmd_name}` ({argv}) failed rc={rc}: {err_buf.getvalue()}"
+        payload = json.loads(buf.getvalue())
+        schema_doc = cli_schemas.build_command_schema(cmd_name)
+        _assert_valid_against_schema(payload, schema_doc, strict_declared=True)
+        validated_commands.add(cmd_name)
+        return payload
+
+    ev_created = _run_v4_cli(
+        "events create",
+        ["events", "create", "--spec", str(event_file), "--db", str(v4_db)],
+    )
+    ev_id = int(ev_created["data"]["id"])
+    st_created = _run_v4_cli(
+        "strategies create",
+        [
+            "strategies",
+            "create",
+            "--key",
+            "synth_v4_contract",
+            "--spec",
+            str(strategy_file),
+            "--db",
+            str(v4_db),
+        ],
+    )
+    st_id = int(st_created["data"]["id"])
+
+    sim_a = _run_v4_cli(
+        "simulate run",
+        [
+            "simulate",
+            "run",
+            "--strategy",
+            str(st_id),
+            "--method",
+            "block_bootstrap",
+            "--n-paths",
+            "128",
+            "--horizon",
+            "63",
+            "--save",
+            "--db",
+            str(v4_db),
+        ],
+    )
+    sim_b = _run_v4_cli(
+        "simulate run",
+        [
+            "simulate",
+            "run",
+            "--strategy",
+            str(st_id),
+            "--method",
+            "cbb",
+            "--n-paths",
+            "128",
+            "--horizon",
+            "63",
+            "--save",
+            "--db",
+            str(v4_db),
+        ],
+    )
+    run_a = int(sim_a["data"]["id"])
+    run_b = int(sim_b["data"]["id"])
+
+    v4_cases: tuple[tuple[str, list[str]], ...] = (
+        ("math metrics", ["math", "metrics", "--symbol", "SPY", "--db", str(v4_db)]),
+        (
+            "math factors",
+            ["math", "factors", "--symbol", "QQQ", "--factors", "SPY,TLT", "--db", str(v4_db)],
+        ),
+        ("math vol", ["math", "vol", "--symbol", "SPY", "--no-fit-mle", "--db", str(v4_db)]),
+        ("math cov", ["math", "cov", "--symbols", "SPY,QQQ,TLT", "--db", str(v4_db)]),
+        ("math pca", ["math", "pca", "--symbols", "SPY,QQQ,TLT", "--db", str(v4_db)]),
+        (
+            "math stationarity",
+            ["math", "stationarity", "--symbol", "SPY", "--use-returns", "--db", str(v4_db)],
+        ),
+        (
+            "math regime-matrix",
+            ["math", "regime-matrix", "--strategy", str(st_id), "--db", str(v4_db)],
+        ),
+        ("math cross-asset", ["math", "cross-asset", "--window", "126", "--db", str(v4_db)]),
+        ("simulate list", ["simulate", "list", "--strategy", str(st_id), "--db", str(v4_db)]),
+        ("simulate get", ["simulate", "get", str(run_a), "--db", str(v4_db)]),
+        ("simulate compare", ["simulate", "compare", str(run_a), str(run_b), "--db", str(v4_db)]),
+        ("data refresh", ["data", "refresh", "--dry-run", "--db", str(v4_db)]),
+        (
+            "data sync-symbols",
+            ["data", "sync-symbols", "STOCK_GROWTH", "--dry-run", "--db", str(v4_db)],
+        ),
+        ("data sync-spx", ["data", "sync-spx", "--dry-run", "--db", str(v4_db)]),
+        ("data catchup", ["data", "catchup", "--dry-run", "--db", str(v4_db)]),
+        ("data sync-weekly", ["data", "sync-weekly", "--dry-run", "--db", str(v4_db)]),
+        (
+            "data sync-fundamentals",
+            ["data", "sync-fundamentals", "--dry-run", "--db", str(v4_db)],
+        ),
+        ("data sync-dividends", ["data", "sync-dividends", "--dry-run", "--db", str(v4_db)]),
+        ("data sync-flows", ["data", "sync-flows", "--dry-run", "--db", str(v4_db)]),
+        ("watchlist list", ["watchlist", "list", "--db", str(v4_db)]),
+        ("watchlist add", ["watchlist", "add", "STOCK_NEW", "--dry-run", "--db", str(v4_db)]),
+        ("watchlist star", ["watchlist", "star", "STOCK_GROWTH", "--dry-run", "--db", str(v4_db)]),
+        (
+            "watchlist remove",
+            ["watchlist", "remove", "STOCK_GROWTH", "--dry-run", "--db", str(v4_db)],
+        ),
+        ("market sector", ["market", "sector", "XLK", "--db", str(v4_db)]),
+        ("valuation history", ["valuation", "history", "STOCK_GROWTH", "--db", str(v4_db)]),
+        (
+            "valuation dossier put",
+            [
+                "valuation",
+                "dossier",
+                "put",
+                "STOCK_GROWTH",
+                "--file",
+                str(dossier_file),
+                "--dry-run",
+                "--db",
+                str(v4_db),
+            ],
+        ),
+        (
+            "valuation dossier archive",
+            [
+                "valuation",
+                "dossier",
+                "archive",
+                "STOCK_GROWTH",
+                "--dry-run",
+                "--db",
+                str(v4_db),
+            ],
+        ),
+        ("events catalog", ["events", "catalog", "--db", str(v4_db)]),
+        ("events list", ["events", "list", "--db", str(v4_db)]),
+        ("events get", ["events", "get", str(ev_id), "--db", str(v4_db)]),
+        ("events radar", ["events", "radar", "--db", str(v4_db)]),
+        ("events timeline", ["events", "timeline", str(ev_id), "--db", str(v4_db)]),
+        ("events backtest", ["events", "backtest", str(ev_id), "--dry-run", "--db", str(v4_db)]),
+        (
+            "events explore",
+            [
+                "events",
+                "explore",
+                "--family",
+                "contract_fam",
+                "--event",
+                str(ev_id),
+                "--dry-run",
+                "--db",
+                str(v4_db),
+            ],
+        ),
+        (
+            "events promote-check",
+            [
+                "events",
+                "promote-check",
+                "--family",
+                "contract_fam",
+                "--event",
+                str(ev_id),
+                "--confirm-oos-peek",
+                "--expected-peeks-used",
+                "0",
+                "--dry-run",
+                "--db",
+                str(v4_db),
+            ],
+        ),
+        (
+            "events publish",
+            [
+                "events",
+                "publish",
+                str(ev_id),
+                "--confirm-publish",
+                "--dry-run",
+                "--db",
+                str(v4_db),
+            ],
+        ),
+        ("events unpublish", ["events", "unpublish", str(ev_id), "--dry-run", "--db", str(v4_db)]),
+        ("events archive", ["events", "archive", str(ev_id), "--dry-run", "--db", str(v4_db)]),
+        ("events trials", ["events", "trials", "--db", str(v4_db)]),
+        ("strategies list", ["strategies", "list", "--db", str(v4_db)]),
+        ("strategies get", ["strategies", "get", str(st_id), "--db", str(v4_db)]),
+        (
+            "strategies backtest",
+            ["strategies", "backtest", "--spec", str(st_id), "--db", str(v4_db)],
+        ),
+        (
+            "strategies explore",
+            ["strategies", "explore", "--strategy", str(st_id), "--dry-run", "--db", str(v4_db)],
+        ),
+        (
+            "strategies promote-check",
+            [
+                "strategies",
+                "promote-check",
+                "--strategy",
+                str(st_id),
+                "--confirm-oos-peek",
+                "--expected-peeks-used",
+                "0",
+                "--dry-run",
+                "--db",
+                str(v4_db),
+            ],
+        ),
+        (
+            "strategies promote",
+            [
+                "strategies",
+                "promote",
+                str(st_id),
+                "--confirm-publish",
+                "--dry-run",
+                "--db",
+                str(v4_db),
+            ],
+        ),
+        (
+            "strategies unpublish",
+            ["strategies", "unpublish", str(st_id), "--dry-run", "--db", str(v4_db)],
+        ),
+        (
+            "strategies archive",
+            ["strategies", "archive", str(st_id), "--dry-run", "--db", str(v4_db)],
+        ),
+        (
+            "strategies signal",
+            ["strategies", "signal", "--strategy", str(st_id), "--db", str(v4_db)],
+        ),
+        ("strategies trials", ["strategies", "trials", "--db", str(v4_db)]),
+    )
+    for cmd_name, argv in v4_cases:
+        _run_v4_cli(cmd_name, argv)
+
     assert validated_commands == set(cli_contracts.COMMANDS)
 
 
