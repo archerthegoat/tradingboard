@@ -723,3 +723,113 @@ def test_monte_carlo_fail_closed_edges() -> None:
     # If trapped in -0.8%/day crisis for 252 days, every path's terminal return would be ~-87%.
     assert r_escape.terminal_return_pct.p95 > -50.0
     _assert_json_safe(r_escape.to_dict())
+
+    # Non-finite scalar parameters must sanitize cleanly in fail-closed reports (allow_nan=False).
+    for bad_val in (float("nan"), float("inf"), float("-inf")):
+        r_bad_ruin = mc.run_block_bootstrap_mc(strat, ruin_threshold_pct=bad_val, n_paths=50)
+        assert r_bad_ruin.valid is False and r_bad_ruin.missing_reason == "invalid_parameter"
+        assert r_bad_ruin.ruin_threshold_pct is None
+        _assert_json_safe(r_bad_ruin.to_dict())
+
+        r_bad_frac = mc.run_joint_param_perturbation_mc(
+            [mc.PerturbationSpec(path="a", base_value=10.0, min_value=1.0, max_value=20.0)],
+            lambda _: 1.0,
+            perturbation_fraction=bad_val,
+            n_draws=16,
+        )
+        assert r_bad_frac.valid is False and r_bad_frac.missing_reason == "invalid_parameter"
+        assert r_bad_frac.perturbation_fraction is None
+        _assert_json_safe(r_bad_frac.to_dict())
+
+    # Duplicate parameter paths fail closed instead of silently overwriting.
+    r_dup = mc.run_joint_param_perturbation_mc(
+        [
+            mc.PerturbationSpec(path="dup", base_value=10.0, min_value=1.0, max_value=20.0),
+            mc.PerturbationSpec(path="dup", base_value=15.0, min_value=1.0, max_value=20.0),
+        ],
+        lambda _: 1.0,
+        n_draws=16,
+    )
+    assert r_dup.valid is False and r_dup.missing_reason == "invalid_parameter"
+    _assert_json_safe(r_dup.to_dict())
+
+
+def test_fat_tail_chunk_invariance_mixed_ruin_overflow_and_bench_caveat() -> None:
+    """Verify exact chunk invariance under Student-t ruin, mixed extreme paths, and bench notes."""
+    strat, _, _ = _simulate_four_regime_series(seed=808, n_obs=300)
+
+    # Repro A: fat-tail Student-t (with ruin hits) MUST be byte-identical across chunk_size.
+    g_137 = mc.run_garch_fhs_stress_mc(
+        strat,
+        innovations="student_t",
+        student_t_df=2.3,
+        vol_scale=2.0,
+        n_paths=500,
+        horizon_sessions=252,
+        chunk_size=137,
+    )
+    g_500 = mc.run_garch_fhs_stress_mc(
+        strat,
+        innovations="student_t",
+        student_t_df=2.3,
+        vol_scale=2.0,
+        n_paths=500,
+        horizon_sessions=252,
+        chunk_size=500,
+    )
+    assert g_137.valid is True and g_500.valid is True
+    assert _assert_json_safe(g_137.to_dict()) == _assert_json_safe(g_500.to_dict())
+
+    # Repro B & C: mixed ruin row + extreme positive growth row in one chunk must NEVER overflow
+    # cumprod/power/std, emit warnings, or alter non-ruined row values.
+    fan_steps = (0, 21, 63, 252)
+    r_extreme = np.full((1, 252), 5.0, dtype=np.float64)
+    r_ruin = np.full((1, 252), 0.01, dtype=np.float64)
+    r_ruin[0, 10] = -1.0
+    r_mixed = np.vstack([r_ruin, r_extreme])
+    m_mixed = mc._evaluate_chunk_metrics(r_mixed, r_mixed, fan_steps)
+    m_solo = mc._evaluate_chunk_metrics(r_extreme, r_extreme, fan_steps)
+
+    # Row 0 (ruin on step 10): exact wipeout semantics.
+    assert m_mixed["term_ret_pct"][0] == -100.0
+    assert m_mixed["cagr_pct"][0] == -100.0
+    assert m_mixed["max_dd_pct"][0] == 100.0
+    assert m_mixed["eq_fan"][0, 1] == 0.0
+    assert m_mixed["dd_fan"][0, 1] == 100.0
+    assert m_mixed["bench_fan"][0, 1] == 0.0
+    # Row 1 (extreme +500%/day): bitwise identical whether mixed with ruin row or solo,
+    # and finite QuantileSummary (std does NOT overflow float64).
+    assert m_mixed["term_ret_pct"][1] == m_solo["term_ret_pct"][0]
+    assert m_mixed["cagr_pct"][1] == m_solo["cagr_pct"][0]
+    assert bool(np.all(np.isfinite(m_mixed["eq_fan"])))
+    assert bool(np.all(np.isfinite(m_mixed["dd_fan"])))
+    assert bool(np.all(np.isfinite(m_mixed["bench_fan"])))
+    qs_term = mc._summarize_quantiles(m_mixed["term_ret_pct"])
+    qs_cagr = mc._summarize_quantiles(m_mixed["cagr_pct"])
+    assert qs_term is not None and math.isfinite(qs_term.std)
+    assert qs_cagr is not None and math.isfinite(qs_cagr.std)
+
+    # Material #3: empirical_fhs with flat benchmark (failed GARCH fit) gets accurate caveat note.
+    flat_bench = np.full_like(strat, 0.0005)
+    g_flat_b = mc.run_garch_fhs_stress_mc(
+        strat,
+        benchmark_returns=flat_bench,
+        innovations="empirical_fhs",
+        n_paths=50,
+        horizon_sessions=63,
+    )
+    assert g_flat_b.valid is True
+    assert g_flat_b.active_cagr_pp is None
+    assert "benchmark GARCH(1,1) fit failed" in g_flat_b.assumptions_note
+    assert "Student-t" not in g_flat_b.assumptions_note
+
+    # Student-t with benchmark still emits the Student-t pairing caveat accurately.
+    g_t_b = mc.run_garch_fhs_stress_mc(
+        strat,
+        benchmark_returns=strat,
+        innovations="student_t",
+        n_paths=50,
+        horizon_sessions=63,
+    )
+    assert g_t_b.valid is True
+    assert "univariate Student-t innovations" in g_t_b.assumptions_note

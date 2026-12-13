@@ -43,6 +43,7 @@ DEFAULT_DD_THRESHOLDS_PCT: tuple[int, ...] = (10, 15, 20, 30, 40, 50)
 MIN_AUTO_BLOCK = 10
 MAX_AUTO_BLOCK = 63
 DEFAULT_BLOCK_FALLBACK = 21
+LOG_EQ_CAP = 200.0
 KNOWN_REGIMES: tuple[str, ...] = ("low_vol", "normal_vol", "high_vol", "crisis")
 
 McEngineId = Literal[
@@ -400,7 +401,7 @@ class MonteCarloReport:
     prob_dd_exceeds: Mapping[str, float]
     prob_tuw_exceeds_1y: float | None
     prob_tuw_exceeds_2y: float | None
-    ruin_threshold_pct: float
+    ruin_threshold_pct: float | None
     prob_ruin_or_stopout: float | None
     es_95_terminal_return_pct: float | None
     es_95_max_drawdown_pct: float | None
@@ -502,7 +503,7 @@ def _fail_report(
         prob_dd_exceeds={},
         prob_tuw_exceeds_1y=None,
         prob_tuw_exceeds_2y=None,
-        ruin_threshold_pct=ruin_threshold_pct,
+        ruin_threshold_pct=_finite_float(ruin_threshold_pct),
         prob_ruin_or_stopout=None,
         es_95_terminal_return_pct=None,
         es_95_max_drawdown_pct=None,
@@ -599,7 +600,7 @@ def _evaluate_chunk_metrics(
     r_bench: np.ndarray | None,
     fan_steps: tuple[int, ...],
 ) -> dict[str, np.ndarray]:
-    """Vectorized in-place equity, MaxDD, TUW, CAGR, Sharpe, Ulcer, Calmar & fan slices."""
+    """Vectorized per-path log-space ruin-masked metrics (bitwise chunk-size invariant)."""
     n_chunk, horizon = r_strat.shape
     ann_exp = TRADING_DAYS_PER_YEAR / float(horizon)
     n_fan = len(fan_steps)
@@ -615,47 +616,47 @@ def _evaluate_chunk_metrics(
     else:
         sharpe = np.full(n_chunk, np.nan, dtype=np.float64)
 
-    if bool(np.all(r_strat > -1.0 + 1e-12)):
-        buf = np.log1p(r_strat)
-        np.cumsum(buf, axis=1, out=buf)
-        term_log_eq = buf[:, -1].copy()
-        term_ret_pct = np.expm1(np.minimum(term_log_eq, 500.0)) * 100.0
-        cagr_pct = np.expm1(np.minimum(term_log_eq * ann_exp, 500.0)) * 100.0
-        for fi, step in enumerate(fan_steps):
-            if step == 0:
-                eq_fan_chunk[:, fi] = 1.0
-            else:
-                eq_fan_chunk[:, fi] = np.exp(np.minimum(buf[:, step - 1], 500.0))
+    # Unconditional per-path log-space accumulation with per-step ruin mask (zero chunk-level
+    # branching => exact bitwise chunk_size invariance and zero float64 cumprod/std overflow).
+    is_ruin = r_strat <= -1.0 + 1e-12
+    ruined = np.maximum.accumulate(is_ruin, axis=1)
+    safe_r = np.where(is_ruin, 0.0, r_strat)
+    del is_ruin
+    buf = np.log1p(safe_r)
+    del safe_r
+    np.cumsum(buf, axis=1, out=buf)
 
-        log_peak = np.maximum.accumulate(buf, axis=1)
-        np.maximum(0.0, log_peak, out=log_peak)
-        buf -= log_peak
-        del log_peak
-        np.expm1(buf, out=buf)
-        np.negative(buf, out=buf)
-        np.clip(buf, 0.0, 1.0, out=buf)
-    else:
-        eq_s = np.maximum(1.0 + r_strat, 0.0)
-        np.cumprod(eq_s, axis=1, out=eq_s)
-        term_eq = eq_s[:, -1].copy()
-        term_ret_pct = (term_eq - 1.0) * 100.0
-        cagr_pct = np.where(
-            term_eq > 0.0,
-            (np.power(np.maximum(term_eq, 1e-300), ann_exp) - 1.0) * 100.0,
-            -100.0,
-        )
-        for fi, step in enumerate(fan_steps):
-            if step == 0:
-                eq_fan_chunk[:, fi] = 1.0
-            else:
-                eq_fan_chunk[:, fi] = eq_s[:, step - 1]
-        peak = np.maximum.accumulate(eq_s, axis=1)
-        np.maximum(1.0, peak, out=peak)
-        np.divide(eq_s, peak, out=eq_s)
-        del peak
-        np.subtract(1.0, eq_s, out=eq_s)
-        np.clip(eq_s, 0.0, 1.0, out=eq_s)
-        buf = eq_s
+    term_ruined = ruined[:, -1]
+    term_log_eq = buf[:, -1].copy()
+    term_ret_pct = np.where(
+        term_ruined,
+        -100.0,
+        np.expm1(np.minimum(term_log_eq, LOG_EQ_CAP)) * 100.0,
+    )
+    cagr_pct = np.where(
+        term_ruined,
+        -100.0,
+        np.expm1(np.minimum(term_log_eq * ann_exp, LOG_EQ_CAP)) * 100.0,
+    )
+    for fi, step in enumerate(fan_steps):
+        if step == 0:
+            eq_fan_chunk[:, fi] = 1.0
+        else:
+            eq_fan_chunk[:, fi] = np.where(
+                ruined[:, step - 1],
+                0.0,
+                np.exp(np.minimum(buf[:, step - 1], LOG_EQ_CAP)),
+            )
+
+    log_peak = np.maximum.accumulate(buf, axis=1)
+    np.maximum(0.0, log_peak, out=log_peak)
+    buf -= log_peak
+    del log_peak
+    np.expm1(buf, out=buf)
+    np.negative(buf, out=buf)
+    np.clip(buf, 0.0, 1.0, out=buf)
+    buf[ruined] = 1.0
+    del ruined
 
     max_dd_pct = np.max(buf, axis=1) * 100.0
     for fi, step in enumerate(fan_steps):
@@ -699,31 +700,28 @@ def _evaluate_chunk_metrics(
 
     if r_bench is not None:
         bench_fan_chunk = np.empty((n_chunk, n_fan), dtype=np.float64)
-        if bool(np.all(r_bench > -1.0 + 1e-12)):
-            buf_b = np.log1p(r_bench)
-            np.cumsum(buf_b, axis=1, out=buf_b)
-            cagr_b = np.expm1(np.minimum(buf_b[:, -1] * ann_exp, 500.0)) * 100.0
-            for fi, step in enumerate(fan_steps):
-                if step == 0:
-                    bench_fan_chunk[:, fi] = 1.0
-                else:
-                    bench_fan_chunk[:, fi] = np.exp(np.minimum(buf_b[:, step - 1], 500.0))
-            del buf_b
-        else:
-            eq_b = np.maximum(1.0 + r_bench, 0.0)
-            np.cumprod(eq_b, axis=1, out=eq_b)
-            term_b = eq_b[:, -1]
-            cagr_b = np.where(
-                term_b > 0.0,
-                (np.power(np.maximum(term_b, 1e-300), ann_exp) - 1.0) * 100.0,
-                -100.0,
-            )
-            for fi, step in enumerate(fan_steps):
-                if step == 0:
-                    bench_fan_chunk[:, fi] = 1.0
-                else:
-                    bench_fan_chunk[:, fi] = eq_b[:, step - 1]
-            del eq_b
+        is_ruin_b = r_bench <= -1.0 + 1e-12
+        ruined_b = np.maximum.accumulate(is_ruin_b, axis=1)
+        safe_b = np.where(is_ruin_b, 0.0, r_bench)
+        del is_ruin_b
+        buf_b = np.log1p(safe_b)
+        del safe_b
+        np.cumsum(buf_b, axis=1, out=buf_b)
+        cagr_b = np.where(
+            ruined_b[:, -1],
+            -100.0,
+            np.expm1(np.minimum(buf_b[:, -1] * ann_exp, LOG_EQ_CAP)) * 100.0,
+        )
+        for fi, step in enumerate(fan_steps):
+            if step == 0:
+                bench_fan_chunk[:, fi] = 1.0
+            else:
+                bench_fan_chunk[:, fi] = np.where(
+                    ruined_b[:, step - 1],
+                    0.0,
+                    np.exp(np.minimum(buf_b[:, step - 1], LOG_EQ_CAP)),
+                )
+        del buf_b, ruined_b
         out["active_cagr_pp"] = cagr_pct - cagr_b
         out["bench_fan"] = bench_fan_chunk
     else:
@@ -732,16 +730,7 @@ def _evaluate_chunk_metrics(
     return out
 
 
-def _evaluate_indexed_chunk_metrics(
-    idx_mat: np.ndarray,
-    strat_arr: np.ndarray,
-    bench_arr: np.ndarray | None,
-    fan_steps: tuple[int, ...],
-    stripe_size: int = 200,
-) -> dict[str, np.ndarray]:
-    """Evaluate metrics for an `(M, H)` int32 index chunk in bounded-RAM stripes."""
-    n_chunk = int(idx_mat.shape[0])
-    n_fan = len(fan_steps)
+def _alloc_chunk_metrics(n_chunk: int, n_fan: int, has_bench: bool) -> dict[str, np.ndarray]:
     out: dict[str, np.ndarray] = {
         "term_ret_pct": np.empty(n_chunk, dtype=np.float64),
         "cagr_pct": np.empty(n_chunk, dtype=np.float64),
@@ -753,11 +742,48 @@ def _evaluate_indexed_chunk_metrics(
         "eq_fan": np.empty((n_chunk, n_fan), dtype=np.float64),
         "dd_fan": np.empty((n_chunk, n_fan), dtype=np.float64),
     }
-    if bench_arr is not None:
+    if has_bench:
         out["active_cagr_pp"] = np.empty(n_chunk, dtype=np.float64)
         out["bench_fan"] = np.empty((n_chunk, n_fan), dtype=np.float64)
     else:
         pass
+    return out
+
+
+def _copy_stripe_metrics(
+    out: dict[str, np.ndarray],
+    sub_m: dict[str, np.ndarray],
+    s0: int,
+    s1: int,
+    has_bench: bool,
+) -> None:
+    out["term_ret_pct"][s0:s1] = sub_m["term_ret_pct"]
+    out["cagr_pct"][s0:s1] = sub_m["cagr_pct"]
+    out["max_dd_pct"][s0:s1] = sub_m["max_dd_pct"]
+    out["max_tuw"][s0:s1] = sub_m["max_tuw"]
+    out["sharpe"][s0:s1] = sub_m["sharpe"]
+    out["ulcer_pct"][s0:s1] = sub_m["ulcer_pct"]
+    out["calmar"][s0:s1] = sub_m["calmar"]
+    out["eq_fan"][s0:s1, :] = sub_m["eq_fan"]
+    out["dd_fan"][s0:s1, :] = sub_m["dd_fan"]
+    if has_bench:
+        out["active_cagr_pp"][s0:s1] = sub_m["active_cagr_pp"]
+        out["bench_fan"][s0:s1, :] = sub_m["bench_fan"]
+    else:
+        pass
+
+
+def _evaluate_indexed_chunk_metrics(
+    idx_mat: np.ndarray,
+    strat_arr: np.ndarray,
+    bench_arr: np.ndarray | None,
+    fan_steps: tuple[int, ...],
+    stripe_size: int = 200,
+) -> dict[str, np.ndarray]:
+    """Evaluate metrics for an `(M, H)` int32 index chunk in bounded-RAM stripes."""
+    n_chunk = int(idx_mat.shape[0])
+    has_bench = bench_arr is not None
+    out = _alloc_chunk_metrics(n_chunk, len(fan_steps), has_bench)
 
     s0 = 0
     while s0 < n_chunk:
@@ -767,20 +793,7 @@ def _evaluate_indexed_chunk_metrics(
         r_b = bench_arr[sub_idx] if bench_arr is not None else None
         sub_m = _evaluate_chunk_metrics(r_s, r_b, fan_steps)
         del r_s, r_b
-        out["term_ret_pct"][s0:s1] = sub_m["term_ret_pct"]
-        out["cagr_pct"][s0:s1] = sub_m["cagr_pct"]
-        out["max_dd_pct"][s0:s1] = sub_m["max_dd_pct"]
-        out["max_tuw"][s0:s1] = sub_m["max_tuw"]
-        out["sharpe"][s0:s1] = sub_m["sharpe"]
-        out["ulcer_pct"][s0:s1] = sub_m["ulcer_pct"]
-        out["calmar"][s0:s1] = sub_m["calmar"]
-        out["eq_fan"][s0:s1, :] = sub_m["eq_fan"]
-        out["dd_fan"][s0:s1, :] = sub_m["dd_fan"]
-        if bench_arr is not None:
-            out["active_cagr_pp"][s0:s1] = sub_m["active_cagr_pp"]
-            out["bench_fan"][s0:s1, :] = sub_m["bench_fan"]
-        else:
-            pass
+        _copy_stripe_metrics(out, sub_m, s0, s1, has_bench)
         del sub_m
         s0 = s1
 
@@ -1703,7 +1716,7 @@ class JointParamPerturbationResult:
     n_params: int
     n_draws: int
     n_valid_draws: int
-    perturbation_fraction: float
+    perturbation_fraction: float | None
     base_stat: float | None
     stat_quantiles: QuantileSummary | None
     param_retention_p10: float | None
@@ -1765,8 +1778,10 @@ def run_joint_param_perturbation_mc(
 ) -> JointParamPerturbationResult:
     """Engine 2b: Deterministic Latin Hypercube joint ±pct perturbation across all parameters."""
     n_params = len(param_specs)
+    has_duplicate_paths = len({p.path for p in param_specs}) != n_params
     if (
         n_params < 1
+        or has_duplicate_paths
         or n_draws < 4
         or not math.isfinite(perturbation_fraction)
         or perturbation_fraction <= 0.0
@@ -1789,7 +1804,7 @@ def run_joint_param_perturbation_mc(
             n_params=n_params,
             n_draws=n_draws,
             n_valid_draws=0,
-            perturbation_fraction=perturbation_fraction,
+            perturbation_fraction=_finite_float(perturbation_fraction),
             base_stat=None,
             stat_quantiles=None,
             param_retention_p10=None,
@@ -2699,54 +2714,69 @@ def run_garch_fhs_stress_mc(
 
     def _eval_chunk(p_start: int, p_end: int, fan_steps: tuple[int, ...]) -> dict[str, np.ndarray]:
         cur_m = p_end - p_start
-        z_s_chunk = np.empty((cur_m, horizon), dtype=np.float64)
-        z_b_chunk = np.empty((cur_m, horizon), dtype=np.float64) if z_pool_b is not None else None
-
-        for local_i, p_idx in enumerate(range(p_start, p_end)):
-            rng_p = np.random.Generator(np.random.PCG64(_path_seed_64(seed_int, p_idx)))
-            if innovations == "empirical_fhs":
-                picks = rng_p.integers(0, pool_len, size=horizon)
-                z_s_chunk[local_i, :] = z_pool_s[picks]
-                if z_b_chunk is not None and z_pool_b is not None:
-                    z_b_chunk[local_i, :] = z_pool_b[picks]
-                else:
-                    pass
-            else:
-                z_s_chunk[local_i, :] = rng_p.standard_t(student_t_df, size=horizon) * t_norm_factor
-
-        # Cap daily conditional variance at 1.0 (100% daily std ~1587% ann vol) to prevent
-        # float64 overflow on extreme Student-t stress draws while preserving genuine ruin.
+        has_bench = z_pool_b is not None
+        out = _alloc_chunk_metrics(cur_m, len(fan_steps), has_bench)
+        # Process in 200-path stripes so E3b stays strictly < 25 MB peak RAM even at chunk=1000.
+        stripe_size = 200
         max_daily_var = 1.0
-        sig2_s = np.full(cur_m, min(sigma0_sq_s, max_daily_var), dtype=np.float64)
-        for t in range(horizon):
-            eps_t = np.sqrt(sig2_s) * z_s_chunk[:, t]
-            z_s_chunk[:, t] = np.clip(mu_s + eps_t, -1.0, 5.0)
-            sig2_s = np.minimum(
-                omega_s + alpha_s * (eps_t * eps_t) + beta_s * sig2_s, max_daily_var
-            )
+        s0 = 0
+        while s0 < cur_m:
+            s1 = min(cur_m, s0 + stripe_size)
+            sm = s1 - s0
+            z_s = np.empty((sm, horizon), dtype=np.float64)
+            z_b = np.empty((sm, horizon), dtype=np.float64) if has_bench else None
 
-        if z_b_chunk is not None:
-            sig2_b = np.full(cur_m, min(sigma0_sq_b, max_daily_var), dtype=np.float64)
+            for local_i, p_idx in enumerate(range(p_start + s0, p_start + s1)):
+                rng_p = np.random.Generator(np.random.PCG64(_path_seed_64(seed_int, p_idx)))
+                if innovations == "empirical_fhs":
+                    picks = rng_p.integers(0, pool_len, size=horizon)
+                    z_s[local_i, :] = z_pool_s[picks]
+                    if z_b is not None and z_pool_b is not None:
+                        z_b[local_i, :] = z_pool_b[picks]
+                    else:
+                        pass
+                else:
+                    z_s[local_i, :] = rng_p.standard_t(student_t_df, size=horizon) * t_norm_factor
+
+            # Cap daily conditional variance at 1.0 (100% daily std ~1587% ann vol) to prevent
+            # float64 overflow on extreme Student-t stress draws while preserving genuine ruin.
+            sig2_s = np.full(sm, min(sigma0_sq_s, max_daily_var), dtype=np.float64)
             for t in range(horizon):
-                eps_b = np.sqrt(sig2_b) * z_b_chunk[:, t]
-                z_b_chunk[:, t] = np.clip(mu_b + eps_b, -1.0, 5.0)
-                sig2_b = np.minimum(
-                    omega_b + alpha_b * (eps_b * eps_b) + beta_b * sig2_b, max_daily_var
+                eps_t = np.sqrt(sig2_s) * z_s[:, t]
+                z_s[:, t] = np.clip(mu_s + eps_t, -1.0, 5.0)
+                sig2_s = np.minimum(
+                    omega_s + alpha_s * (eps_t * eps_t) + beta_s * sig2_s, max_daily_var
                 )
-        else:
-            pass
-        return _evaluate_chunk_metrics(z_s_chunk, z_b_chunk, fan_steps)
+
+            if z_b is not None:
+                sig2_b = np.full(sm, min(sigma0_sq_b, max_daily_var), dtype=np.float64)
+                for t in range(horizon):
+                    eps_b = np.sqrt(sig2_b) * z_b[:, t]
+                    z_b[:, t] = np.clip(mu_b + eps_b, -1.0, 5.0)
+                    sig2_b = np.minimum(
+                        omega_b + alpha_b * (eps_b * eps_b) + beta_b * sig2_b, max_daily_var
+                    )
+            else:
+                pass
+            sub_m = _evaluate_chunk_metrics(z_s, z_b, fan_steps)
+            del z_s, z_b
+            _copy_stripe_metrics(out, sub_m, s0, s1, has_bench)
+            del sub_m
+            s0 = s1
+        return out
 
     innov_desc = (
         "empirical whitened FHS residuals"
         if innovations == "empirical_fhs"
         else f"variance-normalized Student-t(df={student_t_df:g}) innovations"
     )
-    bench_caveat = (
-        " Benchmark pairing omitted under univariate Student-t innovations."
-        if bench_arr is not None and z_pool_b is None
-        else ""
-    )
+    if bench_arr is not None and z_pool_b is None:
+        if innovations == "student_t":
+            bench_caveat = " Benchmark pairing omitted under univariate Student-t innovations."
+        else:
+            bench_caveat = " Benchmark pairing omitted because benchmark GARCH(1,1) fit failed."
+    else:
+        bench_caveat = ""
     note = (
         f"GARCH(1,1) ({garch_dist}, alpha={alpha_s:.4f}, beta={beta_s:.4f}, "
         f"vol_scale={vol_scale:g}x) with {innov_desc}.{bench_caveat} "
