@@ -1032,11 +1032,23 @@ def _extract_strategy_series(
 
     syms = list(bt.symbols)
     dates = [d.date for d in bt.days]
-    strat_rets = [float(d.r_stage_a) for d in bt.days]
-    exposures = [float(sum(d.close_weights.values())) for d in bt.days]
+    # Use Stage B net returns (after commission + spread + slippage), matching `strategy_dev_net`.
+    strat_rets = [float(d.r_stage_b) for d in bt.days]
     turnovers = [float(d.turnover) for d in bt.days]
     cash_rets = [float(d.cash_accrual) for d in bt.days]
-    target_weights_2d = [[float(d.close_weights.get(s, 0.0)) for s in syms] for d in bt.days]
+    # Strictly causal target weights for session `k`'s `C_{k-1} -> C_k` return:
+    # - `next_open`: decision made at close `k-1` fills at open `k` (lag = 1).
+    # - `next_close`: close `k-1` decision fills at close `k`, earns on `k+1` (lag = 2).
+    weight_lag = 1 if spec.execution.fill_convention == "next_open" else 2
+    zero_w = [0.0 for _ in syms]
+    target_weights_2d: list[list[float]] = []
+    for k in range(len(bt.days)):
+        if k >= weight_lag:
+            src_w = bt.days[k - weight_lag].decision.target_weights
+            target_weights_2d.append([float(src_w.get(s, 0.0)) for s in syms])
+        else:
+            target_weights_2d.append(list(zero_w))
+    exposures = [float(sum(row_w)) for row_w in target_weights_2d]
 
     # Build paired Benchmark B (equal-weight buy-and-hold across universe) & asset TR matrix.
     bars_by_sym_date: dict[str, dict[str, Bar]] = {
@@ -1351,7 +1363,7 @@ def _build_cross_asset_stability_payload(
             pass
 
         dates = [d.date for d in bt.days]
-        strat_rets = [float(d.r_stage_a) for d in bt.days]
+        strat_rets = [float(d.r_stage_b) for d in bt.days]
         bars_map = {b.date: b for b in bundle.bars_by_symbol.get(sym, ())}
         divs_map = bundle.dividends_by_symbol.get(sym, {})
         bench_rets: list[float] = [0.0]
@@ -1757,7 +1769,7 @@ def execute_simulation(
             horizon_sessions=report.horizon_sessions,
             actor=req.actor,
             actor_id=clean_actor_id,
-            report_json=json.dumps(report_dict, ensure_ascii=False),
+            report_json=json.dumps(report_dict, ensure_ascii=False, allow_nan=False),
             force_new=req.force_new,
         )
         if not replayed:
@@ -2078,6 +2090,33 @@ def compute_math_vol_endpoint(
     }
 
 
+def _validate_inline_returns_2d(
+    returns_2d: list[list[float]],
+    symbols: list[str] | None,
+) -> list[str]:
+    if not returns_2d:
+        raise HTTPException(status_code=422, detail="returns_2d 不能为空矩阵")
+    else:
+        pass
+    n_cols = len(returns_2d[0])
+    if n_cols < 2:
+        raise HTTPException(status_code=422, detail="returns_2d 至少需要 2 列资产收益序列")
+    else:
+        pass
+    if any(len(row) != n_cols for row in returns_2d):
+        raise HTTPException(status_code=422, detail="returns_2d 每一行的列数必须一致")
+    else:
+        pass
+    syms = list(symbols) if symbols else [f"A{i + 1}" for i in range(n_cols)]
+    if len(syms) != n_cols:
+        raise HTTPException(
+            status_code=422,
+            detail=f"symbols 长度（{len(syms)}）必须与 returns_2d 列数（{n_cols}）一致",
+        )
+    else:
+        return syms
+
+
 @router.post("/api/math/cov", operation_id="computeMathCov")
 def compute_math_cov_endpoint(
     body: MathCovRequest,
@@ -2092,7 +2131,7 @@ def compute_math_cov_endpoint(
     as_of_eff = validated_as_of
     ret_basis = "raw_input"
     if body.returns_2d is not None:
-        syms = body.symbols or [f"A{i + 1}" for i in range(len(body.returns_2d[0]))]
+        syms = _validate_inline_returns_2d(body.returns_2d, body.symbols)
         lw = qm.compute_ledoit_wolf_cov(body.returns_2d, syms, target=body.target)
     else:
         syms_in = body.symbols if body.symbols else list(DEFAULT_CROSS_ASSET_PANEL)
@@ -2129,7 +2168,7 @@ def compute_math_pca_endpoint(
     as_of_eff = validated_as_of
     ret_basis = "raw_input"
     if body.returns_2d is not None:
-        syms = body.symbols or [f"A{i + 1}" for i in range(len(body.returns_2d[0]))]
+        syms = _validate_inline_returns_2d(body.returns_2d, body.symbols)
         pca_res = qm.compute_pca_profile(
             body.returns_2d,
             syms,
@@ -2169,7 +2208,7 @@ def compute_math_stationarity_endpoint(
     body: MathStationarityRequest,
     conn: ReadConn,
 ) -> dict[str, Any]:
-    """Stateless read-only ADF unit-root, AR(1) half-life, Hurst & ACF diagnostics."""
+    """Stateless read-only ADF unit-root, OU/AR(1) half-life, ACF & Ljung-Box diagnostics."""
     try:
         validated_as_of = _validate_iso_day(body.as_of)
     except ValueError as exc:

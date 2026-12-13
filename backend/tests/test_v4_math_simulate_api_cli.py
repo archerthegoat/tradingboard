@@ -541,7 +541,17 @@ def test_stateless_math_post_endpoints_and_dev_truncation(v4a_env, monkeypatch):
     assert v_res.json()["ewma_vol_ann_pct"] > 0.0
     assert len(v_res.json()["recent_points"]) == 30
 
-    # 4. cov & pca
+    # 4. cov & pca (including empty/malformed returns_2d -> 422, never 500)
+    for bad_payload in (
+        {"returns_2d": []},
+        {"returns_2d": [[]]},
+        {"returns_2d": [[0.01], [0.02]]},
+        {"returns_2d": [[0.01, 0.02], [0.01]]},
+        {"returns_2d": [[0.01, 0.02], [0.02, 0.01]], "symbols": ["ONLY_ONE"]},
+    ):
+        assert client.post("/api/math/cov", json=bad_payload).status_code == 422
+        assert client.post("/api/math/pca", json=bad_payload).status_code == 422
+
     cov_res = client.post(
         "/api/math/cov", json={"symbols": ["SPY", "QQQ", "TLT", "GLD"], "window": 252}
     )
@@ -892,3 +902,103 @@ def test_migration_20_to_21_upgrade_preserves_existing_rows_and_triggers(tmp_pat
         upgraded.commit()
     finally:
         upgraded.close()
+
+
+def test_extract_strategy_series_uses_stage_b_net_and_causal_decision_weights(v4a_env):
+    """`_extract_strategy_series` MUST use Stage B net returns (`r_stage_b`) and strictly causal
+    `decision.target_weights` (lag 1 for `next_open`, lag 2 for `next_close`)."""
+    from app.domain import strategy_engine as eng
+    from app.screens import quant_math_api as qapi
+    from app.screens import strategies as strategies_screen
+
+    client, db_path = v4a_env
+
+    def _make_dual_spec(fill_conv: str) -> dict[str, Any]:
+        return {
+            "schema_version": "strategy/1",
+            "name": f"高摩擦双资产策略_{fill_conv}",
+            "description": "验证 Stage B 净收益与严格因果目标权重",
+            "category": "trend_following",
+            "objective_enum": "risk_adjusted",
+            "return_basis": "price_return_only",
+            "universe": {"symbols": ["SPY", "QQQ"]},
+            "regime": {
+                "mode": "signal",
+                "signal": {
+                    "type": "primitive",
+                    "kind": "close_above_sma",
+                    "symbol": "SPY",
+                    "window": 20,
+                },
+                "exposure_ladder": [0.0, 1.0],
+            },
+            "sizing": {"mode": "equal_weight", "max_single_weight": 0.5},
+            "stops": {"mode": "none"},
+            "execution": {
+                "fill_convention": fill_conv,
+                "cash_yield": "none",
+                "commission_bps": 25.0,
+                "spread_bps": 25.0,
+                "slippage_bps": 25.0,
+            },
+        }
+
+    for fill_conv, expected_lag in (("next_open", 1), ("next_close", 2)):
+        st_res = client.post(
+            "/api/strategies",
+            json={"key": f"v4a_causal_{fill_conv}", "spec": _make_dual_spec(fill_conv)},
+        )
+        assert st_res.status_code == 201, st_res.text
+        st_id = int(st_res.json()["id"])
+
+        conn = db.connect(db_path, readonly=True)
+        try:
+            (
+                _,
+                parsed_spec,
+                _,
+                dates,
+                strat_rets,
+                _,
+                exposures,
+                _,
+                target_w_2d,
+                _,
+                _,
+                _,
+            ) = qapi._extract_strategy_series(
+                conn, st_id, requested_split="dev_only", allow_auto_downgrade=True
+            )
+            bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+                conn,
+                parsed_spec,
+                max_bar_date_exclusive=verify_core.FINAL_OOS_START,
+                event_cutoff="2022-11-30",
+                require_event_ledger=False,
+            )
+            bt = eng.run_strategy_backtest(parsed_spec, bundle)
+        finally:
+            conn.close()
+
+        assert len(dates) == len(bt.days)
+        # 1. Stage B net returns (NOT Stage A gross), strictly lower compounded equity under 75bps.
+        assert strat_rets == [float(d.r_stage_b) for d in bt.days]
+        eq_extracted = 1.0
+        eq_gross = 1.0
+        for r_net, d in zip(strat_rets, bt.days, strict=True):
+            eq_extracted *= 1.0 + r_net
+            eq_gross *= 1.0 + float(d.r_stage_a)
+        assert eq_extracted == pytest.approx(float(bt.days[-1].equity_b), rel=1e-9)
+        assert eq_extracted < eq_gross
+
+        # 2. Strictly causal decision.target_weights (zero phantom daily drift rebalances).
+        syms = list(bt.symbols)
+        for k in range(expected_lag):
+            assert target_w_2d[k] == [0.0 for _ in syms]
+            assert exposures[k] == 0.0
+        for k in range(expected_lag, len(bt.days)):
+            expected_row = [
+                float(bt.days[k - expected_lag].decision.target_weights.get(s, 0.0)) for s in syms
+            ]
+            assert target_w_2d[k] == expected_row
+            assert exposures[k] == pytest.approx(sum(expected_row))

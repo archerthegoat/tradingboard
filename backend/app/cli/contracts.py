@@ -277,7 +277,7 @@ COMMAND_LIST: tuple[CommandContract, ...] = (
         schema_version="tb.math.stationarity/1",
         stability="experimental",
         aliases=("math stationarity",),
-        summary="无状态计算序列平稳性（ADF、KPSS）与滞后自相关（Ljung-Box）诊断",
+        summary="无状态计算序列平稳性（ADF、OU/AR(1) 半衰期）与自相关（ACF、Ljung-Box）诊断",
         fixture_name=None,
         envelope_version=ENVELOPE_VERSION_V1_1,
     ),

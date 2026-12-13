@@ -2401,6 +2401,18 @@ def run_event_trial_endpoint(
     else:
         pass
 
+    explicit_actor = body.actor if "actor" in body.model_fields_set else None
+    eff_actor = resolve_request_actor(request, explicit_actor=explicit_actor, default="human")
+    eff_actor_id = (
+        body.actor_id.strip()
+        if body.actor_id and body.actor_id.strip()
+        else ((request.headers.get("X-TB-Actor-Id") or "").strip() or None)
+    )
+    if body.mode == "promote_check":
+        enforce_oos_peek_policy(eff_actor, action="events promote_check")
+    else:
+        pass
+
     series_keys, state_keys = catalog_keys()
 
     # Execute spec/ref snapshot, inputs load, Protocol v2 computation, ledger insert, and event
@@ -2495,7 +2507,7 @@ def run_event_trial_endpoint(
             pass
 
         if body.mode == "promote_check":
-            enforce_oos_peek_policy(body.actor, action="events promote_check")
+            enforce_oos_peek_policy(eff_actor, action="events promote_check")
             prior_peeks_check = store.get_family_oos_peek_count(conn, fam)
             if (
                 body.expected_peeks_used is not None
@@ -2602,8 +2614,8 @@ def run_event_trial_endpoint(
             "spec_json": json.dumps(ev.spec_to_dict(validated), ensure_ascii=False),
             "hypothesis_family": fam,
             "mode": body.mode,
-            "actor": body.actor,
-            "actor_id": body.actor_id.strip() if body.actor_id and body.actor_id.strip() else None,
+            "actor": eff_actor,
+            "actor_id": eff_actor_id,
             "event_id": body.event_id,
             "data_fingerprint": v2_report.data_fingerprint,
             "dev_start": v2_report.dev_start,

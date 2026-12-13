@@ -433,6 +433,32 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
         ).status_code
         == 403
     )
+    # Header X-TB-Actor: agent MUST also block even when body omits `actor` or sends `human`!
+    assert (
+        client.post(
+            "/api/events/trials",
+            json={
+                "event_id": ev_id,
+                "hypothesis_family": "ops_fam",
+                "mode": "promote_check",
+            },
+            headers={"X-TB-Actor": "agent"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/events/trials",
+            json={
+                "event_id": ev_id,
+                "hypothesis_family": "ops_fam",
+                "mode": "promote_check",
+                "actor": "human",
+            },
+            headers={"X-TB-Actor": "agent"},
+        ).status_code
+        == 403
+    )
     assert (
         client.post(
             "/api/strategies/trials",
@@ -445,6 +471,47 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
         ).status_code
         == 403
     )
+    assert (
+        client.post(
+            "/api/strategies/trials",
+            json={
+                "strategy_id": st_id,
+                "mode": "promote_check",
+            },
+            headers={"X-TB-Actor": "agent"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/strategies/trials",
+            json={
+                "strategy_id": st_id,
+                "mode": "promote_check",
+                "actor": "human",
+            },
+            headers={"X-TB-Actor": "agent"},
+        ).status_code
+        == 403
+    )
+    # Explore trials with X-TB-Actor: agent (body omitting actor) MUST persist actor="agent".
+    ev_exp_hdr = client.post(
+        "/api/events/trials",
+        json={"event_id": ev_id, "hypothesis_family": "ops_fam", "mode": "explore"},
+        headers={"X-TB-Actor": "agent", "X-TB-Actor-Id": "hdr-bot-1"},
+    )
+    assert ev_exp_hdr.status_code == 200, ev_exp_hdr.text
+    assert ev_exp_hdr.json()["trial"]["actor"] == "agent"
+    assert ev_exp_hdr.json()["trial"]["actor_id"] == "hdr-bot-1"
+
+    st_exp_hdr = client.post(
+        "/api/strategies/trials",
+        json={"strategy_id": st_id, "mode": "explore"},
+        headers={"X-TB-Actor": "agent", "X-TB-Actor-Id": "hdr-bot-2"},
+    )
+    assert st_exp_hdr.status_code == 200, st_exp_hdr.text
+    assert st_exp_hdr.json()["trial"]["actor"] == "agent"
+    assert st_exp_hdr.json()["trial"]["actor_id"] == "hdr-bot-2"
     assert (
         client.post(f"/api/events/{ev_id}/publish", headers={"X-TB-Actor": "agent"}).status_code
         == 403
@@ -625,6 +692,18 @@ def test_watchlist_sector_valuation_dossier_and_momentum_cli(ops_env, tmp_path: 
         parsed = _parser().parse_args(argv)
         ops_cmd.run_data_ops(kind, resolve_runtime(parsed), parsed, NOW, api_client=data_client)
         assert data_paths[-1] == expected_path
+
+    # Invalid Pydantic bounds on `tb data sync-spx` / `sync-flows` MUST exit 10 (never 1).
+    for bad_argv in (
+        ["data", "sync-spx", "--backfill-limit", "-1", "--db", str(db_path)],
+        ["data", "sync-spx", "--backfill-limit", "-1", "--dry-run", "--db", str(db_path)],
+        ["data", "sync-flows", "--workers", "99", "--db", str(db_path)],
+        ["data", "sync-flows", "--workers", "99", "--dry-run", "--db", str(db_path)],
+    ):
+        rc_bad = cli_main(bad_argv, now=NOW)
+        out_b, err_b = capsys.readouterr()
+        assert rc_bad == EXIT_VALIDATION and out_b == ""
+        assert json.loads(err_b)["error"]["category"] == "validation_error"
 
     # 3. Market sector (day & week + unknown -> exit 11)
     assert (
@@ -894,3 +973,26 @@ def test_openapi_json_exact_parity_and_v4_routes():
     }
     missing = sorted(required_v4_paths - paths)
     assert missing == [], f"Missing Wave 4A OpenAPI paths: {missing}"
+
+
+def test_operator_skill_markdown_cli_examples_all_parse():
+    """Every `tb ...` CLI example in tradingboard-operator SKILL.md MUST parse with `_parser()`."""
+    import re
+    import shlex
+
+    skill_path = REPO_ROOT / ".agents" / "skills" / "tradingboard-operator" / "SKILL.md"
+    assert skill_path.is_file()
+    text = skill_path.read_text(encoding="utf-8")
+    parser = _parser()
+    parsed_count = 0
+    for block in re.findall(r"```bash\n(.*?)```", text, re.S):
+        joined = re.sub(r"\\\n\s*", " ", block)
+        for line in joined.splitlines():
+            cleaned = line.split("#", 1)[0].strip()
+            if cleaned.startswith("tb "):
+                argv = shlex.split(cleaned)[1:]
+                parser.parse_args(argv)
+                parsed_count += 1
+            else:
+                pass
+    assert parsed_count >= 50

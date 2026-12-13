@@ -2593,7 +2593,7 @@
     "/api/math/stationarity": {
       "post": {
         "summary": "Compute Math Stationarity Endpoint",
-        "description": "Stateless read-only ADF unit-root, AR(1) half-life, Hurst & ACF diagnostics.",
+        "description": "Stateless read-only ADF unit-root, OU/AR(1) half-life, ACF & Ljung-Box diagnostics.",
         "operationId": "computeMathStationarity",
         "requestBody": {
           "content": {

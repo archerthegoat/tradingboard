@@ -147,12 +147,18 @@ def resolve_request_actor(
     explicit_actor: str | None = None,
     default: str = "human",
 ) -> str:
-    """Resolve effective actor (`human` | `agent`) from explicit parameter or `X-TB-Actor`."""
-    if explicit_actor is not None and explicit_actor.strip():
+    """Resolve effective actor (`human` | `agent`) from `X-TB-Actor` header or explicit field.
+
+    Fail-closed rule: an `X-TB-Actor: agent` header can NEVER be downgraded to `human` by an
+    omitted/default or conflicting body/query parameter.
+    """
+    hdr = (request.headers.get("X-TB-Actor") or "").strip().lower() if request is not None else ""
+    if hdr == "agent":
+        return "agent"
+    elif explicit_actor is not None and explicit_actor.strip():
         cand = explicit_actor.strip().lower()
-    elif request is not None:
-        hdr = (request.headers.get("X-TB-Actor") or "").strip().lower()
-        cand = hdr if hdr else default
+    elif hdr:
+        cand = hdr
     else:
         cand = default
     if cand in ("human", "agent"):

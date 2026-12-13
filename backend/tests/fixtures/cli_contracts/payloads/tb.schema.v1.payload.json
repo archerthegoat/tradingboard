@@ -377,7 +377,7 @@
         "aliases": [
           "math stationarity"
         ],
-        "summary": "无状态计算序列平稳性（ADF、KPSS）与滞后自相关（Ljung-Box）诊断",
+        "summary": "无状态计算序列平稳性（ADF、OU/AR(1) 半衰期）与自相关（ACF、Ljung-Box）诊断",
         "stability_enum": {
           "code": "experimental",
           "label": "实验契约"

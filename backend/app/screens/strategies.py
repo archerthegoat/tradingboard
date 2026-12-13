@@ -1508,6 +1508,18 @@ def run_strategy_trial_endpoint(
     else:
         pass
 
+    explicit_actor = body.actor if "actor" in body.model_fields_set else None
+    eff_actor = resolve_request_actor(request, explicit_actor=explicit_actor, default="human")
+    eff_actor_id = (
+        body.actor_id.strip()
+        if body.actor_id and body.actor_id.strip()
+        else ((request.headers.get("X-TB-Actor-Id") or "").strip() or None)
+    )
+    if body.mode == "promote_check":
+        enforce_oos_peek_policy(eff_actor, action="strategies promote_check")
+    else:
+        pass
+
     if conn.in_transaction:
         conn.commit()
     else:
@@ -1644,7 +1656,7 @@ def run_strategy_trial_endpoint(
         fdr_pass_col: int | None = None
 
         if body.mode == "promote_check":
-            enforce_oos_peek_policy(body.actor, action="strategies promote_check")
+            enforce_oos_peek_policy(eff_actor, action="strategies promote_check")
             lineage_guard = store.compute_strategy_lineage_snapshot(
                 conn,
                 spec_json=spec_json_str,
@@ -1800,8 +1812,8 @@ def run_strategy_trial_endpoint(
             "hypothesis_family": hypothesis_family,
             "objective_enum": validated_spec.objective_enum,
             "mode": body.mode,
-            "actor": body.actor,
-            "actor_id": body.actor_id.strip() if body.actor_id and body.actor_id.strip() else None,
+            "actor": eff_actor,
+            "actor_id": eff_actor_id,
             "strategy_id": int(strategy_row["id"]) if strategy_row is not None else None,
             "data_fingerprint": report.data_fingerprint,
             "data_tier": report.data_tier,

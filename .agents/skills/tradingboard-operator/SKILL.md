@@ -127,7 +127,7 @@ tb watchlist remove NVDA --if-exists            # Idempotent remove
 
 ```bash
 tb momentum scan \
-  --sector-scope strong --strong-xl-top-k 4 --strong-theme-top-k 5 \
+  --sector-scope strong_any --strong-xl-top-k 4 --strong-theme-top-k 5 \
   --only-pullback --blackout-days 5 \
   --streak-window 4 --pick-top-pool 30 --pick-count 5 --compact
 ```
@@ -177,11 +177,11 @@ tb math vol --symbol SPY --lam 0.94 --dist student_t --tail-points 63 --compact
 tb math cov --symbols SPY,QQQ,TLT,GLD,IWM --window 252 --compact
 tb math pca --symbols SPY,QQQ,TLT,GLD,IWM --window 252 --compact
 
-# Stationarity (ADF, KPSS) & autocorrelation (Ljung-Box) diagnostics
+# Stationarity (ADF unit-root, OU/AR(1) half-life, sample ACF & Ljung-Box Q) diagnostics
 tb math stationarity --symbol SPY --use-returns --compact
 
 # 4-regime volatility stability matrix + optional cross-asset robustness heatmap
-tb math regime-matrix --strategy 12 --basis spy_ewma_vol --include-cross-asset --compact
+tb math regime-matrix --strategy 12 --basis vix_hybrid --include-cross-asset --compact
 ```
 
 Inline JSON specs (`--spec payload.json` or `--spec -` from stdin) are also

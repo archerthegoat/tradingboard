@@ -489,6 +489,71 @@ def command_needs_write(cmd_name: str, runtime: CliRuntime) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _build_data_request(kind: str, args: argparse.Namespace) -> Any:
+    """Validate and construct the typed Pydantic request model for any `tb data <action>`."""
+    if kind == "refresh":
+        return None
+    elif kind == "sync-symbols":
+        scopes = [s.strip().lower() for s in args.scopes.split(",") if s.strip()]
+        return _parse_pydantic(
+            refresh_act.SymbolRefreshRequest,
+            {
+                "symbols": list(args.symbols),
+                "scopes": scopes,
+                "validate_stock": not args.no_validate_stock,
+                "force": bool(args.force),
+            },
+        )
+    elif kind == "sync-spx":
+        return _parse_pydantic(
+            refresh_act.RefreshSpxRequest,
+            {
+                "symbols": _split_csv(args.symbols),
+                "source": args.source,
+                "force": bool(args.force),
+                "backfill_limit": args.backfill_limit,
+                "max_symbols": args.max_symbols,
+            },
+        )
+    elif kind == "catchup":
+        return _parse_pydantic(
+            refresh_act.RefreshCatchupRequest,
+            {"source": args.source, "force": bool(args.force)},
+        )
+    elif kind == "sync-weekly":
+        return _parse_pydantic(
+            refresh_act.RefreshWeeklyRequest,
+            {
+                "force": bool(args.force),
+                "edgar_symbols": _split_csv(args.edgar_symbols),
+                "dividend_symbols": _split_csv(args.dividend_symbols),
+            },
+        )
+    elif kind == "sync-fundamentals":
+        return _parse_pydantic(
+            refresh_act.RefreshFundamentalsRequest,
+            {
+                "symbols": _split_csv(args.symbols),
+                "source": args.source,
+                "force": bool(args.force),
+            },
+        )
+    elif kind == "sync-dividends":
+        return _parse_pydantic(
+            refresh_act.RefreshDividendsRequest,
+            {"symbols": _split_csv(args.symbols), "force": bool(args.force)},
+        )
+    else:
+        return _parse_pydantic(
+            refresh_act.RefreshFlowsRequest,
+            {
+                "symbols": _split_csv(args.symbols),
+                "force": bool(args.force),
+                "workers": args.workers,
+            },
+        )
+
+
 def run_data_ops(
     kind: str,
     runtime: CliRuntime,
@@ -499,6 +564,7 @@ def run_data_ops(
     api_client: ApiClient | None = None,
 ) -> OpsResult:
     use_api = api_client is not None or runtime.use_api()
+    req_model = _build_data_request(kind, args)
     if runtime.dry_run:
         plan: dict[str, Any] = {
             "action": f"data {kind}",
@@ -506,18 +572,8 @@ def run_data_ops(
             "planned": True,
             "executed": False,
         }
-        if kind == "sync-symbols":
-            scopes = [s.strip().lower() for s in args.scopes.split(",") if s.strip()]
-            req = _parse_pydantic(
-                refresh_act.SymbolRefreshRequest,
-                {
-                    "symbols": list(args.symbols),
-                    "scopes": scopes,
-                    "validate_stock": not args.no_validate_stock,
-                    "force": bool(args.force),
-                },
-            )
-            plan["request"] = req.model_dump()
+        if req_model is not None:
+            plan["request"] = req_model.model_dump()
         else:
             pass
         gen = store.read_generation(conn) if conn is not None else None
@@ -530,73 +586,42 @@ def run_data_ops(
         if kind == "refresh":
             data = client.request_json("POST", "/api/data/refresh")
         elif kind == "sync-symbols":
-            scopes = [s.strip().lower() for s in args.scopes.split(",") if s.strip()]
-            req = _parse_pydantic(
-                refresh_act.SymbolRefreshRequest,
-                {
-                    "symbols": list(args.symbols),
-                    "scopes": scopes,
-                    "validate_stock": not args.no_validate_stock,
-                    "force": bool(args.force),
-                },
-            )
             data = client.request_json(
-                "POST", "/api/data/refresh/symbols", json_body=req.model_dump()
+                "POST", "/api/data/refresh/symbols", json_body=req_model.model_dump()
             )
         elif kind == "sync-spx":
-            body = refresh_act.RefreshSpxRequest(
-                symbols=_split_csv(args.symbols),
-                source=args.source,
-                force=bool(args.force),
-                backfill_limit=args.backfill_limit,
-                max_symbols=args.max_symbols,
-            )
             data = client.request_json(
-                "POST", "/api/data/refresh/spx", json_body=body.model_dump(exclude_none=True)
+                "POST", "/api/data/refresh/spx", json_body=req_model.model_dump(exclude_none=True)
             )
         elif kind == "catchup":
-            body = refresh_act.RefreshCatchupRequest(source=args.source, force=bool(args.force))
             data = client.request_json(
-                "POST", "/api/data/refresh/catchup", json_body=body.model_dump(exclude_none=True)
+                "POST",
+                "/api/data/refresh/catchup",
+                json_body=req_model.model_dump(exclude_none=True),
             )
         elif kind == "sync-weekly":
-            body = refresh_act.RefreshWeeklyRequest(
-                force=bool(args.force),
-                edgar_symbols=_split_csv(args.edgar_symbols),
-                dividend_symbols=_split_csv(args.dividend_symbols),
-            )
             data = client.request_json(
-                "POST", "/api/data/refresh/weekly", json_body=body.model_dump(exclude_none=True)
+                "POST",
+                "/api/data/refresh/weekly",
+                json_body=req_model.model_dump(exclude_none=True),
             )
         elif kind == "sync-fundamentals":
-            body = refresh_act.RefreshFundamentalsRequest(
-                symbols=_split_csv(args.symbols),
-                source=args.source,
-                force=bool(args.force),
-            )
             data = client.request_json(
                 "POST",
                 "/api/data/refresh/fundamentals",
-                json_body=body.model_dump(exclude_none=True),
+                json_body=req_model.model_dump(exclude_none=True),
             )
         elif kind == "sync-dividends":
-            body = refresh_act.RefreshDividendsRequest(
-                symbols=_split_csv(args.symbols),
-                force=bool(args.force),
-            )
             data = client.request_json(
                 "POST",
                 "/api/data/refresh/dividends",
-                json_body=body.model_dump(exclude_none=True),
+                json_body=req_model.model_dump(exclude_none=True),
             )
         else:
-            body = refresh_act.RefreshFlowsRequest(
-                symbols=_split_csv(args.symbols),
-                force=bool(args.force),
-                workers=args.workers,
-            )
             data = client.request_json(
-                "POST", "/api/data/refresh/flows", json_body=body.model_dump(exclude_none=True)
+                "POST",
+                "/api/data/refresh/flows",
+                json_body=req_model.model_dump(exclude_none=True),
             )
         return None, dict(data), [], None, False
     else:
@@ -627,72 +652,44 @@ def run_data_ops(
             )
             data = res.model_dump()
         elif kind == "sync-symbols":
-            scopes = [s.strip().lower() for s in args.scopes.split(",") if s.strip()]
-            req = _parse_pydantic(
-                refresh_act.SymbolRefreshRequest,
-                {
-                    "symbols": list(args.symbols),
-                    "scopes": scopes,
-                    "validate_stock": not args.no_validate_stock,
-                    "force": bool(args.force),
-                },
-            )
             res = refresh_act.refresh_symbols_endpoint(
-                req, conn, y_http, fr_http, nq_http, now, m_http, ed_http
+                req_model, conn, y_http, fr_http, nq_http, now, m_http, ed_http
             )
             data = res.model_dump()
         elif kind == "sync-spx":
-            req_spx = refresh_act.RefreshSpxRequest(
-                symbols=_split_csv(args.symbols),
-                source=args.source,
-                force=bool(args.force),
-                backfill_limit=args.backfill_limit,
-                max_symbols=args.max_symbols,
-            )
             res = refresh_act.refresh_spx_endpoint(
-                conn, y_http, now, m_http, fmp_http, body=req_spx
+                conn, y_http, now, m_http, fmp_http, body=req_model
             )
             data = res.model_dump()
         elif kind == "catchup":
-            req_cu = refresh_act.RefreshCatchupRequest(source=args.source, force=bool(args.force))
             res = refresh_act.refresh_catchup_endpoint(
-                conn, y_http, fr_http, cb_http, cf_http, cn_http, sh_http, now, m_http, body=req_cu
+                conn,
+                y_http,
+                fr_http,
+                cb_http,
+                cf_http,
+                cn_http,
+                sh_http,
+                now,
+                m_http,
+                body=req_model,
             )
             data = res.model_dump()
         elif kind == "sync-weekly":
-            req_wk = refresh_act.RefreshWeeklyRequest(
-                force=bool(args.force),
-                edgar_symbols=_split_csv(args.edgar_symbols),
-                dividend_symbols=_split_csv(args.dividend_symbols),
-            )
             res = refresh_act.refresh_weekly_endpoint(
-                conn, y_http, cf_http, sh_http, now, ed_http, body=req_wk
+                conn, y_http, cf_http, sh_http, now, ed_http, body=req_model
             )
             data = res.model_dump()
         elif kind == "sync-fundamentals":
-            req_fn = refresh_act.RefreshFundamentalsRequest(
-                symbols=_split_csv(args.symbols),
-                source=args.source,
-                force=bool(args.force),
-            )
             res = refresh_act.refresh_fundamentals_endpoint(
-                conn, y_http, now, ed_http, fmp_http, body=req_fn
+                conn, y_http, now, ed_http, fmp_http, body=req_model
             )
             data = res.model_dump()
         elif kind == "sync-dividends":
-            req_dv = refresh_act.RefreshDividendsRequest(
-                symbols=_split_csv(args.symbols),
-                force=bool(args.force),
-            )
-            res = refresh_act.refresh_dividends_endpoint(conn, y_http, now, body=req_dv)
+            res = refresh_act.refresh_dividends_endpoint(conn, y_http, now, body=req_model)
             data = res.model_dump()
         else:
-            req_fl = refresh_act.RefreshFlowsRequest(
-                symbols=_split_csv(args.symbols),
-                force=bool(args.force),
-                workers=args.workers,
-            )
-            res = refresh_act.refresh_flows_endpoint(conn, now, body=req_fl)
+            res = refresh_act.refresh_flows_endpoint(conn, now, body=req_model)
             data = res.model_dump()
 
     return None, data, [], store.read_generation(conn), False
