@@ -25,6 +25,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -465,7 +466,7 @@ def test_cross_asset_profile_and_point_in_time_truncation(v4a_env):
     # Causal vol_series parity
     assert any(v["symbol"] == "SPY" for v in d["vol_series"])
     spy_vol = next(v for v in d["vol_series"] if v["symbol"] == "SPY")
-    assert spy_vol["ewma_vol_pct"] > 0.0
+    assert 2.0 <= spy_vol["ewma_vol_pct"] <= 100.0
     assert len(spy_vol["recent_points"]) > 0
     assert all(pt["date"] <= "2023-06-30" for pt in spy_vol["recent_points"])
 
@@ -538,7 +539,7 @@ def test_stateless_math_post_endpoints_and_dev_truncation(v4a_env, monkeypatch):
         json={"symbol": "SPY", "window": 300, "fit_mle": True, "tail_points": 30},
     )
     assert v_res.status_code == 200, v_res.text
-    assert v_res.json()["ewma_vol_ann_pct"] > 0.0
+    assert 2.0 <= v_res.json()["ewma_vol_ann_pct"] <= 100.0
     assert len(v_res.json()["recent_points"]) == 30
 
     # 4. cov & pca (including empty/malformed returns_2d -> 422, never 500)
@@ -1002,3 +1003,195 @@ def test_extract_strategy_series_uses_stage_b_net_and_causal_decision_weights(v4
             ]
             assert target_w_2d[k] == expected_row
             assert exposures[k] == pytest.approx(sum(expected_row))
+
+
+def _gaussian_bars(
+    n: int,
+    *,
+    start: date,
+    ann_vol: float,
+    seed: int,
+    tail_ann_vol: float | None = None,
+    tail_len: int = 80,
+) -> list[Bar]:
+    """Deterministic Gaussian-return synthetic OHLCV bars with target annualized vol (decimal)."""
+    rng = np.random.Generator(np.random.PCG64(seed))
+    daily_sigma = ann_vol / math.sqrt(252.0)
+    tail_sigma = (tail_ann_vol / math.sqrt(252.0)) if tail_ann_vol is not None else daily_sigma
+    bars: list[Bar] = []
+    cur = start
+    px = 100.0
+    for i in range(n):
+        while cur.weekday() >= 5:
+            cur += timedelta(days=1)
+        sigma = tail_sigma if tail_ann_vol is not None and i >= n - tail_len else daily_sigma
+        ret = float(rng.normal(0.0002, sigma))
+        ret = max(-0.20, min(0.20, ret))
+        px = max(5.0, px * (1.0 + ret))
+        bars.append(
+            Bar(
+                date=cur.isoformat(),
+                open=round(px * 0.999, 4),
+                high=round(px * 1.006, 4),
+                low=round(px * 0.994, 4),
+                close=round(px, 4),
+                volume=3_000_000.0,
+            )
+        )
+        cur += timedelta(days=1)
+    return bars
+
+
+def test_causal_vol_pct_unit_scale_and_per_asset_regime_regression(v4a_env):
+    """Regression: causal EWMA/GARCH vol endpoints MUST output annualized % (never 100x),
+    and per-asset vol cards MUST classify regimes via each asset's own `asset_rv_percentile`."""
+    client, db_path = v4a_env
+    stamp = NOW.isoformat(timespec="seconds")
+    start_d = date(2021, 1, 4)
+    n_bars = 650
+
+    # Replace SPY/QQQ/TLT/GLD with realistic Gaussian synthetic bars (~15-25% vol for equities,
+    # calm tail for TLT) and spike VIX to extreme crisis (85) at the tail to verify per-asset
+    # regime independence from equity VIX.
+    specs = (
+        ("SPY", 0.18, 101, None),
+        ("QQQ", 0.22, 202, None),
+        ("TLT", 0.14, 303, 0.08),
+        ("GLD", 0.16, 404, None),
+    )
+    conn = db.connect(db_path)
+    try:
+        ref_dates: list[str] = []
+        for sym, ann_vol, seed, tail_vol in specs:
+            bars = _gaussian_bars(
+                n_bars, start=start_d, ann_vol=ann_vol, seed=seed, tail_ann_vol=tail_vol
+            )
+            store.replace_bars(conn, sym, bars, "synthetic", stamp)
+            if not ref_dates:
+                ref_dates = [b.date for b in bars]
+            else:
+                pass
+        # Seed normal VIX first (around 17..20), then verify spike later.
+        calm_vix = [
+            Bar(date=d, open=18.0, high=19.0, low=17.0, close=18.0, volume=0.0) for d in ref_dates
+        ]
+        store.replace_bars(conn, "VIX", calm_vix, "synthetic", stamp)
+        store.bump_generation(conn)
+        conn.commit()
+    finally:
+        conn.close()
+    memo.clear()
+
+    # 1. GET /api/math/cross-asset-profile unit scale checks across all vol cards.
+    ca_res = client.get("/api/math/cross-asset-profile", params={"window": 252})
+    assert ca_res.status_code == 200, ca_res.text
+    ca = ca_res.json()
+    vol_by_sym = {item["symbol"]: item for item in ca["vol_series"]}
+    assert {"SPY", "QQQ", "TLT", "GLD"}.issubset(vol_by_sym.keys())
+
+    # Realistic ~15-25% equity returns sanity check.
+    assert 15.0 <= vol_by_sym["SPY"]["ann_vol_pct"] <= 25.0
+    assert 15.0 <= vol_by_sym["QQQ"]["ann_vol_pct"] <= 25.0
+
+    for sym in ("SPY", "QQQ", "TLT", "GLD"):
+        item = vol_by_sym[sym]
+        ann_vol = item["ann_vol_pct"]
+        ewma_vol = item["ewma_vol_pct"]
+        garch_vol = item["garch_vol_pct"]
+        assert ann_vol is not None and 2.0 <= ann_vol <= 100.0
+        assert ewma_vol is not None and 2.0 <= ewma_vol <= 100.0
+        assert garch_vol is not None and 2.0 <= garch_vol <= 100.0
+        assert ann_vol / 3.0 <= ewma_vol <= ann_vol * 3.0
+        assert ann_vol / 3.0 <= garch_vol <= ann_vol * 3.0
+
+        recent_pts = item["recent_points"]
+        assert len(recent_pts) > 0
+        for pt in recent_pts:
+            pt_ewma = pt["ewma_vol_pct"]
+            pt_rv = pt["realized_21d_pct"]
+            assert pt_ewma is not None and 2.0 <= pt_ewma <= 100.0
+            assert pt_rv is not None and 2.0 <= pt_rv <= 100.0
+            assert pt_rv / 3.0 <= pt_ewma <= pt_rv * 3.0
+
+    # 2. Verify TLT vol card uses its own causal vol percentile (not equity VIX).
+    tlt_regime_before = vol_by_sym["TLT"]["regime_label"]
+    assert tlt_regime_before in ("low_vol", "normal_vol")
+
+    conn = db.connect(db_path)
+    try:
+        spiked_vix = [
+            Bar(
+                date=d,
+                open=85.0 if idx >= len(ref_dates) - 45 else 18.0,
+                high=88.0 if idx >= len(ref_dates) - 45 else 19.0,
+                low=82.0 if idx >= len(ref_dates) - 45 else 17.0,
+                close=85.0 if idx >= len(ref_dates) - 45 else 18.0,
+                volume=0.0,
+            )
+            for idx, d in enumerate(ref_dates)
+        ]
+        store.replace_bars(conn, "VIX", spiked_vix, "synthetic", stamp)
+        store.bump_generation(conn)
+        conn.commit()
+    finally:
+        conn.close()
+    memo.clear()
+
+    ca_after = client.get("/api/math/cross-asset-profile", params={"window": 252})
+    assert ca_after.status_code == 200, ca_after.text
+    tlt_after = next(v for v in ca_after.json()["vol_series"] if v["symbol"] == "TLT")
+    assert tlt_after["regime_label"] == tlt_regime_before
+
+    # 3. POST /api/math/vol unit scale checks (both DB symbol and inline ~20% synthetic returns,
+    #    exercising both causal_garch=True and causal_garch=False paths).
+    inline_rng = np.random.Generator(np.random.PCG64(505))
+    inline_rets = [float(x) for x in inline_rng.normal(0.0002, 0.20 / math.sqrt(252.0), size=420)]
+
+    vol_payloads: list[dict[str, Any]] = [
+        {"symbol": "SPY", "window": 420, "fit_mle": True, "causal_garch": True, "tail_points": 40},
+        {
+            "returns": inline_rets,
+            "fit_mle": True,
+            "causal_garch": True,
+            "tail_points": 40,
+        },
+        {
+            "returns": inline_rets,
+            "fit_mle": True,
+            "causal_garch": False,
+            "tail_points": 40,
+        },
+    ]
+    for payload in vol_payloads:
+        res = client.post("/api/math/vol", json=payload)
+        assert res.status_code == 200, res.text
+        body = res.json()
+        ann_vol = body["vol_drag"]["ann_vol_pct"]
+        ewma_ann = body["ewma_vol_ann_pct"]
+        garch_ann = body["garch_vol_ann_pct"]
+        assert ann_vol is not None and 15.0 <= ann_vol <= 25.0
+        assert ewma_ann is not None and 2.0 <= ewma_ann <= 100.0
+        assert garch_ann is not None and 2.0 <= garch_ann <= 100.0
+        assert ann_vol / 3.0 <= ewma_ann <= ann_vol * 3.0
+        assert ann_vol / 3.0 <= garch_ann <= ann_vol * 3.0
+
+        garch_fit = body["garch_fit"]
+        assert garch_fit is not None and garch_fit["next_day_vol_ann_pct"] is not None
+        mle_vol = garch_fit["next_day_vol_ann_pct"]
+        assert 2.0 <= mle_vol <= 100.0
+        assert mle_vol / 3.0 <= garch_ann <= mle_vol * 3.0
+
+        recent_pts = body["recent_points"]
+        assert len(recent_pts) == 40
+        for pt in recent_pts:
+            pt_ewma = pt["ewma_vol_pct"]
+            pt_rv = pt["realized_21d_pct"]
+            assert pt_ewma is not None and 2.0 <= pt_ewma <= 100.0
+            assert pt_rv is not None and 2.0 <= pt_rv <= 100.0
+            assert pt_rv / 3.0 <= pt_ewma <= pt_rv * 3.0
+            if payload["causal_garch"]:
+                pt_garch = pt["garch_causal_vol_pct"]
+                assert pt_garch is not None and 2.0 <= pt_garch <= 100.0
+                assert pt_rv / 3.0 <= pt_garch <= pt_rv * 3.0
+            else:
+                assert pt["garch_causal_vol_pct"] is None
