@@ -16,6 +16,7 @@ import { delta, reading } from '@/lib/format'
 import { formatShortDate, resolveStaleStatus } from '@/lib/stale'
 import { useLocalStorageState } from '@/lib/urlState'
 import { cn } from '@/lib/utils'
+import { CrossAssetPcaPanel } from './CrossAssetPcaPanel'
 import { PlumbingPanel } from './PlumbingPanel'
 
 const REGIME_STYLE: Record<VolatilityScreen['iv_curve']['regime'], { label: string; chip: string; stroke: string }> = {
@@ -121,6 +122,10 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
       <section aria-label="IV 历史走势">
         <SyncedLineCharts panes={historyPanes} range={range} className="grid gap-3 lg:grid-cols-2" />
       </section>
+
+      <div id="cross-asset">
+        <CrossAssetPcaPanel />
+      </div>
 
       {data.funding_credit_leverage && <PlumbingPanel data={data.funding_credit_leverage} range={range} />}
     </div>

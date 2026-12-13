@@ -38,7 +38,7 @@ type MarketTab = 'overview' | 'breadth' | 'volatility' | 'sectors'
 const MARKET_TABS: readonly { key: MarketTab; label: string }[] = [
   { key: 'overview', label: '概览与轮动' },
   { key: 'breadth', label: '广度结构' },
-  { key: 'volatility', label: '波动与流动性' },
+  { key: 'volatility', label: '波动与跨资产' },
   { key: 'sectors', label: '板块与聪明钱' },
 ]
 
@@ -289,7 +289,7 @@ function MarketSubTabBar({
       <span className="hidden text-[11px] text-muted-foreground sm:inline">
         {activeTab === 'overview' && '大盘风险裁决 · 核心锚点 · 板块轮动精华'}
         {activeTab === 'breadth' && 'SP500 ≥95% 内部广度门禁与大小盘背离'}
-        {activeTab === 'volatility' && 'CBOE 6 期限 IV 曲线 · 信用与资金管道'}
+        {activeTab === 'volatility' && 'CBOE 6 期限 IV 曲线 · 跨资产 PCA 与相关性 · 信用与资金管道'}
         {activeTab === 'sectors' && '标准 11 / 17 核心赛道 RRG · 伸展分位 · COT 与大单代理'}
       </span>
     </div>

@@ -57,6 +57,7 @@ import {
 import { PromotionReviewPanel } from '@/pages/events/PromotionReviewPanel'
 import { StrategiesWorkbenchPanel } from '@/pages/events/StrategiesWorkbenchPanel'
 import { UnifiedLedgerPanel } from './UnifiedLedgerPanel'
+import { VolRegimeHeatmapCard } from './VolRegimeHeatmapCard'
 
 type QuantTab = 'events' | 'strategies' | 'ledger'
 type EventSubMode = 'lab' | 'review'
@@ -888,6 +889,11 @@ export function QuantPage() {
                         fdrWarning={selectedEvent.fdr_warning}
                         driftedRefs={publishReadiness.driftedRefs}
                         latestVersionByKey={latestVersionByKey}
+                      />
+                      <VolRegimeHeatmapCard
+                        key={selectedEvent.id}
+                        eventId={selectedEvent.id}
+                        cliHint={`tb math regime-matrix --event ${selectedEvent.key}`}
                       />
                     </div>
                   )}

@@ -20,6 +20,8 @@ import {
 } from '@/api/queries'
 import { Disclosure, PageSkeleton, Segmented } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
+import { MonteCarloPanel } from '@/pages/quant/MonteCarloPanel'
+import { VolRegimeHeatmapCard } from '@/pages/quant/VolRegimeHeatmapCard'
 import { formatShortTimestamp } from './eventsHelpers'
 import { StrategyCrisisTable } from './StrategyCrisisTable'
 import { StrategyRealityGapPanel } from './StrategyRealityGapPanel'
@@ -46,7 +48,7 @@ import {
   summarizeSignalNode,
 } from './strategyHelpers'
 
-type StrategyDetailTab = 'scorecard' | 'reality_gap' | 'crisis' | 'signal' | 'trials'
+type StrategyDetailTab = 'scorecard' | 'reality_gap' | 'crisis' | 'monte_carlo' | 'signal' | 'trials'
 type StrategyStatusFilter = 'all' | StrategyStatus
 type StrategyObjectiveFilter = 'all' | StrategyObjective
 
@@ -111,6 +113,7 @@ export function StrategiesWorkbenchPanel({
   const activeTab: StrategyDetailTab =
     urlTabRaw === 'reality_gap' ||
     urlTabRaw === 'crisis' ||
+    urlTabRaw === 'monte_carlo' ||
     urlTabRaw === 'signal' ||
     urlTabRaw === 'trials' ||
     urlTabRaw === 'scorecard'
@@ -215,6 +218,7 @@ export function StrategiesWorkbenchPanel({
     { value: 'scorecard', label: '记分卡与双基准' },
     { value: 'reality_gap', label: 'Stage A/B 与 Reality Gap' },
     { value: 'crisis', label: '逐轮危机解剖' },
+    { value: 'monte_carlo', label: '蒙特卡洛模拟' },
     { value: 'signal', label: '实时信号 (target_exposure/1)' },
     { value: 'trials', label: `试验账本 (${allTrials.length})` },
   ]
@@ -609,11 +613,18 @@ export function StrategiesWorkbenchPanel({
 
               {/* 4. Sub-Tab Body */}
               {activeTab === 'scorecard' && (
-                <StrategyScorecardPanel
-                  strategy={selectedStrategy}
-                  report={selectedReport}
-                  familyFdr={familyFdr}
-                />
+                <div className="flex flex-col gap-3">
+                  <StrategyScorecardPanel
+                    strategy={selectedStrategy}
+                    report={selectedReport}
+                    familyFdr={familyFdr}
+                  />
+                  <VolRegimeHeatmapCard
+                    key={selectedStrategy.id}
+                    strategyId={selectedStrategy.id}
+                    cliHint={`tb math regime-matrix --strategy ${selectedStrategy.key}`}
+                  />
+                </div>
               )}
 
               {activeTab === 'reality_gap' && (
@@ -621,6 +632,15 @@ export function StrategiesWorkbenchPanel({
               )}
 
               {activeTab === 'crisis' && <StrategyCrisisTable rows={selectedReport?.crisis_anatomy ?? []} />}
+
+              {activeTab === 'monte_carlo' && (
+                <MonteCarloPanel
+                  key={selectedStrategy.id}
+                  strategyId={selectedStrategy.id}
+                  strategyKey={selectedStrategy.key}
+                  version={selectedStrategy.version}
+                />
+              )}
 
               {activeTab === 'signal' && (
                 <StrategySignalCard

@@ -439,7 +439,7 @@ test('v4 4-workbench read-only pill nav exposes 1-4 hotkeys, READ-ONLY badge, re
   expect(input).toHaveValue('波动')
   expect(screen.getByTestId('location')).toHaveTextContent('/market')
   const list = within(screen.getByRole('dialog', { name: '命令面板' })).getByRole('listbox')
-  expect(list).toHaveTextContent('市场 · 波动与流动性')
+  expect(list).toHaveTextContent('市场 · 波动与跨资产')
   expect(list).not.toHaveTextContent('选股器')
 
   // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-4 workbench mappings.

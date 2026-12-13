@@ -3,6 +3,36 @@ import { useCallback, useEffect, useRef } from 'react'
 import { clearWarmCache, markWarmCacheVerified } from '@/lib/warmCache'
 import { api } from './client'
 import type { components } from './schema'
+import type {
+  CrossAssetProfileResponse,
+  RegimeMatrixResponse,
+  SimulationsListResponse,
+} from './v4QuantTypes'
+
+export type {
+  CrossAssetHeatmapCell,
+  CrossAssetLedoitWolfSummary,
+  CrossAssetPcaSummary,
+  CrossAssetProfileResponse,
+  CrossAssetStabilitySummary,
+  CrossAssetVolPoint,
+  CrossAssetVolSeriesItem,
+  DrawdownFanPoint,
+  EquityFanPoint,
+  KnownVolRegimeLabel,
+  NormalizedHeatmapCell,
+  PcaLoadingItem,
+  QuantileStats,
+  QuantSplitMode,
+  RegimeMatrixResponse,
+  RegimePerformanceMetrics,
+  RegimeStabilitySummary,
+  SimulationEngineId,
+  SimulationReport,
+  SimulationRunItem,
+  SimulationsListResponse,
+  VolRegimeLabel,
+} from './v4QuantTypes'
 
 class ApiError extends Error {}
 
@@ -403,6 +433,91 @@ export const strategySignalQuery = (strategyId: number, asOf?: string | null) =>
     },
   })
 
+async function fetchReadOnlyOptionalJson<T>(
+  path: string,
+  fallbackError: string,
+  signal?: AbortSignal,
+): Promise<T | null> {
+  const origin = globalThis.location?.origin || 'http://localhost'
+  const url = new URL(path, origin).toString()
+  const request = new Request(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  const response = await globalThis.fetch(request)
+  if (response.status === 404 || response.status === 405 || response.status === 501) {
+    return null
+  }
+  if (!response.ok) {
+    let payload: unknown
+    try {
+      payload = await response.json()
+    } catch {
+      payload = undefined
+    }
+    throw new ApiError(detail(payload, fallbackError))
+  }
+  const text = await response.text()
+  if (!text.trim()) return null
+  return JSON.parse(text) as T
+}
+
+export const crossAssetProfileQuery = (window = 252) =>
+  queryOptions({
+    queryKey: ['math-cross-asset-profile', window],
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }): Promise<CrossAssetProfileResponse | null> =>
+      fetchReadOnlyOptionalJson<CrossAssetProfileResponse>(
+        `/api/math/cross-asset-profile?window=${encodeURIComponent(String(window))}`,
+        '跨资产 PCA 与波动率画像读取失败',
+        signal,
+      ),
+  })
+
+export const regimeMatrixQuery = (target: { strategyId?: number | null; eventId?: number | null }) => {
+  const hasStrategy = target.strategyId != null && target.strategyId > 0
+  const hasEvent = !hasStrategy && target.eventId != null && target.eventId > 0
+  const targetKind = hasStrategy ? 'strategy' : hasEvent ? 'event' : 'none'
+  const targetId = hasStrategy ? target.strategyId! : hasEvent ? target.eventId! : 0
+  return queryOptions({
+    queryKey: ['math-regime-matrix', targetKind, targetId],
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }): Promise<RegimeMatrixResponse | null> => {
+      if (targetKind === 'none') return null
+      const queryParam =
+        targetKind === 'strategy'
+          ? `strategy_id=${encodeURIComponent(String(targetId))}`
+          : `event_id=${encodeURIComponent(String(targetId))}`
+      return fetchReadOnlyOptionalJson<RegimeMatrixResponse>(
+        `/api/math/regime-matrix?${queryParam}`,
+        '波动率分期稳定性矩阵读取失败',
+        signal,
+      )
+    },
+  })
+}
+
+export const simulationsQuery = (strategyId: number, limit = 20) =>
+  queryOptions({
+    queryKey: ['simulations', strategyId, limit],
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }): Promise<SimulationsListResponse | null> => {
+      if (strategyId <= 0) return null
+      return fetchReadOnlyOptionalJson<SimulationsListResponse>(
+        `/api/simulations?strategy_id=${encodeURIComponent(String(strategyId))}&limit=${encodeURIComponent(String(limit))}`,
+        '蒙特卡洛模拟快照读取失败',
+        signal,
+      )
+    },
+  })
+
 function useInvalidateScreens() {
   const queryClient = useQueryClient()
   return useCallback(
@@ -429,6 +544,9 @@ function useInvalidateScreens() {
             'strategies',
             'strategy-trials',
             'strategy-signal',
+            'math-cross-asset-profile',
+            'math-regime-matrix',
+            'simulations',
             'status-stale',
           ].includes(q.queryKey[0] as string),
       }),
