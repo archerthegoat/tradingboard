@@ -29,8 +29,11 @@ const PAGES: PaletteEntry[] = [
   { id: 'page:/market?tab=breadth', kind: 'page', code: 'M2', label: '市场 · 广度结构', subtitle: '标普 500 内部广度 ≥95% 门禁与等权背离', badges: ['市场视角'], defaultTo: '/market?tab=breadth' },
   { id: 'page:/market?tab=volatility', kind: 'page', code: 'M3', label: '市场 · 波动与流动性', subtitle: 'CBOE IV 期限结构、信用表与资金管道', badges: ['市场视角'], defaultTo: '/market?tab=volatility' },
   { id: 'page:/market?tab=sectors', kind: 'page', code: 'M4', label: '市场 · 板块与聪明钱', subtitle: '板块强弱排名 · RRG 轮动 · 伸展分位 · COT/大单', badges: ['市场视角'], defaultTo: '/market?tab=sectors' },
-  { id: 'page:/valuation', kind: 'page', code: '2', label: '估值台', subtitle: '观察池研究收件箱、财务事实与估值情景', badges: ['工作台'], defaultTo: '/valuation' },
-  { id: 'page:/events', kind: 'page', code: '3', label: '事件研究', subtitle: '宏观/板块事件验证、Protocol v2 账本与总览挂出', badges: ['工作台'], defaultTo: '/events' },
+  { id: 'page:/valuation', kind: 'page', code: '2', label: '估值事实', subtitle: '零手工客观财务事实、历史估值分位与只读 Agent 档案', badges: ['工作台'], defaultTo: '/valuation' },
+  { id: 'page:/radar', kind: 'page', code: '3', label: '实战雷达', subtitle: '生效事件、正交多支柱共振与已晋升策略实时暴露', badges: ['工作台'], defaultTo: '/radar' },
+  { id: 'page:/quant', kind: 'page', code: '4', label: '量化验证 · 事件验证', subtitle: 'Protocol v2 事件标点图、Dev/OOS 记分卡与晋升档案', badges: ['工作台'], defaultTo: '/quant?tab=events' },
+  { id: 'page:/quant?tab=strategies', kind: 'page', code: 'Q2', label: '量化验证 · 策略验证', subtitle: '声明式策略双基准、Reality Gap 瀑布与危机解剖', badges: ['量化视角'], defaultTo: '/quant?tab=strategies' },
+  { id: 'page:/quant?tab=ledger', kind: 'page', code: 'Q3', label: '量化验证 · 不可篡改账本', subtitle: 'event_trials + strategy_trials 双哈希链审计与 Agent 流水', badges: ['量化视角'], defaultTo: '/quant?tab=ledger' },
 ]
 
 const GROUP_LABELS: Record<string, string> = {
@@ -271,7 +274,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           )}
         </ul>
         <footer className="flex items-center justify-between border-t bg-neutral-50/70 px-3 py-1.5 text-[11px] text-muted-foreground">
-          <span>Enter 打开 · 个股直达估值台</span>
+          <span>Enter 打开 · 个股直达估值事实</span>
           <span>Esc 关闭</span>
         </footer>
       </Dialog.Popup>
@@ -281,7 +284,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
 const SHORTCUTS = [
   ['⌘K / Ctrl+K', '打开或关闭命令面板'],
-  ['1 – 3', '直达工作台：1 市场 · 2 估值台 · 3 事件研究'],
+  ['1 – 4', '直达工作台：1 市场 · 2 估值事实 · 3 实战雷达 · 4 量化验证'],
   ['/', '聚焦页内搜索（其他页打开命令面板）'],
   ['↑ / ↓ 或 j / k', '在主表中移动行光标（检视器打开时联动切换）'],
   ['Enter', '打开当前光标行详情'],

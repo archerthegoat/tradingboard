@@ -1,8 +1,7 @@
-import type { BusinessModel, ValuationFactsRow } from '@/api/queries'
+import type { ValuationFactsRow } from '@/api/queries'
 import { percent, price } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { MODELS, cashRunwayHeadline, fmtBillions, fmtMult, fmtPct } from './helpers'
-import { MultipleHistoryChart } from './MultipleHistoryChart'
+import { MODEL_BADGE, cashRunwayHeadline, fmtBillions, fmtMult, fmtPct } from './helpers'
 import { ReverseDcfRangeCard } from './ReverseDcfRangeCard'
 
 function MetricCard({
@@ -44,10 +43,8 @@ function MetricCard({
 
 export function SymbolDetailPanel({
   row,
-  onSwitchModel,
 }: {
   row: ValuationFactsRow
-  onSwitchModel: (m: BusinessModel) => void
 }) {
   return (
     <div className="flex flex-col gap-3 rounded-lg border bg-background p-3.5">
@@ -71,24 +68,14 @@ export function SymbolDetailPanel({
             {fmtBillions(row.enterprise_value)}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="切换估值视角">
-          {MODELS.map((m) => (
-            <button
-              key={m.key}
-              type="button"
-              aria-pressed={row.active_model === m.key}
-              onClick={() => onSwitchModel(m.key)}
-              className={cn(
-                'rounded border px-2 py-0.5 text-[11px] transition-colors',
-                row.active_model === m.key
-                  ? 'border-foreground bg-foreground text-background'
-                  : 'border-neutral-200 bg-background text-neutral-700 hover:bg-neutral-100',
-              )}
-            >
-              {m.short}
-            </button>
-          ))}
-        </div>
+        <span
+          className={cn(
+            'rounded border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap',
+            MODEL_BADGE[row.active_model],
+          )}
+        >
+          自动视角 · {row.model_label}
+        </span>
       </div>
 
       {row.peak_low_pe_trap && row.peak_low_pe_trap_reason && (
@@ -99,7 +86,6 @@ export function SymbolDetailPanel({
 
       <p className="text-[11px] text-muted-foreground">
         视角依据：{row.model_reason}
-        {row.model_overridden ? `（当前已临时切换为 ${row.model_label}，原系统建议：${MODELS.find((m) => m.key === row.suggested_model)?.label}）` : ''}
         {row.adr_note ? ` · ${row.adr_note}` : ''}
       </p>
 
@@ -111,7 +97,7 @@ export function SymbolDetailPanel({
             value={`${fmtMult(row.forward_pe_fy1)} / ${fmtMult(row.forward_pe_fy2)}`}
             note={
               row.eps_fy1 == null && row.eps_fy2 == null
-                ? `TTM PE ${fmtMult(row.ttm_pe)} · 未启用非官方预期（可在右侧输入假设）`
+                ? `TTM PE ${fmtMult(row.ttm_pe)} · 未启用非官方预期`
                 : `TTM PE ${fmtMult(row.ttm_pe)} · EPS ${row.eps_fy1?.toFixed(2) ?? '—'} / ${row.eps_fy2?.toFixed(2) ?? '—'}${row.estimates_source ? ` · ${row.estimates_source}` : ''}`
             }
           />
@@ -271,8 +257,6 @@ export function SymbolDetailPanel({
           />
         </div>
       )}
-
-      <MultipleHistoryChart symbol={row.symbol} activeModel={row.active_model} />
 
       <ReverseDcfRangeCard
         range={row.reverse_dcf_range}

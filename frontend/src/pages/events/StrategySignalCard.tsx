@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, Radio, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Radio, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { strategySignalQuery } from '@/api/queries'
 import { Disclosure } from '@/components/Primitives'
@@ -77,16 +77,6 @@ export function StrategySignalCard({
               重置最新
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => void signalQuery.refetch()}
-            disabled={signalQuery.isFetching}
-            aria-label="刷新信号"
-            className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
-          >
-            <RefreshCw className={cn('h-3 w-3', signalQuery.isFetching && 'animate-spin')} aria-hidden="true" />
-            <span>刷新</span>
-          </button>
         </div>
       </div>
 

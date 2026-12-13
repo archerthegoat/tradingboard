@@ -8,10 +8,8 @@ import type {
   EventTrialsListResponse,
   MarketScreen,
   StatusResponse,
-  StrategyCreateRequest,
   StrategyListResponse,
   StrategyRecordModel,
-  StrategyTrialCreateRequest,
   StrategyTrialModel,
   StrategyTrialsListResponse,
   TargetExposureSignalResponse,
@@ -577,7 +575,7 @@ function renderApp(initialPath: string) {
   )
 }
 
-test('keeps 3 top-level workbenches, lazy-loads strategies only on ?view=strategies, and renders spec card, scorecard, waterfall & 6-window crisis anatomy', async () => {
+test('keeps 4 top-level read-only workbenches, lazy-loads strategies only on /quant?tab=strategies, and renders spec card, scorecard, waterfall & 6-window crisis anatomy', async () => {
   const user = userEvent.setup()
   const strategyRequests: string[] = []
   const listRes: StrategyListResponse = {
@@ -646,17 +644,17 @@ test('keeps 3 top-level workbenches, lazy-loads strategies only on ?view=strateg
     }),
   )
 
-  renderApp('/events')
-  const viewSwitch = await screen.findByRole('group', { name: '事件研究视图切换' })
+  renderApp('/quant?tab=events')
+  const viewSwitch = await screen.findByRole('group', { name: '量化验证子视图' })
 
-  // Verify top bar keeps strictly 3 core workbenches (市场 / 估值台 / 事件研究)
+  // Verify top bar keeps strictly 4 read-only workbenches (市场 / 估值事实 / 实战雷达 / 量化验证)
   const nav = screen.getByRole('navigation')
-  expect(within(nav).getAllByRole('link')).toHaveLength(3)
+  expect(within(nav).getAllByRole('link')).toHaveLength(4)
   expect(strategyRequests).toHaveLength(0)
 
-  // Switch to the 4th sub-tab: 策略验证
+  // Switch to the Strategies tab: 策略验证
   await user.click(within(viewSwitch).getByRole('button', { name: '策略验证' }))
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/events?view=strategies'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies'))
 
   // Strategy Spec Definition Card with Merkle-locked upstream event_ref
   const specCard = await screen.findByRole('region', { name: '策略规格定义卡' })
@@ -695,25 +693,87 @@ test('keeps 3 top-level workbenches, lazy-loads strategies only on ?view=strateg
   expect(crisisTable).toHaveTextContent('synthetic_tr')
   expect(crisisTable).toHaveTextContent('未回本(截尾)')
 
-  // Select blocked strategy #2 and verify survivorship_unverified + 17-point drawdown break-even grid
+  // Select blocked strategy #2 and verify survivorship_unverified + 17-point drawdown break-even grid + zero mutation buttons
   const stratList = screen.getByRole('complementary', { name: '策略列表' })
   await user.click(within(stratList).getByRole('button', { name: /index_drawdown_guard/i }))
   expect(screen.getByText(/survivorship_unverified_cannot_promote/)).toBeInTheDocument()
   expect(screen.getByText(/182日复检解锁 2027-06-10/)).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '执行晋升检验 (OOS)' })).toBeDisabled()
-  expect(screen.getByRole('button', { name: '晋升发布' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: '新建策略' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '运行 Dev 探索' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '执行晋升检验 (OOS)' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '晋升发布' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '撤下策略' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '新建版本' })).toBeNull()
+
+  // Read-only raw strategy/1 JSON disclosure
+  await user.click(within(specCard).getByRole('button', { name: /查看 strategy\/1 原始规格 JSON/ }))
+  expect(specCard).toHaveTextContent('"schema_version": "strategy/1"')
 
   await user.click(within(subTabs).getByRole('button', { name: 'Stage A/B 与 Reality Gap' }))
   expect(screen.getByText(/首次失效于 2.50×/)).toBeInTheDocument()
 })
 
-test('enforces 2-step OOS promote_check confirmation, runs promote -> unpublish, and verifies target_exposure/1 complete vs fail-closed states', async () => {
+test('renders OOS non-contradiction + sign-flip sensitivity warning, immutable trials ledger, and target_exposure/1 complete vs fail-closed replay without mutation buttons', async () => {
   const user = userEvent.setup()
-  let currentStrategy = makeStrategy1()
-  let trialsList: StrategyTrialModel[] = [makeStrategyTrial()]
-  const postedTrials: StrategyTrialCreateRequest[] = []
-  let promotedCalled = false
-  let unpublishedCalled = false
+  const oosReport = makeStrategyReport({
+    mode: 'promote_check',
+    verdict: 'promotable',
+    evidence_grade: 'dev_significant_oos_consistent',
+    fdr_pass: true,
+    oos_pass: true,
+    oos_end: '2026-11-05',
+    n_sessions_oos: 980,
+    oos: {
+      oos_start: '2022-12-01',
+      oos_scored_start: '2022-12-01',
+      oos_end: '2026-11-05',
+      n_sessions: 980,
+      oos_peek_count: 2,
+      oos_contaminated: false,
+      status: 'pass',
+      passed: true,
+      evidence_grade: 'dev_significant_oos_consistent',
+      switches: 8,
+      e_bar_oos: 0.72,
+      sr_oos_stage_a: 0.52,
+      se_ann_oos: 0.45,
+      sharpe_z_score: -0.49,
+      ann_net_active_b: 0.0185,
+      mdd_b_strat_frac: 0.125,
+      mdd_b_bench_b_frac: 0.142,
+      mdd_b_bench_a_frac: 0.189,
+      turn_ann_oos: 3.1,
+      turn_ann_dev: 2.85,
+      check1_sharpe_pass: true,
+      check2_net_active_pass: true,
+      check3_mdd_pass: true,
+      check4_turnover_pass: true,
+      dev_wbar_ann_net_active_b: -0.008,
+      benchb_dev_wbar_sign_flip: true,
+      reason: null,
+    },
+  })
+  const promoTrial = makeStrategyTrial({
+    id: 302,
+    mode: 'promote_check',
+    verdict: 'promotable',
+    evidence_grade: 'dev_significant_oos_consistent',
+    fdr_pass: true,
+    oos_pass: true,
+    oos_peek_count: 2,
+    report: oosReport,
+  })
+  const currentStrategy = makeStrategy1({
+    status: 'promoted',
+    promotable_trial_id: 302,
+    latest_trial: promoTrial,
+    latest_report: oosReport,
+    lineage_peeks_used: 2,
+    oos_peeks_remaining: 1,
+    promote_eligible: false,
+    promote_block_code: 'already_terminal_verdict',
+    promote_block_reason: '该 spec_hash 已存在 promotable 终局裁决',
+  })
 
   vi.stubGlobal(
     'fetch',
@@ -746,89 +806,8 @@ test('enforces 2-step OOS promote_check confirmation, runs promote -> unpublish,
           fdr_m_families: 1,
           fdr_passing_families: 1,
           families: [],
-          trials: trialsList,
+          trials: [promoTrial, makeStrategyTrial()],
         })
-      }
-      if (url.pathname === '/api/strategies/trials' && request.method === 'POST') {
-        const body = (await request.json()) as StrategyTrialCreateRequest
-        postedTrials.push(body)
-        const oosReport = makeStrategyReport({
-          mode: 'promote_check',
-          verdict: 'promotable',
-          evidence_grade: 'dev_significant_oos_consistent',
-          fdr_pass: true,
-          oos_pass: true,
-          oos_end: '2026-11-05',
-          n_sessions_oos: 980,
-          oos: {
-            oos_start: '2022-12-01',
-            oos_scored_start: '2022-12-01',
-            oos_end: '2026-11-05',
-            n_sessions: 980,
-            oos_peek_count: 2,
-            oos_contaminated: false,
-            status: 'pass',
-            passed: true,
-            evidence_grade: 'dev_significant_oos_consistent',
-            switches: 8,
-            e_bar_oos: 0.72,
-            sr_oos_stage_a: 0.52,
-            se_ann_oos: 0.45,
-            sharpe_z_score: -0.49,
-            ann_net_active_b: 0.0185,
-            mdd_b_strat_frac: 0.125,
-            mdd_b_bench_b_frac: 0.142,
-            mdd_b_bench_a_frac: 0.189,
-            turn_ann_oos: 3.1,
-            turn_ann_dev: 2.85,
-            check1_sharpe_pass: true,
-            check2_net_active_pass: true,
-            check3_mdd_pass: true,
-            check4_turnover_pass: true,
-            dev_wbar_ann_net_active_b: -0.008,
-            benchb_dev_wbar_sign_flip: true,
-            reason: null,
-          },
-        })
-        const promoTrial = makeStrategyTrial({
-          id: 302,
-          mode: 'promote_check',
-          verdict: 'promotable',
-          evidence_grade: 'dev_significant_oos_consistent',
-          fdr_pass: true,
-          oos_pass: true,
-          oos_peek_count: 2,
-          report: oosReport,
-        })
-        trialsList = [promoTrial, ...trialsList]
-        currentStrategy = {
-          ...currentStrategy,
-          promotable_trial_id: 302,
-          latest_trial: promoTrial,
-          latest_report: oosReport,
-          lineage_peeks_used: 2,
-          oos_peeks_remaining: 1,
-          promote_eligible: false,
-          promote_block_code: 'already_terminal_verdict',
-          promote_block_reason: '该 spec_hash 已存在 promotable 终局裁决',
-        }
-        return json({
-          trial: promoTrial,
-          strategy: currentStrategy,
-          fdr_m_families: 1,
-          fdr_passing_families: 1,
-          current_family_fdr: null,
-        })
-      }
-      if (url.pathname === '/api/strategies/1/promote' && request.method === 'POST') {
-        promotedCalled = true
-        currentStrategy = { ...currentStrategy, status: 'promoted' }
-        return json(currentStrategy)
-      }
-      if (url.pathname === '/api/strategies/1/unpublish' && request.method === 'POST') {
-        unpublishedCalled = true
-        currentStrategy = { ...currentStrategy, status: 'unpublished' }
-        return json(currentStrategy)
       }
       if (url.pathname === '/api/strategies/1/signal') {
         const asOf = url.searchParams.get('as_of')
@@ -840,25 +819,15 @@ test('enforces 2-step OOS promote_check confirmation, runs promote -> unpublish,
   )
 
   renderApp('/events?view=strategies')
-  const promoteCheckBtn = await screen.findByRole('button', { name: '执行晋升检验 (OOS)' })
-
-  // Step 1: clicking opens inline alertdialog without posting yet
-  await user.click(promoteCheckBtn)
-  const dialog = screen.getByRole('alertdialog', { name: '确认消耗策略血缘 OOS 额度' })
-  expect(dialog).toHaveTextContent('第 2/3 次封存 Fresh-Tail OOS 查看额度')
-  expect(postedTrials).toHaveLength(0)
-
-  // Step 2: confirm triggers promote_check
-  await user.click(within(dialog).getByRole('button', { name: '确认发起晋升检验' }))
-  await waitFor(() => expect(postedTrials).toHaveLength(1))
-  expect(postedTrials[0]).toEqual({ strategy_id: 1, mode: 'promote_check', actor: 'human' })
 
   // Verify OOS non-contradiction card + sign-flip sensitivity warning rendered inside Scorecard
-  const scorecard = screen.getByRole('region', { name: '双基准记分卡' })
+  const scorecard = await screen.findByRole('region', { name: '双基准记分卡' })
   await within(scorecard).findByText('dev_significant_oos_consistent')
   expect(within(scorecard).getByText(/benchb_dev_wbar_sign_flip/)).toBeInTheDocument()
+  expect(screen.getByText('已晋升发布 · 实时信号生效')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '撤下策略' })).toBeNull()
 
-  // Switch to Trials Ledger tab and verify immutable hash-chain row & family FDR rendering
+  // Switch to Trials Ledger tab and verify immutable hash-chain row
   const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
   await user.click(within(subTabs).getByRole('button', { name: /试验账本/ }))
   const ledger = await screen.findByRole('region', { name: '策略试验账本' })
@@ -866,23 +835,14 @@ test('enforces 2-step OOS promote_check confirmation, runs promote -> unpublish,
   expect(ledger).toHaveTextContent('promote_check')
   expect(ledger).toHaveTextContent('fedcba98765432')
 
-  // Promote -> Unpublish flow
-  const promoteBtn = screen.getByRole('button', { name: '晋升发布' })
-  expect(promoteBtn).not.toBeDisabled()
-  await user.click(promoteBtn)
-  await waitFor(() => expect(promotedCalled).toBe(true))
-
-  const unpubBtn = await screen.findByRole('button', { name: '撤下策略' })
-  await user.click(unpubBtn)
-  await waitFor(() => expect(unpublishedCalled).toBe(true))
-
-  // Switch to Live target_exposure/1 Signal tab
+  // Switch to Live target_exposure/1 Signal tab (read-only: zero manual 刷新 button, keeps ?as_of= replay!)
   await user.click(within(subTabs).getByRole('button', { name: /实时信号/ }))
   const signalPanel = await screen.findByRole('region', { name: '实时只读信号契约预览' })
   expect(signalPanel).toHaveTextContent('complete=true')
   expect(signalPanel).toHaveTextContent('actionable=true')
   expect(signalPanel).toHaveTextContent('548.25')
   expect(signalPanel).toHaveTextContent('split_adj_div_unadj')
+  expect(within(signalPanel).queryByRole('button', { name: '刷新信号' })).toBeNull()
 
   // Replay historical as_of returning fail-closed complete=false
   const asOfInput = screen.getByRole('textbox', { name: '信号回放日期 as_of' })
@@ -894,10 +854,8 @@ test('enforces 2-step OOS promote_check confirmation, runs promote -> unpublish,
   expect(failAlert).toHaveTextContent('missing_dividend_coverage')
 })
 
-test('creates declarative strategy via slide-over drawer and locks promotion when strategy_trials hash chain is invalid', async () => {
-  const user = userEvent.setup()
-  const createdBodies: StrategyCreateRequest[] = []
-  let items: StrategyRecordModel[] = [
+test('surfaces tampered strategy_trials hash-chain alert and promotion gate lock in read-only mode', async () => {
+  const items: StrategyRecordModel[] = [
     makeStrategy1({
       promotable_trial_id: 302,
       status: 'backtested',
@@ -937,51 +895,15 @@ test('creates declarative strategy via slide-over drawer and locks promotion whe
           trials: [makeStrategyTrial()],
         })
       }
-      if (url.pathname === '/api/strategies' && request.method === 'POST') {
-        const body = (await request.json()) as StrategyCreateRequest
-        createdBodies.push(body)
-        const saved: StrategyRecordModel = {
-          ...makeStrategy1(),
-          id: 99,
-          key: body.key,
-          version: 1,
-          status: 'draft',
-          definition: body.spec as unknown as Record<string, unknown>,
-          promotable_trial_id: null,
-          latest_trial: null,
-          latest_report: null,
-          promote_eligible: false,
-          promote_block_code: 'missing_explore_trial',
-          promote_block_reason: '请先运行 Dev 探索试验',
-        }
-        items = [saved, ...items]
-        return json(saved, 201)
-      }
       return new Response('{}', { status: 404 })
     }),
   )
 
   renderApp('/events?view=strategies')
   await screen.findByText(/trial #301 row_hash mismatch/)
-
-  // Chain tampered locks promote publish button even though promotable_trial_id is set
-  expect(screen.getByRole('button', { name: '晋升发布' })).toBeDisabled()
-
-  // Open create drawer, inject verified upstream event template, and save
-  await user.click(screen.getByRole('button', { name: '新建策略' }))
-  const drawer = await screen.findByRole('complementary', { name: '新建声明式策略抽屉' })
-  await user.click(within(drawer).getByRole('button', { name: '+ event_ref(SYNTH_VOL_INVERSION v1)' }))
-  await user.click(within(drawer).getByRole('button', { name: '保存草稿版本' }))
-
-  await waitFor(() => expect(createdBodies).toHaveLength(1))
-  expect(createdBodies[0]?.key).toBe('evt_synth_vol_inversion_timing')
-  expect(createdBodies[0]?.spec.schema_version).toBe('strategy/1')
-  expect(createdBodies[0]?.spec.category).toBe('event_composition')
-  // Regression for Act On #1: event_version must be raw integer string ("1"), never "v1"
-  const regSignal = createdBodies[0]?.spec.regime.signal as {
-    children?: Array<{ children?: Array<{ event_version?: string }> }>
-  }
-  expect(regSignal.children?.[1]?.children?.[0]?.event_version).toBe('1')
+  expect(screen.getByText(/strategy_trials 哈希链异常，禁止晋升/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '新建策略' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '晋升发布' })).toBeNull()
 })
 
 test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal as_of reset across strategy switches, dip_buy ledger scale, trials error alert, and null OOS MDD', async () => {
@@ -1150,13 +1072,6 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
   expect(scorecard).toHaveTextContent('— vs —')
   expect(scorecard).not.toHaveTextContent('-—')
 
-  // Dev-pass/FDR-fail event must NOT appear in Create Drawer quick-insert buttons (Act On #1)
-  await user.click(screen.getByRole('button', { name: '新建策略' }))
-  const drawer = await screen.findByRole('complementary', { name: '新建声明式策略抽屉' })
-  expect(within(drawer).getByRole('button', { name: '+ event_ref(SYNTH_VOL_INVERSION v1)' })).toBeInTheDocument()
-  expect(within(drawer).queryByRole('button', { name: /DEV_ONLY_NO_FDR/ })).not.toBeInTheDocument()
-  await user.click(within(drawer).getByRole('button', { name: '取消' }))
-
   // dip_buy trial stat_obs renders as '+4.25 pp/yr' in Trials Ledger (Nit #4)
   const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
   await user.click(within(subTabs).getByRole('button', { name: /试验账本/ }))
@@ -1184,4 +1099,203 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
   renderApp('/events?view=strategies&stab=trials')
   const errAlert = await screen.findByRole('alert', { name: '策略试验账本加载失败' })
   expect(errAlert).toHaveTextContent('账本数据库繁忙')
+})
+
+test('v4 unified /radar displays Promoted Active Strategies live target_exposure/1 monitor with fail-closed alert and deep-link to /quant?tab=strategies', async () => {
+  const user = userEvent.setup()
+  const promotedHealthy = makeStrategy1({
+    id: 1,
+    key: 'spx_trend_vol_guard',
+    version: 1,
+    status: 'promoted',
+    promotable_trial_id: 302,
+  })
+  const promotedFailClosed = makeStrategy1({
+    id: 2,
+    key: 'qqq_dip_sleeve',
+    version: 2,
+    status: 'promoted',
+    promotable_trial_id: 305,
+    definition: {
+      ...makeStrategy1().definition,
+      key: 'qqq_dip_sleeve',
+      name: 'QQQ 抄底投放策略',
+    },
+  })
+  const unpromotedDraft = makeStrategy2Blocked()
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') return json(eventsPayload)
+      if (url.pathname === '/api/events/trials') return json(eventTrialsPayload)
+      if (url.pathname === '/api/events/radar') {
+        return json({
+          events_version: 'v2.1',
+          as_of: '2026-11-05',
+          recent_window_days: 30,
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          published_active: [],
+          published_all: [],
+          waiting_oos_pool: [],
+          watch_pool: [],
+          confluence: {
+            as_of: '2026-11-05',
+            window_days: 5,
+            benchmark_symbol: 'SPX',
+            oos_start: '2022-12-01',
+            conflicting: false,
+            live_risk_warning: { direction: 'worse', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            live_opportunity: { direction: 'better', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            history_risk_warning: { direction: 'worse', dev: [], oos: [] },
+            history_opportunity: { direction: 'better', dev: [], oos: [] },
+          },
+        })
+      }
+      if (url.pathname === '/api/strategies') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 2,
+          fdr_passing_families: 2,
+          items: [promotedHealthy, promotedFailClosed, unpromotedDraft],
+        })
+      }
+      if (url.pathname === '/api/strategies/trials') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 2,
+          fdr_passing_families: 2,
+          families: [],
+          trials: [makeStrategyTrial()],
+        })
+      }
+      if (url.pathname === '/api/strategies/1/signal') return json(completeSignalPayload)
+      if (url.pathname === '/api/strategies/2/signal') {
+        return json({
+          ...failClosedSignalPayload,
+          strategy_id: 2,
+          strategy_key: 'qqq_dip_sleeve',
+        })
+      }
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderApp('/radar')
+
+  const header = await screen.findByRole('region', { name: '实战雷达概览' })
+  await waitFor(() => expect(header).toHaveTextContent('已晋升策略 2'))
+
+  const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
+  expect(monitor).toHaveTextContent('已晋升生效 2 项')
+  expect(monitor).not.toHaveTextContent('index_drawdown_guard')
+
+  // Healthy promoted strategy card shows normalized exposure, per-leg weight & raw-price ATR reference stop
+  const healthyCard = await within(monitor).findByRole('article', { name: '策略暴露 spx_trend_vol_guard' })
+  await waitFor(() => expect(healthyCard).toHaveTextContent('complete=true'))
+  expect(healthyCard).toHaveTextContent('actionable=true')
+  expect(healthyCard).toHaveTextContent('100.0%')
+  expect(healthyCard).toHaveTextContent('前日 50.0%')
+  expect(healthyCard).toHaveTextContent('548.25')
+
+  // Fail-closed promoted strategy card shows prominent alert & missing_reasons
+  const failCard = await within(monitor).findByRole('article', { name: '策略暴露 qqq_dip_sleeve' })
+  await waitFor(() => expect(failCard).toHaveTextContent('complete=false'))
+  expect(failCard).toHaveTextContent('Fail-Closed')
+  expect(failCard).toHaveTextContent('sleeve_exposure=null')
+  expect(failCard).toHaveTextContent('missing_dividend_coverage')
+
+  // Clicking "详情与历史回放" deep-links straight to /quant?tab=strategies&skey=...&sv=1&stab=signal
+  await user.click(within(healthyCard).getByRole('button', { name: /详情与历史回放/ }))
+  await waitFor(() =>
+    expect(screen.getByTestId('location')).toHaveTextContent(
+      '/quant?tab=strategies&skey=spx_trend_vol_guard&sv=1&stab=signal',
+    ),
+  )
+  const signalCard = await screen.findByRole('region', { name: '实时只读信号契约预览' })
+  expect(signalCard).toHaveTextContent('548.25')
+})
+
+test('v4 unified /quant?tab=ledger combines event_trials and strategy_trials with dual hash-chain status, tampered alert, and strategy jump', async () => {
+  const user = userEvent.setup()
+  const strat1 = makeStrategy1({ id: 1, key: 'spx_trend_vol_guard', version: 1 })
+  const passTrial = makeStrategyTrial({ id: 310, strategy_id: 1, verdict: 'promotable', mode: 'promote_check' })
+  const failStratTrial = makeStrategyTrial({
+    id: 311,
+    strategy_id: 1,
+    verdict: 'fail_fdr',
+    hypothesis_family: 'strategy:noisy_fdr_fail',
+    row_hash: 'deadbeef1234567890',
+  })
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') return json(eventsPayload)
+      if (url.pathname === '/api/events/trials') return json(eventTrialsPayload)
+      if (url.pathname === '/api/strategies') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: false,
+          chain_errors: ['trial #311 row_hash mismatch'],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          items: [strat1],
+        })
+      }
+      if (url.pathname === '/api/strategies/trials') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: false,
+          chain_errors: ['trial #311 row_hash mismatch'],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          families: [],
+          trials: [passTrial, failStratTrial],
+        })
+      }
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderApp('/quant?tab=ledger')
+
+  const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
+  await waitFor(() => {
+    expect(within(ledgerRoot).getByLabelText('事件账本哈希链状态')).toHaveTextContent('哈希链完整')
+    expect(within(ledgerRoot).getByLabelText('策略账本哈希链状态')).toHaveTextContent('哈希链异常')
+  })
+  expect(ledgerRoot).toHaveTextContent('trial #311 row_hash mismatch')
+
+  // Default-collapses fail_fdr strategy trial and expands on 1 click
+  const stratLedger = within(ledgerRoot).getByRole('region', { name: '策略试验账本' })
+  expect(stratLedger).toHaveTextContent('#310')
+  expect(stratLedger).not.toHaveTextContent('strategy:noisy_fdr_fail')
+  await user.click(within(stratLedger).getByRole('button', { name: /展开策略 fail_dev\/fail_fdr/ }))
+  expect(stratLedger).toHaveTextContent('strategy:noisy_fdr_fail')
+
+  // Clicking matched strategy key jumps to /quant?tab=strategies&skey=spx_trend_vol_guard&sv=1
+  await user.click(within(stratLedger).getAllByRole('button', { name: /spx_trend_vol_guard/ })[0]!)
+  await waitFor(() =>
+    expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies&skey=spx_trend_vol_guard&sv=1'),
+  )
 })

@@ -8,14 +8,12 @@ import type {
   DossierSummaryItem,
   DossierVersionsResponse,
   DossierViewResponse,
-  SymbolRefreshResponse,
-  ValuationCalcResponse,
   ValuationFactsRow,
   ValuationMultipleHistoryResponse,
   ValuationScreen,
 } from '@/api/queries'
 import App from '@/App'
-import { diffDossierVersions, evaluateAttention, evaluateForensicChecks, priceBandPrefillForMethod } from './helpers'
+import { diffDossierVersions, evaluateAttention, evaluateForensicChecks } from './helpers'
 
 const chartSetDataSpy = vi.fn()
 const chartPriceLineSpy = vi.fn(() => ({}))
@@ -343,30 +341,6 @@ const screenPayload: ValuationScreen = {
   rows: [makeRow('STOCK_GROWTH'), cycleTrapRow],
 }
 
-const calcPayload: ValuationCalcResponse = {
-  version: 'v2.0',
-  symbol: 'STOCK_GROWTH',
-  as_of: '2026-11-30',
-  method: 'forward_pe',
-  price: 120.0,
-  implied_metric_name: '现价隐含前瞻 PE',
-  implied_metric_value: 20.0,
-  implied_metric_unit: 'x',
-  scenarios: [
-    { case: 'bear', label: '悲观', assumption: 18.0, assumption_unit: 'x', target_price: 108.0, upside_pct: -10.0 },
-    { case: 'base', label: '基准', assumption: 23.0, assumption_unit: 'x', target_price: 138.0, upside_pct: 15.0 },
-    { case: 'bull', label: '乐观', assumption: 29.0, assumption_unit: 'x', target_price: 174.0, upside_pct: 45.0 },
-  ],
-  sensitivity_row_axis: 'EPS 变动',
-  sensitivity_col_axis: '目标 PE 倍数',
-  sensitivity: [
-    { row_label: 'EPS -10% (5.40)', row_value: 5.4, bear_price: 97.2, base_price: 124.2, bull_price: 156.6 },
-    { row_label: 'EPS 基准 (6.00)', row_value: 6.0, bear_price: 108.0, base_price: 138.0, bull_price: 174.0 },
-    { row_label: 'EPS +10% (6.60)', row_value: 6.6, bear_price: 118.8, base_price: 151.8, bull_price: 191.4 },
-  ],
-  stateless_notice: '纯函数无状态计算结果，未写入数据库或个人策略配置',
-}
-
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 let requests: { method: string; url: URL; body: unknown }[] = []
@@ -465,15 +439,12 @@ function makeHistoryPayload(
 function stub(
   screenBody: ValuationScreen = screenPayload,
   opts?: {
-    calcError?: { status: number; detail: string }
     failSymbol?: string
     dossiers?: DossierListResponse
     dossierViews?: Record<string, DossierViewResponse>
     dossierVersions?: Record<string, DossierVersionsResponse>
     dossierVersionViews?: Record<string, DossierViewResponse>
     histories?: Record<string, ValuationMultipleHistoryResponse>
-    onAddWatchlist?: (sym: string) => { status: number; body: unknown }
-    onRefreshSymbols?: (syms: string[]) => SymbolRefreshResponse
   },
 ) {
   requests = []
@@ -491,15 +462,6 @@ function stub(
       if (url.pathname === '/api/screens/valuation') {
         if (opts?.failSymbol && url.searchParams.get('symbols') === opts.failSymbol) {
           return json({ detail: '指定代码无估值数据' }, 404)
-        }
-        const overrideParam = url.searchParams.get('model_overrides')
-        if (overrideParam === 'STOCK_GROWTH=cycle') {
-          const overriddenRows = screenBody.rows.map((r) =>
-            r.symbol === 'STOCK_GROWTH'
-              ? { ...r, active_model: 'cycle' as const, model_label: '强周期', model_overridden: true }
-              : r,
-          )
-          return json({ ...screenBody, rows: overriddenRows })
         }
         return json(screenBody)
       }
@@ -551,53 +513,9 @@ function stub(
             ],
           })
         }
-        if (req.method === 'DELETE') {
-          return new Response(null, { status: 204 })
-        }
         const view = opts?.dossierViews?.[sym]
         if (!view) return json({ detail: 'not found' }, 404)
         return json(view)
-      }
-      if (url.pathname === '/api/watchlist' && req.method === 'POST') {
-        const sym = String((body as { symbol?: string } | null)?.symbol ?? '')
-        if (opts?.onAddWatchlist) {
-          const res = opts.onAddWatchlist(sym)
-          return json(res.body, res.status)
-        }
-        return json({ symbol: sym, has_bars: false }, 201)
-      }
-      if (url.pathname.startsWith('/api/watchlist/') && req.method === 'DELETE') {
-        return new Response(null, { status: 204 })
-      }
-      if (url.pathname === '/api/data/refresh/symbols' && req.method === 'POST') {
-        const syms = ((body as { symbols?: string[] } | null)?.symbols ?? []) as string[]
-        if (opts?.onRefreshSymbols) {
-          return json(opts.onRefreshSymbols(syms))
-        }
-        return json({
-          results: syms.map((s) => ({
-            symbol: s,
-            status: 'updated',
-            validated_stock: true,
-            rolled_back: false,
-            instrument_type: 'CS',
-            name: `${s} Corp`,
-            new_bars: 500,
-            bars_status: 'updated',
-            edgar_status: 'updated',
-            edgar_facts: 42,
-            message: null,
-          })),
-          calendar_status: 'skipped',
-          calendar_count: 0,
-          calendar_message: null,
-        })
-      }
-      if (url.pathname === '/api/valuation/calc') {
-        if (opts?.calcError) {
-          return json({ detail: opts.calcError.detail }, opts.calcError.status)
-        }
-        return json(calcPayload)
       }
       return new Response('{}', { status: 404 })
     }),
@@ -630,7 +548,7 @@ test('A11: starts in 7-column attention-sorted Inbox with single toggle, enters 
   renderAt('/valuation')
   const tableRegion = await screen.findByRole('region', { name: '观察池研究收件箱' })
   const header = screen.getByRole('region', { name: '估值研究收件箱' })
-  expect(screen.getByRole('link', { name: '估值台' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '估值事实' })).toBeInTheDocument()
   expect(header).toHaveTextContent('截至 2026-11-30')
   expect(header).toHaveTextContent('观察 2 只')
   expect(header).toHaveTextContent('需关注 1 只')
@@ -667,17 +585,24 @@ test('A11: starts in 7-column attention-sorted Inbox with single toggle, enters 
   expect(bodyRows[1]).toHaveTextContent('STOCK_GROWTH')
   expect(bodyRows[1]).toHaveTextContent('黑窗 8天')
 
-  // Clicking STOCK_CYCLE opens focused detail view (clean open-source empty-dossier prompt, zero downstream project name).
+  // Clicking STOCK_CYCLE opens focused read-only detail view with zero mutation buttons & zero downstream project name.
   await userEvent.click(bodyRows[0]!)
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
   expect(screen.getByTestId('location')).toHaveTextContent('/valuation?symbol=STOCK_CYCLE')
   expect(detail).toHaveTextContent('STOCK_CYCLE 尚无已发布研究档案')
   expect(detail).not.toHaveTextContent('trading-assistant')
+  expect(screen.queryByRole('textbox', { name: '添加观察池股票' })).toBeNull()
+  expect(within(detail).queryByRole('button', { name: '补拉数据' })).toBeNull()
+  expect(within(detail).queryByRole('button', { name: '移出观察池' })).toBeNull()
+  expect(within(detail).queryByRole('button', { name: '加入观察池' })).toBeNull()
+  expect(within(detail).queryByRole('button', { name: '打开无状态情景计算器' })).toBeNull()
 
-  // Open secondary Research Drawer via button -> displays full financial facts & 4Q quality table.
-  await userEvent.click(within(detail).getByRole('button', { name: '查看财务事实与 5Y 倍数带' }))
-  const drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  // Open secondary Read-Only Drawer via button -> displays full financial facts & 4Q quality table.
+  await userEvent.click(within(detail).getByRole('button', { name: '查看财务详情与同业对标' }))
+  const drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
   expect(screen.getByTestId('location')).toHaveTextContent('drawer=facts')
+  expect(within(drawer).queryByRole('button', { name: '情景计算器' })).toBeNull()
+  expect(within(drawer).queryByRole('group', { name: '切换估值视角' })).toBeNull()
   expect(within(drawer).getByRole('alert')).toHaveTextContent(/高峰低 PE 陷阱警示/)
   expect(within(drawer).getByText('EPS 修正说明：暂无历史一致预期快照')).toBeInTheDocument()
   expect(within(drawer).getByText('事实 · 财报截至 2026-09-30')).toBeInTheDocument()
@@ -689,7 +614,7 @@ test('A11: starts in 7-column attention-sorted Inbox with single toggle, enters 
   // First Esc closes ONLY the secondary drawer, keeping STOCK_CYCLE selected.
   await userEvent.keyboard('{Escape}')
   await waitFor(() => {
-    expect(screen.queryByRole('dialog', { name: '财务事实与情景抽屉' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '财务事实与同业抽屉' })).toBeNull()
     expect(screen.getByRole('region', { name: '单票估值详情' })).toBeInTheDocument()
     expect(screen.getByTestId('location')).toHaveTextContent('/valuation?symbol=STOCK_CYCLE')
   })
@@ -702,59 +627,19 @@ test('A11: starts in 7-column attention-sorted Inbox with single toggle, enters 
   })
 })
 
-test('supports stateless model override URL sync, calculator reset on method switch, faded_dcf WACC, and validation inside drawer', async () => {
-  renderAt('/valuation?symbol=STOCK_GROWTH&drawer=calc')
-
-  // Submit stateless scenario calc on STOCK_GROWTH inside secondary drawer
-  const drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
-  const calcPanel = within(drawer).getByRole('region', { name: '无状态情景计算器' })
-  expect(within(calcPanel).getByText('你的假设·不入库')).toBeInTheDocument()
-  await userEvent.click(within(calcPanel).getByRole('button', { name: '计算情景区间' }))
-  const scenarioCards = await within(calcPanel).findByRole('group', { name: '情景目标价' })
-  expect(within(scenarioCards).getByText('138.00')).toBeInTheDocument()
-  expect(within(calcPanel).getByText('现价隐含前瞻 PE')).toBeInTheDocument()
-  expect(within(calcPanel).getByText(/EPS -10%/)).toBeInTheDocument()
-  expect(within(calcPanel).getByText(/未写入数据库/)).toBeInTheDocument()
-
-  const calcReq = requests.find((r) => r.method === 'POST' && r.url.pathname === '/api/valuation/calc')
-  expect(calcReq?.body).toMatchObject({ method: 'forward_pe', symbol: 'STOCK_GROWTH' })
-
-  // Switching calc method to faded_dcf clears previous result & allows 2-decimal WACC
-  await userEvent.click(within(calcPanel).getByRole('button', { name: '衰退 DCF' }))
-  expect(within(calcPanel).queryByRole('group', { name: '情景目标价' })).toBeNull()
-  const waccInput = within(calcPanel).getByRole('spinbutton', { name: '折现率' })
-  expect(waccInput).toHaveAttribute('step', 'any')
-  expect(waccInput).toHaveValue(9.25)
-
-  // Invalid client-side ordering (bear > base) displays inline error without hitting backend
-  const bearInput = within(calcPanel).getByRole('spinbutton', { name: '悲观假设' })
-  await userEvent.clear(bearInput)
-  await userEvent.type(bearInput, '40')
-  const postCountBefore = requests.filter((r) => r.method === 'POST').length
-  await userEvent.click(within(calcPanel).getByRole('button', { name: '计算情景区间' }))
-  expect(within(calcPanel).getByRole('alert')).toHaveTextContent(/悲观 ≤ 基准 ≤ 乐观/)
-  expect(requests.filter((r) => r.method === 'POST').length).toBe(postCountBefore)
-
-  // Switch drawer to 财务事实 and toggle stateless model override -> syncs models=STOCK_GROWTH:cycle
-  await userEvent.click(within(drawer).getByRole('button', { name: '财务事实' }))
-  const switchGroup = await within(drawer).findByRole('group', { name: '切换估值视角' })
-  await userEvent.click(within(switchGroup).getByRole('button', { name: '周期' }))
-  expect(screen.getByTestId('location')).toHaveTextContent('models=STOCK_GROWTH%3Acycle')
-  expect(requests.some((r) => r.url.searchParams.get('model_overrides') === 'STOCK_GROWTH=cycle')).toBe(true)
-  expect(await within(drawer).findByText(/当前已临时切换为 强周期/)).toBeInTheDocument()
-
-  // Switching back to suggested model clears override state cleanly
-  await userEvent.click(within(within(drawer).getByRole('group', { name: '切换估值视角' })).getByRole('button', { name: '成长' }))
-  expect(
-    await within(within(drawer).getByRole('group', { name: '切换估值视角' })).findByRole('button', {
-      name: '成长',
-      pressed: true,
-    }),
-  ).toBeInTheDocument()
-  expect(within(drawer).queryByText(/当前已临时切换为/)).toBeNull()
+test('strips legacy ?drawer=calc & ?models= URL params cleanly and keeps zero write requests', async () => {
+  renderAt('/valuation?symbol=STOCK_GROWTH&drawer=calc&models=STOCK_GROWTH:cycle')
+  const detail = await screen.findByRole('region', { name: '单票估值详情' })
+  expect(within(detail).getByRole('region', { name: '零人工客观体检' })).toBeInTheDocument()
+  expect(within(detail).getByRole('region', { name: '5 年历史估值倍数带' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '财务事实与同业抽屉' })).toBeNull()
+  await waitFor(() => {
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/valuation\?symbol=STOCK_GROWTH$/)
+  })
+  expect(requests.every((r) => r.method === 'GET')).toBe(true)
 })
 
-test('renders saas_capex and new lenses honestly in facts drawer', async () => {
+test('renders saas_capex and new lenses honestly in read-only facts drawer', async () => {
   stub({
     ...screenPayload,
     rows: [saasRow, newMissingCashRow, newBurningRow, newCashPositiveRow],
@@ -762,7 +647,7 @@ test('renders saas_capex and new lenses honestly in facts drawer', async () => {
   renderAt('/valuation?symbol=STOCK_NEW_BURN&drawer=facts')
 
   // 1. STOCK_NEW_BURN: cash-burning -> displays 14 个月
-  let drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  let drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
   expect(within(drawer).getByText('14 个月')).toBeInTheDocument()
 
   // Close drawer and switch via sidebar for STOCK_NEW_NODATA, STOCK_NEW_POS, STOCK_SAAS
@@ -771,8 +656,8 @@ test('renders saas_capex and new lenses honestly in facts drawer', async () => {
 
   // 2. STOCK_NEW_NODATA: missing FCF/cash -> MUST display '—', NEVER '无烧钱压力', and negative net income '-$1.50B'
   await userEvent.click(within(sideList).getByText('STOCK_NEW_NODATA'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
-  drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  await userEvent.click(screen.getByRole('button', { name: '财务与同业抽屉' }))
+  drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
   expect(within(drawer).queryByText('无烧钱压力')).toBeNull()
   expect(within(drawer).getByText('缺少现金或近 4 季现金流，暂无法测算跑道')).toBeInTheDocument()
   expect(within(drawer).getByText('-$1.50B')).toBeInTheDocument()
@@ -780,37 +665,27 @@ test('renders saas_capex and new lenses honestly in facts drawer', async () => {
   // 3. STOCK_NEW_POS: positive FCF -> displays '无烧钱压力'
   await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
   await userEvent.click(within(sideList).getByText('STOCK_NEW_POS'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
-  drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  await userEvent.click(screen.getByRole('button', { name: '财务与同业抽屉' }))
+  drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
   expect(within(drawer).getByText('无烧钱压力')).toBeInTheDocument()
 
   // 4. STOCK_SAAS: saas_capex lens metrics
   await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
   await userEvent.click(within(sideList).getByText('STOCK_SAAS'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
-  drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  await userEvent.click(screen.getByRole('button', { name: '财务与同业抽屉' }))
+  drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
   expect(within(drawer).getByText('EV / NTM Sales')).toBeInTheDocument()
   expect(within(drawer).getByText('9.50x')).toBeInTheDocument()
   expect(within(drawer).getByText('47.5')).toBeInTheDocument()
 })
 
-test('supports URL ad-hoc symbols, dropdown model filtering, backend calc 422 error display, and ad-hoc query error recovery', async () => {
+test('supports URL ad-hoc symbols, dropdown model filtering, and ad-hoc query error recovery', async () => {
   stub(screenPayload, {
-    calcError: { status: 422, detail: '标的缺少正前瞻 EPS，无法使用前瞻 PE 计算' },
     failSymbol: 'BAD_SYM',
   })
   renderAt('/valuation?symbols=STOCK_GROWTH,STOCK_CYCLE')
-  const tableRegion = await screen.findByRole('region', { name: '观察池研究收件箱' })
+  await screen.findByRole('region', { name: '观察池研究收件箱' })
   expect(requests.some((r) => r.url.searchParams.get('symbols') === 'STOCK_GROWTH,STOCK_CYCLE')).toBe(true)
-
-  // Click STOCK_GROWTH -> open calculator drawer -> trigger backend 422 calc error
-  await userEvent.click(within(tableRegion).getByRole('row', { name: /STOCK_GROWTH/ }))
-  await userEvent.click(screen.getByRole('button', { name: '打开无状态情景计算器' }))
-  const calcPanel = await screen.findByRole('region', { name: '无状态情景计算器' })
-  await userEvent.click(within(calcPanel).getByRole('button', { name: '计算情景区间' }))
-  expect(await within(calcPanel).findByRole('alert')).toHaveTextContent(/标的缺少正前瞻 EPS/)
-  await userEvent.keyboard('{Escape}')
-  await userEvent.keyboard('{Escape}')
 
   // Dropdown model filter & empty bucket
   const filterSelect = screen.getByLabelText('关注与模式筛选')
@@ -864,7 +739,7 @@ test('displays SEC facts_source chip and consistent 非官方 badges across valu
   stub({ ...screenPayload, rows: [secGrowth, secCycle, secSaas, secNew] })
   renderAt('/valuation?symbol=NVDA&drawer=facts')
 
-  let drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  let drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
   expect(within(drawer).getByText('10-Q · filed 2026-10-30 · SEC')).toBeInTheDocument()
   expect(within(drawer).getByText(/未启用非官方预期/)).toBeInTheDocument()
   expect(within(drawer).getAllByText('非官方').length).toBeGreaterThanOrEqual(2)
@@ -872,21 +747,21 @@ test('displays SEC facts_source chip and consistent 非官方 badges across valu
   await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
   const sideList = screen.getByRole('region', { name: '收件箱侧栏' })
   await userEvent.click(within(sideList).getByText('MU'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
-  drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  await userEvent.click(screen.getByRole('button', { name: '财务与同业抽屉' }))
+  drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
   expect(within(drawer).getByText('10-K · filed 2026-10-15 · SEC')).toBeInTheDocument()
   expect(within(drawer).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
 
   await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
   await userEvent.click(within(sideList).getByText('NOW'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
-  drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  await userEvent.click(screen.getByRole('button', { name: '财务与同业抽屉' }))
+  drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
   expect(within(drawer).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
 
   await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
   await userEvent.click(within(sideList).getByText('CRWV'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
-  drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  await userEvent.click(screen.getByRole('button', { name: '财务与同业抽屉' }))
+  drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
   expect(within(drawer).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
 })
 
@@ -1065,10 +940,7 @@ function makeDossierView(symbol: string): DossierViewResponse {
   }
 }
 
-test('v2.7-p1c: renders 3-bullet thesis, fired-first triggers, v2->v3 version diff, archive 7-col view, and drawer peers/calc', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined)
-  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-
+test('v4 read-only: renders 3-bullet Agent dossier alongside always-on Objective Fact Checkup, v2->v3 diff, 6-col archive, and read-only peers drawer', async () => {
   const growthSummary = makeDossierSummary('STOCK_GROWTH')
   const archivedSummary = makeDossierSummary('STOCK_OLD', {
     version: 2,
@@ -1115,7 +987,7 @@ test('v2.7-p1c: renders 3-bullet thesis, fired-first triggers, v2->v3 version di
   const inboxRegion = await screen.findByRole('region', { name: '观察池研究收件箱' })
   expect(within(inboxRegion).getAllByRole('columnheader')).toHaveLength(7)
 
-  // STOCK_GROWTH has invalidate trigger fired (score >= 1000) so it ranks #1 ahead of STOCK_CYCLE!
+  // STOCK_GROWTH has invalidate trigger fired so it ranks #1 ahead of STOCK_CYCLE!
   const bodyRows = within(inboxRegion).getAllByRole('row').slice(1)
   expect(bodyRows[0]).toHaveTextContent('STOCK_GROWTH')
   expect(bodyRows[0]).toHaveTextContent('失效触发 ×1')
@@ -1125,19 +997,23 @@ test('v2.7-p1c: renders 3-bullet thesis, fired-first triggers, v2->v3 version di
   expect(bodyRows[1]).toHaveTextContent('STOCK_CYCLE')
   expect(bodyRows[1]).toHaveTextContent('无档案')
 
-  // Switching to Research Archive displays 7-column table with STOCK_OLD + Restore button.
+  // Switching to Research Archive displays strictly 6 read-only columns (no Restore button).
   await userEvent.click(within(screen.getByRole('group', { name: '视图范围' })).getByRole('button', { name: /研究归档 \(1\)/ }))
   const archiveRegion = await screen.findByRole('region', { name: '研究归档' })
-  expect(within(archiveRegion).getAllByRole('columnheader')).toHaveLength(7)
+  expect(within(archiveRegion).getAllByRole('columnheader')).toHaveLength(6)
   expect(within(archiveRegion).getByText('STOCK_OLD')).toBeInTheDocument()
   expect(within(archiveRegion).getByText('数据缺')).toBeInTheDocument()
-  expect(within(archiveRegion).getByRole('button', { name: '恢复到观察池' })).toBeInTheDocument()
+  expect(within(archiveRegion).queryByRole('button', { name: '恢复到观察池' })).toBeNull()
 
-  // Switch back & open STOCK_GROWTH -> primary view shows Track + 3-bullet thesis + Triggers + v2->v3 Version Diff!
+  // Switch back & open STOCK_GROWTH -> shows BOTH always-on Objective Fact Checkup + inline 5Y Chart AND read-only Agent 档案!
   await userEvent.click(within(screen.getByRole('group', { name: '视图范围' })).getByRole('button', { name: /观察池/ }))
   await userEvent.click(within(screen.getByRole('region', { name: '观察池研究收件箱' })).getByRole('row', { name: /STOCK_GROWTH/ }))
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
-  expect(await within(detail).findByRole('region', { name: '目标价轨道' })).toHaveTextContent('概率加权')
+  expect(within(detail).getByRole('region', { name: '零人工客观体检' })).toBeInTheDocument()
+  expect(within(detail).getByRole('region', { name: '5 年历史估值倍数带' })).toBeInTheDocument()
+  const trackCard = await within(detail).findByRole('region', { name: '目标价轨道' })
+  expect(trackCard).toHaveTextContent('概率加权')
+  expect(within(trackCard).queryByRole('button', { name: '归档档案' })).toBeNull()
   const dossierRegion = within(detail).getByRole('region', { name: '研究档案' })
   expect(within(dossierRegion).getByText('合成研究主论点：算力与软件双轮扩张。')).toBeInTheDocument()
   expect(within(dossierRegion).getByText('核心论点（3/4）')).toBeInTheDocument()
@@ -1159,110 +1035,16 @@ test('v2.7-p1c: renders 3-bullet thesis, fired-first triggers, v2->v3 version di
   await userEvent.click(within(dossierRegion).getByRole('button', { name: /前瞻跑道、情景假设与证据索引/ }))
   expect(within(dossierRegion).getByRole('link', { name: '10-K FY2026' })).toHaveAttribute('href', 'https://www.sec.gov/example')
 
-  // Open secondary drawer -> switch to 同业对标 -> PEER_A live + PEER_B unindexed.
-  await userEvent.click(within(detail).getByRole('button', { name: '财务与情景抽屉' }))
-  const drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  // Open secondary read-only drawer -> strictly 2 tabs (财务事实 | 同业对标), PEER_A live + PEER_B unindexed, zero 加入观察池 button.
+  await userEvent.click(within(detail).getByRole('button', { name: '财务与同业抽屉' }))
+  const drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
+  expect(within(drawer).queryByRole('button', { name: '情景计算器' })).toBeNull()
   await userEvent.click(within(drawer).getByRole('button', { name: /同业对标/ }))
   const peersRegion = within(drawer).getByRole('region', { name: '同业对标' })
   expect(within(peersRegion).getByText('PEER_A')).toBeInTheDocument()
   expect(within(peersRegion).getByText('PEER_B')).toBeInTheDocument()
   expect(within(peersRegion).getByText('同业中位')).toBeInTheDocument()
-
-  // Switch drawer to 情景计算器 -> load from dossier populates 16 / 21 / 25, copy draft JSON writes valid JSON.
-  await userEvent.click(within(drawer).getByRole('button', { name: '情景计算器' }))
-  const calcPanel = within(drawer).getByRole('region', { name: '无状态情景计算器' })
-  await userEvent.click(within(calcPanel).getByRole('button', { name: '从档案载入假设' }))
-  expect(within(calcPanel).getByRole('spinbutton', { name: '悲观假设' })).toHaveValue(16)
-  expect(within(calcPanel).getByRole('spinbutton', { name: '基准假设' })).toHaveValue(21)
-  expect(within(calcPanel).getByRole('spinbutton', { name: '乐观假设' })).toHaveValue(25)
-
-  await userEvent.click(within(calcPanel).getByRole('button', { name: '复制为档案草稿 JSON' }))
-  expect(writeText).toHaveBeenCalledTimes(1)
-  const copied = JSON.parse(writeText.mock.calls[0]?.[0] as string)
-  expect(copied.schema_version).toBe('dossier/1')
-  expect(copied.symbol).toBe('STOCK_GROWTH')
-  expect(copied.valuation.scenarios.base.multiple).toBe(21)
-})
-
-test('v2.5-4: inline watchlist add never sends holding, handles non-stock rollback, single-symbol refresh, and archive-preserving remove', async () => {
-  stub(screenPayload, {
-    dossiers: {
-      dossier_version: 'v1.0',
-      as_of: '2026-11-30',
-      items: [makeDossierSummary('STOCK_GROWTH')],
-    },
-    dossierViews: { STOCK_GROWTH: makeDossierView('STOCK_GROWTH') },
-    onRefreshSymbols: (syms) => ({
-      results: syms.map((s) =>
-        s === 'ETFX'
-          ? {
-              symbol: s,
-              status: 'rejected',
-              validated_stock: false,
-              rolled_back: true,
-              instrument_type: 'ETF',
-              name: 'Synthetic ETF',
-              new_bars: 0,
-              bars_status: 'skipped',
-              edgar_status: 'skipped',
-              edgar_facts: 0,
-              message: 'ETFX 非个股（Massive 类型=ETF），观察池仅支持个股，已自动移出观察池',
-            }
-          : {
-              symbol: s,
-              status: 'updated',
-              validated_stock: true,
-              rolled_back: false,
-              instrument_type: 'CS',
-              name: `${s} Inc`,
-              new_bars: 250,
-              bars_status: 'updated',
-              edgar_status: 'skipped',
-              edgar_facts: 0,
-              message: '未配置 SEC_USER_AGENT，已跳过 EDGAR 财报拉取',
-            },
-      ),
-      calendar_status: 'skipped',
-      calendar_count: 0,
-      calendar_message: null,
-    }),
-  })
-
-  renderAt('/valuation')
-  await screen.findByRole('region', { name: '观察池研究收件箱' })
-
-  // 1. Add valid stock -> sends {symbol, kind: 'stock'} without holding, auto-triggers refresh/symbols.
-  const addInput = screen.getByRole('textbox', { name: '添加观察池股票' })
-  await userEvent.type(addInput, 'syma')
-  await userEvent.click(screen.getByRole('button', { name: '添加' }))
-
-  expect(await screen.findByText(/SYMA 补拉完成（日线 \+250 · EDGAR 已跳过）/)).toBeInTheDocument()
-  const addReq = requests.find((r) => r.method === 'POST' && r.url.pathname === '/api/watchlist')
-  expect(addReq?.body).toEqual({ symbol: 'SYMA', kind: 'stock' })
-  expect('holding' in ((addReq?.body ?? {}) as Record<string, unknown>)).toBe(false)
-
-  // 2. Add ETF that passes initial add then gets rolled back -> red rollback alert.
-  await userEvent.type(addInput, 'etfx')
-  await userEvent.click(screen.getByRole('button', { name: '添加' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent(/ETFX 非个股.*已自动移出观察池/)
-
-  // 3. Open STOCK_GROWTH -> click [补拉数据] and [移出观察池] confirming archive retention.
-  await userEvent.click(within(screen.getByRole('region', { name: '观察池研究收件箱' })).getByRole('row', { name: /STOCK_GROWTH/ }))
-  const detail = await screen.findByRole('region', { name: '单票估值详情' })
-  await userEvent.click(within(detail).getByRole('button', { name: '补拉数据' }))
-  expect(await screen.findByText(/STOCK_GROWTH 补拉完成/)).toBeInTheDocument()
-  const singleRef = requests.find(
-    (r) =>
-      r.method === 'POST' &&
-      r.url.pathname === '/api/data/refresh/symbols' &&
-      ((r.body as { symbols?: string[] })?.symbols ?? []).includes('STOCK_GROWTH'),
-  )
-  expect(singleRef?.body).toMatchObject({ symbols: ['STOCK_GROWTH'], scopes: ['bars', 'edgar', 'calendar'], force: true })
-
-  await userEvent.click(within(detail).getByRole('button', { name: '移出观察池' }))
-  expect(within(detail).getByText(/研究档案 v3 将保留在「研究归档」/)).toBeInTheDocument()
-  await userEvent.click(within(detail).getByRole('button', { name: '确认移出' }))
-  expect(requests.some((r) => r.method === 'DELETE' && r.url.pathname === '/api/watchlist/STOCK_GROWTH')).toBe(true)
+  expect(within(peersRegion).queryByRole('button', { name: '加入观察池' })).toBeNull()
 })
 
 test('v2.7-p1c regressions: off-watchlist archive click preserves ?symbol= under keepPreviousData and strips obsolete ?view= param', async () => {
@@ -1317,11 +1099,11 @@ test('v2.7-p1c regressions: off-watchlist archive click preserves ?symbol= under
 
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
   expect(within(detail).getByText('STOCK_OLD')).toBeInTheDocument()
-  expect(within(detail).getByRole('button', { name: '加入观察池' })).toBeInTheDocument()
+  expect(within(detail).queryByRole('button', { name: '加入观察池' })).toBeNull()
   expect(screen.getByTestId('location')).toHaveTextContent('symbol=STOCK_OLD')
 })
 
-test('v2.5-4 regression: direct deep-link /valuation?symbols=STOCK_GROWTH&symbol=STOCK_GROWTH&tab=dossier subscribes to default watchlist', async () => {
+test('v2.5-4 regression: direct deep-link /valuation?symbols=STOCK_GROWTH&symbol=STOCK_GROWTH&tab=dossier loads cleanly without opening drawer', async () => {
   const oldSummary = makeDossierSummary('STOCK_OLD', { version: 2, status: 'archived' })
   stub(
     { ...screenPayload, rows: [makeRow('STOCK_GROWTH'), cycleTrapRow] },
@@ -1337,12 +1119,14 @@ test('v2.5-4 regression: direct deep-link /valuation?symbols=STOCK_GROWTH&symbol
 
   renderAt('/valuation?symbols=STOCK_GROWTH&symbol=STOCK_GROWTH&tab=dossier')
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
-  expect(await within(detail).findByRole('button', { name: '移出观察池' })).toBeInTheDocument()
+  expect(within(detail).getByRole('region', { name: '零人工客观体检' })).toBeInTheDocument()
+  expect(await within(detail).findByRole('region', { name: '研究档案' })).toBeInTheDocument()
+  expect(within(detail).queryByRole('button', { name: '移出观察池' })).toBeNull()
   expect(within(detail).queryByRole('button', { name: '加入观察池' })).toBeNull()
-  expect(screen.queryByRole('dialog', { name: '财务事实与情景抽屉' })).toBeNull()
+  expect(screen.queryByRole('dialog', { name: '财务事实与同业抽屉' })).toBeNull()
 })
 
-test('Wave 2A: legacy ?tab=facts normalizes to ?drawer=facts, renders 5Y multiple band chart, honest independent quarters & N/A gaps', async () => {
+test('Wave 2A: inline 5Y multiple band chart renders directly on detail page with honest independent quarters & N/A gaps, and ?tab=facts normalizes to ?drawer=facts', async () => {
   const lossHistory = makeHistoryPayload('STOCK_CYCLE', {
     pe: {
       metric: 'pe',
@@ -1370,7 +1154,8 @@ test('Wave 2A: legacy ?tab=facts normalizes to ?drawer=facts, renders 5Y multipl
   })
 
   renderAt('/valuation?symbol=STOCK_GROWTH&tab=facts')
-  const bandSection = await screen.findByRole('region', { name: '5 年历史估值倍数带' })
+  const detail = await screen.findByRole('region', { name: '单票估值详情' })
+  const bandSection = await within(detail).findByRole('region', { name: '5 年历史估值倍数带' })
   expect(screen.getByTestId('location')).toHaveTextContent('drawer=facts')
   expect(await within(bandSection).findByText(/约 16 个独立财季/)).toBeInTheDocument()
   expect(within(bandSection).getByText(/已按 SEC 重述对齐拆股：10:1/)).toBeInTheDocument()
@@ -1387,11 +1172,10 @@ test('Wave 2A: legacy ?tab=facts normalizes to ?drawer=facts, renders 5Y multipl
   expect(within(bandSection).getByText(/EV \/ Sales/)).toBeInTheDocument()
   expect(within(bandSection).getByText('1.28x')).toBeInTheDocument()
 
-  // Close drawer, switch to STOCK_CYCLE, reopen drawer -> switch to PE -> honest all-N/A empty state!
+  // Close drawer, switch to STOCK_CYCLE -> inline 5Y chart switches directly to PE honest all-N/A empty state!
   await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
   await userEvent.click(within(screen.getByRole('region', { name: '收件箱侧栏' })).getByText('STOCK_CYCLE'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与情景抽屉' }))
-  const cycleBand = await screen.findByRole('region', { name: '5 年历史估值倍数带' })
+  const cycleBand = await within(screen.getByRole('region', { name: '单票估值详情' })).findByRole('region', { name: '5 年历史估值倍数带' })
   await userEvent.click(within(cycleBand).getByRole('button', { name: 'PE' }))
   expect(await within(cycleBand).findByText(/当前无有效 5 年历史曲线（N\/A）/)).toBeInTheDocument()
   expect(within(cycleBand).getByText(/绝不补零或夹断/)).toBeInTheDocument()
@@ -1891,33 +1675,20 @@ test('v3.2 Slice B2: renders objective ValuationContextStrip, 5Y PriceBandsCard 
   expect(timeline).toHaveTextContent('Base 19.0x → 21.0x')
   expect(timeline).toHaveTextContent('发布价 +10.0%')
 
-  // Suppressed PE band (e.g. >30% N/A censoring without peak_low_pe_trap) MUST NOT fall back to row.pe_5y prefill.
-  expect(priceBandPrefillForMethod({ ...cycleRow, peak_low_pe_trap: false }, 'forward_pe')).toBeNull()
-
   // Forbidden wording audit across entire detail view (zero timing/subjective/position terms).
   for (const forbidden of ['buy_zone', '买点价', '买入', '顺风', '逆风', 'flow_regime_adj', '击球区', '股数']) {
     expect(detail.textContent).not.toContain(forbidden)
   }
 
-  // Reverse DCF range is NOT on the top detail page; it is demoted inside ?drawer=facts.
+  // Zero calculator prefill buttons on PriceBandsCard.
+  expect(within(bandsCard).queryByRole('button', { name: '用 5Y 倍数带预填情景计算器' })).toBeNull()
+
+  // Reverse DCF sensitivity 3x3 grid is NOT on the top detail page; it is demoted inside ?drawer=facts.
   expect(within(detail).queryByRole('region', { name: '反向 DCF 敏感性区间（次级参考）' })).toBeNull()
 
-  // Click one-click 5Y band prefill -> opens ?drawer=calc prefilled with 18.0 / 23.0 / 29.0.
-  await userEvent.click(within(bandsCard).getByRole('button', { name: '用 5Y 倍数带预填情景计算器' }))
-  const drawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
-  expect(screen.getByTestId('location')).toHaveTextContent('drawer=calc')
-  const calcPanel = within(drawer).getByRole('region', { name: '无状态情景计算器' })
-  expect(within(calcPanel).getByRole('spinbutton', { name: '悲观假设' })).toHaveValue(18)
-  expect(within(calcPanel).getByRole('spinbutton', { name: '基准假设' })).toHaveValue(23)
-  expect(within(calcPanel).getByRole('spinbutton', { name: '乐观假设' })).toHaveValue(29)
-  expect(calcPanel.textContent).not.toContain('击球区')
-
-  // Switching to EV/Sales when net_debt is null shows honest no-zero-fill warning!
-  await userEvent.click(within(calcPanel).getByRole('button', { name: 'EV/Sales' }))
-  expect(within(calcPanel).getByText(/缺少净债务（net_debt）数据；EV 与 DCF 估值严禁补零/)).toBeInTheDocument()
-
-  // Switch drawer to 财务事实 -> ReverseDcfRangeCard renders secondary 3x3 sensitivity grid + SBC-adjusted growth + expectation gap.
-  await userEvent.click(within(drawer).getByRole('button', { name: '财务事实' }))
+  // Open read-only drawer -> 财务事实 shows ReverseDcfRangeCard secondary 3x3 sensitivity grid + SBC-adjusted growth + expectation gap.
+  await userEvent.click(within(detail).getByRole('button', { name: '财务与同业抽屉' }))
+  const drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
   const rdcfCard = await within(drawer).findByRole('region', { name: '反向 DCF 敏感性区间（次级参考）' })
   expect(rdcfCard).toHaveTextContent('WACC 8%–12% × 永续 2%–4%')
   expect(rdcfCard).toHaveTextContent('区间 3.2% – 20.8%')
@@ -1935,8 +1706,8 @@ test('v3.2 Slice B2: renders objective ValuationContextStrip, 5Y PriceBandsCard 
   expect(cycleBands).toHaveTextContent('—（已抑制）')
   expect(cycleBands).toHaveTextContent(/强周期模型抑制 PE 价格带/)
 
-  await userEvent.click(within(cycleDetail).getByRole('button', { name: '查看财务事实与 5Y 倍数带' }))
-  const cycleDrawer = await screen.findByRole('dialog', { name: '财务事实与情景抽屉' })
+  await userEvent.click(within(cycleDetail).getByRole('button', { name: '查看财务详情与同业对标' }))
+  const cycleDrawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
   const cycleRdcf = await within(cycleDrawer).findByRole('region', { name: '反向 DCF 敏感性区间（次级参考）' })
   expect(cycleRdcf).toHaveTextContent('暂不适用')
   expect(cycleRdcf).toHaveTextContent(/强周期模型不适用线性衰减反向 DCF/)
@@ -2082,7 +1853,7 @@ test('Phase 0: evaluateForensicChecks classifies pass, warn, and honest N/A with
   expect(nanRow.map((c) => c.status)).toEqual(['na', 'na', 'na'])
 })
 
-test('Phase 0: no-dossier symbol defaults to Zero-Manual Objective Fact View inline with honest partial-N/A header while dossier-backed symbol keeps dossier-first view', async () => {
+test('v4 Zero-Manual: EVERY selected stock renders ObjectiveFactCheckupCard + inline MultipleHistoryChart unconditionally, and coexists cleanly with read-only Agent 档案', async () => {
   const growthRow = makeRow('SYNTH_NODOS', {
     fcf_ttm: 12_000_000_000,
     ocf_ttm: 15_000_000_000,
@@ -2132,20 +1903,19 @@ test('Phase 0: no-dossier symbol defaults to Zero-Manual Objective Fact View inl
   expect(checkup).toHaveTextContent('反向 DCF 隐含增速（次级参考）')
   expect(checkup).toHaveTextContent('近 4 季财报事实速览')
   expect(checkup).toHaveTextContent('2026-09-30 Q3')
-  expect(screen.queryByRole('dialog', { name: '财务事实与情景抽屉' })).toBeNull()
+  expect(within(checkup).queryByRole('group', { name: '切换体检估值视角' })).toBeNull()
+  expect(within(detail).getByRole('region', { name: '5 年历史估值倍数带' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '财务事实与同业抽屉' })).toBeNull()
   for (const forbidden of ['buy_zone', '买点价', '买入', '顺风', '逆风', 'flow_regime_adj', '击球区', '股数', 'trading-assistant']) {
     expect(checkup.textContent).not.toContain(forbidden)
   }
 
-  // Inline perspective switch works directly from the Objective Fact View.
-  const switcher = within(checkup).getByRole('group', { name: '切换体检估值视角' })
-  await userEvent.click(within(switcher).getByRole('button', { name: '周期' }))
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('models=SYNTH_NODOS%3Acycle'))
-
-  // Switching to dossier-backed symbol hides ObjectiveFactCheckupCard and shows full dossier.
+  // Switching to dossier-backed symbol KEEPS ObjectiveFactCheckupCard + 5Y Chart AND renders read-only Agent 档案 alongside!
   await userEvent.click(within(screen.getByRole('region', { name: '收件箱侧栏' })).getByText('SYNTH_HASDOS'))
   await waitFor(() =>
     expect(within(detail).getByRole('region', { name: '研究档案' })).toHaveTextContent('SYNTH_HASDOS 合成深度研究'),
   )
-  expect(within(detail).queryByRole('region', { name: '零人工客观体检' })).toBeNull()
+  expect(within(detail).getByRole('region', { name: '零人工客观体检' })).toBeInTheDocument()
+  expect(within(detail).getByRole('region', { name: '5 年历史估值倍数带' })).toBeInTheDocument()
+  expect(within(detail).getByText('Agent 档案')).toBeInTheDocument()
 })

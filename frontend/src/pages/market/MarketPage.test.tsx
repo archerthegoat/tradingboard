@@ -276,12 +276,13 @@ test('the overview page leads with a 3-line pure-fact header, independent episod
   expect(fundingBar).toHaveTextContent('1.62%')
   expect(within(fundingBar).getByRole('link', { name: '管道详情 →' })).toHaveAttribute('href', '/market?tab=volatility#plumbing')
 
-  // v3.0 top nav has strictly 3 core workbenches; sub-views live inside the Market workbench tablist.
+  // v4 top nav has strictly 4 read-only workbenches; sub-views live inside the Market workbench tablist.
   const nav = screen.getByRole('navigation', { name: '主导航' })
   expect(within(nav).getByRole('link', { name: '市场' })).toHaveAttribute('href', '/market')
   expect(within(nav).queryByRole('link', { name: '选股器' })).toBeNull()
-  expect(within(nav).getByRole('link', { name: '估值台' })).toHaveAttribute('href', '/valuation')
-  expect(within(nav).getByRole('link', { name: '事件研究' })).toHaveAttribute('href', '/events')
+  expect(within(nav).getByRole('link', { name: '估值事实' })).toHaveAttribute('href', '/valuation')
+  expect(within(nav).getByRole('link', { name: '实战雷达' })).toHaveAttribute('href', '/radar')
+  expect(within(nav).getByRole('link', { name: '量化验证' })).toHaveAttribute('href', '/quant')
   const tablist = screen.getByRole('tablist', { name: '市场工作台视角' })
   expect(within(tablist).getAllByRole('tab')).toHaveLength(4)
   expect(screen.queryByRole('link', { name: '持仓' })).toBeNull()
@@ -479,7 +480,7 @@ test('renders published macro event prompts for triggered, not_triggered, and da
   renderAt('/overview')
   const alertBanner = await screen.findByRole('region', { name: '已触发事件告警' })
   expect(alertBanner).toHaveTextContent('事件触发 1')
-  expect(within(alertBanner).getByRole('link', { name: /流动性收紧/ })).toHaveAttribute('href', '/events?key=liq_tight')
+  expect(within(alertBanner).getByRole('link', { name: /流动性收紧/ })).toHaveAttribute('href', '/quant?tab=events&key=liq_tight')
   const section = await screen.findByRole('region', { name: '宏观事件提示' })
   expect(within(section).getByText('已触发')).toBeInTheDocument()
   expect(within(section).getByText('未触发')).toBeInTheDocument()
@@ -488,10 +489,10 @@ test('renders published macro event prompts for triggered, not_triggered, and da
   expect(within(section).getByText(/63日回测：样本 145/)).toBeInTheDocument()
   expect(within(section).getByText(/失效条件：美元指数回落至 105 以下/)).toBeInTheDocument()
   expect(within(section).getByText(/HY_OAS\(2026-11-03\)/)).toBeInTheDocument()
-  expect(within(section).getByRole('link', { name: '事件研究 →' })).toHaveAttribute('href', '/events')
-  expect(within(section).getByRole('link', { name: /流动性收紧/ })).toHaveAttribute('href', '/events?key=liq_tight')
-  expect(within(section).getByRole('link', { name: /波动回落结构/ })).toHaveAttribute('href', '/events?key=macro_calm')
-  expect(within(section).getByRole('link', { name: /信用利差观察/ })).toHaveAttribute('href', '/events?key=credit_lag')
+  expect(within(section).getByRole('link', { name: '实战雷达 →' })).toHaveAttribute('href', '/radar')
+  expect(within(section).getByRole('link', { name: /流动性收紧/ })).toHaveAttribute('href', '/quant?tab=events&key=liq_tight')
+  expect(within(section).getByRole('link', { name: /波动回落结构/ })).toHaveAttribute('href', '/quant?tab=events&key=macro_calm')
+  expect(within(section).getByRole('link', { name: /信用利差观察/ })).toHaveAttribute('href', '/quant?tab=events&key=credit_lag')
 })
 
 test('Page 1 displays calibrated synchronous stress copy, first-class SPY/QQQ 200DMA trend light, and VIX/VIX3M tail-volatility copy', async () => {

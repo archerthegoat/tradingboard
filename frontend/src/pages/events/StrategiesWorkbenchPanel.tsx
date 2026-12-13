@@ -1,39 +1,26 @@
 import { useQuery } from '@tanstack/react-query'
 import {
   AlertTriangle,
-  CheckCircle2,
   Clock,
-  CopyPlus,
-  EyeOff,
-  FlaskConical,
   GitBranch,
   Link2,
   Lock,
-  Plus,
   Search,
-  Send,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
-  type EventRecordModel,
-  type StrategyCreateRequest,
   type StrategyFamilyFdrSummaryModel,
   type StrategyRecordModel,
   type StrategyTrialModel,
   strategiesQuery,
   strategyTrialsQuery,
-  useCreateStrategy,
-  usePromoteStrategy,
-  useRunStrategyTrial,
-  useUnpublishStrategy,
 } from '@/api/queries'
-import { PageSkeleton, Segmented } from '@/components/Primitives'
+import { Disclosure, PageSkeleton, Segmented } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import { formatShortTimestamp } from './eventsHelpers'
-import { StrategyCreateDrawer } from './StrategyCreateDrawer'
 import { StrategyCrisisTable } from './StrategyCrisisTable'
 import { StrategyRealityGapPanel } from './StrategyRealityGapPanel'
 import { StrategyScorecardPanel } from './StrategyScorecardPanel'
@@ -68,48 +55,23 @@ const EMPTY_STRATEGY_TRIALS: StrategyTrialModel[] = []
 const EMPTY_STRATEGY_FAMILIES: StrategyFamilyFdrSummaryModel[] = []
 
 export function StrategiesWorkbenchPanel({
-  events,
+  urlTabParam = { key: 'view', value: 'strategies' },
 }: {
-  events: EventRecordModel[]
-}) {
+  urlTabParam?: { key: string; value: string }
+} = {}) {
   const [searchParams, setSearchParams] = useSearchParams()
   const listQuery = useQuery(strategiesQuery)
   const trialsQuery = useQuery(strategyTrialsQuery)
 
-  const createMutation = useCreateStrategy()
-  const trialMutation = useRunStrategyTrial()
-  const promoteMutation = usePromoteStrategy()
-  const unpublishMutation = useUnpublishStrategy()
-
   const [statusFilter, setStatusFilter] = useState<StrategyStatusFilter>('all')
   const [objectiveFilter, setObjectiveFilter] = useState<StrategyObjectiveFilter>('all')
   const [searchText, setSearchText] = useState('')
-  const [confirmPromoteStrategyId, setConfirmPromoteStrategyId] = useState<number | null>(null)
   const [showAllLedgerTrials, setShowAllLedgerTrials] = useState(false)
-  const [drawerState, setDrawerState] = useState<{
-    open: boolean
-    initialKey: string | null
-    initialSpec: Record<string, unknown> | null
-    nonce: number
-  }>({ open: false, initialKey: null, initialSpec: null, nonce: 0 })
-  const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
-  const [drawerError, setDrawerError] = useState<string | null>(null)
 
   const items = listQuery.data?.items ?? EMPTY_STRATEGIES
   const allTrials = trialsQuery.data?.trials ?? EMPTY_STRATEGY_TRIALS
   const families = trialsQuery.data?.families ?? EMPTY_STRATEGY_FAMILIES
   const groups = useMemo(() => groupStrategiesByKey(items), [items])
-
-  const verifiedEvents = useMemo(
-    () =>
-      events.filter(
-        (ev) =>
-          Boolean(ev.spec_hash) &&
-          (ev.promotable_trial_id != null ||
-            (ev.live_fdr_passed === true && (ev.latest_trial?.dev_pass === true || ev.oos_snapshot != null))),
-      ),
-    [events],
-  )
 
   const statusCounts = useMemo(() => {
     let promoted = 0
@@ -172,9 +134,6 @@ export function StrategiesWorkbenchPanel({
     return selectedGroup.promotedVersion ?? selectedGroup.latest
   }, [selectedGroup, urlVersion])
 
-  const confirmPromoteCheck =
-    selectedStrategy != null && confirmPromoteStrategyId === selectedStrategy.id
-
   const selectedReport = useMemo(
     () => parseStrategyReport(selectedStrategy?.latest_trial?.report ?? selectedStrategy?.latest_report),
     [selectedStrategy?.latest_report, selectedStrategy?.latest_trial?.report],
@@ -199,9 +158,8 @@ export function StrategiesWorkbenchPanel({
   }, [allTrials, selectedStrategy, showAllLedgerTrials])
 
   const selectStrategyTarget = (key: string, version?: number, tab?: StrategyDetailTab) => {
-    setFeedback(null)
     const next = new URLSearchParams(searchParams)
-    next.set('view', 'strategies')
+    next.set(urlTabParam.key, urlTabParam.value)
     next.set('skey', key)
     if (version != null) next.set('sv', String(version))
     else next.delete('sv')
@@ -211,117 +169,10 @@ export function StrategiesWorkbenchPanel({
 
   const setDetailTab = (tab: StrategyDetailTab) => {
     const next = new URLSearchParams(searchParams)
-    next.set('view', 'strategies')
+    next.set(urlTabParam.key, urlTabParam.value)
     if (selectedGroup) next.set('skey', selectedGroup.key)
     next.set('stab', tab)
     setSearchParams(next)
-  }
-
-  const openCreateDrawer = (initialKey: string | null = null, initialSpec: Record<string, unknown> | null = null) => {
-    setDrawerError(null)
-    setFeedback(null)
-    setDrawerState((prev) => ({
-      open: true,
-      initialKey,
-      initialSpec,
-      nonce: prev.nonce + 1,
-    }))
-  }
-
-  const closeCreateDrawer = () => {
-    setDrawerError(null)
-    setDrawerState((prev) => ({ ...prev, open: false }))
-  }
-
-  const handleCreateSubmit = async (payload: StrategyCreateRequest) => {
-    setDrawerError(null)
-    setFeedback(null)
-    try {
-      const saved = await createMutation.mutateAsync(payload)
-      closeCreateDrawer()
-      selectStrategyTarget(saved.key, saved.version, 'scorecard')
-      setFeedback({
-        kind: 'success',
-        text: `已保存策略 ${saved.key} v${saved.version}（草稿 · spec_hash ${saved.spec_hash.slice(0, 12)}），请运行「Dev 探索试验」验证 Benchmark B 与零假设。`,
-      })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '保存策略规格失败'
-      setDrawerError(msg)
-      setFeedback({ kind: 'error', text: msg })
-    }
-  }
-
-  const handleRunTrial = async (mode: 'explore' | 'promote_check') => {
-    if (!selectedStrategy) return
-    setFeedback(null)
-    try {
-      const res = await trialMutation.mutateAsync({
-        strategy_id: selectedStrategy.id,
-        mode,
-        actor: 'human',
-      })
-      const v = res.trial.verdict
-      if (v === 'promotable') {
-        setFeedback({
-          kind: 'success',
-          text: `晋升检验通过（Trial #${res.trial.id} · promotable · ${res.trial.evidence_grade ?? 'dev_significant_oos_consistent'}）：已解锁「晋升发布」与只读信号契约。`,
-        })
-      } else if (v === 'pass_dev') {
-        setFeedback({
-          kind: 'success',
-          text: `Dev 探索通过（Trial #${res.trial.id} · pass_dev，p_family=${res.trial.p_value?.toFixed(4) ?? '—'}），审阅双基准与 Reality Gap 后可二次确认执行晋升检验。`,
-        })
-      } else if (v === 'insufficient_oos') {
-        setFeedback({
-          kind: 'success',
-          text: `晋升检验已入账（Trial #${res.trial.id} · insufficient_oos）：Dev 与 FDR 均通过，OOS 样本或切换次数尚不足，按 182 日固定复检步进等待。`,
-        })
-      } else {
-        setFeedback({
-          kind: 'error',
-          text: `试验已入账（Trial #${res.trial.id} · ${v}），未满足晋升条件，请核查双基准记分卡与未通过明细。`,
-        })
-      }
-    } catch (err) {
-      setFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : '运行策略试验失败',
-      })
-    }
-  }
-
-  const handlePromote = async () => {
-    if (!selectedStrategy) return
-    setFeedback(null)
-    try {
-      const updated = await promoteMutation.mutateAsync(selectedStrategy.id)
-      setFeedback({
-        kind: 'success',
-        text: `已晋升发布 ${updated.key} v${updated.version}（promoted），外部消费工作区可通过 target_exposure/1 只读拉取信号。`,
-      })
-    } catch (err) {
-      setFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : '晋升策略失败',
-      })
-    }
-  }
-
-  const handleUnpublish = async () => {
-    if (!selectedStrategy) return
-    setFeedback(null)
-    try {
-      const updated = await unpublishMutation.mutateAsync(selectedStrategy.id)
-      setFeedback({
-        kind: 'success',
-        text: `已撤下策略 ${updated.key} v${updated.version}（历史版本与不可篡改试验账本完整保留）。`,
-      })
-    } catch (err) {
-      setFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : '撤下策略失败',
-      })
-    }
   }
 
   if (listQuery.isPending) return <PageSkeleton />
@@ -338,9 +189,6 @@ export function StrategiesWorkbenchPanel({
     listQuery.data.chain_errors.length > 0
       ? listQuery.data.chain_errors
       : (trialsQuery.data?.chain_errors ?? [])
-
-  const anyPending =
-    trialMutation.isPending || promoteMutation.isPending || unpublishMutation.isPending || createMutation.isPending
 
   const canPromotePublish = Boolean(
     selectedStrategy &&
@@ -406,14 +254,9 @@ export function StrategiesWorkbenchPanel({
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => openCreateDrawer(null, null)}
-          className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-neutral-50"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>新建策略</span>
-        </button>
+        <span className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+          只读审计 · CLI: tb strategies
+        </span>
       </section>
 
       {!chainValid && chainErrors.length > 0 && (
@@ -427,20 +270,6 @@ export function StrategiesWorkbenchPanel({
               <li key={i}>{err}</li>
             ))}
           </ul>
-        </div>
-      )}
-
-      {feedback && (
-        <div
-          role={feedback.kind === 'error' ? 'alert' : 'status'}
-          className={cn(
-            'rounded-lg border px-3.5 py-2 text-xs',
-            feedback.kind === 'success'
-              ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
-              : 'border-red-200 bg-red-50/70 text-red-950',
-          )}
-        >
-          {feedback.text}
         </div>
       )}
 
@@ -509,16 +338,9 @@ export function StrategiesWorkbenchPanel({
           {filteredGroups.length === 0 ? (
             <div className="rounded-md border border-dashed bg-neutral-50/70 px-3 py-6 text-center text-xs text-muted-foreground">
               {groups.length === 0 ? (
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <p>尚无已保存的声明式量化策略。</p>
-                  <button
-                    type="button"
-                    onClick={() => openCreateDrawer(null, null)}
-                    className="inline-flex h-7 items-center gap-1 rounded border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-100"
-                  >
-                    <Plus className="h-3 w-3" aria-hidden="true" />
-                    <span>创建首个声明式策略</span>
-                  </button>
+                  <p className="font-mono text-[10px]">CLI: tb strategies create / explore</p>
                 </div>
               ) : (
                 <p>当前筛选条件下无匹配策略。</p>
@@ -608,19 +430,14 @@ export function StrategiesWorkbenchPanel({
           {!selectedStrategy || !selectedGroup ? (
             <div className="flex flex-col gap-3">
               <div className="rounded-lg border border-dashed bg-background p-8 text-center text-xs text-muted-foreground">
-                <p className="text-sm font-medium text-foreground">欢迎使用声明式量化策略验证工作区（v3.3）</p>
+                <p className="text-sm font-medium text-foreground">声明式量化策略验证工作区（只读）</p>
                 <p className="mt-1">
                   支持封闭 9 原语择时与事件组合（Event Composition），单引擎生成同一权重路径的 Stage A / Stage B
                   对照与 <code className="font-mono">target_exposure/1</code> 无状态只读信号契约。
                 </p>
-                <button
-                  type="button"
-                  onClick={() => openCreateDrawer(null, null)}
-                  className="mt-3 inline-flex h-8 items-center gap-1 rounded-md bg-foreground px-3 text-xs font-medium text-background hover:opacity-90"
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>新建声明式策略</span>
-                </button>
+                <p className="mt-2 font-mono text-[11px]">
+                  请通过 Agent 或 CLI（tb strategies create / explore / promote）提交与验证策略
+                </p>
               </div>
               {(allTrials.length > 0 || trialsQuery.isError) && (
                 <StrategyTrialsLedgerSection
@@ -701,113 +518,34 @@ export function StrategiesWorkbenchPanel({
                     </div>
                   </div>
 
-                  {/* Governance Actions */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={anyPending}
-                      onClick={() => void handleRunTrial('explore')}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 text-xs font-medium text-sky-950 hover:bg-sky-100 disabled:opacity-50"
-                    >
-                      <FlaskConical className="h-3 w-3" aria-hidden="true" />
-                      <span>{trialMutation.isPending ? '计算中…' : '运行 Dev 探索'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={anyPending || !selectedStrategy.promote_eligible}
-                      title={
-                        selectedStrategy.promote_eligible
-                          ? '审阅双基准与 Reality Gap 后点击，二次确认后方可消耗 1 次血缘 OOS 额度'
-                          : (selectedStrategy.promote_block_reason ?? '当前不满足四重 HTTP 409 晋升检验前置门控')
-                      }
-                      onClick={() => setConfirmPromoteStrategyId(selectedStrategy.id)}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-950 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      {selectedStrategy.promote_eligible ? (
-                        <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                      ) : (
-                        <Lock className="h-3 w-3" aria-hidden="true" />
-                      )}
-                      <span>执行晋升检验 (OOS)</span>
-                    </button>
-
+                  {/* Read-Only Governance Status */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     {selectedStrategy.status === 'promoted' ? (
-                      <button
-                        type="button"
-                        disabled={anyPending}
-                        onClick={() => void handleUnpublish()}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50"
-                      >
-                        <EyeOff className="h-3 w-3" aria-hidden="true" />
-                        <span>{unpublishMutation.isPending ? '撤下中…' : '撤下策略'}</span>
-                      </button>
+                      <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 font-medium text-emerald-950">
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>已晋升发布 · 实时信号生效</span>
+                      </span>
+                    ) : canPromotePublish ? (
+                      <span className="inline-flex items-center gap-1 rounded bg-sky-100 px-2 py-0.5 font-medium text-sky-950">
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>OOS 已达标 · 待 CLI 晋升</span>
+                      </span>
+                    ) : selectedStrategy.promote_eligible ? (
+                      <span className="inline-flex items-center gap-1 rounded bg-sky-50 px-2 py-0.5 font-medium text-sky-900 border border-sky-200">
+                        <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                        <span>Dev 达标 · 可由 CLI 发起 OOS 检验</span>
+                      </span>
                     ) : (
-                      <button
-                        type="button"
-                        disabled={anyPending || !canPromotePublish}
-                        title={canPromotePublish ? '将已通过 OOS 非矛盾检验的策略晋升发布' : promotePublishBlockReason}
-                        onClick={() => void handlePromote()}
-                        className="inline-flex h-7 items-center gap-1 rounded-md bg-foreground px-2.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                      <span
+                        title={promotePublishBlockReason || selectedStrategy.promote_block_reason || undefined}
+                        className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-muted-foreground"
                       >
-                        {canPromotePublish ? (
-                          <Send className="h-3 w-3" aria-hidden="true" />
-                        ) : (
-                          <Lock className="h-3 w-3" aria-hidden="true" />
-                        )}
-                        <span>{promoteMutation.isPending ? '晋升中…' : '晋升发布'}</span>
-                      </button>
+                        <Lock className="h-3 w-3" aria-hidden="true" />
+                        <span>晋升门控锁定</span>
+                      </span>
                     )}
-
-                    <button
-                      type="button"
-                      onClick={() => openCreateDrawer(selectedStrategy.key, selectedStrategy.definition)}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2 text-xs text-muted-foreground hover:bg-neutral-50 hover:text-foreground"
-                    >
-                      <CopyPlus className="h-3 w-3" aria-hidden="true" />
-                      <span>新建版本</span>
-                    </button>
                   </div>
                 </div>
-
-                {/* Inline 2-step Human Confirmation before consuming a lineage OOS peek */}
-                {confirmPromoteCheck && selectedStrategy.promote_eligible && (
-                  <div
-                    role="alertdialog"
-                    aria-label="确认消耗策略血缘 OOS 额度"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-300 bg-emerald-50/85 px-3 py-2 text-xs text-emerald-950"
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
-                      <span>
-                        确认已审阅双基准记分卡与 Reality Gap，并消耗血缘家族{' '}
-                        <strong className="font-mono">{selectedStrategy.hypothesis_family}</strong> 第{' '}
-                        {selectedStrategy.lineage_peeks_used + 1}/{STRATEGY_MAX_OOS_PEEKS} 次封存 Fresh-Tail OOS
-                        查看额度？
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={trialMutation.isPending}
-                        onClick={() => {
-                          setConfirmPromoteStrategyId(null)
-                          void handleRunTrial('promote_check')
-                        }}
-                        className="inline-flex h-7 items-center gap-1 rounded bg-emerald-800 px-2.5 text-xs font-medium text-white hover:bg-emerald-900 disabled:opacity-50"
-                      >
-                        <span>确认发起晋升检验</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmPromoteStrategyId(null)}
-                        className="inline-flex h-7 items-center rounded border bg-background px-2 text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                )}
 
                 {/* Inline 4-way HTTP 409 Eligibility Block Notice */}
                 {!selectedStrategy.promote_eligible && selectedStrategy.promote_block_reason && (
@@ -822,6 +560,12 @@ export function StrategiesWorkbenchPanel({
                       )}
                       ：{selectedStrategy.promote_block_reason}
                     </span>
+                  </div>
+                )}
+                {selectedStrategy.status !== 'promoted' && !canPromotePublish && promotePublishBlockReason && (
+                  <div className="flex items-start gap-1.5 rounded bg-neutral-50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                    <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>晋升发布门控：{promotePublishBlockReason}</span>
                   </div>
                 )}
               </div>
@@ -869,8 +613,6 @@ export function StrategiesWorkbenchPanel({
                   strategy={selectedStrategy}
                   report={selectedReport}
                   familyFdr={familyFdr}
-                  onRunExplore={() => void handleRunTrial('explore')}
-                  trialPending={trialMutation.isPending}
                 />
               )}
 
@@ -905,19 +647,6 @@ export function StrategiesWorkbenchPanel({
           )}
         </section>
       </div>
-
-      {/* Create / New-Version Slide-Over Drawer */}
-      <StrategyCreateDrawer
-        key={`strategy-drawer-${drawerState.nonce}`}
-        open={drawerState.open}
-        initialKey={drawerState.initialKey}
-        initialSpec={drawerState.initialSpec}
-        verifiedEvents={verifiedEvents}
-        submitting={createMutation.isPending}
-        serverError={drawerError}
-        onSubmit={handleCreateSubmit}
-        onClose={closeCreateDrawer}
-      />
     </div>
   )
 }
@@ -1037,6 +766,16 @@ function StrategySpecDefinitionCard({
           ))}
         </div>
       )}
+
+      <Disclosure
+        ariaLabel="strategy/1 原始规格 JSON"
+        label="查看 strategy/1 原始规格 JSON"
+        summary={`${strategy.key} v${strategy.version} · #${strategy.spec_hash.slice(0, 12)}`}
+      >
+        <pre className="max-h-72 overflow-auto bg-neutral-50 p-3 font-mono text-[11px] leading-relaxed text-neutral-800">
+          {JSON.stringify(strategy.definition, null, 2)}
+        </pre>
+      </Disclosure>
     </section>
   )
 }

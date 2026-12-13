@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, CheckCircle2, FlaskConical, Play, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react'
+import { AlertTriangle, Archive, CheckCircle2, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react'
 import { Fragment } from 'react'
 import type { EventTrialModel, LegacyTrialSummaryModel } from '@/api/queries'
 import { cn } from '@/lib/utils'
@@ -41,30 +41,16 @@ export function EventScorecard({
   legacyTrial,
   protocolVersion,
   fdrWarning,
-  promoteEligible,
-  promoteBlockReason,
   driftedRefs,
   latestVersionByKey,
-  onRunBacktest,
-  onRunExplore,
-  onRunPromote,
-  backtestPending,
-  trialPending,
 }: {
   report: ParsedBacktestReport | null
   latestTrial?: EventTrialModel | null
   legacyTrial?: LegacyTrialSummaryModel | null
   protocolVersion?: string | null
   fdrWarning?: string | null
-  promoteEligible?: boolean
-  promoteBlockReason?: string | null
   driftedRefs: DriftedRef[]
   latestVersionByKey: Map<string, number>
-  onRunBacktest: () => void
-  onRunExplore?: () => void
-  onRunPromote?: () => void
-  backtestPending: boolean
-  trialPending?: boolean
 }) {
   const v2 = parseValidationV2Report(latestTrial?.report) ?? report?.protocol_v2 ?? null
 
@@ -104,27 +90,8 @@ export function EventScorecard({
             )}
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          {onRunExplore && (
-            <button
-              type="button"
-              onClick={onRunExplore}
-              disabled={Boolean(trialPending) || backtestPending}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{trialPending ? '试验计算中…' : '运行探索试验'}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onRunBacktest}
-            disabled={backtestPending || Boolean(trialPending)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-xs font-medium text-foreground hover:bg-neutral-50 disabled:opacity-50"
-          >
-            <Play className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{backtestPending ? '回测计算中…' : '立即运行回测'}</span>
-          </button>
+        <div className="rounded border border-neutral-200 bg-background px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+          只读看板 · 请由 Agent 或 CLI 执行 tb events explore / tb events promote-check
         </div>
       </section>
     )
@@ -169,22 +136,6 @@ export function EventScorecard({
               </div>
               <div className="flex items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
                 <span>Protocol {v2.protocol_version}</span>
-                {v2.verdict === 'pass_dev' && onRunPromote && (
-                  <button
-                    type="button"
-                    onClick={onRunPromote}
-                    disabled={Boolean(trialPending) || promoteEligible === false}
-                    title={
-                      promoteEligible === false
-                        ? (promoteBlockReason ?? '当前不满足晋升检验前置门控')
-                        : '运行 Protocol v2 晋升检验'
-                    }
-                    className="inline-flex h-6 items-center gap-1 rounded bg-foreground px-2 text-[11px] font-medium text-background hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                    <span>{trialPending ? '检验中…' : '运行晋升检验'}</span>
-                  </button>
-                )}
               </div>
             </div>
             {v2.failure_reasons.length > 0 && (
@@ -559,7 +510,7 @@ export function EventScorecard({
         </div>
       )}
 
-      {report && <LegacyAndDescriptiveSection report={report} driftedRefs={driftedRefs} latestVersionByKey={latestVersionByKey} onRunBacktest={onRunBacktest} backtestPending={backtestPending} />}
+      {report && <LegacyAndDescriptiveSection report={report} driftedRefs={driftedRefs} latestVersionByKey={latestVersionByKey} />}
     </section>
   )
 }
@@ -568,14 +519,10 @@ function LegacyAndDescriptiveSection({
   report,
   driftedRefs,
   latestVersionByKey,
-  onRunBacktest,
-  backtestPending,
 }: {
   report: ParsedBacktestReport
   driftedRefs: DriftedRef[]
   latestVersionByKey: Map<string, number>
-  onRunBacktest: () => void
-  backtestPending: boolean
 }) {
   const { gate } = report
   const metricLabel = gate.metric === 'return' ? '收益中位数' : '回撤中位数'
@@ -639,15 +586,9 @@ function LegacyAndDescriptiveSection({
               </ul>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onRunBacktest}
-            disabled={backtestPending}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-amber-400 bg-background px-2.5 text-xs font-medium text-amber-950 hover:bg-amber-100/60 disabled:opacity-50"
-          >
-            <Play className="h-3 w-3" aria-hidden="true" />
-            <span>{backtestPending ? '重跑中…' : '重新回测'}</span>
-          </button>
+          <span className="shrink-0 rounded border border-amber-300 bg-background px-2 py-0.5 font-mono text-[10px] text-amber-950">
+            请通过 CLI 重跑验证
+          </span>
         </div>
       )}
 

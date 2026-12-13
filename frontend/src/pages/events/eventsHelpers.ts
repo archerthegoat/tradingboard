@@ -1,7 +1,6 @@
 import type {
   CatalogItem,
   EventConditionModel,
-  EventCreateRequest,
   EventRecordModel,
   GateConfigModel,
 } from '@/api/queries'
@@ -81,69 +80,21 @@ export const TRIAL_VERDICT_META: Record<
   },
 }
 
-export const FORBIDDEN_PROMPT_WORDS = [
-  '买入',
-  '卖出',
-  '加仓',
-  '清仓',
-  '减仓',
-  '做多',
-  '做空',
-  '抄底买',
-  'all-in',
-] as const
-
 export type ConditionKind = EventConditionModel['kind']
-export type CompareOp = 'gt' | 'ge' | 'lt' | 'le'
-export type StateOp = 'is' | 'is_not'
-export type RefOp = 'is_true' | 'is_false'
-export type RiskTargetState = 'normal' | 'alert' | 'high'
 
-export const CONDITION_KIND_OPTIONS: ReadonlyArray<{ value: ConditionKind; label: string }> = [
-  { value: 'percentile', label: '历史分位 (percentile)' },
-  { value: 'change', label: '区间涨跌 (change)' },
-  { value: 'drawdown_from_high', label: '距高点回撤 (drawdown)' },
-  { value: 'value', label: '绝对读数 (value)' },
-  { value: 'channel_state', label: '渠道/规则档位 (state)' },
-  { value: 'event_ref', label: '引用已有事件 (event_ref)' },
-]
-
-export const COMPARE_OP_OPTIONS: ReadonlyArray<{ value: CompareOp; label: string }> = [
-  { value: 'ge', label: '≥ (ge)' },
-  { value: 'gt', label: '> (gt)' },
-  { value: 'le', label: '≤ (le)' },
-  { value: 'lt', label: '< (lt)' },
-]
-
-export const STATE_OP_OPTIONS: ReadonlyArray<{ value: StateOp; label: string }> = [
-  { value: 'is', label: '等于 (is)' },
-  { value: 'is_not', label: '不等于 (is_not)' },
-]
-
-export const REF_OP_OPTIONS: ReadonlyArray<{ value: RefOp; label: string }> = [
-  { value: 'is_true', label: '当日触发 (is_true)' },
-  { value: 'is_false', label: '当日未触发 (is_false)' },
-]
-
-export const RISK_STATE_OPTIONS: ReadonlyArray<{ value: RiskTargetState; label: string }> = [
-  { value: 'normal', label: '正常 (normal)' },
-  { value: 'alert', label: '警戒 (alert)' },
-  { value: 'high', label: '高 (high)' },
-]
-
-export const CATALOG_GROUP_LABELS: Record<string, string> = {
-  market: '市场指数',
-  volatility: '波动率与期权',
-  liquidity: '流动性与汇率',
-  credit: '信用利差',
-  valuation: '周期估值与 ERP',
-  rates: '利率与曲线',
-  commodities: '大宗商品',
-  breadth: '广度超额',
-  sector: '板块点时',
-  sector_fundamental: '板块基本面 (PIT)',
-  channel: '风险渠道',
-  reading_state: '单指标档位',
+export type ParsedEventDefinition = {
+  key: string
+  name: string
+  rationale: string
+  conditions: EventConditionModel[]
+  gate: GateConfigModel
+  prompt_active: string
+  prompt_inactive: string
+  control_mode: 'non_triggered' | 'condition_subset'
+  control_condition_index: number | null
+  invalidation_conditions: string[]
+  target_symbol: string
+  category: EventCategory | null
 }
 
 export const EVENT_STATUS_META: Record<
@@ -751,7 +702,7 @@ const VALID_KINDS = new Set<ConditionKind>([
 export function parseEventDefinition(
   raw: Record<string, unknown> | null | undefined,
   fallbackKey = '',
-): EventCreateRequest {
+): ParsedEventDefinition {
   const obj = asRecord(raw) ?? {}
   const rawConds = Array.isArray(obj.conditions) ? obj.conditions : []
   const conditions: EventConditionModel[] = []
@@ -810,216 +761,6 @@ export function parseEventDefinition(
     target_symbol: asString(obj.target_symbol, 'SPX') || 'SPX',
     category: typeof obj.category === 'string' ? normalizeEventCategory(obj.category) : null,
   }
-}
-
-export function createDefaultCondition(
-  kind: ConditionKind,
-  seriesKeys: string[],
-  stateKeys: string[],
-  otherEventKeys: string[],
-): EventConditionModel {
-  const defaultSeries = seriesKeys.includes('VIX') ? 'VIX' : (seriesKeys[0] ?? 'SPX')
-  const defaultState = stateKeys.includes('CHANNEL_VOLATILITY')
-    ? 'CHANNEL_VOLATILITY'
-    : (stateKeys[0] ?? 'CHANNEL_TREND')
-
-  if (kind === 'percentile') {
-    return {
-      kind,
-      reading: defaultSeries,
-      op: 'ge',
-      threshold: 80,
-      window: 252,
-      change_mode: 'pct',
-      target_state: null,
-    }
-  }
-  if (kind === 'change') {
-    return {
-      kind,
-      reading: defaultSeries,
-      op: 'ge',
-      threshold: 5,
-      window: 21,
-      change_mode: 'pct',
-      target_state: null,
-    }
-  }
-  if (kind === 'drawdown_from_high') {
-    return {
-      kind,
-      reading: seriesKeys.includes('SPX') ? 'SPX' : defaultSeries,
-      op: 'le',
-      threshold: -10,
-      window: 63,
-      change_mode: 'pct',
-      target_state: null,
-    }
-  }
-  if (kind === 'value') {
-    return {
-      kind,
-      reading: defaultSeries,
-      op: 'ge',
-      threshold: 20,
-      window: null,
-      change_mode: 'pct',
-      target_state: null,
-    }
-  }
-  if (kind === 'channel_state') {
-    return {
-      kind,
-      reading: defaultState,
-      op: 'is',
-      threshold: null,
-      window: null,
-      change_mode: 'pct',
-      target_state: 'high',
-    }
-  }
-  return {
-    kind: 'event_ref',
-    reading: otherEventKeys[0] ?? '',
-    op: 'is_true',
-    threshold: null,
-    window: null,
-    change_mode: 'pct',
-    target_state: null,
-  }
-}
-
-export function createStarterDraft(catalog: CatalogItem[]): EventCreateRequest {
-  const seriesKeys = catalog.filter((c) => c.kind === 'series').map((c) => c.key)
-  const stateKeys = catalog.filter((c) => c.kind === 'state').map((c) => c.key)
-  return {
-    key: '',
-    name: '',
-    rationale: '',
-    conditions: [createDefaultCondition('percentile', seriesKeys, stateKeys, [])],
-    gate: {
-      metric: 'return',
-      direction: 'better',
-      primary_horizon: MIN_PRIMARY_HORIZON,
-      min_samples: MIN_GATE_SAMPLES,
-      min_spread_pp: MIN_GATE_SPREAD_PP,
-      min_independent_episodes: MIN_INDEPENDENT_EPISODES,
-    },
-    prompt_active: '',
-    prompt_inactive: '',
-    control_mode: 'non_triggered',
-    control_condition_index: null,
-    invalidation_conditions: [],
-    target_symbol: 'SPX',
-  }
-}
-
-export function findForbiddenPromptWords(text: string): string[] {
-  const lowered = text.toLowerCase()
-  return FORBIDDEN_PROMPT_WORDS.filter((word) => lowered.includes(word))
-}
-
-export function validateEventDraft(
-  draft: EventCreateRequest,
-  knownEventKeys: ReadonlySet<string>,
-  mode: 'create' | 'edit' = 'edit',
-): string[] {
-  const errors: string[] = []
-  const key = draft.key.trim()
-  if (!key) errors.push('事件 key 不能为空')
-  else if (mode === 'create' && knownEventKeys.has(key)) {
-    errors.push(`事件 Key「${key}」已存在，请从左侧列表打开该事件并在「定义」页保存新版本`)
-  }
-  if (!draft.name.trim()) errors.push('事件名称不能为空')
-  if (!draft.rationale.trim()) errors.push('经济原理 rationale 不能为空')
-
-  if (!draft.prompt_active.trim()) {
-    errors.push('触发提示 prompt_active 不能为空')
-  } else {
-    for (const word of findForbiddenPromptWords(draft.prompt_active)) {
-      errors.push(`触发提示不可包含交易下单指令词「${word}」，仅描述客观状态`)
-    }
-  }
-
-  if (!draft.prompt_inactive.trim()) {
-    errors.push('未触发提示 prompt_inactive 不能为空')
-  } else {
-    for (const word of findForbiddenPromptWords(draft.prompt_inactive)) {
-      errors.push(`未触发提示不可包含交易下单指令词「${word}」，仅描述客观状态`)
-    }
-  }
-
-  if (draft.conditions.length === 0) {
-    errors.push('事件至少需要 1 条条件')
-  }
-
-  const gate = draft.gate
-  if (gate) {
-    if (!Number.isInteger(gate.primary_horizon) || gate.primary_horizon < MIN_PRIMARY_HORIZON) {
-      errors.push(`主核对窗口不可低于 ${MIN_PRIMARY_HORIZON} 个交易日`)
-    }
-    if (!Number.isInteger(gate.min_samples) || gate.min_samples < MIN_GATE_SAMPLES) {
-      errors.push(`最小触发样本量不可低于 ${MIN_GATE_SAMPLES}`)
-    }
-    if (!Number.isFinite(gate.min_spread_pp) || gate.min_spread_pp < MIN_GATE_SPREAD_PP) {
-      errors.push(`最小中位差不可低于 ${MIN_GATE_SPREAD_PP} pp`)
-    }
-    const minEpisodes = gate.min_independent_episodes ?? MIN_INDEPENDENT_EPISODES
-    if (!Number.isInteger(minEpisodes) || minEpisodes < MIN_INDEPENDENT_EPISODES) {
-      errors.push(`最少独立事件轮次不可低于 ${MIN_INDEPENDENT_EPISODES}`)
-    }
-  }
-
-  if (draft.control_mode === 'condition_subset') {
-    const idx = draft.control_condition_index
-    if (idx == null || !Number.isInteger(idx) || idx < 0 || idx >= draft.conditions.length) {
-      errors.push('条件子集对照组必须选择有效的基准条件')
-    }
-  }
-
-  draft.conditions.forEach((c, idx) => {
-    const label = `条件 #${idx}`
-    if (!c.reading.trim()) {
-      errors.push(`${label} 缺少读数`)
-      return
-    }
-    if (c.kind === 'percentile' || c.kind === 'change' || c.kind === 'drawdown_from_high' || c.kind === 'value') {
-      if (c.threshold == null || !Number.isFinite(c.threshold)) {
-        errors.push(`${label} 必须填写有限数值阈值`)
-      }
-      if (c.kind === 'percentile') {
-        if (c.window == null || !Number.isInteger(c.window) || c.window < 2) {
-          errors.push(`${label} 历史分位窗口必须 ≥ 2`)
-        }
-        if (c.threshold != null && (c.threshold < 0 || c.threshold > 100)) {
-          errors.push(`${label} 历史分位阈值必须在 [0, 100]`)
-        }
-      } else if (c.kind === 'change') {
-        if (c.window == null || !Number.isInteger(c.window) || c.window < 1) {
-          errors.push(`${label} 区间涨跌窗口必须 ≥ 1`)
-        }
-      } else if (c.kind === 'drawdown_from_high') {
-        if (c.window == null || !Number.isInteger(c.window) || c.window < 2) {
-          errors.push(`${label} 回撤窗口必须 ≥ 2`)
-        }
-        if (c.threshold != null && c.threshold > 0) {
-          errors.push(`${label} 回撤阈值应 ≤ 0（如 -10 表示回撤 10%）`)
-        }
-      }
-    } else if (c.kind === 'channel_state') {
-      if (!c.target_state || !['normal', 'alert', 'high'].includes(c.target_state)) {
-        errors.push(`${label} 渠道状态必须选择 normal / alert / high`)
-      }
-    } else if (c.kind === 'event_ref') {
-      if (key && c.reading === key) {
-        errors.push(`${label} 不能自引用事件 ${key}`)
-      } else if (!knownEventKeys.has(c.reading)) {
-        errors.push(`${label} 引用了未定义的事件：${c.reading}`)
-      }
-    }
-  })
-
-  return errors
 }
 
 const GROUP_STATUS_ORDER: Record<EventRecordModel['status'], number> = {
@@ -1142,12 +883,12 @@ export function evaluatePublishReadiness(
         })
       }
     } else if (rawPinned) {
-      const byKeyVersion = new Map<string, EventCreateRequest>()
+      const byKeyVersion = new Map<string, ParsedEventDefinition>()
       for (const row of allEvents) {
         byKeyVersion.set(`${row.key}#${row.version}`, parseEventDefinition(row.definition, row.key))
       }
       const seen = new Set<string>([spec.key])
-      const stack: EventCreateRequest[] = [spec]
+      const stack: ParsedEventDefinition[] = [spec]
       const refReasons: string[] = []
 
       while (stack.length > 0) {

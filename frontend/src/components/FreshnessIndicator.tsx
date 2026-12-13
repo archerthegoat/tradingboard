@@ -1,9 +1,8 @@
 import { Popover } from '@base-ui/react/popover'
 import { useQuery } from '@tanstack/react-query'
-import { Ban, Check, Clock, HelpCircle, RefreshCw } from 'lucide-react'
+import { Ban, Check, Clock, HelpCircle } from 'lucide-react'
 import { useState } from 'react'
-import { statusQuery, statusStaleQuery, useRefreshData } from '@/api/queries'
-import { Button } from '@/components/ui/button'
+import { statusQuery, statusStaleQuery } from '@/api/queries'
 import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
 import { formatGeneratedTime, formatSessionLabel, formatShortDate } from '@/lib/stale'
 import { cn } from '@/lib/utils'
@@ -16,13 +15,12 @@ const STATE_LABEL: Record<'stale' | 'quarantined' | 'missing', string> = {
 }
 
 /**
- * Header-embedded data freshness ledger + popover with the on-demand refresh action (Tier-2).
+ * Header-embedded read-only data freshness ledger + popover.
  * Uses strictly neutral ink/icons (zero red/green/amber) so staleness is never confused with direction.
  */
 export function FreshnessIndicator() {
   const [open, setOpen] = useState(false)
   const status = useQuery(statusQuery)
-  const refresh = useRefreshData()
   const warmCache = useWarmCacheStatus()
 
   useEscHandler(ESC_PRIORITY.POPOVER, open, () => setOpen(false))
@@ -51,10 +49,6 @@ export function FreshnessIndicator() {
     ...staleItems.filter((it) => it.state === 'quarantined').map((it) => it.group),
   ])
 
-  const results = refresh.data?.results ?? []
-  const failed = results.filter((r) => r.status === 'failed')
-  const added = results.reduce((sum, r) => sum + r.new_bars, 0)
-
   return (
     <Popover.Root
       open={open}
@@ -65,7 +59,7 @@ export function FreshnessIndicator() {
     >
       <Popover.Trigger
         type="button"
-        aria-label="数据新鲜度与更新"
+        aria-label="数据新鲜度账本"
         className="inline-flex max-w-[460px] items-center gap-1.5 truncate rounded px-2 py-1 text-xs text-muted-foreground tabular-nums hover:bg-neutral-100 hover:text-foreground"
       >
         {status.isError ? (
@@ -132,16 +126,9 @@ export function FreshnessIndicator() {
                       : '读取中…'}
                 </p>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={refresh.isPending}
-                onClick={() => refresh.mutate()}
-                className="h-7 gap-1 px-2.5 text-xs"
-              >
-                <RefreshCw className={refresh.isPending ? 'h-3 w-3 animate-spin' : 'h-3 w-3'} aria-hidden="true" />
-                {refresh.isPending ? '补拉中…' : '立即补拉'}
-              </Button>
+              <span className="shrink-0 rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                CLI: tb data status
+              </span>
             </div>
 
             {groups.length > 0 && (
@@ -245,18 +232,10 @@ export function FreshnessIndicator() {
             )}
 
             <div className="mt-2 space-y-1 border-t pt-2 text-[11px] text-muted-foreground">
-              <p>每 5 分钟检查本地 /api/status 世代与账本，后台定时刷新后自动同步缓存。</p>
-              {refresh.isError && <p className="text-red-600">{refresh.error.message}</p>}
-              {refresh.isSuccess && (
-                <p className="text-foreground">
-                  已检查 {results.length} 个，新增 {added} 根日线
-                  {failed.length > 0 && (
-                    <span className="text-red-600">
-                      ，{failed.length} 个失败：{failed.map((r) => r.symbol).join('、')}
-                    </span>
-                  )}
-                </p>
-              )}
+              <p>每 5 分钟只读检查本地 /api/status 世代与账本，后台定时刷新后自动同步缓存。</p>
+              <p className="font-mono text-[10px]">
+                CLI: tb data status · 补拉与运维由 Agent / CLI 执行
+              </p>
             </div>
           </Popover.Popup>
         </Popover.Positioner>

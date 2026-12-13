@@ -262,7 +262,57 @@ beforeEach(() => {
       if (url.pathname === '/api/screens/sector') return json(detailPayload)
       if (url.pathname === '/api/screens/momentum') return json(momentumPayload)
       if (url.pathname === '/api/screens/valuation') return json(valuationPayload)
-      if (url.pathname === '/api/events') return json({ events_version: 'v1.0', catalog: [], events: [] })
+      if (url.pathname === '/api/events') return json({ events_version: 'v2.1', catalog: [], events: [] })
+      if (url.pathname === '/api/events/trials') {
+        return json({
+          events_version: 'v2.1',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 0,
+          fdr_passing_families: 0,
+          families: [],
+          trials: [],
+        })
+      }
+      if (url.pathname === '/api/events/radar') {
+        return json({
+          events_version: 'v2.1',
+          as_of: '2026-11-06',
+          oos_start: '2022-12-01',
+          recent_window_days: 30,
+          published_active: [],
+          published_all: [],
+          waiting_oos_pool: [],
+          watch_pool: [],
+          confluence: null,
+        })
+      }
+      if (url.pathname === '/api/strategies') {
+        return json({
+          engine_version: 'strategy_engine_v1.0',
+          protocol_version: 'strategy_protocol_v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 0,
+          fdr_passing_families: 0,
+          items: [],
+        })
+      }
+      if (url.pathname === '/api/strategies/trials') {
+        return json({
+          engine_version: 'strategy_engine_v1.0',
+          protocol_version: 'strategy_protocol_v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 0,
+          fdr_passing_families: 0,
+          families: [],
+          trials: [],
+        })
+      }
       if (url.pathname === '/api/status') {
         return json({
           generation: 7,
@@ -339,36 +389,44 @@ test('A7: ⌘K navigates to sectors and valuation directly and Esc closes only t
   })
 })
 
-test('v3.0 3-workbench pill nav exposes 1-3 hotkeys, redirects legacy routes cleanly, and opens ShortcutSheet', async () => {
+test('v4 4-workbench read-only pill nav exposes 1-4 hotkeys, READ-ONLY badge, redirects legacy routes cleanly, and opens ShortcutSheet', async () => {
   renderShell('/sectors?group=themes&symbol=SMH')
   await screen.findByRole('region', { name: '强弱排名' })
   // Legacy /sectors deep-link redirects to canonical /market?tab=sectors preserving group & symbol.
   expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
-  expect(await screen.findByRole('button', { name: '数据新鲜度与更新' })).toHaveTextContent('收盘 11-06')
+  expect(await screen.findByRole('button', { name: '数据新鲜度账本' })).toHaveTextContent('收盘 11-06')
+  expect(screen.getByText('READ-ONLY')).toBeInTheDocument()
 
-  // Top nav renders strictly 3 core workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
+  // Top nav renders strictly 4 read-only workbenches with zero visible leading digits, preserving aria-keyshortcuts & title.
   const nav = screen.getByRole('navigation', { name: '主导航' })
   const navLinks = within(nav).getAllByRole('link')
-  expect(navLinks).toHaveLength(3)
-  expect(navLinks.map((l) => l.textContent)).toEqual(['市场', '估值台', '事件研究'])
+  expect(navLinks).toHaveLength(4)
+  expect(navLinks.map((l) => l.textContent)).toEqual(['市场', '估值事实', '实战雷达', '量化验证'])
   for (const link of navLinks) {
     expect(link.textContent ?? '').not.toMatch(/^[1-7]\b/)
   }
   expect(within(nav).queryByRole('link', { name: '选股器' })).toBeNull()
-  const valuationLink = within(nav).getByRole('link', { name: '估值台' })
+  const valuationLink = within(nav).getByRole('link', { name: '估值事实' })
   expect(valuationLink).toHaveAttribute('aria-keyshortcuts', '2')
-  expect(valuationLink).toHaveAttribute('title', '估值台 · 2')
-  const eventsLink = within(nav).getByRole('link', { name: '事件研究' })
-  expect(eventsLink).toHaveAttribute('aria-keyshortcuts', '3')
-  expect(eventsLink).toHaveAttribute('title', '事件研究 · 3')
+  expect(valuationLink).toHaveAttribute('title', '估值事实 · 2')
+  const radarLink = within(nav).getByRole('link', { name: '实战雷达' })
+  expect(radarLink).toHaveAttribute('aria-keyshortcuts', '3')
+  expect(radarLink).toHaveAttribute('title', '实战雷达 · 3')
+  const quantLink = within(nav).getByRole('link', { name: '量化验证' })
+  expect(quantLink).toHaveAttribute('aria-keyshortcuts', '4')
+  expect(quantLink).toHaveAttribute('title', '量化验证 · 4')
 
   // Press '2' -> switches to /valuation
   await userEvent.keyboard('2')
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/valuation'))
 
-  // Press '3' -> switches to /events
+  // Press '3' -> switches to /radar
   await userEvent.keyboard('3')
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/events'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/radar'))
+
+  // Press '4' -> switches to /quant
+  await userEvent.keyboard('4')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant'))
 
   // Press '1' -> switches back to /market
   await userEvent.keyboard('1')
@@ -384,12 +442,12 @@ test('v3.0 3-workbench pill nav exposes 1-3 hotkeys, redirects legacy routes cle
   expect(list).toHaveTextContent('市场 · 波动与流动性')
   expect(list).not.toHaveTextContent('选股器')
 
-  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-3 workbench mappings.
+  // Close palette with Esc, then verify `?` key & header `?` button toggle ShortcutSheet with 1-4 workbench mappings.
   await userEvent.keyboard('{Escape}')
   await userEvent.keyboard('?')
   const shortcutDialog = await screen.findByRole('dialog', { name: '键盘快捷键' })
   expect(shortcutDialog).toBeInTheDocument()
-  expect(shortcutDialog).toHaveTextContent('1 市场 · 2 估值台 · 3 事件研究')
+  expect(shortcutDialog).toHaveTextContent('1 市场 · 2 估值事实 · 3 实战雷达 · 4 量化验证')
   await userEvent.keyboard('?')
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 
@@ -399,38 +457,36 @@ test('v3.0 3-workbench pill nav exposes 1-3 hotkeys, redirects legacy routes cle
   expect(screen.queryByRole('dialog', { name: '键盘快捷键' })).toBeNull()
 })
 
-test('legacy routes (/volatility#plumbing) redirect preserving query/hash while retired /screener and /momentum land cleanly on /market', async () => {
-  const { unmount: u1 } = render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={['/volatility#plumbing']}>
-        <LocationProbe />
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=volatility'))
-  u1()
+test('legacy routes (/volatility#plumbing, /events*) redirect preserving query/hash while retired /screener and /momentum land cleanly on /market', async () => {
+  const cases: ReadonlyArray<[string, RegExp]> = [
+    ['/overview', /^\/market$/],
+    ['/breadth', /^\/market\?tab=breadth$/],
+    ['/volatility#plumbing', /^\/market\?tab=volatility$/],
+    ['/momentum?sector=XLI', /^\/market$/],
+    ['/screener?preset=garp&sector=XLK', /^\/market$/],
+    ['/events', /^\/radar$/],
+    ['/events?view=radar', /^\/radar$/],
+    ['/events?view=strategies&skey=foo&sv=2&stab=signal', /^\/quant\?tab=strategies&skey=foo&sv=2&stab=signal$/],
+    ['/events?view=lab&key=VIX_HIGH', /^\/quant\?tab=events&key=VIX_HIGH$/],
+    ['/events?view=review&key=VIX_HIGH', /^\/quant\?tab=events&sub=review&key=VIX_HIGH$/],
+    ['/events?view=inbox', /^\/quant\?tab=ledger$/],
+    ['/events?view=review&sub=inbox', /^\/quant\?tab=ledger$/],
+    ['/events?tab=trials', /^\/quant\?tab=ledger$/],
+    ['/events?key=VIX_HIGH&v=1&tab=definition', /^\/quant\?tab=events&key=VIX_HIGH&v=1&etab=definition$/],
+  ]
 
-  const { unmount: u2 } = render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={['/momentum?sector=XLI']}>
-        <LocationProbe />
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/market$/))
-  u2()
-
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={['/screener?preset=garp&sector=XLK']}>
-        <LocationProbe />
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/market$/))
+  for (const [from, expected] of cases) {
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={[from]}>
+          <LocationProbe />
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(expected))
+    unmount()
+  }
 })
 
 test('Tier-2 FreshnessIndicator shows only late groups neutrally, opens ledger popover with stale & quarantined rows, and handles status failure', async () => {
@@ -485,7 +541,7 @@ test('Tier-2 FreshnessIndicator shows only late groups neutrally, opens ledger p
   )
 
   renderShell('/sectors')
-  const trigger = await screen.findByRole('button', { name: '数据新鲜度与更新' })
+  const trigger = await screen.findByRole('button', { name: '数据新鲜度账本' })
   await waitFor(() => {
     expect(trigger).toHaveTextContent('日线 39/40')
     expect(trigger).toHaveTextContent('宏观 10/12')
@@ -502,7 +558,8 @@ test('Tier-2 FreshnessIndicator shows only late groups neutrally, opens ledger p
   expect(ledger).toHaveTextContent('滞后')
   expect(ledger).toHaveTextContent('SNDK')
   expect(ledger).toHaveTextContent('隔离')
-  expect(screen.getByRole('button', { name: '立即补拉' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '立即补拉' })).toBeNull()
+  expect(screen.getByRole('dialog', { name: '数据新鲜度账本' })).toHaveTextContent('CLI: tb data status')
 
   await userEvent.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('table', { name: '异常数据集列表' })).toBeNull())
@@ -520,25 +577,22 @@ test('FreshnessIndicator renders 状态未知 without checkmark when /api/status
   )
 
   renderShell('/sectors')
-  const trigger = await screen.findByRole('button', { name: '数据新鲜度与更新' })
+  const trigger = await screen.findByRole('button', { name: '数据新鲜度账本' })
   await waitFor(() => {
     expect(trigger).toHaveTextContent('状态未知')
   })
   expect(trigger).not.toHaveTextContent('✓')
 })
 
-test('FreshnessIndicator lazily loads /api/status/stale only when popover opens on truncated status and clears stale rows after recovery', async () => {
+test('FreshnessIndicator lazily loads /api/status/stale only when popover opens on truncated status and clears stale rows when generation advances', async () => {
   let staleEndpointCalls = 0
   let recovered = false
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   vi.stubGlobal(
     'fetch',
     vi.fn(async (request: Request) => {
       const url = new URL(request.url)
       if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
-      if (url.pathname === '/api/data/refresh' && request.method === 'POST') {
-        recovered = true
-        return json({ results: [{ symbol: 'SPY', status: 'updated', new_bars: 1, message: null }] })
-      }
       if (url.pathname === '/api/status') {
         if (recovered) {
           return json({
@@ -628,8 +682,15 @@ test('FreshnessIndicator lazily loads /api/status/stale only when popover opens 
     }),
   )
 
-  renderShell('/sectors')
-  const trigger = await screen.findByRole('button', { name: '数据新鲜度与更新' })
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/sectors']}>
+        <LocationProbe />
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  const trigger = await screen.findByRole('button', { name: '数据新鲜度账本' })
   await waitFor(() => expect(trigger).toHaveTextContent('日线 10/35'))
   // Before opening the popover, `/api/status/stale` must NOT be fetched.
   expect(staleEndpointCalls).toBe(0)
@@ -643,9 +704,10 @@ test('FreshnessIndicator lazily loads /api/status/stale only when popover opens 
   })
   expect(screen.getByText('已展开全部 25 项异常数据集')).toBeInTheDocument()
 
-  // Trigger refresh -> gen advances 22 -> 23 and stale_truncated flips true -> false:
+  // Simulate background CLI/Agent sync advancing generation 22 -> 23 and clearing stale_truncated:
   // stale gen-22 rows MUST disappear immediately!
-  await userEvent.click(screen.getByRole('button', { name: '立即补拉' }))
+  recovered = true
+  await qc.invalidateQueries({ queryKey: ['status'] })
   await waitFor(() => {
     expect(trigger).toHaveTextContent('全部最新')
     expect(screen.queryByRole('table', { name: '异常数据集列表' })).toBeNull()

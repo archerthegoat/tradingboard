@@ -1,5 +1,3 @@
-import { Archive } from 'lucide-react'
-import { useState } from 'react'
 import type { DossierSummaryItem, DossierViewResponse, ValuationFactsRow } from '@/api/queries'
 import { changeColor, price } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -80,15 +78,10 @@ export function TargetRangeMiniGauge({
 export function TargetRangeTrackCard({
   view,
   row,
-  onArchive,
-  isArchiving,
 }: {
   view: DossierViewResponse
   row: ValuationFactsRow
-  onArchive?: () => void
-  isArchiving?: boolean
 }) {
-  const [confirmArchive, setConfirmArchive] = useState(false)
   const { dossier, live } = view
   const bear = live.targets.bear
   const base = live.targets.base
@@ -128,43 +121,6 @@ export function TargetRangeTrackCard({
             {freshnessReasons.length > 0 ? ` · ${freshnessReasons.join(' / ')}` : ''}
           </span>
         </div>
-
-        {onArchive && dossier.status === 'active' && (
-          <div className="flex items-center gap-1.5">
-            {!confirmArchive ? (
-              <button
-                type="button"
-                onClick={() => setConfirmArchive(true)}
-                className="inline-flex items-center gap-1 rounded border border-neutral-200 px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-neutral-100 hover:text-foreground"
-              >
-                <Archive className="h-3 w-3" aria-hidden="true" />
-                <span>归档档案</span>
-              </button>
-            ) : (
-              <div className="flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px]">
-                <span className="text-amber-950">软归档 v{dossier.version}（保留历史）？</span>
-                <button
-                  type="button"
-                  disabled={isArchiving}
-                  onClick={() => {
-                    setConfirmArchive(false)
-                    onArchive()
-                  }}
-                  className="rounded bg-foreground px-1.5 py-0 text-[10px] text-background hover:opacity-90 disabled:opacity-50"
-                >
-                  确认
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmArchive(false)}
-                  className="rounded border bg-background px-1.5 py-0 text-[10px] text-neutral-700"
-                >
-                  取消
-                </button>
-              </div>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Bear - Price - Base - Bull Visual Track */}

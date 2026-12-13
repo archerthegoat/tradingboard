@@ -1,29 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { CatalogItem, EventConditionModel, EventCreateRequest, EventRecordModel } from '@/api/queries'
+import type { CatalogItem, EventConditionModel, EventRecordModel } from '@/api/queries'
 import {
-  EVENT_CATEGORY_OPTIONS, buildLatestVersionMap, findForbiddenPromptWords,
+  EVENT_CATEGORY_OPTIONS, buildLatestVersionMap,
   fmtSignedPct, fmtSignedPp, fmtWinRate, formatShortTimestamp,
   groupEventsByKey, isFailedArchiveEventGroup, isFailedArchiveTrialVerdict,
-  normalizeEventCategory, summarizeCondition, validateEventDraft,
+  normalizeEventCategory, parseEventDefinition, summarizeCondition,
 } from './eventsHelpers'
-
-function makeDraft(overrides: Partial<EventCreateRequest> = {}): EventCreateRequest {
-  return {
-    key: 'synth_vol_spike',
-    name: '合成波动高位事件',
-    rationale: '测试合成波动率分位门槛逻辑',
-    conditions: [{ kind: 'percentile', reading: 'SYNTH_VOL', op: 'ge', threshold: 80, window: 252, change_mode: 'pct', target_state: null }],
-    gate: { metric: 'return', direction: 'better', primary_horizon: 63, min_samples: 100, min_spread_pp: 1.5, min_independent_episodes: 4 },
-    prompt_active: '合成波动指标处于近一年高位区间',
-    prompt_inactive: '合成波动指标处于常态区间',
-    control_mode: 'non_triggered',
-    control_condition_index: null,
-    invalidation_conditions: [],
-    target_symbol: 'ETF_BROAD',
-    category: 'volatility_tail',
-    ...overrides,
-  }
-}
 
 function makeEventRecord(overrides: Partial<EventRecordModel> = {}): EventRecordModel {
   return {
@@ -45,39 +27,36 @@ describe('normalizeEventCategory', () => {
   })
 })
 
-describe('findForbiddenPromptWords & validateEventDraft', () => {
-  it('detects forbidden order words case-insensitively and allows objective copy', () => {
-    expect(findForbiddenPromptWords('建议逢低买入并做空对冲，甚至 ALL-IN')).toEqual(['买入', '做空', 'all-in'])
-    expect(findForbiddenPromptWords('合成波动指标处于近一年高位区间')).toEqual([])
-  })
-
-  it('accepts valid drafts at gate floors and rejects forbidden prompts', () => {
-    expect(validateEventDraft(makeDraft(), new Set(['other_event']), 'create')).toEqual([])
-    expect(validateEventDraft(makeDraft(), new Set(['synth_vol_spike']), 'edit')).toEqual([])
-    expect(
-      validateEventDraft(makeDraft({ prompt_active: '立即买入并 ALL-IN', prompt_inactive: '继续做空' }), new Set(), 'edit'),
-    ).toEqual([
-      '触发提示不可包含交易下单指令词「买入」，仅描述客观状态',
-      '触发提示不可包含交易下单指令词「all-in」，仅描述客观状态',
-      '未触发提示不可包含交易下单指令词「做空」，仅描述客观状态',
-    ])
-  })
-
-  it('rejects gate floors below minimums and duplicate keys on create', () => {
-    const errors = validateEventDraft(
-      makeDraft({
-        gate: { metric: 'return', direction: 'better', primary_horizon: 62, min_samples: 99, min_spread_pp: 1.49, min_independent_episodes: 3 },
-      }),
-      new Set(['synth_vol_spike']),
-      'create',
+describe('parseEventDefinition', () => {
+  it('parses structured declarative event definitions defensively with defaults', () => {
+    const parsed = parseEventDefinition(
+      {
+        key: 'synth_vol_spike',
+        name: '合成波动高位事件',
+        rationale: '测试合成波动率分位门槛逻辑',
+        conditions: [{ kind: 'percentile', reading: 'SYNTH_VOL', op: 'ge', threshold: 80, window: 252 }],
+        gate: { metric: 'return', direction: 'better', primary_horizon: 63, min_samples: 100, min_spread_pp: 1.5, min_independent_episodes: 4 },
+        prompt_active: '合成波动指标处于近一年高位区间',
+        prompt_inactive: '合成波动指标处于常态区间',
+        control_mode: 'condition_subset',
+        control_condition_index: 0,
+        invalidation_conditions: ['regime break'],
+        target_symbol: 'ETF_BROAD',
+        category: 'volatility_tail',
+      },
+      'FALLBACK',
     )
-    expect(errors).toEqual([
-      '事件 Key「synth_vol_spike」已存在，请从左侧列表打开该事件并在「定义」页保存新版本',
-      '主核对窗口不可低于 63 个交易日',
-      '最小触发样本量不可低于 100',
-      '最小中位差不可低于 1.5 pp',
-      '最少独立事件轮次不可低于 4',
-    ])
+    expect(parsed.key).toBe('synth_vol_spike')
+    expect(parsed.target_symbol).toBe('ETF_BROAD')
+    expect(parsed.category).toBe('volatility_tail')
+    expect(parsed.control_mode).toBe('condition_subset')
+    expect(parsed.control_condition_index).toBe(0)
+    expect(parsed.invalidation_conditions).toEqual(['regime break'])
+
+    const fallback = parseEventDefinition(null, 'FALLBACK_KEY')
+    expect(fallback.key).toBe('FALLBACK_KEY')
+    expect(fallback.target_symbol).toBe('SPX')
+    expect(fallback.conditions).toHaveLength(1)
   })
 })
 

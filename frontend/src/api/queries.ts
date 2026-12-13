@@ -1,10 +1,8 @@
-import { keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef } from 'react'
 import { clearWarmCache, markWarmCacheVerified } from '@/lib/warmCache'
 import { api } from './client'
 import type { components } from './schema'
-
-export type RefreshResponse = components['schemas']['RefreshResponse']
 
 class ApiError extends Error {}
 
@@ -144,10 +142,8 @@ export type ValuationPriceBandsModel = components['schemas']['ValuationPriceBand
 export type PriceBandItemModel = components['schemas']['PriceBandItemModel']
 export type ReverseDcfRangeModel = components['schemas']['ReverseDcfRangeModel']
 export type ReverseDcfCellModel = components['schemas']['ReverseDcfCellModel']
-export type ValuationCalcRequest = components['schemas']['ValuationCalcRequest']
-export type ValuationCalcResponse = components['schemas']['ValuationCalcResponse']
 export type BusinessModel = ValuationFactsRow['active_model']
-export type CalcMethod = ValuationCalcRequest['method']
+export type CalcMethod = components['schemas']['DossierValuationModel']['method']
 export type HistoryStats = components['schemas']['HistoryStatsModel']
 export type QuarterQuality = components['schemas']['QuarterQualityModel']
 export type ValuationMultipleHistoryResponse = components['schemas']['ValuationMultipleHistoryResponse']
@@ -168,21 +164,16 @@ export type DossierVersionSummary = components['schemas']['DossierVersionSummary
 export type LiveTriggerEvalModel = components['schemas']['LiveTriggerEvalModel']
 export type LivePeerRowModel = components['schemas']['LivePeerRowModel']
 export type LiveFreshnessModel = components['schemas']['LiveFreshnessModel']
-export type SymbolRefreshRequest = components['schemas']['SymbolRefreshRequest']
-export type SymbolRefreshResponse = components['schemas']['SymbolRefreshResponse']
-export type SymbolRefreshItem = components['schemas']['SymbolRefreshItem']
-export type WatchlistAddResult = components['schemas']['AddResult']
 
-export const valuationQuery = (symbols?: string, modelOverrides?: string) =>
+export const valuationQuery = (symbols?: string) =>
   queryOptions({
-    queryKey: ['valuation', symbols ?? '', modelOverrides ?? ''],
+    queryKey: ['valuation', symbols ?? ''],
     staleTime: Infinity,
     gcTime: Infinity,
     placeholderData: keepPreviousData,
     queryFn: async ({ signal }) => {
-      const query: { symbols?: string; model_overrides?: string } = {}
+      const query: { symbols?: string } = {}
       if (symbols) query.symbols = symbols
-      if (modelOverrides) query.model_overrides = modelOverrides
       const { data, error } = await api.GET('/api/screens/valuation', {
         params: { query },
         signal,
@@ -278,119 +269,15 @@ export const dossierVersionQuery = (symbol: string, version: number) =>
     },
   })
 
-export function useValuationCalc() {
-  return useMutation({
-    mutationFn: async (body: ValuationCalcRequest) => {
-      const { data, error } = await api.POST('/api/valuation/calc', { body })
-      if (error || !data) throw new ApiError(detail(error, '情景计算失败，请检查输入参数'))
-      return data
-    },
-  })
-}
-
-export function useAddWatchlistStock() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (symbol: string): Promise<WatchlistAddResult> => {
-      // Strictly stock-only; never sends legacy `holding` flag from the UI.
-      const { data, error } = await api.POST('/api/watchlist', {
-        body: { symbol, kind: 'stock' } as components['schemas']['AddRequest'],
-      })
-      if (error || !data) throw new ApiError(detail(error, '加入观察池失败'))
-      return data
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['valuation'] })
-      void queryClient.invalidateQueries({ queryKey: ['dossiers'] })
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-    },
-  })
-}
-
-export function useRemoveWatchlistStock() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (symbol: string): Promise<void> => {
-      const { error } = await api.DELETE('/api/watchlist/{symbol}', {
-        params: { path: { symbol } },
-      })
-      if (error) throw new ApiError(detail(error, '移出观察池失败'))
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['valuation'] })
-      void queryClient.invalidateQueries({ queryKey: ['dossiers'] })
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-    },
-  })
-}
-
-export function useRefreshSymbols() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (body: {
-      symbols: string[]
-      scopes?: ('bars' | 'edgar' | 'calendar')[]
-      validate_stock?: boolean
-      force?: boolean
-    }): Promise<SymbolRefreshResponse> => {
-      const { data, error } = await api.POST('/api/data/refresh/symbols', {
-        body: {
-          symbols: body.symbols,
-          scopes: body.scopes ?? ['bars', 'edgar'],
-          validate_stock: body.validate_stock ?? true,
-          force: body.force ?? false,
-        },
-      })
-      if (error || !data) throw new ApiError(detail(error, '补拉个股数据失败'))
-      return data
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['valuation'] })
-      void queryClient.invalidateQueries({ queryKey: ['valuation-history'] })
-      void queryClient.invalidateQueries({ queryKey: ['dossiers'] })
-      void queryClient.invalidateQueries({ queryKey: ['dossier'] })
-      void queryClient.invalidateQueries({ queryKey: ['dossier-version'] })
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-    },
-  })
-}
-
-export function useArchiveDossier() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (symbol: string): Promise<void> => {
-      const { error } = await api.DELETE('/api/valuation/dossiers/{symbol}', {
-        params: { path: { symbol }, query: { purge: false } },
-      })
-      if (error) throw new ApiError(detail(error, '归档研究档案失败'))
-    },
-    onSuccess: (_data, symbol) => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['dossiers'] })
-      void queryClient.invalidateQueries({ queryKey: ['dossier', symbol] })
-      void queryClient.invalidateQueries({ queryKey: ['dossier-versions', symbol] })
-      void queryClient.invalidateQueries({ queryKey: ['dossier-version', symbol] })
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-    },
-  })
-}
-
 export type EventsListResponse = components['schemas']['EventsListResponse']
 export type EventRecordModel = components['schemas']['EventRecordModel']
 export type EventOosSnapshotModel = components['schemas']['EventOosSnapshotModel']
 export type LegacyTrialSummaryModel = components['schemas']['LegacyTrialSummaryModel']
 export type CatalogItem = components['schemas']['CatalogItem']
-export type EventCreateRequest = components['schemas']['EventCreateRequest']
 export type EventConditionModel = components['schemas']['EventConditionModel']
 export type GateConfigModel = components['schemas']['GateConfigModel']
-export type EventBacktestResponse = components['schemas']['EventBacktestResponse']
 export type EventTrialModel = components['schemas']['EventTrialModel']
 export type EventTrialFamilySummary = components['schemas']['EventTrialFamilySummary']
-export type EventTrialCreateRequest = components['schemas']['EventTrialCreateRequest']
-export type EventTrialResponse = components['schemas']['EventTrialResponse']
 export type EventTrialsListResponse = components['schemas']['EventTrialsListResponse']
 export type EventTimelineResponse = components['schemas']['EventTimelineResponse']
 export type EventTimelinePoint = components['schemas']['EventTimelinePoint']
@@ -457,117 +344,9 @@ export const eventTimelineQuery = (eventId: number) =>
     },
   })
 
-export function useRunEventTrial() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (body: EventTrialCreateRequest): Promise<EventTrialResponse> => {
-      const { data, error } = await api.POST('/api/events/trials', { body })
-      if (error || !data) throw new ApiError(detail(error, '运行 Protocol v2 量化试验失败'))
-      return data
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['market'] })
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-      void queryClient.invalidateQueries({ queryKey: ['event-trials'] })
-      void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
-      void queryClient.invalidateQueries({ queryKey: ['events-radar'] })
-      void queryClient.invalidateQueries({ queryKey: ['strategies'] })
-      void queryClient.invalidateQueries({ queryKey: ['strategy-trials'] })
-      return queryClient.invalidateQueries({ queryKey: ['events'] })
-    },
-  })
-}
-
-export function useCreateEvent() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (body: EventCreateRequest): Promise<EventRecordModel> => {
-      const { data, error } = await api.POST('/api/events', { body })
-      if (error || !data) throw new ApiError(detail(error, '保存事件规则失败，请检查表单参数'))
-      return data
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['market'] })
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-      void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
-      void queryClient.invalidateQueries({ queryKey: ['events-radar'] })
-      return queryClient.invalidateQueries({ queryKey: ['events'] })
-    },
-  })
-}
-
-export function useBacktestEvent() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (eventId: number): Promise<EventBacktestResponse> => {
-      const { data, error } = await api.POST('/api/events/{event_id}/backtest', {
-        params: { path: { event_id: eventId } },
-      })
-      if (error || !data) throw new ApiError(detail(error, '运行事件回测失败'))
-      return data
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['market'] })
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-      void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
-      void queryClient.invalidateQueries({ queryKey: ['events-radar'] })
-      return queryClient.invalidateQueries({ queryKey: ['events'] })
-    },
-  })
-}
-
-export function usePublishEvent() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (eventId: number): Promise<EventRecordModel> => {
-      const { data, error } = await api.POST('/api/events/{event_id}/publish', {
-        params: { path: { event_id: eventId } },
-      })
-      if (error || !data) throw new ApiError(detail(error, '挂出事件到总览失败'))
-      return data
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['market'] })
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-      void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
-      void queryClient.invalidateQueries({ queryKey: ['events-radar'] })
-      return queryClient.invalidateQueries({ queryKey: ['events'] })
-    },
-  })
-}
-
-export function useUnpublishEvent() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (eventId: number): Promise<EventRecordModel> => {
-      const { data, error } = await api.POST('/api/events/{event_id}/unpublish', {
-        params: { path: { event_id: eventId } },
-      })
-      if (error || !data) throw new ApiError(detail(error, '撤下事件失败'))
-      return data
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['market'] })
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-      void queryClient.invalidateQueries({ queryKey: ['event-timeline'] })
-      void queryClient.invalidateQueries({ queryKey: ['events-radar'] })
-      return queryClient.invalidateQueries({ queryKey: ['events'] })
-    },
-  })
-}
-
 export type StrategyListResponse = components['schemas']['StrategyListResponse']
 export type StrategyRecordModel = components['schemas']['StrategyRecordModel']
-export type StrategyCreateRequest = components['schemas']['StrategyCreateRequest']
-export type StrategySpecInput = components['schemas']['StrategySpecInput']
-export type StrategyTrialCreateRequest = components['schemas']['StrategyTrialCreateRequest']
 export type StrategyTrialModel = components['schemas']['StrategyTrialModel']
-export type StrategyTrialResponse = components['schemas']['StrategyTrialResponse']
 export type StrategyTrialsListResponse = components['schemas']['StrategyTrialsListResponse']
 export type StrategyFamilyFdrSummaryModel = components['schemas']['StrategyFamilyFdrSummaryModel']
 export type TargetExposureSignalResponse = components['schemas']['TargetExposureSignalResponse']
@@ -623,83 +402,6 @@ export const strategySignalQuery = (strategyId: number, asOf?: string | null) =>
       return data
     },
   })
-
-export function useCreateStrategy() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (body: StrategyCreateRequest): Promise<StrategyRecordModel> => {
-      const { data, error } = await api.POST('/api/strategies', { body })
-      if (error || !data) throw new ApiError(detail(error, '保存策略规格失败，请检查声明式参数'))
-      return data
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-      void queryClient.invalidateQueries({ queryKey: ['strategy-trials'] })
-      return queryClient.invalidateQueries({ queryKey: ['strategies'] })
-    },
-  })
-}
-
-export function useRunStrategyTrial() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (body: StrategyTrialCreateRequest): Promise<StrategyTrialResponse> => {
-      const { data, error } = await api.POST('/api/strategies/trials', { body })
-      if (error || !data) throw new ApiError(detail(error, '运行策略量化试验失败'))
-      return data
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-      void queryClient.invalidateQueries({ queryKey: ['strategy-trials'] })
-      void queryClient.invalidateQueries({ queryKey: ['strategy-signal'] })
-      void queryClient.invalidateQueries({ queryKey: ['events'] })
-      void queryClient.invalidateQueries({ queryKey: ['event-trials'] })
-      return queryClient.invalidateQueries({ queryKey: ['strategies'] })
-    },
-  })
-}
-
-export function usePromoteStrategy() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (strategyId: number): Promise<StrategyRecordModel> => {
-      const { data, error } = await api.POST('/api/strategies/{strategy_id}/promote', {
-        params: { path: { strategy_id: strategyId } },
-      })
-      if (error || !data) throw new ApiError(detail(error, '晋升策略失败'))
-      return data
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-      void queryClient.invalidateQueries({ queryKey: ['strategy-trials'] })
-      void queryClient.invalidateQueries({ queryKey: ['strategy-signal'] })
-      return queryClient.invalidateQueries({ queryKey: ['strategies'] })
-    },
-  })
-}
-
-export function useUnpublishStrategy() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (strategyId: number): Promise<StrategyRecordModel> => {
-      const { data, error } = await api.POST('/api/strategies/{strategy_id}/unpublish', {
-        params: { path: { strategy_id: strategyId } },
-      })
-      if (error || !data) throw new ApiError(detail(error, '撤下策略失败'))
-      return data
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-      void queryClient.invalidateQueries({ queryKey: ['strategy-trials'] })
-      void queryClient.invalidateQueries({ queryKey: ['strategy-signal'] })
-      return queryClient.invalidateQueries({ queryKey: ['strategies'] })
-    },
-  })
-}
 
 function useInvalidateScreens() {
   const queryClient = useQueryClient()
@@ -776,21 +478,4 @@ export function useGenerationSync() {
     }
     lastGeneration.current = data.generation
   }, [data, invalidate])
-}
-
-export function useRefreshData() {
-  const queryClient = useQueryClient()
-  const invalidate = useInvalidateScreens()
-  return useMutation({
-    mutationFn: async () => {
-      const { data, error } = await api.POST('/api/data/refresh')
-      if (error || !data) throw new ApiError(`更新失败，旧数据保持不变。${detail(error, '')}`)
-      return data
-    },
-    onSuccess: () => {
-      clearWarmCache()
-      void queryClient.invalidateQueries({ queryKey: ['status'] })
-      return invalidate()
-    },
-  })
 }

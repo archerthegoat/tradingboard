@@ -1,16 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { StrictMode } from 'react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
 import type {
-  EventCreateRequest,
   EventRecordModel,
   EventsListResponse,
   EventsRadarResponse,
   EventTimelineResponse,
-  EventTrialCreateRequest,
   EventTrialModel,
   EventTrialsListResponse,
   MarketScreen,
@@ -430,8 +427,8 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   )
 
   renderEvents('/events?view=lab')
-  const overview = await screen.findByRole('region', { name: '事件实验室概览' })
-  expect(overview).toHaveTextContent('3 条序列 / 2 个状态')
+  const overview = await screen.findByRole('region', { name: '量化验证概览' })
+  expect(overview).toHaveTextContent('3 序列 / 2 状态')
   expect(overview).toHaveTextContent('Protocol v2：Dev 63日独立轮次 ≥8 · 同向 ≥65% · 超额 ≥1.5pp')
 
   // Left list shows live Overview status pill and PROMO badge on published event
@@ -454,24 +451,36 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(table).toHaveTextContent('63日')
   expect(table).toHaveTextContent('★ 主核对')
 
-  // Switch to CREDIT_SHOCK (FAIL + <5 independent episodes warning + missing promotable trial)
+  // Switch to CREDIT_SHOCK (FAIL + <5 independent episodes warning + read-only publish lock explanation)
   await userEvent.click(within(list).getByRole('button', { name: /CREDIT_SHOCK/ }))
   const failCard = await screen.findByRole('region', { name: '回测记分卡' })
   expect(failCard).toHaveTextContent('FAIL · 未通过硬门槛')
   expect(failCard).toHaveTextContent('<5 聚集风险')
   expect(failCard).toHaveTextContent('仅对应 3 个独立事件轮次')
-  const publishBtn = screen.getByRole('button', { name: '挂到总览' })
-  expect(publishBtn).toBeDisabled()
-  expect(publishBtn.getAttribute('title')).toContain('缺少匹配的 Protocol v2.1 晋升通过')
+  expect(screen.getByText(/挂出已锁定：.*缺少匹配的 Protocol v2\.1 晋升通过/)).toBeInTheDocument()
+  // Pure Read-Only Board: zero mutation buttons!
+  expect(screen.queryByRole('button', { name: '新建事件' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '运行回测' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '探索试验' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^晋升检验/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: '挂到总览' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '撤下' })).toBeNull()
 
   // Switch to COMPOSITE_DRIFT (gate passed, but VIX_HIGH drifted v1 -> v2)
   await userEvent.click(within(list).getByRole('button', { name: /COMPOSITE_DRIFT/ }))
   const driftCard = await screen.findByRole('region', { name: '回测记分卡' })
   expect(driftCard).toHaveTextContent('引用子事件版本已漂移')
   expect(driftCard).toHaveTextContent('引用子事件 VIX_HIGH 已更新至 v2（回测基线为 v1）')
-  const driftPublishBtn = screen.getByRole('button', { name: '挂到总览' })
-  expect(driftPublishBtn).toBeDisabled()
-  expect(driftPublishBtn.getAttribute('title')).toContain('引用事件版本已漂移')
+  expect(screen.getByText(/挂出已锁定：.*引用事件版本已漂移/)).toBeInTheDocument()
+  expect(within(driftCard).queryByRole('button', { name: '重新回测' })).toBeNull()
+
+  // Inspect Read-Only Spec & Raw JSON tab
+  await userEvent.click(screen.getByRole('button', { name: '规则定义' }))
+  const specRegion = await screen.findByRole('region', { name: '事件只读规则规格' })
+  expect(specRegion).toHaveTextContent('COMPOSITE_DRIFT v1')
+  expect(specRegion).toHaveTextContent('只读规格')
+  await userEvent.click(within(specRegion).getByRole('button', { name: /查看原始事件定义 JSON/ }))
+  expect(specRegion).toHaveTextContent('"key": "COMPOSITE_DRIFT"')
 
   // Check Version History tab on VIX_HIGH
   await userEvent.click(within(list).getByRole('button', { name: /VIX_HIGH/ }))
@@ -480,222 +489,8 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(versionRegion).toHaveTextContent('v2')
   expect(versionRegion).toHaveTextContent('v1')
   await userEvent.click(within(versionRegion).getByRole('button', { name: '查看' }))
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/events?key=VIX_HIGH&v=1&tab=scorecard'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=events&key=VIX_HIGH&v=1'))
   expect(screen.getByText(/历史版本（最新 v2）/)).toBeInTheDocument()
-})
-
-test('create form enforces threshold floors and forbidden prompt words, then creates -> backtests (stays locked) -> explore -> promote_check -> publishes -> unpublishes', async () => {
-  let eventsDb: EventRecordModel[] = [publishedEventV2]
-  let trialsDb: EventTrialModel[] = [samplePromotableTrial]
-  const capturedCreateBodies: EventCreateRequest[] = []
-  const capturedTrialBodies: EventTrialCreateRequest[] = []
-
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (request: Request) => {
-      const url = new URL(request.url)
-      if (url.pathname === '/api/events' && request.method === 'GET') {
-        return json({ events_version: 'v2.0', catalog: sampleCatalog, events: eventsDb })
-      }
-      if (url.pathname === '/api/events/trials' && request.method === 'GET') {
-        return json({ ...emptyTrialsPayload, trials: trialsDb })
-      }
-      if (url.pathname === '/api/events/trials' && request.method === 'POST') {
-        const body = (await request.json()) as EventTrialCreateRequest
-        capturedTrialBodies.push(body)
-        const isPromote = body.mode === 'promote_check'
-        const v2Rep = makeV2Report({
-          event_key: 'NEW_MACRO_EVT',
-          name: '新宏观事件',
-          mode: body.mode,
-          verdict: isPromote ? 'promotable' : 'pass_dev',
-          hypothesis_family: body.hypothesis_family,
-          fdr: isPromote ? makeV2Report().fdr : null,
-          oos: isPromote ? makeV2Report().oos : null,
-          fdr_pass: isPromote ? true : null,
-          oos_pass: isPromote ? true : null,
-        })
-        const trial = makeTrial({
-          id: isPromote ? 302 : 301,
-          event_id: body.event_id ?? 99,
-          hypothesis_family: body.hypothesis_family,
-          mode: body.mode ?? 'explore',
-          verdict: isPromote ? 'promotable' : 'pass_dev',
-          report: v2Rep,
-          oos_pass: isPromote ? true : null,
-          fdr_pass: isPromote ? true : null,
-          oos_peek_count: isPromote ? 1 : 0,
-        })
-        trialsDb = [trial, ...trialsDb]
-        const rep = makeReport({ event_key: 'NEW_MACRO_EVT', name: '新宏观事件', protocol_v2: v2Rep })
-        eventsDb = eventsDb.map((ev) =>
-          ev.id === 99
-            ? {
-                ...ev,
-                status: 'backtested',
-                report: rep,
-                protocol_version: 'v2.0',
-                hypothesis_family: body.hypothesis_family,
-                latest_trial: trial,
-                promotable_trial_id: isPromote ? trial.id : ev.promotable_trial_id,
-                promote_eligible: !isPromote,
-                promote_block_reason: isPromote ? '该规格已通过晋升检验' : null,
-                oos_peek_count: isPromote ? 1 : 0,
-                oos_peeks_remaining: isPromote ? 2 : 3,
-              }
-            : ev,
-        )
-        const updated = eventsDb.find((ev) => ev.id === 99)!
-        return json({
-          trial,
-          event: updated,
-          fdr_m_families: 2,
-          fdr_passing_families: 2,
-          current_family_fdr: null,
-        })
-      }
-      if (url.pathname === '/api/events' && request.method === 'POST') {
-        const body = (await request.json()) as EventCreateRequest
-        capturedCreateBodies.push(body)
-        const created: EventRecordModel = {
-          id: 99,
-          key: body.key,
-          version: 1,
-          status: 'draft',
-          category: body.category ?? 'custom',
-          definition: body as unknown as Record<string, unknown>,
-          report: null,
-          updated_at: '2026-11-05T17:00:00+00:00',
-          spec_hash: '999900001111222233334444555566667777888899990000aaaabbbbccccdddd',
-          protocol_version: null,
-          hypothesis_family: null,
-          promotable_trial_id: null,
-          latest_trial: null,
-          oos_peek_count: 0,
-          oos_peeks_remaining: 3,
-          promote_eligible: false,
-          fdr_warning: null,
-        }
-        eventsDb = [created, ...eventsDb]
-        return json(created)
-      }
-      if (url.pathname === '/api/events/99/backtest' && request.method === 'POST') {
-        const rep = makeReport({
-          event_key: 'NEW_MACRO_EVT',
-          name: '新宏观事件',
-          protocol_v2: makeV2Report({
-            mode: 'descriptive',
-            verdict: 'descriptive',
-            placebo: null,
-            fdr: null,
-            oos: null,
-          }),
-        })
-        eventsDb = eventsDb.map((ev) =>
-          ev.id === 99 ? { ...ev, status: 'backtested', report: rep, protocol_version: 'v2.0' } : ev,
-        )
-        const updated = eventsDb.find((ev) => ev.id === 99)!
-        return json({ event: updated, report: rep })
-      }
-      if (url.pathname === '/api/events/99/publish' && request.method === 'POST') {
-        eventsDb = eventsDb.map((ev) => (ev.id === 99 ? { ...ev, status: 'published' } : ev))
-        return json(eventsDb.find((ev) => ev.id === 99)!)
-      }
-      if (url.pathname === '/api/events/99/unpublish' && request.method === 'POST') {
-        eventsDb = eventsDb.map((ev) => (ev.id === 99 ? { ...ev, status: 'unpublished' } : ev))
-        return json(eventsDb.find((ev) => ev.id === 99)!)
-      }
-      if (url.pathname === '/api/screens/market') return json(marketPayload)
-      if (url.pathname === '/api/status') return json(statusPayload)
-      return new Response('{}', { status: 404 })
-    }),
-  )
-
-  renderEvents('/events')
-  await screen.findByRole('region', { name: '事件实验室概览' })
-
-  // Enter create mode
-  await userEvent.click(screen.getByRole('button', { name: '新建事件' }))
-  const form = await screen.findByRole('form', { name: '事件规则表单' })
-
-  await userEvent.type(within(form).getByLabelText('事件 Key'), 'new_macro_evt')
-  await userEvent.type(within(form).getByLabelText('事件名称'), '新宏观事件')
-  await userEvent.type(within(form).getByLabelText('经济原理'), '测试经济传导原理')
-
-  // Test hard-threshold floor lock (samples & min_independent_episodes >= 4)
-  const minSamplesInput = within(form).getByLabelText('最小触发样本')
-  await userEvent.clear(minSamplesInput)
-  await userEvent.type(minSamplesInput, '50')
-  expect(within(form).getByText(/硬门槛底线已锁定/)).toBeInTheDocument()
-  expect(within(form).getByRole('button', { name: '保存草稿 v1' })).toBeDisabled()
-
-  // Restore valid floor
-  await userEvent.clear(minSamplesInput)
-  await userEvent.type(minSamplesInput, '120')
-
-  const minEpisodesInput = within(form).getByLabelText('最少独立轮次')
-  await userEvent.clear(minEpisodesInput)
-  await userEvent.type(minEpisodesInput, '3')
-  expect(within(form).getByText(/硬门槛底线已锁定/)).toBeInTheDocument()
-  expect(within(form).getByRole('button', { name: '保存草稿 v1' })).toBeDisabled()
-  await userEvent.clear(minEpisodesInput)
-  await userEvent.type(minEpisodesInput, '5')
-
-  // Test live forbidden word lint
-  const activeInput = within(form).getByLabelText('触发提示')
-  await userEvent.type(activeInput, '立刻买入抄底')
-  expect(within(form).getByText(/不可包含交易下单指令词「买入」/)).toBeInTheDocument()
-  expect(within(form).getByRole('button', { name: '保存草稿 v1' })).toBeDisabled()
-
-  // Replace with objective prompt text
-  await userEvent.clear(activeInput)
-  await userEvent.type(activeInput, '当前处于波动率高位结构')
-  await userEvent.type(within(form).getByLabelText('未触发提示'), '当前处于常规波动结构')
-
-  const saveBtn = within(form).getByRole('button', { name: '保存草稿 v1' })
-  expect(saveBtn).toBeEnabled()
-  await userEvent.click(saveBtn)
-
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/events?key=NEW_MACRO_EVT&v=1&tab=scorecard'))
-  expect(capturedCreateBodies[0]?.key).toBe('NEW_MACRO_EVT')
-  expect(capturedCreateBodies[0]?.gate?.min_samples).toBe(120)
-  expect(capturedCreateBodies[0]?.gate?.min_independent_episodes).toBe(5)
-
-  // Draft cannot publish yet
-  expect(screen.getByRole('button', { name: '挂到总览' })).toBeDisabled()
-
-  // Descriptive backtest alone MUST NOT unlock publish under Protocol v2
-  await userEvent.click(screen.getByRole('button', { name: '立即运行回测' }))
-  await screen.findByText(/Dev 描述性回测完成/)
-  expect(screen.getByRole('button', { name: '挂到总览' })).toBeDisabled()
-
-  // Set hypothesis family & run Explore trial -> pass_dev (still locked until Promote Check!)
-  const famInput = screen.getByLabelText('假设族')
-  await userEvent.clear(famInput)
-  await userEvent.type(famInput, 'macro_vol_fam')
-  await userEvent.click(screen.getByRole('button', { name: '探索试验' }))
-  await screen.findByText(/探索试验通过 Dev/)
-  expect(capturedTrialBodies[0]).toMatchObject({ event_id: 99, hypothesis_family: 'macro_vol_fam', mode: 'explore' })
-  expect(screen.getByLabelText('假设族')).toBeDisabled()
-  expect(screen.getByRole('button', { name: '挂到总览' })).toBeDisabled()
-
-  // Run Promote Check -> promotable -> unlocks publish!
-  await userEvent.click(screen.getByRole('button', { name: /^晋升检验/ }))
-  await waitFor(() => expect(screen.getByRole('button', { name: '挂到总览' })).toBeEnabled())
-  expect(capturedTrialBodies[1]).toMatchObject({
-    event_id: 99,
-    hypothesis_family: 'macro_vol_fam',
-    mode: 'promote_check',
-  })
-
-  // Publish -> status becomes published -> Unpublish button appears
-  await userEvent.click(screen.getByRole('button', { name: '挂到总览' }))
-  const unpubBtn = await screen.findByRole('button', { name: '撤下' })
-  expect(unpubBtn).toBeInTheDocument()
-
-  // Unpublish -> returns to publishable state
-  await userEvent.click(unpubBtn)
-  await waitFor(() => expect(screen.getByRole('button', { name: '挂到总览' })).toBeInTheDocument())
 })
 
 test('deep link /events?key=CREDIT_SHOCK opens that event directly', async () => {
@@ -717,81 +512,6 @@ test('deep link /events?key=CREDIT_SHOCK opens that event directly', async () =>
   const workspace = await screen.findByRole('region', { name: '事件工作区' })
   expect(within(workspace).getByRole('heading', { level: 2 })).toHaveTextContent('CREDIT_SHOCK')
   expect(workspace).toHaveTextContent('<5 聚集风险')
-})
-
-test('StrictMode regression: deleting an earlier condition shifts condition_subset index once, duplicate create key is blocked, and negative decimal threshold + 422 form error work cleanly', async () => {
-  const capturedBodies: EventCreateRequest[] = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (request: Request) => {
-      const url = new URL(request.url)
-      if (url.pathname === '/api/events' && request.method === 'GET') {
-        return json({ events_version: 'v2.0', catalog: sampleCatalog, events: [publishedEventV2] })
-      }
-      if (url.pathname === '/api/events/trials' && request.method === 'GET') {
-        return json(emptyTrialsPayload)
-      }
-      if (url.pathname === '/api/events' && request.method === 'POST') {
-        capturedBodies.push((await request.json()) as EventCreateRequest)
-        return json({ detail: '检测到事件循环引用（模拟 422）' }, 422)
-      }
-      if (url.pathname === '/api/screens/market') return json(marketPayload)
-      if (url.pathname === '/api/status') return json(statusPayload)
-      return new Response('{}', { status: 404 })
-    }),
-  )
-
-  render(
-    <StrictMode>
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter initialEntries={['/events']}>
-          <LocationProbe />
-          <App />
-        </MemoryRouter>
-      </QueryClientProvider>
-    </StrictMode>,
-  )
-
-  await screen.findByRole('region', { name: '事件实验室概览' })
-  await userEvent.click(screen.getByRole('button', { name: '新建事件' }))
-  const form = await screen.findByRole('form', { name: '事件规则表单' })
-
-  // Duplicate existing key in create mode must warn and disable submit
-  const keyInput = within(form).getByLabelText('事件 Key')
-  await userEvent.type(keyInput, 'VIX_HIGH')
-  expect(within(form).getByText(/事件 Key「VIX_HIGH」已存在/)).toBeInTheDocument()
-  expect(within(form).getByRole('button', { name: '保存草稿 v1' })).toBeDisabled()
-
-  // Switch to a brand new key and fill required fields
-  await userEvent.clear(keyInput)
-  await userEvent.type(keyInput, 'SUBSET_STRICT_EVT')
-  await userEvent.type(within(form).getByLabelText('事件名称'), '条件子集严格模式回归')
-  await userEvent.type(within(form).getByLabelText('经济原理'), '验证删除前置条件后对照基准索引不双移')
-  await userEvent.type(within(form).getByLabelText('触发提示'), '条件子集规则处于触发区间')
-  await userEvent.type(within(form).getByLabelText('未触发提示'), '条件子集规则未触发')
-
-  // Add 2 more conditions (total 3: #0, #1, #2) and configure #2 as drawdown_from_high with negative decimal -10.5
-  await userEvent.click(within(form).getByRole('button', { name: '添加条件' }))
-  await userEvent.click(within(form).getByRole('button', { name: '添加条件' }))
-  await userEvent.selectOptions(within(form).getByLabelText('条件 2 类型'), 'drawdown_from_high')
-  const th2 = within(form).getByLabelText('条件 2 阈值')
-  await userEvent.clear(th2)
-  await userEvent.type(th2, '-10.5')
-  expect(th2).toHaveValue('-10.5')
-
-  // Select condition_subset bound to condition #2, then delete #0 under StrictMode -> must shift 2 -> 1 (NOT 0!)
-  await userEvent.selectOptions(within(form).getByLabelText('对照组模式'), 'condition_subset')
-  await userEvent.selectOptions(within(form).getByLabelText('基准条件索引'), '2')
-  expect(within(form).getByLabelText('基准条件索引')).toHaveValue('2')
-
-  await userEvent.click(within(form).getByRole('button', { name: '删除条件 0' }))
-  expect(within(form).getByLabelText('基准条件索引')).toHaveValue('1')
-
-  // Submit -> verify payload has control_condition_index === 1 and threshold === -10.5, and form displays 422 inline
-  await userEvent.click(within(form).getByRole('button', { name: '保存草稿 v1' }))
-  expect(await within(form).findByText('检测到事件循环引用（模拟 422）')).toBeInTheDocument()
-  expect(capturedBodies[0]?.control_condition_index).toBe(1)
-  expect(capturedBodies[0]?.conditions[1]?.threshold).toBe(-10.5)
 })
 
 test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tampered chain alert, and legacy v1.1 notice', async () => {
@@ -840,19 +560,19 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
   const scorecard = await screen.findByRole('region', { name: '回测记分卡' })
   expect(scorecard).toHaveTextContent('该记录基于历史 v1.1 口径生成')
 
-  // Even an otherwise-promotable event MUST lock publish when chain_valid is false
+  // Even an otherwise-promotable event MUST show hash-chain lock warning when chain_valid is false (and render zero publish buttons)
   const list = screen.getByRole('complementary', { name: '事件列表' })
   await userEvent.click(within(list).getByRole('button', { name: /PROMO_LOCKED_BY_CHAIN/ }))
-  const lockedPub = await screen.findByRole('button', { name: '挂到总览' })
-  expect(lockedPub).toBeDisabled()
-  expect(lockedPub.getAttribute('title')).toContain('试验账本哈希链异常')
+  expect(await screen.findByText(/挂出已锁定：.*试验账本哈希链异常/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '挂到总览' })).toBeNull()
 
-  // Switch to Trial Ledger tab
-  await userEvent.click(screen.getByRole('button', { name: /试验账本 \(1\)/ }))
-  const ledger = await screen.findByRole('region', { name: '试验账本' })
+  // Switch to Unified Immutable Ledger tab
+  await userEvent.click(screen.getByRole('button', { name: /不可篡改账本 \(1\)/ }))
+  const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
+  expect(ledgerRoot).toHaveTextContent('哈希链异常')
+  expect(ledgerRoot).toHaveTextContent('trial #101 row_hash 校验失败')
+  const ledger = within(ledgerRoot).getByRole('region', { name: '试验账本' })
   expect(ledger).toHaveTextContent('只增不改试验账本（event_trials）')
-  expect(ledger).toHaveTextContent('哈希链异常')
-  expect(ledger).toHaveTextContent('trial #101 row_hash 校验失败')
   expect(ledger).toHaveTextContent('vol_mean_reversion')
   expect(ledger).toHaveTextContent('promotable')
 })
@@ -1099,7 +819,7 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
 
   renderEvents('/events')
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
-  expect(radar).toHaveTextContent('SMH_PE_COMPRESS')
+  await waitFor(() => expect(radar).toHaveTextContent('SMH_PE_COMPRESS'))
   expect(radar).toHaveTextContent('SMH')
   expect(radar).toHaveTextContent('今日已触发')
 
@@ -1121,7 +841,7 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
   await waitFor(() => expect(draftTl).toHaveTextContent('封存 OOS（≥ 2022-12-01）已严格截断'))
 })
 
-test('Agent Discovery Inbox groups orthogonal families, exposes rejection reasons, and supports 1-click human publish & Create Drawer target_symbol', async () => {
+test('Agent Discovery Inbox groups orthogonal families, exposes rejection reasons, and remains strictly read-only with jump-to-timeline', async () => {
   const agentCandidateHash = 'aaaa111122223333444455556666777788889999000011112222333344445555'
   const agentCandidateEvent: EventRecordModel = {
     ...publishedEventV2,
@@ -1178,10 +898,6 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
     }),
   })
 
-  let eventsDb: EventRecordModel[] = [agentCandidateEvent]
-  let publishCalledId: number | null = null
-  const capturedCreateBodies: EventCreateRequest[] = []
-
   vi.stubGlobal(
     'fetch',
     vi.fn(async (request: Request) => {
@@ -1191,32 +907,8 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
           events_version: 'v2.0',
           catalog: sampleCatalog,
           allowed_targets: ['SPX', 'SMH', 'XLK'],
-          events: eventsDb,
+          events: [agentCandidateEvent],
         })
-      }
-      if (url.pathname === '/api/events' && request.method === 'POST') {
-        const body = (await request.json()) as EventCreateRequest
-        capturedCreateBodies.push(body)
-        const created: EventRecordModel = {
-          id: 88,
-          key: body.key,
-          version: 1,
-          status: 'draft',
-          category: body.category ?? 'custom',
-          definition: body as unknown as Record<string, unknown>,
-          report: null,
-          updated_at: '2026-11-05T17:30:00+00:00',
-          oos_peek_count: 0,
-          oos_peeks_remaining: 3,
-          promote_eligible: false,
-        }
-        eventsDb = [created, ...eventsDb]
-        return json(created)
-      }
-      if (url.pathname === '/api/events/55/publish' && request.method === 'POST') {
-        publishCalledId = 55
-        eventsDb = eventsDb.map((e) => (e.id === 55 ? { ...e, status: 'published' } : e))
-        return json(eventsDb[0]!)
       }
       if (url.pathname === '/api/events/trials') {
         return json({
@@ -1251,37 +943,21 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
 
   renderEvents('/events?view=inbox')
   const inbox = await screen.findByRole('region', { name: 'Agent 挖掘收件箱' })
-  expect(inbox).toHaveTextContent('semi_pe_cycle')
+  await waitFor(() => expect(inbox).toHaveTextContent('semi_pe_cycle'))
   expect(inbox).toHaveTextContent('noisy_credit_guess')
   expect(inbox).toHaveTextContent('Dev 独立触发轮次仅 4 轮，低于底线 8 轮')
   expect(inbox).toHaveTextContent('private-miner-v3')
   expect(inbox).toHaveTextContent('标的 SMH')
+  expect(inbox).toHaveTextContent('PROMOTABLE · 待 CLI 挂出')
+  expect(within(inbox).queryByRole('button', { name: '批准挂出' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '新建事件' })).toBeNull()
 
-  // 1-click human approval publishes the promotable Agent candidate
-  await userEvent.click(within(inbox).getByRole('button', { name: '批准挂出' }))
-  await waitFor(() => expect(publishCalledId).toBe(55))
-  await waitFor(() => expect(inbox).toHaveTextContent('已挂出生效'))
-
-  // Open secondary Create Slide-Over Drawer, pick target_symbol SMH, close via Escape, then reopen and submit
-  await userEvent.click(screen.getByRole('button', { name: '新建事件' }))
-  const drawer = await screen.findByRole('complementary', { name: '新建事件规则抽屉' })
-  expect(within(drawer).getByLabelText('目标标的')).toHaveValue('SPX')
-  await userEvent.keyboard('{Escape}')
-  await waitFor(() => expect(screen.queryByRole('complementary', { name: '新建事件规则抽屉' })).not.toBeInTheDocument())
-
-  await userEvent.click(screen.getByRole('button', { name: '新建事件' }))
-  const form = await screen.findByRole('form', { name: '事件规则表单' })
-  await userEvent.type(within(form).getByLabelText('事件 Key'), 'SMH_MANUAL_TEST')
-  await userEvent.type(within(form).getByLabelText('事件名称'), '半导体手动测试')
-  await userEvent.selectOptions(within(form).getByLabelText('目标标的'), 'SMH')
-  await userEvent.type(within(form).getByLabelText('经济原理'), '验证目标标的字段提交')
-  await userEvent.type(within(form).getByLabelText('触发提示'), '半导体规则成立')
-  await userEvent.type(within(form).getByLabelText('未触发提示'), '半导体规则未成立')
-  await userEvent.click(within(form).getByRole('button', { name: '保存草稿 v1' }))
-  await waitFor(() => expect(capturedCreateBodies[0]?.target_symbol).toBe('SMH'))
+  // Read-only jump to scorecard/timeline works cleanly
+  await userEvent.click(within(inbox).getByRole('button', { name: '查看标点图' }))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=events&key=SMH_DEEP_VALUE&v=1'))
 })
 
-test('spec-only trials workspace auto-lands on Inbox and allows switching to Radar via view=radar', async () => {
+test('spec-only trials workspace renders cleanly on /quant?tab=ledger and navigates smoothly to /radar', async () => {
   const specOnlyTrial = makeTrial({
     id: 601,
     event_id: null,
@@ -1313,20 +989,69 @@ test('spec-only trials workspace auto-lands on Inbox and allows switching to Rad
           trials: [specOnlyTrial],
         })
       }
+      if (url.pathname === '/api/events/radar') {
+        return json({
+          events_version: 'v2.1',
+          as_of: '2026-11-05',
+          recent_window_days: 30,
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          published_active: [],
+          published_all: [],
+          waiting_oos_pool: [],
+          watch_pool: [],
+          confluence: {
+            as_of: '2026-11-05',
+            window_days: 5,
+            benchmark_symbol: 'SPX',
+            oos_start: '2022-12-01',
+            conflicting: false,
+            live_risk_warning: { direction: 'worse', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            live_opportunity: { direction: 'better', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            history_risk_warning: { direction: 'worse', dev: [], oos: [] },
+            history_opportunity: { direction: 'better', dev: [], oos: [] },
+          },
+        } satisfies EventsRadarResponse)
+      }
+      if (url.pathname === '/api/strategies') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 0,
+          fdr_passing_families: 0,
+          items: [],
+        })
+      }
+      if (url.pathname === '/api/strategies/trials') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 0,
+          fdr_passing_families: 0,
+          families: [],
+          trials: [],
+        })
+      }
       if (url.pathname === '/api/screens/market') return json({ ...marketPayload, event_prompts: [] })
       if (url.pathname === '/api/status') return json(statusPayload)
       return new Response('{}', { status: 404 })
     }),
   )
 
-  renderEvents('/events')
+  renderEvents('/quant?tab=ledger')
   const inbox = await screen.findByRole('region', { name: 'Agent 挖掘收件箱' })
-  expect(inbox).toHaveTextContent('spec-only-miner')
+  await waitFor(() => expect(inbox).toHaveTextContent('spec-only-miner'))
 
-  // Clicking Radar toggle MUST explicitly switch to Radar even when groups.length === 0 && trials > 0
-  await userEvent.click(screen.getByRole('button', { name: /实战雷达 \(0\)/ }))
+  // Switching to Radar workbench via top nav shows clean empty radar
+  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '实战雷达' }))
   await screen.findByRole('region', { name: '生效事件雷达' })
-  expect(screen.getByTestId('location')).toHaveTextContent('/events?view=radar')
+  expect(screen.getByTestId('location')).toHaveTextContent('/radar')
 })
 
 
@@ -1542,13 +1267,13 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
 
   // Dual-Layer Active Radar + Orthogonal Confluence + Greyed Watch Pool
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
-  expect(radar).toHaveTextContent('2026-11-03')
+  await waitFor(() => expect(radar).toHaveTextContent('2026-11-03'))
   expect(radar).toHaveTextContent('机会窗口支柱 2 · 共振激活')
   expect(radar).toHaveTextContent('研究观察池（未挂出 · 共 1 项）')
   expect(radar).toHaveTextContent('2026-10-29')
 
-  // Switch to Research Lab sub-page to inspect Event Definition Card, DSR/CI/WFE/Cycle & 6-Category Filter
-  await userEvent.click(screen.getByRole('button', { name: /研究实验室 \(2\)/ }))
+  // Switch to Quant Lab workbench to inspect Event Definition Card, DSR/CI/WFE/Cycle & 6-Category Filter
+  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化验证' }))
 
   // Prominent Event Definition Card visible immediately on Scorecard tab
   const defCard = await screen.findByRole('region', { name: '事件规则定义摘要' })
@@ -1576,7 +1301,7 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
   expect(list).not.toHaveTextContent('VIX_HIGH')
 })
 
-test('v3.2 Slice A1: 3-tab IA separates Clean Radar (waiting_oos_pool), Promotion Review Dossier (5-horizon Dev vs frozen OOS snapshot + v2.0 archive), and 2-step human promote confirmation', async () => {
+test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promotion Review Dossier (5-horizon Dev vs frozen OOS snapshot + v2.0 archive), and read-only gate status', async () => {
   const waitingSnapshot = {
     trial_id: 31,
     verdict: 'insufficient_oos' as const,
@@ -1686,7 +1411,6 @@ test('v3.2 Slice A1: 3-tab IA separates Clean Radar (waiting_oos_pool), Promotio
     promote_block_reason: '必须先通过 v2.1 探索试验（explore → pass_dev）后才允许执行晋升检验',
   }
 
-  const capturedTrials: EventTrialCreateRequest[] = []
   const fiveHorizonDev = [5, 21, 63, 126, 252].map((h) => ({
     horizon_days: h,
     n_episodes: 9,
@@ -1823,28 +1547,17 @@ test('v3.2 Slice A1: 3-tab IA separates Clean Radar (waiting_oos_pool), Promotio
         } satisfies EventTimelineResponse)
       }
       if (url.pathname === '/api/events/trials' && request.method === 'GET') return json(emptyTrialsPayload)
-      if (url.pathname === '/api/events/trials' && request.method === 'POST') {
-        const body = (await request.json()) as EventTrialCreateRequest
-        capturedTrials.push(body)
-        return json({
-          trial: makeTrial({ id: 901, event_id: body.event_id ?? 17, hypothesis_family: body.hypothesis_family, mode: 'promote_check', verdict: 'promotable' }),
-          event: { ...readyCandidate, promotable_trial_id: 901, promote_eligible: false },
-          fdr_m_families: 2,
-          fdr_passing_families: 2,
-          current_family_fdr: null,
-        })
-      }
       if (url.pathname === '/api/screens/market') return json({ ...marketPayload, event_prompts: [] })
       if (url.pathname === '/api/status') return json(statusPayload)
       return new Response('{}', { status: 404 })
     }),
   )
 
-  // 1. Landing on /events shows ONLY clean Active Radar (no Research Lab sidebar!)
+  // 1. Landing on /events redirects to clean Active Radar (/radar, no Research Lab sidebar!)
   renderEvents('/events')
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
   expect(screen.queryByRole('complementary', { name: '事件列表' })).not.toBeInTheDocument()
-  expect(radar).toHaveTextContent('当前暂无已通过完整验证并挂出可用的事件（0 项）')
+  await waitFor(() => expect(radar).toHaveTextContent('当前暂无已通过完整验证并挂出可用的事件（0 项）'))
   expect(radar).toHaveTextContent('Dev+FDR 已通过 · 待 OOS 样本（1 项）')
   expect(radar).toHaveTextContent('VOL_VIX_PANIC_DD63')
   expect(radar).toHaveTextContent('2025-04-04 (+24.68 pp)')
@@ -1861,7 +1574,8 @@ test('v3.2 Slice A1: 3-tab IA separates Clean Radar (waiting_oos_pool), Promotio
   expect(dossier).toHaveTextContent('冻结账本快照 · Trial #31')
   expect(dossier).toHaveTextContent('2025-04-04')
   expect(dossier).toHaveTextContent('2027-06-08')
-  expect(within(dossier).getByRole('button', { name: '执行晋升检验' })).toBeDisabled()
+  expect(within(dossier).queryByRole('button', { name: '执行晋升检验' })).toBeNull()
+  expect(within(dossier).queryByRole('button', { name: '批准挂到实战雷达' })).toBeNull()
   expect(dossier).toHaveTextContent('晋升检验已门控锁定：该规格上次 OOS 样本不足')
 
   // 3. Switch in queue to LEGACY_V20_FAIL -> displays v2.0 archive badge & legacy failure reason
@@ -1869,30 +1583,21 @@ test('v3.2 Slice A1: 3-tab IA separates Clean Radar (waiting_oos_pool), Promotio
   await userEvent.click(within(queue).getByRole('button', { name: /LEGACY_V20_FAIL/ }))
   await waitFor(() => expect(dossier).toHaveTextContent('v2.0 历史归档 · 需在 v2.1 重验'))
   expect(dossier).toHaveTextContent('Dev 同向独立事件仅 10/19 轮')
-  expect(within(dossier).getByRole('button', { name: '执行晋升检验' })).toBeDisabled()
 
-  // 4. Switch to READY_FOR_PROMOTE -> requires 2-step confirmation before firing promote_check
+  // 4. Switch to READY_FOR_PROMOTE -> shows read-only Dev eligible badge (zero mutation buttons!)
   await userEvent.click(within(queue).getByRole('button', { name: /READY_FOR_PROMOTE/ }))
-  const promoteBtn = await waitFor(() => {
-    const b = within(dossier).getByRole('button', { name: '执行晋升检验' })
-    expect(b).toBeEnabled()
-    return b
-  })
-  await userEvent.click(promoteBtn)
-  expect(capturedTrials).toHaveLength(0) // NOT fired until human clicks confirmation!
-  const confirmDialog = await screen.findByRole('alertdialog', { name: '确认消耗 OOS 额度' })
-  await userEvent.click(within(confirmDialog).getByRole('button', { name: '确认发起晋升检验' }))
-  await waitFor(() => expect(capturedTrials).toHaveLength(1))
-  expect(capturedTrials[0]).toMatchObject({ event_id: 17, hypothesis_family: 'ready_fam', mode: 'promote_check' })
+  await waitFor(() => expect(dossier).toHaveTextContent('Dev 达标 · 可由 CLI 发起晋升检验'))
+  expect(within(dossier).queryByRole('button', { name: '执行晋升检验' })).toBeNull()
 
-  // 5. Open Research Lab on VOL_VIX_PANIC_DD63 -> verify 5-horizon episode column & locked promote button
+  // 5. Open Research Lab on VOL_VIX_PANIC_DD63 -> verify 5-horizon episode column & read-only lock banner
   await userEvent.click(within(queue).getByRole('button', { name: /VOL_VIX_PANIC_DD63/ }))
   await userEvent.click(within(dossier).getByRole('button', { name: /在研究实验室打开完整图谱/ }))
   const tl = await screen.findByRole('region', { name: '目标标的历史触发时间轴' })
   expect(tl).toHaveTextContent('5日收益 · 回撤')
   expect(tl).toHaveTextContent('+2.5%')
   expect(tl).toHaveTextContent('已冻结账本 OOS 快照（Trial #31 · insufficient_oos）')
-  expect(screen.getByRole('button', { name: /^晋升检验/ })).toBeDisabled()
+  expect(screen.getByText(/晋升检验已锁定：该规格上次 OOS 样本不足/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^晋升检验/ })).toBeNull()
 })
 
 test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse fail_dev/fail_fdr rows with 1-click toggle and preserve immutable ledger totals', async () => {
@@ -2078,10 +1783,6 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
   const labToggle = within(list).getByRole('button', { name: /已折叠 2 条 fail_dev\/fail_fdr 归档/ })
   expect(labToggle).toHaveAttribute('aria-pressed', 'false')
 
-  // Top Promotion Review tab badge counts ONLY active ready/waiting_oos items (= 1 for SYNTH_WAIT_UNLOCKED; excludes archived SYNTH_FAIL_FDR and avoids double-counting)
-  const reviewTabBtn = screen.getByRole('button', { name: /晋升审核/ })
-  expect(reviewTabBtn).toHaveTextContent('晋升审核 · 1')
-
   // 2. Typing in search box reveals matching failed archive event and hides the redundant toggle button
   const searchInput = within(list).getByRole('textbox', { name: '筛选事件' })
   await userEvent.type(searchInput, 'SYNTH_FAIL_DEV')
@@ -2097,10 +1798,11 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
   await userEvent.click(within(list).getByRole('button', { name: /已展开 fail_dev\/fail_fdr 归档 \(2\)/ }))
   expect(list).not.toHaveTextContent('SYNTH_FAIL_DEV')
 
-  // 4. Trial Ledger tab keeps immutable total count (4) and M=4 while collapsing 2 failed rows by default
-  await userEvent.click(screen.getByRole('button', { name: /试验账本 \(4\)/ }))
-  const ledger = await screen.findByRole('region', { name: '试验账本' })
-  expect(ledger).toHaveTextContent('假设族 M=4')
+  // 4. Unified Ledger tab keeps immutable total count (4) and M=4 while collapsing 2 failed rows by default
+  await userEvent.click(screen.getByRole('button', { name: /不可篡改账本 \(4\)/ }))
+  const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
+  expect(ledgerRoot).toHaveTextContent('M=4 族')
+  const ledger = within(ledgerRoot).getByRole('region', { name: '试验账本' })
   expect(ledger).toHaveTextContent('共 4 条')
   expect(ledger).toHaveTextContent('vol_mean_reversion')
   expect(ledger).not.toHaveTextContent('fam_fail_dev')
@@ -2109,8 +1811,10 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
   expect(ledger).toHaveTextContent('fam_fail_dev')
   expect(ledger).toHaveTextContent('fam_fail_fdr')
 
-  // 5. Promotion Review: 182d-unlocked waiting_oos routes to ready (可发起晋升检验), archive collapses fail_dev/fail_fdr while keeping Z_LEGACY_V20 visible, and expanded fail_fdr shows FAIL_FDR (NOT 可晋升检验)
-  await userEvent.click(reviewTabBtn)
+  // 5. Promotion Review under Event Verification: 182d-unlocked waiting_oos routes to ready (可发起晋升检验), archive collapses fail_dev/fail_fdr while keeping Z_LEGACY_V20 visible, and expanded fail_fdr shows FAIL_FDR (NOT 可晋升检验)
+  const quantTabs = screen.getByRole('group', { name: '量化验证子视图' })
+  await userEvent.click(within(quantTabs).getByRole('button', { name: /事件验证/ }))
+  await userEvent.click(screen.getByRole('button', { name: '晋升审核档案' }))
   const reviewQueue = await screen.findByRole('complementary', { name: '晋升审核队列' })
   expect(reviewQueue).toHaveTextContent('可发起晋升检验')
   expect(reviewQueue).toHaveTextContent('SYNTH_WAIT_UNLOCKED')

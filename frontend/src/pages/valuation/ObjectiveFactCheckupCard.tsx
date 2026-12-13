@@ -1,10 +1,10 @@
 import { AlertTriangle, CheckCircle2, HelpCircle } from 'lucide-react'
-import type { BusinessModel, ValuationFactsRow } from '@/api/queries'
+import type { ValuationFactsRow } from '@/api/queries'
 import { price } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import {
   type ForensicStatus,
-  MODELS,
+  MODEL_BADGE,
   evaluateForensicChecks,
   fmtBillions,
   fmtMult,
@@ -30,10 +30,8 @@ const STATUS_STYLE: Record<ForensicStatus, { badge: string; border: string }> = 
 
 export function ObjectiveFactCheckupCard({
   row,
-  onSwitchModel,
 }: {
   row: ValuationFactsRow
-  onSwitchModel: (m: BusinessModel) => void
 }) {
   const checks = evaluateForensicChecks(row)
   const prim = primaryMultiple(row)
@@ -90,24 +88,14 @@ export function ObjectiveFactCheckupCard({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="切换体检估值视角">
-          {MODELS.map((m) => (
-            <button
-              key={m.key}
-              type="button"
-              aria-pressed={row.active_model === m.key}
-              onClick={() => onSwitchModel(m.key)}
-              className={cn(
-                'rounded border px-2 py-0.5 text-[11px] transition-colors',
-                row.active_model === m.key
-                  ? 'border-foreground bg-foreground text-background'
-                  : 'border-neutral-200 bg-background text-neutral-700 hover:bg-neutral-100',
-              )}
-            >
-              {m.short}
-            </button>
-          ))}
-        </div>
+        <span
+          className={cn(
+            'rounded border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap',
+            MODEL_BADGE[row.active_model],
+          )}
+        >
+          自动视角 · {row.model_label}
+        </span>
       </div>
 
       {/* 3 Objective Forensic Red-Flag Checks (Pass / Warn / N/A) */}
@@ -275,7 +263,7 @@ export function ObjectiveFactCheckupCard({
           </div>
         ) : (
           <p className="mt-1.5 text-[11px] text-muted-foreground">
-            暂无季度 SEC EDGAR 明细（可点击上方「补拉数据」刷新）
+            暂无季度 SEC EDGAR 明细（待后台或 Agent 执行 tb data refresh 同步）
           </p>
         )}
       </div>
