@@ -1637,7 +1637,9 @@ def test_us3m_daily_bars_loader_parity_truncation_and_precedence(tmp_path: Path)
        and Stage A/B returns/reports;
     2) `as_of` and `max_bar_date_exclusive` strictly truncate future `daily_bars` `US3M` rows;
     3) When both `daily_bars` and `series_points` carry `US3M`, `daily_bars` takes precedence,
-       and removing `daily_bars` falls back cleanly to `series_points`.
+       and removing `daily_bars` falls back cleanly to `series_points`;
+    4) Partial `daily_bars` + full `series_points` merges by date so uncovered earlier dates come
+       from `series_points` while overlapping dates are overridden by `daily_bars`.
     """
     stamp = "2025-12-31T00:00:00+00:00"
     db_series = tmp_path / "us3m_series_only.sqlite"
@@ -1883,5 +1885,54 @@ def test_us3m_daily_bars_loader_parity_truncation_and_precedence(tmp_path: Path)
         trial_fb = res_tr_fb.json()["trial"]
         assert trial_fb["data_fingerprint"] != trial_bars["data_fingerprint"]
         assert trial_fb["report"]["dev_benchmark"] != trial_bars["report"]["dev_benchmark"]
+
+        # (4) Partial `daily_bars` (short recent tail at 4.25%) + full `series_points` (9.5%),
+        # matching `control_tb.py` synthetic seed: earlier dates stay filled by `series_points`,
+        # overlapping dates are overridden by `daily_bars`, and full-history signal completes.
+        tail_dates = dates[-250:]
+        tail_start = tail_dates[0]
+        conn_partial = connect(db_both)
+        try:
+            store.upsert_bars(
+                conn_partial,
+                "US3M",
+                [Bar(d, 4.25, 4.25, 4.25, 4.25, None) for d in tail_dates],
+                "synthetic",
+                stamp,
+            )
+            conn_partial.commit()
+
+            bundle_partial, _, _ = strat_screen.load_strategy_market_bundle(
+                conn_partial,
+                parsed_spec,
+                as_of=last_day,
+            )
+            assert [d for d, _ in bundle_partial.us3m_fixings] == dates
+            merged_map = dict(bundle_partial.us3m_fixings)
+            assert all(merged_map[d] == 9.5 for d in dates if d < tail_start)
+            assert all(merged_map[d] == 4.25 for d in tail_dates)
+
+            partial_cut = tail_dates[10]
+            bundle_partial_cut, _, _ = strat_screen.load_strategy_market_bundle(
+                conn_partial,
+                parsed_spec,
+                as_of=partial_cut,
+            )
+            assert bundle_partial_cut.us3m_fixings[-1] == (partial_cut, 4.25)
+            assert all(d <= partial_cut for d, _ in bundle_partial_cut.us3m_fixings)
+            assert all(v == 9.5 for d, v in bundle_partial_cut.us3m_fixings if d < tail_start)
+            assert all(v == 4.25 for d, v in bundle_partial_cut.us3m_fixings if d >= tail_start)
+        finally:
+            conn_partial.close()
+
+        sig_partial_res = client_both.get(
+            f"/api/strategies/{sid_both}/signal",
+            params={"as_of": last_day},
+        )
+        assert sig_partial_res.status_code == 200, sig_partial_res.text
+        sig_partial = sig_partial_res.json()
+        _validate_target_exposure_schema(sig_partial)
+        assert sig_partial["complete"] is True
+        assert sig_partial["missing_reasons"] == []
     finally:
         app.dependency_overrides.clear()
