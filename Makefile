@@ -39,15 +39,18 @@ check:
 verify-smoke:
 	./scripts/verify-smoke.sh
 
-# Mechanically land a verified branch into main per main:tier-map.yaml (`make land BRANCH=... STAGE=...`).
+# Mechanically land a verified branch into main per main:tier-map.yaml (`make land BRANCH=... [APPROVE=...] [AUDIT=...] [STAGE=stage1] [DRY_RUN=0|1]`).
+DRY_RUN ?= 1
+STAGE ?= stage1
 land:
-	uv run --project backend python scripts/land.py \
+	@test -n "$(BRANCH)" || (echo "Usage: make land BRANCH=<branch> [APPROVE=<patch-id8>] [AUDIT=<path>] [AUTHOR_TIER=T1|T2|T3] [STAGE=stage1] [DRY_RUN=0|1]" >&2; exit 2)
+	python3 -IB scripts/land.py \
 		--branch "$(BRANCH)" \
-		$(if $(APPROVE),--approve-patch-id "$(APPROVE)",) \
+		--stage "$(STAGE)" \
+		$(if $(APPROVE),--approve "$(APPROVE)",) \
 		$(if $(AUDIT),--audit "$(AUDIT)",) \
 		$(if $(AUTHOR_TIER),--author-tier "$(AUTHOR_TIER)",) \
-		$(if $(STAGE),--stage "$(STAGE)",) \
-		$(if $(DRY_RUN),--dry-run,)
+		$(if $(filter 0 false FALSE no NO,$(DRY_RUN)),,--dry-run)
 
 # One-time read-only import of the old project's daily bars.
 import-legacy: backup
