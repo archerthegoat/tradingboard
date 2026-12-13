@@ -575,7 +575,7 @@ function renderApp(initialPath: string) {
   )
 }
 
-test('keeps 3 top-level workbenches, lazy-loads strategies only on ?view=strategies, and renders spec card, scorecard, waterfall & 6-window crisis anatomy', async () => {
+test('keeps 4 top-level read-only workbenches, lazy-loads strategies only on /quant?tab=strategies, and renders spec card, scorecard, waterfall & 6-window crisis anatomy', async () => {
   const user = userEvent.setup()
   const strategyRequests: string[] = []
   const listRes: StrategyListResponse = {
@@ -644,17 +644,17 @@ test('keeps 3 top-level workbenches, lazy-loads strategies only on ?view=strateg
     }),
   )
 
-  renderApp('/events')
-  const viewSwitch = await screen.findByRole('group', { name: '事件研究视图切换' })
+  renderApp('/quant?tab=events')
+  const viewSwitch = await screen.findByRole('group', { name: '量化验证子视图' })
 
-  // Verify top bar keeps strictly 3 core workbenches (市场 / 估值台 / 事件研究)
+  // Verify top bar keeps strictly 4 read-only workbenches (市场 / 估值事实 / 实战雷达 / 量化验证)
   const nav = screen.getByRole('navigation')
-  expect(within(nav).getAllByRole('link')).toHaveLength(3)
+  expect(within(nav).getAllByRole('link')).toHaveLength(4)
   expect(strategyRequests).toHaveLength(0)
 
-  // Switch to the 4th sub-tab: 策略验证
+  // Switch to the Strategies tab: 策略验证
   await user.click(within(viewSwitch).getByRole('button', { name: '策略验证' }))
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/events?view=strategies'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies'))
 
   // Strategy Spec Definition Card with Merkle-locked upstream event_ref
   const specCard = await screen.findByRole('region', { name: '策略规格定义卡' })
@@ -1099,4 +1099,203 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
   renderApp('/events?view=strategies&stab=trials')
   const errAlert = await screen.findByRole('alert', { name: '策略试验账本加载失败' })
   expect(errAlert).toHaveTextContent('账本数据库繁忙')
+})
+
+test('v4 unified /radar displays Promoted Active Strategies live target_exposure/1 monitor with fail-closed alert and deep-link to /quant?tab=strategies', async () => {
+  const user = userEvent.setup()
+  const promotedHealthy = makeStrategy1({
+    id: 1,
+    key: 'spx_trend_vol_guard',
+    version: 1,
+    status: 'promoted',
+    promotable_trial_id: 302,
+  })
+  const promotedFailClosed = makeStrategy1({
+    id: 2,
+    key: 'qqq_dip_sleeve',
+    version: 2,
+    status: 'promoted',
+    promotable_trial_id: 305,
+    definition: {
+      ...makeStrategy1().definition,
+      key: 'qqq_dip_sleeve',
+      name: 'QQQ 抄底投放策略',
+    },
+  })
+  const unpromotedDraft = makeStrategy2Blocked()
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') return json(eventsPayload)
+      if (url.pathname === '/api/events/trials') return json(eventTrialsPayload)
+      if (url.pathname === '/api/events/radar') {
+        return json({
+          events_version: 'v2.1',
+          as_of: '2026-11-05',
+          recent_window_days: 30,
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          published_active: [],
+          published_all: [],
+          waiting_oos_pool: [],
+          watch_pool: [],
+          confluence: {
+            as_of: '2026-11-05',
+            window_days: 5,
+            benchmark_symbol: 'SPX',
+            oos_start: '2022-12-01',
+            conflicting: false,
+            live_risk_warning: { direction: 'worse', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            live_opportunity: { direction: 'better', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            history_risk_warning: { direction: 'worse', dev: [], oos: [] },
+            history_opportunity: { direction: 'better', dev: [], oos: [] },
+          },
+        })
+      }
+      if (url.pathname === '/api/strategies') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 2,
+          fdr_passing_families: 2,
+          items: [promotedHealthy, promotedFailClosed, unpromotedDraft],
+        })
+      }
+      if (url.pathname === '/api/strategies/trials') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 2,
+          fdr_passing_families: 2,
+          families: [],
+          trials: [makeStrategyTrial()],
+        })
+      }
+      if (url.pathname === '/api/strategies/1/signal') return json(completeSignalPayload)
+      if (url.pathname === '/api/strategies/2/signal') {
+        return json({
+          ...failClosedSignalPayload,
+          strategy_id: 2,
+          strategy_key: 'qqq_dip_sleeve',
+        })
+      }
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderApp('/radar')
+
+  const header = await screen.findByRole('region', { name: '实战雷达概览' })
+  await waitFor(() => expect(header).toHaveTextContent('已晋升策略 2'))
+
+  const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
+  expect(monitor).toHaveTextContent('已晋升生效 2 项')
+  expect(monitor).not.toHaveTextContent('index_drawdown_guard')
+
+  // Healthy promoted strategy card shows normalized exposure, per-leg weight & raw-price ATR reference stop
+  const healthyCard = await within(monitor).findByRole('article', { name: '策略暴露 spx_trend_vol_guard' })
+  await waitFor(() => expect(healthyCard).toHaveTextContent('complete=true'))
+  expect(healthyCard).toHaveTextContent('actionable=true')
+  expect(healthyCard).toHaveTextContent('100.0%')
+  expect(healthyCard).toHaveTextContent('前日 50.0%')
+  expect(healthyCard).toHaveTextContent('548.25')
+
+  // Fail-closed promoted strategy card shows prominent alert & missing_reasons
+  const failCard = await within(monitor).findByRole('article', { name: '策略暴露 qqq_dip_sleeve' })
+  await waitFor(() => expect(failCard).toHaveTextContent('complete=false'))
+  expect(failCard).toHaveTextContent('Fail-Closed')
+  expect(failCard).toHaveTextContent('sleeve_exposure=null')
+  expect(failCard).toHaveTextContent('missing_dividend_coverage')
+
+  // Clicking "详情与历史回放" deep-links straight to /quant?tab=strategies&skey=...&sv=1&stab=signal
+  await user.click(within(healthyCard).getByRole('button', { name: /详情与历史回放/ }))
+  await waitFor(() =>
+    expect(screen.getByTestId('location')).toHaveTextContent(
+      '/quant?tab=strategies&skey=spx_trend_vol_guard&sv=1&stab=signal',
+    ),
+  )
+  const signalCard = await screen.findByRole('region', { name: '实时只读信号契约预览' })
+  expect(signalCard).toHaveTextContent('548.25')
+})
+
+test('v4 unified /quant?tab=ledger combines event_trials and strategy_trials with dual hash-chain status, tampered alert, and strategy jump', async () => {
+  const user = userEvent.setup()
+  const strat1 = makeStrategy1({ id: 1, key: 'spx_trend_vol_guard', version: 1 })
+  const passTrial = makeStrategyTrial({ id: 310, strategy_id: 1, verdict: 'promotable', mode: 'promote_check' })
+  const failStratTrial = makeStrategyTrial({
+    id: 311,
+    strategy_id: 1,
+    verdict: 'fail_fdr',
+    hypothesis_family: 'strategy:noisy_fdr_fail',
+    row_hash: 'deadbeef1234567890',
+  })
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') return json(eventsPayload)
+      if (url.pathname === '/api/events/trials') return json(eventTrialsPayload)
+      if (url.pathname === '/api/strategies') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: false,
+          chain_errors: ['trial #311 row_hash mismatch'],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          items: [strat1],
+        })
+      }
+      if (url.pathname === '/api/strategies/trials') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: false,
+          chain_errors: ['trial #311 row_hash mismatch'],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          families: [],
+          trials: [passTrial, failStratTrial],
+        })
+      }
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderApp('/quant?tab=ledger')
+
+  const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
+  await waitFor(() => {
+    expect(within(ledgerRoot).getByLabelText('事件账本哈希链状态')).toHaveTextContent('哈希链完整')
+    expect(within(ledgerRoot).getByLabelText('策略账本哈希链状态')).toHaveTextContent('哈希链异常')
+  })
+  expect(ledgerRoot).toHaveTextContent('trial #311 row_hash mismatch')
+
+  // Default-collapses fail_fdr strategy trial and expands on 1 click
+  const stratLedger = within(ledgerRoot).getByRole('region', { name: '策略试验账本' })
+  expect(stratLedger).toHaveTextContent('#310')
+  expect(stratLedger).not.toHaveTextContent('strategy:noisy_fdr_fail')
+  await user.click(within(stratLedger).getByRole('button', { name: /展开策略 fail_dev\/fail_fdr/ }))
+  expect(stratLedger).toHaveTextContent('strategy:noisy_fdr_fail')
+
+  // Clicking matched strategy key jumps to /quant?tab=strategies&skey=spx_trend_vol_guard&sv=1
+  await user.click(within(stratLedger).getAllByRole('button', { name: /spx_trend_vol_guard/ })[0]!)
+  await waitFor(() =>
+    expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies&skey=spx_trend_vol_guard&sv=1'),
+  )
 })

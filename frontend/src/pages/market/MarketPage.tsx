@@ -338,7 +338,7 @@ function CompactHero({
           </Link>
         )}
         <Link
-          to="/events"
+          to="/radar"
           className={cn(
             'rounded px-1.5 py-0.5 font-medium transition-colors',
             triggeredCount > 0
@@ -366,7 +366,7 @@ function ActiveEventAlertBanner({ prompts }: { prompts: EventPrompt[] }) {
         {prompts.slice(0, 3).map((p) => (
           <Link
             key={`${p.key}-v${p.version}`}
-            to={`/events?key=${encodeURIComponent(p.key)}`}
+            to={`/quant?tab=events&key=${encodeURIComponent(p.key)}`}
             className="inline-flex items-center gap-1 rounded border border-sky-200 bg-background px-2 py-0.5 text-xs text-sky-950 transition-colors hover:bg-sky-100/60"
           >
             <span className="font-medium">{p.name}</span>
@@ -374,8 +374,8 @@ function ActiveEventAlertBanner({ prompts }: { prompts: EventPrompt[] }) {
           </Link>
         ))}
       </div>
-      <Link to="/events" className="shrink-0 text-[11px] font-medium text-sky-800 underline-offset-2 hover:underline">
-        事件研究 →
+      <Link to="/radar" className="shrink-0 text-[11px] font-medium text-sky-800 underline-offset-2 hover:underline">
+        实战雷达 →
       </Link>
     </section>
   )
@@ -1033,8 +1033,8 @@ function MacroEventPrompts({ prompts }: { prompts: EventPrompt[] }) {
         <span className="font-medium text-foreground">宏观事件提示（仅展示已通过 63 日硬门槛挂出的规则）</span>
         <div className="flex flex-wrap items-center gap-3 text-[11px]">
           <span className="text-muted-foreground">与声明式回测引擎共用同一判定函数，不改动三渠道结论</span>
-          <Link to="/events" className="text-sky-700 underline-offset-2 hover:underline">
-            事件研究 →
+          <Link to="/radar" className="text-sky-700 underline-offset-2 hover:underline">
+            实战雷达 →
           </Link>
         </div>
       </div>
@@ -1044,7 +1044,7 @@ function MacroEventPrompts({ prompts }: { prompts: EventPrompt[] }) {
           return (
             <li key={`${p.key}-v${p.version}`}>
               <Link
-                to={`/events?key=${encodeURIComponent(p.key)}`}
+                to={`/quant?tab=events&key=${encodeURIComponent(p.key)}`}
                 className="flex flex-col gap-1 rounded-md border bg-neutral-50/70 px-3 py-2 text-xs transition-colors hover:border-neutral-300 hover:bg-neutral-100/70"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">

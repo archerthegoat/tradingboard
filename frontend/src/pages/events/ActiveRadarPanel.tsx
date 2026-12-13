@@ -12,7 +12,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import type {
   ConfluenceHorizonStatsModel,
   EventsRadarResponse,
@@ -452,6 +452,8 @@ export function ActiveRadarPanel({
   onReviewEvent,
   onPrefetchEvent,
   onOpenReview,
+  reviewLinkLabel,
+  afterPublished,
 }: {
   radar: EventsRadarResponse | undefined
   isPending: boolean
@@ -461,16 +463,15 @@ export function ActiveRadarPanel({
   onReviewEvent?: (key: string) => void
   onPrefetchEvent: (eventId: number) => void
   onOpenReview: () => void
+  reviewLinkLabel?: string
+  afterPublished?: ReactNode
 }) {
   const [showAllPublished, setShowAllPublished] = useState(false)
   const [showConfluenceHistory, setShowConfluenceHistory] = useState(false)
   const watchPool = radar?.watch_pool ?? []
   const waitingOosPool = radar?.waiting_oos_pool ?? []
-  const [showWatchPool, setShowWatchPool] = useState(() => watchPool.length <= 4)
-
-  useEffect(() => {
-    setShowWatchPool(watchPool.length <= 4)
-  }, [watchPool.length])
+  const [watchPoolOverride, setWatchPoolOverride] = useState<boolean | null>(null)
+  const showWatchPool = watchPoolOverride ?? watchPool.length <= 4
 
   const publishedActive = radar?.published_active ?? []
   const publishedAll = radar?.published_all ?? []
@@ -521,9 +522,10 @@ export function ActiveRadarPanel({
             className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline"
           >
             <span>
-              {pendingPromotableCount > 0
-                ? `前往晋升审核（${pendingPromotableCount} 个候选可挂出）`
-                : '前往晋升审核与 Agent 流水'}
+              {reviewLinkLabel ??
+                (pendingPromotableCount > 0
+                  ? `前往量化验证（${pendingPromotableCount} 个候选可挂出）`
+                  : '前往量化验证与不可篡改账本')}
             </span>
             <ArrowRight className="h-3 w-3" aria-hidden="true" />
           </button>
@@ -664,6 +666,8 @@ export function ActiveRadarPanel({
         </div>
       )}
 
+      {afterPublished}
+
       {/* Layer 2: Dev+FDR Passed · Waiting for OOS Episodes (live FDR gated, frozen OOS snapshot only) */}
       {waitingOosPool.length > 0 && (
         <div aria-label="待 OOS 样本候选池" className="flex flex-col gap-2 border-t pt-3">
@@ -704,7 +708,7 @@ export function ActiveRadarPanel({
             </div>
             <button
               type="button"
-              onClick={() => setShowWatchPool((v) => !v)}
+              onClick={() => setWatchPoolOverride(!showWatchPool)}
               className="rounded border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-neutral-50 hover:text-foreground"
             >
               {showWatchPool ? '收起观察池' : `展开观察池 (${watchPool.length})`}

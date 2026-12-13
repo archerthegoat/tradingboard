@@ -4,6 +4,7 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import {
   breadthQuery,
   eventsQuery,
+  eventsRadarQuery,
   marketQuery,
   sectorsQuery,
   useGenerationSync,
@@ -21,11 +22,13 @@ const loadBreadthPage = () => import('@/pages/breadth/BreadthPage')
 const loadVolatilityPage = () => import('@/pages/volatility/VolatilityPage')
 const loadSectorsPage = () => import('@/pages/sectors/SectorsPage')
 const loadValuationPage = () => import('@/pages/valuation/ValuationPage')
-const loadEventsPage = () => import('@/pages/events/EventsPage')
+const loadRadarPage = () => import('@/pages/radar/RadarPage')
+const loadQuantPage = () => import('@/pages/quant/QuantPage')
 
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
 const ValuationPage = lazy(() => loadValuationPage().then((m) => ({ default: m.ValuationPage })))
-const EventsPage = lazy(() => loadEventsPage().then((m) => ({ default: m.EventsPage })))
+const RadarPage = lazy(() => loadRadarPage().then((m) => ({ default: m.RadarPage })))
+const QuantPage = lazy(() => loadQuantPage().then((m) => ({ default: m.QuantPage })))
 
 type WorkbenchNavItem = {
   to: string
@@ -55,16 +58,23 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
   },
   {
     to: '/valuation',
-    label: '估值台',
+    label: '估值事实',
     hotkey: '2',
     preloadChunk: () => void loadValuationPage().catch(() => undefined),
     prefetch: (qc) => void qc.prefetchQuery(valuationQuery()),
   },
   {
-    to: '/events',
-    label: '事件研究',
+    to: '/radar',
+    label: '实战雷达',
     hotkey: '3',
-    preloadChunk: () => void loadEventsPage().catch(() => undefined),
+    preloadChunk: () => void loadRadarPage().catch(() => undefined),
+    prefetch: (qc) => void qc.prefetchQuery(eventsRadarQuery),
+  },
+  {
+    to: '/quant',
+    label: '量化验证',
+    hotkey: '4',
+    preloadChunk: () => void loadQuantPage().catch(() => undefined),
     prefetch: (qc) => void qc.prefetchQuery(eventsQuery),
   },
 ]
@@ -82,6 +92,58 @@ function LegacyRedirect({ toBase, defaultTab }: { toBase: string; defaultTab?: s
   const search = params.toString()
   const next = `${toBase}${search ? `?${search}` : ''}${location.hash}`
   return <Navigate to={next} replace />
+}
+
+function EventsLegacyRedirect() {
+  const location = useLocation()
+  const existing = new URLSearchParams(location.search)
+  const view = existing.get('view')
+  const sub = existing.get('sub')
+  const legacyTab = existing.get('tab')
+  const key = existing.get('key')
+  const version = existing.get('v')
+
+  if (view === 'strategies') {
+    const params = new URLSearchParams()
+    params.set('tab', 'strategies')
+    const skey = existing.get('skey')
+    const sv = existing.get('sv')
+    const stab = existing.get('stab')
+    if (skey) params.set('skey', skey)
+    if (sv) params.set('sv', sv)
+    if (stab) params.set('stab', stab)
+    return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+  }
+
+  if (view === 'inbox' || (view === 'review' && sub === 'inbox') || legacyTab === 'trials') {
+    const params = new URLSearchParams()
+    params.set('tab', 'ledger')
+    if (key) params.set('key', key)
+    if (version) params.set('v', version)
+    return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+  }
+
+  if (view === 'review') {
+    const params = new URLSearchParams()
+    params.set('tab', 'events')
+    params.set('sub', 'review')
+    if (key) params.set('key', key)
+    if (version) params.set('v', version)
+    return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+  }
+
+  if (view === 'lab' || (view !== 'radar' && (key || legacyTab))) {
+    const params = new URLSearchParams()
+    params.set('tab', 'events')
+    if (key) params.set('key', key)
+    if (version) params.set('v', version)
+    if (legacyTab === 'definition' || legacyTab === 'versions') {
+      params.set('etab', legacyTab)
+    }
+    return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
+  }
+
+  return <Navigate to={`/radar${location.hash}`} replace />
 }
 
 function AppShell() {
@@ -148,7 +210,15 @@ function AppShell() {
     <div className="flex h-screen flex-col text-foreground">
       <header className="@container flex h-11 shrink-0 items-center justify-between gap-3 border-b bg-background px-4">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="shrink-0 text-sm font-semibold tracking-tight">tradingboard</span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="text-sm font-semibold tracking-tight">tradingboard</span>
+            <span
+              title="AI-Native 只读可视化看板（变更操作由 tb CLI / Agent 执行）"
+              className="rounded border border-neutral-200 bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wide text-muted-foreground"
+            >
+              READ-ONLY
+            </span>
+          </div>
           <nav
             aria-label="主导航"
             className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg bg-neutral-100 p-0.5"
@@ -222,13 +292,22 @@ function AppShell() {
           }
         />
         <Route
-          path="/events"
+          path="/radar"
           element={
             <Suspense fallback={<PageSkeleton />}>
-              <EventsPage />
+              <RadarPage />
             </Suspense>
           }
         />
+        <Route
+          path="/quant"
+          element={
+            <Suspense fallback={<PageSkeleton />}>
+              <QuantPage />
+            </Suspense>
+          }
+        />
+        <Route path="/events" element={<EventsLegacyRedirect />} />
         <Route path="*" element={<Navigate to="/market" replace />} />
       </Routes>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

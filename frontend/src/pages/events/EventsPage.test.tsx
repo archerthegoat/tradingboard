@@ -427,8 +427,8 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   )
 
   renderEvents('/events?view=lab')
-  const overview = await screen.findByRole('region', { name: '事件实验室概览' })
-  expect(overview).toHaveTextContent('3 条序列 / 2 个状态')
+  const overview = await screen.findByRole('region', { name: '量化验证概览' })
+  expect(overview).toHaveTextContent('3 序列 / 2 状态')
   expect(overview).toHaveTextContent('Protocol v2：Dev 63日独立轮次 ≥8 · 同向 ≥65% · 超额 ≥1.5pp')
 
   // Left list shows live Overview status pill and PROMO badge on published event
@@ -489,7 +489,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(versionRegion).toHaveTextContent('v2')
   expect(versionRegion).toHaveTextContent('v1')
   await userEvent.click(within(versionRegion).getByRole('button', { name: '查看' }))
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/events?key=VIX_HIGH&v=1&tab=scorecard'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=events&key=VIX_HIGH&v=1'))
   expect(screen.getByText(/历史版本（最新 v2）/)).toBeInTheDocument()
 })
 
@@ -566,12 +566,13 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
   expect(await screen.findByText(/挂出已锁定：.*试验账本哈希链异常/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '挂到总览' })).toBeNull()
 
-  // Switch to Trial Ledger tab
-  await userEvent.click(screen.getByRole('button', { name: /试验账本 \(1\)/ }))
-  const ledger = await screen.findByRole('region', { name: '试验账本' })
+  // Switch to Unified Immutable Ledger tab
+  await userEvent.click(screen.getByRole('button', { name: /不可篡改账本 \(1\)/ }))
+  const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
+  expect(ledgerRoot).toHaveTextContent('哈希链异常')
+  expect(ledgerRoot).toHaveTextContent('trial #101 row_hash 校验失败')
+  const ledger = within(ledgerRoot).getByRole('region', { name: '试验账本' })
   expect(ledger).toHaveTextContent('只增不改试验账本（event_trials）')
-  expect(ledger).toHaveTextContent('哈希链异常')
-  expect(ledger).toHaveTextContent('trial #101 row_hash 校验失败')
   expect(ledger).toHaveTextContent('vol_mean_reversion')
   expect(ledger).toHaveTextContent('promotable')
 })
@@ -818,7 +819,7 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
 
   renderEvents('/events')
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
-  expect(radar).toHaveTextContent('SMH_PE_COMPRESS')
+  await waitFor(() => expect(radar).toHaveTextContent('SMH_PE_COMPRESS'))
   expect(radar).toHaveTextContent('SMH')
   expect(radar).toHaveTextContent('今日已触发')
 
@@ -942,7 +943,7 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
 
   renderEvents('/events?view=inbox')
   const inbox = await screen.findByRole('region', { name: 'Agent 挖掘收件箱' })
-  expect(inbox).toHaveTextContent('semi_pe_cycle')
+  await waitFor(() => expect(inbox).toHaveTextContent('semi_pe_cycle'))
   expect(inbox).toHaveTextContent('noisy_credit_guess')
   expect(inbox).toHaveTextContent('Dev 独立触发轮次仅 4 轮，低于底线 8 轮')
   expect(inbox).toHaveTextContent('private-miner-v3')
@@ -953,10 +954,10 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
 
   // Read-only jump to scorecard/timeline works cleanly
   await userEvent.click(within(inbox).getByRole('button', { name: '查看标点图' }))
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/events?key=SMH_DEEP_VALUE&v=1&tab=scorecard'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=events&key=SMH_DEEP_VALUE&v=1'))
 })
 
-test('spec-only trials workspace auto-lands on Inbox and allows switching to Radar via view=radar', async () => {
+test('spec-only trials workspace renders cleanly on /quant?tab=ledger and navigates smoothly to /radar', async () => {
   const specOnlyTrial = makeTrial({
     id: 601,
     event_id: null,
@@ -988,20 +989,69 @@ test('spec-only trials workspace auto-lands on Inbox and allows switching to Rad
           trials: [specOnlyTrial],
         })
       }
+      if (url.pathname === '/api/events/radar') {
+        return json({
+          events_version: 'v2.1',
+          as_of: '2026-11-05',
+          recent_window_days: 30,
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          published_active: [],
+          published_all: [],
+          waiting_oos_pool: [],
+          watch_pool: [],
+          confluence: {
+            as_of: '2026-11-05',
+            window_days: 5,
+            benchmark_symbol: 'SPX',
+            oos_start: '2022-12-01',
+            conflicting: false,
+            live_risk_warning: { direction: 'worse', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            live_opportunity: { direction: 'better', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            history_risk_warning: { direction: 'worse', dev: [], oos: [] },
+            history_opportunity: { direction: 'better', dev: [], oos: [] },
+          },
+        } satisfies EventsRadarResponse)
+      }
+      if (url.pathname === '/api/strategies') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 0,
+          fdr_passing_families: 0,
+          items: [],
+        })
+      }
+      if (url.pathname === '/api/strategies/trials') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 0,
+          fdr_passing_families: 0,
+          families: [],
+          trials: [],
+        })
+      }
       if (url.pathname === '/api/screens/market') return json({ ...marketPayload, event_prompts: [] })
       if (url.pathname === '/api/status') return json(statusPayload)
       return new Response('{}', { status: 404 })
     }),
   )
 
-  renderEvents('/events')
+  renderEvents('/quant?tab=ledger')
   const inbox = await screen.findByRole('region', { name: 'Agent 挖掘收件箱' })
-  expect(inbox).toHaveTextContent('spec-only-miner')
+  await waitFor(() => expect(inbox).toHaveTextContent('spec-only-miner'))
 
-  // Clicking Radar toggle MUST explicitly switch to Radar even when groups.length === 0 && trials > 0
-  await userEvent.click(screen.getByRole('button', { name: /实战雷达 \(0\)/ }))
+  // Switching to Radar workbench via top nav shows clean empty radar
+  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '实战雷达' }))
   await screen.findByRole('region', { name: '生效事件雷达' })
-  expect(screen.getByTestId('location')).toHaveTextContent('/events?view=radar')
+  expect(screen.getByTestId('location')).toHaveTextContent('/radar')
 })
 
 
@@ -1217,13 +1267,13 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
 
   // Dual-Layer Active Radar + Orthogonal Confluence + Greyed Watch Pool
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
-  expect(radar).toHaveTextContent('2026-11-03')
+  await waitFor(() => expect(radar).toHaveTextContent('2026-11-03'))
   expect(radar).toHaveTextContent('机会窗口支柱 2 · 共振激活')
   expect(radar).toHaveTextContent('研究观察池（未挂出 · 共 1 项）')
   expect(radar).toHaveTextContent('2026-10-29')
 
-  // Switch to Research Lab sub-page to inspect Event Definition Card, DSR/CI/WFE/Cycle & 6-Category Filter
-  await userEvent.click(screen.getByRole('button', { name: /研究实验室 \(2\)/ }))
+  // Switch to Quant Lab workbench to inspect Event Definition Card, DSR/CI/WFE/Cycle & 6-Category Filter
+  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化验证' }))
 
   // Prominent Event Definition Card visible immediately on Scorecard tab
   const defCard = await screen.findByRole('region', { name: '事件规则定义摘要' })
@@ -1503,11 +1553,11 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
     }),
   )
 
-  // 1. Landing on /events shows ONLY clean Active Radar (no Research Lab sidebar!)
+  // 1. Landing on /events redirects to clean Active Radar (/radar, no Research Lab sidebar!)
   renderEvents('/events')
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
   expect(screen.queryByRole('complementary', { name: '事件列表' })).not.toBeInTheDocument()
-  expect(radar).toHaveTextContent('当前暂无已通过完整验证并挂出可用的事件（0 项）')
+  await waitFor(() => expect(radar).toHaveTextContent('当前暂无已通过完整验证并挂出可用的事件（0 项）'))
   expect(radar).toHaveTextContent('Dev+FDR 已通过 · 待 OOS 样本（1 项）')
   expect(radar).toHaveTextContent('VOL_VIX_PANIC_DD63')
   expect(radar).toHaveTextContent('2025-04-04 (+24.68 pp)')
@@ -1733,10 +1783,6 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
   const labToggle = within(list).getByRole('button', { name: /已折叠 2 条 fail_dev\/fail_fdr 归档/ })
   expect(labToggle).toHaveAttribute('aria-pressed', 'false')
 
-  // Top Promotion Review tab badge counts ONLY active ready/waiting_oos items (= 1 for SYNTH_WAIT_UNLOCKED; excludes archived SYNTH_FAIL_FDR and avoids double-counting)
-  const reviewTabBtn = screen.getByRole('button', { name: /晋升审核/ })
-  expect(reviewTabBtn).toHaveTextContent('晋升审核 · 1')
-
   // 2. Typing in search box reveals matching failed archive event and hides the redundant toggle button
   const searchInput = within(list).getByRole('textbox', { name: '筛选事件' })
   await userEvent.type(searchInput, 'SYNTH_FAIL_DEV')
@@ -1752,10 +1798,11 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
   await userEvent.click(within(list).getByRole('button', { name: /已展开 fail_dev\/fail_fdr 归档 \(2\)/ }))
   expect(list).not.toHaveTextContent('SYNTH_FAIL_DEV')
 
-  // 4. Trial Ledger tab keeps immutable total count (4) and M=4 while collapsing 2 failed rows by default
-  await userEvent.click(screen.getByRole('button', { name: /试验账本 \(4\)/ }))
-  const ledger = await screen.findByRole('region', { name: '试验账本' })
-  expect(ledger).toHaveTextContent('假设族 M=4')
+  // 4. Unified Ledger tab keeps immutable total count (4) and M=4 while collapsing 2 failed rows by default
+  await userEvent.click(screen.getByRole('button', { name: /不可篡改账本 \(4\)/ }))
+  const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
+  expect(ledgerRoot).toHaveTextContent('M=4 族')
+  const ledger = within(ledgerRoot).getByRole('region', { name: '试验账本' })
   expect(ledger).toHaveTextContent('共 4 条')
   expect(ledger).toHaveTextContent('vol_mean_reversion')
   expect(ledger).not.toHaveTextContent('fam_fail_dev')
@@ -1764,8 +1811,10 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
   expect(ledger).toHaveTextContent('fam_fail_dev')
   expect(ledger).toHaveTextContent('fam_fail_fdr')
 
-  // 5. Promotion Review: 182d-unlocked waiting_oos routes to ready (可发起晋升检验), archive collapses fail_dev/fail_fdr while keeping Z_LEGACY_V20 visible, and expanded fail_fdr shows FAIL_FDR (NOT 可晋升检验)
-  await userEvent.click(reviewTabBtn)
+  // 5. Promotion Review under Event Verification: 182d-unlocked waiting_oos routes to ready (可发起晋升检验), archive collapses fail_dev/fail_fdr while keeping Z_LEGACY_V20 visible, and expanded fail_fdr shows FAIL_FDR (NOT 可晋升检验)
+  const quantTabs = screen.getByRole('group', { name: '量化验证子视图' })
+  await userEvent.click(within(quantTabs).getByRole('button', { name: /事件验证/ }))
+  await userEvent.click(screen.getByRole('button', { name: '晋升审核档案' }))
   const reviewQueue = await screen.findByRole('complementary', { name: '晋升审核队列' })
   expect(reviewQueue).toHaveTextContent('可发起晋升检验')
   expect(reviewQueue).toHaveTextContent('SYNTH_WAIT_UNLOCKED')
