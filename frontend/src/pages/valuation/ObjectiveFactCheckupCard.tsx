@@ -90,7 +90,7 @@ export function ObjectiveFactCheckupCard({
 
         <span
           className={cn(
-            'rounded border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap',
+            'shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap',
             MODEL_BADGE[row.active_model],
           )}
         >
@@ -143,43 +143,77 @@ export function ObjectiveFactCheckupCard({
 
       {/* 4-Column Compact Financial Facts Strip */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 tabular-nums">
-        <div className="rounded-md border bg-neutral-50/70 p-2.5">
-          <div className="text-[11px] text-muted-foreground">主倍数 · 5Y 分位</div>
-          <div className="mt-0.5 text-sm font-semibold text-foreground">
-            {prim.label} {prim.value}
+        <div className="flex flex-col justify-between rounded-md border bg-neutral-50/70 p-2.5">
+          <div>
+            <div className="text-[11px] text-muted-foreground">主倍数 · 5Y 分位</div>
+            <div className="mt-0.5 text-sm font-semibold text-foreground whitespace-nowrap">
+              {prim.label} {prim.value}
+            </div>
           </div>
-          <div className="mt-0.5 text-[11px] text-muted-foreground">
+          <div
+            title={`5Y 分位 ${fmtPct(prim.stats?.percentile_5y, 0)} · 中位 ${fmtMult(prim.stats?.median)}`}
+            className="mt-0.5 truncate text-[10px] text-muted-foreground whitespace-nowrap"
+          >
             5Y 分位 {fmtPct(prim.stats?.percentile_5y, 0)} · 中位 {fmtMult(prim.stats?.median)}
           </div>
         </div>
 
-        <div className="rounded-md border bg-neutral-50/70 p-2.5">
-          <div className="text-[11px] text-muted-foreground">TTM 营收 · 同比</div>
-          <div className="mt-0.5 text-sm font-semibold text-foreground">{fmtBillions(row.revenue_ttm)}</div>
-          <div className="mt-0.5 text-[11px] text-muted-foreground">
-            营收 YoY {fmtPct(row.revenue_yoy_pct, 1)} · 盈利口径 {row.model_label}
+        <div className="flex flex-col justify-between rounded-md border bg-neutral-50/70 p-2.5">
+          <div>
+            <div className="text-[11px] text-muted-foreground">TTM 营收 · 同比</div>
+            <div className="mt-0.5 text-sm font-semibold text-foreground whitespace-nowrap">
+              {fmtBillions(row.revenue_ttm)}
+            </div>
+          </div>
+          <div
+            title={`营收 YoY ${fmtPct(row.revenue_yoy_pct, 1)} · 盈利口径 ${row.model_label}`}
+            className="mt-0.5 flex items-center gap-1 overflow-hidden text-[10px] text-muted-foreground"
+          >
+            <span className="shrink-0 whitespace-nowrap">YoY {fmtPct(row.revenue_yoy_pct, 1)}</span>
+            <span className="shrink-0">·</span>
+            <span
+              className={cn(
+                'truncate rounded border px-1 py-0 text-[10px] font-medium whitespace-nowrap',
+                MODEL_BADGE[row.active_model],
+              )}
+            >
+              {row.model_label}
+            </span>
           </div>
         </div>
 
-        <div className="rounded-md border bg-neutral-50/70 p-2.5">
-          <div className="text-[11px] text-muted-foreground">TTM FCF · 收益率</div>
-          <div className="mt-0.5 text-sm font-semibold text-foreground">{fmtBillions(row.fcf_ttm)}</div>
-          <div className="mt-0.5 text-[11px] text-muted-foreground">
+        <div className="flex flex-col justify-between rounded-md border bg-neutral-50/70 p-2.5">
+          <div>
+            <div className="text-[11px] text-muted-foreground">TTM FCF · 收益率</div>
+            <div className="mt-0.5 text-sm font-semibold text-foreground whitespace-nowrap">
+              {fmtBillions(row.fcf_ttm)}
+            </div>
+          </div>
+          <div
+            title={`FCF Yield ${fmtPct(row.fcf_yield_pct, 2)} · 利润率 ${fmtPct(row.fcf_margin_pct, 1)}`}
+            className="mt-0.5 truncate text-[10px] text-muted-foreground whitespace-nowrap"
+          >
             FCF Yield {fmtPct(row.fcf_yield_pct, 2)} · 利润率 {fmtPct(row.fcf_margin_pct, 1)}
           </div>
         </div>
 
-        <div className="rounded-md border bg-neutral-50/70 p-2.5">
-          <div className="text-[11px] text-muted-foreground">财报日 · 现价</div>
-          <div className="mt-0.5 text-sm font-semibold text-foreground">
-            {row.next_earnings
-              ? `${row.next_earnings.slice(5)} (${typeof row.days_to_earnings === 'number' && Number.isFinite(row.days_to_earnings) ? row.days_to_earnings : '—'}天)`
-              : row.earnings_status === 'clear'
-                ? '安全窗'
-                : '未知'}
+        <div className="flex flex-col justify-between rounded-md border bg-neutral-50/70 p-2.5">
+          <div>
+            <div className="text-[11px] text-muted-foreground">财报日 · 现价</div>
+            <div className="mt-0.5 text-sm font-semibold text-foreground whitespace-nowrap">
+              {row.next_earnings
+                ? `${row.next_earnings.slice(5)} (${typeof row.days_to_earnings === 'number' && Number.isFinite(row.days_to_earnings) ? row.days_to_earnings : '—'}天)`
+                : row.earnings_status === 'clear'
+                  ? '安全窗'
+                  : '未知'}
+            </div>
           </div>
-          <div className="mt-0.5 text-[11px] text-muted-foreground">
-            现价 {typeof row.price === 'number' && Number.isFinite(row.price) ? price(row.price) : '—'} · 截至 {row.as_of ?? '—'}
+          <div
+            title={`现价 ${typeof row.price === 'number' && Number.isFinite(row.price) ? price(row.price) : '—'} · 截至 ${row.as_of ?? '—'}`}
+            className="mt-0.5 truncate text-[10px] text-muted-foreground whitespace-nowrap"
+          >
+            现价 {typeof row.price === 'number' && Number.isFinite(row.price) ? price(row.price) : '—'} · 截至{' '}
+            {row.as_of ?? '—'}
           </div>
         </div>
       </div>
@@ -263,7 +297,7 @@ export function ObjectiveFactCheckupCard({
           </div>
         ) : (
           <p className="mt-1.5 text-[11px] text-muted-foreground">
-            暂无季度 SEC EDGAR 明细（待后台或 Agent 执行 tb data refresh 同步）
+            暂无季度 SEC EDGAR 明细（待后台或 Agent 执行 CLI: tb data sync-fundamentals 同步）
           </p>
         )}
       </div>

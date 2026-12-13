@@ -1,7 +1,7 @@
 import type { ValuationFactsRow } from '@/api/queries'
 import { percent, price } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { MODEL_BADGE, cashRunwayHeadline, fmtBillions, fmtMult, fmtPct } from './helpers'
+import { MODEL_BADGE, cashRunwayHeadline, fmtBillions, fmtMult, fmtPct, normalizeFundamentalsHint } from './helpers'
 import { ReverseDcfRangeCard } from './ReverseDcfRangeCard'
 
 function MetricCard({
@@ -322,9 +322,9 @@ export function SymbolDetailPanel({
 
       {(row.eps_revisions.note || row.limitations.length > 0) && (
         <ul className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
-          {row.eps_revisions.note && <li>EPS 修正说明：{row.eps_revisions.note}</li>}
+          {row.eps_revisions.note && <li>EPS 修正说明：{normalizeFundamentalsHint(row.eps_revisions.note)}</li>}
           {row.limitations.map((lim) => (
-            <li key={lim}>注：{lim}</li>
+            <li key={lim}>注：{normalizeFundamentalsHint(lim)}</li>
           ))}
         </ul>
       )}

@@ -166,6 +166,22 @@ export function readStrategySymbols(record: StrategyRecordModel): string[] {
   return uni.symbols.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
 }
 
+/**
+ * Priority rank for strategy list sorting & default selection:
+ * promoted (0) -> promotable (1) -> pass_dev (2) -> tested backtested/fail_dev (3) -> draft (4) -> unpublished (5) -> archived (6).
+ */
+export function strategyGroupPriority(group: StrategyGroup): number {
+  const rec = group.promotedVersion ?? group.latest
+  if (group.promotedVersion != null || rec.status === 'promoted') return 0
+  if (rec.status === 'unpublished') return 5
+  if (rec.status === 'archived') return 6
+  const verdict = rec.latest_trial?.verdict ?? null
+  if (rec.promotable_trial_id != null || verdict === 'promotable') return 1
+  if (verdict === 'pass_dev') return 2
+  if (rec.status === 'backtested' || rec.latest_trial != null) return 3
+  return 4
+}
+
 export function groupStrategiesByKey(items: StrategyRecordModel[]): StrategyGroup[] {
   const map = new Map<string, StrategyRecordModel[]>()
   for (const item of items) {
@@ -188,9 +204,8 @@ export function groupStrategiesByKey(items: StrategyRecordModel[]): StrategyGrou
     })
   }
   return groups.sort((a, b) => {
-    if (Boolean(a.promotedVersion) !== Boolean(b.promotedVersion)) {
-      return a.promotedVersion ? -1 : 1
-    }
+    const pDiff = strategyGroupPriority(a) - strategyGroupPriority(b)
+    if (pDiff !== 0) return pDiff
     return a.key.localeCompare(b.key)
   })
 }

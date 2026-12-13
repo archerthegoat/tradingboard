@@ -358,20 +358,20 @@ export function MonteCarloPanel({
       >
         <article aria-label="最大回撤分位与ES95" className="rounded-md border bg-neutral-50/70 p-2.5">
           <div className="text-[10px] text-muted-foreground">P50 / P95 / P99 MaxDD</div>
-          <div className="mt-1 text-sm font-semibold text-red-800">
+          <div className="mt-1 text-sm font-semibold text-red-800 whitespace-nowrap">
             {fmtDrawdownMag(mdd?.p50, 1)} / {fmtDrawdownMag(mdd?.p95, 1)} / {fmtDrawdownMag(mdd?.p99, 1)}
           </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">
+          <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
             ES95 MaxDD <strong className="text-red-800">{fmtDrawdownMag(report.es_95_max_drawdown_pct, 1)}</strong>
           </div>
         </article>
 
         <article aria-label="最长水下期" className="rounded-md border bg-neutral-50/70 p-2.5">
           <div className="text-[10px] text-muted-foreground">最长水下期 (TUW)</div>
-          <div className="mt-1 text-sm font-semibold text-foreground">
+          <div className="mt-1 text-sm font-semibold text-foreground whitespace-nowrap">
             P50 {fmtSessions(tuw?.p50)} · P95 {fmtSessions(tuw?.p95)}
           </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">
+          <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
             P(&gt;1Y) {fmtProbPct(report.prob_tuw_exceeds_1y, 1)} · P(&gt;2Y){' '}
             {fmtProbPct(report.prob_tuw_exceeds_2y, 1)}
           </div>
@@ -379,22 +379,22 @@ export function MonteCarloPanel({
 
         <article aria-label="亏损与跑输概率" className="rounded-md border bg-neutral-50/70 p-2.5">
           <div className="text-[10px] text-muted-foreground">P(亏损) · P(跑输基准B)</div>
-          <div className="mt-1 flex flex-wrap items-baseline gap-2 text-sm font-semibold text-foreground">
-            <span>亏损 {fmtProbPct(report.prob_loss, 1)}</span>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
+            <span className="whitespace-nowrap">亏损 {fmtProbPct(report.prob_loss, 1)}</span>
             <span className="text-neutral-300">|</span>
-            <span>跑输B {fmtProbPct(report.prob_underperform_bench_b, 1)}</span>
+            <span className="whitespace-nowrap">跑输B {fmtProbPct(report.prob_underperform_bench_b, 1)}</span>
           </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">
+          <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
             ES95 期末收益 {fmtFinitePct(report.es_95_terminal_return_pct, 1, true)}
           </div>
         </article>
 
         <article aria-label="深回撤与破产概率" className="rounded-md border bg-neutral-50/70 p-2.5">
           <div className="text-[10px] text-muted-foreground">P(MaxDD &gt; 15% / 20% / 30%)</div>
-          <div className="mt-1 text-sm font-semibold text-foreground">
+          <div className="mt-1 text-sm font-semibold text-foreground whitespace-nowrap">
             {fmtProbPct(pDd15, 1)} / {fmtProbPct(pDd20, 1)} / {fmtProbPct(pDd30, 1)}
           </div>
-          <div className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
+          <div className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground whitespace-nowrap">
             <ShieldAlert className="h-3 w-3 shrink-0 text-amber-700" aria-hidden="true" />
             <span>
               P(触及止损/破产) <strong className="text-foreground">{fmtProbPct(report.prob_ruin_or_stopout, 1)}</strong>
@@ -404,10 +404,10 @@ export function MonteCarloPanel({
 
         <article aria-label="年化夏普90%置信区间" className="rounded-md border bg-neutral-50/70 p-2.5">
           <div className="text-[10px] text-muted-foreground">年化夏普 90% CI (P5–P95)</div>
-          <div className="mt-1 text-sm font-semibold text-foreground">
+          <div className="mt-1 text-sm font-semibold text-foreground whitespace-nowrap">
             [{fmtFiniteFixed(sharpe?.p05, 2, true)}, {fmtFiniteFixed(sharpe?.p95, 2, true)}]
           </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">
+          <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
             中位 P50 {fmtFiniteFixed(sharpe?.p50, 2, true)} · 主动 CAGR P50{' '}
             {fmtFinitePp(activeCagr?.p50, 2, true)}
           </div>
@@ -456,25 +456,25 @@ export function MonteCarloPanel({
         <table className="w-full text-[11px] tabular-nums">
           <thead className="border-b bg-neutral-50/70 text-[10px] text-muted-foreground">
             <tr>
-              <th className="px-2.5 py-1.5 text-left font-normal">分布指标</th>
-              <th className="px-2 py-1.5 text-right font-normal">P05</th>
-              <th className="px-2 py-1.5 text-right font-normal">P25</th>
-              <th className="px-2 py-1.5 text-right font-medium text-foreground">P50 (中位)</th>
-              <th className="px-2 py-1.5 text-right font-normal">P75</th>
-              <th className="px-2 py-1.5 text-right font-normal">P95</th>
-              <th className="px-2.5 py-1.5 text-right font-normal">均值</th>
+              <th className="px-2.5 py-1.5 text-left font-normal whitespace-nowrap">分布指标</th>
+              <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P05</th>
+              <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P25</th>
+              <th className="px-2 py-1.5 text-right font-medium text-foreground whitespace-nowrap">P50 (中位)</th>
+              <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P75</th>
+              <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P95</th>
+              <th className="px-2.5 py-1.5 text-right font-normal whitespace-nowrap">均值</th>
             </tr>
           </thead>
           <tbody>
             {quantileRows.map((row) => (
               <tr key={row.key} className="border-b last:border-b-0 hover:bg-neutral-50/60">
-                <td className="px-2.5 py-1.5 font-medium text-foreground">{row.label}</td>
-                <td className="px-2 py-1.5 text-right text-muted-foreground">{row.fmt(row.stats?.p05)}</td>
-                <td className="px-2 py-1.5 text-right text-muted-foreground">{row.fmt(row.stats?.p25)}</td>
-                <td className="px-2 py-1.5 text-right font-semibold text-foreground">{row.fmt(row.stats?.p50)}</td>
-                <td className="px-2 py-1.5 text-right text-muted-foreground">{row.fmt(row.stats?.p75)}</td>
-                <td className="px-2 py-1.5 text-right text-muted-foreground">{row.fmt(row.stats?.p95)}</td>
-                <td className="px-2.5 py-1.5 text-right text-muted-foreground">{row.fmt(row.stats?.mean)}</td>
+                <td className="px-2.5 py-1.5 font-medium text-foreground whitespace-nowrap">{row.label}</td>
+                <td className="px-2 py-1.5 text-right text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.p05)}</td>
+                <td className="px-2 py-1.5 text-right text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.p25)}</td>
+                <td className="px-2 py-1.5 text-right font-semibold text-foreground whitespace-nowrap">{row.fmt(row.stats?.p50)}</td>
+                <td className="px-2 py-1.5 text-right text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.p75)}</td>
+                <td className="px-2 py-1.5 text-right text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.p95)}</td>
+                <td className="px-2.5 py-1.5 text-right text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.mean)}</td>
               </tr>
             ))}
           </tbody>

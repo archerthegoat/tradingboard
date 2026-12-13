@@ -3,9 +3,11 @@ import {
   Archive,
   ArrowRight,
   CheckCircle2,
+  Clock,
   FlaskConical,
   Lock,
   Search,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   TrendingDown,
@@ -19,10 +21,14 @@ import {
   type EventPrompt,
   type EventRecordModel,
   type EventTrialModel,
+  type StrategyRecordModel,
+  type StrategyTrialModel,
   eventsQuery,
   eventTimelineQuery,
   eventTrialsQuery,
   marketQuery,
+  strategiesQuery,
+  strategyTrialsQuery,
 } from '@/api/queries'
 import { Disclosure, MethodNote, PageSkeleton, Segmented } from '@/components/Primitives'
 import { useSearchFocusTarget } from '@/lib/hotkeysStore'
@@ -56,6 +62,7 @@ import {
 } from '@/pages/events/eventsHelpers'
 import { PromotionReviewPanel } from '@/pages/events/PromotionReviewPanel'
 import { StrategiesWorkbenchPanel } from '@/pages/events/StrategiesWorkbenchPanel'
+import { groupStrategiesByKey, STRATEGY_FINAL_OOS_START } from '@/pages/events/strategyHelpers'
 import { UnifiedLedgerPanel } from './UnifiedLedgerPanel'
 import { VolRegimeHeatmapCard } from './VolRegimeHeatmapCard'
 
@@ -68,6 +75,8 @@ type EventWorkspaceTab = 'scorecard' | 'definition' | 'versions'
 const EMPTY_EVENTS: EventRecordModel[] = []
 const EMPTY_CATALOG: CatalogItem[] = []
 const EMPTY_TRIALS: EventTrialModel[] = []
+const EMPTY_STRATEGIES: StrategyRecordModel[] = []
+const EMPTY_STRATEGY_TRIALS: StrategyTrialModel[] = []
 
 const LIVE_PROMPT_BADGE: Record<EventPrompt['status'], { label: string; tone: string }> = {
   triggered: {
@@ -120,6 +129,8 @@ export function QuantPage() {
 
   const query = useQuery(eventsQuery)
   const trialsQuery = useQuery(eventTrialsQuery)
+  const strategiesListQuery = useQuery(strategiesQuery)
+  const stratTrialsQuery = useQuery(strategyTrialsQuery)
   const market = useQuery(marketQuery)
 
   const searchInputRef = useRef<HTMLInputElement | null>(null)
@@ -141,8 +152,11 @@ export function QuantPage() {
   const events = query.data?.events ?? EMPTY_EVENTS
   const catalog = query.data?.catalog ?? EMPTY_CATALOG
   const allTrials = trialsQuery.data?.trials ?? EMPTY_TRIALS
+  const strategyItems = strategiesListQuery.data?.items ?? EMPTY_STRATEGIES
+  const strategyTrials = stratTrialsQuery.data?.trials ?? EMPTY_STRATEGY_TRIALS
 
   const groups = useMemo(() => groupEventsByKey(events), [events])
+  const strategyGroups = useMemo(() => groupStrategiesByKey(strategyItems), [strategyItems])
   const latestVersionByKey = useMemo(() => buildLatestVersionMap(events), [events])
 
   const livePromptByKey = useMemo(() => {
@@ -346,10 +360,23 @@ export function QuantPage() {
     return <p className="p-6 text-sm text-red-600">{query.error.message}</p>
   }
 
+  const totalLedgerTrials = allTrials.length + strategyTrials.length
+  const stratChainValid =
+    (strategiesListQuery.data?.chain_valid ?? true) && (stratTrialsQuery.data?.chain_valid ?? true)
+  const stratChainErrors =
+    (strategiesListQuery.data?.chain_errors?.length ?? 0) > 0
+      ? strategiesListQuery.data!.chain_errors
+      : (stratTrialsQuery.data?.chain_errors ?? [])
+  const evChainValid = trialsQuery.data?.chain_valid
+  const stChainValid = stratTrialsQuery.data?.chain_valid
+
   const quantTabOptions: ReadonlyArray<{ value: QuantTab; label: string }> = [
     { value: 'events', label: `事件验证 (${groups.length})` },
-    { value: 'strategies', label: '策略验证' },
-    { value: 'ledger', label: `不可篡改账本 (${allTrials.length})` },
+    {
+      value: 'strategies',
+      label: strategiesListQuery.data ? `策略验证 (${strategyGroups.length})` : '策略验证',
+    },
+    { value: 'ledger', label: `不可篡改账本 (${totalLedgerTrials})` },
   ]
 
   const eventSubOptions: ReadonlyArray<{ value: EventSubMode; label: string }> = [
@@ -380,15 +407,93 @@ export function QuantPage() {
           className="flex flex-col gap-1.5 rounded-lg border bg-background px-3.5 py-2"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h1 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <h1 className="flex items-center gap-1.5 text-sm font-semibold text-foreground whitespace-nowrap">
                 <FlaskConical className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
                 <span>量化验证</span>
               </h1>
-              {query.data && (
-                <span className="text-xs text-muted-foreground tabular-nums">
+              {activeQuantTab === 'events' && query.data && (
+                <span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">
                   事件 {query.data.events_version} · {seriesCount} 序列 / {stateCount} 状态
                 </span>
+              )}
+              {activeQuantTab === 'strategies' && strategiesListQuery.data && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] tabular-nums">
+                  <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-muted-foreground whitespace-nowrap">
+                    {strategiesListQuery.data.engine_version} · {strategiesListQuery.data.protocol_version} · OOS ≥{' '}
+                    {strategiesListQuery.data.oos_start}
+                  </span>
+                  <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-muted-foreground whitespace-nowrap">
+                    两级 FDR {strategiesListQuery.data.fdr_passing_families}/{strategiesListQuery.data.fdr_m_families}
+                  </span>
+                  {stratChainValid ? (
+                    <span
+                      title="strategy_trials 4 触发器哈希链完整"
+                      className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-900 whitespace-nowrap"
+                    >
+                      <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>哈希链完整</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded bg-red-100 px-1.5 py-0.5 font-medium text-red-900 whitespace-nowrap">
+                      <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>哈希链异常（{stratChainErrors.length}）</span>
+                    </span>
+                  )}
+                  <span className="hidden rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-muted-foreground whitespace-nowrap xl:inline-flex">
+                    CLI: tb strategies
+                  </span>
+                </div>
+              )}
+              {activeQuantTab === 'ledger' && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] tabular-nums">
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium whitespace-nowrap',
+                      trialsQuery.isPending
+                        ? 'bg-neutral-100 text-neutral-700'
+                        : evChainValid
+                          ? 'bg-emerald-50 text-emerald-900'
+                          : 'bg-red-100 text-red-900',
+                    )}
+                  >
+                    {trialsQuery.isPending ? (
+                      <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    ) : evChainValid ? (
+                      <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="font-mono">event_trials</span>
+                    <span>{trialsQuery.isPending ? '校验中' : evChainValid ? '完整' : '异常'}</span>
+                  </span>
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium whitespace-nowrap',
+                      stratTrialsQuery.isPending
+                        ? 'bg-neutral-100 text-neutral-700'
+                        : stChainValid
+                          ? 'bg-emerald-50 text-emerald-900'
+                          : 'bg-red-100 text-red-900',
+                    )}
+                  >
+                    {stratTrialsQuery.isPending ? (
+                      <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    ) : stChainValid ? (
+                      <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="font-mono">strategy_trials</span>
+                    <span>{stratTrialsQuery.isPending ? '校验中' : stChainValid ? '完整' : '异常'}</span>
+                  </span>
+                  <span className="hidden rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-muted-foreground whitespace-nowrap md:inline-flex">
+                    OOS ≥ {trialsQuery.data?.oos_start ?? stratTrialsQuery.data?.oos_start ?? STRATEGY_FINAL_OOS_START}
+                  </span>
+                  <span className="hidden rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-muted-foreground whitespace-nowrap xl:inline-flex">
+                    CLI: tb events/strategies trials
+                  </span>
+                </div>
               )}
               <MethodNote label="口径" title="Protocol v2 事件验证与 Strategy v1 防篡改审计">
                 <div className="space-y-1">
@@ -1099,7 +1204,7 @@ export function QuantPage() {
           </div>
         )}
 
-        {/* Tab 2: Strategy Verification (lazy-mounted so /api/strategies only fetches on demand) */}
+        {/* Tab 2: Strategy Verification (panel mounted on demand; list & trial counts shared with header) */}
         {activeQuantTab === 'strategies' && (
           <StrategiesWorkbenchPanel urlTabParam={{ key: 'tab', value: 'strategies' }} />
         )}

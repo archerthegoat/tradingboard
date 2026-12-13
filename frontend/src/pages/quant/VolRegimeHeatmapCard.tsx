@@ -147,7 +147,8 @@ export function VolRegimeHeatmapCard({
     return map
   }, [heatmapCells])
 
-  const heatmapAssetClasses = useMemo(() => {
+  const { heatmapAssetClasses, omittedAssetClassCount } = useMemo(() => {
+    const summaries = crossAsset?.asset_class_summaries
     const present = new Set(heatmapCells.map((c) => c.asset_class))
     const ordered: string[] = []
     for (const ac of CANONICAL_ASSET_CLASSES) {
@@ -156,8 +157,30 @@ export function VolRegimeHeatmapCard({
     for (const ac of present) {
       if (!ordered.includes(ac)) ordered.push(ac)
     }
-    return ordered
-  }, [heatmapCells])
+    const visible: string[] = []
+    for (const ac of ordered) {
+      const summary = summaries?.[ac]
+      if (summary && typeof summary.n_valid_assets === 'number' && summary.n_valid_assets === 0) {
+        continue
+      }
+      const hasEvaluatedRegime = VOL_REGIME_ORDER.some((regKey) => {
+        const cell = cellIndex.get(`${ac}::${regKey}`)
+        if (!cell || cell.low_sample) return false
+        return (
+          isFiniteNum(cell.ann_active_pp) ||
+          isFiniteNum(cell.hac_sharpe) ||
+          isFiniteNum(cell.hist_es_95_pct)
+        )
+      })
+      if (hasEvaluatedRegime) {
+        visible.push(ac)
+      }
+    }
+    return {
+      heatmapAssetClasses: visible,
+      omittedAssetClassCount: ordered.length - visible.length,
+    }
+  }, [cellIndex, crossAsset?.asset_class_summaries, heatmapCells])
 
   const defaultCliHint =
     cliHint ??
@@ -414,6 +437,11 @@ export function VolRegimeHeatmapCard({
                   {fmtFinitePp(crossAsset.cross_asset_median_active_pp, 2, true)}
                 </strong>
               </span>
+              {omittedAssetClassCount > 0 && (
+                <span className="text-[10px] text-muted-foreground">
+                  · 已隐藏 {omittedAssetClassCount} 个无有效样本大类
+                </span>
+              )}
             </div>
             {crossAsset.overfit_to_single_asset_flag && (
               <span className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-medium text-red-900">
