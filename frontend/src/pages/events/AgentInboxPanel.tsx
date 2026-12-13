@@ -4,8 +4,6 @@ import {
   CheckCircle2,
   Eye,
   Lock,
-  Plus,
-  Send,
   ShieldCheck,
   Sparkles,
   User,
@@ -77,10 +75,7 @@ export function AgentInboxPanel({
   errorMessage,
   events,
   latestVersionByKey,
-  publishPending,
   onInspectEvent,
-  onPublishEvent,
-  onOpenCreate,
 }: {
   trialsData: EventTrialsListResponse | undefined
   isPending?: boolean
@@ -88,10 +83,7 @@ export function AgentInboxPanel({
   errorMessage?: string
   events: EventRecordModel[]
   latestVersionByKey: Map<string, number>
-  publishPending: boolean
   onInspectEvent: (key: string, version?: number) => void
-  onPublishEvent: (eventId: number) => void
-  onOpenCreate: () => void
 }) {
   const [filter, setFilter] = useState<InboxFilter>('all')
 
@@ -252,20 +244,10 @@ export function AgentInboxPanel({
               : '当前筛选条件下暂无匹配的假设族'}
           </p>
           <p className="mx-auto mt-1 max-w-xl leading-relaxed">
-            私有研究 Agent 按正交经济原理假设族（估值周期、恐慌期限结构、信用利差、板块杠杆/PE）向服务端提交{' '}
+            外部研究 Agent 按正交经济原理假设族（估值周期、恐慌期限结构、信用利差、板块杠杆/PE）通过 CLI 或{' '}
             <code className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[11px]">POST /api/events/trials</code>{' '}
-            试验；通过两级 Simes+BH FDR（q ≤ {PROTOCOL_V2_FDR_ALPHA}）与封存 OOS 检验的候选事件将出现在此处等待人工审批挂出，永不自动上屏。
+            提交试验；通过两级 Simes+BH FDR（q ≤ {PROTOCOL_V2_FDR_ALPHA}）与封存 OOS 检验的候选事件将汇入此处供只读审计，永不自动上屏。
           </p>
-          {familyGroups.length === 0 && (
-            <button
-              type="button"
-              onClick={onOpenCreate}
-              className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-xs font-medium text-foreground hover:bg-neutral-50"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>手动新建规则草稿</span>
-            </button>
-          )}
         </div>
       ) : (
         <div className="flex flex-col gap-3">
@@ -368,24 +350,26 @@ export function AgentInboxPanel({
                           <span>已挂出生效</span>
                         </span>
                       ) : matchedEvent ? (
-                        <button
-                          type="button"
-                          disabled={publishPending || !promoReadiness?.canPublish}
+                        <span
                           title={
                             promoReadiness?.canPublish
-                              ? '批准并将该候选事件挂出到生效雷达与市场页'
+                              ? '已满足全部挂出条件，可由 CLI tb events publish 挂出'
                               : promoReadiness?.blockReasons.join('；')
                           }
-                          onClick={() => onPublishEvent(matchedEvent.id)}
-                          className="inline-flex h-7 items-center gap-1 rounded-md bg-foreground px-2.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                          className={cn(
+                            'inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium',
+                            promoReadiness?.canPublish
+                              ? 'bg-sky-100 text-sky-950'
+                              : 'bg-neutral-200 text-neutral-800',
+                          )}
                         >
                           {promoReadiness?.canPublish ? (
-                            <Send className="h-3 w-3" aria-hidden="true" />
+                            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                           ) : (
                             <Lock className="h-3 w-3" aria-hidden="true" />
                           )}
-                          <span>{publishPending ? '挂出中…' : '批准挂出'}</span>
-                        </button>
+                          <span>{promoReadiness?.canPublish ? 'PROMOTABLE · 待 CLI 挂出' : '挂出已门控锁定'}</span>
+                        </span>
                       ) : (
                         <span className="text-[11px] text-muted-foreground">纯规格试验（尚未建档）</span>
                       )}

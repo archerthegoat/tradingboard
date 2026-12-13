@@ -3,13 +3,9 @@ import {
   Archive,
   ArrowRight,
   CheckCircle2,
-  EyeOff,
   FlaskConical,
   Lock,
-  Play,
-  Plus,
   Search,
-  Send,
   ShieldCheck,
   SlidersHorizontal,
   TrendingDown,
@@ -20,7 +16,6 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   type CatalogItem,
-  type EventCreateRequest,
   type EventPrompt,
   type EventRecordModel,
   type EventTrialModel,
@@ -29,24 +24,17 @@ import {
   eventTimelineQuery,
   eventTrialsQuery,
   marketQuery,
-  useBacktestEvent,
-  useCreateEvent,
-  usePublishEvent,
-  useRunEventTrial,
-  useUnpublishEvent,
 } from '@/api/queries'
-import { Inspector, MethodNote, PageSkeleton, Segmented } from '@/components/Primitives'
+import { Disclosure, MethodNote, PageSkeleton, Segmented } from '@/components/Primitives'
 import { useSearchFocusTarget } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
 import { ActiveRadarPanel } from './ActiveRadarPanel'
 import { AgentInboxPanel } from './AgentInboxPanel'
 import { DualStageComparisonCard } from './DualStageComparisonCard'
-import { EventDefinitionForm } from './EventDefinitionForm'
 import { EventScorecard } from './EventScorecard'
 import { EventTimelineChart } from './EventTimelineChart'
 import {
   buildLatestVersionMap,
-  createStarterDraft,
   EVENT_CATEGORY_META,
   EVENT_CATEGORY_OPTIONS,
   EVENT_STATUS_META,
@@ -84,7 +72,6 @@ type WorkspaceTab = 'scorecard' | 'trials' | 'definition' | 'versions'
 const EMPTY_EVENTS: EventRecordModel[] = []
 const EMPTY_CATALOG: CatalogItem[] = []
 const EMPTY_TRIALS: EventTrialModel[] = []
-const DEFAULT_TARGETS: string[] = ['SPX']
 
 const LIVE_PROMPT_BADGE: Record<EventPrompt['status'], { label: string; tone: string; cardBorder: string }> = {
   triggered: {
@@ -124,12 +111,6 @@ export function EventsPage() {
   const radarQuery = useQuery(eventsRadarQuery)
   const market = useQuery(marketQuery)
 
-  const createMutation = useCreateEvent()
-  const backtestMutation = useBacktestEvent()
-  const trialMutation = useRunEventTrial()
-  const publishMutation = usePublishEvent()
-  const unpublishMutation = useUnpublishEvent()
-
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   useSearchFocusTarget(() => searchInputRef.current?.focus())
 
@@ -138,10 +119,6 @@ export function EventsPage() {
   const [searchText, setSearchText] = useState('')
   const [showFailedArchive, setShowFailedArchive] = useState(false)
   const [showFailedTrials, setShowFailedTrials] = useState(false)
-  const [creating, setCreating] = useState(false)
-  const [familyDraftByEvent, setFamilyDraftByEvent] = useState<Record<number, string>>({})
-  const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
-  const [formServerError, setFormServerError] = useState<string | null>(null)
 
   const prefetchTimeline = useCallback(
     (eventId: number) => {
@@ -153,12 +130,10 @@ export function EventsPage() {
 
   const events = query.data?.events ?? EMPTY_EVENTS
   const catalog = query.data?.catalog ?? EMPTY_CATALOG
-  const allowedTargets = query.data?.allowed_targets ?? DEFAULT_TARGETS
   const allTrials = trialsQuery.data?.trials ?? EMPTY_TRIALS
 
   const groups = useMemo(() => groupEventsByKey(events), [events])
   const latestVersionByKey = useMemo(() => buildLatestVersionMap(events), [events])
-  const existingEventKeys = useMemo(() => groups.map((g) => g.key), [groups])
 
   const livePromptByKey = useMemo(() => {
     const map = new Map<string, EventPrompt>()
@@ -384,7 +359,6 @@ export function EventsPage() {
   )
 
   const setHubView = (view: HubView, sub?: ReviewSubTab) => {
-    setFeedback(null)
     const next = new URLSearchParams()
     if (view === 'radar') {
       if (groups.length === 0 && allTrials.length > 0) {
@@ -404,8 +378,6 @@ export function EventsPage() {
   }
 
   const openReviewTarget = (key?: string, sub: ReviewSubTab = 'dossier') => {
-    setCreating(false)
-    setFeedback(null)
     const next = new URLSearchParams()
     next.set('view', 'review')
     next.set('sub', sub)
@@ -414,9 +386,6 @@ export function EventsPage() {
   }
 
   const selectEventTarget = (key: string, version?: number, tab?: WorkspaceTab) => {
-    setCreating(false)
-    setFeedback(null)
-    setFormServerError(null)
     const next = new URLSearchParams()
     next.set('key', key)
     if (version != null) next.set('v', String(version))
@@ -426,178 +395,12 @@ export function EventsPage() {
   }
 
   const setTab = (tab: WorkspaceTab) => {
-    setFormServerError(null)
     const next = new URLSearchParams(searchParams)
     next.delete('view')
     next.delete('sub')
     if (selectedGroup && !next.get('key')) next.set('key', selectedGroup.key)
     next.set('tab', tab)
     setSearchParams(next)
-  }
-
-  const handleStartCreate = () => {
-    setCreating(true)
-    setFeedback(null)
-    setFormServerError(null)
-    createMutation.reset()
-  }
-
-  const handleCloseCreate = () => {
-    setCreating(false)
-    setFormServerError(null)
-  }
-
-  const handleCreateSubmit = async (payload: EventCreateRequest) => {
-    setFeedback(null)
-    setFormServerError(null)
-    try {
-      const saved = await createMutation.mutateAsync(payload)
-      setCreating(false)
-      const next = new URLSearchParams()
-      next.set('key', saved.key)
-      next.set('v', String(saved.version))
-      next.set('tab', 'scorecard')
-      setSearchParams(next)
-      setFeedback({
-        kind: 'success',
-        text: `已保存 ${saved.key} v${saved.version}（草稿 · 标的 ${payload.target_symbol ?? 'SPX'}），请先填写假设族并运行「探索试验」与「晋升检验」验证 Protocol v2 门槛。`,
-      })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '保存事件规则失败'
-      setFormServerError(msg)
-      setFeedback({
-        kind: 'error',
-        text: msg,
-      })
-    }
-  }
-
-  const activeFamily = selectedEvent
-    ? (selectedEvent.hypothesis_family ?? familyDraftByEvent[selectedEvent.id] ?? selectedEvent.key)
-    : ''
-  const familyLocked = Boolean(selectedEvent?.hypothesis_family)
-
-  const executeTrialForEvent = async (
-    targetEvent: EventRecordModel,
-    family: string,
-    mode: 'explore' | 'promote_check',
-    stayInReview = false,
-  ) => {
-    const fam = family.trim()
-    if (!fam) {
-      setFeedback({ kind: 'error', text: '请先填写假设族（hypothesis_family）名称。' })
-      return
-    }
-    setFeedback(null)
-    try {
-      const res = await trialMutation.mutateAsync({
-        event_id: targetEvent.id,
-        hypothesis_family: fam,
-        mode,
-        actor: 'human',
-      })
-      if (!stayInReview) {
-        const next = new URLSearchParams(searchParams)
-        next.delete('view')
-        next.delete('sub')
-        next.set('key', targetEvent.key)
-        next.set('v', String(targetEvent.version))
-        next.set('tab', 'scorecard')
-        setSearchParams(next)
-      }
-      const v = res.trial.verdict
-      if (v === 'promotable') {
-        setFeedback({
-          kind: 'success',
-          text: `晋升检验通过（Trial #${res.trial.id} · promotable）：${targetEvent.key} v${targetEvent.version} 已解锁「挂到总览」与完整 OOS 标点图。`,
-        })
-      } else if (v === 'pass_dev') {
-        setFeedback({
-          kind: 'success',
-          text: `探索试验通过 Dev（Trial #${res.trial.id} · pass_dev，p=${res.trial.p_value?.toFixed(4) ?? '—'}），可审核双阶段表现后点击「晋升检验」验证两级 FDR 与封存 OOS。`,
-        })
-      } else if (v === 'insufficient_oos') {
-        setFeedback({
-          kind: 'success',
-          text: `晋升检验已入账（Trial #${res.trial.id} · insufficient_oos）：Dev 与 FDR 均通过，封存 OOS 轮次尚不足 2 轮，已冻结快照并归入「待 OOS 样本」。`,
-        })
-      } else {
-        setFeedback({
-          kind: 'error',
-          text: `试验已入账（Trial #${res.trial.id} · ${v}），当前禁止挂出，请查看双阶段对照与 Protocol v2 记分卡。`,
-        })
-      }
-    } catch (err) {
-      setFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : '运行 Protocol v2 试验失败',
-      })
-    }
-  }
-
-  const handleRunTrial = async (mode: 'explore' | 'promote_check') => {
-    if (!selectedEvent) return
-    await executeTrialForEvent(selectedEvent, activeFamily, mode, false)
-  }
-
-  const handleRunBacktest = async () => {
-    if (!selectedEvent) return
-    setFeedback(null)
-    try {
-      const res = await backtestMutation.mutateAsync(selectedEvent.id)
-      const next = new URLSearchParams(searchParams)
-      next.delete('view')
-      next.set('key', res.event.key)
-      next.set('v', String(res.event.version))
-      next.set('tab', 'scorecard')
-      setSearchParams(next)
-      setFeedback({
-        kind: 'success',
-        text: `Dev 描述性回测完成（< ${PROTOCOL_V2_FINAL_OOS_START}，不写入账本、不输出置换 p 值与 OOS）；正式挂出请运行「探索试验」与「晋升检验」。`,
-      })
-    } catch (err) {
-      setFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : '运行事件回测失败',
-      })
-    }
-  }
-
-  const handlePublishEvent = async (eventId: number) => {
-    setFeedback(null)
-    try {
-      const updated = await publishMutation.mutateAsync(eventId)
-      setFeedback({
-        kind: 'success',
-        text: `已将 ${updated.key} v${updated.version} 挂出到生效事件雷达与市场总览。`,
-      })
-    } catch (err) {
-      setFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : '挂出事件失败',
-      })
-    }
-  }
-
-  const handleUnpublishTarget = async (target: EventRecordModel) => {
-    setFeedback(null)
-    try {
-      const updated = await unpublishMutation.mutateAsync(target.id)
-      setFeedback({
-        kind: 'success',
-        text: `已从总览撤下 ${updated.key} v${updated.version}（历史版本与回测报告已保留）。`,
-      })
-    } catch (err) {
-      setFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : '撤下事件失败',
-      })
-    }
-  }
-
-  const handleUnpublish = async () => {
-    if (!selectedEvent) return
-    await handleUnpublishTarget(selectedEvent)
   }
 
   if (query.isPending) return <PageSkeleton />
@@ -644,15 +447,9 @@ export function EventsPage() {
   const tabOptions: ReadonlyArray<{ value: WorkspaceTab; label: string }> = [
     { value: 'scorecard', label: '标点图与记分卡' },
     { value: 'trials', label: `试验账本 (${allTrials.length})` },
-    { value: 'definition', label: '定义' },
+    { value: 'definition', label: '规则定义' },
     { value: 'versions', label: `版本 (${selectedGroup?.versions.length ?? 0})` },
   ]
-
-  const anyActionPending =
-    backtestMutation.isPending ||
-    trialMutation.isPending ||
-    publishMutation.isPending ||
-    unpublishMutation.isPending
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
@@ -675,22 +472,12 @@ export function EventsPage() {
                 <div className="space-y-1">
                   <p>所有探索与晋升均由服务端在只增不改的 event_trials 哈希链账本中实时计算并留痕，不接受客户端提交的 p 值。</p>
                   <p>未晋升事件的时间轴与描述性回测强制截断于 {PROTOCOL_V2_FINAL_OOS_START} 之前；仅当账本存在匹配当前 spec_hash 的 {query.data.events_version} promotable 记录且无引用漂移时方可揭封 OOS 与挂出。</p>
-                  <p>私有研究 Agent 挖掘结果先汇总至「晋升审核 / Agent 挖掘流水」，必须由人工审阅原理与双阶段对照后显式批准挂出。</p>
+                  <p>Web 看板保持 100% 纯只读审计视图；规则创建、探索、晋升检验与挂出均由 Agent / CLI 经由服务端防篡改账本执行。</p>
                 </div>
               </MethodNote>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Segmented ariaLabel="事件研究视图切换" value={activeView} options={viewOptions} onChange={setHubView} />
-              {activeView !== 'strategies' && (
-                <button
-                  type="button"
-                  onClick={handleStartCreate}
-                  className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-neutral-50"
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>新建事件</span>
-                </button>
-              )}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
@@ -701,21 +488,6 @@ export function EventsPage() {
             </span>
           </div>
         </section>
-
-        {/* Global Action Feedback Banner */}
-        {feedback && (
-          <div
-            role={feedback.kind === 'error' ? 'alert' : 'status'}
-            className={cn(
-              'rounded-lg border px-3.5 py-2 text-xs',
-              feedback.kind === 'success'
-                ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
-                : 'border-red-200 bg-red-50/70 text-red-950',
-            )}
-          >
-            {feedback.text}
-          </div>
-        )}
 
         {/* View 1: Dedicated Clean Active Radar Page */}
         {activeView === 'radar' && (
@@ -731,14 +503,14 @@ export function EventsPage() {
           />
         )}
 
-        {/* View 2: Human Promotion Review & Agent Discovery Workbench */}
+        {/* View 2: Read-Only Promotion Review & Agent Discovery Workbench */}
         {activeView === 'review' && (
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3.5 py-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-foreground">晋升审核工作台</span>
+                <span className="font-semibold text-foreground">晋升审核工作台（只读）</span>
                 <span className="text-[11px] text-muted-foreground">
-                  先审阅经济学原理、条件特征与 Dev vs 封存 OOS 双阶段表现，再由人工确认发起晋升检验或挂出
+                  审阅经济学原理、条件特征与 Dev vs 封存 OOS 双阶段表现；晋升与挂出由 CLI / Agent 执行
                 </span>
               </div>
               <Segmented
@@ -758,10 +530,7 @@ export function EventsPage() {
                 errorMessage={trialsQuery.error instanceof Error ? trialsQuery.error.message : undefined}
                 events={events}
                 latestVersionByKey={latestVersionByKey}
-                publishPending={publishMutation.isPending}
                 onInspectEvent={(key, version) => selectEventTarget(key, version, 'scorecard')}
-                onPublishEvent={(eventId) => void handlePublishEvent(eventId)}
-                onOpenCreate={handleStartCreate}
               />
             ) : (
               <PromotionReviewPanel
@@ -771,14 +540,7 @@ export function EventsPage() {
                 catalogByKey={catalogByKey}
                 chainValid={trialsQuery.data?.chain_valid}
                 initialKey={urlKey}
-                anyActionPending={anyActionPending}
-                trialPending={trialMutation.isPending}
-                publishPending={publishMutation.isPending}
-                unpublishPending={unpublishMutation.isPending}
                 onPrefetchTimeline={prefetchTimeline}
-                onRunTrial={(ev, fam, mode) => executeTrialForEvent(ev, fam, mode, true)}
-                onPublishEvent={handlePublishEvent}
-                onUnpublishEvent={handleUnpublishTarget}
                 onOpenInLab={(key, version) => selectEventTarget(key, version, 'scorecard')}
               />
             )}
@@ -886,16 +648,9 @@ export function EventsPage() {
                 {filteredGroups.length === 0 ? (
                   <div className="rounded-md border border-dashed bg-neutral-50/70 px-3 py-6 text-center text-xs text-muted-foreground">
                     {groups.length === 0 ? (
-                      <div className="space-y-2">
+                      <div className="space-y-1.5">
                         <p>尚无已保存的声明式事件规则。</p>
-                        <button
-                          type="button"
-                          onClick={handleStartCreate}
-                          className="inline-flex h-7 items-center gap-1 rounded border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-100"
-                        >
-                          <Plus className="h-3 w-3" aria-hidden="true" />
-                          <span>创建首个事件规则</span>
-                        </button>
+                        <p className="font-mono text-[10px]">CLI: tb events create / explore</p>
                       </div>
                     ) : hiddenFailedGroupCount > 0 ? (
                       <div className="space-y-2">
@@ -1031,10 +786,9 @@ export function EventsPage() {
                     <PageSkeleton />
                   ) : (
                     <div className="rounded-lg border border-dashed bg-background p-8 text-center text-xs text-muted-foreground">
-                      <p className="text-sm font-medium text-foreground">欢迎使用事件研究工作台</p>
+                      <p className="text-sm font-medium text-foreground">事件研究与验证工作台（只读）</p>
                       <p className="mx-auto mt-1 max-w-lg leading-relaxed">
-                        Agent 挖掘候选统一汇入「Agent 挖掘收件箱」；您也可以点击右上角「新建事件」在侧滑抽屉中手动编写宏观或板块基本面事件，通过
-                        Protocol v2 检验后挂出到生效雷达与市场总览。
+                        外部研究 Agent 或 CLI 提交的事件规格、Protocol v2 探索与晋升检验记录统一汇入本只读视图与不可篡改账本。
                       </p>
                       <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                         <button
@@ -1045,20 +799,12 @@ export function EventsPage() {
                           <span>打开晋升审核与 Agent 流水</span>
                           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={handleStartCreate}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3.5 text-xs font-medium text-foreground hover:bg-neutral-50"
-                        >
-                          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>新建事件</span>
-                        </button>
                       </div>
                     </div>
                   )
                 ) : (
                   <>
-                    {/* Selected Event Action Header */}
+                    {/* Selected Event Read-Only Governance Header */}
                     <div className="flex flex-col gap-2.5 rounded-lg border bg-background p-3.5">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0 space-y-0.5">
@@ -1098,101 +844,31 @@ export function EventsPage() {
                           )}
                         </div>
 
-                        {/* Action Buttons */}
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                            <span>假设族</span>
-                            <input
-                              type="text"
-                              aria-label="假设族"
-                              value={activeFamily}
-                              disabled={familyLocked || anyActionPending}
-                              onChange={(e) =>
-                                setFamilyDraftByEvent((prev) => ({
-                                  ...prev,
-                                  [selectedEvent.id]: e.target.value,
-                                }))
-                              }
-                              title={
-                                familyLocked
-                                  ? '同一 spec_hash 绑定假设族后不可修改'
-                                  : '输入假设族标识（用于两级 Simes + BH-FDR 分组）'
-                              }
-                              className="h-7 w-28 rounded-md border bg-background px-2 font-mono text-[11px] text-foreground outline-none focus:border-neutral-500 disabled:bg-neutral-100 disabled:text-muted-foreground"
-                            />
-                          </label>
-
-                          <button
-                            type="button"
-                            onClick={handleRunBacktest}
-                            disabled={anyActionPending}
-                            className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-50 disabled:opacity-50"
-                          >
-                            <Play className="h-3 w-3" aria-hidden="true" />
-                            <span>{backtestMutation.isPending ? '回测中…' : '运行回测'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => void handleRunTrial('explore')}
-                            disabled={anyActionPending}
-                            className="inline-flex h-7 items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 text-xs font-medium text-sky-950 hover:bg-sky-100 disabled:opacity-50"
-                          >
-                            <FlaskConical className="h-3 w-3" aria-hidden="true" />
-                            <span>{trialMutation.isPending ? '计算中…' : '探索试验'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => void handleRunTrial('promote_check')}
-                            disabled={anyActionPending || !selectedEvent.promote_eligible}
-                            title={
-                              selectedEvent.promote_eligible
-                                ? `执行晋升检验（OOS 查看 ${selectedEvent.oos_peek_count}/${PROTOCOL_V2_MAX_OOS_PEEKS}）`
-                                : (selectedEvent.promote_block_reason ?? '当前不满足晋升检验前置门控')
-                            }
-                            className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-950 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45"
-                          >
-                            {selectedEvent.promote_eligible ? (
-                              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                            ) : (
-                              <Lock className="h-3 w-3" aria-hidden="true" />
-                            )}
-                            <span>{trialMutation.isPending ? '检验中…' : '晋升检验'}</span>
-                            <span className="font-mono text-[10px] opacity-75 tabular-nums">
-                              {selectedEvent.oos_peek_count}/{PROTOCOL_V2_MAX_OOS_PEEKS}
+                        {/* Read-Only Governance Status Badges */}
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                          {selectedEvent.hypothesis_family && (
+                            <span className="rounded border bg-neutral-50 px-2 py-0.5 font-mono text-[10px] text-foreground">
+                              假设族 {selectedEvent.hypothesis_family}
                             </span>
-                          </button>
-
+                          )}
+                          <span className="rounded border bg-neutral-50 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            OOS 窥探 {selectedEvent.oos_peek_count}/{PROTOCOL_V2_MAX_OOS_PEEKS}
+                          </span>
                           {selectedEvent.status === 'published' ? (
-                            <button
-                              type="button"
-                              onClick={handleUnpublish}
-                              disabled={anyActionPending}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50"
-                            >
-                              <EyeOff className="h-3 w-3" aria-hidden="true" />
-                              <span>{unpublishMutation.isPending ? '撤下中…' : '撤下'}</span>
-                            </button>
+                            <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-950">
+                              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                              <span>已挂出</span>
+                            </span>
+                          ) : publishReadiness.canPublish ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-sky-100 px-2 py-0.5 text-[10px] font-medium text-sky-950">
+                              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                              <span>可由 CLI 挂出</span>
+                            </span>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => void handlePublishEvent(selectedEvent.id)}
-                              disabled={anyActionPending || !publishReadiness.canPublish}
-                              title={
-                                publishReadiness.canPublish
-                                  ? '挂出到生效事件雷达与市场总览'
-                                  : publishReadiness.blockReasons.join('；')
-                              }
-                              className="inline-flex h-7 items-center gap-1 rounded-md bg-foreground px-2.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                              {publishReadiness.canPublish ? (
-                                <Send className="h-3 w-3" aria-hidden="true" />
-                              ) : (
-                                <Lock className="h-3 w-3" aria-hidden="true" />
-                              )}
-                              <span>{publishMutation.isPending ? '挂出中…' : '挂到总览'}</span>
-                            </button>
+                            <span className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-[10px] text-muted-foreground">
+                              <Lock className="h-3 w-3" aria-hidden="true" />
+                              <span>只读审计</span>
+                            </span>
                           )}
                         </div>
                       </div>
@@ -1263,7 +939,7 @@ export function EventsPage() {
                               onClick={() => setTab('definition')}
                               className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
                             >
-                              编辑规则定义 →
+                              查看完整规格 JSON →
                             </button>
                           </div>
 
@@ -1311,15 +987,8 @@ export function EventsPage() {
                           legacyTrial={selectedEvent.legacy_trial}
                           protocolVersion={selectedEvent.protocol_version}
                           fdrWarning={selectedEvent.fdr_warning}
-                          promoteEligible={selectedEvent.promote_eligible}
-                          promoteBlockReason={selectedEvent.promote_block_reason}
                           driftedRefs={publishReadiness.driftedRefs}
                           latestVersionByKey={latestVersionByKey}
-                          onRunBacktest={handleRunBacktest}
-                          onRunExplore={() => void handleRunTrial('explore')}
-                          onRunPromote={() => void handleRunTrial('promote_check')}
-                          backtestPending={backtestMutation.isPending}
-                          trialPending={trialMutation.isPending}
                         />
                       </div>
                     )}
@@ -1453,7 +1122,7 @@ export function EventsPage() {
                           </div>
                           {allTrials.length === 0 ? (
                             <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-                              尚无已记录的 Protocol v2 试验流水；点击上方「探索试验」即可写入账本。
+                              尚无已记录的 Protocol v2 试验流水；通过 Agent / CLI 运行探索试验后将自动记录到只增不改账本。
                             </p>
                           ) : visibleTrials.length === 0 ? (
                             <div className="space-y-2 px-3 py-6 text-center text-xs text-muted-foreground">
@@ -1523,20 +1192,101 @@ export function EventsPage() {
                     )}
 
                     {activeTab === 'definition' && (
-                      <EventDefinitionForm
-                        key={`edit-${selectedEvent.id}`}
-                        mode="edit"
-                        initialDraft={selectedDefinition}
-                        nextVersion={selectedGroup.latest.version + 1}
-                        viewingVersion={selectedEvent.version}
-                        latestVersion={selectedGroup.latest.version}
-                        catalog={catalog}
-                        allowedTargets={allowedTargets}
-                        existingEventKeys={existingEventKeys}
-                        submitting={createMutation.isPending}
-                        serverError={formServerError}
-                        onSubmit={handleCreateSubmit}
-                      />
+                      <section aria-label="事件只读规则规格" className="flex flex-col gap-3 rounded-lg border bg-background p-4 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-semibold text-foreground">
+                              事件规则定义 · {selectedEvent.key} v{selectedEvent.version}
+                            </h3>
+                            <span className="rounded border bg-neutral-50 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                              只读规格 · 变更请通过 CLI 新建版本
+                            </span>
+                          </div>
+                          {selectedEvent.spec_hash && (
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              spec_hash #{selectedEvent.spec_hash.slice(0, 12)}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 text-[11px]">
+                          <div className="rounded border bg-neutral-50/70 p-2.5">
+                            <div className="text-[10px] text-muted-foreground">标的 / 分类</div>
+                            <div className="mt-0.5 font-mono font-semibold text-foreground">
+                              {selectedDefinition.target_symbol} · {EVENT_CATEGORY_META[readEventCategory(selectedEvent)].label}
+                            </div>
+                          </div>
+                          <div className="rounded border bg-neutral-50/70 p-2.5">
+                            <div className="text-[10px] text-muted-foreground">主核对窗口与方向</div>
+                            <div className="mt-0.5 font-semibold text-foreground tabular-nums">
+                              {selectedDefinition.gate.primary_horizon}日 ·{' '}
+                              {selectedDefinition.gate.metric === 'drawdown' ? '回撤中位数' : '收益中位数'} ·{' '}
+                              {selectedDefinition.gate.direction === 'worse' ? '风险预警 (worse)' : '机会窗口 (better)'}
+                            </div>
+                          </div>
+                          <div className="rounded border bg-neutral-50/70 p-2.5">
+                            <div className="text-[10px] text-muted-foreground">硬门槛基线</div>
+                            <div className="mt-0.5 font-semibold text-foreground tabular-nums">
+                              样本 ≥{selectedDefinition.gate.min_samples} · 轮次 ≥{selectedDefinition.gate.min_independent_episodes ?? 4} · 差 ≥{selectedDefinition.gate.min_spread_pp}pp
+                            </div>
+                          </div>
+                          <div className="rounded border bg-neutral-50/70 p-2.5">
+                            <div className="text-[10px] text-muted-foreground">对照组口径</div>
+                            <div className="mt-0.5 font-semibold text-foreground">
+                              {selectedDefinition.control_mode === 'condition_subset'
+                                ? `条件子集 (基准条件 #${selectedDefinition.control_condition_index ?? 0})`
+                                : '未触发日对照 (non_triggered)'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="font-medium text-foreground">触发条件（AND 组合 · {selectedDefinition.conditions.length} 条）</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {selectedDefinition.conditions.map((cond, idx) => (
+                              <span
+                                key={`${cond.kind}-${cond.reading}-${idx}`}
+                                className="inline-flex items-center gap-1 rounded-md border bg-neutral-50 px-2 py-1 font-mono text-[11px] text-foreground"
+                              >
+                                <span className="text-[10px] text-muted-foreground">#{idx}</span>
+                                <span>{summarizeCondition(cond, catalogByKey)}</span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid gap-2 md:grid-cols-2 text-[11px]">
+                          <div className="rounded border bg-neutral-50/60 p-2.5">
+                            <div className="text-[10px] text-muted-foreground">触发态描述 (prompt_active)</div>
+                            <div className="mt-0.5 text-foreground">{selectedDefinition.prompt_active || '—'}</div>
+                          </div>
+                          <div className="rounded border bg-neutral-50/60 p-2.5">
+                            <div className="text-[10px] text-muted-foreground">未触发描述 (prompt_inactive)</div>
+                            <div className="mt-0.5 text-foreground">{selectedDefinition.prompt_inactive || '—'}</div>
+                          </div>
+                        </div>
+
+                        {selectedDefinition.invalidation_conditions.length > 0 && (
+                          <div className="rounded border bg-neutral-50/60 p-2.5 text-[11px]">
+                            <div className="text-[10px] text-muted-foreground">失效边界 (invalidation_conditions)</div>
+                            <ul className="mt-1 list-disc space-y-0.5 pl-4 text-foreground">
+                              {selectedDefinition.invalidation_conditions.map((cond) => (
+                                <li key={cond}>{cond}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        <Disclosure
+                          ariaLabel="事件原始定义 JSON"
+                          label="查看原始事件定义 JSON"
+                          summary={`${selectedEvent.key} v${selectedEvent.version}`}
+                        >
+                          <pre className="max-h-80 overflow-auto bg-neutral-50 p-3 font-mono text-[11px] leading-relaxed text-neutral-800">
+                            {JSON.stringify(selectedEvent.definition, null, 2)}
+                          </pre>
+                        </Disclosure>
+                      </section>
                     )}
 
                     {activeTab === 'versions' && (
@@ -1636,41 +1386,8 @@ export function EventsPage() {
         )}
 
         {/* View 4: Declarative Quantitative Strategy Verification Workbench (v3.3) */}
-        {activeView === 'strategies' && <StrategiesWorkbenchPanel events={events} />}
+        {activeView === 'strategies' && <StrategiesWorkbenchPanel />}
       </div>
-
-      {/* Secondary Slide-Over Create Event Drawer */}
-      {creating && (
-        <>
-          <div
-            aria-hidden="true"
-            onClick={handleCloseCreate}
-            className="fixed inset-0 z-20 bg-neutral-900/20 backdrop-blur-[1px]"
-          />
-          <Inspector
-            variant="overlay"
-            ariaLabel="新建事件规则抽屉"
-            title="新建声明式事件规则"
-            subtitle="支持宏观指数与板块基本面（手动建模次入口）"
-            onClose={handleCloseCreate}
-            className="max-w-[680px]"
-          >
-            <EventDefinitionForm
-              key="create-new-event"
-              mode="create"
-              initialDraft={createStarterDraft(catalog)}
-              nextVersion={1}
-              catalog={catalog}
-              allowedTargets={allowedTargets}
-              existingEventKeys={existingEventKeys}
-              submitting={createMutation.isPending}
-              serverError={formServerError}
-              onSubmit={handleCreateSubmit}
-              onCancel={handleCloseCreate}
-            />
-          </Inspector>
-        </>
-      )}
     </main>
   )
 }

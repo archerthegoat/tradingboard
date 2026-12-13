@@ -48,14 +48,10 @@ export function StrategyScorecardPanel({
   strategy,
   report,
   familyFdr,
-  onRunExplore,
-  trialPending,
 }: {
   strategy: StrategyRecordModel
   report: ParsedStrategyReport | null
   familyFdr?: StrategyFamilyFdrSummaryModel | null
-  onRunExplore: () => void
-  trialPending: boolean
 }) {
   if (!report) {
     return (
@@ -71,14 +67,9 @@ export function StrategyScorecardPanel({
             窗危机 LOCO 与 ±20% 参数高原，不触碰封存 OOS。
           </p>
         </div>
-        <button
-          type="button"
-          disabled={trialPending}
-          onClick={onRunExplore}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
-        >
-          <span>{trialPending ? '探索试验计算中…' : '运行 Dev 探索试验'}</span>
-        </button>
+        <div className="rounded border border-neutral-200 bg-background px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+          只读看板 · 请由 Agent 或 CLI 执行 tb strategies explore
+        </div>
       </section>
     )
   }
@@ -636,7 +627,7 @@ export function StrategyScorecardPanel({
 
         {!oos ? (
           <p className="mt-2 text-[11px] text-muted-foreground">
-            探索模式物理截断至 <code className="font-mono">{report.oos_start} - embargo</code>，不读取任何 OOS 行情或事件序列。需先满足 Dev + 两级 FDR 并在上方人工二次确认「执行晋升检验」后方可消耗 1 次血缘窥探额度揭封。
+            探索模式物理截断至 <code className="font-mono">{report.oos_start} - embargo</code>，不读取任何 OOS 行情或事件序列。需先满足 Dev + 两级 FDR 后由 Agent / CLI 发起晋升检验方可消耗 1 次血缘窥探额度揭封。
           </p>
         ) : (
           <div className="mt-2.5 flex flex-col gap-2">

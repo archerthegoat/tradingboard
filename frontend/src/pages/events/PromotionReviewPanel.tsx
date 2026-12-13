@@ -4,16 +4,13 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
-  EyeOff,
-  FlaskConical,
   Lock,
-  Send,
   ShieldCheck,
   SlidersHorizontal,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   type CatalogItem,
   type EventRecordModel,
@@ -104,14 +101,7 @@ export function PromotionReviewPanel({
   catalogByKey,
   chainValid,
   initialKey,
-  anyActionPending,
-  trialPending,
-  publishPending,
-  unpublishPending,
   onPrefetchTimeline,
-  onRunTrial,
-  onPublishEvent,
-  onUnpublishEvent,
   onOpenInLab,
 }: {
   groups: EventGroup[]
@@ -120,14 +110,7 @@ export function PromotionReviewPanel({
   catalogByKey: Map<string, CatalogItem>
   chainValid: boolean | undefined
   initialKey?: string | null
-  anyActionPending: boolean
-  trialPending: boolean
-  publishPending: boolean
-  unpublishPending: boolean
   onPrefetchTimeline: (eventId: number) => void
-  onRunTrial: (event: EventRecordModel, family: string, mode: 'explore' | 'promote_check') => Promise<void>
-  onPublishEvent: (eventId: number) => Promise<void>
-  onUnpublishEvent: (event: EventRecordModel) => Promise<void>
   onOpenInLab: (key: string, version: number) => void
 }) {
   const reviewItems = useMemo<ReviewItem[]>(() => {
@@ -156,13 +139,12 @@ export function PromotionReviewPanel({
   )
 
   const [selectedKey, setSelectedKey] = useState<string | null>(initialKey ?? null)
-  const [confirmPromote, setConfirmPromote] = useState(false)
-  const [showFailedArchive, setShowFailedArchive] = useState(false)
-  const [familyDraftByEvent, setFamilyDraftByEvent] = useState<Record<number, string>>({})
-
-  useEffect(() => {
+  const [lastInitialKey, setLastInitialKey] = useState<string | null | undefined>(initialKey)
+  if (initialKey !== lastInitialKey) {
+    setLastInitialKey(initialKey)
     if (initialKey) setSelectedKey(initialKey)
-  }, [initialKey])
+  }
+  const [showFailedArchive, setShowFailedArchive] = useState(false)
 
   const selectedItem = useMemo(() => {
     if (selectedKey) {
@@ -179,9 +161,6 @@ export function PromotionReviewPanel({
   }, [prioritizedFlat, selectedKey, showFailedArchive])
 
   const selectedRecord = selectedItem?.record ?? null
-  useEffect(() => {
-    setConfirmPromote(false)
-  }, [selectedRecord?.id])
 
   const timelineQuery = useQuery({
     ...eventTimelineQuery(selectedRecord?.id ?? 0),
@@ -217,7 +196,7 @@ export function PromotionReviewPanel({
       >
         <p className="text-sm font-medium text-foreground">暂无待审核的已建档事件</p>
         <p className="mt-1">
-          请先在「研究实验室」新建事件或通过「Agent 挖掘流水」查看外部探索记录。
+          事件建档、探索与晋升均由 Agent / CLI 执行，本看板仅提供只读审核与防篡改账本检视。
         </p>
       </section>
     )
@@ -225,11 +204,9 @@ export function PromotionReviewPanel({
 
   const activeFamily = selectedRecord
     ? (selectedRecord.hypothesis_family ??
-      familyDraftByEvent[selectedRecord.id] ??
       selectedRecord.legacy_trial?.hypothesis_family ??
       selectedRecord.key)
     : ''
-  const familyLocked = Boolean(selectedRecord?.hypothesis_family)
 
   return (
     <div className="grid items-start gap-3 lg:grid-cols-[310px_minmax(0,1fr)]">
@@ -445,11 +422,14 @@ export function PromotionReviewPanel({
             </div>
           </div>
 
-          {/* 2. Human Gated Promote & Publish Decision Bar */}
-          <div className="flex flex-col gap-2 rounded-lg border bg-background p-3.5 text-xs">
+          {/* 2. Read-Only Protocol Gate & OOS Status Bar */}
+          <div aria-label="门控与 OOS 状态" className="flex flex-col gap-2 rounded-lg border bg-background p-3.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-foreground">人工晋升决策闸门</span>
+                <span className="font-semibold text-foreground">门控与 OOS 状态（只读）</span>
+                <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-foreground">
+                  假设族 {activeFamily}
+                </span>
                 <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-foreground tabular-nums">
                   OOS 查看额度：已用 {selectedRecord.oos_peek_count}/{PROTOCOL_V2_MAX_OOS_PEEKS}（剩余{' '}
                   {selectedRecord.oos_peeks_remaining} 次）
@@ -463,130 +443,40 @@ export function PromotionReviewPanel({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                  <span>假设族</span>
-                  <input
-                    type="text"
-                    aria-label="审核假设族"
-                    value={activeFamily}
-                    disabled={familyLocked || anyActionPending}
-                    onChange={(e) =>
-                      setFamilyDraftByEvent((prev) => ({
-                        ...prev,
-                        [selectedRecord.id]: e.target.value,
-                      }))
-                    }
-                    className="h-7 w-32 rounded-md border bg-background px-2 font-mono text-[11px] text-foreground outline-none focus:border-neutral-500 disabled:bg-neutral-100 disabled:text-muted-foreground"
-                  />
-                </label>
-
-                {!selectedRecord.promote_eligible && selectedRecord.promotable_trial_id == null && (
-                  <button
-                    type="button"
-                    disabled={anyActionPending || !activeFamily.trim()}
-                    onClick={() => void onRunTrial(selectedRecord, activeFamily.trim(), 'explore')}
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 text-xs font-medium text-sky-950 hover:bg-sky-100 disabled:opacity-50"
-                  >
-                    <FlaskConical className="h-3 w-3" aria-hidden="true" />
-                    <span>{trialPending ? '探索中…' : '运行 v2.1 探索 (Dev)'}</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={anyActionPending || !selectedRecord.promote_eligible || !activeFamily.trim()}
-                  title={
-                    selectedRecord.promote_eligible
-                      ? '审核 Dev 表现后点击，需二次确认方可消耗 1 次 OOS 额度'
-                      : (selectedRecord.promote_block_reason ?? '当前不满足晋升检验前置门控')
-                  }
-                  onClick={() => setConfirmPromote(true)}
-                  className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-950 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  {selectedRecord.promote_eligible ? (
-                    <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                  ) : (
-                    <Lock className="h-3 w-3" aria-hidden="true" />
-                  )}
-                  <span>{trialPending ? '检验中…' : '执行晋升检验'}</span>
-                </button>
-
                 {selectedRecord.status === 'published' ? (
-                  <button
-                    type="button"
-                    disabled={anyActionPending}
-                    onClick={() => void onUnpublishEvent(selectedRecord)}
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50"
-                  >
-                    <EyeOff className="h-3 w-3" aria-hidden="true" />
-                    <span>{unpublishPending ? '撤下中…' : '从雷达撤下'}</span>
-                  </button>
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-950">
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>已挂出到实战雷达</span>
+                  </span>
+                ) : publishReadiness.canPublish ? (
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-950">
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>已达标 · 待 CLI 挂出</span>
+                  </span>
+                ) : selectedRecord.promote_eligible ? (
+                  <span className="inline-flex items-center gap-1 rounded bg-sky-100 px-2 py-0.5 text-[11px] font-medium text-sky-950">
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Dev 达标 · 可由 CLI 发起晋升检验</span>
+                  </span>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={anyActionPending || !publishReadiness.canPublish}
-                    title={
-                      publishReadiness.canPublish
-                        ? '挂出到实战雷达与市场总览'
-                        : publishReadiness.blockReasons.join('；')
-                    }
-                    onClick={() => void onPublishEvent(selectedRecord.id)}
-                    className="inline-flex h-7 items-center gap-1 rounded-md bg-foreground px-2.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    {publishReadiness.canPublish ? (
-                      <Send className="h-3 w-3" aria-hidden="true" />
-                    ) : (
-                      <Lock className="h-3 w-3" aria-hidden="true" />
-                    )}
-                    <span>{publishPending ? '挂出中…' : '批准挂到实战雷达'}</span>
-                  </button>
+                  <span className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-[11px] text-muted-foreground">
+                    <Lock className="h-3 w-3" aria-hidden="true" />
+                    <span>门控锁定</span>
+                  </span>
                 )}
               </div>
             </div>
 
-            {/* Inline 2-step human confirmation before consuming an OOS peek */}
-            {confirmPromote && selectedRecord.promote_eligible && (
-              <div
-                role="alertdialog"
-                aria-label="确认消耗 OOS 额度"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-300 bg-emerald-50/80 px-3 py-2 text-xs text-emerald-950"
-              >
-                <div className="flex items-center gap-1.5">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
-                  <span>
-                    确认已审阅下方 Dev 回测统计与经济学原理，并消耗假设族{' '}
-                    <strong className="font-mono">{activeFamily.trim()}</strong> 第{' '}
-                    {selectedRecord.oos_peek_count + 1}/{PROTOCOL_V2_MAX_OOS_PEEKS} 次封存 OOS 查看额度？
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={trialPending}
-                    onClick={async () => {
-                      setConfirmPromote(false)
-                      await onRunTrial(selectedRecord, activeFamily.trim(), 'promote_check')
-                    }}
-                    className="inline-flex h-7 items-center gap-1 rounded bg-emerald-800 px-2.5 text-xs font-medium text-white hover:bg-emerald-900 disabled:opacity-50"
-                  >
-                    <span>确认发起晋升检验</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmPromote(false)}
-                    className="inline-flex h-7 items-center rounded border bg-background px-2 text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    取消
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Inline Server Block Reason (prevents blind clicks) */}
             {!selectedRecord.promote_eligible && selectedRecord.promote_block_reason && (
               <div className="flex items-start gap-1.5 rounded bg-neutral-50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
                 <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
                 <span>晋升检验已门控锁定：{selectedRecord.promote_block_reason}</span>
+              </div>
+            )}
+            {selectedRecord.status !== 'published' && !publishReadiness.canPublish && publishReadiness.blockReasons.length > 0 && (
+              <div className="flex items-start gap-1.5 rounded bg-neutral-50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>挂出前置条件：{publishReadiness.blockReasons.join('；')}</span>
               </div>
             )}
           </div>
