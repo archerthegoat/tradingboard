@@ -2165,6 +2165,116 @@ def _strategy_signal_data_schema(used: set[str]) -> dict[str, Any]:
     )
 
 
+def _freshness_stale_item_schema(used: set[str]) -> dict[str, Any]:
+    return _obj(
+        {
+            "key": _str(),
+            "group": _str(enum=["bars", "macro", "iv", "positioning", "fundamentals"]),
+            "as_of": _str(nullable=True),
+            "lag_sessions": _int(nullable=True),
+            "sla_sessions": _int(),
+            "state": _str(enum=enum_codes("freshness_item_state")),
+            "state_enum": _enum_ref("freshness_item_state", used),
+            "source": _str(),
+            "last_error": _str(nullable=True),
+        }
+    )
+
+
+def _data_status_data_schema(used: set[str]) -> dict[str, Any]:
+    group_item = _obj(
+        {
+            "key": _str(enum=["bars", "macro", "iv", "positioning", "fundamentals"]),
+            "label": _str(),
+            "fresh": _int(),
+            "total": _int(),
+            "state": _str(enum=enum_codes("freshness_group_state")),
+            "state_enum": _enum_ref("freshness_group_state", used),
+            "has_quarantined": _bool(),
+        }
+    )
+    return _obj(
+        {
+            "transport": _str(enum=enum_codes("cli_transport")),
+            "transport_enum": _enum_ref("cli_transport", used),
+            "generation": _int(),
+            "as_of": _str(nullable=True),
+            "cache_entries": _int(),
+            "cache_bytes": _int(),
+            "freshness": _obj(
+                {
+                    "expected_session": _str(nullable=True),
+                    "groups": _arr(group_item),
+                    "stale": _arr(_freshness_stale_item_schema(used)),
+                    "stale_total": _int(),
+                    "stale_truncated": _bool(),
+                }
+            ),
+        }
+    )
+
+
+def _data_stale_data_schema(used: set[str]) -> dict[str, Any]:
+    return _obj(
+        {
+            "transport": _str(enum=enum_codes("cli_transport")),
+            "transport_enum": _enum_ref("cli_transport", used),
+            "generation": _int(),
+            "expected_session": _str(nullable=True),
+            "group_filter": {
+                "anyOf": [
+                    _arr(_str(enum=["bars", "macro", "iv", "positioning", "fundamentals"])),
+                    {"type": "null"},
+                ]
+            },
+            "total": _int(),
+            "unfiltered_total": _int(),
+            "items": _arr(_freshness_stale_item_schema(used)),
+        }
+    )
+
+
+def _ledger_verify_data_schema(used: set[str]) -> dict[str, Any]:
+    chain_section = _obj(
+        {
+            "valid": _bool(),
+            "status": _str(enum=enum_codes("ledger_verify_status")),
+            "status_enum": _enum_ref("ledger_verify_status", used),
+            "count": _int(nullable=True),
+            "head_id": _int(nullable=True),
+            "head_hash": _str(nullable=True),
+            "errors": _arr(_str()),
+        }
+    )
+    div_section = _obj(
+        {
+            "checked": _bool(),
+            "sanity_ok": _bool(),
+            "coverage_symbols": _int(nullable=True),
+            "dividend_rows": _int(nullable=True),
+            "invalid_coverage_rows": _int(nullable=True),
+            "orphan_dividend_rows": _int(nullable=True),
+            "non_positive_rows": _int(nullable=True),
+            "unmatched_ex_date_rows": _int(nullable=True),
+            "errors": _arr(_str()),
+        }
+    )
+    return _obj(
+        {
+            "transport": _str(enum=enum_codes("cli_transport")),
+            "transport_enum": _enum_ref("cli_transport", used),
+            "all_valid": _bool(),
+            "status": _str(enum=enum_codes("ledger_verify_status")),
+            "status_enum": _enum_ref("ledger_verify_status", used),
+            "db_user_version": _int(nullable=True),
+            "generation": _int(),
+            "event_trials": chain_section,
+            "strategy_trials": chain_section,
+            "dividends": div_section,
+        }
+    )
+
+
 def _schema_list_data_schema(used: set[str]) -> dict[str, Any]:
     return _obj(
         {
@@ -2208,6 +2318,9 @@ _DATA_BUILDERS: dict[str, Callable[[set[str]], dict[str, Any]]] = {
     "event-backtest": _event_backtest_data_schema,
     "strategy backtest": _strategy_backtest_data_schema,
     "strategy signal": _strategy_signal_data_schema,
+    "data status": _data_status_data_schema,
+    "data stale": _data_stale_data_schema,
+    "ledger verify": _ledger_verify_data_schema,
     "schema": _schema_list_data_schema,
 }
 
@@ -2221,39 +2334,56 @@ def build_command_schema(command: str) -> dict[str, Any]:
     for reg in sorted(used_registries):
         defs[_def_name(reg)] = _enum_def(reg)
 
+    required = [
+        "schema_version",
+        "envelope_version",
+        "stability",
+        "command",
+        "as_of",
+        "generated_at",
+        "data",
+        "warnings",
+    ]
+    properties: dict[str, Any] = {
+        "schema_version": _str(const=contract.schema_version),
+        "envelope_version": _str(const=contract.envelope_version),
+        "stability": _str(const=contract.stability, enum=["stable", "experimental"]),
+        "command": _str(const=contract.command),
+        "as_of": _str(nullable=True, pattern=ISO_DATE_PATTERN),
+        "generated_at": _str(format="date-time"),
+        "data": data_schema,
+        "warnings": _arr(_str()),
+    }
+    if contract.envelope_version != ENVELOPE_VERSION:
+        required.extend(["ok", "dry_run", "idempotent_replay", "db_generation", "actor"])
+        properties["ok"] = _bool(const=True)
+        properties["dry_run"] = _bool()
+        properties["idempotent_replay"] = _bool()
+        properties["db_generation"] = _int(nullable=True)
+        properties["actor"] = _obj(
+            {
+                "type": _str(enum=["agent", "human"]),
+                "id": _str(nullable=True),
+            }
+        )
+    else:
+        pass
+
     return {
         "$schema": JSON_SCHEMA_DRAFT,
         "$id": contract.schema_id,
         "title": f"TradingBoard CLI: {contract.command} ({contract.schema_version})",
         "description": contract.summary,
         "x-schema-version": contract.schema_version,
-        "x-envelope-version": ENVELOPE_VERSION,
+        "x-envelope-version": contract.envelope_version,
         "x-stability": contract.stability,
         "x-command": contract.command,
         "x-aliases": list(contract.aliases),
         "x-compatibility-policy": COMPATIBILITY_POLICY,
         "type": "object",
         "additionalProperties": True,
-        "required": [
-            "schema_version",
-            "envelope_version",
-            "stability",
-            "command",
-            "as_of",
-            "generated_at",
-            "data",
-            "warnings",
-        ],
-        "properties": {
-            "schema_version": _str(const=contract.schema_version),
-            "envelope_version": _str(const=ENVELOPE_VERSION),
-            "stability": _str(const=contract.stability, enum=["stable", "experimental"]),
-            "command": _str(const=contract.command),
-            "as_of": _str(nullable=True, pattern=ISO_DATE_PATTERN),
-            "generated_at": _str(format="date-time"),
-            "data": data_schema,
-            "warnings": _arr(_str()),
-        },
+        "required": required,
+        "properties": properties,
         "$defs": defs,
     }
 

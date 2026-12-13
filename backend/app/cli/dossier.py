@@ -12,6 +12,8 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.cli.envelope import markdown_header, markdown_warnings, num, table, text
+from app.cli.errors import not_found_error
+from app.cli.transport import read_spec_text
 from app.screens.dossier import (
     DossierInput,
     read_dossier_list,
@@ -97,14 +99,11 @@ def add_validate_arguments(sub: argparse.ArgumentParser) -> None:
     )
 
 
-def load_dossier_input(path: Path) -> DossierInput:
-    if not path.is_file():
-        raise ValueError(f"档案文件不存在：{path}")
-    else:
-        pass
+def load_dossier_input(path: Path | str) -> DossierInput:
+    raw_text = read_spec_text(path, label="档案文件")
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
         raise ValueError(f"无法解析档案 JSON 文件 {path}：{exc}") from exc
     if not isinstance(raw, dict):
         raise ValueError("档案 JSON 顶层必须是对象")
@@ -143,9 +142,12 @@ def get_dossier_cmd(conn: sqlite3.Connection, args: argparse.Namespace, now: dat
     if view is None:
         sym = args.symbol.strip().upper()
         if args.version is not None:
-            raise ValueError(f"未找到 {sym} v{args.version} 研究档案")
+            raise not_found_error(
+                f"未找到 {sym} v{args.version} 研究档案",
+                code="dossier_not_found",
+            )
         else:
-            raise ValueError(f"未找到 {sym} 的研究档案")
+            raise not_found_error(f"未找到 {sym} 的研究档案", code="dossier_not_found")
     else:
         return view.live.as_of, view.model_dump(), list(view.live.warnings)
 
@@ -153,7 +155,10 @@ def get_dossier_cmd(conn: sqlite3.Connection, args: argparse.Namespace, now: dat
 def history_dossier_cmd(conn: sqlite3.Connection, args: argparse.Namespace) -> Snapshot:
     res = read_dossier_versions(conn, args.symbol)
     if res is None:
-        raise ValueError(f"未找到 {args.symbol.strip().upper()} 的研究档案历史版本")
+        raise not_found_error(
+            f"未找到 {args.symbol.strip().upper()} 的研究档案历史版本",
+            code="dossier_not_found",
+        )
     else:
         return None, res.model_dump(), []
 

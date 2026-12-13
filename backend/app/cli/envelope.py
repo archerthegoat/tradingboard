@@ -12,13 +12,23 @@ STALE_DAYS = {"daily": 4, "weekly": 14}
 
 
 def envelope(
-    command: str, as_of: str | None, data: dict[str, Any], warnings: list[str], now: datetime
+    command: str,
+    as_of: str | None,
+    data: dict[str, Any],
+    warnings: list[str],
+    now: datetime,
+    *,
+    ok: bool = True,
+    dry_run: bool = False,
+    idempotent_replay: bool = False,
+    db_generation: int | None = None,
+    actor: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     contract = get_contract(command)
     enriched = enrich_payload(command, data)
-    return {
+    body: dict[str, Any] = {
         "schema_version": contract.schema_version,
-        "envelope_version": ENVELOPE_VERSION,
+        "envelope_version": contract.envelope_version,
         "stability": contract.stability,
         "command": command,
         "as_of": as_of,
@@ -26,10 +36,22 @@ def envelope(
         "data": enriched,
         "warnings": warnings,
     }
+    if contract.envelope_version != ENVELOPE_VERSION:
+        body["ok"] = ok
+        body["dry_run"] = dry_run
+        body["idempotent_replay"] = idempotent_replay
+        body["db_generation"] = db_generation
+        body["actor"] = actor if actor is not None else {"type": "agent", "id": None}
+    else:
+        pass
+    return body
 
 
-def to_json(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, ensure_ascii=False, indent=2)
+def to_json(payload: dict[str, Any], *, compact: bool = False) -> str:
+    if compact:
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    else:
+        return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
 def lag_days(day: str, as_of: str) -> int:

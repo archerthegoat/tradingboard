@@ -264,6 +264,48 @@
         }
       },
       {
+        "command": "data status",
+        "schema_version": "tb.data.status/1",
+        "stability": "experimental",
+        "aliases": [
+          "data status",
+          "status"
+        ],
+        "summary": "查询数据库 generation、as_of 与数据集分组新鲜度摘要（双通道 --db / --api，v4 控制面）",
+        "stability_enum": {
+          "code": "experimental",
+          "label": "实验契约"
+        }
+      },
+      {
+        "command": "data stale",
+        "schema_version": "tb.data.stale/1",
+        "stability": "experimental",
+        "aliases": [
+          "data stale",
+          "stale"
+        ],
+        "summary": "查询全部滞后、隔离或缺失数据集明细（支持 --group 过滤与双通道 --db / --api）",
+        "stability_enum": {
+          "code": "experimental",
+          "label": "实验契约"
+        }
+      },
+      {
+        "command": "ledger verify",
+        "schema_version": "tb.ledger.verify/1",
+        "stability": "experimental",
+        "aliases": [
+          "ledger verify",
+          "ledger"
+        ],
+        "summary": "校验 event_trials 与 strategy_trials 四触发器哈希链及分红覆盖完整性（异常退出码 21）",
+        "stability_enum": {
+          "code": "experimental",
+          "label": "实验契约"
+        }
+      },
+      {
         "command": "schema",
         "schema_version": "tb.schema/1",
         "stability": "stable",
@@ -327,6 +369,16 @@
         {
           "code": "faded_dcf",
           "label": "衰减DCF"
+        }
+      ],
+      "cli_transport": [
+        {
+          "code": "db",
+          "label": "直连只读 SQLite"
+        },
+        {
+          "code": "api",
+          "label": "HTTP JSON API"
         }
       ],
       "contract_stability": [
@@ -597,6 +649,30 @@
           "label": "数据未齐"
         }
       ],
+      "freshness_group_state": [
+        {
+          "code": "ok",
+          "label": "正常"
+        },
+        {
+          "code": "late",
+          "label": "滞后"
+        }
+      ],
+      "freshness_item_state": [
+        {
+          "code": "stale",
+          "label": "滞后"
+        },
+        {
+          "code": "quarantined",
+          "label": "已隔离"
+        },
+        {
+          "code": "missing",
+          "label": "缺失"
+        }
+      ],
       "funding_state": [
         {
           "code": "ample",
@@ -641,6 +717,16 @@
         {
           "code": "unknown",
           "label": "数据不足"
+        }
+      ],
+      "ledger_verify_status": [
+        {
+          "code": "ok",
+          "label": "校验通过"
+        },
+        {
+          "code": "corrupt",
+          "label": "账本损坏"
         }
       ],
       "legacy_source_status": [

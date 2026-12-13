@@ -1306,9 +1306,9 @@ def test_http_cli_target_exposure_byte_identical_parity_and_fail_closed(tmp_path
                 ["strategy", "signal", "--spec", "999999", "--db", str(db_path)],
                 now=fixed_now,
             )
-            == 1
+            == 11
         )
-        assert capsys.readouterr().err.startswith("tb: error:")
+        assert json.loads(capsys.readouterr().err)["schema_version"] == "tb.error/1"
 
         assert (
             cli_main(
@@ -1324,9 +1324,9 @@ def test_http_cli_target_exposure_byte_identical_parity_and_fail_closed(tmp_path
                 ],
                 now=fixed_now,
             )
-            == 1
+            == 10
         )
-        assert capsys.readouterr().err.startswith("tb: error:")
+        assert json.loads(capsys.readouterr().err)["schema_version"] == "tb.error/1"
 
         # Read-only CLI check: DB file untouched after read-only operations on a clean DB copy.
         ro_db = tmp_path / "ro_only.sqlite"
