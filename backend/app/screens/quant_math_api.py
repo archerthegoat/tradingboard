@@ -877,19 +877,19 @@ def build_cross_asset_profile(
         )
         drag = qm.compute_volatility_drag(r_tail[-window:] if len(r_tail) > window else r_tail)
         rv21 = _rolling_realized_21d(r_tail)
-        regimes, _ = _classify_regimes_for_dates(conn, d_tail, r_tail, basis="vix_hybrid")
+        regimes, _ = _classify_regimes_for_dates(conn, d_tail, r_tail, basis="asset_rv_percentile")
         cur_regime: rs.VolRegime = regimes[-1] if regimes else "unknown"
 
         latest_ewma = next((v for v in reversed(ewma_seq) if v is not None), None)
         latest_garch = next((v for v in reversed(garch_seq) if v is not None), None)
-        ewma_pct = _finite(latest_ewma * 100.0) if latest_ewma is not None else None
-        garch_pct = _finite(latest_garch * 100.0) if latest_garch is not None else None
+        ewma_pct = _finite(latest_ewma) if latest_ewma is not None else None
+        garch_pct = _finite(latest_garch) if latest_garch is not None else None
 
         n_pts = min(63, len(d_tail))
         recent_points = [
             VolRecentPointModel(
                 date=d_tail[i],
-                ewma_vol_pct=_finite(ewma_seq[i] * 100.0) if ewma_seq[i] is not None else None,
+                ewma_vol_pct=_finite(ewma_seq[i]) if ewma_seq[i] is not None else None,
                 realized_21d_pct=rv21[i],
             )
             for i in range(len(d_tail) - n_pts, len(d_tail))
@@ -2053,9 +2053,9 @@ def compute_math_vol_endpoint(
         {
             "index": i,
             "date": dates[i] if dates is not None else None,
-            "ewma_vol_pct": _finite(ewma_seq[i] * 100.0) if ewma_seq[i] is not None else None,
+            "ewma_vol_pct": _finite(ewma_seq[i]) if ewma_seq[i] is not None else None,
             "garch_causal_vol_pct": (
-                _finite(garch_causal[i] * 100.0)
+                _finite(garch_causal[i])
                 if garch_causal is not None and garch_causal[i] is not None
                 else None
             ),
@@ -2078,9 +2078,9 @@ def compute_math_vol_endpoint(
         "as_of": as_of_eff,
         "return_basis": ret_basis,
         "n_obs": len(rets),
-        "ewma_vol_ann_pct": _finite(latest_ewma * 100.0) if latest_ewma is not None else None,
+        "ewma_vol_ann_pct": _finite(latest_ewma) if latest_ewma is not None else None,
         "garch_vol_ann_pct": (
-            _finite(latest_garch_causal * 100.0)
+            _finite(latest_garch_causal)
             if latest_garch_causal is not None
             else (garch_fit.next_day_vol_ann_pct if garch_fit is not None else None)
         ),
