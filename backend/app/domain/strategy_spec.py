@@ -22,12 +22,16 @@ from app.domain import total_return as tr
 from app.domain import verify_core
 
 STRATEGY_VERSION = "strategy-v1.0"
+STRATEGY_VERSION_V2 = "strategy-v2.0"
 STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.0"
 STRATEGY_SCHEMA_VERSION = "strategy/1"
+STRATEGY_SCHEMA_VERSION_V2 = "strategy/2"
+VALID_STRATEGY_SCHEMA_VERSIONS = frozenset({STRATEGY_SCHEMA_VERSION, STRATEGY_SCHEMA_VERSION_V2})
 
 MAX_SPEC_BYTES = 64 * 1024
 MAX_UNIVERSE_SYMBOLS = 50
 MIN_WINDOW = 2
+MIN_COV_VOL_WINDOW = 20
 MAX_WINDOW = 2520
 MAX_TREE_DEPTH = 4
 MAX_TREE_NODES = 16
@@ -42,6 +46,7 @@ MIN_PCT_LOOKBACK = 20
 
 EXPOSURE_GRID_STEPS = 20  # 0.05 increments in [0.0, 1.0]
 RISK_BUDGET_STEPS = 4  # 0.25 increments in [0.25, 10.0]
+REBALANCE_BAND_STEPS = 100  # 0.01 increments in [0.00, 0.25]
 VALID_K_ATR = frozenset({1.5, 2.0, 2.5, 3.0, 3.5, 4.0})
 VALID_TOP_K = frozenset({1, 2, 3, 4, 5, 8, 10, 15, 20, 25, 30, 40, 50})
 
@@ -77,9 +82,17 @@ PrimitiveKind = Literal[
 CompareOp = Literal["gt", "ge", "lt", "le"]
 CombineOp = Literal["and", "or", "not", "k_of_n"]
 RegimeMode = Literal["signal", "vote_ladder"]
-SizingMode = Literal["single_asset", "equal_weight", "inv_vol", "vol_target", "atr_risk"]
+SizingMode = Literal[
+    "single_asset",
+    "equal_weight",
+    "inv_vol",
+    "vol_target",
+    "cov_vol_target",
+    "atr_risk",
+]
 StopMode = Literal["none", "atr_trail", "fixed_dd_stop"]
 ReentryPolicy = Literal["signal_on_after_cooldown"]
+RebalanceCadence = Literal["daily", "weekly", "monthly"]
 
 VALID_OBJECTIVES = frozenset({"risk_adjusted", "drawdown", "dip_buy"})
 VALID_RETURN_BASES = frozenset({"total_return", "price_return_only"})
@@ -110,12 +123,13 @@ VALID_COMPARE_OPS = frozenset({"gt", "ge", "lt", "le"})
 VALID_COMBINE_OPS = frozenset({"and", "or", "not", "k_of_n"})
 VALID_REGIME_MODES = frozenset({"signal", "vote_ladder"})
 VALID_SIZING_MODES = frozenset(
-    {"single_asset", "equal_weight", "inv_vol", "vol_target", "atr_risk"}
+    {"single_asset", "equal_weight", "inv_vol", "vol_target", "cov_vol_target", "atr_risk"}
 )
 VALID_STOP_MODES = frozenset({"none", "atr_trail", "fixed_dd_stop"})
 VALID_REENTRY_POLICIES = frozenset({"signal_on_after_cooldown"})
 VALID_FILL_CONVENTIONS = frozenset({"next_open", "next_close"})
 VALID_CASH_YIELDS = frozenset({"US3M", "none"})
+VALID_REBALANCE_CADENCES = frozenset({"daily", "weekly", "monthly"})
 
 
 class StrategySpecError(ValueError):
@@ -232,13 +246,15 @@ class StopsSpec:
 
 @dataclass(frozen=True)
 class ExecutionSpec:
-    """Execution timing, cash yield mode, and linear friction parameters."""
+    """Execution timing, cash yield mode, linear friction, and v2 rebalance controls."""
 
     fill_convention: tr.FillConvention = "next_open"
     cash_yield: tr.CashYieldMode = "US3M"
     commission_bps: float = 1.0
     spread_bps: float = 2.0
     slippage_bps: float = 3.0
+    rebalance_cadence: RebalanceCadence = "daily"
+    rebalance_band: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -306,6 +322,16 @@ class PerturbableParam:
     base_value: int | float
     minus_20_value: int | float
     plus_20_value: int | float
+
+
+def engine_version_for_spec(spec: StrategySpec) -> str:
+    """Return engine version for `spec.schema_version` (`strategy-v1.0` or `strategy-v2.0`)."""
+    if spec.schema_version == STRATEGY_SCHEMA_VERSION_V2:
+        return STRATEGY_VERSION_V2
+    elif spec.schema_version == STRATEGY_SCHEMA_VERSION:
+        return STRATEGY_VERSION
+    else:
+        raise StrategySpecError(f"spec.schema_version: unsupported {spec.schema_version!r}")
 
 
 def format_sha256_prefixed(hex_digest: str) -> str:
@@ -873,9 +899,10 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
         "spec",
     )
     schema_version = _require_str(raw, "schema_version", "spec")
-    if schema_version != STRATEGY_SCHEMA_VERSION:
+    if schema_version not in VALID_STRATEGY_SCHEMA_VERSIONS:
         raise StrategySpecError(
-            f"spec.schema_version: expected {STRATEGY_SCHEMA_VERSION!r}, got {schema_version!r}"
+            f"spec.schema_version: expected one of {sorted(VALID_STRATEGY_SCHEMA_VERSIONS)!r}, "
+            f"got {schema_version!r}"
         )
     else:
         pass
@@ -1245,6 +1272,34 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
             min_val=2,
             max_val=60,  # type: ignore[arg-type]
         )
+    elif sz_mode == "cov_vol_target":
+        if schema_version == STRATEGY_SCHEMA_VERSION:
+            raise StrategySpecError(
+                "spec.sizing.mode: 'cov_vol_target' requires schema_version='strategy/2'"
+            )
+        else:
+            pass
+        for unused in ("atr_window", "k_atr", "risk_budget_pct"):
+            if raw_sz.get(unused) is not None:  # type: ignore[union-attr]
+                raise StrategySpecError(
+                    f"spec.sizing.{unused}: forbidden for mode 'cov_vol_target'"
+                )
+            else:
+                pass
+        vol_window = _require_int(
+            raw_sz,
+            "vol_window",
+            "spec.sizing",
+            min_val=MIN_COV_VOL_WINDOW,
+            max_val=MAX_WINDOW,  # type: ignore[arg-type]
+        )
+        target_vol_pct = _require_int(
+            raw_sz,
+            "target_vol_pct",
+            "spec.sizing",
+            min_val=2,
+            max_val=60,  # type: ignore[arg-type]
+        )
     else:
         for unused in ("vol_window", "target_vol_pct"):
             if raw_sz.get(unused) is not None:  # type: ignore[union-attr]
@@ -1351,9 +1406,19 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
     if raw_ex is None:
         execution = ExecutionSpec()
     else:
-        _check_allowed_keys(
-            raw_ex,
-            frozenset(
+        if not isinstance(raw_ex, Mapping):
+            raise StrategySpecError("spec.execution: expected JSON object")
+        else:
+            pass
+        if schema_version == STRATEGY_SCHEMA_VERSION:
+            for v2_key in ("rebalance_cadence", "rebalance_band"):
+                if v2_key in raw_ex:
+                    raise StrategySpecError(
+                        f"spec.execution.{v2_key}: requires schema_version='strategy/2'"
+                    )
+                else:
+                    pass
+            allowed_ex_keys = frozenset(
                 {
                     "fill_convention",
                     "cash_yield",
@@ -1361,9 +1426,20 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
                     "spread_bps",
                     "slippage_bps",
                 }
-            ),
-            "spec.execution",
-        )
+            )
+        else:
+            allowed_ex_keys = frozenset(
+                {
+                    "fill_convention",
+                    "cash_yield",
+                    "commission_bps",
+                    "spread_bps",
+                    "slippage_bps",
+                    "rebalance_cadence",
+                    "rebalance_band",
+                }
+            )
+        _check_allowed_keys(raw_ex, allowed_ex_keys, "spec.execution")
         fc_raw = raw_ex.get("fill_convention", "next_open")
         if not isinstance(fc_raw, str) or fc_raw not in VALID_FILL_CONVENTIONS:
             raise StrategySpecError(f"spec.execution.fill_convention: invalid {fc_raw!r}")
@@ -1389,12 +1465,39 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
             if "slippage_bps" in raw_ex and raw_ex["slippage_bps"] is not None
             else 3.0
         )
+        if schema_version == STRATEGY_SCHEMA_VERSION_V2:
+            rc_raw = (
+                raw_ex["rebalance_cadence"]
+                if "rebalance_cadence" in raw_ex and raw_ex["rebalance_cadence"] is not None
+                else "daily"
+            )
+            if not isinstance(rc_raw, str) or rc_raw not in VALID_REBALANCE_CADENCES:
+                raise StrategySpecError(f"spec.execution.rebalance_cadence: invalid {rc_raw!r}")
+            else:
+                rebalance_cadence: RebalanceCadence = rc_raw  # type: ignore[assignment]
+            rebalance_band = (
+                _require_grid_float(
+                    raw_ex.get("rebalance_band"),
+                    "spec.execution.rebalance_band",
+                    steps_per_unit=REBALANCE_BAND_STEPS,
+                    min_val=0.0,
+                    max_val=0.25,
+                    decimals=2,
+                )
+                if "rebalance_band" in raw_ex and raw_ex["rebalance_band"] is not None
+                else 0.0
+            )
+        else:
+            rebalance_cadence = "daily"
+            rebalance_band = 0.0
         execution = ExecutionSpec(
             fill_convention=fill_conv,
             cash_yield=cash_yield,
             commission_bps=comm_bps,
             spread_bps=spread_bps,
             slippage_bps=slip_bps,
+            rebalance_cadence=rebalance_cadence,
+            rebalance_band=rebalance_band,
         )
 
     if execution.cash_yield == "US3M" and return_basis != "total_return":
@@ -1553,6 +1656,19 @@ def semantic_spec_dict(spec: StrategySpec) -> dict[str, Any]:
     else:
         pass
 
+    exec_dict: dict[str, Any] = {
+        "fill_convention": spec.execution.fill_convention,
+        "cash_yield": spec.execution.cash_yield,
+        "commission_bps": float(spec.execution.commission_bps),
+        "spread_bps": float(spec.execution.spread_bps),
+        "slippage_bps": float(spec.execution.slippage_bps),
+    }
+    if spec.schema_version == STRATEGY_SCHEMA_VERSION_V2:
+        exec_dict["rebalance_cadence"] = spec.execution.rebalance_cadence
+        exec_dict["rebalance_band"] = float(spec.execution.rebalance_band)
+    else:
+        pass
+
     return {
         "schema_version": spec.schema_version,
         "objective_enum": spec.objective_enum,
@@ -1617,13 +1733,7 @@ def semantic_spec_dict(spec: StrategySpec) -> dict[str, Any]:
             ),
             "reentry_policy": spec.stops.reentry_policy,
         },
-        "execution": {
-            "fill_convention": spec.execution.fill_convention,
-            "cash_yield": spec.execution.cash_yield,
-            "commission_bps": float(spec.execution.commission_bps),
-            "spread_bps": float(spec.execution.spread_bps),
-            "slippage_bps": float(spec.execution.slippage_bps),
-        },
+        "execution": exec_dict,
     }
 
 
@@ -2029,6 +2139,12 @@ def _perturb_k_atr(val: float) -> tuple[float, float]:
     return lo, hi
 
 
+def _perturb_rebalance_band(val: float) -> tuple[float, float]:
+    steps = round(val * REBALANCE_BAND_STEPS)
+    lo_s, hi_s = _perturb_int(steps, 1, 25)
+    return round(lo_s / REBALANCE_BAND_STEPS, 2), round(hi_s / REBALANCE_BAND_STEPS, 2)
+
+
 def _collect_node_perturbables(
     node: SignalNode | None,
     prefix: str,
@@ -2114,7 +2230,8 @@ def perturbable_params(spec: StrategySpec) -> tuple[PerturbableParam, ...]:
     else:
         pass
     if spec.sizing.vol_window is not None:
-        lo, hi = _perturb_int(spec.sizing.vol_window, MIN_WINDOW, MAX_WINDOW)
+        min_vw = MIN_COV_VOL_WINDOW if spec.sizing.mode == "cov_vol_target" else MIN_WINDOW
+        lo, hi = _perturb_int(spec.sizing.vol_window, min_vw, MAX_WINDOW)
         out.append(PerturbableParam("sizing.vol_window", spec.sizing.vol_window, lo, hi))
     else:
         pass
@@ -2148,6 +2265,21 @@ def perturbable_params(spec: StrategySpec) -> tuple[PerturbableParam, ...]:
         out.append(PerturbableParam("stops.dd_threshold_pct", spec.stops.dd_threshold_pct, lo, hi))
     else:
         pass
+    if spec.schema_version == STRATEGY_SCHEMA_VERSION_V2 and spec.execution.rebalance_band > 0.0:
+        lo_b, hi_b = _perturb_rebalance_band(spec.execution.rebalance_band)
+        if lo_b != spec.execution.rebalance_band or hi_b != spec.execution.rebalance_band:
+            out.append(
+                PerturbableParam(
+                    "execution.rebalance_band",
+                    spec.execution.rebalance_band,
+                    lo_b,
+                    hi_b,
+                )
+            )
+        else:
+            pass
+    else:
+        pass
     return tuple(out)
 
 
@@ -2160,14 +2292,21 @@ __all__ = [
     "MAX_TREE_NODES",
     "MAX_UNIVERSE_SYMBOLS",
     "MAX_WINDOW",
+    "MIN_COV_VOL_WINDOW",
     "MIN_WINDOW",
+    "REBALANCE_BAND_STEPS",
     "STRATEGY_PROTOCOL_VERSION",
     "STRATEGY_SCHEMA_VERSION",
+    "STRATEGY_SCHEMA_VERSION_V2",
     "STRATEGY_VERSION",
+    "STRATEGY_VERSION_V2",
     "VALID_CATEGORIES",
     "VALID_K_ATR",
     "VALID_OBJECTIVES",
     "VALID_PRIMITIVES",
+    "VALID_REBALANCE_CADENCES",
+    "VALID_SIZING_MODES",
+    "VALID_STRATEGY_SCHEMA_VERSIONS",
     "VALID_TOP_K",
     "CollinearEventWarning",
     "CombineNode",
@@ -2181,6 +2320,7 @@ __all__ = [
     "PerturbableParam",
     "PrimitiveKind",
     "PrimitiveNode",
+    "RebalanceCadence",
     "ReentryPolicy",
     "RegimeMode",
     "RegimeSpec",
@@ -2197,6 +2337,7 @@ __all__ = [
     "canonical_strategy_spec_hash",
     "check_strategy_orthogonality",
     "effective_embargo_sessions",
+    "engine_version_for_spec",
     "format_sha256_prefixed",
     "max_lookback_sessions",
     "parse_strategy_spec",

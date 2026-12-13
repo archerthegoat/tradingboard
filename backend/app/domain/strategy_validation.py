@@ -2595,6 +2595,8 @@ def apply_perturbed_param(
         return replace(spec, sizing=replace(spec.sizing, **{parts[1]: new_value}))
     elif section == "stops":
         return replace(spec, stops=replace(spec.stops, **{parts[1]: new_value}))
+    elif section == "execution":
+        return replace(spec, execution=replace(spec.execution, **{parts[1]: new_value}))
     else:
         raise ValueError(f"unsupported perturbable path: {param_path!r}")
 
@@ -3730,7 +3732,7 @@ def validate_strategy(
                     verdict = "promotable"
 
     return StrategyValidationReport(
-        engine_version=sp.STRATEGY_VERSION,
+        engine_version=sp.engine_version_for_spec(spec),
         protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=spec_hash,
         hypothesis_family=hypothesis_family,

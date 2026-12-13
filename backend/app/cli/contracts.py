@@ -1072,6 +1072,8 @@ ENUM_REGISTRIES: dict[str, dict[str, tuple[str, str]]] = {
         "fixed_dd_stopped": ("fixed_dd_stopped", "触发组合 Stage A 回撤止损"),
         "fixed_dd_cooldown": ("fixed_dd_cooldown", "组合回撤止损冷却中"),
         "event_ref_active": ("event_ref_active", "上游事件窗生效"),
+        "rebalance_cadence_hold": ("rebalance_cadence_hold", "非再平衡日维持目标权重"),
+        "rebalance_band_hold": ("rebalance_band_hold", "权重变动低于再平衡阈值维持"),
     },
     "strategy_missing_reason": {
         "missing_symbol_bars": ("missing_symbol_bars", "缺少标的日线行情"),

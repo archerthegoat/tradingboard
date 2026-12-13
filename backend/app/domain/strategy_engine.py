@@ -77,6 +77,8 @@ REASON_CODE_ENUMS: Mapping[str, EnumItem] = {
     "fixed_dd_stopped": EnumItem("fixed_dd_stopped", "触发组合 Stage A 回撤止损"),
     "fixed_dd_cooldown": EnumItem("fixed_dd_cooldown", "组合回撤止损冷却中"),
     "event_ref_active": EnumItem("event_ref_active", "上游事件窗生效"),
+    "rebalance_cadence_hold": EnumItem("rebalance_cadence_hold", "非再平衡日维持目标权重"),
+    "rebalance_band_hold": EnumItem("rebalance_band_hold", "权重变动低于再平衡阈值维持"),
 }
 
 MISSING_REASON_ENUMS: Mapping[str, EnumItem] = {
@@ -550,6 +552,162 @@ def _update_stops_before_signals(
         return stopped_today_legs, sleeve_stopped_today
 
 
+def is_scheduled_rebalance(
+    k: int,
+    dates: Sequence[str],
+    cadence: sp.RebalanceCadence,
+) -> bool:
+    """Strictly causal rebalance schedule (reads ONLY `dates[k]` and `dates[k - 1]`)."""
+    if cadence == "daily" or k == 0:
+        return True
+    elif cadence == "weekly":
+        cur_iso = date.fromisoformat(dates[k]).isocalendar()[:2]
+        prev_iso = date.fromisoformat(dates[k - 1]).isocalendar()[:2]
+        return cur_iso != prev_iso
+    elif cadence == "monthly":
+        return dates[k][:7] != dates[k - 1][:7]
+    else:
+        raise ValueError(f"unsupported rebalance_cadence: {cadence!r}")
+
+
+def _ledoit_wolf_const_corr_cov(
+    log_return_series: Mapping[str, Sequence[float]],
+) -> dict[tuple[str, str], float]:
+    """Pure-stdlib Ledoit-Wolf (2004b) constant-correlation shrinkage daily covariance.
+
+    Computes daily covariance matching `quant_math.compute_ledoit_wolf_cov(...,
+    target="constant_corr")` (divided by 252) to `<= 1e-10`. Handles degenerate `N == 1`,
+    zero variance, or `T < 2` cleanly without division-by-zero errors.
+    """
+    syms = tuple(log_return_series.keys())
+    n_assets = len(syms)
+    if n_assets == 0:
+        return {}
+    else:
+        pass
+
+    lengths = {len(log_return_series[s]) for s in syms}
+    if len(lengths) != 1:
+        raise ValueError("ledoit_wolf_length_mismatch: all return series must have equal length")
+    else:
+        pass
+    n_obs = next(iter(lengths))
+    if n_obs < 2:
+        return {(si, sj): 0.0 for si in syms for sj in syms}
+    else:
+        pass
+
+    centered: list[list[float]] = []
+    for sym in syms:
+        seq = log_return_series[sym]
+        clean: list[float] = []
+        for raw_v in seq:
+            fv = float(raw_v)
+            if not math.isfinite(fv):
+                raise ValueError(f"ledoit_wolf_non_finite_return: {sym}={raw_v!r}")
+            else:
+                clean.append(fv)
+        mean_v = math.fsum(clean) / float(n_obs)
+        centered.append([v - mean_v for v in clean])
+
+    inv_t = 1.0 / float(n_obs)
+    sample_cov: list[list[float]] = [[0.0] * n_assets for _ in range(n_assets)]
+    for i in range(n_assets):
+        xi = centered[i]
+        for j in range(i, n_assets):
+            cov_ij = math.sumprod(xi, centered[j]) * inv_t
+            sample_cov[i][j] = cov_ij
+            sample_cov[j][i] = cov_ij
+
+    if n_assets == 1:
+        s0 = syms[0]
+        return {(s0, s0): max(0.0, sample_cov[0][0])}
+    else:
+        pass
+
+    active_idx = [i for i in range(n_assets) if sample_cov[i][i] > 1e-18]
+    if not active_idx:
+        return {(si, sj): 0.0 for si in syms for sj in syms}
+    elif len(active_idx) == 1:
+        out_single: dict[tuple[str, str], float] = {(si, sj): 0.0 for si in syms for sj in syms}
+        only_i = active_idx[0]
+        only_s = syms[only_i]
+        out_single[(only_s, only_s)] = max(0.0, sample_cov[only_i][only_i])
+        return out_single
+    else:
+        pass
+
+    m = len(active_idx)
+    act_x = [centered[i] for i in active_idx]
+    act_s = [[sample_cov[i][j] for j in active_idx] for i in active_idx]
+    diag_s = [act_s[i][i] for i in range(m)]
+    stds = [math.sqrt(v) for v in diag_s]
+
+    corr_off_terms: list[float] = []
+    for i in range(m):
+        for j in range(i + 1, m):
+            corr_off_terms.append(act_s[i][j] / (stds[i] * stds[j]))
+    r_bar = (2.0 * math.fsum(corr_off_terms)) / float(m * (m - 1))
+
+    target_mat: list[list[float]] = [[0.0] * m for _ in range(m)]
+    for i in range(m):
+        target_mat[i][i] = diag_s[i]
+        for j in range(i + 1, m):
+            t_ij = r_bar * stds[i] * stds[j]
+            target_mat[i][j] = t_ij
+            target_mat[j][i] = t_ij
+
+    y_sq = [[v * v for v in x_i] for x_i in act_x]
+    x_cube = [
+        [v * y for v, y in zip(x_i, y_i, strict=True)] for x_i, y_i in zip(act_x, y_sq, strict=True)
+    ]
+
+    pi_diag_terms: list[float] = []
+    pi_off_terms: list[float] = []
+    for i in range(m):
+        yi = y_sq[i]
+        sii = act_s[i][i]
+        pi_diag_terms.append(math.sumprod(yi, yi) * inv_t - sii * sii)
+        for j in range(i + 1, m):
+            sij = act_s[i][j]
+            pi_off_terms.append(math.sumprod(yi, y_sq[j]) * inv_t - sij * sij)
+    pi_diag_sum = math.fsum(pi_diag_terms)
+    pi_hat = pi_diag_sum + 2.0 * math.fsum(pi_off_terms)
+
+    rho_off_terms: list[float] = []
+    for i in range(m):
+        for j in range(i + 1, m):
+            theta_ij = math.sumprod(x_cube[i], act_x[j]) * inv_t - diag_s[i] * act_s[i][j]
+            theta_ji = math.sumprod(x_cube[j], act_x[i]) * inv_t - diag_s[j] * act_s[j][i]
+            rho_off_terms.append((stds[j] / stds[i]) * theta_ij + (stds[i] / stds[j]) * theta_ji)
+    rho_hat = pi_diag_sum + r_bar * math.fsum(rho_off_terms)
+
+    gamma_terms: list[float] = []
+    for i in range(m):
+        for j in range(i + 1, m):
+            d_ij = target_mat[i][j] - act_s[i][j]
+            gamma_terms.append(d_ij * d_ij)
+    gamma_hat = 2.0 * math.fsum(gamma_terms)
+
+    if gamma_hat <= 1e-24:
+        delta = 0.0
+    else:
+        kappa = (pi_hat - rho_hat) / gamma_hat
+        delta = max(0.0, min(1.0, kappa * inv_t))
+
+    out_cov: dict[tuple[str, str], float] = {(si, sj): 0.0 for si in syms for sj in syms}
+    one_minus_delta = 1.0 - delta
+    for a_i, orig_i in enumerate(active_idx):
+        si = syms[orig_i]
+        out_cov[(si, si)] = diag_s[a_i]
+        for a_j in range(a_i + 1, m):
+            sj = syms[active_idx[a_j]]
+            shrunk_ij = one_minus_delta * act_s[a_i][a_j] + delta * target_mat[a_i][a_j]
+            out_cov[(si, sj)] = shrunk_ij
+            out_cov[(sj, si)] = shrunk_ij
+    return out_cov
+
+
 def _compute_sized_weights(
     spec: sp.StrategySpec,
     *,
@@ -558,6 +716,7 @@ def _compute_sized_weights(
     cur_bars: Mapping[str, Bar],
     cur_vols: Mapping[str, float | None],
     cur_sizing_atrs: Mapping[str, float | None],
+    cur_log_return_windows: Mapping[str, Sequence[float]] | None = None,
 ) -> tuple[dict[str, float], set[str]]:
     """Step 5: compute per-leg weights and clip each leg at `max_single_weight` (excess -> cash)."""
     weights: dict[str, float] = {sym: 0.0 for sym in spec.universe.symbols}
@@ -606,6 +765,34 @@ def _compute_sized_weights(
         scale = min(1.0, target_v / port_vol) if port_vol > 0.0 else 0.0
         for sym, bw in base_w.items():
             weights[sym] = bw * scale
+    elif mode == "cov_vol_target":
+        inv_scores_cov: dict[str, float] = {}
+        for sym in active_legs:
+            v = cur_vols.get(sym)
+            if v is None or not math.isfinite(v) or v <= 0.0:
+                raise ValueError(f"invalid_sizing_vol: {sym} realized_vol={v!r}")
+            else:
+                inv_scores_cov[sym] = 1.0 / v
+        denom_cov = math.fsum(inv_scores_cov.values())
+        base_w_cov = {
+            sym: sleeve_exposure * (inv_scores_cov[sym] / denom_cov) for sym in active_legs
+        }
+        if cur_log_return_windows is None:
+            raise ValueError("missing_cov_vol_target_returns: log return windows required")
+        else:
+            pass
+        active_lr = {sym: cur_log_return_windows[sym] for sym in active_legs}
+        sigma_hat = _ledoit_wolf_const_corr_cov(active_lr)
+        port_var_daily = math.fsum(
+            base_w_cov[si] * base_w_cov[sj] * sigma_hat[(si, sj)]
+            for si in active_legs
+            for sj in active_legs
+        )
+        port_vol_ann_pct = math.sqrt(max(0.0, 252.0 * port_var_daily)) * 100.0
+        target_v = float(spec.sizing.target_vol_pct or 10)
+        scale = min(1.0, target_v / port_vol_ann_pct) if port_vol_ann_pct > 0.0 else 0.0
+        for sym, bw in base_w_cov.items():
+            weights[sym] = bw * scale
     else:
         budget = float(spec.sizing.risk_budget_pct or 1.0) / 100.0
         k_atr = float(spec.sizing.k_atr or 2.0)
@@ -650,19 +837,14 @@ def _compute_sized_weights(
     return weights, clipped_legs
 
 
-def _apply_stop_mask_and_emit_episode(
+def _apply_stop_mask(
     tracker: _StopTracker,
     spec: sp.StrategySpec,
     *,
     k: int,
-    cur_d: str,
-    weights: dict[str, float],
-    prev_targets: Mapping[str, float],
-    cur_equity_a: float,
-    cur_bars: Mapping[str, Bar],
-    cur_stop_atrs: Mapping[str, float | None],
-) -> tuple[dict[str, float], set[str], bool, dict[str, ReferenceStop | None]]:
-    """Steps 6 & 8: mask stopped/cooling weights to 0, manage episode opens, emit ReferenceStop."""
+    weights: Mapping[str, float],
+) -> tuple[dict[str, float], set[str], bool]:
+    """Step 6: force stopped/cooling weights to 0 without redistributing freed weight."""
     masked = dict(weights)
     leg_masked: set[str] = set()
     sleeve_masked = False
@@ -684,7 +866,22 @@ def _apply_stop_mask_and_emit_episode(
             pass
     else:
         pass
+    return masked, leg_masked, sleeve_masked
 
+
+def _emit_episode_and_reference_stops(
+    tracker: _StopTracker,
+    spec: sp.StrategySpec,
+    *,
+    k: int,
+    cur_d: str,
+    final_weights: Mapping[str, float],
+    prev_targets: Mapping[str, float],
+    cur_equity_a: float,
+    cur_bars: Mapping[str, Bar],
+    cur_stop_atrs: Mapping[str, float | None],
+) -> dict[str, ReferenceStop | None]:
+    """Step 8: manage episode opens/closes and emit per-leg raw-price `ReferenceStop`."""
     next_sess = cal.next_trading_day(date.fromisoformat(cur_d)).isoformat()
     ref_stops: dict[str, ReferenceStop | None] = {sym: None for sym in spec.universe.symbols}
 
@@ -692,7 +889,7 @@ def _apply_stop_mask_and_emit_episode(
         k_atr = float(tracker.k_atr or 0.0)
         atr_win = int(spec.stops.atr_window or 14)
         for sym in spec.universe.symbols:
-            w_now = masked[sym]
+            w_now = final_weights[sym]
             w_prev = prev_targets.get(sym, 0.0)
             if w_now > 0.0:
                 atr_v = cur_stop_atrs.get(sym)
@@ -733,7 +930,7 @@ def _apply_stop_mask_and_emit_episode(
                 tracker.leg_hwm[sym] = None
                 tracker.leg_stop_level[sym] = None
     elif tracker.mode == "fixed_dd_stop":
-        cur_sleeve = math.fsum(masked.values())
+        cur_sleeve = math.fsum(final_weights.values())
         prev_sleeve = math.fsum(prev_targets.values())
         if cur_sleeve > 0.0 and (k == 0 or prev_sleeve <= 0.0):
             tracker.sleeve_episode_peak_a = cur_equity_a
@@ -744,6 +941,34 @@ def _apply_stop_mask_and_emit_episode(
     else:
         pass
 
+    return ref_stops
+
+
+def _apply_stop_mask_and_emit_episode(
+    tracker: _StopTracker,
+    spec: sp.StrategySpec,
+    *,
+    k: int,
+    cur_d: str,
+    weights: dict[str, float],
+    prev_targets: Mapping[str, float],
+    cur_equity_a: float,
+    cur_bars: Mapping[str, Bar],
+    cur_stop_atrs: Mapping[str, float | None],
+) -> tuple[dict[str, float], set[str], bool, dict[str, ReferenceStop | None]]:
+    """Steps 6 & 8: mask stopped/cooling weights to 0, manage episode opens, emit ReferenceStop."""
+    masked, leg_masked, sleeve_masked = _apply_stop_mask(tracker, spec, k=k, weights=weights)
+    ref_stops = _emit_episode_and_reference_stops(
+        tracker,
+        spec,
+        k=k,
+        cur_d=cur_d,
+        final_weights=masked,
+        prev_targets=prev_targets,
+        cur_equity_a=cur_equity_a,
+        cur_bars=cur_bars,
+        cur_stop_atrs=cur_stop_atrs,
+    )
     return masked, leg_masked, sleeve_masked, ref_stops
 
 
@@ -979,6 +1204,7 @@ class _PreparedEngineInputs:
     sizing_vol_by_sym: dict[str, tuple[float | None, ...]]
     sizing_atr_by_sym: dict[str, tuple[float | None, ...]]
     stop_atr_by_sym: dict[str, tuple[float | None, ...]]
+    log_returns_by_sym: dict[str, tuple[float, ...]]
     collinear_warnings: tuple[sp.CollinearEventWarning, ...]
     acct_ctx: tr.SessionAccountingContext
     data_hash: str
@@ -1204,6 +1430,17 @@ def _prepare_engine_inputs(
     else:
         pass
 
+    log_returns_by_sym: dict[str, tuple[float, ...]] = {}
+    if spec.sizing.mode == "cov_vol_target":
+        for sym in spec.universe.symbols:
+            closes = signal_closes[sym]
+            lrs = [0.0]
+            for c_idx in range(1, len(closes)):
+                lrs.append(math.log(closes[c_idx] / closes[c_idx - 1]))
+            log_returns_by_sym[sym] = tuple(lrs)
+    else:
+        pass
+
     # 5. Locate t0 = first index where ALL required signals/vols/ATRs are defined
     def _all_defined_at(i: int) -> bool:
         if reg_cand_opt[i] is None:
@@ -1311,6 +1548,7 @@ def _prepare_engine_inputs(
         sizing_vol_by_sym=sizing_vol_by_sym,
         sizing_atr_by_sym=sizing_atr_by_sym,
         stop_atr_by_sym=stop_atr_by_sym,
+        log_returns_by_sym=log_returns_by_sym,
         collinear_warnings=collinear_warnings,
         acct_ctx=acct_ctx,
         data_hash=data_hash,
@@ -1430,29 +1668,86 @@ def _run_core_engine(
         cand_exp = prepared.regime_candidates[k]
         sleeve_exp_pre_mask, hyst_reasons = hyst_fsm.step(k, cand_exp)
 
-        # Step 5: Selection & Sizing + Clip cap
-        active_legs, filtered_out, rank_excluded = _select_active_legs(spec, prepared, g_idx)
-        sized_w, clipped_legs = _compute_sized_weights(
-            spec,
-            sleeve_exposure=sleeve_exp_pre_mask,
-            active_legs=active_legs,
-            cur_bars=cur_bars,
-            cur_vols=cur_vols,
-            cur_sizing_atrs=cur_sz_atrs,
-        )
+        # Step 5, 6, 7 & 8: Scheduled rebalance vs cadence hold, stop mask, rebalance band, episodes
+        scheduled = is_scheduled_rebalance(k, eval_dates, spec.execution.rebalance_cadence)
+        cadence_held = False
+        band_held = False
+        filtered_out: set[str] = set()
+        rank_excluded: set[str] = set()
+        clipped_legs: set[str] = set()
 
-        # Step 6 & 8: Stop/cooldown mask + episode open/close + ReferenceStop
-        final_w, leg_masked, sleeve_masked, ref_stops = _apply_stop_mask_and_emit_episode(
-            tracker,
-            spec,
-            k=k,
-            cur_d=cur_d,
-            weights=sized_w,
-            prev_targets=prev_targets,
-            cur_equity_a=cur_equity_a,
-            cur_bars=cur_bars,
-            cur_stop_atrs=cur_stop_atrs,
-        )
+        if scheduled:
+            active_legs, filtered_out, rank_excluded = _select_active_legs(spec, prepared, g_idx)
+            cur_lr_windows: dict[str, Sequence[float]] | None = None
+            if spec.sizing.mode == "cov_vol_target" and spec.sizing.vol_window is not None:
+                vw = spec.sizing.vol_window
+                cur_lr_windows = {
+                    sym: prepared.log_returns_by_sym[sym][g_idx - vw + 1 : g_idx + 1]
+                    for sym in active_legs
+                }
+            else:
+                pass
+            sized_w, clipped_legs = _compute_sized_weights(
+                spec,
+                sleeve_exposure=sleeve_exp_pre_mask,
+                active_legs=active_legs,
+                cur_bars=cur_bars,
+                cur_vols=cur_vols,
+                cur_sizing_atrs=cur_sz_atrs,
+                cur_log_return_windows=cur_lr_windows,
+            )
+            masked_w, leg_masked, sleeve_masked = _apply_stop_mask(
+                tracker,
+                spec,
+                k=k,
+                weights=sized_w,
+            )
+            if (
+                k > 0
+                and spec.execution.rebalance_band > 0.0
+                and not stopped_today_legs
+                and not sleeve_stopped_today
+            ):
+                active_masked = {s for s, w in masked_w.items() if w > 0.0}
+                active_prev = {s for s, w in prev_targets.items() if w > 0.0}
+                if active_masked == active_prev and active_masked:
+                    l1_delta = math.fsum(
+                        abs(masked_w[s] - prev_targets.get(s, 0.0)) for s in symbols
+                    )
+                    if 0.0 < l1_delta < spec.execution.rebalance_band:
+                        final_w = dict(prev_targets)
+                        clipped_legs = set()
+                        band_held = True
+                    else:
+                        final_w = masked_w
+                else:
+                    final_w = masked_w
+            else:
+                final_w = masked_w
+            ref_stops = _emit_episode_and_reference_stops(
+                tracker,
+                spec,
+                k=k,
+                cur_d=cur_d,
+                final_weights=final_w,
+                prev_targets=prev_targets,
+                cur_equity_a=cur_equity_a,
+                cur_bars=cur_bars,
+                cur_stop_atrs=cur_stop_atrs,
+            )
+        else:
+            cadence_held = True
+            final_w, leg_masked, sleeve_masked, ref_stops = _apply_stop_mask_and_emit_episode(
+                tracker,
+                spec,
+                k=k,
+                cur_d=cur_d,
+                weights=dict(prev_targets),
+                prev_targets=prev_targets,
+                cur_equity_a=cur_equity_a,
+                cur_bars=cur_bars,
+                cur_stop_atrs=cur_stop_atrs,
+            )
         cur_sleeve_exp = math.fsum(final_w.values())
         next_sess = cal.next_trading_day(date.fromisoformat(cur_d)).isoformat()
 
@@ -1474,18 +1769,36 @@ def _run_core_engine(
                 reason_keys.append("event_ref_active")
             else:
                 pass
-            if sym in filtered_out:
-                reason_keys.append("selection_filtered")
-            elif sym in rank_excluded:
-                reason_keys.append("selection_top_k_excluded")
-            elif spec.selection.filter_signal is not None or spec.selection.top_k is not None:
-                reason_keys.append("selection_passed")
+
+            leg_stop_active = (
+                sleeve_stopped_today
+                or sleeve_masked
+                or sym in stopped_today_legs
+                or sym in leg_masked
+            )
+
+            if cadence_held:
+                if not leg_stop_active:
+                    reason_keys.append("rebalance_cadence_hold")
+                else:
+                    pass
             else:
-                pass
-            if sym in clipped_legs:
-                reason_keys.append("sizing_clipped")
-            else:
-                pass
+                if sym in filtered_out:
+                    reason_keys.append("selection_filtered")
+                elif sym in rank_excluded:
+                    reason_keys.append("selection_top_k_excluded")
+                elif spec.selection.filter_signal is not None or spec.selection.top_k is not None:
+                    reason_keys.append("selection_passed")
+                else:
+                    pass
+                if sym in clipped_legs:
+                    reason_keys.append("sizing_clipped")
+                else:
+                    pass
+                if band_held and w_sym > 0.0:
+                    reason_keys.append("rebalance_band_hold")
+                else:
+                    pass
 
             if sleeve_stopped_today:
                 reason_keys.append("fixed_dd_stopped")
@@ -1510,6 +1823,11 @@ def _run_core_engine(
                     state_code = "flat_filtered_out"
                 else:
                     state_code = "flat_signal_off"
+            elif cadence_held or band_held:
+                if cur_sleeve_exp < max_ladder - 1e-12:
+                    state_code = "active_reduced"
+                else:
+                    state_code = "active_full"
             elif sleeve_exp_pre_mask < max_ladder or sym in clipped_legs:
                 state_code = "active_reduced"
             else:
@@ -1593,7 +1911,7 @@ def run_strategy_backtest(
     }
 
     return StrategyBacktestResult(
-        engine_version=sp.STRATEGY_VERSION,
+        engine_version=sp.engine_version_for_spec(spec),
         protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=spec.spec_hash(),
         data_hash=prepared.data_hash,
@@ -1627,11 +1945,12 @@ def evaluate_strategy_signal(
     - When `complete=True`, guarantees `I-3a`: byte-identical to the final row of
       `run_strategy_backtest(spec, bundle, as_of=as_of)`.
     """
+    eng_ver = sp.engine_version_for_spec(spec)
     active_bundle = bundle.truncate_as_of(as_of) if as_of is not None else bundle
     prepared, missing_codes = _prepare_engine_inputs(spec, active_bundle)
     if prepared is None:
         return StrategySignalSnapshot(
-            engine_version=sp.STRATEGY_VERSION,
+            engine_version=eng_ver,
             protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
             spec_hash=spec.spec_hash(),
             data_hash=None,
@@ -1655,7 +1974,7 @@ def evaluate_strategy_signal(
         _, decisions = _run_core_engine(spec, prepared)
     except ValueError:
         return StrategySignalSnapshot(
-            engine_version=sp.STRATEGY_VERSION,
+            engine_version=eng_ver,
             protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
             spec_hash=spec.spec_hash(),
             data_hash=None,
@@ -1674,7 +1993,7 @@ def evaluate_strategy_signal(
         )
     last = decisions[-1]
     return StrategySignalSnapshot(
-        engine_version=sp.STRATEGY_VERSION,
+        engine_version=eng_ver,
         protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=spec.spec_hash(),
         data_hash=prepared.data_hash,
@@ -1718,6 +2037,7 @@ __all__ = [
     "build_reality_gap_report",
     "compute_breakeven_friction_multiplier",
     "evaluate_strategy_signal",
+    "is_scheduled_rebalance",
     "run_strategy_backtest",
     "scan_drawdown_breakeven_grid",
 ]
