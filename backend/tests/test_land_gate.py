@@ -773,12 +773,50 @@ def test_control_tb_isolation_guards_paths_abbreviations_base_url_env_and_wal_di
         control_tb._extract_base_args(["warm", "--format", "json"], expected_url=expected) is False
     )
 
+    # 3b. Unconditional URL guard & leading-flag-aware command detection in `_prepare_cli_args`.
+    iso_db_path = tmp_path / "tb-verify-prep" / "verify.sqlite"
+    with pytest.raises(ValueError):
+        control_tb._prepare_cli_args(
+            ["--json", "warm", "--base", "http://127.0.0.1:4200"],
+            db_path=iso_db_path,
+            isolated_url=expected,
+        )
+    with pytest.raises(ValueError):
+        control_tb._prepare_cli_args(
+            ["data", "status", "--api", "http://127.0.0.1:4200"],
+            db_path=iso_db_path,
+            isolated_url=expected,
+        )
+    with pytest.raises(ValueError, match="abbreviated --api option"):
+        control_tb._prepare_cli_args(
+            ["data", "status", "--ap=http://127.0.0.1:4200"],
+            db_path=iso_db_path,
+            isolated_url=expected,
+        )
+    prepared_warm, _ = control_tb._prepare_cli_args(
+        ["--json", "warm"], db_path=iso_db_path, isolated_url=expected
+    )
+    assert "--base" in prepared_warm and expected in prepared_warm and "--db" not in prepared_warm
+    prepared_api, _ = control_tb._prepare_cli_args(
+        ["data", "status", "--api", expected], db_path=iso_db_path, isolated_url=expected
+    )
+    assert "--api" in prepared_api and "--db" not in prepared_api
+    prepared_schema, _ = control_tb._prepare_cli_args(
+        ["--compact", "schema", "list"], db_path=iso_db_path, isolated_url=expected
+    )
+    assert "--db" not in prepared_schema
+    prepared_legacy, _ = control_tb._prepare_cli_args(
+        ["--json", "legacy", "check"], db_path=iso_db_path, isolated_url=expected
+    )
+    assert "--db" not in prepared_legacy
+
     # 4. `_isolated_env` scrubs proxy vars, API keys, and Longbridge creds, and pins isolated DB.
     monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:8080")
     monkeypatch.setenv("https_proxy", "http://proxy.invalid:8080")
     monkeypatch.setenv("FMP_API_KEY", "secret-fmp")
     monkeypatch.setenv("SEC_USER_AGENT", "secret-ua")
     monkeypatch.setenv("LONGBRIDGE_APP_KEY", "secret-lb")
+    monkeypatch.setenv("TRADINGBOARD_API_URL", "http://127.0.0.1:4200")
     monkeypatch.setenv("TRADINGBOARD_LEGACY_PANEL", "/tmp/some-legacy.xlsx")
     iso_db = tmp_path / "tb-verify-test" / "verify.sqlite"
     iso_db.parent.mkdir(parents=True, exist_ok=True)
@@ -788,6 +826,7 @@ def test_control_tb_isolation_guards_paths_abbreviations_base_url_env_and_wal_di
         assert k not in env
     assert "LONGBRIDGE_APP_KEY" not in env
     assert env["FMP_API_KEY"] == ""
+    assert env["TRADINGBOARD_API_URL"] == ""
     assert env["SEC_USER_AGENT"] == ""
     assert env["TRADINGBOARD_DB"] == str(iso_db)
     assert env["TRADINGBOARD_LEGACY_DIR"] == str(iso_db.parent / "absent-legacy")

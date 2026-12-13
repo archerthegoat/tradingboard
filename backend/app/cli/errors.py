@@ -226,7 +226,7 @@ def from_http_status(
         return not_found_error(message, code=code or "not_found", details=details)
     elif status_code == 409:
         lowered = (code or "").lower()
-        if "ledger" in lowered or "哈希链" in message:
+        if "ledger" in lowered or "哈希链" in message or "账本完整性" in message:
             return ledger_corrupt_error(
                 message,
                 code=code or "ledger_chain_corrupt",

@@ -115,6 +115,10 @@ def test_semantic_exit_codes_and_tb_error_v1_envelope():
     assert ledger_exc.exit_code == EXIT_LEDGER_CORRUPT
     assert ledger_exc.category == "ledger_corrupt"
 
+    ledger_integrity_exc = from_http_status(409, "策略试验账本完整性约束拒收")
+    assert ledger_integrity_exc.exit_code == EXIT_LEDGER_CORRUPT
+    assert ledger_integrity_exc.category == "ledger_corrupt"
+
     compact = render_error(ledger_exc, command="ledger verify", output_format="json", compact=True)
     assert "\n" not in compact.strip()
     assert json.loads(compact)["error"]["code"] == "ledger_chain_corrupt"
@@ -552,3 +556,77 @@ def test_api_client_write_token_env_and_401_maps_to_exit_14(
         down_client.get_json("/api/status")
     assert down_exc.value.exit_code == EXIT_DATA_OR_SLA_ERROR
     down_http.close()
+
+
+def test_api_transport_fails_closed_on_unsupported_commands_and_explicit_db_ignores_bad_api_env(
+    seeded_db: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from app import cli as cli_pkg
+
+    opened: list[Any] = []
+    orig_open = cli_pkg._open
+
+    def _spy_open(path: Path | None):
+        opened.append(path)
+        return orig_open(path)
+
+    monkeypatch.setattr(cli_pkg, "_open", _spy_open)
+
+    # 1. Explicit --api on snapshot market MUST fail closed with exit 10 and never open DB
+    rc_snap = cli_main(["snapshot", "market", "--api", "http://127.0.0.1:4299"], now=NOW)
+    out_snap, err_snap = capsys.readouterr()
+    assert rc_snap == EXIT_VALIDATION and out_snap == ""
+    err_snap_obj = json.loads(err_snap)
+    assert err_snap_obj["schema_version"] == "tb.error/1"
+    assert err_snap_obj["error"]["code"] == "api_transport_unsupported"
+    assert opened == []
+
+    # 2. Explicit --api on warm MUST fail closed with exit 10 and never hit :4200
+    rc_warm = cli_main(["warm", "--api", "http://127.0.0.1:4299"], now=NOW)
+    out_warm, err_warm = capsys.readouterr()
+    assert rc_warm == EXIT_VALIDATION and out_warm == ""
+    assert json.loads(err_warm)["error"]["code"] == "api_transport_unsupported"
+
+    # 3. TRADINGBOARD_API_URL env without TRADINGBOARD_DB / --db also fails closed on DB commands
+    monkeypatch.delenv("TRADINGBOARD_DB", raising=False)
+    monkeypatch.setenv("TRADINGBOARD_API_URL", "http://127.0.0.1:4299")
+    rc_env = cli_main(["snapshot", "market"], now=NOW)
+    out_env, err_env = capsys.readouterr()
+    assert rc_env == EXIT_VALIDATION and out_env == ""
+    assert json.loads(err_env)["error"]["code"] == "api_transport_unsupported"
+    assert opened == []
+
+    # 4. Stray invalid TRADINGBOARD_API_URL env MUST NOT break explicit --db calls
+    monkeypatch.setenv("TRADINGBOARD_API_URL", "not-a-valid-url")
+    rc_db = cli_main(["data", "status", "--db", str(seeded_db)], now=NOW)
+    out_db, err_db = capsys.readouterr()
+    assert rc_db == EXIT_OK and err_db == ""
+    assert json.loads(out_db)["data"]["transport"] == "db"
+
+
+def test_unhandled_exception_in_main_emits_structured_tb_error_v1(
+    seeded_db: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from app import cli as cli_pkg
+
+    def _boom(*_args: Any, **_kwargs: Any):
+        raise RuntimeError("simulated unexpected crash")
+
+    monkeypatch.setattr(cli_pkg, "_run", _boom)
+
+    rc = cli_main(["data", "status", "--db", str(seeded_db)], now=NOW)
+    out, err = capsys.readouterr()
+    assert rc == EXIT_INTERNAL and out == ""
+    err_obj = json.loads(err)
+    assert err_obj["schema_version"] == "tb.error/1"
+    assert err_obj["envelope_version"] == "1.1"
+    assert err_obj["ok"] is False
+    assert err_obj["command"] == "data status"
+    assert err_obj["error"]["category"] == "internal_error"
+    assert err_obj["error"]["code"] == "unhandled_exception"
+    assert "RuntimeError" in err_obj["error"]["message"]
+
+    rc_md = cli_main(["data", "status", "--format", "md", "--db", str(seeded_db)], now=NOW)
+    out_md, err_md = capsys.readouterr()
+    assert rc_md == EXIT_INTERNAL and out_md == ""
+    assert err_md.startswith("tb: error:") and "RuntimeError" in err_md

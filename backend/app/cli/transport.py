@@ -122,6 +122,8 @@ def resolve_runtime(args: argparse.Namespace) -> CliRuntime:
     api_url: str | None
     if raw_api is not None:
         api_url = validate_api_url(raw_api)
+    elif explicit_db:
+        api_url = None
     else:
         env_api = os.environ.get(API_URL_ENV, "").strip()
         api_url = validate_api_url(env_api) if env_api else None

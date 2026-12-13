@@ -33,6 +33,7 @@ from app.cli.errors import (
     EXIT_USAGE,
     CliError,
     data_or_sla_error,
+    internal_error,
     not_found_error,
     render_error,
     validation_error,
@@ -317,9 +318,37 @@ def _momentum(
         raise validation_error(f"参数无效：{exc}") from exc
 
 
+_API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
+    {
+        "data status",
+        "data stale",
+        "ledger verify",
+    }
+)
+
+
+def _reject_unsupported_api_transport(cmd_label: str | None) -> None:
+    label = cmd_label or "<unknown>"
+    raise validation_error(
+        f"参数无效：命令 `{label}` 暂不支持 `--api` / `TRADINGBOARD_API_URL` 远程传输，"
+        "请改用 `--db` 或调用对应 HTTP 接口",
+        code="api_transport_unsupported",
+        details={
+            "command": label,
+            "supported_api_commands": sorted(_API_SUPPORTED_COMMANDS),
+        },
+    )
+
+
 def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[str, int]:
     fmt = runtime.output_format
     compact = runtime.compact
+    cmd_label = _resolved_command_name(args)
+
+    if runtime.explicit_api and cmd_label not in _API_SUPPORTED_COMMANDS:
+        _reject_unsupported_api_transport(cmd_label)
+    else:
+        pass
 
     if args.command == "schema":
         if args.list and args.target:
@@ -431,9 +460,12 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
             req = valuation.load_calc_request(args.spec, args.as_of)
         except ValueError as exc:
             raise validation_error(f"参数无效：{exc}") from exc
-        conn_calc: sqlite3.Connection | None = (
-            _open(runtime.db_path) if valuation.calc_needs_db(req) else None
-        )
+        needs_db = valuation.calc_needs_db(req)
+        if needs_db and runtime.use_api():
+            _reject_unsupported_api_transport(cmd_label)
+        else:
+            pass
+        conn_calc: sqlite3.Connection | None = _open(runtime.db_path) if needs_db else None
         try:
             try:
                 as_of, data, warnings = valuation.calc(req, conn_calc, now)
@@ -462,6 +494,10 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
             inp = dossier.load_dossier_input(args.file)
         except ValueError as exc:
             raise validation_error(f"参数无效：{exc}") from exc
+        if runtime.use_api():
+            _reject_unsupported_api_transport(cmd_label)
+        else:
+            pass
         target_db = runtime.db_path if runtime.db_path is not None else db.db_path()
         if runtime.db_path is not None:
             conn_val: sqlite3.Connection | None = _open(runtime.db_path)
@@ -489,6 +525,11 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
         payload = envelope("valuation dossier validate", as_of, data, warnings, now)
         out = render(payload) if fmt == "md" else to_json(payload, compact=compact) + "\n"
         return out, EXIT_OK
+    else:
+        pass
+
+    if runtime.use_api():
+        _reject_unsupported_api_transport(cmd_label)
     else:
         pass
 
@@ -604,5 +645,15 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
             render_error(exc, command=cmd_label, output_format=raw_fmt, compact=compact_flag)
         )
         return exc.exit_code
+    except Exception as exc:
+        wrapped = internal_error(
+            f"内部未处理异常：{type(exc).__name__}: {exc}",
+            code="unhandled_exception",
+            details={"exception_type": type(exc).__name__},
+        )
+        sys.stderr.write(
+            render_error(wrapped, command=cmd_label, output_format=raw_fmt, compact=compact_flag)
+        )
+        return wrapped.exit_code
     sys.stdout.write(out)
     return code
