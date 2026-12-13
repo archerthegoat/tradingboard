@@ -631,7 +631,7 @@ def test_b1_audit_consider_edge_cases(tmp_path: Path, capsys):
     assert r_neg_sbc.sbc_adjusted_fcf_ttm is None
     assert r_neg_sbc.sbc_adjusted_implied_growth_pct is None
 
-    # 6. CLI `tb valuation calc` omitting net_debt on ev_sales exits with code 1.
+    # 6. CLI `tb valuation calc` omitting net_debt on ev_sales exits with semantic code 10.
     bad_spec = tmp_path / "missing_nd.json"
     bad_spec.write_text(
         json.dumps(
@@ -649,5 +649,5 @@ def test_b1_audit_consider_edge_cases(tmp_path: Path, capsys):
     )
     rc = cli_main(["valuation", "calc", "--spec", str(bad_spec)], now=NOW)
     _, err = capsys.readouterr()
-    assert rc == 1
-    assert "net_debt" in err
+    assert rc == 10
+    assert "net_debt" in json.loads(err)["error"]["message"]

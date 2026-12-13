@@ -723,10 +723,10 @@ def test_tb_event_backtest_malformed_spec_returns_cli_error_exit_1(
         encoding="utf-8",
     )
     code, _, err = _cli(["event-backtest", "--spec", str(bad_spec), "--db", str(db_path)], capsys)
-    assert code == 1
-    assert "参数无效" in err
+    assert code == 10
+    assert "参数无效" in json.loads(err)["error"]["message"]
 
-    # Ineligible series via CLI MUST fail with exit 1
+    # Ineligible series via CLI MUST fail with semantic validation exit 10
     bad_elig_spec = tmp_path / "ineligible.json"
     bad_elig_spec.write_text(
         json.dumps(
@@ -740,8 +740,8 @@ def test_tb_event_backtest_malformed_spec_returns_cli_error_exit_1(
     code_el, _, err_el = _cli(
         ["event-backtest", "--spec", str(bad_elig_spec), "--db", str(db_path)], capsys
     )
-    assert code_el == 1
-    assert "events_eligible=False" in err_el
+    assert code_el == 10
+    assert "events_eligible=False" in json.loads(err_el)["error"]["message"]
 
 
 def test_events_publish_blocks_under_4_episodes_and_legacy_v1_reports(

@@ -471,8 +471,10 @@ def test_cli_markdown_empty(capsys, db_path):
 )
 def test_cli_invalid_values_exit_1(capsys, db_path, args, message):
     code, out, err = run(capsys, "momentum", "scan", "--db", str(db_path), *args)
-    assert code == 1 and out == ""
-    assert err.startswith("tb: error:") and message in err
+    assert code == 10 and out == ""
+    err_obj = json.loads(err)
+    assert err_obj["schema_version"] == "tb.error/1"
+    assert message in err_obj["error"]["message"]
 
 
 @pytest.mark.parametrize(
@@ -494,7 +496,8 @@ def test_cli_bad_arguments_exit_2(capsys, db_path, args):
 def test_cli_missing_database_exits_1_without_creating_it(capsys, tmp_path):
     path = tmp_path / "nope" / "missing.sqlite"
     code, out, err = run(capsys, "momentum", "scan", "--db", str(path))
-    assert code == 1 and out == "" and "数据库不存在" in err
+    assert code == 20 and out == ""
+    assert "数据库不存在" in json.loads(err)["error"]["message"]
     assert not path.parent.exists()
 
 

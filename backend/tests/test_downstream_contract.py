@@ -1156,18 +1156,18 @@ def test_tb_schema_cli_offline_catalog_aliases_and_markdown(tmp_path: Path, monk
     md_market = capsys.readouterr().out
     assert "tb.market/1" in md_market and "data.environment.stance" in md_market
 
-    # 4. Error handling: empty -> exit 2; conflicting/unknown -> exit 1.
+    # 4. Error handling: empty -> exit 2; conflicting -> exit 10; unknown -> exit 11.
     assert cli_main(["schema"], now=NOW) == 2
     _, err_empty = capsys.readouterr()
     assert "usage:" in err_empty
 
-    assert cli_main(["schema", "--list", "market"], now=NOW) == 1
+    assert cli_main(["schema", "--list", "market"], now=NOW) == 10
     _, err_both = capsys.readouterr()
-    assert err_both.startswith("tb: error:")
+    assert json.loads(err_both)["schema_version"] == "tb.error/1"
 
-    assert cli_main(["schema", "does-not-exist"], now=NOW) == 1
+    assert cli_main(["schema", "does-not-exist"], now=NOW) == 11
     _, err_unknown = capsys.readouterr()
-    assert err_unknown.startswith("tb: error:")
+    assert json.loads(err_unknown)["schema_version"] == "tb.error/1"
     assert not missing_db.exists()
 
 
@@ -1487,6 +1487,9 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
             "strategy signal",
             ["strategy", "signal", "--spec", str(strategy_file), "--db", str(db_path)],
         ),
+        ("data status", ["data", "status", "--db", str(db_path)]),
+        ("data stale", ["data", "stale", "--db", str(db_path)]),
+        ("ledger verify", ["ledger", "verify", "--db", str(db_path)]),
         ("schema", ["schema", "list"]),
     )
 

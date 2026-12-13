@@ -1,5 +1,6 @@
 """Request dependencies; tests override these to use a temp database, fake FMP and a fixed clock."""
 
+import hmac
 import os
 import sqlite3
 from collections.abc import Iterator
@@ -7,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 import httpx
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 
 from app.data import cboe, cftc, cnbc, edgar, fmp, fred, massive, nasdaq, shiller, yahoo
 from app.db import get_conn, get_read_conn
@@ -88,13 +89,40 @@ def get_now() -> datetime:
     return datetime.now(UTC)
 
 
-def get_deepseek() -> Iterator[httpx.Client]:
-    if not os.environ.get("DEEPSEEK_API_KEY"):
-        raise HTTPException(503, "未配置 DEEPSEEK_API_KEY，请在 .env 中填写后重启后端")
+def check_write_token(
+    x_tb_write_token: str | None,
+    authorization: str | None,
+) -> None:
+    """Enforce optional `TB_WRITE_TOKEN` via `X-TB-Write-Token` or `Authorization: Bearer`.
+
+    When `TB_WRITE_TOKEN` is unset or blank, local loopback development remains open.
+    """
+    expected = os.environ.get("TB_WRITE_TOKEN", "").strip()
+    if not expected:
+        return
     else:
         pass
-    with httpx.Client(base_url="https://api.deepseek.com", timeout=120) as http:
-        yield http
+    supplied = (x_tb_write_token or "").strip()
+    if not supplied and authorization:
+        auth = authorization.strip()
+        if auth.lower().startswith("bearer "):
+            supplied = auth[7:].strip()
+        else:
+            pass
+    else:
+        pass
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(401, "写入操作需要有效的 TB_WRITE_TOKEN 凭证")
+    else:
+        pass
+
+
+def require_write_token(request: Request) -> None:
+    """FastAPI dependency enforcing `TB_WRITE_TOKEN` on mutating HTTP routes."""
+    check_write_token(
+        request.headers.get("X-TB-Write-Token"),
+        request.headers.get("Authorization"),
+    )
 
 
 Conn = Annotated[sqlite3.Connection, Depends(get_conn)]
@@ -111,4 +139,3 @@ EdgarOptional = Annotated[httpx.Client | None, Depends(get_optional_edgar)]
 Nasdaq = Annotated[httpx.Client, Depends(get_nasdaq)]
 Shiller = Annotated[httpx.Client, Depends(get_shiller)]
 Now = Annotated[datetime, Depends(get_now)]
-Deepseek = Annotated[httpx.Client, Depends(get_deepseek)]

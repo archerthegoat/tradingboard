@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Any
 
 from app.cli.envelope import markdown_header, markdown_warnings, num, table, text
+from app.cli.errors import not_found_error
+from app.cli.transport import read_spec_text
 from app.data import store
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
@@ -65,26 +67,26 @@ def add_signal_arguments(sub: argparse.ArgumentParser) -> None:
     )
 
 
-def _load_strategy_file(path: Path) -> sp.StrategySpec:
-    if not path.is_file():
-        raise ValueError(f"策略规格文件不存在：{path}")
-    else:
-        pass
-    try:
-        raw_bytes = path.read_bytes()
-    except OSError as exc:
-        raise ValueError(f"无法读取策略规格文件（{path}）：{exc}") from exc
-    return sp.parse_strategy_spec_json(raw_bytes)
+def _load_strategy_file(path: Path | str) -> sp.StrategySpec:
+    raw_text = read_spec_text(path, label="策略规格文件")
+    return sp.parse_strategy_spec_json(raw_text)
 
 
 def resolve_strategy_spec_arg(
     conn: sqlite3.Connection,
     raw_spec: str,
 ) -> tuple[sp.StrategySpec, sqlite3.Row | None]:
-    """Resolve `--spec <id|hash|key|file>` deterministically on a read-only connection."""
+    """Resolve `--spec <id|hash|key|file|->` deterministically on a read-only connection."""
     cleaned = raw_spec.strip()
     if not cleaned:
         raise ValueError("--spec 不能为空")
+    else:
+        pass
+
+    if cleaned == "-":
+        spec = _load_strategy_file("-")
+        row = store.get_strategy_by_spec_hash(conn, spec.spec_hash())
+        return spec, row
     else:
         pass
 
@@ -99,7 +101,7 @@ def resolve_strategy_spec_arg(
     if cleaned.isdigit():
         row = store.get_strategy(conn, int(cleaned))
         if row is None:
-            raise ValueError(f"策略 #{cleaned} 不存在")
+            raise not_found_error(f"策略 #{cleaned} 不存在", code="strategy_not_found")
         else:
             return sp.parse_strategy_spec_json(str(row["definition_json"])), row
     else:
@@ -116,7 +118,10 @@ def resolve_strategy_spec_arg(
             if trial_row is not None:
                 return sp.parse_strategy_spec_json(str(trial_row["spec_json"])), None
             else:
-                raise ValueError(f"未找到 spec_hash={digest[:12]} 对应的策略")
+                raise not_found_error(
+                    f"未找到 spec_hash={digest[:12]} 对应的策略",
+                    code="strategy_not_found",
+                )
     else:
         pass
 
@@ -126,8 +131,9 @@ def resolve_strategy_spec_arg(
     if row_by_key is not None:
         return sp.parse_strategy_spec_json(str(row_by_key["definition_json"])), row_by_key
     else:
-        raise ValueError(
-            f"无法解析 --spec {raw_spec!r}（非有效文件路径、策略 ID、spec_hash 或策略 key）"
+        raise not_found_error(
+            f"无法解析 --spec {raw_spec!r}（非有效文件路径、策略 ID、spec_hash 或策略 key）",
+            code="strategy_not_found",
         )
 
 

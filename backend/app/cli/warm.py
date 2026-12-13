@@ -29,12 +29,6 @@ WARM_ENDPOINTS: tuple[tuple[str, str], ...] = (
 
 def add_arguments(sub: argparse.ArgumentParser) -> None:
     sub.add_argument(
-        "--format",
-        choices=("json", "md"),
-        default="json",
-        help="输出格式（默认 json）",
-    )
-    sub.add_argument(
         "--base",
         default=DEFAULT_BASE_URL,
         help=f"本机 TradingBoard 服务地址（默认 {DEFAULT_BASE_URL}）",

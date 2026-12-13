@@ -25,12 +25,12 @@ from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.cli.envelope import is_stale as is_date_stale
 from app.data import store
-from app.deps import Conn, Now, ReadConn, get_now
+from app.deps import Conn, Now, ReadConn, get_now, require_write_token
 from app.domain import events as ev
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
@@ -1365,7 +1365,12 @@ def list_strategies_endpoint(
     )
 
 
-@router.post("/api/strategies", status_code=201, operation_id="createStrategy")
+@router.post(
+    "/api/strategies",
+    status_code=201,
+    operation_id="createStrategy",
+    dependencies=[Depends(require_write_token)],
+)
 def create_strategy_endpoint(
     body: StrategyCreateRequest,
     conn: Conn,
@@ -1476,7 +1481,11 @@ def list_strategy_trials_endpoint(
     )
 
 
-@router.post("/api/strategies/trials", operation_id="runStrategyTrial")
+@router.post(
+    "/api/strategies/trials",
+    operation_id="runStrategyTrial",
+    dependencies=[Depends(require_write_token)],
+)
 def run_strategy_trial_endpoint(
     body: StrategyTrialCreateRequest,
     conn: Conn,
@@ -1856,7 +1865,11 @@ def run_strategy_trial_endpoint(
     )
 
 
-@router.post("/api/strategies/{strategy_id}/promote", operation_id="promoteStrategy")
+@router.post(
+    "/api/strategies/{strategy_id}/promote",
+    operation_id="promoteStrategy",
+    dependencies=[Depends(require_write_token)],
+)
 def promote_strategy_endpoint(
     strategy_id: int,
     conn: Conn,
@@ -1999,7 +2012,11 @@ def promote_strategy_endpoint(
     return _strategy_row_to_model(conn, updated, fdr_table=fdr_table, chain_ok=True, now=now)
 
 
-@router.post("/api/strategies/{strategy_id}/unpublish", operation_id="unpublishStrategy")
+@router.post(
+    "/api/strategies/{strategy_id}/unpublish",
+    operation_id="unpublishStrategy",
+    dependencies=[Depends(require_write_token)],
+)
 def unpublish_strategy_endpoint(
     strategy_id: int,
     conn: Conn,

@@ -60,19 +60,26 @@ DIGESTED_PATH_OPTIONS: frozenset[str] = frozenset(
 )
 KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
     {
+        "--actor",
+        "--actor-id",
+        "--api",
         "--as-of",
         "--base",
         "--blackout-days",
+        "--compact",
         "--db",
         "--delta-lookback",
         "--dir",
+        "--dry-run",
         "--etf",
         "--exclude-sectors",
         "--exclude-subindustries",
         "--file",
         "--format",
+        "--group",
         "--help",
         "--include-archived",
+        "--json",
         "--legacy-panel",
         "--legacy-workstation",
         "--list",
@@ -115,6 +122,7 @@ KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
         "--w63",
         "--with-valuation-brief",
         "--workstation",
+        "--write-token-env",
     }
 )
 PROXY_ENV_KEYS: tuple[str, ...] = (
@@ -133,6 +141,9 @@ SCRUBBED_ENV_KEYS: tuple[str, ...] = (
     "FRED_API_KEY",
     "SEC_USER_AGENT",
     "TB_WRITE_TOKEN",
+    "TB_ACTOR",
+    "TB_ACTOR_ID",
+    "TRADINGBOARD_API_URL",
     "TB_ENABLE_YAHOO_ESTIMATES",
     "LONGBRIDGE",
 )
@@ -305,14 +316,17 @@ def _extract_base_args(tb_args: list[str], *, expected_url: str) -> bool:
         else:
             pass
         opt, has_eq, inline_val = tok.partition("=")
-        if opt == "--base":
-            has_base = True
+        if opt in ("--base", "--api"):
+            if opt == "--base":
+                has_base = True
+            else:
+                pass
             if has_eq:
                 raw_val = inline_val
                 step = 1
             else:
                 if i + 1 >= len(tb_args):
-                    raise ValueError("--base requires a URL argument")
+                    raise ValueError(f"{opt} requires a URL argument")
                 else:
                     pass
                 raw_val = tb_args[i + 1]
@@ -323,10 +337,12 @@ def _extract_base_args(tb_args: list[str], *, expected_url: str) -> bool:
             opt.startswith("--")
             and len(opt) >= 3
             and opt not in KNOWN_FULL_FLAGS
-            and "--base".startswith(opt)
+            and ("--base".startswith(opt) or "--api".startswith(opt))
         ):
+            matched_flag = "--base" if "--base".startswith(opt) else "--api"
             raise ValueError(
-                f"abbreviated --base option {opt!r} is not allowed; pass explicit --base"
+                f"abbreviated {matched_flag} option {opt!r} is not allowed; "
+                f"pass explicit {matched_flag}"
             )
         else:
             i += 1

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 ENVELOPE_VERSION = "1.0"
+ENVELOPE_VERSION_V1_1 = "1.1"
 
 Stability = Literal["stable", "experimental"]
 
@@ -47,6 +48,7 @@ class CommandContract:
     aliases: tuple[str, ...]
     summary: str
     fixture_name: str | None = None
+    envelope_version: str = ENVELOPE_VERSION
 
     @property
     def schema_id(self) -> str:
@@ -193,6 +195,37 @@ COMMAND_LIST: tuple[CommandContract, ...] = (
             "（严格只读，data 与 HTTP /signal 规范 JSON 逐字节等价，实验契约）"
         ),
         fixture_name=None,
+    ),
+    CommandContract(
+        command="data status",
+        schema_version="tb.data.status/1",
+        stability="experimental",
+        aliases=("data status", "status"),
+        summary=(
+            "查询数据库 generation、as_of 与数据集分组新鲜度摘要（双通道 --db / --api，v4 控制面）"
+        ),
+        fixture_name=None,
+        envelope_version=ENVELOPE_VERSION_V1_1,
+    ),
+    CommandContract(
+        command="data stale",
+        schema_version="tb.data.stale/1",
+        stability="experimental",
+        aliases=("data stale", "stale"),
+        summary="查询全部滞后、隔离或缺失数据集明细（支持 --group 过滤与双通道 --db / --api）",
+        fixture_name=None,
+        envelope_version=ENVELOPE_VERSION_V1_1,
+    ),
+    CommandContract(
+        command="ledger verify",
+        schema_version="tb.ledger.verify/1",
+        stability="experimental",
+        aliases=("ledger verify", "ledger"),
+        summary=(
+            "校验 event_trials 与 strategy_trials 四触发器哈希链及分红覆盖完整性（异常退出码 21）"
+        ),
+        fixture_name=None,
+        envelope_version=ENVELOPE_VERSION_V1_1,
     ),
     CommandContract(
         command="schema",
@@ -615,6 +648,23 @@ ENUM_REGISTRIES: dict[str, dict[str, tuple[str, str]]] = {
         "tradeable_etf": ("tradeable_etf", "可交易 ETF"),
         "untradeable_index": ("untradeable_index", "不可交易指数"),
         "synthetic_tr": ("synthetic_tr", "合成全收益背景"),
+    },
+    "freshness_group_state": {
+        "ok": ("ok", "正常"),
+        "late": ("late", "滞后"),
+    },
+    "freshness_item_state": {
+        "stale": ("stale", "滞后"),
+        "quarantined": ("quarantined", "已隔离"),
+        "missing": ("missing", "缺失"),
+    },
+    "ledger_verify_status": {
+        "ok": ("ok", "校验通过"),
+        "corrupt": ("corrupt", "账本损坏"),
+    },
+    "cli_transport": {
+        "db": ("db", "直连只读 SQLite"),
+        "api": ("api", "HTTP JSON API"),
     },
 }
 
@@ -1133,6 +1183,50 @@ def _enrich_strategy_signal(data: dict[str, Any]) -> dict[str, Any]:
     return dict(data)
 
 
+def _enrich_data_status(data: dict[str, Any]) -> dict[str, Any]:
+    freshness = dict(data["freshness"])
+    freshness["groups"] = [
+        {**g, "state_enum": coded("freshness_group_state", g["state"])} for g in freshness["groups"]
+    ]
+    freshness["stale"] = [
+        {**it, "state_enum": coded("freshness_item_state", it["state"])}
+        for it in freshness["stale"]
+    ]
+    return {
+        **data,
+        "transport_enum": coded("cli_transport", data["transport"]),
+        "freshness": freshness,
+    }
+
+
+def _enrich_data_stale(data: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **data,
+        "transport_enum": coded("cli_transport", data["transport"]),
+        "items": [
+            {**it, "state_enum": coded("freshness_item_state", it["state"])} for it in data["items"]
+        ],
+    }
+
+
+def _enrich_ledger_verify(data: dict[str, Any]) -> dict[str, Any]:
+    ev = {
+        **data["event_trials"],
+        "status_enum": coded("ledger_verify_status", data["event_trials"]["status"]),
+    }
+    st = {
+        **data["strategy_trials"],
+        "status_enum": coded("ledger_verify_status", data["strategy_trials"]["status"]),
+    }
+    return {
+        **data,
+        "transport_enum": coded("cli_transport", data["transport"]),
+        "status_enum": coded("ledger_verify_status", data["status"]),
+        "event_trials": ev,
+        "strategy_trials": st,
+    }
+
+
 def _enrich_schema_list(data: dict[str, Any]) -> dict[str, Any]:
     return {
         **data,
@@ -1161,6 +1255,9 @@ _ENRICHERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "event-backtest": _enrich_event_backtest,
     "strategy backtest": _enrich_strategy_backtest,
     "strategy signal": _enrich_strategy_signal,
+    "data status": _enrich_data_status,
+    "data stale": _enrich_data_stale,
+    "ledger verify": _enrich_ledger_verify,
     "schema": _enrich_schema_list,
 }
 

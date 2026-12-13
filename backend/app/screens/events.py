@@ -17,14 +17,14 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.data import baskets as data_baskets
 from app.data import fred as fred_data
 from app.data import shiller as shiller_data
 from app.data import store
-from app.deps import Conn, Now, ReadConn, get_now
+from app.deps import Conn, Now, ReadConn, get_now, require_write_token
 from app.domain import events as ev
 from app.domain import events_validation as ev_val
 from app.domain import market as market_domain
@@ -2279,7 +2279,11 @@ def list_events_endpoint(conn: ReadConn) -> EventsListResponse:
     )
 
 
-@router.post("/api/events", operation_id="createEvent")
+@router.post(
+    "/api/events",
+    operation_id="createEvent",
+    dependencies=[Depends(require_write_token)],
+)
 def create_event_endpoint(body: EventCreateRequest, conn: Conn, now: Now) -> EventRecordModel:
     series_keys, state_keys = catalog_keys()
     refs, _, _ = _latest_specs_and_versions(conn)
@@ -2367,7 +2371,11 @@ def list_event_trials_endpoint(
     )
 
 
-@router.post("/api/events/trials", operation_id="runEventTrial")
+@router.post(
+    "/api/events/trials",
+    operation_id="runEventTrial",
+    dependencies=[Depends(require_write_token)],
+)
 def run_event_trial_endpoint(
     body: EventTrialCreateRequest, conn: Conn, now: Now, request: Request
 ) -> EventTrialResponse:
@@ -3621,7 +3629,11 @@ def get_event_timeline_endpoint(event_id: int, request: Request, conn: ReadConn)
     )
 
 
-@router.post("/api/events/{event_id}/backtest", operation_id="backtestEvent")
+@router.post(
+    "/api/events/{event_id}/backtest",
+    operation_id="backtestEvent",
+    dependencies=[Depends(require_write_token)],
+)
 def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktestResponse:
     """Dev-only (`< FINAL_OOS_START`) descriptive backtest (no placebo, no OOS, no ledger write)."""
     row = store.get_event(conn, event_id)
@@ -3684,7 +3696,11 @@ def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktes
     )
 
 
-@router.post("/api/events/{event_id}/publish", operation_id="publishEvent")
+@router.post(
+    "/api/events/{event_id}/publish",
+    operation_id="publishEvent",
+    dependencies=[Depends(require_write_token)],
+)
 def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordModel:
     """Publish to Overview ONLY if a matching Protocol v2.1 `promotable` ledger row exists."""
     pre_row = store.get_event(conn, event_id)
@@ -3878,7 +3894,11 @@ def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordMo
     )
 
 
-@router.post("/api/events/{event_id}/unpublish", operation_id="unpublishEvent")
+@router.post(
+    "/api/events/{event_id}/unpublish",
+    operation_id="unpublishEvent",
+    dependencies=[Depends(require_write_token)],
+)
 def unpublish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordModel:
     row = store.get_event(conn, event_id)
     if row is None:

@@ -1,4 +1,11 @@
-"""`tb`: the standard read-only CLI (docs/modules/cli.md). Also runs as `python -m app.cli`."""
+"""`tb`: TradingBoard AI-Native CLI control plane (docs/modules/cli.md).
+
+Also runs as `python -m app.cli`. Supports both direct SQLite (`--db` / `TRADINGBOARD_DB`) and
+HTTP JSON API (`--api` / `TRADINGBOARD_API_URL`) transports, structured `tb.error/1` errors on
+stderr in JSON mode, and 10 deterministic semantic exit codes.
+"""
+
+from __future__ import annotations
 
 import argparse
 import sqlite3
@@ -9,6 +16,7 @@ from pathlib import Path
 from app import db
 from app.cli import (
     contracts,
+    control,
     dossier,
     events,
     momentum,
@@ -19,6 +27,21 @@ from app.cli import (
     warm,
 )
 from app.cli.envelope import envelope, to_json
+from app.cli.errors import (
+    EXIT_DATA_OR_SLA_ERROR,
+    EXIT_OK,
+    EXIT_USAGE,
+    CliError,
+    data_or_sla_error,
+    not_found_error,
+    render_error,
+    validation_error,
+)
+from app.cli.transport import (
+    DEFAULT_WRITE_TOKEN_ENV,
+    CliRuntime,
+    resolve_runtime,
+)
 
 SNAPSHOTS = {
     "market": "最新客观市场态度、风险结论与宏观/风险/利率/商品读数",
@@ -46,30 +69,83 @@ STRATEGY_SIGNAL = (
     "声明式策略目标暴露只读信号 target_exposure/1"
     "（严格只读，data 与 HTTP /signal 规范 JSON 逐字节等价）"
 )
+DATA_STATUS = "查询数据库 generation、as_of 与数据集新鲜度摘要（支持 --db 与 --api 双通道）"
+DATA_STALE = "查询全部滞后、隔离或缺失数据集明细（支持 --group 与 --db / --api 双通道）"
+LEDGER_VERIFY = "校验 event_trials / strategy_trials 四触发器哈希链与分红覆盖完整性（异常退出 21）"
 LEGACY_CHECK = "严格只读（mode=ro）校验本地可选历史数据源覆盖率、日期范围与重叠一致性"
-WARM_CACHE = "通过本机回环 HTTP 串行预热全站 6 页与状态缓存（供定时刷新后调用）"
+WARM_CACHE = "通过本机回环 HTTP 串行预热全站页面与状态缓存（供定时刷新后调用）"
 SCHEMA_HELP = "离线查询 tb CLI 契约目录与 Draft 2020-12 JSON Schema（无需数据库）"
 
 
-class CliError(Exception):
-    """A failure the user can act on; printed to stderr with exit code 1."""
+def _add_global_flags(parser: argparse.ArgumentParser, *, suppress_defaults: bool) -> None:
+    """Register global agent control-plane flags on root and subparsers."""
+    d_none = argparse.SUPPRESS if suppress_defaults else None
+    d_false = argparse.SUPPRESS if suppress_defaults else False
+    parser.add_argument(
+        "--format",
+        choices=("json", "md"),
+        default=d_none,
+        help="输出格式（默认 json）",
+    )
+    parser.add_argument(
+        "--json",
+        dest="json_mode",
+        action="store_true",
+        default=d_false,
+        help="显式启用 JSON 输出（与 --format json 等价，默认即 JSON）",
+    )
+    parser.add_argument(
+        "--compact",
+        action="store_true",
+        default=d_false,
+        help="输出单行紧凑 JSON（适合 Agent 管道消费）",
+    )
+    parser.add_argument(
+        "--db",
+        type=Path,
+        default=d_none,
+        help="数据库文件；默认读 TRADINGBOARD_DB，再默认 data/tradingboard.sqlite",
+    )
+    parser.add_argument(
+        "--api",
+        default=d_none,
+        help="远程或本机 HTTP API 地址（或读 TRADINGBOARD_API_URL，与 --db 互斥）",
+    )
+    parser.add_argument(
+        "--write-token-env",
+        default=d_none,
+        help=(
+            f"承载写操作令牌的环境变量名（默认 {DEFAULT_WRITE_TOKEN_ENV}，绝不从命令行明文传密钥）"
+        ),
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=d_false,
+        help="试算/演练模式（校验并预览而不落盘）",
+    )
+    parser.add_argument(
+        "--actor",
+        choices=("agent", "human"),
+        default=d_none,
+        help="执行主体角色（agent 或 human，默认读 TB_ACTOR 再默认 agent）",
+    )
+    parser.add_argument(
+        "--actor-id",
+        default=d_none,
+        help="执行主体标识（默认读 TB_ACTOR_ID）",
+    )
 
 
 def _common(sub: argparse.ArgumentParser) -> None:
-    sub.add_argument(
-        "--format", choices=("json", "md"), default="json", help="输出格式（默认 json）"
-    )
-    sub.add_argument(
-        "--db",
-        type=Path,
-        default=None,
-        help="数据库文件；默认读 TRADINGBOARD_DB，再默认 data/tradingboard.sqlite",
-    )
+    _add_global_flags(sub, suppress_defaults=True)
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="tb", description="TradingBoard 标准只读 CLI")
+    parser = argparse.ArgumentParser(prog="tb", description="TradingBoard AI-Native CLI 控制面")
+    _add_global_flags(parser, suppress_defaults=False)
     commands = parser.add_subparsers(dest="command", required=True, metavar="<command>")
+
     snapshot = commands.add_parser("snapshot", help="导出只读快照", description="导出只读快照")
     kinds = snapshot.add_subparsers(dest="kind", required=True, metavar="<kind>")
     for name, summary in SNAPSHOTS.items():
@@ -89,6 +165,26 @@ def _parser() -> argparse.ArgumentParser:
             )
         else:
             pass
+
+    data_cmd = commands.add_parser(
+        "data", help="数据状态与新鲜度控制面", description="数据状态与新鲜度控制面"
+    )
+    data_actions = data_cmd.add_subparsers(dest="kind", required=True, metavar="<action>")
+    sub_data_status = data_actions.add_parser("status", help=DATA_STATUS, description=DATA_STATUS)
+    _common(sub_data_status)
+    sub_data_stale = data_actions.add_parser("stale", help=DATA_STALE, description=DATA_STALE)
+    _common(sub_data_stale)
+    control.add_stale_arguments(sub_data_stale)
+
+    ledger_cmd = commands.add_parser(
+        "ledger", help="不可篡改账本与数据完整性核验", description="不可篡改账本与数据完整性核验"
+    )
+    ledger_actions = ledger_cmd.add_subparsers(dest="kind", required=True, metavar="<action>")
+    sub_ledger_verify = ledger_actions.add_parser(
+        "verify", help=LEDGER_VERIFY, description=LEDGER_VERIFY
+    )
+    _common(sub_ledger_verify)
+
     scan = commands.add_parser("momentum", help="动量榜扫描", description="动量榜扫描")
     actions = scan.add_subparsers(dest="kind", required=True, metavar="<action>")
     sub = actions.add_parser("scan", help=MOMENTUM_SCAN, description=MOMENTUM_SCAN)
@@ -152,18 +248,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     leg_actions = leg.add_subparsers(dest="kind", required=True, metavar="<action>")
     sub_leg_check = leg_actions.add_parser("check", help=LEGACY_CHECK, description=LEGACY_CHECK)
+    _common(sub_leg_check)
     events.add_legacy_check_arguments(sub_leg_check)
 
     sub_warm = commands.add_parser("warm", help=WARM_CACHE, description=WARM_CACHE)
+    _common(sub_warm)
     warm.add_arguments(sub_warm)
 
     sub_schema = commands.add_parser("schema", help=SCHEMA_HELP, description=SCHEMA_HELP)
-    sub_schema.add_argument(
-        "--format",
-        choices=("json", "md"),
-        default="json",
-        help="输出格式（默认 json；tb schema <cmd> 直接输出标准 JSON Schema）",
-    )
+    _common(sub_schema)
     sub_schema.add_argument(
         "--list",
         action="store_true",
@@ -178,17 +271,41 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolved_command_name(args: argparse.Namespace) -> str | None:
+    cmd = getattr(args, "command", None)
+    if not isinstance(cmd, str):
+        return None
+    elif cmd == "valuation" and getattr(args, "kind", None) == "dossier":
+        action = getattr(args, "dossier_action", None)
+        return f"valuation dossier {action}" if action else "valuation dossier"
+    elif cmd in ("snapshot", "data", "ledger", "momentum", "valuation", "strategy", "legacy"):
+        kind = getattr(args, "kind", None)
+        return f"{cmd} {kind}" if kind else cmd
+    else:
+        return cmd
+
+
 def _open(path: Path | None) -> sqlite3.Connection:
     """Open an existing database only in read-only mode; never leave a new empty file behind."""
     target = path if path is not None else db.db_path()
     if not target.is_file():
-        raise CliError(f"数据库不存在：{target}（先运行 make refresh，或用 --db 指定）")
+        raise data_or_sla_error(
+            f"数据库不存在：{target}（先运行 make refresh，或用 --db 指定）",
+            code="db_not_found",
+            retryable=False,
+            details={"db_path": str(target)},
+        )
     else:
         pass
     try:
         return db.connect(target, readonly=True)
     except sqlite3.Error as exc:
-        raise CliError(f"无法读取数据库 {target}：{exc}") from exc
+        raise data_or_sla_error(
+            f"无法读取数据库 {target}：{exc}",
+            code="db_unreadable",
+            retryable=False,
+            details={"db_path": str(target)},
+        ) from exc
 
 
 def _momentum(
@@ -197,29 +314,39 @@ def _momentum(
     try:
         return momentum.scan(conn, args, now)
     except ValueError as exc:
-        raise CliError(f"参数无效：{exc}") from exc
+        raise validation_error(f"参数无效：{exc}") from exc
 
 
-def _run(args: argparse.Namespace, now: datetime) -> tuple[str, int]:
+def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[str, int]:
+    fmt = runtime.output_format
+    compact = runtime.compact
+
     if args.command == "schema":
         if args.list and args.target:
-            raise CliError("参数无效：--list 与命令参数不能同时指定")
+            raise validation_error(
+                "参数无效：--list 与命令参数不能同时指定",
+                code="conflicting_flags",
+            )
         elif args.list or (len(args.target) == 1 and args.target[0].strip().lower() == "list"):
             payload = envelope("schema", None, schemas.schema_list_data(), [], now)
             out = (
                 schemas.schema_list_markdown(payload)
-                if args.format == "md"
-                else to_json(payload) + "\n"
+                if fmt == "md"
+                else to_json(payload, compact=compact) + "\n"
             )
-            return out, 0
+            return out, EXIT_OK
         else:
             try:
                 contract = contracts.resolve_command(args.target)
             except ValueError as exc:
-                raise CliError(f"参数无效：{exc}") from exc
+                raise not_found_error(f"参数无效：{exc}", code="unknown_command_schema") from exc
             doc = schemas.build_command_schema(contract.command)
-            out = schemas.schema_doc_markdown(doc) if args.format == "md" else to_json(doc) + "\n"
-            return out, 0
+            out = (
+                schemas.schema_doc_markdown(doc)
+                if fmt == "md"
+                else to_json(doc, compact=compact) + "\n"
+            )
+            return out, EXIT_OK
     else:
         pass
 
@@ -227,10 +354,12 @@ def _run(args: argparse.Namespace, now: datetime) -> tuple[str, int]:
         try:
             as_of, data, warnings, all_ok = warm.run_warm(args)
         except ValueError as exc:
-            raise CliError(f"参数无效：{exc}") from exc
+            raise validation_error(f"参数无效：{exc}") from exc
         payload = envelope("warm", as_of, data, warnings, now)
-        out = warm.warm_markdown(payload) if args.format == "md" else to_json(payload) + "\n"
-        return out, 0 if all_ok else 1
+        out = (
+            warm.warm_markdown(payload) if fmt == "md" else to_json(payload, compact=compact) + "\n"
+        )
+        return out, EXIT_OK if all_ok else EXIT_DATA_OR_SLA_ERROR
     else:
         pass
 
@@ -239,10 +368,61 @@ def _run(args: argparse.Namespace, now: datetime) -> tuple[str, int]:
         payload = envelope("legacy check", as_of, data, warnings, now)
         out = (
             events.legacy_check_markdown(payload)
-            if args.format == "md"
-            else to_json(payload) + "\n"
+            if fmt == "md"
+            else to_json(payload, compact=compact) + "\n"
         )
-        return out, 0
+        return out, EXIT_OK
+    else:
+        pass
+
+    if args.command in ("data", "ledger"):
+        conn_ctl: sqlite3.Connection | None = None
+        if not runtime.use_api():
+            conn_ctl = _open(runtime.db_path)
+        else:
+            pass
+        try:
+            if args.command == "data" and args.kind == "status":
+                as_of, data, warnings, db_gen = control.run_data_status(runtime, now, conn=conn_ctl)
+                render = control.data_status_markdown
+                cmd_name = "data status"
+            elif args.command == "data" and args.kind == "stale":
+                as_of, data, warnings, db_gen = control.run_data_stale(
+                    runtime, args, now, conn=conn_ctl
+                )
+                render = control.data_stale_markdown
+                cmd_name = "data stale"
+            else:
+                as_of, data, warnings, db_gen = control.run_ledger_verify(
+                    runtime, now, conn=conn_ctl
+                )
+                render = control.ledger_verify_markdown
+                cmd_name = "ledger verify"
+        except sqlite3.Error as exc:
+            raise data_or_sla_error(
+                f"无法读取数据库 {runtime.db_path or db.db_path()}：{exc}",
+                code="db_unreadable",
+                retryable=False,
+            ) from exc
+        finally:
+            if conn_ctl is not None:
+                conn_ctl.close()
+            else:
+                pass
+        payload = envelope(
+            cmd_name,
+            as_of,
+            data,
+            warnings,
+            now,
+            ok=True,
+            dry_run=runtime.dry_run,
+            idempotent_replay=False,
+            db_generation=db_gen,
+            actor=runtime.actor.to_dict(),
+        )
+        out = render(payload) if fmt == "md" else to_json(payload, compact=compact) + "\n"
+        return out, EXIT_OK
     else:
         pass
 
@@ -250,23 +430,30 @@ def _run(args: argparse.Namespace, now: datetime) -> tuple[str, int]:
         try:
             req = valuation.load_calc_request(args.spec, args.as_of)
         except ValueError as exc:
-            raise CliError(f"参数无效：{exc}") from exc
-        conn: sqlite3.Connection | None = _open(args.db) if valuation.calc_needs_db(req) else None
+            raise validation_error(f"参数无效：{exc}") from exc
+        conn_calc: sqlite3.Connection | None = (
+            _open(runtime.db_path) if valuation.calc_needs_db(req) else None
+        )
         try:
             try:
-                as_of, data, warnings = valuation.calc(req, conn, now)
+                as_of, data, warnings = valuation.calc(req, conn_calc, now)
             except ValueError as exc:
-                raise CliError(f"参数无效：{exc}") from exc
+                raise validation_error(f"参数无效：{exc}") from exc
             render = valuation.calc_markdown
         except sqlite3.Error as exc:
-            raise CliError(f"无法读取数据库 {args.db or db.db_path()}：{exc}") from exc
+            raise data_or_sla_error(
+                f"无法读取数据库 {runtime.db_path or db.db_path()}：{exc}",
+                code="db_unreadable",
+                retryable=False,
+            ) from exc
         finally:
-            if conn is not None:
-                conn.close()
+            if conn_calc is not None:
+                conn_calc.close()
             else:
                 pass
         payload = envelope(f"{args.command} {args.kind}", as_of, data, warnings, now)
-        return (render(payload) if args.format == "md" else to_json(payload) + "\n"), 0
+        out = render(payload) if fmt == "md" else to_json(payload, compact=compact) + "\n"
+        return out, EXIT_OK
     else:
         pass
 
@@ -274,10 +461,10 @@ def _run(args: argparse.Namespace, now: datetime) -> tuple[str, int]:
         try:
             inp = dossier.load_dossier_input(args.file)
         except ValueError as exc:
-            raise CliError(f"参数无效：{exc}") from exc
-        target_db = args.db if args.db is not None else db.db_path()
-        if args.db is not None:
-            conn_val: sqlite3.Connection | None = _open(args.db)
+            raise validation_error(f"参数无效：{exc}") from exc
+        target_db = runtime.db_path if runtime.db_path is not None else db.db_path()
+        if runtime.db_path is not None:
+            conn_val: sqlite3.Connection | None = _open(runtime.db_path)
         elif target_db.is_file():
             conn_val = _open(target_db)
         else:
@@ -286,41 +473,46 @@ def _run(args: argparse.Namespace, now: datetime) -> tuple[str, int]:
             try:
                 as_of, data, warnings = dossier.validate_dossier_cmd(inp, conn_val, args, now)
             except ValueError as exc:
-                raise CliError(f"参数无效：{exc}") from exc
+                raise validation_error(f"参数无效：{exc}") from exc
             render = dossier.validate_markdown
         except sqlite3.Error as exc:
-            raise CliError(f"无法读取数据库 {args.db or db.db_path()}：{exc}") from exc
+            raise data_or_sla_error(
+                f"无法读取数据库 {runtime.db_path or db.db_path()}：{exc}",
+                code="db_unreadable",
+                retryable=False,
+            ) from exc
         finally:
             if conn_val is not None:
                 conn_val.close()
             else:
                 pass
         payload = envelope("valuation dossier validate", as_of, data, warnings, now)
-        return (render(payload) if args.format == "md" else to_json(payload) + "\n"), 0
+        out = render(payload) if fmt == "md" else to_json(payload, compact=compact) + "\n"
+        return out, EXIT_OK
     else:
         pass
 
-    conn = _open(args.db)
+    conn = _open(runtime.db_path)
     try:
         if args.command == "event-backtest":
             try:
                 as_of, data, warnings = events.run_event_backtest(conn, args)
             except ValueError as exc:
-                raise CliError(f"参数无效：{exc}") from exc
+                raise validation_error(f"参数无效：{exc}") from exc
             render = events.event_backtest_markdown
             cmd_name = "event-backtest"
         elif args.command == "strategy" and args.kind == "backtest":
             try:
                 as_of, data, warnings = strategies.run_strategy_backtest_cmd(conn, args, now)
             except ValueError as exc:
-                raise CliError(f"参数无效：{exc}") from exc
+                raise validation_error(f"参数无效：{exc}") from exc
             render = strategies.strategy_backtest_markdown
             cmd_name = "strategy backtest"
         elif args.command == "strategy" and args.kind == "signal":
             try:
                 as_of, data, warnings = strategies.run_strategy_signal_cmd(conn, args, now)
             except ValueError as exc:
-                raise CliError(f"参数无效：{exc}") from exc
+                raise validation_error(f"参数无效：{exc}") from exc
             render = strategies.strategy_signal_markdown
             cmd_name = "strategy signal"
         elif args.command == "momentum":
@@ -339,13 +531,13 @@ def _run(args: argparse.Namespace, now: datetime) -> tuple[str, int]:
                     as_of, data, warnings = dossier.history_dossier_cmd(conn, args)
                     render = dossier.history_markdown
             except ValueError as exc:
-                raise CliError(f"参数无效：{exc}") from exc
+                raise validation_error(f"参数无效：{exc}") from exc
             cmd_name = f"valuation dossier {args.dossier_action}"
         elif args.command == "valuation":
             try:
                 as_of, data, warnings = valuation.facts(conn, args, now)
             except ValueError as exc:
-                raise CliError(f"参数无效：{exc}") from exc
+                raise validation_error(f"参数无效：{exc}") from exc
             render = valuation.facts_markdown
             cmd_name = f"{args.command} {args.kind}"
         elif args.kind == "market":
@@ -356,7 +548,7 @@ def _run(args: argparse.Namespace, now: datetime) -> tuple[str, int]:
             try:
                 as_of, data, warnings = snapshots.breadth(conn, as_of=args.as_of)
             except ValueError as exc:
-                raise CliError(f"参数无效：{exc}") from exc
+                raise validation_error(f"参数无效：{exc}") from exc
             render = snapshots.breadth_markdown
             cmd_name = f"{args.command} {args.kind}"
         elif args.kind == "volatility":
@@ -367,7 +559,7 @@ def _run(args: argparse.Namespace, now: datetime) -> tuple[str, int]:
             try:
                 as_of, data, warnings = snapshots.holdings(conn, etf_filter=args.etf)
             except ValueError as exc:
-                raise CliError(f"参数无效：{exc}") from exc
+                raise validation_error(f"参数无效：{exc}") from exc
             render = snapshots.holdings_markdown
             cmd_name = f"{args.command} {args.kind}"
         else:
@@ -375,15 +567,20 @@ def _run(args: argparse.Namespace, now: datetime) -> tuple[str, int]:
             render = snapshots.sectors_markdown
             cmd_name = f"{args.command} {args.kind}"
     except sqlite3.Error as exc:
-        raise CliError(f"无法读取数据库 {args.db or db.db_path()}：{exc}") from exc
+        raise data_or_sla_error(
+            f"无法读取数据库 {runtime.db_path or db.db_path()}：{exc}",
+            code="db_unreadable",
+            retryable=False,
+        ) from exc
     finally:
         conn.close()
     payload = envelope(cmd_name, as_of, data, warnings, now)
-    return (render(payload) if args.format == "md" else to_json(payload) + "\n"), 0
+    out = render(payload) if fmt == "md" else to_json(payload, compact=compact) + "\n"
+    return out, EXIT_OK
 
 
 def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
-    """Entry point for `tb`. Returns the exit code: 0 ok, 1 runtime error, 2 bad arguments."""
+    """Entry point for `tb`; returns semantic exit codes (0/2/10/11/12/13/14/20/21/1)."""
     parser = _parser()
     try:
         args = parser.parse_args(argv)
@@ -392,11 +589,20 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
         else:
             pass
     except SystemExit as exc:
-        return exc.code if isinstance(exc.code, int) else 2
+        return exc.code if isinstance(exc.code, int) else EXIT_USAGE
+
+    cmd_label = _resolved_command_name(args)
+    raw_fmt = "md" if getattr(args, "format", None) == "md" else "json"
+    compact_flag = bool(getattr(args, "compact", False))
     try:
-        out, code = _run(args, now or datetime.now(UTC))
+        runtime = resolve_runtime(args)
+        raw_fmt = runtime.output_format
+        compact_flag = runtime.compact
+        out, code = _run(args, runtime, now or datetime.now(UTC))
     except CliError as exc:
-        print(f"tb: error: {exc}", file=sys.stderr)
-        return 1
+        sys.stderr.write(
+            render_error(exc, command=cmd_label, output_format=raw_fmt, compact=compact_flag)
+        )
+        return exc.exit_code
     sys.stdout.write(out)
     return code

@@ -277,17 +277,27 @@ def test_database_from_environment_variable(capsys, tmp_path, monkeypatch):
 def test_missing_database_fails_without_creating_one(capsys, tmp_path):
     path = tmp_path / "nope" / "missing.sqlite"
     code, out, err = run(capsys, "snapshot", "market", "--db", str(path))
-    assert code == 1 and out == ""
-    assert err.startswith("tb: error:") and "数据库不存在" in err
+    assert code == 20 and out == ""
+    err_obj = json.loads(err)
+    assert err_obj["schema_version"] == "tb.error/1"
+    assert err_obj["error"]["code"] == "db_not_found"
+    assert "数据库不存在" in err_obj["error"]["message"]
     assert not path.exists() and not path.parent.exists()
+
+    code_md, out_md, err_md = run(capsys, "snapshot", "market", "--format", "md", "--db", str(path))
+    assert code_md == 20 and out_md == ""
+    assert err_md.startswith("tb: error:") and "数据库不存在" in err_md
 
 
 def test_unreadable_database_fails_cleanly(capsys, tmp_path):
     path = tmp_path / "broken.sqlite"
     path.write_text("not a database")
     code, out, err = run(capsys, "snapshot", "sectors", "--db", str(path))
-    assert code == 1 and out == ""
-    assert err.startswith("tb: error:") and "无法读取数据库" in err
+    assert code == 20 and out == ""
+    err_obj = json.loads(err)
+    assert err_obj["schema_version"] == "tb.error/1"
+    assert err_obj["error"]["code"] == "db_unreadable"
+    assert "无法读取数据库" in err_obj["error"]["message"]
 
 
 @pytest.mark.parametrize(
@@ -329,4 +339,5 @@ def test_entrypoints_run_as_processes(db, entry):
     assert generated.utcoffset() == timedelta(0)
     assert abs(datetime.now(UTC) - generated) < timedelta(minutes=5)
     failed = _cli([*entry, "snapshot", "market", "--db", str(db.with_name("missing.sqlite"))], db)
-    assert failed.returncode == 1 and failed.stderr.startswith("tb: error:")
+    assert failed.returncode == 20 and failed.stdout == ""
+    assert json.loads(failed.stderr)["schema_version"] == "tb.error/1"

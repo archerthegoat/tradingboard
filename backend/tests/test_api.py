@@ -78,15 +78,18 @@ def test_add_mark_holding_star_and_remove(client):
     assert add(client, " mu ").json() == {"symbol": "MU", "has_bars": False}
     assert add(client, "MU").status_code == 409
     assert add(client, "bad sym").status_code == 422
+    assert add(client, "STOCK_SYNTH", holding=True).status_code == 422
 
+    # Personal `holding=True` mutation is retired in v4 (HTTP 422); `starred` remains mutable.
     assert (
         client.patch("/api/watchlist/MU", json={"holding": True, "starred": True}).status_code
-        == 204
+        == 422
     )
+    assert client.patch("/api/watchlist/MU", json={"starred": True}).status_code == 204
     (row,) = screen(client)["watch"]
     assert (row["symbol"], row["holding"], row["starred"], row["editable"]) == (
         "MU",
-        True,
+        False,
         True,
         True,
     )
@@ -95,12 +98,13 @@ def test_add_mark_holding_star_and_remove(client):
     assert client.delete("/api/watchlist/MU").status_code == 404
 
 
-def test_watch_list_puts_holdings_first_then_insertion_order(client):
+def test_watch_list_preserves_insertion_order_and_rejects_holding(client):
     assert add(client, "AVGO").status_code == 201
-    assert add(client, "AMD", holding=True).status_code == 201
+    assert add(client, "AMD", holding=True).status_code == 422
+    assert add(client, "AMD").status_code == 201
     assert add(client, "TSLA").status_code == 201
-    assert add(client, "NVDA", holding=True).status_code == 201
-    assert symbols(client, "watch") == ["AMD", "NVDA", "AVGO", "TSLA"]
+    assert add(client, "NVDA").status_code == 201
+    assert symbols(client, "watch") == ["AVGO", "AMD", "TSLA", "NVDA"]
 
 
 def test_watchlist_add_rejects_non_stock_etf_and_index(client):
@@ -114,7 +118,7 @@ def test_watchlist_add_rejects_non_stock_etf_and_index(client):
 
 def test_index_list_cannot_be_edited_except_star(client):
     assert client.delete("/api/watchlist/SPX").status_code == 409
-    assert client.patch("/api/watchlist/SPX", json={"holding": True}).status_code == 409
+    assert client.patch("/api/watchlist/SPX", json={"holding": True}).status_code == 422
     assert client.patch("/api/watchlist/SPX", json={"starred": True}).status_code == 204
 
 
@@ -251,7 +255,7 @@ def test_refresh_works_without_fmp_key_and_updates_status_freshness(client, monk
 
 
 def test_refresh_covers_lists_tracked_symbols_and_fred_series(client, monkeypatch):
-    add(client, "MU", holding=True)
+    add(client, "MU")
     monkeypatch.setattr(yahoo, "RATE_LIMITER", _fast_yahoo_limiter())
     spx_ts = int(datetime(2010, 1, 4, 21, 0, tzinfo=UTC).timestamp())
 

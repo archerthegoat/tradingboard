@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.actions import massive_refresh
@@ -49,6 +49,7 @@ from app.deps import (
     Now,
     Shiller,
     Yahoo,
+    require_write_token,
 )
 from app.domain import edgar_facts
 from app.domain.bars import NEW_YORK, Bar, is_session_complete
@@ -3674,7 +3675,11 @@ def refresh_single_symbols(
     )
 
 
-@router.post("/api/data/refresh/symbols", operation_id="refreshSymbols")
+@router.post(
+    "/api/data/refresh/symbols",
+    operation_id="refreshSymbols",
+    dependencies=[Depends(require_write_token)],
+)
 def refresh_symbols_endpoint(
     body: SymbolRefreshRequest,
     conn: Conn,
@@ -3700,7 +3705,11 @@ def refresh_symbols_endpoint(
     )
 
 
-@router.post("/api/data/refresh", operation_id="refreshData")
+@router.post(
+    "/api/data/refresh",
+    operation_id="refreshData",
+    dependencies=[Depends(require_write_token)],
+)
 def refresh(
     conn: Conn,
     yahoo_http: Yahoo,

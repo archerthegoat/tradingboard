@@ -5,11 +5,11 @@ import sqlite3
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, field_validator
 
 from app.data import store
-from app.deps import Conn, Now
+from app.deps import Conn, Now, require_write_token
 from app.screens import memo
 from app.universe import INDEX, INITIAL_WATCH, NON_STOCK_UNIVERSE, TRACKED
 
@@ -33,10 +33,26 @@ class AddRequest(BaseModel):
             pass
         return value
 
+    @field_validator("holding")
+    @classmethod
+    def reject_holding_flag(cls, value: bool) -> bool:
+        if value:
+            raise ValueError("个人持仓标记（holding）已退役，TradingBoard 禁止写入个人持仓状态")
+        else:
+            return False
+
 
 class UpdateRequest(BaseModel):
     holding: bool | None = None
     starred: bool | None = None
+
+    @field_validator("holding")
+    @classmethod
+    def reject_holding_flag(cls, value: bool | None) -> bool | None:
+        if value is True:
+            raise ValueError("个人持仓标记（holding）已退役，TradingBoard 禁止写入个人持仓状态")
+        else:
+            return value
 
 
 class AddResult(BaseModel):
@@ -72,7 +88,12 @@ def tracked_symbols(conn: sqlite3.Connection) -> list[str]:
     return listed + [s for s, _, _ in TRACKED if s not in listed]
 
 
-@router.post("/api/watchlist", operation_id="addToWatchlist", status_code=201)
+@router.post(
+    "/api/watchlist",
+    operation_id="addToWatchlist",
+    status_code=201,
+    dependencies=[Depends(require_write_token)],
+)
 def add(body: AddRequest, conn: Conn, now: Now) -> AddResult:
     if body.kind != "stock":
         raise HTTPException(409, "观察池仅支持个股（kind='stock'），不支持 ETF 或指数")
@@ -103,9 +124,7 @@ def add(body: AddRequest, conn: Conn, now: Now) -> AddResult:
             store.upsert_instrument(conn, body.symbol, "stock", None)
         else:
             pass
-        store.insert_watchlist(
-            conn, body.symbol, "watch", body.holding, now.isoformat(timespec="seconds")
-        )
+        store.insert_watchlist(conn, body.symbol, "watch", False, now.isoformat(timespec="seconds"))
         store.bump_generation(conn)
         conn.commit()
     except HTTPException:
@@ -123,7 +142,12 @@ def add(body: AddRequest, conn: Conn, now: Now) -> AddResult:
     return AddResult(symbol=body.symbol, has_bars=store.has_bars(conn, body.symbol))
 
 
-@router.patch("/api/watchlist/{symbol}", operation_id="updateWatchlist", status_code=204)
+@router.patch(
+    "/api/watchlist/{symbol}",
+    operation_id="updateWatchlist",
+    status_code=204,
+    dependencies=[Depends(require_write_token)],
+)
 def update(symbol: str, body: UpdateRequest, conn: Conn) -> Response:
     sym = symbol.strip().upper()
     entry = store.watchlist_entry(conn, sym)
@@ -131,11 +155,8 @@ def update(symbol: str, body: UpdateRequest, conn: Conn) -> Response:
         raise HTTPException(404, "不在名单中")
     else:
         pass
-    if body.holding is not None and entry["list"] == "index":
-        raise HTTPException(409, "指数不能标记为持仓")
-    else:
-        pass
-    store.update_watchlist(conn, sym, body.holding, body.starred)
+    # Personal `holding` mutation is retired in v4; only `starred` may be updated.
+    store.update_watchlist(conn, sym, None, body.starred)
     store.bump_generation(conn)
     conn.commit()
     memo.invalidate(conn, "valuation")
@@ -144,7 +165,12 @@ def update(symbol: str, body: UpdateRequest, conn: Conn) -> Response:
     return Response(status_code=204)
 
 
-@router.delete("/api/watchlist/{symbol}", operation_id="removeFromWatchlist", status_code=204)
+@router.delete(
+    "/api/watchlist/{symbol}",
+    operation_id="removeFromWatchlist",
+    status_code=204,
+    dependencies=[Depends(require_write_token)],
+)
 def remove(symbol: str, conn: Conn) -> Response:
     sym = symbol.strip().upper()
     entry = store.watchlist_entry(conn, sym)

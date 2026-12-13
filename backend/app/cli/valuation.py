@@ -10,6 +10,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.cli.envelope import markdown_header, markdown_warnings, num, table, text
+from app.cli.transport import read_spec_text
 from app.screens.valuation import (
     ValuationCalcRequest,
     needs_db_hydration,
@@ -107,14 +108,11 @@ def facts(conn: sqlite3.Connection, args: argparse.Namespace, now: datetime) -> 
     return screen.as_of, data, list(screen.warnings)
 
 
-def load_calc_request(spec_path: Path, as_of_override: str | None) -> ValuationCalcRequest:
-    if not spec_path.is_file():
-        raise ValueError(f"规格文件不存在：{spec_path}")
-    else:
-        pass
+def load_calc_request(spec_path: Path | str, as_of_override: str | None) -> ValuationCalcRequest:
+    raw_text = read_spec_text(spec_path, label="规格文件")
     try:
-        raw = json.loads(spec_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
         raise ValueError(f"无法解析 JSON 规格文件 {spec_path}：{exc}") from exc
     if not isinstance(raw, dict):
         raise ValueError("JSON 规格顶层必须是对象")

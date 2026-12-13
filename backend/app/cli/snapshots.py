@@ -15,6 +15,7 @@ from app.cli.envelope import (
     table,
     text,
 )
+from app.cli.errors import not_found_error
 from app.data import store
 from app.screens.breadth import BreadthScreen, breadth_screen
 from app.screens.market import MarketScreen, market_screen
@@ -284,8 +285,10 @@ def holdings(conn: sqlite3.Connection, *, etf_filter: str | None = None) -> Snap
         missing = [sym for sym in requested if sym not in available]
         if missing:
             known = "、".join(sorted(available)) or "无"
-            raise ValueError(
-                f"未找到公开 ETF 成分快照：{'、'.join(missing)}（已存公开 ETF：{known}）"
+            raise not_found_error(
+                f"未找到公开 ETF 成分快照：{'、'.join(missing)}（已存公开 ETF：{known}）",
+                code="etf_holdings_not_found",
+                details={"missing_etfs": missing, "available_etfs": sorted(available)},
             )
         else:
             pass
