@@ -43,6 +43,7 @@ from app.deps import (
     Cnbc,
     Conn,
     EdgarOptional,
+    FmpOptional,
     Fred,
     MassiveOptional,
     Nasdaq,
@@ -3755,3 +3756,274 @@ def refresh(
             for r in results
         ]
     )
+
+
+class RefreshSpxRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbols: list[str] | None = None
+    source: DailySource | None = None
+    force: bool = False
+    backfill_limit: int | None = Field(default=SPX_DEFAULT_BACKFILL_LIMIT, ge=0, le=600)
+    max_symbols: int | None = Field(default=None, ge=1, le=600)
+
+
+class RefreshCatchupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: DailySource | None = None
+    force: bool = False
+
+
+class RefreshWeeklyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    force: bool = False
+    edgar_symbols: list[str] | None = None
+    dividend_symbols: list[str] | None = None
+
+
+class RefreshFundamentalsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbols: list[str] | None = None
+    source: Literal["edgar", "fmp"] = "edgar"
+    force: bool = False
+
+
+class RefreshDividendsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbols: list[str] | None = None
+    force: bool = False
+
+
+class RefreshFlowsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbols: list[str] | None = None
+    force: bool = False
+    workers: int = Field(default=FLOW_WORKERS, ge=1, le=8)
+
+
+def _to_refresh_response(results: list[SymbolResult]) -> RefreshResponse:
+    return RefreshResponse(
+        results=[
+            RefreshItem(symbol=r.symbol, status=r.status, new_bars=r.new_bars, message=r.message)
+            for r in results
+        ]
+    )
+
+
+@router.post(
+    "/api/data/refresh/spx",
+    operation_id="refreshSpx",
+    dependencies=[Depends(require_write_token)],
+)
+def refresh_spx_endpoint(
+    conn: Conn,
+    yahoo_http: Yahoo,
+    now: Now,
+    massive_http: MassiveOptional,
+    fmp_http: FmpOptional,
+    body: RefreshSpxRequest | None = None,
+) -> RefreshResponse:
+    """Incrementally refresh S&P 500 constituents & custom tech baskets."""
+    req = body if body is not None else RefreshSpxRequest()
+    eff_source: DailySource = (
+        req.source
+        if req.source is not None
+        else ("massive" if massive_http is not None else "yahoo")
+    )
+    results = refresh_spx_bars(
+        conn,
+        fmp_http if eff_source in ("auto", "fmp") else None,
+        now,
+        symbols=req.symbols,
+        source=eff_source,
+        force=req.force,
+        backfill_limit=req.backfill_limit,
+        max_symbols=req.max_symbols,
+        yahoo_http=yahoo_http,
+        massive_http=massive_http,
+    )
+    freshness.record_fetch_errors(conn, results, now)
+    snap = freshness.evaluate_freshness(conn, now)
+    freshness.persist_freshness(conn, snap, now)
+    store.bump_generation(conn)
+    conn.commit()
+    memo.invalidate(conn, None)
+    return _to_refresh_response(results)
+
+
+@router.post(
+    "/api/data/refresh/catchup",
+    operation_id="refreshCatchup",
+    dependencies=[Depends(require_write_token)],
+)
+def refresh_catchup_endpoint(
+    conn: Conn,
+    yahoo_http: Yahoo,
+    fred_http: Fred,
+    cboe_http: Cboe,
+    cftc_http: Cftc,
+    cnbc_http: Cnbc,
+    shiller_http: Shiller,
+    now: Now,
+    massive_http: MassiveOptional,
+    body: RefreshCatchupRequest | None = None,
+) -> RefreshResponse:
+    """Idempotently refresh only lagging or out-of-SLA datasets."""
+    req = body if body is not None else RefreshCatchupRequest()
+    eff_source: DailySource = (
+        req.source
+        if req.source is not None
+        else ("massive" if massive_http is not None else "yahoo")
+    )
+    results = refresh_catchup(
+        conn,
+        yahoo_http,
+        fred_http,
+        cboe_http,
+        cftc_http,
+        now,
+        force=req.force,
+        source=eff_source,
+        massive_http=massive_http,
+        cnbc_http=cnbc_http if eff_source == "massive" else None,
+        shiller_http=shiller_http,
+    )
+    memo.invalidate(conn, None)
+    return _to_refresh_response(results)
+
+
+@router.post(
+    "/api/data/refresh/weekly",
+    operation_id="refreshWeekly",
+    dependencies=[Depends(require_write_token)],
+)
+def refresh_weekly_endpoint(
+    conn: Conn,
+    yahoo_http: Yahoo,
+    cftc_http: Cftc,
+    shiller_http: Shiller,
+    now: Now,
+    edgar_http: EdgarOptional,
+    body: RefreshWeeklyRequest | None = None,
+) -> RefreshResponse:
+    """Weekly sweep: CFTC COT, free issuer ETF holdings, SEC EDGAR, Shiller & dividends."""
+    req = body if body is not None else RefreshWeeklyRequest()
+    results = refresh_weekly(
+        conn,
+        yahoo_http,
+        cftc_http,
+        edgar_http,
+        now,
+        force=req.force,
+        yahoo_http=yahoo_http,
+        edgar_symbols=req.edgar_symbols,
+        shiller_http=shiller_http,
+        dividend_symbols=req.dividend_symbols,
+    )
+    memo.invalidate(conn, None)
+    return _to_refresh_response(results)
+
+
+@router.post(
+    "/api/data/refresh/fundamentals",
+    operation_id="refreshFundamentals",
+    dependencies=[Depends(require_write_token)],
+)
+def refresh_fundamentals_endpoint(
+    conn: Conn,
+    yahoo_http: Yahoo,
+    now: Now,
+    edgar_http: EdgarOptional,
+    fmp_http: FmpOptional,
+    body: RefreshFundamentalsRequest | None = None,
+) -> RefreshResponse:
+    """Refresh point-in-time SEC EDGAR fundamentals (or legacy FMP if requested)."""
+    req = body if body is not None else RefreshFundamentalsRequest()
+    targets = (
+        [s.strip().upper() for s in req.symbols if s.strip()]
+        if req.symbols
+        else store.watchlist_stocks(conn)
+    )
+    if req.source == "fmp":
+        results = refresh_fundamentals(conn, fmp_http, targets, now, force=req.force)
+    else:
+        if edgar_http is None:
+            results = [
+                SymbolResult(
+                    "FUND_EDGAR",
+                    "failed",
+                    0,
+                    "未配置 SEC_USER_AGENT，跳过 SEC EDGAR 基本面刷新",
+                    non_blocking=True,
+                )
+            ]
+        else:
+            results = refresh_fundamentals_edgar(
+                conn,
+                edgar_http,
+                targets,
+                now,
+                force=req.force,
+                yahoo_http=yahoo_http,
+            )
+    freshness.record_fetch_errors(conn, results, now)
+    snap = freshness.evaluate_freshness(conn, now, include_spx=False)
+    freshness.persist_freshness(conn, snap, now)
+    store.bump_generation(conn)
+    conn.commit()
+    memo.invalidate(conn, "valuation")
+    memo.invalidate(conn, "status")
+    return _to_refresh_response(results)
+
+
+@router.post(
+    "/api/data/refresh/dividends",
+    operation_id="refreshDividends",
+    dependencies=[Depends(require_write_token)],
+)
+def refresh_dividends_endpoint(
+    conn: Conn,
+    yahoo_http: Yahoo,
+    now: Now,
+    body: RefreshDividendsRequest | None = None,
+) -> RefreshResponse:
+    """Sync split-adjusted cash dividend facts & contiguous coverage via Yahoo v8."""
+    req = body if body is not None else RefreshDividendsRequest()
+    results = refresh_dividends(conn, yahoo_http, req.symbols, now, force=req.force)
+    memo.invalidate(conn, None)
+    return _to_refresh_response(results)
+
+
+@router.post(
+    "/api/data/refresh/flows",
+    operation_id="refreshFlows",
+    dependencies=[Depends(require_write_token)],
+)
+def refresh_flows_endpoint(
+    conn: Conn,
+    now: Now,
+    body: RefreshFlowsRequest | None = None,
+) -> RefreshResponse:
+    """Capture latest-session Longbridge intraday block/active capital flow distribution."""
+    req = body if body is not None else RefreshFlowsRequest()
+    if req.symbols:
+        targets = [s.strip().upper() for s in req.symbols if s.strip()]
+        non_blocking: AbstractSet[str] = frozenset()
+    else:
+        targets, non_blocking = daily_flow_plan(conn)
+    results = capture_flows(
+        conn,
+        targets,
+        now,
+        workers=req.workers,
+        skip_fresh=not req.force,
+        non_blocking_symbols=non_blocking,
+    )
+    memo.invalidate(conn, "sectors")
+    memo.invalidate(conn, "volatility")
+    return _to_refresh_response(results)

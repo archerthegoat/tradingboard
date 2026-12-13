@@ -125,6 +125,63 @@ def require_write_token(request: Request) -> None:
     )
 
 
+OOS_PEEK_POLICY_ENV = "TB_OOS_PEEK_POLICY"
+VALID_OOS_PEEK_POLICIES: frozenset[str] = frozenset({"confirm", "human_only"})
+
+
+def resolve_oos_peek_policy() -> str:
+    """Return active OOS peek/publish gate policy (`confirm` default or `human_only`)."""
+    raw = os.environ.get(OOS_PEEK_POLICY_ENV, "").strip().lower()
+    if not raw:
+        return "confirm"
+    elif raw in VALID_OOS_PEEK_POLICIES:
+        return raw
+    else:
+        # Fail closed on unrecognized policy values.
+        return "human_only"
+
+
+def resolve_request_actor(
+    request: Request | None,
+    *,
+    explicit_actor: str | None = None,
+    default: str = "human",
+) -> str:
+    """Resolve effective actor (`human` | `agent`) from `X-TB-Actor` header or explicit field.
+
+    Fail-closed rule: an `X-TB-Actor: agent` header can NEVER be downgraded to `human` by an
+    omitted/default or conflicting body/query parameter.
+    """
+    hdr = (request.headers.get("X-TB-Actor") or "").strip().lower() if request is not None else ""
+    if hdr == "agent":
+        return "agent"
+    elif explicit_actor is not None and explicit_actor.strip():
+        cand = explicit_actor.strip().lower()
+    elif hdr:
+        cand = hdr
+    else:
+        cand = default
+    if cand in ("human", "agent"):
+        return cand
+    else:
+        return "agent"
+
+
+def enforce_oos_peek_policy(actor: str, *, action: str) -> None:
+    """Block `agent` from executing OOS peeks or publish/promote when policy is `human_only`."""
+    policy = resolve_oos_peek_policy()
+    if policy == "human_only" and actor.strip().lower() != "human":
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"{OOS_PEEK_POLICY_ENV}=human_only：禁止 agent 执行 {action}，"
+                "请由人工（actor=human）确认执行"
+            ),
+        )
+    else:
+        pass
+
+
 Conn = Annotated[sqlite3.Connection, Depends(get_conn)]
 ReadConn = Annotated[sqlite3.Connection, Depends(get_read_conn)]
 Fmp = Annotated[httpx.Client, Depends(get_fmp)]

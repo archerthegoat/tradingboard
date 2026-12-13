@@ -22,6 +22,9 @@ SCOPE_LABELS = {
 THRESHOLDS: dict[str, tuple[str, type, str]] = {
     "--top": ("top_n", int, "最多返回前 N 只，0 表示不截断（默认 20）"),
     "--streak-top": ("streak_top_n", int, "在榜/新进判断门槛 Top N（默认 20）"),
+    "--streak-window": ("streak_window", int, "在榜计数回溯交易日窗口（默认 20）"),
+    "--pick-top-pool": ("pick_top_pool", int, "精选买点候选前 N 池子大小（默认 20）"),
+    "--pick-count": ("pick_count", int, "最多返回精选买点数量（默认 5）"),
     "--strong-xl-top-k": ("strong_xl_top_k", int, "标准 11 强板块 Top K（默认 3）"),
     "--strong-theme-top-k": ("strong_theme_top_k", int, "科技/AI 强主题 Top K（默认 3）"),
     "--w63": ("w_63", float, "63 日(3M)质量动量 Z 权重（默认 0.30）"),

@@ -1,0 +1,2557 @@
+"""v4 Quant Math, Volatility-Regime Matrix, Ledger Verify & Monte Carlo Simulation HTTP API.
+
+Provides:
+- `GET  /api/ledger/verify` (read-only mirror of `tb ledger verify`)
+- `GET  /api/math/cross-asset-profile` (read-only cross-asset PCA, Ledoit-Wolf & causal vol panel)
+- `GET  /api/math/regime-matrix` (read-only 4-state vol-regime & cross-asset stability matrix)
+- `POST /api/math/{metrics,factors,vol,cov,pca,stationarity,regime-matrix}` (stateless compute)
+- `POST /api/simulations` (Monte Carlo engines + optional deterministic persistence)
+- `GET  /api/simulations`, `GET /api/simulations/compare`, `GET /api/simulations/{run_id}`
+
+Hard invariants:
+- Strictly ZERO lookahead (`<= as_of`), ZERO OOS leakage (`split="dev_only"` physically truncates
+  `< verify_core.FINAL_OOS_START` for any non-promoted strategy or event).
+- Fail-closed JSON safety: every numeric value is a finite float or `None` (never `NaN`/`Inf`).
+- Pure numerical computation delegates exclusively to `app.domain.{quant_math,regime_stability,
+  monte_carlo,total_return,strategy_engine,events}`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import sqlite3
+from collections.abc import Mapping, Sequence
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated, Any, Literal
+
+import numpy as np
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.data import store
+from app.deps import Conn, Now, ReadConn, get_now, require_write_token
+from app.domain import events as ev
+from app.domain import monte_carlo as mc
+from app.domain import quant_math as qm
+from app.domain import regime_stability as rs
+from app.domain import strategy_engine as eng
+from app.domain import strategy_spec as sp
+from app.domain import total_return as tr
+from app.domain import verify_core
+from app.domain.bars import Bar
+from app.screens import events as events_screen
+from app.screens import strategies as strategies_screen
+
+router = APIRouter()
+
+ReturnBasisSummary = Literal["total_return", "price_return_only", "mixed"]
+SimEngineApi = Literal[
+    "block_bootstrap",
+    "cbb",
+    "timing_jitter",
+    "regime_stress",
+    "garch_fhs",
+]
+SimSplitMode = Literal["dev_only", "full_unsealed"]
+ActorType = Literal["human", "agent"]
+
+CROSS_ASSET_CLASS_MAP: dict[str, rs.AssetClass] = {
+    "SPY": "us_equities",
+    "QQQ": "us_equities",
+    "IWM": "us_equities",
+    "RSP": "us_equities",
+    "MTUM": "us_equities",
+    "USMV": "us_equities",
+    "XLK": "sectors",
+    "XLC": "sectors",
+    "XLY": "sectors",
+    "XLP": "sectors",
+    "XLE": "sectors",
+    "XLF": "sectors",
+    "XLV": "sectors",
+    "XLI": "sectors",
+    "XLB": "sectors",
+    "XLU": "sectors",
+    "XLRE": "sectors",
+    "SMH": "sectors",
+    "SOXX": "sectors",
+    "IGV": "sectors",
+    "ITA": "sectors",
+    "XBI": "sectors",
+    "KRE": "sectors",
+    "TLT": "treasuries",
+    "IEF": "treasuries",
+    "SHY": "treasuries",
+    "HYG": "credit",
+    "LQD": "credit",
+    "GLD": "gold_metals",
+    "SLV": "gold_metals",
+    "USO": "commodities_fx",
+    "DBC": "commodities_fx",
+    "UUP": "commodities_fx",
+    "EFA": "intl_equities",
+    "EEM": "intl_equities",
+}
+
+DEFAULT_CROSS_ASSET_PANEL: tuple[str, ...] = (
+    "SPY",
+    "QQQ",
+    "IWM",
+    "RSP",
+    "TLT",
+    "IEF",
+    "HYG",
+    "GLD",
+    "SLV",
+    "XLK",
+    "XLF",
+    "XLE",
+    "XLV",
+    "XLI",
+    "XLP",
+    "XLU",
+    "SMH",
+    "EFA",
+    "EEM",
+)
+
+DEFAULT_VOL_SERIES_SYMBOLS: tuple[str, ...] = ("SPY", "QQQ", "TLT", "GLD")
+DEFAULT_FACTOR_SYMBOLS: tuple[str, ...] = ("SPY", "QQQ", "IWM", "TLT")
+
+_DOMAIN_TO_API_ENGINE: dict[str, SimEngineApi] = {
+    "stationary_block_bootstrap": "block_bootstrap",
+    "circular_block_bootstrap": "cbb",
+    "timing_friction_jitter": "timing_jitter",
+    "regime_markov_stress": "regime_stress",
+    "garch_fhs_stress": "garch_fhs",
+}
+
+
+# ---------------------------------------------------------------------------
+# Pydantic Request / Response Models
+# ---------------------------------------------------------------------------
+
+
+class _BaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class LedgerChainSectionModel(BaseModel):
+    valid: bool
+    status: Literal["ok", "corrupt"]
+    count: int
+    head_id: int | None
+    head_hash: str | None
+    errors: list[str]
+
+
+class LedgerDividendsSectionModel(BaseModel):
+    checked: bool
+    sanity_ok: bool
+    coverage_symbols: int
+    dividend_rows: int
+    invalid_coverage_rows: int
+    orphan_dividend_rows: int
+    non_positive_rows: int
+    unmatched_ex_date_rows: int
+    errors: list[str]
+
+
+class LedgerVerifyResponse(BaseModel):
+    schema_version: Literal["tb.ledger.verify/1"] = "tb.ledger.verify/1"
+    all_valid: bool
+    status: Literal["ok", "corrupt"]
+    as_of: str | None
+    db_user_version: int | None
+    generation: int
+    event_trials: LedgerChainSectionModel
+    strategy_trials: LedgerChainSectionModel
+    dividends: LedgerDividendsSectionModel
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LedoitWolfSummaryModel(BaseModel):
+    shrinkage_delta: float | None
+    cond_sample: float | None
+    cond_shrunk: float | None
+    symbols: list[str]
+    corr_matrix: list[list[float]]
+
+
+class VolRecentPointModel(BaseModel):
+    date: str
+    ewma_vol_pct: float | None
+    realized_21d_pct: float | None
+
+
+class VolSeriesItemModel(BaseModel):
+    symbol: str
+    ann_vol_pct: float | None
+    ewma_vol_pct: float | None
+    garch_vol_pct: float | None
+    vol_drag_pct: float | None
+    regime_label: rs.VolRegime
+    recent_points: list[VolRecentPointModel]
+
+
+class CrossAssetProfileResponse(BaseModel):
+    schema_version: Literal["tb.math.cross_asset/1"] = "tb.math.cross_asset/1"
+    as_of: str | None
+    window: int
+    return_basis: ReturnBasisSummary
+    symbols: list[str]
+    asset_classes: dict[str, str]
+    pca: dict[str, Any] | None
+    ledoit_wolf: LedoitWolfSummaryModel | None
+    vol_series: list[VolSeriesItemModel]
+
+
+class MathMetricsRequest(_BaseRequest):
+    returns: list[float] | None = None
+    symbol: str | None = None
+    strategy_id: int | None = None
+    as_of: str | None = None
+    window: int | None = Field(default=None, ge=5, le=5000)
+    sr_benchmark_ann: float = 0.0
+    alpha: float = Field(default=0.05, gt=0.0, lt=0.5)
+    use_hac: bool = True
+    top_n: int = Field(default=5, ge=1, le=20)
+    levels: list[float] = Field(default_factory=lambda: [0.95, 0.99])
+
+
+class MathFactorsRequest(_BaseRequest):
+    strategy_returns: list[float] | None = None
+    strategy_id: int | None = None
+    symbol: str | None = None
+    factor_returns: dict[str, list[float]] | None = None
+    factor_symbols: list[str] | None = None
+    as_of: str | None = None
+    window: int | None = Field(default=None, ge=20, le=5000)
+
+
+class MathVolRequest(_BaseRequest):
+    returns: list[float] | None = None
+    symbol: str | None = None
+    as_of: str | None = None
+    window: int | None = Field(default=None, ge=20, le=5000)
+    lam: float = Field(default=0.94, gt=0.0, lt=1.0)
+    seed_window: int = Field(default=20, ge=2, le=252)
+    dist: qm.GarchDist = "normal"
+    fit_mle: bool = True
+    causal_garch: bool = False
+    tail_points: int = Field(default=63, ge=1, le=504)
+
+
+class MathCovRequest(_BaseRequest):
+    symbols: list[str] = Field(default_factory=list)
+    returns_2d: list[list[float]] | None = None
+    target: qm.ShrinkageTarget = "scaled_identity"
+    as_of: str | None = None
+    window: int = Field(default=252, ge=20, le=2520)
+
+
+class MathPcaRequest(_BaseRequest):
+    symbols: list[str] = Field(default_factory=list)
+    returns_2d: list[list[float]] | None = None
+    use_ledoit_wolf: bool = True
+    target: qm.ShrinkageTarget = "scaled_identity"
+    portfolio_weights: dict[str, float] | list[float] | None = None
+    as_of: str | None = None
+    window: int = Field(default=252, ge=20, le=2520)
+
+
+class MathStationarityRequest(_BaseRequest):
+    series: list[float] | None = None
+    symbol: str | None = None
+    series_key: str | None = None
+    use_returns: bool = False
+    as_of: str | None = None
+    window: int | None = Field(default=None, ge=20, le=5000)
+    max_acf_lag: int = Field(default=21, ge=1, le=63)
+    adf_regression: qm.AdfRegression = "c"
+    adf_autolag: qm.AdfAutolag = "AIC"
+    adf_max_lag: int | None = Field(default=None, ge=0, le=60)
+
+
+class MathRegimeMatrixRequest(_BaseRequest):
+    strategy_id: int | None = None
+    event_id: int | None = None
+    dates: list[str] | None = None
+    strategy_returns: list[float] | None = None
+    benchmark_returns: list[float] | None = None
+    regime_labels: list[rs.VolRegime] | None = None
+    exposures: list[float] | None = None
+    turnovers: list[float] | None = None
+    basis: rs.RegimeBasis = "vix_hybrid"
+    split: SimSplitMode = "dev_only"
+    include_cross_asset: bool = False
+    cross_asset_symbols: list[str] | None = None
+    as_of: str | None = None
+    min_regime_covered_sessions: int = Field(default=63, ge=2, le=500)
+
+
+class RegimeMatrixResponse(BaseModel):
+    schema_version: Literal["tb.math.regime_matrix/1"] = "tb.math.regime_matrix/1"
+    split: SimSplitMode
+    basis: str
+    as_of: str | None = None
+    stability: dict[str, Any] | None
+    cross_asset: dict[str, Any] | None
+
+
+class SimulationRunRequest(_BaseRequest):
+    strategy_id: int | None = None
+    event_id: int | None = None
+    strategy_returns: list[float] | None = None
+    benchmark_returns: list[float] | None = None
+    dates: list[str] | None = None
+    target_weights: list[list[float]] | None = None
+    asset_tr_returns: list[list[float]] | None = None
+    cash_returns: list[float] | None = None
+    spec_hash: str | None = None
+    method: SimEngineApi = "block_bootstrap"
+    scenario: mc.VolStressScenario = "empirical_markov"
+    innovations: mc.GarchInnovations = "empirical_fhs"
+    student_t_df: float = Field(default=4.0, gt=2.0, le=100.0)
+    vol_scale: float = Field(default=1.0, gt=0.0, le=10.0)
+    mean_block_length: int | None = Field(default=None, ge=2, le=252)
+    base_friction_bps: float = Field(default=6.0, ge=0.0, le=200.0)
+    n_paths: int = Field(default=2000, ge=50, le=20000)
+    horizon_sessions: int | None = Field(default=None, ge=5, le=2520)
+    ruin_threshold_pct: float = Field(default=50.0, gt=0.0, le=100.0)
+    split: SimSplitMode = "dev_only"
+    as_of: str | None = None
+    save: bool = False
+    force_new: bool = False
+    actor: ActorType = "agent"
+    actor_id: str | None = None
+
+
+class SimulationRunItem(BaseModel):
+    id: int | None
+    created_at: str
+    mc_version: str
+    engine: SimEngineApi
+    scenario_id: str
+    strategy_id: int | None
+    event_id: int | None
+    spec_hash: str
+    data_fingerprint: str
+    config_hash: str
+    mc_seed: str
+    split: SimSplitMode
+    n_paths: int
+    horizon_sessions: int
+    actor: ActorType
+    actor_id: str | None
+    saved: bool = True
+    idempotent_replay: bool = False
+    report: dict[str, Any]
+
+
+class SimulationsListResponse(BaseModel):
+    schema_version: Literal["tb.simulations/1"] = "tb.simulations/1"
+    items: list[SimulationRunItem]
+
+
+class SimulationCompareResponse(BaseModel):
+    schema_version: Literal["tb.simulations.compare/1"] = "tb.simulations.compare/1"
+    run_a: SimulationRunItem
+    run_b: SimulationRunItem
+    deltas_b_minus_a: dict[str, float | None]
+
+
+# ---------------------------------------------------------------------------
+# Internal Helpers: Safe Numerics, Point-in-Time Returns, Causal Regimes
+# ---------------------------------------------------------------------------
+
+
+def _finite(val: float | int | np.floating[Any] | None) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    else:
+        fval = float(val)
+        return fval if math.isfinite(fval) else None
+
+
+def _is_iso_day(raw: Any) -> bool:
+    if not isinstance(raw, str) or len(raw) != 10:
+        return False
+    else:
+        pass
+    try:
+        return date.fromisoformat(raw).isoformat() == raw
+    except ValueError:
+        return False
+
+
+def _validate_iso_day(raw: str | None, *, name: str = "as_of") -> str | None:
+    if raw is None:
+        return None
+    else:
+        pass
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    else:
+        pass
+    if not _is_iso_day(cleaned):
+        raise ValueError(f"{name} 必须为合法日期 YYYY-MM-DD，收到 {raw!r}")
+    else:
+        return cleaned
+
+
+def _audit_dividends_db(conn: sqlite3.Connection) -> tuple[dict[str, Any], list[str]]:
+    """Read-only sanity audit of `dividends` and `dividend_coverage` tables."""
+    warnings: list[str] = []
+    errors: list[str] = []
+    tables = {
+        str(r[0])
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' "
+            "AND name IN ('dividends', 'dividend_coverage')"
+        )
+    }
+    if "dividends" not in tables or "dividend_coverage" not in tables:
+        missing = sorted({"dividends", "dividend_coverage"} - tables)
+        errors.append(f"缺少分红事实或覆盖表：{', '.join(missing)}")
+        return (
+            {
+                "checked": True,
+                "sanity_ok": False,
+                "coverage_symbols": 0,
+                "dividend_rows": 0,
+                "invalid_coverage_rows": 0,
+                "orphan_dividend_rows": 0,
+                "non_positive_rows": 0,
+                "unmatched_ex_date_rows": 0,
+                "errors": errors,
+            },
+            warnings,
+        )
+    else:
+        pass
+
+    cov_rows = list(
+        conn.execute("SELECT symbol, synced_from, synced_to, source FROM dividend_coverage")
+    )
+    cov_by_sym: dict[str, tuple[str, str]] = {}
+    invalid_cov = 0
+    for r in cov_rows:
+        sym = str(r["symbol"])
+        s_from = r["synced_from"]
+        s_to = r["synced_to"]
+        if not _is_iso_day(s_from) or not _is_iso_day(s_to) or str(s_from) > str(s_to):
+            invalid_cov += 1
+            errors.append(f"dividend_coverage 区间非法：{sym} ({s_from}..{s_to})")
+        else:
+            cov_by_sym[sym] = (str(s_from), str(s_to))
+
+    div_rows = list(conn.execute("SELECT symbol, ex_date, cash_amount FROM dividends"))
+    non_positive = 0
+    orphan_rows = 0
+    for r in div_rows:
+        sym = str(r["symbol"])
+        ex_date = r["ex_date"]
+        amt = r["cash_amount"]
+        amt_ok = (
+            isinstance(amt, (int, float))
+            and not isinstance(amt, bool)
+            and math.isfinite(float(amt))
+            and float(amt) > 0.0
+        )
+        if not amt_ok:
+            non_positive += 1
+            errors.append(f"dividends 金额非法：{sym} {ex_date} cash_amount={amt!r}")
+        else:
+            pass
+        if not _is_iso_day(ex_date):
+            orphan_rows += 1
+            errors.append(f"dividends 除息日格式非法：{sym} ex_date={ex_date!r}")
+        else:
+            span = cov_by_sym.get(sym)
+            if span is None or str(ex_date) < span[0] or str(ex_date) > span[1]:
+                orphan_rows += 1
+                errors.append(
+                    f"dividends 孤立或越界记录：{sym} {ex_date}（覆盖区间：{span or '无'}）"
+                )
+            else:
+                pass
+
+    unmatched_row = conn.execute(
+        "SELECT COUNT(*) FROM dividends d "
+        "LEFT JOIN daily_bars b ON b.symbol = d.symbol AND b.date = d.ex_date "
+        "WHERE b.symbol IS NULL"
+    ).fetchone()
+    unmatched_count = int(unmatched_row[0]) if unmatched_row is not None else 0
+    if unmatched_count > 0:
+        warnings.append(
+            f"存在 {unmatched_count} 条分红除息日在 daily_bars 中无对应日线"
+            "（对应策略 total_return 核算将按协议 fail-closed）"
+        )
+    else:
+        pass
+
+    return (
+        {
+            "checked": True,
+            "sanity_ok": len(errors) == 0,
+            "coverage_symbols": len(cov_rows),
+            "dividend_rows": len(div_rows),
+            "invalid_coverage_rows": invalid_cov,
+            "orphan_dividend_rows": orphan_rows,
+            "non_positive_rows": non_positive,
+            "unmatched_ex_date_rows": unmatched_count,
+            "errors": errors[:50],
+        },
+        warnings,
+    )
+
+
+def _ledger_chain_head(
+    conn: sqlite3.Connection, table_name: str
+) -> tuple[int, int | None, str | None]:
+    cnt_row = conn.execute(f"SELECT COUNT(*) FROM {table_name}").fetchone()
+    count = int(cnt_row[0]) if cnt_row is not None else 0
+    head = conn.execute(
+        f"SELECT id, row_hash FROM {table_name} ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if head is None:
+        return count, None, None
+    else:
+        return count, int(head["id"]), str(head["row_hash"])
+
+
+def build_ledger_verify(conn: sqlite3.Connection) -> LedgerVerifyResponse:
+    """Shared read-only ledger & dividend integrity verifier for HTTP and CLI."""
+    ev_ok, ev_errors = store.verify_event_trial_chain(conn)
+    ev_count, ev_head_id, ev_head_hash = _ledger_chain_head(conn, "event_trials")
+    st_ok, st_errors = store.verify_strategy_trial_chain(conn)
+    st_count, st_head_id, st_head_hash = _ledger_chain_head(conn, "strategy_trials")
+    div_dict, div_warnings = _audit_dividends_db(conn)
+
+    uv_row = conn.execute("PRAGMA user_version").fetchone()
+    schema_user_version = int(uv_row[0]) if uv_row is not None else None
+    generation = store.read_generation(conn)
+    latest = store.last_closes(conn, "SPY", n=1)
+    as_of = latest[0][0] if latest else None
+
+    all_valid = bool(ev_ok and st_ok and div_dict["sanity_ok"])
+    return LedgerVerifyResponse(
+        all_valid=all_valid,
+        status="ok" if all_valid else "corrupt",
+        as_of=as_of,
+        db_user_version=schema_user_version,
+        generation=generation,
+        event_trials=LedgerChainSectionModel(
+            valid=ev_ok,
+            status="ok" if ev_ok else "corrupt",
+            count=ev_count,
+            head_id=ev_head_id,
+            head_hash=ev_head_hash,
+            errors=ev_errors,
+        ),
+        strategy_trials=LedgerChainSectionModel(
+            valid=st_ok,
+            status="ok" if st_ok else "corrupt",
+            count=st_count,
+            head_id=st_head_id,
+            head_hash=st_head_hash,
+            errors=st_errors,
+        ),
+        dividends=LedgerDividendsSectionModel(**div_dict),
+        warnings=div_warnings,
+    )
+
+
+def _load_symbol_returns(
+    conn: sqlite3.Connection,
+    symbol: str,
+    *,
+    as_of: str | None = None,
+    max_date_exclusive: str | None = None,
+) -> tuple[list[str], list[float], tr.ReturnBasis]:
+    """Load strictly point-in-time daily returns (total return if dividend-covered else price)."""
+    sym = symbol.strip().upper()
+    raw_bars = store.get_bars(conn, sym)
+    bars: list[Bar] = []
+    for b in raw_bars:
+        if (as_of is not None and b.date > as_of) or (
+            max_date_exclusive is not None and b.date >= max_date_exclusive
+        ):
+            continue
+        else:
+            pass
+        if math.isfinite(b.close) and b.close > 0.0:
+            bars.append(b)
+        else:
+            pass
+
+    if len(bars) < 2:
+        return [], [], "price_return_only"
+    else:
+        pass
+
+    start_d = bars[0].date
+    end_d = bars[-1].date
+    bar_dates = {b.date for b in bars}
+    cov = store.get_dividend_coverage(conn, sym)
+    use_tr = False
+    divs_map: dict[str, float] = {}
+    if cov is not None and cov[0] <= start_d and cov[1] >= end_d:
+        raw_divs = store.get_dividends(conn, sym, start_date=start_d, end_date=end_d)
+        if all(d in bar_dates for d, _ in raw_divs):
+            use_tr = True
+            divs_map = {d: float(amt) for d, amt in raw_divs}
+        else:
+            pass
+    else:
+        pass
+
+    dates: list[str] = []
+    rets: list[float] = []
+    for idx in range(1, len(bars)):
+        prev_c = bars[idx - 1].close
+        cur_b = bars[idx]
+        div_cash = divs_map.get(cur_b.date, 0.0) if use_tr else 0.0
+        r = (cur_b.close + div_cash) / prev_c - 1.0
+        if math.isfinite(r):
+            dates.append(cur_b.date)
+            rets.append(float(r))
+        else:
+            pass
+
+    basis: tr.ReturnBasis = "total_return" if use_tr else "price_return_only"
+    return dates, rets, basis
+
+
+def _combine_return_bases(bases: Sequence[tr.ReturnBasis]) -> ReturnBasisSummary:
+    unique = set(bases)
+    if not unique:
+        return "price_return_only"
+    elif unique == {"total_return"}:
+        return "total_return"
+    elif unique == {"price_return_only"}:
+        return "price_return_only"
+    else:
+        return "mixed"
+
+
+def _align_symbol_return_panel(
+    conn: sqlite3.Connection,
+    symbols: Sequence[str],
+    *,
+    as_of: str | None,
+    window: int,
+    max_date_exclusive: str | None = None,
+) -> tuple[list[str], list[str], np.ndarray, ReturnBasisSummary]:
+    """Align `(T, N)` return matrix over common dates strictly `<= as_of`."""
+    cleaned_syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s.strip()))
+    per_sym_map: dict[str, dict[str, float]] = {}
+    kept_syms: list[str] = []
+    bases: list[tr.ReturnBasis] = []
+
+    for sym in cleaned_syms:
+        d_list, r_list, basis = _load_symbol_returns(
+            conn, sym, as_of=as_of, max_date_exclusive=max_date_exclusive
+        )
+        if len(d_list) >= 20:
+            per_sym_map[sym] = dict(zip(d_list, r_list, strict=True))
+            kept_syms.append(sym)
+            bases.append(basis)
+        else:
+            pass
+
+    if not kept_syms:
+        return [], [], np.empty((0, 0), dtype=np.float64), "price_return_only"
+    else:
+        pass
+
+    common_dates: set[str] = set(per_sym_map[kept_syms[0]].keys())
+    for sym in kept_syms[1:]:
+        common_dates.intersection_update(per_sym_map[sym].keys())
+    ordered = sorted(common_dates)
+    if len(ordered) > window:
+        ordered = ordered[-window:]
+    else:
+        pass
+    if not ordered:
+        return [], kept_syms, np.empty((0, len(kept_syms)), dtype=np.float64), "price_return_only"
+    else:
+        pass
+
+    mat = np.empty((len(ordered), len(kept_syms)), dtype=np.float64)
+    for col_idx, sym in enumerate(kept_syms):
+        dmap = per_sym_map[sym]
+        for row_idx, d_str in enumerate(ordered):
+            mat[row_idx, col_idx] = dmap[d_str]
+    return ordered, kept_syms, mat, _combine_return_bases(bases)
+
+
+def _format_pca_dict(pca_res: qm.PcaProfileResult) -> dict[str, Any]:
+    """Serialize `PcaProfileResult` keeping domain keys plus `component` alias for UI parity."""
+    raw = pca_res.to_dict()
+    loadings_out: list[dict[str, Any]] = []
+    for item in raw.get("top_loadings", []):
+        if isinstance(item, Mapping):
+            comp_idx = item.get("component_index")
+            loadings_out.append(
+                {
+                    **dict(item),
+                    "component": comp_idx,
+                }
+            )
+        else:
+            pass
+    raw["top_loadings"] = loadings_out
+    return raw
+
+
+def _rolling_realized_21d(returns: Sequence[float]) -> list[float | None]:
+    out: list[float | None] = []
+    win = 21
+    arr = np.asarray(returns, dtype=np.float64)
+    for idx in range(len(returns)):
+        if idx + 1 < win:
+            out.append(None)
+        else:
+            seg = arr[idx + 1 - win : idx + 1]
+            std = float(np.std(seg, ddof=1))
+            out.append(_finite(std * qm.SQRT_252 * 100.0))
+    return out
+
+
+def _load_vix_aligned(
+    conn: sqlite3.Connection,
+    dates: Sequence[str],
+) -> tuple[list[float | None], list[float | None], int]:
+    """Load strictly aligned `VIX` and `VIX3M` series on `dates` (`<= dates[-1]`)."""
+    if not dates:
+        return [], [], 0
+    else:
+        pass
+    cutoff = dates[-1]
+    vix_map = {
+        b.date: float(b.close)
+        for b in store.get_bars(conn, "VIX")
+        if b.date <= cutoff and math.isfinite(b.close) and b.close > 0.0
+    }
+    vix3m_pts = store.get_series(conn, "CBOE_VIX3M") or store.get_series(conn, "VIX3M")
+    vix3m_map = {d: float(v) for d, v in vix3m_pts if d <= cutoff and math.isfinite(v) and v > 0.0}
+    vix_aligned = [vix_map.get(d) for d in dates]
+    vix3m_aligned = [vix3m_map.get(d) for d in dates]
+    n_vix = sum(1 for v in vix_aligned if v is not None)
+    return vix_aligned, vix3m_aligned, n_vix
+
+
+def _classify_regimes_for_dates(
+    conn: sqlite3.Connection,
+    dates: Sequence[str],
+    bench_returns: Sequence[float],
+    *,
+    basis: rs.RegimeBasis = "vix_hybrid",
+) -> tuple[tuple[rs.VolRegime, ...], str]:
+    """Classify strictly causal volatility regimes for `dates` with automatic clean fallback."""
+    n_obs = len(dates)
+    if n_obs == 0:
+        return (), basis
+    else:
+        pass
+    eff_min_obs = min(rs.DEFAULT_MIN_OBS, max(20, n_obs // 4))
+    eff_window = max(eff_min_obs, min(rs.DEFAULT_ROLLING_WINDOW, n_obs))
+
+    if basis == "vix_hybrid":
+        vix_vals, vix3m_vals, n_vix = _load_vix_aligned(conn, dates)
+        if n_vix >= eff_min_obs + 1:
+            cls = rs.classify_causal_vol_regimes(
+                regime_basis="vix_hybrid",
+                vix=vix_vals,
+                vix3m=vix3m_vals if any(v is not None for v in vix3m_vals) else None,
+                rolling_window=eff_window,
+                min_obs=eff_min_obs,
+            )
+            if cls.valid:
+                return cls.regimes, "vix_hybrid"
+            else:
+                pass
+        else:
+            pass
+        # Fall back cleanly to causal asset realized-volatility percentile if VIX is unavailable.
+        cls_fb = rs.classify_causal_vol_regimes(
+            regime_basis="asset_rv_percentile",
+            returns=bench_returns,
+            rolling_window=eff_window,
+            min_obs=eff_min_obs,
+        )
+        if cls_fb.valid:
+            return cls_fb.regimes, "asset_rv_percentile"
+        else:
+            return tuple("unknown" for _ in range(n_obs)), "asset_rv_percentile"
+    else:
+        cls = rs.classify_causal_vol_regimes(
+            regime_basis=basis,
+            returns=bench_returns,
+            rolling_window=eff_window,
+            min_obs=eff_min_obs,
+        )
+        if cls.valid:
+            return cls.regimes, basis
+        else:
+            return tuple("unknown" for _ in range(n_obs)), basis
+
+
+def build_cross_asset_profile(
+    conn: sqlite3.Connection,
+    *,
+    window: int = 252,
+    as_of: str | None = None,
+    symbols: Sequence[str] | None = None,
+) -> CrossAssetProfileResponse:
+    """Compute cross-asset PCA, Ledoit-Wolf shrinkage correlation, and causal EWMA/GARCH vol."""
+    validated_as_of = _validate_iso_day(as_of)
+    candidate_syms = (
+        list(symbols)
+        if symbols is not None and len(symbols) > 0
+        else list(DEFAULT_CROSS_ASSET_PANEL)
+    )
+    dates, kept_syms, ret_mat, ret_basis = _align_symbol_return_panel(
+        conn, candidate_syms, as_of=validated_as_of, window=window
+    )
+    eff_as_of = dates[-1] if dates else validated_as_of
+    asset_classes = {sym: CROSS_ASSET_CLASS_MAP.get(sym, "us_equities") for sym in kept_syms}
+
+    pca_dict: dict[str, Any] | None = None
+    lw_model: LedoitWolfSummaryModel | None = None
+    if len(kept_syms) >= 2 and ret_mat.shape[0] >= 20:
+        pca_res = qm.compute_pca_profile(
+            ret_mat, kept_syms, use_ledoit_wolf=True, lw_target="scaled_identity"
+        )
+        if pca_res.valid:
+            pca_dict = _format_pca_dict(pca_res)
+        else:
+            pass
+        lw_res = qm.compute_ledoit_wolf_cov(ret_mat, kept_syms, target="scaled_identity")
+        lw_raw = lw_res.to_dict()
+        if lw_res.valid and lw_raw.get("corr") is not None:
+            lw_model = LedoitWolfSummaryModel(
+                shrinkage_delta=lw_res.shrinkage_delta,
+                cond_sample=lw_res.cond_sample,
+                cond_shrunk=lw_res.cond_shrunk,
+                symbols=list(lw_res.symbols),
+                corr_matrix=lw_raw["corr"],
+            )
+        else:
+            pass
+    else:
+        pass
+
+    vol_candidates = [sym for sym in DEFAULT_VOL_SERIES_SYMBOLS if store.has_bars(conn, sym)]
+    if not vol_candidates:
+        vol_candidates = kept_syms[:4]
+    else:
+        pass
+
+    vol_items: list[VolSeriesItemModel] = []
+    for sym in vol_candidates:
+        d_list, r_list, _ = _load_symbol_returns(conn, sym, as_of=validated_as_of)
+        if len(d_list) < 25:
+            continue
+        else:
+            pass
+        if eff_as_of is None:
+            eff_as_of = d_list[-1]
+        else:
+            pass
+        # Limit causal GARCH refit series to last 756 sessions (~3y) for predictable low latency.
+        d_tail = d_list[-756:]
+        r_tail = r_list[-756:]
+        ewma_seq = qm.compute_causal_ewma_vol(r_tail, lam=0.94, seed_window=20)
+        garch_seq = qm.compute_causal_garch11_vol(
+            r_tail,
+            min_fit_window=min(252, max(63, len(r_tail) // 2)),
+            refit_every=42,
+            window_mode="expanding",
+            dist="normal",
+        )
+        drag = qm.compute_volatility_drag(r_tail[-window:] if len(r_tail) > window else r_tail)
+        rv21 = _rolling_realized_21d(r_tail)
+        regimes, _ = _classify_regimes_for_dates(conn, d_tail, r_tail, basis="vix_hybrid")
+        cur_regime: rs.VolRegime = regimes[-1] if regimes else "unknown"
+
+        latest_ewma = next((v for v in reversed(ewma_seq) if v is not None), None)
+        latest_garch = next((v for v in reversed(garch_seq) if v is not None), None)
+        ewma_pct = _finite(latest_ewma * 100.0) if latest_ewma is not None else None
+        garch_pct = _finite(latest_garch * 100.0) if latest_garch is not None else None
+
+        n_pts = min(63, len(d_tail))
+        recent_points = [
+            VolRecentPointModel(
+                date=d_tail[i],
+                ewma_vol_pct=_finite(ewma_seq[i] * 100.0) if ewma_seq[i] is not None else None,
+                realized_21d_pct=rv21[i],
+            )
+            for i in range(len(d_tail) - n_pts, len(d_tail))
+        ]
+        vol_items.append(
+            VolSeriesItemModel(
+                symbol=sym,
+                ann_vol_pct=drag.ann_vol_pct if drag.valid else None,
+                ewma_vol_pct=ewma_pct,
+                garch_vol_pct=garch_pct,
+                vol_drag_pct=drag.approx_vol_drag_pct if drag.valid else None,
+                regime_label=cur_regime,
+                recent_points=recent_points,
+            )
+        )
+
+    return CrossAssetProfileResponse(
+        as_of=eff_as_of,
+        window=window,
+        return_basis=ret_basis,
+        symbols=kept_syms,
+        asset_classes=asset_classes,
+        pca=pca_dict,
+        ledoit_wolf=lw_model,
+        vol_series=vol_items,
+    )
+
+
+def _strategy_is_promoted_verified(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    if str(row["status"]) != "promoted":
+        return False
+    else:
+        pass
+    chain_ok, _ = store.verify_strategy_trial_chain(conn)
+    if not chain_ok:
+        return False
+    else:
+        pass
+    prom = store.find_promotable_strategy_trial(conn, spec_hash=str(row["spec_hash"]))
+    return prom is not None
+
+
+def _event_is_published_verified(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    if str(row["status"]) != "published":
+        return False
+    else:
+        pass
+    if events_screen._is_published_legacy_v11(row):
+        return True
+    else:
+        pass
+    chain_ok, _ = store.verify_event_trial_chain(conn)
+    if not chain_ok:
+        return False
+    else:
+        pass
+    latest_specs, _, _ = events_screen._latest_specs_and_versions(conn)
+    try:
+        spec = ev.spec_from_dict(json.loads(str(row["definition"])))
+        spec_hash = ev.compute_spec_hash(spec, referenced_events=latest_specs)
+    except (ValueError, json.JSONDecodeError):
+        return False
+    return (
+        store.find_promotable_trial(conn, spec_hash=spec_hash, events_version=ev.EVENTS_VERSION)
+        is not None
+    )
+
+
+def _extract_strategy_series(
+    conn: sqlite3.Connection,
+    strategy_id: int,
+    *,
+    requested_split: SimSplitMode,
+    allow_auto_downgrade: bool,
+    as_of: str | None = None,
+) -> tuple[
+    sqlite3.Row,
+    sp.StrategySpec,
+    SimSplitMode,
+    list[str],
+    list[float],
+    list[float],
+    list[float],
+    list[float],
+    list[list[float]],
+    list[list[float]],
+    list[float],
+    str,
+]:
+    """Run declarative strategy strictly respecting OOS sealing and extract daily return arrays.
+
+    Returns `(row, spec, eff_split, dates, strat_rets, bench_rets, exposures, turnovers,
+    target_weights_2d, asset_tr_returns_2d, cash_returns, data_fingerprint)`.
+    """
+    row = store.get_strategy(conn, strategy_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"策略 #{strategy_id} 不存在")
+    else:
+        pass
+    try:
+        spec = sp.parse_strategy_spec_json(str(row["definition_json"]))
+    except (ValueError, sp.StrategySpecError) as exc:
+        raise HTTPException(status_code=422, detail=f"策略定义解析失败：{exc}") from exc
+
+    is_promoted = _strategy_is_promoted_verified(conn, row)
+    if requested_split == "full_unsealed" and not is_promoted:
+        if allow_auto_downgrade:
+            eff_split: SimSplitMode = "dev_only"
+        else:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"策略 #{strategy_id} 尚未通过 OOS 晋升门控，禁止访问 full_unsealed；"
+                    "仅允许 split=dev_only"
+                ),
+            )
+    else:
+        eff_split = requested_split
+
+    max_excl = verify_core.FINAL_OOS_START if eff_split == "dev_only" else None
+    eff_event_cut: str | None = as_of
+    if eff_split == "dev_only":
+        dev_last = (date.fromisoformat(verify_core.FINAL_OOS_START) - timedelta(days=1)).isoformat()
+        eff_event_cut = dev_last if as_of is None else min(as_of, dev_last)
+    else:
+        pass
+
+    bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+        conn,
+        spec,
+        as_of=as_of,
+        max_bar_date_exclusive=max_excl,
+        event_cutoff=eff_event_cut,
+        require_event_ledger=False,
+    )
+    try:
+        bt = eng.run_strategy_backtest(spec, bundle, as_of=as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"策略执行失败：{exc}") from exc
+
+    syms = list(bt.symbols)
+    dates = [d.date for d in bt.days]
+    # Use Stage B net returns (after commission + spread + slippage), matching `strategy_dev_net`.
+    strat_rets = [float(d.r_stage_b) for d in bt.days]
+    turnovers = [float(d.turnover) for d in bt.days]
+    cash_rets = [float(d.cash_accrual) for d in bt.days]
+    # Strictly causal target weights for session `k`'s `C_{k-1} -> C_k` return:
+    # - `next_open`: decision made at close `k-1` fills at open `k` (lag = 1).
+    # - `next_close`: close `k-1` decision fills at close `k`, earns on `k+1` (lag = 2).
+    weight_lag = 1 if spec.execution.fill_convention == "next_open" else 2
+    zero_w = [0.0 for _ in syms]
+    target_weights_2d: list[list[float]] = []
+    for k in range(len(bt.days)):
+        if k >= weight_lag:
+            src_w = bt.days[k - weight_lag].decision.target_weights
+            target_weights_2d.append([float(src_w.get(s, 0.0)) for s in syms])
+        else:
+            target_weights_2d.append(list(zero_w))
+    exposures = [float(sum(row_w)) for row_w in target_weights_2d]
+
+    # Build paired Benchmark B (equal-weight buy-and-hold across universe) & asset TR matrix.
+    bars_by_sym_date: dict[str, dict[str, Bar]] = {
+        s: {b.date: b for b in bundle.bars_by_symbol.get(s, ())} for s in syms
+    }
+    divs_by_sym = bundle.dividends_by_symbol
+    asset_tr_returns_2d: list[list[float]] = []
+    bench_rets: list[float] = []
+    for idx, d_str in enumerate(dates):
+        row_rets: list[float] = []
+        if idx == 0:
+            row_rets = [0.0 for _ in syms]
+        else:
+            prev_d = dates[idx - 1]
+            for s in syms:
+                b_prev = bars_by_sym_date[s].get(prev_d)
+                b_cur = bars_by_sym_date[s].get(d_str)
+                if b_prev is not None and b_cur is not None and b_prev.close > 0.0:
+                    div_c = (
+                        float(divs_by_sym.get(s, {}).get(d_str, 0.0))
+                        if spec.return_basis == "total_return"
+                        else 0.0
+                    )
+                    row_rets.append((b_cur.close + div_c) / b_prev.close - 1.0)
+                else:
+                    row_rets.append(0.0)
+        asset_tr_returns_2d.append(row_rets)
+        bench_rets.append(float(sum(row_rets) / len(row_rets)) if row_rets else 0.0)
+
+    return (
+        row,
+        spec,
+        eff_split,
+        dates,
+        strat_rets,
+        bench_rets,
+        exposures,
+        turnovers,
+        target_weights_2d,
+        asset_tr_returns_2d,
+        cash_rets,
+        bt.data_hash,
+    )
+
+
+def _extract_event_series(
+    conn: sqlite3.Connection,
+    event_id: int,
+    *,
+    requested_split: SimSplitMode,
+    allow_auto_downgrade: bool,
+    as_of: str | None = None,
+) -> tuple[
+    sqlite3.Row,
+    ev.EventSpec,
+    str,
+    SimSplitMode,
+    list[str],
+    list[float],
+    list[float],
+    list[float],
+    str,
+]:
+    """Extract strictly causal Dev/OOS-sealed event-active vs benchmark daily returns."""
+    row = store.get_event(conn, event_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
+    else:
+        pass
+    series_keys, state_keys = events_screen.catalog_keys()
+    latest_specs, latest_versions, by_kv = events_screen._latest_specs_and_versions(conn)
+    raw_def = json.loads(str(row["definition"]))
+    raw_rep = json.loads(str(row["report"])) if row["report"] else None
+    parsed_spec, eval_refs, _, spec_hash = events_screen._resolve_event_eval_context(
+        raw_def,
+        raw_rep if isinstance(raw_rep, Mapping) else None,
+        latest_specs=latest_specs,
+        latest_versions=latest_versions,
+        by_kv=by_kv,
+    )
+    if parsed_spec is None or spec_hash is None:
+        raise HTTPException(status_code=422, detail=f"事件 #{event_id} 定义或哈希解析失败")
+    else:
+        pass
+    try:
+        spec = ev.validate_spec(
+            parsed_spec,
+            available_series=series_keys,
+            eligible_series=series_keys,
+            available_states=state_keys,
+            allowed_targets=events_screen.EVENT_TARGET_SYMBOLS,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    is_pub = _event_is_published_verified(conn, row)
+    if requested_split == "full_unsealed" and not is_pub:
+        if allow_auto_downgrade:
+            eff_split: SimSplitMode = "dev_only"
+        else:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"事件 #{event_id} 尚未通过 OOS 晋升并挂出，禁止访问 full_unsealed；"
+                    "仅允许 split=dev_only"
+                ),
+            )
+    else:
+        eff_split = requested_split
+
+    needed = events_screen._collect_needed_readings(spec, eval_refs)
+    inputs = events_screen.load_event_inputs(
+        conn,
+        needed_readings=needed,
+        target_symbol=spec.target_symbol,
+        include_regime_channels=False,
+    )
+    raw_bench = inputs.benchmark_for(spec.target_symbol)
+    dev_last = (date.fromisoformat(ev.FINAL_OOS_START) - timedelta(days=1)).isoformat()
+    cutoff = dev_last if eff_split == "dev_only" else as_of
+    if eff_split == "dev_only" and as_of is not None:
+        cutoff = min(as_of, dev_last)
+    else:
+        pass
+
+    clean_bench = sorted(
+        {
+            d: float(p)
+            for d, p in raw_bench
+            if math.isfinite(p) and p > 0.0 and (cutoff is None or d <= cutoff)
+        }.items()
+    )
+    if len(clean_bench) < 20:
+        raise HTTPException(status_code=422, detail=f"事件 #{event_id} 目标标的日线不足")
+    else:
+        pass
+    b_dates = [d for d, _ in clean_bench]
+    b_prices = [p for _, p in clean_bench]
+    eval_as_of = b_dates[-1]
+    statuses, _ = ev.evaluate_event_series(
+        spec,
+        calendar=b_dates,
+        series=inputs.series,
+        states=inputs.states,
+        cadences=inputs.cadences,
+        avail_rules=inputs.avail_rules,
+        eligible_series=series_keys,
+        state_members=inputs.state_members,
+        referenced_events=eval_refs,
+        as_of=eval_as_of,
+    )
+    st_map = dict(statuses)
+
+    # Causal event-active proxy: signal observed at close t-1 applies to return on session t
+    # for `primary_horizon` sessions; direction=="better" goes 1.0 when active else 0.0;
+    # direction=="worse" goes 0.0 (defensive cash) when active else 1.0 (stay invested).
+    hold_n = max(1, int(spec.gate.primary_horizon))
+    is_risk_warn = spec.gate.direction == "worse"
+    dates_out: list[str] = []
+    strat_rets: list[float] = []
+    bench_rets: list[float] = []
+    exposures: list[float] = []
+    active_remaining = 0
+    for idx in range(1, len(b_dates)):
+        prev_st = st_map.get(b_dates[idx - 1], "insufficient_data")
+        if prev_st == "triggered":
+            active_remaining = hold_n
+        else:
+            pass
+        in_window = active_remaining > 0
+        if active_remaining > 0:
+            active_remaining -= 1
+        else:
+            pass
+        exp = (0.0 if in_window else 1.0) if is_risk_warn else (1.0 if in_window else 0.0)
+        br = b_prices[idx] / b_prices[idx - 1] - 1.0
+        dates_out.append(b_dates[idx])
+        bench_rets.append(br)
+        strat_rets.append(exp * br)
+        exposures.append(exp)
+
+    fp = hashlib.sha256(
+        f"event|{spec_hash}|{eff_split}|{dates_out[0]}|{dates_out[-1]}|{len(dates_out)}".encode()
+    ).hexdigest()
+    return row, spec, spec_hash, eff_split, dates_out, strat_rets, bench_rets, exposures, fp
+
+
+def _format_stability_dict(res: rs.VolRegimeStabilityResult) -> dict[str, Any]:
+    raw = res.to_dict()
+    raw["regimes"] = dict(raw["by_regime"])
+    return raw
+
+
+def _clone_single_asset_spec_for_symbol(
+    spec: sp.StrategySpec,
+    target_symbol: str,
+) -> sp.StrategySpec | None:
+    """Clone a single-asset price-only strategy with frozen parameters onto another ETF."""
+    if len(spec.universe.symbols) != 1:
+        return None
+    else:
+        pass
+    orig_sym = spec.universe.symbols[0]
+    raw_dict = strategies_screen.spec_to_full_dict(spec)
+    # Only clone when no event_ref nodes exist (event_ref is market/SPX-bound).
+    for node in store._collect_spec_primitives(spec):
+        if node.kind == "event_ref":
+            return None
+        else:
+            pass
+
+    def _replace_sym(obj: Any) -> Any:
+        if isinstance(obj, dict):
+            out: dict[str, Any] = {}
+            for k, v in obj.items():
+                if k == "symbol" and v == orig_sym:
+                    out[k] = target_symbol
+                else:
+                    out[k] = _replace_sym(v)
+            return out
+        elif isinstance(obj, list):
+            return [_replace_sym(x) for x in obj]
+        else:
+            return obj
+
+    cloned_raw = _replace_sym(raw_dict)
+    cloned_raw["universe"] = {"symbols": [target_symbol]}
+    # Use price_return_only if target symbol lacks full dividend coverage so cross-asset sweep
+    # degrades cleanly instead of failing closed on missing supplemental ETF dividends.
+    cloned_raw["return_basis"] = "price_return_only"
+    cloned_raw["execution"] = {
+        **dict(cloned_raw.get("execution") or {}),
+        "cash_yield": "none",
+    }
+    try:
+        return sp.parse_strategy_spec(cloned_raw)
+    except (ValueError, sp.StrategySpecError):
+        return None
+
+
+def _build_cross_asset_stability_payload(
+    conn: sqlite3.Connection,
+    spec: sp.StrategySpec,
+    *,
+    split: SimSplitMode,
+    basis: rs.RegimeBasis,
+    as_of: str | None,
+    candidate_symbols: Sequence[str] | None,
+    min_regime_covered_sessions: int,
+) -> dict[str, Any] | None:
+    """Evaluate frozen-parameter cross-asset stability matrix and format UI heatmap cells."""
+    if len(spec.universe.symbols) != 1:
+        return None
+    else:
+        pass
+    primary = spec.universe.symbols[0]
+    max_excl = verify_core.FINAL_OOS_START if split == "dev_only" else None
+    dev_last = (date.fromisoformat(verify_core.FINAL_OOS_START) - timedelta(days=1)).isoformat()
+    eff_event_cut = (
+        (dev_last if as_of is None else min(as_of, dev_last)) if split == "dev_only" else as_of
+    )
+
+    pool = (
+        list(candidate_symbols)
+        if candidate_symbols
+        else [
+            primary,
+            "SPY",
+            "QQQ",
+            "IWM",
+            "XLK",
+            "XLF",
+            "XLE",
+            "TLT",
+            "IEF",
+            "HYG",
+            "GLD",
+            "EFA",
+            "EEM",
+        ]
+    )
+    unique_pool = list(dict.fromkeys(s.strip().upper() for s in pool if s.strip()))
+
+    asset_inputs: dict[str, rs.AssetStabilityInput] = {}
+    per_asset_vol_res: dict[str, tuple[rs.AssetClass, rs.VolRegimeStabilityResult]] = {}
+
+    for sym in unique_pool:
+        if not store.has_bars(conn, sym):
+            continue
+        else:
+            pass
+        cloned = spec if sym == primary else _clone_single_asset_spec_for_symbol(spec, sym)
+        if cloned is None:
+            continue
+        else:
+            pass
+        bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+            conn,
+            cloned,
+            as_of=as_of,
+            max_bar_date_exclusive=max_excl,
+            event_cutoff=eff_event_cut,
+            require_event_ledger=False,
+        )
+        try:
+            bt = eng.run_strategy_backtest(cloned, bundle, as_of=as_of)
+        except ValueError:
+            continue
+        if len(bt.days) < 60:
+            continue
+        else:
+            pass
+
+        dates = [d.date for d in bt.days]
+        strat_rets = [float(d.r_stage_b) for d in bt.days]
+        bars_map = {b.date: b for b in bundle.bars_by_symbol.get(sym, ())}
+        divs_map = bundle.dividends_by_symbol.get(sym, {})
+        bench_rets: list[float] = [0.0]
+        for idx in range(1, len(dates)):
+            b_prev = bars_map.get(dates[idx - 1])
+            b_cur = bars_map.get(dates[idx])
+            if b_prev is not None and b_cur is not None and b_prev.close > 0.0:
+                div_c = (
+                    float(divs_map.get(dates[idx], 0.0))
+                    if cloned.return_basis == "total_return"
+                    else 0.0
+                )
+                bench_rets.append((b_cur.close + div_c) / b_prev.close - 1.0)
+            else:
+                bench_rets.append(0.0)
+
+        reg_labels, _ = _classify_regimes_for_dates(conn, dates, bench_rets, basis=basis)
+        ac: rs.AssetClass = CROSS_ASSET_CLASS_MAP.get(sym, "us_equities")
+        asset_inputs[sym] = rs.AssetStabilityInput(
+            symbol=sym,
+            asset_class=ac,
+            dates=dates,
+            strategy_returns=strat_rets,
+            benchmark_returns=bench_rets,
+            regime_labels=reg_labels,
+            exposures=[float(sum(d.close_weights.values())) for d in bt.days],
+            turnovers=[float(d.turnover) for d in bt.days],
+        )
+        v_res = rs.evaluate_vol_regime_stability(
+            dates=dates,
+            strategy_returns=strat_rets,
+            benchmark_returns=bench_rets,
+            regime_labels=reg_labels,
+            split=split,
+            dev_end_date=verify_core.FINAL_OOS_START,
+            min_regime_covered_sessions=min_regime_covered_sessions,
+        )
+        if v_res.valid:
+            per_asset_vol_res[sym] = (ac, v_res)
+        else:
+            pass
+
+    if len(asset_inputs) < 2:
+        return None
+    else:
+        pass
+
+    cross_res = rs.evaluate_cross_asset_stability(
+        asset_inputs,
+        primary_symbol=primary if primary in asset_inputs else None,
+        split=split,
+        dev_end_date=verify_core.FINAL_OOS_START,
+        min_regime_covered_sessions=min_regime_covered_sessions,
+    )
+    if not cross_res.valid:
+        return None
+    else:
+        pass
+
+    raw = cross_res.to_dict()
+    heatmap_out: list[dict[str, Any]] = []
+    for cell in cross_res.heatmap_cells:
+        sharpes: list[float] = []
+        es_vals: list[float] = []
+        for ac, v_res in per_asset_vol_res.values():
+            if ac != cell.asset_class:
+                continue
+            else:
+                pass
+            reg_row = v_res.by_regime.get(cell.regime)
+            if reg_row is not None and reg_row.covered:
+                if reg_row.hac_sharpe is not None:
+                    sharpes.append(reg_row.hac_sharpe)
+                else:
+                    pass
+                if reg_row.hist_es_95_pct is not None:
+                    es_vals.append(reg_row.hist_es_95_pct)
+                else:
+                    pass
+            else:
+                pass
+        med_sharpe = _finite(float(np.median(sharpes))) if sharpes else None
+        med_es = _finite(float(np.median(es_vals))) if es_vals else None
+        heatmap_out.append(
+            {
+                "asset_class": cell.asset_class,
+                "regime": cell.regime,
+                "n_sessions": cell.total_sessions,
+                "low_sample": (
+                    not cell.covered or cell.total_sessions < rs.DEFAULT_LOW_SAMPLE_THRESHOLD
+                ),
+                "ann_active_pp": cell.median_active_pp,
+                "hac_sharpe": med_sharpe,
+                "hist_es_95_pct": med_es,
+            }
+        )
+
+    # Align count fields 1:1 with Wave 4B `VolRegimeHeatmapCard` while preserving ratios explicitly.
+    raw["breadth_positive_assets_ratio"] = cross_res.breadth_positive_assets
+    raw["breadth_positive_classes_ratio"] = cross_res.breadth_positive_classes
+    raw["breadth_positive_assets"] = int(cross_res.n_positive_assets)
+    raw["total_assets"] = int(cross_res.n_assets_valid)
+    raw["breadth_positive_classes"] = int(cross_res.n_positive_classes)
+    raw["total_classes"] = int(cross_res.n_classes_covered)
+    raw["heatmap"] = heatmap_out
+    return raw
+
+
+def _simulation_row_to_item(
+    row: sqlite3.Row,
+    *,
+    saved: bool = True,
+    idempotent_replay: bool = False,
+) -> SimulationRunItem:
+    return SimulationRunItem(
+        id=int(row["id"]),
+        created_at=str(row["created_at"]),
+        mc_version=str(row["mc_version"]),
+        engine=row["engine"],
+        scenario_id=str(row["scenario_id"]),
+        strategy_id=int(row["strategy_id"]) if row["strategy_id"] is not None else None,
+        event_id=int(row["event_id"]) if row["event_id"] is not None else None,
+        spec_hash=str(row["spec_hash"]),
+        data_fingerprint=str(row["data_fingerprint"]),
+        config_hash=str(row["config_hash"]),
+        mc_seed=str(row["mc_seed"]),
+        split=row["split"],
+        n_paths=int(row["n_paths"]),
+        horizon_sessions=int(row["horizon_sessions"]),
+        actor=row["actor"],
+        actor_id=str(row["actor_id"]) if row["actor_id"] is not None else None,
+        saved=saved,
+        idempotent_replay=idempotent_replay,
+        report=json.loads(str(row["report_json"])),
+    )
+
+
+def execute_simulation(
+    conn: sqlite3.Connection,
+    req: SimulationRunRequest,
+    now: datetime,
+    *,
+    clock_overridden: bool = False,
+) -> SimulationRunItem:
+    """Shared Monte Carlo runner + optional persistent saver for HTTP and CLI."""
+    validated_as_of = _validate_iso_day(req.as_of)
+    sources_given = sum(
+        1 for x in (req.strategy_id, req.event_id, req.strategy_returns) if x is not None
+    )
+    if sources_given != 1:
+        raise HTTPException(
+            status_code=422,
+            detail="必须且仅能指定 strategy_id、event_id 或 strategy_returns 之一",
+        )
+    else:
+        pass
+
+    strategy_id: int | None = None
+    event_id: int | None = None
+    spec_hash = (req.spec_hash or "ad_hoc").strip() or "ad_hoc"
+    eff_split: SimSplitMode = req.split
+    dates: list[str] | None = list(req.dates) if req.dates is not None else None
+    strat_rets: list[float]
+    bench_rets: list[float] | None = (
+        list(req.benchmark_returns) if req.benchmark_returns is not None else None
+    )
+    target_weights_2d: list[list[float]] | None = req.target_weights
+    asset_tr_2d: list[list[float]] | None = req.asset_tr_returns
+    cash_rets: list[float] | None = req.cash_returns
+    data_fp: str | None = None
+
+    if req.strategy_id is not None:
+        (
+            row,
+            _,
+            eff_split,
+            s_dates,
+            s_rets,
+            b_rets,
+            _,
+            _,
+            tw_2d,
+            atr_2d,
+            c_rets,
+            bt_fp,
+        ) = _extract_strategy_series(
+            conn,
+            req.strategy_id,
+            requested_split=req.split,
+            allow_auto_downgrade=False,
+            as_of=validated_as_of,
+        )
+        strategy_id = int(row["id"])
+        spec_hash = str(row["spec_hash"])
+        dates = s_dates
+        strat_rets = s_rets
+        bench_rets = b_rets
+        target_weights_2d = tw_2d
+        asset_tr_2d = atr_2d
+        cash_rets = c_rets
+        data_fp = bt_fp
+    elif req.event_id is not None:
+        (
+            e_row,
+            _,
+            e_hash,
+            eff_split,
+            e_dates,
+            e_rets,
+            eb_rets,
+            _,
+            e_fp,
+        ) = _extract_event_series(
+            conn,
+            req.event_id,
+            requested_split=req.split,
+            allow_auto_downgrade=False,
+            as_of=validated_as_of,
+        )
+        event_id = int(e_row["id"])
+        spec_hash = e_hash
+        dates = e_dates
+        strat_rets = e_rets
+        bench_rets = eb_rets
+        data_fp = e_fp
+    else:
+        assert req.strategy_returns is not None
+        strat_rets = list(req.strategy_returns)
+        if spec_hash == "ad_hoc":
+            raw_sig = verify_core.canonical_json({"returns": strat_rets[:20], "n": len(strat_rets)})
+            spec_hash = hashlib.sha256(raw_sig.encode()).hexdigest()
+        else:
+            pass
+
+    if req.method == "block_bootstrap":
+        report = mc.run_block_bootstrap_mc(
+            strat_rets,
+            benchmark_returns=bench_rets,
+            dates=dates,
+            method="stationary",
+            mean_block_length=req.mean_block_length,
+            n_paths=req.n_paths,
+            horizon_sessions=req.horizon_sessions,
+            ruin_threshold_pct=req.ruin_threshold_pct,
+            split=eff_split,
+            dev_cutoff_date=verify_core.FINAL_OOS_START,
+            spec_hash=spec_hash,
+            data_fingerprint=data_fp,
+        )
+    elif req.method == "cbb":
+        report = mc.run_block_bootstrap_mc(
+            strat_rets,
+            benchmark_returns=bench_rets,
+            dates=dates,
+            method="cbb",
+            mean_block_length=req.mean_block_length,
+            n_paths=req.n_paths,
+            horizon_sessions=req.horizon_sessions,
+            ruin_threshold_pct=req.ruin_threshold_pct,
+            split=eff_split,
+            dev_cutoff_date=verify_core.FINAL_OOS_START,
+            spec_hash=spec_hash,
+            data_fingerprint=data_fp,
+        )
+    elif req.method == "timing_jitter":
+        if target_weights_2d is None or asset_tr_2d is None:
+            target_weights_2d = [[1.0] for _ in strat_rets]
+            asset_tr_2d = [[r] for r in strat_rets]
+        else:
+            pass
+        report = mc.run_execution_fragility_mc(
+            target_weights_2d,
+            asset_tr_2d,
+            cash_returns=cash_rets,
+            benchmark_returns=bench_rets,
+            dates=dates,
+            base_friction_bps=req.base_friction_bps,
+            n_paths=req.n_paths,
+            ruin_threshold_pct=req.ruin_threshold_pct,
+            split=eff_split,
+            dev_cutoff_date=verify_core.FINAL_OOS_START,
+            spec_hash=spec_hash,
+            data_fingerprint=data_fp,
+        )
+    elif req.method == "regime_stress":
+        if dates is not None and len(dates) == len(strat_rets):
+            bench_for_reg = bench_rets if bench_rets is not None else strat_rets
+            reg_labels, _ = _classify_regimes_for_dates(conn, dates, bench_for_reg)
+        else:
+            cls = rs.classify_causal_vol_regimes(
+                regime_basis="asset_rv_percentile",
+                returns=bench_rets if bench_rets is not None else strat_rets,
+                rolling_window=max(20, min(rs.DEFAULT_ROLLING_WINDOW, len(strat_rets))),
+                min_obs=min(rs.DEFAULT_MIN_OBS, max(20, len(strat_rets) // 4)),
+            )
+            reg_labels = cls.regimes if cls.valid else tuple("normal_vol" for _ in strat_rets)
+        report = mc.run_vol_stress_mc(
+            strat_rets,
+            reg_labels,
+            benchmark_returns=bench_rets,
+            dates=dates,
+            scenario=req.scenario,
+            mean_block_length=req.mean_block_length or mc.DEFAULT_BLOCK_FALLBACK,
+            n_paths=req.n_paths,
+            horizon_sessions=req.horizon_sessions,
+            ruin_threshold_pct=req.ruin_threshold_pct,
+            split=eff_split,
+            dev_cutoff_date=verify_core.FINAL_OOS_START,
+            spec_hash=spec_hash,
+            data_fingerprint=data_fp,
+        )
+    else:
+        report = mc.run_garch_fhs_stress_mc(
+            strat_rets,
+            benchmark_returns=bench_rets,
+            dates=dates,
+            innovations=req.innovations,
+            student_t_df=req.student_t_df,
+            vol_scale=req.vol_scale,
+            n_paths=req.n_paths,
+            horizon_sessions=req.horizon_sessions,
+            ruin_threshold_pct=req.ruin_threshold_pct,
+            split=eff_split,
+            dev_cutoff_date=verify_core.FINAL_OOS_START,
+            spec_hash=spec_hash,
+            data_fingerprint=data_fp,
+        )
+
+    if not report.valid:
+        raise HTTPException(
+            status_code=422,
+            detail=f"蒙特卡洛模拟计算未通过（reason={report.missing_reason}）",
+        )
+    else:
+        pass
+
+    api_engine: SimEngineApi = _DOMAIN_TO_API_ENGINE.get(report.engine, req.method)
+    report_dict = report.to_dict()
+    config_payload = {
+        "engine": api_engine,
+        "scenario": req.scenario if req.method == "regime_stress" else None,
+        "innovations": req.innovations if req.method == "garch_fhs" else None,
+        "student_t_df": req.student_t_df if req.method == "garch_fhs" else None,
+        "vol_scale": req.vol_scale if req.method == "garch_fhs" else None,
+        "mean_block_length": req.mean_block_length,
+        "base_friction_bps": req.base_friction_bps if req.method == "timing_jitter" else None,
+        "n_paths": report.n_paths,
+        "horizon_sessions": report.horizon_sessions,
+        "ruin_threshold_pct": req.ruin_threshold_pct,
+        "split": eff_split,
+        "as_of": validated_as_of,
+    }
+    config_hash = hashlib.sha256(verify_core.canonical_json(config_payload).encode()).hexdigest()
+    now_iso = now.astimezone(UTC).isoformat(timespec="seconds")
+    clean_actor_id = req.actor_id.strip() if req.actor_id and req.actor_id.strip() else None
+
+    if not req.save:
+        return SimulationRunItem(
+            id=None,
+            created_at=now_iso,
+            mc_version=report.mc_version,
+            engine=api_engine,
+            scenario_id=report.scenario_id,
+            strategy_id=strategy_id,
+            event_id=event_id,
+            spec_hash=report.spec_hash,
+            data_fingerprint=report.data_fingerprint,
+            config_hash=config_hash,
+            mc_seed=report.mc_seed,
+            split=eff_split,
+            n_paths=report.n_paths,
+            horizon_sessions=report.horizon_sessions,
+            actor=req.actor,
+            actor_id=clean_actor_id,
+            saved=False,
+            idempotent_replay=False,
+            report=report_dict,
+        )
+    else:
+        pass
+
+    if conn.in_transaction:
+        conn.commit()
+    else:
+        pass
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        ts = store.resolve_locked_trial_timestamp(conn, now, clock_overridden=clock_overridden)
+        saved_row, replayed = store.save_simulation_run(
+            conn,
+            created_at=ts,
+            mc_version=report.mc_version,
+            engine=api_engine,
+            scenario_id=report.scenario_id,
+            strategy_id=strategy_id,
+            event_id=event_id,
+            spec_hash=report.spec_hash,
+            data_fingerprint=report.data_fingerprint,
+            config_hash=config_hash,
+            mc_seed=report.mc_seed,
+            split=eff_split,
+            n_paths=report.n_paths,
+            horizon_sessions=report.horizon_sessions,
+            actor=req.actor,
+            actor_id=clean_actor_id,
+            report_json=json.dumps(report_dict, ensure_ascii=False, allow_nan=False),
+            force_new=req.force_new,
+        )
+        if not replayed:
+            store.bump_generation(conn)
+        else:
+            pass
+        conn.commit()
+    except HTTPException:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
+
+    return _simulation_row_to_item(saved_row, saved=True, idempotent_replay=replayed)
+
+
+def _compare_metric(
+    rep_a: Mapping[str, Any],
+    rep_b: Mapping[str, Any],
+    key: str,
+    sub_key: str | None = None,
+) -> float | None:
+    va = rep_a.get(key)
+    vb = rep_b.get(key)
+    if sub_key is not None:
+        va = va.get(sub_key) if isinstance(va, Mapping) else None
+        vb = vb.get(sub_key) if isinstance(vb, Mapping) else None
+    else:
+        pass
+    fa = _finite(va)
+    fb = _finite(vb)
+    if fa is None or fb is None:
+        return None
+    else:
+        return _finite(fb - fa)
+
+
+# ---------------------------------------------------------------------------
+# FastAPI Routes
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/ledger/verify", operation_id="verifyLedger")
+def verify_ledger_endpoint(conn: ReadConn) -> LedgerVerifyResponse:
+    """Read-only mirror of `tb ledger verify` (4-trigger hash chains + dividend sanity)."""
+    return build_ledger_verify(conn)
+
+
+@router.get("/api/math/cross-asset-profile", operation_id="getCrossAssetProfile")
+def get_cross_asset_profile_endpoint(
+    conn: ReadConn,
+    window: Annotated[int, Query(ge=20, le=2520)] = 252,
+    as_of: Annotated[str | None, Query()] = None,
+    symbols: Annotated[str | None, Query()] = None,
+) -> CrossAssetProfileResponse:
+    """Read-only cross-asset PCA, Ledoit-Wolf correlation & causal EWMA/GARCH vol panel."""
+    sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()] if symbols else None
+    try:
+        return build_cross_asset_profile(conn, window=window, as_of=as_of, symbols=sym_list)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/api/math/metrics", operation_id="computeMathMetrics")
+def compute_math_metrics_endpoint(
+    body: MathMetricsRequest,
+    conn: ReadConn,
+) -> dict[str, Any]:
+    """Stateless read-only MinTRL, Time-Under-Water, VaR/ES & Volatility Drag calculator."""
+    try:
+        validated_as_of = _validate_iso_day(body.as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    as_of_eff = validated_as_of
+    ret_basis: str = "raw_input"
+    if body.returns is not None:
+        rets = list(body.returns)
+    elif body.strategy_id is not None:
+        _, _, _, dates, s_rets, _, _, _, _, _, _, _ = _extract_strategy_series(
+            conn,
+            body.strategy_id,
+            requested_split="dev_only",
+            allow_auto_downgrade=True,
+            as_of=validated_as_of,
+        )
+        rets = s_rets
+        as_of_eff = dates[-1] if dates else validated_as_of
+        ret_basis = "strategy_dev_net"
+    elif body.symbol is not None and body.symbol.strip():
+        dates, s_rets, basis = _load_symbol_returns(conn, body.symbol, as_of=validated_as_of)
+        if not s_rets:
+            raise HTTPException(status_code=404, detail=f"未找到 {body.symbol.upper()} 有效日线")
+        else:
+            pass
+        rets = s_rets
+        as_of_eff = dates[-1]
+        ret_basis = basis
+    else:
+        raise HTTPException(status_code=422, detail="必须提供 returns、symbol 或 strategy_id 之一")
+
+    if body.window is not None and len(rets) > body.window:
+        rets = rets[-body.window :]
+    else:
+        pass
+
+    min_trl = qm.compute_min_trl(
+        rets,
+        sr_benchmark_ann=body.sr_benchmark_ann,
+        alpha=body.alpha,
+        use_hac=body.use_hac,
+    )
+    tuw = qm.compute_time_under_water(rets, top_n=body.top_n)
+    var_es = qm.compute_var_es(rets, levels=tuple(body.levels))
+    drag = qm.compute_volatility_drag(rets)
+    return {
+        "schema_version": "tb.math.metrics/1",
+        "as_of": as_of_eff,
+        "return_basis": ret_basis,
+        "n_obs": len(rets),
+        "min_trl": min_trl.to_dict(),
+        "time_under_water": tuw.to_dict(),
+        "var_es": var_es.to_dict(),
+        "vol_drag": drag.to_dict(),
+    }
+
+
+@router.post("/api/math/factors", operation_id="computeMathFactors")
+def compute_math_factors_endpoint(
+    body: MathFactorsRequest,
+    conn: ReadConn,
+) -> dict[str, Any]:
+    """Stateless read-only Newey-West HAC multi-factor OLS attribution."""
+    try:
+        validated_as_of = _validate_iso_day(body.as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    as_of_eff = validated_as_of
+    ret_basis = "raw_input"
+    if body.strategy_returns is not None and body.factor_returns is not None:
+        strat_arr = list(body.strategy_returns)
+        fac_map = {k: list(v) for k, v in body.factor_returns.items()}
+    else:
+        if body.strategy_id is not None:
+            _, _, _, dates, s_rets, _, _, _, _, _, _, _ = _extract_strategy_series(
+                conn,
+                body.strategy_id,
+                requested_split="dev_only",
+                allow_auto_downgrade=True,
+                as_of=validated_as_of,
+            )
+            strat_by_d = dict(zip(dates, s_rets, strict=True))
+            ret_basis = "strategy_dev_net"
+        elif body.symbol is not None and body.symbol.strip():
+            dates, s_rets, basis = _load_symbol_returns(conn, body.symbol, as_of=validated_as_of)
+            if not s_rets:
+                raise HTTPException(
+                    status_code=404, detail=f"未找到 {body.symbol.upper()} 有效日线"
+                )
+            else:
+                pass
+            strat_by_d = dict(zip(dates, s_rets, strict=True))
+            ret_basis = basis
+        else:
+            raise HTTPException(
+                status_code=422,
+                detail="必须提供 strategy_returns+factor_returns，或 symbol/strategy_id",
+            )
+
+        fac_syms = (
+            [s.strip().upper() for s in body.factor_symbols if s.strip()]
+            if body.factor_symbols
+            else [s for s in DEFAULT_FACTOR_SYMBOLS if store.has_bars(conn, s)]
+        )
+        if not fac_syms:
+            raise HTTPException(status_code=422, detail="缺少可用因子标的日线")
+        else:
+            pass
+        fac_by_sym: dict[str, dict[str, float]] = {}
+        common = set(strat_by_d.keys())
+        for fsym in fac_syms:
+            fd, fr, _ = _load_symbol_returns(conn, fsym, as_of=validated_as_of)
+            if fd:
+                fmap = dict(zip(fd, fr, strict=True))
+                fac_by_sym[fsym] = fmap
+                common.intersection_update(fmap.keys())
+            else:
+                pass
+        ordered = sorted(common)
+        if body.window is not None and len(ordered) > body.window:
+            ordered = ordered[-body.window :]
+        else:
+            pass
+        if not ordered:
+            raise HTTPException(status_code=422, detail="标的与因子无重叠交易日")
+        else:
+            pass
+        as_of_eff = ordered[-1]
+        strat_arr = [strat_by_d[d] for d in ordered]
+        fac_map = {fsym: [fmap[d] for d in ordered] for fsym, fmap in fac_by_sym.items()}
+
+    ols = qm.compute_factor_ols(strat_arr, fac_map)
+    return {
+        "schema_version": "tb.math.factors/1",
+        "as_of": as_of_eff,
+        "return_basis": ret_basis,
+        "factor_ols": ols.to_dict(),
+    }
+
+
+@router.post("/api/math/vol", operation_id="computeMathVol")
+def compute_math_vol_endpoint(
+    body: MathVolRequest,
+    conn: ReadConn,
+) -> dict[str, Any]:
+    """Stateless read-only causal EWMA, GARCH(1,1) MLE / causal filter, and vol-drag."""
+    try:
+        validated_as_of = _validate_iso_day(body.as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    as_of_eff = validated_as_of
+    ret_basis = "raw_input"
+    dates: list[str] | None = None
+    if body.returns is not None:
+        rets = list(body.returns)
+    elif body.symbol is not None and body.symbol.strip():
+        d_list, s_rets, basis = _load_symbol_returns(conn, body.symbol, as_of=validated_as_of)
+        if not s_rets:
+            raise HTTPException(status_code=404, detail=f"未找到 {body.symbol.upper()} 有效日线")
+        else:
+            pass
+        dates = d_list
+        rets = s_rets
+        as_of_eff = d_list[-1]
+        ret_basis = basis
+    else:
+        raise HTTPException(status_code=422, detail="必须提供 returns 或 symbol")
+
+    if body.window is not None and len(rets) > body.window:
+        rets = rets[-body.window :]
+        if dates is not None:
+            dates = dates[-body.window :]
+        else:
+            pass
+    else:
+        pass
+
+    ewma_seq = qm.compute_causal_ewma_vol(rets, lam=body.lam, seed_window=body.seed_window)
+    garch_fit = qm.fit_garch11_mle(rets, dist=body.dist) if body.fit_mle else None
+    garch_causal = (
+        qm.compute_causal_garch11_vol(
+            rets,
+            min_fit_window=min(252, max(63, len(rets) // 2)),
+            refit_every=42,
+            dist=body.dist,
+        )
+        if body.causal_garch
+        else None
+    )
+    drag = qm.compute_volatility_drag(rets)
+    rv21 = _rolling_realized_21d(rets)
+
+    latest_ewma = next((v for v in reversed(ewma_seq) if v is not None), None)
+    latest_garch_causal = (
+        next((v for v in reversed(garch_causal) if v is not None), None)
+        if garch_causal is not None
+        else None
+    )
+    n_tail = min(body.tail_points, len(rets))
+    start_i = len(rets) - n_tail
+    recent_points = [
+        {
+            "index": i,
+            "date": dates[i] if dates is not None else None,
+            "ewma_vol_pct": _finite(ewma_seq[i] * 100.0) if ewma_seq[i] is not None else None,
+            "garch_causal_vol_pct": (
+                _finite(garch_causal[i] * 100.0)
+                if garch_causal is not None and garch_causal[i] is not None
+                else None
+            ),
+            "realized_21d_pct": rv21[i],
+        }
+        for i in range(start_i, len(rets))
+    ]
+    garch_fit_dict: dict[str, Any] | None = None
+    if garch_fit is not None:
+        gf_raw = garch_fit.to_dict()
+        # Cap long arrays to `tail_points` so HTTP payloads stay compact and crisp.
+        gf_raw["conditional_vol_ann_pct"] = gf_raw["conditional_vol_ann_pct"][-n_tail:]
+        gf_raw["standardized_residuals"] = gf_raw["standardized_residuals"][-n_tail:]
+        garch_fit_dict = gf_raw
+    else:
+        pass
+
+    return {
+        "schema_version": "tb.math.vol/1",
+        "as_of": as_of_eff,
+        "return_basis": ret_basis,
+        "n_obs": len(rets),
+        "ewma_vol_ann_pct": _finite(latest_ewma * 100.0) if latest_ewma is not None else None,
+        "garch_vol_ann_pct": (
+            _finite(latest_garch_causal * 100.0)
+            if latest_garch_causal is not None
+            else (garch_fit.next_day_vol_ann_pct if garch_fit is not None else None)
+        ),
+        "vol_drag": drag.to_dict(),
+        "garch_fit": garch_fit_dict,
+        "recent_points": recent_points,
+    }
+
+
+def _validate_inline_returns_2d(
+    returns_2d: list[list[float]],
+    symbols: list[str] | None,
+) -> list[str]:
+    if not returns_2d:
+        raise HTTPException(status_code=422, detail="returns_2d 不能为空矩阵")
+    else:
+        pass
+    n_cols = len(returns_2d[0])
+    if n_cols < 2:
+        raise HTTPException(status_code=422, detail="returns_2d 至少需要 2 列资产收益序列")
+    else:
+        pass
+    if any(len(row) != n_cols for row in returns_2d):
+        raise HTTPException(status_code=422, detail="returns_2d 每一行的列数必须一致")
+    else:
+        pass
+    syms = list(symbols) if symbols else [f"A{i + 1}" for i in range(n_cols)]
+    if len(syms) != n_cols:
+        raise HTTPException(
+            status_code=422,
+            detail=f"symbols 长度（{len(syms)}）必须与 returns_2d 列数（{n_cols}）一致",
+        )
+    else:
+        return syms
+
+
+@router.post("/api/math/cov", operation_id="computeMathCov")
+def compute_math_cov_endpoint(
+    body: MathCovRequest,
+    conn: ReadConn,
+) -> dict[str, Any]:
+    """Stateless read-only Ledoit-Wolf shrinkage covariance & correlation matrix."""
+    try:
+        validated_as_of = _validate_iso_day(body.as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    as_of_eff = validated_as_of
+    ret_basis = "raw_input"
+    if body.returns_2d is not None:
+        syms = _validate_inline_returns_2d(body.returns_2d, body.symbols)
+        lw = qm.compute_ledoit_wolf_cov(body.returns_2d, syms, target=body.target)
+    else:
+        syms_in = body.symbols if body.symbols else list(DEFAULT_CROSS_ASSET_PANEL)
+        dates, kept_syms, mat, basis = _align_symbol_return_panel(
+            conn, syms_in, as_of=validated_as_of, window=body.window
+        )
+        if len(kept_syms) < 2 or mat.shape[0] < 20:
+            raise HTTPException(status_code=422, detail="有效标的或重叠交易日不足，无法估计协方差")
+        else:
+            pass
+        as_of_eff = dates[-1]
+        ret_basis = basis
+        lw = qm.compute_ledoit_wolf_cov(mat, kept_syms, target=body.target)
+
+    return {
+        "schema_version": "tb.math.cov/1",
+        "as_of": as_of_eff,
+        "return_basis": ret_basis,
+        "ledoit_wolf": lw.to_dict(),
+    }
+
+
+@router.post("/api/math/pca", operation_id="computeMathPca")
+def compute_math_pca_endpoint(
+    body: MathPcaRequest,
+    conn: ReadConn,
+) -> dict[str, Any]:
+    """Stateless read-only PCA / Effective Independent Bets / Absorption Ratio calculator."""
+    try:
+        validated_as_of = _validate_iso_day(body.as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    as_of_eff = validated_as_of
+    ret_basis = "raw_input"
+    if body.returns_2d is not None:
+        syms = _validate_inline_returns_2d(body.returns_2d, body.symbols)
+        pca_res = qm.compute_pca_profile(
+            body.returns_2d,
+            syms,
+            use_ledoit_wolf=body.use_ledoit_wolf,
+            lw_target=body.target,
+            portfolio_weights=body.portfolio_weights,
+        )
+    else:
+        syms_in = body.symbols if body.symbols else list(DEFAULT_CROSS_ASSET_PANEL)
+        dates, kept_syms, mat, basis = _align_symbol_return_panel(
+            conn, syms_in, as_of=validated_as_of, window=body.window
+        )
+        if len(kept_syms) < 2 or mat.shape[0] < 20:
+            raise HTTPException(status_code=422, detail="有效标的或重叠交易日不足，无法计算 PCA")
+        else:
+            pass
+        as_of_eff = dates[-1]
+        ret_basis = basis
+        pca_res = qm.compute_pca_profile(
+            mat,
+            kept_syms,
+            use_ledoit_wolf=body.use_ledoit_wolf,
+            lw_target=body.target,
+            portfolio_weights=body.portfolio_weights,
+        )
+
+    return {
+        "schema_version": "tb.math.pca/1",
+        "as_of": as_of_eff,
+        "return_basis": ret_basis,
+        "pca": _format_pca_dict(pca_res),
+    }
+
+
+@router.post("/api/math/stationarity", operation_id="computeMathStationarity")
+def compute_math_stationarity_endpoint(
+    body: MathStationarityRequest,
+    conn: ReadConn,
+) -> dict[str, Any]:
+    """Stateless read-only ADF unit-root, OU/AR(1) half-life, ACF & Ljung-Box diagnostics."""
+    try:
+        validated_as_of = _validate_iso_day(body.as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    as_of_eff = validated_as_of
+    if body.series is not None:
+        vals = list(body.series)
+    elif body.series_key is not None and body.series_key.strip():
+        pts = [
+            (d, v)
+            for d, v in store.get_series(conn, body.series_key.strip())
+            if validated_as_of is None or d <= validated_as_of
+        ]
+        if not pts:
+            raise HTTPException(
+                status_code=404, detail=f"未找到序列 {body.series_key.strip()} 的观测值"
+            )
+        else:
+            pass
+        as_of_eff = pts[-1][0]
+        vals = [float(v) for _, v in pts]
+    elif body.symbol is not None and body.symbol.strip():
+        sym = body.symbol.strip().upper()
+        if body.use_returns:
+            dates, rets, _ = _load_symbol_returns(conn, sym, as_of=validated_as_of)
+            if not rets:
+                raise HTTPException(status_code=404, detail=f"未找到 {sym} 有效日线")
+            else:
+                pass
+            as_of_eff = dates[-1]
+            vals = rets
+        else:
+            bars = [
+                b
+                for b in store.get_bars(conn, sym)
+                if validated_as_of is None or b.date <= validated_as_of
+            ]
+            if not bars:
+                raise HTTPException(status_code=404, detail=f"未找到 {sym} 有效日线")
+            else:
+                pass
+            as_of_eff = bars[-1].date
+            vals = [float(b.close) for b in bars]
+    else:
+        raise HTTPException(status_code=422, detail="必须提供 series、symbol 或 series_key 之一")
+
+    if body.window is not None and len(vals) > body.window:
+        vals = vals[-body.window :]
+    else:
+        pass
+
+    prof = qm.compute_stationarity_profile(
+        vals,
+        max_acf_lag=body.max_acf_lag,
+        adf_regression=body.adf_regression,
+        adf_autolag=body.adf_autolag,
+        adf_max_lag=body.adf_max_lag,
+    )
+    return {
+        "schema_version": "tb.math.stationarity/1",
+        "as_of": as_of_eff,
+        "n_obs": len(vals),
+        "stationarity": prof.to_dict(),
+    }
+
+
+def compute_regime_matrix_response(
+    conn: sqlite3.Connection,
+    *,
+    strategy_id: int | None = None,
+    event_id: int | None = None,
+    dates: Sequence[str] | None = None,
+    strategy_returns: Sequence[float] | None = None,
+    benchmark_returns: Sequence[float] | None = None,
+    regime_labels: Sequence[rs.VolRegime] | None = None,
+    exposures: Sequence[float] | None = None,
+    turnovers: Sequence[float] | None = None,
+    basis: rs.RegimeBasis = "vix_hybrid",
+    requested_split: SimSplitMode = "dev_only",
+    allow_auto_downgrade: bool = False,
+    include_cross_asset: bool = False,
+    cross_asset_symbols: Sequence[str] | None = None,
+    as_of: str | None = None,
+    min_regime_covered_sessions: int = 63,
+) -> RegimeMatrixResponse:
+    """Shared volatility-regime + cross-asset stability evaluator for HTTP GET/POST & CLI."""
+    validated_as_of = _validate_iso_day(as_of)
+    eff_split: SimSplitMode = requested_split
+    eff_basis: str = basis
+    cross_asset_payload: dict[str, Any] | None = None
+
+    if strategy_id is not None:
+        (
+            _,
+            spec,
+            eff_split,
+            s_dates,
+            s_rets,
+            b_rets,
+            s_exp,
+            s_turn,
+            _,
+            _,
+            _,
+            _,
+        ) = _extract_strategy_series(
+            conn,
+            strategy_id,
+            requested_split=requested_split,
+            allow_auto_downgrade=allow_auto_downgrade,
+            as_of=validated_as_of,
+        )
+        reg_labels, eff_basis = _classify_regimes_for_dates(conn, s_dates, b_rets, basis=basis)
+        stab = rs.evaluate_vol_regime_stability(
+            dates=s_dates,
+            strategy_returns=s_rets,
+            benchmark_returns=b_rets,
+            regime_labels=reg_labels,
+            exposures=s_exp,
+            turnovers=s_turn,
+            split=eff_split,
+            dev_end_date=verify_core.FINAL_OOS_START,
+            min_regime_covered_sessions=min_regime_covered_sessions,
+        )
+        if include_cross_asset:
+            cross_asset_payload = _build_cross_asset_stability_payload(
+                conn,
+                spec,
+                split=eff_split,
+                basis=basis,
+                as_of=validated_as_of,
+                candidate_symbols=cross_asset_symbols,
+                min_regime_covered_sessions=min_regime_covered_sessions,
+            )
+        else:
+            pass
+        eff_as_of = s_dates[-1] if s_dates else validated_as_of
+    elif event_id is not None:
+        (
+            _,
+            _,
+            _,
+            eff_split,
+            e_dates,
+            e_rets,
+            eb_rets,
+            e_exp,
+            _,
+        ) = _extract_event_series(
+            conn,
+            event_id,
+            requested_split=requested_split,
+            allow_auto_downgrade=allow_auto_downgrade,
+            as_of=validated_as_of,
+        )
+        reg_labels, eff_basis = _classify_regimes_for_dates(conn, e_dates, eb_rets, basis=basis)
+        stab = rs.evaluate_vol_regime_stability(
+            dates=e_dates,
+            strategy_returns=e_rets,
+            benchmark_returns=eb_rets,
+            regime_labels=reg_labels,
+            exposures=e_exp,
+            split=eff_split,
+            dev_end_date=verify_core.FINAL_OOS_START,
+            min_regime_covered_sessions=min_regime_covered_sessions,
+        )
+        eff_as_of = e_dates[-1] if e_dates else validated_as_of
+    elif dates is not None and strategy_returns is not None and benchmark_returns is not None:
+        if regime_labels is not None:
+            reg_labels_use = tuple(regime_labels)
+        else:
+            reg_labels_use, eff_basis = _classify_regimes_for_dates(
+                conn, dates, benchmark_returns, basis=basis
+            )
+        stab = rs.evaluate_vol_regime_stability(
+            dates=dates,
+            strategy_returns=strategy_returns,
+            benchmark_returns=benchmark_returns,
+            regime_labels=reg_labels_use,
+            exposures=exposures,
+            turnovers=turnovers,
+            split=eff_split,
+            dev_end_date=verify_core.FINAL_OOS_START,
+            min_regime_covered_sessions=min_regime_covered_sessions,
+        )
+        eff_as_of = dates[-1] if dates else validated_as_of
+    else:
+        raise HTTPException(
+            status_code=422,
+            detail="必须提供 strategy_id、event_id 或 dates+strategy_returns+benchmark_returns",
+        )
+
+    return RegimeMatrixResponse(
+        split=eff_split,
+        basis=eff_basis,
+        as_of=eff_as_of,
+        stability=_format_stability_dict(stab) if stab.valid else None,
+        cross_asset=cross_asset_payload,
+    )
+
+
+@router.get("/api/math/regime-matrix", operation_id="getMathRegimeMatrix")
+def get_math_regime_matrix_endpoint(
+    conn: ReadConn,
+    strategy_id: Annotated[int | None, Query()] = None,
+    event_id: Annotated[int | None, Query()] = None,
+    basis: Annotated[rs.RegimeBasis, Query()] = "vix_hybrid",
+    include_cross_asset: Annotated[bool, Query()] = True,
+    as_of: Annotated[str | None, Query()] = None,
+) -> RegimeMatrixResponse:
+    """Read-only GET convenience endpoint powering `VolRegimeHeatmapCard.tsx`."""
+    if strategy_id is None and event_id is None:
+        raise HTTPException(status_code=422, detail="必须提供 strategy_id 或 event_id 之一")
+    else:
+        pass
+    try:
+        # For promoted strategies / published events, GET displays unsealed history; for all
+        # non-promoted specs, `allow_auto_downgrade=True` enforces physical Dev truncation.
+        return compute_regime_matrix_response(
+            conn,
+            strategy_id=strategy_id,
+            event_id=event_id,
+            basis=basis,
+            requested_split="full_unsealed",
+            allow_auto_downgrade=True,
+            include_cross_asset=include_cross_asset,
+            as_of=as_of,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/api/math/regime-matrix", operation_id="computeMathRegimeMatrix")
+def compute_math_regime_matrix_endpoint(
+    body: MathRegimeMatrixRequest,
+    conn: ReadConn,
+) -> RegimeMatrixResponse:
+    """Stateless read-only volatility-regime & cross-asset stability matrix calculator."""
+    try:
+        return compute_regime_matrix_response(
+            conn,
+            strategy_id=body.strategy_id,
+            event_id=body.event_id,
+            dates=body.dates,
+            strategy_returns=body.strategy_returns,
+            benchmark_returns=body.benchmark_returns,
+            regime_labels=body.regime_labels,
+            exposures=body.exposures,
+            turnovers=body.turnovers,
+            basis=body.basis,
+            requested_split=body.split,
+            allow_auto_downgrade=False,
+            include_cross_asset=body.include_cross_asset,
+            cross_asset_symbols=body.cross_asset_symbols,
+            as_of=body.as_of,
+            min_regime_covered_sessions=body.min_regime_covered_sessions,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/simulations",
+    operation_id="runSimulation",
+    dependencies=[Depends(require_write_token)],
+)
+def run_simulation_endpoint(
+    body: SimulationRunRequest,
+    conn: Conn,
+    now: Now,
+    request: Request,
+) -> SimulationRunItem:
+    """Execute deterministic non-Gaussian Monte Carlo simulation (optional persistent save)."""
+    clock_overridden = get_now in request.app.dependency_overrides
+    try:
+        return execute_simulation(conn, body, now, clock_overridden=clock_overridden)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/api/simulations", operation_id="listSimulations")
+def list_simulations_endpoint(
+    conn: ReadConn,
+    strategy_id: Annotated[int | None, Query()] = None,
+    event_id: Annotated[int | None, Query()] = None,
+    spec_hash: Annotated[str | None, Query()] = None,
+    engine: Annotated[SimEngineApi | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 20,
+) -> SimulationsListResponse:
+    """List persisted Monte Carlo simulation snapshots (newest first)."""
+    rows = store.list_simulation_runs(
+        conn,
+        strategy_id=strategy_id,
+        event_id=event_id,
+        spec_hash=spec_hash,
+        engine=engine,
+        limit=limit,
+    )
+    return SimulationsListResponse(items=[_simulation_row_to_item(r) for r in rows])
+
+
+@router.get("/api/simulations/compare", operation_id="compareSimulations")
+def compare_simulations_endpoint(
+    conn: ReadConn,
+    a: Annotated[int, Query(ge=1)],
+    b: Annotated[int, Query(ge=1)],
+) -> SimulationCompareResponse:
+    """Compare two persisted simulation runs (`deltas_b_minus_a` across key risk quantiles)."""
+    row_a = store.get_simulation_run(conn, a)
+    if row_a is None:
+        raise HTTPException(status_code=404, detail=f"模拟快照 #{a} 不存在")
+    else:
+        pass
+    row_b = store.get_simulation_run(conn, b)
+    if row_b is None:
+        raise HTTPException(status_code=404, detail=f"模拟快照 #{b} 不存在")
+    else:
+        pass
+    item_a = _simulation_row_to_item(row_a)
+    item_b = _simulation_row_to_item(row_b)
+    ra = item_a.report
+    rb = item_b.report
+    deltas = {
+        "cagr_p50_pp": _compare_metric(ra, rb, "cagr_pct", "p50"),
+        "active_cagr_p50_pp": _compare_metric(ra, rb, "active_cagr_pp", "p50"),
+        "max_drawdown_p50_pp": _compare_metric(ra, rb, "max_drawdown_pct", "p50"),
+        "max_drawdown_p95_pp": _compare_metric(ra, rb, "max_drawdown_pct", "p95"),
+        "es_95_max_drawdown_pp": _compare_metric(ra, rb, "es_95_max_drawdown_pct"),
+        "tuw_p95_sessions": _compare_metric(ra, rb, "time_under_water_sessions", "p95"),
+        "sharpe_p50": _compare_metric(ra, rb, "sharpe_ann", "p50"),
+        "prob_loss": _compare_metric(ra, rb, "prob_loss"),
+        "prob_underperform_bench_b": _compare_metric(ra, rb, "prob_underperform_bench_b"),
+        "prob_ruin_or_stopout": _compare_metric(ra, rb, "prob_ruin_or_stopout"),
+    }
+    return SimulationCompareResponse(run_a=item_a, run_b=item_b, deltas_b_minus_a=deltas)
+
+
+@router.get("/api/simulations/{run_id}", operation_id="getSimulation")
+def get_simulation_endpoint(run_id: int, conn: ReadConn) -> SimulationRunItem:
+    """Fetch a single persisted Monte Carlo simulation snapshot by ID."""
+    row = store.get_simulation_run(conn, run_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"模拟快照 #{run_id} 不存在")
+    else:
+        return _simulation_row_to_item(row)

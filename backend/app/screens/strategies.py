@@ -30,7 +30,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.cli.envelope import is_stale as is_date_stale
 from app.data import store
-from app.deps import Conn, Now, ReadConn, get_now, require_write_token
+from app.deps import (
+    Conn,
+    Now,
+    ReadConn,
+    enforce_oos_peek_policy,
+    get_now,
+    require_write_token,
+    resolve_request_actor,
+)
 from app.domain import events as ev
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
@@ -42,7 +50,7 @@ from app.screens import events as events_screen
 
 router = APIRouter()
 
-StrategyStatus = Literal["draft", "backtested", "promoted", "unpublished"]
+StrategyStatus = Literal["draft", "backtested", "promoted", "unpublished", "archived"]
 StrategyTrialMode = Literal["explore", "promote_check"]
 StrategyActor = Literal["human", "agent"]
 
@@ -201,6 +209,7 @@ class StrategyTrialCreateRequest(BaseModel):
     mode: StrategyTrialMode = "explore"
     actor: StrategyActor = "human"
     actor_id: str | None = None
+    expected_peeks_used: int | None = None
 
 
 class EnumItemModel(_StrictModel):
@@ -1339,6 +1348,7 @@ def list_strategies_endpoint(
     now: Now,
     key: Annotated[str | None, Query()] = None,
     status: Annotated[StrategyStatus | None, Query()] = None,
+    include_archived: Annotated[bool, Query()] = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> StrategyListResponse:
     chain_valid, chain_errors = store.verify_strategy_trial_chain(conn)
@@ -1347,6 +1357,7 @@ def list_strategies_endpoint(
         conn,
         key=key.strip() if key and key.strip() else None,
         status=status,
+        include_archived=include_archived,
         limit=limit,
     )
     items = [
@@ -1497,6 +1508,18 @@ def run_strategy_trial_endpoint(
     else:
         pass
 
+    explicit_actor = body.actor if "actor" in body.model_fields_set else None
+    eff_actor = resolve_request_actor(request, explicit_actor=explicit_actor, default="human")
+    eff_actor_id = (
+        body.actor_id.strip()
+        if body.actor_id and body.actor_id.strip()
+        else ((request.headers.get("X-TB-Actor-Id") or "").strip() or None)
+    )
+    if body.mode == "promote_check":
+        enforce_oos_peek_policy(eff_actor, action="strategies promote_check")
+    else:
+        pass
+
     if conn.in_transaction:
         conn.commit()
     else:
@@ -1633,6 +1656,28 @@ def run_strategy_trial_endpoint(
         fdr_pass_col: int | None = None
 
         if body.mode == "promote_check":
+            enforce_oos_peek_policy(eff_actor, action="strategies promote_check")
+            lineage_guard = store.compute_strategy_lineage_snapshot(
+                conn,
+                spec_json=spec_json_str,
+                hypothesis_family=hypothesis_family,
+                protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+                spec_hash=spec_hash,
+                is_new_first_for_hash=False,
+                oos_start=verify_core.FINAL_OOS_START,
+                oos_scored_start=None,
+            )
+            peeks_before = int(lineage_guard["lineage_peeks_before"])
+            if body.expected_peeks_used is not None and body.expected_peeks_used != peeks_before:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"OOS 偷看次数并发校验失败：预期 {body.expected_peeks_used}，"
+                        f"当前策略谱系已消耗 {peeks_before} 次"
+                    ),
+                )
+            else:
+                pass
             current_market_as_of = _latest_common_bar_date(conn, validated_spec) or ts[:10]
             elig = store.evaluate_strategy_promote_eligibility(
                 conn,
@@ -1767,8 +1812,8 @@ def run_strategy_trial_endpoint(
             "hypothesis_family": hypothesis_family,
             "objective_enum": validated_spec.objective_enum,
             "mode": body.mode,
-            "actor": body.actor,
-            "actor_id": body.actor_id.strip() if body.actor_id and body.actor_id.strip() else None,
+            "actor": eff_actor,
+            "actor_id": eff_actor_id,
             "strategy_id": int(strategy_row["id"]) if strategy_row is not None else None,
             "data_fingerprint": report.data_fingerprint,
             "data_tier": report.data_tier,
@@ -1875,7 +1920,10 @@ def promote_strategy_endpoint(
     conn: Conn,
     now: Now,
     request: Request,
+    actor: Annotated[StrategyActor | None, Query()] = None,
 ) -> StrategyRecordModel:
+    eff_actor = resolve_request_actor(request, explicit_actor=actor, default="human")
+    enforce_oos_peek_policy(eff_actor, action="strategies promote")
     if conn.in_transaction:
         conn.commit()
     else:
@@ -2090,3 +2138,69 @@ def get_strategy_signal_endpoint(
         now=now,
     )
     return TargetExposureSignalResponse.model_validate(payload)
+
+
+@router.get("/api/strategies/{strategy_id}", operation_id="getStrategy")
+def get_strategy_endpoint(
+    strategy_id: int,
+    conn: ReadConn,
+    now: Now,
+) -> StrategyRecordModel:
+    """Fetch a single strategy version with live FDR, lineage peek count & promote eligibility."""
+    row = store.get_strategy(conn, strategy_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"策略 #{strategy_id} 不存在")
+    else:
+        pass
+    chain_ok, _ = store.verify_strategy_trial_chain(conn)
+    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok)
+    return _strategy_row_to_model(conn, row, fdr_table=fdr_table, chain_ok=chain_ok, now=now)
+
+
+@router.post(
+    "/api/strategies/{strategy_id}/archive",
+    operation_id="archiveStrategy",
+    dependencies=[Depends(require_write_token)],
+)
+def archive_strategy_endpoint(
+    strategy_id: int,
+    conn: Conn,
+    now: Now,
+    request: Request,
+) -> StrategyRecordModel:
+    """Soft-archive a non-promoted strategy without deleting rows (`trg_strategies_no_delete`)."""
+    if conn.in_transaction:
+        conn.commit()
+    else:
+        pass
+    clock_overridden = get_now in request.app.dependency_overrides
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        ts = store.resolve_locked_trial_timestamp(conn, now, clock_overridden=clock_overridden)
+        row = store.get_strategy(conn, strategy_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"策略 #{strategy_id} 不存在")
+        else:
+            pass
+        try:
+            updated = store.archive_strategy(conn, strategy_id=strategy_id, updated_at=ts)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        assert updated is not None
+        store.bump_generation(conn)
+        conn.commit()
+    except HTTPException:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
+    chain_ok, _ = store.verify_strategy_trial_chain(conn)
+    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok)
+    return _strategy_row_to_model(conn, updated, fdr_table=fdr_table, chain_ok=chain_ok, now=now)

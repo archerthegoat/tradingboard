@@ -786,6 +786,201 @@ MIGRATIONS = [
         END;
     END;
     """,
+    # Migration #21: persisted Monte Carlo simulation snapshots (`simulation_runs`) + soft-archive
+    # status `'archived'` on `events` and `strategies` (preserving ALL 4-trigger immutability on
+    # `event_trials` / `strategy_trials` and all 5 immutability/promotion triggers on `strategies`).
+    """
+    CREATE TABLE events_v21 (
+        id INTEGER PRIMARY KEY,
+        key TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (
+            status IN ('draft', 'backtested', 'published', 'unpublished', 'archived')
+        ),
+        definition TEXT NOT NULL,
+        report TEXT,
+        updated_at TEXT NOT NULL,
+        UNIQUE (key, version)
+    );
+    INSERT INTO events_v21 (id, key, version, status, definition, report, updated_at)
+        SELECT id, key, version, status, definition, report, updated_at FROM events;
+    DROP TABLE events;
+    ALTER TABLE events_v21 RENAME TO events;
+
+    CREATE TABLE strategies_v21 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
+        key TEXT NOT NULL CHECK (typeof(key) = 'text' AND length(trim(key)) > 0),
+        version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+        spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
+        status TEXT NOT NULL CHECK (
+            typeof(status) = 'text'
+            AND status IN ('draft', 'backtested', 'promoted', 'unpublished', 'archived')
+        ),
+        definition_json TEXT NOT NULL CHECK (
+            typeof(definition_json) = 'text'
+            AND json_valid(definition_json) = 1
+            AND json_type(definition_json) = 'object'
+        ),
+        latest_report_json TEXT CHECK (
+            latest_report_json IS NULL
+            OR (
+                typeof(latest_report_json) = 'text'
+                AND json_valid(latest_report_json) = 1
+                AND json_type(latest_report_json) = 'object'
+            )
+        ),
+        created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
+        updated_at TEXT NOT NULL CHECK (typeof(updated_at) = 'text'),
+        UNIQUE (key, version)
+    );
+    INSERT INTO strategies_v21 (
+        id, key, version, spec_hash, status, definition_json,
+        latest_report_json, created_at, updated_at
+    )
+        SELECT id, key, version, spec_hash, status, definition_json,
+               latest_report_json, created_at, updated_at
+        FROM strategies;
+    DROP TABLE strategies;
+    ALTER TABLE strategies_v21 RENAME TO strategies;
+    CREATE INDEX IF NOT EXISTS idx_strategies_spec_hash
+        ON strategies (spec_hash);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_strategies_one_promoted_per_key
+        ON strategies (key) WHERE status = 'promoted';
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_immutable_spec
+    BEFORE UPDATE ON strategies
+    WHEN NEW.id IS NOT OLD.id
+      OR NEW.key IS NOT OLD.key
+      OR NEW.version IS NOT OLD.version
+      OR NEW.spec_hash IS NOT OLD.spec_hash
+      OR NEW.definition_json IS NOT OLD.definition_json
+      OR NEW.created_at IS NOT OLD.created_at
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies identity and definition are immutable');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_no_delete
+    BEFORE DELETE ON strategies
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies rows are immutable; unpublish instead of delete');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_no_replace
+    BEFORE INSERT ON strategies
+    WHEN EXISTS (
+        SELECT 1 FROM strategies
+        WHERE id = NEW.id
+           OR (key = NEW.key AND version = NEW.version)
+           OR (NEW.status = 'promoted' AND key = NEW.key AND status = 'promoted')
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies version is immutable: REPLACE is forbidden');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_promote_requires_trial_insert
+    BEFORE INSERT ON strategies
+    WHEN NEW.status = 'promoted' AND NOT EXISTS (
+        SELECT 1 FROM strategy_trials
+        WHERE spec_hash = NEW.spec_hash
+          AND protocol_version = 'strategy-proto-v1.0'
+          AND oos_start = '2022-12-01'
+          AND verdict = 'promotable'
+          AND mode = 'promote_check'
+          AND dev_pass = 1
+          AND fdr_pass = 1
+          AND oos_pass = 1
+          AND data_tier = 'tradeable_etf'
+          AND survivorship_unverified = 0
+          AND evidence_grade = 'dev_significant_oos_consistent'
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies promotion requires a verified promotable trial');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_promote_requires_trial_update
+    BEFORE UPDATE OF status ON strategies
+    WHEN NEW.status = 'promoted'
+    BEGIN
+        SELECT CASE
+            WHEN EXISTS (
+                SELECT 1 FROM strategies
+                WHERE key = NEW.key AND status = 'promoted' AND id != NEW.id
+            )
+                THEN RAISE(ABORT, 'strategies promotion conflict: another version is promoted')
+            WHEN NOT EXISTS (
+                SELECT 1 FROM strategy_trials
+                WHERE spec_hash = NEW.spec_hash
+                  AND protocol_version = 'strategy-proto-v1.0'
+                  AND oos_start = '2022-12-01'
+                  AND verdict = 'promotable'
+                  AND mode = 'promote_check'
+                  AND dev_pass = 1
+                  AND fdr_pass = 1
+                  AND oos_pass = 1
+                  AND data_tier = 'tradeable_etf'
+                  AND survivorship_unverified = 0
+                  AND evidence_grade = 'dev_significant_oos_consistent'
+            )
+                THEN RAISE(ABORT, 'strategies promotion requires a verified promotable trial')
+        END;
+    END;
+
+    CREATE TABLE IF NOT EXISTS simulation_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
+        created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
+        mc_version TEXT NOT NULL CHECK (
+            typeof(mc_version) = 'text' AND length(trim(mc_version)) > 0
+        ),
+        engine TEXT NOT NULL CHECK (
+            typeof(engine) = 'text'
+            AND engine IN (
+                'block_bootstrap',
+                'cbb',
+                'timing_jitter',
+                'regime_stress',
+                'garch_fhs'
+            )
+        ),
+        scenario_id TEXT NOT NULL CHECK (
+            typeof(scenario_id) = 'text' AND length(trim(scenario_id)) > 0
+        ),
+        strategy_id INTEGER REFERENCES strategies(id) CHECK (
+            strategy_id IS NULL OR typeof(strategy_id) = 'integer'
+        ),
+        event_id INTEGER REFERENCES events(id) CHECK (
+            event_id IS NULL OR typeof(event_id) = 'integer'
+        ),
+        spec_hash TEXT NOT NULL CHECK (
+            typeof(spec_hash) = 'text' AND length(trim(spec_hash)) > 0
+        ),
+        data_fingerprint TEXT NOT NULL CHECK (
+            typeof(data_fingerprint) = 'text' AND length(trim(data_fingerprint)) > 0
+        ),
+        config_hash TEXT NOT NULL CHECK (
+            typeof(config_hash) = 'text' AND length(trim(config_hash)) > 0
+        ),
+        mc_seed TEXT NOT NULL CHECK (
+            typeof(mc_seed) = 'text' AND length(trim(mc_seed)) > 0
+        ),
+        split TEXT NOT NULL CHECK (
+            typeof(split) = 'text' AND split IN ('dev_only', 'full_unsealed')
+        ),
+        n_paths INTEGER NOT NULL CHECK (typeof(n_paths) = 'integer' AND n_paths >= 1),
+        horizon_sessions INTEGER NOT NULL CHECK (
+            typeof(horizon_sessions) = 'integer' AND horizon_sessions >= 1
+        ),
+        actor TEXT NOT NULL CHECK (typeof(actor) = 'text' AND actor IN ('human', 'agent')),
+        actor_id TEXT CHECK (actor_id IS NULL OR typeof(actor_id) = 'text'),
+        report_json TEXT NOT NULL CHECK (
+            typeof(report_json) = 'text'
+            AND json_valid(report_json) = 1
+            AND json_type(report_json) = 'object'
+        )
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_simulation_runs_dedup
+        ON simulation_runs (spec_hash, data_fingerprint, config_hash);
+    CREATE INDEX IF NOT EXISTS idx_simulation_runs_strategy
+        ON simulation_runs (strategy_id, created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_simulation_runs_event
+        ON simulation_runs (event_id, created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_simulation_runs_spec_hash
+        ON simulation_runs (spec_hash, created_at DESC, id DESC);
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()

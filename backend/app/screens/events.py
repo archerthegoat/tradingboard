@@ -24,7 +24,15 @@ from app.data import baskets as data_baskets
 from app.data import fred as fred_data
 from app.data import shiller as shiller_data
 from app.data import store
-from app.deps import Conn, Now, ReadConn, get_now, require_write_token
+from app.deps import (
+    Conn,
+    Now,
+    ReadConn,
+    enforce_oos_peek_policy,
+    get_now,
+    require_write_token,
+    resolve_request_actor,
+)
 from app.domain import events as ev
 from app.domain import events_validation as ev_val
 from app.domain import market as market_domain
@@ -71,7 +79,7 @@ def _db_file_path(conn: sqlite3.Connection) -> str:
 
 router = APIRouter()
 
-EventStatus = Literal["draft", "backtested", "published", "unpublished"]
+EventStatus = Literal["draft", "backtested", "published", "unpublished", "archived"]
 
 CHANNEL_MEMBERS: dict[str, tuple[str, ...]] = {
     "trend": ("SPX",),
@@ -247,6 +255,7 @@ class EventTrialCreateRequest(BaseModel):
     mode: Literal["explore", "promote_check"] = "explore"
     actor: Literal["human", "agent"] = "human"
     actor_id: str | None = None
+    expected_peeks_used: int | None = None
 
 
 class LegacyTrialSummaryModel(BaseModel):
@@ -1781,7 +1790,7 @@ def _latest_specs_and_versions(
     latest_specs: dict[str, ev.EventSpec] = {}
     latest_versions: dict[str, int] = {}
     by_kv: dict[tuple[str, int], ev.EventSpec] = {}
-    for row in store.list_events(conn):
+    for row in store.list_events(conn, include_archived=True):
         key = str(row["key"])
         ver = int(row["version"])
         try:
@@ -2242,14 +2251,17 @@ def _build_dev_descriptive_report(
 
 
 @router.get("/api/events", operation_id="listEvents")
-def list_events_endpoint(conn: ReadConn) -> EventsListResponse:
+def list_events_endpoint(
+    conn: ReadConn,
+    include_archived: bool = Query(default=False),
+) -> EventsListResponse:
     latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)
     fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
     spx_as_of = store.get_latest_bar_date(conn, ev.DEFAULT_TARGET_SYMBOL)
     as_of_by_sym: dict[str, str | None] = {ev.DEFAULT_TARGET_SYMBOL: spx_as_of}
     models: list[EventRecordModel] = []
-    for row in store.list_events(conn):
+    for row in store.list_events(conn, include_archived=include_archived):
         raw_def = json.loads(row["definition"])
         raw_target = (
             str(raw_def.get("target_symbol") or ev.DEFAULT_TARGET_SYMBOL).strip().upper()
@@ -2389,6 +2401,18 @@ def run_event_trial_endpoint(
     else:
         pass
 
+    explicit_actor = body.actor if "actor" in body.model_fields_set else None
+    eff_actor = resolve_request_actor(request, explicit_actor=explicit_actor, default="human")
+    eff_actor_id = (
+        body.actor_id.strip()
+        if body.actor_id and body.actor_id.strip()
+        else ((request.headers.get("X-TB-Actor-Id") or "").strip() or None)
+    )
+    if body.mode == "promote_check":
+        enforce_oos_peek_policy(eff_actor, action="events promote_check")
+    else:
+        pass
+
     series_keys, state_keys = catalog_keys()
 
     # Execute spec/ref snapshot, inputs load, Protocol v2 computation, ledger insert, and event
@@ -2483,6 +2507,21 @@ def run_event_trial_endpoint(
             pass
 
         if body.mode == "promote_check":
+            enforce_oos_peek_policy(eff_actor, action="events promote_check")
+            prior_peeks_check = store.get_family_oos_peek_count(conn, fam)
+            if (
+                body.expected_peeks_used is not None
+                and body.expected_peeks_used != prior_peeks_check
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"OOS 偷看次数并发校验失败：预期 {body.expected_peeks_used}，"
+                        f"当前假设族「{fam}」账本已消耗 {prior_peeks_check} 次"
+                    ),
+                )
+            else:
+                pass
             bench_series = inputs.benchmark_for(validated.target_symbol)
             bench_dates_valid = [d for d, p in bench_series if math.isfinite(p) and p > 0.0]
             current_bench_as_of = (
@@ -2575,8 +2614,8 @@ def run_event_trial_endpoint(
             "spec_json": json.dumps(ev.spec_to_dict(validated), ensure_ascii=False),
             "hypothesis_family": fam,
             "mode": body.mode,
-            "actor": body.actor,
-            "actor_id": body.actor_id.strip() if body.actor_id and body.actor_id.strip() else None,
+            "actor": eff_actor,
+            "actor_id": eff_actor_id,
             "event_id": body.event_id,
             "data_fingerprint": v2_report.data_fingerprint,
             "dev_start": v2_report.dev_start,
@@ -3701,8 +3740,16 @@ def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktes
     operation_id="publishEvent",
     dependencies=[Depends(require_write_token)],
 )
-def publish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordModel:
+def publish_event_endpoint(
+    event_id: int,
+    conn: Conn,
+    now: Now,
+    request: Request,
+    actor: Literal["human", "agent"] | None = Query(default=None),
+) -> EventRecordModel:
     """Publish to Overview ONLY if a matching Protocol v2.1 `promotable` ledger row exists."""
+    eff_actor = resolve_request_actor(request, explicit_actor=actor, default="human")
+    enforce_oos_peek_policy(eff_actor, action="events publish")
     pre_row = store.get_event(conn, event_id)
     if pre_row is None:
         raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
@@ -3917,4 +3964,87 @@ def unpublish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecord
     fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
     return _row_to_model(
         updated, conn=conn, latest_specs=latest_specs, fdr_table=fdr_table, chain_ok=chain_ok
+    )
+
+
+@router.get("/api/events/{event_id}", operation_id="getEvent")
+def get_event_endpoint(event_id: int, conn: ReadConn) -> EventRecordModel:
+    """Fetch a single event version with live FDR, OOS snapshot & promote eligibility."""
+    row = store.get_event(conn, event_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
+    else:
+        pass
+    latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
+    chain_ok, _ = store.verify_event_trial_chain(conn)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    raw_def = json.loads(row["definition"])
+    raw_target = (
+        str(raw_def.get("target_symbol") or ev.DEFAULT_TARGET_SYMBOL).strip().upper()
+        if isinstance(raw_def, dict)
+        else ev.DEFAULT_TARGET_SYMBOL
+    )
+    spx_as_of = store.get_latest_bar_date(conn, ev.DEFAULT_TARGET_SYMBOL)
+    cur_as_of = store.get_latest_bar_date(conn, raw_target) or spx_as_of
+    return _row_to_model(
+        row,
+        conn=conn,
+        latest_specs=latest_specs,
+        latest_versions=latest_versions,
+        by_kv=by_kv,
+        fdr_table=fdr_table,
+        chain_ok=chain_ok,
+        current_as_of=cur_as_of,
+    )
+
+
+@router.post(
+    "/api/events/{event_id}/archive",
+    operation_id="archiveEvent",
+    dependencies=[Depends(require_write_token)],
+)
+def archive_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordModel:
+    """Soft-archive a non-published event without deleting rows or touching `event_trials`."""
+    if conn.in_transaction:
+        conn.commit()
+    else:
+        pass
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = store.get_event(conn, event_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
+        else:
+            pass
+        try:
+            updated = store.archive_event(conn, event_id=event_id, updated_at=_now_iso(now))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        assert updated is not None
+        store.bump_generation(conn)
+        conn.commit()
+    except HTTPException:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
+    _invalidate_event_caches(conn)
+    latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
+    chain_ok, _ = store.verify_event_trial_chain(conn)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    return _row_to_model(
+        updated,
+        conn=conn,
+        latest_specs=latest_specs,
+        latest_versions=latest_versions,
+        by_kv=by_kv,
+        fdr_table=fdr_table,
+        chain_ok=chain_ok,
     )

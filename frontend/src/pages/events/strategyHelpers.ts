@@ -32,6 +32,11 @@ export const STRATEGY_STATUS_META: Record<StrategyStatus, { label: string; dot: 
     dot: 'bg-amber-500',
     chip: 'border-amber-200 bg-amber-50 text-amber-900',
   },
+  archived: {
+    label: '已归档',
+    dot: 'bg-neutral-300',
+    chip: 'border-neutral-200 bg-neutral-50 text-neutral-500',
+  },
 }
 
 export const STRATEGY_OBJECTIVE_META: Record<
