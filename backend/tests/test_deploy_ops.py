@@ -51,6 +51,9 @@ def test_systemd_templates_render_cleanly_with_loopback_and_managed_python(tmp_p
     assert "User=tbuser" in server_unit
     assert "Environment=UV_PYTHON_PREFERENCE=managed" in server_unit
     assert "Environment=LONGBRIDGE_REGION=global" in server_unit
+    assert "Environment=OPENBLAS_NUM_THREADS=1" in server_unit
+    assert "Environment=OMP_NUM_THREADS=1" in server_unit
+    assert "Environment=MKL_NUM_THREADS=1" in server_unit
     assert f"EnvironmentFile=-{REPO_ROOT}/.env" in server_unit
     assert "--host 127.0.0.1 --port 4200" in server_unit
     assert "--timeout-keep-alive 75" in server_unit
