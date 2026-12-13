@@ -15,7 +15,7 @@ import type {
   TargetExposureSignalResponse,
 } from '@/api/queries'
 import App from '@/App'
-import { summarizeSignalNode } from './strategyHelpers'
+import { groupStrategiesByKey, summarizeSignalNode } from './strategyHelpers'
 
 vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
 
@@ -575,9 +575,9 @@ function renderApp(initialPath: string) {
   )
 }
 
-test('keeps 4 top-level read-only workbenches, lazy-loads strategies only on /quant?tab=strategies, and renders spec card, scorecard, waterfall & 6-window crisis anatomy', async () => {
+test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab counts, lazy-loads heavy strategy detail endpoints, and renders collapsible spec bar, scorecard, waterfall & 6-window crisis anatomy', async () => {
   const user = userEvent.setup()
-  const strategyRequests: string[] = []
+  const heavyStrategyRequests: string[] = []
   const listRes: StrategyListResponse = {
     engine_version: 'strategy-v1.0',
     protocol_version: 'strategy-proto-v1.0',
@@ -617,8 +617,12 @@ test('keeps 4 top-level read-only workbenches, lazy-loads strategies only on /qu
     'fetch',
     vi.fn(async (request: Request) => {
       const url = new URL(request.url)
-      if (url.pathname.startsWith('/api/strategies')) {
-        strategyRequests.push(url.pathname)
+      if (
+        url.pathname.startsWith('/api/math/regime-matrix') ||
+        url.pathname.startsWith('/api/simulations') ||
+        url.pathname.endsWith('/signal')
+      ) {
+        heavyStrategyRequests.push(url.pathname)
       }
       if (url.pathname === '/api/events') return json(eventsPayload)
       if (url.pathname === '/api/events/trials') return json(eventTrialsPayload)
@@ -650,18 +654,49 @@ test('keeps 4 top-level read-only workbenches, lazy-loads strategies only on /qu
   // Verify top bar keeps strictly 4 read-only workbenches (市场 / 估值事实 / 实战雷达 / 量化验证)
   const nav = screen.getByRole('navigation')
   expect(within(nav).getAllByRole('link')).toHaveLength(4)
-  expect(strategyRequests).toHaveLength(0)
 
-  // Switch to the Strategies tab: 策略验证
-  await user.click(within(viewSwitch).getByRole('button', { name: '策略验证' }))
+  // Unified Quant sub-tab counts include strategy count & combined (event + strategy) ledger count
+  await waitFor(() => {
+    expect(within(viewSwitch).getByRole('button', { name: '事件验证 (1)' })).toBeInTheDocument()
+    expect(within(viewSwitch).getByRole('button', { name: '策略验证 (2)' })).toBeInTheDocument()
+    expect(within(viewSwitch).getByRole('button', { name: '不可篡改账本 (1)' })).toBeInTheDocument()
+  })
+  // Heavy strategy detail endpoints stay lazy until /quant?tab=strategies is opened
+  expect(heavyStrategyRequests.filter((p) => p.includes('/signal') || p.includes('/simulations'))).toHaveLength(0)
+
+  // Switch to the Strategies tab: 策略验证 (2)
+  await user.click(within(viewSwitch).getByRole('button', { name: '策略验证 (2)' }))
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies'))
 
-  // Strategy Spec Definition Card with Merkle-locked upstream event_ref
+  // Workbench header dynamically shows strategy engine & hash-chain chip without redundant second top banner
+  const quantHeader = screen.getByRole('region', { name: '量化验证概览' })
+  expect(quantHeader).toHaveTextContent('strategy-v1.0')
+  expect(quantHeader).toHaveTextContent('哈希链完整')
+  expect(screen.queryByRole('region', { name: '策略验证引擎状态' })).toBeNull()
+
+  // Compact single-row status pills hide zero-count 已撤下 0
+  const stratList = screen.getByRole('complementary', { name: '策略列表' })
+  expect(within(stratList).queryByRole('button', { name: /已撤下/ })).toBeNull()
+  expect(within(stratList).getByRole('button', { name: '全部 2' })).toBeInTheDocument()
+
+  // Strategy Spec Definition Card starts collapsed by default as a 1-line scannable summary bar
   const specCard = await screen.findByRole('region', { name: '策略规格定义卡' })
+  const specToggle = within(specCard).getByRole('button', { name: /展开规格与 JSON/ })
+  expect(specToggle).toHaveAttribute('aria-expanded', 'false')
+  expect(specCard).toHaveTextContent('strategy/1')
+  expect(specCard).toHaveTextContent('风险调整')
+  expect(specCard).toHaveTextContent('全收益 TR')
+  expect(specCard).toHaveTextContent('next_open/US3M')
+  expect(specCard).not.toHaveTextContent('atr_trail (3×ATR(14))')
+
+  // 1-click expand reveals full 4-card spec breakdown, Merkle-locked upstream event_ref & raw JSON
+  await user.click(specToggle)
+  expect(specToggle).toHaveAttribute('aria-expanded', 'true')
   expect(specCard).toHaveTextContent('SYNTH_VOL_INVERSION v1')
   expect(specCard).toHaveTextContent('#eeee111122')
   expect(specCard).toHaveTextContent('hold=21d')
   expect(specCard).toHaveTextContent('atr_trail (3×ATR(14))')
+  expect(specCard).toHaveTextContent('"schema_version": "strategy/1"')
 
   // Dual Benchmark Scorecard
   const scorecard = screen.getByRole('region', { name: '双基准记分卡' })
@@ -693,11 +728,14 @@ test('keeps 4 top-level read-only workbenches, lazy-loads strategies only on /qu
   expect(crisisTable).toHaveTextContent('synthetic_tr')
   expect(crisisTable).toHaveTextContent('未回本(截尾)')
 
-  // Select blocked strategy #2 and verify survivorship_unverified + 17-point drawdown break-even grid + zero mutation buttons
-  const stratList = screen.getByRole('complementary', { name: '策略列表' })
+  // Select blocked strategy #2 and verify compact lock strip disclosure, survivorship_unverified + 17-point drawdown break-even grid + zero mutation buttons
   await user.click(within(stratList).getByRole('button', { name: /index_drawdown_guard/i }))
   expect(screen.getByText(/survivorship_unverified_cannot_promote/)).toBeInTheDocument()
   expect(screen.getByText(/182日复检解锁 2027-06-10/)).toBeInTheDocument()
+  // Expand compact gate lock strip to reveal both check & publish gate reasons
+  await user.click(screen.getByRole('button', { name: /晋升门控锁定/ }))
+  expect(screen.getByText(/晋升检验门控：/)).toBeInTheDocument()
+  expect(screen.getByText(/晋升发布门控：/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '新建策略' })).toBeNull()
   expect(screen.queryByRole('button', { name: '运行 Dev 探索' })).toBeNull()
   expect(screen.queryByRole('button', { name: '执行晋升检验 (OOS)' })).toBeNull()
@@ -705,9 +743,12 @@ test('keeps 4 top-level read-only workbenches, lazy-loads strategies only on /qu
   expect(screen.queryByRole('button', { name: '撤下策略' })).toBeNull()
   expect(screen.queryByRole('button', { name: '新建版本' })).toBeNull()
 
-  // Read-only raw strategy/1 JSON disclosure
-  await user.click(within(specCard).getByRole('button', { name: /查看 strategy\/1 原始规格 JSON/ }))
-  expect(specCard).toHaveTextContent('"schema_version": "strategy/1"')
+  // Switching strategy resets collapsible spec card to collapsed default; 1 click reveals its raw JSON
+  const specCard2 = screen.getByRole('region', { name: '策略规格定义卡' })
+  const specToggle2 = within(specCard2).getByRole('button', { name: /展开规格与 JSON/ })
+  expect(specToggle2).toHaveAttribute('aria-expanded', 'false')
+  await user.click(specToggle2)
+  expect(specCard2).toHaveTextContent('"schema_version": "strategy/1"')
 
   await user.click(within(subTabs).getByRole('button', { name: 'Stage A/B 与 Reality Gap' }))
   expect(screen.getByText(/首次失效于 2.50×/)).toBeInTheDocument()
@@ -1298,4 +1339,128 @@ test('v4 unified /quant?tab=ledger combines event_trials and strategy_trials wit
   await waitFor(() =>
     expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies&skey=spx_trend_vol_guard&sv=1'),
   )
+})
+
+test('UI polish: sorts tested/promoted strategies ahead of untested draft, renders strategy/2 rebalance summary, and shows crisp empty promoted-strategies card on /radar', async () => {
+  const emptyDraftAlpha = makeStrategy2Blocked()
+  const draftA: StrategyRecordModel = {
+    ...emptyDraftAlpha,
+    id: 10,
+    key: 'aaa_untested_draft',
+    status: 'draft',
+    latest_trial: null,
+    latest_report: null,
+    definition: { ...emptyDraftAlpha.definition, name: '未测试草案' },
+  }
+  const failDevStrat = makeStrategy1({
+    id: 11,
+    key: 'mmm_fail_dev_tested',
+    status: 'backtested',
+    latest_trial: makeStrategyTrial({ id: 401, strategy_id: 11, verdict: 'fail_dev' }),
+    definition: {
+      ...makeStrategy1().definition,
+      schema_version: 'strategy/2',
+      name: '已回测未通过策略',
+      rebalance: { frequency: 'monthly', day: 'last' },
+    },
+  })
+  const passDevStrat = makeStrategy1({
+    id: 12,
+    key: 'zzz_pass_dev_tested',
+    status: 'backtested',
+    latest_trial: makeStrategyTrial({ id: 402, strategy_id: 12, verdict: 'pass_dev' }),
+    definition: { ...makeStrategy1().definition, name: 'Dev 通过候选策略' },
+  })
+  const unpublishedStrat = makeStrategy1({
+    id: 13,
+    key: 'aaa_old_unpublished',
+    status: 'unpublished',
+    latest_trial: makeStrategyTrial({ id: 403, strategy_id: 13, verdict: 'pass_dev' }),
+    definition: { ...makeStrategy1().definition, name: '已撤下旧版' },
+  })
+
+  // Unit check: exact status priority ordering (pass_dev -> backtested/fail_dev -> draft -> unpublished)
+  const ordered = groupStrategiesByKey([draftA, unpublishedStrat, failDevStrat, passDevStrat])
+  expect(ordered.map((g) => g.key)).toEqual([
+    'zzz_pass_dev_tested',
+    'mmm_fail_dev_tested',
+    'aaa_untested_draft',
+    'aaa_old_unpublished',
+  ])
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/events') return json(eventsPayload)
+      if (url.pathname === '/api/events/trials') return json(eventTrialsPayload)
+      if (url.pathname === '/api/strategies') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          items: [draftA, failDevStrat],
+        })
+      }
+      if (url.pathname === '/api/strategies/trials') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          families: [],
+          trials: [failDevStrat.latest_trial!],
+        })
+      }
+      if (url.pathname === '/api/events/radar') {
+        return json({
+          events_version: 'v2.1',
+          as_of: '2026-11-05',
+          recent_window_days: 30,
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          published_active: [],
+          published_all: [],
+          waiting_oos_pool: [],
+          watch_pool: [],
+          confluence: {
+            as_of: '2026-11-05',
+            window_days: 5,
+            benchmark_symbol: 'SPX',
+            oos_start: '2022-12-01',
+            conflicting: false,
+            live_risk_warning: { direction: 'worse', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            live_opportunity: { direction: 'better', active_event_count: 0, orthogonal_pillar_count: 0, resonance_active: false, hits: [] },
+            history_risk_warning: { direction: 'worse', dev: [], oos: [] },
+            history_opportunity: { direction: 'better', dev: [], oos: [] },
+          },
+        })
+      }
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  // /quant?tab=strategies defaults to tested strategy (mmm_fail_dev_tested), NOT alphabetically-first draft
+  renderApp('/quant?tab=strategies')
+  const specCard = await screen.findByRole('region', { name: '策略规格定义卡' })
+  expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('已回测未通过策略')
+  expect(specCard).toHaveTextContent('strategy/2')
+  expect(specCard).toHaveTextContent('调仓 monthly last')
+
+  // /radar renders crisp 1-line empty promoted strategies card with link to /quant?tab=strategies
+  const user = userEvent.setup()
+  await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '实战雷达' }))
+  const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
+  expect(monitor).toHaveTextContent('当前暂无已晋升策略 · 全部策略处于 Dev 探索阶段，OOS 仍处于封存状态')
+  const link = within(monitor).getByRole('link', { name: /查看策略验证/ })
+  expect(link).toHaveAttribute('href', '/quant?tab=strategies')
 })

@@ -1919,3 +1919,15 @@ test('v4 Zero-Manual: EVERY selected stock renders ObjectiveFactCheckupCard + in
   expect(within(detail).getByRole('region', { name: '5 年历史估值倍数带' })).toBeInTheDocument()
   expect(within(detail).getByText('Agent 档案')).toBeInTheDocument()
 })
+
+test('normalizes stale make refresh-fundamentals warning copy to CLI: tb data sync-fundamentals', async () => {
+  stub({
+    ...screenPayload,
+    warnings: ['部分标的尚无财报快照，可运行 make refresh-fundamentals 拉取最新财报'],
+  })
+
+  renderAt('/valuation')
+  const warnBox = await screen.findByRole('region', { name: '告警' })
+  expect(warnBox).toHaveTextContent('CLI: tb data sync-fundamentals')
+  expect(warnBox).not.toHaveTextContent('make refresh-fundamentals')
+})

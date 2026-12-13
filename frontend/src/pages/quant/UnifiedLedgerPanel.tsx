@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Archive, ArrowRight, ShieldAlert, ShieldCheck, Terminal } from 'lucide-react'
+import { Archive, ArrowRight, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   type EventRecordModel,
@@ -18,13 +18,11 @@ import {
   fmtSignedPp,
   formatShortTimestamp,
   isFailedArchiveTrialVerdict,
-  PROTOCOL_V2_FINAL_OOS_START,
   TRIAL_VERDICT_META,
   type TrialVerdict,
 } from '@/pages/events/eventsHelpers'
 import {
   fmtPrimaryStat,
-  STRATEGY_FINAL_OOS_START,
   STRATEGY_MAX_OOS_PEEKS,
   STRATEGY_VERDICT_META,
 } from '@/pages/events/strategyHelpers'
@@ -52,6 +50,8 @@ export function UnifiedLedgerPanel({
   const stListQuery = useQuery(strategiesQuery)
 
   const [scope, setScope] = useState<LedgerScope>('all')
+  const [showFailedEventFamilies, setShowFailedEventFamilies] = useState(false)
+  const [showFailedStrategyFamilies, setShowFailedStrategyFamilies] = useState(false)
   const [showFailedEventTrials, setShowFailedEventTrials] = useState(false)
   const [showFailedStrategyTrials, setShowFailedStrategyTrials] = useState(false)
 
@@ -61,6 +61,49 @@ export function UnifiedLedgerPanel({
   const strategies = stListQuery.data?.items ?? EMPTY_STRATEGIES
 
   const strategyById = useMemo(() => new Map(strategies.map((s) => [s.id, s])), [strategies])
+
+  const activeEventFamilyNames = useMemo(() => {
+    const set = new Set<string>()
+    for (const t of eventTrials) {
+      if (t.verdict === 'promotable' || t.verdict === 'pass_dev' || t.verdict === 'insufficient_oos') {
+        set.add(t.hypothesis_family)
+      }
+    }
+    return set
+  }, [eventTrials])
+
+  const activeStrategyFamilyNames = useMemo(() => {
+    const set = new Set<string>()
+    for (const t of strategyTrials) {
+      if (t.verdict === 'promotable' || t.verdict === 'pass_dev' || t.verdict === 'insufficient_oos') {
+        set.add(t.hypothesis_family)
+      }
+    }
+    return set
+  }, [strategyTrials])
+
+  const { visibleEventFamilies, hiddenEventFamilyCount } = useMemo(() => {
+    const all = evTrialsQuery.data?.families ?? []
+    const failed = all.filter((f) => !f.passed && !activeEventFamilyNames.has(f.hypothesis_family))
+    if (showFailedEventFamilies) {
+      return { visibleEventFamilies: all, hiddenEventFamilyCount: failed.length }
+    }
+    const kept = all.filter((f) => f.passed || activeEventFamilyNames.has(f.hypothesis_family))
+    return { visibleEventFamilies: kept, hiddenEventFamilyCount: failed.length }
+  }, [activeEventFamilyNames, evTrialsQuery.data?.families, showFailedEventFamilies])
+
+  const { visibleStrategyFamilies, hiddenStrategyFamilyCount } = useMemo(() => {
+    const failed = strategyFamilies.filter(
+      (f) => !f.passed && !activeStrategyFamilyNames.has(f.hypothesis_family),
+    )
+    if (showFailedStrategyFamilies) {
+      return { visibleStrategyFamilies: strategyFamilies, hiddenStrategyFamilyCount: failed.length }
+    }
+    const kept = strategyFamilies.filter(
+      (f) => f.passed || activeStrategyFamilyNames.has(f.hypothesis_family),
+    )
+    return { visibleStrategyFamilies: kept, hiddenStrategyFamilyCount: failed.length }
+  }, [activeStrategyFamilyNames, showFailedStrategyFamilies, strategyFamilies])
 
   const { visibleEventTrials, failedEventTrialCount } = useMemo(() => {
     const failed = eventTrials.filter((t) => isFailedArchiveTrialVerdict(t.verdict)).length
@@ -95,118 +138,103 @@ export function UnifiedLedgerPanel({
 
   return (
     <section aria-label="不可篡改账本" className="flex flex-col gap-3">
-      {/* Top Dual Hash-Chain Integrity Banner */}
-      <div className="flex flex-col gap-2 rounded-lg border bg-background px-3.5 py-2.5 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-foreground">双账本 SHA-256 哈希链审计（只增不改 · 4 触发器防篡改）</span>
-            <span className="inline-flex items-center gap-1 rounded border bg-neutral-50 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-              <Terminal className="h-3 w-3" aria-hidden="true" />
-              <span>CLI: tb events trials / tb strategies trials</span>
-            </span>
-          </div>
-          <Segmented
-            ariaLabel="账本范围筛选"
-            value={scope}
-            options={scopeOptions}
-            onChange={setScope}
-            size="xs"
-          />
-        </div>
-
-        <div className="grid gap-2 md:grid-cols-2">
-          {/* Event Trials Chain Status */}
+      {/* Compact Unified Dual-Chain Status & Scope Toolbar (avoids duplicating QuantPage top header) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2 text-xs tabular-nums">
+        <div className="flex flex-wrap items-center gap-2">
           <div
             aria-label="事件账本哈希链状态"
             className={cn(
-              'flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs tabular-nums',
+              'inline-flex flex-wrap items-center gap-1.5 rounded border px-2 py-0.5 text-[11px]',
               evChainValid === false
                 ? 'border-red-300 bg-red-50/70'
                 : 'border-neutral-200 bg-neutral-50/60',
             )}
           >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono font-semibold text-foreground">event_trials</span>
-              <span
-                className={cn(
-                  'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium',
-                  evTrialsQuery.isPending
-                    ? 'bg-neutral-100 text-neutral-700'
-                    : evTrialsQuery.isError || !evTrialsQuery.data
-                      ? 'bg-red-100 text-red-950'
-                      : evTrialsQuery.data.chain_valid
-                        ? 'bg-emerald-100 text-emerald-950'
-                        : 'bg-red-100 text-red-950',
-                )}
-              >
-                {evTrialsQuery.data?.chain_valid ? (
-                  <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                ) : (
-                  <ShieldAlert className="h-3 w-3" aria-hidden="true" />
-                )}
-                <span>
-                  {evTrialsQuery.isPending
-                    ? '校验中…'
-                    : evTrialsQuery.isError || !evTrialsQuery.data
-                      ? '读取失败'
-                      : evTrialsQuery.data.chain_valid
-                        ? '哈希链完整'
-                        : '哈希链异常'}
-                </span>
+            <span className="font-mono font-semibold text-foreground">event_trials</span>
+            <span
+              className={cn(
+                'inline-flex items-center gap-0.5 rounded px-1 py-0 text-[10px] font-medium whitespace-nowrap',
+                evTrialsQuery.isPending
+                  ? 'bg-neutral-100 text-neutral-700'
+                  : evTrialsQuery.isError || !evTrialsQuery.data
+                    ? 'bg-red-100 text-red-950'
+                    : evTrialsQuery.data.chain_valid
+                      ? 'bg-emerald-100 text-emerald-950'
+                      : 'bg-red-100 text-red-950',
+              )}
+            >
+              {evTrialsQuery.data?.chain_valid ? (
+                <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+              )}
+              <span>
+                {evTrialsQuery.isPending
+                  ? '校验中…'
+                  : evTrialsQuery.isError || !evTrialsQuery.data
+                    ? '读取失败'
+                    : evTrialsQuery.data.chain_valid
+                      ? '哈希链完整'
+                      : '哈希链异常'}
               </span>
-            </div>
-            <span className="text-[11px] text-muted-foreground">
+            </span>
+            <span className="text-[10px] text-muted-foreground whitespace-nowrap">
               M={evTrialsQuery.data?.fdr_m_families ?? 0} 族 · 通过 {evTrialsQuery.data?.fdr_passing_families ?? 0} ·{' '}
-              {eventTrials.length} 条流水 · OOS ≥ {evTrialsQuery.data?.oos_start ?? PROTOCOL_V2_FINAL_OOS_START}
+              {eventTrials.length} 条
             </span>
           </div>
 
-          {/* Strategy Trials Chain Status */}
           <div
             aria-label="策略账本哈希链状态"
             className={cn(
-              'flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs tabular-nums',
+              'inline-flex flex-wrap items-center gap-1.5 rounded border px-2 py-0.5 text-[11px]',
               stChainValid === false
                 ? 'border-red-300 bg-red-50/70'
                 : 'border-neutral-200 bg-neutral-50/60',
             )}
           >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono font-semibold text-foreground">strategy_trials</span>
-              <span
-                className={cn(
-                  'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium',
-                  stTrialsQuery.isPending
-                    ? 'bg-neutral-100 text-neutral-700'
-                    : stTrialsQuery.isError || !stTrialsQuery.data
-                      ? 'bg-red-100 text-red-950'
-                      : stTrialsQuery.data.chain_valid
-                        ? 'bg-emerald-100 text-emerald-950'
-                        : 'bg-red-100 text-red-950',
-                )}
-              >
-                {stTrialsQuery.data?.chain_valid ? (
-                  <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                ) : (
-                  <ShieldAlert className="h-3 w-3" aria-hidden="true" />
-                )}
-                <span>
-                  {stTrialsQuery.isPending
-                    ? '校验中…'
-                    : stTrialsQuery.isError || !stTrialsQuery.data
-                      ? '读取失败'
-                      : stTrialsQuery.data.chain_valid
-                        ? '哈希链完整'
-                        : '哈希链异常'}
-                </span>
+            <span className="font-mono font-semibold text-foreground">strategy_trials</span>
+            <span
+              className={cn(
+                'inline-flex items-center gap-0.5 rounded px-1 py-0 text-[10px] font-medium whitespace-nowrap',
+                stTrialsQuery.isPending
+                  ? 'bg-neutral-100 text-neutral-700'
+                  : stTrialsQuery.isError || !stTrialsQuery.data
+                    ? 'bg-red-100 text-red-950'
+                    : stTrialsQuery.data.chain_valid
+                      ? 'bg-emerald-100 text-emerald-950'
+                      : 'bg-red-100 text-red-950',
+              )}
+            >
+              {stTrialsQuery.data?.chain_valid ? (
+                <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+              )}
+              <span>
+                {stTrialsQuery.isPending
+                  ? '校验中…'
+                  : stTrialsQuery.isError || !stTrialsQuery.data
+                    ? '读取失败'
+                    : stTrialsQuery.data.chain_valid
+                      ? '哈希链完整'
+                      : '哈希链异常'}
               </span>
-            </div>
-            <span className="text-[11px] text-muted-foreground">
+            </span>
+            <span className="text-[10px] text-muted-foreground whitespace-nowrap">
               M={stTrialsQuery.data?.fdr_m_families ?? 0} 族 · 通过 {stTrialsQuery.data?.fdr_passing_families ?? 0} ·{' '}
-              {strategyTrials.length} 条流水 · OOS ≥ {stTrialsQuery.data?.oos_start ?? STRATEGY_FINAL_OOS_START}
+              {strategyTrials.length} 条
             </span>
           </div>
         </div>
+
+        <Segmented
+          ariaLabel="账本范围筛选"
+          value={scope}
+          options={scopeOptions}
+          onChange={setScope}
+          size="xs"
+        />
       </div>
 
       {/* Tampered Hash Chain Alerts */}
@@ -254,48 +282,79 @@ export function UnifiedLedgerPanel({
           <section aria-label="试验账本" className="flex flex-col gap-3">
             {evTrialsQuery.data && evTrialsQuery.data.families.length > 0 && (
               <div className="overflow-x-auto rounded-lg border bg-background">
-                <div className="border-b bg-neutral-50/80 px-3 py-1.5 text-xs font-medium text-foreground">
-                  只增不改试验账本（event_trials）· 假设族两级 Simes + BH-FDR 汇总
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
+                  <span className="font-medium text-foreground">
+                    只增不改试验账本（event_trials）· 假设族两级 Simes + BH-FDR 汇总（共 {evTrialsQuery.data.families.length} 族）
+                  </span>
+                  {hiddenEventFamilyCount > 0 && (
+                    <button
+                      type="button"
+                      aria-pressed={showFailedEventFamilies}
+                      onClick={() => setShowFailedEventFamilies((prev) => !prev)}
+                      className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-neutral-100 tabular-nums whitespace-nowrap"
+                    >
+                      <Archive className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                      <span>
+                        {showFailedEventFamilies
+                          ? `折叠失败假设族 (${hiddenEventFamilyCount})`
+                          : `展开失败假设族 (${hiddenEventFamilyCount})`}
+                      </span>
+                    </button>
+                  )}
                 </div>
-                <table className="w-full text-xs tabular-nums">
-                  <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
-                    <tr>
-                      <th className="px-3 py-1.5 text-left font-normal">假设族</th>
-                      <th className="px-2 py-1.5 text-right font-normal">独立规格数</th>
-                      <th className="px-2 py-1.5 text-right font-normal">Simes p</th>
-                      <th className="px-2 py-1.5 text-right font-normal">BH q</th>
-                      <th className="px-2 py-1.5 text-center font-normal">族级 FDR</th>
-                      <th className="px-2 py-1.5 text-right font-normal">OOS 查看</th>
-                      <th className="px-3 py-1.5 text-left font-normal">已晋升哈希</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {evTrialsQuery.data.families.map((fam) => (
-                      <tr key={fam.hypothesis_family} className="border-b last:border-b-0">
-                        <td className="px-3 py-1.5 font-mono font-medium">{fam.hypothesis_family}</td>
-                        <td className="px-2 py-1.5 text-right">{fam.n_specs}</td>
-                        <td className="px-2 py-1.5 text-right">{fam.simes_p.toFixed(4)}</td>
-                        <td className="px-2 py-1.5 text-right">{fam.q_value.toFixed(4)}</td>
-                        <td className="px-2 py-1.5 text-center">
-                          <span
-                            className={cn(
-                              'rounded px-1.5 py-0 text-[10px] font-medium',
-                              fam.passed ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-900',
-                            )}
-                          >
-                            {fam.passed ? 'PASS' : 'FAIL'}
-                          </span>
-                        </td>
-                        <td className="px-2 py-1.5 text-right">
-                          {fam.oos_peek_count}/3{fam.oos_contaminated ? ' ⚠' : ''}
-                        </td>
-                        <td className="px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
-                          {fam.promoted_spec_hash ? fam.promoted_spec_hash.slice(0, 12) : '—'}
-                        </td>
+                {visibleEventFamilies.length === 0 ? (
+                  <p className="px-3 py-3 text-center text-xs text-muted-foreground">
+                    当前 {hiddenEventFamilyCount} 个事件假设族均未通过 FDR（已默认折叠，M 分母完整保留）。
+                  </p>
+                ) : (
+                  <table className="w-full text-xs tabular-nums">
+                    <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                      <tr>
+                        <th className="px-3 py-1.5 text-left font-normal whitespace-nowrap">假设族</th>
+                        <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">独立规格数</th>
+                        <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">Simes p</th>
+                        <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">BH q</th>
+                        <th className="px-2 py-1.5 text-center font-normal whitespace-nowrap">族级 FDR</th>
+                        <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">OOS 查看</th>
+                        <th className="px-3 py-1.5 text-left font-normal whitespace-nowrap">已晋升哈希</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {visibleEventFamilies.map((fam) => (
+                        <tr key={fam.hypothesis_family} className="border-b last:border-b-0">
+                          <td
+                            title={fam.hypothesis_family}
+                            className="max-w-[260px] truncate px-3 py-1.5 font-mono font-medium"
+                          >
+                            {fam.hypothesis_family}
+                          </td>
+                          <td className="px-2 py-1.5 text-right whitespace-nowrap">{fam.n_specs}</td>
+                          <td className="px-2 py-1.5 text-right whitespace-nowrap">{fam.simes_p.toFixed(4)}</td>
+                          <td className="px-2 py-1.5 text-right whitespace-nowrap">{fam.q_value.toFixed(4)}</td>
+                          <td className="px-2 py-1.5 text-center whitespace-nowrap">
+                            <span
+                              className={cn(
+                                'rounded px-1.5 py-0 text-[10px] font-medium',
+                                fam.passed ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-900',
+                              )}
+                            >
+                              {fam.passed ? 'PASS' : 'FAIL'}
+                            </span>
+                          </td>
+                          <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                            {fam.oos_peek_count}/3{fam.oos_contaminated ? ' ⚠' : ''}
+                          </td>
+                          <td
+                            title={fam.promoted_spec_hash ?? undefined}
+                            className="px-3 py-1.5 font-mono text-[11px] text-muted-foreground whitespace-nowrap"
+                          >
+                            {fam.promoted_spec_hash ? fam.promoted_spec_hash.slice(0, 12) : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </div>
             )}
 
@@ -342,16 +401,16 @@ export function UnifiedLedgerPanel({
                 <table className="w-full text-xs tabular-nums">
                   <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
                     <tr>
-                      <th className="px-3 py-1.5 text-left font-normal">#</th>
-                      <th className="px-2 py-1.5 text-left font-normal">模式</th>
-                      <th className="px-2 py-1.5 text-left font-normal">假设族</th>
-                      <th className="px-2 py-1.5 text-left font-normal">规格哈希</th>
-                      <th className="px-2 py-1.5 text-right font-normal">Dev 轮次</th>
-                      <th className="px-2 py-1.5 text-right font-normal">超额均值</th>
-                      <th className="px-2 py-1.5 text-right font-normal">置换 p</th>
-                      <th className="px-2 py-1.5 text-center font-normal">首记</th>
-                      <th className="px-2 py-1.5 text-left font-normal">结论</th>
-                      <th className="px-3 py-1.5 text-right font-normal">时间</th>
+                      <th className="px-2.5 py-1.5 text-left font-normal whitespace-nowrap">#</th>
+                      <th className="px-2 py-1.5 text-left font-normal whitespace-nowrap">模式</th>
+                      <th className="px-2 py-1.5 text-left font-normal whitespace-nowrap">假设族</th>
+                      <th className="px-2 py-1.5 text-left font-normal whitespace-nowrap">规格哈希</th>
+                      <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">Dev 轮次</th>
+                      <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">超额均值</th>
+                      <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">置换 p</th>
+                      <th className="px-2 py-1.5 text-center font-normal whitespace-nowrap">首记</th>
+                      <th className="px-2 py-1.5 text-left font-normal whitespace-nowrap">结论</th>
+                      <th className="px-2.5 py-1.5 text-right font-normal whitespace-nowrap">时间</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -361,24 +420,34 @@ export function UnifiedLedgerPanel({
                         TRIAL_VERDICT_META.error
                       return (
                         <tr key={t.id} className="border-b last:border-b-0">
-                          <td className="px-3 py-1.5 font-mono">{t.id}</td>
-                          <td className="px-2 py-1.5 font-mono text-[11px]">{t.mode}</td>
-                          <td className="px-2 py-1.5 font-mono">{t.hypothesis_family}</td>
-                          <td className="px-2 py-1.5 font-mono text-[11px] text-muted-foreground">
+                          <td className="px-2.5 py-1.5 font-mono whitespace-nowrap">{t.id}</td>
+                          <td className="px-2 py-1.5 font-mono text-[11px] whitespace-nowrap">{t.mode}</td>
+                          <td
+                            title={t.hypothesis_family}
+                            className="max-w-[200px] truncate px-2 py-1.5 font-mono"
+                          >
+                            {t.hypothesis_family}
+                          </td>
+                          <td
+                            title={t.spec_hash}
+                            className="px-2 py-1.5 font-mono text-[11px] text-muted-foreground whitespace-nowrap"
+                          >
                             {t.spec_hash.slice(0, 12)}
                           </td>
-                          <td className="px-2 py-1.5 text-right">{t.n_episodes_dev ?? '—'}</td>
-                          <td className="px-2 py-1.5 text-right">{fmtSignedPp(t.stat_obs)}</td>
-                          <td className="px-2 py-1.5 text-right">
+                          <td className="px-2 py-1.5 text-right whitespace-nowrap">{t.n_episodes_dev ?? '—'}</td>
+                          <td className="px-2 py-1.5 text-right whitespace-nowrap">{fmtSignedPp(t.stat_obs)}</td>
+                          <td className="px-2 py-1.5 text-right whitespace-nowrap">
                             {t.p_value != null ? t.p_value.toFixed(4) : '—'}
                           </td>
-                          <td className="px-2 py-1.5 text-center">{t.is_first_for_hash ? '是' : '否'}</td>
-                          <td className="px-2 py-1.5">
+                          <td className="px-2 py-1.5 text-center whitespace-nowrap">
+                            {t.is_first_for_hash ? '是' : '否'}
+                          </td>
+                          <td className="px-2 py-1.5 whitespace-nowrap">
                             <span className={cn('rounded px-1.5 py-0 text-[10px] font-medium', vm.chip)}>
                               {t.verdict}
                             </span>
                           </td>
-                          <td className="px-3 py-1.5 text-right text-muted-foreground">
+                          <td className="px-2.5 py-1.5 text-right text-muted-foreground whitespace-nowrap">
                             {formatShortTimestamp(t.created_at)}
                           </td>
                         </tr>
@@ -403,49 +472,80 @@ export function UnifiedLedgerPanel({
 
           {strategyFamilies.length > 0 && (
             <div className="overflow-x-auto rounded-lg border bg-background">
-              <div className="border-b bg-neutral-50/80 px-3 py-1.5 text-xs font-medium text-foreground">
-                策略假设族两级 Simes + BH + BB FDR 汇总（strategy_trials）
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
+                <span className="font-medium text-foreground">
+                  策略假设族两级 Simes + BH + BB FDR 汇总（strategy_trials · 共 {strategyFamilies.length} 族）
+                </span>
+                {hiddenStrategyFamilyCount > 0 && (
+                  <button
+                    type="button"
+                    aria-pressed={showFailedStrategyFamilies}
+                    onClick={() => setShowFailedStrategyFamilies((prev) => !prev)}
+                    className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-neutral-100 tabular-nums whitespace-nowrap"
+                  >
+                    <Archive className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                    <span>
+                      {showFailedStrategyFamilies
+                        ? `折叠失败策略族 (${hiddenStrategyFamilyCount})`
+                        : `展开失败策略族 (${hiddenStrategyFamilyCount})`}
+                    </span>
+                  </button>
+                )}
               </div>
-              <table className="w-full text-xs tabular-nums">
-                <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
-                  <tr>
-                    <th className="px-3 py-1.5 text-left font-normal">策略假设族</th>
-                    <th className="px-2 py-1.5 text-right font-normal">独立规格数</th>
-                    <th className="px-2 py-1.5 text-right font-normal">Simes p</th>
-                    <th className="px-2 py-1.5 text-right font-normal">BH q</th>
-                    <th className="px-2 py-1.5 text-center font-normal">族级 FDR</th>
-                    <th className="px-2 py-1.5 text-right font-normal">OOS 窥探</th>
-                    <th className="px-3 py-1.5 text-left font-normal">已晋升哈希</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {strategyFamilies.map((fam) => (
-                    <tr key={fam.hypothesis_family} className="border-b last:border-b-0">
-                      <td className="px-3 py-1.5 font-mono font-medium">{fam.hypothesis_family}</td>
-                      <td className="px-2 py-1.5 text-right">{fam.n_specs}</td>
-                      <td className="px-2 py-1.5 text-right">{fam.simes_p.toFixed(4)}</td>
-                      <td className="px-2 py-1.5 text-right">{fam.q_value.toFixed(4)}</td>
-                      <td className="px-2 py-1.5 text-center">
-                        <span
-                          className={cn(
-                            'rounded px-1.5 py-0 text-[10px] font-medium',
-                            fam.passed ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-900',
-                          )}
-                        >
-                          {fam.passed ? 'PASS' : 'FAIL'}
-                        </span>
-                      </td>
-                      <td className="px-2 py-1.5 text-right">
-                        {fam.oos_peek_count}/{STRATEGY_MAX_OOS_PEEKS}
-                        {fam.oos_contaminated ? ' ⚠' : ''}
-                      </td>
-                      <td className="px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
-                        {fam.promoted_spec_hash ? fam.promoted_spec_hash.slice(0, 12) : '—'}
-                      </td>
+              {visibleStrategyFamilies.length === 0 ? (
+                <p className="px-3 py-3 text-center text-xs text-muted-foreground">
+                  当前 {hiddenStrategyFamilyCount} 个策略假设族均未通过 FDR（已默认折叠，两级 FDR 分母完整保留）。
+                </p>
+              ) : (
+                <table className="w-full text-xs tabular-nums">
+                  <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-1.5 text-left font-normal whitespace-nowrap">策略假设族</th>
+                      <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">独立规格数</th>
+                      <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">Simes p</th>
+                      <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">BH q</th>
+                      <th className="px-2 py-1.5 text-center font-normal whitespace-nowrap">族级 FDR</th>
+                      <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">OOS 窥探</th>
+                      <th className="px-3 py-1.5 text-left font-normal whitespace-nowrap">已晋升哈希</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {visibleStrategyFamilies.map((fam) => (
+                      <tr key={fam.hypothesis_family} className="border-b last:border-b-0">
+                        <td
+                          title={fam.hypothesis_family}
+                          className="max-w-[260px] truncate px-3 py-1.5 font-mono font-medium"
+                        >
+                          {fam.hypothesis_family}
+                        </td>
+                        <td className="px-2 py-1.5 text-right whitespace-nowrap">{fam.n_specs}</td>
+                        <td className="px-2 py-1.5 text-right whitespace-nowrap">{fam.simes_p.toFixed(4)}</td>
+                        <td className="px-2 py-1.5 text-right whitespace-nowrap">{fam.q_value.toFixed(4)}</td>
+                        <td className="px-2 py-1.5 text-center whitespace-nowrap">
+                          <span
+                            className={cn(
+                              'rounded px-1.5 py-0 text-[10px] font-medium',
+                              fam.passed ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-900',
+                            )}
+                          >
+                            {fam.passed ? 'PASS' : 'FAIL'}
+                          </span>
+                        </td>
+                        <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                          {fam.oos_peek_count}/{STRATEGY_MAX_OOS_PEEKS}
+                          {fam.oos_contaminated ? ' ⚠' : ''}
+                        </td>
+                        <td
+                          title={fam.promoted_spec_hash ?? undefined}
+                          className="px-3 py-1.5 font-mono text-[11px] text-muted-foreground whitespace-nowrap"
+                        >
+                          {fam.promoted_spec_hash ? fam.promoted_spec_hash.slice(0, 12) : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           )}
 
@@ -493,15 +593,15 @@ export function UnifiedLedgerPanel({
               <table className="w-full text-xs tabular-nums">
                 <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
                   <tr>
-                    <th className="px-3 py-1.5 text-left font-normal">ID / 时间</th>
-                    <th className="px-2 py-1.5 text-left font-normal">模式 / 执行者</th>
-                    <th className="px-2 py-1.5 text-left font-normal">假设族</th>
-                    <th className="px-2 py-1.5 text-left font-normal">裁决 / 证据等级</th>
-                    <th className="px-2 py-1.5 text-right font-normal">主统计 (A)</th>
-                    <th className="px-2 py-1.5 text-right font-normal">p_family</th>
-                    <th className="px-2 py-1.5 text-right font-normal">窥探</th>
-                    <th className="px-2 py-1.5 text-left font-normal">链哈希 (row_hash)</th>
-                    <th className="px-3 py-1.5 text-right font-normal">策略检视</th>
+                    <th className="px-2.5 py-1.5 text-left font-normal whitespace-nowrap">ID / 时间</th>
+                    <th className="px-2 py-1.5 text-left font-normal whitespace-nowrap">模式 / 执行者</th>
+                    <th className="px-2 py-1.5 text-left font-normal whitespace-nowrap">假设族</th>
+                    <th className="px-2 py-1.5 text-left font-normal whitespace-nowrap">裁决 / 证据等级</th>
+                    <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">主统计 (A)</th>
+                    <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">p_family</th>
+                    <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">窥探</th>
+                    <th className="px-2 py-1.5 text-left font-normal whitespace-nowrap">链哈希 (row_hash)</th>
+                    <th className="px-2.5 py-1.5 text-right font-normal whitespace-nowrap">策略检视</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -513,19 +613,24 @@ export function UnifiedLedgerPanel({
                     const matchedStrategy = t.strategy_id != null ? strategyById.get(t.strategy_id) : undefined
                     return (
                       <tr key={t.id} className="border-b last:border-b-0">
-                        <td className="px-3 py-1.5">
+                        <td className="px-2.5 py-1.5 whitespace-nowrap">
                           <div className="font-mono font-medium text-foreground">#{t.id}</div>
                           <div className="text-[10px] text-muted-foreground">{formatShortTimestamp(t.created_at)}</div>
                         </td>
-                        <td className="px-2 py-1.5">
+                        <td className="px-2 py-1.5 whitespace-nowrap">
                           <span className="font-mono text-[11px] text-foreground">{t.mode}</span>
                           <div className="text-[10px] text-muted-foreground">
                             {t.actor}
                             {t.actor_id ? ` (${t.actor_id})` : ''}
                           </div>
                         </td>
-                        <td className="px-2 py-1.5 font-mono text-[11px] text-foreground">{t.hypothesis_family}</td>
-                        <td className="px-2 py-1.5">
+                        <td
+                          title={t.hypothesis_family}
+                          className="max-w-[220px] truncate px-2 py-1.5 font-mono text-[11px] text-foreground"
+                        >
+                          {t.hypothesis_family}
+                        </td>
+                        <td className="px-2 py-1.5 whitespace-nowrap">
                           <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-medium', vMeta.chip)}>
                             {vMeta.label}
                           </span>
@@ -533,27 +638,31 @@ export function UnifiedLedgerPanel({
                             <div className="mt-0.5 font-mono text-[9px] text-emerald-800">{t.evidence_grade}</div>
                           )}
                         </td>
-                        <td className="px-2 py-1.5 text-right font-mono">
+                        <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
                           {fmtPrimaryStat(t.stat_obs, t.objective_enum)}
                         </td>
-                        <td className="px-2 py-1.5 text-right font-mono">
+                        <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
                           {t.p_value != null ? t.p_value.toFixed(4) : '—'}
                         </td>
-                        <td className="px-2 py-1.5 text-right">
+                        <td className="px-2 py-1.5 text-right whitespace-nowrap">
                           {t.oos_peek_count}/{STRATEGY_MAX_OOS_PEEKS}
                         </td>
-                        <td className="px-2 py-1.5 font-mono text-[10px] text-muted-foreground" title={t.row_hash}>
-                          {t.row_hash.slice(0, 14)}…
+                        <td
+                          className="px-2 py-1.5 font-mono text-[10px] text-muted-foreground whitespace-nowrap"
+                          title={t.row_hash}
+                        >
+                          {t.row_hash.slice(0, 12)}…
                         </td>
-                        <td className="px-3 py-1.5 text-right">
+                        <td className="max-w-[160px] px-2.5 py-1.5 text-right whitespace-nowrap">
                           {matchedStrategy ? (
                             <button
                               type="button"
+                              title={matchedStrategy.key}
                               onClick={() => onInspectStrategy(matchedStrategy.key, matchedStrategy.version)}
-                              className="inline-flex items-center gap-0.5 text-[11px] font-medium text-sky-800 hover:underline"
+                              className="inline-flex max-w-full items-center gap-0.5 text-[11px] font-medium text-sky-800 hover:underline"
                             >
-                              <span>{matchedStrategy.key}</span>
-                              <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                              <span className="truncate">{matchedStrategy.key}</span>
+                              <ArrowRight className="h-3 w-3 shrink-0" aria-hidden="true" />
                             </button>
                           ) : (
                             <span className="text-[10px] text-muted-foreground">—</span>

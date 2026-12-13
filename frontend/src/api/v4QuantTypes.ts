@@ -110,6 +110,16 @@ export interface CrossAssetHeatmapCell {
   hist_es_95_pct?: number | null
 }
 
+export interface CrossAssetClassSummary {
+  asset_class?: string
+  n_assets?: number
+  n_valid_assets?: number
+  positive_assets?: number
+  mean_active_pp?: number | null
+  median_active_pp?: number | null
+  positive_class?: boolean
+}
+
 export interface CrossAssetStabilitySummary {
   breadth_positive_assets?: number | null
   total_assets?: number | null
@@ -122,6 +132,7 @@ export interface CrossAssetStabilitySummary {
   effective_independent_assets: number | null
   cross_asset_median_active_pp: number | null
   overfit_to_single_asset_flag: boolean
+  asset_class_summaries?: Record<string, CrossAssetClassSummary>
   heatmap?: CrossAssetHeatmapCell[]
   heatmap_cells?: CrossAssetHeatmapCell[]
   valid?: boolean

@@ -399,6 +399,10 @@ export function medianOf(values: number[]): number | null {
   return lo != null ? (lo + hi) / 2 : hi
 }
 
+export function normalizeFundamentalsHint(text: string): string {
+  return text.replaceAll('make refresh-fundamentals', 'CLI: tb data sync-fundamentals')
+}
+
 export function isSafeHttpsUrl(url: string | null | undefined): url is string {
   if (!url) return false
   try {

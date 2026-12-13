@@ -217,11 +217,11 @@ export function CrossAssetPcaPanel() {
         </article>
       </div>
 
-      {/* Main 2-Column Analytical Grid: PCA Scree + Ledoit-Wolf Correlation Heatmap */}
-      <div className="grid gap-3 xl:grid-cols-2">
-        <PcaScreeCard pca={pca} />
-        <LedoitWolfHeatmapCard ledoitWolf={lw} assetClasses={data.asset_classes} />
-      </div>
+      {/* Band 1 (Full Width): PCA Scree (7 cols) + PC1–PC3 Top Loadings Breakdown (5 cols) */}
+      <PcaSpectrumBand pca={pca} assetClasses={data.asset_classes} />
+
+      {/* Band 2 (Full Width): Ledoit-Wolf Shrunk Correlation Heatmap (zero clipping on 19×19 at 1280px & 1440px) */}
+      <LedoitWolfHeatmapCard ledoitWolf={lw} assetClasses={data.asset_classes} />
 
       {/* Causal EWMA / GARCH(1,1) Volatility & Vol-Drag Cards */}
       <div className="space-y-2 border-t pt-2.5">
@@ -255,7 +255,13 @@ export function CrossAssetPcaPanel() {
   )
 }
 
-function PcaScreeCard({ pca }: { pca: CrossAssetPcaSummary | null }) {
+function PcaSpectrumBand({
+  pca,
+  assetClasses,
+}: {
+  pca: CrossAssetPcaSummary | null
+  assetClasses: Record<string, string>
+}) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
 
   const bars = useMemo(() => {
@@ -290,13 +296,35 @@ function PcaScreeCard({ pca }: { pca: CrossAssetPcaSummary | null }) {
     return map
   }, [pca?.top_loadings])
 
+  const topThreeComponents = useMemo(() => {
+    const list: Array<{
+      component: number
+      pct: number | null
+      entries: Array<{ symbol: string; value: number }>
+    }> = []
+    for (const comp of [1, 2, 3]) {
+      const entries = topLoadingsByComp.get(comp) ?? []
+      const bar = bars.find((b) => b.component === comp)
+      const itemMeta = (pca?.top_loadings ?? []).find(
+        (it) => (it.component ?? it.component_index) === comp,
+      )
+      const pct =
+        bar?.pct ??
+        (isFiniteNum(itemMeta?.explained_variance_pct) ? itemMeta.explained_variance_pct : null)
+      if (entries.length > 0 || bar != null) {
+        list.push({ component: comp, pct, entries })
+      }
+    }
+    return list
+  }, [bars, pca?.top_loadings, topLoadingsByComp])
+
   const activeIdx = hoveredIdx != null && hoveredIdx < bars.length ? hoveredIdx : bars.length > 0 ? 0 : null
   const activeBar = activeIdx != null ? bars[activeIdx] : null
   const activeLoadings = activeBar ? topLoadingsByComp.get(activeBar.component) ?? [] : []
   const signalCount = isFiniteNum(pca?.n_signal_components) ? pca.n_signal_components : null
 
-  const width = 520
-  const height = 186
+  const width = 560
+  const height = 210
   const padL = 38
   const padR = 38
   const padT = 18
@@ -321,154 +349,255 @@ function PcaScreeCard({ pca }: { pca: CrossAssetPcaSummary | null }) {
     .join(' ')
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border bg-neutral-50/40 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h4 className="text-xs font-semibold text-foreground">PCA 碎石图与累计解释方差</h4>
-          <p className="text-[10px] text-muted-foreground">
-            悬停或聚焦主成分柱查看单项/累计方差及主载荷
-          </p>
-        </div>
-        <div className="flex items-center gap-2.5 text-[10px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1">
-            <span className="inline-block h-2.5 w-2.5 rounded-xs bg-sky-600" />
-            {signalCount != null ? 'MP 信号因子' : '主成分方差'}
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="inline-block h-0.5 w-3.5 bg-neutral-900" />
-            累计占比
-          </span>
-        </div>
-      </div>
-
-      {/* Deterministic Hover / Focus Readout Bar */}
-      <div
-        role="status"
-        aria-live="polite"
-        data-testid="pca-scree-tooltip"
-        className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background px-2.5 py-1.5 text-[11px] tabular-nums"
-      >
-        {activeBar ? (
-          <>
-            <span className="font-medium text-foreground">
-              PC{activeBar.component}：单项 {activeBar.pct.toFixed(1)}% · 累计 {activeBar.cumPct.toFixed(1)}%
+    <div className="grid items-stretch gap-3 lg:grid-cols-12">
+      {/* Left (7 cols): PCA Scree Chart */}
+      <div className="flex flex-col justify-between gap-2 rounded-lg border bg-neutral-50/40 p-3 lg:col-span-7">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-semibold text-foreground">PCA 碎石图与累计解释方差</h4>
+            <p className="text-[10px] text-muted-foreground">
+              悬停或聚焦主成分柱查看单项/累计方差及主载荷
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5 text-[10px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="inline-block h-2.5 w-2.5 rounded-xs bg-sky-600" />
+              {signalCount != null ? 'MP 信号因子' : '主成分方差'}
             </span>
-            {activeLoadings.length > 0 && (
-              <span className="font-mono text-[10px] text-muted-foreground">
-                主载荷：
-                {activeLoadings
-                  .slice(0, 4)
-                  .map((l) => `${l.symbol} ${l.value >= 0 ? '+' : ''}${l.value.toFixed(2)}`)
-                  .join(' · ')}
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="inline-block h-0.5 w-3.5 bg-neutral-900" />
+              累计占比
+            </span>
+          </div>
+        </div>
+
+        {/* Deterministic Hover / Focus Readout Bar */}
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="pca-scree-tooltip"
+          className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background px-2.5 py-1.5 text-[11px] tabular-nums"
+        >
+          {activeBar ? (
+            <>
+              <span className="font-medium text-foreground whitespace-nowrap">
+                PC{activeBar.component}：单项 {activeBar.pct.toFixed(1)}% · 累计 {activeBar.cumPct.toFixed(1)}%
               </span>
+              {activeLoadings.length > 0 && (
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  主载荷：
+                  {activeLoadings
+                    .slice(0, 4)
+                    .map((l) => `${l.symbol} ${l.value >= 0 ? '+' : ''}${l.value.toFixed(2)}`)
+                    .join(' · ')}
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="text-muted-foreground">暂无有效 PCA 特征值分解结果</span>
+          )}
+        </div>
+
+        {bars.length > 0 ? (
+          <svg
+            role="img"
+            aria-label="PCA 碎石图与累计解释方差"
+            viewBox={`0 0 ${width} ${height}`}
+            className="h-52 w-full"
+          >
+            {[0, 0.5, 1].map((t) => {
+              const y = padT + t * plotH
+              const leftVal = barYMax * (1 - t)
+              const rightVal = 100 * (1 - t)
+              return (
+                <g key={t}>
+                  <line x1={padL} x2={width - padR} y1={y} y2={y} stroke="#e5e5e5" strokeWidth="1" />
+                  <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#737373">
+                    {leftVal.toFixed(0)}%
+                  </text>
+                  <text x={width - padR + 6} y={y + 3} textAnchor="start" fontSize="9.5" fill="#737373">
+                    {rightVal.toFixed(0)}%
+                  </text>
+                </g>
+              )
+            })}
+
+            {bars.map((bar, idx) => {
+              const cx = padL + idx * colW + colW / 2
+              const x = cx - barW / 2
+              const yTop = toBarY(bar.pct)
+              const h = Math.max(2, padT + plotH - yTop)
+              const isSignal = signalCount != null ? idx < signalCount : idx === 0
+              const isHovered = activeIdx === idx
+              return (
+                <g
+                  key={bar.component}
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`PC${bar.component} 解释方差 ${bar.pct.toFixed(1)}% 累计 ${bar.cumPct.toFixed(1)}%`}
+                  data-pc={bar.component}
+                  onMouseEnter={() => setHoveredIdx(idx)}
+                  onFocus={() => setHoveredIdx(idx)}
+                  onClick={() => setHoveredIdx(idx)}
+                  className="cursor-pointer outline-none"
+                >
+                  <rect
+                    x={padL + idx * colW}
+                    y={padT}
+                    width={colW}
+                    height={plotH}
+                    fill={isHovered ? 'rgba(2, 132, 199, 0.06)' : 'transparent'}
+                  />
+                  <rect
+                    x={x}
+                    y={yTop}
+                    width={barW}
+                    height={h}
+                    rx={2.5}
+                    fill={isSignal ? '#0284c7' : '#94a3b8'}
+                    fillOpacity={isHovered ? 1 : 0.85}
+                    stroke={isHovered ? '#0f172a' : 'none'}
+                    strokeWidth={isHovered ? 1.2 : 0}
+                  />
+                  <text x={cx} y={height - 8} textAnchor="middle" fontSize="9.5" fill="#525252">
+                    PC{bar.component}
+                  </text>
+                </g>
+              )
+            })}
+
+            {bars.length >= 2 && (
+              <polyline
+                data-series="cumulative"
+                points={cumPolyline}
+                fill="none"
+                stroke="#0f172a"
+                strokeWidth="2"
+                strokeLinejoin="round"
+              />
             )}
-          </>
+            {bars.map((bar, idx) => {
+              const cx = padL + idx * colW + colW / 2
+              const cy = toCumY(bar.cumPct)
+              const isHovered = activeIdx === idx
+              return (
+                <circle
+                  key={`dot-${bar.component}`}
+                  cx={cx}
+                  cy={cy}
+                  r={isHovered ? 4 : 2.8}
+                  fill="#0f172a"
+                  stroke="#ffffff"
+                  strokeWidth="1.2"
+                  pointerEvents="none"
+                />
+              )
+            })}
+          </svg>
         ) : (
-          <span className="text-muted-foreground">暂无有效 PCA 特征值分解结果</span>
+          <div className="flex h-52 items-center justify-center rounded border border-dashed bg-background text-[11px] text-muted-foreground">
+            有效资产不足，暂无法绘制 PCA 碎石图
+          </div>
         )}
       </div>
 
-      {bars.length > 0 ? (
-        <svg
-          role="img"
-          aria-label="PCA 碎石图与累计解释方差"
-          viewBox={`0 0 ${width} ${height}`}
-          className="h-44 w-full"
-        >
-          {[0, 0.5, 1].map((t) => {
-            const y = padT + t * plotH
-            const leftVal = barYMax * (1 - t)
-            const rightVal = 100 * (1 - t)
-            return (
-              <g key={t}>
-                <line x1={padL} x2={width - padR} y1={y} y2={y} stroke="#e5e5e5" strokeWidth="1" />
-                <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#737373">
-                  {leftVal.toFixed(0)}%
-                </text>
-                <text x={width - padR + 6} y={y + 3} textAnchor="start" fontSize="9.5" fill="#737373">
-                  {rightVal.toFixed(0)}%
-                </text>
-              </g>
-            )
-          })}
-
-          {bars.map((bar, idx) => {
-            const cx = padL + idx * colW + colW / 2
-            const x = cx - barW / 2
-            const yTop = toBarY(bar.pct)
-            const h = Math.max(2, padT + plotH - yTop)
-            const isSignal = signalCount != null ? idx < signalCount : idx === 0
-            const isHovered = activeIdx === idx
-            return (
-              <g
-                key={bar.component}
-                tabIndex={0}
-                role="button"
-                aria-label={`PC${bar.component} 解释方差 ${bar.pct.toFixed(1)}% 累计 ${bar.cumPct.toFixed(1)}%`}
-                data-pc={bar.component}
-                onMouseEnter={() => setHoveredIdx(idx)}
-                onFocus={() => setHoveredIdx(idx)}
-                onClick={() => setHoveredIdx(idx)}
-                className="cursor-pointer outline-none"
-              >
-                <rect
-                  x={padL + idx * colW}
-                  y={padT}
-                  width={colW}
-                  height={plotH}
-                  fill={isHovered ? 'rgba(2, 132, 199, 0.06)' : 'transparent'}
-                />
-                <rect
-                  x={x}
-                  y={yTop}
-                  width={barW}
-                  height={h}
-                  rx={2.5}
-                  fill={isSignal ? '#0284c7' : '#94a3b8'}
-                  fillOpacity={isHovered ? 1 : 0.85}
-                  stroke={isHovered ? '#0f172a' : 'none'}
-                  strokeWidth={isHovered ? 1.2 : 0}
-                />
-                <text x={cx} y={height - 8} textAnchor="middle" fontSize="9.5" fill="#525252">
-                  PC{bar.component}
-                </text>
-              </g>
-            )
-          })}
-
-          {bars.length >= 2 && (
-            <polyline
-              data-series="cumulative"
-              points={cumPolyline}
-              fill="none"
-              stroke="#0f172a"
-              strokeWidth="2"
-              strokeLinejoin="round"
-            />
-          )}
-          {bars.map((bar, idx) => {
-            const cx = padL + idx * colW + colW / 2
-            const cy = toCumY(bar.cumPct)
-            const isHovered = activeIdx === idx
-            return (
-              <circle
-                key={`dot-${bar.component}`}
-                cx={cx}
-                cy={cy}
-                r={isHovered ? 4 : 2.8}
-                fill="#0f172a"
-                stroke="#ffffff"
-                strokeWidth="1.2"
-                pointerEvents="none"
-              />
-            )
-          })}
-        </svg>
-      ) : (
-        <div className="flex h-44 items-center justify-center rounded border border-dashed bg-background text-[11px] text-muted-foreground">
-          有效资产不足，暂无法绘制 PCA 碎石图
+      {/* Right (5 cols): PC1 / PC2 / PC3 Top Loadings Breakdown */}
+      <div
+        role="region"
+        aria-label="主成分载荷拆解"
+        className="flex flex-col gap-2 rounded-lg border bg-neutral-50/40 p-3 lg:col-span-5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-semibold text-foreground">PC1 / PC2 / PC3 主载荷拆解</h4>
+            <p className="text-[10px] text-muted-foreground">
+              按绝对载荷排序，点击任意主成分联动碎石图
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="inline-block h-2 w-2 rounded-xs bg-sky-600" />
+              正载荷
+            </span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="inline-block h-2 w-2 rounded-xs bg-amber-600" />
+              负载荷
+            </span>
+          </div>
         </div>
-      )}
+
+        {topThreeComponents.length > 0 ? (
+          <div className="flex flex-1 flex-col justify-between gap-2">
+            {topThreeComponents.map((comp) => {
+              const isFocused = activeBar?.component === comp.component
+              const compIdx = bars.findIndex((b) => b.component === comp.component)
+              const topEntries = comp.entries.slice(0, 5)
+              const maxAbs = Math.max(0.25, ...topEntries.map((e) => Math.abs(e.value)))
+              return (
+                <div
+                  key={comp.component}
+                  onMouseEnter={() => {
+                    if (compIdx >= 0) setHoveredIdx(compIdx)
+                  }}
+                  onClick={() => {
+                    if (compIdx >= 0) setHoveredIdx(compIdx)
+                  }}
+                  className={cn(
+                    'rounded-md border bg-background px-2.5 py-1.5 transition-colors tabular-nums',
+                    compIdx >= 0 && 'cursor-pointer',
+                    isFocused ? 'border-sky-400 ring-1 ring-sky-200/80' : 'border-neutral-200',
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-mono font-semibold text-foreground">PC{comp.component}</span>
+                    <span className="text-[10px] text-muted-foreground whitespace-nowrap">
+                      解释方差 {isFiniteNum(comp.pct) ? `${comp.pct.toFixed(1)}%` : '—'}
+                    </span>
+                  </div>
+                  {topEntries.length > 0 ? (
+                    <div className="mt-1 grid grid-cols-5 gap-1.5">
+                      {topEntries.map((entry) => {
+                        const pctW = Math.min(100, Math.round((Math.abs(entry.value) / maxAbs) * 100))
+                        const pos = entry.value >= 0
+                        const acLabel = assetClasses[entry.symbol]
+                          ? formatAssetClassLabel(assetClasses[entry.symbol]!)
+                          : ''
+                        return (
+                          <div
+                            key={entry.symbol}
+                            title={`${entry.symbol}${acLabel ? ` (${acLabel})` : ''}: ${pos ? '+' : ''}${entry.value.toFixed(3)}`}
+                            className="flex flex-col gap-0.5"
+                          >
+                            <div className="flex items-baseline justify-between gap-0.5 font-mono text-[10px]">
+                              <span className="font-medium text-foreground">{entry.symbol}</span>
+                              <span className={cn('text-[9px]', pos ? 'text-sky-800' : 'text-amber-800')}>
+                                {pos ? '+' : ''}
+                                {entry.value.toFixed(2)}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
+                              <div
+                                className={cn('h-full rounded-full', pos ? 'bg-sky-600/85' : 'bg-amber-600/85')}
+                                style={{ width: `${Math.max(10, pctW)}%` }}
+                              />
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div className="mt-1 text-[10px] text-muted-foreground">暂无该主成分资产载荷明细</div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="flex flex-1 items-center justify-center rounded border border-dashed bg-background p-4 text-[11px] text-muted-foreground">
+            暂无主成分资产载荷拆解数据
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -560,12 +689,15 @@ function LedoitWolfHeatmapCard({
 
       {hasMatrix ? (
         <div className="overflow-x-auto">
-          <table className="w-full border-separate border-spacing-0.5 text-center font-mono text-[10px] tabular-nums">
+          <table className="w-full table-fixed border-separate border-spacing-[2px] text-center font-mono text-[10px] tabular-nums">
             <thead>
               <tr>
-                <th className="px-1 py-1 text-left font-normal text-muted-foreground" />
+                <th className="w-11 px-0.5 py-0.5 text-left font-normal text-muted-foreground" />
                 {symbols.map((sym) => (
-                  <th key={sym} className="px-1 py-1 font-medium text-muted-foreground">
+                  <th
+                    key={sym}
+                    className="px-0.5 py-0.5 font-medium text-muted-foreground whitespace-nowrap"
+                  >
                     {sym}
                   </th>
                 ))}
@@ -574,7 +706,10 @@ function LedoitWolfHeatmapCard({
             <tbody>
               {symbols.map((rowSym, rIdx) => (
                 <tr key={rowSym}>
-                  <th scope="row" className="pr-1.5 text-left font-medium text-foreground">
+                  <th
+                    scope="row"
+                    className="w-11 pr-1 text-left font-medium text-foreground whitespace-nowrap"
+                  >
                     {rowSym}
                   </th>
                   {symbols.map((colSym, cIdx) => {
@@ -594,7 +729,7 @@ function LedoitWolfHeatmapCard({
                           title={`${rowSym} × ${colSym}: ρ = ${fmtFiniteFixed(rho, 3, true)}`}
                           style={cellStyle}
                           className={cn(
-                            'flex h-7 w-full min-w-[36px] items-center justify-center rounded-xs border border-transparent text-[10px] transition-shadow',
+                            'flex h-6 w-full min-w-[34px] items-center justify-center rounded-xs border border-transparent text-[10px] leading-none transition-shadow',
                             isFocused && 'ring-1 ring-neutral-900',
                           )}
                         >

@@ -1,5 +1,6 @@
 import { useQueries } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRight, CheckCircle2, Radio, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CheckCircle2, Lock, Radio, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { Link } from 'react-router'
 import { type StrategyRecordModel, strategySignalQuery } from '@/api/queries'
 import { cn } from '@/lib/utils'
 import {
@@ -48,14 +49,16 @@ export function PromotedStrategiesMonitor({
             PRAGMA query_only = ON · 归一化暴露 + 原始交易价参考止损
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onOpenStrategiesLab}
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline"
-        >
-          <span>查看策略验证实验室</span>
-          <ArrowRight className="h-3 w-3" aria-hidden="true" />
-        </button>
+        {promotedStrategies.length > 0 && (
+          <button
+            type="button"
+            onClick={onOpenStrategiesLab}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline whitespace-nowrap"
+          >
+            <span>查看策略验证实验室</span>
+            <ArrowRight className="h-3 w-3" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {chainValid === false && (
@@ -82,21 +85,29 @@ export function PromotedStrategiesMonitor({
           策略实时信号列表读取失败：{errorMessage ?? '请检查本地服务'}
         </div>
       ) : isPending ? (
-        <div className="h-[72px] animate-pulse rounded-md bg-neutral-100" />
+        <div
+          role="status"
+          aria-busy="true"
+          className="flex items-center gap-2 rounded-md border border-dashed bg-neutral-50/70 px-3 py-2 text-xs text-muted-foreground"
+        >
+          <span>正在读取已晋升策略实时暴露…</span>
+        </div>
       ) : promotedStrategies.length === 0 ? (
-        <div className="flex items-start gap-2 rounded-md border border-dashed bg-neutral-50/70 px-3 py-2.5 text-xs text-muted-foreground">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
-          <div className="space-y-0.5">
-            <p className="font-medium text-foreground">当前暂无已晋升生效的量化策略（0 项）</p>
-            <p className="text-[11px] leading-relaxed">
-              仅满足可交易 ETF 宇宙、双基准净主动收益、≥2× 保本摩擦倍数、两级 FDR 与封存 OOS 非矛盾检验的策略，经 CLI{' '}
-              <code className="font-mono">tb strategies promote</code> 晋升后在此输出无状态{' '}
-              <code className="font-mono">target_exposure/1</code> 实时暴露。
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-neutral-300 bg-neutral-50/70 px-3 py-2 text-xs text-muted-foreground">
+          <div className="flex items-center gap-1.5">
+            <Lock className="h-3.5 w-3.5 shrink-0 text-neutral-500" aria-hidden="true" />
+            <span>当前暂无已晋升策略 · 全部策略处于 Dev 探索阶段，OOS 仍处于封存状态</span>
           </div>
+          <Link
+            to="/quant?tab=strategies"
+            className="inline-flex shrink-0 items-center gap-1 font-medium text-sky-800 hover:underline whitespace-nowrap"
+          >
+            <span>查看策略验证</span>
+            <ArrowRight className="h-3 w-3" aria-hidden="true" />
+          </Link>
         </div>
       ) : (
-        <div className="grid gap-2.5 lg:grid-cols-2">
+        <div className={cn('grid gap-2.5', promotedStrategies.length > 1 && 'lg:grid-cols-2')}>
           {promotedStrategies.map((strategy, idx) => {
             const sigQuery = signalQueries[idx]
             const sig = sigQuery?.data

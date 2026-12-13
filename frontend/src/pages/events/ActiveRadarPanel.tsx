@@ -92,7 +92,7 @@ function ConfluenceSplitTable({
                   '—'
                 )}
               </td>
-              <td className="px-2 py-1 text-right font-medium text-foreground">
+              <td className="px-2 py-1 text-right font-medium text-foreground whitespace-nowrap tabular-nums">
                 {fmtSignedPp(r.spread_median_return_pp)}
               </td>
             </tr>
@@ -215,12 +215,12 @@ function PublishedRadarCard({
           {(item.historical_impact ?? []).map((h) => (
             <div key={h.horizon_days} className="rounded border bg-background/90 px-2 py-1 tabular-nums">
               <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                <span>{h.horizon_days}日</span>
-                <span>{h.n_episodes}轮</span>
+                <span className="whitespace-nowrap">{h.horizon_days}日</span>
+                <span className="whitespace-nowrap">{h.n_episodes}轮</span>
               </div>
               <div
                 className={cn(
-                  'mt-0.5 text-xs font-semibold',
+                  'mt-0.5 text-xs font-semibold whitespace-nowrap tabular-nums',
                   h.median_return_pct == null
                     ? 'text-muted-foreground'
                     : h.median_return_pct >= 0
@@ -230,8 +230,9 @@ function PublishedRadarCard({
               >
                 {fmtSignedPct(h.median_return_pct)}
               </div>
-              <div className="text-[10px] text-muted-foreground">
-                胜率 {fmtWinRate(h.win_rate_pct)} · 超额 {fmtSignedPp(h.excess_median_return_pp)}
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0 text-[10px] text-muted-foreground tabular-nums">
+                <span className="whitespace-nowrap">胜率 {fmtWinRate(h.win_rate_pct)}</span>
+                <span className="whitespace-nowrap">超额 {fmtSignedPp(h.excess_median_return_pp)}</span>
               </div>
             </div>
           ))}
@@ -240,18 +241,19 @@ function PublishedRadarCard({
 
       {/* Recent Historical Analogs */}
       {(item.recent_analogs ?? []).length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t pt-1.5 text-[10px] text-muted-foreground tabular-nums">
-          <span className="font-medium text-foreground">近次历史类比：</span>
+        <div className="flex flex-wrap items-center gap-1 border-t pt-1.5 text-[10px] text-muted-foreground tabular-nums">
+          <span className="shrink-0 font-medium text-foreground whitespace-nowrap">近次历史类比：</span>
           {(item.recent_analogs ?? []).slice(0, 4).map((an) => (
             <span
               key={an.start_date}
-              className="rounded border bg-background px-1.5 py-0.5 font-mono"
+              className="inline-flex items-center gap-0.5 rounded border bg-background px-1.5 py-0.5 font-mono whitespace-nowrap"
               title={`63日收益 ${fmtSignedPct(an.return_63d_pct)} / 126日 ${fmtSignedPct(an.return_126d_pct)} / 252日 ${fmtSignedPct(an.return_252d_pct)}`}
             >
-              {an.start_date}
-              <span className="mx-1 text-neutral-300">→</span>
+              <span>{an.start_date}</span>
+              <span className="text-neutral-300">→</span>
               <span
                 className={cn(
+                  'whitespace-nowrap tabular-nums',
                   an.return_63d_pct != null && an.return_63d_pct >= 0
                     ? 'text-emerald-700'
                     : an.return_63d_pct != null
@@ -417,14 +419,19 @@ function WaitingOosCard({
               <Lock className="h-2.5 w-2.5 text-amber-700" aria-hidden="true" />
               <span>冻结 OOS 快照 (Trial #{snap.trial_id})：</span>
             </span>
-            <span className="font-medium text-foreground">
+            <span className="font-medium text-foreground whitespace-nowrap tabular-nums">
               {snap.n_episodes}/2 轮 · {fmtSignedPp(snap.mean_excess_pp)}
             </span>
             {snap.win_rate != null && (
-              <span className="text-muted-foreground">胜率 {(snap.win_rate * 100).toFixed(0)}%</span>
+              <span className="text-muted-foreground whitespace-nowrap tabular-nums">
+                胜率 {(snap.win_rate * 100).toFixed(0)}%
+              </span>
             )}
             {(snap.onset_dates ?? []).map((dt, idx) => (
-              <span key={`${dt}-${idx}`} className="rounded bg-neutral-100 px-1.5 py-0 font-mono text-[10px] text-foreground">
+              <span
+                key={`${dt}-${idx}`}
+                className="rounded bg-neutral-100 px-1.5 py-0 font-mono text-[10px] text-foreground whitespace-nowrap tabular-nums"
+              >
                 {dt} ({fmtSignedPp(snap.onset_excess_pp?.[idx])})
               </span>
             ))}
@@ -488,22 +495,11 @@ export function ActiveRadarPanel({
 
   return (
     <section aria-label="生效事件雷达" className="flex flex-col gap-3 rounded-lg border bg-background p-3.5">
-      {/* Top Bar: Active Radar Title + Summary */}
+      {/* Layer 1 Subheader (summary lives solely in RadarPage top header) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="flex items-center gap-1.5 font-semibold text-foreground">
-            <Radio className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-            <span>实战雷达（已验证可用事件）</span>
-          </div>
-          <span className="text-muted-foreground tabular-nums">
-            已挂出可用 {publishedAll.length} 项 · 近{radar?.recent_window_days ?? 30}日生效 {publishedActive.length} 项 ·
-            待 OOS 样本 {waitingOosPool.length} 项
-          </span>
-          {radar?.as_of && (
-            <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-              as_of {radar.as_of}
-            </span>
-          )}
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <Radio className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+          <span>已挂出生效事件</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -511,7 +507,7 @@ export function ActiveRadarPanel({
             <button
               type="button"
               onClick={() => setShowAllPublished((v) => !v)}
-              className="rounded border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-neutral-50 hover:text-foreground"
+              className="rounded border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-neutral-50 hover:text-foreground whitespace-nowrap"
             >
               {showAllPublished ? `仅看近期生效 (${publishedActive.length})` : `展开全部已挂出 (${publishedAll.length})`}
             </button>
@@ -519,13 +515,13 @@ export function ActiveRadarPanel({
           <button
             type="button"
             onClick={onOpenReview}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline"
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline whitespace-nowrap"
           >
             <span>
               {reviewLinkLabel ??
                 (pendingPromotableCount > 0
-                  ? `前往量化验证（${pendingPromotableCount} 个候选可挂出）`
-                  : '前往量化验证与不可篡改账本')}
+                  ? `${pendingPromotableCount} 个候选可挂出`
+                  : '晋升审核档案')}
             </span>
             <ArrowRight className="h-3 w-3" aria-hidden="true" />
           </button>
@@ -653,7 +649,7 @@ export function ActiveRadarPanel({
           </div>
         </div>
       ) : (
-        <div className="grid gap-2 lg:grid-cols-2">
+        <div className={cn('grid gap-2', displayedPublished.length > 1 && 'lg:grid-cols-2')}>
           {displayedPublished.map((item) => (
             <PublishedRadarCard
               key={`${item.key}-v${item.version}`}

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, Clock } from 'lucide-react'
-import { Fragment, lazy, Suspense, useMemo, useState } from 'react'
+import { Fragment, lazy, type ReactNode, Suspense, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
   type BreadthScreen,
@@ -626,8 +626,8 @@ function RegimeChannels({
         >
           <div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-muted-foreground">广度</span>
-              <span className={cn('rounded px-1.5 py-0.5 text-[11px] font-medium', breadthChip.cls)}>
+              <span className="text-xs font-medium text-muted-foreground whitespace-nowrap">广度</span>
+              <span className={cn('shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap', breadthChip.cls)}>
                 {breadthChip.label}
               </span>
             </div>
@@ -673,9 +673,18 @@ function RegimeChannels({
           staleInputs={staleInputsFor('volatility')}
           to="/market?tab=volatility#iv"
           footnote={
-            vixTermInverted
-              ? '倒挂 · 次日尾部波动放大状态（实证次日 -2% 风险放大约 3.2×–4.6×）'
-              : 'VIX/VIX3M > 1：次日尾部波动放大状态（实证次日 -2% 风险放大约 3.2×–4.6×）'
+            vixTermInverted ? (
+              <>
+                倒挂 · 次日尾部波动放大状态（实证次日 <span className="whitespace-nowrap">-2%</span> 风险放大约{' '}
+                <span className="whitespace-nowrap tabular-nums">3.2×–4.6×）</span>
+              </>
+            ) : (
+              <>
+                <span className="whitespace-nowrap">VIX/VIX3M &gt; 1</span>：次日尾部波动放大状态（实证次日{' '}
+                <span className="whitespace-nowrap">-2%</span> 风险放大约{' '}
+                <span className="whitespace-nowrap tabular-nums">3.2×–4.6×）</span>
+              </>
+            )
           }
           footnoteTone={vixTermInverted ? 'amber' : 'muted'}
         />
@@ -728,24 +737,26 @@ function TrendChannelCard({
     >
       <Link to={to} className="flex h-full flex-col justify-between p-2.5 transition-colors hover:bg-neutral-50/80">
         <div>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold text-foreground">{title}</span>
-              <span className="rounded bg-neutral-100 px-1 py-0 text-[10px] font-medium text-muted-foreground">
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex min-w-0 items-center gap-1">
+              <span className="shrink-0 text-xs font-semibold text-foreground whitespace-nowrap">{title}</span>
+              <span className="shrink-0 rounded bg-neutral-100 px-1 py-0 text-[10px] font-medium text-muted-foreground whitespace-nowrap">
                 主趋势基线
               </span>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               {staleInputs.length > 0 && (
                 <span
                   title={`含滞后输入：${staleInputs.join('、')}`}
-                  className="inline-flex items-center gap-0.5 rounded border border-dashed border-neutral-300 px-1 py-0 text-[10px] text-neutral-400"
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded border border-dashed border-neutral-300 px-1 py-0 text-[10px] text-neutral-400 whitespace-nowrap"
                 >
-                  <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                  <Clock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
                   <span>含滞后输入</span>
                 </span>
               )}
-              <span className={cn('rounded px-1.5 py-0.5 text-[11px] font-medium', s.chip)}>{s.label}</span>
+              <span className={cn('shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap', s.chip)}>
+                {s.label}
+              </span>
             </div>
           </div>
           <dl className="mt-1.5 space-y-0.5 text-xs tabular-nums">
@@ -811,7 +822,7 @@ function ChannelCard({
   staleByCardKey: Map<string, StaleStatus>
   staleInputs: string[]
   to: string
-  footnote?: string
+  footnote?: ReactNode
   footnoteTone?: 'muted' | 'amber'
 }) {
   const s = STATE[state]
@@ -819,19 +830,21 @@ function ChannelCard({
     <article aria-label={`${title}灯号`} className="overflow-hidden rounded-lg border bg-background">
       <Link to={to} className="flex h-full flex-col justify-between p-2.5 transition-colors hover:bg-neutral-50/80">
         <div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted-foreground">{title}</span>
-            <div className="flex items-center gap-1">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="shrink-0 text-xs font-medium text-muted-foreground whitespace-nowrap">{title}</span>
+            <div className="flex shrink-0 items-center gap-1">
               {staleInputs.length > 0 && (
                 <span
                   title={`含滞后输入：${staleInputs.join('、')}`}
-                  className="inline-flex items-center gap-0.5 rounded border border-dashed border-neutral-300 px-1 py-0 text-[10px] text-neutral-400"
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded border border-dashed border-neutral-300 px-1 py-0 text-[10px] text-neutral-400 whitespace-nowrap"
                 >
-                  <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                  <Clock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
                   <span>含滞后输入</span>
                 </span>
               )}
-              <span className={cn('rounded px-1.5 py-0.5 text-[11px] font-medium', s.chip)}>{s.label}</span>
+              <span className={cn('shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap', s.chip)}>
+                {s.label}
+              </span>
             </div>
           </div>
           <dl className="mt-1.5 space-y-0.5 text-xs tabular-nums">

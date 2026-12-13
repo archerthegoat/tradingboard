@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronRight,
   Clock,
   GitBranch,
   Link2,
   Lock,
   Search,
-  ShieldAlert,
   ShieldCheck,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -225,44 +226,16 @@ export function StrategiesWorkbenchPanel({
 
   const statusFilterOptions: ReadonlyArray<{ value: StrategyStatusFilter; label: string }> = [
     { value: 'all', label: `全部 ${statusCounts.all}` },
-    { value: 'promoted', label: `已晋升 ${statusCounts.promoted}` },
-    { value: 'backtested', label: `已试验 ${statusCounts.backtested}` },
+    { value: 'promoted', label: `晋升 ${statusCounts.promoted}` },
+    { value: 'backtested', label: `已验 ${statusCounts.backtested}` },
     { value: 'draft', label: `草稿 ${statusCounts.draft}` },
-    { value: 'unpublished', label: `已撤下 ${statusCounts.unpublished}` },
+    ...(statusCounts.unpublished > 0 || statusFilter === 'unpublished'
+      ? [{ value: 'unpublished' as const, label: `已撤下 ${statusCounts.unpublished}` }]
+      : []),
   ]
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Top Strategy Protocol & 4-Trigger Hash Chain Banner */}
-      <section
-        aria-label="策略验证引擎状态"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3.5 py-2 text-xs"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-foreground">声明式量化策略验证引擎</span>
-          <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-            {listQuery.data.engine_version} · {listQuery.data.protocol_version} · OOS ≥ {listQuery.data.oos_start}
-          </span>
-          <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
-            两级 FDR 家族：{listQuery.data.fdr_passing_families}/{listQuery.data.fdr_m_families} 通过
-          </span>
-          {chainValid ? (
-            <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-900">
-              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-              <span>strategy_trials 4 触发器哈希链完整</span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-900">
-              <ShieldAlert className="h-3 w-3" aria-hidden="true" />
-              <span>哈希链校验失败（{chainErrors.length} 项）</span>
-            </span>
-          )}
-        </div>
-        <span className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-          只读审计 · CLI: tb strategies
-        </span>
-      </section>
-
       {!chainValid && chainErrors.length > 0 && (
         <div
           role="alert"
@@ -278,7 +251,7 @@ export function StrategiesWorkbenchPanel({
       )}
 
       {/* Main 2-Column Strategy Workspace */}
-      <div className="grid items-start gap-3 lg:grid-cols-[310px_minmax(0,1fr)]">
+      <div className="grid items-start gap-3 lg:grid-cols-[300px_minmax(0,1fr)]">
         {/* Left Strategy List */}
         <aside aria-label="策略列表" className="flex flex-col gap-2 rounded-lg border bg-background p-2.5">
           <div className="flex flex-wrap gap-1" role="group" aria-label="策略状态筛选">
@@ -288,7 +261,7 @@ export function StrategiesWorkbenchPanel({
                 type="button"
                 onClick={() => setStatusFilter(opt.value)}
                 className={cn(
-                  'rounded border px-2 py-0.5 text-[11px] transition-colors tabular-nums',
+                  'rounded border px-1.5 py-0.5 text-[11px] whitespace-nowrap transition-colors tabular-nums',
                   statusFilter === opt.value
                     ? 'border-neutral-900 bg-neutral-900 font-medium text-white'
                     : 'border-neutral-200 bg-background text-muted-foreground hover:bg-neutral-50 hover:text-foreground',
@@ -351,7 +324,7 @@ export function StrategiesWorkbenchPanel({
               )}
             </div>
           ) : (
-            <ul className="flex max-h-[calc(100vh-290px)] flex-col gap-1 overflow-y-auto">
+            <ul className="flex max-h-[calc(100vh-240px)] flex-col gap-1 overflow-y-auto">
               {filteredGroups.map((group) => {
                 const rec = group.promotedVersion ?? group.latest
                 const stMeta = STRATEGY_STATUS_META[rec.status]
@@ -367,7 +340,7 @@ export function StrategiesWorkbenchPanel({
                       onClick={() => selectStrategyTarget(group.key)}
                       aria-current={isSelected ? 'true' : undefined}
                       className={cn(
-                        'flex w-full flex-col gap-1 rounded-md border px-2.5 py-2 text-left text-xs transition-colors',
+                        'flex w-full flex-col gap-0.5 rounded-md border px-2.5 py-2 text-left text-xs transition-colors',
                         isSelected
                           ? 'border-neutral-400 bg-neutral-100/90'
                           : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50',
@@ -376,32 +349,36 @@ export function StrategiesWorkbenchPanel({
                       <div className="flex items-center justify-between gap-1.5">
                         <div className="flex min-w-0 items-center gap-1.5">
                           <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-full', stMeta.dot)} />
-                          <span className="truncate font-mono font-medium text-foreground">{group.key}</span>
-                          <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                            v{rec.version}
+                          <span title={group.name} className="truncate font-semibold text-foreground">
+                            {group.name}
                           </span>
                         </div>
                         {rec.promotable_trial_id != null ? (
-                          <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0 text-[10px] font-medium text-emerald-950">
+                          <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0 text-[10px] font-medium text-emerald-950 whitespace-nowrap">
                             PROMO
                           </span>
                         ) : latestVerdict ? (
                           <span
                             className={cn(
-                              'shrink-0 rounded px-1.5 py-0 text-[10px] font-medium',
+                              'shrink-0 rounded px-1.5 py-0 text-[10px] font-medium whitespace-nowrap',
                               STRATEGY_VERDICT_META[latestVerdict]?.chip ?? 'bg-neutral-200 text-neutral-800',
                             )}
                           >
                             {latestVerdict.toUpperCase()}
                           </span>
                         ) : (
-                          <span className="shrink-0 text-[10px] text-muted-foreground">未试验</span>
+                          <span className="shrink-0 text-[10px] text-muted-foreground whitespace-nowrap">未试验</span>
                         )}
                       </div>
-                      <div className="truncate text-[11px] text-foreground/90">{group.name}</div>
-                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground">
+                      <div
+                        title={`${group.key} · v${rec.version}`}
+                        className="truncate pl-3.5 font-mono text-[10px] text-muted-foreground tabular-nums"
+                      >
+                        {group.key} · v{rec.version}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 pl-3.5 text-[10px] text-muted-foreground">
                         <span className="inline-flex flex-wrap items-center gap-1">
-                          <span className={cn('rounded border px-1 py-0 text-[9px]', objMeta.chip)}>
+                          <span className={cn('rounded border px-1 py-0 text-[9px] whitespace-nowrap', objMeta.chip)}>
                             {objMeta.shortLabel}
                           </span>
                           {syms.slice(0, 3).map((s) => (
@@ -414,12 +391,12 @@ export function StrategiesWorkbenchPanel({
                           ))}
                           {syms.length > 3 && <span className="text-[9px]">+{syms.length - 3}</span>}
                           {rec.survivorship_unverified && (
-                            <span className="rounded bg-amber-100 px-1 py-0 text-[9px] text-amber-950">
+                            <span className="rounded bg-amber-100 px-1 py-0 text-[9px] text-amber-950 whitespace-nowrap">
                               幸存者未验
                             </span>
                           )}
                         </span>
-                        <span>{stMeta.label}</span>
+                        <span className="whitespace-nowrap">{stMeta.label}</span>
                       </div>
                     </button>
                   </li>
@@ -459,9 +436,9 @@ export function StrategiesWorkbenchPanel({
           ) : (
             <>
               {/* 1. Governance & Promotion Control Header */}
-              <div className="flex flex-col gap-2.5 rounded-lg border bg-background p-3.5 text-xs">
+              <div className="flex flex-col gap-2 rounded-lg border bg-background p-3 text-xs">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="space-y-1">
+                  <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <h2 className="text-sm font-semibold text-foreground">{readStrategyName(selectedStrategy)}</h2>
                       <span className="font-mono text-xs text-muted-foreground">
@@ -469,7 +446,7 @@ export function StrategiesWorkbenchPanel({
                       </span>
                       <span
                         className={cn(
-                          'rounded border px-1.5 py-0 text-[10px] font-medium',
+                          'rounded border px-1.5 py-0 text-[10px] font-medium whitespace-nowrap',
                           STRATEGY_STATUS_META[selectedStrategy.status].chip,
                         )}
                       >
@@ -478,14 +455,14 @@ export function StrategiesWorkbenchPanel({
                       <span
                         title={STRATEGY_DATA_TIER_META[selectedStrategy.data_tier].note}
                         className={cn(
-                          'rounded border px-1.5 py-0 text-[10px] font-medium',
+                          'rounded border px-1.5 py-0 text-[10px] font-medium whitespace-nowrap',
                           STRATEGY_DATA_TIER_META[selectedStrategy.data_tier].chip,
                         )}
                       >
                         {STRATEGY_DATA_TIER_META[selectedStrategy.data_tier].label}
                       </span>
                       {selectedStrategy.survivorship_unverified && (
-                        <span className="inline-flex items-center gap-0.5 rounded border border-amber-300 bg-amber-50 px-1.5 py-0 text-[10px] font-medium text-amber-950">
+                        <span className="inline-flex items-center gap-0.5 rounded border border-amber-300 bg-amber-50 px-1.5 py-0 text-[10px] font-medium text-amber-950 whitespace-nowrap">
                           <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                           <span>survivorship_unverified（阻断晋升）</span>
                         </span>
@@ -494,7 +471,7 @@ export function StrategiesWorkbenchPanel({
                     {readStrategyDescription(selectedStrategy) && (
                       <p className="text-[11px] text-muted-foreground">{readStrategyDescription(selectedStrategy)}</p>
                     )}
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground tabular-nums">
                       <span title={selectedStrategy.spec_hash}>
                         spec_hash <code className="font-mono text-foreground">{selectedStrategy.spec_hash.slice(0, 12)}</code>
                       </span>
@@ -514,7 +491,7 @@ export function StrategiesWorkbenchPanel({
                         （剩余 {selectedStrategy.oos_peeks_remaining} 次）
                       </span>
                       {selectedStrategy.promote_recheck_after && (
-                        <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0 text-[10px] font-medium text-amber-950">
+                        <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0 text-[10px] font-medium text-amber-950 whitespace-nowrap">
                           <Clock className="h-3 w-3" aria-hidden="true" />
                           <span>182日复检解锁 {selectedStrategy.promote_recheck_after}</span>
                         </span>
@@ -523,26 +500,26 @@ export function StrategiesWorkbenchPanel({
                   </div>
 
                   {/* Read-Only Governance Status */}
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-[11px]">
                     {selectedStrategy.status === 'promoted' ? (
-                      <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 font-medium text-emerald-950">
+                      <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 font-medium text-emerald-950 whitespace-nowrap">
                         <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>已晋升发布 · 实时信号生效</span>
                       </span>
                     ) : canPromotePublish ? (
-                      <span className="inline-flex items-center gap-1 rounded bg-sky-100 px-2 py-0.5 font-medium text-sky-950">
+                      <span className="inline-flex items-center gap-1 rounded bg-sky-100 px-2 py-0.5 font-medium text-sky-950 whitespace-nowrap">
                         <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>OOS 已达标 · 待 CLI 晋升</span>
                       </span>
                     ) : selectedStrategy.promote_eligible ? (
-                      <span className="inline-flex items-center gap-1 rounded bg-sky-50 px-2 py-0.5 font-medium text-sky-900 border border-sky-200">
+                      <span className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-2 py-0.5 font-medium text-sky-900 whitespace-nowrap">
                         <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                         <span>Dev 达标 · 可由 CLI 发起 OOS 检验</span>
                       </span>
                     ) : (
                       <span
                         title={promotePublishBlockReason || selectedStrategy.promote_block_reason || undefined}
-                        className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-muted-foreground"
+                        className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-muted-foreground whitespace-nowrap"
                       >
                         <Lock className="h-3 w-3" aria-hidden="true" />
                         <span>晋升门控锁定</span>
@@ -551,31 +528,25 @@ export function StrategiesWorkbenchPanel({
                   </div>
                 </div>
 
-                {/* Inline 4-way HTTP 409 Eligibility Block Notice */}
-                {!selectedStrategy.promote_eligible && selectedStrategy.promote_block_reason && (
-                  <div className="flex items-start gap-1.5 rounded bg-neutral-50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                    <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
-                    <span>
-                      晋升检验已门控锁定
-                      {selectedStrategy.promote_block_code && (
-                        <code className="mx-1 rounded bg-neutral-200/70 px-1 py-0 font-mono text-[10px] text-foreground">
-                          {selectedStrategy.promote_block_code}
-                        </code>
-                      )}
-                      ：{selectedStrategy.promote_block_reason}
-                    </span>
-                  </div>
-                )}
-                {selectedStrategy.status !== 'promoted' && !canPromotePublish && promotePublishBlockReason && (
-                  <div className="flex items-start gap-1.5 rounded bg-neutral-50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                    <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
-                    <span>晋升发布门控：{promotePublishBlockReason}</span>
-                  </div>
-                )}
+                {/* Unified Compact 1-Line Promotion Gate Strip (expandable for full details) */}
+                {selectedStrategy.status !== 'promoted' &&
+                  ((!selectedStrategy.promote_eligible && selectedStrategy.promote_block_reason) ||
+                    (!canPromotePublish && promotePublishBlockReason)) && (
+                    <StrategyPromotionLockStrip
+                      key={`lock-${selectedStrategy.id}`}
+                      chainValid={chainValid}
+                      blockCode={selectedStrategy.promote_block_code}
+                      checkBlockReason={
+                        !selectedStrategy.promote_eligible ? selectedStrategy.promote_block_reason : null
+                      }
+                      publishBlockReason={!canPromotePublish ? promotePublishBlockReason : null}
+                    />
+                  )}
               </div>
 
-              {/* 2. Always-Visible Compact Strategy Spec Definition Card */}
+              {/* 2. Compact 1-Line Collapsible Strategy Spec Bar (expanded on demand) */}
               <StrategySpecDefinitionCard
+                key={`spec-${selectedStrategy.id}`}
                 strategy={selectedStrategy}
                 referencedEvents={referencedEvents}
               />
@@ -620,7 +591,7 @@ export function StrategiesWorkbenchPanel({
                     familyFdr={familyFdr}
                   />
                   <VolRegimeHeatmapCard
-                    key={selectedStrategy.id}
+                    key={`regime-${selectedStrategy.id}`}
                     strategyId={selectedStrategy.id}
                     cliHint={`tb math regime-matrix --strategy ${selectedStrategy.key}`}
                   />
@@ -635,7 +606,7 @@ export function StrategiesWorkbenchPanel({
 
               {activeTab === 'monte_carlo' && (
                 <MonteCarloPanel
-                  key={selectedStrategy.id}
+                  key={`mc-${selectedStrategy.id}`}
                   strategyId={selectedStrategy.id}
                   strategyKey={selectedStrategy.key}
                   version={selectedStrategy.version}
@@ -644,7 +615,7 @@ export function StrategiesWorkbenchPanel({
 
               {activeTab === 'signal' && (
                 <StrategySignalCard
-                  key={selectedStrategy.id}
+                  key={`sig-${selectedStrategy.id}`}
                   strategyId={selectedStrategy.id}
                   strategyKey={selectedStrategy.key}
                   version={selectedStrategy.version}
@@ -671,6 +642,98 @@ export function StrategiesWorkbenchPanel({
   )
 }
 
+function StrategyPromotionLockStrip({
+  chainValid,
+  blockCode,
+  checkBlockReason,
+  publishBlockReason,
+}: {
+  chainValid: boolean
+  blockCode: string | null | undefined
+  checkBlockReason: string | null | undefined
+  publishBlockReason: string | null | undefined
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const shortReason = !chainValid
+    ? (publishBlockReason ?? checkBlockReason ?? '')
+    : (checkBlockReason ?? publishBlockReason ?? '')
+
+  return (
+    <div className="rounded border border-neutral-200/80 bg-neutral-50/80 text-[11px] text-muted-foreground">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-2.5 py-1 text-left transition-colors hover:bg-neutral-100/70"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <Lock className="h-3 w-3 shrink-0 text-neutral-500" aria-hidden="true" />
+          <span className="shrink-0 font-medium text-foreground">晋升门控锁定</span>
+          {blockCode && (
+            <code className="shrink-0 rounded bg-neutral-200/80 px-1 py-0 font-mono text-[10px] text-foreground">
+              {blockCode}
+            </code>
+          )}
+          <span className="min-w-0 truncate" title={shortReason}>
+            · {shortReason}
+          </span>
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-foreground whitespace-nowrap">
+          <span>{expanded ? '收起' : '详情'}</span>
+          {expanded ? (
+            <ChevronDown className="h-3 w-3" aria-hidden="true" />
+          ) : (
+            <ChevronRight className="h-3 w-3" aria-hidden="true" />
+          )}
+        </span>
+      </button>
+      {expanded && (
+        <div className="space-y-1 border-t border-neutral-200/80 px-2.5 py-1.5 text-[11px]">
+          {checkBlockReason && (
+            <div>
+              <span className="font-medium text-foreground">晋升检验门控：</span>
+              {blockCode && (
+                <code className="mr-1 rounded bg-neutral-200/70 px-1 py-0 font-mono text-[10px] text-foreground">
+                  {blockCode}
+                </code>
+              )}
+              <span>{checkBlockReason}</span>
+            </div>
+          )}
+          {publishBlockReason && (
+            <div>
+              <span className="font-medium text-foreground">晋升发布门控：</span>
+              <span>{publishBlockReason}</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function formatRebalanceSummary(def: Record<string, unknown>): string | null {
+  const execObj = def.execution as Record<string, unknown> | undefined
+  const raw = def.rebalance ?? execObj?.rebalance
+  if (typeof raw === 'string' && raw.trim()) return raw.trim()
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const r = raw as Record<string, unknown>
+    const parts = [
+      typeof r.frequency === 'string'
+        ? r.frequency
+        : typeof r.cadence === 'string'
+          ? r.cadence
+          : typeof r.mode === 'string'
+            ? r.mode
+            : null,
+      typeof r.day === 'string' || typeof r.day === 'number' ? String(r.day) : null,
+      typeof r.band_pct === 'number' ? `±${r.band_pct}%` : null,
+    ].filter((x): x is string => Boolean(x))
+    if (parts.length > 0) return parts.join(' ')
+  }
+  return null
+}
+
 function StrategySpecDefinitionCard({
   strategy,
   referencedEvents,
@@ -679,6 +742,10 @@ function StrategySpecDefinitionCard({
   referencedEvents: ReturnType<typeof extractReferencedEvents>
 }) {
   const def = strategy.definition ?? {}
+  const schemaVersion =
+    typeof def.schema_version === 'string' && def.schema_version.trim()
+      ? def.schema_version.trim()
+      : 'strategy/1'
   const regime = (def.regime as Record<string, unknown> | undefined) ?? {}
   const sizing = (def.sizing as Record<string, unknown> | undefined) ?? {}
   const stops = (def.stops as Record<string, unknown> | undefined) ?? {}
@@ -696,107 +763,153 @@ function StrategySpecDefinitionCard({
 
   const objMeta = STRATEGY_OBJECTIVE_META[strategy.objective_enum]
   const rbMeta = STRATEGY_RETURN_BASIS_META[strategy.return_basis]
+  const fillConv = String(execution.fill_convention ?? 'next_open')
+  const cashYield = String(execution.cash_yield ?? 'US3M')
+  const costSummary = `${String(execution.commission_bps ?? 1)}/${String(execution.spread_bps ?? 2)}/${String(execution.slippage_bps ?? 3)}bps`
+  const rebalanceSummary = formatRebalanceSummary(def)
+  const symbolsCompact =
+    symbols.length === 0
+      ? '—'
+      : symbols.length <= 4
+        ? symbols.join(',')
+        : `${symbols.slice(0, 3).join(',')} +${symbols.length - 3}`
+
+  const summaryParts = [
+    objMeta.shortLabel,
+    rbMeta.shortLabel,
+    `${symbolsCompact} (${symbols.length})`,
+    `${fillConv}/${cashYield}/${costSummary}`,
+    ...(rebalanceSummary ? [`调仓 ${rebalanceSummary}`] : []),
+    ...(referencedEvents.length > 0 ? [`上游事件 ${referencedEvents.length}`] : []),
+  ].join(' · ')
 
   return (
-    <section aria-label="策略规格定义卡" className="flex flex-col gap-2 rounded-lg border bg-background p-3 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-semibold text-foreground">不可变策略规格卡（strategy/1）</span>
-          <span className={cn('rounded border px-1.5 py-0 text-[10px] font-medium', objMeta.chip)}>
-            {objMeta.label}
-          </span>
-          <span className={cn('rounded border px-1.5 py-0 text-[10px] font-medium', rbMeta.chip)}>
-            {rbMeta.shortLabel}
-          </span>
-        </div>
-        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-          标的池 ({symbols.length})：{symbols.join(', ') || '—'}
+    <Disclosure
+      ariaLabel="策略规格定义卡"
+      defaultOpen={false}
+      label={
+        <span className="inline-flex items-center gap-1.5">
+          <span>不可变规格</span>
+          <code className="rounded bg-neutral-100 px-1 py-0 font-mono text-[10px] font-normal text-muted-foreground">
+            {schemaVersion}
+          </code>
         </span>
-      </div>
-
-      <div className="grid gap-2 text-[11px] md:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded border bg-neutral-50/70 px-2.5 py-1.5">
-          <div className="text-[10px] text-muted-foreground">状态信号与暴露阶梯</div>
-          <div className="mt-0.5 break-words font-mono text-[11px] text-foreground">{regimeExpr}</div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
-            阶梯：[{ladder.map((x) => fmtExposurePct(x)).join(' → ') || '—'}]
-          </div>
-        </div>
-
-        <div className="rounded border bg-neutral-50/70 px-2.5 py-1.5 tabular-nums">
-          <div className="text-[10px] text-muted-foreground">滞后与防抖状态机</div>
-          <div className="mt-0.5 font-mono text-foreground">
-            persist={String(hysteresis.persist_days ?? 1)}d · min_hold={String(hysteresis.min_hold_days ?? 0)}d ·
-            cooldown={String(hysteresis.cooldown_days ?? 0)}d
-          </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">
-            定容：{String(sizing.mode ?? 'single_asset')}（上限{' '}
-            {typeof sizing.max_single_weight === 'number' ? fmtExposurePct(sizing.max_single_weight) : '100%'}）
-          </div>
-        </div>
-
-        <div className="rounded border bg-neutral-50/70 px-2.5 py-1.5 tabular-nums">
-          <div className="text-[10px] text-muted-foreground">止损所有权与口径</div>
-          <div className="mt-0.5 font-mono text-foreground">
-            {String(stops.mode ?? 'none')}
-            {stops.mode === 'atr_trail'
-              ? ` (${String(stops.k_atr ?? '?')}×ATR(${String(stops.atr_window ?? '?')}))`
-              : stops.mode === 'fixed_dd_stop'
-                ? ` (-${String(stops.dd_threshold_pct ?? '?')}% Stage A)`
-                : ''}
-          </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">
-            重入策略：{String(stops.reentry_policy ?? 'signal_on_after_cooldown')}
-          </div>
-        </div>
-
-        <div className="rounded border bg-neutral-50/70 px-2.5 py-1.5 tabular-nums">
-          <div className="text-[10px] text-muted-foreground">执行撮合与摩擦假设</div>
-          <div className="mt-0.5 font-mono text-foreground">
-            {String(execution.fill_convention ?? 'next_open')} · 现金 {String(execution.cash_yield ?? 'US3M')}
-          </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">
-            佣 {String(execution.commission_bps ?? 1)} / 差 {String(execution.spread_bps ?? 2)} / 滑{' '}
-            {String(execution.slippage_bps ?? 3)} bps
-          </div>
-        </div>
-      </div>
-
-      {/* Merkle-locked upstream event_ref lineage */}
-      {referencedEvents.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t pt-2 text-[11px]">
-          <span className="inline-flex items-center gap-1 font-medium text-foreground">
-            <Link2 className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
-            <span>Merkle 锁定上游事件血缘：</span>
-          </span>
-          {referencedEvents.map((ref) => (
-            <span
-              key={`${ref.event_key}-${ref.event_spec_hash}-${ref.is_exit_ref ? 'exit' : 'entry'}`}
-              title={`event_spec_hash=${ref.event_spec_hash}`}
-              className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50/80 px-2 py-0.5 font-mono text-[10px] text-sky-950"
-            >
-              <span>
-                {ref.is_exit_ref ? 'exit:' : ''}
-                {ref.event_key} {formatEventVersionTag(ref.event_version)}
-              </span>
-              <span className="text-sky-700">#{ref.event_spec_hash.slice(0, 10)}</span>
-              <span>({ref.events_version})</span>
-              {ref.hold_days != null && <span>hold={ref.hold_days}d</span>}
+      }
+      summary={summaryParts}
+      badge={
+        <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] font-medium text-foreground whitespace-nowrap">
+          展开规格与 JSON
+        </span>
+      }
+      openBadge={
+        <span className="rounded border border-neutral-300 bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-foreground whitespace-nowrap">
+          收起规格与 JSON
+        </span>
+      }
+    >
+      <div className="flex flex-col gap-2.5 p-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold text-foreground">不可变策略规格卡（{schemaVersion}）</span>
+            <span className={cn('rounded border px-1.5 py-0 text-[10px] font-medium', objMeta.chip)}>
+              {objMeta.label}
             </span>
-          ))}
+            <span className={cn('rounded border px-1.5 py-0 text-[10px] font-medium', rbMeta.chip)}>
+              {rbMeta.shortLabel}
+            </span>
+          </div>
+          <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+            标的池 ({symbols.length})：{symbols.join(', ') || '—'}
+          </span>
         </div>
-      )}
 
-      <Disclosure
-        ariaLabel="strategy/1 原始规格 JSON"
-        label="查看 strategy/1 原始规格 JSON"
-        summary={`${strategy.key} v${strategy.version} · #${strategy.spec_hash.slice(0, 12)}`}
-      >
-        <pre className="max-h-72 overflow-auto bg-neutral-50 p-3 font-mono text-[11px] leading-relaxed text-neutral-800">
-          {JSON.stringify(strategy.definition, null, 2)}
-        </pre>
-      </Disclosure>
-    </section>
+        <div className="grid gap-2 text-[11px] md:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded border bg-neutral-50/70 px-2.5 py-1.5">
+            <div className="text-[10px] text-muted-foreground">状态信号与暴露阶梯</div>
+            <div className="mt-0.5 break-words font-mono text-[11px] text-foreground">{regimeExpr}</div>
+            <div className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
+              阶梯：[{ladder.map((x) => fmtExposurePct(x)).join(' → ') || '—'}]
+            </div>
+          </div>
+
+          <div className="rounded border bg-neutral-50/70 px-2.5 py-1.5 tabular-nums">
+            <div className="text-[10px] text-muted-foreground">滞后与防抖状态机</div>
+            <div className="mt-0.5 font-mono text-foreground">
+              persist={String(hysteresis.persist_days ?? 1)}d · min_hold={String(hysteresis.min_hold_days ?? 0)}d ·
+              cooldown={String(hysteresis.cooldown_days ?? 0)}d
+            </div>
+            <div className="mt-0.5 text-[10px] text-muted-foreground">
+              定容：{String(sizing.mode ?? 'single_asset')}（上限{' '}
+              {typeof sizing.max_single_weight === 'number' ? fmtExposurePct(sizing.max_single_weight) : '100%'}）
+            </div>
+          </div>
+
+          <div className="rounded border bg-neutral-50/70 px-2.5 py-1.5 tabular-nums">
+            <div className="text-[10px] text-muted-foreground">止损所有权与口径</div>
+            <div className="mt-0.5 font-mono text-foreground">
+              {String(stops.mode ?? 'none')}
+              {stops.mode === 'atr_trail'
+                ? ` (${String(stops.k_atr ?? '?')}×ATR(${String(stops.atr_window ?? '?')}))`
+                : stops.mode === 'fixed_dd_stop'
+                  ? ` (-${String(stops.dd_threshold_pct ?? '?')}% Stage A)`
+                  : ''}
+            </div>
+            <div className="mt-0.5 text-[10px] text-muted-foreground">
+              重入策略：{String(stops.reentry_policy ?? 'signal_on_after_cooldown')}
+            </div>
+          </div>
+
+          <div className="rounded border bg-neutral-50/70 px-2.5 py-1.5 tabular-nums">
+            <div className="text-[10px] text-muted-foreground">执行撮合与摩擦假设</div>
+            <div className="mt-0.5 font-mono text-foreground">
+              {fillConv} · 现金 {cashYield}
+              {rebalanceSummary ? ` · 调仓 ${rebalanceSummary}` : ''}
+            </div>
+            <div className="mt-0.5 text-[10px] text-muted-foreground">
+              佣 {String(execution.commission_bps ?? 1)} / 差 {String(execution.spread_bps ?? 2)} / 滑{' '}
+              {String(execution.slippage_bps ?? 3)} bps
+            </div>
+          </div>
+        </div>
+
+        {/* Merkle-locked upstream event_ref lineage */}
+        {referencedEvents.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t pt-2 text-[11px]">
+            <span className="inline-flex items-center gap-1 font-medium text-foreground">
+              <Link2 className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
+              <span>Merkle 锁定上游事件血缘：</span>
+            </span>
+            {referencedEvents.map((ref) => (
+              <span
+                key={`${ref.event_key}-${ref.event_spec_hash}-${ref.is_exit_ref ? 'exit' : 'entry'}`}
+                title={`event_spec_hash=${ref.event_spec_hash}`}
+                className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50/80 px-2 py-0.5 font-mono text-[10px] text-sky-950"
+              >
+                <span>
+                  {ref.is_exit_ref ? 'exit:' : ''}
+                  {ref.event_key} {formatEventVersionTag(ref.event_version)}
+                </span>
+                <span className="text-sky-700">#{ref.event_spec_hash.slice(0, 10)}</span>
+                <span>({ref.events_version})</span>
+                {ref.hold_days != null && <span>hold={ref.hold_days}d</span>}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="overflow-hidden rounded-md border">
+          <div className="flex items-center justify-between border-b bg-neutral-50/80 px-2.5 py-1 text-[11px] text-muted-foreground tabular-nums">
+            <span className="font-medium text-foreground">{schemaVersion} 原始规格 JSON</span>
+            <span className="font-mono text-[10px]">
+              {strategy.key} v{strategy.version} · #{strategy.spec_hash.slice(0, 12)}
+            </span>
+          </div>
+          <pre className="max-h-72 overflow-auto bg-neutral-50 p-3 font-mono text-[11px] leading-relaxed text-neutral-800">
+            {JSON.stringify(strategy.definition, null, 2)}
+          </pre>
+        </div>
+      </div>
+    </Disclosure>
   )
 }
 
