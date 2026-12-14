@@ -59,6 +59,107 @@
         }
       }
     },
+    "/api/screens/macro-charts": {
+      "get": {
+        "summary": "Get Macro Charts",
+        "description": "Multi-year interactive causal macro charts & 36-ETF cross-asset scoreboard (cached).",
+        "operationId": "getMacroCharts",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "3M",
+                "6M",
+                "1Y",
+                "3Y",
+                "5Y",
+                "MAX"
+              ],
+              "type": "string",
+              "default": "5Y",
+              "title": "Range"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacroChartsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/screens/macro-charts/vol/{symbol}": {
+      "get": {
+        "summary": "Get Macro Charts Vol",
+        "description": "Daily causal EWMA/RV21/GARCH volatility drilldown for any ETF/symbol (cached).",
+        "operationId": "getMacroChartsVol",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1260,
+              "minimum": 21,
+              "default": 252,
+              "title": "Window"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacroVolDrilldownResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/screens/breadth": {
       "get": {
         "summary": "Get Breadth Screen",
@@ -862,6 +963,46 @@
         }
       }
     },
+    "/api/screens/quick-fact/{symbol}": {
+      "get": {
+        "summary": "Get Quick Fact",
+        "description": "Zero-404 global Quick Fact card for any symbol in `daily_bars` (stocks, ETFs, baskets).",
+        "operationId": "getQuickFact",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuickFactResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/valuation/dossiers": {
       "get": {
         "summary": "List Dossiers",
@@ -1569,6 +1710,46 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EventTimelineResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/events/{event_id}/co-occurrence": {
+      "get": {
+        "summary": "Get Event Co Occurrence Endpoint",
+        "description": "Today's 4-pillar descriptive macro state alongside every point-in-time historical trigger.\n\nCached via `memo.cached_response` with DB watermark protection; strictly redacts OOS forward\nreturns for any unpromoted event.",
+        "operationId": "getEventCoOccurrence",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventCoOccurrenceResponse"
                 }
               }
             }
@@ -4085,6 +4266,252 @@
         ],
         "title": "ChannelState"
       },
+      "CoOccurrenceMetricsModel": {
+        "properties": {
+          "vix": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix"
+          },
+          "hy_oas": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hy Oas"
+          },
+          "real10y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Real10Y"
+          },
+          "move": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Move"
+          },
+          "spx_dd_63d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx Dd 63D"
+          }
+        },
+        "type": "object",
+        "title": "CoOccurrenceMetricsModel"
+      },
+      "CoOccurrenceTodayModel": {
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "trend_breadth": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "Trend Breadth"
+          },
+          "vol_tail": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "Vol Tail"
+          },
+          "credit_funding": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "Credit Funding"
+          },
+          "rates_carry": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "Rates Carry"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/CoOccurrenceMetricsModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trend_breadth",
+          "vol_tail",
+          "credit_funding",
+          "rates_carry",
+          "metrics"
+        ],
+        "title": "CoOccurrenceTodayModel"
+      },
+      "CoOccurrenceTriggerModel": {
+        "properties": {
+          "trigger_date": {
+            "type": "string",
+            "title": "Trigger Date"
+          },
+          "split": {
+            "type": "string",
+            "enum": [
+              "dev",
+              "oos"
+            ],
+            "title": "Split"
+          },
+          "trend_breadth": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "Trend Breadth"
+          },
+          "vol_tail": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "Vol Tail"
+          },
+          "credit_funding": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "Credit Funding"
+          },
+          "rates_carry": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "Rates Carry"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/CoOccurrenceMetricsModel"
+          },
+          "fwd_63d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fwd 63D Pct"
+          },
+          "fwd_126d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fwd 126D Pct"
+          },
+          "fwd_252d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fwd 252D Pct"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "win",
+              "loss",
+              "pending"
+            ],
+            "title": "Outcome"
+          },
+          "similarity_score": {
+            "type": "number",
+            "title": "Similarity Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trigger_date",
+          "split",
+          "trend_breadth",
+          "vol_tail",
+          "credit_funding",
+          "rates_carry",
+          "metrics",
+          "outcome",
+          "similarity_score"
+        ],
+        "title": "CoOccurrenceTriggerModel"
+      },
       "CombineNodeInput": {
         "properties": {
           "type": {
@@ -4751,6 +5178,97 @@
         ],
         "title": "CreditLiquidityCard"
       },
+      "CreditSpreadsChartModel": {
+        "properties": {
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "hy_oas": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Hy Oas"
+          },
+          "baa10y": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Baa10Y"
+          },
+          "hy_oas_p20": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Hy Oas P20"
+          },
+          "hy_oas_p50": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Hy Oas P50"
+          },
+          "hy_oas_p80": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Hy Oas P80"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dates",
+          "hy_oas",
+          "baa10y",
+          "hy_oas_p20",
+          "hy_oas_p50",
+          "hy_oas_p80"
+        ],
+        "title": "CreditSpreadsChartModel"
+      },
       "CrossAssetProfileResponse": {
         "properties": {
           "schema_version": {
@@ -4839,6 +5357,170 @@
           "vol_series"
         ],
         "title": "CrossAssetProfileResponse"
+      },
+      "CrossAssetRowModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "asset_class": {
+            "type": "string",
+            "enum": [
+              "us_broad",
+              "us_sector",
+              "rates",
+              "credit",
+              "precious_metals",
+              "commodities_fx",
+              "international"
+            ],
+            "title": "Asset Class"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "ret_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 1W"
+          },
+          "ret_1m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 1M"
+          },
+          "ret_3m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 3M"
+          },
+          "ret_1y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 1Y"
+          },
+          "tsmom_126": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tsmom 126"
+          },
+          "ann_vol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ann Vol"
+          },
+          "ewma_vol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ewma Vol"
+          },
+          "garch_vol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Garch Vol"
+          },
+          "max_dd_1y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Dd 1Y"
+          },
+          "vol_regime": {
+            "type": "string",
+            "enum": [
+              "low_vol",
+              "normal_vol",
+              "high_vol",
+              "crisis",
+              "unknown"
+            ],
+            "title": "Vol Regime"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "asset_class",
+          "price",
+          "ret_1w",
+          "ret_1m",
+          "ret_3m",
+          "ret_1y",
+          "tsmom_126",
+          "ann_vol",
+          "ewma_vol",
+          "garch_vol",
+          "max_dd_1y",
+          "vol_regime"
+        ],
+        "title": "CrossAssetRowModel"
       },
       "CurveHistorySeries": {
         "properties": {
@@ -6323,6 +7005,57 @@
           "report"
         ],
         "title": "EventBacktestResponse"
+      },
+      "EventCoOccurrenceResponse": {
+        "properties": {
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "event_key": {
+            "type": "string",
+            "title": "Event Key"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "oos_redacted": {
+            "type": "boolean",
+            "title": "Oos Redacted",
+            "default": false
+          },
+          "today": {
+            "$ref": "#/components/schemas/CoOccurrenceTodayModel"
+          },
+          "historical_triggers": {
+            "items": {
+              "$ref": "#/components/schemas/CoOccurrenceTriggerModel"
+            },
+            "type": "array",
+            "title": "Historical Triggers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "event_key",
+          "title",
+          "today",
+          "historical_triggers"
+        ],
+        "title": "EventCoOccurrenceResponse"
       },
       "EventConditionModel": {
         "properties": {
@@ -8141,6 +8874,98 @@
         "type": "object",
         "title": "ExecutionSpecInput"
       },
+      "FedBalanceSheetChartModel": {
+        "properties": {
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "walcl_t": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Walcl T"
+          },
+          "wresbal_t": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Wresbal T"
+          },
+          "wdtgal_t": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Wdtgal T"
+          },
+          "rrpontsyd_t": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Rrpontsyd T"
+          },
+          "spx_close": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Spx Close"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dates",
+          "walcl_t",
+          "wresbal_t",
+          "wdtgal_t",
+          "rrpontsyd_t",
+          "spx_close"
+        ],
+        "title": "FedBalanceSheetChartModel",
+        "description": "Standalone honest H.4.1 components in $T alongside SPX (zero synthetic liquidity index)."
+      },
       "FinancialQualitySummaryModel": {
         "properties": {
           "quarters": {
@@ -8203,6 +9028,126 @@
           "notes"
         ],
         "title": "FinancialQualitySummaryModel"
+      },
+      "FourPillarItemModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "trend_breadth",
+              "vol_tail",
+              "credit_funding",
+              "rates_carry"
+            ],
+            "title": "Key"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "State"
+          },
+          "state_label": {
+            "type": "string",
+            "title": "State Label"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/PillarMetricModel"
+            },
+            "type": "array",
+            "title": "Metrics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "state",
+          "state_label",
+          "summary",
+          "metrics"
+        ],
+        "title": "FourPillarItemModel"
+      },
+      "FourPillarsRadarModel": {
+        "properties": {
+          "provenance": {
+            "type": "string",
+            "const": "descriptive_telemetry",
+            "title": "Provenance",
+            "default": "descriptive_telemetry"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "overall_state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "Overall State"
+          },
+          "regime_label": {
+            "type": "string",
+            "title": "Regime Label"
+          },
+          "pillars": {
+            "items": {
+              "$ref": "#/components/schemas/FourPillarItemModel"
+            },
+            "type": "array",
+            "title": "Pillars"
+          },
+          "trend_breadth": {
+            "$ref": "#/components/schemas/FourPillarItemModel"
+          },
+          "vol_tail": {
+            "$ref": "#/components/schemas/FourPillarItemModel"
+          },
+          "credit_funding": {
+            "$ref": "#/components/schemas/FourPillarItemModel"
+          },
+          "rates_carry": {
+            "$ref": "#/components/schemas/FourPillarItemModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "overall_state",
+          "regime_label",
+          "pillars",
+          "trend_breadth",
+          "vol_tail",
+          "credit_funding",
+          "rates_carry"
+        ],
+        "title": "FourPillarsRadarModel",
+        "description": "2-Plane 4-Pillar orthogonal descriptive telemetry radar (zero prescriptive wording)."
       },
       "FreshnessGroupModel": {
         "properties": {
@@ -10116,6 +11061,151 @@
         ],
         "title": "LiveTriggerEvalModel"
       },
+      "MacroChartsResponse": {
+        "properties": {
+          "range": {
+            "type": "string",
+            "enum": [
+              "3M",
+              "6M",
+              "1Y",
+              "3Y",
+              "5Y",
+              "MAX"
+            ],
+            "title": "Range"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "spx_regime": {
+            "$ref": "#/components/schemas/SpxRegimeChartModel"
+          },
+          "yield_curve": {
+            "$ref": "#/components/schemas/YieldCurveChartModel"
+          },
+          "credit_spreads": {
+            "$ref": "#/components/schemas/CreditSpreadsChartModel"
+          },
+          "fed_balance_sheet": {
+            "$ref": "#/components/schemas/FedBalanceSheetChartModel"
+          },
+          "cross_asset_36": {
+            "items": {
+              "$ref": "#/components/schemas/CrossAssetRowModel"
+            },
+            "type": "array",
+            "title": "Cross Asset 36"
+          }
+        },
+        "type": "object",
+        "required": [
+          "range",
+          "as_of",
+          "spx_regime",
+          "yield_curve",
+          "credit_spreads",
+          "fed_balance_sheet",
+          "cross_asset_36"
+        ],
+        "title": "MacroChartsResponse"
+      },
+      "MacroVolDrilldownResponse": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "window": {
+            "type": "integer",
+            "title": "Window"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "ewma_vol_pct": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Ewma Vol Pct"
+          },
+          "rv21_vol_pct": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Rv21 Vol Pct"
+          },
+          "garch_latest_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Garch Latest Pct"
+          },
+          "regime_zones": {
+            "items": {
+              "$ref": "#/components/schemas/VolRegimeZoneModel"
+            },
+            "type": "array",
+            "title": "Regime Zones"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "as_of",
+          "window",
+          "dates",
+          "ewma_vol_pct",
+          "rv21_vol_pct",
+          "garch_latest_pct",
+          "regime_zones"
+        ],
+        "title": "MacroVolDrilldownResponse"
+      },
       "ManualTriggerCheckModel": {
         "properties": {
           "kind": {
@@ -10158,6 +11248,26 @@
           },
           "summary": {
             "$ref": "#/components/schemas/Summary"
+          },
+          "four_pillars": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FourPillarsRadarModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slow_cycle_footnote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlowCycleFootnoteModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "trend_benchmarks": {
             "items": {
@@ -12345,6 +13455,81 @@
         ],
         "title": "PeerEntryModel"
       },
+      "PillarMetricModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "alert",
+                  "high",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "value",
+          "unit",
+          "as_of"
+        ],
+        "title": "PillarMetricModel"
+      },
       "PinnedCapitalModel": {
         "properties": {
           "net_debt": {
@@ -13889,6 +15074,424 @@
         ],
         "title": "QuarterQualityModel"
       },
+      "QuickFactCheckupChipModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "warn",
+              "na"
+            ],
+            "title": "Status"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "status",
+          "summary"
+        ],
+        "title": "QuickFactCheckupChipModel"
+      },
+      "QuickFactPeerModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "ret_1m_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 1M Pct"
+          },
+          "pe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe"
+          },
+          "ev_sales": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ev Sales"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol"
+        ],
+        "title": "QuickFactPeerModel"
+      },
+      "QuickFactResponse": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "ret_1d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 1D Pct"
+          },
+          "ret_1m_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 1M Pct"
+          },
+          "ret_3m_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 3M Pct"
+          },
+          "sector_etf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector Etf"
+          },
+          "technicals": {
+            "$ref": "#/components/schemas/QuickFactTechnicalsModel"
+          },
+          "earnings_countdown_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earnings Countdown Days"
+          },
+          "has_dossier": {
+            "type": "boolean",
+            "title": "Has Dossier",
+            "default": false
+          },
+          "checkup_chips": {
+            "items": {
+              "$ref": "#/components/schemas/QuickFactCheckupChipModel"
+            },
+            "type": "array",
+            "title": "Checkup Chips"
+          },
+          "valuation_band": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuickFactValuationBandModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reverse_dcf": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuickFactReverseDcfModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auto_peers": {
+            "items": {
+              "$ref": "#/components/schemas/QuickFactPeerModel"
+            },
+            "type": "array",
+            "title": "Auto Peers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "kind",
+          "technicals"
+        ],
+        "title": "QuickFactResponse"
+      },
+      "QuickFactReverseDcfModel": {
+        "properties": {
+          "implied_growth_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implied Growth Pct"
+          },
+          "rev_cagr_3y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rev Cagr 3Y Pct"
+          }
+        },
+        "type": "object",
+        "title": "QuickFactReverseDcfModel"
+      },
+      "QuickFactTechnicalsModel": {
+        "properties": {
+          "ema20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ema20"
+          },
+          "ma50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ma50"
+          },
+          "ma200": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ma200"
+          },
+          "atr14_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr14 Pct"
+          },
+          "dd_52w_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dd 52W Pct"
+          },
+          "vs_ema20_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vs Ema20 Pct"
+          }
+        },
+        "type": "object",
+        "title": "QuickFactTechnicalsModel"
+      },
+      "QuickFactValuationBandModel": {
+        "properties": {
+          "metric": {
+            "type": "string",
+            "title": "Metric"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "p20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P20"
+          },
+          "p50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50"
+          },
+          "p80": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P80"
+          },
+          "band_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Band Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric"
+        ],
+        "title": "QuickFactValuationBandModel"
+      },
       "RadarHistoricalAnalog": {
         "properties": {
           "start_date": {
@@ -14627,6 +16230,40 @@
           "exposure_ladder"
         ],
         "title": "RegimeSpecInput"
+      },
+      "RegimeZoneModel": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "title": "End"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "Level"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "level",
+          "label"
+        ],
+        "title": "RegimeZoneModel"
       },
       "ReverseDcfCellModel": {
         "properties": {
@@ -16845,6 +18482,92 @@
         ],
         "title": "SizingSpecInput"
       },
+      "SlowCycleFootnoteModel": {
+        "properties": {
+          "provenance": {
+            "type": "string",
+            "const": "slow_cycle_context",
+            "title": "Provenance",
+            "default": "slow_cycle_context"
+          },
+          "timing_eligible": {
+            "type": "boolean",
+            "const": false,
+            "title": "Timing Eligible",
+            "default": false
+          },
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer"
+          },
+          "cape": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cape"
+          },
+          "cape_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cape As Of"
+          },
+          "cape_percentile": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cape Percentile"
+          },
+          "spx_erp_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx Erp Pct"
+          },
+          "spx_erp_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spx Erp As Of"
+          }
+        },
+        "type": "object",
+        "required": [
+          "disclaimer",
+          "cape",
+          "cape_as_of",
+          "cape_percentile",
+          "spx_erp_pct",
+          "spx_erp_as_of"
+        ],
+        "title": "SlowCycleFootnoteModel",
+        "description": "Explicitly non-timing slow-cycle valuation footnote (Shiller CAPE & SPX ERP)."
+      },
       "SplitBasisEventModel": {
         "properties": {
           "known_from": {
@@ -16872,6 +18595,53 @@
           "supporting_periods"
         ],
         "title": "SplitBasisEventModel"
+      },
+      "SpxRegimeChartModel": {
+        "properties": {
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "spx_close": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Spx Close"
+          },
+          "sma200": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Sma200"
+          },
+          "regime_zones": {
+            "items": {
+              "$ref": "#/components/schemas/RegimeZoneModel"
+            },
+            "type": "array",
+            "title": "Regime Zones"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dates",
+          "spx_close",
+          "sma200",
+          "regime_zones"
+        ],
+        "title": "SpxRegimeChartModel"
       },
       "StateChange": {
         "properties": {
@@ -21305,6 +23075,41 @@
         ],
         "title": "VolRecentPointModel"
       },
+      "VolRegimeZoneModel": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "title": "End"
+          },
+          "regime": {
+            "type": "string",
+            "enum": [
+              "low_vol",
+              "normal_vol",
+              "high_vol",
+              "crisis",
+              "unknown"
+            ],
+            "title": "Regime"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "regime",
+          "label"
+        ],
+        "title": "VolRegimeZoneModel"
+      },
       "VolSeriesItemModel": {
         "properties": {
           "symbol": {
@@ -21908,6 +23713,105 @@
           "dropped_from_top"
         ],
         "title": "WeeklyDeltaModel"
+      },
+      "YieldCurveChartModel": {
+        "properties": {
+          "tenors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tenors"
+          },
+          "today": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Today"
+          },
+          "ago_1m": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Ago 1M"
+          },
+          "ago_1y": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Ago 1Y"
+          },
+          "spread_dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Spread Dates"
+          },
+          "spread_2s10s": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Spread 2S10S"
+          },
+          "spread_3m10s": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Spread 3M10S"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenors",
+          "today",
+          "ago_1m",
+          "ago_1y",
+          "spread_dates",
+          "spread_2s10s",
+          "spread_3m10s"
+        ],
+        "title": "YieldCurveChartModel"
       }
     }
   }

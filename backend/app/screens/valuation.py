@@ -20,15 +20,25 @@ from pydantic import BaseModel, Field
 from app.data import store
 from app.deps import Now, ReadConn
 from app.domain import edgar_facts as ef
+from app.domain import market as market_domain
+from app.domain import momentum as momentum_domain
 from app.domain import risk, rrg
 from app.domain import sectors as sectors_domain
 from app.domain import share_basis as sb
 from app.domain import valuation as v
-from app.domain.bars import NEW_YORK, Bar, to_weekly
+from app.domain.bars import NEW_YORK, Bar, ema, to_weekly
 from app.screens import market as market_screen
 from app.screens import memo
 from app.screens.momentum import EarningsCoverage, earnings_coverage
-from app.universe import TRACKED, XL
+from app.universe import (
+    BASKET_LABELS,
+    BASKET_MEMBERS,
+    INDEX,
+    INDUSTRY_PROXY_MEMBERS,
+    NON_STOCK_UNIVERSE,
+    TRACKED,
+    XL,
+)
 
 router = APIRouter()
 MAX_CACHED_VALUATION_SYMBOLS = 30
@@ -400,6 +410,64 @@ class ValuationCalcResponse(BaseModel):
     sensitivity_col_axis: str
     sensitivity: list[SensitivityRowModel]
     stateless_notice: str
+
+
+class QuickFactTechnicalsModel(BaseModel):
+    ema20: float | None = None
+    ma50: float | None = None
+    ma200: float | None = None
+    atr14_pct: float | None = None
+    dd_52w_pct: float | None = None
+    vs_ema20_pct: float | None = None
+
+
+class QuickFactCheckupChipModel(BaseModel):
+    key: str
+    label: str
+    status: Literal["pass", "warn", "na"]
+    summary: str
+
+
+class QuickFactValuationBandModel(BaseModel):
+    metric: str
+    current: float | None = None
+    p20: float | None = None
+    p50: float | None = None
+    p80: float | None = None
+    band_pct: float | None = None
+
+
+class QuickFactReverseDcfModel(BaseModel):
+    implied_growth_pct: float | None = None
+    rev_cagr_3y_pct: float | None = None
+
+
+class QuickFactPeerModel(BaseModel):
+    symbol: str
+    name: str | None = None
+    price: float | None = None
+    ret_1m_pct: float | None = None
+    pe: float | None = None
+    ev_sales: float | None = None
+
+
+class QuickFactResponse(BaseModel):
+    symbol: str
+    name: str | None = None
+    kind: str
+    as_of: str | None = None
+    price: float | None = None
+    ret_1d_pct: float | None = None
+    ret_1m_pct: float | None = None
+    ret_3m_pct: float | None = None
+    sector_etf: str | None = None
+    technicals: QuickFactTechnicalsModel
+    earnings_countdown_days: int | None = None
+    has_dossier: bool = False
+    checkup_chips: list[QuickFactCheckupChipModel] = Field(default_factory=list)
+    valuation_band: QuickFactValuationBandModel | None = None
+    reverse_dcf: QuickFactReverseDcfModel | None = None
+    auto_peers: list[QuickFactPeerModel] = Field(default_factory=list)
 
 
 def _validate_iso_day(value: str | None) -> str | None:
@@ -1304,3 +1372,698 @@ def calc_valuation(req: ValuationCalcRequest, conn: ReadConn, now: Now) -> Valua
         return run_stateless_calc(req, conn=conn, now=now)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+_KNOWN_LABELS: dict[str, str] = {
+    **{sym: label for sym, label, _ in INDEX},
+    **{sym: label for sym, label, _ in TRACKED},
+    **BASKET_LABELS,
+}
+_KNOWN_KINDS: dict[str, str] = {
+    **{sym: kind for sym, _, kind in INDEX},
+    **{sym: kind for sym, _, kind in TRACKED},
+    **{sym: "basket" for sym in BASKET_MEMBERS},
+}
+_FALLBACK_ETF_PEERS: tuple[str, ...] = ("SPY", "QQQ", "IWM", "RSP", "TLT", "GLD")
+
+
+def _qf_round(val: float | None, digits: int) -> float | None:
+    if val is None or isinstance(val, bool) or not math.isfinite(val):
+        return None
+    else:
+        return round(float(val), digits)
+
+
+def _fmt_bn_brief(val: float | None) -> str:
+    if val is None or not math.isfinite(val):
+        return "—"
+    else:
+        abs_v = abs(val)
+        sign = "-" if val < 0.0 else ""
+        if abs_v >= 1e9:
+            return f"{sign}${abs_v / 1e9:.1f}B"
+        elif abs_v >= 1e6:
+            return f"{sign}${abs_v / 1e6:.0f}M"
+        else:
+            return f"{sign}${abs_v:.0f}"
+
+
+def _extract_dossier_peer_symbols(dossier_row: sqlite3.Row | None, sym: str) -> list[str]:
+    if dossier_row is None:
+        return []
+    else:
+        pass
+    try:
+        payload = json.loads(str(dossier_row["content_json"]))
+    except (ValueError, TypeError, KeyError):
+        return []
+    if not isinstance(payload, dict):
+        return []
+    else:
+        pass
+    peers_obj = payload.get("peers")
+    rows = peers_obj.get("rows") if isinstance(peers_obj, dict) else None
+    if not isinstance(rows, list):
+        return []
+    else:
+        pass
+    out: list[str] = []
+    seen: set[str] = {sym}
+    for item in rows:
+        raw_sym = item.get("symbol") if isinstance(item, dict) else None
+        if isinstance(raw_sym, str):
+            clean = raw_sym.strip().upper()
+            if clean and clean not in seen:
+                seen.add(clean)
+                out.append(clean)
+            else:
+                pass
+        else:
+            pass
+    return out[:6]
+
+
+def _auto_peer_candidates(sym: str, kind: str, sector_etf: str | None) -> list[str]:
+    """Resolve fallback peer symbols from same asset class, theme basket, or GICS sector."""
+    candidates: list[str] = []
+    seen: set[str] = {sym}
+
+    def _add(items: list[str] | tuple[str, ...]) -> None:
+        for item in items:
+            clean = item.strip().upper()
+            if clean and clean not in seen:
+                seen.add(clean)
+                candidates.append(clean)
+            else:
+                pass
+
+    if sym in market_domain.CROSS_ASSET_36_CLASS_BY_SYMBOL:
+        target_cls = market_domain.CROSS_ASSET_36_CLASS_BY_SYMBOL[sym]
+        _add([s for s, cls in market_domain.CROSS_ASSET_36_SPEC if cls == target_cls])
+    else:
+        pass
+
+    if not candidates:
+        for members in BASKET_MEMBERS.values():
+            if sym in members:
+                _add(members)
+            else:
+                pass
+        for members in INDUSTRY_PROXY_MEMBERS.values():
+            if sym in members:
+                _add(members)
+            else:
+                pass
+    else:
+        pass
+
+    if not candidates and sector_etf is not None:
+        spx_map = _load_spx_sector_etfs()
+        _add(sorted(s for s, etf in spx_map.items() if etf == sector_etf))
+    else:
+        pass
+
+    if not candidates and kind == "etf":
+        _add(_FALLBACK_ETF_PEERS)
+    else:
+        pass
+
+    return candidates
+
+
+def _build_quick_fact_peers(
+    conn: sqlite3.Connection,
+    *,
+    sym: str,
+    kind: str,
+    sector_etf: str | None,
+    dossier_row: sqlite3.Row | None,
+    names: dict[str, str | None],
+    risk_free: float | None,
+    fx_bars: dict[str, list[Bar]],
+    max_peers: int = 6,
+) -> list[QuickFactPeerModel]:
+    dossier_peers = _extract_dossier_peer_symbols(dossier_row, sym)
+    if dossier_peers:
+        bars_by_peer = store.recent_bars(conn, dossier_peers, limit=25)
+        chosen = dossier_peers[:max_peers]
+    else:
+        candidates = _auto_peer_candidates(sym, kind, sector_etf)
+        if not candidates:
+            return []
+        else:
+            pass
+        bars_by_peer = store.recent_bars(conn, candidates, limit=25)
+        scored: list[tuple[float, str]] = []
+        for cand in candidates:
+            pbars = [
+                b for b in bars_by_peer.get(cand, ()) if math.isfinite(b.close) and b.close > 0.0
+            ]
+            if not pbars:
+                continue
+            else:
+                pass
+            last_bar = pbars[-1]
+            vol = last_bar.volume if last_bar.volume is not None and last_bar.volume > 0.0 else 0.0
+            scored.append((last_bar.close * vol, cand))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        chosen = [cand for _, cand in scored[:max_peers]]
+
+    peers_out: list[QuickFactPeerModel] = []
+    for peer_sym in chosen:
+        pbars = [
+            b for b in bars_by_peer.get(peer_sym, ()) if math.isfinite(b.close) and b.close > 0.0
+        ]
+        series = [(b.date, b.close) for b in pbars]
+        peer_price = round(pbars[-1].close, 4) if pbars else None
+        peer_ret_1m = _qf_round(market_domain.change(series, 21, "pct"), 2)
+        inst = store.instrument(conn, peer_sym)
+        peer_name = (
+            names.get(peer_sym)
+            or _KNOWN_LABELS.get(peer_sym)
+            or (str(inst["name"]) if inst is not None and inst["name"] else None)
+            or peer_sym
+        )
+
+        pe_val: float | None = None
+        ev_sales_val: float | None = None
+        if pbars and peer_sym not in NON_STOCK_UNIVERSE:
+            (
+                _,
+                peer_all_bars,
+                peer_f,
+                peer_snaps,
+                _,
+                _,
+                _,
+                peer_basis,
+                peer_missing_f,
+            ) = _load_symbol_valuation_inputs(
+                conn,
+                peer_sym,
+                cutoff=None,
+                names=names,
+                include_estimate_limitation=False,
+            )
+            if not peer_missing_f and peer_f:
+                peer_facts = v.analyze_symbol(
+                    symbol=peer_sym,
+                    name=peer_name,
+                    bars=peer_all_bars or pbars,
+                    fundamentals=peer_f,
+                    estimate_snapshots=peer_snaps,
+                    risk_free=risk_free,
+                    fx_bars_by_pair=fx_bars,
+                    earnings_dates=(),
+                    earnings_coverage=None,
+                    as_of=None,
+                    model_override=None,
+                    share_basis=peer_basis,
+                )
+                pe_val = _qf_round(peer_facts.ttm_pe, 2)
+                ev_sales_val = _qf_round(peer_facts.ev_sales_ttm, 2)
+            else:
+                pass
+        else:
+            pass
+
+        peers_out.append(
+            QuickFactPeerModel(
+                symbol=peer_sym,
+                name=peer_name,
+                price=peer_price,
+                ret_1m_pct=peer_ret_1m,
+                pe=pe_val,
+                ev_sales=ev_sales_val,
+            )
+        )
+    return peers_out
+
+
+def _build_quick_fact_checkup_chips(
+    *,
+    is_equity: bool,
+    price: float | None,
+    ma50: float | None,
+    ma200: float | None,
+    facts: v.SymbolValuationFacts | None,
+) -> list[QuickFactCheckupChipModel]:
+    chips: list[QuickFactCheckupChipModel] = []
+
+    if price is None or ma200 is None or ma200 <= 0.0:
+        chips.append(
+            QuickFactCheckupChipModel(
+                key="trend_structure",
+                label="趋势结构",
+                status="na",
+                summary="历史不足 200 日",
+            )
+        )
+    else:
+        vs_200 = (price / ma200 - 1.0) * 100.0
+        if price < ma200:
+            chips.append(
+                QuickFactCheckupChipModel(
+                    key="trend_structure",
+                    label="趋势结构",
+                    status="warn",
+                    summary=f"低于 200DMA ({vs_200:+.1f}%)",
+                )
+            )
+        elif ma50 is not None and price >= ma50:
+            chips.append(
+                QuickFactCheckupChipModel(
+                    key="trend_structure",
+                    label="趋势结构",
+                    status="pass",
+                    summary=f"站上 50/200DMA ({vs_200:+.1f}%)",
+                )
+            )
+        else:
+            chips.append(
+                QuickFactCheckupChipModel(
+                    key="trend_structure",
+                    label="趋势结构",
+                    status="pass",
+                    summary=f"200DMA 上方整理 ({vs_200:+.1f}%)",
+                )
+            )
+
+    if not is_equity or facts is None:
+        na_msg = "非个股不适用" if not is_equity else "暂无财报事实"
+        chips.append(
+            QuickFactCheckupChipModel(
+                key="cash_quality", label="盈利与现金流质量", status="na", summary=na_msg
+            )
+        )
+        chips.append(
+            QuickFactCheckupChipModel(
+                key="margin_cycle", label="毛利与周期位置", status="na", summary=na_msg
+            )
+        )
+        chips.append(
+            QuickFactCheckupChipModel(
+                key="balance_dilution", label="杠杆与稀释压力", status="na", summary=na_msg
+            )
+        )
+        return chips
+    else:
+        pass
+
+    q4 = facts.quality_4q
+    has_cash = (
+        facts.fcf_ttm is not None
+        or facts.ocf_ttm is not None
+        or q4.ttm_cfo_to_net_income is not None
+        or q4.cfo_quality_warning
+        or q4.ar_outpacing_revenue_warning
+    )
+    if not has_cash:
+        chips.append(
+            QuickFactCheckupChipModel(
+                key="cash_quality",
+                label="盈利与现金流质量",
+                status="na",
+                summary="暂无财报事实",
+            )
+        )
+    else:
+        cash_issues: list[str] = []
+        if q4.cfo_quality_warning:
+            cash_issues.append("CFO/净利背离")
+        else:
+            pass
+        if q4.ar_outpacing_revenue_warning:
+            cash_issues.append("应收增速快于营收")
+        else:
+            pass
+        if facts.ocf_ttm is not None and facts.ocf_ttm <= 0.0:
+            cash_issues.append("TTM OCF 非正")
+        else:
+            pass
+        if facts.fcf_ttm is not None and facts.fcf_ttm <= 0.0:
+            cash_issues.append("TTM FCF 非正")
+        else:
+            pass
+        if cash_issues:
+            chips.append(
+                QuickFactCheckupChipModel(
+                    key="cash_quality",
+                    label="盈利与现金流质量",
+                    status="warn",
+                    summary=" · ".join(cash_issues),
+                )
+            )
+        else:
+            cfo_txt = (
+                f"{q4.ttm_cfo_to_net_income:.2f}x" if q4.ttm_cfo_to_net_income is not None else "—"
+            )
+            chips.append(
+                QuickFactCheckupChipModel(
+                    key="cash_quality",
+                    label="盈利与现金流质量",
+                    status="pass",
+                    summary=f"FCF {_fmt_bn_brief(facts.fcf_ttm)} · CFO/净利 {cfo_txt}",
+                )
+            )
+
+    margin_issues: list[str] = []
+    if facts.peak_low_pe_trap:
+        margin_issues.append("高峰低 PE 陷阱")
+    else:
+        pass
+    if q4.gross_margin_trend == "承压":
+        margin_issues.append("毛利率承压")
+    else:
+        pass
+    if margin_issues:
+        chips.append(
+            QuickFactCheckupChipModel(
+                key="margin_cycle",
+                label="毛利与周期位置",
+                status="warn",
+                summary=" · ".join(margin_issues),
+            )
+        )
+    elif facts.gross_margin_ttm_pct is None and q4.gross_margin_trend is None:
+        chips.append(
+            QuickFactCheckupChipModel(
+                key="margin_cycle",
+                label="毛利与周期位置",
+                status="na",
+                summary="暂无财报事实",
+            )
+        )
+    else:
+        gm_txt = (
+            f"{facts.gross_margin_ttm_pct:.1f}%" if facts.gross_margin_ttm_pct is not None else "—"
+        )
+        trend_txt = q4.gross_margin_trend or "趋势 —"
+        chips.append(
+            QuickFactCheckupChipModel(
+                key="margin_cycle",
+                label="毛利与周期位置",
+                status="pass",
+                summary=f"毛利率 {gm_txt} · {trend_txt}",
+            )
+        )
+
+    has_balance = (
+        facts.net_debt is not None
+        or facts.net_cash is not None
+        or facts.cash_runway_months is not None
+        or facts.sbc_to_mcap_pct is not None
+    )
+    if not has_balance:
+        chips.append(
+            QuickFactCheckupChipModel(
+                key="balance_dilution",
+                label="杠杆与稀释压力",
+                status="na",
+                summary="暂无财报事实",
+            )
+        )
+    else:
+        nd_ebitda = (
+            facts.net_debt / facts.ebitda_ttm
+            if facts.net_debt is not None
+            and facts.ebitda_ttm is not None
+            and facts.ebitda_ttm > 0.0
+            else None
+        )
+        bal_issues: list[str] = []
+        if facts.cash_runway_months is not None and facts.cash_runway_months < 18.0:
+            bal_issues.append(f"跑道 {facts.cash_runway_months:.0f} 月")
+        else:
+            pass
+        if nd_ebitda is not None and nd_ebitda > 3.0:
+            bal_issues.append(f"净债/EBITDA {nd_ebitda:.1f}x")
+        elif (
+            facts.net_debt is not None
+            and facts.net_debt > 0.0
+            and facts.ebitda_ttm is not None
+            and facts.ebitda_ttm <= 0.0
+        ):
+            bal_issues.append("有净债且 EBITDA 非正")
+        else:
+            pass
+        if facts.sbc_to_mcap_pct is not None and facts.sbc_to_mcap_pct >= 5.0:
+            bal_issues.append(f"SBC/市值 {facts.sbc_to_mcap_pct:.1f}%")
+        else:
+            pass
+        if bal_issues:
+            chips.append(
+                QuickFactCheckupChipModel(
+                    key="balance_dilution",
+                    label="杠杆与稀释压力",
+                    status="warn",
+                    summary=" · ".join(bal_issues),
+                )
+            )
+        else:
+            if facts.net_cash is not None and facts.net_cash > 0.0:
+                lev_txt = f"净现金 {_fmt_bn_brief(facts.net_cash)}"
+            elif nd_ebitda is not None:
+                lev_txt = f"净债/EBITDA {nd_ebitda:.1f}x"
+            elif facts.net_debt is not None:
+                lev_txt = f"净债 {_fmt_bn_brief(facts.net_debt)}"
+            else:
+                lev_txt = "杠杆常态"
+            chips.append(
+                QuickFactCheckupChipModel(
+                    key="balance_dilution",
+                    label="杠杆与稀释压力",
+                    status="pass",
+                    summary=lev_txt,
+                )
+            )
+
+    return chips
+
+
+def build_quick_fact(
+    conn: sqlite3.Connection,
+    now: datetime,
+    symbol: str,
+) -> QuickFactResponse:
+    """Zero-404 global Quick Fact card for ANY stock, ETF, basket, or index in `daily_bars`."""
+    del now
+    sym = _validate_history_symbol(symbol)
+    names = {r["symbol"]: r["name"] for r in store.watchlist_rows(conn)}
+    inst = store.instrument(conn, sym)
+    kind = (
+        str(inst["kind"])
+        if inst is not None and inst["kind"]
+        else _KNOWN_KINDS.get(sym, "etf" if sym in NON_STOCK_UNIVERSE else "stock")
+    )
+    display_name = (
+        names.get(sym)
+        or _KNOWN_LABELS.get(sym)
+        or (str(inst["name"]) if inst is not None and inst["name"] else None)
+        or sym
+    )
+
+    all_bars = [b for b in store.get_bars(conn, sym) if math.isfinite(b.close) and b.close > 0.0]
+    series = [(b.date, b.close) for b in all_bars]
+    closes = [b.close for b in all_bars]
+    as_of = all_bars[-1].date if all_bars else None
+    price = round(closes[-1], 4) if closes else None
+
+    ret_1d = _qf_round(market_domain.change(series, 1, "pct"), 2)
+    ret_1m = _qf_round(market_domain.change(series, 21, "pct"), 2)
+    ret_3m = _qf_round(market_domain.change(series, 63, "pct"), 2)
+
+    ema20_val = round(ema(closes, 20)[-1], 4) if len(closes) >= 20 else None
+    ma50_val = round(sum(closes[-50:]) / 50.0, 4) if len(closes) >= 50 else None
+    ma200_val = round(sum(closes[-200:]) / 200.0, 4) if len(closes) >= 200 else None
+    atr_val = _qf_round(momentum_domain.atr14_pct(all_bars), 2)
+    dd_52w = market_domain.trailing_drawdown_pct(series, 252) if series else None
+    vs_ema20 = (
+        round((price / ema20_val - 1.0) * 100.0, 2)
+        if price is not None and ema20_val is not None and ema20_val > 0.0
+        else None
+    )
+
+    dossier_row = store.get_active_dossier(conn, sym)
+    has_dossier = dossier_row is not None
+    is_equity = kind == "stock" and sym not in NON_STOCK_UNIVERSE
+    risk_free = _risk_free_as_of(conn, None)
+    fx_bars = _fx_map(conn)
+
+    facts: v.SymbolValuationFacts | None = None
+    if is_equity:
+        (
+            loaded_name,
+            loaded_bars,
+            f_dict,
+            snaps,
+            _,
+            _,
+            _,
+            basis,
+            missing_f,
+        ) = _load_symbol_valuation_inputs(
+            conn,
+            sym,
+            cutoff=None,
+            names=names,
+            include_estimate_limitation=False,
+        )
+        if loaded_name:
+            display_name = loaded_name
+        else:
+            pass
+        earn_rows, fetched_at = store.earnings_with_fetched_at(conn)
+        sym_earnings = [day for s_row, day in earn_rows if s_row == sym]
+        earn_cov = earnings_coverage(earn_rows, fetched_at)
+        if loaded_bars or (not missing_f and f_dict):
+            facts = v.analyze_symbol(
+                symbol=sym,
+                name=display_name,
+                bars=loaded_bars,
+                fundamentals=f_dict,
+                estimate_snapshots=snaps,
+                risk_free=risk_free,
+                fx_bars_by_pair=fx_bars,
+                earnings_dates=sym_earnings,
+                earnings_coverage=earn_cov,
+                as_of=None,
+                model_override=None,
+                share_basis=basis,
+            )
+        else:
+            pass
+    else:
+        pass
+
+    facts_sector = facts.sector if facts is not None else None
+    if sym in _XL_SET:
+        sector_etf: str | None = sym
+    else:
+        sector_etf, _ = _resolve_sector_etf(sym, facts_sector)
+
+    val_band: QuickFactValuationBandModel | None = None
+    rdcf_model: QuickFactReverseDcfModel | None = None
+    if facts is not None:
+        pb = facts.price_bands
+        primary_item = next(
+            (
+                b
+                for b in pb.bands
+                if pb.primary_metric is not None and b.metric == pb.primary_metric
+            ),
+            None,
+        )
+        if primary_item is not None and (
+            primary_item.current_multiple is not None or primary_item.median_multiple is not None
+        ):
+            val_band = QuickFactValuationBandModel(
+                metric=primary_item.metric,
+                current=_qf_round(primary_item.current_multiple, 2),
+                p20=_qf_round(primary_item.p20_multiple, 2),
+                p50=_qf_round(primary_item.median_multiple, 2),
+                p80=_qf_round(primary_item.p80_multiple, 2),
+                band_pct=_qf_round(
+                    primary_item.band_position_pct
+                    if primary_item.band_position_pct is not None
+                    else primary_item.percentile_5y,
+                    1,
+                ),
+            )
+        elif facts.pe_5y.current is not None and facts.pe_5y.median is not None:
+            val_band = QuickFactValuationBandModel(
+                metric="pe",
+                current=_qf_round(facts.pe_5y.current, 2),
+                p20=_qf_round(facts.pe_5y.p20, 2),
+                p50=_qf_round(facts.pe_5y.median, 2),
+                p80=_qf_round(facts.pe_5y.p80, 2),
+                band_pct=_qf_round(facts.pe_5y.percentile_5y, 1),
+            )
+        else:
+            pass
+
+        rdcf = facts.reverse_dcf_range
+        implied_g = (
+            rdcf.base_implied_growth_pct
+            if rdcf.eligible and rdcf.base_implied_growth_pct is not None
+            else facts.reverse_dcf_growth_pct
+        )
+        if implied_g is not None or rdcf.revenue_cagr_3y_pct is not None:
+            rdcf_model = QuickFactReverseDcfModel(
+                implied_growth_pct=_qf_round(implied_g, 1),
+                rev_cagr_3y_pct=_qf_round(rdcf.revenue_cagr_3y_pct, 1),
+            )
+        else:
+            pass
+    else:
+        pass
+
+    checkup_chips = _build_quick_fact_checkup_chips(
+        is_equity=is_equity,
+        price=price,
+        ma50=ma50_val,
+        ma200=ma200_val,
+        facts=facts,
+    )
+    auto_peers = _build_quick_fact_peers(
+        conn,
+        sym=sym,
+        kind=kind,
+        sector_etf=sector_etf,
+        dossier_row=dossier_row,
+        names=names,
+        risk_free=risk_free,
+        fx_bars=fx_bars,
+    )
+
+    return QuickFactResponse(
+        symbol=sym,
+        name=display_name,
+        kind=kind,
+        as_of=as_of,
+        price=price,
+        ret_1d_pct=ret_1d,
+        ret_1m_pct=ret_1m,
+        ret_3m_pct=ret_3m,
+        sector_etf=sector_etf,
+        technicals=QuickFactTechnicalsModel(
+            ema20=ema20_val,
+            ma50=ma50_val,
+            ma200=ma200_val,
+            atr14_pct=atr_val,
+            dd_52w_pct=dd_52w,
+            vs_ema20_pct=vs_ema20,
+        ),
+        earnings_countdown_days=facts.days_to_earnings if facts is not None else None,
+        has_dossier=has_dossier,
+        checkup_chips=checkup_chips,
+        valuation_band=val_band,
+        reverse_dcf=rdcf_model,
+        auto_peers=auto_peers,
+    )
+
+
+@router.get(
+    "/api/screens/quick-fact/{symbol}",
+    operation_id="getQuickFact",
+    response_model=QuickFactResponse,
+)
+def get_quick_fact(
+    symbol: str,
+    request: Request,
+    conn: ReadConn,
+    now: Now,
+) -> Response:
+    """Zero-404 global Quick Fact card for any symbol in `daily_bars` (stocks, ETFs, baskets)."""
+    try:
+        sym = _validate_history_symbol(symbol)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    cache_key = f"valuation:quick-fact:{sym}"
+    return memo.cached_response(
+        request,
+        conn,
+        cache_key,
+        lambda: build_quick_fact(conn, now, sym),
+        session_day=memo.ny_session_day(now),
+    )
