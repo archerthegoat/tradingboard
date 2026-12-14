@@ -16,7 +16,7 @@ const STATE_LABEL: Record<'stale' | 'quarantined' | 'missing', string> = {
 
 /**
  * Header-embedded read-only data freshness ledger + popover.
- * Uses strictly neutral ink/icons (zero red/green/amber) so staleness is never confused with direction.
+ * Uses strictly neutral desaturated slate LED/ink (zero red/green/amber) so staleness is never confused with direction.
  */
 export function FreshnessIndicator() {
   const [open, setOpen] = useState(false)
@@ -60,15 +60,22 @@ export function FreshnessIndicator() {
       <Popover.Trigger
         type="button"
         aria-label="数据新鲜度账本"
-        className="inline-flex max-w-[460px] items-center gap-1.5 truncate rounded px-2 py-1 text-xs text-muted-foreground tabular-nums hover:bg-neutral-100 hover:text-foreground"
+        className="inline-flex max-w-[460px] items-center gap-1.5 truncate rounded px-2 py-1 text-xs text-muted-foreground tabular-nums transition-colors hover:bg-hover hover:text-foreground"
       >
         {status.isError ? (
           <>
-            <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <HelpCircle className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
             <span>状态未知</span>
           </>
         ) : status.data ? (
           <>
+            <span
+              aria-hidden="true"
+              className={cn(
+                'h-1.5 w-1.5 shrink-0 rounded-full',
+                lateGroups.length === 0 ? 'bg-slate-400' : 'border border-dashed border-slate-400 bg-transparent',
+              )}
+            />
             <span className="shrink-0">收盘 {sessionLabel ?? expectedSession ?? '—'}</span>
             {generatedTime && lateGroups.length === 0 && (
               <>
@@ -78,8 +85,7 @@ export function FreshnessIndicator() {
             )}
             <span aria-hidden="true">·</span>
             {lateGroups.length === 0 ? (
-              <span className="inline-flex shrink-0 items-center gap-0.5">
-                <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span className="inline-flex shrink-0 items-center gap-1 text-slate-300">
                 <span>{groups.length > 0 ? '全部最新' : '已同步'}</span>
               </span>
             ) : (
@@ -92,9 +98,9 @@ export function FreshnessIndicator() {
                         {g.label} {g.fresh}/{g.total}
                       </span>
                       {hasQuarantine ? (
-                        <Ban className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <Ban className="h-3 w-3 shrink-0 text-slate-400" aria-hidden="true" />
                       ) : (
-                        <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <Clock className="h-3 w-3 shrink-0 text-slate-400" aria-hidden="true" />
                       )}
                     </span>
                   )
@@ -113,9 +119,9 @@ export function FreshnessIndicator() {
         <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-40">
           <Popover.Popup
             aria-label="数据新鲜度账本"
-            className="w-[560px] max-w-[92vw] rounded-lg border bg-background p-3 text-xs shadow-lg"
+            className="w-[560px] max-w-[92vw] rounded-lg border border-border-strong bg-elevated p-3 text-xs text-foreground shadow-2xl"
           >
-            <div className="flex items-center justify-between gap-2 border-b pb-2">
+            <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
               <div>
                 <p className="font-medium text-foreground">数据新鲜度账本</p>
                 <p className="text-[11px] text-muted-foreground tabular-nums">
@@ -126,7 +132,7 @@ export function FreshnessIndicator() {
                       : '读取中…'}
                 </p>
               </div>
-              <span className="shrink-0 rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+              <span className="shrink-0 rounded border border-border-strong bg-inset px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
                 CLI: tb data status
               </span>
             </div>
@@ -142,8 +148,8 @@ export function FreshnessIndicator() {
                       className={cn(
                         'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] tabular-nums',
                         isLate
-                          ? 'border-dashed border-neutral-400 font-medium text-foreground'
-                          : 'border-neutral-200 text-muted-foreground',
+                          ? 'border-dashed border-border-strong bg-inset font-medium text-foreground'
+                          : 'border-border bg-surface text-muted-foreground',
                       )}
                     >
                       <span>{g.label}</span>
@@ -152,12 +158,12 @@ export function FreshnessIndicator() {
                       </span>
                       {isLate ? (
                         hasQuarantine ? (
-                          <Ban className="h-2.5 w-2.5" aria-hidden="true" />
+                          <Ban className="h-2.5 w-2.5 text-slate-400" aria-hidden="true" />
                         ) : (
-                          <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                          <Clock className="h-2.5 w-2.5 text-slate-400" aria-hidden="true" />
                         )
                       ) : (
-                        <Check className="h-2.5 w-2.5" aria-hidden="true" />
+                        <Check className="h-2.5 w-2.5 text-slate-400" aria-hidden="true" />
                       )}
                     </span>
                   )
@@ -166,10 +172,10 @@ export function FreshnessIndicator() {
             )}
 
             {staleItems.length > 0 ? (
-              <div className="mt-2 max-h-56 overflow-auto rounded border">
+              <div className="mt-2 max-h-56 overflow-auto rounded border border-border bg-surface">
                 <table className="w-full border-collapse text-[11px] tabular-nums" aria-label="异常数据集列表">
-                  <thead className="sticky top-0 bg-neutral-50 text-left text-muted-foreground">
-                    <tr className="border-b">
+                  <thead className="sticky top-0 bg-inset text-left text-muted-foreground">
+                    <tr className="border-b border-border">
                       <th className="px-2 py-1 font-normal">数据集</th>
                       <th className="px-2 py-1 font-normal">来源</th>
                       <th className="px-2 py-1 font-normal">截至</th>
@@ -180,7 +186,7 @@ export function FreshnessIndicator() {
                   </thead>
                   <tbody>
                     {staleItems.map((it) => (
-                      <tr key={`${it.group}:${it.key}`} className="border-b last:border-0">
+                      <tr key={`${it.group}:${it.key}`} className="border-b border-border last:border-0 hover:bg-hover/60">
                         <td className="px-2 py-1 font-medium text-foreground whitespace-nowrap">{it.key}</td>
                         <td className="px-2 py-1 text-muted-foreground whitespace-nowrap">{it.source}</td>
                         <td className="px-2 py-1 text-muted-foreground whitespace-nowrap">
@@ -190,7 +196,7 @@ export function FreshnessIndicator() {
                           {it.lag_sessions != null ? `${it.lag_sessions}日` : '—'} / {it.sla_sessions}日
                         </td>
                         <td className="px-2 py-1 whitespace-nowrap">
-                          <span className="inline-flex items-center gap-0.5 rounded border border-dashed border-neutral-300 px-1 py-0 text-neutral-500">
+                          <span className="inline-flex items-center gap-0.5 rounded border border-dashed border-border-strong px-1 py-0 text-slate-400">
                             {it.state === 'quarantined' ? (
                               <Ban className="h-2.5 w-2.5" aria-hidden="true" />
                             ) : (
@@ -210,17 +216,17 @@ export function FreshnessIndicator() {
                   </tbody>
                 </table>
                 {staleTruncated && fullStale.isPending && (
-                  <p className="border-t bg-neutral-50 px-2 py-1 text-[11px] text-muted-foreground">
+                  <p className="border-t border-border bg-inset px-2 py-1 text-[11px] text-muted-foreground">
                     正在加载全部 {staleTotal} 项异常明细…
                   </p>
                 )}
                 {staleTruncated && !fullStale.isPending && expandedStale == null && (
-                  <p className="border-t bg-neutral-50 px-2 py-1 text-[11px] text-muted-foreground">
+                  <p className="border-t border-border bg-inset px-2 py-1 text-[11px] text-muted-foreground">
                     仅展示前 {previewStaleItems.length} 条异常项（共 {staleTotal} 项）
                   </p>
                 )}
                 {staleTruncated && expandedStale != null && staleTotal > previewStaleItems.length && (
-                  <p className="border-t bg-neutral-50 px-2 py-1 text-[11px] text-muted-foreground">
+                  <p className="border-t border-border bg-inset px-2 py-1 text-[11px] text-muted-foreground">
                     已展开全部 {staleTotal} 项异常数据集
                   </p>
                 )}
@@ -231,7 +237,7 @@ export function FreshnessIndicator() {
               )
             )}
 
-            <div className="mt-2 space-y-1 border-t pt-2 text-[11px] text-muted-foreground">
+            <div className="mt-2 space-y-1 border-t border-border pt-2 text-[11px] text-muted-foreground">
               <p>每 5 分钟只读检查本地 /api/status 世代与账本，后台定时刷新后自动同步缓存。</p>
               <p className="font-mono text-[10px]">
                 CLI: tb data status · 补拉与运维由 Agent / CLI 执行

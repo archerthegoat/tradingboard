@@ -4,6 +4,7 @@ import type {
   SimulationEngineId,
   VolRegimeLabel,
 } from '@/api/v4QuantTypes'
+import { DARK_HATCHED_NA_STYLE, darkCorrCellStyle } from '@/components/charts/chartTheme'
 
 export function isFiniteNum(value: number | null | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value)
@@ -93,36 +94,36 @@ export const VOL_REGIME_META: Record<
     label: '低波 (<P25)',
     shortLabel: '低波',
     rangeLabel: '<P25',
-    chip: 'bg-sky-100 text-sky-950 border-sky-200',
-    dot: 'bg-sky-500',
+    chip: 'bg-sky-500/14 text-sky-300 border-sky-500/28',
+    dot: 'bg-sky-400',
   },
   normal_vol: {
     label: '常态 (P25–P75)',
     shortLabel: '常态',
     rangeLabel: 'P25–P75',
-    chip: 'bg-emerald-100 text-emerald-950 border-emerald-200',
-    dot: 'bg-emerald-500',
+    chip: 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25',
+    dot: 'bg-emerald-400',
   },
   high_vol: {
     label: '高波 (P75–P90)',
     shortLabel: '高波',
     rangeLabel: 'P75–P90',
-    chip: 'bg-amber-100 text-amber-950 border-amber-200',
-    dot: 'bg-amber-500',
+    chip: 'bg-amber-500/14 text-amber-300 border-amber-500/28',
+    dot: 'bg-amber-400',
   },
   crisis: {
     label: '危机 (≥P90)',
     shortLabel: '危机',
     rangeLabel: '≥P90',
-    chip: 'bg-red-100 text-red-950 border-red-200',
-    dot: 'bg-red-600',
+    chip: 'bg-rose-500/14 text-rose-300 border-rose-500/28',
+    dot: 'bg-rose-400',
   },
   unknown: {
     label: '未知',
     shortLabel: '未知',
     rangeLabel: '样本不足',
-    chip: 'bg-neutral-100 text-muted-foreground border-neutral-200',
-    dot: 'bg-neutral-400',
+    chip: 'bg-elevated text-muted-foreground border-border',
+    dot: 'bg-slate-500',
   },
 }
 
@@ -158,11 +159,11 @@ export function formatAssetClassLabel(key: string): string {
 export const SPLIT_MODE_META: Record<QuantSplitMode, { label: string; chip: string }> = {
   dev_only: {
     label: 'Dev 截断样本（OOS 封存）',
-    chip: 'border-sky-200 bg-sky-50 text-sky-900',
+    chip: 'border-sky-500/28 bg-sky-500/14 text-sky-300',
   },
   full_unsealed: {
     label: '全样本（OOS 已揭封）',
-    chip: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+    chip: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300',
   },
 }
 
@@ -241,43 +242,12 @@ export const MC_ENGINE_GROUPS: ReadonlyArray<{ key: McEngineGroupKey; label: str
   { key: 'garch_fhs', label: 'GARCH-FHS' },
 ]
 
-/** Diverging red (+1) / neutral (0) / blue (-1) cell styling for correlation matrix. */
+/** Obsidian Dark diverging correlation cell styling (#121721 -> #E11D48 / #0284C7). */
 export function corrCellStyle(rho: number | null | undefined, isDiagonal = false): {
   backgroundColor: string
   color: string
 } {
-  if (isDiagonal) {
-    return { backgroundColor: '#f5f5f5', color: '#737373' }
-  }
-  if (!isFiniteNum(rho)) {
-    return { backgroundColor: '#fafafa', color: '#a3a3a3' }
-  }
-  const v = Math.max(-1, Math.min(1, rho))
-  const mag = Math.abs(v)
-  if (mag < 0.04) {
-    return { backgroundColor: '#f8fafc', color: '#525252' }
-  }
-  if (v > 0) {
-    // White (#ffffff) -> Red (#dc2626)
-    const r = Math.round(255 - mag * (255 - 220))
-    const g = Math.round(255 - mag * (255 - 38))
-    const b = Math.round(255 - mag * (255 - 38))
-    return {
-      backgroundColor: `rgb(${r}, ${g}, ${b})`,
-      color: mag >= 0.62 ? '#ffffff' : '#7f1d1d',
-    }
-  }
-  // White (#ffffff) -> Blue (#2563eb)
-  const r = Math.round(255 - mag * (255 - 37))
-  const g = Math.round(255 - mag * (255 - 99))
-  const b = Math.round(255 - mag * (255 - 235))
-  return {
-    backgroundColor: `rgb(${r}, ${g}, ${b})`,
-    color: mag >= 0.62 ? '#ffffff' : '#1e3a8a',
-  }
+  return darkCorrCellStyle(rho, isDiagonal)
 }
 
-export const HATCHED_NA_STYLE = {
-  backgroundImage:
-    'repeating-linear-gradient(-45deg, #f5f5f5, #f5f5f5 5px, #ebebeb 5px, #ebebeb 10px)',
-} as const
+export const HATCHED_NA_STYLE = DARK_HATCHED_NA_STYLE

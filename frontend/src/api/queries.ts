@@ -5,9 +5,30 @@ import { api } from './client'
 import type { components } from './schema'
 import type {
   CrossAssetProfileResponse,
+  QuantSplitMode,
   RegimeMatrixResponse,
   SimulationsListResponse,
 } from './v4QuantTypes'
+import type {
+  StrategiesCompareResponse,
+  StrategyTearsheetResponse,
+  TearsheetFreq,
+} from '@/pages/quant/tearsheetTypes'
+
+export type {
+  StrategiesCompareResponse,
+  StrategyCompareCorrelationMatrix,
+  StrategyCompareItem,
+  StrategyTearsheetResponse,
+  TearsheetBlotterEvent,
+  TearsheetBlotterLeg,
+  TearsheetCalendarReturnRow,
+  TearsheetCrisisWindow,
+  TearsheetFreq,
+  TearsheetLegAttribution,
+  TearsheetSeries,
+  TearsheetTopDrawdown,
+} from '@/pages/quant/tearsheetTypes'
 
 export type {
   CrossAssetHeatmapCell,
@@ -529,6 +550,45 @@ export const simulationsQuery = (strategyId: number, limit = 20) =>
     },
   })
 
+export const strategyTearsheetQuery = (
+  strategyId: number,
+  split: QuantSplitMode = 'dev_only',
+  freq: TearsheetFreq = 'daily',
+) =>
+  queryOptions({
+    queryKey: ['strategy-tearsheet', strategyId, split, freq],
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }): Promise<StrategyTearsheetResponse | null> => {
+      if (strategyId <= 0) return null
+      return fetchReadOnlyOptionalJson<StrategyTearsheetResponse>(
+        `/api/strategies/${encodeURIComponent(String(strategyId))}/tearsheet?split=${encodeURIComponent(split)}&freq=${encodeURIComponent(freq)}`,
+        '策略 Tearsheet 时序曲线读取失败',
+        signal,
+      )
+    },
+  })
+
+export const strategiesCompareQuery = (ids: readonly number[], split: QuantSplitMode = 'dev_only') => {
+  const normalizedIds = Array.from(new Set(ids.filter((id) => Number.isInteger(id) && id > 0))).sort((a, b) => a - b)
+  const idsParam = normalizedIds.join(',')
+  return queryOptions({
+    queryKey: ['strategies-compare', idsParam, split],
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }): Promise<StrategiesCompareResponse | null> => {
+      if (normalizedIds.length < 2) return null
+      return fetchReadOnlyOptionalJson<StrategiesCompareResponse>(
+        `/api/strategies/compare?ids=${encodeURIComponent(idsParam)}&split=${encodeURIComponent(split)}`,
+        '多策略对比曲线读取失败',
+        signal,
+      )
+    },
+  })
+}
+
 const SCREEN_QUERY_KEYS = new Set<string>([
   'market',
   'breadth',
@@ -549,6 +609,8 @@ const SCREEN_QUERY_KEYS = new Set<string>([
   'strategies',
   'strategy-trials',
   'strategy-signal',
+  'strategy-tearsheet',
+  'strategies-compare',
   'math-cross-asset-profile',
   'math-regime-matrix',
   'simulations',

@@ -209,10 +209,10 @@ export function AgentInboxPanel({
   return (
     <section aria-label="Agent 挖掘收件箱" className="flex flex-col gap-3">
       {/* Top Integrity & Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 font-semibold text-foreground whitespace-nowrap">
-            <Sparkles className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
+            <Sparkles className="h-3.5 w-3.5 text-info" aria-hidden="true" />
             <span>Agent 假设族挖掘收件箱</span>
           </span>
           <span className="text-[11px] text-muted-foreground tabular-nums">
@@ -227,7 +227,7 @@ export function AgentInboxPanel({
               type="button"
               aria-pressed={showFailedFamilies}
               onClick={() => setShowFailedFamilies((prev) => !prev)}
-              className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-neutral-100 tabular-nums whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-hover tabular-nums whitespace-nowrap"
             >
               <Archive className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
               <span>
@@ -243,7 +243,7 @@ export function AgentInboxPanel({
 
       {/* Fetch Error or Loading State */}
       {isError && (
-        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-950">
+        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
           试验账本读取失败：{errorMessage ?? '请稍后重试'}
         </div>
       )}
@@ -252,9 +252,9 @@ export function AgentInboxPanel({
       {trialsData && !trialsData.chain_valid && (
         <div
           role="alert"
-          className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-950"
+          className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200"
         >
-          <p className="font-medium">检测到试验账本哈希链异常，已阻断一键挂出：</p>
+          <p className="font-medium text-rose-100">检测到试验账本哈希链异常，已阻断一键挂出：</p>
           <ul className="mt-1 list-disc pl-4 text-[11px]">
             {trialsData.chain_errors.map((err) => (
               <li key={err}>{err}</li>
@@ -265,10 +265,10 @@ export function AgentInboxPanel({
 
       {/* Empty Inbox State */}
       {isPending ? (
-        <div className="h-32 animate-pulse rounded-lg border bg-background" />
+        <div className="h-32 animate-pulse rounded-lg border border-border bg-surface" />
       ) : isError ? null : filteredFamilies.length === 0 ? (
-        <div className="rounded-lg border border-dashed bg-background px-6 py-8 text-center text-xs text-muted-foreground">
-          <Bot className="mx-auto mb-2 h-6 w-6 text-neutral-400" aria-hidden="true" />
+        <div className="rounded-lg border border-dashed border-border bg-surface px-6 py-8 text-center text-xs text-muted-foreground">
+          <Bot className="mx-auto mb-2 h-6 w-6 text-slate-500" aria-hidden="true" />
           <p className="text-sm font-medium text-foreground">
             {familyGroups.length === 0
               ? '尚无 Agent 挖掘或量化试验记录'
@@ -276,12 +276,14 @@ export function AgentInboxPanel({
           </p>
           <p className="mx-auto mt-1 max-w-xl leading-relaxed">
             外部研究 Agent 按正交经济原理假设族（估值周期、恐慌期限结构、信用利差、板块杠杆/PE）通过 CLI 或{' '}
-            <code className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[11px]">POST /api/events/trials</code>{' '}
+            <code className="rounded border border-border bg-elevated px-1 py-0.5 font-mono text-[11px] text-foreground">
+              POST /api/events/trials
+            </code>{' '}
             提交试验；通过两级 Simes+BH FDR（q ≤ {PROTOCOL_V2_FDR_ALPHA}）与封存 OOS 检验的候选事件将汇入此处供只读审计，永不自动上屏。
           </p>
         </div>
       ) : visibleFamilies.length === 0 && hiddenFailedFamilyCount > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-neutral-300 bg-neutral-50/70 px-3.5 py-2.5 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-surface px-3.5 py-2.5 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
             <Archive className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
@@ -291,7 +293,7 @@ export function AgentInboxPanel({
           <button
             type="button"
             onClick={() => setShowFailedFamilies(true)}
-            className="inline-flex shrink-0 items-center gap-1 rounded border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-neutral-100 whitespace-nowrap"
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-elevated px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-hover whitespace-nowrap"
           >
             <Archive className="h-3 w-3" aria-hidden="true" />
             <span>展开全部失败试验 ({hiddenFailedFamilyCount})</span>
@@ -314,14 +316,14 @@ export function AgentInboxPanel({
               <article
                 key={group.family}
                 aria-label={`假设族 ${group.family}`}
-                className="overflow-hidden rounded-lg border bg-background"
+                className="overflow-hidden rounded-lg border border-border bg-surface"
               >
                 {/* Family Header */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3.5 py-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-inset/70 px-3.5 py-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono font-semibold text-foreground">{group.family}</span>
                     {group.hasAgent && (
-                      <span className="inline-flex items-center gap-1 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-950">
+                      <span className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
                         <Bot className="h-3 w-3" aria-hidden="true" />
                         <span>AGENT</span>
                       </span>
@@ -329,19 +331,21 @@ export function AgentInboxPanel({
                     {group.fdr ? (
                       <span
                         className={cn(
-                          'rounded px-1.5 py-0.5 text-[10px] font-medium',
-                          group.fdr.passed ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-900',
+                          'rounded border px-1.5 py-0.5 text-[10px] font-medium',
+                          group.fdr.passed
+                            ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                            : 'border-rose-500/35 bg-rose-500/15 text-rose-300',
                         )}
                       >
                         FDR {group.fdr.passed ? 'PASS' : 'FAIL'} · q={group.fdr.q_value.toFixed(4)}
                       </span>
                     ) : (
-                      <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-neutral-700">
+                      <span className="rounded border border-border bg-elevated px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
                         仅 Dev 阶段（未入 FDR 池）
                       </span>
                     )}
                     {group.fdr?.oos_contaminated && (
-                      <span className="inline-flex items-center gap-1 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-950">
+                      <span className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
                         <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                         <span>OOS 已污染 ({group.fdr.oos_peek_count}/3)</span>
                       </span>
@@ -351,7 +355,7 @@ export function AgentInboxPanel({
                     {group.fdr && (
                       <>
                         <span>规格 {group.fdr.n_specs}</span>
-                        <span>Simes p={group.fdr.simes_p.toFixed(4)}</span>
+                        <span className="font-mono">Simes p={group.fdr.simes_p.toFixed(4)}</span>
                         <span>OOS 查看 {group.fdr.oos_peek_count}/3</span>
                       </>
                     )}
@@ -361,20 +365,20 @@ export function AgentInboxPanel({
 
                 {/* Promotable Candidate Approval Strip */}
                 {promo && promoMeta && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200/80 bg-emerald-50/50 px-3.5 py-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs">
                     <div className="flex flex-wrap items-center gap-2">
-                      <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
-                      <span className="font-semibold text-emerald-950">
+                      <ShieldCheck className="h-4 w-4 shrink-0 text-pos" aria-hidden="true" />
+                      <span className="font-mono font-semibold text-emerald-200">
                         {promoMeta.eventKey ?? matchedEvent?.key ?? `#${promo.spec_hash.slice(0, 10)}`}
                       </span>
                       {matchedEvent && (
                         <span className="font-mono text-[11px] text-muted-foreground">v{matchedEvent.version}</span>
                       )}
-                      <span className="rounded bg-background px-1.5 py-0.5 font-mono text-[10px] text-foreground">
+                      <span className="rounded border border-border bg-canvas/70 px-1.5 py-0.5 font-mono text-[10px] text-foreground">
                         标的 {promoMeta.targetSymbol}
                       </span>
                       {promoMeta.name && <span className="text-foreground">{promoMeta.name}</span>}
-                      <span className="text-[11px] text-emerald-900 tabular-nums">
+                      <span className="font-mono text-[11px] text-emerald-300 tabular-nums">
                         Dev {promo.n_episodes_dev ?? '—'} 轮 {fmtSignedPp(promo.stat_obs)} · OOS{' '}
                         {promoMeta.oosEpisodes ?? '—'} 轮 {fmtSignedPp(promoMeta.oosMeanExcess)}
                         {promoMeta.oosWinRate != null ? ` (胜率 ${(promoMeta.oosWinRate * 100).toFixed(0)}%)` : ''}
@@ -386,14 +390,14 @@ export function AgentInboxPanel({
                         <button
                           type="button"
                           onClick={() => onInspectEvent(matchedEvent.key, matchedEvent.version)}
-                          className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-50"
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-elevated px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-hover"
                         >
                           <Eye className="h-3 w-3" aria-hidden="true" />
                           <span>查看标点图</span>
                         </button>
                       )}
                       {matchedEvent?.status === 'published' ? (
-                        <span className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-100 px-2.5 text-xs font-medium text-emerald-950">
+                        <span className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-300">
                           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>已挂出生效</span>
                         </span>
@@ -405,10 +409,10 @@ export function AgentInboxPanel({
                               : promoReadiness?.blockReasons.join('；')
                           }
                           className={cn(
-                            'inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium',
+                            'inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium',
                             promoReadiness?.canPublish
-                              ? 'bg-sky-100 text-sky-950'
-                              : 'bg-neutral-200 text-neutral-800',
+                              ? 'border-sky-500/35 bg-sky-500/15 text-sky-300'
+                              : 'border-border bg-elevated text-slate-300',
                           )}
                         >
                           {promoReadiness?.canPublish ? (
@@ -428,7 +432,7 @@ export function AgentInboxPanel({
                 {/* Trial Rows Inside Family */}
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs tabular-nums">
-                    <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                    <thead className="border-b border-border bg-inset text-[11px] text-muted-foreground">
                       <tr>
                         <th className="px-2.5 py-1.5 text-left font-normal whitespace-nowrap"># · 来源</th>
                         <th className="px-2 py-1.5 text-left font-normal whitespace-nowrap">事件 / 标的</th>
@@ -457,17 +461,17 @@ export function AgentInboxPanel({
                                 ? '通过 Dev 4 项稳健性检验，待执行晋升检验'
                                 : '—'
                         return (
-                          <tr key={t.id} className="border-b last:border-b-0 hover:bg-neutral-50/60">
+                          <tr key={t.id} className="border-b border-border/60 last:border-b-0 hover:bg-hover/60">
                             <td className="px-2.5 py-1.5 whitespace-nowrap">
                               <div className="flex items-center gap-1.5">
                                 <span className="font-mono text-muted-foreground">#{t.id}</span>
                                 {t.actor === 'agent' ? (
-                                  <span className="inline-flex items-center gap-0.5 rounded bg-sky-50 px-1.5 py-0 text-[10px] font-medium text-sky-900">
+                                  <span className="inline-flex items-center gap-0.5 rounded border border-sky-500/35 bg-sky-500/15 px-1.5 py-0 text-[10px] font-medium text-sky-300">
                                     <Bot className="h-2.5 w-2.5" aria-hidden="true" />
                                     <span>{t.actor_id ?? 'agent'}</span>
                                   </span>
                                 ) : (
-                                  <span className="inline-flex items-center gap-0.5 rounded bg-neutral-100 px-1.5 py-0 text-[10px] text-neutral-700">
+                                  <span className="inline-flex items-center gap-0.5 rounded border border-border bg-elevated px-1.5 py-0 text-[10px] text-slate-300">
                                     <User className="h-2.5 w-2.5" aria-hidden="true" />
                                     <span>human</span>
                                   </span>
@@ -482,7 +486,7 @@ export function AgentInboxPanel({
                                     type="button"
                                     title={meta.eventKey ?? linked.key}
                                     onClick={() => onInspectEvent(linked.key, linked.version)}
-                                    className="truncate font-mono font-medium text-sky-800 underline-offset-2 hover:underline"
+                                    className="truncate font-mono font-medium text-sky-300 underline-offset-2 hover:underline"
                                   >
                                     {meta.eventKey ?? linked.key}
                                   </button>
@@ -494,7 +498,7 @@ export function AgentInboxPanel({
                                     {meta.eventKey ?? t.spec_hash.slice(0, 10)}
                                   </span>
                                 )}
-                                <span className="shrink-0 rounded bg-neutral-100 px-1 py-0 font-mono text-[10px] text-muted-foreground">
+                                <span className="shrink-0 rounded border border-border bg-elevated px-1 py-0 font-mono text-[10px] text-muted-foreground">
                                   {meta.targetSymbol}
                                 </span>
                               </div>
@@ -507,16 +511,16 @@ export function AgentInboxPanel({
                             <td className="px-2 py-1.5 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
                               {t.mode}
                             </td>
-                            <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                            <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
                               <span>{t.n_episodes_dev ?? '—'} 轮</span>
-                              <span className="mx-1 text-neutral-300">·</span>
+                              <span className="mx-1 text-border-strong">·</span>
                               <span className="font-medium text-foreground">{fmtSignedPp(t.stat_obs)}</span>
                             </td>
                             <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
                               {t.p_value != null ? t.p_value.toFixed(4) : '—'}
                             </td>
                             <td className="px-2 py-1.5 whitespace-nowrap">
-                              <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-medium', vm.chip)}>
+                              <span className={cn('rounded border px-1.5 py-0.5 text-[10px] font-medium', vm.chip)}>
                                 {t.verdict}
                               </span>
                             </td>
@@ -525,11 +529,11 @@ export function AgentInboxPanel({
                               className="max-w-[300px] px-2.5 py-1.5 text-[11px] text-muted-foreground"
                             >
                               {meta.failureReasons.length > 0 ? (
-                                <span className="line-clamp-2 text-red-900/90">{reasonText}</span>
+                                <span className="line-clamp-2 text-rose-300">{reasonText}</span>
                               ) : t.verdict === 'promotable' ? (
-                                <span className="text-emerald-800">{reasonText}</span>
+                                <span className="text-pos">{reasonText}</span>
                               ) : t.verdict === 'pass_dev' ? (
-                                <span className="text-sky-800">{reasonText}</span>
+                                <span className="text-info">{reasonText}</span>
                               ) : (
                                 <span>—</span>
                               )}
@@ -544,7 +548,7 @@ export function AgentInboxPanel({
             )
           })}
           {hiddenFailedFamilyCount > 0 && filter !== 'rejected' && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-neutral-300 bg-neutral-50/70 px-3 py-2 text-[11px] text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-surface px-3 py-2 text-[11px] text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
                 <Archive className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
@@ -554,7 +558,7 @@ export function AgentInboxPanel({
               <button
                 type="button"
                 onClick={() => setShowFailedFamilies(true)}
-                className="inline-flex shrink-0 items-center gap-1 rounded border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-neutral-100 whitespace-nowrap"
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-hover whitespace-nowrap"
               >
                 <Archive className="h-3 w-3" aria-hidden="true" />
                 <span>展开全部失败试验 ({hiddenFailedFamilyCount})</span>

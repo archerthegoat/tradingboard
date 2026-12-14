@@ -58,7 +58,7 @@ export function EventScorecard({
     return (
       <section
         aria-label="回测记分卡"
-        className="flex flex-col items-start gap-3 rounded-lg border border-dashed bg-neutral-50/70 p-6 text-xs"
+        className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border bg-surface p-6 text-xs"
       >
         <div className="space-y-1">
           <h2 className="text-sm font-medium text-foreground">该版本尚未在 Protocol v2.1 下运行量化检验</h2>
@@ -69,20 +69,20 @@ export function EventScorecard({
           </p>
         </div>
         {legacyTrial && (
-          <div className="w-full rounded-md border border-neutral-200 bg-background px-3 py-2 text-[11px]">
+          <div className="w-full rounded-md border border-border bg-inset px-3 py-2 text-[11px]">
             <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-foreground">
               <span className="inline-flex items-center gap-1">
-                <Archive className="h-3.5 w-3.5 text-neutral-600" aria-hidden="true" />
+                <Archive className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                 <span>
                   历史归档记录（{legacyTrial.events_version} · Trial #{legacyTrial.trial_id} · {legacyTrial.verdict}）
                 </span>
               </span>
-              <span className="text-[10px] text-muted-foreground tabular-nums">
+              <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
                 Dev {legacyTrial.n_episodes_dev ?? '—'} 轮 · p={legacyTrial.p_value?.toFixed(4) ?? '—'}
               </span>
             </div>
             {(legacyTrial.failure_reasons ?? []).length > 0 && (
-              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-red-900">
+              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-rose-300">
                 {(legacyTrial.failure_reasons ?? []).map((r) => (
                   <li key={r}>{r}</li>
                 ))}
@@ -90,7 +90,7 @@ export function EventScorecard({
             )}
           </div>
         )}
-        <div className="rounded border border-neutral-200 bg-background px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+        <div className="rounded border border-border bg-inset px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
           只读看板 · 请由 Agent 或 CLI 执行 tb events explore / tb events promote-check
         </div>
       </section>
@@ -109,22 +109,22 @@ export function EventScorecard({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 {v2.verdict === 'promotable' ? (
-                  <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-pos" aria-hidden="true" />
                 ) : v2.verdict === 'pass_dev' ? (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-sky-700" aria-hidden="true" />
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-info" aria-hidden="true" />
                 ) : v2.verdict === 'insufficient_oos' || v2.verdict === 'descriptive' ? (
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
                 ) : (
-                  <XCircle className="h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+                  <XCircle className="h-4 w-4 shrink-0 text-neg" aria-hidden="true" />
                 )}
                 <span className={cn('font-semibold', verdictMeta.text)}>{verdictMeta.label}</span>
                 {v2.hypothesis_family && (
-                  <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-foreground">
+                  <span className="rounded border border-border bg-canvas/70 px-1.5 py-0.5 font-mono text-[10px] text-foreground">
                     族 {v2.hypothesis_family}
                   </span>
                 )}
                 {v2.spec_hash && (
-                  <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  <span className="rounded border border-border bg-canvas/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                     #{v2.spec_hash.slice(0, 12)}
                   </span>
                 )}
@@ -139,7 +139,7 @@ export function EventScorecard({
               </div>
             </div>
             {v2.failure_reasons.length > 0 && (
-              <ul className="mt-2 list-disc space-y-0.5 pl-5 text-red-900">
+              <ul className="mt-2 list-disc space-y-0.5 pl-5 text-rose-300">
                 {v2.failure_reasons.map((r) => (
                   <li key={r}>{r}</li>
                 ))}
@@ -150,48 +150,48 @@ export function EventScorecard({
           {fdrWarning && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-950"
+              className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200"
             >
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" aria-hidden="true" />
               <span>{fdrWarning}</span>
             </div>
           )}
 
           {/* 4-Card Protocol v2 KPI Strip */}
           <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+            <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
               <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span>Dev 聚类轮次 / 同向</span>
                 <span className="tabular-nums">底线 ≥{PROTOCOL_V2_MIN_DEV_EPISODES} / ≥{PROTOCOL_V2_MIN_SAME_SIGN_PCT}%</span>
               </div>
               <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-                <span className="text-lg font-semibold text-foreground">{v2.n_episodes_dev}</span>
+                <span className="font-mono text-lg font-semibold text-foreground">{v2.n_episodes_dev}</span>
                 <span className="text-[11px] text-muted-foreground">
                   同向 {v2.same_sign_count}/{v2.n_episodes_dev}
                   {v2.same_sign_rate != null ? ` (${(v2.same_sign_rate * 100).toFixed(1)}%)` : ''}
                 </span>
               </div>
-              <div className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
+              <div className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
                 Dev {v2.dev_start ?? '—'} ~ {v2.dev_end ?? '—'}（清洗 {v2.dev_purge_end ?? '—'}）
               </div>
             </div>
 
-            <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+            <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
               <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span>状态格子超额均值</span>
                 <span
                   className={cn(
-                    'rounded px-1.5 py-0 text-[10px] font-medium',
+                    'rounded border px-1.5 py-0 text-[10px] font-medium',
                     v2.incremental.passed
-                      ? 'bg-emerald-100 text-emerald-900'
-                      : 'bg-amber-100 text-amber-950',
+                      ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                      : 'border-amber-500/35 bg-amber-500/15 text-amber-300',
                   )}
                 >
                   增量 {v2.incremental.status}
                 </span>
               </div>
               <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-                <span className="text-lg font-semibold text-foreground">{fmtSignedPp(v2.stat_obs)}</span>
+                <span className="font-mono text-lg font-semibold text-foreground">{fmtSignedPp(v2.stat_obs)}</span>
                 <span className="text-[11px] text-muted-foreground">
                   中位 {fmtSignedPp(v2.median_excess_pp)}
                 </span>
@@ -201,17 +201,17 @@ export function EventScorecard({
               </div>
             </div>
 
-            <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+            <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
               <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span>置换检验 &amp; 两级 FDR</span>
-                <span className="tabular-nums">q ≤ {PROTOCOL_V2_FDR_ALPHA}</span>
+                <span className="font-mono tabular-nums">q ≤ {PROTOCOL_V2_FDR_ALPHA}</span>
               </div>
               <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-                <span className="text-base font-semibold text-foreground">
+                <span className="font-mono text-base font-semibold text-foreground">
                   {v2.placebo ? `p = ${v2.placebo.p_value.toFixed(4)}` : '未运行'}
                 </span>
                 {v2.placebo && (
-                  <span className="text-[10px] text-muted-foreground">
+                  <span className="font-mono text-[10px] text-muted-foreground">
                     B={v2.placebo.n_perm.toLocaleString()}
                   </span>
                 )}
@@ -223,18 +223,18 @@ export function EventScorecard({
               </div>
             </div>
 
-            <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+            <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
               <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span>封存 OOS（≥{v2.oos_start}）</span>
                 {v2.oos && (
                   <span
                     className={cn(
-                      'rounded px-1.5 py-0 text-[10px] font-medium',
+                      'rounded border px-1.5 py-0 text-[10px] font-medium',
                       v2.oos.oos_contaminated
-                        ? 'bg-red-100 text-red-950'
+                        ? 'border-rose-500/35 bg-rose-500/15 text-rose-300'
                         : v2.oos.passed
-                          ? 'bg-emerald-100 text-emerald-900'
-                          : 'bg-amber-100 text-amber-950',
+                          ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                          : 'border-amber-500/35 bg-amber-500/15 text-amber-300',
                     )}
                   >
                     {v2.oos.oos_contaminated
@@ -244,7 +244,7 @@ export function EventScorecard({
                 )}
               </div>
               <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-                <span className="text-base font-semibold text-foreground">
+                <span className="font-mono text-base font-semibold text-foreground">
                   {v2.oos
                     ? v2.oos.oos_contaminated
                       ? '阻断读取'
@@ -262,14 +262,14 @@ export function EventScorecard({
             </div>
           </div>
 
-          {/* 4-Check Dev Robustness Strip (present on explore / promote_check) */}
+          {/* 4-Check Dev Robustness Strip */}
           {(v2.walk_forward || v2.leave_one_episode_out || v2.leave_one_crisis_out || v2.parameter_plateau) && (
             <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
               {v2.walk_forward && (
-                <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+                <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
                   <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                     <span>3 折清洗滚动</span>
-                    <span className={v2.walk_forward.passed ? 'font-medium text-emerald-700' : 'font-medium text-red-700'}>
+                    <span className={v2.walk_forward.passed ? 'font-medium text-pos' : 'font-medium text-neg'}>
                       {v2.walk_forward.passed ? 'PASS' : 'FAIL'}
                     </span>
                   </div>
@@ -279,10 +279,10 @@ export function EventScorecard({
                 </div>
               )}
               {v2.leave_one_episode_out && (
-                <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+                <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
                   <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                     <span>留一事件 &amp; 40% 上限</span>
-                    <span className={v2.leave_one_episode_out.passed ? 'font-medium text-emerald-700' : 'font-medium text-red-700'}>
+                    <span className={v2.leave_one_episode_out.passed ? 'font-medium text-pos' : 'font-medium text-neg'}>
                       {v2.leave_one_episode_out.passed ? 'PASS' : 'FAIL'}
                     </span>
                   </div>
@@ -296,10 +296,10 @@ export function EventScorecard({
                 </div>
               )}
               {v2.leave_one_crisis_out && (
-                <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+                <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
                   <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                     <span>固定危机剔除</span>
-                    <span className={v2.leave_one_crisis_out.passed ? 'font-medium text-emerald-700' : 'font-medium text-red-700'}>
+                    <span className={v2.leave_one_crisis_out.passed ? 'font-medium text-pos' : 'font-medium text-neg'}>
                       {v2.leave_one_crisis_out.passed ? 'PASS' : 'FAIL'}
                     </span>
                   </div>
@@ -308,12 +308,12 @@ export function EventScorecard({
                       <span
                         key={c.crisis_key}
                         className={cn(
-                          'rounded px-1 py-0',
+                          'rounded border px-1 py-0 font-mono',
                           c.status === 'pass'
-                            ? 'bg-emerald-50 text-emerald-800'
+                            ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
                             : c.status === 'fail'
-                              ? 'bg-red-50 text-red-800'
-                              : 'bg-neutral-100 text-muted-foreground',
+                              ? 'border-rose-500/30 bg-rose-500/15 text-rose-300'
+                              : 'border-border bg-elevated text-muted-foreground',
                         )}
                       >
                         {c.crisis_key}:{c.status}
@@ -323,10 +323,10 @@ export function EventScorecard({
                 </div>
               )}
               {v2.parameter_plateau && (
-                <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+                <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
                   <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                     <span>±20% 参数高原</span>
-                    <span className={v2.parameter_plateau.passed ? 'font-medium text-emerald-700' : 'font-medium text-red-700'}>
+                    <span className={v2.parameter_plateau.passed ? 'font-medium text-pos' : 'font-medium text-neg'}>
                       {v2.parameter_plateau.status.toUpperCase()}
                     </span>
                   </div>
@@ -343,17 +343,17 @@ export function EventScorecard({
           {/* Institutional Anti-Overfitting Diagnostics Strip: DSR · Bootstrap 95% CI · WFE */}
           {(v2.dsr || v2.bootstrap_ci || v2.wfe_dev != null || v2.wfe_oos != null) && (
             <div aria-label="反过拟合诊断指标" className="grid gap-2 md:grid-cols-3">
-              <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+              <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
                 <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                   <span>紧缩夏普比率 DSR（独立轮次）</span>
-                  <span className="tabular-nums">N={v2.dsr?.n_trials ?? 1} 试验</span>
+                  <span className="font-mono tabular-nums">N={v2.dsr?.n_trials ?? 1} 试验</span>
                 </div>
                 <div className="mt-1 flex items-baseline gap-2 tabular-nums">
                   <span
                     className={cn(
-                      'text-base font-semibold',
+                      'font-mono text-base font-semibold',
                       v2.dsr?.dsr != null && v2.dsr.dsr >= 0.9
-                        ? 'text-emerald-700'
+                        ? 'text-pos'
                         : v2.dsr?.dsr != null && v2.dsr.dsr >= 0.5
                           ? 'text-foreground'
                           : 'text-muted-foreground',
@@ -362,7 +362,7 @@ export function EventScorecard({
                     {v2.dsr?.dsr != null ? `${(v2.dsr.dsr * 100).toFixed(1)}%` : '—'}
                   </span>
                   {v2.dsr?.sr_episode != null && (
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="font-mono text-[11px] text-muted-foreground">
                       SR {v2.dsr.sr_episode.toFixed(2)} vs SR* {v2.dsr.sr_star?.toFixed(2) ?? '—'}
                     </span>
                   )}
@@ -374,16 +374,16 @@ export function EventScorecard({
                 </div>
               </div>
 
-              <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+              <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
                 <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                   <span>Bootstrap 95% 置信区间</span>
                   {v2.bootstrap_ci && (
                     <span
                       className={cn(
-                        'rounded px-1.5 py-0 text-[10px] font-medium',
+                        'rounded border px-1.5 py-0 text-[10px] font-medium',
                         v2.bootstrap_ci.excludes_zero
-                          ? 'bg-emerald-100 text-emerald-900'
-                          : 'bg-amber-100 text-amber-950',
+                          ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                          : 'border-amber-500/35 bg-amber-500/15 text-amber-300',
                       )}
                     >
                       {v2.bootstrap_ci.excludes_zero ? '下界 > 0' : '跨 0 区间'}
@@ -391,7 +391,7 @@ export function EventScorecard({
                   )}
                 </div>
                 <div className="mt-1 flex items-baseline gap-1.5 tabular-nums">
-                  <span className="text-base font-semibold text-foreground">
+                  <span className="font-mono text-base font-semibold text-foreground">
                     {v2.bootstrap_ci
                       ? `[${fmtSignedPp(v2.bootstrap_ci.ci_low_pp)}, ${fmtSignedPp(v2.bootstrap_ci.ci_high_pp)}]`
                       : '—'}
@@ -404,19 +404,19 @@ export function EventScorecard({
                 </div>
               </div>
 
-              <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+              <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
                 <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                   <span>滚动效率 WFE</span>
                   <span className="text-[10px] text-muted-foreground">
                     {v2.wfe_oos != null ? 'Dev + 揭封 OOS' : '严格 Dev 封存口径'}
                   </span>
                 </div>
-                <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+                <div className="mt-1 flex items-baseline gap-2 font-mono tabular-nums">
                   <span className="text-base font-semibold text-foreground">
                     Dev {v2.wfe_dev != null ? `${(v2.wfe_dev * 100).toFixed(0)}%` : '—'}
                   </span>
                   {v2.wfe_oos != null && (
-                    <span className="text-xs font-medium text-emerald-700">
+                    <span className="text-xs font-medium text-pos">
                       OOS {(v2.wfe_oos * 100).toFixed(0)}%
                     </span>
                   )}
@@ -430,15 +430,15 @@ export function EventScorecard({
 
           {/* Disjoint Macro Cycle Breakdown Table */}
           {v2.cycle_breakdown.length > 0 && (
-            <div aria-label="历史大周期拆分" className="overflow-x-auto rounded-lg border bg-background">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
+            <div aria-label="历史大周期拆分" className="overflow-x-auto rounded-lg border border-border bg-surface">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-inset/70 px-3 py-1.5 text-xs">
                 <span className="font-medium text-foreground">历史宏观大周期拆解（严格不重叠区间）</span>
                 <span className="text-[11px] text-muted-foreground">
                   未覆盖历史区间诚实标注「未覆盖」，绝不伪装为 0 次触发
                 </span>
               </div>
               <table className="w-full text-xs tabular-nums">
-                <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                <thead className="border-b border-border bg-inset text-[11px] text-muted-foreground">
                   <tr>
                     <th className="px-2.5 py-1.5 text-left font-normal">大周期</th>
                     <th className="px-2 py-1.5 text-left font-normal">区间</th>
@@ -453,15 +453,15 @@ export function EventScorecard({
                     <tr
                       key={b.cycle_key}
                       className={cn(
-                        'border-b last:border-b-0',
-                        b.split === 'oos' && 'bg-emerald-50/40',
+                        'border-b border-border/60 last:border-b-0',
+                        b.split === 'oos' && 'bg-emerald-500/10',
                         !b.covered && 'text-muted-foreground/70',
                       )}
                     >
                       <td className="px-2.5 py-1.5 font-medium text-foreground">
                         <span>{b.label}</span>
                         {b.split === 'oos' && (
-                          <span className="ml-1.5 rounded bg-emerald-100 px-1 py-0 text-[9px] font-medium text-emerald-950">
+                          <span className="ml-1.5 rounded border border-emerald-500/35 bg-emerald-500/15 px-1 py-0 text-[9px] font-medium text-emerald-300">
                             OOS
                           </span>
                         )}
@@ -471,29 +471,29 @@ export function EventScorecard({
                       </td>
                       <td className="px-2 py-1.5 text-center">
                         {b.covered ? (
-                          <span className="rounded bg-neutral-100 px-1.5 py-0 text-[10px] text-foreground">
+                          <span className="rounded border border-border bg-elevated px-1.5 py-0 text-[10px] text-foreground">
                             已覆盖 ({b.evaluable_days}日)
                           </span>
                         ) : (
-                          <span className="rounded border border-dashed px-1.5 py-0 text-[10px] text-muted-foreground">
+                          <span className="rounded border border-dashed border-border px-1.5 py-0 text-[10px] text-muted-foreground">
                             未覆盖
                           </span>
                         )}
                       </td>
-                      <td className="px-2 py-1.5 text-right">{b.covered ? `${b.n_episodes} 轮` : '—'}</td>
+                      <td className="px-2 py-1.5 text-right font-mono">{b.covered ? `${b.n_episodes} 轮` : '—'}</td>
                       <td
                         className={cn(
-                          'px-2 py-1.5 text-right font-medium',
+                          'px-2 py-1.5 text-right font-mono font-medium',
                           b.mean_excess_pp == null
                             ? 'text-muted-foreground'
                             : b.mean_excess_pp > 0
-                              ? 'text-emerald-700'
-                              : 'text-red-700',
+                              ? 'text-pos'
+                              : 'text-neg',
                         )}
                       >
                         {fmtSignedPp(b.mean_excess_pp)}
                       </td>
-                      <td className="px-2.5 py-1.5 text-right">{fmtWinRate(b.win_rate_pct)}</td>
+                      <td className="px-2.5 py-1.5 text-right font-mono">{fmtWinRate(b.win_rate_pct)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -503,9 +503,9 @@ export function EventScorecard({
         </div>
       )}
 
-      {/* Legacy v1.1 protocol notice when inspecting an older published/backtested record */}
+      {/* Legacy v1.1 protocol notice */}
       {isLegacyV11 && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-950">
+        <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
           该记录基于历史 <span className="font-mono font-medium">v1.1</span> 口径生成；新挂出须通过 Protocol v2.1 量化检验与晋升账本门控。
         </div>
       )}
@@ -537,17 +537,19 @@ function LegacyAndDescriptiveSection({
       <div
         className={cn(
           'rounded-lg border px-3.5 py-2.5 text-xs',
-          gate.passed ? 'border-emerald-200 bg-emerald-50/70' : 'border-red-200 bg-red-50/70',
+          gate.passed
+            ? 'border-emerald-500/35 bg-emerald-500/10'
+            : 'border-rose-500/35 bg-rose-500/10',
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             {gate.passed ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-pos" aria-hidden="true" />
             ) : (
-              <XCircle className="h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+              <XCircle className="h-4 w-4 shrink-0 text-neg" aria-hidden="true" />
             )}
-            <span className={cn('font-semibold', gate.passed ? 'text-emerald-950' : 'text-red-950')}>
+            <span className={cn('font-semibold', gate.passed ? 'text-emerald-300' : 'text-rose-300')}>
               {gate.passed ? 'PASS · 通过硬门槛' : 'FAIL · 未通过硬门槛'}
             </span>
             <span className="text-muted-foreground tabular-nums">
@@ -561,7 +563,7 @@ function LegacyAndDescriptiveSection({
           <span className="text-[11px] text-muted-foreground tabular-nums">引擎 {report.events_version}</span>
         </div>
         {!gate.passed && gate.reasons.length > 0 && (
-          <ul className="mt-2 list-disc space-y-0.5 pl-5 text-red-900">
+          <ul className="mt-2 list-disc space-y-0.5 pl-5 text-rose-300">
             {gate.reasons.map((reason) => (
               <li key={reason}>{reason}</li>
             ))}
@@ -573,12 +575,12 @@ function LegacyAndDescriptiveSection({
       {driftedRefs.length > 0 && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200"
         >
           <div className="flex items-start gap-2">
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
             <div className="space-y-0.5">
-              <p className="font-medium">引用子事件版本已漂移，禁止直接挂出</p>
+              <p className="font-medium text-amber-100">引用子事件版本已漂移，禁止直接挂出</p>
               <ul className="list-disc pl-4 text-[11px]">
                 {driftedRefs.map((ref) => (
                   <li key={ref.key}>{ref.reason}</li>
@@ -586,29 +588,29 @@ function LegacyAndDescriptiveSection({
               </ul>
             </div>
           </div>
-          <span className="shrink-0 rounded border border-amber-300 bg-background px-2 py-0.5 font-mono text-[10px] text-amber-950">
+          <span className="shrink-0 rounded border border-amber-500/35 bg-canvas/70 px-2 py-0.5 font-mono text-[10px] text-amber-200">
             请通过 CLI 重跑验证
           </span>
         </div>
       )}
 
-      {/* Headline Overfitting & Sample KPI Strip — Prominently Highlights Independent Episodes */}
+      {/* Headline Overfitting & Sample KPI Strip */}
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         <div
           className={cn(
             'rounded-lg border px-3 py-2 text-xs',
-            lowEpisodes ? 'border-amber-300 bg-amber-50/70' : 'bg-background',
+            lowEpisodes ? 'border-amber-500/35 bg-amber-500/10' : 'border-border bg-surface',
           )}
         >
           <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
             <span>独立触发段</span>
             {lowEpisodes ? (
-              <span className="inline-flex items-center gap-0.5 rounded bg-amber-200/80 px-1.5 py-0 text-[10px] font-medium text-amber-950">
+              <span className="inline-flex items-center gap-0.5 rounded border border-amber-500/35 bg-amber-500/20 px-1.5 py-0 text-[10px] font-medium text-amber-200">
                 <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
                 <span>&lt;{LOW_EPISODE_THRESHOLD} 聚集风险</span>
               </span>
             ) : report.independent_episodes >= LOW_EPISODE_THRESHOLD ? (
-              <span className="rounded bg-emerald-100 px-1.5 py-0 text-[10px] font-medium text-emerald-900">
+              <span className="rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0 text-[10px] font-medium text-emerald-300">
                 ≥{LOW_EPISODE_THRESHOLD} 独立轮次
               </span>
             ) : (
@@ -616,16 +618,16 @@ function LegacyAndDescriptiveSection({
             )}
           </div>
           <div className="mt-1 flex items-baseline gap-1.5 tabular-nums">
-            <span className={cn('text-lg font-semibold', lowEpisodes ? 'text-amber-950' : 'text-foreground')}>
+            <span className={cn('font-mono text-lg font-semibold', lowEpisodes ? 'text-amber-200' : 'text-foreground')}>
               {report.independent_episodes}
             </span>
             <span className="text-[11px] text-muted-foreground">段（按 ≥{gate.primary_horizon}日去重叠）</span>
           </div>
         </div>
 
-        <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+        <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
           <div className="text-[11px] text-muted-foreground">回测区间</div>
-          <div className="mt-1 font-medium text-foreground tabular-nums">
+          <div className="mt-1 font-mono font-medium text-foreground tabular-nums">
             {report.date_start ?? '—'} ~ {report.date_end ?? '—'}
           </div>
           <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
@@ -633,9 +635,9 @@ function LegacyAndDescriptiveSection({
           </div>
         </div>
 
-        <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+        <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
           <div className="text-[11px] text-muted-foreground">触发日 / 对照日</div>
-          <div className="mt-1 flex items-baseline gap-1.5 tabular-nums">
+          <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
             <span className="text-base font-semibold text-foreground">{report.triggered_days}</span>
             <span className="text-muted-foreground">/</span>
             <span className="text-sm font-medium text-muted-foreground">{report.control_days}</span>
@@ -643,9 +645,9 @@ function LegacyAndDescriptiveSection({
           <div className="mt-0.5 text-[11px] text-muted-foreground">{controlLabel}</div>
         </div>
 
-        <div className="rounded-lg border bg-background px-3 py-2 text-xs">
+        <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
           <div className="text-[11px] text-muted-foreground">有效评估 / 数据不足日</div>
-          <div className="mt-1 flex items-baseline gap-1.5 tabular-nums">
+          <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
             <span className="text-base font-semibold text-foreground">{report.evaluated_days}</span>
             <span className="text-muted-foreground">/</span>
             <span className="text-sm font-medium text-muted-foreground">{report.insufficient_days}</span>
@@ -658,10 +660,10 @@ function LegacyAndDescriptiveSection({
       {report.overfitting_warnings.length > 0 && (
         <div
           aria-label="过拟合与样本警示"
-          className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950"
+          className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200"
         >
-          <div className="flex items-center gap-1.5 font-medium">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+          <div className="flex items-center gap-1.5 font-medium text-amber-100">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warn" aria-hidden="true" />
             <span>过拟合与样本外风险提示（{report.overfitting_warnings.length}）</span>
           </div>
           <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[11px]">
@@ -672,9 +674,9 @@ function LegacyAndDescriptiveSection({
         </div>
       )}
 
-      {/* Multi-Horizon 3-Group Forward Comparison Table */}
-      <div className="overflow-x-auto rounded-lg border bg-background">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
+      {/* Multi-Horizon 3-Group Forward Comparison Table (10 columns) */}
+      <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-inset/70 px-3 py-1.5 text-xs">
           <span className="font-medium text-foreground">
             分周期前瞻收益、最大回撤 (MAE) 与最大浮盈 (MFE) 对照（{report.target_symbol} 基准）
           </span>
@@ -683,7 +685,7 @@ function LegacyAndDescriptiveSection({
           </span>
         </div>
         <table className="w-full text-xs tabular-nums">
-          <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+          <thead className="border-b border-border bg-inset text-[11px] text-muted-foreground">
             <tr>
               <th className="px-2.5 py-1.5 text-left font-normal">窗口</th>
               <th className="px-2.5 py-1.5 text-left font-normal">分组</th>
@@ -707,9 +709,9 @@ function LegacyAndDescriptiveSection({
                     <tr
                       key={`${h.horizon_days}-${r.key}`}
                       className={cn(
-                        'border-b last:border-b-0',
-                        rowIdx === rows.length - 1 && 'border-b-neutral-300',
-                        isPrimary && r.emphasize ? 'bg-sky-50/50' : isPrimary ? 'bg-neutral-50/40' : '',
+                        'border-b border-border/60 last:border-b-0',
+                        rowIdx === rows.length - 1 && 'border-b-border-strong',
+                        isPrimary && r.emphasize ? 'bg-sky-500/12' : isPrimary ? 'bg-inset/60' : '',
                       )}
                     >
                       <td className="px-2.5 py-1.5 font-medium whitespace-nowrap">
@@ -717,7 +719,7 @@ function LegacyAndDescriptiveSection({
                           <span className="inline-flex items-center gap-1">
                             <span>{h.horizon_days}日</span>
                             {isPrimary && (
-                              <span className="rounded bg-foreground px-1 py-0 text-[10px] font-medium text-background">
+                              <span className="rounded border border-sky-400/40 bg-sky-500/20 px-1 py-0 text-[10px] font-medium text-sky-200">
                                 ★ 主核对
                               </span>
                             )}
@@ -734,35 +736,35 @@ function LegacyAndDescriptiveSection({
                       >
                         {r.label}
                       </td>
-                      <td className="px-2 py-1.5 text-right">{r.stats.sample_count}</td>
-                      <td className="px-2 py-1.5 text-right">{fmtWinRate(r.stats.win_rate_pct)}</td>
+                      <td className="px-2 py-1.5 text-right font-mono">{r.stats.sample_count}</td>
+                      <td className="px-2 py-1.5 text-right font-mono">{fmtWinRate(r.stats.win_rate_pct)}</td>
                       <td
                         className={cn(
-                          'px-2 py-1.5 text-right',
+                          'px-2 py-1.5 text-right font-mono',
                           r.emphasize && 'font-medium',
                           r.stats.median_return_pct != null && r.stats.median_return_pct > 0
-                            ? 'text-emerald-700'
+                            ? 'text-pos'
                             : r.stats.median_return_pct != null && r.stats.median_return_pct < 0
-                              ? 'text-red-700'
+                              ? 'text-neg'
                               : 'text-muted-foreground',
                         )}
                       >
                         {fmtSignedPct(r.stats.median_return_pct)}
                       </td>
-                      <td className="px-2 py-1.5 text-right text-muted-foreground">
+                      <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">
                         {fmtSignedPct(r.stats.mean_return_pct)}
                       </td>
-                      <td className="px-2 py-1.5 text-right text-muted-foreground whitespace-nowrap">
+                      <td className="px-2 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">
                         {fmtSignedPct(r.stats.median_drawdown_pct)} / {fmtSignedPct(r.stats.max_drawdown_pct)}
                       </td>
-                      <td className="px-2 py-1.5 text-right text-muted-foreground whitespace-nowrap">
+                      <td className="px-2 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">
                         {fmtSignedPct(r.stats.median_runup_pct)} / {fmtSignedPct(r.stats.max_runup_pct)}
                       </td>
-                      <td className="px-2 py-1.5 text-right text-muted-foreground whitespace-nowrap">
+                      <td className="px-2 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">
                         {r.stats.payoff_ratio != null ? r.stats.payoff_ratio.toFixed(2) : '—'} /{' '}
                         {r.stats.profit_factor != null ? r.stats.profit_factor.toFixed(2) : '—'}
                       </td>
-                      <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                      <td className="px-2.5 py-1.5 text-right font-mono whitespace-nowrap">
                         {rowIdx === 0 ? (
                           <span className="inline-flex items-center justify-end gap-1.5">
                             <span
@@ -800,7 +802,7 @@ function LegacyAndDescriptiveSection({
 
       {/* Bottom Metadata: Invalidation Conditions & Pinned Reference Versions */}
       <div className="grid gap-3 md:grid-cols-2">
-        <div className="rounded-lg border bg-background p-3 text-xs">
+        <div className="rounded-lg border border-border bg-surface p-3 text-xs">
           <h3 className="font-medium text-foreground">失效条件</h3>
           {report.invalidation_conditions.length === 0 ? (
             <p className="mt-1.5 text-muted-foreground">未填写自定义失效条件</p>
@@ -813,7 +815,7 @@ function LegacyAndDescriptiveSection({
           )}
         </div>
 
-        <div className="rounded-lg border bg-background p-3 text-xs">
+        <div className="rounded-lg border border-border bg-surface p-3 text-xs">
           <h3 className="font-medium text-foreground">引用子事件版本基线</h3>
           {pinnedEntries.length === 0 ? (
             <p className="mt-1.5 text-[11px] text-muted-foreground">独立规则，未引用其他子事件。</p>
@@ -828,8 +830,8 @@ function LegacyAndDescriptiveSection({
                     className={cn(
                       'inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px]',
                       drifted
-                        ? 'border-amber-300 bg-amber-50 text-amber-950'
-                        : 'border-neutral-200 bg-neutral-50 text-foreground',
+                        ? 'border-amber-500/35 bg-amber-500/15 text-amber-200'
+                        : 'border-border bg-inset text-foreground',
                     )}
                   >
                     <span>

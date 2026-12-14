@@ -9,9 +9,10 @@ import {
 } from 'lightweight-charts'
 import { useEffect, useRef } from 'react'
 import type { SectorDetail } from '@/api/queries'
+import { CHART_COLORS, getDarkChartOptions } from '@/components/charts/chartTheme'
 
-const UP = '#16a34a'
-const DOWN = '#dc2626'
+const UP = CHART_COLORS.pos
+const DOWN = CHART_COLORS.neg
 const VISIBLE = { day: 260, week: 160 } as const
 
 type SeriesBundle = {
@@ -23,20 +24,25 @@ type SeriesBundle = {
   volumeMa20: ISeriesApi<'Line'>
 }
 
-/** Candles with two moving averages, volume bars and their 20-period average underneath. */
+/** Obsidian Dark candles with two moving averages, volume bars and their 20-period average underneath. */
 export function SectorChart({ data }: { data: SectorDetail }) {
   const container = useRef<HTMLDivElement>(null)
   const bundleRef = useRef<SeriesBundle | null>(null)
 
   useEffect(() => {
     if (!container.current) return
-    const chart = createChart(container.current, {
-      autoSize: true,
-      layout: { background: { color: 'transparent' }, textColor: '#525252', fontSize: 11 },
-      grid: { vertLines: { visible: false }, horzLines: { color: '#f3f3f3' } },
-      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.05, bottom: 0.3 } },
-      timeScale: { borderVisible: false },
-    })
+    let chart: IChartApi
+    try {
+      chart = createChart(
+        container.current,
+        getDarkChartOptions({
+          rightPriceScale: { borderVisible: true, scaleMargins: { top: 0.05, bottom: 0.3 }, minimumWidth: 60 },
+          timeScale: { borderVisible: true },
+        }),
+      )
+    } catch {
+      return
+    }
     const line = { lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as const
     const volumeOpts = { priceScaleId: 'volume', priceLineVisible: false, lastValueVisible: false }
     const candles = chart.addSeries(CandlestickSeries, {
@@ -46,10 +52,10 @@ export function SectorChart({ data }: { data: SectorDetail }) {
       wickUpColor: UP,
       wickDownColor: DOWN,
     })
-    const maShort = chart.addSeries(LineSeries, { ...line, color: '#d97706' })
-    const maLong = chart.addSeries(LineSeries, { ...line, color: '#2563eb' })
-    const volume = chart.addSeries(HistogramSeries, { ...volumeOpts, color: '#d4d4d4' })
-    const volumeMa20 = chart.addSeries(LineSeries, { ...volumeOpts, color: '#737373', lineWidth: 1 })
+    const maShort = chart.addSeries(LineSeries, { ...line, color: CHART_COLORS.warn })
+    const maLong = chart.addSeries(LineSeries, { ...line, color: CHART_COLORS.info })
+    const volume = chart.addSeries(HistogramSeries, { ...volumeOpts, color: 'rgba(148, 163, 184, 0.28)' })
+    const volumeMa20 = chart.addSeries(LineSeries, { ...volumeOpts, color: CHART_COLORS.benchB, lineWidth: 1 })
     chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.75, bottom: 0 } })
     bundleRef.current = { chart, candles, maShort, maLong, volume, volumeMa20 }
     return () => {
