@@ -160,6 +160,14 @@ type PulseItem = {
   onClick: () => void
 }
 
+function formatPulseValue(value: number, unit: MarketCard['unit']): string {
+  if (unit === '%' || unit === 'pp') {
+    const text = value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    return unit === '%' ? `${text}%` : `${text} pp`
+  }
+  return reading(value, unit)
+}
+
 function MarketPulseStrip() {
   const navigate = useNavigate()
   const { openQuickFact } = useQuickFact()
@@ -190,7 +198,7 @@ function MarketPulseStrip() {
       out.push({
         id: key,
         label,
-        valueText: reading(card.value, card.unit),
+        valueText: formatPulseValue(card.value, card.unit),
         deltaText: dText,
         deltaTone: dTone,
         title: `${card.label} (${card.as_of ?? data.as_of ?? '—'})`,
@@ -229,7 +237,7 @@ function MarketPulseStrip() {
   return (
     <div
       aria-label="市场实时脉搏"
-      className="hidden min-w-0 items-center gap-1 overflow-hidden xl:flex"
+      className="hidden min-w-0 items-center gap-1 overflow-hidden xl:flex 2xl:gap-1.5"
     >
       {items.map((item) => (
         <button
@@ -237,7 +245,7 @@ function MarketPulseStrip() {
           type="button"
           onClick={item.onClick}
           title={item.title}
-          className="inline-flex shrink-0 items-baseline gap-1 rounded border border-transparent bg-inset/70 px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors hover:border-border-strong hover:bg-hover"
+          className="inline-flex shrink-0 items-baseline gap-1 rounded border border-transparent bg-inset/70 px-1 py-0.5 font-mono text-[11px] tabular-nums transition-colors hover:border-border-strong hover:bg-hover 2xl:px-1.5"
         >
           <span className="text-[10px] text-muted-foreground">{item.label}</span>
           <span className="font-medium text-foreground">{item.valueText}</span>
@@ -310,8 +318,8 @@ function AppShell() {
 
   return (
     <div className="flex h-screen flex-col bg-canvas text-foreground">
-      <header className="@container flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4">
-        <div className="flex min-w-0 items-center gap-3">
+      <header className="@container flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 2xl:gap-3 2xl:px-4">
+        <div className="flex min-w-0 items-center gap-2 2xl:gap-3">
           <div className="flex shrink-0 items-center gap-1.5">
             <span className="text-sm font-semibold tracking-tight text-foreground">tradingboard</span>
             <span
@@ -338,8 +346,8 @@ function AppShell() {
                 }}
                 className={({ isActive }) =>
                   isActive
-                    ? 'inline-flex h-7 shrink-0 items-center rounded bg-hover px-3.5 text-[13px] font-medium text-foreground ring-1 ring-border-strong transition-colors'
-                    : 'inline-flex h-7 shrink-0 items-center rounded px-3.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground'
+                    ? 'inline-flex h-7 shrink-0 items-center rounded bg-hover px-2.5 text-[13px] font-medium text-foreground ring-1 ring-border-strong transition-colors 2xl:px-3.5'
+                    : 'inline-flex h-7 shrink-0 items-center rounded px-2.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground 2xl:px-3.5'
                 }
               >
                 {item.label}
