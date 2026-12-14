@@ -14,28 +14,28 @@ export const STRATEGY_DEV_P_THRESHOLD = 0.1
 export const STRATEGY_STATUS_META: Record<StrategyStatus, { label: string; dot: string; chip: string }> = {
   promoted: {
     label: '已晋升',
-    dot: 'bg-emerald-500',
-    chip: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+    dot: 'bg-emerald-400',
+    chip: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300',
   },
   backtested: {
     label: '已试验',
-    dot: 'bg-sky-500',
-    chip: 'border-sky-200 bg-sky-50 text-sky-900',
+    dot: 'bg-sky-400',
+    chip: 'border-sky-500/28 bg-sky-500/14 text-sky-300',
   },
   draft: {
     label: '草稿',
-    dot: 'bg-neutral-400',
-    chip: 'border-neutral-200 bg-neutral-100 text-neutral-700',
+    dot: 'bg-slate-400',
+    chip: 'border-border bg-elevated text-slate-300',
   },
   unpublished: {
     label: '已撤下',
-    dot: 'bg-amber-500',
-    chip: 'border-amber-200 bg-amber-50 text-amber-900',
+    dot: 'bg-amber-400',
+    chip: 'border-amber-500/28 bg-amber-500/14 text-amber-300',
   },
   archived: {
     label: '已归档',
-    dot: 'bg-neutral-300',
-    chip: 'border-neutral-200 bg-neutral-50 text-neutral-500',
+    dot: 'bg-slate-500',
+    chip: 'border-border bg-inset text-muted-foreground',
   },
 }
 
@@ -47,36 +47,36 @@ export const STRATEGY_OBJECTIVE_META: Record<
     label: '风险调整收益 (HAC Sharpe)',
     shortLabel: '风险调整',
     statLabel: '主动 HAC 夏普',
-    chip: 'border-sky-200 bg-sky-50/80 text-sky-900',
+    chip: 'border-sky-500/28 bg-sky-500/14 text-sky-300',
   },
   drawdown: {
     label: '回撤控制 (ΔMartin Ratio)',
     shortLabel: '控回撤',
     statLabel: 'ΔMartin Ratio',
-    chip: 'border-violet-200 bg-violet-50/80 text-violet-900',
+    chip: 'border-violet-500/28 bg-violet-500/14 text-violet-300',
   },
   dip_buy: {
     label: '抄底投放 (年化主动收益)',
     shortLabel: '抄底投放',
     statLabel: '年化主动收益',
-    chip: 'border-amber-200 bg-amber-50/80 text-amber-900',
+    chip: 'border-amber-500/28 bg-amber-500/14 text-amber-300',
   },
 }
 
 export const STRATEGY_DATA_TIER_META: Record<StrategyDataTier, { label: string; chip: string; note: string }> = {
   tradeable_etf: {
     label: '可交易 ETF',
-    chip: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+    chip: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300',
     note: '公开可交易 ETF 宇宙，满足晋升资质',
   },
   untradeable_index: {
     label: '现金指数 (不可晋升)',
-    chip: 'border-amber-300 bg-amber-50 text-amber-950',
+    chip: 'border-amber-500/28 bg-amber-500/14 text-amber-300',
     note: '现金指数不可直接交易，仅允许探索研究，禁止晋升',
   },
   synthetic_tr: {
     label: '合成全收益背景 (不可晋升)',
-    chip: 'border-amber-300 bg-amber-50 text-amber-950',
+    chip: 'border-amber-500/28 bg-amber-500/14 text-amber-300',
     note: '含 1993 年前 Shiller 摊销全收益背景，严禁计入 Stage B / OOS / 晋升裁决',
   },
 }
@@ -85,24 +85,24 @@ export const STRATEGY_RETURN_BASIS_META: Record<StrategyReturnBasis, { label: st
   total_return: {
     label: '全收益 (含现金分红)',
     shortLabel: '全收益 TR',
-    chip: 'border-emerald-200 bg-emerald-50/70 text-emerald-900',
+    chip: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300',
   },
   price_return_only: {
     label: '仅价格收益 (无分红 · 禁 US3M)',
     shortLabel: '仅价格收益',
-    chip: 'border-neutral-300 bg-neutral-100 text-neutral-800',
+    chip: 'border-border-strong bg-elevated text-slate-300',
   },
 }
 
 export const STRATEGY_VERDICT_META: Record<string, { label: string; chip: string }> = {
-  promotable: { label: '可晋升 (OOS 非矛盾)', chip: 'bg-emerald-100 text-emerald-950' },
-  pass_dev: { label: 'Dev 通过', chip: 'bg-sky-100 text-sky-950' },
-  insufficient_oos: { label: 'OOS 样本不足', chip: 'bg-amber-100 text-amber-950' },
-  fail_dev: { label: 'Dev 未通过', chip: 'bg-red-100 text-red-900' },
-  fail_fdr: { label: 'FDR 未通过', chip: 'bg-red-100 text-red-900' },
-  fail_oos: { label: 'OOS 未通过', chip: 'bg-red-100 text-red-900' },
-  descriptive: { label: '描述性试算', chip: 'bg-neutral-200 text-neutral-800' },
-  error: { label: '执行异常', chip: 'bg-red-100 text-red-900' },
+  promotable: { label: '可晋升 (OOS 非矛盾)', chip: 'border border-emerald-500/25 bg-emerald-500/12 text-emerald-300' },
+  pass_dev: { label: 'Dev 通过', chip: 'border border-sky-500/28 bg-sky-500/14 text-sky-300' },
+  insufficient_oos: { label: 'OOS 样本不足', chip: 'border border-amber-500/28 bg-amber-500/14 text-amber-300' },
+  fail_dev: { label: 'Dev 未通过', chip: 'border border-rose-500/28 bg-rose-500/14 text-rose-300' },
+  fail_fdr: { label: 'FDR 未通过', chip: 'border border-rose-500/28 bg-rose-500/14 text-rose-300' },
+  fail_oos: { label: 'OOS 未通过', chip: 'border border-rose-500/28 bg-rose-500/14 text-rose-300' },
+  descriptive: { label: '描述性试算', chip: 'border border-border bg-elevated text-slate-300' },
+  error: { label: '执行异常', chip: 'border border-rose-500/28 bg-rose-500/14 text-rose-300' },
 }
 
 export const CRISIS_WINDOW_LABELS: Record<string, string> = {

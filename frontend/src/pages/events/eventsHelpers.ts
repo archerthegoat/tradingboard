@@ -32,51 +32,51 @@ export const TRIAL_VERDICT_META: Record<
 > = {
   promotable: {
     label: 'PROMOTABLE · 可晋升挂出',
-    chip: 'bg-emerald-100 text-emerald-950',
-    banner: 'border-emerald-200 bg-emerald-50/70',
-    text: 'text-emerald-950',
+    chip: 'border border-emerald-500/25 bg-emerald-500/12 text-emerald-300',
+    banner: 'border-emerald-500/25 bg-emerald-500/10',
+    text: 'text-emerald-300',
   },
   pass_dev: {
     label: 'PASS_DEV · Dev 达标（待晋升检验）',
-    chip: 'bg-sky-100 text-sky-950',
-    banner: 'border-sky-200 bg-sky-50/70',
-    text: 'text-sky-950',
+    chip: 'border border-sky-500/28 bg-sky-500/14 text-sky-300',
+    banner: 'border-sky-500/28 bg-sky-500/10',
+    text: 'text-sky-300',
   },
   insufficient_oos: {
     label: 'INSUFFICIENT_OOS · OOS 轮次不足',
-    chip: 'bg-amber-100 text-amber-950',
-    banner: 'border-amber-200 bg-amber-50/70',
-    text: 'text-amber-950',
+    chip: 'border border-amber-500/28 bg-amber-500/14 text-amber-300',
+    banner: 'border-amber-500/28 bg-amber-500/10',
+    text: 'text-amber-300',
   },
   fail_dev: {
     label: 'FAIL_DEV · Dev 检验未通过',
-    chip: 'bg-red-100 text-red-950',
-    banner: 'border-red-200 bg-red-50/70',
-    text: 'text-red-950',
+    chip: 'border border-rose-500/28 bg-rose-500/14 text-rose-300',
+    banner: 'border-rose-500/28 bg-rose-500/10',
+    text: 'text-rose-300',
   },
   fail_fdr: {
     label: 'FAIL_FDR · 多重检验未通过',
-    chip: 'bg-red-100 text-red-950',
-    banner: 'border-red-200 bg-red-50/70',
-    text: 'text-red-950',
+    chip: 'border border-rose-500/28 bg-rose-500/14 text-rose-300',
+    banner: 'border-rose-500/28 bg-rose-500/10',
+    text: 'text-rose-300',
   },
   fail_oos: {
     label: 'FAIL_OOS · 封存 OOS 未通过',
-    chip: 'bg-red-100 text-red-950',
-    banner: 'border-red-200 bg-red-50/70',
-    text: 'text-red-950',
+    chip: 'border border-rose-500/28 bg-rose-500/14 text-rose-300',
+    banner: 'border-rose-500/28 bg-rose-500/10',
+    text: 'text-rose-300',
   },
   descriptive: {
     label: 'DESCRIPTIVE · Dev 描述性视图',
-    chip: 'bg-neutral-100 text-neutral-800',
-    banner: 'border-neutral-200 bg-neutral-50/70',
-    text: 'text-neutral-900',
+    chip: 'border border-border bg-elevated text-slate-300',
+    banner: 'border-border bg-elevated/60',
+    text: 'text-foreground',
   },
   error: {
     label: 'ERROR · 异常',
-    chip: 'bg-red-100 text-red-950',
-    banner: 'border-red-200 bg-red-50/70',
-    text: 'text-red-950',
+    chip: 'border border-rose-500/28 bg-rose-500/14 text-rose-300',
+    banner: 'border-rose-500/28 bg-rose-500/10',
+    text: 'text-rose-300',
   },
 }
 
@@ -103,28 +103,28 @@ export const EVENT_STATUS_META: Record<
 > = {
   published: {
     label: '已挂出',
-    dot: 'bg-emerald-600',
-    chip: 'bg-emerald-100 text-emerald-950',
+    dot: 'bg-emerald-400',
+    chip: 'border border-emerald-500/25 bg-emerald-500/12 text-emerald-300',
   },
   backtested: {
     label: '已回测',
-    dot: 'bg-sky-600',
-    chip: 'bg-sky-100 text-sky-900',
+    dot: 'bg-sky-400',
+    chip: 'border border-sky-500/28 bg-sky-500/14 text-sky-300',
   },
   draft: {
     label: '草稿',
-    dot: 'bg-neutral-400',
-    chip: 'bg-neutral-100 text-neutral-700',
+    dot: 'bg-slate-400',
+    chip: 'border border-border bg-elevated text-slate-300',
   },
   unpublished: {
     label: '已撤下',
-    dot: 'bg-amber-500',
-    chip: 'bg-amber-100 text-amber-950',
+    dot: 'bg-amber-400',
+    chip: 'border border-amber-500/28 bg-amber-500/14 text-amber-300',
   },
   archived: {
     label: '已归档',
-    dot: 'bg-neutral-300',
-    chip: 'bg-neutral-100 text-neutral-500',
+    dot: 'bg-slate-500',
+    chip: 'border border-border bg-inset text-muted-foreground',
   },
 }
 
@@ -143,32 +143,32 @@ export const EVENT_CATEGORY_META: Record<
   macro_valuation: {
     label: '宏观估值与利率',
     shortLabel: '宏观估值',
-    chip: 'border-indigo-200 bg-indigo-50 text-indigo-900',
+    chip: 'border-indigo-500/28 bg-indigo-500/14 text-indigo-300',
   },
   volatility_tail: {
     label: '波动率与尾部风险',
     shortLabel: '波动尾部',
-    chip: 'border-amber-200 bg-amber-50 text-amber-900',
+    chip: 'border-amber-500/28 bg-amber-500/14 text-amber-300',
   },
   credit_liquidity: {
     label: '信用与流动性',
     shortLabel: '信用流动',
-    chip: 'border-rose-200 bg-rose-50 text-rose-900',
+    chip: 'border-rose-500/28 bg-rose-500/14 text-rose-300',
   },
   sector_fundamental: {
     label: '板块基本面',
     shortLabel: '板块基本面',
-    chip: 'border-teal-200 bg-teal-50 text-teal-900',
+    chip: 'border-teal-500/28 bg-teal-500/14 text-teal-300',
   },
   breadth_rotation: {
     label: '市场广度与轮动',
     shortLabel: '广度轮动',
-    chip: 'border-sky-200 bg-sky-50 text-sky-900',
+    chip: 'border-sky-500/28 bg-sky-500/14 text-sky-300',
   },
   custom: {
     label: '自定义事件',
     shortLabel: '自定义',
-    chip: 'border-neutral-200 bg-neutral-100 text-neutral-700',
+    chip: 'border-border bg-elevated text-slate-300',
   },
 }
 

@@ -1189,7 +1189,7 @@ describe('v4 workbench routing & panel wiring integration', () => {
     expect(pcaPanel).toHaveTextContent('79.0%')
   })
 
-  test('Quant strategy workbench wires VolRegimeHeatmapCard in scorecard and MonteCarloPanel in 蒙特卡洛模拟 tab', async () => {
+  test('Quant strategy workbench wires VolRegimeHeatmapCard in 摩擦、危机与分期, MonteCarloPanel in 蒙特卡洛与实盘信号, and preserves legacy ?stab= aliases', async () => {
     const user = userEvent.setup()
     vi.stubGlobal(
       'fetch',
@@ -1297,14 +1297,16 @@ describe('v4 workbench routing & panel wiring integration', () => {
       </QueryClientProvider>,
     )
 
-    // VolRegimeHeatmapCard renders under default scorecard tab
+    // Switch to Tab 2 (摩擦、危机与分期) -> mounts VolRegimeHeatmapCard
+    const subTabs = await screen.findByRole('group', { name: '策略详情子视图' })
+    await user.click(within(subTabs).getByRole('button', { name: '摩擦、危机与分期' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('stab=friction_regime')
     const heatmap = await screen.findByRole('region', { name: '波动率分期稳定性热力图' })
     expect(heatmap).toHaveTextContent('单一波动期依赖警示')
 
-    // Click 蒙特卡洛模拟 tab -> updates URL & mounts MonteCarloPanel
-    const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
-    await user.click(within(subTabs).getByRole('button', { name: '蒙特卡洛模拟' }))
-    expect(screen.getByTestId('location')).toHaveTextContent('stab=monte_carlo')
+    // Click Tab 3 (蒙特卡洛与实盘信号) -> updates URL & mounts MonteCarloPanel
+    await user.click(within(subTabs).getByRole('button', { name: '蒙特卡洛与实盘信号' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('stab=mc_signal')
     const mcPanel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
     expect(mcPanel).toHaveTextContent('幸运路径警示 (>P90)')
   })

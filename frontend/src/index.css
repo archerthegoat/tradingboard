@@ -6,125 +6,155 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
-    --color-sidebar-ring: var(--sidebar-ring);
-    --color-sidebar-border: var(--sidebar-border);
-    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-    --color-sidebar-accent: var(--sidebar-accent);
-    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-    --color-sidebar-primary: var(--sidebar-primary);
-    --color-sidebar-foreground: var(--sidebar-foreground);
-    --color-sidebar: var(--sidebar);
-    --color-chart-5: var(--chart-5);
-    --color-chart-4: var(--chart-4);
-    --color-chart-3: var(--chart-3);
-    --color-chart-2: var(--chart-2);
-    --color-chart-1: var(--chart-1);
-    --color-ring: var(--ring);
-    --color-input: var(--input);
-    --color-border: var(--border);
-    --color-destructive: var(--destructive);
-    --color-accent-foreground: var(--accent-foreground);
-    --color-accent: var(--accent);
-    --color-muted-foreground: var(--muted-foreground);
-    --color-muted: var(--muted);
-    --color-secondary-foreground: var(--secondary-foreground);
-    --color-secondary: var(--secondary);
-    --color-primary-foreground: var(--primary-foreground);
-    --color-primary: var(--primary);
-    --color-popover-foreground: var(--popover-foreground);
-    --color-popover: var(--popover);
-    --color-card-foreground: var(--card-foreground);
-    --color-card: var(--card);
-    --color-foreground: var(--foreground);
-    --color-background: var(--background);
-    --radius-sm: calc(var(--radius) * 0.6);
-    --radius-md: calc(var(--radius) * 0.8);
-    --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) * 1.4);
-    --radius-2xl: calc(var(--radius) * 1.8);
-    --radius-3xl: calc(var(--radius) * 2.2);
-    --radius-4xl: calc(var(--radius) * 2.6);
+  --font-sans: 'Geist Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', sans-serif;
+  --font-heading: var(--font-sans);
+  --font-mono: 'JetBrains Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Layered Obsidian Surfaces */
+  --color-canvas: var(--tb-canvas);          /* #090B0F */
+  --color-surface: var(--tb-surface);        /* #0F131A */
+  --color-elevated: var(--tb-elevated);      /* #151B24 */
+  --color-inset: var(--tb-inset);            /* #0B0E14 */
+  --color-hover: var(--tb-hover);            /* #1B2330 */
+  --color-border-strong: var(--tb-border-strong);
+
+  /* Semantic Financial Ink & Tints */
+  --color-pos: var(--tb-pos);                /* #34D399 */
+  --color-neg: var(--tb-neg);                /* #FB7185 */
+  --color-warn: var(--tb-warn);              /* #FBBF24 */
+  --color-info: var(--tb-info);              /* #38BDF8 */
+  --color-accent-strat: var(--tb-strat);     /* #60A5FA */
+
+  /* Existing shadcn aliases mapped to Obsidian tokens */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+
+  /* Compact Institutional Radii (radius = 6px) */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
 }
 
-:root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
-}
-
+:root,
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+  color-scheme: dark;
+  --radius: 0.375rem; /* 6px crisp terminal corners */
+
+  /* 5-Tier Obsidian Surface Scale */
+  --tb-canvas: #090B0F;          /* app viewport backdrop */
+  --tb-inset: #0B0E14;           /* chart wells, table thead, code/pre, segmented track */
+  --tb-surface: #0F131A;         /* primary cards, panels, header rail */
+  --tb-elevated: #151B24;        /* drawers, CommandPalette, Popover, sticky subheaders */
+  --tb-hover: #1B2330;           /* row hover, active pill, selected list item */
+
+  /* Hairline Borders */
+  --tb-border: rgba(148, 163, 184, 0.12);
+  --tb-border-strong: rgba(148, 163, 184, 0.22);
+
+  /* WCAG AA+ Text Hierarchy on #0F131A / #151B24 */
+  --tb-text-primary: #E6EDF7;    /* 15.0:1 on #0F131A */
+  --tb-text-secondary: #9BA7BC;  /*  7.4:1 on #0F131A */
+  --tb-text-muted: #7B8AA3;      /*  5.1:1 on #0F131A (WCAG AA) */
+  --tb-text-disabled: #4B586E;   /* non-prose ticks/disabled only */
+
+  /* Financial Semantic Palette */
+  --tb-pos: #34D399;             /* Emerald-400 (9.6:1) */
+  --tb-pos-fill: #10B981;
+  --tb-neg: #FB7185;             /* Rose-400 (6.9:1) */
+  --tb-neg-fill: #F43F5E;
+  --tb-warn: #FBBF24;            /* Amber-400 (10.5:1) */
+  --tb-warn-fill: #F59E0B;
+  --tb-info: #38BDF8;            /* Sky-400 (8.6:1) */
+  --tb-strat: #60A5FA;           /* Blue-400 (7.2:1) */
+  --tb-bench: #94A3B8;           /* Cool Slate benchmark */
+
+  /* shadcn semantic bindings */
+  --background: var(--tb-surface);
+  --foreground: var(--tb-text-primary);
+  --card: var(--tb-surface);
+  --card-foreground: var(--tb-text-primary);
+  --popover: var(--tb-elevated);
+  --popover-foreground: var(--tb-text-primary);
+  --primary: #38BDF8;
+  --primary-foreground: #090B0F;
+  --secondary: var(--tb-elevated);
+  --secondary-foreground: var(--tb-text-primary);
+  --muted: var(--tb-inset);
+  --muted-foreground: var(--tb-text-muted);
+  --accent: var(--tb-hover);
+  --accent-foreground: var(--tb-text-primary);
+  --destructive: #F43F5E;
+  --border: var(--tb-border);
+  --input: var(--tb-border-strong);
+  --ring: rgba(56, 189, 248, 0.45);
+
+  /* Sidebar bindings */
+  --sidebar: var(--tb-surface);
+  --sidebar-foreground: var(--tb-text-primary);
+  --sidebar-primary: #38BDF8;
+  --sidebar-primary-foreground: #090B0F;
+  --sidebar-accent: var(--tb-hover);
+  --sidebar-accent-foreground: var(--tb-text-primary);
+  --sidebar-border: var(--tb-border);
+  --sidebar-ring: rgba(56, 189, 248, 0.45);
+
+  /* Colorblind-aware 8-color chart palette (also exported in chartTheme.ts) */
+  --chart-1: #38BDF8; /* Sky */
+  --chart-2: #34D399; /* Emerald */
+  --chart-3: #F59E0B; /* Amber */
+  --chart-4: #FB7185; /* Rose */
+  --chart-5: #2DD4BF; /* Teal */
+  --chart-6: #A78BFA; /* Muted Indigo (flat, no glow) */
+  --chart-7: #FDBA74; /* Warm Sand */
+  --chart-8: #94A3B8; /* Cool Steel / Cash */
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    }
-  body {
-    @apply bg-background text-foreground;
-    }
+  }
   html {
-    @apply font-sans;
-    }
+    @apply font-sans antialiased bg-canvas text-foreground;
+  }
+  body {
+    @apply bg-canvas text-foreground selection:bg-sky-500/25 selection:text-sky-100;
+  }
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+  /* Subtle dark scrollbars */
+  * {
+    scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
+    scrollbar-width: thin;
+  }
 }
