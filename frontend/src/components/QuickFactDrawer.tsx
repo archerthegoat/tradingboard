@@ -118,6 +118,7 @@ export function QuickFactDrawer({
   })
 
   // Optional zero-network fallback from already-cached Momentum/Valuation screens when endpoint returns null/404.
+  // Strictly avoids cross-metric substitution: only populates exact same-definition fields, leaving others null (`—`).
   const cachedFallback = useMemo<QuickFactResponse | null>(() => {
     if (!symbol) return null
     const upper = symbol.toUpperCase()
@@ -126,29 +127,44 @@ export function QuickFactDrawer({
     const momData = queryClient.getQueryData<MomentumScreen>(momentumQuery.queryKey)
     const momRow = momData?.candidates.find((c) => c.symbol.toUpperCase() === upper)
     if (!valRow && !momRow) return null
-    return {
-      symbol: upper,
-      name: valRow?.name ?? null,
-      kind: 'stock',
-      as_of: valRow?.as_of ?? momRow?.as_of ?? null,
-      price: valRow?.price ?? momRow?.close ?? null,
-      ret_1d_pct: null,
-      ret_1m_pct: momRow?.rel_1m ?? null,
-      ret_3m_pct: momRow?.rel_3m ?? null,
-      sector_etf: valRow?.sector_context?.sector_etf ?? momRow?.primary_sector ?? null,
-      technicals: {
-        ema20: momRow?.ema20 ?? null,
-        ma50: momRow?.ema50 ?? null,
-        ma200: momRow?.ma200 ?? null,
-        atr14_pct: momRow?.atr14_pct ?? null,
-        dd_52w_pct: momRow?.pullback_pct ?? null,
-        vs_ema20_pct: momRow?.ema_gap_pct ?? null,
-      },
-      earnings_countdown_days: valRow?.days_to_earnings ?? momRow?.days_to_earnings ?? null,
-      has_dossier: false,
-      checkup_chips: [],
-      valuation_band:
-        valRow?.pe_5y && valRow.pe_5y.p20 != null && valRow.pe_5y.median != null && valRow.pe_5y.p80 != null
+
+    const closePrice = valRow?.price ?? momRow?.close ?? null
+    const ema20 = momRow?.ema20 ?? null
+    const vsEma20Pct =
+      closePrice != null &&
+      ema20 != null &&
+      Number.isFinite(closePrice) &&
+      Number.isFinite(ema20) &&
+      ema20 > 0
+        ? (closePrice / ema20 - 1) * 100
+        : null
+
+    const primaryBand = valRow?.price_bands?.bands?.find((b) => b.is_primary && !b.suppressed) ?? null
+    const bandMetricLabel = (metric: string): string => {
+      if (metric === 'pb') return 'PB'
+      if (metric === 'ps') return 'PS'
+      if (metric === 'ev_sales') return 'EV/Sales'
+      if (metric === 'normalized_pe') return 'Norm PE'
+      return 'PE'
+    }
+    const valuationBand: QuickFactValuationBandModel | null =
+      primaryBand &&
+      primaryBand.p20_multiple != null &&
+      primaryBand.median_multiple != null &&
+      primaryBand.p80_multiple != null
+        ? {
+            metric: bandMetricLabel(primaryBand.metric),
+            current: primaryBand.current_multiple,
+            p20: primaryBand.p20_multiple,
+            p50: primaryBand.median_multiple,
+            p80: primaryBand.p80_multiple,
+            band_pct: primaryBand.percentile_5y,
+          }
+        : valRow?.active_model === 'growth' &&
+            valRow.pe_5y &&
+            valRow.pe_5y.p20 != null &&
+            valRow.pe_5y.median != null &&
+            valRow.pe_5y.p80 != null
           ? {
               metric: 'PE',
               current: valRow.pe_5y.current,
@@ -157,7 +173,30 @@ export function QuickFactDrawer({
               p80: valRow.pe_5y.p80,
               band_pct: valRow.pe_5y.percentile_5y,
             }
-          : null,
+          : null
+
+    return {
+      symbol: upper,
+      name: valRow?.name ?? null,
+      kind: 'stock',
+      as_of: valRow?.as_of ?? momRow?.as_of ?? null,
+      price: closePrice,
+      ret_1d_pct: null,
+      ret_1m_pct: null,
+      ret_3m_pct: null,
+      sector_etf: valRow?.sector_context?.sector_etf ?? momRow?.primary_sector ?? null,
+      technicals: {
+        ema20,
+        ma50: null,
+        ma200: momRow?.ma200 ?? null,
+        atr14_pct: momRow?.atr14_pct ?? null,
+        dd_52w_pct: null,
+        vs_ema20_pct: vsEma20Pct,
+      },
+      earnings_countdown_days: valRow?.days_to_earnings ?? momRow?.days_to_earnings ?? null,
+      has_dossier: false,
+      checkup_chips: [],
+      valuation_band: valuationBand,
       reverse_dcf: valRow?.reverse_dcf_range?.eligible
         ? {
             implied_growth_pct: valRow.reverse_dcf_range.base_implied_growth_pct,
@@ -193,12 +232,13 @@ export function QuickFactDrawer({
     <>
       <div
         aria-hidden="true"
+        data-testid="quick-fact-scrim"
         onClick={onClose}
-        className="fixed inset-0 z-30 bg-black/65 backdrop-blur-[2px]"
+        className="fixed inset-0 z-[44] bg-black/65 backdrop-blur-[2px]"
       />
       <aside
         aria-label={`标的速览 ${symbol}`}
-        className="fixed inset-y-0 right-0 z-40 flex w-[540px] max-w-[94vw] flex-col border-l border-border-strong bg-elevated text-foreground shadow-2xl"
+        className="fixed inset-y-0 right-0 z-[45] flex w-[540px] max-w-[94vw] flex-col border-l border-border-strong bg-elevated text-foreground shadow-2xl"
       >
         {/* 1. Ticker Header */}
         <header className="flex flex-col gap-2 border-b border-border bg-surface px-4 py-3">

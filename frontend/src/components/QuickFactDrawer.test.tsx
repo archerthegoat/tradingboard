@@ -474,3 +474,105 @@ test('RadarPage renders 60s Obsidian Dark cockpit with 4-pillar strip, attention
   await waitFor(() => expect(drawer).toHaveTextContent('NVIDIA Corp.'))
   expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
 })
+
+test('QuickFactDrawer layers above ResearchDrawer (z-[44]/z-[45]) and cachedFallback avoids cross-metric substitution on 404', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => json({ detail: 'not found' }, 404)),
+  )
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  // Seed momentum + valuation caches with a cyclical stock trading BELOW 20EMA (`close=95`, `ema20=100`).
+  qc.setQueryData(['momentum'], {
+    as_of: '2026-12-10',
+    candidates: [
+      {
+        symbol: 'CYCLE_TEST',
+        as_of: '2026-12-10',
+        rank: 12,
+        close: 95.0,
+        primary_sector: 'XLE',
+        ema20: 100.0,
+        ema50: 92.0,
+        ma200: 88.0,
+        rel_1m: 12.3,
+        rel_3m: 25.4,
+        pullback_pct: -4.5,
+        ema_gap_pct: 5.0,
+        atr14_pct: 2.75,
+        days_to_earnings: 9,
+      },
+    ],
+  })
+  qc.setQueryData(['valuation', ''], {
+    as_of: '2026-12-10',
+    rows: [
+      {
+        symbol: 'CYCLE_TEST',
+        name: 'Cycle Test Energy',
+        as_of: '2026-12-10',
+        active_model: 'cycle',
+        price: 95.0,
+        days_to_earnings: 9,
+        sector_context: { sector_etf: 'XLE' },
+        pe_5y: { current: 8.5, p20: 7.0, median: 14.0, p80: 22.0, percentile_5y: 25.0, sample_days: 1000 },
+        price_bands: {
+          bands: [
+            {
+              metric: 'pb',
+              label: 'PB (市净率)',
+              is_primary: true,
+              suppressed: false,
+              current_multiple: 3.5,
+              p20_multiple: 1.2,
+              median_multiple: 2.0,
+              p80_multiple: 3.1,
+              percentile_5y: 88.0,
+            },
+          ],
+        },
+        reverse_dcf_range: { eligible: false },
+      },
+    ],
+  })
+
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/valuation']}>
+        <HotkeysProvider>
+          <QuickFactProvider>
+            <DrawerHarness initialSymbol="CYCLE_TEST" />
+          </QuickFactProvider>
+        </HotkeysProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  await user.click(screen.getByRole('button', { name: '打开 CYCLE_TEST' }))
+  const drawer = await screen.findByRole('complementary', { name: '标的速览 CYCLE_TEST' })
+  const scrim = screen.getByTestId('quick-fact-scrim')
+
+  // Z-index strictly above ResearchDrawer (z-40) and below CommandPalette (z-50)
+  expect(scrim.className).toContain('z-[44]')
+  expect(drawer.className).toContain('z-[45]')
+
+  // True signed vs_ema20_pct = (95 / 100 - 1) * 100 = -5.0% (NOT unsigned +5.0% ema_gap_pct!)
+  const techRegion = within(drawer).getByRole('region', { name: '量价技术位' })
+  expect(techRegion).toHaveTextContent('较 20EMA -5.0%')
+  expect(techRegion).toHaveTextContent('100.00')
+  expect(techRegion).toHaveTextContent('88.00')
+  expect(techRegion).toHaveTextContent('2.75%')
+
+  // Strictly ZERO cross-metric substitution: rel_1m (+12.3%), rel_3m (+25.4%), 20d pullback (-4.5%), ema50 (92.00) must NOT appear!
+  expect(drawer).not.toHaveTextContent('12.3%')
+  expect(drawer).not.toHaveTextContent('25.4%')
+  expect(drawer).not.toHaveTextContent('-4.5%')
+  expect(techRegion).not.toHaveTextContent('92.00')
+
+  // Non-PE primary valuation band (PB) is surfaced honestly for cyclical model
+  const bandRegion = within(drawer).getByRole('region', { name: '5Y 历史估值分位带' })
+  expect(bandRegion).toHaveTextContent('PB')
+  expect(bandRegion).toHaveTextContent('3.50x')
+  expect(bandRegion).toHaveTextContent('5Y 88%')
+})

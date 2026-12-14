@@ -61,7 +61,7 @@ const ASSET_CLASS_LABELS: Record<string, string> = {
   international: '国际权益',
 }
 
-/** Static 36-ETF cross-asset fallback catalog matching backend/app/universe.py so ⌘K always indexes all 36 ETFs immediately. */
+/** Static cross-asset ETF fallback catalog (37 tracked ETFs matching backend/app/universe.py) so ⌘K always indexes ETFs immediately. */
 const STATIC_CROSS_ASSET_ETFS: ReadonlyArray<{ symbol: string; label: string; assetClass: string }> = [
   { symbol: 'SPY', label: '标普500 ETF', assetClass: '美股宽基' },
   { symbol: 'QQQ', label: '纳斯达克100 ETF', assetClass: '美股宽基' },
@@ -250,7 +250,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       }
     }
 
-    // Index all 36 cross-asset ETFs (live crossAssetProfileQuery merged with static 36-ETF catalog).
+    // Index tracked cross-asset ETFs (live crossAssetProfileQuery merged with static fallback catalog).
     const crossAssetSymbols = new Map<string, { label: string; assetClass: string }>()
     for (const item of STATIC_CROSS_ASSET_ETFS) {
       crossAssetSymbols.set(item.symbol, { label: item.label, assetClass: item.assetClass })
@@ -333,6 +333,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   }
 
   const stockCount = momentumData?.candidates?.length ?? 0
+  const crossAssetEtfCount = crossAssetData?.symbols?.length ?? STATIC_CROSS_ASSET_ETFS.length
 
   return (
     <Dialog.Portal>
@@ -371,7 +372,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                 }
               }
             }}
-            placeholder="跳转页面、36 ETF（如 TLT / GLD / SMH）或全市场个股（如 NVDA）…"
+            placeholder="跳转页面、跨资产 ETF（如 TLT / GLD / SMH）或全市场个股（如 NVDA）…"
             aria-label="命令搜索"
             className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
           />
@@ -386,7 +387,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         </div>
         {loadingSources && (
           <p className="border-b border-border bg-inset px-3 py-1 text-[11px] text-muted-foreground">
-            全市场动量、36 跨资产 ETF 与估值索引加载中…
+            全市场动量、跨资产 ETF 与估值索引加载中…
           </p>
         )}
         <ul role="listbox" aria-label="搜索结果" className="max-h-80 overflow-y-auto py-1 text-xs">
@@ -445,7 +446,9 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-inset px-3 py-1.5 text-[11px] text-muted-foreground">
           <span>
             Enter 直达 · Shift+Enter /「快速体检」标的速览
-            {stockCount > 0 ? ` · 已索引 ${stockCount} 股 + 36 ETF` : ' · 已索引 36 ETF'}
+            {stockCount > 0
+              ? ` · 已索引 ${stockCount} 股 + ${crossAssetEtfCount} ETF`
+              : ` · 已索引 ${crossAssetEtfCount} ETF`}
           </span>
           <span>Esc 关闭</span>
         </footer>
