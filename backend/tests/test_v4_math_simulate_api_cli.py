@@ -906,9 +906,11 @@ def test_migration_20_to_21_upgrade_preserves_existing_rows_and_triggers(tmp_pat
 
 
 def test_extract_strategy_series_uses_stage_b_net_and_causal_decision_weights(v4a_env):
-    """`_extract_strategy_series` MUST use Stage B net returns (`r_stage_b`) and strictly causal
-    `decision.target_weights` (lag 1 for `next_open`, lag 2 for `next_close`)."""
+    """`_extract_strategy_series` MUST use Stage B net returns (`r_stage_b`), warm-started
+    exposure-matched Benchmark B Stage B (`bt.days[2:]` canonical scored window), and strictly
+    causal `decision.target_weights` (lag 1 for `next_open`, lag 2 for `next_close`)."""
     from app.domain import strategy_engine as eng
+    from app.domain import strategy_validation as sv
     from app.screens import quant_math_api as qapi
     from app.screens import strategies as strategies_screen
 
@@ -960,7 +962,7 @@ def test_extract_strategy_series_uses_stage_b_net_and_causal_decision_weights(v4
                 _,
                 dates,
                 strat_rets,
-                _,
+                bench_rets,
                 exposures,
                 _,
                 target_w_2d,
@@ -981,28 +983,42 @@ def test_extract_strategy_series_uses_stage_b_net_and_causal_decision_weights(v4
         finally:
             conn.close()
 
-        assert len(dates) == len(bt.days)
+        scored_days = bt.days[2:]
+        assert len(dates) == len(scored_days)
         # 1. Stage B net returns (NOT Stage A gross), strictly lower compounded equity under 75bps.
-        assert strat_rets == [float(d.r_stage_b) for d in bt.days]
+        assert strat_rets == [float(d.r_stage_b) for d in scored_days]
         eq_extracted = 1.0
         eq_gross = 1.0
-        for r_net, d in zip(strat_rets, bt.days, strict=True):
+        for r_net, d in zip(strat_rets, scored_days, strict=True):
             eq_extracted *= 1.0 + r_net
             eq_gross *= 1.0 + float(d.r_stage_a)
-        assert eq_extracted == pytest.approx(float(bt.days[-1].equity_b), rel=1e-9)
+        expected_eq_b = float(bt.days[-1].equity_b / bt.days[1].equity_b)
+        assert eq_extracted == pytest.approx(expected_eq_b, rel=1e-9)
         assert eq_extracted < eq_gross
 
-        # 2. Strictly causal decision.target_weights (zero phantom daily drift rebalances).
+        # 2. Canonical warm-started Benchmark B Stage B parity (<= 1e-12).
+        mats = sv._build_market_matrices(parsed_spec, bundle, bt)
+        wb = sv.compute_window_benchmarks(
+            parsed_spec,
+            bundle,
+            mats,
+            start_idx=2,
+            end_idx=len(bt.days) - 1,
+            include_uniform_tilt=False,
+        )
+        assert len(bench_rets) == len(wb.r_b_bench_b)
+        max_bench_diff = max(abs(a - b) for a, b in zip(bench_rets, wb.r_b_bench_b, strict=True))
+        assert max_bench_diff <= 1e-12
+
+        # 3. Strictly causal decision.target_weights aligned to scored slice `bt.days[2:]`.
         syms = list(bt.symbols)
-        for k in range(expected_lag):
-            assert target_w_2d[k] == [0.0 for _ in syms]
-            assert exposures[k] == 0.0
-        for k in range(expected_lag, len(bt.days)):
+        for u in range(len(scored_days)):
+            k = u + 2
             expected_row = [
                 float(bt.days[k - expected_lag].decision.target_weights.get(s, 0.0)) for s in syms
             ]
-            assert target_w_2d[k] == expected_row
-            assert exposures[k] == pytest.approx(sum(expected_row))
+            assert target_w_2d[u] == expected_row
+            assert exposures[u] == pytest.approx(sum(expected_row))
 
 
 def _gaussian_bars(

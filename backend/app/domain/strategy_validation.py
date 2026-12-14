@@ -216,6 +216,8 @@ class WindowBenchmarkMetrics:
     mdd_b_stage_b_frac: float
     mdd_a_stage_b_frac: float
     selection_tilt_ann_stage_b_pp: float | None
+    cagr_a_stage_b_pct: float | None = None
+    ulcer_a_stage_b_pct: float | None = None
 
     def summary_dict(self) -> dict[str, Any]:
         return {
@@ -224,6 +226,8 @@ class WindowBenchmarkMetrics:
             "n_sessions": self.n_sessions,
             "w_bar": dict(self.w_bar),
             "e_bar": self.e_bar,
+            "cagr_a_stage_b_pct": self.cagr_a_stage_b_pct,
+            "ulcer_a_stage_b_pct": self.ulcer_a_stage_b_pct,
             "cagr_b_stage_a_pct": self.cagr_b_stage_a_pct,
             "cagr_b_stage_b_pct": self.cagr_b_stage_b_pct,
             "ulcer_b_stage_a_pct": self.ulcer_b_stage_a_pct,
@@ -562,6 +566,9 @@ class StrategyValidationReport:
     evidence_grade: Literal["dev_significant_oos_consistent"] | None
     fail_reasons: tuple[str, ...]
     promotion_blocked_reason: str | None = None
+    mdd_strat_dev_stage_b_frac: float | None = None
+    cagr_a_stage_b_pct: float | None = None
+    ulcer_a_stage_b_pct: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize into a canonical-JSON-safe dictionary suitable for `report_json`."""
@@ -659,6 +666,9 @@ class StrategyValidationReport:
             "evidence_grade": self.evidence_grade,
             "fail_reasons": list(self.fail_reasons),
             "promotion_blocked_reason": self.promotion_blocked_reason,
+            "mdd_strat_dev_stage_b_frac": self.mdd_strat_dev_stage_b_frac,
+            "cagr_a_stage_b_pct": self.cagr_a_stage_b_pct,
+            "ulcer_a_stage_b_pct": self.ulcer_a_stage_b_pct,
         }
 
 
@@ -1881,7 +1891,7 @@ def compute_window_benchmarks(
 
     cagr_b_a, ulcer_b_a, _, _ = _curve_drawdown_ulcer_cagr(r_a_b)
     cagr_b_b, ulcer_b_b, mdd_b_b, _ = _curve_drawdown_ulcer_cagr(r_b_b)
-    _, _, mdd_a_b, _ = _curve_drawdown_ulcer_cagr(r_b_a)
+    cagr_a_b, ulcer_a_b, mdd_a_b, _ = _curve_drawdown_ulcer_cagr(r_b_a)
 
     tilt_pp: float | None = None
     if include_uniform_tilt and len(symbols) > 1:
@@ -1911,6 +1921,8 @@ def compute_window_benchmarks(
         mdd_b_stage_b_frac=mdd_b_b,
         mdd_a_stage_b_frac=mdd_a_b,
         selection_tilt_ann_stage_b_pp=tilt_pp,
+        cagr_a_stage_b_pct=cagr_a_b,
+        ulcer_a_stage_b_pct=ulcer_a_b,
     )
 
 
@@ -3431,7 +3443,7 @@ def validate_strategy(
         dev_bench.r_b_bench_b,
     )
 
-    cagr_s_b, ulcer_s_b, _, _ = _curve_drawdown_ulcer_cagr(r_b_dev)
+    cagr_s_b, ulcer_s_b, mdd_s_b, _ = _curve_drawdown_ulcer_cagr(r_b_dev)
     delta_ulcer_dev: float | None = None
     cagr_giveup_dev: float | None = None
     if dev_bench.ulcer_b_stage_b_pct is not None and ulcer_s_b is not None:
@@ -3780,6 +3792,9 @@ def validate_strategy(
         evidence_grade=ev_grade,
         fail_reasons=tuple(fail_reasons),
         promotion_blocked_reason=prom_blocked,
+        mdd_strat_dev_stage_b_frac=mdd_s_b,
+        cagr_a_stage_b_pct=dev_bench.cagr_a_stage_b_pct,
+        ulcer_a_stage_b_pct=dev_bench.ulcer_a_stage_b_pct,
     )
 
 

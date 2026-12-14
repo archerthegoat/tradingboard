@@ -27,7 +27,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.data import store
@@ -38,10 +38,12 @@ from app.domain import quant_math as qm
 from app.domain import regime_stability as rs
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
+from app.domain import strategy_validation as sv
 from app.domain import total_return as tr
 from app.domain import verify_core
 from app.domain.bars import Bar
 from app.screens import events as events_screen
+from app.screens import memo
 from app.screens import strategies as strategies_screen
 
 router = APIRouter()
@@ -524,11 +526,22 @@ def _ledger_chain_head(
         return count, int(head["id"]), str(head["row_hash"])
 
 
+_UPSTREAM_EVENT_CHAIN_PREFIX = "上游 event_trials 链异常："
+
+
 def build_ledger_verify(conn: sqlite3.Connection) -> LedgerVerifyResponse:
     """Shared read-only ledger & dividend integrity verifier for HTTP and CLI."""
-    ev_ok, ev_errors = store.verify_event_trial_chain(conn)
-    ev_count, ev_head_id, ev_head_hash = _ledger_chain_head(conn, "event_trials")
+    # `verify_strategy_trial_chain` unconditionally runs `verify_event_trial_chain` at step 9
+    # and prefixes every upstream event error with `_UPSTREAM_EVENT_CHAIN_PREFIX`, so calling it
+    # once verifies both chains without scanning `event_trials` twice.
     st_ok, st_errors = store.verify_strategy_trial_chain(conn)
+    ev_errors = [
+        err[len(_UPSTREAM_EVENT_CHAIN_PREFIX) :]
+        for err in st_errors
+        if err.startswith(_UPSTREAM_EVENT_CHAIN_PREFIX)
+    ]
+    ev_ok = len(ev_errors) == 0
+    ev_count, ev_head_id, ev_head_hash = _ledger_chain_head(conn, "event_trials")
     st_count, st_head_id, st_head_hash = _ledger_chain_head(conn, "strategy_trials")
     div_dict, div_warnings = _audit_dividends_db(conn)
 
@@ -646,6 +659,7 @@ def _align_symbol_return_panel(
     as_of: str | None,
     window: int,
     max_date_exclusive: str | None = None,
+    loaded_out: dict[str, tuple[list[str], list[float], tr.ReturnBasis]] | None = None,
 ) -> tuple[list[str], list[str], np.ndarray, ReturnBasisSummary]:
     """Align `(T, N)` return matrix over common dates strictly `<= as_of`."""
     cleaned_syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s.strip()))
@@ -657,6 +671,10 @@ def _align_symbol_return_panel(
         d_list, r_list, basis = _load_symbol_returns(
             conn, sym, as_of=as_of, max_date_exclusive=max_date_exclusive
         )
+        if loaded_out is not None:
+            loaded_out[sym] = (d_list, r_list, basis)
+        else:
+            pass
         if len(d_list) >= 20:
             per_sym_map[sym] = dict(zip(d_list, r_list, strict=True))
             kept_syms.append(sym)
@@ -723,23 +741,40 @@ def _rolling_realized_21d(returns: Sequence[float]) -> list[float | None]:
     return out
 
 
+def _load_vix_maps(
+    conn: sqlite3.Connection,
+    cutoff: str | None,
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Load strictly point-in-time `VIX` and `VIX3M` lookup maps (`<= cutoff`)."""
+    vix_map = {
+        b.date: float(b.close)
+        for b in store.get_bars(conn, "VIX")
+        if (cutoff is None or b.date <= cutoff) and math.isfinite(b.close) and b.close > 0.0
+    }
+    vix3m_pts = store.get_series(conn, "CBOE_VIX3M") or store.get_series(conn, "VIX3M")
+    vix3m_map = {
+        d: float(v)
+        for d, v in vix3m_pts
+        if (cutoff is None or d <= cutoff) and math.isfinite(v) and v > 0.0
+    }
+    return vix_map, vix3m_map
+
+
 def _load_vix_aligned(
     conn: sqlite3.Connection,
     dates: Sequence[str],
+    *,
+    preloaded_vix: tuple[Mapping[str, float], Mapping[str, float]] | None = None,
 ) -> tuple[list[float | None], list[float | None], int]:
     """Load strictly aligned `VIX` and `VIX3M` series on `dates` (`<= dates[-1]`)."""
     if not dates:
         return [], [], 0
     else:
         pass
-    cutoff = dates[-1]
-    vix_map = {
-        b.date: float(b.close)
-        for b in store.get_bars(conn, "VIX")
-        if b.date <= cutoff and math.isfinite(b.close) and b.close > 0.0
-    }
-    vix3m_pts = store.get_series(conn, "CBOE_VIX3M") or store.get_series(conn, "VIX3M")
-    vix3m_map = {d: float(v) for d, v in vix3m_pts if d <= cutoff and math.isfinite(v) and v > 0.0}
+    if preloaded_vix is not None:
+        vix_map, vix3m_map = preloaded_vix
+    else:
+        vix_map, vix3m_map = _load_vix_maps(conn, dates[-1])
     vix_aligned = [vix_map.get(d) for d in dates]
     vix3m_aligned = [vix3m_map.get(d) for d in dates]
     n_vix = sum(1 for v in vix_aligned if v is not None)
@@ -752,6 +787,7 @@ def _classify_regimes_for_dates(
     bench_returns: Sequence[float],
     *,
     basis: rs.RegimeBasis = "vix_hybrid",
+    preloaded_vix: tuple[Mapping[str, float], Mapping[str, float]] | None = None,
 ) -> tuple[tuple[rs.VolRegime, ...], str]:
     """Classify strictly causal volatility regimes for `dates` with automatic clean fallback."""
     n_obs = len(dates)
@@ -763,7 +799,7 @@ def _classify_regimes_for_dates(
     eff_window = max(eff_min_obs, min(rs.DEFAULT_ROLLING_WINDOW, n_obs))
 
     if basis == "vix_hybrid":
-        vix_vals, vix3m_vals, n_vix = _load_vix_aligned(conn, dates)
+        vix_vals, vix3m_vals, n_vix = _load_vix_aligned(conn, dates, preloaded_vix=preloaded_vix)
         if n_vix >= eff_min_obs + 1:
             cls = rs.classify_causal_vol_regimes(
                 regime_basis="vix_hybrid",
@@ -816,8 +852,13 @@ def build_cross_asset_profile(
         if symbols is not None and len(symbols) > 0
         else list(DEFAULT_CROSS_ASSET_PANEL)
     )
+    loaded_returns: dict[str, tuple[list[str], list[float], tr.ReturnBasis]] = {}
     dates, kept_syms, ret_mat, ret_basis = _align_symbol_return_panel(
-        conn, candidate_syms, as_of=validated_as_of, window=window
+        conn,
+        candidate_syms,
+        as_of=validated_as_of,
+        window=window,
+        loaded_out=loaded_returns,
     )
     eff_as_of = dates[-1] if dates else validated_as_of
     asset_classes = {sym: CROSS_ASSET_CLASS_MAP.get(sym, "us_equities") for sym in kept_syms}
@@ -825,14 +866,18 @@ def build_cross_asset_profile(
     pca_dict: dict[str, Any] | None = None
     lw_model: LedoitWolfSummaryModel | None = None
     if len(kept_syms) >= 2 and ret_mat.shape[0] >= 20:
+        lw_res = qm.compute_ledoit_wolf_cov(ret_mat, kept_syms, target="scaled_identity")
         pca_res = qm.compute_pca_profile(
-            ret_mat, kept_syms, use_ledoit_wolf=True, lw_target="scaled_identity"
+            ret_mat,
+            kept_syms,
+            use_ledoit_wolf=True,
+            lw_target="scaled_identity",
+            precomputed_lw=lw_res,
         )
         if pca_res.valid:
             pca_dict = _format_pca_dict(pca_res)
         else:
             pass
-        lw_res = qm.compute_ledoit_wolf_cov(ret_mat, kept_syms, target="scaled_identity")
         lw_raw = lw_res.to_dict()
         if lw_res.valid and lw_raw.get("corr") is not None:
             lw_model = LedoitWolfSummaryModel(
@@ -847,7 +892,11 @@ def build_cross_asset_profile(
     else:
         pass
 
-    vol_candidates = [sym for sym in DEFAULT_VOL_SERIES_SYMBOLS if store.has_bars(conn, sym)]
+    vol_candidates = [
+        sym
+        for sym in DEFAULT_VOL_SERIES_SYMBOLS
+        if (sym in loaded_returns and len(loaded_returns[sym][0]) > 0) or store.has_bars(conn, sym)
+    ]
     if not vol_candidates:
         vol_candidates = kept_syms[:4]
     else:
@@ -855,7 +904,10 @@ def build_cross_asset_profile(
 
     vol_items: list[VolSeriesItemModel] = []
     for sym in vol_candidates:
-        d_list, r_list, _ = _load_symbol_returns(conn, sym, as_of=validated_as_of)
+        if sym in loaded_returns:
+            d_list, r_list, _ = loaded_returns[sym]
+        else:
+            d_list, r_list, _ = _load_symbol_returns(conn, sym, as_of=validated_as_of)
         if len(d_list) < 25:
             continue
         else:
@@ -864,26 +916,28 @@ def build_cross_asset_profile(
             eff_as_of = d_list[-1]
         else:
             pass
-        # Limit causal GARCH refit series to last 756 sessions (~3y) for predictable low latency.
+        # Fit GARCH(1,1) MLE once on the strictly causal trailing 756-session window (`<= as_of`),
+        # emitting the 1-step-ahead annualized vol forecast without redundant rolling refits.
         d_tail = d_list[-756:]
         r_tail = r_list[-756:]
         ewma_seq = qm.compute_causal_ewma_vol(r_tail, lam=0.94, seed_window=20)
-        garch_seq = qm.compute_causal_garch11_vol(
-            r_tail,
-            min_fit_window=min(252, max(63, len(r_tail) // 2)),
-            refit_every=42,
-            window_mode="expanding",
-            dist="normal",
-        )
+        min_garch_obs = min(252, max(63, len(r_tail) // 2))
+        if len(r_tail) >= min_garch_obs:
+            garch_fit = qm.fit_garch11_mle(r_tail, dist="normal")
+            garch_pct = (
+                _finite(garch_fit.next_day_vol_ann_pct)
+                if garch_fit.valid and garch_fit.next_day_vol_ann_pct is not None
+                else None
+            )
+        else:
+            garch_pct = None
         drag = qm.compute_volatility_drag(r_tail[-window:] if len(r_tail) > window else r_tail)
         rv21 = _rolling_realized_21d(r_tail)
         regimes, _ = _classify_regimes_for_dates(conn, d_tail, r_tail, basis="asset_rv_percentile")
         cur_regime: rs.VolRegime = regimes[-1] if regimes else "unknown"
 
         latest_ewma = next((v for v in reversed(ewma_seq) if v is not None), None)
-        latest_garch = next((v for v in reversed(garch_seq) if v is not None), None)
         ewma_pct = _finite(latest_ewma) if latest_ewma is not None else None
-        garch_pct = _finite(latest_garch) if latest_garch is not None else None
 
         n_pts = min(63, len(d_tail))
         recent_points = [
@@ -958,6 +1012,94 @@ def _event_is_published_verified(conn: sqlite3.Connection, row: sqlite3.Row) -> 
     )
 
 
+def _extract_scored_strategy_arrays(
+    spec: sp.StrategySpec,
+    bundle: eng.MarketDataBundle,
+    bt: eng.StrategyBacktestResult,
+) -> tuple[
+    list[str],
+    list[float],
+    list[float],
+    list[float],
+    list[float],
+    list[list[float]],
+    list[list[float]],
+    list[float],
+]:
+    """Extract canonical scored-window (`bt.days[2:]`) series with warm-started Benchmark B.
+
+    Aligns 1:1 with `strategy_validation.validate_strategy` (`start_idx = 2`), using
+    `sv.compute_window_benchmarks(...).r_b_bench_b` for exact exposure-matched `w_bar` +
+    `US3M` cash yield + matching Stage B friction.
+    """
+    if len(bt.days) < 3:
+        raise ValueError("insufficient_scored_sessions: fewer than 1 post-warmup scored session")
+    else:
+        pass
+
+    mats = sv._build_market_matrices(spec, bundle, bt)
+    wb = sv.compute_window_benchmarks(
+        spec,
+        bundle,
+        mats,
+        start_idx=2,
+        end_idx=len(bt.days) - 1,
+        include_uniform_tilt=False,
+    )
+
+    syms = list(bt.symbols)
+    scored_days = bt.days[2:]
+    dates = [d.date for d in scored_days]
+    # Use Stage B net returns (after commission + spread + slippage), matching `strategy_dev_net`.
+    strat_rets = [float(d.r_stage_b) for d in scored_days]
+    bench_rets = [float(r) for r in wb.r_b_bench_b]
+    turnovers = [float(d.turnover) for d in scored_days]
+    cash_rets = [float(d.cash_accrual) for d in scored_days]
+    # Strictly causal target weights for session `k`'s `C_{k-1} -> C_k` return:
+    # - `next_open`: decision made at close `k-1` fills at open `k` (lag = 1).
+    # - `next_close`: close `k-1` decision fills at close `k`, earns on `k+1` (lag = 2).
+    weight_lag = 1 if spec.execution.fill_convention == "next_open" else 2
+    target_weights_2d: list[list[float]] = []
+    for k in range(2, len(bt.days)):
+        src_w = bt.days[k - weight_lag].decision.target_weights
+        target_weights_2d.append([float(src_w.get(s, 0.0)) for s in syms])
+    exposures = [float(sum(row_w)) for row_w in target_weights_2d]
+
+    bars_by_sym_date: dict[str, dict[str, Bar]] = {
+        s: {b.date: b for b in bundle.bars_by_symbol.get(s, ())} for s in syms
+    }
+    divs_by_sym = bundle.dividends_by_symbol
+    asset_tr_returns_2d: list[list[float]] = []
+    for k in range(2, len(bt.days)):
+        prev_d = bt.days[k - 1].date
+        d_str = bt.days[k].date
+        row_rets: list[float] = []
+        for s in syms:
+            b_prev = bars_by_sym_date[s].get(prev_d)
+            b_cur = bars_by_sym_date[s].get(d_str)
+            if b_prev is not None and b_cur is not None and b_prev.close > 0.0:
+                div_c = (
+                    float(divs_by_sym.get(s, {}).get(d_str, 0.0))
+                    if spec.return_basis == "total_return"
+                    else 0.0
+                )
+                row_rets.append((b_cur.close + div_c) / b_prev.close - 1.0)
+            else:
+                row_rets.append(0.0)
+        asset_tr_returns_2d.append(row_rets)
+
+    return (
+        dates,
+        strat_rets,
+        bench_rets,
+        exposures,
+        turnovers,
+        target_weights_2d,
+        asset_tr_returns_2d,
+        cash_rets,
+    )
+
+
 def _extract_strategy_series(
     conn: sqlite3.Connection,
     strategy_id: int,
@@ -982,7 +1124,8 @@ def _extract_strategy_series(
     """Run declarative strategy strictly respecting OOS sealing and extract daily return arrays.
 
     Returns `(row, spec, eff_split, dates, strat_rets, bench_rets, exposures, turnovers,
-    target_weights_2d, asset_tr_returns_2d, cash_returns, data_fingerprint)`.
+    target_weights_2d, asset_tr_returns_2d, cash_returns, data_fingerprint)` over the canonical
+    scored window `bt.days[2:]` paired with warm-started exposure-matched Benchmark B Stage B.
     """
     row = store.get_strategy(conn, strategy_id)
     if row is None:
@@ -1027,56 +1170,18 @@ def _extract_strategy_series(
     )
     try:
         bt = eng.run_strategy_backtest(spec, bundle, as_of=as_of)
+        (
+            dates,
+            strat_rets,
+            bench_rets,
+            exposures,
+            turnovers,
+            target_weights_2d,
+            asset_tr_returns_2d,
+            cash_rets,
+        ) = _extract_scored_strategy_arrays(spec, bundle, bt)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"策略执行失败：{exc}") from exc
-
-    syms = list(bt.symbols)
-    dates = [d.date for d in bt.days]
-    # Use Stage B net returns (after commission + spread + slippage), matching `strategy_dev_net`.
-    strat_rets = [float(d.r_stage_b) for d in bt.days]
-    turnovers = [float(d.turnover) for d in bt.days]
-    cash_rets = [float(d.cash_accrual) for d in bt.days]
-    # Strictly causal target weights for session `k`'s `C_{k-1} -> C_k` return:
-    # - `next_open`: decision made at close `k-1` fills at open `k` (lag = 1).
-    # - `next_close`: close `k-1` decision fills at close `k`, earns on `k+1` (lag = 2).
-    weight_lag = 1 if spec.execution.fill_convention == "next_open" else 2
-    zero_w = [0.0 for _ in syms]
-    target_weights_2d: list[list[float]] = []
-    for k in range(len(bt.days)):
-        if k >= weight_lag:
-            src_w = bt.days[k - weight_lag].decision.target_weights
-            target_weights_2d.append([float(src_w.get(s, 0.0)) for s in syms])
-        else:
-            target_weights_2d.append(list(zero_w))
-    exposures = [float(sum(row_w)) for row_w in target_weights_2d]
-
-    # Build paired Benchmark B (equal-weight buy-and-hold across universe) & asset TR matrix.
-    bars_by_sym_date: dict[str, dict[str, Bar]] = {
-        s: {b.date: b for b in bundle.bars_by_symbol.get(s, ())} for s in syms
-    }
-    divs_by_sym = bundle.dividends_by_symbol
-    asset_tr_returns_2d: list[list[float]] = []
-    bench_rets: list[float] = []
-    for idx, d_str in enumerate(dates):
-        row_rets: list[float] = []
-        if idx == 0:
-            row_rets = [0.0 for _ in syms]
-        else:
-            prev_d = dates[idx - 1]
-            for s in syms:
-                b_prev = bars_by_sym_date[s].get(prev_d)
-                b_cur = bars_by_sym_date[s].get(d_str)
-                if b_prev is not None and b_cur is not None and b_prev.close > 0.0:
-                    div_c = (
-                        float(divs_by_sym.get(s, {}).get(d_str, 0.0))
-                        if spec.return_basis == "total_return"
-                        else 0.0
-                    )
-                    row_rets.append((b_cur.close + div_c) / b_prev.close - 1.0)
-                else:
-                    row_rets.append(0.0)
-        asset_tr_returns_2d.append(row_rets)
-        bench_rets.append(float(sum(row_rets) / len(row_rets)) if row_rets else 0.0)
 
     return (
         row,
@@ -1245,8 +1350,15 @@ def _format_stability_dict(res: rs.VolRegimeStabilityResult) -> dict[str, Any]:
 def _clone_single_asset_spec_for_symbol(
     spec: sp.StrategySpec,
     target_symbol: str,
+    *,
+    preserve_total_return: bool = False,
 ) -> sp.StrategySpec | None:
-    """Clone a single-asset price-only strategy with frozen parameters onto another ETF."""
+    """Clone a single-asset strategy with frozen parameters onto another ETF.
+
+    When `preserve_total_return=True` and the primary spec uses `total_return`, preserves
+    `return_basis="total_return"` and the primary spec's `cash_yield` (`US3M` / `none`).
+    Otherwise degrades cleanly to `price_return_only` + `cash_yield="none"`.
+    """
     if len(spec.universe.symbols) != 1:
         return None
     else:
@@ -1276,16 +1388,33 @@ def _clone_single_asset_spec_for_symbol(
 
     cloned_raw = _replace_sym(raw_dict)
     cloned_raw["universe"] = {"symbols": [target_symbol]}
-    # Use price_return_only if target symbol lacks full dividend coverage so cross-asset sweep
-    # degrades cleanly instead of failing closed on missing supplemental ETF dividends.
-    cloned_raw["return_basis"] = "price_return_only"
-    cloned_raw["execution"] = {
-        **dict(cloned_raw.get("execution") or {}),
-        "cash_yield": "none",
-    }
+    if preserve_total_return and spec.return_basis == "total_return":
+        cloned_raw["return_basis"] = "total_return"
+        cloned_raw["execution"] = {
+            **dict(cloned_raw.get("execution") or {}),
+            "cash_yield": spec.execution.cash_yield,
+        }
+    else:
+        cloned_raw["return_basis"] = "price_return_only"
+        cloned_raw["execution"] = {
+            **dict(cloned_raw.get("execution") or {}),
+            "cash_yield": "none",
+        }
     try:
         return sp.parse_strategy_spec(cloned_raw)
     except (ValueError, sp.StrategySpecError):
+        return None
+
+
+def _degradation_reason_from_error(exc: ValueError) -> str | None:
+    msg = str(exc)
+    if "missing_dividend_coverage" in msg or "total_return_coverage_missing" in msg:
+        return "missing_dividend_coverage"
+    elif "unmatched_dividend_ex_date" in msg:
+        return "unmatched_dividend_ex_date"
+    elif "missing_us3m_fixing" in msg or "us3m_fixing" in msg:
+        return "missing_us3m_fixing"
+    else:
         return None
 
 
@@ -1298,6 +1427,18 @@ def _build_cross_asset_stability_payload(
     as_of: str | None,
     candidate_symbols: Sequence[str] | None,
     min_regime_covered_sessions: int,
+    primary_precomputed: (
+        tuple[
+            list[str],
+            list[float],
+            list[float],
+            list[float],
+            list[float],
+            tuple[rs.VolRegime, ...],
+            rs.VolRegimeStabilityResult,
+        ]
+        | None
+    ) = None,
 ) -> dict[str, Any] | None:
     """Evaluate frozen-parameter cross-asset stability matrix and format UI heatmap cells."""
     if len(spec.universe.symbols) != 1:
@@ -1332,55 +1473,158 @@ def _build_cross_asset_stability_payload(
     )
     unique_pool = list(dict.fromkeys(s.strip().upper() for s in pool if s.strip()))
 
+    preloaded_vix: tuple[dict[str, float], dict[str, float]] | None = None
+    if basis == "vix_hybrid":
+        preloaded_vix = _load_vix_maps(conn, eff_event_cut)
+    else:
+        pass
+
     asset_inputs: dict[str, rs.AssetStabilityInput] = {}
     per_asset_vol_res: dict[str, tuple[rs.AssetClass, rs.VolRegimeStabilityResult]] = {}
+    return_basis_by_symbol: dict[str, tr.ReturnBasis] = {}
+    degraded_symbols: dict[str, str] = {}
 
     for sym in unique_pool:
+        if sym == primary and primary_precomputed is not None:
+            p_dates, p_strat, p_bench, p_exp, p_turn, p_regs, p_stab = primary_precomputed
+            if len(p_dates) < 58:
+                continue
+            else:
+                pass
+            ac_p: rs.AssetClass = CROSS_ASSET_CLASS_MAP.get(sym, "us_equities")
+            asset_inputs[sym] = rs.AssetStabilityInput(
+                symbol=sym,
+                asset_class=ac_p,
+                dates=p_dates,
+                strategy_returns=p_strat,
+                benchmark_returns=p_bench,
+                regime_labels=p_regs,
+                exposures=p_exp,
+                turnovers=p_turn,
+            )
+            if p_stab.valid:
+                per_asset_vol_res[sym] = (ac_p, p_stab)
+            else:
+                pass
+            return_basis_by_symbol[sym] = spec.return_basis
+            continue
+        else:
+            pass
+
         if not store.has_bars(conn, sym):
             continue
         else:
             pass
-        cloned = spec if sym == primary else _clone_single_asset_spec_for_symbol(spec, sym)
-        if cloned is None:
+
+        used_spec: sp.StrategySpec | None = None
+        used_bundle: eng.MarketDataBundle | None = None
+        used_bt: eng.StrategyBacktestResult | None = None
+        degraded_reason: str | None = None
+
+        if sym == primary:
+            cand_spec = spec
+            cand_bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+                conn,
+                cand_spec,
+                as_of=as_of,
+                max_bar_date_exclusive=max_excl,
+                event_cutoff=eff_event_cut,
+                require_event_ledger=False,
+            )
+            try:
+                used_bt = eng.run_strategy_backtest(cand_spec, cand_bundle, as_of=as_of)
+                used_spec = cand_spec
+                used_bundle = cand_bundle
+            except ValueError:
+                continue
+        elif spec.return_basis == "total_return":
+            has_cov = store.get_dividend_coverage(conn, sym) is not None
+            if has_cov:
+                tr_spec = _clone_single_asset_spec_for_symbol(spec, sym, preserve_total_return=True)
+                if tr_spec is not None:
+                    tr_bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+                        conn,
+                        tr_spec,
+                        as_of=as_of,
+                        max_bar_date_exclusive=max_excl,
+                        event_cutoff=eff_event_cut,
+                        require_event_ledger=False,
+                    )
+                    try:
+                        used_bt = eng.run_strategy_backtest(tr_spec, tr_bundle, as_of=as_of)
+                        used_spec = tr_spec
+                        used_bundle = tr_bundle
+                    except ValueError as exc:
+                        degraded_reason = _degradation_reason_from_error(exc)
+                        if degraded_reason is None:
+                            continue
+                        else:
+                            pass
+                else:
+                    continue
+            else:
+                degraded_reason = "missing_dividend_coverage"
+
+            if used_bt is None:
+                pr_spec = _clone_single_asset_spec_for_symbol(
+                    spec, sym, preserve_total_return=False
+                )
+                if pr_spec is None:
+                    continue
+                else:
+                    pass
+                pr_bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+                    conn,
+                    pr_spec,
+                    as_of=as_of,
+                    max_bar_date_exclusive=max_excl,
+                    event_cutoff=eff_event_cut,
+                    require_event_ledger=False,
+                )
+                try:
+                    used_bt = eng.run_strategy_backtest(pr_spec, pr_bundle, as_of=as_of)
+                    used_spec = pr_spec
+                    used_bundle = pr_bundle
+                except ValueError:
+                    continue
+            else:
+                pass
+        else:
+            pr_spec = _clone_single_asset_spec_for_symbol(spec, sym, preserve_total_return=False)
+            if pr_spec is None:
+                continue
+            else:
+                pass
+            pr_bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+                conn,
+                pr_spec,
+                as_of=as_of,
+                max_bar_date_exclusive=max_excl,
+                event_cutoff=eff_event_cut,
+                require_event_ledger=False,
+            )
+            try:
+                used_bt = eng.run_strategy_backtest(pr_spec, pr_bundle, as_of=as_of)
+                used_spec = pr_spec
+                used_bundle = pr_bundle
+            except ValueError:
+                continue
+
+        if used_spec is None or used_bundle is None or used_bt is None or len(used_bt.days) < 60:
             continue
         else:
             pass
-        bundle, _, _ = strategies_screen.load_strategy_market_bundle(
-            conn,
-            cloned,
-            as_of=as_of,
-            max_bar_date_exclusive=max_excl,
-            event_cutoff=eff_event_cut,
-            require_event_ledger=False,
-        )
+
         try:
-            bt = eng.run_strategy_backtest(cloned, bundle, as_of=as_of)
+            dates, strat_rets, bench_rets, exposures, turnovers, _, _, _ = (
+                _extract_scored_strategy_arrays(used_spec, used_bundle, used_bt)
+            )
         except ValueError:
             continue
-        if len(bt.days) < 60:
-            continue
-        else:
-            pass
 
-        dates = [d.date for d in bt.days]
-        strat_rets = [float(d.r_stage_b) for d in bt.days]
-        bars_map = {b.date: b for b in bundle.bars_by_symbol.get(sym, ())}
-        divs_map = bundle.dividends_by_symbol.get(sym, {})
-        bench_rets: list[float] = [0.0]
-        for idx in range(1, len(dates)):
-            b_prev = bars_map.get(dates[idx - 1])
-            b_cur = bars_map.get(dates[idx])
-            if b_prev is not None and b_cur is not None and b_prev.close > 0.0:
-                div_c = (
-                    float(divs_map.get(dates[idx], 0.0))
-                    if cloned.return_basis == "total_return"
-                    else 0.0
-                )
-                bench_rets.append((b_cur.close + div_c) / b_prev.close - 1.0)
-            else:
-                bench_rets.append(0.0)
-
-        reg_labels, _ = _classify_regimes_for_dates(conn, dates, bench_rets, basis=basis)
+        reg_labels, _ = _classify_regimes_for_dates(
+            conn, dates, bench_rets, basis=basis, preloaded_vix=preloaded_vix
+        )
         ac: rs.AssetClass = CROSS_ASSET_CLASS_MAP.get(sym, "us_equities")
         asset_inputs[sym] = rs.AssetStabilityInput(
             symbol=sym,
@@ -1389,8 +1633,8 @@ def _build_cross_asset_stability_payload(
             strategy_returns=strat_rets,
             benchmark_returns=bench_rets,
             regime_labels=reg_labels,
-            exposures=[float(sum(d.close_weights.values())) for d in bt.days],
-            turnovers=[float(d.turnover) for d in bt.days],
+            exposures=exposures,
+            turnovers=turnovers,
         )
         v_res = rs.evaluate_vol_regime_stability(
             dates=dates,
@@ -1403,6 +1647,11 @@ def _build_cross_asset_stability_payload(
         )
         if v_res.valid:
             per_asset_vol_res[sym] = (ac, v_res)
+        else:
+            pass
+        return_basis_by_symbol[sym] = used_spec.return_basis
+        if degraded_reason is not None:
+            degraded_symbols[sym] = degraded_reason
         else:
             pass
 
@@ -1469,6 +1718,9 @@ def _build_cross_asset_stability_payload(
     raw["breadth_positive_classes"] = int(cross_res.n_positive_classes)
     raw["total_classes"] = int(cross_res.n_classes_covered)
     raw["heatmap"] = heatmap_out
+    raw["return_basis_by_symbol"] = return_basis_by_symbol
+    raw["degraded_to_price_return_symbols"] = degraded_symbols
+    raw["return_basis_summary"] = _combine_return_bases(list(return_basis_by_symbol.values()))
     return raw
 
 
@@ -1777,6 +2029,10 @@ def execute_simulation(
         else:
             pass
         conn.commit()
+        if not replayed:
+            memo.invalidate(conn)
+        else:
+            pass
     except HTTPException:
         if conn.in_transaction:
             conn.rollback()
@@ -1819,23 +2075,65 @@ def _compare_metric(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/api/ledger/verify", operation_id="verifyLedger")
-def verify_ledger_endpoint(conn: ReadConn) -> LedgerVerifyResponse:
+def _ledger_verify_cache_key(conn: sqlite3.Connection) -> str:
+    """Cheap O(1) cache key including `PRAGMA schema_version` and chain heads so direct DDL/row
+    tampering (e.g. `DROP TRIGGER`) invalidates cached ledger responses deterministically."""
+    sv_row = conn.execute("PRAGMA schema_version").fetchone()
+    schema_ver = int(sv_row[0]) if sv_row is not None else 0
+    ev_cnt, _, ev_head = _ledger_chain_head(conn, "event_trials")
+    st_cnt, _, st_head = _ledger_chain_head(conn, "strategy_trials")
+    return (
+        f"ledger:verify:v1:sv={schema_ver}:ev={ev_cnt}:{ev_head or ''}:st={st_cnt}:{st_head or ''}"
+    )
+
+
+@router.get(
+    "/api/ledger/verify",
+    operation_id="verifyLedger",
+    response_model=LedgerVerifyResponse,
+)
+def verify_ledger_endpoint(request: Request, conn: ReadConn) -> Response:
     """Read-only mirror of `tb ledger verify` (4-trigger hash chains + dividend sanity)."""
-    return build_ledger_verify(conn)
+    return memo.cached_response(
+        request,
+        conn,
+        _ledger_verify_cache_key(conn),
+        lambda: build_ledger_verify(conn),
+    )
 
 
-@router.get("/api/math/cross-asset-profile", operation_id="getCrossAssetProfile")
+@router.get(
+    "/api/math/cross-asset-profile",
+    operation_id="getCrossAssetProfile",
+    response_model=CrossAssetProfileResponse,
+)
 def get_cross_asset_profile_endpoint(
+    request: Request,
     conn: ReadConn,
     window: Annotated[int, Query(ge=20, le=2520)] = 252,
     as_of: Annotated[str | None, Query()] = None,
     symbols: Annotated[str | None, Query()] = None,
-) -> CrossAssetProfileResponse:
+) -> Response:
     """Read-only cross-asset PCA, Ledoit-Wolf correlation & causal EWMA/GARCH vol panel."""
-    sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()] if symbols else None
     try:
-        return build_cross_asset_profile(conn, window=window, as_of=as_of, symbols=sym_list)
+        validated_as_of = _validate_iso_day(as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()] if symbols else None
+    sym_list = sym_list or None
+    cache_key = (
+        f"math:cross_asset:v1:w={window}:as_of={validated_as_of or ''}:"
+        f"syms={','.join(sym_list) if sym_list else ''}"
+    )
+    try:
+        return memo.cached_response(
+            request,
+            conn,
+            cache_key,
+            lambda: build_cross_asset_profile(
+                conn, window=window, as_of=validated_as_of, symbols=sym_list
+            ),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -1915,77 +2213,95 @@ def compute_math_factors_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    as_of_eff = validated_as_of
-    ret_basis = "raw_input"
-    if body.strategy_returns is not None and body.factor_returns is not None:
-        strat_arr = list(body.strategy_returns)
-        fac_map = {k: list(v) for k, v in body.factor_returns.items()}
-    else:
-        if body.strategy_id is not None:
-            _, _, _, dates, s_rets, _, _, _, _, _, _, _ = _extract_strategy_series(
-                conn,
-                body.strategy_id,
-                requested_split="dev_only",
-                allow_auto_downgrade=True,
-                as_of=validated_as_of,
-            )
-            strat_by_d = dict(zip(dates, s_rets, strict=True))
-            ret_basis = "strategy_dev_net"
-        elif body.symbol is not None and body.symbol.strip():
-            dates, s_rets, basis = _load_symbol_returns(conn, body.symbol, as_of=validated_as_of)
-            if not s_rets:
-                raise HTTPException(
-                    status_code=404, detail=f"未找到 {body.symbol.upper()} 有效日线"
+    def _compute() -> dict[str, Any]:
+        as_of_eff = validated_as_of
+        ret_basis = "raw_input"
+        if body.strategy_returns is not None and body.factor_returns is not None:
+            strat_arr = list(body.strategy_returns)
+            fac_map = {k: list(v) for k, v in body.factor_returns.items()}
+        else:
+            if body.strategy_id is not None:
+                _, _, _, dates, s_rets, _, _, _, _, _, _, _ = _extract_strategy_series(
+                    conn,
+                    body.strategy_id,
+                    requested_split="dev_only",
+                    allow_auto_downgrade=True,
+                    as_of=validated_as_of,
                 )
+                strat_by_d = dict(zip(dates, s_rets, strict=True))
+                ret_basis = "strategy_dev_net"
+            elif body.symbol is not None and body.symbol.strip():
+                dates, s_rets, basis = _load_symbol_returns(
+                    conn, body.symbol, as_of=validated_as_of
+                )
+                if not s_rets:
+                    raise HTTPException(
+                        status_code=404, detail=f"未找到 {body.symbol.upper()} 有效日线"
+                    )
+                else:
+                    pass
+                strat_by_d = dict(zip(dates, s_rets, strict=True))
+                ret_basis = basis
             else:
-                pass
-            strat_by_d = dict(zip(dates, s_rets, strict=True))
-            ret_basis = basis
-        else:
-            raise HTTPException(
-                status_code=422,
-                detail="必须提供 strategy_returns+factor_returns，或 symbol/strategy_id",
+                raise HTTPException(
+                    status_code=422,
+                    detail="必须提供 strategy_returns+factor_returns，或 symbol/strategy_id",
+                )
+
+            fac_syms = (
+                [s.strip().upper() for s in body.factor_symbols if s.strip()]
+                if body.factor_symbols
+                else [s for s in DEFAULT_FACTOR_SYMBOLS if store.has_bars(conn, s)]
             )
-
-        fac_syms = (
-            [s.strip().upper() for s in body.factor_symbols if s.strip()]
-            if body.factor_symbols
-            else [s for s in DEFAULT_FACTOR_SYMBOLS if store.has_bars(conn, s)]
-        )
-        if not fac_syms:
-            raise HTTPException(status_code=422, detail="缺少可用因子标的日线")
-        else:
-            pass
-        fac_by_sym: dict[str, dict[str, float]] = {}
-        common = set(strat_by_d.keys())
-        for fsym in fac_syms:
-            fd, fr, _ = _load_symbol_returns(conn, fsym, as_of=validated_as_of)
-            if fd:
-                fmap = dict(zip(fd, fr, strict=True))
-                fac_by_sym[fsym] = fmap
-                common.intersection_update(fmap.keys())
+            if not fac_syms:
+                raise HTTPException(status_code=422, detail="缺少可用因子标的日线")
             else:
                 pass
-        ordered = sorted(common)
-        if body.window is not None and len(ordered) > body.window:
-            ordered = ordered[-body.window :]
-        else:
-            pass
-        if not ordered:
-            raise HTTPException(status_code=422, detail="标的与因子无重叠交易日")
-        else:
-            pass
-        as_of_eff = ordered[-1]
-        strat_arr = [strat_by_d[d] for d in ordered]
-        fac_map = {fsym: [fmap[d] for d in ordered] for fsym, fmap in fac_by_sym.items()}
+            fac_by_sym: dict[str, dict[str, float]] = {}
+            common = set(strat_by_d.keys())
+            for fsym in fac_syms:
+                fd, fr, _ = _load_symbol_returns(conn, fsym, as_of=validated_as_of)
+                if fd:
+                    fmap = dict(zip(fd, fr, strict=True))
+                    fac_by_sym[fsym] = fmap
+                    common.intersection_update(fmap.keys())
+                else:
+                    pass
+            ordered = sorted(common)
+            if body.window is not None and len(ordered) > body.window:
+                ordered = ordered[-body.window :]
+            else:
+                pass
+            if not ordered:
+                raise HTTPException(status_code=422, detail="标的与因子无重叠交易日")
+            else:
+                pass
+            as_of_eff = ordered[-1]
+            strat_arr = [strat_by_d[d] for d in ordered]
+            fac_map = {fsym: [fmap[d] for d in ordered] for fsym, fmap in fac_by_sym.items()}
 
-    ols = qm.compute_factor_ols(strat_arr, fac_map)
-    return {
-        "schema_version": "tb.math.factors/1",
-        "as_of": as_of_eff,
-        "return_basis": ret_basis,
-        "factor_ols": ols.to_dict(),
-    }
+        ols = qm.compute_factor_ols(strat_arr, fac_map)
+        return {
+            "schema_version": "tb.math.factors/1",
+            "as_of": as_of_eff,
+            "return_basis": ret_basis,
+            "factor_ols": ols.to_dict(),
+        }
+
+    if body.strategy_returns is None and body.factor_returns is None:
+        norm_sym = body.symbol.strip().upper() if body.symbol and body.symbol.strip() else ""
+        norm_fac = (
+            ",".join(s.strip().upper() for s in body.factor_symbols if s.strip())
+            if body.factor_symbols
+            else ""
+        )
+        cache_key = (
+            f"math:factors:v1:sid={body.strategy_id}:sym={norm_sym}:fac={norm_fac}:"
+            f"as_of={validated_as_of or ''}:w={body.window}"
+        )
+        return memo.remember(conn, cache_key, _compute)
+    else:
+        return _compute()
 
 
 @router.post("/api/math/vol", operation_id="computeMathVol")
@@ -2343,6 +2659,7 @@ def compute_regime_matrix_response(
                 as_of=validated_as_of,
                 candidate_symbols=cross_asset_symbols,
                 min_regime_covered_sessions=min_regime_covered_sessions,
+                primary_precomputed=(s_dates, s_rets, b_rets, s_exp, s_turn, reg_labels, stab),
             )
         else:
             pass
@@ -2411,32 +2728,50 @@ def compute_regime_matrix_response(
     )
 
 
-@router.get("/api/math/regime-matrix", operation_id="getMathRegimeMatrix")
+@router.get(
+    "/api/math/regime-matrix",
+    operation_id="getMathRegimeMatrix",
+    response_model=RegimeMatrixResponse,
+)
 def get_math_regime_matrix_endpoint(
+    request: Request,
     conn: ReadConn,
     strategy_id: Annotated[int | None, Query()] = None,
     event_id: Annotated[int | None, Query()] = None,
     basis: Annotated[rs.RegimeBasis, Query()] = "vix_hybrid",
     include_cross_asset: Annotated[bool, Query()] = True,
     as_of: Annotated[str | None, Query()] = None,
-) -> RegimeMatrixResponse:
+) -> Response:
     """Read-only GET convenience endpoint powering `VolRegimeHeatmapCard.tsx`."""
     if strategy_id is None and event_id is None:
         raise HTTPException(status_code=422, detail="必须提供 strategy_id 或 event_id 之一")
     else:
         pass
     try:
+        validated_as_of = _validate_iso_day(as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    cache_key = (
+        f"math:regime_matrix:v1:sid={strategy_id}:eid={event_id}:basis={basis}:"
+        f"ca={int(include_cross_asset)}:as_of={validated_as_of or ''}"
+    )
+    try:
         # For promoted strategies / published events, GET displays unsealed history; for all
         # non-promoted specs, `allow_auto_downgrade=True` enforces physical Dev truncation.
-        return compute_regime_matrix_response(
+        return memo.cached_response(
+            request,
             conn,
-            strategy_id=strategy_id,
-            event_id=event_id,
-            basis=basis,
-            requested_split="full_unsealed",
-            allow_auto_downgrade=True,
-            include_cross_asset=include_cross_asset,
-            as_of=as_of,
+            cache_key,
+            lambda: compute_regime_matrix_response(
+                conn,
+                strategy_id=strategy_id,
+                event_id=event_id,
+                basis=basis,
+                requested_split="full_unsealed",
+                allow_auto_downgrade=True,
+                include_cross_asset=include_cross_asset,
+                as_of=validated_as_of,
+            ),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

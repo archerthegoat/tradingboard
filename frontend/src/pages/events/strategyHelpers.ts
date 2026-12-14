@@ -405,6 +405,8 @@ export type ParsedDevBenchmark = {
   n_sessions: number
   w_bar: Record<string, number>
   e_bar: number
+  cagr_a_stage_b_pct: number | null
+  ulcer_a_stage_b_pct: number | null
   cagr_b_stage_a_pct: number | null
   cagr_b_stage_b_pct: number | null
   ulcer_b_stage_a_pct: number | null
@@ -619,6 +621,9 @@ export type ParsedStrategyReport = {
   evidence_grade: string | null
   fail_reasons: string[]
   promotion_blocked_reason: string | null
+  mdd_strat_dev_stage_b_frac: number | null
+  cagr_a_stage_b_pct: number | null
+  ulcer_a_stage_b_pct: number | null
 }
 
 function asObj(v: unknown): Record<string, unknown> | null {
@@ -701,6 +706,8 @@ export function parseStrategyReport(raw: unknown): ParsedStrategyReport | null {
         n_sessions: numOr(benchRaw.n_sessions, 0),
         w_bar: wBar,
         e_bar: numOr(benchRaw.e_bar, 0),
+        cagr_a_stage_b_pct: numOrNull(benchRaw.cagr_a_stage_b_pct),
+        ulcer_a_stage_b_pct: numOrNull(benchRaw.ulcer_a_stage_b_pct),
         cagr_b_stage_a_pct: numOrNull(benchRaw.cagr_b_stage_a_pct),
         cagr_b_stage_b_pct: numOrNull(benchRaw.cagr_b_stage_b_pct),
         ulcer_b_stage_a_pct: numOrNull(benchRaw.ulcer_b_stage_a_pct),
@@ -993,6 +1000,9 @@ export function parseStrategyReport(raw: unknown): ParsedStrategyReport | null {
       ? o.fail_reasons.filter((r): r is string => typeof r === 'string')
       : [],
     promotion_blocked_reason: strOrNull(o.promotion_blocked_reason),
+    mdd_strat_dev_stage_b_frac: numOrNull(o.mdd_strat_dev_stage_b_frac),
+    cagr_a_stage_b_pct: numOrNull(o.cagr_a_stage_b_pct) ?? dev_benchmark?.cagr_a_stage_b_pct ?? null,
+    ulcer_a_stage_b_pct: numOrNull(o.ulcer_a_stage_b_pct) ?? dev_benchmark?.ulcer_a_stage_b_pct ?? null,
   }
 }
 
