@@ -23,7 +23,9 @@ from app.domain import verify_core
 
 STRATEGY_VERSION = "strategy-v1.0"
 STRATEGY_VERSION_V2 = "strategy-v2.0"
-STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.0"
+STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.1"
+LEGACY_STRATEGY_PROTOCOL_VERSIONS = frozenset({"strategy-proto-v1.0"})
+SUPPORTED_STRATEGY_PROTOCOL_VERSIONS = frozenset({"strategy-proto-v1.0", "strategy-proto-v1.1"})
 STRATEGY_SCHEMA_VERSION = "strategy/1"
 STRATEGY_SCHEMA_VERSION_V2 = "strategy/2"
 VALID_STRATEGY_SCHEMA_VERSIONS = frozenset({STRATEGY_SCHEMA_VERSION, STRATEGY_SCHEMA_VERSION_V2})
@@ -289,6 +291,9 @@ class StrategySpec:
 
     def max_lookback_sessions(self) -> int:
         return max_lookback_sessions(self)
+
+    def warmup_sessions(self) -> int:
+        return warmup_sessions(self)
 
     def effective_embargo_sessions(self) -> int:
         return effective_embargo_sessions(self)
@@ -1795,12 +1800,70 @@ def max_lookback_sessions(spec: StrategySpec) -> int:
     return max(candidates) if candidates else 0
 
 
-def effective_embargo_sessions(spec: StrategySpec) -> int:
-    """Embargo sessions for WF / Dev-OOS boundaries (docs/modules/strategies.md §3.4)."""
-    hyst_span = (
+def warmup_sessions(spec: StrategySpec) -> int:
+    """Backward indicator warmup sessions strictly applied at the start (`t0`) of scoring."""
+    return max_lookback_sessions(spec)
+
+
+def max_event_hold_sessions(spec: StrategySpec) -> int:
+    """Maximum forward holding window (`hold_days`) across all referenced `event_ref` nodes."""
+    all_prims: list[PrimitiveNode] = []
+    all_prims.extend(_collect_primitives(spec.regime.signal))
+    for vnode in spec.regime.votes:
+        all_prims.extend(_collect_primitives(vnode))
+    all_prims.extend(_collect_primitives(spec.selection.filter_signal))
+    holds = [
+        int(p.hold_days) for p in all_prims if p.kind == "event_ref" and p.hold_days is not None
+    ]
+    return max(holds) if holds else 0
+
+
+def hysteresis_span_sessions(spec: StrategySpec) -> int:
+    """Total forward state-persistence span from hysteresis (`persist + min_hold + cooldown`)."""
+    return (
         spec.hysteresis.persist_days + spec.hysteresis.min_hold_days + spec.hysteresis.cooldown_days
     )
-    return max(verify_core.DEFAULT_EMBARGO_DAYS, max_lookback_sessions(spec), hyst_span)
+
+
+def cadence_sessions(spec: StrategySpec) -> int:
+    """Forward rebalance cadence span in trading sessions (`daily=1`, `weekly=5`, `monthly=21`)."""
+    if spec.execution.rebalance_cadence == "monthly":
+        return 21
+    elif spec.execution.rebalance_cadence == "weekly":
+        return 5
+    else:
+        return 1
+
+
+def effective_embargo_sessions(spec: StrategySpec) -> int:
+    """Causal forward embargo sessions for WF / Dev-OOS boundaries (`strategy-proto-v1.1`, G1).
+
+    Decoupled from backward indicator `warmup_sessions` (which at `t < oos_start` never touches
+    OOS): depends strictly on forward holding/persistence/cadence separation.
+    """
+    return max(
+        verify_core.DEFAULT_EMBARGO_DAYS,
+        max_event_hold_sessions(spec),
+        hysteresis_span_sessions(spec),
+        cadence_sessions(spec),
+    )
+
+
+def effective_embargo_sessions_for_protocol(
+    spec: StrategySpec,
+    protocol_version: str = STRATEGY_PROTOCOL_VERSION,
+) -> int:
+    """Protocol-versioned embargo helper for backward-compatible v1.0 / v1.1 ledger replay."""
+    if protocol_version in LEGACY_STRATEGY_PROTOCOL_VERSIONS:
+        return max(
+            verify_core.DEFAULT_EMBARGO_DAYS,
+            max_lookback_sessions(spec),
+            hysteresis_span_sessions(spec),
+        )
+    elif protocol_version == STRATEGY_PROTOCOL_VERSION:
+        return effective_embargo_sessions(spec)
+    else:
+        raise StrategySpecError(f"unsupported protocol_version: {protocol_version!r}")
 
 
 def referenced_event_keys(spec: StrategySpec) -> tuple[str, ...]:
@@ -2145,6 +2208,13 @@ def _perturb_rebalance_band(val: float) -> tuple[float, float]:
     return round(lo_s / REBALANCE_BAND_STEPS, 2), round(hi_s / REBALANCE_BAND_STEPS, 2)
 
 
+def _perturb_pct_threshold(val: float) -> tuple[float, float]:
+    """Perturb `realized_vol.pct_threshold` by `±20%` on the 0.05 grid clamped to `[0.05, 0.95]`."""
+    steps = round(val * EXPOSURE_GRID_STEPS)
+    lo_s, hi_s = _perturb_int(steps, 1, EXPOSURE_GRID_STEPS - 1)
+    return round(lo_s / EXPOSURE_GRID_STEPS, 2), round(hi_s / EXPOSURE_GRID_STEPS, 2)
+
+
 def _collect_node_perturbables(
     node: SignalNode | None,
     prefix: str,
@@ -2203,6 +2273,11 @@ def _collect_node_perturbables(
     if node.pct_lookback is not None:
         lo, hi = _perturb_int(node.pct_lookback, MIN_PCT_LOOKBACK, MAX_WINDOW)
         out.append(PerturbableParam(f"{prefix}.pct_lookback", node.pct_lookback, lo, hi))
+    else:
+        pass
+    if node.pct_threshold is not None:
+        lo_pt, hi_pt = _perturb_pct_threshold(node.pct_threshold)
+        out.append(PerturbableParam(f"{prefix}.pct_threshold", node.pct_threshold, lo_pt, hi_pt))
     else:
         pass
     if node.hold_days is not None:
@@ -2285,6 +2360,7 @@ def perturbable_params(spec: StrategySpec) -> tuple[PerturbableParam, ...]:
 
 __all__ = [
     "EXPOSURE_GRID_STEPS",
+    "LEGACY_STRATEGY_PROTOCOL_VERSIONS",
     "MAX_EVENT_REFS",
     "MAX_FLOAT_DECIMALS",
     "MAX_SPEC_BYTES",
@@ -2300,6 +2376,7 @@ __all__ = [
     "STRATEGY_SCHEMA_VERSION_V2",
     "STRATEGY_VERSION",
     "STRATEGY_VERSION_V2",
+    "SUPPORTED_STRATEGY_PROTOCOL_VERSIONS",
     "VALID_CATEGORIES",
     "VALID_K_ATR",
     "VALID_OBJECTIVES",
@@ -2334,11 +2411,15 @@ __all__ = [
     "StrategySpec",
     "StrategySpecError",
     "UniverseSpec",
+    "cadence_sessions",
     "canonical_strategy_spec_hash",
     "check_strategy_orthogonality",
     "effective_embargo_sessions",
+    "effective_embargo_sessions_for_protocol",
     "engine_version_for_spec",
     "format_sha256_prefixed",
+    "hysteresis_span_sessions",
+    "max_event_hold_sessions",
     "max_lookback_sessions",
     "parse_strategy_spec",
     "parse_strategy_spec_json",
@@ -2346,4 +2427,5 @@ __all__ = [
     "referenced_event_keys",
     "referenced_symbols",
     "semantic_spec_dict",
+    "warmup_sessions",
 ]

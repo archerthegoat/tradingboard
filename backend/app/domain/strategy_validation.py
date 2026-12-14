@@ -1,9 +1,9 @@
-"""Pure-Python Strategy Verification Protocol v1 (`strategy-proto-v1.0`, v3.3-p2b).
+"""Pure-Python Strategy Verification Protocol v1.1 (`strategy-proto-v1.1`, v5-b3).
 
 Strictly pure Python (standard library + sibling `app.domain.*` only, zero I/O, zero Pydantic,
 zero `pandas`/`numpy`, zero `adjclose`, `BARE_IF_LIMIT = 0`).
 
-Implements all locked protocol invariants in `docs/modules/strategies.md` §3.4:
+Implements all locked protocol invariants in `docs/modules/strategies.md` §3.4 + v1.1 G1–G5:
 - Server-side `derive_strategy_hypothesis_family` & multi-series Dev fingerprint
 - Warm-started windowed Benchmark B (`w_bar_i` + uniform `selection_tilt_attribution`), multi-asset
   Benchmark A (`w_bar_i / e_bar`), and OOS Dev-`w_bar` sensitivity diagnostic
@@ -12,10 +12,13 @@ Implements all locked protocol invariants in `docs/modules/strategies.md` §3.4:
 - Three matched nulls under unifying invariant N0 (Circular Time-Shift, discrete-ladder
   Spell-Shuffle, and `dip_buy` Stars-and-Bars Deployment Relocation) with Besag–Clifford `k=10`
   early stopping, SHA-256 sub-seeds, and intersection-union `p_family = max(p_applicable)`
-- Lo(2002)-style Newey–West / Bartlett HAC Sharpe (`sr_hac`), HAC-inflated Mertens SE,
-  strategy-local `T_eff` DSR (diagnostic only; `verify_core` untouched), and doubled prefix-sum
-  Politis–Romano stationary block bootstrap 95% CI (`BOOTSTRAP_MEAN_BLOCK = 40`, `B = 2,000`)
-- Schmitt `delta = 0.05` activity gate, 3-fold Purged WF, 4-window LOCO, `±20%` parameter plateau,
+- Lo(2002)-style Newey–West / Bartlett HAC Sharpe (`sr_hac`, plus gap-safe segmented HAC for LOCO),
+  HAC-inflated Mertens SE, strategy-local `T_eff` DSR (diagnostic only; `verify_core` untouched),
+  and doubled prefix-sum Politis–Romano stationary block bootstrap 95% CI
+- Schmitt `delta = 0.05` activity gate (`N == 1`) + multi-asset rotation L1 dispersion & material
+  rebalance activity (`N >= 2`, G5), causal forward embargo decoupled from warmup (G1), 3-fold
+  Purged WF with bear Pareto dominance for `drawdown` (G2), gap-safe 4-window LOCO with crisis-
+  insurance discipline (G4), common-window distribution-level `±20%` parameter plateau (G3),
   6-window Stage B Crisis Anatomy (with 10% ZigZag `n_bear_episodes`), and Fresh-Tail OOS
   non-contradiction verdict (`evidence_grade = "dev_significant_oos_consistent"`)
 """
@@ -37,7 +40,7 @@ from app.domain import strategy_spec as sp
 from app.domain import total_return as tr
 from app.domain import verify_core
 
-# Locked protocol constants (`STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.0"`).
+# Locked protocol constants (`STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.1"`).
 MAX_CAGR_GIVEUP_PP = 1.0
 BOOTSTRAP_MEAN_BLOCK = 40
 BOOTSTRAP_RESAMPLES = 2_000
@@ -53,6 +56,19 @@ MIN_OOS_SESSIONS = 504
 MIN_HAC_SESSIONS = 252
 DEV_EXPOSURE_MIN = 0.10
 DEV_EXPOSURE_MAX = 0.95
+DEV_EXPOSURE_MAX_MULTI_ASSET = 1.00
+MIN_MULTI_ASSET_L1_DISPERSION = 0.15
+MATERIAL_REBALANCE_L1_THRESHOLD = 0.10
+MIN_DEV_MATERIAL_REBALANCES = 10
+MIN_OOS_MATERIAL_REBALANCES = 4
+PLATEAU_MEDIAN_RETENTION_MIN = 0.60
+PLATEAU_VARIANT_RETENTION_FLOOR = 0.40
+PLATEAU_PASS_FRACTION_MIN = 0.75
+PLATEAU_WORST_RETENTION_FLOOR = -0.10
+PLATEAU_SMALL_N_MIN_RETENTION = 0.50
+LOCO_DRAWDOWN_MAX_CAGR_GIVEUP_PP = 1.50
+LOCO_DRAWDOWN_ULCER_RATIO_CAP = 1.05
+LOCO_DRAWDOWN_MIN_CRISES_REDUCED = 2
 BREAKEVEN_MIN_MULTIPLIER = 2.0
 DEV_P_VALUE_THRESHOLD = verify_core.FDR_ALPHA
 OOS_SHARPE_Z_FLOOR = -1.645
@@ -171,7 +187,7 @@ class PolitisRomanoCiResult:
 
 @dataclass(frozen=True)
 class SchmittActivityResult:
-    """Schmitt-band (`delta = 0.05`) exposure activity metrics over one scored window."""
+    """Schmitt-band (`delta = 0.05`) exposure + multi-asset weight-vector activity metrics."""
 
     e_bar: float
     low_band: float
@@ -181,6 +197,10 @@ class SchmittActivityResult:
     n_dip_episodes: int | None
     passed: bool
     block_code: str | None = None
+    n_assets: int = 1
+    mean_l1_dispersion: float | None = None
+    material_rebalances: int | None = None
+    activity_mode: Literal["scalar_schmitt", "multi_asset_rotation"] = "scalar_schmitt"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -192,6 +212,10 @@ class SchmittActivityResult:
             "n_dip_episodes": self.n_dip_episodes,
             "passed": self.passed,
             "block_code": self.block_code,
+            "n_assets": self.n_assets,
+            "mean_l1_dispersion": self.mean_l1_dispersion,
+            "material_rebalances": self.material_rebalances,
+            "activity_mode": self.activity_mode,
         }
 
 
@@ -282,6 +306,7 @@ class WalkForwardFoldResult:
     stat_stage_a: float | None
     delta_ulcer_stage_b_pct: float | None
     status: verify_core.FoldStatus
+    fold_note: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -293,6 +318,7 @@ class WalkForwardFoldResult:
             "stat_stage_a": self.stat_stage_a,
             "delta_ulcer_stage_b_pct": self.delta_ulcer_stage_b_pct,
             "status": self.status,
+            "fold_note": self.fold_note,
         }
 
 
@@ -330,6 +356,8 @@ class LocoCrisisResult:
     remaining_sessions: int
     stat_remaining: float | None
     status: verify_core.CrisisStatus
+    cagr_giveup_rem_pp: float | None = None
+    ulcer_ratio_rem: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -341,6 +369,8 @@ class LocoCrisisResult:
             "remaining_sessions": self.remaining_sessions,
             "stat_remaining": self.stat_remaining,
             "status": self.status,
+            "cagr_giveup_rem_pp": self.cagr_giveup_rem_pp,
+            "ulcer_ratio_rem": self.ulcer_ratio_rem,
         }
 
 
@@ -352,6 +382,7 @@ class StrategyLocoResult:
     covered_crises: int
     passed: bool
     reason: str | None = None
+    crises_with_mdd_reduction: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -359,6 +390,7 @@ class StrategyLocoResult:
             "covered_crises": self.covered_crises,
             "passed": self.passed,
             "reason": self.reason,
+            "crises_with_mdd_reduction": self.crises_with_mdd_reduction,
         }
 
 
@@ -395,12 +427,30 @@ class StrategyPlateauResult:
     min_retention_ratio: float | None
     variants: tuple[PlateauVariantResult, ...]
     reason: str | None = None
+    median_retention: float | None = None
+    pass_fraction_40: float | None = None
+    worst_retention: float | None = None
+    common_start_date: str | None = None
+
+    @property
+    def passed(self) -> bool:
+        return self.status in {"pass", "not_applicable"}
+
+    @property
+    def min_retention(self) -> float | None:
+        return self.min_retention_ratio
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "status": self.status,
+            "passed": self.passed,
             "base_stat": self.base_stat,
             "min_retention_ratio": self.min_retention_ratio,
+            "min_retention": self.min_retention_ratio,
+            "median_retention": self.median_retention,
+            "pass_fraction_40": self.pass_fraction_40,
+            "worst_retention": self.worst_retention,
+            "common_start_date": self.common_start_date,
             "variants": [v.to_dict() for v in self.variants],
             "reason": self.reason,
         }
@@ -427,6 +477,7 @@ class CrisisAnatomyRow:
     whipsaw_drag_pp: float | None
     n_bear_episodes: int
     synthetic_tr: bool
+    less_dd_vs_dev_b_pp: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -439,6 +490,7 @@ class CrisisAnatomyRow:
             "mdd_b_pct": self.mdd_b_pct,
             "mdd_strat_pct": self.mdd_strat_pct,
             "less_dd_pp": self.less_dd_pp,
+            "less_dd_vs_dev_b_pp": self.less_dd_vs_dev_b_pp,
             "triggered": self.triggered,
             "lead_lag_sessions": self.lead_lag_sessions,
             "recovery_sessions": self.recovery_sessions,
@@ -481,6 +533,8 @@ class StrategyOosResult:
     dev_wbar_ann_net_active_b: float | None
     benchb_dev_wbar_sign_flip: bool
     reason: str | None = None
+    mean_l1_dispersion_oos: float | None = None
+    material_rebalances_oos: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -511,6 +565,8 @@ class StrategyOosResult:
             "dev_wbar_ann_net_active_b": self.dev_wbar_ann_net_active_b,
             "benchb_dev_wbar_sign_flip": self.benchb_dev_wbar_sign_flip,
             "reason": self.reason,
+            "mean_l1_dispersion_oos": self.mean_l1_dispersion_oos,
+            "material_rebalances_oos": self.material_rebalances_oos,
         }
 
 
@@ -1036,6 +1092,107 @@ def _fast_hac_sharpe_ann(excess_returns: Sequence[float]) -> float | None:
         return sr if math.isfinite(sr) else None
 
 
+def compute_hac_sharpe_segmented(return_segments: Sequence[Sequence[float]]) -> float | None:
+    """Gap-safe Lo(2002) Bartlett HAC annualized Sharpe over contiguous segments (G4).
+
+    Sums within-segment lag-`k` autocovariance cross-products ONLY, never pairing
+    `seg_before[-1]` with `seg_after[0]` across an excised crisis gap. Guaranteed PSD via
+    the sum of Bartlett-weighted segment quadratic forms and bit-identical to
+    `_fast_hac_sharpe_ann` when `len(return_segments) == 1`.
+    """
+    non_empty = [seg for seg in return_segments if len(seg) > 0]
+    t_len = sum(len(seg) for seg in non_empty)
+    if t_len < MIN_HAC_SESSIONS:
+        return None
+    else:
+        pass
+    x_bar = math.fsum(math.fsum(seg) for seg in non_empty) / t_len
+    if not math.isfinite(x_bar):
+        return None
+    else:
+        pass
+    c_segs = [[x - x_bar for x in seg] for seg in non_empty]
+    gamma_0 = math.fsum(math.sumprod(c, c) for c in c_segs) / t_len
+    if not math.isfinite(gamma_0) or gamma_0 <= 1e-18:
+        return None
+    else:
+        pass
+    lag_l = int(math.floor(4.0 * ((t_len / 100.0) ** (2.0 / 9.0))))
+    max_seg_len = max(len(c) for c in c_segs)
+    max_k = min(lag_l, max_seg_len - 1)
+    inv_t_g0 = 1.0 / (t_len * gamma_0)
+    denom_w = lag_l + 1.0
+    eta_sum = 0.0
+    for k in range(1, max_k + 1):
+        cov_k = 0.0
+        for c in c_segs:
+            if len(c) > k:
+                cov_k += math.sumprod(c[k:], c[:-k])
+            else:
+                pass
+        eta_sum += (1.0 - k / denom_w) * (cov_k * inv_t_g0)
+    eta = 1.0 + 2.0 * eta_sum
+    if not math.isfinite(eta) or eta <= 1e-12:
+        return None
+    else:
+        sr = math.sqrt(252.0) * x_bar / math.sqrt(gamma_0 * eta)
+        return sr if math.isfinite(sr) else None
+
+
+def _split_contiguous_runs(global_indices: Sequence[int]) -> list[tuple[int, int]]:
+    """Split sorted global indices into contiguous position slices `[(pos_s, pos_e_excl), ...]`."""
+    n = len(global_indices)
+    if n == 0:
+        return []
+    else:
+        pass
+    runs: list[tuple[int, int]] = []
+    run_s = 0
+    for pos in range(1, n):
+        if global_indices[pos] != global_indices[pos - 1] + 1:
+            runs.append((run_s, pos))
+            run_s = pos
+        else:
+            pass
+    runs.append((run_s, n))
+    return runs
+
+
+def _segmented_ulcer_cagr(
+    return_segments: Sequence[Sequence[float]],
+) -> tuple[float | None, float | None, float | None]:
+    """Gap-safe `(cagr_pct, ulcer_pct, martin_ratio)` resetting HWM at each excised gap boundary."""
+    non_empty = [seg for seg in return_segments if len(seg) > 0]
+    n_total = sum(len(seg) for seg in non_empty)
+    if n_total == 0:
+        return None, None, None
+    else:
+        pass
+    eq_total = 1.0
+    sq_dd_sum = 0.0
+    for seg in non_empty:
+        seg_eq = 1.0
+        seg_peak = 1.0
+        for r in seg:
+            gross = 1.0 + r
+            if not math.isfinite(gross) or gross <= 0.0:
+                return None, None, None
+            else:
+                pass
+            eq_total *= gross
+            seg_eq *= gross
+            if seg_eq > seg_peak:
+                seg_peak = seg_eq
+            else:
+                pass
+            dd_pct = (1.0 - seg_eq / seg_peak) * 100.0
+            sq_dd_sum += dd_pct * dd_pct
+    ulcer_pct = math.sqrt(sq_dd_sum / n_total)
+    cagr_pct = (eq_total ** (252.0 / n_total) - 1.0) * 100.0
+    mr = cagr_pct / ulcer_pct if ulcer_pct > 1e-12 else None
+    return cagr_pct, ulcer_pct, mr
+
+
 def compute_mertens_hac_se(hac: HacSharpeResult) -> float | None:
     """HAC-inflated Mertens annualized Sharpe SE for OOS check #1 (`None` -> `se_degenerate`)."""
     if (
@@ -1398,12 +1555,55 @@ def compute_schmitt_switches(
     return e_bar, switches, switch_indices, states
 
 
+def compute_weight_vector_activity(
+    weight_rows: Sequence[Sequence[float]],
+) -> tuple[float, int]:
+    """Compute multi-asset `(mean_l1_dispersion, material_rebalances)` (G5).
+
+    - `mean_l1_dispersion = mean_t ||w_t - w_bar||_1`
+    - `material_rebalances = count(t >= 1 : ||w_t - w_{t-1}||_1 >= 0.10)`
+    Static buy-and-hold portfolios always yield `(0.0, 0)`.
+    """
+    t_len = len(weight_rows)
+    if t_len == 0 or len(weight_rows[0]) == 0:
+        return 0.0, 0
+    else:
+        pass
+    n_syms = len(weight_rows[0])
+    w_bar = [math.fsum(row[i] for row in weight_rows) / t_len for i in range(n_syms)]
+    disp_sum = 0.0
+    for row in weight_rows:
+        disp_sum += math.fsum(abs(row[i] - w_bar[i]) for i in range(n_syms))
+    mean_l1_disp = disp_sum / t_len
+
+    mat_rebal = 0
+    thr = MATERIAL_REBALANCE_L1_THRESHOLD - 1e-12
+    for t in range(1, t_len):
+        prev_row = weight_rows[t - 1]
+        cur_row = weight_rows[t]
+        step_l1 = math.fsum(abs(cur_row[i] - prev_row[i]) for i in range(n_syms))
+        if step_l1 >= thr:
+            mat_rebal += 1
+        else:
+            pass
+    return mean_l1_disp, mat_rebal
+
+
 def evaluate_dev_activity_gate(
     exposures: Sequence[float],
     *,
     objective: sp.ObjectiveEnum,
+    weight_rows: Sequence[Sequence[float]] | None = None,
 ) -> SchmittActivityResult:
-    """Apply Dev exposure band `[0.10, 0.95]`, `>= 10` round-trips, and `dip_buy` `K >= 10`."""
+    """Apply Dev exposure & activity gates (`N == 1`: `[0.10, 0.95]` + Schmitt; `N >= 2`: G5).
+
+    - Single-asset timing (`N == 1`): keeps `e_bar in [0.10, 0.95]` and `round_trips >= 10`
+      strictly intact.
+    - Multi-asset portfolios (`N >= 2`, G5): allows `e_bar in [0.10, 1.00]` and accepts either
+      scalar Schmitt `round_trips >= 10` OR weight-vector rotation (`mean_l1_dispersion >= 0.15`
+      AND `material_rebalances >= 10`). Static buy-and-hold fails both.
+    - `dip_buy` always additionally requires `n_dip_episodes >= 10`.
+    """
     e_bar, switches, _, _ = compute_schmitt_switches(exposures)
     round_trips = switches // 2
     n_dip: int | None = None
@@ -1413,18 +1613,40 @@ def evaluate_dev_activity_gate(
     else:
         pass
 
-    if e_bar < DEV_EXPOSURE_MIN or e_bar > DEV_EXPOSURE_MAX:
+    n_assets = len(weight_rows[0]) if (weight_rows and len(weight_rows[0]) > 0) else 1
+    is_multi_asset = n_assets >= 2
+    max_exp = DEV_EXPOSURE_MAX_MULTI_ASSET if is_multi_asset else DEV_EXPOSURE_MAX
+
+    mean_l1_disp: float | None = None
+    mat_rebal: int | None = None
+    if weight_rows is not None and len(weight_rows) > 0:
+        mean_l1_disp, mat_rebal = compute_weight_vector_activity(weight_rows)
+    else:
+        pass
+
+    scalar_active = round_trips >= MIN_DEV_ROUND_TRIPS
+    rotation_active = (
+        is_multi_asset
+        and mean_l1_disp is not None
+        and mat_rebal is not None
+        and mean_l1_disp >= MIN_MULTI_ASSET_L1_DISPERSION - 1e-12
+        and mat_rebal >= MIN_DEV_MATERIAL_REBALANCES
+    )
+    dip_ok = objective != "dip_buy" or (n_dip is not None and n_dip >= MIN_DIP_BUY_EPISODES)
+
+    if e_bar < DEV_EXPOSURE_MIN - 1e-12 or e_bar > max_exp + 1e-12:
         passed = False
         code: str | None = "exposure_out_of_band"
-    elif round_trips < MIN_DEV_ROUND_TRIPS or (
-        objective == "dip_buy" and (n_dip is None or n_dip < MIN_DIP_BUY_EPISODES)
-    ):
+    elif (not scalar_active and not rotation_active) or not dip_ok:
         passed = False
         code = "insufficient_dev"
     else:
         passed = True
         code = None
 
+    act_mode: Literal["scalar_schmitt", "multi_asset_rotation"] = (
+        "multi_asset_rotation" if (rotation_active and not scalar_active) else "scalar_schmitt"
+    )
     return SchmittActivityResult(
         e_bar=e_bar,
         low_band=e_bar - SCHMITT_DELTA,
@@ -1434,6 +1656,10 @@ def evaluate_dev_activity_gate(
         n_dip_episodes=n_dip,
         passed=passed,
         block_code=code,
+        n_assets=n_assets,
+        mean_l1_dispersion=mean_l1_disp,
+        material_rebalances=mat_rebal,
+        activity_mode=act_mode,
     )
 
 
@@ -2360,15 +2586,42 @@ def evaluate_purged_walk_forward(
             r_a_strat,
             bench.r_a_bench_b,
         )
-        _, ulcer_s_b, _, _ = _curve_drawdown_ulcer_cagr(r_b_strat)
+        cagr_s_a, ulcer_s_a, _, _ = _curve_drawdown_ulcer_cagr(r_a_strat)
+        cagr_s_b, ulcer_s_b, _, _ = _curve_drawdown_ulcer_cagr(r_b_strat)
         delta_ulcer: float | None = None
         if bench.ulcer_b_stage_b_pct is not None and ulcer_s_b is not None:
             delta_ulcer = bench.ulcer_b_stage_b_pct - ulcer_s_b
         else:
             pass
 
-        if stat_a is None:
-            f_status: verify_core.FoldStatus = "na"
+        fold_note: str | None = None
+        if (
+            spec.objective_enum == "drawdown"
+            and stat_a is None
+            and bench.cagr_b_stage_a_pct is not None
+            and bench.cagr_b_stage_a_pct <= 0.0
+        ):
+            # G2: Bear-fold strict Pareto dominance when Benchmark B CAGR <= 0.
+            fold_note = "bear_pareto_dominance"
+            if (
+                cagr_s_a is not None
+                and ulcer_s_a is not None
+                and bench.ulcer_b_stage_a_pct is not None
+                and cagr_s_b is not None
+                and ulcer_s_b is not None
+                and bench.cagr_b_stage_b_pct is not None
+                and bench.ulcer_b_stage_b_pct is not None
+                and cagr_s_a > bench.cagr_b_stage_a_pct
+                and ulcer_s_a < bench.ulcer_b_stage_a_pct
+                and cagr_s_b > bench.cagr_b_stage_b_pct
+                and ulcer_s_b < bench.ulcer_b_stage_b_pct
+            ):
+                f_status: verify_core.FoldStatus = "pass"
+                passed_count += 1
+            else:
+                f_status = "fail"
+        elif stat_a is None:
+            f_status = "na"
         elif spec.objective_enum == "drawdown":
             if stat_a > 0.0 and delta_ulcer is not None and delta_ulcer > 0.0:
                 f_status = "pass"
@@ -2392,6 +2645,7 @@ def evaluate_purged_walk_forward(
                 stat_stage_a=stat_a,
                 delta_ulcer_stage_b_pct=delta_ulcer,
                 status=f_status,
+                fold_note=fold_note,
             )
         )
 
@@ -2420,6 +2674,59 @@ def evaluate_purged_walk_forward(
     )
 
 
+def _count_crises_with_mdd_reduction(
+    backtest: eng.StrategyBacktestResult,
+    mats: _PrecomputedMarketMatrices,
+    all_dev_indices: Sequence[int],
+    w_all: Sequence[tuple[float, ...]],
+    n_syms: int,
+    crisis_anatomy: Sequence[CrisisAnatomyRow] | None,
+) -> int:
+    """Count distinct historical crises where strategy reduced MaxDD (`delta_mdd > 0`, G4)."""
+    if crisis_anatomy is not None:
+        count = 0
+        for row in crisis_anatomy:
+            if (
+                not row.covered
+                or row.less_dd_pp is None
+                or row.less_dd_pp <= 0.0
+                or (row.less_dd_vs_dev_b_pp is not None and row.less_dd_vs_dev_b_pp <= 0.0)
+            ):
+                continue
+            else:
+                count += 1
+        return count
+    else:
+        n_dev = len(w_all)
+        if n_dev == 0:
+            return 0
+        else:
+            pass
+        w_bar_dev = tuple(
+            math.fsum(w_all[p][i] for p in range(n_dev)) / n_dev for i in range(n_syms)
+        )
+        count = 0
+        for _, c_start, c_end in STRATEGY_CRISIS_ANATOMY_WINDOWS:
+            c_idx = [g for g in all_dev_indices if c_start <= mats.dates[g] <= c_end]
+            if len(c_idx) < 2:
+                continue
+            else:
+                pass
+            r_a_s_c = [backtest.days[g].r_stage_a for g in c_idx]
+            r_a_b_c = _eval_constant_row_stage_a_for_indices(w_bar_dev, c_idx, mats)
+            if r_a_b_c is None:
+                continue
+            else:
+                pass
+            _, _, mdd_s, _ = _curve_drawdown_ulcer_cagr(r_a_s_c)
+            _, _, mdd_b, _ = _curve_drawdown_ulcer_cagr(r_a_b_c)
+            if mdd_b - mdd_s > 0.0:
+                count += 1
+            else:
+                pass
+        return count
+
+
 def evaluate_strategy_loco(
     spec: sp.StrategySpec,
     backtest: eng.StrategyBacktestResult,
@@ -2427,8 +2734,17 @@ def evaluate_strategy_loco(
     *,
     dev_start_idx: int,
     dev_end_idx: int,
+    crisis_anatomy: Sequence[CrisisAnatomyRow] | None = None,
 ) -> StrategyLocoResult:
-    """4-window Leave-One-Crisis-Out over `verify_core.CRISIS_WINDOWS`."""
+    """4-window gap-safe Leave-One-Crisis-Out over `verify_core.CRISIS_WINDOWS` (G4).
+
+    - Splits remaining sessions into contiguous segments `[seg_before, seg_after]` so Bartlett
+      HAC lag-`k` autocovariances and Ulcer high-water marks NEVER cross excised crisis gaps.
+    - For `drawdown`: verifies crisis-insurance non-degradation outside each deleted crisis
+      (`cagr_giveup_rem_pp <= 1.50` AND `ulcer_strat_rem <= ulcer_b_rem * 1.05`) PLUS MaxDD
+      reduction (`delta_mdd > 0`) in `>= 2` distinct historical crises.
+    - For `risk_adjusted` / `dip_buy`: requires strictly positive gap-safe remaining primary stat.
+    """
     all_dev_indices = list(range(dev_start_idx, dev_end_idx + 1))
     w_all, _, _, _, _ = _applied_window_weights(mats, dev_start_idx, dev_end_idx)
     n_syms = len(spec.universe.symbols)
@@ -2491,12 +2807,58 @@ def evaluate_strategy_loco(
         )
         r_a_b_rem = _eval_constant_row_stage_a_for_indices(w_bar_rem, rem_global, mats)
         r_a_s_rem = [backtest.days[g_idx].r_stage_a for g_idx in rem_global]
+        seg_spans = _split_contiguous_runs(rem_global)
+
+        cagr_giveup_rem_pp: float | None = None
+        ulcer_ratio_rem: float | None = None
         if r_a_b_rem is None:
             s_rem: float | None = None
+            c_passed = False
+        elif spec.objective_enum == "risk_adjusted":
+            d_segs = [
+                [r_a_s_rem[p] - r_a_b_rem[p] for p in range(s_p, e_p)] for s_p, e_p in seg_spans
+            ]
+            s_rem = compute_hac_sharpe_segmented(d_segs)
+            c_passed = s_rem is not None and s_rem > 0.0
+        elif spec.objective_enum == "dip_buy":
+            s_rem = 252.0 * (math.fsum(r_a_s_rem[i] - r_a_b_rem[i] for i in range(n_rem)) / n_rem)
+            c_passed = s_rem is not None and s_rem > 0.0
         else:
-            s_rem = _primary_stat_from_returns(spec.objective_enum, r_a_s_rem, r_a_b_rem)
+            s_segs = [r_a_s_rem[s_p:e_p] for s_p, e_p in seg_spans]
+            b_segs = [r_a_b_rem[s_p:e_p] for s_p, e_p in seg_spans]
+            cagr_s_rem, ulcer_s_rem, mr_s_rem = _segmented_ulcer_cagr(s_segs)
+            cagr_b_rem, ulcer_b_rem, mr_b_rem = _segmented_ulcer_cagr(b_segs)
+            if (
+                cagr_b_rem is not None
+                and cagr_b_rem > 0.0
+                and mr_s_rem is not None
+                and mr_b_rem is not None
+            ):
+                s_rem = mr_s_rem - mr_b_rem
+            else:
+                s_rem = None
+            if cagr_b_rem is not None and cagr_s_rem is not None:
+                cagr_giveup_rem_pp = cagr_b_rem - cagr_s_rem
+            else:
+                pass
+            if ulcer_s_rem is not None and ulcer_b_rem is not None:
+                if ulcer_b_rem > 1e-12:
+                    ulcer_ratio_rem = ulcer_s_rem / ulcer_b_rem
+                elif ulcer_s_rem <= 1e-12:
+                    ulcer_ratio_rem = 1.0
+                else:
+                    ulcer_ratio_rem = None
+            else:
+                pass
+            c_passed = (
+                cagr_giveup_rem_pp is not None
+                and cagr_giveup_rem_pp <= LOCO_DRAWDOWN_MAX_CAGR_GIVEUP_PP + 1e-12
+                and ulcer_s_rem is not None
+                and ulcer_b_rem is not None
+                and ulcer_s_rem <= ulcer_b_rem * LOCO_DRAWDOWN_ULCER_RATIO_CAP + 1e-12
+            )
 
-        if s_rem is not None and s_rem > 0.0:
+        if c_passed:
             c_status: verify_core.CrisisStatus = "pass"
         else:
             c_status = "fail"
@@ -2512,8 +2874,18 @@ def evaluate_strategy_loco(
                 remaining_sessions=n_rem,
                 stat_remaining=s_rem,
                 status=c_status,
+                cagr_giveup_rem_pp=cagr_giveup_rem_pp,
+                ulcer_ratio_rem=ulcer_ratio_rem,
             )
         )
+
+    crises_mdd_reduced: int | None = None
+    if spec.objective_enum == "drawdown":
+        crises_mdd_reduced = _count_crises_with_mdd_reduction(
+            backtest, mats, all_dev_indices, w_all, n_syms, crisis_anatomy
+        )
+    else:
+        pass
 
     if covered_count == 0:
         return StrategyLocoResult(
@@ -2521,13 +2893,38 @@ def evaluate_strategy_loco(
             covered_crises=0,
             passed=False,
             reason="Dev 区间未覆盖任何固定危机窗口，无法验证危机剔除稳健性",
+            crises_with_mdd_reduction=crises_mdd_reduced,
         )
     elif failed_keys:
+        if spec.objective_enum == "drawdown":
+            fail_msg = (
+                f"剔除危机窗口（{'、'.join(failed_keys)}）后非危机段退化超限"
+                f"（需 CAGR 放弃 <= {LOCO_DRAWDOWN_MAX_CAGR_GIVEUP_PP:.2f}pp 且 "
+                f"Ulcer <= {LOCO_DRAWDOWN_ULCER_RATIO_CAP:.2f}x）"
+            )
+        else:
+            fail_msg = f"剔除危机窗口（{'、'.join(failed_keys)}）后主指标非正或退化"
         return StrategyLocoResult(
             crises=tuple(crises),
             covered_crises=covered_count,
             passed=False,
-            reason=f"剔除危机窗口（{'、'.join(failed_keys)}）后主指标非正或退化",
+            reason=fail_msg,
+            crises_with_mdd_reduction=crises_mdd_reduced,
+        )
+    elif (
+        spec.objective_enum == "drawdown"
+        and crises_mdd_reduced is not None
+        and crises_mdd_reduced < LOCO_DRAWDOWN_MIN_CRISES_REDUCED
+    ):
+        return StrategyLocoResult(
+            crises=tuple(crises),
+            covered_crises=covered_count,
+            passed=False,
+            reason=(
+                f"drawdown 策略仅在 {crises_mdd_reduced} 轮历史危机中降低最大回撤"
+                f"（需 >= {LOCO_DRAWDOWN_MIN_CRISES_REDUCED} 轮，防止单次危机巧合）"
+            ),
+            crises_with_mdd_reduction=crises_mdd_reduced,
         )
     else:
         return StrategyLocoResult(
@@ -2535,6 +2932,7 @@ def evaluate_strategy_loco(
             covered_crises=covered_count,
             passed=True,
             reason=None,
+            crises_with_mdd_reduction=crises_mdd_reduced,
         )
 
 
@@ -2613,14 +3011,119 @@ def apply_perturbed_param(
         raise ValueError(f"unsupported perturbable path: {param_path!r}")
 
 
+def _score_stage_a_from_common_start(
+    spec: sp.StrategySpec,
+    backtest: eng.StrategyBacktestResult,
+    mats: _PrecomputedMarketMatrices,
+    common_start_date: str,
+) -> float | None:
+    """Compute Stage A primary stat strictly over `[common_start_date .. end]` (G3)."""
+    n_days = len(mats.dates)
+    if n_days < 3:
+        return None
+    else:
+        pass
+    start_idx: int | None = None
+    for idx in range(2, n_days):
+        if mats.dates[idx] >= common_start_date:
+            start_idx = idx
+            break
+        else:
+            pass
+    if start_idx is None:
+        return None
+    else:
+        pass
+    end_idx = n_days - 1
+    w_rows, _, _, _, _ = _applied_window_weights(mats, start_idx, end_idx)
+    n_p = len(w_rows)
+    w_bar = tuple(
+        math.fsum(row[i] for row in w_rows) / n_p for i in range(len(spec.universe.symbols))
+    )
+    idx_range = list(range(start_idx, end_idx + 1))
+    r_a_b = _eval_constant_row_stage_a_for_indices(w_bar, idx_range, mats)
+    if r_a_b is None:
+        return None
+    else:
+        r_a_s = [backtest.days[k].r_stage_a for k in idx_range]
+        return _primary_stat_from_returns(spec.objective_enum, r_a_s, r_a_b)
+
+
+def evaluate_plateau_distribution(
+    ratios: Sequence[float | None],
+) -> tuple[bool, float | None, float | None, float | None, str | None]:
+    """Evaluate G3 distribution-level plateau robustness over variant retention ratios.
+
+    Criteria:
+    - Zero degenerate (`None` / non-finite) variants
+    - `median_retention >= 0.60`
+    - `pass_fraction_40 >= 0.75`
+    - `worst_retention >= -0.10` (tightened to `>= 0.50` when `len(ratios) <= 2` so 1-param
+      strategies cannot slip through trivially)
+    """
+    m = len(ratios)
+    if m == 0:
+        return False, None, None, None, "无有效扰动变体"
+    else:
+        pass
+    finite = sorted(r for r in ratios if r is not None and math.isfinite(r))
+    any_degenerate = len(finite) < m
+    pass_frac_40 = sum(1 for r in finite if r >= PLATEAU_VARIANT_RETENTION_FLOOR - 1e-12) / m
+    if finite:
+        mid = len(finite) // 2
+        median_ret: float | None = (
+            finite[mid] if len(finite) % 2 == 1 else 0.5 * (finite[mid - 1] + finite[mid])
+        )
+        worst_ret: float | None = finite[0]
+    else:
+        median_ret = None
+        worst_ret = None
+
+    if any_degenerate or median_ret is None or worst_ret is None:
+        return (
+            False,
+            median_ret,
+            pass_frac_40,
+            worst_ret,
+            "存在退化或无法计算的 ±20% 参数扰动变体",
+        )
+    else:
+        pass
+
+    worst_floor = PLATEAU_SMALL_N_MIN_RETENTION if m <= 2 else PLATEAU_WORST_RETENTION_FLOOR
+    med_ok = median_ret >= PLATEAU_MEDIAN_RETENTION_MIN - 1e-12
+    frac_ok = pass_frac_40 >= PLATEAU_PASS_FRACTION_MIN - 1e-12
+    worst_ok = worst_ret >= worst_floor - 1e-12
+    passed = med_ok and frac_ok and worst_ok
+    if passed:
+        return True, median_ret, pass_frac_40, worst_ret, None
+    else:
+        reasons: list[str] = []
+        if not med_ok:
+            reasons.append(f"中位保留率 {median_ret:.2f} < {PLATEAU_MEDIAN_RETENTION_MIN:.2f}")
+        else:
+            pass
+        if not frac_ok:
+            reasons.append(f"40% 保留通过比例 {pass_frac_40:.2f} < {PLATEAU_PASS_FRACTION_MIN:.2f}")
+        else:
+            pass
+        if not worst_ok:
+            reasons.append(f"最差变体保留率 {worst_ret:.2f} < {worst_floor:.2f}")
+        else:
+            pass
+        return False, median_ret, pass_frac_40, worst_ret, "；".join(reasons)
+
+
 def evaluate_strategy_plateau(
     spec: sp.StrategySpec,
     dev_bundle: eng.MarketDataBundle,
     *,
     dev_end_date: str,
     base_stat: float | None,
+    base_backtest: eng.StrategyBacktestResult | None = None,
+    base_mats: _PrecomputedMarketMatrices | None = None,
 ) -> StrategyPlateauResult:
-    """`±20%` numeric parameter plateau stability check (point metric only, zero nested nulls)."""
+    """Common-window distribution-level `±20%` numeric parameter plateau check (G3)."""
     params = sp.perturbable_params(spec)
     if not params:
         return StrategyPlateauResult(
@@ -2643,10 +3146,40 @@ def evaluate_strategy_plateau(
     else:
         pass
 
-    variants: list[PlateauVariantResult] = []
+    eff_base_bt = (
+        base_backtest
+        if base_backtest is not None
+        else eng.run_strategy_backtest(spec, dev_bundle, as_of=dev_end_date)
+    )
+    eff_base_mats = (
+        base_mats
+        if base_mats is not None
+        else _build_market_matrices(spec, dev_bundle, eff_base_bt)
+    )
+    if len(eff_base_mats.dates) < 3:
+        return StrategyPlateauResult(
+            status="not_applicable",
+            base_stat=base_stat,
+            min_retention_ratio=None,
+            variants=(),
+            reason="基准公共窗口交易日不足",
+        )
+    else:
+        pass
+
+    # Phase 1: run all unique ±20% variants to determine exact common scored start `t0_common`.
+    pending: list[
+        tuple[
+            sp.PerturbableParam,
+            Literal["minus_20", "plus_20"],
+            int | float,
+            sp.StrategySpec | None,
+            eng.StrategyBacktestResult | None,
+            _PrecomputedMarketMatrices | None,
+        ]
+    ] = []
     seen_hashes: set[str] = {spec.spec_hash()}
-    all_pass = True
-    min_ratio: float | None = None
+    common_start_date = eff_base_mats.dates[2]
 
     for param in params:
         candidates: tuple[tuple[Literal["minus_20", "plus_20"], int | float], ...] = (
@@ -2674,74 +3207,102 @@ def evaluate_strategy_plateau(
                     seen_hashes.add(pert_hash)
                 pert_bt = eng.run_strategy_backtest(pert_spec, dev_bundle, as_of=dev_end_date)
                 pert_mats = _build_market_matrices(pert_spec, dev_bundle, pert_bt)
-                p_end = len(pert_bt.days) - 1
-                if p_end < 2:
-                    s_var: float | None = None
+                if len(pert_mats.dates) >= 3 and pert_mats.dates[2] > common_start_date:
+                    common_start_date = pert_mats.dates[2]
                 else:
-                    w_p, _, _, _, _ = _applied_window_weights(pert_mats, 2, p_end)
-                    n_p = len(w_p)
-                    w_bar_p = tuple(
-                        math.fsum(row[i] for row in w_p) / n_p
-                        for i in range(len(pert_spec.universe.symbols))
-                    )
-                    idx_range = list(range(2, p_end + 1))
-                    r_a_b_p = _eval_constant_row_stage_a_for_indices(w_bar_p, idx_range, pert_mats)
-                    r_a_s_p = [pert_bt.days[k].r_stage_a for k in idx_range]
-                    if r_a_b_p is None:
-                        s_var = None
-                    else:
-                        s_var = _primary_stat_from_returns(
-                            pert_spec.objective_enum, r_a_s_p, r_a_b_p
-                        )
+                    pass
+                pending.append((param, direction, new_val, pert_spec, pert_bt, pert_mats))
             except (ValueError, sp.StrategySpecError):
-                s_var = None
+                pending.append((param, direction, new_val, None, None, None))
 
-            if s_var is None or not math.isfinite(s_var):
-                ratio: float | None = None
-                v_pass = False
-                all_pass = False
-            else:
-                ratio = s_var / base_stat
-                v_pass = (
-                    s_var > 0.0 and s_var >= verify_core.PLATEAU_MIN_RETENTION * base_stat - 1e-12
-                )
-                if not v_pass:
-                    all_pass = False
-                else:
-                    pass
-                if min_ratio is None or ratio < min_ratio:
-                    min_ratio = ratio
-                else:
-                    pass
-
-            variants.append(
-                PlateauVariantResult(
-                    param_path=param.path,
-                    direction=direction,
-                    base_value=param.base_value,
-                    perturbed_value=new_val,
-                    stat_stage_a=s_var,
-                    retention_ratio=ratio,
-                    passed=v_pass,
-                )
-            )
-
-    if not variants:
+    if not pending:
         return StrategyPlateauResult(
             status="not_applicable",
             base_stat=base_stat,
             min_retention_ratio=None,
             variants=(),
             reason="所有 ±20% 扰动在边界截断后与原参数重合",
+            common_start_date=common_start_date,
         )
     else:
-        return StrategyPlateauResult(
-            status="pass" if all_pass else "fail",
-            base_stat=base_stat,
-            min_retention_ratio=min_ratio,
-            variants=tuple(variants),
-            reason=None if all_pass else "存在 ±20% 扰动变体主指标非正或保留率低于 50%",
+        pass
+
+    # Phase 2: score base AND every variant over the exact same `[common_start_date .. dev_end]`.
+    base_stat_common = _score_stage_a_from_common_start(
+        spec, eff_base_bt, eff_base_mats, common_start_date
+    )
+    if base_stat_common is None or not math.isfinite(base_stat_common) or base_stat_common <= 0.0:
+        fail_variants = tuple(
+            PlateauVariantResult(
+                param_path=param.path,
+                direction=direction,
+                base_value=param.base_value,
+                perturbed_value=new_val,
+                stat_stage_a=None,
+                retention_ratio=None,
+                passed=False,
+            )
+            for param, direction, new_val, _, _, _ in pending
         )
+        return StrategyPlateauResult(
+            status="fail",
+            base_stat=base_stat_common,
+            min_retention_ratio=None,
+            variants=fail_variants,
+            reason="公共计分窗口基准主指标非正或退化",
+            median_retention=None,
+            pass_fraction_40=0.0,
+            worst_retention=None,
+            common_start_date=common_start_date,
+        )
+    else:
+        pass
+
+    per_var_floor = (
+        PLATEAU_SMALL_N_MIN_RETENTION if len(pending) <= 2 else PLATEAU_VARIANT_RETENTION_FLOOR
+    )
+    variants: list[PlateauVariantResult] = []
+    ratios: list[float | None] = []
+    for param, direction, new_val, pert_spec, pert_bt, pert_mats in pending:
+        if pert_spec is None or pert_bt is None or pert_mats is None:
+            s_var: float | None = None
+        else:
+            s_var = _score_stage_a_from_common_start(
+                pert_spec, pert_bt, pert_mats, common_start_date
+            )
+        if s_var is None or not math.isfinite(s_var):
+            ratio: float | None = None
+            v_pass = False
+        else:
+            ratio = s_var / base_stat_common
+            v_pass = ratio >= per_var_floor - 1e-12
+        ratios.append(ratio)
+        variants.append(
+            PlateauVariantResult(
+                param_path=param.path,
+                direction=direction,
+                base_value=param.base_value,
+                perturbed_value=new_val,
+                stat_stage_a=s_var,
+                retention_ratio=ratio,
+                passed=v_pass,
+            )
+        )
+
+    dist_pass, median_ret, pass_frac_40, worst_ret, fail_reason = evaluate_plateau_distribution(
+        ratios
+    )
+    return StrategyPlateauResult(
+        status="pass" if dist_pass else "fail",
+        base_stat=base_stat_common,
+        min_retention_ratio=worst_ret,
+        variants=tuple(variants),
+        reason=fail_reason,
+        median_retention=median_ret,
+        pass_fraction_40=pass_frac_40,
+        worst_retention=worst_ret,
+        common_start_date=common_start_date,
+    )
 
 
 def evaluate_crisis_anatomy(
@@ -2759,12 +3320,16 @@ def evaluate_crisis_anatomy(
     m_len = len(days)
     synthetic_flag = data_tier == "synthetic_tr"
 
-    # Compute full-timeline Benchmark A Stage B equity (from index 2..M-1) for ZigZag 10%.
+    # Compute full-timeline Benchmark A & Dev-w_bar Benchmark B Stage B returns (from index 2..M-1).
     zigzag_troughs_global: set[int] = set()
+    r_b_dev_b_full: tuple[float, ...] | None = None
     if m_len >= 4:
         w_a_full = _normalize_weights_for_benchmark_a(spec.universe.symbols, dev_w_bar)
         _, r_b_a_full, _ = _simulate_constant_benchmark_warm_started(
             spec, bundle, mats, start_idx=2, end_idx=m_len - 1, weights=w_a_full
+        )
+        _, r_b_dev_b_full, _ = _simulate_constant_benchmark_warm_started(
+            spec, bundle, mats, start_idx=2, end_idx=m_len - 1, weights=dev_w_bar
         )
         eq_a = [1.0]
         cur = 1.0
@@ -2825,6 +3390,11 @@ def evaluate_crisis_anatomy(
         mdd_b_pct = bench.mdd_b_stage_b_frac * 100.0
         mdd_s_pct = mdd_s_frac * 100.0
         less_dd_pp = mdd_a_pct - mdd_s_pct
+        if r_b_dev_b_full is not None:
+            _, _, mdd_dev_b_frac, _ = _curve_drawdown_ulcer_cagr(r_b_dev_b_full[w_s - 2 : w_e - 1])
+            less_dd_vs_dev_b_pp: float | None = mdd_dev_b_frac * 100.0 - mdd_s_pct
+        else:
+            less_dd_vs_dev_b_pp = None
 
         # Benchmark A peak & trough indices inside `[w_s .. w_e]` realizing `mdd_a_pct`.
         eq_a_w = 1.0
@@ -2934,6 +3504,7 @@ def evaluate_crisis_anatomy(
                 whipsaw_drag_pp=whipsaw_drag_pp,
                 n_bear_episodes=n_bear,
                 synthetic_tr=synthetic_flag,
+                less_dd_vs_dev_b_pp=less_dd_vs_dev_b_pp,
             )
         )
 
@@ -3130,8 +3701,10 @@ def evaluate_fresh_tail_oos(
     scored_start_date = mats.dates[oos_idx]
     scored_end_date = mats.dates[oos_end_idx]
 
-    _, e_oos, _, _, _ = _applied_window_weights(mats, oos_idx, oos_end_idx)
+    w_oos, e_oos, _, _, _ = _applied_window_weights(mats, oos_idx, oos_end_idx)
     e_bar_oos, switches_oos, _, _ = compute_schmitt_switches(e_oos)
+    is_multi_asset_oos = len(spec.universe.symbols) >= 2
+    oos_l1_disp, oos_mat_rebal = compute_weight_vector_activity(w_oos)
     bench_oos = compute_window_benchmarks(
         spec,
         bundle,
@@ -3176,8 +3749,21 @@ def evaluate_fresh_tail_oos(
         insuff_reasons.append(f"OOS 新鲜尾有效交易日 {n_oos} < {MIN_OOS_SESSIONS}")
     else:
         pass
-    if switches_oos < MIN_OOS_SWITCHES:
-        insuff_reasons.append(f"OOS Schmitt 切换 {switches_oos} < {MIN_OOS_SWITCHES}")
+    oos_scalar_active = switches_oos >= MIN_OOS_SWITCHES
+    oos_rotation_active = (
+        is_multi_asset_oos
+        and oos_l1_disp >= MIN_MULTI_ASSET_L1_DISPERSION - 1e-12
+        and oos_mat_rebal >= MIN_OOS_MATERIAL_REBALANCES
+    )
+    if not oos_scalar_active and not oos_rotation_active:
+        if is_multi_asset_oos:
+            insuff_reasons.append(
+                f"OOS 活跃度不足（Schmitt 切换 {switches_oos} < {MIN_OOS_SWITCHES}，"
+                f"L1 权重分散 {oos_l1_disp:.3f} < {MIN_MULTI_ASSET_L1_DISPERSION:.2f} 或 "
+                f"实质调仓 {oos_mat_rebal} < {MIN_OOS_MATERIAL_REBALANCES}）"
+            )
+        else:
+            insuff_reasons.append(f"OOS Schmitt 切换 {switches_oos} < {MIN_OOS_SWITCHES}")
     else:
         pass
     if (
@@ -3223,6 +3809,8 @@ def evaluate_fresh_tail_oos(
             dev_wbar_ann_net_active_b=dev_wbar_ann_active_b,
             benchb_dev_wbar_sign_flip=sign_flip,
             reason="；".join(insuff_reasons),
+            mean_l1_dispersion_oos=oos_l1_disp,
+            material_rebalances_oos=oos_mat_rebal,
         )
     else:
         pass
@@ -3291,6 +3879,8 @@ def evaluate_fresh_tail_oos(
         dev_wbar_ann_net_active_b=dev_wbar_ann_active_b,
         benchb_dev_wbar_sign_flip=sign_flip,
         reason=None if all_passed else "；".join(fail_list),
+        mean_l1_dispersion_oos=oos_l1_disp,
+        material_rebalances_oos=oos_mat_rebal,
     )
 
 
@@ -3413,8 +4003,12 @@ def validate_strategy(
     n_dev = dev_end_idx - dev_start_idx + 1
 
     # Dev activity gate, benchmarks, HAC Sharpe, and Stage B constraints.
-    _, e_dev, _, _, _ = _applied_window_weights(dev_mats, dev_start_idx, dev_end_idx)
-    dev_activity = evaluate_dev_activity_gate(e_dev, objective=spec.objective_enum)
+    w_dev, e_dev, _, _, _ = _applied_window_weights(dev_mats, dev_start_idx, dev_end_idx)
+    dev_activity = evaluate_dev_activity_gate(
+        e_dev,
+        objective=spec.objective_enum,
+        weight_rows=w_dev,
+    )
     dev_bench = compute_window_benchmarks(
         spec,
         dev_bundle,
@@ -3549,7 +4143,7 @@ def validate_strategy(
         same_family_strategy_rows=same_family_strategy_rows,
     )
 
-    # 3-fold Purged WF, 4-window LOCO, ±20% Parameter Plateau, 6-window Crisis Anatomy (Dev only).
+    # 3-fold Purged WF, 6-window Crisis Anatomy, 4-window gap-safe LOCO, ±20% Parameter Plateau.
     wf_res = evaluate_purged_walk_forward(
         spec,
         dev_bundle,
@@ -3559,30 +4153,6 @@ def validate_strategy(
         dev_end_idx=dev_end_idx,
         oos_start_idx=None,
     )
-    loco_res = evaluate_strategy_loco(
-        spec,
-        dev_backtest,
-        dev_mats,
-        dev_start_idx=dev_start_idx,
-        dev_end_idx=dev_end_idx,
-    )
-    do_plateau = (mode != "descriptive") if run_plateau is None else bool(run_plateau)
-    if do_plateau:
-        plateau_res = evaluate_strategy_plateau(
-            spec,
-            dev_bundle,
-            dev_end_date=dev_scored_end,
-            base_stat=stat_obs_a,
-        )
-    else:
-        plateau_res = StrategyPlateauResult(
-            status="not_applicable",
-            base_stat=stat_obs_a,
-            min_retention_ratio=None,
-            variants=(),
-            reason="descriptive 模式跳过参数高原",
-        )
-
     crisis_rows = evaluate_crisis_anatomy(
         spec,
         dev_bundle,
@@ -3592,6 +4162,32 @@ def validate_strategy(
         dev_e_bar=dev_bench.e_bar,
         data_tier=data_tier,
     )
+    loco_res = evaluate_strategy_loco(
+        spec,
+        dev_backtest,
+        dev_mats,
+        dev_start_idx=dev_start_idx,
+        dev_end_idx=dev_end_idx,
+        crisis_anatomy=crisis_rows,
+    )
+    do_plateau = (mode != "descriptive") if run_plateau is None else bool(run_plateau)
+    if do_plateau:
+        plateau_res = evaluate_strategy_plateau(
+            spec,
+            dev_bundle,
+            dev_end_date=dev_scored_end,
+            base_stat=stat_obs_a,
+            base_backtest=dev_backtest,
+            base_mats=dev_mats,
+        )
+    else:
+        plateau_res = StrategyPlateauResult(
+            status="not_applicable",
+            base_stat=stat_obs_a,
+            min_retention_ratio=None,
+            variants=(),
+            reason="descriptive 模式跳过参数高原",
+        )
 
     # Explicit `dev_pass` conjunction (docs/modules/strategies.md §3.4 item 0).
     fail_reasons: list[str] = []
@@ -3804,16 +4400,24 @@ __all__ = [
     "BOOTSTRAP_RESAMPLES",
     "BREAKEVEN_MIN_MULTIPLIER",
     "DEV_EXPOSURE_MAX",
+    "DEV_EXPOSURE_MAX_MULTI_ASSET",
     "DEV_EXPOSURE_MIN",
     "DEV_P_VALUE_THRESHOLD",
     "DIP_BUY_DEPLOY_EPS",
     "DSR_MIN_FAMILY_ROWS_FOR_EMP_VAR",
     "EVIDENCE_GRADE_CONSISTENT",
+    "LOCO_DRAWDOWN_MAX_CAGR_GIVEUP_PP",
+    "LOCO_DRAWDOWN_MIN_CRISES_REDUCED",
+    "LOCO_DRAWDOWN_ULCER_RATIO_CAP",
+    "MATERIAL_REBALANCE_L1_THRESHOLD",
     "MAX_CAGR_GIVEUP_PP",
     "MIN_CIRCULAR_SHIFT_GAP",
+    "MIN_DEV_MATERIAL_REBALANCES",
     "MIN_DEV_ROUND_TRIPS",
     "MIN_DIP_BUY_EPISODES",
     "MIN_HAC_SESSIONS",
+    "MIN_MULTI_ASSET_L1_DISPERSION",
+    "MIN_OOS_MATERIAL_REBALANCES",
     "MIN_OOS_SESSIONS",
     "MIN_OOS_SWITCHES",
     "NULL_MAX_DRAWS",
@@ -3822,6 +4426,11 @@ __all__ = [
     "OOS_NET_ACTIVE_FLOOR",
     "OOS_SHARPE_Z_FLOOR",
     "OOS_TURNOVER_RATIO_CAP",
+    "PLATEAU_MEDIAN_RETENTION_MIN",
+    "PLATEAU_PASS_FRACTION_MIN",
+    "PLATEAU_SMALL_N_MIN_RETENTION",
+    "PLATEAU_VARIANT_RETENTION_FLOOR",
+    "PLATEAU_WORST_RETENTION_FLOOR",
     "SCHMITT_DELTA",
     "STRATEGY_CRISIS_ANATOMY_WINDOWS",
     "WHIPSAW_MAX_ROUND_TRIP_SESSIONS",
@@ -3844,11 +4453,13 @@ __all__ = [
     "WindowBenchmarkMetrics",
     "apply_perturbed_param",
     "compute_hac_sharpe",
+    "compute_hac_sharpe_segmented",
     "compute_mertens_hac_se",
     "compute_politis_romano_ci",
     "compute_schmitt_switches",
     "compute_strategy_data_fingerprint",
     "compute_strategy_dsr",
+    "compute_weight_vector_activity",
     "compute_window_benchmarks",
     "derive_strategy_hypothesis_family",
     "derive_sub_seed",
@@ -3856,6 +4467,7 @@ __all__ = [
     "evaluate_crisis_anatomy",
     "evaluate_dev_activity_gate",
     "evaluate_fresh_tail_oos",
+    "evaluate_plateau_distribution",
     "evaluate_purged_walk_forward",
     "evaluate_strategy_loco",
     "evaluate_strategy_plateau",
