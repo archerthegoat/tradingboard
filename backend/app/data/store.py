@@ -86,12 +86,37 @@ def instrument_name(conn: sqlite3.Connection, symbol: str) -> str | None:
     return row[0] if row else None
 
 
-def get_bars(conn: sqlite3.Connection, symbol: str) -> list[Bar]:
-    rows = conn.execute(
-        "SELECT date, open, high, low, close, volume FROM daily_bars "
-        "WHERE symbol = ? ORDER BY date",
-        (symbol,),
-    )
+def get_bars(
+    conn: sqlite3.Connection,
+    symbol: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> list[Bar]:
+    """Return `daily_bars` for `symbol` ordered ascending, with optional SQL date pushdown."""
+    if start_date is not None and end_date is not None:
+        rows = conn.execute(
+            "SELECT date, open, high, low, close, volume FROM daily_bars "
+            "WHERE symbol = ? AND date >= ? AND date <= ? ORDER BY date",
+            (symbol, start_date, end_date),
+        )
+    elif start_date is not None:
+        rows = conn.execute(
+            "SELECT date, open, high, low, close, volume FROM daily_bars "
+            "WHERE symbol = ? AND date >= ? ORDER BY date",
+            (symbol, start_date),
+        )
+    elif end_date is not None:
+        rows = conn.execute(
+            "SELECT date, open, high, low, close, volume FROM daily_bars "
+            "WHERE symbol = ? AND date <= ? ORDER BY date",
+            (symbol, end_date),
+        )
+    else:
+        rows = conn.execute(
+            "SELECT date, open, high, low, close, volume FROM daily_bars "
+            "WHERE symbol = ? ORDER BY date",
+            (symbol,),
+        )
     return [Bar(*row) for row in rows]
 
 
@@ -1256,10 +1281,18 @@ def replace_earnings(
         else:
             sym, day = item
             normalized.append((str(sym), str(day), None, None, default_source, fetched_at))
-    conn.execute("DELETE FROM earnings_calendar")
+    if not normalized:
+        return
+    else:
+        pass
     conn.executemany(
         "INSERT INTO earnings_calendar (symbol, report_date, timing, status, source, fetched_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
+        "VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (symbol, report_date) DO UPDATE SET "
+        "timing = COALESCE(excluded.timing, earnings_calendar.timing), "
+        "status = COALESCE(excluded.status, earnings_calendar.status), "
+        "source = excluded.source, "
+        "fetched_at = excluded.fetched_at",
         normalized,
     )
 
@@ -4160,6 +4193,7 @@ def evaluate_strategy_promote_eligibility(
     as_of: str,
     data_tier: str = "tradeable_etf",
     survivorship_unverified: bool = False,
+    verified_chain: tuple[bool, list[str]] | None = None,
 ) -> StrategyPromoteEligibility:
     """Evaluate pre-guards and 4-way 409 lock (G1–G4) for strategy `promote_check`.
 
@@ -4208,7 +4242,10 @@ def evaluate_strategy_promote_eligibility(
     else:
         pass
 
-    chain_ok, chain_errs = verify_strategy_trial_chain(conn)
+    if verified_chain is not None:
+        chain_ok, chain_errs = verified_chain
+    else:
+        chain_ok, chain_errs = verify_strategy_trial_chain(conn)
     if not chain_ok:
         return StrategyPromoteEligibility(
             eligible=False,

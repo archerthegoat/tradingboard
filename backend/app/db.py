@@ -981,6 +981,48 @@ MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS idx_simulation_runs_spec_hash
         ON simulation_runs (spec_hash, created_at DESC, id DESC);
     """,
+    # Allow `not_applicable` freshness state for non-SEC tickers + add composite hot-path indexes
+    # across ledgers, entities, simulations, and instruments (v5-a3).
+    """
+    CREATE TABLE dataset_freshness_new (
+        dataset_key TEXT PRIMARY KEY,
+        dataset_group TEXT NOT NULL CHECK (
+            dataset_group IN ('bars', 'macro', 'iv', 'positioning', 'fundamentals')
+        ),
+        source TEXT NOT NULL,
+        as_of TEXT,
+        sla_sessions INTEGER NOT NULL DEFAULT 1,
+        state TEXT NOT NULL CHECK (
+            state IN ('ok', 'stale', 'quarantined', 'missing', 'not_applicable')
+        ),
+        last_error TEXT,
+        updated_at TEXT NOT NULL
+    );
+    INSERT INTO dataset_freshness_new (
+        dataset_key, dataset_group, source, as_of, sla_sessions, state, last_error, updated_at
+    )
+    SELECT dataset_key, dataset_group, source, as_of, sla_sessions, state, last_error, updated_at
+    FROM dataset_freshness;
+    DROP TABLE dataset_freshness;
+    ALTER TABLE dataset_freshness_new RENAME TO dataset_freshness;
+
+    CREATE INDEX IF NOT EXISTS idx_instruments_kind
+        ON instruments (kind);
+    CREATE INDEX IF NOT EXISTS idx_event_trials_ver_hash_id
+        ON event_trials (events_version, spec_hash, id);
+    CREATE INDEX IF NOT EXISTS idx_event_trials_ver_first
+        ON event_trials (events_version, is_first_for_hash);
+    CREATE INDEX IF NOT EXISTS idx_strategy_trials_proto_first
+        ON strategy_trials (protocol_version, is_first_for_hash);
+    CREATE INDEX IF NOT EXISTS idx_strategy_trials_fam_proto_verdict
+        ON strategy_trials (hypothesis_family, protocol_version, verdict);
+    CREATE INDEX IF NOT EXISTS idx_events_status_key_ver
+        ON events (status, key, version DESC);
+    CREATE INDEX IF NOT EXISTS idx_strategies_status_key_ver
+        ON strategies (status, key, version DESC);
+    CREATE INDEX IF NOT EXISTS idx_simulation_runs_engine_created
+        ON simulation_runs (engine, created_at DESC);
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()

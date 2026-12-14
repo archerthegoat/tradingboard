@@ -27,7 +27,7 @@ from datetime import date, timedelta
 from app.domain.share_basis import ShareBasisReport, factor_for_filing, infer_share_basis
 
 SEC_FORMS: frozenset[str] = frozenset({"10-K", "10-Q", "10-K/A", "10-Q/A"})
-IFRS_20F_FORMS: frozenset[str] = frozenset({"20-F", "20-F/A"})
+IFRS_20F_FORMS: frozenset[str] = frozenset({"20-F", "20-F/A", "40-F", "40-F/A"})
 
 # Duration buckets in inclusive calendar days (handles 13/14-week quarters & 52/53-week years).
 Q_DAYS_MIN = 70

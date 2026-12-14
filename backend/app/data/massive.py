@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
@@ -34,10 +35,11 @@ RATE_LIMIT_BACKOFF_SECONDS: tuple[float, ...] = (15.0, 30.0)
 
 _US_EQUITY_RE = re.compile(r"^[A-Z]{1,5}(?:[.-][A-Z])?$")
 _SHARE_CLASS_HYPHEN_RE = re.compile(r"^([A-Z]{1,4})-([A-Z])$")
+_SHARE_CLASS_DOT_RE = re.compile(r"^([A-Z]{1,4})\.([A-C])$")
 
 # Cash indices and non-US equities that Massive Stocks Basic does not serve.
 INDEX_SYMBOLS: frozenset[str] = frozenset({"SPX", "NDX", "DJI", "VIX", "RUT"})
-NON_US_EXPLICIT_SYMBOLS: frozenset[str] = frozenset({"YCA.L"})
+NON_US_EXPLICIT_SYMBOLS: frozenset[str] = frozenset({"YCA.L", "SKHY"})
 NON_STOCK_SYMBOLS: frozenset[str] = (
     INDEX_SYMBOLS | NON_US_EXPLICIT_SYMBOLS | yahoo.MACRO_BAR_SYMBOLS
 )
@@ -54,7 +56,9 @@ FX_ALL_SYMBOLS: frozenset[str] = frozenset(FX_PAIR_MAP) | FX_DERIVED_SYMBOLS
 
 # Symbols not covered by Massive Stocks/FX Basic, Longbridge, or FRED (refreshed via CBOE/CNBC
 # when available, with Yahoo best-effort non-blocking fallback).
-YAHOO_ONLY_PROPRIETARY_SYMBOLS: frozenset[str] = frozenset({"RUT", "MOVE", "COPPER", "YCA.L"})
+YAHOO_ONLY_PROPRIETARY_SYMBOLS: frozenset[str] = frozenset(
+    {"RUT", "MOVE", "COPPER", "YCA.L", "SKHY"}
+)
 
 
 class MassiveConfigError(RuntimeError):
@@ -132,14 +136,32 @@ def is_stock_symbol(symbol: str) -> bool:
         return bool(_US_EQUITY_RE.match(upper))
 
 
-def to_stock_ticker(symbol: str) -> str:
-    """Normalize internal share-class hyphen tickers (`BRK-B`) to Massive dot notation (`BRK.B`)."""
+def canonical_stock_symbol(symbol: str) -> str:
+    """Normalize US share-class dot tickers (`BRK.B`/`BF.B`) to canonical hyphen (`BRK-B`).
+
+    Explicit non-US/index/macro symbols (e.g. `YCA.L`, `SKHY`) and non-share-class exchange
+    suffixes (e.g. `CCO.TO`, `000660.KS`) are preserved unchanged.
+    """
     upper = symbol.strip().upper()
-    match = _SHARE_CLASS_HYPHEN_RE.match(upper)
+    if not upper or upper in NON_STOCK_SYMBOLS:
+        return upper
+    else:
+        pass
+    match = _SHARE_CLASS_DOT_RE.match(upper)
+    if match is not None:
+        return f"{match.group(1)}-{match.group(2)}"
+    else:
+        return upper
+
+
+def to_stock_ticker(symbol: str) -> str:
+    """Normalize share-class tickers (`BRK-B` or `BRK.B`) to Massive dot notation (`BRK.B`)."""
+    canon = canonical_stock_symbol(symbol)
+    match = _SHARE_CLASS_HYPHEN_RE.match(canon)
     if match is not None:
         return f"{match.group(1)}.{match.group(2)}"
     else:
-        return upper
+        return canon
 
 
 class MassiveRateLimiter:
@@ -533,6 +555,88 @@ def fetch_splits(
         pass
     payload = _get_json(http, "/v3/reference/splits", params, limiter=bucket, sleeper=sleeper)
     return parse_splits(payload)
+
+
+def parse_dividends(payload: object) -> list[yahoo.DividendEvent]:
+    """Parse `/v3/reference/dividends` JSON into sorted, per-ex-date summed `DividendEvent` list."""
+    if not isinstance(payload, dict):
+        raise ValueError("Massive dividends 返回非对象 JSON")
+    else:
+        pass
+    results = payload.get("results")
+    if not isinstance(results, list):
+        return []
+    else:
+        pass
+    totals: dict[str, tuple[float, int]] = {}
+    for entry in results:
+        if not isinstance(entry, dict):
+            continue
+        else:
+            pass
+        ex_date = entry.get("ex_dividend_date")
+        amount = _finite_float(entry.get("cash_amount"))
+        if not isinstance(ex_date, str) or len(ex_date) < 10 or amount is None or amount <= 0.0:
+            continue
+        else:
+            day = ex_date[:10]
+            prev_amt, prev_cnt = totals.get(day, (0.0, 0))
+            totals[day] = (round(prev_amt + amount, 10), prev_cnt + 1)
+    return [
+        yahoo.DividendEvent(ex_date=day, cash_amount=totals[day][0], raw_count=totals[day][1])
+        for day in sorted(totals)
+    ]
+
+
+def fetch_dividends(
+    http: httpx.Client,
+    symbol: str,
+    *,
+    ex_dividend_date_gte: str | None = None,
+    ex_dividend_date_lte: str | None = None,
+    limiter: MassiveRateLimiter | None = None,
+    sleeper: Callable[[float], None] = time.sleep,
+    max_pages: int = 5,
+) -> list[yahoo.DividendEvent]:
+    """Fetch split-adjusted cash dividend events from Massive `/v3/reference/dividends`."""
+    bucket = STOCK_LIMITER if limiter is None else limiter
+    ticker = to_stock_ticker(symbol)
+    params: dict[str, str] = {
+        "ticker": ticker,
+        "limit": "1000",
+        "sort": "ex_dividend_date",
+        "order": "asc",
+    }
+    if ex_dividend_date_gte is not None:
+        params["ex_dividend_date.gte"] = ex_dividend_date_gte
+    else:
+        pass
+    if ex_dividend_date_lte is not None:
+        params["ex_dividend_date.lte"] = ex_dividend_date_lte
+    else:
+        pass
+
+    combined_results: list[object] = []
+    next_path = "/v3/reference/dividends"
+    next_params: dict[str, str] = params
+    for _ in range(max(1, max_pages)):
+        payload = _get_json(http, next_path, next_params, limiter=bucket, sleeper=sleeper)
+        page_rows = payload.get("results")
+        if isinstance(page_rows, list):
+            combined_results.extend(page_rows)
+        else:
+            pass
+        next_url = payload.get("next_url")
+        if isinstance(next_url, str) and next_url.strip():
+            parsed = urlsplit(next_url.strip())
+            if not parsed.path:
+                break
+            else:
+                next_path = parsed.path
+                next_params = {k: vals[-1] for k, vals in parse_qs(parsed.query).items() if vals}
+        else:
+            break
+    return parse_dividends({"results": combined_results})
 
 
 # Massive `/v3/reference/tickers/{ticker}` type codes for individual equities vs ETFs/funds.

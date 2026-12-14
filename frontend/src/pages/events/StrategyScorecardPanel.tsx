@@ -202,8 +202,12 @@ export function StrategyScorecardPanel({
                 <tr className="border-b">
                   <td className="px-2 py-1 text-muted-foreground">Benchmark A（满仓全收益背景）</td>
                   <td className="px-2 py-1 text-right">100.0%</td>
-                  <td className="px-2 py-1 text-right text-muted-foreground">—</td>
-                  <td className="px-2 py-1 text-right text-muted-foreground">—</td>
+                  <td className="px-2 py-1 text-right text-muted-foreground">
+                    {fmtPctVal(report.cagr_a_stage_b_pct ?? bench.cagr_a_stage_b_pct, 2, true)}
+                  </td>
+                  <td className="px-2 py-1 text-right text-muted-foreground">
+                    {fmtPctVal(report.ulcer_a_stage_b_pct ?? bench.ulcer_a_stage_b_pct, 2)}
+                  </td>
                   <td className="px-2 py-1 text-right text-red-700">
                     -{fmtFracAsPct(bench.mdd_a_stage_b_frac, 1)}
                   </td>
@@ -229,7 +233,16 @@ export function StrategyScorecardPanel({
                         ? fmtPctVal(bench.ulcer_b_stage_b_pct - report.delta_ulcer_dev_stage_b_pct, 2)
                         : '—'}
                     </td>
-                    <td className="px-2 py-1 text-right text-muted-foreground">见危机解剖</td>
+                    <td
+                      className={cn(
+                        'px-2 py-1 text-right',
+                        report.mdd_strat_dev_stage_b_frac != null ? 'text-red-700' : 'text-muted-foreground',
+                      )}
+                    >
+                      {report.mdd_strat_dev_stage_b_frac != null
+                        ? `-${fmtFracAsPct(report.mdd_strat_dev_stage_b_frac, 1)}`
+                        : '—'}
+                    </td>
                   </tr>
                 )}
               </tbody>

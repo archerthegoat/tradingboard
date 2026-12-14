@@ -37,7 +37,7 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
       - name: Pytest suite (incl. zero bare-if style gate & anti-lookahead)
-        run: cd backend && uv run pytest -q
+        run: cd backend && uv run pytest -n auto -m "not slow" -q
       - name: Standard CLI smoke check
         run: |
           cd backend

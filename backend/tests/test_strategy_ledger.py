@@ -353,7 +353,7 @@ def test_migration_20_idempotent_and_event_trials_sql_byte_identical():
     pre_sql = list(
         c_pre.execute(
             "SELECT type, name, sql FROM sqlite_master "
-            "WHERE tbl_name = 'event_trials' ORDER BY type, name"
+            "WHERE tbl_name = 'event_trials' AND type IN ('table', 'trigger') ORDER BY type, name"
         )
     )
     pre_snapshot = [(r[0], r[1], r[2]) for r in pre_sql]
@@ -366,7 +366,7 @@ def test_migration_20_idempotent_and_event_trials_sql_byte_identical():
     post_sql = list(
         c_pre.execute(
             "SELECT type, name, sql FROM sqlite_master "
-            "WHERE tbl_name = 'event_trials' ORDER BY type, name"
+            "WHERE tbl_name = 'event_trials' AND type IN ('table', 'trigger') ORDER BY type, name"
         )
     )
     assert [(r[0], r[1], r[2]) for r in post_sql] == pre_snapshot

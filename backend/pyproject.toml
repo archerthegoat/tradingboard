@@ -22,6 +22,7 @@ build-backend = "uv_build"
 dev = [
     "httpx2>=2.16.0",
     "pytest>=8.3",
+    "pytest-xdist>=3.6",
     "ruff>=0.8",
 ]
 
@@ -43,3 +44,6 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 testpaths = ["tests"]
 pythonpath = ["."]
 filterwarnings = ["error"]
+markers = [
+    "slow: heavy performance benchmark gates excluded from fast PR CI via -m 'not slow'",
+]

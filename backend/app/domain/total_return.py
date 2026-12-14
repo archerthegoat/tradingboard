@@ -554,12 +554,17 @@ def advance_session(
     cur_d: str,
     target_weights: Mapping[str, float],
     ctx: SessionAccountingContext,
+    *,
+    hold_drifted: bool = False,
 ) -> tuple[PortfolioState, DailyLegAccounting]:
     """Advance portfolio accounting across one session `prev_d -> cur_d` using `target_weights`.
 
     Single source of truth shared by `simulate_portfolio_returns` and `strategy_engine`:
     Stage B deducts arithmetic friction against prior-close equity so Stage B returns remain
-    strictly linear in any scalar cost multiplier `m`.
+    strictly linear in any scalar cost multiplier `m`. When `hold_drifted=True` (used by
+    `strategy/2` on cadence-held / band-held sessions without protective stop exits), the
+    portfolio skips trading at the rebalance boundary and lets prior positions drift naturally
+    with exactly `0.0` turnover and `0.0` friction cost.
     """
     w_target = _validate_target_weights(target_weights, ctx.sym_set, ctx.symbols, prev_d)
     w_close = state.close_weights
@@ -592,7 +597,12 @@ def advance_session(
         else:
             pass
         w_drift = {sym: (w_close[sym] * (1.0 + r_on_by_sym[sym])) / g_on for sym in ctx.symbols}
-        turnover = sum(abs(w_target[sym] - w_drift[sym]) for sym in ctx.symbols)
+        if hold_drifted:
+            w_eff = w_drift
+            turnover = 0.0
+        else:
+            w_eff = w_target
+            turnover = sum(abs(w_target[sym] - w_drift[sym]) for sym in ctx.symbols)
 
         r_id_by_sym: dict[str, float] = {}
         risky_id = 0.0
@@ -600,15 +610,13 @@ def advance_session(
             cur_bar = ctx.bars_by_symbol[sym][cur_d]
             r_id = cur_bar.close / cur_bar.open - 1.0
             r_id_by_sym[sym] = r_id
-            risky_id += w_target[sym] * r_id
+            risky_id += w_eff[sym] * r_id
         g_id = 1.0 + risky_id
         if not math.isfinite(g_id) or g_id <= 0.0:
             raise ValueError(f"non-positive intraday gross factor on {cur_d}: {g_id!r}")
         else:
             pass
-        w_close_next = {
-            sym: (w_target[sym] * (1.0 + r_id_by_sym[sym])) / g_id for sym in ctx.symbols
-        }
+        w_close_next = {sym: (w_eff[sym] * (1.0 + r_id_by_sym[sym])) / g_id for sym in ctx.symbols}
         r_a = g_on * g_id - 1.0
     else:
         r_cc_by_sym: dict[str, float] = {}
@@ -630,8 +638,12 @@ def advance_session(
         else:
             pass
         w_drift = {sym: (w_close[sym] * (1.0 + r_cc_by_sym[sym])) / g_cc for sym in ctx.symbols}
-        turnover = sum(abs(w_target[sym] - w_drift[sym]) for sym in ctx.symbols)
-        w_close_next = dict(w_target)
+        if hold_drifted:
+            turnover = 0.0
+            w_close_next = dict(w_drift)
+        else:
+            turnover = sum(abs(w_target[sym] - w_drift[sym]) for sym in ctx.symbols)
+            w_close_next = dict(w_target)
         r_a = g_cc - 1.0
 
     cost_comm = turnover * ctx.comm_rate

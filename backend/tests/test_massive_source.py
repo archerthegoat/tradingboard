@@ -140,8 +140,13 @@ def test_massive_adapter_auth_header_rate_limiter_tickers_and_errors(monkeypatch
     # Ticker classification & share-class mapping.
     assert massive.is_stock_symbol("SPY") is True
     assert massive.is_stock_symbol("BRK-B") is True
-    assert massive.is_stock_symbol("SKHY") is True
+    assert massive.is_stock_symbol("BRK.B") is True
+    assert massive.is_stock_symbol("SKHY") is False
+    assert massive.canonical_stock_symbol("BRK.B") == "BRK-B"
+    assert massive.canonical_stock_symbol("BRK-B") == "BRK-B"
+    assert massive.canonical_stock_symbol("YCA.L") == "YCA.L"
     assert massive.to_stock_ticker("BRK-B") == "BRK.B"
+    assert massive.to_stock_ticker("BRK.B") == "BRK.B"
     assert massive.to_stock_ticker("BF-B") == "BF.B"
     assert massive.to_stock_ticker("NVDA") == "NVDA"
     for non_stock in (
@@ -790,8 +795,9 @@ def test_massive_r1_regressions_skhy_zero_overlap_multi_split_fx_probe_and_lb_or
     )
     by_spx = {r.symbol: r for r in spx_res}
     assert by_spx["NVDA"].status == "updated"
-    assert by_spx["SKHY"].status == "updated"
-    assert store.get_bars(conn, "SKHY")[-1].close == pytest.approx(138.0)
+    # SKHY (Korean SK Hynix) is non-US and must route to non-blocking Yahoo tail (never Massive US).
+    assert by_spx["SKHY"].status == "failed"
+    assert by_spx["SKHY"].non_blocking is True
     assert by_spx["YCA.L"].status == "failed"
     assert by_spx["YCA.L"].non_blocking is True
     assert refresh.has_blocking_failure(spx_res) is False
