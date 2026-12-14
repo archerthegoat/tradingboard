@@ -18,6 +18,7 @@ Partitions requested symbols into clean buckets with zero FMP dependency and zer
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import time
 from collections.abc import Callable
@@ -29,6 +30,8 @@ import httpx
 from app.data import cboe, cnbc, fred, freshness, longbridge, massive, store, yahoo
 from app.domain import macro as macro_domain
 from app.domain.bars import NEW_YORK, Bar, is_session_complete
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from app.actions.refresh import SymbolResult
@@ -131,6 +134,68 @@ def _cumulative_split_adjust(
     return adjusted
 
 
+def _resync_dividends_after_clear(
+    conn: sqlite3.Connection,
+    symbol: str,
+    now: datetime,
+    *,
+    had_div_cov: bool,
+    yahoo_http: httpx.Client | None,
+    yahoo_limiter: yahoo.YahooRateLimiter | None,
+    massive_http: httpx.Client | None,
+    stock_limiter: massive.MassiveRateLimiter | None,
+    sleeper: Callable[[float], None],
+) -> None:
+    """Immediately trigger a non-blocking dividend re-sync after clearing stale dividends.
+
+    Never raises or rolls back the committed bar heal; logs a warning on network/parse error so
+    `total_return` ETFs recover immediately without waiting for the weekly Saturday timer.
+    """
+    from app.actions.refresh import _safe_error, dividend_eligible_symbols, refresh_dividends
+
+    eligible = set(dividend_eligible_symbols(conn))
+    if not had_div_cov and symbol not in eligible:
+        return
+    else:
+        pass
+    if yahoo_http is None and massive_http is None:
+        return
+    else:
+        pass
+    try:
+        div_res = refresh_dividends(
+            conn,
+            yahoo_http,
+            [symbol],
+            now,
+            force=True,
+            limiter=yahoo_limiter,
+            massive_http=massive_http,
+            massive_stock_limiter=stock_limiter,
+            massive_sleeper=sleeper,
+        )
+    except (
+        massive.MassiveAuthError,
+        massive.MassiveNotAuthorizedError,
+        massive.MassiveRateLimitError,
+        yahoo.YahooRateLimitError,
+        httpx.HTTPError,
+        ValueError,
+        sqlite3.Error,
+    ) as exc:
+        logger.warning("Post-split dividend re-sync failed for %s: %s", symbol, _safe_error(exc))
+        return
+    for item in div_res:
+        if item.status == "failed":
+            logger.warning(
+                "Post-split dividend re-sync warning for %s: %s",
+                symbol,
+                item.message or "unknown error",
+            )
+        else:
+            pass
+
+
 def _apply_massive_stock_bars(
     conn: sqlite3.Connection,
     massive_http: httpx.Client,
@@ -143,6 +208,9 @@ def _apply_massive_stock_bars(
     *,
     stock_limiter: massive.MassiveRateLimiter | None,
     sleeper: Callable[[float], None],
+    yahoo_http: httpx.Client | None = None,
+    yahoo_limiter: yahoo.YahooRateLimiter | None = None,
+    resync_dividends: bool = True,
 ) -> SymbolResult:
     from app.actions.refresh import (
         QUARANTINE_MESSAGE,
@@ -154,11 +222,26 @@ def _apply_massive_stock_bars(
     )
 
     if not stored:
+        had_div_cov = store.get_dividend_coverage(conn, symbol) is not None
         store.replace_bars(conn, symbol, bars, "massive", fetched_at)
         store.clear_dividends(conn, symbol)
         _record_freshness_state(conn, symbol, "massive", bars[-1].date, "ok", None, now)
         store.bump_generation(conn)
         conn.commit()
+        if resync_dividends:
+            _resync_dividends_after_clear(
+                conn,
+                symbol,
+                now,
+                had_div_cov=had_div_cov,
+                yahoo_http=yahoo_http,
+                yahoo_limiter=yahoo_limiter,
+                massive_http=massive_http,
+                stock_limiter=stock_limiter,
+                sleeper=sleeper,
+            )
+        else:
+            pass
         return SymbolResult(symbol, "updated", len(bars))
     else:
         pass
@@ -186,6 +269,7 @@ def _apply_massive_stock_bars(
             return SymbolResult(symbol, "failed", 0, err_msg)
         pending_splits = [s for s in gap_splits if s.date > stored_max]
         if pending_splits:
+            had_div_cov = store.get_dividend_coverage(conn, symbol) is not None
             adjusted_old = _cumulative_split_adjust(stored, pending_splits, bars[0].date)
             merged_gap = [*adjusted_old, *bars]
             store.replace_bars(conn, symbol, merged_gap, "massive", fetched_at)
@@ -193,6 +277,20 @@ def _apply_massive_stock_bars(
             _record_freshness_state(conn, symbol, "massive", bars[-1].date, "ok", None, now)
             store.bump_generation(conn)
             conn.commit()
+            if resync_dividends:
+                _resync_dividends_after_clear(
+                    conn,
+                    symbol,
+                    now,
+                    had_div_cov=had_div_cov,
+                    yahoo_http=yahoo_http,
+                    yahoo_limiter=yahoo_limiter,
+                    massive_http=massive_http,
+                    stock_limiter=stock_limiter,
+                    sleeper=sleeper,
+                )
+            else:
+                pass
             return SymbolResult(symbol, "revised", len(bars), "跨窗拆股校准")
         else:
             store.upsert_bars(conn, symbol, bars, "massive", fetched_at)
@@ -301,6 +399,7 @@ def _apply_massive_stock_bars(
 
     older_adjusted = _cumulative_split_adjust(stored, applicable_splits, window_bars[0].date)
     merged = [*older_adjusted, *window_bars]
+    had_div_cov = store.get_dividend_coverage(conn, symbol) is not None
     store.replace_bars(conn, symbol, merged, "massive", fetched_at)
     # Invalidate any pre-split cached dividends/coverage atomically so stale pre-split
     # dividend amounts can never be mixed with newly split-adjusted Massive bars.
@@ -308,6 +407,20 @@ def _apply_massive_stock_bars(
     _record_freshness_state(conn, symbol, "massive", window_bars[-1].date, "ok", None, now)
     store.bump_generation(conn)
     conn.commit()
+    if resync_dividends:
+        _resync_dividends_after_clear(
+            conn,
+            symbol,
+            now,
+            had_div_cov=had_div_cov,
+            yahoo_http=yahoo_http,
+            yahoo_limiter=yahoo_limiter,
+            massive_http=massive_http,
+            stock_limiter=stock_limiter,
+            sleeper=sleeper,
+        )
+    else:
+        pass
     new_bars = sum(1 for b in window_bars if b.date not in stored)
     return SymbolResult(symbol, "revised", new_bars, f"拆股自愈（ratio={split_ev.ratio:g}）")
 
@@ -1020,6 +1133,8 @@ def refresh_symbols_massive(
                 fetched_at,
                 stock_limiter=stock_limiter,
                 sleeper=sleeper,
+                yahoo_http=yahoo_http,
+                yahoo_limiter=yahoo_limiter,
             )
             is_allowed_lb = lb_allowed_symbols is None or sym in lb_allowed_symbols
             if (
@@ -1123,6 +1238,8 @@ def refresh_symbols_massive(
                     fetched_at,
                     stock_limiter=stock_limiter,
                     sleeper=sleeper,
+                    yahoo_http=yahoo_http,
+                    yahoo_limiter=yahoo_limiter,
                 )
                 if (
                     grouped_err is not None
@@ -1188,6 +1305,8 @@ def refresh_symbols_massive(
             fetched_at,
             stock_limiter=stock_limiter,
             sleeper=sleeper,
+            yahoo_http=yahoo_http,
+            yahoo_limiter=yahoo_limiter,
         )
 
     # 2. Core US Cash Indices via Longbridge `--adjust none` (prioritized ahead of equity top-ups

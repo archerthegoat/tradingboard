@@ -12,6 +12,17 @@ REPO_ROOT="${TB_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 DEPLOY_BRANCH="${TB_DEPLOY_BRANCH:-main}"
 SERVER_SERVICE="${TB_SERVER_SERVICE:-tradingboard-server.service}"
 REFRESH_SERVICE="${TB_REFRESH_SERVICE:-tradingboard-refresh.service}"
+REFRESH_CATCHUP_SERVICE="${TB_REFRESH_CATCHUP_SERVICE:-tradingboard-refresh-catchup.service}"
+REFRESH_WEEKLY_SERVICE="${TB_REFRESH_WEEKLY_SERVICE:-tradingboard-refresh-weekly.service}"
+REFRESH_SERVICES=(
+  "$REFRESH_SERVICE"
+  "$REFRESH_CATCHUP_SERVICE"
+  "$REFRESH_WEEKLY_SERVICE"
+)
+SYSTEMD_OUT="${TB_SYSTEMD_OUT:-$REPO_ROOT/data/systemd}"
+SYSTEMD_DIR="${TB_SYSTEMD_DIR:-/etc/systemd/system}"
+SYSTEMD_USER="${TB_SYSTEMD_USER:-$(id -un)}"
+SYNC_TIMERS="${TB_SYNC_TIMERS:-auto}"
 HEALTH_URL="${TB_HEALTH_URL:-http://127.0.0.1:4200/api/screens/market}"
 HEALTH_RETRIES="${TB_HEALTH_RETRIES:-20}"
 HEALTH_SLEEP="${TB_HEALTH_SLEEP:-1}"
@@ -63,38 +74,85 @@ export UV_FROZEN="${UV_FROZEN:-1}"
 export LONGBRIDGE_REGION="${LONGBRIDGE_REGION:-global}"
 
 is_refresh_active() {
-  local state=""
-  state="$("$SYSTEMCTL_BIN" is-active "$REFRESH_SERVICE" 2>/dev/null || true)"
-  case "$state" in
-    active|activating|reloading|deactivating) return 0 ;;
-    *) return 1 ;;
-  esac
+  local states=""
+  local line=""
+  states="$("$SYSTEMCTL_BIN" is-active "${REFRESH_SERVICES[@]}" 2>/dev/null || true)"
+  while IFS= read -r line; do
+    case "$line" in
+      active|activating|reloading|deactivating) return 0 ;;
+    esac
+  done <<< "$states"
+  return 1
 }
 
 wait_for_refresh_idle() {
   local elapsed=0
   while is_refresh_active; do
     if [ "$elapsed" -ge "$REFRESH_WAIT_SECONDS" ]; then
-      echo "DEPLOY FAIL: $REFRESH_SERVICE is still active after ${REFRESH_WAIT_SECONDS}s; aborting to avoid DB/refresh contention" >&2
+      echo "DEPLOY FAIL: ${REFRESH_SERVICES[*]} is still active after ${REFRESH_WAIT_SECONDS}s; aborting to avoid DB/refresh contention" >&2
       exit 1
     fi
-    echo "[deploy] waiting for $REFRESH_SERVICE to finish (${elapsed}s/${REFRESH_WAIT_SECONDS}s)..."
+    echo "[deploy] waiting for ${REFRESH_SERVICES[*]} to finish (${elapsed}s/${REFRESH_WAIT_SECONDS}s)..."
     sleep "$REFRESH_POLL_SECONDS"
     elapsed=$((elapsed + REFRESH_POLL_SECONDS))
   done
 }
 
-restart_server() {
+run_privileged() {
   if [ "$USE_SUDO" = "0" ] || [ "$(id -u)" -eq 0 ]; then
-    "$SYSTEMCTL_BIN" restart "$SERVER_SERVICE"
+    "$@"
   elif [ "$USE_SUDO" = "1" ] || [ ! -t 0 ]; then
-    if ! sudo -n "$SYSTEMCTL_BIN" restart "$SERVER_SERVICE"; then
-      echo "DEPLOY FAIL: passwordless sudo is not configured for '$SYSTEMCTL_BIN restart $SERVER_SERVICE' (see docs/deployment.md)" >&2
+    if ! sudo -n "$@"; then
+      echo "DEPLOY FAIL: passwordless sudo is not configured for '$*' (see docs/deployment.md)" >&2
       exit 1
     fi
   else
-    sudo "$SYSTEMCTL_BIN" restart "$SERVER_SERVICE"
+    sudo "$@"
   fi
+}
+
+render_and_install_refresh_timers() {
+  if [ "$SYNC_TIMERS" = "0" ]; then
+    return 0
+  fi
+  local tmpl_dir="$REPO_ROOT/ops/systemd"
+  if [ ! -f "$tmpl_dir/tradingboard-refresh-catchup.service.tmpl" ] \
+    || [ ! -f "$tmpl_dir/tradingboard-refresh-weekly.service.tmpl" ]; then
+    return 0
+  fi
+  local systemd_path="${TB_SYSTEMD_PATH:-$PATH}"
+  mkdir -p "$SYSTEMD_OUT"
+  local unit=""
+  for unit in tradingboard-refresh-catchup tradingboard-refresh-weekly; do
+    sed -e "s#__REPO__#$REPO_ROOT#g" \
+        -e "s#__USER__#$SYSTEMD_USER#g" \
+        -e "s#__PATH__#$systemd_path#g" \
+        "$tmpl_dir/${unit}.service.tmpl" > "$SYSTEMD_OUT/${unit}.service"
+    cp "$tmpl_dir/${unit}.timer" "$SYSTEMD_OUT/${unit}.timer"
+  done
+
+  if [ ! -d "$SYSTEMD_DIR" ]; then
+    return 0
+  fi
+  if [ "$SYNC_TIMERS" != "1" ] && [ "$USE_SUDO" != "0" ] && [ "$(id -u)" -ne 0 ]; then
+    if ! sudo -n true 2>/dev/null; then
+      echo "[deploy] skipping catchup/weekly timer install (no non-interactive sudo)"
+      return 0
+    fi
+  fi
+  echo "[deploy] installing catchup & weekly refresh systemd units into $SYSTEMD_DIR..."
+  for unit in tradingboard-refresh-catchup tradingboard-refresh-weekly; do
+    run_privileged install -m 0644 "$SYSTEMD_OUT/${unit}.service" "$SYSTEMD_DIR/${unit}.service"
+    run_privileged install -m 0644 "$SYSTEMD_OUT/${unit}.timer" "$SYSTEMD_DIR/${unit}.timer"
+  done
+  run_privileged "$SYSTEMCTL_BIN" daemon-reload
+  run_privileged "$SYSTEMCTL_BIN" enable --now \
+    tradingboard-refresh-catchup.timer \
+    tradingboard-refresh-weekly.timer
+}
+
+restart_server() {
+  run_privileged "$SYSTEMCTL_BIN" restart "$SERVER_SERVICE"
 }
 
 cd "$REPO_ROOT"
@@ -128,7 +186,10 @@ echo "[deploy] installing dependencies (UV_PYTHON_PREFERENCE=$UV_PYTHON_PREFEREN
 echo "[deploy] building frontend production bundle..."
 (cd "$REPO_ROOT/frontend" && "$NPM_BIN" run build)
 
-# Re-check refresh service in case the timer fired during dependency sync / build.
+# Ensure catchup & weekly refresh systemd units/timers are rendered and installed alongside daily.
+render_and_install_refresh_timers
+
+# Re-check refresh services in case a timer fired during dependency sync / build.
 wait_for_refresh_idle
 
 # --- Guardrail 3: restart live service and verify HTTP 200 on loopback ---
