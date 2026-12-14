@@ -10,7 +10,7 @@ from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -557,9 +557,29 @@ def _sync_yahoo_dividends_in_tx(
             pass
 
 
-def dividend_eligible_symbols() -> tuple[str, ...]:
-    """Return tracked public tradeable ETFs eligible for dividend fact sync."""
-    return tuple(dict.fromkeys(sym for sym, _, kind in TRACKED if kind == "etf"))
+def dividend_eligible_symbols(conn: sqlite3.Connection | None = None) -> tuple[str, ...]:
+    """Return tracked public ETFs unioned with DB `instruments.kind='etf'` (excluding baskets)."""
+    syms: list[str] = [
+        sym
+        for sym, _, kind in TRACKED
+        if kind == "etf" and sym not in BASKET_MEMBERS and sym not in _NON_SPLIT_BAR_SYMBOLS
+    ]
+    if conn is not None:
+        try:
+            rows = conn.execute(
+                "SELECT symbol FROM instruments WHERE kind = 'etf' ORDER BY symbol"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        for row in rows:
+            sym = str(row[0]).strip().upper()
+            if sym and sym not in BASKET_MEMBERS and sym not in _NON_SPLIT_BAR_SYMBOLS:
+                syms.append(sym)
+            else:
+                pass
+    else:
+        pass
+    return tuple(dict.fromkeys(syms))
 
 
 def _validate_dividend_sync_payload(
@@ -597,9 +617,129 @@ def _validate_dividend_sync_payload(
     return synced_from, synced_to, [(d.ex_date, d.cash_amount) for d in in_window]
 
 
+def _sync_dividends_from_massive(
+    conn: sqlite3.Connection,
+    massive_http: httpx.Client,
+    symbol: str,
+    res_key: str,
+    bar_min: str,
+    bar_max: str,
+    stored_by_date: dict[str, Bar],
+    fetched_at: str,
+    *,
+    need_full: bool,
+    fetch_start: str,
+    limiter: massive.MassiveRateLimiter | None,
+    sleeper: Callable[[float], None],
+) -> SymbolResult:
+    """Fallback split-adjusted cash dividend sync via Massive `/v3/reference/dividends`."""
+    try:
+        raw_divs = massive.fetch_dividends(
+            massive_http,
+            symbol,
+            ex_dividend_date_gte=fetch_start,
+            ex_dividend_date_lte=bar_max,
+            limiter=limiter,
+            sleeper=sleeper,
+        )
+    except (
+        massive.MassiveAuthError,
+        massive.MassiveNotAuthorizedError,
+        massive.MassiveRateLimitError,
+        httpx.HTTPError,
+        ValueError,
+    ) as exc:
+        return SymbolResult(
+            res_key,
+            "failed",
+            0,
+            f"Massive 分红回退失败：{_safe_error(exc)}",
+            non_blocking=True,
+        )
+
+    synced_from = bar_min if need_full else max(bar_min, fetch_start)
+    synced_to = bar_max
+    in_window = [d for d in raw_divs if synced_from <= d.ex_date <= synced_to]
+    orphan_dates = [d.ex_date for d in in_window if d.ex_date not in stored_by_date]
+    if orphan_dates:
+        return SymbolResult(
+            res_key,
+            "failed",
+            0,
+            f"Massive 分红存在缺少对应日线的除息日（{', '.join(orphan_dates[:3])}），拒绝写入覆盖",
+            non_blocking=True,
+        )
+    else:
+        pass
+    div_rows = [(d.ex_date, d.cash_amount) for d in in_window]
+
+    try:
+        if need_full:
+            n_written = store.replace_dividends(
+                conn, symbol, synced_from, synced_to, div_rows, "massive", fetched_at
+            )
+        else:
+            try:
+                n_written = store.replace_dividends_in_range(
+                    conn, symbol, synced_from, synced_to, div_rows, "massive", fetched_at
+                )
+            except ValueError:
+                full_divs = massive.fetch_dividends(
+                    massive_http,
+                    symbol,
+                    ex_dividend_date_gte=bar_min,
+                    ex_dividend_date_lte=bar_max,
+                    limiter=limiter,
+                    sleeper=sleeper,
+                )
+                full_in = [d for d in full_divs if bar_min <= d.ex_date <= bar_max]
+                full_orphans = [d.ex_date for d in full_in if d.ex_date not in stored_by_date]
+                if full_orphans:
+                    return SymbolResult(
+                        res_key,
+                        "failed",
+                        0,
+                        (
+                            "Massive 分红全量存在缺少对应日线的除息日"
+                            f"（{', '.join(full_orphans[:3])}）"
+                        ),
+                        non_blocking=True,
+                    )
+                else:
+                    pass
+                n_written = store.replace_dividends(
+                    conn,
+                    symbol,
+                    bar_min,
+                    bar_max,
+                    [(d.ex_date, d.cash_amount) for d in full_in],
+                    "massive",
+                    fetched_at,
+                )
+        store.bump_generation(conn)
+        conn.commit()
+    except (
+        massive.MassiveAuthError,
+        massive.MassiveNotAuthorizedError,
+        massive.MassiveRateLimitError,
+        httpx.HTTPError,
+        ValueError,
+        sqlite3.Error,
+    ) as exc:
+        conn.rollback()
+        return SymbolResult(
+            res_key,
+            "failed",
+            0,
+            f"Massive 分红入库失败：{_safe_error(exc)}",
+            non_blocking=True,
+        )
+    return SymbolResult(res_key, "updated", n_written, "Massive 回退同步")
+
+
 def refresh_dividends(
     conn: sqlite3.Connection,
-    yahoo_http: httpx.Client,
+    yahoo_http: httpx.Client | None,
     symbols: list[str] | tuple[str, ...] | None,
     now: datetime,
     *,
@@ -607,14 +747,17 @@ def refresh_dividends(
     limiter: yahoo.YahooRateLimiter | None = None,
     breaker: yahoo.YahooCircuitBreaker | None = None,
     backoff_seconds: tuple[float, ...] | None = None,
+    massive_http: httpx.Client | None = None,
+    massive_stock_limiter: massive.MassiveRateLimiter | None = None,
+    massive_sleeper: Callable[[float], None] = time.sleep,
 ) -> list[SymbolResult]:
-    """Sync split-adjusted cash dividend facts from Yahoo v8 `events=div,split`.
+    """Sync split-adjusted cash dividend facts from Yahoo v8 (with optional Massive fallback).
 
     Always emits `DIV_<SYM>` keys and `non_blocking=True` on failure so cloud `--source massive`
     SLA and `dataset_freshness` bars rows are never affected. Never writes `dividend_coverage`
     on 404/429/empty responses, quarantined symbols, price-scale mismatches, or orphan ex-dates.
     """
-    targets = list(dividend_eligible_symbols()) if symbols is None else list(symbols)
+    targets = list(dividend_eligible_symbols(conn)) if symbols is None else list(symbols)
     today = now.astimezone(NEW_YORK).date().isoformat()
     fetched_at = now.isoformat(timespec="seconds")
     active_breaker = yahoo.YahooCircuitBreaker() if breaker is None else breaker
@@ -666,6 +809,38 @@ def refresh_dividends(
         else:
             fetch_start = bar_min
 
+        if yahoo_http is None:
+            if massive_http is not None and massive.is_stock_symbol(symbol):
+                results.append(
+                    _sync_dividends_from_massive(
+                        conn,
+                        massive_http,
+                        symbol,
+                        res_key,
+                        bar_min,
+                        bar_max,
+                        stored_by_date,
+                        fetched_at,
+                        need_full=need_full,
+                        fetch_start=fetch_start,
+                        limiter=massive_stock_limiter,
+                        sleeper=massive_sleeper,
+                    )
+                )
+            else:
+                results.append(
+                    SymbolResult(
+                        res_key,
+                        "failed",
+                        0,
+                        "未提供 Yahoo/Massive 分红客户端，保留既有覆盖状态",
+                        non_blocking=True,
+                    )
+                )
+            continue
+        else:
+            pass
+
         try:
             raw_divs, raw_bars, valid_result = yahoo.fetch_dividends(
                 yahoo_http,
@@ -677,28 +852,64 @@ def refresh_dividends(
                 backoff_seconds=backoff_seconds,
             )
         except (yahoo.YahooRateLimitError, httpx.HTTPError, ValueError) as exc:
-            results.append(
-                SymbolResult(
-                    res_key,
-                    "failed",
-                    0,
-                    f"Yahoo 分红拉取失败：{_safe_error(exc)}",
-                    non_blocking=True,
+            if massive_http is not None and massive.is_stock_symbol(symbol):
+                results.append(
+                    _sync_dividends_from_massive(
+                        conn,
+                        massive_http,
+                        symbol,
+                        res_key,
+                        bar_min,
+                        bar_max,
+                        stored_by_date,
+                        fetched_at,
+                        need_full=need_full,
+                        fetch_start=fetch_start,
+                        limiter=massive_stock_limiter,
+                        sleeper=massive_sleeper,
+                    )
                 )
-            )
+            else:
+                results.append(
+                    SymbolResult(
+                        res_key,
+                        "failed",
+                        0,
+                        f"Yahoo 分红拉取失败：{_safe_error(exc)}",
+                        non_blocking=True,
+                    )
+                )
             continue
 
         completed = _complete(raw_bars, now)
         if not valid_result or not completed:
-            results.append(
-                SymbolResult(
-                    res_key,
-                    "failed",
-                    0,
-                    "Yahoo 分红响应为空或 404，保留既有覆盖状态",
-                    non_blocking=True,
+            if massive_http is not None and massive.is_stock_symbol(symbol):
+                results.append(
+                    _sync_dividends_from_massive(
+                        conn,
+                        massive_http,
+                        symbol,
+                        res_key,
+                        bar_min,
+                        bar_max,
+                        stored_by_date,
+                        fetched_at,
+                        need_full=need_full,
+                        fetch_start=fetch_start,
+                        limiter=massive_stock_limiter,
+                        sleeper=massive_sleeper,
+                    )
                 )
-            )
+            else:
+                results.append(
+                    SymbolResult(
+                        res_key,
+                        "failed",
+                        0,
+                        "Yahoo 分红响应为空或 404，保留既有覆盖状态",
+                        non_blocking=True,
+                    )
+                )
             continue
         else:
             pass
@@ -788,6 +999,7 @@ def _yahoo_refresh_one(
     limiter: yahoo.YahooRateLimiter | None = None,
     breaker: yahoo.YahooCircuitBreaker | None = None,
     force_rebackfill: bool = False,
+    force_full_replace: bool = False,
     lb_budget_cap: int = store.LB_BUDGET_CAP,
     allow_longbridge_fallback: bool = True,
     backoff_seconds: tuple[float, ...] | None = None,
@@ -808,6 +1020,7 @@ def _yahoo_refresh_one(
         not stored
         or is_commodity_cutover
         or is_explicit_cutover
+        or force_full_replace
         or (min(stored) > SHORT_HISTORY_AFTER and store.full_history_at(conn, symbol) is None)
     )
     full_start = (
@@ -1896,6 +2109,29 @@ def _refresh_cnbc_us2y_series(
         return SymbolResult(key, "updated", len(points))
 
 
+def _log_fred_rate_crosscheck(
+    conn: sqlite3.Connection,
+    fred_http: httpx.Client,
+) -> list[dict[str, object]]:
+    """Run non-fatal FRED DGS vs stored rate basis cross-check and emit warning logs."""
+    try:
+        alerts = freshness.cross_check_fred_rates(conn, fred_http)
+    except (httpx.HTTPError, ValueError, sqlite3.Error) as exc:
+        logger.warning("FRED rate cross-check skipped due to error: %s", _safe_error(exc))
+        return []
+    for alert in alerts:
+        logger.warning(
+            "FRED rate basis divergence: %s vs %s on %s (stored=%.4f fred=%.4f diff=%.2fbp)",
+            alert.get("symbol"),
+            alert.get("fred_series"),
+            alert.get("date"),
+            float(alert.get("yahoo_yield", 0.0)),
+            float(alert.get("fred_yield", 0.0)),
+            float(alert.get("divergence_bp", 0.0)),
+        )
+    return alerts
+
+
 def refresh_series(
     conn: sqlite3.Connection,
     http: httpx.Client,
@@ -2621,7 +2857,17 @@ def refresh_fundamentals_edgar(
     `earningsTrend` (`TB_ENABLE_YAHOO_ESTIMATES=1`, default OFF) writes strictly to
     `estimate_snapshots(source='yahoo')` and never touches `financial_facts`.
     """
-    ordered = list(dict.fromkeys(s.strip().upper() for s in symbols if s.strip()))
+    ordered = list(
+        dict.fromkeys(
+            (
+                s.strip().upper()
+                if store.instrument_exists(conn, s.strip().upper())
+                else massive.canonical_stock_symbol(s)
+            )
+            for s in symbols
+            if s.strip()
+        )
+    )
     if not ordered:
         return []
     else:
@@ -2657,7 +2903,7 @@ def refresh_fundamentals_edgar(
             mapped = ticker_map.get(sym)
             if mapped is not None:
                 cik, _ = mapped
-            elif existing is not None:
+            elif existing is not None and str(existing["cik"]) != edgar.NON_SEC_CIK:
                 cik = str(existing["cik"])
             elif skip_missing_cik and sym not in strict_set:
                 results.append(
@@ -2670,9 +2916,27 @@ def refresh_fundamentals_edgar(
                 )
                 continue
             else:
+                store.upsert_edgar_submission(
+                    conn,
+                    symbol=sym,
+                    cik=edgar.NON_SEC_CIK,
+                    entity_name=None,
+                    sic=None,
+                    sic_description=None,
+                    latest_form=edgar.NOT_APPLICABLE_FORM,
+                    latest_accn=None,
+                    latest_filed=None,
+                    is_ifrs_20f=False,
+                    checked_at=fetched_at,
+                )
+                store.bump_generation(conn)
+                conn.commit()
                 results.append(
                     SymbolResult(
-                        f"FUND_{sym}", "failed", 0, "SEC company_tickers 中未找到该代码 CIK"
+                        f"FUND_{sym}",
+                        "unchanged",
+                        0,
+                        "非 SEC 申报标的（not_applicable，未在 company_tickers 中找到 CIK）",
                     )
                 )
                 continue
@@ -2710,8 +2974,14 @@ def refresh_fundamentals_edgar(
                 )
                 store.bump_generation(conn)
                 conn.commit()
+                form_tag = sub.latest_form or "20-F"
                 results.append(
-                    SymbolResult(f"FUND_{sym}", "unchanged", 0, "SEC 20-F（IFRS）暂不支持自动解析")
+                    SymbolResult(
+                        f"FUND_{sym}",
+                        "unchanged",
+                        0,
+                        f"SEC {form_tag}（IFRS/MJDS）暂不支持自动解析",
+                    )
                 )
                 continue
             else:
@@ -2916,6 +3186,8 @@ def refresh_weekly(
     enable_yahoo_estimates: bool | None = None,
     shiller_http: httpx.Client | None = None,
     dividend_symbols: list[str] | tuple[str, ...] | None = None,
+    massive_http: httpx.Client | None = None,
+    massive_stock_limiter: massive.MassiveRateLimiter | None = None,
 ) -> list[SymbolResult]:
     """Saturday weekly job: CFTC COT + Shiller CAPE + dividends + ETF holdings + SEC EDGAR."""
     results: list[SymbolResult] = []
@@ -2928,7 +3200,7 @@ def refresh_weekly(
     else:
         pass
     div_results: list[SymbolResult] = []
-    if yahoo_http is not None:
+    if yahoo_http is not None or massive_http is not None:
         div_results = refresh_dividends(
             conn,
             yahoo_http,
@@ -2936,6 +3208,8 @@ def refresh_weekly(
             now,
             force=force,
             limiter=yahoo_limiter,
+            massive_http=massive_http,
+            massive_stock_limiter=massive_stock_limiter,
         )
     else:
         pass
@@ -3004,6 +3278,8 @@ def refresh_catchup(
     yahoo_breaker: yahoo.YahooCircuitBreaker | None = None,
     lb_budget_cap: int = store.LB_BUDGET_CAP,
     shiller_http: httpx.Client | None = None,
+    edgar_http: httpx.Client | None = None,
+    edgar_limiter: edgar.EdgarRateLimiter | None = None,
 ) -> list[SymbolResult]:
     """Idempotently refresh ONLY lagging or out-of-SLA datasets (typically 0-20 requests)."""
     from app.data.baskets import materialize_baskets
@@ -3015,13 +3291,14 @@ def refresh_catchup(
     )
     active_cnbc = cnbc_http if effective_catchup_source == "massive" else None
     lagging_bars: list[str] = []
+    lagging_fundamentals: list[str] = []
     need_fred = False
     need_shiller = False
     need_cboe = False
     need_cftc = False
 
     for item in snap.all_items:
-        if item.state == "quarantined" and not force:
+        if item.state == "not_applicable" or (item.state == "quarantined" and not force):
             continue
         else:
             pass
@@ -3048,10 +3325,12 @@ def refresh_catchup(
             and expected is not None
             and (item.as_of is None or item.as_of < expected_obs_date(expected, shiller.AVAIL_RULE))
         )
+        is_unsynced_fund = item.group == "fundamentals" and bool(item.last_error)
         needs_fix = (
             item.state in {"stale", "missing", "quarantined"}
             or (behind_expected and (is_daily_bar or is_daily_fred or is_daily_iv))
             or is_shiller_behind
+            or is_unsynced_fund
         )
         if not needs_fix:
             continue
@@ -3070,11 +3349,17 @@ def refresh_catchup(
             need_cboe = True
         elif item.group == "positioning" and item.key.startswith("COT_"):
             need_cftc = True
+        elif item.group == "fundamentals" and item.key.startswith("FUND_"):
+            fund_sym = item.key.removeprefix("FUND_")
+            if fund_sym and fund_sym not in lagging_fundamentals:
+                lagging_fundamentals.append(fund_sym)
+            else:
+                pass
         else:
             pass
 
     results: list[SymbolResult] = []
-    if lagging_bars:
+    if lagging_bars and (yahoo_http is not None or massive_http is not None):
         results += refresh_symbols(
             conn,
             None,
@@ -3112,6 +3397,20 @@ def refresh_catchup(
         results += refresh_cftc(conn, cftc_http, now)
     else:
         pass
+    if lagging_fundamentals and edgar_http is not None:
+        results += refresh_fundamentals_edgar(
+            conn,
+            edgar_http,
+            lagging_fundamentals,
+            now,
+            force=force,
+            edgar_limiter=edgar_limiter,
+            yahoo_http=yahoo_http,
+            yahoo_limiter=yahoo_limiter,
+            yahoo_breaker=yahoo_breaker,
+        )
+    else:
+        pass
 
     if results:
         materialize_baskets(conn, now.isoformat(timespec="seconds"))
@@ -3123,6 +3422,286 @@ def refresh_catchup(
     store.bump_generation(conn)
     conn.commit()
     return results
+
+
+def _heal_one_massive_quarantined(
+    conn: sqlite3.Connection,
+    massive_http: httpx.Client,
+    symbol: str,
+    now: datetime,
+    fetched_at: str,
+    *,
+    stock_limiter: massive.MassiveRateLimiter | None,
+    yahoo_http: httpx.Client | None,
+    yahoo_limiter: yahoo.YahooRateLimiter | None,
+    sleeper: Callable[[float], None],
+) -> SymbolResult:
+    """Re-fetch Massive authoritative lookback window and cleanly overwrite the splice seam."""
+    massive_latest = massive.latest_available_session(now)
+    window_start = massive.free_window_start(massive_latest)
+    try:
+        raw_bars = massive.fetch_ticker_daily(
+            massive_http,
+            symbol,
+            window_start,
+            massive_latest,
+            limiter=stock_limiter,
+            sleeper=sleeper,
+        )
+    except (
+        massive.MassiveAuthError,
+        massive.MassiveNotAuthorizedError,
+        massive.MassiveRateLimitError,
+        httpx.HTTPError,
+        ValueError,
+    ) as exc:
+        return SymbolResult(symbol, "failed", 0, f"Massive 解除隔离重拉失败：{_safe_error(exc)}")
+    window_bars = [b for b in raw_bars if is_session_complete(b.date, now)]
+    if not window_bars:
+        return SymbolResult(symbol, "failed", 0, "Massive 解除隔离重拉未返回有效收盘")
+    else:
+        pass
+
+    stored = {b.date: b for b in store.get_bars(conn, symbol)}
+    had_div_cov = store.get_dividend_coverage(conn, symbol) is not None
+    pre_window = {d: b for d, b in stored.items() if d < window_bars[0].date}
+    if pre_window:
+        pre_max = max(pre_window)
+        try:
+            gap_splits = massive.fetch_splits(
+                massive_http,
+                symbol,
+                execution_date_gte=pre_max,
+                limiter=stock_limiter,
+                sleeper=sleeper,
+            )
+        except (
+            massive.MassiveAuthError,
+            massive.MassiveNotAuthorizedError,
+            massive.MassiveRateLimitError,
+            httpx.HTTPError,
+            ValueError,
+        ) as exc:
+            return SymbolResult(
+                symbol,
+                "failed",
+                0,
+                f"Massive 解除隔离跨窗拆股校验失败，保留旧数据：{_safe_error(exc)}",
+            )
+        pending_splits = [s for s in gap_splits if s.date > pre_max]
+        if pending_splits:
+            adjusted_pre = massive_refresh._cumulative_split_adjust(
+                pre_window, pending_splits, window_bars[0].date
+            )
+        else:
+            adjusted_pre = [pre_window[d] for d in sorted(pre_window)]
+        merged = [*adjusted_pre, *window_bars]
+        store.replace_bars(conn, symbol, merged, "massive", fetched_at)
+    else:
+        store.replace_bars(conn, symbol, window_bars, "massive", fetched_at)
+
+    store.clear_dividends(conn, symbol)
+    _record_freshness_state(conn, symbol, "massive", window_bars[-1].date, "ok", None, now)
+    store.bump_generation(conn)
+    conn.commit()
+    massive_refresh._resync_dividends_after_clear(
+        conn,
+        symbol,
+        now,
+        had_div_cov=had_div_cov,
+        yahoo_http=yahoo_http,
+        yahoo_limiter=yahoo_limiter,
+        massive_http=massive_http,
+        stock_limiter=stock_limiter,
+        sleeper=sleeper,
+    )
+    new_bars = sum(1 for b in window_bars if b.date not in stored)
+    return SymbolResult(symbol, "revised", new_bars, "解除隔离并由 Massive 权威窗口重写校准")
+
+
+def unquarantine_symbols(
+    conn: sqlite3.Connection,
+    symbols: list[str] | tuple[str, ...] | None = None,
+    all_quarantined: bool = False,
+    heal: bool = False,
+    *,
+    now: datetime | None = None,
+    source: DailySource | None = None,
+    massive_http: httpx.Client | None = None,
+    yahoo_http: httpx.Client | None = None,
+    fred_http: httpx.Client | None = None,
+    cboe_http: httpx.Client | None = None,
+    cnbc_http: httpx.Client | None = None,
+    massive_stock_limiter: massive.MassiveRateLimiter | None = None,
+    massive_fx_limiter: massive.MassiveRateLimiter | None = None,
+    yahoo_limiter: yahoo.YahooRateLimiter | None = None,
+    yahoo_breaker: yahoo.YahooCircuitBreaker | None = None,
+    sleeper: Callable[[float], None] = time.sleep,
+) -> dict[str, object]:
+    """Clear sticky `quarantined` state in `dataset_freshness` and optionally reconcile bars.
+
+    When `heal=True`, re-fetches and cleanly overwrites the splice window from the authoritative
+    vendor (Massive for US stocks/ETFs when configured; Yahoo full replace otherwise) without
+    requiring manual SQL edits.
+    """
+    if not all_quarantined and not symbols:
+        raise ValueError("必须指定至少一个标的代码（symbols）或设置 all_quarantined=True")
+    else:
+        pass
+
+    ts_now = now if now is not None else datetime.now(UTC)
+    updated_at = ts_now.isoformat(timespec="seconds")
+    freshness_map = store.list_freshness(conn)
+
+    targets: list[str] = []
+    if all_quarantined:
+        targets = sorted(
+            key for key, row in freshness_map.items() if str(row.get("state")) == "quarantined"
+        )
+    else:
+        assert symbols is not None
+        seen_t: set[str] = set()
+        for raw in symbols:
+            upper = raw.strip().upper()
+            if not upper:
+                continue
+            else:
+                pass
+            if upper in freshness_map or store.instrument_exists(conn, upper):
+                resolved = upper
+            else:
+                resolved = massive.canonical_stock_symbol(upper)
+            if resolved not in seen_t:
+                seen_t.add(resolved)
+                targets.append(resolved)
+            else:
+                pass
+
+    cleared: list[str] = []
+    skipped: list[str] = []
+    for key in targets:
+        rec = freshness_map.get(key)
+        if rec is None or str(rec.get("state")) != "quarantined":
+            skipped.append(key)
+            continue
+        else:
+            pass
+        as_of = str(rec["as_of"]) if rec.get("as_of") else None
+        rec_group = str(rec["dataset_group"])
+        rec_src = (
+            str(rec["source"]) if rec.get("source") else freshness._default_source_for_key(key)
+        )
+        rec_sla = int(rec["sla_sessions"])
+        next_state = "stale" if as_of is not None else "missing"
+        store.upsert_freshness(
+            conn,
+            dataset_key=key,
+            dataset_group=rec_group,
+            source=rec_src,
+            as_of=as_of,
+            sla_sessions=rec_sla,
+            state=next_state,
+            last_error=None,
+            updated_at=updated_at,
+        )
+        cleared.append(key)
+
+    if cleared:
+        store.bump_generation(conn)
+        conn.commit()
+    else:
+        pass
+
+    eff_source: DailySource = (
+        source if source is not None else ("massive" if massive_http is not None else "yahoo")
+    )
+    heal_results: list[dict[str, object]] = []
+    if heal:
+        heal_targets = cleared if all_quarantined else targets
+        active_breaker = (
+            yahoo.YahooCircuitBreaker(max_consecutive=3) if yahoo_breaker is None else yahoo_breaker
+        )
+        for key in heal_targets:
+            if not store.instrument_exists(conn, key):
+                heal_results.append(
+                    {
+                        "symbol": key,
+                        "status": "failed",
+                        "new_bars": 0,
+                        "message": "未登记的标的，仅清除隔离状态，跳过行情重拉",
+                    }
+                )
+                continue
+            else:
+                pass
+
+            if (
+                eff_source == "massive"
+                and massive_http is not None
+                and massive.is_stock_symbol(key)
+            ):
+                res = _heal_one_massive_quarantined(
+                    conn,
+                    massive_http,
+                    key,
+                    ts_now,
+                    updated_at,
+                    stock_limiter=massive_stock_limiter,
+                    yahoo_http=yahoo_http,
+                    yahoo_limiter=yahoo_limiter,
+                    sleeper=sleeper,
+                )
+            elif yahoo_http is not None:
+                res, _ = _yahoo_refresh_one(
+                    conn,
+                    yahoo_http,
+                    key,
+                    ts_now,
+                    limiter=yahoo_limiter,
+                    breaker=active_breaker,
+                    force_rebackfill=True,
+                    force_full_replace=True,
+                    allow_longbridge_fallback=False,
+                )
+            elif eff_source == "massive" and massive_http is not None:
+                batch = refresh_symbols(
+                    conn,
+                    None,
+                    [key],
+                    ts_now,
+                    source="massive",
+                    yahoo_http=yahoo_http,
+                    massive_http=massive_http,
+                    fred_http=fred_http,
+                    cboe_http=cboe_http,
+                    cnbc_http=cnbc_http,
+                    massive_stock_limiter=massive_stock_limiter,
+                    massive_fx_limiter=massive_fx_limiter,
+                    force=True,
+                )
+                res = batch[0] if batch else SymbolResult(key, "failed", 0, "未返回修复结果")
+            else:
+                res = SymbolResult(
+                    key, "failed", 0, "未配置可用的权威数据源客户端（Massive/Yahoo）"
+                )
+            heal_results.append(
+                {
+                    "symbol": res.symbol,
+                    "status": res.status,
+                    "new_bars": res.new_bars,
+                    "message": res.message,
+                }
+            )
+    else:
+        pass
+
+    return {
+        "cleared": cleared,
+        "skipped": skipped,
+        "healed": heal_results,
+        "heal": heal,
+        "source": eff_source,
+    }
 
 
 router = APIRouter()
@@ -3334,7 +3913,17 @@ def refresh_single_symbols(
     falling back to Yahoo chart `meta.instrumentType` only when Massive is unconfigured. Rolls back
     0-bar watchlist rows strictly on definitive non-stock / 404 responses (never on transient 429).
     """
-    ordered = list(dict.fromkeys(s.strip().upper() for s in symbols if s.strip()))
+    ordered = list(
+        dict.fromkeys(
+            (
+                s.strip().upper()
+                if store.instrument_exists(conn, s.strip().upper())
+                else massive.canonical_stock_symbol(s)
+            )
+            for s in symbols
+            if s.strip()
+        )
+    )
     scope_set = set(scopes)
     want_bars = "bars" in scope_set
     want_edgar = "edgar" in scope_set
@@ -3740,6 +4329,7 @@ def refresh(
         lb_allowed_symbols=_lb_fallback_allowed(conn),
     )
     results += refresh_series(conn, fred_http, now, cnbc_http=active_cnbc)
+    _log_fred_rate_crosscheck(conn, fred_http)
     results += refresh_shiller(conn, shiller_http, now)
     results += refresh_cboe(conn, cboe_http, now)
     results += refresh_cftc(conn, cftc_http, now)
@@ -3871,6 +4461,7 @@ def refresh_catchup_endpoint(
     shiller_http: Shiller,
     now: Now,
     massive_http: MassiveOptional,
+    edgar_http: EdgarOptional,
     body: RefreshCatchupRequest | None = None,
 ) -> RefreshResponse:
     """Idempotently refresh only lagging or out-of-SLA datasets."""
@@ -3892,6 +4483,7 @@ def refresh_catchup_endpoint(
         massive_http=massive_http,
         cnbc_http=cnbc_http if eff_source == "massive" else None,
         shiller_http=shiller_http,
+        edgar_http=edgar_http,
     )
     memo.invalidate(conn, None)
     return _to_refresh_response(results)
@@ -3909,6 +4501,7 @@ def refresh_weekly_endpoint(
     shiller_http: Shiller,
     now: Now,
     edgar_http: EdgarOptional,
+    massive_http: MassiveOptional,
     body: RefreshWeeklyRequest | None = None,
 ) -> RefreshResponse:
     """Weekly sweep: CFTC COT, free issuer ETF holdings, SEC EDGAR, Shiller & dividends."""
@@ -3924,6 +4517,7 @@ def refresh_weekly_endpoint(
         edgar_symbols=req.edgar_symbols,
         shiller_http=shiller_http,
         dividend_symbols=req.dividend_symbols,
+        massive_http=massive_http,
     )
     memo.invalidate(conn, None)
     return _to_refresh_response(results)
@@ -3990,11 +4584,14 @@ def refresh_dividends_endpoint(
     conn: Conn,
     yahoo_http: Yahoo,
     now: Now,
+    massive_http: MassiveOptional,
     body: RefreshDividendsRequest | None = None,
 ) -> RefreshResponse:
     """Sync split-adjusted cash dividend facts & contiguous coverage via Yahoo v8."""
     req = body if body is not None else RefreshDividendsRequest()
-    results = refresh_dividends(conn, yahoo_http, req.symbols, now, force=req.force)
+    results = refresh_dividends(
+        conn, yahoo_http, req.symbols, now, force=req.force, massive_http=massive_http
+    )
     memo.invalidate(conn, None)
     return _to_refresh_response(results)
 

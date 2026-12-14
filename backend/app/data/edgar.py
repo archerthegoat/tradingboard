@@ -29,6 +29,8 @@ TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 DATA_BASE_URL = "https://data.sec.gov"
 DEFAULT_RATE_PER_SEC = 8.0
 ALLOWED_UNITS = frozenset({"USD", "shares", "USD/shares"})
+NON_SEC_CIK = "NON_SEC"
+NOT_APPLICABLE_FORM = "NOT_APPLICABLE"
 
 
 class SecConfigError(RuntimeError):
@@ -215,7 +217,7 @@ def parse_submissions(payload: object, *, fallback_cik: str | None = None) -> Su
 
     count = min(len(forms), len(accns), len(filed_dates))
     latest_us: tuple[str, str, str] | None = None
-    has_20f = False
+    latest_foreign: tuple[str, str, str] | None = None
     for idx in range(count):
         form = str(forms[idx]).strip().upper()
         accn = str(accns[idx]).strip()
@@ -231,7 +233,14 @@ def parse_submissions(payload: object, *, fallback_cik: str | None = None) -> Su
             else:
                 pass
         elif form in IFRS_20F_FORMS:
-            has_20f = True
+            cand = (filed, accn, form)
+            if latest_foreign is None or (cand[0], cand[1]) > (
+                latest_foreign[0],
+                latest_foreign[1],
+            ):
+                latest_foreign = cand
+            else:
+                pass
         else:
             pass
 
@@ -252,10 +261,10 @@ def parse_submissions(payload: object, *, fallback_cik: str | None = None) -> Su
             entity_name=entity_name,
             sic=sic,
             sic_description=sic_desc,
-            latest_form="20-F" if has_20f else None,
+            latest_form=latest_foreign[2] if latest_foreign is not None else None,
             latest_accn=None,
-            latest_filed=None,
-            is_ifrs_20f=has_20f,
+            latest_filed=latest_foreign[0] if latest_foreign is not None else None,
+            is_ifrs_20f=latest_foreign is not None,
         )
 
 

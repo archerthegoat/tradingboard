@@ -214,6 +214,38 @@ def add_data_ops_subcommands(data_actions: argparse._SubParsersAction, add_commo
     sub_fl.add_argument("--force", action="store_true", help="忽略当日已抓快照强制重抓")
     sub_fl.add_argument("--workers", type=int, default=2, help="并发数（默认 2）")
 
+    sub_uq = data_actions.add_parser(
+        "unquarantine",
+        help="解除数据集隔离状态，可选 --heal 从权威数据源重写校准",
+        description="解除数据集隔离状态，可选 --heal 从权威数据源重写校准",
+    )
+    add_common(sub_uq)
+    sub_uq.add_argument(
+        "--symbol",
+        dest="symbols",
+        action="append",
+        nargs="+",
+        default=None,
+        help="指定要解除隔离的标的代码（支持空格/逗号分隔或重复传入）",
+    )
+    sub_uq.add_argument(
+        "--all",
+        dest="all_quarantined",
+        action="store_true",
+        help="解除当前全部处于 quarantined 状态的标的",
+    )
+    sub_uq.add_argument(
+        "--heal",
+        action="store_true",
+        help="解除隔离后立即从权威源（Massive/Yahoo）拉取并重写校准历史窗口",
+    )
+    sub_uq.add_argument(
+        "--source",
+        choices=("massive", "yahoo", "auto", "longbridge", "fmp"),
+        default=None,
+        help="可选指定 --heal 数据源（默认配置 MASSIVE_API_KEY 用 massive，否则 yahoo）",
+    )
+
 
 def add_watchlist_subcommands(wl_actions: argparse._SubParsersAction, add_common) -> None:
     sub_list = wl_actions.add_parser("list", help="列出指数与观察池名单", description="列出观察池")
@@ -462,6 +494,7 @@ def command_needs_write(cmd_name: str, runtime: CliRuntime) -> bool:
         "data sync-fundamentals",
         "data sync-dividends",
         "data sync-flows",
+        "data unquarantine",
         "watchlist add",
         "watchlist star",
         "watchlist remove",
@@ -489,10 +522,44 @@ def command_needs_write(cmd_name: str, runtime: CliRuntime) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _flatten_symbol_args(raw_groups: list[list[str]] | None) -> list[str]:
+    if not raw_groups:
+        return []
+    else:
+        pass
+    out: list[str] = []
+    seen: set[str] = set()
+    for group in raw_groups:
+        for token in group:
+            for part in token.split(","):
+                cleaned = part.strip().upper()
+                if cleaned and cleaned not in seen:
+                    seen.add(cleaned)
+                    out.append(cleaned)
+                else:
+                    pass
+    return out
+
+
 def _build_data_request(kind: str, args: argparse.Namespace) -> Any:
     """Validate and construct the typed Pydantic request model for any `tb data <action>`."""
     if kind == "refresh":
         return None
+    elif kind == "unquarantine":
+        syms = _flatten_symbol_args(getattr(args, "symbols", None))
+        all_q = bool(getattr(args, "all_quarantined", False))
+        if all_q and syms:
+            raise validation_error("参数冲突：--symbol 与 --all 不能同时指定")
+        elif not all_q and not syms:
+            raise validation_error("参数缺失：必须指定 --symbol <SYM...> 或 --all")
+        else:
+            pass
+        return {
+            "symbols": syms or None,
+            "all_quarantined": all_q,
+            "heal": bool(getattr(args, "heal", False)),
+            "source": getattr(args, "source", None),
+        }
     elif kind == "sync-symbols":
         scopes = [s.strip().lower() for s in args.scopes.split(",") if s.strip()]
         return _parse_pydantic(
@@ -573,7 +640,10 @@ def run_data_ops(
             "executed": False,
         }
         if req_model is not None:
-            plan["request"] = req_model.model_dump()
+            if isinstance(req_model, dict):
+                plan["request"] = dict(req_model)
+            else:
+                plan["request"] = req_model.model_dump()
         else:
             pass
         gen = store.read_generation(conn) if conn is not None else None
@@ -616,6 +686,12 @@ def run_data_ops(
                 "POST",
                 "/api/data/refresh/dividends",
                 json_body=req_model.model_dump(exclude_none=True),
+            )
+        elif kind == "unquarantine":
+            raise validation_error(
+                "命令 `data unquarantine` 仅支持 `--db` 本地 SQLite 操作，"
+                "暂不支持 `--api` 远程传输",
+                code="api_transport_unsupported",
             )
         else:
             data = client.request_json(
@@ -672,12 +748,13 @@ def run_data_ops(
                 sh_http,
                 now,
                 m_http,
+                ed_http,
                 body=req_model,
             )
             data = res.model_dump()
         elif kind == "sync-weekly":
             res = refresh_act.refresh_weekly_endpoint(
-                conn, y_http, cf_http, sh_http, now, ed_http, body=req_model
+                conn, y_http, cf_http, sh_http, now, ed_http, m_http, body=req_model
             )
             data = res.model_dump()
         elif kind == "sync-fundamentals":
@@ -686,8 +763,22 @@ def run_data_ops(
             )
             data = res.model_dump()
         elif kind == "sync-dividends":
-            res = refresh_act.refresh_dividends_endpoint(conn, y_http, now, body=req_model)
+            res = refresh_act.refresh_dividends_endpoint(conn, y_http, now, m_http, body=req_model)
             data = res.model_dump()
+        elif kind == "unquarantine":
+            data = refresh_act.unquarantine_symbols(
+                conn,
+                symbols=req_model["symbols"],
+                all_quarantined=bool(req_model["all_quarantined"]),
+                heal=bool(req_model["heal"]),
+                now=now,
+                source=req_model["source"],
+                massive_http=m_http,
+                yahoo_http=y_http,
+                fred_http=fr_http,
+                cboe_http=cb_http,
+                cnbc_http=cn_http,
+            )
         else:
             res = refresh_act.refresh_flows_endpoint(conn, now, body=req_model)
             data = res.model_dump()

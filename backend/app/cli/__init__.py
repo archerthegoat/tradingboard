@@ -690,18 +690,35 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
                 conn_ops.close()
             else:
                 pass
-        payload = envelope(
-            cmd_label,
-            as_of,
-            data,
-            warnings,
-            now,
-            ok=True,
-            dry_run=runtime.dry_run,
-            idempotent_replay=replayed,
-            db_generation=db_gen,
-            actor=runtime.actor.to_dict(),
-        )
+        if cmd_label == "data unquarantine":
+            payload = {
+                "schema_version": "tb.data.unquarantine/1",
+                "envelope_version": contracts.ENVELOPE_VERSION_V1_1,
+                "stability": "experimental",
+                "command": cmd_label,
+                "as_of": as_of,
+                "generated_at": now.astimezone(UTC).isoformat(timespec="seconds"),
+                "data": data,
+                "warnings": warnings,
+                "ok": True,
+                "dry_run": runtime.dry_run,
+                "idempotent_replay": replayed,
+                "db_generation": db_gen,
+                "actor": runtime.actor.to_dict(),
+            }
+        else:
+            payload = envelope(
+                cmd_label,
+                as_of,
+                data,
+                warnings,
+                now,
+                ok=True,
+                dry_run=runtime.dry_run,
+                idempotent_replay=replayed,
+                db_generation=db_gen,
+                actor=runtime.actor.to_dict(),
+            )
         out = (
             ops_cmd.ops_markdown(payload)
             if fmt == "md"

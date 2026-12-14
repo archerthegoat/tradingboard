@@ -15,7 +15,7 @@ from typing import Literal
 
 import httpx
 
-from app.data import cboe, cftc, fred, holdings_free, shiller, store, yahoo
+from app.data import cboe, cftc, edgar, fred, holdings_free, shiller, store, yahoo
 from app.domain.bars import NEW_YORK, is_session_complete
 from app.domain.calendar import (
     expected_obs_date,
@@ -30,8 +30,31 @@ from app.universe import BASKET_MEMBERS, INDEX, TRACKED
 SPX_MEMBERS = Path(__file__).resolve().parent / "spx_members.json"
 
 GroupKey = Literal["bars", "macro", "iv", "positioning", "fundamentals"]
-ItemState = Literal["ok", "stale", "quarantined", "missing"]
+ItemState = Literal["ok", "stale", "quarantined", "missing", "not_applicable"]
 GroupState = Literal["ok", "late"]
+
+_NON_SEC_EXPLICIT_FUNDAMENTAL_SYMBOLS: frozenset[str] = frozenset({"YCA.L", "SKHY"})
+_FOREIGN_EXCHANGE_SUFFIXES: tuple[str, ...] = (
+    ".L",
+    ".TO",
+    ".KS",
+    ".HK",
+    ".T",
+    ".PA",
+    ".DE",
+    ".AS",
+    ".SW",
+    ".AX",
+)
+
+
+def _is_non_sec_foreign_ticker(symbol: str) -> bool:
+    upper = symbol.strip().upper()
+    if upper in _NON_SEC_EXPLICIT_FUNDAMENTAL_SYMBOLS:
+        return True
+    else:
+        return any(upper.endswith(suffix) for suffix in _FOREIGN_EXCHANGE_SUFFIXES)
+
 
 GROUP_LABELS: dict[GroupKey, str] = {
     "bars": "日线",
@@ -282,8 +305,14 @@ def evaluate_freshness(
     include_spx: bool = True,
 ) -> FreshnessSnapshot:
     """Evaluate freshness across all 5 canonical groups using actual DB contents and ledger."""
-    spy_bars = store.get_bars(conn, "SPY")
-    spy_sessions = [b.date for b in spy_bars if is_session_complete(b.date, now)]
+    # Read only the last 5 SPY bar dates via primary key seek (never deserializing 8,000+ bars).
+    recent_spy_dates = [
+        str(r[0])
+        for r in conn.execute(
+            "SELECT date FROM daily_bars WHERE symbol = 'SPY' ORDER BY date DESC LIMIT 5"
+        ).fetchall()
+    ]
+    spy_sessions = [d for d in reversed(recent_spy_dates) if is_session_complete(d, now)]
     expected = _expected_session(spy_sessions, now)
     recorded = store.list_freshness(conn)
 
@@ -297,18 +326,25 @@ def evaluate_freshness(
             pass
     if include_spx:
         active_spx = _active_spx_universe()
-        stored_stock_rows = conn.execute(
-            "SELECT DISTINCT symbol FROM daily_bars "
-            "WHERE source NOT IN ('basket', 'basket-v2:capped_cw')"
-        ).fetchall()
         seen_bars = set(bar_symbols)
-        for row in stored_stock_rows:
-            sym = str(row[0])
-            if sym in active_spx and sym not in yahoo.MACRO_BAR_SYMBOLS and sym not in seen_bars:
+        candidates = sorted(active_spx - seen_bars - yahoo.MACRO_BAR_SYMBOLS)
+        if candidates:
+            present_rows = conn.execute(
+                "WITH cand (symbol) AS (SELECT value FROM json_each(?1)) "
+                "SELECT c.symbol FROM cand AS c "
+                "WHERE EXISTS ("
+                "  SELECT 1 FROM daily_bars AS b "
+                "  WHERE b.symbol = c.symbol "
+                "    AND b.source NOT IN ('basket', 'basket-v2:capped_cw')"
+                ") ORDER BY c.symbol",
+                (json.dumps(candidates),),
+            ).fetchall()
+            for row in present_rows:
+                sym = str(row[0])
                 bar_symbols.append(sym)
                 seen_bars.add(sym)
-            else:
-                pass
+        else:
+            pass
     else:
         pass
 
@@ -484,10 +520,29 @@ def evaluate_freshness(
 
     for sym in watch_stocks:
         unsynced_edgar = False
+        fund_key = f"FUND_{sym}"
+        rec_fund = recorded.get(fund_key)
         if sym in edgar_subs:
             sub = edgar_subs[sym]
             checked_day = str(sub["checked_at"])[:10] if sub.get("checked_at") else None
-            if sub.get("is_ifrs_20f"):
+            if (
+                str(sub.get("cik") or "") == edgar.NON_SEC_CIK
+                or str(sub.get("latest_form") or "") == edgar.NOT_APPLICABLE_FORM
+            ):
+                items.append(
+                    FreshnessItem(
+                        key=fund_key,
+                        group="fundamentals",
+                        as_of=checked_day,
+                        lag_sessions=0 if checked_day is not None else None,
+                        sla_sessions=SLA_FUNDAMENTALS_LEGACY,
+                        state="not_applicable",
+                        source="edgar",
+                        last_error=None,
+                    )
+                )
+                continue
+            elif sub.get("is_ifrs_20f"):
                 f_as_of = checked_day
                 f_src = "edgar"
                 f_sla = SLA_FUNDAMENTALS_LEGACY
@@ -504,13 +559,33 @@ def evaluate_freshness(
             f_as_of = edgar_filed[sym]
             f_src = "edgar"
             f_sla = SLA_FUNDAMENTALS_LEGACY
-        else:
+        elif sym in fund_meta:
             f_as_of = fund_meta.get(sym)
+            f_src = "fmp"
+            f_sla = SLA_FUNDAMENTALS_LEGACY
+        elif (
+            rec_fund is not None and str(rec_fund.get("state") or "") == "not_applicable"
+        ) or _is_non_sec_foreign_ticker(sym):
+            items.append(
+                FreshnessItem(
+                    key=fund_key,
+                    group="fundamentals",
+                    as_of=str(rec_fund["as_of"]) if rec_fund and rec_fund.get("as_of") else None,
+                    lag_sessions=None,
+                    sla_sessions=SLA_FUNDAMENTALS_LEGACY,
+                    state="not_applicable",
+                    source="edgar",
+                    last_error=None,
+                )
+            )
+            continue
+        else:
+            f_as_of = None
             f_src = "fmp"
             f_sla = SLA_FUNDAMENTALS_LEGACY
         items.append(
             _classify_item(
-                key=f"FUND_{sym}",
+                key=fund_key,
                 group="fundamentals",
                 as_of=f_as_of,
                 source=f_src,
@@ -524,7 +599,7 @@ def evaluate_freshness(
 
     groups: list[FreshnessGroup] = []
     for gkey in ("bars", "macro", "iv", "positioning", "fundamentals"):
-        g_items = [it for it in items if it.group == gkey]
+        g_items = [it for it in items if it.group == gkey and it.state != "not_applicable"]
         total = len(g_items)
         fresh = sum(1 for it in g_items if it.state == "ok")
         state: GroupState = "ok" if fresh == total else "late"
@@ -538,7 +613,7 @@ def evaluate_freshness(
             )
         )
 
-    stale = [it for it in items if it.state != "ok"]
+    stale = [it for it in items if it.state not in {"ok", "not_applicable"}]
     return FreshnessSnapshot(
         expected_session=expected,
         groups=groups,
@@ -697,8 +772,9 @@ def cross_check_fred_rates(
 ) -> list[dict[str, object]]:
     """Compare stored Yahoo yields (`US3M/US10Y/US30Y`) against FRED `DGS*` on the same date."""
     alerts: list[dict[str, object]] = []
+    recent_map = store.recent_bars(conn, list(RATE_CROSSCHECK_FRED), limit=15)
     for sym, series_id in RATE_CROSSCHECK_FRED.items():
-        bars = store.get_bars(conn, sym)
+        bars = recent_map.get(sym, [])
         if not bars:
             continue
         else:
@@ -708,7 +784,7 @@ def cross_check_fred_rates(
             points = fred.fetch_series(fred_http, series_id, start)
         except (httpx.HTTPError, ValueError):
             continue
-        by_day = {b.date: b.close for b in bars[-15:]}
+        by_day = {b.date: b.close for b in bars}
         matched = [(d, by_day[d], v) for d, v in points if d in by_day]
         if not matched:
             continue

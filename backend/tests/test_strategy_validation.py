@@ -767,17 +767,61 @@ def test_apply_perturbed_param_covers_votes_filter_sizing_and_stops():
 # ---------------------------------------------------------------------------
 
 
-def test_explore_physical_oos_isolation_and_full_promote_check_flow():
-    bundle = _make_cyclic_regime_bundle(
+@pytest.fixture(scope="module")
+def cyclic_bundle_5400() -> eng.MarketDataBundle:
+    """Shared deterministic 5,400-day multi-regime bundle spanning 2008/2011/2018/2020/2022+OOS."""
+    return _make_cyclic_regime_bundle(
         symbols=("ETF_BROAD",),
         start_date=date(2006, 1, 2),
         n_days=5_400,
         seed=42,
         strong_trend_signal=True,
     )
-    spec = _trend_spec(symbols=("ETF_BROAD",), objective="risk_adjusted", window=20)
 
-    rep_explore = sv.validate_strategy(spec, bundle, mode="explore")
+
+@pytest.fixture(scope="module")
+def cyclic_spec_ra() -> sp.StrategySpec:
+    return _trend_spec(symbols=("ETF_BROAD",), objective="risk_adjusted", window=20)
+
+
+@pytest.fixture(scope="module")
+def cyclic_mut_bundle_5400(cyclic_bundle_5400: eng.MarketDataBundle) -> eng.MarketDataBundle:
+    """Identical Dev history with wildly mutated OOS bars (>= 2022-12-01) for isolation proofs."""
+    mut_bars = list(cyclic_bundle_5400.bars_by_symbol["ETF_BROAD"])
+    for idx, b in enumerate(mut_bars):
+        if b.date >= verify_core.FINAL_OOS_START:
+            mut_bars[idx] = Bar(b.date, b.open * 5.0, b.high * 6.0, b.low * 4.0, b.close * 5.5, 1.0)
+        else:
+            pass
+    return eng.MarketDataBundle(
+        bars_by_symbol={"ETF_BROAD": tuple(mut_bars)},
+        dividends_by_symbol=cyclic_bundle_5400.dividends_by_symbol,
+        coverage_by_symbol=cyclic_bundle_5400.coverage_by_symbol,
+        us3m_fixings=cyclic_bundle_5400.us3m_fixings,
+        symbol_data_tiers=cyclic_bundle_5400.symbol_data_tiers,
+    )
+
+
+@pytest.fixture(scope="module")
+def explore_report_5400(
+    cyclic_spec_ra: sp.StrategySpec,
+    cyclic_bundle_5400: eng.MarketDataBundle,
+) -> sv.StrategyValidationReport:
+    """Shared clean `explore` validation report so Dev assertions never recompute identically."""
+    return sv.validate_strategy(cyclic_spec_ra, cyclic_bundle_5400, mode="explore")
+
+
+def test_explore_physical_oos_isolation_and_fail_closed_guards(
+    cyclic_bundle_5400: eng.MarketDataBundle,
+    cyclic_spec_ra: sp.StrategySpec,
+    cyclic_mut_bundle_5400: eng.MarketDataBundle,
+    explore_report_5400: sv.StrategyValidationReport,
+):
+    bundle = cyclic_bundle_5400
+    spec = cyclic_spec_ra
+    mut_bundle = cyclic_mut_bundle_5400
+    rep_explore = explore_report_5400
+
     assert rep_explore.verdict == "pass_dev"
     assert rep_explore.dev_pass is True
     assert rep_explore.oos is None and rep_explore.oos_end is None
@@ -795,41 +839,10 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
     assert fp_full == fp_trunc == rep_explore.data_fingerprint
 
     # Wildly mutate ALL OOS bars (>= 2022-12-01) -> `explore` output must be 100% byte-identical!
-    mut_bars = list(bundle.bars_by_symbol["ETF_BROAD"])
-    for idx, b in enumerate(mut_bars):
-        if b.date >= verify_core.FINAL_OOS_START:
-            mut_bars[idx] = Bar(b.date, b.open * 5.0, b.high * 6.0, b.low * 4.0, b.close * 5.5, 1.0)
-    mut_bundle = eng.MarketDataBundle(
-        bars_by_symbol={"ETF_BROAD": tuple(mut_bars)},
-        dividends_by_symbol=bundle.dividends_by_symbol,
-        coverage_by_symbol=bundle.coverage_by_symbol,
-        us3m_fixings=bundle.us3m_fixings,
-        symbol_data_tiers=bundle.symbol_data_tiers,
-    )
     rep_explore_mut = sv.validate_strategy(spec, mut_bundle, mode="explore")
     assert verify_core.canonical_json(rep_explore.to_dict()) == verify_core.canonical_json(
         rep_explore_mut.to_dict()
     )
-
-    # Full `promote_check` on clean bundle -> `promotable` + `dev_significant_oos_consistent`!
-    rep_prom = sv.validate_strategy(
-        spec,
-        bundle,
-        mode="promote_check",
-        fdr_pass=True,
-        oos_peek_count=1,
-    )
-    assert rep_prom.data_fingerprint == rep_explore.data_fingerprint
-    assert rep_prom.perm_seed == rep_explore.perm_seed
-    assert rep_prom.stat_obs_stage_a == rep_explore.stat_obs_stage_a
-    assert rep_prom.p_family == rep_explore.p_family
-    assert rep_prom.verdict == "promotable"
-    assert rep_prom.oos_pass is True
-    assert rep_prom.evidence_grade == "dev_significant_oos_consistent"
-    assert rep_prom.oos is not None and rep_prom.oos.status == "pass"
-    # Verify canonical JSON serialization works with zero NaN/Inf/type errors.
-    rep_json = verify_core.canonical_json(rep_prom.to_dict())
-    assert '"verdict":"promotable"' in rep_json
 
     # Disabling nulls/plateau or overriding resample counts outside `descriptive` raises ValueError.
     with pytest.raises(ValueError, match="cannot be disabled outside descriptive mode"):
@@ -849,50 +862,6 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
     with pytest.raises(ValueError, match="requires oos_peek_count >= 1"):
         sv.validate_strategy(spec, bundle, mode="promote_check", fdr_pass=True, oos_peek_count=0)
 
-    # `survivorship_unverified=True` or `untradeable_index` block BEFORE unsealing OOS!
-    rep_surv = sv.validate_strategy(
-        spec,
-        mut_bundle,
-        mode="promote_check",
-        fdr_pass=True,
-        oos_peek_count=1,
-        survivorship_unverified=True,
-    )
-    rep_surv_clean = sv.validate_strategy(
-        spec,
-        bundle,
-        mode="promote_check",
-        fdr_pass=True,
-        oos_peek_count=1,
-        survivorship_unverified=True,
-    )
-    assert rep_surv.verdict != "promotable"
-    assert rep_surv.oos is None and rep_surv.oos_pass is None and rep_surv.fdr_pass is None
-    assert rep_surv.promotion_blocked_reason == "survivorship_unverified_cannot_promote"
-    assert verify_core.canonical_json(rep_surv.to_dict()) == verify_core.canonical_json(
-        rep_surv_clean.to_dict()
-    )
-
-    idx_bundle = eng.MarketDataBundle(
-        bars_by_symbol=bundle.bars_by_symbol,
-        dividends_by_symbol=bundle.dividends_by_symbol,
-        coverage_by_symbol=bundle.coverage_by_symbol,
-        us3m_fixings=bundle.us3m_fixings,
-        symbol_data_tiers={"ETF_BROAD": "untradeable_index"},
-    )
-    rep_idx = sv.validate_strategy(
-        spec,
-        idx_bundle,
-        mode="promote_check",
-        fdr_pass=True,
-        oos_peek_count=1,
-    )
-    assert rep_idx.verdict != "promotable"
-    assert rep_idx.oos is None and rep_idx.oos_pass is None and rep_idx.fdr_pass is None
-    assert rep_idx.promotion_blocked_reason == "data_tier_untradeable_index_cannot_promote"
-    # Hydrogen Nit 2 regression: `untradeable_index` does NOT set `synthetic_tr=True` on anatomy.
-    assert all(row.synthetic_tr is False for row in rep_idx.crisis_anatomy)
-
     # `synthetic_tr` raises ValueError on `promote_check` (forbidden for OOS/promotion).
     synth_bundle = eng.MarketDataBundle(
         bars_by_symbol=bundle.bars_by_symbol,
@@ -907,15 +876,88 @@ def test_explore_physical_oos_isolation_and_full_promote_check_flow():
         )
 
 
-def test_fresh_tail_oos_triggers_and_fail_closed_guards():
-    bundle = _make_cyclic_regime_bundle(
-        symbols=("ETF_BROAD",),
-        start_date=date(2006, 1, 2),
-        n_days=5_400,
-        seed=42,
-        strong_trend_signal=True,
+def test_full_promote_check_flow_matches_explore_and_passes_oos(
+    cyclic_bundle_5400: eng.MarketDataBundle,
+    cyclic_spec_ra: sp.StrategySpec,
+    explore_report_5400: sv.StrategyValidationReport,
+):
+    # Full `promote_check` on clean bundle -> `promotable` + `dev_significant_oos_consistent`!
+    rep_prom = sv.validate_strategy(
+        cyclic_spec_ra,
+        cyclic_bundle_5400,
+        mode="promote_check",
+        fdr_pass=True,
+        oos_peek_count=1,
     )
-    spec = _trend_spec(symbols=("ETF_BROAD",), objective="risk_adjusted", window=20)
+    assert rep_prom.data_fingerprint == explore_report_5400.data_fingerprint
+    assert rep_prom.perm_seed == explore_report_5400.perm_seed
+    assert rep_prom.stat_obs_stage_a == explore_report_5400.stat_obs_stage_a
+    assert rep_prom.p_family == explore_report_5400.p_family
+    assert rep_prom.verdict == "promotable"
+    assert rep_prom.oos_pass is True
+    assert rep_prom.evidence_grade == "dev_significant_oos_consistent"
+    assert rep_prom.oos is not None and rep_prom.oos.status == "pass"
+    # Verify canonical JSON serialization works with zero NaN/Inf/type errors.
+    rep_json = verify_core.canonical_json(rep_prom.to_dict())
+    assert '"verdict":"promotable"' in rep_json
+
+
+def test_promote_check_survivorship_unverified_blocks_before_oos(
+    cyclic_spec_ra: sp.StrategySpec,
+    cyclic_mut_bundle_5400: eng.MarketDataBundle,
+    explore_report_5400: sv.StrategyValidationReport,
+):
+    # `survivorship_unverified=True` blocks BEFORE unsealing OOS: wildly mutated OOS yields
+    # byte-identical Dev metrics & null OOS fields compared to clean `explore_report_5400`!
+    rep_surv = sv.validate_strategy(
+        cyclic_spec_ra,
+        cyclic_mut_bundle_5400,
+        mode="promote_check",
+        fdr_pass=True,
+        oos_peek_count=1,
+        survivorship_unverified=True,
+    )
+    assert rep_surv.verdict != "promotable"
+    assert rep_surv.oos is None and rep_surv.oos_pass is None and rep_surv.fdr_pass is None
+    assert rep_surv.promotion_blocked_reason == "survivorship_unverified_cannot_promote"
+    meta_keys = {"mode", "survivorship_unverified", "promotion_blocked_reason", "verdict"}
+    surv_dev = {k: v for k, v in rep_surv.to_dict().items() if k not in meta_keys}
+    clean_dev = {k: v for k, v in explore_report_5400.to_dict().items() if k not in meta_keys}
+    assert verify_core.canonical_json(surv_dev) == verify_core.canonical_json(clean_dev)
+
+
+def test_promote_check_untradeable_index_blocks_before_oos(
+    cyclic_bundle_5400: eng.MarketDataBundle,
+    cyclic_spec_ra: sp.StrategySpec,
+):
+    # `untradeable_index` blocks BEFORE unsealing OOS and keeps `synthetic_tr=False` on anatomy.
+    idx_bundle = eng.MarketDataBundle(
+        bars_by_symbol=cyclic_bundle_5400.bars_by_symbol,
+        dividends_by_symbol=cyclic_bundle_5400.dividends_by_symbol,
+        coverage_by_symbol=cyclic_bundle_5400.coverage_by_symbol,
+        us3m_fixings=cyclic_bundle_5400.us3m_fixings,
+        symbol_data_tiers={"ETF_BROAD": "untradeable_index"},
+    )
+    rep_idx = sv.validate_strategy(
+        cyclic_spec_ra,
+        idx_bundle,
+        mode="promote_check",
+        fdr_pass=True,
+        oos_peek_count=1,
+    )
+    assert rep_idx.verdict != "promotable"
+    assert rep_idx.oos is None and rep_idx.oos_pass is None and rep_idx.fdr_pass is None
+    assert rep_idx.promotion_blocked_reason == "data_tier_untradeable_index_cannot_promote"
+    # Hydrogen Nit 2 regression: `untradeable_index` does NOT set `synthetic_tr=True` on anatomy.
+    assert all(row.synthetic_tr is False for row in rep_idx.crisis_anatomy)
+
+
+def test_fresh_tail_oos_triggers_and_fail_closed_guards(
+    cyclic_bundle_5400: eng.MarketDataBundle,
+    cyclic_spec_ra: sp.StrategySpec,
+):
+    bundle = cyclic_bundle_5400
+    spec = cyclic_spec_ra
     bt = eng.run_strategy_backtest(spec, bundle)
     mats = sv._build_market_matrices(spec, bundle, bt)
     dev_w = {"ETF_BROAD": 0.5}
@@ -1196,6 +1238,7 @@ def test_drawdown_objective_cagr_giveup_constraint():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_perf_gate_n50_t10000_within_5_minute_budget():
     """Proves real `N=50, T=10,000` full `explore` + 5,000-shift kernel budget stays << 300s."""
     syms = tuple(f"ETF_{i:02d}" for i in range(50))
