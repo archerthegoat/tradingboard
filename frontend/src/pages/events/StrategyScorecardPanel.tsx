@@ -223,9 +223,18 @@ export function StrategyScorecardPanel({
                 </tr>
                 {report.reality_gap_dev && (
                   <tr className="font-medium">
-                    <td className="px-2 py-1 text-pos">策略本体 Stage B（同权重含摩擦）</td>
+                    <td className="px-2 py-1 text-foreground">策略本体 Stage B（同权重含摩擦）</td>
                     <td className="px-2 py-1 text-right font-mono">{fmtExposurePct(act?.e_bar ?? bench.e_bar)}</td>
-                    <td className="px-2 py-1 text-right font-mono text-pos">
+                    <td
+                      className={cn(
+                        'px-2 py-1 text-right font-mono',
+                        report.reality_gap_dev.compounded.cagr_b == null
+                          ? 'text-muted-foreground'
+                          : report.reality_gap_dev.compounded.cagr_b >= 0
+                            ? 'text-pos'
+                            : 'text-neg',
+                      )}
+                    >
                       {fmtFracAsPct(report.reality_gap_dev.compounded.cagr_b, 2, true)}
                     </td>
                     <td className="px-2 py-1 text-right font-mono">

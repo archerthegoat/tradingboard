@@ -14,7 +14,6 @@ import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import {
   fmtFixed,
-  fmtFracAsPct,
   fmtPctVal,
   fmtPpVal,
   type ParsedStrategyReport,
@@ -916,7 +915,16 @@ function MultiStrategyOverlayCard({
                       </span>
                     </span>
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono text-pos">
+                  <td
+                    className={cn(
+                      'px-2 py-1.5 text-right font-mono',
+                      item.cagr_b_pct == null
+                        ? 'text-muted-foreground'
+                        : item.cagr_b_pct >= 0
+                          ? 'text-pos'
+                          : 'text-neg',
+                    )}
+                  >
                     {fmtPctVal(item.cagr_b_pct, 2, true)}
                   </td>
                   <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">
@@ -944,7 +952,7 @@ function MultiStrategyOverlayCard({
                     {fmtPctVal(item.ulcer_b_pct, 2)}
                   </td>
                   <td className="px-2.5 py-1.5 text-right font-mono text-muted-foreground">
-                    {item.annualized_turnover != null ? `${fmtFracAsPct(item.annualized_turnover / 100, 2).replace('%', '×')}` : '—'}
+                    {isFiniteNum(item.annualized_turnover) ? `${item.annualized_turnover.toFixed(2)}×` : '—'}
                   </td>
                 </tr>
               ))}

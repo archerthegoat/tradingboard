@@ -521,7 +521,8 @@ export function StrategiesWorkbenchPanel({
                   strategyId={selectedStrategy.id}
                   strategyKey={selectedStrategy.key}
                   version={selectedStrategy.version}
-                  tearsheetSeries={tearsheet?.series ?? null}
+                  tearsheetSeries={tearsheet?.freq === 'daily' ? tearsheet.series : null}
+                  tearsheetFreq={tearsheet?.freq ?? tearsheetFreq}
                 />
                 <StrategySignalCard
                   key={`sig-${selectedStrategy.id}`}

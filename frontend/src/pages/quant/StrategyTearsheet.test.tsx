@@ -14,6 +14,7 @@ import type {
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { HotkeysProvider } from '@/lib/hotkeys'
 import { groupStrategiesByKey, parseStrategyReport } from '@/pages/events/strategyHelpers'
+import { StrategyScorecardPanel } from '@/pages/events/StrategyScorecardPanel'
 import { computeStrategyGateProgress, GateFunnelCard } from './GateFunnelCard'
 import { MonteCarloPanel } from './MonteCarloPanel'
 import { MonthlyReturnHeatmap } from './MonthlyReturnHeatmap'
@@ -429,7 +430,7 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
           version: 1,
           objective_enum: 'risk_adjusted',
           normalized_equity_b: [1.0, 1.11, 1.45],
-          underwater_dd_b: [0.0, -1.2, 0.0],
+          underwater_dd_b: [0.0, -0.012, 0.0],
           cagr_b_pct: 8.9,
           bench_b_cagr_pct: 6.3,
           active_cagr_pp: 2.6,
@@ -444,8 +445,8 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
           version: 1,
           objective_enum: 'drawdown',
           normalized_equity_b: [1.0, 1.07, 1.33],
-          underwater_dd_b: [0.0, -0.8, 0.0],
-          cagr_b_pct: 7.4,
+          underwater_dd_b: [0.0, -0.008, 0.0],
+          cagr_b_pct: -2.4,
           bench_b_cagr_pct: 6.1,
           active_cagr_pp: 1.3,
           hac_sharpe_b: 0.62,
@@ -516,6 +517,27 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     // Toggle correlation matrix to 主动收益相关性 -> reveals 0.41
     await user.click(within(overlay).getByRole('button', { name: '主动收益相关性' }))
     expect(overlay).toHaveTextContent('0.41')
+
+    // Material #3: positive Stage B CAGR uses text-pos, negative Stage B CAGR uses text-neg
+    const posCell = within(overlay).getByText('+8.90%')
+    expect(posCell).toHaveClass('text-pos')
+    expect(posCell).not.toHaveClass('text-neg')
+    const negCell = within(overlay).getByText('-2.40%')
+    expect(negCell).toHaveClass('text-neg')
+    expect(negCell).not.toHaveClass('text-pos')
+  })
+
+  test('StrategyScorecardPanel styles negative Stage B CAGR with text-neg instead of text-pos', () => {
+    const negStrat = makeSampleStrategy(9, 'neg_cagr_strat', '负收益对照组')
+    const rawRep = negStrat.latest_report as Record<string, unknown>
+    const rg = rawRep.reality_gap_dev as { compounded: Record<string, unknown> }
+    rg.compounded.cagr_b = -0.0325
+    const rep = parseStrategyReport(negStrat.latest_report)
+
+    renderWrapped(<StrategyScorecardPanel strategy={negStrat} report={rep} familyFdr={null} />)
+    const cell = screen.getByText('-3.25%')
+    expect(cell).toHaveClass('text-neg')
+    expect(cell).not.toHaveClass('text-pos')
   })
 
   test('MonteCarloPanel overlays Realized Historical Path and renders Terminal Distribution Side Histogram when tearsheetSeries is provided', async () => {
@@ -583,11 +605,244 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     const panel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
     const eqSvg = within(panel).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
     expect(eqSvg.querySelector('[data-line="realized-path"]')).not.toBeNull()
-    expect(eqSvg.querySelector('[data-terminal-hist="equity"]')).not.toBeNull()
+    const eqHist = eqSvg.querySelector('[data-terminal-hist="equity"]')
+    expect(eqHist).not.toBeNull()
+    expect(eqHist).toHaveAttribute('data-hist-source', 'quantile-fallback')
 
     await user.click(within(panel).getByRole('button', { name: '回撤分位扇形图' }))
     const ddSvg = within(panel).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
     expect(ddSvg.querySelector('[data-line="dd-realized"]')).not.toBeNull()
-    expect(ddSvg.querySelector('[data-terminal-hist="drawdown"]')).not.toBeNull()
+    const ddHist = ddSvg.querySelector('[data-terminal-hist="drawdown"]')
+    expect(ddHist).not.toBeNull()
+    expect(ddHist).toHaveAttribute('data-hist-source', 'quantile-fallback')
+  })
+
+  test('MonteCarloPanel prefers backend terminal_cagr_hist & terminal_mdd_hist bins and suppresses realized overlay in weekly mode', async () => {
+    const user = userEvent.setup()
+    const cagrHist = {
+      bin_edges: [-5, 0, 5, 10, 15, 20],
+      counts: [120, 340, 680, 540, 320],
+    }
+    const mddHist = {
+      bin_edges: [0, 8, 16, 24, 32, 40],
+      counts: [180, 720, 660, 310, 130],
+    }
+    const simPayload: SimulationsListResponse = {
+      schema_version: 'tb.simulations/1',
+      items: [
+        {
+          id: 88,
+          created_at: '2026-11-27T12:00:00+00:00',
+          engine: 'block_bootstrap',
+          scenario_id: 'pr_auto',
+          strategy_id: 2,
+          event_id: null,
+          spec_hash: 'abc123',
+          split: 'dev_only',
+          n_paths: 2000,
+          horizon_sessions: 252,
+          terminal_cagr_hist: cagrHist,
+          terminal_mdd_hist: mddHist,
+          report: {
+            mc_version: 'mc-v1.0',
+            mc_seed: '1122334455667788',
+            mean_block_length: 20,
+            assumptions_note: '含后端实测 20 桶分布测试。',
+            terminal_return_pct: { p05: -4, p25: 3, p50: 8, p75: 13, p95: 19, mean: 8.2 },
+            cagr_pct: { p05: -4, p25: 3, p50: 8, p75: 13, p95: 19, mean: 8.2 },
+            active_cagr_pp: { p05: -2, p25: 0.5, p50: 2.1, p75: 3.8, p95: 6.2, mean: 2.1 },
+            max_drawdown_pct: { p05: 5, p25: 10, p50: 15, p75: 21, p95: 29, p99: 36, mean: 16 },
+            time_under_water_sessions: { p05: 20, p25: 60, p50: 120, p75: 210, p95: 380, mean: 140 },
+            sharpe_ann: { p05: 0.1, p25: 0.4, p50: 0.7, p75: 1.0, p95: 1.4, mean: 0.71 },
+            prob_loss: 0.12,
+            prob_underperform_bench_b: 0.18,
+            prob_dd_exceeds: { '15': 0.44, '20': 0.21, '30': 0.04 },
+            prob_tuw_exceeds_1y: 0.2,
+            prob_tuw_exceeds_2y: 0.03,
+            prob_ruin_or_stopout: 0.01,
+            es_95_terminal_return_pct: -8.5,
+            es_95_max_drawdown_pct: 33.0,
+            observed_path_percentile_rank: 68.4,
+            terminal_cagr_hist: cagrHist,
+            terminal_mdd_hist: mddHist,
+            equity_fan: [
+              { step_session: 0, p05: 1.0, p25: 1.0, p50: 1.0, p75: 1.0, p95: 1.0, bench_b_p50: 1.0 },
+              { step_session: 126, p05: 0.94, p25: 1.0, p50: 1.04, p75: 1.08, p95: 1.13, bench_b_p50: 1.02 },
+              { step_session: 252, p05: 0.96, p25: 1.03, p50: 1.08, p75: 1.13, p95: 1.19, bench_b_p50: 1.06 },
+            ],
+            drawdown_fan: [
+              { step_session: 0, p50: 0, p75: 0, p95: 0, p99: 0 },
+              { step_session: 126, p50: 8, p75: 12, p95: 18, p99: 24 },
+              { step_session: 252, p50: 15, p75: 21, p95: 29, p99: 36 },
+            ],
+          },
+        },
+      ],
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(simPayload)))
+
+    renderWrapped(
+      <MonteCarloPanel
+        strategyId={2}
+        strategyKey="spy_qqq_regime_sleeve"
+        version={1}
+        tearsheetSeries={SAMPLE_TEARSHEET.series}
+        tearsheetFreq="weekly"
+      />,
+    )
+
+    const panel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
+    const eqSvg = within(panel).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
+    // Material #2: weekly tearsheet must NOT overlay daily step_session MC fan
+    expect(eqSvg.querySelector('[data-line="realized-path"]')).toBeNull()
+    // Material #1: backend terminal_cagr_hist used directly
+    const eqHist = eqSvg.querySelector('[data-terminal-hist="equity"]')
+    expect(eqHist).toHaveAttribute('data-hist-source', 'backend')
+    expect(eqHist?.querySelectorAll('rect').length).toBe(5)
+
+    await user.click(within(panel).getByRole('button', { name: '回撤分位扇形图' }))
+    const ddSvg = within(panel).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
+    expect(ddSvg.querySelector('[data-line="dd-realized"]')).toBeNull()
+    const ddHist = ddSvg.querySelector('[data-terminal-hist="drawdown"]')
+    expect(ddHist).toHaveAttribute('data-hist-source', 'backend')
+    expect(ddHist?.querySelectorAll('rect').length).toBe(5)
+  })
+
+  test('MonteCarloPanel routes joint_param under Timing & Param Jitter and renders dedicated perturbation summary', async () => {
+    const user = userEvent.setup()
+    const simPayload: SimulationsListResponse = {
+      schema_version: 'tb.simulations/1',
+      items: [
+        {
+          id: 91,
+          created_at: '2026-11-27T12:00:00+00:00',
+          engine: 'joint_param',
+          scenario_id: 'joint_param_perturbation',
+          strategy_id: 2,
+          event_id: null,
+          spec_hash: 'abc123',
+          split: 'dev_only',
+          n_paths: 48,
+          horizon_sessions: 0,
+          terminal_cagr_hist: null,
+          terminal_mdd_hist: null,
+          report: {
+            mc_version: 'mc-v1.0',
+            mc_seed: '9988776655443322',
+            mean_block_length: null,
+            assumptions_note: '分层 LHS 多参数联合扰动只读快照。',
+            terminal_return_pct: null,
+            cagr_pct: null,
+            active_cagr_pp: null,
+            max_drawdown_pct: null,
+            time_under_water_sessions: null,
+            sharpe_ann: null,
+            prob_loss: null,
+            prob_underperform_bench_b: null,
+            prob_dd_exceeds: {},
+            prob_tuw_exceeds_1y: null,
+            prob_tuw_exceeds_2y: null,
+            prob_ruin_or_stopout: null,
+            es_95_terminal_return_pct: null,
+            es_95_max_drawdown_pct: null,
+            observed_path_percentile_rank: null,
+            equity_fan: [],
+            drawdown_fan: [],
+            n_params: 2,
+            n_draws: 48,
+            n_valid_draws: 46,
+            perturbation_fraction: 0.2,
+            base_stat: 0.72,
+            stat_quantiles: { p05: 0.41, p25: 0.56, p50: 0.65, p75: 0.71, p95: 0.76, mean: 0.63 },
+            param_retention_p10: 0.62,
+            param_retention_p50: 0.903,
+            param_retention_min: 0.48,
+            prob_positive_under_joint_perturbation: 0.957,
+            prob_above_half_base: 0.913,
+            worst_neighbor_stat: 0.346,
+            worst_neighbor_diff: {
+              'regime.signal.window': { base: 200, perturbed: 162 },
+              'stops.k_atr': { base: 2.5, perturbed: 2.95 },
+            },
+            valid: true,
+            missing_reason: null,
+          },
+        },
+        {
+          id: 90,
+          created_at: '2026-11-27T11:00:00+00:00',
+          engine: 'block_bootstrap',
+          scenario_id: 'pr_auto',
+          strategy_id: 2,
+          event_id: null,
+          spec_hash: 'abc123',
+          split: 'dev_only',
+          n_paths: 2000,
+          horizon_sessions: 252,
+          report: {
+            mc_version: 'mc-v1.0',
+            mc_seed: '1122334455667788',
+            mean_block_length: 20,
+            assumptions_note: '块自助快照。',
+            terminal_return_pct: { p05: -4, p25: 3, p50: 8, p75: 13, p95: 19, mean: 8.2 },
+            cagr_pct: { p05: -4, p25: 3, p50: 8, p75: 13, p95: 19, mean: 8.2 },
+            active_cagr_pp: null,
+            max_drawdown_pct: { p05: 5, p25: 10, p50: 15, p75: 21, p95: 29, p99: 36, mean: 16 },
+            time_under_water_sessions: null,
+            sharpe_ann: null,
+            prob_loss: 0.12,
+            prob_underperform_bench_b: 0.18,
+            prob_dd_exceeds: {},
+            prob_tuw_exceeds_1y: null,
+            prob_tuw_exceeds_2y: null,
+            prob_ruin_or_stopout: null,
+            es_95_terminal_return_pct: -8.5,
+            es_95_max_drawdown_pct: 33.0,
+            observed_path_percentile_rank: null,
+            equity_fan: [
+              { step_session: 0, p05: 1.0, p25: 1.0, p50: 1.0, p75: 1.0, p95: 1.0 },
+              { step_session: 252, p05: 0.96, p25: 1.03, p50: 1.08, p75: 1.13, p95: 1.19 },
+            ],
+            drawdown_fan: [],
+          },
+        },
+      ],
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(simPayload)))
+
+    renderWrapped(<MonteCarloPanel strategyId={2} strategyKey="spy_qqq_regime_sleeve" version={1} />)
+
+    const panel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
+    const engineGroup = within(panel).getByRole('group', { name: '蒙特卡洛引擎切换' })
+
+    // Block Bootstrap stays default & does NOT get hijacked by joint_param
+    expect(within(engineGroup).getByRole('button', { name: /Block Bootstrap/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(engineGroup).getByRole('button', { name: /Timing & Param Jitter/ })).toBeEnabled()
+
+    // Switch to Timing & Param Jitter -> renders dedicated joint_param summary
+    await user.click(within(engineGroup).getByRole('button', { name: /Timing & Param Jitter/ }))
+    const summary = within(panel).getByRole('region', { name: '联合参数扰动稳健性摘要' })
+    expect(summary.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+    expect(summary.textContent ?? '').not.toContain('NaN')
+    expect(summary).toHaveTextContent('+0.720')
+    expect(summary).toHaveTextContent('+0.346')
+    expect(summary).toHaveTextContent('90.3%')
+    expect(summary).toHaveTextContent('62.0%')
+    expect(summary).toHaveTextContent('48.0%')
+    expect(summary).toHaveTextContent('95.7%')
+    expect(summary).toHaveTextContent('91.3%')
+    expect(summary).toHaveTextContent('46/48 有效')
+    expect(summary).toHaveTextContent('±20%')
+
+    const diffTable = within(summary).getByRole('table', { name: '最差邻域参数偏移表' })
+    expect(diffTable).toHaveTextContent('regime.signal.window')
+    expect(diffTable).toHaveTextContent('162')
+    expect(diffTable).toHaveTextContent('stops.k_atr')
+    expect(diffTable).toHaveTextContent('2.95')
+
+    // Fan-mode segmented toggle is hidden for joint_param
+    expect(within(panel).queryByRole('group', { name: '扇形图视角' })).toBeNull()
   })
 })

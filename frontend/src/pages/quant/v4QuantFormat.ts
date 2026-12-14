@@ -201,6 +201,12 @@ export const MC_ENGINE_META: Record<
     shortLabel: 'Timing & Param Jitter',
     description: '因果非负执行延迟与摩擦冲击（检验调仓时点与费用脆弱性）',
   },
+  joint_param: {
+    groupKey: 'timing_jitter',
+    label: 'Joint Param Perturbation (LHS)',
+    shortLabel: 'Joint Param LHS',
+    description: '分层拉丁超立方多参数联合扰动（检验参数高原稳健性与最弱邻域留存率）',
+  },
   timing_friction_jitter: {
     groupKey: 'timing_jitter',
     label: 'Timing & Param Jitter',

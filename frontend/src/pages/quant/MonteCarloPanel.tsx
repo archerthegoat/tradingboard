@@ -5,8 +5,11 @@ import {
   type DrawdownFanPoint,
   type EquityFanPoint,
   type QuantileStats,
+  type SimulationHistogram,
+  type SimulationReport,
   type SimulationRunItem,
   simulationsQuery,
+  type TearsheetFreq,
   type TearsheetSeries,
 } from '@/api/queries'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
@@ -74,12 +77,20 @@ function evalPiecewiseCdf(knots: readonly CdfKnot[], x: number): number {
   return last.p
 }
 
+type TerminalHistBin = {
+  lo: number
+  hi: number
+  mid: number
+  norm: number
+  tooltip?: string
+}
+
 function buildDensityBins(
   knots: readonly CdfKnot[],
   minVal: number,
   maxVal: number,
   nBins = 18,
-): Array<{ lo: number; hi: number; mid: number; mass: number; norm: number }> {
+): TerminalHistBin[] {
   const step = (maxVal - minVal) / nBins
   if (step <= 1e-9) return []
   const raw: Array<{ lo: number; hi: number; mid: number; mass: number }> = []
@@ -92,9 +103,117 @@ function buildDensityBins(
     raw.push({ lo, hi, mid: (lo + hi) / 2, mass })
   }
   return raw.map((b) => ({
-    ...b,
+    lo: b.lo,
+    hi: b.hi,
+    mid: b.mid,
     norm: maxMass > 1e-9 ? b.mass / maxMass : 0,
   }))
+}
+
+function buildBackendEquityHistBins(
+  hist: SimulationHistogram | null | undefined,
+  horizonSessions: number,
+  yMin: number,
+  yMax: number,
+): TerminalHistBin[] {
+  if (
+    !hist ||
+    !Array.isArray(hist.bin_edges) ||
+    !Array.isArray(hist.counts) ||
+    hist.counts.length === 0 ||
+    hist.bin_edges.length !== hist.counts.length + 1
+  ) {
+    return []
+  }
+  const years = Math.max(1 / 252, (isFiniteNum(horizonSessions) && horizonSessions > 0 ? horizonSessions : 252) / 252)
+  const raw: Array<{ lo: number; hi: number; mid: number; count: number; tooltip: string }> = []
+  let maxCount = 0
+  for (let i = 0; i < hist.counts.length; i += 1) {
+    const c0 = hist.bin_edges[i]
+    const c1 = hist.bin_edges[i + 1]
+    const count = hist.counts[i]
+    if (!isFiniteNum(c0) || !isFiniteNum(c1) || !isFiniteNum(count) || count < 0) continue
+    const cLo = Math.min(c0, c1)
+    const cHi = Math.max(c0, c1)
+    const rawLo = Math.pow(Math.max(0.01, 1 + cLo / 100), years)
+    const rawHi = Math.pow(Math.max(0.01, 1 + cHi / 100), years)
+    if (rawHi <= yMin || rawLo >= yMax) continue
+    const lo = Math.max(yMin, rawLo)
+    const hi = Math.min(yMax, rawHi)
+    if (count > maxCount) maxCount = count
+    raw.push({
+      lo,
+      hi,
+      mid: (lo + hi) / 2,
+      count,
+      tooltip: `CAGR ${cLo.toFixed(1)}% ~ ${cHi.toFixed(1)}% · ${Math.round(count)} 条路径`,
+    })
+  }
+  if (raw.length === 0 || maxCount <= 0) return []
+  return raw.map((b) => ({
+    lo: b.lo,
+    hi: b.hi,
+    mid: b.mid,
+    norm: b.count / maxCount,
+    tooltip: b.tooltip,
+  }))
+}
+
+function buildBackendDrawdownHistBins(
+  hist: SimulationHistogram | null | undefined,
+  yDepthMax: number,
+): TerminalHistBin[] {
+  if (
+    !hist ||
+    !Array.isArray(hist.bin_edges) ||
+    !Array.isArray(hist.counts) ||
+    hist.counts.length === 0 ||
+    hist.bin_edges.length !== hist.counts.length + 1
+  ) {
+    return []
+  }
+  const raw: Array<{ lo: number; hi: number; mid: number; count: number; tooltip: string }> = []
+  let maxCount = 0
+  for (let i = 0; i < hist.counts.length; i += 1) {
+    const e0 = hist.bin_edges[i]
+    const e1 = hist.bin_edges[i + 1]
+    const count = hist.counts[i]
+    if (!isFiniteNum(e0) || !isFiniteNum(e1) || !isFiniteNum(count) || count < 0) continue
+    const a = Math.min(100, Math.abs(e0))
+    const b = Math.min(100, Math.abs(e1))
+    const rawLo = Math.min(a, b)
+    const rawHi = Math.max(a, b)
+    if (rawHi <= 0 || rawLo >= yDepthMax) continue
+    const lo = Math.max(0, rawLo)
+    const hi = Math.min(yDepthMax, rawHi)
+    if (count > maxCount) maxCount = count
+    raw.push({
+      lo,
+      hi,
+      mid: (lo + hi) / 2,
+      count,
+      tooltip: `MaxDD -${rawLo.toFixed(1)}% ~ -${rawHi.toFixed(1)}% · ${Math.round(count)} 条路径`,
+    })
+  }
+  if (raw.length === 0 || maxCount <= 0) return []
+  return raw.map((b) => ({
+    lo: b.lo,
+    hi: b.hi,
+    mid: b.mid,
+    norm: b.count / maxCount,
+    tooltip: b.tooltip,
+  }))
+}
+
+function fmtRetentionRatio(value: number | null | undefined, digits = 1): string {
+  if (!isFiniteNum(value)) return '—'
+  return `${(value * 100).toFixed(digits)}%`
+}
+
+function fmtParamValue(value: number | null | undefined): string {
+  if (!isFiniteNum(value)) return '—'
+  if (Number.isInteger(value)) return String(value)
+  return Number(value.toFixed(4)).toString()
 }
 
 export function MonteCarloPanel({
@@ -102,11 +221,13 @@ export function MonteCarloPanel({
   strategyKey,
   version,
   tearsheetSeries,
+  tearsheetFreq = 'daily',
 }: {
   strategyId: number
   strategyKey?: string
   version?: number
   tearsheetSeries?: TearsheetSeries | null
+  tearsheetFreq?: TearsheetFreq
 }) {
   const [selectedEngineGroup, setSelectedEngineGroup] = useState<McEngineGroupKey | null>(null)
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null)
@@ -198,6 +319,11 @@ export function MonteCarloPanel({
   const report = activeRun.report
   const engineMeta = MC_ENGINE_META[activeRun.engine] ?? MC_ENGINE_META.block_bootstrap
   const splitMeta = SPLIT_MODE_META[activeRun.split] ?? SPLIT_MODE_META.dev_only
+  const isJointParam =
+    activeRun.engine === 'joint_param' || activeRun.scenario_id === 'joint_param_perturbation'
+  const dailyTearsheetSeries = tearsheetFreq === 'daily' ? tearsheetSeries : null
+  const terminalCagrHist = activeRun.terminal_cagr_hist ?? report.terminal_cagr_hist ?? null
+  const terminalMddHist = activeRun.terminal_mdd_hist ?? report.terminal_mdd_hist ?? null
 
   const mdd = report.max_drawdown_pct
   const tuw = report.time_under_water_sessions
@@ -345,13 +471,15 @@ export function MonteCarloPanel({
             })}
           </div>
 
-          <Segmented
-            ariaLabel="扇形图视角"
-            value={fanMode}
-            options={FAN_MODE_OPTIONS}
-            onChange={setFanMode}
-            size="xs"
-          />
+          {!isJointParam && (
+            <Segmented
+              ariaLabel="扇形图视角"
+              value={fanMode}
+              options={FAN_MODE_OPTIONS}
+              onChange={setFanMode}
+              size="xs"
+            />
+          )}
         </div>
 
         {/* Secondary Scenario Switcher when >1 runs exist for this engine group */}
@@ -390,153 +518,162 @@ export function MonteCarloPanel({
         </p>
       </div>
 
-      {/* 2. Full-Bleed Responsive SVG Equity / Drawdown Quantile Fan Chart + Terminal Side Histogram */}
-      {fanMode === 'equity' ? (
-        <EquityFanChart
-          key={`eq-${activeRun.id}`}
-          points={report.equity_fan ?? []}
-          es95TerminalReturnPct={report.es_95_terminal_return_pct}
-          realizedEquity={tearsheetSeries?.equity_b}
-        />
+      {isJointParam ? (
+        <JointParamPerturbationView run={activeRun} report={report} />
       ) : (
-        <DrawdownFanChart
-          key={`dd-${activeRun.id}`}
-          points={report.drawdown_fan ?? []}
-          es95MaxDrawdownPct={report.es_95_max_drawdown_pct}
-          realizedDrawdown={tearsheetSeries?.underwater_dd_b}
-        />
-      )}
-
-      {/* 3. Tail Risk & Survival KPI Strip */}
-      <div
-        role="region"
-        aria-label="尾部风险与生存概率指标"
-        className="grid grid-cols-2 gap-2 lg:grid-cols-3 tabular-nums"
-      >
-        <article aria-label="最大回撤分位与ES95" className="rounded-md border border-border bg-inset p-2.5">
-          <div className="text-[10px] text-muted-foreground">P50 / P95 / P99 MaxDD</div>
-          <div className="mt-1 font-mono text-sm font-semibold text-neg whitespace-nowrap">
-            {fmtDrawdownMag(mdd?.p50, 1)} / {fmtDrawdownMag(mdd?.p95, 1)} / {fmtDrawdownMag(mdd?.p99, 1)}
-          </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
-            ES95 MaxDD <strong className="font-mono text-neg">{fmtDrawdownMag(report.es_95_max_drawdown_pct, 1)}</strong>
-          </div>
-        </article>
-
-        <article aria-label="最长水下期" className="rounded-md border border-border bg-inset p-2.5">
-          <div className="text-[10px] text-muted-foreground">最长水下期 (TUW)</div>
-          <div className="mt-1 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
-            P50 {fmtSessions(tuw?.p50)} · P95 {fmtSessions(tuw?.p95)}
-          </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
-            P(&gt;1Y) {fmtProbPct(report.prob_tuw_exceeds_1y, 1)} · P(&gt;2Y){' '}
-            {fmtProbPct(report.prob_tuw_exceeds_2y, 1)}
-          </div>
-        </article>
-
-        <article aria-label="亏损与跑输概率" className="rounded-md border border-border bg-inset p-2.5">
-          <div className="text-[10px] text-muted-foreground">P(亏损) · P(跑输基准B)</div>
-          <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-sm font-semibold text-foreground">
-            <span className="whitespace-nowrap">亏损 {fmtProbPct(report.prob_loss, 1)}</span>
-            <span className="text-border-strong">|</span>
-            <span className="whitespace-nowrap">跑输B {fmtProbPct(report.prob_underperform_bench_b, 1)}</span>
-          </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
-            ES95 期末收益 {fmtFinitePct(report.es_95_terminal_return_pct, 1, true)}
-          </div>
-        </article>
-
-        <article aria-label="深回撤与破产概率" className="rounded-md border border-border bg-inset p-2.5">
-          <div className="text-[10px] text-muted-foreground">P(MaxDD &gt; 15% / 20% / 30%)</div>
-          <div className="mt-1 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
-            {fmtProbPct(pDd15, 1)} / {fmtProbPct(pDd20, 1)} / {fmtProbPct(pDd30, 1)}
-          </div>
-          <div className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground whitespace-nowrap">
-            <ShieldAlert className="h-3 w-3 shrink-0 text-warn" aria-hidden="true" />
-            <span>
-              P(触及止损/破产) <strong className="font-mono text-foreground">{fmtProbPct(report.prob_ruin_or_stopout, 1)}</strong>
-            </span>
-          </div>
-        </article>
-
-        <article aria-label="年化夏普90%置信区间" className="rounded-md border border-border bg-inset p-2.5">
-          <div className="text-[10px] text-muted-foreground">年化夏普 90% CI (P5–P95)</div>
-          <div className="mt-1 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
-            [{fmtFiniteFixed(sharpe?.p05, 2, true)}, {fmtFiniteFixed(sharpe?.p95, 2, true)}]
-          </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
-            中位 P50 {fmtFiniteFixed(sharpe?.p50, 2, true)} · 主动 CAGR P50{' '}
-            {fmtFinitePp(activeCagr?.p50, 2, true)}
-          </div>
-        </article>
-
-        <article
-          aria-label="真实历史路径分位"
-          className={cn(
-            'rounded-md border p-2.5',
-            isLuckyPath ? 'border-amber-500/35 bg-amber-500/10' : 'border-border bg-inset',
+        <>
+          {/* 2. Full-Bleed Responsive SVG Equity / Drawdown Quantile Fan Chart + Terminal Side Histogram */}
+          {fanMode === 'equity' ? (
+            <EquityFanChart
+              key={`eq-${activeRun.id}`}
+              points={report.equity_fan ?? []}
+              es95TerminalReturnPct={report.es_95_terminal_return_pct}
+              realizedEquity={dailyTearsheetSeries?.equity_b}
+              backendHist={terminalCagrHist}
+              horizonSessions={activeRun.horizon_sessions}
+            />
+          ) : (
+            <DrawdownFanChart
+              key={`dd-${activeRun.id}`}
+              points={report.drawdown_fan ?? []}
+              es95MaxDrawdownPct={report.es_95_max_drawdown_pct}
+              realizedDrawdown={dailyTearsheetSeries?.underwater_dd_b}
+              backendHist={terminalMddHist}
+            />
           )}
-        >
-          <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
-            <span>真实历史路径分位</span>
-            {isLuckyPath && (
-              <span className="rounded bg-amber-500/20 px-1 py-0 text-[9px] font-semibold text-amber-300">
-                高于 P90
-              </span>
-            )}
-            {isUnluckyPath && (
-              <span className="rounded bg-sky-500/15 px-1 py-0 text-[9px] font-medium text-sky-300">
-                低于 P10
-              </span>
-            )}
-          </div>
-          <div
-            className={cn(
-              'mt-1 font-mono text-sm font-semibold',
-              isLuckyPath ? 'text-amber-300' : 'text-foreground',
-            )}
-          >
-            {isFiniteNum(obsRank) ? `P${obsRank.toFixed(1)}` : '—'}
-          </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">
-            {isLuckyPath
-              ? '历史实测处于模拟顶部 10% 尾部，警惕运气偏差'
-              : isFiniteNum(obsRank)
-                ? '真实历史 CAGR 在模拟分布中的百分位'
-                : '暂无配对历史基准路径分位'}
-          </div>
-        </article>
-      </div>
 
-      {/* 4. Compact Distribution Quantiles Summary Table */}
-      <div className="overflow-x-auto rounded-lg border border-border bg-inset/40">
-        <table className="w-full text-[11px] tabular-nums">
-          <thead className="border-b border-border bg-inset text-[10px] text-muted-foreground">
-            <tr>
-              <th className="px-2.5 py-1.5 text-left font-normal whitespace-nowrap">分布指标</th>
-              <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P05</th>
-              <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P25</th>
-              <th className="px-2 py-1.5 text-right font-medium text-foreground whitespace-nowrap">P50 (中位)</th>
-              <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P75</th>
-              <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P95</th>
-              <th className="px-2.5 py-1.5 text-right font-normal whitespace-nowrap">均值</th>
-            </tr>
-          </thead>
-          <tbody>
-            {quantileRows.map((row) => (
-              <tr key={row.key} className="border-b border-border/60 last:border-b-0 hover:bg-hover/60">
-                <td className="px-2.5 py-1.5 font-medium text-foreground whitespace-nowrap">{row.label}</td>
-                <td className="px-2 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.p05)}</td>
-                <td className="px-2 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.p25)}</td>
-                <td className="px-2 py-1.5 text-right font-mono font-semibold text-foreground whitespace-nowrap">{row.fmt(row.stats?.p50)}</td>
-                <td className="px-2 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.p75)}</td>
-                <td className="px-2 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.p95)}</td>
-                <td className="px-2.5 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.mean)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          {/* 3. Tail Risk & Survival KPI Strip */}
+          <div
+            role="region"
+            aria-label="尾部风险与生存概率指标"
+            className="grid grid-cols-2 gap-2 lg:grid-cols-3 tabular-nums"
+          >
+            <article aria-label="最大回撤分位与ES95" className="rounded-md border border-border bg-inset p-2.5">
+              <div className="text-[10px] text-muted-foreground">P50 / P95 / P99 MaxDD</div>
+              <div className="mt-1 font-mono text-sm font-semibold text-neg whitespace-nowrap">
+                {fmtDrawdownMag(mdd?.p50, 1)} / {fmtDrawdownMag(mdd?.p95, 1)} / {fmtDrawdownMag(mdd?.p99, 1)}
+              </div>
+              <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
+                ES95 MaxDD <strong className="font-mono text-neg">{fmtDrawdownMag(report.es_95_max_drawdown_pct, 1)}</strong>
+              </div>
+            </article>
+
+            <article aria-label="最长水下期" className="rounded-md border border-border bg-inset p-2.5">
+              <div className="text-[10px] text-muted-foreground">最长水下期 (TUW)</div>
+              <div className="mt-1 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
+                P50 {fmtSessions(tuw?.p50)} · P95 {fmtSessions(tuw?.p95)}
+              </div>
+              <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
+                P(&gt;1Y) {fmtProbPct(report.prob_tuw_exceeds_1y, 1)} · P(&gt;2Y){' '}
+                {fmtProbPct(report.prob_tuw_exceeds_2y, 1)}
+              </div>
+            </article>
+
+            <article aria-label="亏损与跑输概率" className="rounded-md border border-border bg-inset p-2.5">
+              <div className="text-[10px] text-muted-foreground">P(亏损) · P(跑输基准B)</div>
+              <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-sm font-semibold text-foreground">
+                <span className="whitespace-nowrap">亏损 {fmtProbPct(report.prob_loss, 1)}</span>
+                <span className="text-border-strong">|</span>
+                <span className="whitespace-nowrap">跑输B {fmtProbPct(report.prob_underperform_bench_b, 1)}</span>
+              </div>
+              <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
+                ES95 期末收益 {fmtFinitePct(report.es_95_terminal_return_pct, 1, true)}
+              </div>
+            </article>
+
+            <article aria-label="深回撤与破产概率" className="rounded-md border border-border bg-inset p-2.5">
+              <div className="text-[10px] text-muted-foreground">P(MaxDD &gt; 15% / 20% / 30%)</div>
+              <div className="mt-1 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
+                {fmtProbPct(pDd15, 1)} / {fmtProbPct(pDd20, 1)} / {fmtProbPct(pDd30, 1)}
+              </div>
+              <div className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground whitespace-nowrap">
+                <ShieldAlert className="h-3 w-3 shrink-0 text-warn" aria-hidden="true" />
+                <span>
+                  P(触及止损/破产) <strong className="font-mono text-foreground">{fmtProbPct(report.prob_ruin_or_stopout, 1)}</strong>
+                </span>
+              </div>
+            </article>
+
+            <article aria-label="年化夏普90%置信区间" className="rounded-md border border-border bg-inset p-2.5">
+              <div className="text-[10px] text-muted-foreground">年化夏普 90% CI (P5–P95)</div>
+              <div className="mt-1 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
+                [{fmtFiniteFixed(sharpe?.p05, 2, true)}, {fmtFiniteFixed(sharpe?.p95, 2, true)}]
+              </div>
+              <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
+                中位 P50 {fmtFiniteFixed(sharpe?.p50, 2, true)} · 主动 CAGR P50{' '}
+                {fmtFinitePp(activeCagr?.p50, 2, true)}
+              </div>
+            </article>
+
+            <article
+              aria-label="真实历史路径分位"
+              className={cn(
+                'rounded-md border p-2.5',
+                isLuckyPath ? 'border-amber-500/35 bg-amber-500/10' : 'border-border bg-inset',
+              )}
+            >
+              <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
+                <span>真实历史路径分位</span>
+                {isLuckyPath && (
+                  <span className="rounded bg-amber-500/20 px-1 py-0 text-[9px] font-semibold text-amber-300">
+                    高于 P90
+                  </span>
+                )}
+                {isUnluckyPath && (
+                  <span className="rounded bg-sky-500/15 px-1 py-0 text-[9px] font-medium text-sky-300">
+                    低于 P10
+                  </span>
+                )}
+              </div>
+              <div
+                className={cn(
+                  'mt-1 font-mono text-sm font-semibold',
+                  isLuckyPath ? 'text-amber-300' : 'text-foreground',
+                )}
+              >
+                {isFiniteNum(obsRank) ? `P${obsRank.toFixed(1)}` : '—'}
+              </div>
+              <div className="mt-0.5 text-[10px] text-muted-foreground">
+                {isLuckyPath
+                  ? '历史实测处于模拟顶部 10% 尾部，警惕运气偏差'
+                  : isFiniteNum(obsRank)
+                    ? '真实历史 CAGR 在模拟分布中的百分位'
+                    : '暂无配对历史基准路径分位'}
+              </div>
+            </article>
+          </div>
+
+          {/* 4. Compact Distribution Quantiles Summary Table */}
+          <div className="overflow-x-auto rounded-lg border border-border bg-inset/40">
+            <table className="w-full text-[11px] tabular-nums">
+              <thead className="border-b border-border bg-inset text-[10px] text-muted-foreground">
+                <tr>
+                  <th className="px-2.5 py-1.5 text-left font-normal whitespace-nowrap">分布指标</th>
+                  <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P05</th>
+                  <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P25</th>
+                  <th className="px-2 py-1.5 text-right font-medium text-foreground whitespace-nowrap">P50 (中位)</th>
+                  <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P75</th>
+                  <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P95</th>
+                  <th className="px-2.5 py-1.5 text-right font-normal whitespace-nowrap">均值</th>
+                </tr>
+              </thead>
+              <tbody>
+                {quantileRows.map((row) => (
+                  <tr key={row.key} className="border-b border-border/60 last:border-b-0 hover:bg-hover/60">
+                    <td className="px-2.5 py-1.5 font-medium text-foreground whitespace-nowrap">{row.label}</td>
+                    <td className="px-2 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.p05)}</td>
+                    <td className="px-2 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.p25)}</td>
+                    <td className="px-2 py-1.5 text-right font-mono font-semibold text-foreground whitespace-nowrap">{row.fmt(row.stats?.p50)}</td>
+                    <td className="px-2 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.p75)}</td>
+                    <td className="px-2 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.p95)}</td>
+                    <td className="px-2.5 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">{row.fmt(row.stats?.mean)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
 
       {/* 5. Provenance Footer */}
       <footer
@@ -563,14 +700,194 @@ export function MonteCarloPanel({
   )
 }
 
+function JointParamPerturbationView({
+  run,
+  report,
+}: {
+  run: SimulationRunItem
+  report: SimulationReport
+}) {
+  const nParams = isFiniteNum(report.n_params) ? report.n_params : null
+  const nDraws = isFiniteNum(report.n_draws) ? report.n_draws : run.n_paths
+  const nValid = isFiniteNum(report.n_valid_draws) ? report.n_valid_draws : null
+  const pertPct = isFiniteNum(report.perturbation_fraction) ? report.perturbation_fraction * 100 : null
+  const diffEntries = Object.entries(report.worst_neighbor_diff ?? {})
+  const statQ = report.stat_quantiles ?? null
+
+  const retP50 = report.param_retention_p50
+  const retP10 = report.param_retention_p10
+  const retMin = report.param_retention_min
+
+  return (
+    <div
+      role="region"
+      aria-label="联合参数扰动稳健性摘要"
+      className="flex flex-col gap-3 tabular-nums"
+    >
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <article aria-label="基准统计量与最差邻域" className="rounded-md border border-border bg-inset p-2.5">
+          <div className="text-[10px] text-muted-foreground">基准统计量 · 最差邻域</div>
+          <div className="mt-1 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
+            {fmtFiniteFixed(report.base_stat, 3, true)}
+            <span className="mx-1.5 text-border-strong">/</span>
+            <span
+              className={cn(
+                !isFiniteNum(report.worst_neighbor_stat)
+                  ? 'text-muted-foreground'
+                  : report.worst_neighbor_stat >= 0
+                    ? 'text-amber-300'
+                    : 'text-neg',
+              )}
+            >
+              {fmtFiniteFixed(report.worst_neighbor_stat, 3, true)}
+            </span>
+          </div>
+          <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
+            多参数联合扰动目标统计量对照
+          </div>
+        </article>
+
+        <article aria-label="参数保留率" className="rounded-md border border-border bg-inset p-2.5">
+          <div className="text-[10px] text-muted-foreground">参数保留率 (P50 / P10 / Min)</div>
+          <div className="mt-1 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
+            <span
+              className={cn(
+                !isFiniteNum(retP50)
+                  ? 'text-muted-foreground'
+                  : retP50 >= 0.7
+                    ? 'text-pos'
+                    : retP50 >= 0.5
+                      ? 'text-warn'
+                      : 'text-neg',
+              )}
+            >
+              {fmtRetentionRatio(retP50, 1)}
+            </span>
+            {' / '}
+            <span>{fmtRetentionRatio(retP10, 1)}</span>
+            {' / '}
+            <span className={cn(isFiniteNum(retMin) && retMin < 0.5 ? 'text-neg' : 'text-foreground')}>
+              {fmtRetentionRatio(retMin, 1)}
+            </span>
+          </div>
+          <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
+            扰动抽样统计量 ÷ 基准统计量
+          </div>
+        </article>
+
+        <article aria-label="联合扰动正值与半基准概率" className="rounded-md border border-border bg-inset p-2.5">
+          <div className="text-[10px] text-muted-foreground">P(&gt;0) · P(≥50% 基准)</div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-sm font-semibold text-foreground">
+            <span className="whitespace-nowrap">正值 {fmtProbPct(report.prob_positive_under_joint_perturbation, 1)}</span>
+            <span className="text-border-strong">|</span>
+            <span className="whitespace-nowrap">≥50% {fmtProbPct(report.prob_above_half_base, 1)}</span>
+          </div>
+          <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
+            全参数空间联合扰动存活比例
+          </div>
+        </article>
+
+        <article aria-label="LHS参数抽样覆盖" className="rounded-md border border-border bg-inset p-2.5">
+          <div className="text-[10px] text-muted-foreground">LHS 联合抽样维度</div>
+          <div className="mt-1 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
+            {nValid != null ? `${nValid}/${nDraws}` : `${nDraws}`} 有效
+            {nParams != null && <span className="ml-1.5 text-xs font-normal text-muted-foreground">({nParams} 参)</span>}
+          </div>
+          <div className="mt-0.5 text-[10px] text-muted-foreground whitespace-nowrap">
+            扰动幅度 {pertPct != null ? `±${pertPct.toFixed(0)}%` : '—'}
+          </div>
+        </article>
+      </div>
+
+      {statQ && (
+        <div className="overflow-x-auto rounded-lg border border-border bg-inset/40">
+          <table className="w-full text-[11px] tabular-nums">
+            <thead className="border-b border-border bg-inset text-[10px] text-muted-foreground">
+              <tr>
+                <th className="px-2.5 py-1.5 text-left font-normal whitespace-nowrap">扰动统计量分布</th>
+                <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P05</th>
+                <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P25</th>
+                <th className="px-2 py-1.5 text-right font-medium text-foreground whitespace-nowrap">P50 (中位)</th>
+                <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P75</th>
+                <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">P95</th>
+                <th className="px-2.5 py-1.5 text-right font-normal whitespace-nowrap">均值</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td className="px-2.5 py-1.5 font-medium text-foreground whitespace-nowrap">联合扰动统计量</td>
+                <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{fmtFiniteFixed(statQ.p05, 3, true)}</td>
+                <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{fmtFiniteFixed(statQ.p25, 3, true)}</td>
+                <td className="px-2 py-1.5 text-right font-mono font-semibold text-foreground">{fmtFiniteFixed(statQ.p50, 3, true)}</td>
+                <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{fmtFiniteFixed(statQ.p75, 3, true)}</td>
+                <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{fmtFiniteFixed(statQ.p95, 3, true)}</td>
+                <td className="px-2.5 py-1.5 text-right font-mono text-muted-foreground">{fmtFiniteFixed(statQ.mean, 3, true)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {diffEntries.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border border-border bg-inset/40">
+          <table aria-label="最差邻域参数偏移表" className="w-full text-[11px] tabular-nums">
+            <thead className="border-b border-border bg-inset text-[10px] text-muted-foreground">
+              <tr>
+                <th className="px-2.5 py-1.5 text-left font-normal whitespace-nowrap">最差邻域参数路径</th>
+                <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">基准值</th>
+                <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">最差邻域值</th>
+                <th className="px-2.5 py-1.5 text-right font-normal whitespace-nowrap">偏移幅度</th>
+              </tr>
+            </thead>
+            <tbody>
+              {diffEntries.map(([paramPath, vals]) => {
+                const baseVal = vals?.base
+                const perturbedVal = vals?.perturbed
+                const relPct =
+                  isFiniteNum(baseVal) && isFiniteNum(perturbedVal) && Math.abs(baseVal) > 1e-12
+                    ? ((perturbedVal - baseVal) / Math.abs(baseVal)) * 100
+                    : null
+                const absDelta =
+                  isFiniteNum(baseVal) && isFiniteNum(perturbedVal) ? perturbedVal - baseVal : null
+                return (
+                  <tr key={paramPath} className="border-b border-border/60 last:border-b-0 hover:bg-hover/60">
+                    <td className="px-2.5 py-1.5 font-mono text-foreground whitespace-nowrap">{paramPath}</td>
+                    <td className="px-2 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">
+                      {fmtParamValue(baseVal)}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono font-semibold text-amber-300 whitespace-nowrap">
+                      {fmtParamValue(perturbedVal)}
+                    </td>
+                    <td className="px-2.5 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">
+                      {relPct != null
+                        ? fmtFinitePct(relPct, 1, true)
+                        : absDelta != null
+                          ? fmtFiniteFixed(absDelta, 3, true)
+                          : '—'}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function EquityFanChart({
   points,
   es95TerminalReturnPct,
   realizedEquity,
+  backendHist,
+  horizonSessions,
 }: {
   points: EquityFanPoint[]
   es95TerminalReturnPct?: number | null
   realizedEquity?: ReadonlyArray<number | null> | null
+  backendHist?: SimulationHistogram | null
+  horizonSessions?: number
 }) {
   const valid = useMemo(
     () =>
@@ -653,6 +970,10 @@ function EquityFanChart({
   const xMin = valid[0]!.step_session
   const xMax = Math.max(xMin + 1, lastPt.step_session)
 
+  const resolvedHorizon =
+    isFiniteNum(horizonSessions) && horizonSessions > 0 ? horizonSessions : Math.max(1, lastPt.step_session)
+  const backendBins = buildBackendEquityHistBins(backendHist, resolvedHorizon, yMin, yMax)
+  const usingBackendHist = backendBins.length > 0
   const cdfKnots: CdfKnot[] = [
     { x: Math.min(yMin, lastPt.p05 - Math.max(0.05, (lastPt.p25 - lastPt.p05) * 0.35)), p: 0 },
     { x: lastPt.p05, p: 0.05 },
@@ -662,7 +983,7 @@ function EquityFanChart({
     { x: lastPt.p95, p: 0.95 },
     { x: Math.max(yMax, lastPt.p95 + Math.max(0.05, (lastPt.p95 - lastPt.p75) * 0.35)), p: 1 },
   ]
-  const densityBins = buildDensityBins(cdfKnots, yMin, yMax, 18)
+  const densityBins = usingBackendHist ? backendBins : buildDensityBins(cdfKnots, yMin, yMax, 18)
   const benchPoints = valid.filter((p) => isFiniteNum(p.bench_b_p50))
 
   const tickIndices = Array.from(
@@ -886,7 +1207,10 @@ function EquityFanChart({
 
               {/* Aligned Terminal Distribution Side Histogram */}
               {showHist && (
-                <g data-terminal-hist="equity">
+                <g
+                  data-terminal-hist="equity"
+                  data-hist-source={usingBackendHist ? 'backend' : 'quantile-fallback'}
+                >
                   <line
                     x1={histLeft}
                     x2={histLeft}
@@ -902,12 +1226,13 @@ function EquityFanChart({
                     fontFamily="ui-monospace, monospace"
                     fill={CHART_COLORS.axisText}
                   >
-                    期末分位密度
+                    {usingBackendHist ? '期末实测分布' : '期末分位密度'}
                   </text>
                   {densityBins.map((bin, bIdx) => {
+                    if (bin.norm <= 0) return null
                     const yTop = toY(bin.hi)
                     const yBot = toY(bin.lo)
-                    const barH = Math.max(1.5, yBot - yTop - 1.2)
+                    const barH = Math.max(1.5, yBot - yTop - 1.0)
                     const barW = Math.max(1.5, bin.norm * histBarMaxW)
                     const isTail = bin.mid < lastPt.p05
                     const isIqr = bin.mid >= lastPt.p25 && bin.mid <= lastPt.p75
@@ -915,7 +1240,7 @@ function EquityFanChart({
                       <rect
                         key={bIdx}
                         x={histLeft + 1}
-                        y={yTop + 0.6}
+                        y={yTop + 0.5}
                         width={barW}
                         height={barH}
                         rx="1"
@@ -926,7 +1251,9 @@ function EquityFanChart({
                               ? 'rgba(56, 189, 248, 0.48)'
                               : 'rgba(56, 189, 248, 0.22)'
                         }
-                      />
+                      >
+                        {bin.tooltip && <title>{bin.tooltip}</title>}
+                      </rect>
                     )
                   })}
                   {/* Key Terminal Pins: P95, P50, P05, ES95, Realized */}
@@ -1001,10 +1328,12 @@ function DrawdownFanChart({
   points,
   es95MaxDrawdownPct,
   realizedDrawdown,
+  backendHist,
 }: {
   points: DrawdownFanPoint[]
   es95MaxDrawdownPct?: number | null
   realizedDrawdown?: ReadonlyArray<number | null> | null
+  backendHist?: SimulationHistogram | null
 }) {
   const valid = useMemo(
     () =>
@@ -1077,6 +1406,8 @@ function DrawdownFanChart({
   const xMin = valid[0]!.step_session
   const xMax = Math.max(xMin + 1, lastPt.step_session)
 
+  const backendBins = buildBackendDrawdownHistBins(backendHist, yDepthMax)
+  const usingBackendHist = backendBins.length > 0
   const ddKnots: CdfKnot[] = [
     { x: 0, p: 0 },
     { x: lastPt.p50, p: 0.5 },
@@ -1085,7 +1416,7 @@ function DrawdownFanChart({
     { x: lastPt.p99, p: 0.99 },
     { x: Math.max(yDepthMax, lastPt.p99 + 2), p: 1 },
   ]
-  const densityBins = buildDensityBins(ddKnots, 0, yDepthMax, 18)
+  const densityBins = usingBackendHist ? backendBins : buildDensityBins(ddKnots, 0, yDepthMax, 18)
 
   const tickIndices = Array.from(
     new Set([
@@ -1270,7 +1601,10 @@ function DrawdownFanChart({
 
               {/* Aligned Terminal Drawdown Distribution Side Histogram */}
               {showHist && (
-                <g data-terminal-hist="drawdown">
+                <g
+                  data-terminal-hist="drawdown"
+                  data-hist-source={usingBackendHist ? 'backend' : 'quantile-fallback'}
+                >
                   <line
                     x1={histLeft}
                     x2={histLeft}
@@ -1286,12 +1620,13 @@ function DrawdownFanChart({
                     fontFamily="ui-monospace, monospace"
                     fill={CHART_COLORS.axisText}
                   >
-                    最大回撤密度
+                    {usingBackendHist ? '回撤实测分布' : '最大回撤密度'}
                   </text>
                   {densityBins.map((bin, bIdx) => {
+                    if (bin.norm <= 0) return null
                     const yTop = toY(bin.lo)
                     const yBot = toY(bin.hi)
-                    const barH = Math.max(1.5, yBot - yTop - 1.2)
+                    const barH = Math.max(1.5, yBot - yTop - 1.0)
                     const barW = Math.max(1.5, bin.norm * histBarMaxW)
                     const isTail = bin.mid >= lastPt.p95
                     const isMid = bin.mid >= lastPt.p50 && bin.mid < lastPt.p95
@@ -1299,7 +1634,7 @@ function DrawdownFanChart({
                       <rect
                         key={bIdx}
                         x={histLeft + 1}
-                        y={yTop + 0.6}
+                        y={yTop + 0.5}
                         width={barW}
                         height={barH}
                         rx="1"
@@ -1310,7 +1645,9 @@ function DrawdownFanChart({
                               ? 'rgba(251, 146, 60, 0.36)'
                               : 'rgba(251, 191, 36, 0.24)'
                         }
-                      />
+                      >
+                        {bin.tooltip && <title>{bin.tooltip}</title>}
+                      </rect>
                     )
                   })}
                   {[

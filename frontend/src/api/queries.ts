@@ -49,6 +49,7 @@ export type {
   RegimePerformanceMetrics,
   RegimeStabilitySummary,
   SimulationEngineId,
+  SimulationHistogram,
   SimulationReport,
   SimulationRunItem,
   SimulationsListResponse,
