@@ -17,10 +17,10 @@ export const MODELS: { key: BusinessModel; label: string; short: string }[] = [
 ]
 
 export const MODEL_BADGE: Record<BusinessModel, string> = {
-  growth: 'bg-sky-50 text-sky-800 border-sky-200',
-  cycle: 'bg-amber-50 text-amber-800 border-amber-200',
-  saas_capex: 'bg-violet-50 text-violet-800 border-violet-200',
-  new: 'bg-neutral-100 text-neutral-700 border-neutral-200',
+  growth: 'bg-sky-500/14 text-sky-300 border-sky-500/28',
+  cycle: 'bg-amber-500/14 text-amber-300 border-amber-500/28',
+  saas_capex: 'bg-violet-500/14 text-violet-300 border-violet-500/28',
+  new: 'bg-elevated text-slate-300 border-border-strong',
 }
 
 export const METHOD_LABELS: Record<CalcMethod, string> = {
@@ -82,11 +82,11 @@ export type DossierVersionDiff = {
 }
 
 export function zoneBadgeStyle(zone: PriceBandItemModel['position_zone']): string {
-  if (zone === 'below_p20') return 'border-emerald-200 bg-emerald-50 text-emerald-800'
-  if (zone === 'p20_to_p50') return 'border-sky-200 bg-sky-50 text-sky-800'
-  if (zone === 'p50_to_p80') return 'border-neutral-300 bg-neutral-50 text-neutral-700'
-  if (zone === 'above_p80') return 'border-amber-300 bg-amber-50 text-amber-900'
-  return 'border-neutral-200 bg-neutral-50 text-muted-foreground'
+  if (zone === 'below_p20') return 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300'
+  if (zone === 'p20_to_p50') return 'border-sky-500/28 bg-sky-500/14 text-sky-300'
+  if (zone === 'p50_to_p80') return 'border-border-strong bg-elevated text-slate-300'
+  if (zone === 'above_p80') return 'border-amber-500/28 bg-amber-500/14 text-amber-300'
+  return 'border-border bg-inset text-muted-foreground'
 }
 
 export function zoneShortLabel(zone: PriceBandItemModel['position_zone']): string {
@@ -380,12 +380,12 @@ export function cashRunwayHeadline(row: ValuationFactsRow): string {
 
 export function freshnessLabel(state: 'fresh' | 'review_due' | 'stale'): { text: string; cls: string } {
   if (state === 'stale') {
-    return { text: '已过期', cls: 'border-red-300 bg-red-50 text-red-800' }
+    return { text: '已过期', cls: 'border-rose-500/28 bg-rose-500/14 text-rose-300' }
   }
   if (state === 'review_due') {
-    return { text: '待复核', cls: 'border-amber-300 bg-amber-50 text-amber-900' }
+    return { text: '待复核', cls: 'border-amber-500/28 bg-amber-500/14 text-amber-300' }
   }
-  return { text: '新鲜', cls: 'border-emerald-300 bg-emerald-50 text-emerald-800' }
+  return { text: '新鲜', cls: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300' }
 }
 
 export function medianOf(values: number[]): number | null {

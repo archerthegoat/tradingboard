@@ -1,0 +1,476 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useLocation } from 'react-router'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { QuickFactResponse } from '@/api/quickFactQueries'
+import App from '@/App'
+import { QuickFactProvider, useQuickFact } from '@/components/QuickFactContext'
+import { HotkeysProvider } from '@/lib/hotkeys'
+
+const FORBIDDEN_WORDING_RE = /买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+function LocationProbe() {
+  const loc = useLocation()
+  return <output data-testid="location">{`${loc.pathname}${loc.search}`}</output>
+}
+
+const NVDA_QUICK_FACT: QuickFactResponse = {
+  symbol: 'NVDA',
+  name: 'NVIDIA Corp.',
+  kind: 'stock',
+  as_of: '2026-12-10',
+  price: 142.5,
+  ret_1d_pct: 2.35,
+  ret_1m_pct: 11.4,
+  ret_3m_pct: 24.8,
+  sector_etf: 'XLK',
+  technicals: {
+    ema20: 138.2,
+    ma50: 131.5,
+    ma200: 114.0,
+    atr14_pct: 3.42,
+    dd_52w_pct: -4.2,
+    vs_ema20_pct: 3.11,
+  },
+  earnings_countdown_days: 5,
+  has_dossier: true,
+  checkup_chips: [
+    { key: 'cash_quality', label: '盈利与现金流质量', status: 'pass', summary: 'FCF $52.4B · CFO/净利 1.15x' },
+    { key: 'margin_cycle', label: '毛利与周期位置', status: 'warn', summary: '毛利率处于 5Y 94% 高位' },
+    { key: 'balance_dilution', label: '杠杆与稀释压力', status: 'na', summary: 'SBC 数据待补拉' },
+  ],
+  valuation_band: {
+    metric: 'PE',
+    current: 38.4,
+    p20: 28.0,
+    p50: 36.5,
+    p80: 48.0,
+    band_pct: 56.0,
+  },
+  reverse_dcf: {
+    implied_growth_pct: 18.2,
+    rev_cagr_3y_pct: 22.5,
+  },
+  auto_peers: [
+    { symbol: 'AMD', name: 'Advanced Micro Devices', price: 158.2, ret_1m_pct: 6.4, pe: 31.2, ev_sales: 8.4 },
+    { symbol: 'AVGO', name: 'Broadcom Inc.', price: 185.0, ret_1m_pct: 9.1, pe: 34.0, ev_sales: 13.5 },
+  ],
+}
+
+const AMD_QUICK_FACT: QuickFactResponse = {
+  symbol: 'AMD',
+  name: 'Advanced Micro Devices',
+  kind: 'stock',
+  as_of: '2026-12-10',
+  price: 158.2,
+  ret_1d_pct: -1.12,
+  ret_1m_pct: 6.4,
+  ret_3m_pct: 14.2,
+  sector_etf: 'XLK',
+  technicals: {
+    ema20: 155.0,
+    ma50: 149.2,
+    ma200: 140.8,
+    atr14_pct: 3.9,
+    dd_52w_pct: -12.8,
+    vs_ema20_pct: 2.06,
+  },
+  earnings_countdown_days: 28,
+  has_dossier: false,
+  checkup_chips: [],
+  valuation_band: null,
+  reverse_dcf: null,
+  auto_peers: [],
+}
+
+const TLT_ETF_QUICK_FACT: QuickFactResponse = {
+  symbol: 'TLT',
+  name: 'iShares 20+ Year Treasury Bond ETF',
+  kind: 'etf',
+  as_of: '2026-12-10',
+  price: 92.4,
+  ret_1d_pct: 0.45,
+  ret_1m_pct: -2.1,
+  ret_3m_pct: -4.8,
+  sector_etf: null,
+  technicals: {
+    ema20: 93.1,
+    ma50: 94.5,
+    ma200: 95.8,
+    atr14_pct: 1.15,
+    dd_52w_pct: -9.6,
+    vs_ema20_pct: -0.75,
+  },
+  earnings_countdown_days: null,
+  has_dossier: false,
+  checkup_chips: [],
+  valuation_band: null,
+  reverse_dcf: null,
+  auto_peers: [{ symbol: 'IEF', name: '7-10Y Treasury ETF', price: 95.1, ret_1m_pct: -0.8, pe: null, ev_sales: null }],
+}
+
+function DrawerHarness({ initialSymbol }: { initialSymbol: string }) {
+  const { openQuickFact } = useQuickFact()
+  return (
+    <div>
+      <button type="button" onClick={() => openQuickFact(initialSymbol)}>
+        打开 {initialSymbol}
+      </button>
+    </div>
+  )
+}
+
+function renderHarness(symbol: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/market']}>
+        <LocationProbe />
+        <HotkeysProvider>
+          <QuickFactProvider>
+            <DrawerHarness initialSymbol={symbol} />
+          </QuickFactProvider>
+        </HotkeysProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+test('QuickFactDrawer renders full stock telemetry, switches to peer in-place, links sector & valuation, and closes on Esc', async () => {
+  const seenMethods: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      seenMethods.push(req.method)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/quick-fact/NVDA') return json(NVDA_QUICK_FACT)
+      if (url.pathname === '/api/screens/quick-fact/AMD') return json(AMD_QUICK_FACT)
+      return json({ detail: 'not found' }, 404)
+    }),
+  )
+
+  const user = userEvent.setup()
+  renderHarness('NVDA')
+
+  await user.click(screen.getByRole('button', { name: '打开 NVDA' }))
+  const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
+
+  await waitFor(() => expect(drawer).toHaveTextContent('NVIDIA Corp.'))
+  expect(drawer.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+
+  // 1. Header: price, returns, kind, earnings countdown, clickable sector pill
+  expect(drawer).toHaveTextContent('Stock')
+  expect(drawer).toHaveTextContent('142.50')
+  expect(drawer).toHaveTextContent('+2.35%')
+  expect(drawer).toHaveTextContent('+11.4%')
+  expect(drawer).toHaveTextContent('+24.8%')
+  expect(drawer).toHaveTextContent('财报 5天')
+  expect(drawer).toHaveTextContent('已建档')
+  const sectorLink = within(drawer).getByRole('link', { name: /板块 XLK/ })
+  expect(sectorLink).toHaveAttribute('href', '/market?tab=breadth_sectors&symbol=XLK')
+
+  // 2. Technical levels strip
+  const techRegion = within(drawer).getByRole('region', { name: '量价技术位' })
+  expect(techRegion).toHaveTextContent('138.20')
+  expect(techRegion).toHaveTextContent('131.50')
+  expect(techRegion).toHaveTextContent('114.00')
+  expect(techRegion).toHaveTextContent('3.42%')
+  expect(techRegion).toHaveTextContent('-4.2%')
+
+  // 3. Forensic checkup chips
+  const checkupRegion = within(drawer).getByRole('region', { name: '财务排雷速检' })
+  expect(checkupRegion).toHaveTextContent('盈利与现金流质量')
+  expect(checkupRegion).toHaveTextContent('通过')
+  expect(checkupRegion).toHaveTextContent('需警惕')
+  expect(checkupRegion).toHaveTextContent('N/A')
+
+  // 4. 5Y valuation band bar
+  const bandRegion = within(drawer).getByRole('region', { name: '5Y 历史估值分位带' })
+  expect(bandRegion).toHaveTextContent('38.4x')
+  expect(bandRegion).toHaveTextContent('28.0x')
+  expect(bandRegion).toHaveTextContent('36.5x')
+  expect(bandRegion).toHaveTextContent('48.0x')
+  expect(bandRegion).toHaveTextContent('5Y 56%')
+
+  // 5. Compact Reverse DCF vs 3Y CAGR
+  const dcfRegion = within(drawer).getByRole('region', { name: '反向 DCF 隐含增速对照' })
+  expect(dcfRegion).toHaveTextContent('18.2%')
+  expect(dcfRegion).toHaveTextContent('22.5%')
+  expect(dcfRegion).toHaveTextContent('-4.3pp')
+
+  // 6. Auto-Peers quick strip -> clicking AMD switches drawer in-place without changing route
+  const peersRegion = within(drawer).getByRole('region', { name: '同业速切' })
+  await user.click(within(peersRegion).getByRole('button', { name: /AMD/ }))
+  const amdDrawer = await screen.findByRole('complementary', { name: '标的速览 AMD' })
+  await waitFor(() => expect(amdDrawer).toHaveTextContent('Advanced Micro Devices'))
+  expect(screen.getByTestId('location')).toHaveTextContent('/market')
+
+  // 7. Footer full valuation link
+  const valLink = within(amdDrawer).getByRole('link', { name: /打开完整估值事实/ })
+  expect(valLink).toHaveAttribute('href', '/valuation?symbols=AMD&symbol=AMD')
+
+  // Esc closes drawer cleanly
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('complementary', { name: '标的速览 AMD' })).toBeNull()
+  expect(seenMethods.every((m) => m === 'GET')).toBe(true)
+})
+
+test('QuickFactDrawer renders clean ETF non-SEC notice and handles 404 gracefully with zero error alert', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/quick-fact/TLT') return json(TLT_ETF_QUICK_FACT)
+      return json({ detail: 'not found' }, 404)
+    }),
+  )
+
+  const user = userEvent.setup()
+  const { unmount } = renderHarness('TLT')
+  await user.click(screen.getByRole('button', { name: '打开 TLT' }))
+  const etfDrawer = await screen.findByRole('complementary', { name: '标的速览 TLT' })
+  await waitFor(() => expect(etfDrawer).toHaveTextContent('iShares 20+ Year Treasury Bond ETF'))
+  expect(etfDrawer).toHaveTextContent('ETF')
+  expect(etfDrawer).toHaveTextContent(/ETF \/ 指数篮子无 SEC 单体财报排雷项/)
+  expect(within(etfDrawer).queryByRole('alert')).toBeNull()
+  unmount()
+
+  renderHarness('MISSING_SYM')
+  await user.click(screen.getByRole('button', { name: '打开 MISSING_SYM' }))
+  const missDrawer = await screen.findByRole('complementary', { name: '标的速览 MISSING_SYM' })
+  await waitFor(() => expect(missDrawer).toHaveTextContent('暂无 MISSING_SYM 速览快照'))
+  expect(within(missDrawer).queryByRole('alert')).toBeNull()
+})
+
+test('RadarPage renders 60s Obsidian Dark cockpit with 4-pillar strip, attention alerts, momentum spotlight, and clickable QuickFact triggers', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/quick-fact/NVDA') return json(NVDA_QUICK_FACT)
+      if (url.pathname === '/api/screens/market') {
+        return json({
+          as_of: '2026-12-10',
+          risk_version: 'v3',
+          today: {
+            environment: { conclusion: '顺势', level: 'normal', stance: '可以主动做', sentiment: '平稳', appetite: '正常', concentration: '均衡' },
+          },
+          summary: {
+            conclusion: { key: 'calm', name: '顺势', level: 'normal', note: '', since: '2026-11-01', duration_days: 28 },
+            previous_conclusion: null,
+            channels: [],
+            previous_date: null,
+            changes: [],
+          },
+          four_pillars: {
+            provenance: 'descriptive_telemetry',
+            as_of: '2026-12-10',
+            overall_state: 'normal',
+            regime_label: '常态扩张',
+            pillars: [
+              {
+                key: 'trend_breadth',
+                title: '趋势与广度',
+                state: 'normal',
+                state_label: '常态',
+                summary: 'SPY/QQQ 站稳 200DMA',
+                metrics: [{ key: 'spy_200', label: 'SPY>200D', value: 7.4, unit: '%', as_of: '2026-12-10' }],
+              },
+              {
+                key: 'vol_tail',
+                title: '波动与尾部',
+                state: 'normal',
+                state_label: '常态',
+                summary: 'VIX 14.8 · 期限升水',
+                metrics: [{ key: 'vix', label: 'VIX', value: 14.8, unit: '', as_of: '2026-12-10' }],
+              },
+              {
+                key: 'credit_funding',
+                title: '信用与资金',
+                state: 'alert',
+                state_label: '关注',
+                summary: 'HY_OAS 3.65%',
+                metrics: [{ key: 'hy_oas', label: 'HY_OAS', value: 3.65, unit: '%', as_of: '2026-12-10' }],
+              },
+              {
+                key: 'rates_carry',
+                title: '利率与套息',
+                state: 'normal',
+                state_label: '常态',
+                summary: 'US10Y 4.18% · MOVE 94',
+                metrics: [{ key: 'us10y', label: 'US10Y', value: 4.18, unit: '%', as_of: '2026-12-10' }],
+              },
+            ],
+            trend_breadth: { key: 'trend_breadth', title: '趋势与广度', state: 'normal', state_label: '常态', summary: '', metrics: [] },
+            vol_tail: { key: 'vol_tail', title: '波动与尾部', state: 'normal', state_label: '常态', summary: '', metrics: [] },
+            credit_funding: { key: 'credit_funding', title: '信用与资金', state: 'alert', state_label: '关注', summary: '', metrics: [] },
+            rates_carry: { key: 'rates_carry', title: '利率与套息', state: 'normal', state_label: '常态', summary: '', metrics: [] },
+          },
+          plumbing: {
+            as_of: '2026-12-10',
+            funding_state: 'ample',
+            sofr_iorb_bp: -2.0,
+            sofr_iorb_5d_median_bp: -1.5,
+            is_period_end_window: false,
+            srf_takeup_bn: 0,
+            rrp_buffer_bn: 180,
+            reserves_tn: 3.25,
+            baa10y_pct: 1.62,
+            anfci: -0.42,
+            nfci_leverage: -0.25,
+          },
+          groups: [],
+          sectors: [],
+          charts: [],
+          positioning: { note: '', rows: [] },
+        })
+      }
+      if (url.pathname === '/api/events/radar') {
+        return json({
+          events_version: 'v2.1',
+          as_of: '2026-12-10',
+          oos_start: '2022-12-01',
+          recent_window_days: 30,
+          published_active: [],
+          published_all: [],
+          waiting_oos_pool: [],
+          watch_pool: [],
+          confluence: null,
+        })
+      }
+      if (url.pathname === '/api/events') return json({ events_version: 'v2.1', catalog: [], events: [] })
+      if (url.pathname === '/api/events/trials') {
+        return json({
+          events_version: 'v2.1',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 0,
+          fdr_passing_families: 0,
+          families: [],
+          trials: [],
+        })
+      }
+      if (url.pathname === '/api/strategies') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.0',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 0,
+          fdr_passing_families: 0,
+          items: [],
+        })
+      }
+      if (url.pathname === '/api/screens/momentum') {
+        return json({
+          as_of: '2026-12-10',
+          version: 'v4',
+          screener_version: 'v5',
+          sector_scope: 'all',
+          only_pullback: false,
+          sector: null,
+          params: {},
+          strong_xl: [],
+          strong_themes: [],
+          featured_picks: [
+            {
+              symbol: 'NVDA',
+              as_of: '2026-12-10',
+              rank: 1,
+              close: 142.5,
+              primary_sector: 'XLK',
+              primary_sector_label: '科技',
+              rel_1m: 11.4,
+              pullback_pct: -3.2,
+              pullback_ready: true,
+              is_featured: true,
+            },
+          ],
+          streak_window_days: 20,
+          sector_options: [],
+          coverage: {},
+          weekly_delta: {},
+          earnings_coverage: {},
+          warnings: [],
+          candidates: [],
+        })
+      }
+      if (url.pathname === '/api/screens/valuation') {
+        return json({
+          as_of: '2026-12-10',
+          version: 'v2',
+          risk_free: 4.2,
+          macro_context: {
+            as_of: '2026-12-10',
+            real10y_level_pct: 1.85,
+            real10y_as_of: '2026-12-10',
+            real10y_percentile_5y: 65,
+            real10y_sample_days: 1200,
+            risk_conclusion_key: 'calm',
+            risk_conclusion_label: '顺势',
+            risk_level: 'normal',
+            risk_duration_days: 14,
+          },
+          earnings_coverage: null,
+          rows: [],
+          warnings: [],
+        })
+      }
+      if (url.pathname === '/api/valuation/dossiers') {
+        return json({ dossier_version: 'v1.0', as_of: '2026-12-10', items: [] })
+      }
+      if (url.pathname === '/api/status') {
+        return json({
+          generation: 1,
+          as_of: '2026-12-10',
+          generated_at: '2026-12-10T18:00:00Z',
+          cache_entries: 1,
+          cache_bytes: 1000,
+          freshness: { expected_session: '2026-12-10', groups: [], stale: [] },
+        })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  const user = userEvent.setup()
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const pillarsStrip = await screen.findByRole('region', { name: '四支柱宏观状态条' })
+  expect(pillarsStrip).toHaveTextContent('常态扩张')
+  expect(pillarsStrip).toHaveTextContent('资金充裕')
+  expect(pillarsStrip).toHaveTextContent('趋势与广度')
+  expect(pillarsStrip).toHaveTextContent('波动与尾部')
+  expect(pillarsStrip).toHaveTextContent('信用与资金')
+  expect(pillarsStrip).toHaveTextContent('利率与套息')
+
+  const spotlight = await screen.findByRole('region', { name: '动量回踩精选' })
+  expect(spotlight).toHaveTextContent('NVDA')
+  expect(spotlight).toHaveTextContent('回踩就绪')
+
+  // Click NVDA inside Momentum Spotlight -> opens global QuickFactDrawer in-place!
+  await user.click(within(spotlight).getByRole('button', { name: 'NVDA' }))
+  const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
+  await waitFor(() => expect(drawer).toHaveTextContent('NVIDIA Corp.'))
+  expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+})
