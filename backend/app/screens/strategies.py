@@ -21,7 +21,10 @@ import json
 import math
 import sqlite3
 import sys
-from collections.abc import Mapping
+import threading
+from collections import OrderedDict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
@@ -47,6 +50,7 @@ from app.domain import total_return as tr
 from app.domain import verify_core
 from app.domain.bars import Bar
 from app.screens import events as events_screen
+from app.screens import memo
 
 router = APIRouter()
 
@@ -492,15 +496,268 @@ def validate_optional_iso_day(raw: str | None, *, param_name: str = "as_of") -> 
         return cleaned
 
 
+_DEV_FP_CACHE_MAX = 256
+_DEV_FP_CACHE_LOCK = threading.Lock()
+_DevFpCacheKey = tuple[str, memo.Stamp, str, int]
+_DevFpCacheVal = tuple[str, str, str | None]
+_DEV_FP_CACHE: OrderedDict[_DevFpCacheKey, _DevFpCacheVal] = OrderedDict()
+
+
+def clear_strategy_dev_cache() -> None:
+    """Clear the bounded in-process Dev fingerprint cache (used by tests & invalidation)."""
+    with _DEV_FP_CACHE_LOCK:
+        _DEV_FP_CACHE.clear()
+
+
+def _invalidate_strategy_caches(conn: sqlite3.Connection) -> None:
+    """Drop cached strategy list/item views (and cross-table event peek views) after writes."""
+    memo.invalidate(conn, "strategies")
+    memo.invalidate(conn, "strategy")
+    memo.invalidate(conn, "events")
+    clear_strategy_dev_cache()
+
+
+def _strategies_db_watermark(conn: sqlite3.Connection) -> tuple[int, str, str, str, int]:
+    """Cheap index-backed watermark guarding against direct out-of-band & DDL mutations."""
+    sv_row = conn.execute("PRAGMA schema_version").fetchone()
+    schema_ver = int(sv_row[0]) if sv_row is not None else 0
+    row = conn.execute(
+        "SELECT "
+        "(SELECT COUNT(*) FROM strategies), "
+        "(SELECT COALESCE(MAX(updated_at), '') FROM strategies), "
+        "(SELECT COALESCE(MAX(id), 0) FROM strategy_trials), "
+        "(SELECT COALESCE(MAX(id), 0) FROM event_trials)"
+    ).fetchone()
+    if row is None:
+        return (0, "", "0", "0", schema_ver)
+    else:
+        return (int(row[0]), str(row[1]), str(row[2]), str(row[3]), schema_ver)
+
+
+@dataclass
+class _StrategyReadContext:
+    """Request-local shared cache deduplicating SQLite reads across strategy rows."""
+
+    bars_by_symbol: dict[str, list[Bar]] = field(default_factory=dict)
+    dividends_by_symbol: dict[str, list[tuple[str, float]]] = field(default_factory=dict)
+    coverage_by_symbol: dict[str, tuple[str, str, str] | None] = field(default_factory=dict)
+    instrument_kinds: dict[str, str | None] = field(default_factory=dict)
+    us3m_series: list[tuple[str, float]] | None = None
+    us3m_bars: list[Bar] | None = None
+    event_watermark_id: int | None = None
+    latest_event_specs: (
+        tuple[dict[str, ev.EventSpec], dict[str, int], dict[tuple[str, int], ev.EventSpec]] | None
+    ) = None
+    latest_trials_by_hash: dict[str, sqlite3.Row | None] | None = None
+    promotable_trials_by_hash: dict[str, sqlite3.Row | None] | None = None
+
+    def get_bars(self, conn: sqlite3.Connection, symbol: str) -> list[Bar]:
+        if symbol not in self.bars_by_symbol:
+            self.bars_by_symbol[symbol] = store.get_bars(conn, symbol)
+        else:
+            pass
+        return self.bars_by_symbol[symbol]
+
+    def preload_symbols(
+        self,
+        conn: sqlite3.Connection,
+        symbols: Sequence[str],
+        *,
+        need_dividends: bool,
+        need_us3m: bool,
+    ) -> None:
+        missing_bars = [s for s in dict.fromkeys(symbols) if s not in self.bars_by_symbol]
+        if missing_bars:
+            for sym in missing_bars:
+                self.bars_by_symbol[sym] = []
+            rows = conn.execute(
+                "SELECT symbol, date, open, high, low, close, volume FROM daily_bars "
+                "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)) "
+                "ORDER BY symbol, date",
+                (json.dumps(missing_bars),),
+            )
+            for r in rows:
+                self.bars_by_symbol[str(r[0])].append(Bar(r[1], r[2], r[3], r[4], r[5], r[6]))
+        else:
+            pass
+
+        missing_kinds = [s for s in dict.fromkeys(symbols) if s not in self.instrument_kinds]
+        if missing_kinds:
+            for sym in missing_kinds:
+                self.instrument_kinds[sym] = None
+            krows = conn.execute(
+                "SELECT symbol, kind FROM instruments "
+                "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?))",
+                (json.dumps(missing_kinds),),
+            )
+            for kr in krows:
+                self.instrument_kinds[str(kr[0])] = str(kr[1]) if kr[1] is not None else None
+        else:
+            pass
+
+        if need_dividends:
+            missing_divs = [s for s in dict.fromkeys(symbols) if s not in self.dividends_by_symbol]
+            if missing_divs:
+                for sym in missing_divs:
+                    self.dividends_by_symbol[sym] = []
+                    self.coverage_by_symbol[sym] = None
+                drows = conn.execute(
+                    "SELECT symbol, ex_date, cash_amount FROM dividends "
+                    "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)) "
+                    "ORDER BY symbol, ex_date",
+                    (json.dumps(missing_divs),),
+                )
+                for dr in drows:
+                    self.dividends_by_symbol[str(dr[0])].append((str(dr[1]), float(dr[2])))
+                crows = conn.execute(
+                    "SELECT symbol, synced_from, synced_to, source FROM dividend_coverage "
+                    "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?))",
+                    (json.dumps(missing_divs),),
+                )
+                for cr in crows:
+                    self.coverage_by_symbol[str(cr[0])] = (
+                        str(cr[1]),
+                        str(cr[2]),
+                        str(cr[3]),
+                    )
+            else:
+                pass
+        else:
+            pass
+
+        if need_us3m:
+            if self.us3m_series is None:
+                self.us3m_series = store.get_series(conn, "US3M")
+            else:
+                pass
+            if self.us3m_bars is None:
+                self.us3m_bars = self.get_bars(conn, "US3M")
+            else:
+                pass
+        else:
+            pass
+
+    def get_dividends(
+        self, conn: sqlite3.Connection, symbol: str, *, end_date: str | None = None
+    ) -> list[tuple[str, float]]:
+        if symbol not in self.dividends_by_symbol:
+            self.dividends_by_symbol[symbol] = store.get_dividends(conn, symbol)
+        else:
+            pass
+        all_divs = self.dividends_by_symbol[symbol]
+        if end_date is None:
+            return all_divs
+        else:
+            return [(d, amt) for d, amt in all_divs if d <= end_date]
+
+    def get_dividend_coverage(
+        self, conn: sqlite3.Connection, symbol: str
+    ) -> tuple[str, str, str] | None:
+        if symbol not in self.coverage_by_symbol:
+            self.coverage_by_symbol[symbol] = store.get_dividend_coverage(conn, symbol)
+        else:
+            pass
+        return self.coverage_by_symbol[symbol]
+
+    def get_instrument_kind(self, conn: sqlite3.Connection, symbol: str) -> str | None:
+        if symbol not in self.instrument_kinds:
+            self.instrument_kinds[symbol] = store.instrument_kind(conn, symbol)
+        else:
+            pass
+        return self.instrument_kinds[symbol]
+
+    def get_us3m_series(self, conn: sqlite3.Connection) -> list[tuple[str, float]]:
+        if self.us3m_series is None:
+            self.us3m_series = store.get_series(conn, "US3M")
+        else:
+            pass
+        return self.us3m_series
+
+    def get_us3m_bars(self, conn: sqlite3.Connection) -> list[Bar]:
+        if self.us3m_bars is None:
+            self.us3m_bars = self.get_bars(conn, "US3M")
+        else:
+            pass
+        return self.us3m_bars
+
+    def get_event_watermark_id(self, conn: sqlite3.Connection) -> int:
+        if self.event_watermark_id is None:
+            tail = conn.execute("SELECT id FROM event_trials ORDER BY id DESC LIMIT 1").fetchone()
+            self.event_watermark_id = int(tail["id"]) if tail is not None else 0
+        else:
+            pass
+        return self.event_watermark_id
+
+    def get_latest_event_specs(
+        self, conn: sqlite3.Connection
+    ) -> tuple[dict[str, ev.EventSpec], dict[str, int], dict[tuple[str, int], ev.EventSpec]]:
+        if self.latest_event_specs is None:
+            self.latest_event_specs = events_screen._latest_specs_and_versions(conn)
+        else:
+            pass
+        return self.latest_event_specs
+
+    def preload_strategy_trials(
+        self,
+        conn: sqlite3.Connection,
+        spec_hashes: Sequence[str],
+        *,
+        chain_ok: bool,
+    ) -> None:
+        unique = list(dict.fromkeys(spec_hashes))
+        latest_map: dict[str, sqlite3.Row | None] = {h: None for h in unique}
+        prom_map: dict[str, sqlite3.Row | None] = {h: None for h in unique}
+        if unique:
+            all_rows = conn.execute(
+                "SELECT * FROM strategy_trials "
+                "WHERE protocol_version = ? "
+                "AND spec_hash IN (SELECT DISTINCT value FROM json_each(?)) "
+                "ORDER BY id DESC",
+                (sp.STRATEGY_PROTOCOL_VERSION, json.dumps(unique)),
+            ).fetchall()
+            for tr_row in all_rows:
+                sh = str(tr_row["spec_hash"])
+                if latest_map.get(sh) is None:
+                    latest_map[sh] = tr_row
+                else:
+                    pass
+                if (
+                    chain_ok
+                    and prom_map.get(sh) is None
+                    and str(tr_row["oos_start"]) == verify_core.FINAL_OOS_START
+                    and str(tr_row["verdict"]) == "promotable"
+                    and str(tr_row["mode"]) == "promote_check"
+                    and tr_row["dev_pass"] == 1
+                    and tr_row["fdr_pass"] == 1
+                    and tr_row["oos_pass"] == 1
+                    and str(tr_row["data_tier"]) == "tradeable_etf"
+                    and tr_row["survivorship_unverified"] == 0
+                    and str(tr_row["evidence_grade"]) == "dev_significant_oos_consistent"
+                ):
+                    prom_map[sh] = tr_row
+                else:
+                    pass
+        else:
+            pass
+        self.latest_trials_by_hash = latest_map
+        self.promotable_trials_by_hash = prom_map
+
+
 def resolve_universe_tiers_and_survivorship(
     conn: sqlite3.Connection,
     spec: sp.StrategySpec,
+    *,
+    ctx: _StrategyReadContext | None = None,
 ) -> tuple[dict[str, tr.DataTier], tr.DataTier, bool]:
     """Classify each universe symbol from `instruments.kind` (fail-closed for non-ETF)."""
     tiers: dict[str, tr.DataTier] = {}
     survivorship_unverified = False
     for sym in spec.universe.symbols:
-        kind = store.instrument_kind(conn, sym)
+        kind = (
+            ctx.get_instrument_kind(conn, sym)
+            if ctx is not None
+            else store.instrument_kind(conn, sym)
+        )
         if kind == "etf":
             tiers[sym] = "tradeable_etf"
         elif kind == "stock":
@@ -659,6 +916,7 @@ def load_strategy_market_bundle(
     max_bar_date_exclusive: str | None = None,
     event_cutoff: str | None = None,
     require_event_ledger: bool = True,
+    ctx: _StrategyReadContext | None = None,
 ) -> tuple[eng.MarketDataBundle, tr.DataTier, bool]:
     """Load point-in-time `MarketDataBundle` from SQLite without touching post-cutoff rows."""
     req_syms = sp.referenced_symbols(spec)
@@ -667,7 +925,7 @@ def load_strategy_market_bundle(
     cov_by_sym: dict[str, tr.DividendCoverageWindow | None] = {}
 
     for sym in req_syms:
-        raw_bars = store.get_bars(conn, sym)
+        raw_bars = ctx.get_bars(conn, sym) if ctx is not None else store.get_bars(conn, sym)
         filtered: list[Bar] = []
         for b in raw_bars:
             if (as_of is not None and b.date > as_of) or (
@@ -679,13 +937,21 @@ def load_strategy_market_bundle(
         bars_by_sym[sym] = filtered
 
         if spec.return_basis == "total_return":
-            raw_divs = store.get_dividends(conn, sym, end_date=as_of)
+            raw_divs = (
+                ctx.get_dividends(conn, sym, end_date=as_of)
+                if ctx is not None
+                else store.get_dividends(conn, sym, end_date=as_of)
+            )
             divs_by_sym[sym] = {
                 d: amt
                 for d, amt in raw_divs
                 if max_bar_date_exclusive is None or d < max_bar_date_exclusive
             }
-            raw_cov = store.get_dividend_coverage(conn, sym)
+            raw_cov = (
+                ctx.get_dividend_coverage(conn, sym)
+                if ctx is not None
+                else store.get_dividend_coverage(conn, sym)
+            )
             if raw_cov is None:
                 cov_by_sym[sym] = None
             else:
@@ -716,7 +982,10 @@ def load_strategy_market_bundle(
     us3m_fixings: list[tuple[str, float]] = []
     if spec.execution.cash_yield == "US3M":
         us3m_by_date: dict[str, float] = {}
-        for d, v in store.get_series(conn, "US3M"):
+        raw_us3m_series = (
+            ctx.get_us3m_series(conn) if ctx is not None else store.get_series(conn, "US3M")
+        )
+        for d, v in raw_us3m_series:
             if (as_of is not None and d > as_of) or (
                 max_bar_date_exclusive is not None and d >= max_bar_date_exclusive
             ):
@@ -727,7 +996,8 @@ def load_strategy_market_bundle(
                     us3m_by_date[d] = val
                 else:
                     pass
-        for b in store.get_bars(conn, "US3M"):
+        raw_us3m_bars = ctx.get_us3m_bars(conn) if ctx is not None else store.get_bars(conn, "US3M")
+        for b in raw_us3m_bars:
             if (as_of is not None and b.date > as_of) or (
                 max_bar_date_exclusive is not None and b.date >= max_bar_date_exclusive
             ):
@@ -743,7 +1013,7 @@ def load_strategy_market_bundle(
         pass
 
     symbol_tiers, agg_tier, survivorship_unverified = resolve_universe_tiers_and_survivorship(
-        conn, spec
+        conn, spec, ctx=ctx
     )
 
     # Resolve & causally evaluate any referenced upstream events strictly <= effective cutoff.
@@ -765,7 +1035,11 @@ def load_strategy_market_bundle(
         else:
             pass
 
-        latest_specs, _, by_kv = events_screen._latest_specs_and_versions(conn)
+        latest_specs, _, by_kv = (
+            ctx.get_latest_event_specs(conn)
+            if ctx is not None
+            else events_screen._latest_specs_and_versions(conn)
+        )
         resolved_entries: list[
             tuple[str, ev.EventSpec, dict[str, ev.EventSpec], sp.EventOrthogonalityMeta]
         ] = []
@@ -844,12 +1118,18 @@ def load_strategy_market_bundle(
     return bundle, agg_tier, survivorship_unverified
 
 
-def _latest_common_bar_date(conn: sqlite3.Connection, spec: sp.StrategySpec) -> str | None:
+def _latest_common_bar_date(
+    conn: sqlite3.Connection,
+    spec: sp.StrategySpec,
+    *,
+    ctx: _StrategyReadContext | None = None,
+) -> str | None:
     """Return latest common trading date across all referenced symbols of `spec`."""
     req_syms = sp.referenced_symbols(spec)
     common: set[str] | None = None
     for sym in req_syms:
-        dates = {b.date for b in store.get_bars(conn, sym)}
+        raw_bars = ctx.get_bars(conn, sym) if ctx is not None else store.get_bars(conn, sym)
+        dates = {b.date for b in raw_bars}
         if common is None:
             common = dates
         else:
@@ -863,17 +1143,72 @@ def _compute_dev_cutoff_from_bars(
     *,
     as_of: str | None = None,
     oos_start: str = verify_core.FINAL_OOS_START,
+    ctx: _StrategyReadContext | None = None,
 ) -> tuple[str, int]:
     """Compute `(dev_scored_end, n_purge)` strictly from pre-OOS daily bars."""
     req_syms = sp.referenced_symbols(spec)
     bars_only: dict[str, list[Bar]] = {}
     for sym in req_syms:
-        raw_bars = store.get_bars(conn, sym)
+        raw_bars = ctx.get_bars(conn, sym) if ctx is not None else store.get_bars(conn, sym)
         bars_only[sym] = [
             b for b in raw_bars if b.date < oos_start and (as_of is None or b.date <= as_of)
         ]
     mini_bundle = eng.MarketDataBundle(bars_by_symbol=bars_only)
     return sv.resolve_dev_scored_cutoff(spec, mini_bundle, oos_start=oos_start)
+
+
+def _cached_dev_fingerprint(
+    conn: sqlite3.Connection,
+    spec: sp.StrategySpec,
+    *,
+    spec_hash: str,
+    wm_id: int,
+    ctx: _StrategyReadContext | None = None,
+    db_path: str | None = None,
+    db_stamp: memo.Stamp | None = None,
+) -> tuple[str, str, str | None]:
+    """Compute or retrieve immutable Dev `(dev_end, dev_fp, latest_common_date)`."""
+    eff_path = memo._db_file(conn) if db_path is None else db_path
+    cache_key: _DevFpCacheKey | None = None
+    if eff_path:
+        eff_stamp = memo._stamp(conn, eff_path) if db_stamp is None else db_stamp
+        cache_key = (eff_path, eff_stamp, spec_hash, wm_id)
+        with _DEV_FP_CACHE_LOCK:
+            hit = _DEV_FP_CACHE.get(cache_key)
+            if hit is not None:
+                _DEV_FP_CACHE.move_to_end(cache_key)
+                return hit
+            else:
+                pass
+    else:
+        pass
+
+    latest_common = _latest_common_bar_date(conn, spec, ctx=ctx)
+    dev_end, _ = _compute_dev_cutoff_from_bars(conn, spec, ctx=ctx)
+    dev_bundle, _, _ = load_strategy_market_bundle(
+        conn,
+        spec,
+        max_bar_date_exclusive=verify_core.FINAL_OOS_START,
+        event_cutoff=dev_end,
+        require_event_ledger=True,
+        ctx=ctx,
+    )
+    dev_fp = sv.compute_strategy_data_fingerprint(
+        spec,
+        dev_bundle,
+        oos_start=verify_core.FINAL_OOS_START,
+        dev_end_date=dev_end,
+    )
+    result: _DevFpCacheVal = (dev_end, dev_fp, latest_common)
+    if cache_key is not None:
+        with _DEV_FP_CACHE_LOCK:
+            _DEV_FP_CACHE[cache_key] = result
+            _DEV_FP_CACHE.move_to_end(cache_key)
+            while len(_DEV_FP_CACHE) > _DEV_FP_CACHE_MAX:
+                _DEV_FP_CACHE.popitem(last=False)
+    else:
+        pass
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1141,7 +1476,6 @@ def _try_strategy_trial_row_to_model(row: sqlite3.Row) -> StrategyTrialModel | N
             return None
         else:
             pass
-        model.model_dump_json()
         return model
     except (ValueError, TypeError, RecursionError, json.JSONDecodeError, KeyError):
         return None
@@ -1149,6 +1483,8 @@ def _try_strategy_trial_row_to_model(row: sqlite3.Row) -> StrategyTrialModel | N
 
 def _compute_current_strategy_fdr(
     conn: sqlite3.Connection,
+    *,
+    include_summaries: bool = True,
 ) -> tuple[verify_core.SimesBHFdrResult, list[StrategyFamilyFdrSummaryModel]]:
     rows = store.list_strategy_fdr_registered_trials(
         conn, protocol_version=sp.STRATEGY_PROTOCOL_VERSION
@@ -1163,6 +1499,10 @@ def _compute_current_strategy_fdr(
         for r in rows
     ]
     table = verify_core.evaluate_simes_bh_fdr(fdr_inputs, alpha=verify_core.FDR_ALPHA)
+    if not include_summaries:
+        return table, []
+    else:
+        pass
     summaries: list[StrategyFamilyFdrSummaryModel] = []
     for fam_res in sorted(
         table.families.values(), key=lambda item: (item.rank, item.hypothesis_family)
@@ -1192,6 +1532,7 @@ def _safe_current_strategy_fdr(
     conn: sqlite3.Connection,
     *,
     chain_ok: bool,
+    include_summaries: bool = True,
 ) -> tuple[verify_core.SimesBHFdrResult, list[StrategyFamilyFdrSummaryModel]]:
     empty = verify_core.SimesBHFdrResult(
         alpha=verify_core.FDR_ALPHA, m_families=0, passing_families=0, families={}, specs={}
@@ -1201,7 +1542,7 @@ def _safe_current_strategy_fdr(
     else:
         pass
     try:
-        return _compute_current_strategy_fdr(conn)
+        return _compute_current_strategy_fdr(conn, include_summaries=include_summaries)
     except ValueError:
         return empty, []
 
@@ -1213,22 +1554,31 @@ def _strategy_row_to_model(
     fdr_table: verify_core.SimesBHFdrResult,
     chain_ok: bool,
     now: datetime,
+    ctx: _StrategyReadContext | None = None,
+    db_path: str | None = None,
+    db_stamp: memo.Stamp | None = None,
 ) -> StrategyRecordModel:
     raw_def_str = str(row["definition_json"])
     definition_obj: dict[str, Any] = json.loads(raw_def_str)
     parsed_spec = sp.parse_strategy_spec_json(raw_def_str)
     spec_hash = str(row["spec_hash"])
     _, data_tier, survivorship_unverified = resolve_universe_tiers_and_survivorship(
-        conn, parsed_spec
+        conn, parsed_spec, ctx=ctx
     )
 
-    latest_trial_row = store.get_latest_strategy_trial_for_hash(conn, spec_hash)
+    if ctx is not None and ctx.latest_trials_by_hash is not None:
+        latest_trial_row = ctx.latest_trials_by_hash.get(spec_hash)
+    else:
+        latest_trial_row = store.get_latest_strategy_trial_for_hash(conn, spec_hash)
     latest_trial_model = (
         _try_strategy_trial_row_to_model(latest_trial_row) if latest_trial_row is not None else None
     )
-    prom_trial = (
-        store.find_promotable_strategy_trial(conn, spec_hash=spec_hash) if chain_ok else None
-    )
+    if not chain_ok:
+        prom_trial = None
+    elif ctx is not None and ctx.promotable_trials_by_hash is not None:
+        prom_trial = ctx.promotable_trials_by_hash.get(spec_hash)
+    else:
+        prom_trial = store.find_promotable_strategy_trial(conn, spec_hash=spec_hash)
     promotable_trial_id = int(prom_trial["id"]) if prom_trial is not None else None
 
     latest_report_obj: dict[str, Any] | None = None
@@ -1253,8 +1603,11 @@ def _strategy_row_to_model(
     lineage_peeks_used = 0
 
     try:
-        tail = conn.execute("SELECT id FROM event_trials ORDER BY id DESC LIMIT 1").fetchone()
-        wm_id = int(tail["id"]) if tail is not None else 0
+        if ctx is not None:
+            wm_id = ctx.get_event_watermark_id(conn)
+        else:
+            tail = conn.execute("SELECT id FROM event_trials ORDER BY id DESC LIMIT 1").fetchone()
+            wm_id = int(tail["id"]) if tail is not None else 0
         _, resolved_refs, missing_ev = store.extract_and_resolve_spec_event_refs(
             conn, raw_def_str, watermark_id=wm_id
         )
@@ -1262,22 +1615,17 @@ def _strategy_row_to_model(
             hypothesis_family = store._derive_expected_family_from_resolved_refs(
                 parsed_spec, resolved_refs
             )
-            current_as_of = _latest_common_bar_date(conn, parsed_spec) or now.date().isoformat()
             try:
-                dev_end, _ = _compute_dev_cutoff_from_bars(conn, parsed_spec)
-                dev_bundle, _, _ = load_strategy_market_bundle(
+                _, dev_fp, latest_common = _cached_dev_fingerprint(
                     conn,
                     parsed_spec,
-                    max_bar_date_exclusive=verify_core.FINAL_OOS_START,
-                    event_cutoff=dev_end,
-                    require_event_ledger=True,
+                    spec_hash=spec_hash,
+                    wm_id=wm_id,
+                    ctx=ctx,
+                    db_path=db_path,
+                    db_stamp=db_stamp,
                 )
-                dev_fp = sv.compute_strategy_data_fingerprint(
-                    parsed_spec,
-                    dev_bundle,
-                    oos_start=verify_core.FINAL_OOS_START,
-                    dev_end_date=dev_end,
-                )
+                current_as_of = latest_common or now.date().isoformat()
                 elig = store.evaluate_strategy_promote_eligibility(
                     conn,
                     engine_version=sp.engine_version_for_spec(parsed_spec),
@@ -1361,26 +1709,84 @@ def _strategy_row_to_model(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/api/strategies", operation_id="listStrategies")
-def list_strategies_endpoint(
-    conn: ReadConn,
-    now: Now,
-    key: Annotated[str | None, Query()] = None,
-    status: Annotated[StrategyStatus | None, Query()] = None,
-    include_archived: Annotated[bool, Query()] = False,
-    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+def _build_list_strategies(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    clean_key: str | None,
+    status: StrategyStatus | None,
+    include_archived: bool,
+    limit: int,
 ) -> StrategyListResponse:
     chain_valid, chain_errors = store.verify_strategy_trial_chain(conn)
-    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_valid)
+    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_valid, include_summaries=False)
     rows = store.list_strategies(
         conn,
-        key=key.strip() if key and key.strip() else None,
+        key=clean_key,
         status=status,
         include_archived=include_archived,
         limit=limit,
     )
+    ctx = _StrategyReadContext()
+    db_path = memo._db_file(conn)
+    db_stamp = memo._stamp(conn, db_path) if db_path else None
+    wm_id = ctx.get_event_watermark_id(conn)
+    if rows:
+        ctx.preload_strategy_trials(
+            conn,
+            [str(r["spec_hash"]) for r in rows],
+            chain_ok=chain_valid,
+        )
+        syms_to_preload: list[str] = []
+        need_divs = False
+        need_us3m = False
+        with _DEV_FP_CACHE_LOCK:
+            cached_keys = set(_DEV_FP_CACHE.keys()) if (db_path and db_stamp is not None) else set()
+        for r in rows:
+            try:
+                ps = sp.parse_strategy_spec_json(str(r["definition_json"]))
+            except (ValueError, sp.StrategySpecError):
+                continue
+            for u_sym in ps.universe.symbols:
+                syms_to_preload.append(u_sym)
+            sh = str(r["spec_hash"])
+            is_cached = (
+                db_path and db_stamp is not None and (db_path, db_stamp, sh, wm_id) in cached_keys
+            )
+            if not is_cached:
+                syms_to_preload.extend(sp.referenced_symbols(ps))
+                if ps.return_basis == "total_return":
+                    need_divs = True
+                else:
+                    pass
+                if ps.execution.cash_yield == "US3M":
+                    need_us3m = True
+                else:
+                    pass
+            else:
+                pass
+        if syms_to_preload or need_us3m:
+            ctx.preload_symbols(
+                conn,
+                syms_to_preload,
+                need_dividends=need_divs,
+                need_us3m=need_us3m,
+            )
+        else:
+            pass
+    else:
+        pass
     items = [
-        _strategy_row_to_model(conn, r, fdr_table=fdr_table, chain_ok=chain_valid, now=now)
+        _strategy_row_to_model(
+            conn,
+            r,
+            fdr_table=fdr_table,
+            chain_ok=chain_valid,
+            now=now,
+            ctx=ctx,
+            db_path=db_path,
+            db_stamp=db_stamp,
+        )
         for r in rows
     ]
     return StrategyListResponse(
@@ -1393,6 +1799,44 @@ def list_strategies_endpoint(
         fdr_passing_families=fdr_table.passing_families,
         items=items,
     )
+
+
+@router.get(
+    "/api/strategies",
+    operation_id="listStrategies",
+    response_model=StrategyListResponse,
+)
+def list_strategies_endpoint(
+    conn: ReadConn,
+    now: Now,
+    key: Annotated[str | None, Query()] = None,
+    status: Annotated[StrategyStatus | None, Query()] = None,
+    include_archived: Annotated[bool, Query()] = False,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    clean_key = key.strip() if key and key.strip() else None
+    wm = _strategies_db_watermark(conn)
+    cache_key = (
+        f"strategies:list:k={clean_key or ''}:s={status or ''}:"
+        f"arch={int(bool(include_archived))}:lim={limit}:"
+        f"day={now.date().isoformat()}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
+    )
+
+    def _build() -> StrategyListResponse:
+        return _build_list_strategies(
+            conn,
+            now,
+            clean_key=clean_key,
+            status=status,
+            include_archived=include_archived,
+            limit=limit,
+        )
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
+    else:
+        return memo.remember(conn, cache_key, _build)
 
 
 @router.post(
@@ -1462,9 +1906,12 @@ def create_strategy_endpoint(
             pass
         raise
 
+    _invalidate_strategy_caches(conn)
     chain_ok, _ = store.verify_strategy_trial_chain(conn)
-    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok)
-    return _strategy_row_to_model(conn, saved, fdr_table=fdr_table, chain_ok=chain_ok, now=now)
+    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok, include_summaries=False)
+    return _strategy_row_to_model(
+        conn, saved, fdr_table=fdr_table, chain_ok=chain_ok, now=now, ctx=_StrategyReadContext()
+    )
 
 
 @router.get("/api/strategies/trials", operation_id="listStrategyTrials")
@@ -1718,7 +2165,7 @@ def run_strategy_trial_endpoint(
             else:
                 pass
 
-            fdr_table, _ = _compute_current_strategy_fdr(conn)
+            fdr_table, _ = _compute_current_strategy_fdr(conn, include_summaries=False)
             spec_fdr = fdr_table.specs.get(spec_hash)
             if spec_fdr is None:
                 raise HTTPException(
@@ -1905,6 +2352,7 @@ def run_strategy_trial_endpoint(
             pass
         raise
 
+    _invalidate_strategy_caches(conn)
     fdr_table_after, families_after = _safe_current_strategy_fdr(conn, chain_ok=True)
     fam_summary = next(
         (f for f in families_after if f.hypothesis_family == hypothesis_family), None
@@ -1916,6 +2364,7 @@ def run_strategy_trial_endpoint(
             fdr_table=fdr_table_after,
             chain_ok=True,
             now=now,
+            ctx=_StrategyReadContext(),
         )
         if updated_strategy_row is not None
         else None
@@ -2075,8 +2524,11 @@ def promote_strategy_endpoint(
             pass
         raise
 
-    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=True)
-    return _strategy_row_to_model(conn, updated, fdr_table=fdr_table, chain_ok=True, now=now)
+    _invalidate_strategy_caches(conn)
+    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=True, include_summaries=False)
+    return _strategy_row_to_model(
+        conn, updated, fdr_table=fdr_table, chain_ok=True, now=now, ctx=_StrategyReadContext()
+    )
 
 
 @router.post(
@@ -2121,9 +2573,12 @@ def unpublish_strategy_endpoint(
             pass
         raise
 
+    _invalidate_strategy_caches(conn)
     chain_ok, _ = store.verify_strategy_trial_chain(conn)
-    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok)
-    return _strategy_row_to_model(conn, updated, fdr_table=fdr_table, chain_ok=chain_ok, now=now)
+    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok, include_summaries=False)
+    return _strategy_row_to_model(
+        conn, updated, fdr_table=fdr_table, chain_ok=chain_ok, now=now, ctx=_StrategyReadContext()
+    )
 
 
 @router.get("/api/strategies/{strategy_id}/signal", operation_id="getStrategySignal")
@@ -2159,21 +2614,56 @@ def get_strategy_signal_endpoint(
     return TargetExposureSignalResponse.model_validate(payload)
 
 
-@router.get("/api/strategies/{strategy_id}", operation_id="getStrategy")
-def get_strategy_endpoint(
+def _build_get_strategy(
+    conn: sqlite3.Connection,
     strategy_id: int,
-    conn: ReadConn,
-    now: Now,
+    now: datetime,
 ) -> StrategyRecordModel:
-    """Fetch a single strategy version with live FDR, lineage peek count & promote eligibility."""
     row = store.get_strategy(conn, strategy_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"策略 #{strategy_id} 不存在")
     else:
         pass
     chain_ok, _ = store.verify_strategy_trial_chain(conn)
-    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok)
-    return _strategy_row_to_model(conn, row, fdr_table=fdr_table, chain_ok=chain_ok, now=now)
+    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok, include_summaries=False)
+    ctx = _StrategyReadContext()
+    db_path = memo._db_file(conn)
+    db_stamp = memo._stamp(conn, db_path) if db_path else None
+    return _strategy_row_to_model(
+        conn,
+        row,
+        fdr_table=fdr_table,
+        chain_ok=chain_ok,
+        now=now,
+        ctx=ctx,
+        db_path=db_path,
+        db_stamp=db_stamp,
+    )
+
+
+@router.get(
+    "/api/strategies/{strategy_id}",
+    operation_id="getStrategy",
+    response_model=StrategyRecordModel,
+)
+def get_strategy_endpoint(
+    strategy_id: int,
+    conn: ReadConn,
+    now: Now,
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    """Fetch a single strategy version with live FDR, lineage peek count & promote eligibility."""
+    wm = _strategies_db_watermark(conn)
+    cache_key = (
+        f"strategy:item:{strategy_id}:day={now.date().isoformat()}:"
+        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
+    )
+    if request is not None:
+        return memo.cached_response(
+            request, conn, cache_key, lambda: _build_get_strategy(conn, strategy_id, now)
+        )
+    else:
+        return memo.remember(conn, cache_key, lambda: _build_get_strategy(conn, strategy_id, now))
 
 
 @router.post(
@@ -2220,6 +2710,9 @@ def archive_strategy_endpoint(
         else:
             pass
         raise
+    _invalidate_strategy_caches(conn)
     chain_ok, _ = store.verify_strategy_trial_chain(conn)
-    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok)
-    return _strategy_row_to_model(conn, updated, fdr_table=fdr_table, chain_ok=chain_ok, now=now)
+    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok, include_summaries=False)
+    return _strategy_row_to_model(
+        conn, updated, fdr_table=fdr_table, chain_ok=chain_ok, now=now, ctx=_StrategyReadContext()
+    )

@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { MemoryRouter, useLocation } from 'react-router'
@@ -9,7 +9,7 @@ import type {
   RegimeMatrixResponse,
   SimulationsListResponse,
 } from '@/api/queries'
-import { crossAssetProfileQuery, regimeMatrixQuery, simulationsQuery } from '@/api/queries'
+import { crossAssetProfileQuery, regimeMatrixQuery, simulationsQuery, useGenerationSync } from '@/api/queries'
 import App from '@/App'
 import { CrossAssetPcaPanel } from '@/pages/volatility/CrossAssetPcaPanel'
 
@@ -853,6 +853,61 @@ describe('VolRegimeHeatmapCard', () => {
     expect(heatmapRegion).not.toHaveTextContent('大宗与外汇')
     expect(heatmapRegion).toHaveTextContent('已隐藏 2 个无有效样本大类')
   })
+
+  test('defaults to include_cross_asset=false and fetches include_cross_asset=true only on explicit user expand, resetting on strategy switch', async () => {
+    const user = userEvent.setup()
+    const seenUrls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        expect(request.method).toBe('GET')
+        const url = new URL(request.url)
+        seenUrls.push(`${url.pathname}${url.search}`)
+        if (url.pathname === '/api/math/regime-matrix') {
+          const withCross = url.searchParams.get('include_cross_asset') === 'true'
+          return jsonResponse({
+            ...sampleRegimeMatrix,
+            cross_asset: withCross ? sampleRegimeMatrix.cross_asset : null,
+          })
+        }
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <VolRegimeHeatmapCard strategyId={31} />
+      </QueryClientProvider>,
+    )
+    const card = await screen.findByRole('region', { name: '波动率分期稳定性热力图' })
+    expect(card).toHaveTextContent('+2.35 pp')
+    expect(seenUrls).toEqual(['/api/math/regime-matrix?strategy_id=31&include_cross_asset=false'])
+    expect(screen.queryByRole('region', { name: '跨资产与波动分期二维热力矩阵' })).toBeNull()
+
+    // Opt-in button triggers read-only GET with include_cross_asset=true
+    const expandBtn = within(card).getByRole('button', { name: '展开跨资产稳健性矩阵' })
+    await user.click(expandBtn)
+    const heatmapRegion = await within(card).findByRole('region', { name: '跨资产与波动分期二维热力矩阵' })
+    expect(heatmapRegion).toHaveTextContent('有效独立资产数 N_eff = 2.85')
+    expect(seenUrls).toEqual([
+      '/api/math/regime-matrix?strategy_id=31&include_cross_asset=false',
+      '/api/math/regime-matrix?strategy_id=31&include_cross_asset=true',
+    ])
+
+    // Switching strategy resets cross-asset to collapsed (never auto-fires include_cross_asset=true)
+    rerender(
+      <QueryClientProvider client={client}>
+        <VolRegimeHeatmapCard strategyId={32} />
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('button', { name: '展开跨资产稳健性矩阵' })
+    expect(seenUrls).toEqual([
+      '/api/math/regime-matrix?strategy_id=31&include_cross_asset=false',
+      '/api/math/regime-matrix?strategy_id=31&include_cross_asset=true',
+      '/api/math/regime-matrix?strategy_id=32&include_cross_asset=false',
+    ])
+  })
 })
 
 describe('MonteCarloPanel', () => {
@@ -1252,5 +1307,77 @@ describe('v4 workbench routing & panel wiring integration', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('stab=monte_carlo')
     const mcPanel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
     expect(mcPanel).toHaveTextContent('幸运路径警示 (>P90)')
+  })
+
+  test('useGenerationSync invalidates with refetchType active so inactive cached screens do not thundering-herd refetch', async () => {
+    let gen = 1
+    let activeFetches = 0
+    let inactiveFetches = 0
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/status') {
+          return jsonResponse({
+            generation: gen,
+            as_of: '2026-11-27',
+            generated_at: '2026-11-27T18:00:00Z',
+            cache_entries: 2,
+            cache_bytes: 200,
+            freshness: {
+              expected_session: '2026-11-27',
+              groups: [],
+              stale: [],
+              stale_total: 0,
+              stale_truncated: false,
+            },
+          })
+        }
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    function ActiveProbe() {
+      useGenerationSync()
+      const { data } = useQuery({
+        queryKey: ['market'],
+        staleTime: Infinity,
+        queryFn: async () => {
+          activeFetches += 1
+          return { gen, count: activeFetches }
+        },
+      })
+      return <output data-testid="active-fetches">{data?.count ?? 0}</output>
+    }
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    // Seed an inactive (unmounted) cached screen query that must NOT be refetched eagerly!
+    await client.prefetchQuery({
+      queryKey: ['sectors'],
+      staleTime: Infinity,
+      queryFn: async () => {
+        inactiveFetches += 1
+        return { count: inactiveFetches }
+      },
+    })
+    expect(inactiveFetches).toBe(1)
+
+    render(
+      <QueryClientProvider client={client}>
+        <ActiveProbe />
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('active-fetches')).toHaveTextContent('1'))
+
+    // Advance generation 1 -> 2 and invalidate status
+    gen = 2
+    await client.invalidateQueries({ queryKey: ['status'] })
+    await waitFor(() => expect(screen.getByTestId('active-fetches')).toHaveTextContent('2'))
+
+    // Inactive `sectors` query must NOT have refetched in the background (marked stale only)!
+    expect(inactiveFetches).toBe(1)
+    expect(client.getQueryState(['sectors'])?.isInvalidated).toBe(true)
   })
 })
