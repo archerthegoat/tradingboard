@@ -26,8 +26,11 @@ CREATE TABLE IF NOT EXISTS watchlist (
 );
 
 -- Post-v0 tables (`events`, `event_trials`, `strategies`, `strategy_trials`, `simulation_runs`,
--- `dataset_freshness`, `financial_facts`, `edgar_submissions`, `dividends`, etc.) and their
+-- `dataset_freshness`, `financial_facts`, `edgar_submissions`, `dividends`, etc.), their
 -- composite indexes (`idx_event_trials_ver_hash_id`, `idx_event_trials_ver_first`,
 -- `idx_strategy_trials_proto_first`, `idx_strategy_trials_fam_proto_verdict`,
 -- `idx_events_status_key_ver`, `idx_strategies_status_key_ver`,
--- `idx_simulation_runs_engine_created`) are applied idempotently by `db.MIGRATIONS`.
+-- `idx_simulation_runs_engine_created`), and Migration #23 (`strategy_trials` supporting
+-- `protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1')` with per-protocol
+-- `family_immutable` and `is_first_for_hash` uniqueness triggers) are applied idempotently
+-- by `db.MIGRATIONS`.
