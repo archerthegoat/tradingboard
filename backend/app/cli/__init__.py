@@ -455,6 +455,9 @@ _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
         "strategies list",
         "strategies get",
         "strategies create",
+        "strategies backtest",
+        "strategies tearsheet",
+        "strategies compare",
         "strategies explore",
         "strategies promote-check",
         "strategies promote",
@@ -690,9 +693,14 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
                 conn_ops.close()
             else:
                 pass
-        if cmd_label == "data unquarantine":
+        _experimental_ops_schemas = {
+            "data unquarantine": "tb.data.unquarantine/1",
+            "strategies tearsheet": "tb.strategies.tearsheet/1",
+            "strategies compare": "tb.strategies.compare/1",
+        }
+        if cmd_label in _experimental_ops_schemas:
             payload = {
-                "schema_version": "tb.data.unquarantine/1",
+                "schema_version": _experimental_ops_schemas[cmd_label],
                 "envelope_version": contracts.ENVELOPE_VERSION_V1_1,
                 "stability": "experimental",
                 "command": cmd_label,

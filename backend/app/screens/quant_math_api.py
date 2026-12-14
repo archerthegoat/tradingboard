@@ -55,6 +55,7 @@ SimEngineApi = Literal[
     "timing_jitter",
     "regime_stress",
     "garch_fhs",
+    "joint_param",
 ]
 SimSplitMode = Literal["dev_only", "full_unsealed"]
 ActorType = Literal["human", "agent"]
@@ -249,9 +250,11 @@ class MathVolRequest(_BaseRequest):
 class MathCovRequest(_BaseRequest):
     symbols: list[str] = Field(default_factory=list)
     returns_2d: list[list[float]] | None = None
+    dates: list[str] | None = None
     target: qm.ShrinkageTarget = "scaled_identity"
     as_of: str | None = None
     window: int = Field(default=252, ge=20, le=2520)
+    rolling_window: int | None = Field(default=None, ge=20, le=1260)
 
 
 class MathPcaRequest(_BaseRequest):
@@ -320,6 +323,8 @@ class SimulationRunRequest(_BaseRequest):
     vol_scale: float = Field(default=1.0, gt=0.0, le=10.0)
     mean_block_length: int | None = Field(default=None, ge=2, le=252)
     base_friction_bps: float = Field(default=6.0, ge=0.0, le=200.0)
+    perturbation_fraction: float = Field(default=0.20, gt=0.0, lt=1.0)
+    n_draws: int | None = Field(default=None, ge=4, le=512)
     n_paths: int = Field(default=2000, ge=50, le=20000)
     horizon_sessions: int | None = Field(default=None, ge=5, le=2520)
     ruin_threshold_pct: float = Field(default=50.0, gt=0.0, le=100.0)
@@ -329,6 +334,11 @@ class SimulationRunRequest(_BaseRequest):
     force_new: bool = False
     actor: ActorType = "agent"
     actor_id: str | None = None
+
+
+class SimulationHistogramModel(BaseModel):
+    bin_edges: list[float]
+    counts: list[int]
 
 
 class SimulationRunItem(BaseModel):
@@ -350,6 +360,8 @@ class SimulationRunItem(BaseModel):
     actor_id: str | None
     saved: bool = True
     idempotent_replay: bool = False
+    terminal_cagr_hist: SimulationHistogramModel | None = None
+    terminal_mdd_hist: SimulationHistogramModel | None = None
     report: dict[str, Any]
 
 
@@ -1724,18 +1736,401 @@ def _build_cross_asset_stability_payload(
     return raw
 
 
+_JOINT_PARAM_SCENARIO_ID = "joint_param_perturbation"
+_HIST_DEFAULT_BINS = 20
+
+
+def _quantile_summary_to_histogram(
+    q_dict: Mapping[str, Any] | None,
+    n_paths: int,
+    *,
+    n_bins: int = _HIST_DEFAULT_BINS,
+    lower_clip: float | None = None,
+) -> dict[str, Any] | None:
+    """Reconstruct a smooth 20-bin histogram from QuantileSummary anchors summing to `n_paths`."""
+    if not isinstance(q_dict, Mapping) or n_paths < 1 or n_bins < 1:
+        return None
+    else:
+        pass
+
+    keys = ("p01", "p05", "p25", "p50", "p75", "p95", "p99")
+    raw_vals: list[float] = []
+    for k in keys:
+        fv = _finite(q_dict.get(k))
+        if fv is None:
+            return None
+        else:
+            raw_vals.append(fv)
+
+    vals = np.maximum.accumulate(np.asarray(raw_vals, dtype=np.float64))
+    lo_span = max(0.0, float(vals[1] - vals[0]))
+    hi_span = max(0.0, float(vals[6] - vals[5]))
+    x_min = float(vals[0]) - 0.5 * lo_span
+    if lower_clip is not None:
+        x_min = max(lower_clip, x_min)
+    else:
+        pass
+    x_max = float(vals[6]) + 0.5 * hi_span
+
+    if x_max - x_min <= 1e-12:
+        center = float(vals[3])
+        if lower_clip is not None:
+            x_min = max(lower_clip, center - 0.5)
+            x_max = x_min + 1.0
+        else:
+            x_min = center - 0.5
+            x_max = center + 0.5
+        edges = np.linspace(x_min, x_max, n_bins + 1)
+        counts = [0] * n_bins
+        bin_idx = int(np.searchsorted(edges, center, side="right")) - 1
+        bin_idx = max(0, min(n_bins - 1, bin_idx))
+        counts[bin_idx] = int(n_paths)
+        return {
+            "bin_edges": [float(e) for e in edges],
+            "counts": counts,
+        }
+    else:
+        pass
+
+    u_knots = np.asarray([0.0, 0.01, 0.05, 0.25, 0.50, 0.75, 0.95, 0.99, 1.0], dtype=np.float64)
+    x_knots = np.maximum.accumulate(
+        np.asarray(
+            [
+                x_min,
+                float(vals[0]),
+                float(vals[1]),
+                float(vals[2]),
+                float(vals[3]),
+                float(vals[4]),
+                float(vals[5]),
+                float(vals[6]),
+                x_max,
+            ],
+            dtype=np.float64,
+        )
+    )
+    edges = np.linspace(float(x_knots[0]), float(x_knots[-1]), n_bins + 1)
+    # Inverse-interpolate monotone CDF F(x) at bin edges (deduplicating flat x_knots segments).
+    cdf_vals = np.interp(edges, x_knots, u_knots)
+    cdf_vals[0] = 0.0
+    cdf_vals[-1] = 1.0
+    bin_probs = np.maximum(0.0, np.diff(cdf_vals))
+    prob_sum = float(np.sum(bin_probs))
+    if prob_sum <= 1e-15:
+        bin_probs = np.full(n_bins, 1.0 / float(n_bins), dtype=np.float64)
+    else:
+        bin_probs = bin_probs / prob_sum
+
+    # Hamilton largest-remainder apportionment so sum(counts) == n_paths exactly.
+    raw_counts = bin_probs * float(n_paths)
+    floor_counts = np.floor(raw_counts).astype(np.int64)
+    remainder = int(n_paths) - int(np.sum(floor_counts))
+    if remainder > 0:
+        fracs = raw_counts - floor_counts
+        order = np.argsort(-fracs, kind="mergesort")
+        for idx in order[:remainder]:
+            floor_counts[int(idx)] += 1
+    else:
+        pass
+    return {
+        "bin_edges": [float(e) for e in edges],
+        "counts": [int(c) for c in floor_counts],
+    }
+
+
+def _attach_report_histograms(
+    report_dict: dict[str, Any],
+    n_paths: int,
+) -> tuple[SimulationHistogramModel | None, SimulationHistogramModel | None]:
+    """Ensure `terminal_cagr_hist` and `terminal_mdd_hist` exist on both report & item."""
+    raw_cagr_hist = report_dict.get("terminal_cagr_hist")
+    if isinstance(raw_cagr_hist, Mapping) and "bin_edges" in raw_cagr_hist:
+        cagr_hist_dict: dict[str, Any] | None = {
+            "bin_edges": [float(x) for x in raw_cagr_hist["bin_edges"]],
+            "counts": [int(c) for c in raw_cagr_hist["counts"]],
+        }
+    else:
+        cagr_hist_dict = _quantile_summary_to_histogram(
+            report_dict.get("cagr_pct"),
+            n_paths,
+            n_bins=_HIST_DEFAULT_BINS,
+        )
+
+    raw_mdd_hist = report_dict.get("terminal_mdd_hist")
+    if isinstance(raw_mdd_hist, Mapping) and "bin_edges" in raw_mdd_hist:
+        mdd_hist_dict: dict[str, Any] | None = {
+            "bin_edges": [float(x) for x in raw_mdd_hist["bin_edges"]],
+            "counts": [int(c) for c in raw_mdd_hist["counts"]],
+        }
+    else:
+        mdd_hist_dict = _quantile_summary_to_histogram(
+            report_dict.get("max_drawdown_pct"),
+            n_paths,
+            n_bins=_HIST_DEFAULT_BINS,
+            lower_clip=0.0,
+        )
+
+    report_dict["terminal_cagr_hist"] = cagr_hist_dict
+    report_dict["terminal_mdd_hist"] = mdd_hist_dict
+    cagr_model = SimulationHistogramModel(**cagr_hist_dict) if cagr_hist_dict is not None else None
+    mdd_model = SimulationHistogramModel(**mdd_hist_dict) if mdd_hist_dict is not None else None
+    return cagr_model, mdd_model
+
+
+def _build_joint_param_perturbation_specs(
+    spec: sp.StrategySpec,
+    perturbation_fraction: float,
+) -> list[mc.PerturbationSpec]:
+    """Convert `sp.perturbable_params(spec)` into `mc.PerturbationSpec` bounds for LHS sweep."""
+    raw_params = sp.perturbable_params(spec)
+    out: list[mc.PerturbationSpec] = []
+    scale = max(1.0, perturbation_fraction / 0.20)
+    for p in raw_params:
+        is_int = isinstance(p.base_value, int) and not isinstance(p.base_value, bool)
+        base_f = float(p.base_value)
+        lo_20 = min(float(p.minus_20_value), float(p.plus_20_value))
+        hi_20 = max(float(p.minus_20_value), float(p.plus_20_value))
+        lo_v = base_f - (base_f - lo_20) * scale
+        hi_v = base_f + (hi_20 - base_f) * scale
+        if base_f > 0.0:
+            lo_v = max(1.0 if is_int else 1e-4, lo_v)
+        elif base_f < 0.0:
+            hi_v = min(-1.0 if is_int else -1e-4, hi_v)
+        else:
+            pass
+        lo_v = min(lo_v, base_f)
+        hi_v = max(hi_v, base_f)
+
+        if is_int:
+            step: float | None = 1.0
+        elif p.path.endswith("k_atr"):
+            step = 0.25
+        elif p.path.endswith("pct_threshold") or p.path.endswith("rebalance_band"):
+            step = 0.05
+        else:
+            step = None
+
+        out.append(
+            mc.PerturbationSpec(
+                path=p.path,
+                base_value=base_f,
+                min_value=lo_v,
+                max_value=hi_v,
+                step=step,
+                is_int=is_int,
+            )
+        )
+    return out
+
+
+def _execute_joint_param_simulation(
+    conn: sqlite3.Connection,
+    req: SimulationRunRequest,
+    *,
+    validated_as_of: str | None,
+) -> tuple[
+    int,
+    str,
+    SimSplitMode,
+    str,
+    str,
+    str,
+    int,
+    int,
+    dict[str, Any],
+    dict[str, Any],
+]:
+    """Run Engine 2b (`run_joint_param_perturbation_mc`) under strict OOS sealing."""
+    if req.strategy_id is None:
+        raise HTTPException(
+            status_code=422,
+            detail="method=joint_param 联合参数扰动模拟必须指定 strategy_id",
+        )
+    else:
+        pass
+
+    row = store.get_strategy(conn, req.strategy_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"策略 #{req.strategy_id} 不存在")
+    else:
+        pass
+    try:
+        spec = sp.parse_strategy_spec_json(str(row["definition_json"]))
+    except (ValueError, sp.StrategySpecError) as exc:
+        raise HTTPException(status_code=422, detail=f"策略定义解析失败：{exc}") from exc
+
+    is_promoted = _strategy_is_promoted_verified(conn, row)
+    if req.split == "full_unsealed" and not is_promoted:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"策略 #{req.strategy_id} 尚未通过 OOS 晋升门控，禁止访问 full_unsealed；"
+                "仅允许 split=dev_only"
+            ),
+        )
+    else:
+        pass
+    eff_split: SimSplitMode = req.split
+
+    if eff_split == "dev_only":
+        try:
+            dev_end_date, _ = strategies_screen._compute_dev_cutoff_from_bars(
+                conn,
+                spec,
+                as_of=validated_as_of,
+                oos_start=verify_core.FINAL_OOS_START,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Dev 区间数据不足：{exc}") from exc
+        eval_as_of: str | None = (
+            dev_end_date if validated_as_of is None else min(validated_as_of, dev_end_date)
+        )
+        bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+            conn,
+            spec,
+            as_of=eval_as_of,
+            max_bar_date_exclusive=verify_core.FINAL_OOS_START,
+            event_cutoff=eval_as_of,
+            require_event_ledger=False,
+        )
+    else:
+        eval_as_of = validated_as_of
+        bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+            conn,
+            spec,
+            as_of=eval_as_of,
+            require_event_ledger=False,
+        )
+
+    pert_specs = _build_joint_param_perturbation_specs(spec, req.perturbation_fraction)
+    if not pert_specs:
+        raise HTTPException(
+            status_code=422,
+            detail="该策略不包含可扰动的数值参数，无法执行 joint_param 模拟",
+        )
+    else:
+        pass
+
+    try:
+        base_bt = eng.run_strategy_backtest(spec, bundle, as_of=eval_as_of)
+        if len(base_bt.days) < 3:
+            raise ValueError("insufficient_scored_sessions: fewer than 1 scored session")
+        else:
+            pass
+        base_mats = sv._build_market_matrices(spec, bundle, base_bt)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"基准策略执行失败：{exc}") from exc
+
+    base_start_date = base_mats.dates[2]
+    base_stat = sv._score_stage_a_from_common_start(spec, base_bt, base_mats, base_start_date)
+
+    if req.n_draws is not None:
+        eff_draws = int(req.n_draws)
+    elif "n_paths" in req.model_fields_set:
+        eff_draws = max(4, min(int(req.n_paths), 256))
+    else:
+        eff_draws = 64
+
+    eval_cache: dict[tuple[tuple[str, int | float], ...], float | None] = {}
+
+    def _evaluate_candidate(cand_map: Mapping[str, int | float]) -> float | None:
+        cache_k = tuple(sorted(cand_map.items()))
+        if cache_k in eval_cache:
+            return eval_cache[cache_k]
+        else:
+            pass
+        try:
+            cur_spec = spec
+            for p_path, p_val in cand_map.items():
+                cur_spec = sv.apply_perturbed_param(cur_spec, p_path, p_val)
+            pert_payload = {
+                **sp.semantic_spec_dict(cur_spec),
+                "name": spec.name,
+                "description": spec.description,
+                "category": spec.category,
+            }
+            pert_spec = sp.parse_strategy_spec(pert_payload)
+            pert_bt = eng.run_strategy_backtest(pert_spec, bundle, as_of=eval_as_of)
+            pert_mats = sv._build_market_matrices(pert_spec, bundle, pert_bt)
+            if len(pert_mats.dates) < 3:
+                score: float | None = None
+            else:
+                common_start = max(base_start_date, pert_mats.dates[2])
+                score = sv._score_stage_a_from_common_start(
+                    pert_spec, pert_bt, pert_mats, common_start
+                )
+        except (ValueError, sp.StrategySpecError):
+            score = None
+        eval_cache[cache_k] = score
+        return score
+
+    spec_hash = str(row["spec_hash"])
+    jp_res = mc.run_joint_param_perturbation_mc(
+        pert_specs,
+        _evaluate_candidate,
+        base_stat=base_stat,
+        perturbation_fraction=req.perturbation_fraction,
+        n_draws=eff_draws,
+        spec_hash=spec_hash,
+        data_fingerprint=base_bt.data_hash,
+    )
+    if not jp_res.valid:
+        raise HTTPException(
+            status_code=422,
+            detail=f"联合参数扰动模拟计算未通过（reason={jp_res.missing_reason}）",
+        )
+    else:
+        pass
+
+    report_dict: dict[str, Any] = {
+        **jp_res.to_dict(),
+        "engine": "joint_param",
+        "scenario_id": _JOINT_PARAM_SCENARIO_ID,
+        "split": eff_split,
+        "as_of": eval_as_of,
+    }
+    config_payload: dict[str, Any] = {
+        "engine": "joint_param",
+        "scenario_id": _JOINT_PARAM_SCENARIO_ID,
+        "perturbation_fraction": req.perturbation_fraction,
+        "n_draws": jp_res.n_draws,
+        "split": eff_split,
+        "as_of": validated_as_of,
+    }
+    return (
+        int(row["id"]),
+        spec_hash,
+        eff_split,
+        jp_res.mc_version,
+        base_bt.data_hash,
+        jp_res.mc_seed,
+        int(jp_res.n_draws),
+        max(1, len(base_bt.days) - 2),
+        report_dict,
+        config_payload,
+    )
+
+
 def _simulation_row_to_item(
     row: sqlite3.Row,
     *,
     saved: bool = True,
     idempotent_replay: bool = False,
 ) -> SimulationRunItem:
+    report_dict = json.loads(str(row["report_json"]))
+    raw_scenario = str(row["scenario_id"])
+    if raw_scenario == _JOINT_PARAM_SCENARIO_ID or report_dict.get("engine") == "joint_param":
+        resolved_engine: SimEngineApi = "joint_param"
+    else:
+        resolved_engine = row["engine"]
+    n_paths_val = int(row["n_paths"])
+    cagr_hist, mdd_hist = _attach_report_histograms(report_dict, n_paths_val)
     return SimulationRunItem(
         id=int(row["id"]),
         created_at=str(row["created_at"]),
         mc_version=str(row["mc_version"]),
-        engine=row["engine"],
-        scenario_id=str(row["scenario_id"]),
+        engine=resolved_engine,
+        scenario_id=raw_scenario,
         strategy_id=int(row["strategy_id"]) if row["strategy_id"] is not None else None,
         event_id=int(row["event_id"]) if row["event_id"] is not None else None,
         spec_hash=str(row["spec_hash"]),
@@ -1743,13 +2138,15 @@ def _simulation_row_to_item(
         config_hash=str(row["config_hash"]),
         mc_seed=str(row["mc_seed"]),
         split=row["split"],
-        n_paths=int(row["n_paths"]),
+        n_paths=n_paths_val,
         horizon_sessions=int(row["horizon_sessions"]),
         actor=row["actor"],
         actor_id=str(row["actor_id"]) if row["actor_id"] is not None else None,
         saved=saved,
         idempotent_replay=idempotent_replay,
-        report=json.loads(str(row["report_json"])),
+        terminal_cagr_hist=cagr_hist,
+        terminal_mdd_hist=mdd_hist,
+        report=report_dict,
     )
 
 
@@ -1777,197 +2174,239 @@ def execute_simulation(
     event_id: int | None = None
     spec_hash = (req.spec_hash or "ad_hoc").strip() or "ad_hoc"
     eff_split: SimSplitMode = req.split
-    dates: list[str] | None = list(req.dates) if req.dates is not None else None
-    strat_rets: list[float]
-    bench_rets: list[float] | None = (
-        list(req.benchmark_returns) if req.benchmark_returns is not None else None
-    )
-    target_weights_2d: list[list[float]] | None = req.target_weights
-    asset_tr_2d: list[list[float]] | None = req.asset_tr_returns
-    cash_rets: list[float] | None = req.cash_returns
-    data_fp: str | None = None
+    mc_version_val: str
+    api_engine: SimEngineApi
+    db_engine: str
+    scenario_id_val: str
+    data_fp_val: str
+    mc_seed_val: str
+    n_paths_val: int
+    horizon_val: int
+    report_dict: dict[str, Any]
+    config_payload: dict[str, Any]
 
-    if req.strategy_id is not None:
+    if req.method == "joint_param":
         (
-            row,
-            _,
+            strategy_id,
+            spec_hash,
             eff_split,
-            s_dates,
-            s_rets,
-            b_rets,
-            _,
-            _,
-            tw_2d,
-            atr_2d,
-            c_rets,
-            bt_fp,
-        ) = _extract_strategy_series(
-            conn,
-            req.strategy_id,
-            requested_split=req.split,
-            allow_auto_downgrade=False,
-            as_of=validated_as_of,
-        )
-        strategy_id = int(row["id"])
-        spec_hash = str(row["spec_hash"])
-        dates = s_dates
-        strat_rets = s_rets
-        bench_rets = b_rets
-        target_weights_2d = tw_2d
-        asset_tr_2d = atr_2d
-        cash_rets = c_rets
-        data_fp = bt_fp
-    elif req.event_id is not None:
-        (
-            e_row,
-            _,
-            e_hash,
-            eff_split,
-            e_dates,
-            e_rets,
-            eb_rets,
-            _,
-            e_fp,
-        ) = _extract_event_series(
-            conn,
-            req.event_id,
-            requested_split=req.split,
-            allow_auto_downgrade=False,
-            as_of=validated_as_of,
-        )
-        event_id = int(e_row["id"])
-        spec_hash = e_hash
-        dates = e_dates
-        strat_rets = e_rets
-        bench_rets = eb_rets
-        data_fp = e_fp
+            mc_version_val,
+            data_fp_val,
+            mc_seed_val,
+            n_paths_val,
+            horizon_val,
+            report_dict,
+            config_payload,
+        ) = _execute_joint_param_simulation(conn, req, validated_as_of=validated_as_of)
+        api_engine = "joint_param"
+        # Persist under Engine 2 (`timing_jitter`) with distinct scenario_id so existing SQLite
+        # CHECK constraint on `simulation_runs.engine` stays intact without DDL migrations.
+        db_engine = "timing_jitter"
+        scenario_id_val = _JOINT_PARAM_SCENARIO_ID
     else:
-        assert req.strategy_returns is not None
-        strat_rets = list(req.strategy_returns)
-        if spec_hash == "ad_hoc":
-            raw_sig = verify_core.canonical_json({"returns": strat_rets[:20], "n": len(strat_rets)})
-            spec_hash = hashlib.sha256(raw_sig.encode()).hexdigest()
-        else:
-            pass
+        dates: list[str] | None = list(req.dates) if req.dates is not None else None
+        strat_rets: list[float]
+        bench_rets: list[float] | None = (
+            list(req.benchmark_returns) if req.benchmark_returns is not None else None
+        )
+        target_weights_2d: list[list[float]] | None = req.target_weights
+        asset_tr_2d: list[list[float]] | None = req.asset_tr_returns
+        cash_rets: list[float] | None = req.cash_returns
+        data_fp: str | None = None
 
-    if req.method == "block_bootstrap":
-        report = mc.run_block_bootstrap_mc(
-            strat_rets,
-            benchmark_returns=bench_rets,
-            dates=dates,
-            method="stationary",
-            mean_block_length=req.mean_block_length,
-            n_paths=req.n_paths,
-            horizon_sessions=req.horizon_sessions,
-            ruin_threshold_pct=req.ruin_threshold_pct,
-            split=eff_split,
-            dev_cutoff_date=verify_core.FINAL_OOS_START,
-            spec_hash=spec_hash,
-            data_fingerprint=data_fp,
-        )
-    elif req.method == "cbb":
-        report = mc.run_block_bootstrap_mc(
-            strat_rets,
-            benchmark_returns=bench_rets,
-            dates=dates,
-            method="cbb",
-            mean_block_length=req.mean_block_length,
-            n_paths=req.n_paths,
-            horizon_sessions=req.horizon_sessions,
-            ruin_threshold_pct=req.ruin_threshold_pct,
-            split=eff_split,
-            dev_cutoff_date=verify_core.FINAL_OOS_START,
-            spec_hash=spec_hash,
-            data_fingerprint=data_fp,
-        )
-    elif req.method == "timing_jitter":
-        if target_weights_2d is None or asset_tr_2d is None:
-            target_weights_2d = [[1.0] for _ in strat_rets]
-            asset_tr_2d = [[r] for r in strat_rets]
-        else:
-            pass
-        report = mc.run_execution_fragility_mc(
-            target_weights_2d,
-            asset_tr_2d,
-            cash_returns=cash_rets,
-            benchmark_returns=bench_rets,
-            dates=dates,
-            base_friction_bps=req.base_friction_bps,
-            n_paths=req.n_paths,
-            ruin_threshold_pct=req.ruin_threshold_pct,
-            split=eff_split,
-            dev_cutoff_date=verify_core.FINAL_OOS_START,
-            spec_hash=spec_hash,
-            data_fingerprint=data_fp,
-        )
-    elif req.method == "regime_stress":
-        if dates is not None and len(dates) == len(strat_rets):
-            bench_for_reg = bench_rets if bench_rets is not None else strat_rets
-            reg_labels, _ = _classify_regimes_for_dates(conn, dates, bench_for_reg)
-        else:
-            cls = rs.classify_causal_vol_regimes(
-                regime_basis="asset_rv_percentile",
-                returns=bench_rets if bench_rets is not None else strat_rets,
-                rolling_window=max(20, min(rs.DEFAULT_ROLLING_WINDOW, len(strat_rets))),
-                min_obs=min(rs.DEFAULT_MIN_OBS, max(20, len(strat_rets) // 4)),
+        if req.strategy_id is not None:
+            (
+                row,
+                _,
+                eff_split,
+                s_dates,
+                s_rets,
+                b_rets,
+                _,
+                _,
+                tw_2d,
+                atr_2d,
+                c_rets,
+                bt_fp,
+            ) = _extract_strategy_series(
+                conn,
+                req.strategy_id,
+                requested_split=req.split,
+                allow_auto_downgrade=False,
+                as_of=validated_as_of,
             )
-            reg_labels = cls.regimes if cls.valid else tuple("normal_vol" for _ in strat_rets)
-        report = mc.run_vol_stress_mc(
-            strat_rets,
-            reg_labels,
-            benchmark_returns=bench_rets,
-            dates=dates,
-            scenario=req.scenario,
-            mean_block_length=req.mean_block_length or mc.DEFAULT_BLOCK_FALLBACK,
-            n_paths=req.n_paths,
-            horizon_sessions=req.horizon_sessions,
-            ruin_threshold_pct=req.ruin_threshold_pct,
-            split=eff_split,
-            dev_cutoff_date=verify_core.FINAL_OOS_START,
-            spec_hash=spec_hash,
-            data_fingerprint=data_fp,
-        )
-    else:
-        report = mc.run_garch_fhs_stress_mc(
-            strat_rets,
-            benchmark_returns=bench_rets,
-            dates=dates,
-            innovations=req.innovations,
-            student_t_df=req.student_t_df,
-            vol_scale=req.vol_scale,
-            n_paths=req.n_paths,
-            horizon_sessions=req.horizon_sessions,
-            ruin_threshold_pct=req.ruin_threshold_pct,
-            split=eff_split,
-            dev_cutoff_date=verify_core.FINAL_OOS_START,
-            spec_hash=spec_hash,
-            data_fingerprint=data_fp,
-        )
+            strategy_id = int(row["id"])
+            spec_hash = str(row["spec_hash"])
+            dates = s_dates
+            strat_rets = s_rets
+            bench_rets = b_rets
+            target_weights_2d = tw_2d
+            asset_tr_2d = atr_2d
+            cash_rets = c_rets
+            data_fp = bt_fp
+        elif req.event_id is not None:
+            (
+                e_row,
+                _,
+                e_hash,
+                eff_split,
+                e_dates,
+                e_rets,
+                eb_rets,
+                _,
+                e_fp,
+            ) = _extract_event_series(
+                conn,
+                req.event_id,
+                requested_split=req.split,
+                allow_auto_downgrade=False,
+                as_of=validated_as_of,
+            )
+            event_id = int(e_row["id"])
+            spec_hash = e_hash
+            dates = e_dates
+            strat_rets = e_rets
+            bench_rets = eb_rets
+            data_fp = e_fp
+        else:
+            assert req.strategy_returns is not None
+            strat_rets = list(req.strategy_returns)
+            if spec_hash == "ad_hoc":
+                raw_sig = verify_core.canonical_json(
+                    {"returns": strat_rets[:20], "n": len(strat_rets)}
+                )
+                spec_hash = hashlib.sha256(raw_sig.encode()).hexdigest()
+            else:
+                pass
 
-    if not report.valid:
-        raise HTTPException(
-            status_code=422,
-            detail=f"蒙特卡洛模拟计算未通过（reason={report.missing_reason}）",
-        )
-    else:
-        pass
+        if req.method == "block_bootstrap":
+            report = mc.run_block_bootstrap_mc(
+                strat_rets,
+                benchmark_returns=bench_rets,
+                dates=dates,
+                method="stationary",
+                mean_block_length=req.mean_block_length,
+                n_paths=req.n_paths,
+                horizon_sessions=req.horizon_sessions,
+                ruin_threshold_pct=req.ruin_threshold_pct,
+                split=eff_split,
+                dev_cutoff_date=verify_core.FINAL_OOS_START,
+                spec_hash=spec_hash,
+                data_fingerprint=data_fp,
+            )
+        elif req.method == "cbb":
+            report = mc.run_block_bootstrap_mc(
+                strat_rets,
+                benchmark_returns=bench_rets,
+                dates=dates,
+                method="cbb",
+                mean_block_length=req.mean_block_length,
+                n_paths=req.n_paths,
+                horizon_sessions=req.horizon_sessions,
+                ruin_threshold_pct=req.ruin_threshold_pct,
+                split=eff_split,
+                dev_cutoff_date=verify_core.FINAL_OOS_START,
+                spec_hash=spec_hash,
+                data_fingerprint=data_fp,
+            )
+        elif req.method == "timing_jitter":
+            if target_weights_2d is None or asset_tr_2d is None:
+                target_weights_2d = [[1.0] for _ in strat_rets]
+                asset_tr_2d = [[r] for r in strat_rets]
+            else:
+                pass
+            report = mc.run_execution_fragility_mc(
+                target_weights_2d,
+                asset_tr_2d,
+                cash_returns=cash_rets,
+                benchmark_returns=bench_rets,
+                dates=dates,
+                base_friction_bps=req.base_friction_bps,
+                n_paths=req.n_paths,
+                ruin_threshold_pct=req.ruin_threshold_pct,
+                split=eff_split,
+                dev_cutoff_date=verify_core.FINAL_OOS_START,
+                spec_hash=spec_hash,
+                data_fingerprint=data_fp,
+            )
+        elif req.method == "regime_stress":
+            if dates is not None and len(dates) == len(strat_rets):
+                bench_for_reg = bench_rets if bench_rets is not None else strat_rets
+                reg_labels, _ = _classify_regimes_for_dates(conn, dates, bench_for_reg)
+            else:
+                cls = rs.classify_causal_vol_regimes(
+                    regime_basis="asset_rv_percentile",
+                    returns=bench_rets if bench_rets is not None else strat_rets,
+                    rolling_window=max(20, min(rs.DEFAULT_ROLLING_WINDOW, len(strat_rets))),
+                    min_obs=min(rs.DEFAULT_MIN_OBS, max(20, len(strat_rets) // 4)),
+                )
+                reg_labels = cls.regimes if cls.valid else tuple("normal_vol" for _ in strat_rets)
+            report = mc.run_vol_stress_mc(
+                strat_rets,
+                reg_labels,
+                benchmark_returns=bench_rets,
+                dates=dates,
+                scenario=req.scenario,
+                mean_block_length=req.mean_block_length or mc.DEFAULT_BLOCK_FALLBACK,
+                n_paths=req.n_paths,
+                horizon_sessions=req.horizon_sessions,
+                ruin_threshold_pct=req.ruin_threshold_pct,
+                split=eff_split,
+                dev_cutoff_date=verify_core.FINAL_OOS_START,
+                spec_hash=spec_hash,
+                data_fingerprint=data_fp,
+            )
+        else:
+            report = mc.run_garch_fhs_stress_mc(
+                strat_rets,
+                benchmark_returns=bench_rets,
+                dates=dates,
+                innovations=req.innovations,
+                student_t_df=req.student_t_df,
+                vol_scale=req.vol_scale,
+                n_paths=req.n_paths,
+                horizon_sessions=req.horizon_sessions,
+                ruin_threshold_pct=req.ruin_threshold_pct,
+                split=eff_split,
+                dev_cutoff_date=verify_core.FINAL_OOS_START,
+                spec_hash=spec_hash,
+                data_fingerprint=data_fp,
+            )
 
-    api_engine: SimEngineApi = _DOMAIN_TO_API_ENGINE.get(report.engine, req.method)
-    report_dict = report.to_dict()
-    config_payload = {
-        "engine": api_engine,
-        "scenario": req.scenario if req.method == "regime_stress" else None,
-        "innovations": req.innovations if req.method == "garch_fhs" else None,
-        "student_t_df": req.student_t_df if req.method == "garch_fhs" else None,
-        "vol_scale": req.vol_scale if req.method == "garch_fhs" else None,
-        "mean_block_length": req.mean_block_length,
-        "base_friction_bps": req.base_friction_bps if req.method == "timing_jitter" else None,
-        "n_paths": report.n_paths,
-        "horizon_sessions": report.horizon_sessions,
-        "ruin_threshold_pct": req.ruin_threshold_pct,
-        "split": eff_split,
-        "as_of": validated_as_of,
-    }
+        if not report.valid:
+            raise HTTPException(
+                status_code=422,
+                detail=f"蒙特卡洛模拟计算未通过（reason={report.missing_reason}）",
+            )
+        else:
+            pass
+
+        api_engine = _DOMAIN_TO_API_ENGINE.get(report.engine, req.method)
+        db_engine = api_engine
+        mc_version_val = report.mc_version
+        scenario_id_val = report.scenario_id
+        spec_hash = report.spec_hash
+        data_fp_val = report.data_fingerprint
+        mc_seed_val = report.mc_seed
+        n_paths_val = report.n_paths
+        horizon_val = report.horizon_sessions
+        report_dict = report.to_dict()
+        config_payload = {
+            "engine": api_engine,
+            "scenario": req.scenario if req.method == "regime_stress" else None,
+            "innovations": req.innovations if req.method == "garch_fhs" else None,
+            "student_t_df": req.student_t_df if req.method == "garch_fhs" else None,
+            "vol_scale": req.vol_scale if req.method == "garch_fhs" else None,
+            "mean_block_length": req.mean_block_length,
+            "base_friction_bps": req.base_friction_bps if req.method == "timing_jitter" else None,
+            "n_paths": n_paths_val,
+            "horizon_sessions": horizon_val,
+            "ruin_threshold_pct": req.ruin_threshold_pct,
+            "split": eff_split,
+            "as_of": validated_as_of,
+        }
+
+    cagr_hist, mdd_hist = _attach_report_histograms(report_dict, n_paths_val)
     config_hash = hashlib.sha256(verify_core.canonical_json(config_payload).encode()).hexdigest()
     now_iso = now.astimezone(UTC).isoformat(timespec="seconds")
     clean_actor_id = req.actor_id.strip() if req.actor_id and req.actor_id.strip() else None
@@ -1976,22 +2415,24 @@ def execute_simulation(
         return SimulationRunItem(
             id=None,
             created_at=now_iso,
-            mc_version=report.mc_version,
+            mc_version=mc_version_val,
             engine=api_engine,
-            scenario_id=report.scenario_id,
+            scenario_id=scenario_id_val,
             strategy_id=strategy_id,
             event_id=event_id,
-            spec_hash=report.spec_hash,
-            data_fingerprint=report.data_fingerprint,
+            spec_hash=spec_hash,
+            data_fingerprint=data_fp_val,
             config_hash=config_hash,
-            mc_seed=report.mc_seed,
+            mc_seed=mc_seed_val,
             split=eff_split,
-            n_paths=report.n_paths,
-            horizon_sessions=report.horizon_sessions,
+            n_paths=n_paths_val,
+            horizon_sessions=horizon_val,
             actor=req.actor,
             actor_id=clean_actor_id,
             saved=False,
             idempotent_replay=False,
+            terminal_cagr_hist=cagr_hist,
+            terminal_mdd_hist=mdd_hist,
             report=report_dict,
         )
     else:
@@ -2007,18 +2448,18 @@ def execute_simulation(
         saved_row, replayed = store.save_simulation_run(
             conn,
             created_at=ts,
-            mc_version=report.mc_version,
-            engine=api_engine,
-            scenario_id=report.scenario_id,
+            mc_version=mc_version_val,
+            engine=db_engine,
+            scenario_id=scenario_id_val,
             strategy_id=strategy_id,
             event_id=event_id,
-            spec_hash=report.spec_hash,
-            data_fingerprint=report.data_fingerprint,
+            spec_hash=spec_hash,
+            data_fingerprint=data_fp_val,
             config_hash=config_hash,
-            mc_seed=report.mc_seed,
+            mc_seed=mc_seed_val,
             split=eff_split,
-            n_paths=report.n_paths,
-            horizon_sessions=report.horizon_sessions,
+            n_paths=n_paths_val,
+            horizon_sessions=horizon_val,
             actor=req.actor,
             actor_id=clean_actor_id,
             report_json=json.dumps(report_dict, ensure_ascii=False, allow_nan=False),
@@ -2438,7 +2879,7 @@ def compute_math_cov_endpoint(
     body: MathCovRequest,
     conn: ReadConn,
 ) -> dict[str, Any]:
-    """Stateless read-only Ledoit-Wolf shrinkage covariance & correlation matrix."""
+    """Stateless read-only Ledoit-Wolf covariance & optional rolling correlation summary."""
     try:
         validated_as_of = _validate_iso_day(body.as_of)
     except ValueError as exc:
@@ -2446,9 +2887,22 @@ def compute_math_cov_endpoint(
 
     as_of_eff = validated_as_of
     ret_basis = "raw_input"
+    rolling_dates_src: list[str] | None = None
     if body.returns_2d is not None:
         syms = _validate_inline_returns_2d(body.returns_2d, body.symbols)
-        lw = qm.compute_ledoit_wolf_cov(body.returns_2d, syms, target=body.target)
+        mat_input: Sequence[Sequence[float]] | np.ndarray = body.returns_2d
+        n_rows = len(body.returns_2d)
+        if body.dates is not None:
+            if len(body.dates) != n_rows:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"dates 长度（{len(body.dates)}）必须与 returns_2d 行数（{n_rows}）一致",
+                )
+            else:
+                rolling_dates_src = list(body.dates)
+        else:
+            pass
+        lw = qm.compute_ledoit_wolf_cov(mat_input, syms, target=body.target)
     else:
         syms_in = body.symbols if body.symbols else list(DEFAULT_CROSS_ASSET_PANEL)
         dates, kept_syms, mat, basis = _align_symbol_return_panel(
@@ -2460,13 +2914,75 @@ def compute_math_cov_endpoint(
             pass
         as_of_eff = dates[-1]
         ret_basis = basis
+        syms = kept_syms
+        mat_input = mat
+        n_rows = int(mat.shape[0])
+        rolling_dates_src = dates
         lw = qm.compute_ledoit_wolf_cov(mat, kept_syms, target=body.target)
+
+    rolling_payload: dict[str, Any] | None = None
+    if body.rolling_window is not None:
+        if body.rolling_window > n_rows:
+            raise HTTPException(
+                status_code=422,
+                detail=f"rolling_window（{body.rolling_window}）不能超过可用样本行数（{n_rows}）",
+            )
+        else:
+            pass
+        rolled = qm.rolling_ledoit_wolf_cov(
+            mat_input,
+            syms,
+            window=body.rolling_window,
+            target=body.target,
+        )
+        roll_dates: list[str] = []
+        roll_eff_rank: list[float | None] = []
+        roll_avg_corr: list[float | None] = []
+        roll_shrink: list[float | None] = []
+        for idx, res_i in enumerate(rolled):
+            if res_i is None:
+                continue
+            else:
+                pass
+            roll_dates.append(rolling_dates_src[idx] if rolling_dates_src is not None else str(idx))
+            if res_i.valid and res_i.corr is not None:
+                c_mat = np.asarray(res_i.corr, dtype=np.float64)
+                n_a = int(c_mat.shape[0])
+                avg_c = (
+                    float((np.sum(c_mat) - float(n_a)) / float(n_a * (n_a - 1)))
+                    if n_a >= 2
+                    else None
+                )
+                eigs = np.linalg.eigvalsh(c_mat)
+                pos = eigs[eigs > 1e-12]
+                if pos.size > 0:
+                    probs = pos / float(np.sum(pos))
+                    eff_r: float | None = float(np.exp(-np.sum(probs * np.log(probs))))
+                else:
+                    eff_r = None
+                roll_eff_rank.append(_finite(eff_r))
+                roll_avg_corr.append(_finite(avg_c))
+                roll_shrink.append(_finite(res_i.shrinkage_delta))
+            else:
+                roll_eff_rank.append(None)
+                roll_avg_corr.append(None)
+                roll_shrink.append(None)
+        rolling_payload = {
+            "window": body.rolling_window,
+            "dates": roll_dates,
+            "effective_rank": roll_eff_rank,
+            "avg_corr": roll_avg_corr,
+            "shrinkage_alpha": roll_shrink,
+        }
+    else:
+        pass
 
     return {
         "schema_version": "tb.math.cov/1",
         "as_of": as_of_eff,
         "return_basis": ret_basis,
         "ledoit_wolf": lw.to_dict(),
+        "rolling": rolling_payload,
     }
 
 
@@ -2835,15 +3351,28 @@ def list_simulations_endpoint(
     limit: Annotated[int, Query(ge=1, le=200)] = 20,
 ) -> SimulationsListResponse:
     """List persisted Monte Carlo simulation snapshots (newest first)."""
-    rows = store.list_simulation_runs(
-        conn,
-        strategy_id=strategy_id,
-        event_id=event_id,
-        spec_hash=spec_hash,
-        engine=engine,
-        limit=limit,
-    )
-    return SimulationsListResponse(items=[_simulation_row_to_item(r) for r in rows])
+    if engine in ("joint_param", "timing_jitter"):
+        rows = store.list_simulation_runs(
+            conn,
+            strategy_id=strategy_id,
+            event_id=event_id,
+            spec_hash=spec_hash,
+            engine="timing_jitter",
+            limit=min(500, max(limit * 5, 100)),
+        )
+        items = [_simulation_row_to_item(r) for r in rows]
+        filtered = [it for it in items if it.engine == engine][:limit]
+        return SimulationsListResponse(items=filtered)
+    else:
+        rows = store.list_simulation_runs(
+            conn,
+            strategy_id=strategy_id,
+            event_id=event_id,
+            spec_hash=spec_hash,
+            engine=engine,
+            limit=limit,
+        )
+        return SimulationsListResponse(items=[_simulation_row_to_item(r) for r in rows])
 
 
 @router.get("/api/simulations/compare", operation_id="compareSimulations")
