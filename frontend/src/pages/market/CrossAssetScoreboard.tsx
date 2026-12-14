@@ -76,11 +76,6 @@ function fmtVolPct(val: number | null | undefined): string {
   return `${val.toFixed(1)}%`
 }
 
-function fmtSignedFixed(val: number | null | undefined, digits = 2): string {
-  if (val == null || !Number.isFinite(val)) return '—'
-  return `${val > 0 ? '+' : ''}${val.toFixed(digits)}`
-}
-
 function fmtMaxDd(val: number | null | undefined): string {
   if (val == null || !Number.isFinite(val)) return '—'
   const signed = val > 0 ? -val : val
@@ -285,7 +280,7 @@ export function CrossAssetScoreboard() {
                 覆盖 7 大资产类别（美股宽基、美股板块、美债利率、信用利差、黄金贵金属、大宗与外汇、国际权益）；点击任意行切换上方 252 日交互式因果波动率下钻图，点击代码徽章直接打开标的速览抽屉。
               </p>
               <p>
-                TSMOM(126) 为 126 日波动率调整时间序列动量；EWMA、21d 实现波动与 GARCH(1,1) 严格遵循因果递推（无未来函数）。
+                TSMOM(126) 为近 126 个交易日（约 6 个月）累计涨跌幅（%）；EWMA、21d 实现波动与 GARCH(1,1) 严格遵循因果递推（无未来函数）。
               </p>
             </div>
           </MethodNote>
@@ -517,7 +512,7 @@ export function CrossAssetScoreboard() {
                     {percent(row.ret_1y)}
                   </td>
                   <td className={cn('px-2 py-1.5 text-right font-mono', changeColor(row.tsmom_126))}>
-                    {fmtSignedFixed(row.tsmom_126, 2)}
+                    {percent(row.tsmom_126)}
                   </td>
                   <td className="px-2 py-1.5 text-right font-mono text-slate-300">{fmtVolPct(row.ann_vol)}</td>
                   <td className="px-2 py-1.5 text-right font-mono font-medium text-sky-300">

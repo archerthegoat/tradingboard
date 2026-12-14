@@ -19,8 +19,8 @@ const SORT_OPTIONS = [
 ] as const
 
 const OUTCOME_STYLE: Record<CoOccurrenceTriggerModel['outcome'], { label: string; chip: string }> = {
-  win: { label: '正收益', chip: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300' },
-  loss: { label: '负收益', chip: 'border-rose-500/28 bg-rose-500/14 text-rose-300' },
+  win: { label: '同向命中', chip: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300' },
+  loss: { label: '反向偏离', chip: 'border-rose-500/28 bg-rose-500/14 text-rose-300' },
   pending: { label: '待定/封存', chip: 'border-amber-500/28 bg-amber-500/14 text-amber-300' },
 }
 

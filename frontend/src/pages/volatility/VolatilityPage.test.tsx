@@ -401,7 +401,7 @@ test('C2: cross_asset tab renders 36-ETF 7-class filterable/sortable scoreboard,
                 ret_1m: 3.4,
                 ret_3m: 8.1,
                 ret_1y: 22.5,
-                tsmom_126: 1.45,
+                tsmom_126: 14.5,
                 ann_vol: 14.2,
                 ewma_vol: 15.8,
                 garch_vol: 16.3,
@@ -417,7 +417,7 @@ test('C2: cross_asset tab renders 36-ETF 7-class filterable/sortable scoreboard,
                 ret_1m: -2.1,
                 ret_3m: -4.5,
                 ret_1y: -1.2,
-                tsmom_126: -0.62,
+                tsmom_126: -6.2,
                 ann_vol: 16.5,
                 ewma_vol: 18.2,
                 garch_vol: 19.1,
@@ -433,7 +433,7 @@ test('C2: cross_asset tab renders 36-ETF 7-class filterable/sortable scoreboard,
                 ret_1m: 6.8,
                 ret_3m: 12.4,
                 ret_1y: 31.2,
-                tsmom_126: 2.15,
+                tsmom_126: 21.5,
                 ann_vol: 13.8,
                 ewma_vol: 14.9,
                 garch_vol: 15.2,
@@ -476,8 +476,11 @@ test('C2: cross_asset tab renders 36-ETF 7-class filterable/sortable scoreboard,
   await screen.findByText('36 ETF × 7 类跨资产动量与因果波动记分牌')
   const board = screen.getByRole('region', { name: '36 ETF 跨资产记分牌' })
   expect(board).toHaveTextContent('SPY')
+  expect(board).toHaveTextContent('+14.50%')
   expect(board).toHaveTextContent('TLT')
+  expect(board).toHaveTextContent('-6.20%')
   expect(board).toHaveTextContent('GLD')
+  expect(board).toHaveTextContent('+21.50%')
   expect(board.textContent ?? '').not.toMatch(/买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i)
 
   // Click TLT row -> triggers GET /api/screens/macro-charts/vol/TLT?window=252

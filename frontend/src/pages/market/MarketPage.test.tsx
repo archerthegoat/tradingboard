@@ -488,6 +488,8 @@ test('C1/C2: renders explicit four_pillars (incl. rates_carry) + slow_cycle_foot
   expect(within(coOcc).getByRole('region', { name: '今日四柱对照基准' })).toHaveTextContent('TODAY · 2026-11-05')
   expect(coOcc).toHaveTextContent('2020-03-16')
   expect(coOcc).toHaveTextContent('+28.4%')
+  expect(coOcc).toHaveTextContent('同向命中')
+  expect(coOcc).not.toHaveTextContent('正收益')
   expect(coOcc).toHaveTextContent('96%')
   expect(coOcc).toHaveTextContent('OOS 封存')
   expect(screen.getByRole('main').textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
