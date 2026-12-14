@@ -48,10 +48,7 @@ from app.data import (
     yahoo,
 )
 from app.domain import events as ev
-from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
-from app.domain import strategy_validation as sv
-from app.domain import verify_core
 from app.screens import dossier as dossier_screen
 from app.screens import events as events_screen
 from app.screens import sectors as sectors_screen
@@ -472,6 +469,36 @@ def add_strategies_subcommands(st_actions: argparse._SubParsersAction, add_commo
     sub_tr.add_argument("--family", default=None, help="按假设族过滤")
     sub_tr.add_argument("--protocol-version", default=None, help="协议版本")
     sub_tr.add_argument("--limit", type=int, default=100)
+
+    sub_ts = st_actions.add_parser(
+        "tearsheet", help="生成策略机构级 Tearsheet（净值/回撤/滚动指标/流水/归因）"
+    )
+    add_common(sub_ts)
+    sub_ts.add_argument("strategy_id", type=int, help="策略 ID")
+    sub_ts.add_argument(
+        "--split",
+        choices=("dev_only", "full_unsealed"),
+        default="dev_only",
+        help="样本划分（未晋升策略强制 dev_only）",
+    )
+    sub_ts.add_argument(
+        "--period",
+        choices=("daily", "weekly"),
+        default="daily",
+        help="时间序列采样频率（daily 或 weekly）",
+    )
+
+    sub_cmp = st_actions.add_parser(
+        "compare", help="多策略同区间叠加对比与相关性矩阵（2..6 个策略）"
+    )
+    add_common(sub_cmp)
+    sub_cmp.add_argument("ids", help="逗号分隔的 2..6 个策略 ID，如 2,3,12")
+    sub_cmp.add_argument(
+        "--split",
+        choices=("dev_only", "full_unsealed"),
+        default="dev_only",
+        help="样本划分（任一未晋升则拒绝 full_unsealed）",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1595,68 +1622,97 @@ def run_strategies_ops(
 
     elif kind == "backtest":
         if use_api:
-            raise validation_error(
-                "参数无效：`strategies backtest` 仅支持本地只读 `--db` 执行（不写账本）；"
-                "远程请使用 `strategies explore`",
-                code="api_transport_unsupported",
+            cleaned_spec = str(args.spec).strip()
+            if cleaned_spec.isdigit():
+                strat_obj = _client_for(runtime, api_client).get_json(
+                    f"/api/strategies/{int(cleaned_spec)}"
+                )
+                raw_spec = strat_obj.get("definition")
+                if not isinstance(raw_spec, dict):
+                    raise validation_error(
+                        f"策略 #{cleaned_spec} 返回缺少有效 definition 规格",
+                        code="invalid_strategy_spec",
+                    )
+                else:
+                    pass
+            else:
+                raw_spec = _load_json_object(args.spec, label="策略规格文件")
+            bt_req_dict: dict[str, Any] = {"spec": raw_spec}
+            if args.as_of:
+                bt_req_dict["as_of"] = args.as_of
+            else:
+                pass
+            bt_req = _parse_pydantic(strategies_screen.StrategyBacktestRequest, bt_req_dict)
+            data = _client_for(runtime, api_client).request_json(
+                "POST",
+                "/api/strategies/backtest",
+                json_body=bt_req.model_dump(exclude_none=True),
             )
+            return data.get("dev_end"), dict(data), [], None, False
         else:
             assert conn is not None
             try:
                 spec_obj, _ = strat_cli.resolve_strategy_spec_arg(conn, args.spec)
-                as_of_cutoff = strategies_screen.validate_optional_iso_day(
-                    args.as_of, param_name="--as-of"
+                res_bt = strategies_screen.build_stateless_strategy_backtest(
+                    conn, spec_obj, as_of=args.as_of
                 )
             except (ValueError, sp.StrategySpecError) as exc:
                 raise validation_error(str(exc)) from exc
-            dev_scored_end, _ = strategies_screen._compute_dev_cutoff_from_bars(
-                conn,
-                spec_obj,
-                as_of=as_of_cutoff,
-                oos_start=verify_core.FINAL_OOS_START,
-            )
-            eff_ev_cut = (
-                dev_scored_end if as_of_cutoff is None else min(as_of_cutoff, dev_scored_end)
-            )
-            dev_bundle, _, surv = strategies_screen.load_strategy_market_bundle(
-                conn,
-                spec_obj,
-                as_of=as_of_cutoff,
-                max_bar_date_exclusive=verify_core.FINAL_OOS_START,
-                event_cutoff=eff_ev_cut,
-                require_event_ledger=False,
-            )
-            rep = sv.validate_strategy(
-                spec_obj,
-                dev_bundle,
-                mode="descriptive",
-                oos_start=verify_core.FINAL_OOS_START,
-                run_nulls=False,
-                run_plateau=False,
-                survivorship_unverified=surv,
-            )
-            rb_enum = eng.RETURN_BASIS_ENUMS[spec_obj.return_basis]
-            bt_data: dict[str, Any] = {
-                "engine_version": rep.engine_version,
-                "protocol_version": rep.protocol_version,
-                "spec_hash": sp.format_sha256_prefixed(rep.spec_hash),
-                "hypothesis_family": rep.hypothesis_family,
-                "objective_enum": rep.objective_enum,
-                "return_basis": spec_obj.return_basis,
-                "return_basis_enum": {"code": rb_enum.code, "label": rb_enum.label},
-                "data_tier": rep.data_tier,
-                "survivorship_unverified": rep.survivorship_unverified,
-                "oos_start": rep.oos_start,
-                "dev_start": rep.dev_start,
-                "dev_end": rep.dev_end,
-                "n_sessions_dev": rep.n_sessions_dev,
-                "embargo_sessions": rep.embargo_sessions,
-                "verdict": rep.verdict,
-                "report": rep.to_dict(),
-            }
             return (
-                rep.dev_end,
-                bt_data,
+                res_bt.dev_end,
+                res_bt.model_dump(),
+                [],
+                store.read_generation(conn),
+                False,
+            )
+
+    elif kind == "tearsheet":
+        if use_api:
+            data = _client_for(runtime, api_client).get_json(
+                f"/api/strategies/{args.strategy_id}/tearsheet",
+                params={"split": args.split, "freq": args.period},
+            )
+            dates_list = (data.get("series") or {}).get("dates") or []
+            ts_as_of = dates_list[-1] if dates_list else data.get("dev_end_date")
+            return ts_as_of, dict(data), [], None, False
+        else:
+            assert conn is not None
+            try:
+                res_ts = strategies_screen._build_strategy_tearsheet(
+                    conn,
+                    args.strategy_id,
+                    split=args.split,
+                    freq=args.period,
+                )
+            except HTTPException as exc:
+                raise from_http_status(exc.status_code, str(exc.detail)) from exc
+            except ValueError as exc:
+                raise validation_error(str(exc)) from exc
+            ts_as_of = res_ts.series.dates[-1] if res_ts.series.dates else res_ts.dev_end_date
+            return ts_as_of, res_ts.model_dump(), [], store.read_generation(conn), False
+
+    elif kind == "compare":
+        if use_api:
+            data = _client_for(runtime, api_client).get_json(
+                "/api/strategies/compare",
+                params={"ids": args.ids, "split": args.split},
+            )
+            return data.get("common_end"), dict(data), [], None, False
+        else:
+            assert conn is not None
+            try:
+                res_cmp = strategies_screen._build_compare_strategies(
+                    conn,
+                    ids_raw=args.ids,
+                    split=args.split,
+                )
+            except HTTPException as exc:
+                raise from_http_status(exc.status_code, str(exc.detail)) from exc
+            except ValueError as exc:
+                raise validation_error(str(exc)) from exc
+            return (
+                res_cmp.common_end,
+                res_cmp.model_dump(),
                 [],
                 store.read_generation(conn),
                 False,
@@ -1907,6 +1963,70 @@ def ops_markdown(payload: dict[str, Any]) -> str:
                 for r in lst.get("rows") or []
             ]
             lines += table(["代码", "类型", "标星", "收盘", "涨跌"], rows) if rows else ["空"]
+    elif cmd == "strategies tearsheet":
+        ser = d.get("series") or {}
+        dates_seq = ser.get("dates") or []
+        eq_b_seq = ser.get("equity_b") or []
+        final_ret = ((eq_b_seq[-1] - 1.0) * 100.0) if eq_b_seq else None
+        start_txt = dates_seq[0] if dates_seq else "—"
+        end_txt = dates_seq[-1] if dates_seq else "—"
+        syms_txt = ", ".join(d.get("symbols") or [])
+        lines += [
+            f"- 策略：`#{d.get('strategy_id')} {d.get('strategy_key')} v{d.get('version')}` · "
+            f"划分：`{d.get('split')}` · 频率：`{d.get('freq')}`",
+            f"- 区间：`{start_txt}` → `{end_txt}`"
+            f"（{len(dates_seq)} 点） · Stage B 累计收益：{num(final_ret, 2, '%')}",
+            f"- 交易流水事件：{d.get('blotter_total_events', 0)} 笔 · 标的：{syms_txt}",
+        ]
+        attr_rows = d.get("leg_attribution") or []
+        if attr_rows:
+            lines += [
+                "",
+                "## 分腿归因",
+                "",
+                *table(
+                    ["标的", "平均权重", "PnL 贡献", "年化换手", "年化摩擦(bps)", "止损次数"],
+                    [
+                        [
+                            a["symbol"],
+                            num((a.get("avg_weight") or 0.0) * 100.0, 1, "%"),
+                            num(a.get("pnl_contribution_pct"), 2, "%"),
+                            num(a.get("annualized_turnover"), 2, "x"),
+                            num(a.get("cost_drag_bps"), 1),
+                            str(a.get("stop_count", 0)),
+                        ]
+                        for a in attr_rows
+                    ],
+                ),
+            ]
+        else:
+            pass
+    elif cmd == "strategies compare":
+        lines += [
+            f"- 划分：`{d.get('split')}` · 公共区间：`{d.get('common_start')}` → "
+            f"`{d.get('common_end')}`（{d.get('n_common_sessions', 0)} 交易日）",
+            "",
+        ]
+        cmp_items = d.get("items") or []
+        if cmp_items:
+            lines += table(
+                ["ID", "策略", "CAGR(B)", "超额(pp)", "HAC夏普", "MaxDD", "Ulcer", "年化换手"],
+                [
+                    [
+                        str(it["strategy_id"]),
+                        f"{it['strategy_key']} v{it['version']}",
+                        num(it.get("cagr_b_pct"), 2, "%"),
+                        num(it.get("active_cagr_pp"), 2, "pp"),
+                        num(it.get("hac_sharpe_b"), 2),
+                        num(it.get("mdd_b_pct"), 2, "%"),
+                        num(it.get("ulcer_b_pct"), 2, "%"),
+                        num(it.get("annualized_turnover"), 2, "x"),
+                    ]
+                    for it in cmp_items
+                ],
+            )
+        else:
+            lines.append("无对比项。")
     elif isinstance(d, dict) and "results" in d and isinstance(d["results"], list):
         rows = [
             [

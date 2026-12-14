@@ -2051,6 +2051,16 @@
               "default": 200,
               "title": "Limit"
             }
+          },
+          {
+            "name": "summary",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Summary"
+            }
           }
         ],
         "responses": {
@@ -2392,6 +2402,169 @@
         }
       }
     },
+    "/api/strategies/backtest": {
+      "post": {
+        "summary": "Backtest Strategy Stateless Endpoint",
+        "description": "Stateless Dev-only descriptive backtest preview (query_only=ON, zero FDR pollution).",
+        "operationId": "backtestStrategyStateless",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyBacktestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyBacktestResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/strategies/compare": {
+      "get": {
+        "summary": "Compare Strategies Endpoint",
+        "description": "Compare 2..6 strategies on common overlap dates with pairwise return correlations.",
+        "operationId": "compareStrategies",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated 2..6 integer strategy IDs",
+              "title": "Ids"
+            },
+            "description": "Comma-separated 2..6 integer strategy IDs"
+          },
+          {
+            "name": "split",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "dev_only",
+                "full_unsealed"
+              ],
+              "type": "string",
+              "default": "dev_only",
+              "title": "Split"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyCompareResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/strategies/{strategy_id}/tearsheet": {
+      "get": {
+        "summary": "Get Strategy Tearsheet Endpoint",
+        "description": "Strategy tearsheet with Stage A/B curves, drawdowns, rolling stats, blotter & leg PnL.",
+        "operationId": "getStrategyTearsheet",
+        "parameters": [
+          {
+            "name": "strategy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Strategy Id"
+            }
+          },
+          {
+            "name": "split",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "dev_only",
+                "full_unsealed"
+              ],
+              "type": "string",
+              "default": "dev_only",
+              "title": "Split"
+            }
+          },
+          {
+            "name": "freq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "daily",
+                "weekly"
+              ],
+              "type": "string",
+              "default": "daily",
+              "title": "Freq"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyTearsheetResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/strategies/{strategy_id}": {
       "get": {
         "summary": "Get Strategy Endpoint",
@@ -2692,7 +2865,7 @@
     "/api/math/cov": {
       "post": {
         "summary": "Compute Math Cov Endpoint",
-        "description": "Stateless read-only Ledoit-Wolf shrinkage covariance & correlation matrix.",
+        "description": "Stateless read-only Ledoit-Wolf covariance & optional rolling correlation summary.",
         "operationId": "computeMathCov",
         "requestBody": {
           "content": {
@@ -3056,7 +3229,8 @@
                     "cbb",
                     "timing_jitter",
                     "regime_stress",
-                    "garch_fhs"
+                    "garch_fhs",
+                    "joint_param"
                   ],
                   "type": "string"
                 },
@@ -11351,6 +11525,20 @@
             ],
             "title": "Returns 2D"
           },
+          "dates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dates"
+          },
           "target": {
             "type": "string",
             "enum": [
@@ -11377,6 +11565,19 @@
             "minimum": 20.0,
             "title": "Window",
             "default": 252
+          },
+          "rolling_window": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1260.0,
+                "minimum": 20.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rolling Window"
           }
         },
         "additionalProperties": false,
@@ -17953,6 +18154,30 @@
         ],
         "title": "SimulationCompareResponse"
       },
+      "SimulationHistogramModel": {
+        "properties": {
+          "bin_edges": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Bin Edges"
+          },
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Counts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bin_edges",
+          "counts"
+        ],
+        "title": "SimulationHistogramModel"
+      },
       "SimulationRunItem": {
         "properties": {
           "id": {
@@ -17981,7 +18206,8 @@
               "cbb",
               "timing_jitter",
               "regime_stress",
-              "garch_fhs"
+              "garch_fhs",
+              "joint_param"
             ],
             "title": "Engine"
           },
@@ -18071,6 +18297,26 @@
             "type": "boolean",
             "title": "Idempotent Replay",
             "default": false
+          },
+          "terminal_cagr_hist": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SimulationHistogramModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "terminal_mdd_hist": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SimulationHistogramModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "report": {
             "additionalProperties": true,
@@ -18232,7 +18478,8 @@
               "cbb",
               "timing_jitter",
               "regime_stress",
-              "garch_fhs"
+              "garch_fhs",
+              "joint_param"
             ],
             "title": "Method",
             "default": "block_bootstrap"
@@ -18289,6 +18536,26 @@
             "minimum": 0.0,
             "title": "Base Friction Bps",
             "default": 6.0
+          },
+          "perturbation_fraction": {
+            "type": "number",
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Perturbation Fraction",
+            "default": 0.2
+          },
+          "n_draws": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 512.0,
+                "minimum": 4.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Draws"
           },
           "n_paths": {
             "type": "integer",
@@ -18959,6 +19226,378 @@
         ],
         "title": "StoredDossierMeta"
       },
+      "StrategyBacktestRequest": {
+        "properties": {
+          "spec": {
+            "$ref": "#/components/schemas/StrategySpecInput"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "spec"
+        ],
+        "title": "StrategyBacktestRequest",
+        "description": "Stateless Dev-only descriptive backtest request (zero DB writes, zero FDR pollution)."
+      },
+      "StrategyBacktestResponse": {
+        "properties": {
+          "engine_version": {
+            "type": "string",
+            "title": "Engine Version"
+          },
+          "protocol_version": {
+            "type": "string",
+            "title": "Protocol Version"
+          },
+          "spec_hash": {
+            "type": "string",
+            "title": "Spec Hash"
+          },
+          "hypothesis_family": {
+            "type": "string",
+            "title": "Hypothesis Family"
+          },
+          "objective_enum": {
+            "type": "string",
+            "enum": [
+              "risk_adjusted",
+              "drawdown",
+              "dip_buy"
+            ],
+            "title": "Objective Enum"
+          },
+          "return_basis": {
+            "type": "string",
+            "enum": [
+              "total_return",
+              "price_return_only"
+            ],
+            "title": "Return Basis"
+          },
+          "return_basis_enum": {
+            "$ref": "#/components/schemas/EnumItemModel"
+          },
+          "data_tier": {
+            "type": "string",
+            "enum": [
+              "tradeable_etf",
+              "untradeable_index",
+              "synthetic_tr"
+            ],
+            "title": "Data Tier"
+          },
+          "survivorship_unverified": {
+            "type": "boolean",
+            "title": "Survivorship Unverified"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start"
+          },
+          "dev_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Start"
+          },
+          "dev_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev End"
+          },
+          "n_sessions_dev": {
+            "type": "integer",
+            "title": "N Sessions Dev"
+          },
+          "embargo_sessions": {
+            "type": "integer",
+            "title": "Embargo Sessions"
+          },
+          "verdict": {
+            "type": "string",
+            "title": "Verdict"
+          },
+          "report": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Report"
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine_version",
+          "protocol_version",
+          "spec_hash",
+          "hypothesis_family",
+          "objective_enum",
+          "return_basis",
+          "return_basis_enum",
+          "data_tier",
+          "survivorship_unverified",
+          "oos_start",
+          "dev_start",
+          "dev_end",
+          "n_sessions_dev",
+          "embargo_sessions",
+          "verdict",
+          "report"
+        ],
+        "title": "StrategyBacktestResponse"
+      },
+      "StrategyCompareCorrelationModel": {
+        "properties": {
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Labels"
+          },
+          "strategy_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Strategy Ids"
+          },
+          "total_return_corr": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Total Return Corr"
+          },
+          "active_return_corr": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Active Return Corr"
+          }
+        },
+        "type": "object",
+        "required": [
+          "labels",
+          "strategy_ids",
+          "total_return_corr",
+          "active_return_corr"
+        ],
+        "title": "StrategyCompareCorrelationModel"
+      },
+      "StrategyCompareItemModel": {
+        "properties": {
+          "strategy_id": {
+            "type": "integer",
+            "title": "Strategy Id"
+          },
+          "strategy_key": {
+            "type": "string",
+            "title": "Strategy Key"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "objective_enum": {
+            "type": "string",
+            "enum": [
+              "risk_adjusted",
+              "drawdown",
+              "dip_buy"
+            ],
+            "title": "Objective Enum"
+          },
+          "normalized_equity_b": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Normalized Equity B"
+          },
+          "underwater_dd_b": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Underwater Dd B"
+          },
+          "cagr_b_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cagr B Pct"
+          },
+          "bench_b_cagr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench B Cagr Pct"
+          },
+          "active_cagr_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Cagr Pp"
+          },
+          "hac_sharpe_b": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hac Sharpe B"
+          },
+          "mdd_b_pct": {
+            "type": "number",
+            "title": "Mdd B Pct"
+          },
+          "ulcer_b_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ulcer B Pct"
+          },
+          "annualized_turnover": {
+            "type": "number",
+            "title": "Annualized Turnover"
+          }
+        },
+        "type": "object",
+        "required": [
+          "strategy_id",
+          "strategy_key",
+          "version",
+          "objective_enum",
+          "normalized_equity_b",
+          "underwater_dd_b",
+          "cagr_b_pct",
+          "bench_b_cagr_pct",
+          "active_cagr_pp",
+          "hac_sharpe_b",
+          "mdd_b_pct",
+          "ulcer_b_pct",
+          "annualized_turnover"
+        ],
+        "title": "StrategyCompareItemModel"
+      },
+      "StrategyCompareResponse": {
+        "properties": {
+          "split": {
+            "type": "string",
+            "enum": [
+              "dev_only",
+              "full_unsealed"
+            ],
+            "title": "Split"
+          },
+          "common_start": {
+            "type": "string",
+            "title": "Common Start"
+          },
+          "common_end": {
+            "type": "string",
+            "title": "Common End"
+          },
+          "n_common_sessions": {
+            "type": "integer",
+            "title": "N Common Sessions"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyCompareItemModel"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "correlation_matrix": {
+            "$ref": "#/components/schemas/StrategyCompareCorrelationModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "split",
+          "common_start",
+          "common_end",
+          "n_common_sessions",
+          "dates",
+          "items",
+          "correlation_matrix"
+        ],
+        "title": "StrategyCompareResponse"
+      },
       "StrategyCreateRequest": {
         "properties": {
           "key": {
@@ -19417,6 +20056,124 @@
           "sizing"
         ],
         "title": "StrategySpecInput"
+      },
+      "StrategyTearsheetResponse": {
+        "properties": {
+          "strategy_id": {
+            "type": "integer",
+            "title": "Strategy Id"
+          },
+          "strategy_key": {
+            "type": "string",
+            "title": "Strategy Key"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "engine_version": {
+            "type": "string",
+            "title": "Engine Version"
+          },
+          "protocol_version": {
+            "type": "string",
+            "title": "Protocol Version"
+          },
+          "split": {
+            "type": "string",
+            "enum": [
+              "dev_only",
+              "full_unsealed"
+            ],
+            "title": "Split"
+          },
+          "freq": {
+            "type": "string",
+            "enum": [
+              "daily",
+              "weekly"
+            ],
+            "title": "Freq"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start"
+          },
+          "dev_end_date": {
+            "type": "string",
+            "title": "Dev End Date"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols"
+          },
+          "series": {
+            "$ref": "#/components/schemas/TearsheetSeriesModel"
+          },
+          "crisis_windows": {
+            "items": {
+              "$ref": "#/components/schemas/TearsheetCrisisWindowModel"
+            },
+            "type": "array",
+            "title": "Crisis Windows"
+          },
+          "calendar_returns": {
+            "items": {
+              "$ref": "#/components/schemas/TearsheetCalendarYearModel"
+            },
+            "type": "array",
+            "title": "Calendar Returns"
+          },
+          "top_drawdowns": {
+            "items": {
+              "$ref": "#/components/schemas/TearsheetDrawdownEpisodeModel"
+            },
+            "type": "array",
+            "title": "Top Drawdowns"
+          },
+          "blotter": {
+            "items": {
+              "$ref": "#/components/schemas/TearsheetBlotterEventModel"
+            },
+            "type": "array",
+            "title": "Blotter"
+          },
+          "blotter_total_events": {
+            "type": "integer",
+            "title": "Blotter Total Events"
+          },
+          "leg_attribution": {
+            "items": {
+              "$ref": "#/components/schemas/TearsheetLegAttributionModel"
+            },
+            "type": "array",
+            "title": "Leg Attribution"
+          }
+        },
+        "type": "object",
+        "required": [
+          "strategy_id",
+          "strategy_key",
+          "version",
+          "engine_version",
+          "protocol_version",
+          "split",
+          "freq",
+          "oos_start",
+          "dev_end_date",
+          "symbols",
+          "series",
+          "crisis_windows",
+          "calendar_returns",
+          "top_drawdowns",
+          "blotter",
+          "blotter_total_events",
+          "leg_attribution"
+        ],
+        "title": "StrategyTearsheetResponse"
       },
       "StrategyTrialCreateRequest": {
         "properties": {
@@ -20714,6 +21471,453 @@
           "promoted_at"
         ],
         "title": "TargetExposureTrialModel"
+      },
+      "TearsheetBlotterEventModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "turnover": {
+            "type": "number",
+            "title": "Turnover"
+          },
+          "cost_bps": {
+            "type": "number",
+            "title": "Cost Bps"
+          },
+          "exposure_before": {
+            "type": "number",
+            "title": "Exposure Before"
+          },
+          "exposure_after": {
+            "type": "number",
+            "title": "Exposure After"
+          },
+          "stop_triggered": {
+            "type": "boolean",
+            "title": "Stop Triggered"
+          },
+          "reason_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reason Codes"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/TearsheetBlotterLegModel"
+            },
+            "type": "array",
+            "title": "Legs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "turnover",
+          "cost_bps",
+          "exposure_before",
+          "exposure_after",
+          "stop_triggered",
+          "reason_codes",
+          "legs"
+        ],
+        "title": "TearsheetBlotterEventModel"
+      },
+      "TearsheetBlotterLegModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "prev_w": {
+            "type": "number",
+            "title": "Prev W"
+          },
+          "new_w": {
+            "type": "number",
+            "title": "New W"
+          },
+          "delta_w": {
+            "type": "number",
+            "title": "Delta W"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "prev_w",
+          "new_w",
+          "delta_w"
+        ],
+        "title": "TearsheetBlotterLegModel"
+      },
+      "TearsheetCalendarYearModel": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "months": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Months"
+          },
+          "active_months": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Active Months"
+          },
+          "ytd_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ytd Pct"
+          },
+          "bench_b_ytd_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench B Ytd Pct"
+          },
+          "active_ytd_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Ytd Pp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "year",
+          "months",
+          "active_months",
+          "ytd_pct",
+          "bench_b_ytd_pct",
+          "active_ytd_pp"
+        ],
+        "title": "TearsheetCalendarYearModel"
+      },
+      "TearsheetCrisisWindowModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "start": {
+            "type": "string",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "title": "End"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "start",
+          "end"
+        ],
+        "title": "TearsheetCrisisWindowModel"
+      },
+      "TearsheetDrawdownEpisodeModel": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "start_date": {
+            "type": "string",
+            "title": "Start Date"
+          },
+          "trough_date": {
+            "type": "string",
+            "title": "Trough Date"
+          },
+          "recovery_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Date"
+          },
+          "depth_pct": {
+            "type": "number",
+            "title": "Depth Pct"
+          },
+          "duration_sessions": {
+            "type": "integer",
+            "title": "Duration Sessions"
+          },
+          "recovery_sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Sessions"
+          },
+          "censored": {
+            "type": "boolean",
+            "title": "Censored"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "start_date",
+          "trough_date",
+          "recovery_date",
+          "depth_pct",
+          "duration_sessions",
+          "recovery_sessions",
+          "censored"
+        ],
+        "title": "TearsheetDrawdownEpisodeModel"
+      },
+      "TearsheetLegAttributionModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "avg_weight": {
+            "type": "number",
+            "title": "Avg Weight"
+          },
+          "pnl_contribution_pct": {
+            "type": "number",
+            "title": "Pnl Contribution Pct"
+          },
+          "annualized_turnover": {
+            "type": "number",
+            "title": "Annualized Turnover"
+          },
+          "cost_drag_bps": {
+            "type": "number",
+            "title": "Cost Drag Bps"
+          },
+          "stop_count": {
+            "type": "integer",
+            "title": "Stop Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "avg_weight",
+          "pnl_contribution_pct",
+          "annualized_turnover",
+          "cost_drag_bps",
+          "stop_count"
+        ],
+        "title": "TearsheetLegAttributionModel"
+      },
+      "TearsheetSeriesModel": {
+        "properties": {
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "equity_a": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Equity A"
+          },
+          "equity_b": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Equity B"
+          },
+          "equity_bench_a": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Equity Bench A"
+          },
+          "equity_bench_b": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Equity Bench B"
+          },
+          "underwater_dd_b": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Underwater Dd B"
+          },
+          "underwater_dd_bench_b": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Underwater Dd Bench B"
+          },
+          "exposure": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Exposure"
+          },
+          "weights_by_symbol": {
+            "additionalProperties": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Weights By Symbol"
+          },
+          "rolling_252d_sharpe": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Rolling 252D Sharpe"
+          },
+          "rolling_63d_vol": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Rolling 63D Vol"
+          },
+          "rolling_63d_vol_bench_b": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Rolling 63D Vol Bench B"
+          },
+          "rolling_252d_beta_spy": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Rolling 252D Beta Spy"
+          },
+          "rolling_252d_active_cagr": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Rolling 252D Active Cagr"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dates",
+          "equity_a",
+          "equity_b",
+          "equity_bench_a",
+          "equity_bench_b",
+          "underwater_dd_b",
+          "underwater_dd_bench_b",
+          "exposure",
+          "weights_by_symbol",
+          "rolling_252d_sharpe",
+          "rolling_63d_vol",
+          "rolling_63d_vol_bench_b",
+          "rolling_252d_beta_spy",
+          "rolling_252d_active_cagr"
+        ],
+        "title": "TearsheetSeriesModel"
       },
       "TermRatioModel": {
         "properties": {
