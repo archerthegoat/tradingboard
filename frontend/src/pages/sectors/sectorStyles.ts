@@ -1,21 +1,23 @@
 import type React from 'react'
 
 export const QUADRANT_STYLE: Record<string, string> = {
-  领先: 'bg-emerald-50 text-emerald-700',
-  转弱: 'bg-amber-50 text-amber-700',
-  落后: 'bg-red-50 text-red-700',
-  改善: 'bg-blue-50 text-blue-700',
+  领先: 'border border-emerald-500/25 bg-emerald-500/12 text-emerald-300',
+  转弱: 'border border-amber-500/28 bg-amber-500/14 text-amber-300',
+  落后: 'border border-rose-500/28 bg-rose-500/14 text-rose-300',
+  改善: 'border border-sky-500/28 bg-sky-500/14 text-sky-300',
 }
 
 export const TREND_STYLE: Record<string, string> = {
-  上升: 'text-emerald-700',
-  震荡: 'text-amber-700',
-  下降: 'text-red-700',
+  上升: 'text-pos',
+  震荡: 'text-warn',
+  下降: 'text-neg',
 }
 
-/** Red–grey–green with intensity by size; ±10 percentage points is full colour. */
+/** Obsidian Dark translucent diverging fill; ±10pp reaches full 0.42 tint. */
 export function strength(value: number | null | undefined): React.CSSProperties | undefined {
   if (value == null) return undefined
-  const alpha = Math.min(1, Math.abs(value) / 10) * 0.55
-  return { background: value >= 0 ? `rgba(22,163,74,${alpha})` : `rgba(220,38,38,${alpha})` }
+  const alpha = Math.min(1, Math.abs(value) / 10) * 0.42
+  return {
+    background: value >= 0 ? `rgba(16, 185, 129, ${alpha.toFixed(3)})` : `rgba(244, 63, 94, ${alpha.toFixed(3)})`,
+  }
 }

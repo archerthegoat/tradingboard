@@ -7,10 +7,12 @@ import {
   type CrossAssetVolSeriesItem,
   crossAssetProfileQuery,
 } from '@/api/queries'
+import { ResponsiveSvgChart } from '@/components/charts/ResponsiveSvgChart'
+import { CHART_COLORS, darkCorrCellStyle } from '@/components/charts/chartTheme'
 import { MethodNote, Segmented } from '@/components/Primitives'
+import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import {
-  corrCellStyle,
   fmtFiniteFixed,
   fmtFinitePct,
   fmtProbPct,
@@ -43,17 +45,17 @@ export function CrossAssetPcaPanel() {
         role="status"
         aria-busy="true"
         aria-label="跨资产 PCA 加载中"
-        className="rounded-lg border bg-background p-3.5 text-xs text-muted-foreground"
+        className="rounded-lg border border-border bg-surface p-3.5 text-xs text-muted-foreground"
       >
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold text-foreground">跨资产 PCA、Ledoit-Wolf 相关性与因果波动率</span>
           <span className="text-[11px]">加载中…</span>
         </div>
         <div className="mt-2.5 grid grid-cols-2 gap-2 lg:grid-cols-4">
-          <div className="h-16 rounded border bg-neutral-50/70" />
-          <div className="h-16 rounded border bg-neutral-50/70" />
-          <div className="h-16 rounded border bg-neutral-50/70" />
-          <div className="h-16 rounded border bg-neutral-50/70" />
+          <div className="h-16 rounded border border-border bg-inset" />
+          <div className="h-16 rounded border border-border bg-inset" />
+          <div className="h-16 rounded border border-border bg-inset" />
+          <div className="h-16 rounded border border-border bg-inset" />
         </div>
       </div>
     )
@@ -63,7 +65,7 @@ export function CrossAssetPcaPanel() {
     return (
       <section
         aria-label="跨资产 PCA 与因果波动率"
-        className="flex flex-col gap-2 rounded-lg border border-dashed bg-neutral-50/60 p-4 text-xs"
+        className="flex flex-col gap-2 rounded-lg border border-dashed border-border bg-surface p-4 text-xs"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-semibold text-foreground">
@@ -81,7 +83,7 @@ export function CrossAssetPcaPanel() {
         <p className="text-muted-foreground">
           暂无跨资产量化画像数据（可能因 v4 数学端点未就绪或公共跨资产 ETF 历史窗口不足）。
         </p>
-        <p className="font-mono text-[11px] text-muted-foreground">
+        <p className="font-mono text-[11px] text-slate-400">
           只读看板 · 运行 CLI: tb math cross-asset --window {windowNum}
         </p>
       </section>
@@ -99,20 +101,20 @@ export function CrossAssetPcaPanel() {
   return (
     <section
       aria-label="跨资产 PCA 与因果波动率"
-      className="flex flex-col gap-3 rounded-lg border bg-background p-3.5 text-xs"
+      className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5 text-xs"
     >
       {/* Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-            <Layers className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <Layers className="h-4 w-4 text-info" aria-hidden="true" />
             <span>跨资产 PCA、Ledoit-Wolf 相关性与因果波动率</span>
           </h3>
-          <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+          <span className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
             窗口 {data.window}日 · {data.symbols.length} 资产 · 截至 {data.as_of ?? '—'}
           </span>
           {data.return_basis && (
-            <span className="rounded border bg-neutral-50 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            <span className="rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
               {data.return_basis}
             </span>
           )}
@@ -151,67 +153,67 @@ export function CrossAssetPcaPanel() {
 
       {/* Headline 4-Card KPI Strip */}
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 tabular-nums">
-        <article aria-label="有效独立赌注" className="rounded-md border bg-neutral-50/70 p-2.5">
+        <article aria-label="有效独立赌注" className="rounded-md border border-border bg-inset p-2.5">
           <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
             <span>有效独立赌注 (N_eff)</span>
             {isFiniteNum(pca?.n_signal_components) && (
-              <span className="rounded bg-sky-100 px-1.5 py-0 text-[10px] font-medium text-sky-900">
+              <span className="rounded border border-sky-500/28 bg-sky-500/14 px-1.5 py-0 text-[10px] font-medium text-sky-300">
                 MP 信号 {pca.n_signal_components}
               </span>
             )}
           </div>
           <div className="mt-1 flex items-baseline gap-1.5">
-            <span className="text-base font-semibold text-foreground">
+            <span className="font-mono text-base font-semibold text-foreground">
               {fmtFiniteFixed(pca?.n_eff_shannon, 2)}
             </span>
             <span className="text-[11px] text-muted-foreground">
               Shannon / {isFiniteNum(pca?.n_assets) ? `${pca.n_assets} 资产` : '—'}
             </span>
           </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">
+          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
             参与率 PR = {fmtFiniteFixed(pca?.n_eff_pr, 2)}
           </div>
         </article>
 
-        <article aria-label="PC1 方差占比" className="rounded-md border bg-neutral-50/70 p-2.5">
+        <article aria-label="PC1 方差占比" className="rounded-md border border-border bg-inset p-2.5">
           <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
             <span>PC1 方差占比</span>
             {highConcentration && (
-              <span className="rounded bg-amber-100 px-1.5 py-0 text-[10px] font-medium text-amber-950">
+              <span className="rounded border border-amber-500/28 bg-amber-500/14 px-1.5 py-0 text-[10px] font-medium text-amber-300">
                 主因子聚焦
               </span>
             )}
           </div>
-          <div className="mt-1 text-base font-semibold text-foreground">
+          <div className="mt-1 font-mono text-base font-semibold text-foreground">
             {fmtFinitePct(pca?.pc1_explained_pct, 1)}
           </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">
+          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
             前 3 主成分累计 {fmtFinitePct(pca?.top3_explained_pct, 1)}
           </div>
         </article>
 
-        <article aria-label="Kritzman 吸收率" className="rounded-md border bg-neutral-50/70 p-2.5">
+        <article aria-label="Kritzman 吸收率" className="rounded-md border border-border bg-inset p-2.5">
           <div className="text-[11px] text-muted-foreground">Kritzman 吸收率 (AR)</div>
-          <div className="mt-1 text-base font-semibold text-foreground">{absPctText}</div>
-          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-neutral-200">
+          <div className="mt-1 font-mono text-base font-semibold text-foreground">{absPctText}</div>
+          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-elevated">
             <div
               className={cn(
                 'h-full rounded-full transition-all',
-                absFillPct >= 80 ? 'bg-amber-600' : 'bg-sky-600',
+                absFillPct >= 80 ? 'bg-amber-400' : 'bg-sky-400',
               )}
               style={{ width: `${absFillPct}%` }}
             />
           </div>
         </article>
 
-        <article aria-label="Ledoit-Wolf 收缩与条件数" className="rounded-md border bg-neutral-50/70 p-2.5">
+        <article aria-label="Ledoit-Wolf 收缩与条件数" className="rounded-md border border-border bg-inset p-2.5">
           <div className="text-[11px] text-muted-foreground">Ledoit-Wolf 收缩 δ 与条件数 κ</div>
           <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-base font-semibold text-foreground">
+            <span className="font-mono text-base font-semibold text-foreground">
               δ = {fmtFiniteFixed(lw?.shrinkage_delta, 3)}
             </span>
           </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">
+          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
             条件数 κ：{fmtFiniteFixed(lw?.cond_sample, 1)} → {fmtFiniteFixed(lw?.cond_shrunk, 1)}
           </div>
         </article>
@@ -224,10 +226,10 @@ export function CrossAssetPcaPanel() {
       <LedoitWolfHeatmapCard ledoitWolf={lw} assetClasses={data.asset_classes} />
 
       {/* Causal EWMA / GARCH(1,1) Volatility & Vol-Drag Cards */}
-      <div className="space-y-2 border-t pt-2.5">
+      <div className="space-y-2 border-t border-border pt-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-            <Activity className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <Activity className="h-3.5 w-3.5 text-info" aria-hidden="true" />
             <span>跨资产因果 EWMA / GARCH(1,1) 波动率与波动损耗 (0.5σ²)</span>
           </h4>
           <span className="text-[10px] text-muted-foreground">
@@ -236,7 +238,7 @@ export function CrossAssetPcaPanel() {
         </div>
 
         {data.vol_series.length === 0 ? (
-          <p className="rounded border border-dashed bg-neutral-50/60 px-3 py-4 text-center text-[11px] text-muted-foreground">
+          <p className="rounded border border-dashed border-border bg-inset px-3 py-4 text-center text-[11px] text-muted-foreground">
             暂无跨资产基准波动率序列。
           </p>
         ) : (
@@ -262,6 +264,7 @@ function PcaSpectrumBand({
   pca: CrossAssetPcaSummary | null
   assetClasses: Record<string, string>
 }) {
+  const { openQuickFact } = useQuickFact()
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
 
   const bars = useMemo(() => {
@@ -323,35 +326,13 @@ function PcaSpectrumBand({
   const activeLoadings = activeBar ? topLoadingsByComp.get(activeBar.component) ?? [] : []
   const signalCount = isFiniteNum(pca?.n_signal_components) ? pca.n_signal_components : null
 
-  const width = 560
-  const height = 210
-  const padL = 38
-  const padR = 38
-  const padT = 18
-  const padB = 28
-  const plotW = width - padL - padR
-  const plotH = height - padT - padB
-
   const maxBarPct = Math.max(25, ...bars.map((b) => b.pct))
   const barYMax = Math.min(100, Math.ceil(maxBarPct / 10) * 10 + 5)
 
-  const colW = bars.length > 0 ? plotW / bars.length : plotW
-  const barW = Math.min(34, colW * 0.56)
-
-  const toBarY = (pct: number) => padT + ((barYMax - pct) / (barYMax || 1)) * plotH
-  const toCumY = (cumPct: number) => padT + ((100 - cumPct) / 100) * plotH
-
-  const cumPolyline = bars
-    .map((b, idx) => {
-      const cx = padL + idx * colW + colW / 2
-      return `${cx.toFixed(1)},${toCumY(b.cumPct).toFixed(1)}`
-    })
-    .join(' ')
-
   return (
     <div className="grid items-stretch gap-3 lg:grid-cols-12">
-      {/* Left (7 cols): PCA Scree Chart */}
-      <div className="flex flex-col justify-between gap-2 rounded-lg border bg-neutral-50/40 p-3 lg:col-span-7">
+      {/* Left (7 cols): Full-Bleed ResponsiveSvgChart PCA Scree */}
+      <div className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-inset/60 p-3 lg:col-span-7">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h4 className="text-xs font-semibold text-foreground">PCA 碎石图与累计解释方差</h4>
@@ -361,11 +342,11 @@ function PcaSpectrumBand({
           </div>
           <div className="flex items-center gap-2.5 text-[10px] text-muted-foreground">
             <span className="inline-flex items-center gap-1 whitespace-nowrap">
-              <span className="inline-block h-2.5 w-2.5 rounded-xs bg-sky-600" />
+              <span className="inline-block h-2.5 w-2.5 rounded-xs bg-sky-400" />
               {signalCount != null ? 'MP 信号因子' : '主成分方差'}
             </span>
             <span className="inline-flex items-center gap-1 whitespace-nowrap">
-              <span className="inline-block h-0.5 w-3.5 bg-neutral-900" />
+              <span className="inline-block h-0.5 w-3.5 bg-slate-200" />
               累计占比
             </span>
           </div>
@@ -376,15 +357,15 @@ function PcaSpectrumBand({
           role="status"
           aria-live="polite"
           data-testid="pca-scree-tooltip"
-          className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background px-2.5 py-1.5 text-[11px] tabular-nums"
+          className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-surface px-2.5 py-1.5 text-[11px] tabular-nums"
         >
           {activeBar ? (
             <>
-              <span className="font-medium text-foreground whitespace-nowrap">
+              <span className="font-mono font-medium text-foreground whitespace-nowrap">
                 PC{activeBar.component}：单项 {activeBar.pct.toFixed(1)}% · 累计 {activeBar.cumPct.toFixed(1)}%
               </span>
               {activeLoadings.length > 0 && (
-                <span className="font-mono text-[10px] text-muted-foreground">
+                <span className="font-mono text-[10px] text-slate-300">
                   主载荷：
                   {activeLoadings
                     .slice(0, 4)
@@ -399,103 +380,147 @@ function PcaSpectrumBand({
         </div>
 
         {bars.length > 0 ? (
-          <svg
-            role="img"
-            aria-label="PCA 碎石图与累计解释方差"
-            viewBox={`0 0 ${width} ${height}`}
-            className="h-52 w-full"
-          >
-            {[0, 0.5, 1].map((t) => {
-              const y = padT + t * plotH
-              const leftVal = barYMax * (1 - t)
-              const rightVal = 100 * (1 - t)
-              return (
-                <g key={t}>
-                  <line x1={padL} x2={width - padR} y1={y} y2={y} stroke="#e5e5e5" strokeWidth="1" />
-                  <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#737373">
-                    {leftVal.toFixed(0)}%
-                  </text>
-                  <text x={width - padR + 6} y={y + 3} textAnchor="start" fontSize="9.5" fill="#737373">
-                    {rightVal.toFixed(0)}%
-                  </text>
-                </g>
-              )
-            })}
+          <div className="rounded-md border border-border bg-inset px-1 py-1">
+            <ResponsiveSvgChart
+              height={210}
+              defaultWidth={620}
+              minWidth={280}
+              ariaLabel="PCA 碎石图与累计解释方差"
+            >
+              {({ width, height }) => {
+                const padL = 38
+                const padR = 38
+                const padT = 18
+                const padB = 26
+                const plotW = Math.max(80, width - padL - padR)
+                const plotH = Math.max(60, height - padT - padB)
+                const colW = plotW / bars.length
+                const barW = Math.min(38, Math.max(10, colW * 0.56))
+                const toBarY = (pct: number) => padT + ((barYMax - pct) / (barYMax || 1)) * plotH
+                const toCumY = (cumPct: number) => padT + ((100 - cumPct) / 100) * plotH
+                const cumPolyline = bars
+                  .map((b, idx) => {
+                    const cx = padL + idx * colW + colW / 2
+                    return `${cx.toFixed(1)},${toCumY(b.cumPct).toFixed(1)}`
+                  })
+                  .join(' ')
 
-            {bars.map((bar, idx) => {
-              const cx = padL + idx * colW + colW / 2
-              const x = cx - barW / 2
-              const yTop = toBarY(bar.pct)
-              const h = Math.max(2, padT + plotH - yTop)
-              const isSignal = signalCount != null ? idx < signalCount : idx === 0
-              const isHovered = activeIdx === idx
-              return (
-                <g
-                  key={bar.component}
-                  tabIndex={0}
-                  role="button"
-                  aria-label={`PC${bar.component} 解释方差 ${bar.pct.toFixed(1)}% 累计 ${bar.cumPct.toFixed(1)}%`}
-                  data-pc={bar.component}
-                  onMouseEnter={() => setHoveredIdx(idx)}
-                  onFocus={() => setHoveredIdx(idx)}
-                  onClick={() => setHoveredIdx(idx)}
-                  className="cursor-pointer outline-none"
-                >
-                  <rect
-                    x={padL + idx * colW}
-                    y={padT}
-                    width={colW}
-                    height={plotH}
-                    fill={isHovered ? 'rgba(2, 132, 199, 0.06)' : 'transparent'}
-                  />
-                  <rect
-                    x={x}
-                    y={yTop}
-                    width={barW}
-                    height={h}
-                    rx={2.5}
-                    fill={isSignal ? '#0284c7' : '#94a3b8'}
-                    fillOpacity={isHovered ? 1 : 0.85}
-                    stroke={isHovered ? '#0f172a' : 'none'}
-                    strokeWidth={isHovered ? 1.2 : 0}
-                  />
-                  <text x={cx} y={height - 8} textAnchor="middle" fontSize="9.5" fill="#525252">
-                    PC{bar.component}
-                  </text>
-                </g>
-              )
-            })}
+                return (
+                  <>
+                    {[0, 0.5, 1].map((t) => {
+                      const y = padT + t * plotH
+                      const leftVal = barYMax * (1 - t)
+                      const rightVal = 100 * (1 - t)
+                      return (
+                        <g key={t}>
+                          <line
+                            x1={padL}
+                            x2={width - padR}
+                            y1={y}
+                            y2={y}
+                            stroke={CHART_COLORS.gridHorz}
+                            strokeWidth="1"
+                          />
+                          <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill={CHART_COLORS.axisText}>
+                            {leftVal.toFixed(0)}%
+                          </text>
+                          <text
+                            x={width - padR + 6}
+                            y={y + 3}
+                            textAnchor="start"
+                            fontSize="9.5"
+                            fill={CHART_COLORS.axisText}
+                          >
+                            {rightVal.toFixed(0)}%
+                          </text>
+                        </g>
+                      )
+                    })}
 
-            {bars.length >= 2 && (
-              <polyline
-                data-series="cumulative"
-                points={cumPolyline}
-                fill="none"
-                stroke="#0f172a"
-                strokeWidth="2"
-                strokeLinejoin="round"
-              />
-            )}
-            {bars.map((bar, idx) => {
-              const cx = padL + idx * colW + colW / 2
-              const cy = toCumY(bar.cumPct)
-              const isHovered = activeIdx === idx
-              return (
-                <circle
-                  key={`dot-${bar.component}`}
-                  cx={cx}
-                  cy={cy}
-                  r={isHovered ? 4 : 2.8}
-                  fill="#0f172a"
-                  stroke="#ffffff"
-                  strokeWidth="1.2"
-                  pointerEvents="none"
-                />
-              )
-            })}
-          </svg>
+                    {bars.map((bar, idx) => {
+                      const cx = padL + idx * colW + colW / 2
+                      const x = cx - barW / 2
+                      const yTop = toBarY(bar.pct)
+                      const h = Math.max(2, padT + plotH - yTop)
+                      const isSignal = signalCount != null ? idx < signalCount : idx === 0
+                      const isHovered = activeIdx === idx
+                      return (
+                        <g
+                          key={bar.component}
+                          tabIndex={0}
+                          role="button"
+                          aria-label={`PC${bar.component} 解释方差 ${bar.pct.toFixed(1)}% 累计 ${bar.cumPct.toFixed(1)}%`}
+                          data-pc={bar.component}
+                          onMouseEnter={() => setHoveredIdx(idx)}
+                          onFocus={() => setHoveredIdx(idx)}
+                          onClick={() => setHoveredIdx(idx)}
+                          className="cursor-pointer outline-none"
+                        >
+                          <rect
+                            x={padL + idx * colW}
+                            y={padT}
+                            width={colW}
+                            height={plotH}
+                            fill={isHovered ? 'rgba(56, 189, 248, 0.08)' : 'transparent'}
+                          />
+                          <rect
+                            x={x}
+                            y={yTop}
+                            width={barW}
+                            height={h}
+                            rx={2.5}
+                            fill={isSignal ? '#38BDF8' : '#4B586E'}
+                            fillOpacity={isHovered ? 1 : 0.85}
+                            stroke={isHovered ? '#E6EDF7' : 'none'}
+                            strokeWidth={isHovered ? 1.2 : 0}
+                          />
+                          <text
+                            x={cx}
+                            y={height - 7}
+                            textAnchor="middle"
+                            fontSize="9.5"
+                            fill={isHovered ? CHART_COLORS.primaryText : CHART_COLORS.labelText}
+                          >
+                            PC{bar.component}
+                          </text>
+                        </g>
+                      )
+                    })}
+
+                    {bars.length >= 2 && (
+                      <polyline
+                        data-series="cumulative"
+                        points={cumPolyline}
+                        fill="none"
+                        stroke={CHART_COLORS.primaryText}
+                        strokeWidth="2"
+                        strokeLinejoin="round"
+                      />
+                    )}
+                    {bars.map((bar, idx) => {
+                      const cx = padL + idx * colW + colW / 2
+                      const cy = toCumY(bar.cumPct)
+                      const isHovered = activeIdx === idx
+                      return (
+                        <circle
+                          key={`dot-${bar.component}`}
+                          cx={cx}
+                          cy={cy}
+                          r={isHovered ? 4 : 2.8}
+                          fill={CHART_COLORS.primaryText}
+                          stroke={CHART_COLORS.inset}
+                          strokeWidth="1.2"
+                          pointerEvents="none"
+                        />
+                      )
+                    })}
+                  </>
+                )
+              }}
+            </ResponsiveSvgChart>
+          </div>
         ) : (
-          <div className="flex h-52 items-center justify-center rounded border border-dashed bg-background text-[11px] text-muted-foreground">
+          <div className="flex h-52 items-center justify-center rounded border border-dashed border-border bg-inset text-[11px] text-muted-foreground">
             有效资产不足，暂无法绘制 PCA 碎石图
           </div>
         )}
@@ -505,22 +530,22 @@ function PcaSpectrumBand({
       <div
         role="region"
         aria-label="主成分载荷拆解"
-        className="flex flex-col gap-2 rounded-lg border bg-neutral-50/40 p-3 lg:col-span-5"
+        className="flex flex-col gap-2 rounded-lg border border-border bg-inset/60 p-3 lg:col-span-5"
       >
         <div className="flex items-center justify-between gap-2">
           <div>
             <h4 className="text-xs font-semibold text-foreground">PC1 / PC2 / PC3 主载荷拆解</h4>
             <p className="text-[10px] text-muted-foreground">
-              按绝对载荷排序，点击任意主成分联动碎石图
+              按绝对载荷排序，点击主成分联动碎石图，点击代码看速览
             </p>
           </div>
           <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
             <span className="inline-flex items-center gap-1 whitespace-nowrap">
-              <span className="inline-block h-2 w-2 rounded-xs bg-sky-600" />
+              <span className="inline-block h-2 w-2 rounded-xs bg-sky-400" />
               正载荷
             </span>
             <span className="inline-flex items-center gap-1 whitespace-nowrap">
-              <span className="inline-block h-2 w-2 rounded-xs bg-amber-600" />
+              <span className="inline-block h-2 w-2 rounded-xs bg-amber-400" />
               负载荷
             </span>
           </div>
@@ -543,14 +568,14 @@ function PcaSpectrumBand({
                     if (compIdx >= 0) setHoveredIdx(compIdx)
                   }}
                   className={cn(
-                    'rounded-md border bg-background px-2.5 py-1.5 transition-colors tabular-nums',
+                    'rounded-md border bg-surface px-2.5 py-1.5 transition-colors tabular-nums',
                     compIdx >= 0 && 'cursor-pointer',
-                    isFocused ? 'border-sky-400 ring-1 ring-sky-200/80' : 'border-neutral-200',
+                    isFocused ? 'border-sky-400/60 ring-1 ring-sky-400/30' : 'border-border',
                   )}
                 >
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="font-mono font-semibold text-foreground">PC{comp.component}</span>
-                    <span className="text-[10px] text-muted-foreground whitespace-nowrap">
+                    <span className="font-mono text-[10px] text-muted-foreground whitespace-nowrap">
                       解释方差 {isFiniteNum(comp.pct) ? `${comp.pct.toFixed(1)}%` : '—'}
                     </span>
                   </div>
@@ -569,15 +594,24 @@ function PcaSpectrumBand({
                             className="flex flex-col gap-0.5"
                           >
                             <div className="flex items-baseline justify-between gap-0.5 font-mono text-[10px]">
-                              <span className="font-medium text-foreground">{entry.symbol}</span>
-                              <span className={cn('text-[9px]', pos ? 'text-sky-800' : 'text-amber-800')}>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  openQuickFact(entry.symbol)
+                                }}
+                                className="font-medium text-foreground underline-offset-2 hover:text-info hover:underline"
+                              >
+                                {entry.symbol}
+                              </button>
+                              <span className={cn('text-[9px]', pos ? 'text-sky-300' : 'text-amber-300')}>
                                 {pos ? '+' : ''}
                                 {entry.value.toFixed(2)}
                               </span>
                             </div>
-                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-elevated">
                               <div
-                                className={cn('h-full rounded-full', pos ? 'bg-sky-600/85' : 'bg-amber-600/85')}
+                                className={cn('h-full rounded-full', pos ? 'bg-sky-400/85' : 'bg-amber-400/85')}
                                 style={{ width: `${Math.max(10, pctW)}%` }}
                               />
                             </div>
@@ -593,7 +627,7 @@ function PcaSpectrumBand({
             })}
           </div>
         ) : (
-          <div className="flex flex-1 items-center justify-center rounded border border-dashed bg-background p-4 text-[11px] text-muted-foreground">
+          <div className="flex flex-1 items-center justify-center rounded border border-dashed border-border bg-inset p-4 text-[11px] text-muted-foreground">
             暂无主成分资产载荷拆解数据
           </div>
         )}
@@ -609,6 +643,7 @@ function LedoitWolfHeatmapCard({
   ledoitWolf: CrossAssetLedoitWolfSummary | null
   assetClasses: Record<string, string>
 }) {
+  const { openQuickFact } = useQuickFact()
   const [hoveredCell, setHoveredCell] = useState<{ row: number; col: number } | null>(null)
   const symbols = ledoitWolf?.symbols ?? []
   const matrix = ledoitWolf?.corr_matrix ?? []
@@ -643,22 +678,22 @@ function LedoitWolfHeatmapCard({
     <div
       role="region"
       aria-label="Ledoit-Wolf 收缩相关系数矩阵"
-      className="flex flex-col gap-2 rounded-lg border bg-neutral-50/40 p-3"
+      className="flex flex-col gap-2 rounded-lg border border-border bg-inset/60 p-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h4 className="text-xs font-semibold text-foreground">Ledoit-Wolf 收缩相关性热力矩阵</h4>
           <p className="text-[10px] text-muted-foreground">
-            红正相关 / 蓝负相关，悬停任意格查看精确收缩相关系数 ρ
+            红正相关 / 蓝负相关，悬停格查看精确收缩相关系数 ρ，点击行/列标的打开速览
           </p>
         </div>
         <div className="flex items-center gap-1 text-[10px] text-muted-foreground tabular-nums">
           <span>-1.0</span>
           <span
             aria-hidden="true"
-            className="inline-block h-2.5 w-16 rounded-xs border"
+            className="inline-block h-2.5 w-16 rounded-xs border border-border"
             style={{
-              background: 'linear-gradient(90deg, #2563eb 0%, #f8fafc 50%, #dc2626 100%)',
+              background: 'linear-gradient(90deg, #0284C7 0%, #121721 50%, #E11D48 100%)',
             }}
           />
           <span>+1.0</span>
@@ -670,11 +705,11 @@ function LedoitWolfHeatmapCard({
         role="status"
         aria-live="polite"
         data-testid="lw-corr-tooltip"
-        className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background px-2.5 py-1.5 text-[11px] tabular-nums"
+        className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-surface px-2.5 py-1.5 text-[11px] tabular-nums"
       >
         {activePair ? (
           <>
-            <span className="font-medium text-foreground">
+            <span className="font-mono font-medium text-foreground">
               {activePair.a} × {activePair.b}：ρ = {fmtFiniteFixed(activePair.rho, 3, true)}
             </span>
             <span className="text-[10px] text-muted-foreground">
@@ -695,13 +730,20 @@ function LedoitWolfHeatmapCard({
           >
             <thead>
               <tr>
-                <th className="w-11 px-0.5 py-0.5 text-left font-normal text-muted-foreground" />
+                <th className="sticky left-0 z-10 w-11 bg-inset px-0.5 py-0.5 text-left font-normal text-muted-foreground" />
                 {symbols.map((sym) => (
                   <th
                     key={sym}
                     className="px-0.5 py-0.5 font-medium text-muted-foreground whitespace-nowrap"
                   >
-                    {sym}
+                    <button
+                      type="button"
+                      onClick={() => openQuickFact(sym)}
+                      title={`打开 ${sym} 标的速览`}
+                      className="transition-colors hover:text-info"
+                    >
+                      {sym}
+                    </button>
                   </th>
                 ))}
               </tr>
@@ -711,14 +753,21 @@ function LedoitWolfHeatmapCard({
                 <tr key={rowSym}>
                   <th
                     scope="row"
-                    className="w-11 pr-1 text-left font-medium text-foreground whitespace-nowrap"
+                    className="sticky left-0 z-10 w-11 bg-inset pr-1 text-left font-medium text-foreground whitespace-nowrap"
                   >
-                    {rowSym}
+                    <button
+                      type="button"
+                      onClick={() => openQuickFact(rowSym)}
+                      title={`打开 ${rowSym} 标的速览`}
+                      className="transition-colors hover:text-info"
+                    >
+                      {rowSym}
+                    </button>
                   </th>
                   {symbols.map((colSym, cIdx) => {
                     const rho = matrix[rIdx]?.[cIdx]
                     const isDiag = rIdx === cIdx
-                    const cellStyle = corrCellStyle(rho, isDiag)
+                    const cellStyle = darkCorrCellStyle(rho, isDiag)
                     const isFocused = validHover?.row === rIdx && validHover?.col === cIdx
                     const displayVal = isDiag ? '1.00' : fmtFiniteFixed(rho, 2)
                     return (
@@ -733,7 +782,7 @@ function LedoitWolfHeatmapCard({
                           style={cellStyle}
                           className={cn(
                             'flex h-6 w-full min-w-[34px] items-center justify-center rounded-xs border border-transparent text-[10px] leading-none transition-shadow',
-                            isFocused && 'ring-1 ring-neutral-900',
+                            isFocused && 'ring-1 ring-sky-400',
                           )}
                         >
                           {displayVal}
@@ -747,7 +796,7 @@ function LedoitWolfHeatmapCard({
           </table>
         </div>
       ) : (
-        <div className="flex h-44 items-center justify-center rounded border border-dashed bg-background text-[11px] text-muted-foreground">
+        <div className="flex h-44 items-center justify-center rounded border border-dashed border-border bg-inset text-[11px] text-muted-foreground">
           有效资产不足，暂无法构建 Ledoit-Wolf 相关系数矩阵
         </div>
       )}
@@ -762,18 +811,26 @@ function VolBenchmarkCard({
   item: CrossAssetVolSeriesItem
   assetClass?: string
 }) {
+  const { openQuickFact } = useQuickFact()
   const regime = VOL_REGIME_META[item.regime_label] ?? VOL_REGIME_META.unknown
 
   return (
     <article
       aria-label={`${item.symbol} 因果波动率`}
-      className="flex flex-col justify-between gap-2 rounded-lg border bg-neutral-50/50 p-2.5 tabular-nums"
+      className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-inset p-2.5 tabular-nums"
     >
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5">
-          <span className="font-mono text-xs font-semibold text-foreground">{item.symbol}</span>
+          <button
+            type="button"
+            onClick={() => openQuickFact(item.symbol)}
+            title={`打开 ${item.symbol} 标的速览`}
+            className="font-mono text-xs font-semibold text-foreground underline-offset-2 transition-colors hover:text-info hover:underline"
+          >
+            {item.symbol}
+          </button>
           {assetClass && (
-            <span className="rounded bg-neutral-200/70 px-1 py-0 text-[9px] text-muted-foreground">
+            <span className="rounded bg-elevated px-1 py-0 text-[9px] text-muted-foreground">
               {formatAssetClassLabel(assetClass)}
             </span>
           )}
@@ -786,28 +843,28 @@ function VolBenchmarkCard({
       <dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
         <div>
           <dt className="text-[10px] text-muted-foreground">EWMA 波动</dt>
-          <dd className="font-semibold text-foreground">{fmtFinitePct(item.ewma_vol_pct, 1)}</dd>
+          <dd className="font-mono font-semibold text-sky-300">{fmtFinitePct(item.ewma_vol_pct, 1)}</dd>
         </div>
         <div>
           <dt className="text-[10px] text-muted-foreground">GARCH(1,1)</dt>
-          <dd className="font-semibold text-foreground">{fmtFinitePct(item.garch_vol_pct, 1)}</dd>
+          <dd className="font-mono font-semibold text-foreground">{fmtFinitePct(item.garch_vol_pct, 1)}</dd>
         </div>
         <div>
           <dt className="text-[10px] text-muted-foreground">年化实现</dt>
-          <dd className="text-foreground">{fmtFinitePct(item.ann_vol_pct, 1)}</dd>
+          <dd className="font-mono text-slate-300">{fmtFinitePct(item.ann_vol_pct, 1)}</dd>
         </div>
         <div>
           <dt className="text-[10px] text-muted-foreground">波动损耗 (0.5σ²)</dt>
-          <dd className="text-amber-900">{fmtFinitePct(item.vol_drag_pct, 2)}</dd>
+          <dd className="font-mono text-warn">{fmtFinitePct(item.vol_drag_pct, 2)}</dd>
         </div>
       </dl>
 
-      <VolMiniSparkline symbol={item.symbol} points={item.recent_points} />
+      <VolTrajectoryChart symbol={item.symbol} points={item.recent_points} />
     </article>
   )
 }
 
-function VolMiniSparkline({
+function VolTrajectoryChart({
   symbol,
   points,
 }: {
@@ -817,7 +874,7 @@ function VolMiniSparkline({
   const valid = points.filter((p) => isFiniteNum(p.ewma_vol_pct) || isFiniteNum(p.realized_21d_pct))
   if (valid.length < 2) {
     return (
-      <div className="flex h-10 items-center justify-center rounded border border-dashed bg-background text-[10px] text-muted-foreground">
+      <div className="flex h-[84px] items-center justify-center rounded border border-dashed border-border bg-surface text-[10px] text-muted-foreground">
         暂无近期波动轨迹
       </div>
     )
@@ -832,45 +889,82 @@ function VolMiniSparkline({
   const maxVal = Math.max(...allVals)
   const span = Math.max(1, maxVal - minVal)
 
-  const w = 180
-  const h = 38
-  const padY = 4
-  const stepX = w / (valid.length - 1)
-  const toY = (v: number) => padY + ((maxVal - v) / span) * (h - padY * 2)
-
-  const ewmaCoords = valid
-    .map((p, idx) => (isFiniteNum(p.ewma_vol_pct) ? `${(idx * stepX).toFixed(1)},${toY(p.ewma_vol_pct).toFixed(1)}` : null))
-    .filter((s): s is string => s != null)
-  const rvCoords = valid
-    .map((p, idx) =>
-      isFiniteNum(p.realized_21d_pct) ? `${(idx * stepX).toFixed(1)},${toY(p.realized_21d_pct).toFixed(1)}` : null,
-    )
-    .filter((s): s is string => s != null)
-
   return (
-    <svg
-      role="img"
-      aria-label={`${symbol} 近期 EWMA 与 21日实现波动走势`}
-      viewBox={`0 0 ${w} ${h}`}
-      className="h-10 w-full rounded border bg-background px-1"
-    >
-      {rvCoords.length >= 2 && (
-        <polyline
-          points={rvCoords.join(' ')}
-          fill="none"
-          stroke="#a3a3a3"
-          strokeWidth="1.2"
-          strokeDasharray="3 2"
-        />
-      )}
-      {ewmaCoords.length >= 2 && (
-        <polyline
-          points={ewmaCoords.join(' ')}
-          fill="none"
-          stroke="#0284c7"
-          strokeWidth="1.6"
-        />
-      )}
-    </svg>
+    <div className="rounded border border-border bg-surface px-1 py-0.5">
+      <ResponsiveSvgChart
+        height={84}
+        defaultWidth={240}
+        minWidth={140}
+        ariaLabel={`${symbol} 近期 EWMA 与 21日实现波动走势`}
+      >
+        {({ width, height }) => {
+          const padL = 28
+          const padR = 6
+          const padT = 8
+          const padB = 8
+          const plotW = Math.max(40, width - padL - padR)
+          const plotH = Math.max(20, height - padT - padB)
+          const stepX = plotW / (valid.length - 1)
+          const toX = (idx: number) => padL + idx * stepX
+          const toY = (v: number) => padT + ((maxVal - v) / span) * plotH
+
+          const ewmaCoords = valid
+            .map((p, idx) =>
+              isFiniteNum(p.ewma_vol_pct) ? `${toX(idx).toFixed(1)},${toY(p.ewma_vol_pct).toFixed(1)}` : null,
+            )
+            .filter((s): s is string => s != null)
+          const rvCoords = valid
+            .map((p, idx) =>
+              isFiniteNum(p.realized_21d_pct)
+                ? `${toX(idx).toFixed(1)},${toY(p.realized_21d_pct).toFixed(1)}`
+                : null,
+            )
+            .filter((s): s is string => s != null)
+
+          return (
+            <>
+              {[0, 0.5, 1].map((t) => {
+                const y = padT + t * plotH
+                const val = maxVal - t * span
+                return (
+                  <g key={t}>
+                    <line
+                      x1={padL}
+                      x2={width - padR}
+                      y1={y}
+                      y2={y}
+                      stroke={CHART_COLORS.gridHorz}
+                      strokeWidth="0.75"
+                    />
+                    {t !== 0.5 && (
+                      <text x={padL - 4} y={y + 3} textAnchor="end" fontSize="8.5" fill={CHART_COLORS.axisText}>
+                        {val.toFixed(0)}%
+                      </text>
+                    )}
+                  </g>
+                )
+              })}
+              {rvCoords.length >= 2 && (
+                <polyline
+                  points={rvCoords.join(' ')}
+                  fill="none"
+                  stroke="#94A3B8"
+                  strokeWidth="1.2"
+                  strokeDasharray="3 2"
+                />
+              )}
+              {ewmaCoords.length >= 2 && (
+                <polyline
+                  points={ewmaCoords.join(' ')}
+                  fill="none"
+                  stroke="#38BDF8"
+                  strokeWidth="1.75"
+                />
+              )}
+            </>
+          )
+        }}
+      </ResponsiveSvgChart>
+    </div>
   )
 }
