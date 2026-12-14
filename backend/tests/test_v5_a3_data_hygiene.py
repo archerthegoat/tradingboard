@@ -1070,4 +1070,8 @@ def test_ci_workflow_uses_xdist_and_perf_gate_is_marked_slow():
     ]
     assert "slow" in markers
     ci_text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert 'uv run pytest -n auto -m "not slow" -q' in ci_text
+    expected_cmd = (
+        'uv run pytest -n auto --dist worksteal -m "not slow" -k "not perf_gate" -q '
+        '&& uv run pytest -m "not slow" -k "perf_gate" -q'
+    )
+    assert expected_cmd in ci_text
