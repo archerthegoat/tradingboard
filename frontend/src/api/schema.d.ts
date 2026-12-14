@@ -542,6 +542,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/strategies/backtest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest Strategy Stateless Endpoint
+         * @description Stateless Dev-only descriptive backtest preview (query_only=ON, zero FDR pollution).
+         */
+        post: operations["backtestStrategyStateless"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/strategies/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare Strategies Endpoint
+         * @description Compare 2..6 strategies on common overlap dates with pairwise return correlations.
+         */
+        get: operations["compareStrategies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/strategies/{strategy_id}/tearsheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Strategy Tearsheet Endpoint
+         * @description Strategy tearsheet with Stage A/B curves, drawdowns, rolling stats, blotter & leg PnL.
+         */
+        get: operations["getStrategyTearsheet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/strategies/{strategy_id}": {
         parameters: {
             query?: never;
@@ -693,7 +753,7 @@ export interface paths {
         put?: never;
         /**
          * Compute Math Cov Endpoint
-         * @description Stateless read-only Ledoit-Wolf shrinkage covariance & correlation matrix.
+         * @description Stateless read-only Ledoit-Wolf covariance & optional rolling correlation summary.
          */
         post: operations["computeMathCov"];
         delete?: never;
@@ -3130,6 +3190,8 @@ export interface components {
             symbols?: string[];
             /** Returns 2D */
             returns_2d?: number[][] | null;
+            /** Dates */
+            dates?: string[] | null;
             /**
              * Target
              * @default scaled_identity
@@ -3143,6 +3205,8 @@ export interface components {
              * @default 252
              */
             window: number;
+            /** Rolling Window */
+            rolling_window?: number | null;
         };
         /** MathFactorsRequest */
         MathFactorsRequest: {
@@ -4872,6 +4936,13 @@ export interface components {
                 [key: string]: number | null;
             };
         };
+        /** SimulationHistogramModel */
+        SimulationHistogramModel: {
+            /** Bin Edges */
+            bin_edges: number[];
+            /** Counts */
+            counts: number[];
+        };
         /** SimulationRunItem */
         SimulationRunItem: {
             /** Id */
@@ -4884,7 +4955,7 @@ export interface components {
              * Engine
              * @enum {string}
              */
-            engine: "block_bootstrap" | "cbb" | "timing_jitter" | "regime_stress" | "garch_fhs";
+            engine: "block_bootstrap" | "cbb" | "timing_jitter" | "regime_stress" | "garch_fhs" | "joint_param";
             /** Scenario Id */
             scenario_id: string;
             /** Strategy Id */
@@ -4925,6 +4996,8 @@ export interface components {
              * @default false
              */
             idempotent_replay: boolean;
+            terminal_cagr_hist?: components["schemas"]["SimulationHistogramModel"] | null;
+            terminal_mdd_hist?: components["schemas"]["SimulationHistogramModel"] | null;
             /** Report */
             report: {
                 [key: string]: unknown;
@@ -4955,7 +5028,7 @@ export interface components {
              * @default block_bootstrap
              * @enum {string}
              */
-            method: "block_bootstrap" | "cbb" | "timing_jitter" | "regime_stress" | "garch_fhs";
+            method: "block_bootstrap" | "cbb" | "timing_jitter" | "regime_stress" | "garch_fhs" | "joint_param";
             /**
              * Scenario
              * @default empirical_markov
@@ -4985,6 +5058,13 @@ export interface components {
              * @default 6
              */
             base_friction_bps: number;
+            /**
+             * Perturbation Fraction
+             * @default 0.2
+             */
+            perturbation_fraction: number;
+            /** N Draws */
+            n_draws?: number | null;
             /**
              * N Paths
              * @default 2000
@@ -5174,6 +5254,122 @@ export interface components {
             /** Dossier Version */
             dossier_version: string;
         };
+        /**
+         * StrategyBacktestRequest
+         * @description Stateless Dev-only descriptive backtest request (zero DB writes, zero FDR pollution).
+         */
+        StrategyBacktestRequest: {
+            spec: components["schemas"]["StrategySpecInput"];
+            /** As Of */
+            as_of?: string | null;
+        };
+        /** StrategyBacktestResponse */
+        StrategyBacktestResponse: {
+            /** Engine Version */
+            engine_version: string;
+            /** Protocol Version */
+            protocol_version: string;
+            /** Spec Hash */
+            spec_hash: string;
+            /** Hypothesis Family */
+            hypothesis_family: string;
+            /**
+             * Objective Enum
+             * @enum {string}
+             */
+            objective_enum: "risk_adjusted" | "drawdown" | "dip_buy";
+            /**
+             * Return Basis
+             * @enum {string}
+             */
+            return_basis: "total_return" | "price_return_only";
+            return_basis_enum: components["schemas"]["EnumItemModel"];
+            /**
+             * Data Tier
+             * @enum {string}
+             */
+            data_tier: "tradeable_etf" | "untradeable_index" | "synthetic_tr";
+            /** Survivorship Unverified */
+            survivorship_unverified: boolean;
+            /** Oos Start */
+            oos_start: string;
+            /** Dev Start */
+            dev_start: string | null;
+            /** Dev End */
+            dev_end: string | null;
+            /** N Sessions Dev */
+            n_sessions_dev: number;
+            /** Embargo Sessions */
+            embargo_sessions: number;
+            /** Verdict */
+            verdict: string;
+            /** Report */
+            report: {
+                [key: string]: unknown;
+            };
+        };
+        /** StrategyCompareCorrelationModel */
+        StrategyCompareCorrelationModel: {
+            /** Labels */
+            labels: string[];
+            /** Strategy Ids */
+            strategy_ids: number[];
+            /** Total Return Corr */
+            total_return_corr: (number | null)[][];
+            /** Active Return Corr */
+            active_return_corr: (number | null)[][];
+        };
+        /** StrategyCompareItemModel */
+        StrategyCompareItemModel: {
+            /** Strategy Id */
+            strategy_id: number;
+            /** Strategy Key */
+            strategy_key: string;
+            /** Version */
+            version: number;
+            /**
+             * Objective Enum
+             * @enum {string}
+             */
+            objective_enum: "risk_adjusted" | "drawdown" | "dip_buy";
+            /** Normalized Equity B */
+            normalized_equity_b: number[];
+            /** Underwater Dd B */
+            underwater_dd_b: number[];
+            /** Cagr B Pct */
+            cagr_b_pct: number | null;
+            /** Bench B Cagr Pct */
+            bench_b_cagr_pct: number | null;
+            /** Active Cagr Pp */
+            active_cagr_pp: number | null;
+            /** Hac Sharpe B */
+            hac_sharpe_b: number | null;
+            /** Mdd B Pct */
+            mdd_b_pct: number;
+            /** Ulcer B Pct */
+            ulcer_b_pct: number | null;
+            /** Annualized Turnover */
+            annualized_turnover: number;
+        };
+        /** StrategyCompareResponse */
+        StrategyCompareResponse: {
+            /**
+             * Split
+             * @enum {string}
+             */
+            split: "dev_only" | "full_unsealed";
+            /** Common Start */
+            common_start: string;
+            /** Common End */
+            common_end: string;
+            /** N Common Sessions */
+            n_common_sessions: number;
+            /** Dates */
+            dates: string[];
+            /** Items */
+            items: components["schemas"]["StrategyCompareItemModel"][];
+            correlation_matrix: components["schemas"]["StrategyCompareCorrelationModel"];
+        };
         /** StrategyCreateRequest */
         StrategyCreateRequest: {
             /** Key */
@@ -5335,6 +5531,48 @@ export interface components {
             sizing: components["schemas"]["SizingSpecInput"];
             stops?: components["schemas"]["StopsSpecInput"] | null;
             execution?: components["schemas"]["ExecutionSpecInput"] | null;
+        };
+        /** StrategyTearsheetResponse */
+        StrategyTearsheetResponse: {
+            /** Strategy Id */
+            strategy_id: number;
+            /** Strategy Key */
+            strategy_key: string;
+            /** Version */
+            version: number;
+            /** Engine Version */
+            engine_version: string;
+            /** Protocol Version */
+            protocol_version: string;
+            /**
+             * Split
+             * @enum {string}
+             */
+            split: "dev_only" | "full_unsealed";
+            /**
+             * Freq
+             * @enum {string}
+             */
+            freq: "daily" | "weekly";
+            /** Oos Start */
+            oos_start: string;
+            /** Dev End Date */
+            dev_end_date: string;
+            /** Symbols */
+            symbols: string[];
+            series: components["schemas"]["TearsheetSeriesModel"];
+            /** Crisis Windows */
+            crisis_windows: components["schemas"]["TearsheetCrisisWindowModel"][];
+            /** Calendar Returns */
+            calendar_returns: components["schemas"]["TearsheetCalendarYearModel"][];
+            /** Top Drawdowns */
+            top_drawdowns: components["schemas"]["TearsheetDrawdownEpisodeModel"][];
+            /** Blotter */
+            blotter: components["schemas"]["TearsheetBlotterEventModel"][];
+            /** Blotter Total Events */
+            blotter_total_events: number;
+            /** Leg Attribution */
+            leg_attribution: components["schemas"]["TearsheetLegAttributionModel"][];
         };
         /**
          * StrategyTrialCreateRequest
@@ -5729,6 +5967,129 @@ export interface components {
             promoted: boolean;
             /** Promoted At */
             promoted_at: string | null;
+        };
+        /** TearsheetBlotterEventModel */
+        TearsheetBlotterEventModel: {
+            /** Date */
+            date: string;
+            /** Turnover */
+            turnover: number;
+            /** Cost Bps */
+            cost_bps: number;
+            /** Exposure Before */
+            exposure_before: number;
+            /** Exposure After */
+            exposure_after: number;
+            /** Stop Triggered */
+            stop_triggered: boolean;
+            /** Reason Codes */
+            reason_codes: string[];
+            /** Legs */
+            legs: components["schemas"]["TearsheetBlotterLegModel"][];
+        };
+        /** TearsheetBlotterLegModel */
+        TearsheetBlotterLegModel: {
+            /** Symbol */
+            symbol: string;
+            /** Prev W */
+            prev_w: number;
+            /** New W */
+            new_w: number;
+            /** Delta W */
+            delta_w: number;
+        };
+        /** TearsheetCalendarYearModel */
+        TearsheetCalendarYearModel: {
+            /** Year */
+            year: number;
+            /** Months */
+            months: (number | null)[];
+            /** Active Months */
+            active_months: (number | null)[];
+            /** Ytd Pct */
+            ytd_pct: number | null;
+            /** Bench B Ytd Pct */
+            bench_b_ytd_pct: number | null;
+            /** Active Ytd Pp */
+            active_ytd_pp: number | null;
+        };
+        /** TearsheetCrisisWindowModel */
+        TearsheetCrisisWindowModel: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Start */
+            start: string;
+            /** End */
+            end: string;
+        };
+        /** TearsheetDrawdownEpisodeModel */
+        TearsheetDrawdownEpisodeModel: {
+            /** Rank */
+            rank: number;
+            /** Start Date */
+            start_date: string;
+            /** Trough Date */
+            trough_date: string;
+            /** Recovery Date */
+            recovery_date: string | null;
+            /** Depth Pct */
+            depth_pct: number;
+            /** Duration Sessions */
+            duration_sessions: number;
+            /** Recovery Sessions */
+            recovery_sessions: number | null;
+            /** Censored */
+            censored: boolean;
+        };
+        /** TearsheetLegAttributionModel */
+        TearsheetLegAttributionModel: {
+            /** Symbol */
+            symbol: string;
+            /** Avg Weight */
+            avg_weight: number;
+            /** Pnl Contribution Pct */
+            pnl_contribution_pct: number;
+            /** Annualized Turnover */
+            annualized_turnover: number;
+            /** Cost Drag Bps */
+            cost_drag_bps: number;
+            /** Stop Count */
+            stop_count: number;
+        };
+        /** TearsheetSeriesModel */
+        TearsheetSeriesModel: {
+            /** Dates */
+            dates: string[];
+            /** Equity A */
+            equity_a: number[];
+            /** Equity B */
+            equity_b: number[];
+            /** Equity Bench A */
+            equity_bench_a: number[];
+            /** Equity Bench B */
+            equity_bench_b: number[];
+            /** Underwater Dd B */
+            underwater_dd_b: number[];
+            /** Underwater Dd Bench B */
+            underwater_dd_bench_b: number[];
+            /** Exposure */
+            exposure: number[];
+            /** Weights By Symbol */
+            weights_by_symbol: {
+                [key: string]: number[];
+            };
+            /** Rolling 252D Sharpe */
+            rolling_252d_sharpe: (number | null)[];
+            /** Rolling 63D Vol */
+            rolling_63d_vol: (number | null)[];
+            /** Rolling 63D Vol Bench B */
+            rolling_63d_vol_bench_b: (number | null)[];
+            /** Rolling 252D Beta Spy */
+            rolling_252d_beta_spy: (number | null)[];
+            /** Rolling 252D Active Cagr */
+            rolling_252d_active_cagr: (number | null)[];
         };
         /** TermRatioModel */
         TermRatioModel: {
@@ -7376,6 +7737,7 @@ export interface operations {
                 status?: ("draft" | "backtested" | "promoted" | "unpublished" | "archived") | null;
                 include_archived?: boolean;
                 limit?: number;
+                summary?: boolean;
             };
             header?: never;
             path?: never;
@@ -7587,6 +7949,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TargetExposureSignalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtestStrategyStateless: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyBacktestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyBacktestResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compareStrategies: {
+        parameters: {
+            query: {
+                /** @description Comma-separated 2..6 integer strategy IDs */
+                ids: string;
+                split?: "dev_only" | "full_unsealed";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyCompareResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getStrategyTearsheet: {
+        parameters: {
+            query?: {
+                split?: "dev_only" | "full_unsealed";
+                freq?: "daily" | "weekly";
+            };
+            header?: never;
+            path: {
+                strategy_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyTearsheetResponse"];
                 };
             };
             /** @description Validation Error */
@@ -7999,7 +8461,7 @@ export interface operations {
                 strategy_id?: number | null;
                 event_id?: number | null;
                 spec_hash?: string | null;
-                engine?: ("block_bootstrap" | "cbb" | "timing_jitter" | "regime_stress" | "garch_fhs") | null;
+                engine?: ("block_bootstrap" | "cbb" | "timing_jitter" | "regime_stress" | "garch_fhs" | "joint_param") | null;
                 limit?: number;
             };
             header?: never;
