@@ -517,8 +517,10 @@ def _invalidate_strategy_caches(conn: sqlite3.Connection) -> None:
     clear_strategy_dev_cache()
 
 
-def _strategies_db_watermark(conn: sqlite3.Connection) -> tuple[int, str, str, str]:
-    """Cheap index-backed watermark guarding against direct out-of-band test mutations."""
+def _strategies_db_watermark(conn: sqlite3.Connection) -> tuple[int, str, str, str, int]:
+    """Cheap index-backed watermark guarding against direct out-of-band & DDL mutations."""
+    sv_row = conn.execute("PRAGMA schema_version").fetchone()
+    schema_ver = int(sv_row[0]) if sv_row is not None else 0
     row = conn.execute(
         "SELECT "
         "(SELECT COUNT(*) FROM strategies), "
@@ -527,9 +529,9 @@ def _strategies_db_watermark(conn: sqlite3.Connection) -> tuple[int, str, str, s
         "(SELECT COALESCE(MAX(id), 0) FROM event_trials)"
     ).fetchone()
     if row is None:
-        return (0, "", "0", "0")
+        return (0, "", "0", "0", schema_ver)
     else:
-        return (int(row[0]), str(row[1]), str(row[2]), str(row[3]))
+        return (int(row[0]), str(row[1]), str(row[2]), str(row[3]), schema_ver)
 
 
 @dataclass
@@ -543,9 +545,9 @@ class _StrategyReadContext:
     us3m_series: list[tuple[str, float]] | None = None
     us3m_bars: list[Bar] | None = None
     event_watermark_id: int | None = None
-    latest_event_specs: tuple[
-        dict[str, ev.EventSpec], dict[str, int], dict[tuple[str, int], ev.EventSpec]
-    ] | None = None
+    latest_event_specs: (
+        tuple[dict[str, ev.EventSpec], dict[str, int], dict[tuple[str, int], ev.EventSpec]] | None
+    ) = None
     latest_trials_by_hash: dict[str, sqlite3.Row | None] | None = None
     promotable_trials_by_hash: dict[str, sqlite3.Row | None] | None = None
 
@@ -594,9 +596,7 @@ class _StrategyReadContext:
             pass
 
         if need_dividends:
-            missing_divs = [
-                s for s in dict.fromkeys(symbols) if s not in self.dividends_by_symbol
-            ]
+            missing_divs = [s for s in dict.fromkeys(symbols) if s not in self.dividends_by_symbol]
             if missing_divs:
                 for sym in missing_divs:
                     self.dividends_by_symbol[sym] = []
@@ -1719,9 +1719,7 @@ def _build_list_strategies(
     limit: int,
 ) -> StrategyListResponse:
     chain_valid, chain_errors = store.verify_strategy_trial_chain(conn)
-    fdr_table, _ = _safe_current_strategy_fdr(
-        conn, chain_ok=chain_valid, include_summaries=False
-    )
+    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_valid, include_summaries=False)
     rows = store.list_strategies(
         conn,
         key=clean_key,
@@ -1753,9 +1751,7 @@ def _build_list_strategies(
                 syms_to_preload.append(u_sym)
             sh = str(r["spec_hash"])
             is_cached = (
-                db_path
-                and db_stamp is not None
-                and (db_path, db_stamp, sh, wm_id) in cached_keys
+                db_path and db_stamp is not None and (db_path, db_stamp, sh, wm_id) in cached_keys
             )
             if not is_cached:
                 syms_to_preload.extend(sp.referenced_symbols(ps))
@@ -1824,7 +1820,7 @@ def list_strategies_endpoint(
     cache_key = (
         f"strategies:list:k={clean_key or ''}:s={status or ''}:"
         f"arch={int(bool(include_archived))}:lim={limit}:"
-        f"day={now.date().isoformat()}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}"
+        f"day={now.date().isoformat()}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
     )
 
     def _build() -> StrategyListResponse:
@@ -2660,7 +2656,7 @@ def get_strategy_endpoint(
     wm = _strategies_db_watermark(conn)
     cache_key = (
         f"strategy:item:{strategy_id}:day={now.date().isoformat()}:"
-        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}"
+        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
     )
     if request is not None:
         return memo.cached_response(

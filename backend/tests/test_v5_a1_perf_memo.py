@@ -283,8 +283,7 @@ def _seed_strategy_market_data(db_file: Path) -> None:
     days = _trading_days(1100, start="2019-01-02")
     for idx, sym in enumerate(("SPY", "QQQ", "TLT", "GLD")):
         closes = [
-            100.0 * math.exp(0.0002 * i + 0.01 * math.sin(0.2 * i + idx))
-            for i in range(len(days))
+            100.0 * math.exp(0.0002 * i + 0.01 * math.sin(0.2 * i + idx)) for i in range(len(days))
         ]
         _seed_bars(conn, sym, days, closes, kind="etf")
         store.replace_dividends(
@@ -304,9 +303,7 @@ def _seed_strategy_market_data(db_file: Path) -> None:
     conn.close()
 
 
-def test_strategies_cached_etag_304_invalidation_and_bar_fp_dedup(
-    isolated_db: Path, monkeypatch
-):
+def test_strategies_cached_etag_304_invalidation_and_bar_fp_dedup(isolated_db: Path, monkeypatch):
     _seed_strategy_market_data(isolated_db)
 
     with TestClient(app) as client:
@@ -371,9 +368,10 @@ def test_strategies_cached_etag_304_invalidation_and_bar_fp_dedup(
         etag_one = r_one.headers.get("etag")
         assert etag_one is not None
         assert fp_calls == 3
-        assert client.get(
-            f"/api/strategies/{sid1}", headers={"If-None-Match": etag_one}
-        ).status_code == 304
+        assert (
+            client.get(f"/api/strategies/{sid1}", headers={"If-None-Match": etag_one}).status_code
+            == 304
+        )
 
         # 4) Mutations MUST invalidate cached responses immediately (no stale status!).
         arch = client.post(f"/api/strategies/{sid1}/archive")
@@ -571,6 +569,48 @@ def test_sectors_materialized_fast_path_batched_flows_and_diag_bit_exact_parity(
         assert "QUANTUM" not in synth_syms_after
     finally:
         ro2.close()
+
+
+def test_precompute_diag_cache_historical_as_of_older_than_tier_bar_limit_matches_reference():
+    """Full `spy_bars` + historical `as_of` older than `TIER_BAR_LIMIT` must NOT null medians."""
+    n = sectors_screen.TIER_BAR_LIMIT + 150
+    days = _trading_days(n, start="2024-01-02")
+    hist_idx = 100  # Strictly older than `n - TIER_BAR_LIMIT` (150)!
+    hist_as_of = days[hist_idx]
+    spy_bars = [
+        Bar(d, 400.0 + 0.1 * i, 401.0 + 0.1 * i, 399.0 + 0.1 * i, 400.0 + 0.1 * i, 2_000_000.0)
+        for i, d in enumerate(days)
+    ]
+    members = ("M01", "M02", "M03")
+    member_bars = {
+        sym: [
+            Bar(
+                d,
+                100.0 + (0.2 + idx * 0.05) * i,
+                101.0 + (0.2 + idx * 0.05) * i,
+                99.0 + (0.2 + idx * 0.05) * i,
+                100.0 + (0.2 + idx * 0.05) * i,
+                1_000_000.0,
+            )
+            for i, d in enumerate(days)
+        ]
+        for idx, sym in enumerate(members)
+    }
+    empty_tier = sectors_screen._TierUniverseSnapshot(
+        as_of=hist_as_of,
+        benchmarks=sectors_screen._empty_tier_benchmarks(hist_as_of),
+        results_by_symbol={},
+        bars_by_symbol={},
+    )
+    precomp = sectors_screen._precompute_diag_cache(member_bars, spy_bars, days, as_of=hist_as_of)
+    fast_diag = sectors_screen._compute_row_diagnostics_fast(members, precomp, empty_tier)
+    ref_diag = sectors_screen._compute_row_diagnostics(
+        members, member_bars, spy_bars, days, empty_tier, as_of=hist_as_of
+    )
+    assert fast_diag == ref_diag
+    assert fast_diag.median_1w is not None
+    assert fast_diag.median_1m is not None
+    assert fast_diag.median_3m is not None
 
 
 # ---------------------------------------------------------------------------

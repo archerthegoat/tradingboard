@@ -2356,8 +2356,10 @@ def _invalidate_event_caches(conn: sqlite3.Connection) -> None:
     memo.invalidate(conn, "events")
 
 
-def _events_db_watermark(conn: sqlite3.Connection) -> tuple[int, str, str, str]:
-    """Cheap index-backed watermark guarding against direct out-of-band test mutations."""
+def _events_db_watermark(conn: sqlite3.Connection) -> tuple[int, str, str, str, int]:
+    """Cheap index-backed watermark guarding against direct out-of-band & DDL mutations."""
+    sv_row = conn.execute("PRAGMA schema_version").fetchone()
+    schema_ver = int(sv_row[0]) if sv_row is not None else 0
     row = conn.execute(
         "SELECT "
         "(SELECT COUNT(*) FROM events), "
@@ -2366,9 +2368,9 @@ def _events_db_watermark(conn: sqlite3.Connection) -> tuple[int, str, str, str]:
         "(SELECT COALESCE(MAX(id), 0) FROM strategy_trials)"
     ).fetchone()
     if row is None:
-        return (0, "", "0", "0")
+        return (0, "", "0", "0", schema_ver)
     else:
-        return (int(row[0]), str(row[1]), str(row[2]), str(row[3]))
+        return (int(row[0]), str(row[1]), str(row[2]), str(row[3]), schema_ver)
 
 
 def _now_iso(now: datetime) -> str:
@@ -2477,7 +2479,8 @@ def list_events_endpoint(
 ) -> Any:
     wm = _events_db_watermark(conn)
     cache_key = (
-        f"events:list:arch={int(bool(include_archived))}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}"
+        f"events:list:arch={int(bool(include_archived))}:"
+        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
     )
 
     def _build() -> EventsListResponse:
@@ -4231,7 +4234,7 @@ def get_event_endpoint(
 ) -> Any:
     """Fetch a single event version with live FDR, OOS snapshot & promote eligibility."""
     wm = _events_db_watermark(conn)
-    cache_key = f"events:item:{event_id}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}"
+    cache_key = f"events:item:{event_id}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
     if request is not None:
         return memo.cached_response(
             request, conn, cache_key, lambda: _build_get_event(conn, event_id)

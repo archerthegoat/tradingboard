@@ -614,8 +614,17 @@ def _precompute_diag_cache(
     diag_cal = cal_list[-TIER_BAR_LIMIT:] if len(cal_list) > TIER_BAR_LIMIT else cal_list
     resolved_as_of = diag_cal[-1] if diag_cal else None
 
-    spy_tail = spy_bars[-TIER_BAR_LIMIT:] if len(spy_bars) > TIER_BAR_LIMIT else spy_bars
-    spy_map = domain_baskets._close_map(spy_tail, cutoff)
+    spy_slice_in = (
+        spy_bars[-TIER_BAR_LIMIT:]
+        if cutoff is None and len(spy_bars) > TIER_BAR_LIMIT
+        else spy_bars
+    )
+    spy_ordered = domain_baskets._slice_bars_le(spy_slice_in, cutoff)
+    if len(spy_ordered) > TIER_BAR_LIMIT:
+        spy_ordered = spy_ordered[-TIER_BAR_LIMIT:]
+    else:
+        pass
+    spy_map = domain_baskets._close_map(spy_ordered, None)
     if not diag_cal and spy_map:
         diag_cal = sorted(spy_map.keys())[-TIER_BAR_LIMIT:]
         resolved_as_of = diag_cal[-1] if diag_cal else None
@@ -1336,11 +1345,7 @@ def _is_materialized_basket_fresh(
             return False
         else:
             pass
-        if (
-            source == baskets.BASKET_EW_SOURCE
-            and m in symbols_with_facts
-            and not m_facts_ts
-        ):
+        if source == baskets.BASKET_EW_SOURCE and m in symbols_with_facts and not m_facts_ts:
             return False
         else:
             pass
