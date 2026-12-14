@@ -206,7 +206,7 @@ def _build_strategy_trial_fields(
     oos_scored_start: str | None = None,
     oos_end: str | None = None,
     engine_version: str = "strategy-v1.0",
-    protocol_version: str = "strategy-proto-v1.0",
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
     strategy_id: int | None = None,
     bypass_lineage_family_check: bool = False,
 ) -> dict:
@@ -745,7 +745,7 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
         store.evaluate_strategy_promote_eligibility(
             conn,
             engine_version="strategy-v1.0",
-            protocol_version="strategy-proto-v1.0",
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
             spec_hash=SPEC_E1.spec_hash(),
             spec_json=SPEC_JSON_E1,
             hypothesis_family=strat_fam,
@@ -757,7 +757,7 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
     el_tier = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
-        protocol_version="strategy-proto-v1.0",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=SPEC_E1.spec_hash(),
         spec_json=SPEC_JSON_E1,
         hypothesis_family=strat_fam,
@@ -770,7 +770,7 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
     el_surv = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
-        protocol_version="strategy-proto-v1.0",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=SPEC_E1.spec_hash(),
         spec_json=SPEC_JSON_E1,
         hypothesis_family=strat_fam,
@@ -784,7 +784,7 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
     el_g1 = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
-        protocol_version="strategy-proto-v1.0",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=SPEC_E1.spec_hash(),
         spec_json=SPEC_JSON_E1,
         hypothesis_family=strat_fam,
@@ -800,7 +800,7 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
             conn,
             spec_json=SPEC_JSON_E1,
             hypothesis_family=strat_fam,
-            protocol_version="strategy-proto-v1.0",
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
             spec_hash=SPEC_E1.spec_hash(),
             is_new_first_for_hash=True,
             oos_scored_start="2022-12-01",
@@ -833,7 +833,7 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
     el_ver = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.1",
-        protocol_version="strategy-proto-v1.0",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=SPEC_E1.spec_hash(),
         spec_json=SPEC_JSON_E1,
         hypothesis_family=strat_fam,
@@ -846,7 +846,7 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
     el_ok = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
-        protocol_version="strategy-proto-v1.0",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=SPEC_E1.spec_hash(),
         spec_json=SPEC_JSON_E1,
         hypothesis_family=strat_fam,
@@ -885,7 +885,7 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
     el_g3 = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
-        protocol_version="strategy-proto-v1.0",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=SPEC_E1.spec_hash(),
         spec_json=SPEC_JSON_E1,
         hypothesis_family=strat_fam,
@@ -901,7 +901,7 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
     el_g4 = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
-        protocol_version="strategy-proto-v1.0",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=SPEC_E1.spec_hash(),
         spec_json=SPEC_JSON_E1,
         hypothesis_family=strat_fam,
@@ -955,7 +955,7 @@ def test_g2_blocks_repeat_promote_check_after_oos_pass_even_when_verdict_pass_de
     el = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
-        protocol_version="strategy-proto-v1.0",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=SPEC_S1.spec_hash(),
         spec_json=SPEC_JSON_S1,
         hypothesis_family=fam,
@@ -1064,7 +1064,7 @@ def test_null_event_peek_oos_end_blocks_fresh_tail_fail_closed(conn: sqlite3.Con
     el = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
-        protocol_version="strategy-proto-v1.0",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=SPEC_E2.spec_hash(),
         spec_json=SPEC_JSON_E2,
         hypothesis_family="strategy:risk_adjusted:EQUITY_SPX+credit_spread",
@@ -1119,7 +1119,7 @@ def test_upstream_event_newer_fail_dev_invalidates_dev_fdr_and_g1_replay(
     el_bad_spec = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
-        protocol_version="strategy-proto-v1.0",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=SPEC_S1.spec_hash(),
         spec_json="{not valid json",
         hypothesis_family="strategy:risk_adjusted:EQUITY_SPX",
@@ -1181,7 +1181,7 @@ def test_sealed_oos_start_pinned_and_family_derivation_parity(conn: sqlite3.Conn
             conn,
             spec_json=SPEC_JSON_S1,
             hypothesis_family="strategy:risk_adjusted:EQUITY_SPX",
-            protocol_version="strategy-proto-v1.0",
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
             spec_hash=SPEC_S1.spec_hash(),
             oos_start="2015-01-01",
             is_new_first_for_hash=True,
@@ -1373,7 +1373,7 @@ def test_strategies_table_audit_and_zero_oos_g3_created_at_fallback(conn: sqlite
     el_early = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
-        protocol_version="strategy-proto-v1.0",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=SPEC_S1.spec_hash(),
         spec_json=SPEC_JSON_S1,
         hypothesis_family=fam,
@@ -1388,7 +1388,7 @@ def test_strategies_table_audit_and_zero_oos_g3_created_at_fallback(conn: sqlite
     el_ready = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
-        protocol_version="strategy-proto-v1.0",
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
         spec_hash=SPEC_S1.spec_hash(),
         spec_json=SPEC_JSON_S1,
         hypothesis_family=fam,
@@ -1445,7 +1445,7 @@ def test_iso_week_dates_and_malformed_oos_end_rejected_across_gates_and_replay(
             conn,
             spec_json=SPEC_JSON_S1,
             hypothesis_family=fam,
-            protocol_version="strategy-proto-v1.0",
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
             spec_hash=SPEC_S1.spec_hash(),
             oos_scored_start="2022-W01-1",
             is_new_first_for_hash=True,
@@ -1454,7 +1454,7 @@ def test_iso_week_dates_and_malformed_oos_end_rejected_across_gates_and_replay(
         store.evaluate_strategy_promote_eligibility(
             conn,
             engine_version="strategy-v1.0",
-            protocol_version="strategy-proto-v1.0",
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
             spec_hash=SPEC_S1.spec_hash(),
             spec_json=SPEC_JSON_S1,
             hypothesis_family=fam,
@@ -1781,7 +1781,7 @@ def test_same_second_watermark_naive_ts_holiday_start_and_malformed_upstream_oos
                 c3,
                 spec_json=SPEC_JSON_E1,
                 hypothesis_family=strat_fam,
-                protocol_version="strategy-proto-v1.0",
+                protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
                 spec_hash=SPEC_E1.spec_hash(),
                 is_new_first_for_hash=True,
             )
@@ -1794,7 +1794,7 @@ def test_same_second_watermark_naive_ts_holiday_start_and_malformed_upstream_oos
             el_bad = store.evaluate_strategy_promote_eligibility(
                 c3,
                 engine_version="strategy-v1.0",
-                protocol_version="strategy-proto-v1.0",
+                protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
                 spec_hash=SPEC_E1.spec_hash(),
                 spec_json=SPEC_JSON_E1,
                 hypothesis_family=strat_fam,
@@ -1840,14 +1840,14 @@ def test_same_second_watermark_naive_ts_holiday_start_and_malformed_upstream_oos
                 c4,
                 spec_json=SPEC_JSON_E1,
                 hypothesis_family=strat_fam,
-                protocol_version="strategy-proto-v1.0",
+                protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
                 spec_hash=SPEC_E1.spec_hash(),
                 is_new_first_for_hash=True,
             )
         el_ovf = store.evaluate_strategy_promote_eligibility(
             c4,
             engine_version="strategy-v1.0",
-            protocol_version="strategy-proto-v1.0",
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
             spec_hash=SPEC_E1.spec_hash(),
             spec_json=SPEC_JSON_E1,
             hypothesis_family=strat_fam,
@@ -2027,7 +2027,7 @@ def test_zero_oos_insufficient_replay_promote_verdict_lock_and_family_already_pr
         el_sib = store.evaluate_strategy_promote_eligibility(
             c3,
             engine_version="strategy-v1.0",
-            protocol_version="strategy-proto-v1.0",
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
             spec_hash=spec_sib.spec_hash(),
             spec_json=spec_json_sib,
             hypothesis_family=fam,

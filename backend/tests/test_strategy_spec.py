@@ -88,7 +88,9 @@ def test_parse_valid_spec_and_display_fields_excluded_from_hash():
     assert sp.format_sha256_prefixed(s1.spec_hash()) == f"sha256:{s1.spec_hash()}"
     assert s1.exposure_is_discrete_ladder is True
     assert s1.max_lookback_sessions() == 199
-    assert s1.effective_embargo_sessions() == 199
+    assert s1.warmup_sessions() == 199
+    assert s1.effective_embargo_sessions() == 21
+    assert sp.effective_embargo_sessions_for_protocol(s1, "strategy-proto-v1.0") == 199
 
     # Changing objective_enum or return_basis MUST change spec_hash.
     s_dd = sp.parse_strategy_spec(_base_spec_dict(objective_enum="drawdown"))

@@ -480,3 +480,24 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果；`regime` 管组合
    - 参数要求 `vol_window ∈ [20, 2520]`、`target_vol_pct ∈ [2, 60]`、`max_single_weight ∈ [0.05, 1.00]`（`0.05` 格），禁用 `atr_window` / `k_atr` / `risk_budget_pct`。
    - 在 `domain/strategy_engine.py` 内以 100% 纯 Python stdlib 实现 Ledoit–Wolf (2004b) 等相关系数收缩日频协方差 `_ledoit_wolf_const_corr_cov`（与 `quant_math.compute_ledoit_wolf_cov(..., target="constant_corr")` 数值一致 `<= 1e-10`，优雅处理 `N == 1`、零方差及 `T < 2`），仅消费 `[idx - vol_window + 1 .. idx]` 因果对数收益，以逆波基权 `b_i = sleeve_exposure * (1/v_i) / sum(1/v_j)` 核算组合年化波动率并缩放 `min(1.0, target_vol_pct / port_vol_ann_pct)`，随后复用统一单标的上限截断与总暴露约束。
 4. **冻结 `strategy/1` 隔离**：`schema_version == "strategy/1"` 显式拒绝 `sizing.mode == "cov_vol_target"` 及 `execution` 中出现 `rebalance_cadence` / `rebalance_band` 键（`StrategySpecError` / HTTP `422`）。
+
+---
+
+## 9. 增补：`strategy-proto-v1.1` 门禁校准与向后兼容账本 Migration #23（v5-b3）
+
+在不削弱任何统计刚性不变量（Stage A/B 线性摩擦与 `m* >= 2.0×`、分窗暴露匹配 Benchmark B、Besag–Clifford 三类匹配零假设、两级 Simes + BH FDR `q <= 0.10`、4 触发器不可篡改哈希链、`>= 2022-12-01` Fresh-Tail `<= 3` 次封存 OOS、零未来函数与冻结 `strategy/1` 引擎语义）的前提下，升级活动协议至 `STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.1"` 并提供原子向后兼容迁移：
+
+1. **Migration #23 与跨版本账本共存（`db.py` / `store.py`）**：
+   - 在原子 `BEGIN ... COMMIT` 事务内重建 `strategy_trials`，100% 逐字节保留全部既有 `strategy-proto-v1.0` 历史行及 `id`/`prev_row_hash`/`row_hash`，放开 `protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1')` 并在 4 个防篡改触发器及 `strategies` 晋升触发器中保持完整防篡改门控（`family_immutable` 与 `is_first_for_hash = 1` 唯一性按 `protocol_version` 隔离，OOS 窥探预算跨版本累计不重置）。
+   - `verify_strategy_trial_chain` 同时核验历史 `v1.0`（沿用 v1.0 禁运期公式复放）与活动 `v1.1` 行；新试验与实时 FDR 默认写入/归桶于 `strategy-proto-v1.1`，避免历史 `v1.0` 试验污染新协议 FDR 桶。
+2. **G1 · 后向预热（`warmup_sessions`）与前向禁运（`embargo_sessions`）解耦**：
+   - `warmup_sessions = max_lookback_sessions(spec)` 仅作用于计分窗口起点 `t0`；因果前向禁运收敛为 `effective_embargo_sessions(spec) = max(21, max_event_hold_sessions, hysteresis_span_sessions, cadence_sessions)`，消除 `SMA(200)` / `TSMOM(126)` / `pct_lookback=1260` 误删 `RATE_SHOCK_2022` 与多年 Dev 样本，同时严格截断在 `oos_start - embargo_sessions`。
+3. **G2 · `drawdown` 目标熊市折严格 Pareto 支配**：
+   - 3 折 Purged WF 中当基准 `CAGR_B <= 0`（如 2000 科网崩盘期）时，不再将 `Martin Ratio = None` 按 `na` 误判失败，改为检验严格 Pareto 支配（Stage A & Stage B 均满足 `CAGR_strat > CAGR_B` 且 `Ulcer_strat < Ulcer_B` 则判 `pass` 并记 `fold_note = "bear_pareto_dominance"`，否则判 `fail`）。
+4. **G3 · 公共计分窗口分布级参数高原与 `pct_threshold` 扰动**：
+   - 纳入 `realized_vol.pct_threshold`（0.05 离散格 `±20%` 截断至 `[0.05, 0.95]`）；基准与全部 `±20%` 变体对齐至同一公共计分起点 `[t0_common .. dev_end]`；采用分布级稳健门禁（`median_retention >= 0.60` ∧ `pass_fraction_40 >= 0.75` ∧ `worst_retention >= -0.10`，且 `len(variants) <= 2` 时强制全部变体 `>= 0.50`）。
+5. **G4 · 跨缺口安全分段 LOCO HAC 与危机保险纪律**：
+   - 剔除危机窗口后按连续片段 `[seg_before, seg_after]` 分别计算段内 Bartlett HAC 滞后自协方差与分段 Ulcer，绝不跨缺口配对或泄漏高水位。
+   - `drawdown` 目标在 LOCO 中评估非危机段无退化纪律（`cagr_giveup_rem_pp <= 1.50` ∧ `ulcer_strat_rem <= 1.05 × ulcer_b_rem`）并要求在 Crisis Anatomy 中至少 2 轮不同历史危机实现最大回撤下降（`delta_mdd > 0`，杜绝单次危机巧合）；`risk_adjusted` / `dip_buy` 维持严格正残余主指标（含分段安全 HAC）。
+6. **G5 · 多资产轮动活跃度与满仓带宽（`N >= 2`）**：
+   - 单标的择时（`N == 1`）严格保留 `e_bar ∈ [0.10, 0.95]` 与标量 Schmitt 切换；多资产组合（`N >= 2`）放宽至 `e_bar ∈ [0.10, 1.00]`，允许以 L1 权重分散度（`mean(||w_t - w_bar||_1) >= 0.15`）且实质调仓次数（`||w_t - w_{t-1}||_1 >= 0.10` 在 Dev `>= 10` / OOS `>= 4`）证明真实主动轮动（静态买入持有恒为 `0` 仍被拒绝）。

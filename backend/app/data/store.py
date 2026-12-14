@@ -2831,7 +2831,8 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "CREATE TRIGGER trg_strategies_promote_requires_trial_insert "
         "BEFORE INSERT ON strategies "
         "WHEN NEW.status = 'promoted' AND NOT EXISTS (SELECT 1 FROM strategy_trials "
-        "WHERE spec_hash = NEW.spec_hash AND protocol_version = 'strategy-proto-v1.0' "
+        "WHERE spec_hash = NEW.spec_hash "
+        "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -2848,7 +2849,8 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "WHERE key = NEW.key AND status = 'promoted' AND id != NEW.id) "
         "THEN RAISE(ABORT, 'strategies promotion conflict: another version is promoted') "
         "WHEN NOT EXISTS (SELECT 1 FROM strategy_trials "
-        "WHERE spec_hash = NEW.spec_hash AND protocol_version = 'strategy-proto-v1.0' "
+        "WHERE spec_hash = NEW.spec_hash "
+        "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -2870,6 +2872,7 @@ STRATEGY_TRIAL_TRIGGER_SQL: dict[str, str] = {
     "trg_strategy_trials_family_immutable": (
         "CREATE TRIGGER trg_strategy_trials_family_immutable BEFORE INSERT ON strategy_trials "
         "WHEN EXISTS (SELECT 1 FROM strategy_trials WHERE spec_hash = NEW.spec_hash "
+        "AND protocol_version = NEW.protocol_version "
         "AND hypothesis_family != NEW.hypothesis_family) "
         "BEGIN SELECT RAISE(ABORT, 'strategy spec_hash hypothesis_family is immutable'); END"
     ),
@@ -2882,6 +2885,12 @@ STRATEGY_TRIAL_TRIGGER_SQL: dict[str, str] = {
         "THEN RAISE(ABORT, 'strategy_trials is append-only: duplicate row_hash is forbidden') "
         "WHEN NEW.id != -1 "
         "THEN RAISE(ABORT, 'strategy_trials is append-only: explicit id is forbidden') "
+        "WHEN NEW.protocol_version NOT IN ('strategy-proto-v1.0', 'strategy-proto-v1.1') "
+        "THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version') "
+        "WHEN NEW.is_first_for_hash = 1 AND EXISTS (SELECT 1 FROM strategy_trials "
+        "WHERE spec_hash = NEW.spec_hash AND protocol_version = NEW.protocol_version "
+        "AND is_first_for_hash = 1) "
+        "THEN RAISE(ABORT, 'strategy_trials duplicate is_first_for_hash for protocol_version') "
         "WHEN NEW.prev_row_hash IS NOT "
         "(SELECT row_hash FROM strategy_trials ORDER BY id DESC LIMIT 1) "
         "THEN RAISE(ABORT, 'strategy_trials hash chain mismatch on insert') "
@@ -3899,9 +3908,9 @@ def compute_strategy_lineage_snapshot(
     *,
     spec_json: str,
     hypothesis_family: str,
-    protocol_version: str,
     spec_hash: str,
     is_new_first_for_hash: bool,
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
     oos_start: str = verify_core.FINAL_OOS_START,
     oos_scored_start: str | None = None,
 ) -> dict[str, Any]:
@@ -4033,7 +4042,13 @@ def insert_strategy_trial(
     ).fetchone()
     prev_hash = str(prev["row_hash"]) if prev is not None else None
     normalized = {
-        col: _norm_trial_field(col, fields[col], table_name="strategy_trials")
+        col: _norm_trial_field(
+            col,
+            fields.get(col, sp.STRATEGY_PROTOCOL_VERSION)
+            if col == "protocol_version"
+            else fields[col],
+            table_name="strategy_trials",
+        )
         for col in _STRATEGY_TRIAL_HASH_COLUMNS
     }
     new_ts = _parse_iso_ts_utc(normalized["created_at"], require_tz=True)
@@ -4185,12 +4200,12 @@ def evaluate_strategy_promote_eligibility(
     conn: sqlite3.Connection,
     *,
     engine_version: str,
-    protocol_version: str,
     spec_hash: str,
     spec_json: str,
     hypothesis_family: str,
     data_fingerprint: str,
     as_of: str,
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
     data_tier: str = "tradeable_etf",
     survivorship_unverified: bool = False,
     verified_chain: tuple[bool, list[str]] | None = None,
@@ -4605,7 +4620,7 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
     verified_promotable_hashes: set[str] = set()
 
     expected_prev: str | None = None
-    seen_families: dict[str, str] = {}
+    seen_families: dict[tuple[str, str], str] = {}
     seen_first_hashes: set[tuple[str, str]] = set()
     strat_fam_first_by_proto: dict[tuple[str, str], set[str]] = {}
     registered_fdr_by_proto: dict[str, list[verify_core.FdrTrialInput]] = {}
@@ -4677,14 +4692,15 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
             else:
                 pass
 
-            prev_fam = seen_families.get(sh)
+            fam_proto_key = (proto_ver, sh)
+            prev_fam = seen_families.get(fam_proto_key)
             if prev_fam is not None and prev_fam != fam:
                 errors.append(
                     f"strategy_trial #{row_id} spec_hash {sh[:12]} 跨假设族漂移："
                     f"{prev_fam} -> {fam}"
                 )
             else:
-                seen_families[sh] = fam
+                seen_families[fam_proto_key] = fam
 
             raw_p = row["p_value"]
             p_valid = False
@@ -4924,7 +4940,10 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
                 )
             else:
                 pass
-            exp_emb = sp.effective_embargo_sessions(parsed_spec)
+            if proto_ver in sp.SUPPORTED_STRATEGY_PROTOCOL_VERSIONS:
+                exp_emb = sp.effective_embargo_sessions_for_protocol(parsed_spec, proto_ver)
+            else:
+                exp_emb = sp.effective_embargo_sessions(parsed_spec)
             if lin_obj.get("embargo_sessions") != exp_emb:
                 errors.append(
                     f"strategy_trial #{row_id} embargo_sessions 不一致"
@@ -5032,10 +5051,10 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
 
             # Fresh-Tail lower-bound & sealed OOS boundary replay verification
             max_peek_end, _ = compute_fresh_tail_anchor({"event_families": ev_fams_recomputed})
-            if proto_ver != sp.STRATEGY_PROTOCOL_VERSION:
+            if proto_ver not in sp.SUPPORTED_STRATEGY_PROTOCOL_VERSIONS:
                 errors.append(
                     f"strategy_trial #{row_id} protocol_version 不受支持"
-                    f"（期望 {sp.STRATEGY_PROTOCOL_VERSION}，实测 {proto_ver}）"
+                    f"（支持 {sorted(sp.SUPPORTED_STRATEGY_PROTOCOL_VERSIONS)}，实测 {proto_ver}）"
                 )
             else:
                 pass
@@ -5407,7 +5426,7 @@ def verify_strategy_trial_chain(conn: sqlite3.Connection) -> tuple[bool, list[st
             if verdict == "promotable":
                 if (
                     mode != "promote_check"
-                    or proto_ver != sp.STRATEGY_PROTOCOL_VERSION
+                    or proto_ver not in sp.SUPPORTED_STRATEGY_PROTOCOL_VERSIONS
                     or row_oos_start != verify_core.FINAL_OOS_START
                     or dev_pass_raw != 1
                     or fdr_pass_raw != 1
