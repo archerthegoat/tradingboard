@@ -1617,7 +1617,9 @@ def _run_core_engine(
     acct_records: list[tr.DailyLegAccounting] = []
     decisions: list[SessionDecisionRecord] = []
     prev_targets: dict[str, float] = {sym: 0.0 for sym in symbols}
+    prev_hold_drifted = False
     prev_sleeve_exp: float | None = None
+    is_v2 = spec.schema_version == sp.STRATEGY_SCHEMA_VERSION_V2
 
     for k, cur_d in enumerate(eval_dates):
         g_idx = prepared.t0 + k
@@ -1627,7 +1629,12 @@ def _run_core_engine(
             day_acc = day0
         else:
             port_state, day_acc = tr.advance_session(
-                port_state, eval_dates[k - 1], cur_d, prev_targets, acct_ctx
+                port_state,
+                eval_dates[k - 1],
+                cur_d,
+                prev_targets,
+                acct_ctx,
+                hold_drifted=prev_hold_drifted,
             )
         acct_records.append(day_acc)
         cur_equity_a = port_state.equity_a
@@ -1708,13 +1715,12 @@ def _run_core_engine(
                 and not stopped_today_legs
                 and not sleeve_stopped_today
             ):
+                cur_ref_w = day_acc.close_weights if is_v2 else prev_targets
                 active_masked = {s for s, w in masked_w.items() if w > 0.0}
-                active_prev = {s for s, w in prev_targets.items() if w > 0.0}
-                if active_masked == active_prev and active_masked:
-                    l1_delta = math.fsum(
-                        abs(masked_w[s] - prev_targets.get(s, 0.0)) for s in symbols
-                    )
-                    if 0.0 < l1_delta < spec.execution.rebalance_band:
+                active_ref = {s for s, w in cur_ref_w.items() if w > 0.0}
+                if active_masked == active_ref and active_masked:
+                    l1_delta = math.fsum(abs(masked_w[s] - cur_ref_w.get(s, 0.0)) for s in symbols)
+                    if l1_delta < spec.execution.rebalance_band:
                         final_w = dict(prev_targets)
                         clipped_legs = set()
                         band_held = True
@@ -1724,6 +1730,7 @@ def _run_core_engine(
                     final_w = masked_w
             else:
                 final_w = masked_w
+            cur_hold_drifted = is_v2 and band_held
             ref_stops = _emit_episode_and_reference_stops(
                 tracker,
                 spec,
@@ -1748,6 +1755,13 @@ def _run_core_engine(
                 cur_bars=cur_bars,
                 cur_stop_atrs=cur_stop_atrs,
             )
+            any_held_stopped = (
+                bool(stopped_today_legs)
+                or sleeve_stopped_today
+                or (sleeve_masked and any(day_acc.close_weights[s] > 0.0 for s in symbols))
+                or any(day_acc.close_weights[s] > 0.0 for s in leg_masked)
+            )
+            cur_hold_drifted = is_v2 and not any_held_stopped
         cur_sleeve_exp = math.fsum(final_w.values())
         next_sess = cal.next_trading_day(date.fromisoformat(cur_d)).isoformat()
 
@@ -1855,6 +1869,7 @@ def _run_core_engine(
             )
         )
         prev_targets = dict(final_w)
+        prev_hold_drifted = cur_hold_drifted
         prev_sleeve_exp = cur_sleeve_exp
 
     return acct_records, decisions

@@ -1914,6 +1914,7 @@ def compute_pca_profile(
     use_ledoit_wolf: bool = True,
     lw_target: ShrinkageTarget = "scaled_identity",
     portfolio_weights: Mapping[str, float] | Sequence[float] | None = None,
+    precomputed_lw: LedoitWolfCovResult | None = None,
 ) -> PcaProfileResult:
     """Compute correlation PCA, Participation Ratio, Meucci Effective Bets, and MP noise edge."""
     arr, sym_tuple, err = _to_clean_2d(returns_2d, symbols)
@@ -1944,7 +1945,15 @@ def compute_pca_profile(
 
     shrinkage_delta: float | None = None
     if use_ledoit_wolf:
-        lw_res = compute_ledoit_wolf_cov(arr, sym_tuple, target=lw_target)
+        if (
+            precomputed_lw is not None
+            and precomputed_lw.symbols == sym_tuple
+            and precomputed_lw.target == lw_target
+            and precomputed_lw.n_obs == n_obs
+        ):
+            lw_res = precomputed_lw
+        else:
+            lw_res = compute_ledoit_wolf_cov(arr, sym_tuple, target=lw_target)
         if not lw_res.valid or lw_res.corr is None or lw_res.cov_ann is None:
             return _fail_pca(
                 sym_tuple,
