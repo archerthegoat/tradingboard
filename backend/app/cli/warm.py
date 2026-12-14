@@ -23,6 +23,10 @@ WARM_ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("momentum", "/api/screens/momentum?sector_scope=all&only_pullback=false&top_n=0"),
     ("momentum_default", "/api/screens/momentum"),
     ("valuation", "/api/screens/valuation"),
+    ("events_radar", "/api/events/radar"),
+    ("events", "/api/events"),
+    ("strategies", "/api/strategies"),
+    ("cross_asset_profile", "/api/math/cross-asset-profile?window=252"),
     ("status", "/api/status"),
 )
 

@@ -1200,21 +1200,149 @@ def _trial_row_to_model(row: sqlite3.Row) -> EventTrialModel:
 
 
 def _try_trial_row_to_model(row: sqlite3.Row) -> EventTrialModel | None:
-    """Safely deserialize and verify JSON-serializability without crashing read endpoints."""
+    """Safely deserialize and verify JSON-depth bounds without crashing read endpoints."""
     try:
         model = _trial_row_to_model(row)
         if store.exceeds_json_depth(model.report):
             return None
         else:
             pass
-        model.model_dump_json()
         return model
     except (ValueError, TypeError, RecursionError, json.JSONDecodeError, KeyError):
         return None
 
 
+@dataclass(frozen=True)
+class _EventTrialBatchIndex:
+    """One-pass in-memory index over `event_trials` and cross-table strategy peeks."""
+
+    family_by_hash: dict[str, str]
+    current_trials_by_hash: dict[str, list[sqlite3.Row]]
+    latest_legacy_by_hash: dict[str, sqlite3.Row]
+    promotable_by_hash: dict[str, sqlite3.Row]
+    family_ev_peeks: dict[str, int]
+    family_strat_peeks: dict[str, int]
+    family_promoted_hash: dict[str, str]
+
+    @classmethod
+    def load(cls, conn: sqlite3.Connection) -> _EventTrialBatchIndex:
+        family_by_hash: dict[str, str] = {}
+        current_trials_by_hash: dict[str, list[sqlite3.Row]] = {}
+        latest_legacy_by_hash: dict[str, sqlite3.Row] = {}
+        promotable_by_hash: dict[str, sqlite3.Row] = {}
+        family_ev_peeks: dict[str, int] = {}
+        family_promoted_hash: dict[str, str] = {}
+
+        rows = conn.execute("SELECT * FROM event_trials ORDER BY id ASC").fetchall()
+        for r in rows:
+            raw_sh = r["spec_hash"]
+            raw_fam = r["hypothesis_family"]
+            raw_ver = r["events_version"]
+            raw_verdict = r["verdict"]
+            if (
+                not isinstance(raw_sh, str)
+                or not isinstance(raw_fam, str)
+                or not isinstance(raw_ver, str)
+                or not isinstance(raw_verdict, str)
+            ):
+                continue
+            else:
+                pass
+            sh = raw_sh
+            fam = raw_fam
+            ver = raw_ver
+            verdict = raw_verdict
+            raw_peeks = r["oos_peek_count"]
+            if isinstance(raw_peeks, int) and not isinstance(raw_peeks, bool):
+                peeks = raw_peeks
+            else:
+                peeks = 0
+
+            if sh not in family_by_hash:
+                family_by_hash[sh] = fam
+            else:
+                pass
+            prev_peeks = family_ev_peeks.get(fam, 0)
+            if peeks > prev_peeks:
+                family_ev_peeks[fam] = peeks
+            else:
+                pass
+
+            if ver == ev.EVENTS_VERSION:
+                current_trials_by_hash.setdefault(sh, []).append(r)
+                if verdict == "promotable":
+                    promotable_by_hash[sh] = r
+                    if fam not in family_promoted_hash:
+                        family_promoted_hash[fam] = sh
+                    else:
+                        pass
+                else:
+                    pass
+            else:
+                latest_legacy_by_hash[sh] = r
+
+        family_strat_peeks: dict[str, int] = {}
+        try:
+            st_rows = conn.execute(
+                "SELECT lineage_json FROM strategy_trials "
+                "WHERE mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            st_rows = []
+        for sr in st_rows:
+            raw = sr["lineage_json"]
+            if not isinstance(raw, str):
+                continue
+            else:
+                pass
+            try:
+                obj = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            else:
+                pass
+            ev_fams = obj.get("event_families")
+            if not isinstance(ev_fams, list):
+                continue
+            else:
+                pass
+            seen_in_row: set[str] = set()
+            for item in ev_fams:
+                if isinstance(item, dict):
+                    ef_name = str(item.get("hypothesis_family", ""))
+                    if ef_name and ef_name not in seen_in_row:
+                        seen_in_row.add(ef_name)
+                        family_strat_peeks[ef_name] = family_strat_peeks.get(ef_name, 0) + 1
+                    else:
+                        pass
+                else:
+                    pass
+
+        return cls(
+            family_by_hash=family_by_hash,
+            current_trials_by_hash=current_trials_by_hash,
+            latest_legacy_by_hash=latest_legacy_by_hash,
+            promotable_by_hash=promotable_by_hash,
+            family_ev_peeks=family_ev_peeks,
+            family_strat_peeks=family_strat_peeks,
+            family_promoted_hash=family_promoted_hash,
+        )
+
+    def combined_family_peeks(self, hypothesis_family: str) -> int:
+        fam = hypothesis_family.strip()
+        if not fam:
+            return 0
+        else:
+            return self.family_ev_peeks.get(fam, 0) + self.family_strat_peeks.get(fam, 0)
+
+
 def _compute_current_fdr(
     conn: sqlite3.Connection,
+    *,
+    include_summaries: bool = True,
+    trial_index: _EventTrialBatchIndex | None = None,
 ) -> tuple[ev_val.SimesBHFdrResult, list[EventTrialFamilySummary]]:
     rows = store.list_fdr_registered_trials(conn, events_version=ev.EVENTS_VERSION)
     fdr_inputs = [
@@ -1227,16 +1355,24 @@ def _compute_current_fdr(
         for r in rows
     ]
     table = ev_val.evaluate_simes_bh_fdr(fdr_inputs, alpha=ev_val.FDR_ALPHA)
+    if not include_summaries:
+        return table, []
+    else:
+        pass
     summaries: list[EventTrialFamilySummary] = []
     for fam_res in sorted(
         table.families.values(), key=lambda item: (item.rank, item.hypothesis_family)
     ):
-        peeks = store.get_family_oos_peek_count(
-            conn, fam_res.hypothesis_family
-        ) + store.count_strategy_lineage_peeks_for_event_family(conn, fam_res.hypothesis_family)
-        promoted_hash = store.get_promoted_spec_in_family(
-            conn, fam_res.hypothesis_family, events_version=ev.EVENTS_VERSION
-        )
+        if trial_index is not None:
+            peeks = trial_index.combined_family_peeks(fam_res.hypothesis_family)
+            promoted_hash = trial_index.family_promoted_hash.get(fam_res.hypothesis_family)
+        else:
+            peeks = store.get_family_oos_peek_count(
+                conn, fam_res.hypothesis_family
+            ) + store.count_strategy_lineage_peeks_for_event_family(conn, fam_res.hypothesis_family)
+            promoted_hash = store.get_promoted_spec_in_family(
+                conn, fam_res.hypothesis_family, events_version=ev.EVENTS_VERSION
+            )
         summaries.append(
             EventTrialFamilySummary(
                 hypothesis_family=fam_res.hypothesis_family,
@@ -1258,6 +1394,8 @@ def _safe_current_fdr(
     conn: sqlite3.Connection,
     *,
     chain_ok: bool,
+    include_summaries: bool = True,
+    trial_index: _EventTrialBatchIndex | None = None,
 ) -> tuple[ev_val.SimesBHFdrResult, list[EventTrialFamilySummary]]:
     """Compute live FDR table only when chain is intact; fail gracefully on corrupted read."""
     empty = ev_val.SimesBHFdrResult(
@@ -1268,7 +1406,9 @@ def _safe_current_fdr(
     else:
         pass
     try:
-        return _compute_current_fdr(conn)
+        return _compute_current_fdr(
+            conn, include_summaries=include_summaries, trial_index=trial_index
+        )
     except ValueError:
         return empty, []
 
@@ -1430,17 +1570,21 @@ def _evaluate_promote_eligibility(
     refs_ok: bool = True,
     current_as_of: str | None,
     current_fingerprint: str | None = None,
+    trial_index: _EventTrialBatchIndex | None = None,
 ) -> tuple[bool, str | None, str | None, int]:
     """Evaluate all 4 server-side `promote_check` hard guards.
 
     Returns `(eligible, block_reason, recheck_after, family_oos_peek_count)`.
     """
     fam = hypothesis_family.strip() if hypothesis_family and hypothesis_family.strip() else None
-    ev_peeks = store.get_family_oos_peek_count(conn, fam) if fam is not None else 0
-    strat_lineage_peeks = (
-        store.count_strategy_lineage_peeks_for_event_family(conn, fam) if fam is not None else 0
-    )
-    prior_peeks = ev_peeks + strat_lineage_peeks
+    if fam is None:
+        prior_peeks = 0
+    elif trial_index is not None:
+        prior_peeks = trial_index.combined_family_peeks(fam)
+    else:
+        ev_peeks = store.get_family_oos_peek_count(conn, fam)
+        strat_lineage_peeks = store.count_strategy_lineage_peeks_for_event_family(conn, fam)
+        prior_peeks = ev_peeks + strat_lineage_peeks
     recheck_after = _compute_insufficient_recheck_date(hash_trials)
 
     if not chain_ok:
@@ -1459,9 +1603,12 @@ def _evaluate_promote_eligibility(
         pass
 
     if fam is not None:
-        promoted_hash = store.get_promoted_spec_in_family(
-            conn, fam, events_version=ev.EVENTS_VERSION
-        )
+        if trial_index is not None:
+            promoted_hash = trial_index.family_promoted_hash.get(fam)
+        else:
+            promoted_hash = store.get_promoted_spec_in_family(
+                conn, fam, events_version=ev.EVENTS_VERSION
+            )
         if promoted_hash is not None and promoted_hash != spec_hash:
             return (
                 False,
@@ -1605,6 +1752,7 @@ def _row_to_model(
     fdr_table: ev_val.SimesBHFdrResult | None = None,
     chain_ok: bool = True,
     current_as_of: str | None = None,
+    trial_index: _EventTrialBatchIndex | None = None,
 ) -> EventRecordModel:
     definition = json.loads(row["definition"])
     report = json.loads(row["report"]) if row["report"] else None
@@ -1648,10 +1796,14 @@ def _row_to_model(
         )
 
         if spec_hash is not None:
-            hypothesis_family = store.get_spec_hash_family(conn, spec_hash)
-            hash_trials = store.list_trials_for_hash(
-                conn, spec_hash, events_version=ev.EVENTS_VERSION
-            )
+            if trial_index is not None:
+                hypothesis_family = trial_index.family_by_hash.get(spec_hash)
+                hash_trials = trial_index.current_trials_by_hash.get(spec_hash, [])
+            else:
+                hypothesis_family = store.get_spec_hash_family(conn, spec_hash)
+                hash_trials = store.list_trials_for_hash(
+                    conn, spec_hash, events_version=ev.EVENTS_VERSION
+                )
             latest_row = hash_trials[-1] if hash_trials else None
             if latest_row is not None:
                 latest_trial_model = _try_trial_row_to_model(latest_row)
@@ -1660,9 +1812,12 @@ def _row_to_model(
                 else:
                     pass
             else:
-                legacy_row = store.get_latest_legacy_trial_for_hash(
-                    conn, spec_hash, exclude_version=ev.EVENTS_VERSION
-                )
+                if trial_index is not None:
+                    legacy_row = trial_index.latest_legacy_by_hash.get(spec_hash)
+                else:
+                    legacy_row = store.get_latest_legacy_trial_for_hash(
+                        conn, spec_hash, exclude_version=ev.EVENTS_VERSION
+                    )
                 if legacy_row is not None:
                     legacy_trial_summary = _legacy_trial_to_summary(legacy_row)
                 else:
@@ -1713,16 +1868,19 @@ def _row_to_model(
                 refs_ok=refs_ok,
                 current_as_of=eff_as_of,
                 current_fingerprint=None,
+                trial_index=trial_index,
             )
             oos_peeks_remaining = max(0, ev_val.MAX_OOS_PEEKS_UNCONTAMINATED - oos_peek_count)
 
-            prom_row = (
-                store.find_promotable_trial(
-                    conn, spec_hash=spec_hash, events_version=ev.EVENTS_VERSION
-                )
-                if (chain_ok and refs_ok)
-                else None
-            )
+            if chain_ok and refs_ok:
+                if trial_index is not None:
+                    prom_row = trial_index.promotable_by_hash.get(spec_hash)
+                else:
+                    prom_row = store.find_promotable_trial(
+                        conn, spec_hash=spec_hash, events_version=ev.EVENTS_VERSION
+                    )
+            else:
+                prom_row = None
             if prom_row is not None:
                 promotable_trial_id = int(prom_row["id"])
                 hypothesis_family = str(prom_row["hypothesis_family"])
@@ -2195,6 +2353,22 @@ def _invalidate_event_caches(conn: sqlite3.Connection) -> None:
     memo.invalidate(conn, "market")
     memo.invalidate(conn, "event-timeline")
     memo.invalidate(conn, "events-radar")
+    memo.invalidate(conn, "events")
+
+
+def _events_db_watermark(conn: sqlite3.Connection) -> tuple[int, str, str, str]:
+    """Cheap index-backed watermark guarding against direct out-of-band test mutations."""
+    row = conn.execute(
+        "SELECT "
+        "(SELECT COUNT(*) FROM events), "
+        "(SELECT COALESCE(MAX(updated_at), '') FROM events), "
+        "(SELECT COALESCE(MAX(id), 0) FROM event_trials), "
+        "(SELECT COALESCE(MAX(id), 0) FROM strategy_trials)"
+    ).fetchone()
+    if row is None:
+        return (0, "", "0", "0")
+    else:
+        return (int(row[0]), str(row[1]), str(row[2]), str(row[3]))
 
 
 def _now_iso(now: datetime) -> str:
@@ -2250,14 +2424,17 @@ def _build_dev_descriptive_report(
     return report_dict
 
 
-@router.get("/api/events", operation_id="listEvents")
-def list_events_endpoint(
-    conn: ReadConn,
-    include_archived: bool = Query(default=False),
+def _build_list_events(
+    conn: sqlite3.Connection,
+    *,
+    include_archived: bool,
 ) -> EventsListResponse:
     latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)
-    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    trial_index = _EventTrialBatchIndex.load(conn)
+    fdr_table, _ = _safe_current_fdr(
+        conn, chain_ok=chain_ok, include_summaries=False, trial_index=trial_index
+    )
     spx_as_of = store.get_latest_bar_date(conn, ev.DEFAULT_TARGET_SYMBOL)
     as_of_by_sym: dict[str, str | None] = {ev.DEFAULT_TARGET_SYMBOL: spx_as_of}
     models: list[EventRecordModel] = []
@@ -2282,6 +2459,7 @@ def list_events_endpoint(
                 fdr_table=fdr_table,
                 chain_ok=chain_ok,
                 current_as_of=as_of_by_sym[raw_target],
+                trial_index=trial_index,
             )
         )
     return EventsListResponse(
@@ -2289,6 +2467,26 @@ def list_events_endpoint(
         catalog=catalog_items(),
         events=models,
     )
+
+
+@router.get("/api/events", operation_id="listEvents", response_model=EventsListResponse)
+def list_events_endpoint(
+    conn: ReadConn,
+    include_archived: bool = Query(default=False),
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    wm = _events_db_watermark(conn)
+    cache_key = (
+        f"events:list:arch={int(bool(include_archived))}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}"
+    )
+
+    def _build() -> EventsListResponse:
+        return _build_list_events(conn, include_archived=include_archived)
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
+    else:
+        return memo.remember(conn, cache_key, _build)
 
 
 @router.post(
@@ -2334,7 +2532,7 @@ def create_event_endpoint(body: EventCreateRequest, conn: Conn, now: Now) -> Eve
     _invalidate_event_caches(conn)
     latest_specs, _, _ = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)
-    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok, include_summaries=False)
     return _row_to_model(
         row, conn=conn, latest_specs=latest_specs, fdr_table=fdr_table, chain_ok=chain_ok
     )
@@ -2725,6 +2923,9 @@ def run_event_trial_endpoint(
     )
 
 
+_FwdMetricsEntry = tuple[list[float | None], list[float | None], list[float | None]]
+
+
 def _build_radar_horizon_impacts(
     prices: Sequence[float],
     day_statuses: Sequence[ev.DayStatus],
@@ -2732,15 +2933,25 @@ def _build_radar_horizon_impacts(
     *,
     direction: ev.GateDirection,
     horizons: Sequence[int] = ev.DEFAULT_HORIZONS,
+    fwd_cache: dict[tuple[str, int], _FwdMetricsEntry] | None = None,
+    cache_symbol: str = "",
 ) -> list[RadarHorizonImpact]:
     """Compute non-overlapping episode-level 5/21/63/126/252D impact stats for a published event."""
     dir_sign = 1 if direction == "better" else -1
     onset_indices = [c[0] for c in clusters]
     impacts: list[RadarHorizonImpact] = []
     for h in horizons:
-        fwd_ret = ev_val.compute_forward_metrics(prices, h, "return")
-        fwd_dd = ev_val.compute_forward_metrics(prices, h, "drawdown")
-        fwd_ru = ev_val.compute_forward_runup(prices, h)
+        cache_key = (cache_symbol, h)
+        if fwd_cache is not None and cache_key in fwd_cache:
+            fwd_ret, fwd_dd, fwd_ru = fwd_cache[cache_key]
+        else:
+            fwd_ret = ev_val.compute_forward_metrics(prices, h, "return")
+            fwd_dd = ev_val.compute_forward_metrics(prices, h, "drawdown")
+            fwd_ru = ev_val.compute_forward_runup(prices, h)
+            if fwd_cache is not None:
+                fwd_cache[cache_key] = (fwd_ret, fwd_dd, fwd_ru)
+            else:
+                pass
 
         uncond_rets = [
             float(fwd_ret[i])
@@ -2861,7 +3072,10 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
     series_keys, state_keys = catalog_keys()
     latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)
-    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    trial_index = _EventTrialBatchIndex.load(conn)
+    fdr_table, _ = _safe_current_fdr(
+        conn, chain_ok=chain_ok, include_summaries=False, trial_index=trial_index
+    )
     all_rows = store.list_events(conn)
 
     verified_published: list[
@@ -2875,6 +3089,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
         ]
     ] = []
     published_keys: set[str] = set()
+    published_needed: set[str] = set()
     needed: set[str] = set()
     extra_targets: set[str] = set()
 
@@ -2910,9 +3125,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
                 cur_hash = ev.compute_spec_hash(
                     spec, referenced_events=pinned_specs if pinned_specs else latest_specs
                 )
-                prom_row = store.find_promotable_trial(
-                    conn, spec_hash=cur_hash, events_version=ev.EVENTS_VERSION
-                )
+                prom_row = trial_index.promotable_by_hash.get(cur_hash)
                 if prom_row is not None:
                     v2_ok = True
                     fam_name = str(prom_row["hypothesis_family"])
@@ -2932,7 +3145,9 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
             (row, spec, report if isinstance(report, dict) else {}, eval_refs, fam_name, proto_ver)
         )
         published_keys.add(spec.key)
-        needed.update(_collect_needed_readings(spec, eval_refs))
+        pub_readings = _collect_needed_readings(spec, eval_refs)
+        published_needed.update(pub_readings)
+        needed.update(pub_readings)
         if spec.target_symbol != ev.DEFAULT_TARGET_SYMBOL:
             extra_targets.add(spec.target_symbol)
         else:
@@ -2954,6 +3169,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
             EventOosSnapshotModel | None,
             str | None,
             str | None,
+            bool,
             bool,
         ]
     ] = []
@@ -2988,8 +3204,8 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
             )
         except ValueError:
             continue
-        fam_name = store.get_spec_hash_family(conn, cur_hash)
-        hash_trials = store.list_trials_for_hash(conn, cur_hash, events_version=ev.EVENTS_VERSION)
+        fam_name = trial_index.family_by_hash.get(cur_hash)
+        hash_trials = trial_index.current_trials_by_hash.get(cur_hash, [])
         latest_trial = hash_trials[-1] if hash_trials else None
         latest_verdict = str(latest_trial["verdict"]) if latest_trial is not None else None
         if fam_name is None and latest_trial is not None:
@@ -2998,9 +3214,7 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
             pass
         legacy_ver: str | None = None
         if latest_trial is None:
-            leg_row = store.get_latest_legacy_trial_for_hash(
-                conn, cur_hash, exclude_version=ev.EVENTS_VERSION
-            )
+            leg_row = trial_index.latest_legacy_by_hash.get(cur_hash)
             if leg_row is not None:
                 legacy_ver = str(leg_row["events_version"])
             else:
@@ -3017,18 +3231,9 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
             live_fdr_q = fam_fdr.q_value if fam_fdr is not None else spec_fdr.within_family_q
         else:
             pass
-        fam_peeks = (
-            (
-                store.get_family_oos_peek_count(conn, fam_name)
-                + store.count_strategy_lineage_peeks_for_event_family(conn, fam_name)
-            )
-            if fam_name
-            else 0
-        )
+        fam_peeks = trial_index.combined_family_peeks(fam_name) if fam_name else 0
         fam_promoted_hash = (
-            store.get_promoted_spec_in_family(conn, fam_name, events_version=ev.EVENTS_VERSION)
-            if (fam_name and chain_ok)
-            else None
+            trial_index.family_promoted_hash.get(fam_name) if (fam_name and chain_ok) else None
         )
         fam_blocked_by_other_promotable = (
             fam_promoted_hash is not None and fam_promoted_hash != cur_hash
@@ -3046,12 +3251,23 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
             )
             else None
         )
-        prom_row = (
-            store.find_promotable_trial(conn, spec_hash=cur_hash, events_version=ev.EVENTS_VERSION)
-            if (chain_ok and refs_ok)
-            else None
-        )
+        prom_row = trial_index.promotable_by_hash.get(cur_hash) if (chain_ok and refs_ok) else None
         prom_id = int(prom_row["id"]) if prom_row is not None else None
+
+        # Avoid loading 500-SPX `financial_facts` (`SECTOR_*` fundamentals) on cold radar for
+        # unpromoted/watch-only drafts unless already referenced by an active published event.
+        w_readings = _collect_needed_readings(spec, eval_refs)
+        unpub_sec_fund = [
+            rk
+            for rk in w_readings
+            if sec_fund.parse_sector_fundamental_key(rk) is not None and rk not in published_needed
+        ]
+        defer_watch_eval = len(unpub_sec_fund) > 0
+        if not defer_watch_eval:
+            needed.update(w_readings)
+        else:
+            pass
+
         watch_candidates.append(
             (
                 row,
@@ -3068,9 +3284,9 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
                 recheck_after,
                 legacy_ver,
                 fam_blocked_by_other_promotable,
+                defer_watch_eval,
             )
         )
-        needed.update(_collect_needed_readings(spec, eval_refs))
 
     inputs = load_event_inputs(
         conn,
@@ -3091,6 +3307,9 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
 
     published_all: list[PublishedRadarEventItem] = []
     confluence_inputs: list[ev.ConfluenceEventInput] = []
+    fwd_metrics_cache: dict[
+        tuple[str, int], tuple[list[float | None], list[float | None], list[float | None]]
+    ] = {}
 
     for row, spec, _, eval_refs, fam_name, proto_ver in verified_published:
         raw_bench = inputs.benchmark_for(spec.target_symbol)
@@ -3176,16 +3395,19 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
             active_days = 0
 
         impacts = _build_radar_horizon_impacts(
-            b_prices, day_statuses, clusters, direction=spec.gate.direction
+            b_prices,
+            day_statuses,
+            clusters,
+            direction=spec.gate.direction,
+            fwd_cache=fwd_metrics_cache,
+            cache_symbol=spec.target_symbol,
         )
 
-        ret_5 = ev_val.compute_forward_metrics(b_prices, 5, "return")
-        ret_21 = ev_val.compute_forward_metrics(b_prices, 21, "return")
-        ret_63 = ev_val.compute_forward_metrics(b_prices, 63, "return")
-        dd_63 = ev_val.compute_forward_metrics(b_prices, 63, "drawdown")
-        ru_63 = ev_val.compute_forward_runup(b_prices, 63)
-        ret_126 = ev_val.compute_forward_metrics(b_prices, 126, "return")
-        ret_252 = ev_val.compute_forward_metrics(b_prices, 252, "return")
+        ret_5, _, _ = fwd_metrics_cache[(spec.target_symbol, 5)]
+        ret_21, _, _ = fwd_metrics_cache[(spec.target_symbol, 21)]
+        ret_63, dd_63, ru_63 = fwd_metrics_cache[(spec.target_symbol, 63)]
+        ret_126, _, _ = fwd_metrics_cache[(spec.target_symbol, 126)]
+        ret_252, _, _ = fwd_metrics_cache[(spec.target_symbol, 252)]
 
         analogs: list[RadarHistoricalAnalog] = []
         for s_idx, e_idx, a_days in reversed(clusters[-5:]):
@@ -3302,12 +3524,13 @@ def _build_events_radar(conn: sqlite3.Connection) -> EventsRadarResponse:
         recheck_after,
         legacy_ver,
         fam_blocked,
+        defer_watch_eval,
     ) in watch_candidates:
         if fam_blocked:
             fam_blocked_event_ids.add(int(row["id"]))
         else:
             pass
-        if watch_calendar:
+        if watch_calendar and not defer_watch_eval:
             try:
                 w_st, _ = ev.evaluate_event_series(
                     spec,
@@ -3705,7 +3928,7 @@ def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktes
     if _is_published_legacy_v11(row):
         # Preserve already-published legacy v1.1 rows read-only; return fresh Dev report in-memory.
         chain_ok, _ = store.verify_event_trial_chain(conn)
-        fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+        fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok, include_summaries=False)
         return EventBacktestResponse(
             event=_row_to_model(
                 row, conn=conn, latest_specs=refs, fdr_table=fdr_table, chain_ok=chain_ok
@@ -3726,7 +3949,7 @@ def backtest_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventBacktes
     _invalidate_event_caches(conn)
     assert updated is not None
     chain_ok, _ = store.verify_event_trial_chain(conn)
-    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok, include_summaries=False)
     return EventBacktestResponse(
         event=_row_to_model(
             updated, conn=conn, latest_specs=refs, fdr_table=fdr_table, chain_ok=chain_ok
@@ -3935,7 +4158,7 @@ def publish_event_endpoint(
 
     _invalidate_event_caches(conn)
     assert updated is not None
-    fdr_table, _ = _safe_current_fdr(conn, chain_ok=True)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=True, include_summaries=False)
     return _row_to_model(
         updated, conn=conn, latest_specs=latest_specs, fdr_table=fdr_table, chain_ok=True
     )
@@ -3961,15 +4184,13 @@ def unpublish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecord
     assert updated is not None
     latest_specs, _, _ = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)
-    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok, include_summaries=False)
     return _row_to_model(
         updated, conn=conn, latest_specs=latest_specs, fdr_table=fdr_table, chain_ok=chain_ok
     )
 
 
-@router.get("/api/events/{event_id}", operation_id="getEvent")
-def get_event_endpoint(event_id: int, conn: ReadConn) -> EventRecordModel:
-    """Fetch a single event version with live FDR, OOS snapshot & promote eligibility."""
+def _build_get_event(conn: sqlite3.Connection, event_id: int) -> EventRecordModel:
     row = store.get_event(conn, event_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
@@ -3977,7 +4198,10 @@ def get_event_endpoint(event_id: int, conn: ReadConn) -> EventRecordModel:
         pass
     latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)
-    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    trial_index = _EventTrialBatchIndex.load(conn)
+    fdr_table, _ = _safe_current_fdr(
+        conn, chain_ok=chain_ok, include_summaries=False, trial_index=trial_index
+    )
     raw_def = json.loads(row["definition"])
     raw_target = (
         str(raw_def.get("target_symbol") or ev.DEFAULT_TARGET_SYMBOL).strip().upper()
@@ -3995,7 +4219,25 @@ def get_event_endpoint(event_id: int, conn: ReadConn) -> EventRecordModel:
         fdr_table=fdr_table,
         chain_ok=chain_ok,
         current_as_of=cur_as_of,
+        trial_index=trial_index,
     )
+
+
+@router.get("/api/events/{event_id}", operation_id="getEvent", response_model=EventRecordModel)
+def get_event_endpoint(
+    event_id: int,
+    conn: ReadConn,
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    """Fetch a single event version with live FDR, OOS snapshot & promote eligibility."""
+    wm = _events_db_watermark(conn)
+    cache_key = f"events:item:{event_id}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}"
+    if request is not None:
+        return memo.cached_response(
+            request, conn, cache_key, lambda: _build_get_event(conn, event_id)
+        )
+    else:
+        return memo.remember(conn, cache_key, lambda: _build_get_event(conn, event_id))
 
 
 @router.post(
@@ -4038,7 +4280,7 @@ def archive_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordMo
     _invalidate_event_caches(conn)
     latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)
-    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok)
+    fdr_table, _ = _safe_current_fdr(conn, chain_ok=chain_ok, include_summaries=False)
     return _row_to_model(
         updated,
         conn=conn,

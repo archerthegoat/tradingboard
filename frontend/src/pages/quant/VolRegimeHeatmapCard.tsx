@@ -126,16 +126,25 @@ export function VolRegimeHeatmapCard({
 }) {
   const [metric, setMetric] = useState<HeatmapMetricKey>('ann_active_pp')
   const [hoveredCell, setHoveredCell] = useState<NormalizedHeatmapCell | null>(null)
+  const [expandedCrossAssetKey, setExpandedCrossAssetKey] = useState<string | null>(null)
 
   const enabled = (strategyId != null && strategyId > 0) || (eventId != null && eventId > 0)
+  const targetKey = strategyId != null && strategyId > 0 ? `strategy:${strategyId}` : eventId != null && eventId > 0 ? `event:${eventId}` : ''
+  const crossAssetRequested = Boolean(targetKey) && expandedCrossAssetKey === targetKey
+
   const query = useQuery({
-    ...regimeMatrixQuery({ strategyId, eventId }),
+    ...regimeMatrixQuery({ strategyId, eventId, includeCrossAsset: false }),
     enabled,
   })
 
   const data = query.data
+  const crossAssetQuery = useQuery({
+    ...regimeMatrixQuery({ strategyId, eventId, includeCrossAsset: true }),
+    enabled: enabled && crossAssetRequested && data?.cross_asset == null,
+  })
+
   const stability = data?.stability ?? null
-  const crossAsset = data?.cross_asset ?? null
+  const crossAsset = data?.cross_asset ?? (crossAssetRequested ? crossAssetQuery.data?.cross_asset ?? null : null)
   const regimeMap = useMemo(() => getRegimeMap(stability), [stability])
   const heatmapCells = useMemo(() => getCrossAssetHeatmapCells(crossAsset), [crossAsset])
 
@@ -405,8 +414,8 @@ export function VolRegimeHeatmapCard({
         </div>
       )}
 
-      {/* Part B: Optional 7-Asset-Class × 4-Regime 2D Heatmap Grid */}
-      {crossAsset && (
+      {/* Part B: Optional 7-Asset-Class × 4-Regime 2D Heatmap Grid (opt-in on demand) */}
+      {crossAsset ? (
         <div
           role="region"
           aria-label="跨资产与波动分期二维热力矩阵"
@@ -545,7 +554,35 @@ export function VolRegimeHeatmapCard({
             </p>
           )}
         </div>
-      )}
+      ) : strategyId != null && strategyId > 0 ? (
+        <div
+          role="region"
+          aria-label="跨资产稳健性按需扫描"
+          className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-[11px]"
+        >
+          <div className="flex flex-col gap-0.5">
+            <span className="font-semibold text-foreground">跨资产大类 × 波动分期二维热力矩阵</span>
+            <span className="text-muted-foreground">
+              {crossAssetQuery.isFetching
+                ? '正在按需计算多资产克隆回测与有效独立资产数 N_eff…'
+                : crossAssetQuery.isError
+                  ? '跨资产矩阵读取失败，可稍后重试或运行 CLI 审计。'
+                  : crossAssetRequested && crossAssetQuery.isSuccess
+                    ? '当前策略暂无可计算的跨资产泛化单元（仅单标的策略支持跨资产克隆扫描）。'
+                    : '默认折叠以避免切换策略时触发多资产回测；点击右侧按钮按需加载。'}
+            </span>
+          </div>
+          {!crossAssetRequested && (
+            <button
+              type="button"
+              onClick={() => setExpandedCrossAssetKey(targetKey)}
+              className="rounded border border-neutral-300 bg-neutral-50 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-neutral-100"
+            >
+              展开跨资产稳健性矩阵
+            </button>
+          )}
+        </div>
+      ) : null}
     </section>
   )
 }

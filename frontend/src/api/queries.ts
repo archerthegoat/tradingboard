@@ -477,13 +477,23 @@ export const crossAssetProfileQuery = (window = 252) =>
       ),
   })
 
-export const regimeMatrixQuery = (target: { strategyId?: number | null; eventId?: number | null }) => {
+export const regimeMatrixQuery = (target: {
+  strategyId?: number | null
+  eventId?: number | null
+  includeCrossAsset?: boolean
+}) => {
   const hasStrategy = target.strategyId != null && target.strategyId > 0
   const hasEvent = !hasStrategy && target.eventId != null && target.eventId > 0
   const targetKind = hasStrategy ? 'strategy' : hasEvent ? 'event' : 'none'
   const targetId = hasStrategy ? target.strategyId! : hasEvent ? target.eventId! : 0
+  const includeCrossAsset = target.includeCrossAsset ?? false
   return queryOptions({
-    queryKey: ['math-regime-matrix', targetKind, targetId],
+    queryKey: [
+      'math-regime-matrix',
+      targetKind,
+      targetId,
+      includeCrossAsset ? 'with-cross-asset' : 'regime-only',
+    ],
     staleTime: Infinity,
     gcTime: Infinity,
     retry: false,
@@ -493,8 +503,9 @@ export const regimeMatrixQuery = (target: { strategyId?: number | null; eventId?
         targetKind === 'strategy'
           ? `strategy_id=${encodeURIComponent(String(targetId))}`
           : `event_id=${encodeURIComponent(String(targetId))}`
+      const crossAssetParam = `include_cross_asset=${includeCrossAsset ? 'true' : 'false'}`
       return fetchReadOnlyOptionalJson<RegimeMatrixResponse>(
-        `/api/math/regime-matrix?${queryParam}`,
+        `/api/math/regime-matrix?${queryParam}&${crossAssetParam}`,
         '波动率分期稳定性矩阵读取失败',
         signal,
       )
@@ -518,37 +529,41 @@ export const simulationsQuery = (strategyId: number, limit = 20) =>
     },
   })
 
+const SCREEN_QUERY_KEYS = new Set<string>([
+  'market',
+  'breadth',
+  'volatility',
+  'sectors',
+  'sector',
+  'momentum',
+  'valuation',
+  'valuation-history',
+  'dossiers',
+  'dossier',
+  'dossier-versions',
+  'dossier-version',
+  'events',
+  'events-radar',
+  'event-trials',
+  'event-timeline',
+  'strategies',
+  'strategy-trials',
+  'strategy-signal',
+  'math-cross-asset-profile',
+  'math-regime-matrix',
+  'simulations',
+  'status-stale',
+])
+
+const GENERATION_SYNC_DEBOUNCE_MS = 150
+
 function useInvalidateScreens() {
   const queryClient = useQueryClient()
   return useCallback(
     () =>
       queryClient.invalidateQueries({
-        predicate: (q) =>
-          [
-            'market',
-            'breadth',
-            'volatility',
-            'sectors',
-            'sector',
-            'momentum',
-            'valuation',
-            'valuation-history',
-            'dossiers',
-            'dossier',
-            'dossier-versions',
-            'dossier-version',
-            'events',
-            'events-radar',
-            'event-trials',
-            'event-timeline',
-            'strategies',
-            'strategy-trials',
-            'strategy-signal',
-            'math-cross-asset-profile',
-            'math-regime-matrix',
-            'simulations',
-            'status-stale',
-          ].includes(q.queryKey[0] as string),
+        predicate: (q) => SCREEN_QUERY_KEYS.has(q.queryKey[0] as string),
+        refetchType: 'active',
       }),
     [queryClient],
   )
@@ -585,14 +600,37 @@ export const statusStaleQuery = (generation: number | null | undefined) =>
 export function useGenerationSync() {
   const invalidate = useInvalidateScreens()
   const lastGeneration = useRef<number | null>(null)
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { data } = useQuery(statusQuery)
+
+  useEffect(
+    () => () => {
+      if (debounceTimer.current !== null) {
+        clearTimeout(debounceTimer.current)
+        debounceTimer.current = null
+      }
+    },
+    [],
+  )
 
   useEffect(() => {
     if (data == null) return
     const warmCacheMismatch = markWarmCacheVerified(data.generation)
-    if (warmCacheMismatch || (lastGeneration.current !== null && data.generation !== lastGeneration.current)) {
-      if (warmCacheMismatch) clearWarmCache()
+    if (warmCacheMismatch) {
+      clearWarmCache()
+      if (debounceTimer.current !== null) {
+        clearTimeout(debounceTimer.current)
+        debounceTimer.current = null
+      }
       void invalidate()
+    } else if (lastGeneration.current !== null && data.generation !== lastGeneration.current) {
+      if (debounceTimer.current !== null) {
+        clearTimeout(debounceTimer.current)
+      }
+      debounceTimer.current = setTimeout(() => {
+        debounceTimer.current = null
+        void invalidate()
+      }, GENERATION_SYNC_DEBOUNCE_MS)
     }
     lastGeneration.current = data.generation
   }, [data, invalidate])

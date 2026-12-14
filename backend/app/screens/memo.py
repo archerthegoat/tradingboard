@@ -7,10 +7,13 @@ and allows instant ETag / 304 responses.
 
 Locking discipline (AB-BA deadlock-free by construction):
 - Fast path (cache hit): acquires only `_LOCK`.
-- Slow path (cache miss): acquires `_BUILD_LOCK` (re-entrant `RLock`) first, then re-checks
-  `_CACHE` under `_LOCK`. This guarantees single-flight deduplication across threads,
-  serializes cold builds 1-at-a-time on small-core VMs, and allows nested same-thread
-  `remember()` calls (e.g. `momentum` -> `sectors.read_screen`) without any cross-lock cycle.
+- Slow path (cache miss): briefly acquires leaf lock `_LOCKS_GUARD` to fetch/ref-count a
+  per-cache-key re-entrant `RLock` in `_KEY_LOCKS`, releases `_LOCKS_GUARD`, then acquires that
+  key's `RLock` before re-checking `_CACHE` under `_LOCK` and calling `build()`.
+- Distinct cache keys build concurrently (a slow miss on key A never stalls key B), while
+  concurrent misses on the same key coalesce (single-flight: `build()` runs once), nested
+  same-thread `remember()` calls (e.g. `momentum` -> `sectors`) stay deadlock-free, and
+  unused per-key locks are released safely when their waiter count drops to zero.
 """
 
 from __future__ import annotations
@@ -48,7 +51,9 @@ class CacheEntry:
 
 
 _LOCK = threading.Lock()
-_BUILD_LOCK = threading.RLock()
+_LOCKS_GUARD = threading.Lock()
+_KEY_LOCKS: dict[tuple[str, str], threading.RLock] = {}
+_KEY_LOCK_REFS: dict[tuple[str, str], int] = {}
 _CACHE: OrderedDict[tuple[str, str], CacheEntry] = OrderedDict()
 _total_bytes = 0
 
@@ -164,21 +169,42 @@ def remember_entry(
         else:
             pass
 
-    with _BUILD_LOCK:
-        stamp = _stamp(conn, path)
-        with _LOCK:
-            found = _CACHE.get(cache_key)
-            if found is not None and found.stamp == stamp:
-                _CACHE.move_to_end(cache_key)
-                return found
+    with _LOCKS_GUARD:
+        key_lock = _KEY_LOCKS.get(cache_key)
+        if key_lock is None:
+            key_lock = threading.RLock()
+            _KEY_LOCKS[cache_key] = key_lock
+        else:
+            pass
+        _KEY_LOCK_REFS[cache_key] = _KEY_LOCK_REFS.get(cache_key, 0) + 1
+
+    try:
+        with key_lock:
+            stamp = _stamp(conn, path)
+            with _LOCK:
+                found = _CACHE.get(cache_key)
+                if found is not None and found.stamp == stamp:
+                    _CACHE.move_to_end(cache_key)
+                    return found
+                else:
+                    pass
+            value = build()
+            raw = _serialize(value)
+            entry = CacheEntry(stamp, value, raw, _etag(raw), len(raw))
+            with _LOCK:
+                _put_locked(cache_key, entry)
+            return entry
+    finally:
+        with _LOCKS_GUARD:
+            remaining = _KEY_LOCK_REFS.get(cache_key, 1) - 1
+            if remaining <= 0:
+                _KEY_LOCK_REFS.pop(cache_key, None)
+                if _KEY_LOCKS.get(cache_key) is key_lock:
+                    _KEY_LOCKS.pop(cache_key, None)
+                else:
+                    pass
             else:
-                pass
-        value = build()
-        raw = _serialize(value)
-        entry = CacheEntry(stamp, value, raw, _etag(raw), len(raw))
-        with _LOCK:
-            _put_locked(cache_key, entry)
-        return entry
+                _KEY_LOCK_REFS[cache_key] = remaining
 
 
 def remember[T](
@@ -257,6 +283,11 @@ def invalidate(conn: sqlite3.Connection, key: str | None = None) -> None:
         for ck in to_delete:
             removed = _CACHE.pop(ck)
             _total_bytes -= removed.size_bytes
+    with _LOCKS_GUARD:
+        idle_keys = [ck for ck in to_delete if _KEY_LOCK_REFS.get(ck, 0) <= 0]
+        for ck in idle_keys:
+            _KEY_LOCKS.pop(ck, None)
+            _KEY_LOCK_REFS.pop(ck, None)
 
 
 def clear() -> None:
@@ -265,6 +296,11 @@ def clear() -> None:
     with _LOCK:
         _CACHE.clear()
         _total_bytes = 0
+    with _LOCKS_GUARD:
+        idle_keys = [ck for ck in _KEY_LOCKS if _KEY_LOCK_REFS.get(ck, 0) <= 0]
+        for ck in idle_keys:
+            _KEY_LOCKS.pop(ck, None)
+            _KEY_LOCK_REFS.pop(ck, None)
 
 
 def stats() -> tuple[int, int]:

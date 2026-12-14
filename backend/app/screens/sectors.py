@@ -9,7 +9,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -22,7 +22,7 @@ from app.deps import Now, ReadConn
 from app.domain import baskets as domain_baskets
 from app.domain import constituent_tier, market, momentum, resilience, rrg, screener, sectors
 from app.domain import edgar_facts as ef
-from app.domain.bars import Bar, to_weekly
+from app.domain.bars import MARKET_CLOSE, NEW_YORK, Bar, ema, to_weekly
 from app.domain.market import Series
 from app.screens import memo
 from app.universe import (
@@ -582,6 +582,313 @@ def _passes_diag_coverage(valid: int, configured: int) -> bool:
         return (valid / configured) >= DIAG_MIN_COVERAGE_RATIO
 
 
+@dataclass(frozen=True, slots=True)
+class _DiagPrecomputed:
+    """Request-scoped precomputed close maps, SPY map, calendar, and per-symbol breadth."""
+
+    cal: tuple[str, ...]
+    resolved_as_of: str | None
+    spy_map: dict[str, float]
+    close_maps: dict[str, dict[str, float]]
+    # symbol -> (ema20_valid, ema20_above, sma50_valid, sma50_above) on `resolved_as_of`
+    breadth_flags: dict[str, tuple[bool, bool, bool, bool]]
+
+
+def _precompute_diag_cache(
+    bars_pool: Mapping[str, Sequence[Bar]],
+    spy_bars: Sequence[Bar],
+    sessions: Sequence[str],
+    *,
+    as_of: str | None,
+) -> _DiagPrecomputed:
+    cutoff = as_of[:10] if as_of is not None else None
+    if sessions:
+        cal_list = sorted(
+            dict.fromkeys(
+                d[:10] for d in sessions if len(d) >= 10 and (cutoff is None or d[:10] <= cutoff)
+            )
+        )
+    else:
+        cal_list = []
+    # Keep at least TIER_BAR_LIMIT sessions (covers 6m=126, 52w*5+5+1=266, EMA20_WARMUP=200).
+    diag_cal = cal_list[-TIER_BAR_LIMIT:] if len(cal_list) > TIER_BAR_LIMIT else cal_list
+    resolved_as_of = diag_cal[-1] if diag_cal else None
+
+    spy_tail = spy_bars[-TIER_BAR_LIMIT:] if len(spy_bars) > TIER_BAR_LIMIT else spy_bars
+    spy_map = domain_baskets._close_map(spy_tail, cutoff)
+    if not diag_cal and spy_map:
+        diag_cal = sorted(spy_map.keys())[-TIER_BAR_LIMIT:]
+        resolved_as_of = diag_cal[-1] if diag_cal else None
+    else:
+        pass
+
+    close_maps: dict[str, dict[str, float]] = {}
+    breadth_flags: dict[str, tuple[bool, bool, bool, bool]] = {}
+    for sym, raw_bars in bars_pool.items():
+        if not raw_bars:
+            close_maps[sym] = {}
+            breadth_flags[sym] = (False, False, False, False)
+            continue
+        else:
+            pass
+        # Truncate `<= cutoff` first if needed, then retain the trailing TIER_BAR_LIMIT bars.
+        slice_in = (
+            raw_bars[-TIER_BAR_LIMIT:]
+            if cutoff is None and len(raw_bars) > TIER_BAR_LIMIT
+            else raw_bars
+        )
+        ordered = domain_baskets._slice_bars_le(slice_in, cutoff)
+        if len(ordered) > TIER_BAR_LIMIT:
+            ordered = ordered[-TIER_BAR_LIMIT:]
+        else:
+            pass
+        cmap: dict[str, float] = {}
+        for bar in ordered:
+            c = domain_baskets._finite_pos(bar.close)
+            if c is not None:
+                cmap[bar.date[:10]] = c
+            else:
+                pass
+        close_maps[sym] = cmap
+
+        e20_valid = False
+        e20_above = False
+        s50_valid = False
+        s50_above = False
+        if resolved_as_of is not None and ordered and ordered[-1].date[:10] == resolved_as_of:
+            closes: list[float] = []
+            valid_tail = True
+            for bar in ordered[-domain_baskets.EMA20_WARMUP_BARS :]:
+                c = domain_baskets._finite_pos(bar.close)
+                if c is None:
+                    valid_tail = False
+                    break
+                else:
+                    closes.append(c)
+            if valid_tail and closes:
+                last_close = closes[-1]
+                if len(closes) >= domain_baskets.EMA20_WINDOW:
+                    e20_valid = True
+                    e20_above = last_close > ema(closes, domain_baskets.EMA20_WINDOW)[-1]
+                else:
+                    pass
+                if len(closes) >= domain_baskets.SMA50_WINDOW:
+                    s50_valid = True
+                    sma50_val = (
+                        math.fsum(closes[-domain_baskets.SMA50_WINDOW :])
+                        / domain_baskets.SMA50_WINDOW
+                    )
+                    s50_above = last_close > sma50_val
+                else:
+                    pass
+            else:
+                pass
+        else:
+            pass
+        breadth_flags[sym] = (e20_valid, e20_above, s50_valid, s50_above)
+
+    return _DiagPrecomputed(
+        cal=tuple(diag_cal),
+        resolved_as_of=resolved_as_of,
+        spy_map=spy_map,
+        close_maps=close_maps,
+        breadth_flags=breadth_flags,
+    )
+
+
+def _compute_row_diagnostics_fast(
+    members: Sequence[str],
+    precomputed: _DiagPrecomputed,
+    tier_snapshot: _TierUniverseSnapshot,
+) -> _RowDiagnostics:
+    """Bit-identical to `_compute_row_diagnostics` using precomputed close maps & breadth."""
+    unique_members = list(dict.fromkeys(members))
+    configured = len(unique_members)
+    cal = precomputed.cal
+    if configured < DIAG_MIN_VALID_MEMBERS or not cal:
+        return _RowDiagnostics()
+    else:
+        pass
+
+    sorted_members = sorted(unique_members)
+    close_maps = {sym: precomputed.close_maps.get(sym, {}) for sym in sorted_members}
+    spy_map = precomputed.spy_map
+    end_date = cal[-1]
+
+    def _window_stats(
+        lookback: int,
+    ) -> tuple[float | None, float | None, float | None, int, str | None]:
+        if len(cal) <= lookback:
+            return None, None, None, 0, None
+        else:
+            pass
+        start_date = cal[-1 - lookback]
+        rets_map, _ = domain_baskets._window_member_returns(
+            close_maps, sorted_members, start_date, end_date
+        )
+        vals = list(rets_map.values())
+        if not vals:
+            return None, None, None, 0, start_date
+        else:
+            pass
+        ew_mean = math.fsum(vals) / len(vals)
+        med = domain_baskets._median_exact(vals)
+        assert med is not None
+        skew_gap = round(ew_mean - med, 4)
+        spy_ret: float | None = None
+        if start_date in spy_map and end_date in spy_map and spy_map[start_date] > 0.0:
+            spy_ret = (spy_map[end_date] / spy_map[start_date] - 1.0) * 100.0
+        else:
+            pass
+        med_rel = round(med - spy_ret, 4) if spy_ret is not None else None
+        return round(ew_mean, 4), med_rel, skew_gap, len(vals), start_date
+
+    ew_1w, med_rel_1w, skew_1w_raw, valid_1w, start_1w = _window_stats(
+        domain_baskets.WINDOW_PERIODS["1w"]
+    )
+    _, med_rel_1m, skew_1m_raw, valid_1m, _ = _window_stats(domain_baskets.WINDOW_PERIODS["1m"])
+    _, med_rel_3m, _, valid_3m, _ = _window_stats(domain_baskets.WINDOW_PERIODS["3m"])
+
+    w1_ok = _passes_diag_coverage(valid_1w, configured)
+    w1m_ok = _passes_diag_coverage(valid_1m, configured)
+    w3m_ok = _passes_diag_coverage(valid_3m, configured)
+
+    median_1w = med_rel_1w if w1_ok else None
+    median_1m = med_rel_1m if w1m_ok else None
+    median_3m = med_rel_3m if w3m_ok else None
+    skew_gap_1w = skew_1w_raw if w1_ok else None
+    skew_gap_1m = skew_1m_raw if w1m_ok else None
+
+    ema20_above = 0
+    ema20_total = 0
+    sma50_above = 0
+    sma50_total = 0
+    for sym in sorted_members:
+        e_v, e_a, s_v, s_a = precomputed.breadth_flags.get(sym, (False, False, False, False))
+        if e_v:
+            ema20_total += 1
+            if e_a:
+                ema20_above += 1
+            else:
+                pass
+        else:
+            pass
+        if s_v:
+            sma50_total += 1
+            if s_a:
+                sma50_above += 1
+            else:
+                pass
+        else:
+            pass
+
+    breadth_ema20_pct = (
+        round(100.0 * ema20_above / ema20_total, 2)
+        if ema20_total > 0 and _passes_diag_coverage(ema20_total, configured)
+        else None
+    )
+    breadth_sma50_pct = (
+        round(100.0 * sma50_above / sma50_total, 2)
+        if sma50_total > 0 and _passes_diag_coverage(sma50_total, configured)
+        else None
+    )
+
+    tier_ok = tier_snapshot.benchmarks.status == "ok"
+    leader_count: int | None = None
+    spec_count: int | None = None
+    hype_share_1w: float | None = None
+    is_local_hype: bool | None = None
+    spec_spread_1w: float | None = None
+
+    if tier_ok:
+        tiers_map: dict[str, str] = {}
+        for sym in unique_members:
+            res = tier_snapshot.results_by_symbol.get(sym)
+            tiers_map[sym] = res.tier if res is not None else "unknown"
+        classified = [
+            tiers_map[sym]
+            for sym in unique_members
+            if tiers_map.get(sym) in {"leader", "core_mid", "speculative"}
+        ]
+        if _passes_diag_coverage(len(classified), configured):
+            leader_count = sum(1 for t in classified if t == "leader")
+            spec_count = sum(1 for t in classified if t == "speculative")
+            if w1_ok and start_1w is not None:
+                rets_1w, _ = domain_baskets._window_member_returns(
+                    close_maps, sorted_members, start_1w, end_date
+                )
+                spec_rets: list[float] = []
+                non_spec_rets: list[float] = []
+                all_classified_rets: list[float] = []
+                for sym, ret in rets_1w.items():
+                    tier = tiers_map.get(sym, "unknown")
+                    if tier == "speculative":
+                        spec_rets.append(ret)
+                        all_classified_rets.append(ret)
+                    elif tier in {"leader", "core_mid"}:
+                        non_spec_rets.append(ret)
+                        all_classified_rets.append(ret)
+                    else:
+                        pass
+                n_spec = len(spec_rets)
+                n_non_spec = len(non_spec_rets)
+                n_cls = len(all_classified_rets)
+                if n_cls > 0:
+                    pos_all = math.fsum(max(r, 0.0) for r in all_classified_rets)
+                    pos_spec = math.fsum(max(r, 0.0) for r in spec_rets)
+                    if pos_all > 0.0:
+                        hype_share_1w = round(pos_spec / pos_all, 4)
+                    else:
+                        pass
+                else:
+                    pass
+                if n_spec > 0 and n_non_spec > 0:
+                    spec_mean = math.fsum(spec_rets) / n_spec
+                    non_spec_mean = math.fsum(non_spec_rets) / n_non_spec
+                    spec_spread_1w = round(spec_mean - non_spec_mean, 4)
+                else:
+                    pass
+                sigma_w, _ = domain_baskets._trailing_weekly_ew_sigma(
+                    close_maps,
+                    sorted_members,
+                    cal,
+                )
+                hype_mat: bool | None = None
+                if sigma_w is not None and ew_1w is not None:
+                    hype_mat = ew_1w >= domain_baskets.HYPE_VOL_SIGMA_MULT * sigma_w
+                else:
+                    pass
+                is_local_hype = (
+                    n_cls >= domain_baskets.HYPE_MIN_MEMBERS
+                    and n_spec >= 1
+                    and (n_spec / n_cls) < domain_baskets.HYPE_SPEC_COUNT_SHARE_MAX
+                    and hype_share_1w is not None
+                    and hype_share_1w > domain_baskets.HYPE_GAIN_SHARE_MIN
+                    and hype_mat is True
+                )
+            else:
+                pass
+        else:
+            pass
+    else:
+        pass
+
+    return _RowDiagnostics(
+        median_1w=median_1w,
+        median_1m=median_1m,
+        median_3m=median_3m,
+        skew_gap_1w=skew_gap_1w,
+        skew_gap_1m=skew_gap_1m,
+        hype_share_1w=hype_share_1w,
+        is_local_hype=is_local_hype,
+        spec_spread_1w=spec_spread_1w,
+        breadth_ema20_pct=breadth_ema20_pct,
+        breadth_sma50_pct=breadth_sma50_pct,
+        leader_count=leader_count,
+        spec_count=spec_count,
+    )
+
+
 def _compute_row_diagnostics(
     members: Sequence[str],
     member_bars_map: Mapping[str, Sequence[Bar]],
@@ -763,6 +1070,81 @@ def _flows_le(flows: list[tuple[str, float]], as_of: str | None) -> list[tuple[s
         return [(d, v) for d, v in flows if d[:10] <= cutoff]
 
 
+def _batch_large_net_flows(
+    conn: sqlite3.Connection,
+    symbols: Sequence[str],
+    as_of: str | None = None,
+) -> dict[str, list[tuple[str, float]]]:
+    """Load `flow_snapshots` net large-order flows for many symbols in a single SQL query."""
+    unique = list(dict.fromkeys(symbols))
+    out: dict[str, list[tuple[str, float]]] = {sym: [] for sym in unique}
+    if not unique:
+        return out
+    else:
+        pass
+    cutoff = as_of[:10] if as_of is not None else None
+    rows = conn.execute(
+        "SELECT symbol, date, large_in - large_out FROM flow_snapshots "
+        "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)) "
+        "AND (? IS NULL OR substr(date, 1, 10) <= ?) "
+        "ORDER BY symbol, date",
+        (json.dumps(unique), cutoff, cutoff),
+    )
+    for sym, day, net in rows:
+        out[str(sym)].append((str(day), float(net)))
+    return out
+
+
+def _batch_get_bars(conn: sqlite3.Connection, symbols: Sequence[str]) -> dict[str, list[Bar]]:
+    """Load full ascending `daily_bars` for many symbols in a single SQL query."""
+    unique = list(dict.fromkeys(symbols))
+    out: dict[str, list[Bar]] = {sym: [] for sym in unique}
+    if not unique:
+        return out
+    else:
+        pass
+    rows = conn.execute(
+        "SELECT symbol, date, open, high, low, close, volume FROM daily_bars "
+        "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)) "
+        "ORDER BY symbol, date",
+        (json.dumps(unique),),
+    )
+    for r in rows:
+        out[str(r[0])].append(Bar(r[1], r[2], r[3], r[4], r[5], r[6]))
+    return out
+
+
+def _full_membership_since_fast(
+    symbol: str,
+    member_bars: Mapping[str, list[Bar]],
+    basket_series: list[Bar],
+    member_first_dates: Mapping[str, str] | None = None,
+) -> str | None:
+    if member_first_dates is None:
+        return baskets.full_membership_since(symbol, member_bars, basket_series)
+    else:
+        pass
+    members = BASKET_MEMBERS.get(symbol)
+    if members is None or not basket_series:
+        return None
+    else:
+        pass
+    first_dates: list[date] = []
+    for name in members:
+        first_iso = member_first_dates.get(name)
+        if not first_iso:
+            return None
+        else:
+            first_dates.append(date.fromisoformat(first_iso[:10]))
+    all_started = max(first_dates)
+    for bar in basket_series:
+        if date.fromisoformat(bar.date[:10]) >= all_started:
+            return bar.date
+        else:
+            pass
+    return None
+
+
 def _row(
     conn: sqlite3.Connection,
     group_key: str,
@@ -776,11 +1158,12 @@ def _row(
     built_baskets: Mapping[str, BuiltBasket],
     diagnostics_by_symbol: Mapping[str, _RowDiagnostics],
     as_of: str | None = None,
+    symbol_flows: Mapping[str, list[tuple[str, float]]] | None = None,
+    member_first_dates: Mapping[str, str] | None = None,
 ) -> SectorRow:
     closes = _closes(bars)
     t = market.trend(closes)
     volumes = [b.volume for b in bars]
-    flows = _flows_le(store.large_net_flows(conn, symbol), as_of)
     rel = {k: sectors.relative(closes, spy, n) for k, n in sectors.PERIODS.items()}
     is_custom_basket = symbol in BASKET_MEMBERS
     flow_coverage: str | None = None
@@ -790,12 +1173,18 @@ def _row(
         books = [member_flows[name] for name in BASKET_MEMBERS[symbol]]
         large_net, large_net_5d, flow_coverage = _large_net_from_books(books, sessions)
         flow_date = sessions[-1] if large_net is not None and sessions else None
-        full_since = baskets.full_membership_since(symbol, member_bars, bars)
+        full_since = _full_membership_since_fast(
+            symbol, member_bars, bars, member_first_dates=member_first_dates
+        )
         built = built_baskets.get(symbol)
         weighting_mode: RowWeightingMode = (
             built.weighting_mode if built is not None else "equal_weight_fallback"
         )
     else:
+        if symbol_flows is not None:
+            flows = symbol_flows.get(symbol, [])
+        else:
+            flows = _flows_le(store.large_net_flows(conn, symbol), as_of)
         rvol_1d = sectors.relative_volume(volumes)
         rvol_5d = sectors.relative_volume(volumes, days=5)
         last_flow = flows[-1] if flows else None
@@ -900,11 +1289,218 @@ def strength(conn: sqlite3.Connection, now: datetime, symbols: list[str]) -> lis
     return out
 
 
+def _sectors_session_bucket(now: datetime) -> str:
+    """Bucket `now` strictly by the only wall-clock boundary affecting `to_weekly()`:
+    each New York ISO week before vs at/after Friday 16:00 ET."""
+    local = now.astimezone(NEW_YORK)
+    monday = local.date() - timedelta(days=local.weekday())
+    friday_close = datetime.combine(monday + timedelta(days=4), MARKET_CLOSE, tzinfo=NEW_YORK)
+    phase = "complete" if local >= friday_close else "open"
+    return f"{monday.isoformat()}:{phase}"
+
+
+def _is_materialized_basket_fresh(
+    symbol: str,
+    stored_bars: Sequence[Bar],
+    stored_meta: tuple[str, str] | None,
+    member_stats: Mapping[str, tuple[str, str, str]],
+    facts_synced: Mapping[str, str],
+    symbols_with_facts: frozenset[str],
+) -> bool:
+    """Return True iff materialized `daily_bars` for `symbol` is strictly up-to-date."""
+    if len(stored_bars) < 2 or stored_meta is None:
+        return False
+    else:
+        pass
+    source, basket_fetched_at = stored_meta
+    if source not in (baskets.BASKET_V2_SOURCE, baskets.BASKET_EW_SOURCE) or not basket_fetched_at:
+        return False
+    else:
+        pass
+    members = BASKET_MEMBERS.get(symbol, ())
+    present_members = [m for m in members if m in member_stats]
+    if len(present_members) < 2:
+        return False
+    else:
+        pass
+    member_max_dates: list[str] = []
+    for m in present_members:
+        _, m_max_d, m_fetched = member_stats[m]
+        if m_fetched and basket_fetched_at < m_fetched:
+            return False
+        else:
+            pass
+        member_max_dates.append(m_max_d)
+        m_facts_ts = facts_synced.get(m, "")
+        if m_facts_ts and basket_fetched_at < m_facts_ts:
+            return False
+        else:
+            pass
+        if (
+            source == baskets.BASKET_EW_SOURCE
+            and m in symbols_with_facts
+            and not m_facts_ts
+        ):
+            return False
+        else:
+            pass
+    member_max_dates.sort(reverse=True)
+    return stored_bars[-1].date >= member_max_dates[1]
+
+
+def _load_screen_baskets_live(
+    conn: sqlite3.Connection,
+) -> tuple[
+    dict[str, list[Bar]],
+    dict[str, list[Bar]],
+    dict[str, BuiltBasket],
+    list[Bar],
+    dict[str, str],
+]:
+    """Fast live-mode (`as_of=None`) loader reading fresh materialized baskets directly.
+
+    Falls back cleanly to full `baskets.build_basket_series()` for any custom basket that is
+    not materialized or whose members/SEC facts updated since materialization.
+    """
+    symbols = list(dict.fromkeys(s for _, _, members in SECTOR_GROUPS for s in members))
+    basket_syms = [s for s in symbols if s in BASKET_MEMBERS]
+    all_basket_members = sorted({m for sym in basket_syms for m in BASKET_MEMBERS[sym]})
+
+    # 1) One batched query for all 35 sector/basket/style rows + SPX.
+    preloaded_rows = _batch_get_bars(conn, [*symbols, "SPX"])
+    spx_bars = preloaded_rows.get("SPX", [])
+
+    # 2) Cheap metadata queries to validate materialized basket freshness & member first dates.
+    basket_meta: dict[str, tuple[str, str]] = {}
+    if basket_syms:
+        meta_rows = conn.execute(
+            "SELECT d.symbol, d.source, d.fetched_at "
+            "FROM daily_bars AS d "
+            "JOIN ("
+            "  SELECT symbol, MAX(date) AS max_d FROM daily_bars "
+            "  WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)) "
+            "  GROUP BY symbol"
+            ") AS m ON d.symbol = m.symbol AND d.date = m.max_d",
+            (json.dumps(basket_syms),),
+        )
+        for sym, src, f_at in meta_rows:
+            basket_meta[str(sym)] = (str(src or ""), str(f_at or ""))
+    else:
+        pass
+
+    member_stats: dict[str, tuple[str, str, str]] = {}
+    member_first_dates: dict[str, str] = {}
+    facts_synced: dict[str, str] = {}
+    symbols_with_facts: set[str] = set()
+    if all_basket_members:
+        m_json = json.dumps(all_basket_members)
+        for sym, min_d, max_d, max_f in conn.execute(
+            "SELECT symbol, MIN(date), MAX(date), MAX(fetched_at) "
+            "FROM daily_bars "
+            "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)) "
+            "GROUP BY symbol",
+            (m_json,),
+        ):
+            s_key = str(sym)
+            min_s = str(min_d)
+            member_stats[s_key] = (min_s, str(max_d), str(max_f or ""))
+            member_first_dates[s_key] = min_s
+        for sym, synced_at in conn.execute(
+            "SELECT symbol, COALESCE(facts_synced_at, '') FROM edgar_submissions "
+            "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?))",
+            (m_json,),
+        ):
+            facts_synced[str(sym)] = str(synced_at or "")
+        for (sym,) in conn.execute(
+            "SELECT DISTINCT symbol FROM financial_facts "
+            "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?))",
+            (m_json,),
+        ):
+            symbols_with_facts.add(str(sym))
+    else:
+        pass
+    facts_sym_frozen = frozenset(symbols_with_facts)
+
+    out_bars: dict[str, list[Bar]] = {}
+    built_map: dict[str, BuiltBasket] = {}
+    stale_baskets: list[str] = []
+    for sym in symbols:
+        if sym not in BASKET_MEMBERS:
+            out_bars[sym] = preloaded_rows.get(sym, [])
+            continue
+        else:
+            pass
+        stored = preloaded_rows.get(sym, [])
+        meta = basket_meta.get(sym)
+        if _is_materialized_basket_fresh(
+            sym, stored, meta, member_stats, facts_synced, facts_sym_frozen
+        ):
+            assert meta is not None
+            w_mode: RowWeightingMode = (
+                "capped_cw" if meta[0] == baskets.BASKET_V2_SOURCE else "equal_weight_fallback"
+            )
+            out_bars[sym] = stored
+            built_map[sym] = BuiltBasket(
+                symbol=sym,
+                bars=stored,
+                weighting_mode=w_mode,
+                latest_weights={},
+                excluded_symbols=(),
+                has_segment_breaks=False,
+            )
+        else:
+            stale_baskets.append(sym)
+
+    # 3) Fallback synthesis ONLY for unmaterialized/stale baskets (0 baskets in live prod).
+    member_bars: dict[str, list[Bar]] = {}
+    if stale_baskets:
+        stale_members = sorted({m for sym in stale_baskets for m in BASKET_MEMBERS[sym]})
+        full_stale_bars = _batch_get_bars(conn, stale_members)
+        member_bars.update(full_stale_bars)
+        facts_map = store.list_financial_facts_for_symbols(
+            conn,
+            stale_members,
+            concepts=domain_baskets.PIT_MCAP_SHARE_CONCEPTS,
+        )
+        for sym in stale_baskets:
+            built = baskets.build_basket_series(
+                sym, BASKET_MEMBERS[sym], full_stale_bars, facts_map, as_of=None
+            )
+            out_bars[sym] = built.bars
+            built_map[sym] = built
+    else:
+        pass
+
+    # 4) Load only recent TIER_BAR_LIMIT bars for remaining fresh basket members (for rvol/diag).
+    remaining_members = [m for m in all_basket_members if m not in member_bars]
+    if remaining_members:
+        member_bars.update(store.recent_bars(conn, remaining_members, limit=TIER_BAR_LIMIT))
+    else:
+        pass
+
+    return out_bars, member_bars, built_map, spx_bars, member_first_dates
+
+
 def _build_sectors_screen(
     conn: sqlite3.Connection, now: datetime, as_of: str | None = None
 ) -> SectorsScreen:
-    bars, member_bars, built_baskets = baskets.build_screen_baskets(conn, as_of=as_of)
-    return _sectors_screen(conn, now, bars, member_bars, built_baskets, as_of=as_of)
+    if as_of is None:
+        bars, member_bars, built_baskets, spx_bars, member_first_dates = _load_screen_baskets_live(
+            conn
+        )
+        return _sectors_screen(
+            conn,
+            now,
+            bars,
+            member_bars,
+            built_baskets,
+            as_of=None,
+            spx_bars_preloaded=spx_bars,
+            member_first_dates=member_first_dates,
+        )
+    else:
+        bars, member_bars, built_baskets = baskets.build_screen_baskets(conn, as_of=as_of)
+        return _sectors_screen(conn, now, bars, member_bars, built_baskets, as_of=as_of)
 
 
 def _sectors_cache_key(as_of: str | None) -> str:
@@ -921,7 +1517,7 @@ def sectors_screen(request: Request, conn: ReadConn, now: Now) -> Response:
         conn,
         _sectors_cache_key(None),
         lambda: _build_sectors_screen(conn, now),
-        session_day=memo.ny_session_day(now),
+        session_day=_sectors_session_bucket(now),
     )
 
 
@@ -930,13 +1526,13 @@ def read_screen(conn: sqlite3.Connection, now: datetime, as_of: str | None = Non
 
     `as_of` truncates member and instrument bars `<= as_of` BEFORE synthesizing custom baskets
     for a strict point-in-time read; both live (`as_of=None`) and cut-date reads are cached in
-    Memo v2 keyed by generation + NY session bucket + `stretch_version`.
+    Memo v2 keyed by generation + weekly completeness boundary + `stretch_version`.
     """
     return memo.remember(
         conn,
         _sectors_cache_key(as_of),
         lambda: _build_sectors_screen(conn, now, as_of),
-        session_day=memo.ny_session_day(now),
+        session_day=_sectors_session_bucket(now),
     )
 
 
@@ -947,6 +1543,8 @@ def _sectors_screen(
     member_bars: dict[str, list[Bar]],
     built_baskets: Mapping[str, BuiltBasket] | None = None,
     as_of: str | None = None,
+    spx_bars_preloaded: list[Bar] | None = None,
+    member_first_dates: Mapping[str, str] | None = None,
 ) -> SectorsScreen:
     built_map = built_baskets if built_baskets is not None else {}
     closes = {s: _closes(b) for s, b in bars.items()}
@@ -955,12 +1553,19 @@ def _sectors_screen(
     sessions = [d for d, _ in spy]
     eff_as_of = sessions[-1] if sessions else None
     spy_weekly = _weekly(spy_bars, now)
-    member_flows = {
-        name: dict(_flows_le(store.large_net_flows(conn, name), as_of))
-        for name in {member for members in BASKET_MEMBERS.values() for member in members}
-    }
 
-    spx_bars = store.get_bars(conn, "SPX")
+    all_basket_member_names = sorted(
+        {member for members in BASKET_MEMBERS.values() for member in members}
+    )
+    non_basket_row_syms = [
+        s for _, _, members in SECTOR_GROUPS for s in members if s not in BASKET_MEMBERS
+    ]
+    batched_flows = _batch_large_net_flows(
+        conn, [*all_basket_member_names, *non_basket_row_syms], as_of=as_of
+    )
+    member_flows = {name: dict(batched_flows.get(name, ())) for name in all_basket_member_names}
+
+    spx_bars = spx_bars_preloaded if spx_bars_preloaded is not None else store.get_bars(conn, "SPX")
     pw_as_of = as_of if as_of is not None else eff_as_of
     pullback_window = _pullback_window_model(
         resilience.detect_pullback_window(spx_bars, as_of=pw_as_of)
@@ -977,33 +1582,30 @@ def _sectors_screen(
     xl_members_map = _spx_sector_members_map()
     diagnostics_by_symbol: dict[str, _RowDiagnostics] = {}
     if eff_as_of is not None:
+        precomputed_diag = _precompute_diag_cache(
+            diag_bars_pool,
+            spy_bars,
+            sessions,
+            as_of=eff_as_of,
+        )
         for sym, members in BASKET_MEMBERS.items():
-            diagnostics_by_symbol[sym] = _compute_row_diagnostics(
+            diagnostics_by_symbol[sym] = _compute_row_diagnostics_fast(
                 members,
-                diag_bars_pool,
-                spy_bars,
-                sessions,
+                precomputed_diag,
                 tier_snapshot,
-                as_of=eff_as_of,
             )
         for sym, members in INDUSTRY_PROXY_MEMBERS.items():
-            diagnostics_by_symbol[sym] = _compute_row_diagnostics(
+            diagnostics_by_symbol[sym] = _compute_row_diagnostics_fast(
                 members,
-                diag_bars_pool,
-                spy_bars,
-                sessions,
+                precomputed_diag,
                 tier_snapshot,
-                as_of=eff_as_of,
             )
         for xl_sym, members in xl_members_map.items():
             if members:
-                diagnostics_by_symbol[xl_sym] = _compute_row_diagnostics(
+                diagnostics_by_symbol[xl_sym] = _compute_row_diagnostics_fast(
                     members,
-                    diag_bars_pool,
-                    spy_bars,
-                    sessions,
+                    precomputed_diag,
                     tier_snapshot,
-                    as_of=eff_as_of,
                 )
             else:
                 pass
@@ -1033,6 +1635,8 @@ def _sectors_screen(
                 built_map,
                 diagnostics_by_symbol,
                 as_of=as_of,
+                symbol_flows=batched_flows,
+                member_first_dates=member_first_dates,
             )
             for s in members
         ]
@@ -1200,12 +1804,19 @@ def _holding(
     earnings_map: Mapping[str, list[str]],
     *,
     as_of: str | None = None,
+    flows_by_symbol: Mapping[str, list[tuple[str, float]]] | None = None,
 ) -> HoldingRow:
     symbol = str(row["asset"])
     us = bool(longbridge.US_SYMBOL.match(symbol))
     bars = bars_by_symbol.get(symbol, []) if us else []
     closes = _closes(bars)
-    flows = _flows_le(store.large_net_flows(conn, symbol), as_of) if us else []
+    if us:
+        if flows_by_symbol is not None:
+            flows = flows_by_symbol.get(symbol, [])
+        else:
+            flows = _flows_le(store.large_net_flows(conn, symbol), as_of)
+    else:
+        flows = []
     large_net = flows[-1][1] if flows and session is not None and flows[-1][0] == session else None
     large_net_pct = _large_net_pct_dv(large_net, bars, session)
     tier_res = tier_by_symbol.get(symbol) if us else None
@@ -1496,6 +2107,7 @@ def _build_sector_detail(
     )
     anchored_tiers = constituent_tier.assign_theme_anchors(list(raw_tiers.values()))
     earnings_map = _earnings_by_symbol(conn) if us_holding_syms else {}
+    holding_flows = _batch_large_net_flows(conn, us_holding_syms, as_of=as_of)
     holding_rows = [
         _holding(
             conn,
@@ -1508,6 +2120,7 @@ def _build_sector_detail(
             pw_raw,
             earnings_map,
             as_of=as_of,
+            flows_by_symbol=holding_flows,
         )
         for h in holdings
     ]
@@ -1584,5 +2197,5 @@ def sector_detail(
         conn,
         f"sector:{_SECTORS_CACHE_TAG}:{symbol}:{period}",
         lambda: _build_sector_detail(conn, now, symbol, period),
-        session_day=memo.ny_session_day(now),
+        session_day=_sectors_session_bucket(now),
     )
