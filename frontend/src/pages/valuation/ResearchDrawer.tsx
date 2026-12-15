@@ -40,17 +40,17 @@ export function ResearchDrawer({
       <div
         aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 bg-neutral-950/20 backdrop-blur-[1px]"
+        className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
       />
       <aside
         role="dialog"
         aria-modal="false"
         aria-label="财务事实与同业抽屉"
-        className="relative z-10 flex h-full w-full max-w-[860px] flex-col border-l bg-neutral-50 shadow-xl"
+        className="relative z-10 flex h-full w-full max-w-[860px] flex-col border-l border-border-strong bg-canvas text-foreground shadow-2xl"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-background px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-elevated px-4 py-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="font-semibold text-foreground">{row.symbol} · 财务事实与同业抽屉</span>
+            <span className="font-mono font-semibold text-foreground">{row.symbol} · 财务事实与同业抽屉</span>
             <Segmented<DrawerTab>
               ariaLabel="抽屉视图切换"
               size="xs"
@@ -63,7 +63,7 @@ export function ResearchDrawer({
             type="button"
             aria-label="关闭抽屉"
             onClick={onClose}
-            className="inline-flex items-center gap-1 rounded border border-neutral-200 bg-background px-2 py-1 text-[11px] text-muted-foreground hover:bg-neutral-100 hover:text-foreground"
+            className="inline-flex items-center gap-1 rounded border border-border-strong bg-surface px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
             <span>关闭 (Esc)</span>

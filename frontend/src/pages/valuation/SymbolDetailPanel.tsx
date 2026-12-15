@@ -18,20 +18,20 @@ function MetricCard({
   highlight?: 'red' | 'emerald'
 }) {
   return (
-    <div className="rounded-md border bg-neutral-50/70 p-2.5">
+    <div className="rounded-md border border-border bg-inset p-2.5">
       <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
         <span>{label}</span>
         {badge && (
-          <span className="rounded border border-neutral-300 bg-background px-1 py-0 text-[10px] text-muted-foreground">
+          <span className="rounded border border-border-strong bg-surface px-1 py-0 text-[10px] text-muted-foreground">
             {badge}
           </span>
         )}
       </div>
       <div
         className={cn(
-          'mt-0.5 text-sm font-semibold tabular-nums',
-          highlight === 'red' && 'text-red-600',
-          highlight === 'emerald' && 'text-emerald-700',
+          'mt-0.5 font-mono text-sm font-semibold tabular-nums text-foreground',
+          highlight === 'red' && 'text-neg',
+          highlight === 'emerald' && 'text-pos',
         )}
       >
         {value}
@@ -47,18 +47,18 @@ export function SymbolDetailPanel({
   row: ValuationFactsRow
 }) {
   return (
-    <div className="flex flex-col gap-3 rounded-lg border bg-background p-3.5">
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b pb-2.5">
+    <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5 text-foreground">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-2.5">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-base font-semibold">{row.symbol}</h2>
+            <h2 className="font-mono text-base font-semibold text-foreground">{row.symbol}</h2>
             <span className="text-sm text-muted-foreground">{row.name ?? '—'}</span>
-            <span className="text-sm font-semibold tabular-nums">{price(row.price)}</span>
-            <span className="rounded border bg-neutral-50 px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
+            <span className="font-mono text-sm font-semibold tabular-nums text-foreground">{price(row.price)}</span>
+            <span className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
               事实 · 财报截至 {row.data_date ?? '—'}
             </span>
             {row.facts_source && (
-              <span className="rounded border bg-neutral-50 px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
+              <span className="rounded border border-border bg-inset px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
                 {row.facts_source}
               </span>
             )}
@@ -79,7 +79,10 @@ export function SymbolDetailPanel({
       </div>
 
       {row.peak_low_pe_trap && row.peak_low_pe_trap_reason && (
-        <div role="alert" className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-900">
+        <div
+          role="alert"
+          className="rounded-md border border-rose-500/28 bg-rose-500/14 px-3 py-2 text-xs font-medium text-rose-300"
+        >
           {row.peak_low_pe_trap_reason}
         </div>
       )}
@@ -264,15 +267,18 @@ export function SymbolDetailPanel({
         capmImplied={row.reverse_dcf_growth_pct}
       />
 
-      <div className="rounded-md border p-3">
+      <div className="rounded-md border border-border bg-inset/60 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold">近 4 季财务质检（毛利率 · 经营现金流 · 净利润 · 应收账款）</h3>
+          <h3 className="text-xs font-semibold text-foreground">
+            近 4 季财务质检（毛利率 · 经营现金流 · 净利润 · 应收账款）
+          </h3>
           <span className="text-[11px] text-muted-foreground">
-            毛利率趋势：{row.quality_4q.gross_margin_trend ?? '—'} · 近 4 季 CFO/净利润：{fmtMult(row.quality_4q.ttm_cfo_to_net_income, 2)}
+            毛利率趋势：{row.quality_4q.gross_margin_trend ?? '—'} · 近 4 季 CFO/净利润：
+            {fmtMult(row.quality_4q.ttm_cfo_to_net_income, 2)}
           </span>
         </div>
         {row.quality_4q.notes.length > 0 && (
-          <ul className="mt-1.5 flex flex-col gap-0.5 text-[11px] text-amber-800">
+          <ul className="mt-1.5 flex flex-col gap-0.5 text-[11px] text-warn">
             {row.quality_4q.notes.map((n) => (
               <li key={n}>• {n}</li>
             ))}
@@ -282,7 +288,7 @@ export function SymbolDetailPanel({
           <div className="mt-2 overflow-x-auto">
             <table className="w-full border-collapse text-[11px]">
               <thead>
-                <tr className="border-b text-left text-muted-foreground">
+                <tr className="border-b border-border text-left text-muted-foreground">
                   <th className="py-1 pr-2 font-medium">季度</th>
                   <th className="py-1 px-2 text-right font-medium">营收 (YoY)</th>
                   <th className="py-1 px-2 text-right font-medium">毛利率</th>
@@ -294,19 +300,19 @@ export function SymbolDetailPanel({
               </thead>
               <tbody>
                 {row.quality_4q.quarters.map((q) => (
-                  <tr key={q.date} className="border-b last:border-b-0 tabular-nums">
-                    <td className="py-1 pr-2 whitespace-nowrap">
+                  <tr key={q.date} className="border-b border-border last:border-b-0 font-mono tabular-nums">
+                    <td className="py-1 pr-2 whitespace-nowrap text-slate-300">
                       {q.date} {q.period ?? ''}
                     </td>
-                    <td className="py-1 px-2 text-right whitespace-nowrap">
+                    <td className="py-1 px-2 text-right whitespace-nowrap text-foreground">
                       {fmtBillions(q.revenue)}{' '}
                       {q.revenue_yoy_pct != null && <span className="text-muted-foreground">({percent(q.revenue_yoy_pct)})</span>}
                     </td>
-                    <td className="py-1 px-2 text-right whitespace-nowrap">{fmtPct(q.gross_margin_pct, 1)}</td>
-                    <td className="py-1 px-2 text-right whitespace-nowrap">{fmtBillions(q.operating_cash_flow)}</td>
-                    <td className="py-1 px-2 text-right whitespace-nowrap">{fmtBillions(q.net_income)}</td>
-                    <td className="py-1 px-2 text-right whitespace-nowrap">{fmtMult(q.cfo_to_net_income, 2)}</td>
-                    <td className="py-1 pl-2 text-right whitespace-nowrap">
+                    <td className="py-1 px-2 text-right whitespace-nowrap text-foreground">{fmtPct(q.gross_margin_pct, 1)}</td>
+                    <td className="py-1 px-2 text-right whitespace-nowrap text-foreground">{fmtBillions(q.operating_cash_flow)}</td>
+                    <td className="py-1 px-2 text-right whitespace-nowrap text-foreground">{fmtBillions(q.net_income)}</td>
+                    <td className="py-1 px-2 text-right whitespace-nowrap text-foreground">{fmtMult(q.cfo_to_net_income, 2)}</td>
+                    <td className="py-1 pl-2 text-right whitespace-nowrap text-foreground">
                       {fmtBillions(q.accounts_receivable)}{' '}
                       {q.ar_yoy_pct != null && <span className="text-muted-foreground">({percent(q.ar_yoy_pct)})</span>}
                     </td>

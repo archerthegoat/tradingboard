@@ -1931,3 +1931,93 @@ test('normalizes stale make refresh-fundamentals warning copy to CLI: tb data sy
   expect(warnBox).toHaveTextContent('CLI: tb data sync-fundamentals')
   expect(warnBox).not.toHaveTextContent('make refresh-fundamentals')
 })
+
+test('Wave C3: ValuationContextStrip links cross-page, ReverseDcfRangeCard renders color-coded 3x3 heatmap, and PeersPanel auto-populates peers from quick-fact', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/valuation') return json(screenPayload)
+      if (url.pathname.startsWith('/api/valuation/history/')) {
+        const sym = url.pathname.split('/')[4] ?? ''
+        return json(makeHistoryPayload(sym))
+      }
+      if (url.pathname === '/api/valuation/dossiers') {
+        return json({ dossier_version: 'v1.0', as_of: '2026-11-30', items: [] })
+      }
+      if (url.pathname === '/api/screens/quick-fact/STOCK_GROWTH') {
+        return json({
+          symbol: 'STOCK_GROWTH',
+          name: 'STOCK_GROWTH Corp',
+          kind: 'stock',
+          as_of: '2026-11-30',
+          price: 120.0,
+          ret_1d_pct: 0.8,
+          ret_1m_pct: 4.5,
+          ret_3m_pct: 12.1,
+          sector_etf: 'XLK',
+          technicals: { ema20: 118.0, ma50: 115.0, ma200: 105.0, atr14_pct: 2.1, dd_52w_pct: -2.0, vs_ema20_pct: 1.7 },
+          checkup_chips: [],
+          auto_peers: [
+            { symbol: 'PEER_AUTO_1', name: 'Auto Peer One', price: 210.5, ret_1m_pct: 8.2, pe: 24.1, ev_sales: 5.2 },
+            { symbol: 'PEER_AUTO_2', name: 'Auto Peer Two', price: 95.0, ret_1m_pct: -2.4, pe: 18.5, ev_sales: 3.1 },
+          ],
+        })
+      }
+      if (url.pathname === '/api/screens/quick-fact/PEER_AUTO_1') {
+        return json({
+          symbol: 'PEER_AUTO_1',
+          name: 'Auto Peer One',
+          kind: 'stock',
+          as_of: '2026-11-30',
+          price: 210.5,
+          technicals: { ema20: 205.0, ma50: 198.0, ma200: 180.0, atr14_pct: 2.5, dd_52w_pct: -1.5, vs_ema20_pct: 2.7 },
+          checkup_chips: [],
+          auto_peers: [],
+        })
+      }
+      return json({ detail: 'not found' }, 404)
+    }),
+  )
+
+  renderAt('/valuation?symbol=STOCK_GROWTH&drawer=facts')
+  const detail = await screen.findByRole('region', { name: '单票估值详情' })
+
+  // 1. Live cross-page interactive links in ValuationContextStrip
+  const contextStrip = within(detail).getByRole('region', { name: '客观宏观与板块背景' })
+  const links = within(contextStrip).getAllByRole('link')
+  expect(links.map((l) => l.getAttribute('href'))).toEqual([
+    '/market?tab=macro',
+    '/market?tab=breadth_sectors&symbol=XLK',
+    '/market',
+  ])
+
+  // 2. Floating HUD readout on MultipleHistoryChart
+  const chartSection = within(detail).getByRole('region', { name: '5 年历史估值倍数带' })
+  const chartHud = await within(chartSection).findByTestId('valuation-multiple-chart-hud')
+  expect(chartHud).toHaveTextContent('2026-11-30')
+  expect(chartHud).toHaveTextContent('P20 18.0x')
+  expect(within(chartSection).getByRole('button', { name: '重置缩放' })).toBeInTheDocument()
+
+  // 3. Color-coded 3x3 Reverse DCF sensitivity heatmap matrix
+  const drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
+  const heatmapTable = within(drawer).getByRole('table', { name: '反向 DCF 3x3 敏感性热力矩阵' })
+  const baseCell = heatmapTable.querySelector('td[data-dcf-base="true"]')
+  expect(baseCell).not.toBeNull()
+  expect(baseCell?.className).toContain('ring-sky-400/60')
+  expect(heatmapTable.innerHTML).toContain('bg-emerald-500/14')
+  expect(heatmapTable.innerHTML).toContain('bg-rose-500/14')
+
+  // 4. Switch to Peers tab -> auto-populates Auto-Peers from quickFactQuery when no dossier peers exist
+  await userEvent.click(within(drawer).getByRole('button', { name: '同业对标' }))
+  const peersRegion = await within(drawer).findByRole('region', { name: '同业对标' })
+  await waitFor(() => expect(peersRegion).toHaveTextContent('PEER_AUTO_1'))
+  expect(peersRegion).toHaveTextContent('PEER_AUTO_2')
+  expect(peersRegion).toHaveTextContent('自动同业对标')
+
+  // Click 速览 button on PEER_AUTO_1 -> opens QuickFactDrawer
+  await userEvent.click(within(peersRegion).getByRole('button', { name: '速览 PEER_AUTO_1' }))
+  const qfDrawer = await screen.findByRole('complementary', { name: '标的速览 PEER_AUTO_1' })
+  await waitFor(() => expect(qfDrawer).toHaveTextContent('Auto Peer One'))
+})
