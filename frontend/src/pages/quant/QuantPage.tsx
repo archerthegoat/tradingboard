@@ -129,11 +129,14 @@ export function QuantPage() {
   const activeEventSub = parseEventSubMode(searchParams.get('sub'))
   const activeWorkspaceTab = parseEventWorkspaceTab(searchParams.get('etab'))
 
-  const query = useQuery(eventsQuery)
-  const trialsQuery = useQuery(eventTrialsQuery)
-  const strategiesListQuery = useQuery(strategiesQuery)
-  const stratTrialsQuery = useQuery(strategyTrialsQuery)
-  const market = useQuery(marketQuery)
+  const needEvents = activeQuantTab === 'events' || activeQuantTab === 'ledger'
+  const query = useQuery({ ...eventsQuery, enabled: needEvents })
+  const trialsQuery = useQuery({ ...eventTrialsQuery, enabled: needEvents })
+  const needStrategies =
+    activeQuantTab === 'strategies' || activeQuantTab === 'ledger' || (activeQuantTab === 'events' && query.isSuccess)
+  const strategiesListQuery = useQuery({ ...strategiesQuery, enabled: needStrategies })
+  const stratTrialsQuery = useQuery({ ...strategyTrialsQuery, enabled: needStrategies })
+  const market = useQuery({ ...marketQuery, enabled: activeQuantTab === 'events' })
 
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   useSearchFocusTarget(() => searchInputRef.current?.focus())
@@ -372,13 +375,25 @@ export function QuantPage() {
   const evChainValid = trialsQuery.data?.chain_valid
   const stChainValid = stratTrialsQuery.data?.chain_valid
 
+  const ledgerCountReady =
+    (trialsQuery.data != null || stratTrialsQuery.data != null) &&
+    !(needEvents && trialsQuery.isPending) &&
+    !(needStrategies && stratTrialsQuery.isPending) &&
+    (activeQuantTab !== 'strategies' || trialsQuery.data != null)
+
   const quantTabOptions: ReadonlyArray<{ value: QuantTab; label: string }> = [
-    { value: 'events', label: `事件验证 (${groups.length})` },
+    {
+      value: 'events',
+      label: query.data ? `事件验证 (${groups.length})` : '事件验证',
+    },
     {
       value: 'strategies',
       label: strategiesListQuery.data ? `策略验证 (${strategyGroups.length})` : '策略验证',
     },
-    { value: 'ledger', label: `不可篡改账本 (${totalLedgerTrials})` },
+    {
+      value: 'ledger',
+      label: ledgerCountReady ? `不可篡改账本 (${totalLedgerTrials})` : '不可篡改账本',
+    },
   ]
 
   const eventSubOptions: ReadonlyArray<{ value: EventSubMode; label: string }> = [

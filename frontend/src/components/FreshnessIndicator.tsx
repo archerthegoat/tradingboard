@@ -60,7 +60,7 @@ export function FreshnessIndicator() {
       <Popover.Trigger
         type="button"
         aria-label="数据新鲜度账本"
-        className="inline-flex max-w-[460px] items-center gap-1.5 truncate rounded px-2 py-1 text-xs text-muted-foreground tabular-nums transition-colors hover:bg-hover hover:text-foreground"
+        className="inline-flex min-w-0 max-w-[300px] items-center gap-1.5 truncate rounded px-2 py-1 text-xs text-muted-foreground tabular-nums transition-colors hover:bg-hover hover:text-foreground xl:max-w-[340px]"
       >
         {status.isError ? (
           <>
@@ -79,8 +79,10 @@ export function FreshnessIndicator() {
             <span className="shrink-0">收盘 {sessionLabel ?? expectedSession ?? '—'}</span>
             {generatedTime && lateGroups.length === 0 && (
               <>
-                <span aria-hidden="true">·</span>
-                <span className="shrink-0">{generatedTime} 生成</span>
+                <span aria-hidden="true" className="hidden lg:inline">
+                  ·
+                </span>
+                <span className="hidden shrink-0 lg:inline">{generatedTime} 生成</span>
               </>
             )}
             <span aria-hidden="true">·</span>

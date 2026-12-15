@@ -113,6 +113,7 @@ export function getDarkChartOptions(overrides?: DeepPartial<ChartOptions>): Deep
       borderColor: CHART_COLORS.border,
       rightOffset: 6,
       barSpacing: 6,
+      minBarSpacing: 0.05,
       ...overrides?.timeScale,
     },
     handleScroll: overrides?.handleScroll ?? true,

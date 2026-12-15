@@ -1,5 +1,5 @@
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import {
   breadthQuery,
@@ -10,7 +10,6 @@ import {
   sectorsQuery,
   useGenerationSync,
   valuationQuery,
-  volatilityQuery,
 } from '@/api/queries'
 import { CommandPalette, ShortcutSheet } from '@/components/CommandPalette'
 import { FreshnessIndicator } from '@/components/FreshnessIndicator'
@@ -22,9 +21,6 @@ import { isTypingTarget, useHotkeys, useHotkeysContext } from '@/lib/hotkeysStor
 import { cn } from '@/lib/utils'
 
 const loadMarketPage = () => import('@/pages/market/MarketPage')
-const loadBreadthPage = () => import('@/pages/breadth/BreadthPage')
-const loadVolatilityPage = () => import('@/pages/volatility/VolatilityPage')
-const loadSectorsPage = () => import('@/pages/sectors/SectorsPage')
 const loadValuationPage = () => import('@/pages/valuation/ValuationPage')
 const loadRadarPage = () => import('@/pages/radar/RadarPage')
 const loadQuantPage = () => import('@/pages/quant/QuantPage')
@@ -49,14 +45,10 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
     hotkey: '1',
     preloadChunk: () => {
       void loadMarketPage().catch(() => undefined)
-      void loadBreadthPage().catch(() => undefined)
-      void loadVolatilityPage().catch(() => undefined)
-      void loadSectorsPage().catch(() => undefined)
     },
     prefetch: (qc) => {
       void qc.prefetchQuery(marketQuery)
       void qc.prefetchQuery(breadthQuery)
-      void qc.prefetchQuery(volatilityQuery)
       void qc.prefetchQuery(sectorsQuery)
     },
   },
@@ -237,7 +229,7 @@ function MarketPulseStrip() {
   return (
     <div
       aria-label="市场实时脉搏"
-      className="hidden min-w-0 items-center gap-1 overflow-hidden xl:flex 2xl:gap-1.5"
+      className="hidden min-w-0 flex-1 items-center justify-center gap-1 overflow-hidden 2xl:flex 2xl:gap-1.5"
     >
       {items.map((item) => (
         <button
@@ -263,25 +255,6 @@ function AppShell() {
   const hotkeysCtx = useHotkeysContext()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
-
-  useEffect(() => {
-    const warm = () => {
-      for (const item of WORKBENCHES) {
-        item.preloadChunk()
-        item.prefetch(queryClient)
-      }
-    }
-    const win = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
-      cancelIdleCallback?: (id: number) => void
-    }
-    if (typeof win.requestIdleCallback === 'function') {
-      const id = win.requestIdleCallback(warm, { timeout: 2500 })
-      return () => win.cancelIdleCallback?.(id)
-    }
-    const timer = window.setTimeout(warm, 800)
-    return () => window.clearTimeout(timer)
-  }, [queryClient])
 
   useHotkeys((e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -318,8 +291,8 @@ function AppShell() {
 
   return (
     <div className="flex h-screen flex-col bg-canvas text-foreground">
-      <header className="@container flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 2xl:gap-3 2xl:px-4">
-        <div className="flex min-w-0 items-center gap-2 2xl:gap-3">
+      <header className="@container flex h-11 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-border bg-surface px-3 2xl:gap-3 2xl:px-4">
+        <div className="flex shrink-0 items-center gap-2 2xl:gap-3">
           <div className="flex shrink-0 items-center gap-1.5">
             <span className="text-sm font-semibold tracking-tight text-foreground">tradingboard</span>
             <span
@@ -358,14 +331,14 @@ function AppShell() {
 
         <MarketPulseStrip />
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex min-w-0 shrink items-center justify-end gap-1.5">
           <FreshnessIndicator />
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
             aria-label="打开命令面板"
             title="打开命令面板 (⌘K)"
-            className="inline-flex h-6 items-center gap-1 rounded border border-border-strong bg-inset px-2 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-border-strong bg-inset px-2 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
           >
             ⌘K
           </button>
@@ -374,7 +347,7 @@ function AppShell() {
             onClick={() => setShortcutsOpen((v) => !v)}
             aria-label="快捷键速查表"
             title="快捷键速查表 (?)"
-            className="inline-flex h-6 w-6 items-center justify-center rounded border border-border-strong bg-inset font-mono text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border-strong bg-inset font-mono text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
           >
             ?
           </button>

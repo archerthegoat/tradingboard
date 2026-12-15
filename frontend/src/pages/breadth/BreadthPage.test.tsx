@@ -11,9 +11,18 @@ vi.mock('@/components/charts/SyncedPaneGroup', () => ({
   SyncedPaneGroup: ({ panes, range }: { panes: readonly SyncedGroupPane[]; range?: string }) => (
     <div data-testid="synced-charts" data-range={range ?? ''}>
       {panes.map((p) => {
-        const hasPoints = p.series.some((s) => s.data.length > 0)
+        const hasPoints = p.series.some((s) => s.data.some((pt) => pt.value != null))
+        const firstSeries = p.series[0]
         return (
-          <div key={p.id} data-testid={hasPoints ? 'line-chart' : 'empty-chart'}>
+          <div
+            key={p.id}
+            data-testid={hasPoints ? 'line-chart' : 'empty-chart'}
+            data-pane-id={p.id}
+            data-dates={firstSeries ? firstSeries.data.map((pt) => pt.time).join(',') : ''}
+            data-whitespace-count={
+              firstSeries ? String(firstSeries.data.filter((pt) => pt.value == null).length) : '0'
+            }
+          >
             <span>{p.title}</span>
             {hasPoints ? (
               p.series.map((s) => <span key={s.id}>● {s.label}</span>)
@@ -260,4 +269,42 @@ test('breadth page honestly labels prior internal as_of during morning alignment
   expect(header).toHaveTextContent('门禁通过 · 499/500（99.8%） · 内部截至 2026-11-26')
   const internal = screen.getByRole('region', { name: 'SP500 内部广度' })
   expect(internal).toHaveTextContent('截至 2026-11-26（等待最新成分日线）')
+})
+
+test('B1: breadth charts emit shared-calendar whitespace points for missing net52 days and update titles with selected range', async () => {
+  const partialNet52Breadth: BreadthScreen = {
+    ...passingBreadth,
+    history: [
+      {
+        date: '2026-11-25',
+        coverage_pct: 99.6,
+        gate_passed: true,
+        above_ema20_pct: 61.0,
+        above_ma50_pct: 59.0,
+        above_ma200_pct: null,
+        net_new_high_52w: null,
+      },
+      ...passingBreadth.history,
+    ],
+  }
+  renderBreadth(partialNet52Breadth)
+  const header = await screen.findByRole('region', { name: '广度顶部' })
+  const charts = screen.getByTestId('synced-charts')
+  expect(charts).toHaveTextContent('SP500 均线站上占比（近 6M）')
+  expect(charts).toHaveTextContent('SP500 52 周净新高（近 6M）')
+  expect(charts).not.toHaveTextContent('近 3 日')
+
+  const maPane = charts.querySelector('[data-pane-id="breadth-ma"]')
+  const netPane = charts.querySelector('[data-pane-id="breadth-net52"]')
+  expect(maPane?.getAttribute('data-dates')).toBe('2026-11-25,2026-11-26,2026-11-27')
+  expect(netPane?.getAttribute('data-dates')).toBe('2026-11-25,2026-11-26,2026-11-27')
+  expect(netPane?.getAttribute('data-whitespace-count')).toBe('1')
+
+  await userEvent.click(within(header).getByRole('button', { name: '1Y' }))
+  expect(charts).toHaveTextContent('SP500 均线站上占比（近 1Y）')
+  expect(charts).toHaveTextContent('SP500 52 周净新高（近 1Y）')
+
+  await userEvent.click(within(header).getByRole('button', { name: '3M' }))
+  expect(charts).toHaveTextContent('SP500 均线站上占比（近 3M）')
+  expect(charts).toHaveTextContent('SP500 52 周净新高（近 3M）')
 })

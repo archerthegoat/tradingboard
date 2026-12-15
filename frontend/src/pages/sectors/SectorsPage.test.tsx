@@ -1187,3 +1187,65 @@ test('C2: SectorMomentumScatter toggles alongside RRG, renders 1M vs 3M quadrant
   await userEvent.click(smhDot)
   expect(await screen.findByRole('complementary', { name: 'SMH 详情' })).toBeInTheDocument()
 })
+
+test('B7: SectorsPage ranking RRG column reflects active trail period (日线 vs 周线) instead of hardcoded weekly quadrant', async () => {
+  const divergedTrails: SectorsScreen = {
+    ...sectors,
+    groups: sectors.groups.map((g) =>
+      g.key === 'themes'
+        ? {
+            ...g,
+            rows: g.rows.map((r) => (r.symbol === 'SMH' ? { ...r, quadrant: '领先' } : r)),
+          }
+        : g,
+    ),
+    trails: [
+      {
+        symbol: 'SMH',
+        label: '半导体',
+        group: 'themes',
+        period: 'day',
+        quadrant: '转弱',
+        points: [
+          { date: '2026-11-05', ratio: 101.2, momentum: 99.6 },
+          { date: '2026-11-06', ratio: 100.8, momentum: 99.4 },
+        ],
+      },
+      {
+        symbol: 'SMH',
+        label: '半导体',
+        group: 'themes',
+        period: 'week',
+        quadrant: '领先',
+        points: [
+          { date: '2026-10-30', ratio: 102.0, momentum: 101.0 },
+          { date: '2026-11-06', ratio: 103.5, momentum: 101.8 },
+        ],
+      },
+    ],
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(divergedTrails)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/volatility') return json(volatilityFlowPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors?group=themes')
+  const ranking = await screen.findByRole('region', { name: '强弱排名' })
+  // Themes defaults to 日线 -> header shows RRG (日线) and SMH badge matches daily trail (转弱), not weekly (领先)
+  expect(within(ranking).getByRole('columnheader', { name: 'RRG (日线)' })).toBeInTheDocument()
+  const smhRow = within(ranking).getByRole('row', { name: /SMH/ })
+  expect(smhRow).toHaveTextContent('转弱')
+  expect(smhRow).not.toHaveTextContent('领先')
+
+  // Switching RRG period to 周线 updates both column header and row badge in lockstep
+  await userEvent.click(screen.getByRole('button', { name: '周线' }))
+  expect(within(ranking).getByRole('columnheader', { name: 'RRG (周线)' })).toBeInTheDocument()
+  expect(within(ranking).getByRole('row', { name: /SMH/ })).toHaveTextContent('领先')
+})

@@ -166,11 +166,14 @@ export function StrategySignalCard({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <Radio className="h-4 w-4 text-info" aria-hidden="true" />
-          <span className="font-semibold text-foreground">
-            无状态只读信号 · <code className="font-mono text-sky-300">target_exposure/1</code>
+          <span className="font-semibold text-foreground" title="信号契约：target_exposure/1">
+            无状态只读目标暴露信号
           </span>
-          <span className="rounded border border-border bg-elevated px-1.5 py-0.5 text-[10px] text-muted-foreground">
-            PRAGMA query_only = ON · 仅输出归一化目标暴露与原始价参考止损，零下单/股数字段
+          <span
+            title="底层数据库只读隔离 (PRAGMA query_only = ON)"
+            className="rounded border border-border bg-elevated px-1.5 py-0.5 text-[10px] text-muted-foreground"
+          >
+            只读隔离 · 仅输出归一化目标暴露与原始价参考止损，零下单/股数字段
           </span>
         </div>
 
@@ -207,7 +210,7 @@ export function StrategySignalCard({
 
       {signalQuery.isPending && (
         <div className="rounded-lg border border-border bg-surface p-6 text-center text-xs text-muted-foreground">
-          正在无状态计算 {strategyKey} v{version} 的 target_exposure/1 信号…
+          正在无状态计算 {strategyKey} v{version} 的实时目标暴露信号…
         </div>
       )}
 

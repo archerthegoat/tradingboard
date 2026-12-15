@@ -11,6 +11,7 @@ import {
   type SectorRow,
   type SectorsScreen,
   sectorsQuery,
+  type Trail,
   volatilityQuery,
 } from '@/api/queries'
 import { Disclosure, MethodNote, PageSkeleton, Segmented, SortHeader } from '@/components/Primitives'
@@ -387,6 +388,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
       t.period === period &&
       (effectiveGroup !== 'themes' || effectiveCluster === 'all' || visibleSet.has(t.symbol)),
   )
+  const trailBySymbol = new Map<string, Trail>(trails.map((t) => [t.symbol.toUpperCase(), t]))
   const showDockedDetail = isDesktop && Boolean(selected) && rightTab === 'detail'
   const showOverlayDetail = !isDesktop && Boolean(selected)
   const pw = data.pullback_window
@@ -467,6 +469,8 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
           clusterCounts={clusterCounts}
           onClusterChange={changeCluster}
           activeGroup={activeGroup}
+          rrgPeriod={period}
+          trailBySymbol={trailBySymbol}
           sort={sort}
           onSort={(k) => patchParams({ sort: k }, true)}
           selected={selected}
@@ -618,6 +622,8 @@ function Ranking({
   clusterCounts,
   onClusterChange,
   activeGroup,
+  rrgPeriod,
+  trailBySymbol,
   sort,
   onSort,
   selected,
@@ -634,6 +640,8 @@ function Ranking({
   clusterCounts: Record<ClusterFilter, number>
   onClusterChange: (c: ClusterFilter) => void
   activeGroup: (SectorsScreen['groups'][number] & { rows: SectorRow[]; totalCount: number }) | null
+  rrgPeriod: 'day' | 'week'
+  trailBySymbol: Map<string, Trail>
   sort: SortKey
   onSort: (k: SortKey) => void
   selected: string | null
@@ -738,7 +746,9 @@ function Ranking({
               </th>
             )}
             <th className="px-[3px] py-1.5 text-left font-normal">趋势</th>
-            <th className="px-1 py-1.5 text-left font-normal">RRG</th>
+            <th className="px-1 py-1.5 text-left font-normal whitespace-nowrap">
+              RRG ({rrgPeriod === 'week' ? '周线' : '日线'})
+            </th>
           </tr>
         </thead>
         {activeGroup && (
@@ -903,13 +913,16 @@ function Ranking({
                   )}
                   <td className={cn('px-[3px] py-1 whitespace-nowrap', TREND_STYLE[row.trend])}>{row.trend}</td>
                   <td className="px-1 py-1 whitespace-nowrap">
-                    {row.quadrant ? (
-                      <span className={cn('rounded px-1.5 py-0.5 text-[11px]', QUADRANT_STYLE[row.quadrant])}>
-                        {row.quadrant}
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-muted-foreground">历史不足</span>
-                    )}
+                    {(() => {
+                      const activeQuadrant = trailBySymbol.get(row.symbol.toUpperCase())?.quadrant ?? row.quadrant
+                      return activeQuadrant ? (
+                        <span className={cn('rounded px-1.5 py-0.5 text-[11px]', QUADRANT_STYLE[activeQuadrant])}>
+                          {activeQuadrant}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-muted-foreground">历史不足</span>
+                      )
+                    })()}
                   </td>
                 </tr>
               )

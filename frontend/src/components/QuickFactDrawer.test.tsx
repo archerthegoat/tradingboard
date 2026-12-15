@@ -575,4 +575,79 @@ test('QuickFactDrawer layers above ResearchDrawer (z-[44]/z-[45]) and cachedFall
   expect(bandRegion).toHaveTextContent('PB')
   expect(bandRegion).toHaveTextContent('3.50x')
   expect(bandRegion).toHaveTextContent('5Y 88%')
+  // Cached fallback must NEVER falsely label a stock as 非 SEC 财报标的
+  expect(drawer).not.toHaveTextContent('非 SEC 财报标的')
+})
+
+test('B5: QuickFactDrawer shows loading skeleton while pending and retryable error on HTTP 500 without falsely showing 非 SEC 财报标的', async () => {
+  let attempt = 0
+  let resolvePending: ((res: Response) => void) | null = null
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      attempt += 1
+      if (attempt === 1) {
+        return new Promise<Response>((resolve) => {
+          resolvePending = resolve
+        })
+      }
+      return json(NVDA_QUICK_FACT)
+    }),
+  )
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  qc.setQueryData(['valuation', ''], {
+    as_of: '2026-12-10',
+    rows: [
+      {
+        symbol: 'NVDA',
+        name: 'NVIDIA Corp.',
+        as_of: '2026-12-10',
+        active_model: 'growth',
+        price: 142.5,
+        days_to_earnings: 5,
+        sector_context: { sector_etf: 'XLK' },
+        pe_5y: { current: 38.4, p20: 28.0, median: 36.5, p80: 48.0, percentile_5y: 56.0, sample_days: 1000 },
+        price_bands: { bands: [] },
+        reverse_dcf_range: { eligible: true, base_implied_growth_pct: 18.2, revenue_cagr_3y_pct: 22.5 },
+      },
+    ],
+  })
+
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/valuation']}>
+        <HotkeysProvider>
+          <QuickFactProvider>
+            <DrawerHarness initialSymbol="NVDA" />
+          </QuickFactProvider>
+        </HotkeysProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  await user.click(screen.getByRole('button', { name: '打开 NVDA' }))
+  const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
+
+  // While quick-fact is still in-flight, cached valuation/DCF is clearly labeled 缓存预览 and checkup shows loading state (never 非 SEC 财报标的)
+  const checkupRegion = within(drawer).getByRole('region', { name: '财务排雷速检' })
+  expect(checkupRegion).toHaveTextContent('实时加载中')
+  expect(within(checkupRegion).getByRole('status')).toHaveAttribute('aria-busy', 'true')
+  expect(drawer).not.toHaveTextContent('非 SEC 财报标的')
+  expect(within(drawer).getByRole('region', { name: '5Y 历史估值分位带' })).toHaveTextContent('缓存预览')
+  expect(within(drawer).getByRole('region', { name: '反向 DCF 隐含增速对照' })).toHaveTextContent('缓存预览')
+
+  // Reject first call with HTTP 500 -> surfaces retryable error notice (never silently swallowed into 非 SEC 财报标的)
+  resolvePending!(json({ detail: 'upstream busy' }, 500))
+  const errAlert = await within(checkupRegion).findByRole('alert')
+  expect(errAlert).toHaveTextContent('upstream busy')
+  expect(drawer).not.toHaveTextContent('非 SEC 财报标的')
+
+  // Clicking 重试 refetches and populates live checkup chips + 50MA
+  await user.click(within(errAlert).getByRole('button', { name: '重试' }))
+  await waitFor(() => expect(checkupRegion).toHaveTextContent('盈利与现金流质量'))
+  expect(within(drawer).getByRole('region', { name: '量价技术位' })).toHaveTextContent('131.50')
+  expect(within(drawer).getByRole('region', { name: '5Y 历史估值分位带' })).not.toHaveTextContent('缓存预览')
 })

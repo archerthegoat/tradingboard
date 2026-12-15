@@ -4,7 +4,6 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import './index.css'
 import App from './App'
-import { attachWarmCachePersistence, hydrateWarmCache } from './lib/warmCache'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -15,9 +14,6 @@ const queryClient = new QueryClient({
     },
   },
 })
-
-hydrateWarmCache(queryClient)
-attachWarmCachePersistence(queryClient)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

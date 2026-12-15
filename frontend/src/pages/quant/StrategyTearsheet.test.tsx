@@ -845,4 +845,43 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     // Fan-mode segmented toggle is hidden for joint_param
     expect(within(panel).queryByRole('group', { name: '扇形图视角' })).toBeNull()
   })
+
+  test('B3: StrategyLeaderboardMatrix falls back to legacy row.report for verdict and MaxDD (B) with subtle protocol badge instead of 未试验', () => {
+    const legacyBacktested = makeSampleStrategy(10, 'legacy_v11_strat', '旧协议策略', {
+      status: 'backtested',
+      latest_trial: null,
+      latest_report: {
+        ...(makeSampleStrategy(10, 'legacy_v11_strat', '旧协议策略').latest_report as Record<string, unknown>),
+        protocol_version: 'strategy-proto-v1.1',
+        verdict: 'fail_dev',
+        mdd_strat_dev_stage_b_frac: 0.214,
+      },
+    })
+    const untestedDraft = makeSampleStrategy(11, 'fresh_draft', '未测试草稿', {
+      status: 'draft',
+      latest_trial: null,
+      latest_report: null,
+    })
+
+    const groups = groupStrategiesByKey([legacyBacktested, untestedDraft])
+    renderWrapped(
+      <StrategyLeaderboardMatrix
+        groups={groups}
+        families={[]}
+        protocolVersion="strategy-proto-v1.2"
+        selectedGroupKey="legacy_v11_strat"
+        onSelectStrategy={vi.fn()}
+      />,
+    )
+
+    const table = screen.getByRole('table', { name: '策略横向指标排行表' })
+    const legacyRow = within(table).getByRole('row', { name: /旧协议策略/ })
+    expect(legacyRow).toHaveTextContent('FAIL_DEV')
+    expect(legacyRow).toHaveTextContent('v1.1 待重验')
+    expect(legacyRow).toHaveTextContent('-21.4%')
+    expect(legacyRow).not.toHaveTextContent('未试验')
+
+    const draftRow = within(table).getByRole('row', { name: /未测试草稿/ })
+    expect(draftRow).toHaveTextContent('未试验')
+  })
 })

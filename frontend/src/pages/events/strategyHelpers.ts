@@ -166,6 +166,21 @@ export function readStrategySymbols(record: StrategyRecordModel): string[] {
   return uni.symbols.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
 }
 
+export function shortProtocolVersion(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const match = raw.match(/(v\d+(?:\.\d+)*)/i)
+  return match ? match[1]!.toLowerCase() : raw
+}
+
+export function resolveStrategyVerdict(rec: StrategyRecordModel): string | null {
+  if (rec.latest_trial?.verdict) return rec.latest_trial.verdict
+  const rep = rec.latest_report
+  if (rep && typeof rep === 'object' && typeof (rep as { verdict?: unknown }).verdict === 'string') {
+    return (rep as { verdict: string }).verdict
+  }
+  return null
+}
+
 /**
  * Priority rank for strategy list sorting & default selection:
  * promoted (0) -> promotable (1) -> pass_dev (2) -> tested backtested/fail_dev (3) -> draft (4) -> unpublished (5) -> archived (6).
@@ -175,10 +190,10 @@ export function strategyGroupPriority(group: StrategyGroup): number {
   if (group.promotedVersion != null || rec.status === 'promoted') return 0
   if (rec.status === 'unpublished') return 5
   if (rec.status === 'archived') return 6
-  const verdict = rec.latest_trial?.verdict ?? null
+  const verdict = resolveStrategyVerdict(rec)
   if (rec.promotable_trial_id != null || verdict === 'promotable') return 1
   if (verdict === 'pass_dev') return 2
-  if (rec.status === 'backtested' || rec.latest_trial != null) return 3
+  if (rec.status === 'backtested' || rec.latest_trial != null || verdict != null) return 3
   return 4
 }
 

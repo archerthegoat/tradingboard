@@ -58,6 +58,8 @@ export type {
 
 class ApiError extends Error {}
 
+export const PARAMETERIZED_GC_TIME_MS = 15 * 60 * 1000
+
 function detail(error: unknown, fallback: string): string {
   const d = (error as { detail?: unknown } | undefined)?.detail
   if (typeof d === 'string' && d.trim()) return d
@@ -157,7 +159,7 @@ export const sectorQuery = (symbol: string, period: Period) =>
   queryOptions({
     queryKey: ['sector', symbol, period],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     placeholderData: keepPreviousData,
     queryFn: async ({ signal }) => {
       const { data, error } = await api.GET('/api/screens/sector', {
@@ -221,7 +223,7 @@ export const valuationQuery = (symbols?: string) =>
   queryOptions({
     queryKey: ['valuation', symbols ?? ''],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: symbols ? PARAMETERIZED_GC_TIME_MS : Infinity,
     placeholderData: keepPreviousData,
     queryFn: async ({ signal }) => {
       const query: { symbols?: string } = {}
@@ -239,7 +241,7 @@ export const valuationHistoryQuery = (symbol: string) =>
   queryOptions({
     queryKey: ['valuation-history', symbol],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<ValuationMultipleHistoryResponse> => {
       const { data, error } = await api.GET('/api/valuation/history/{symbol}', {
@@ -274,7 +276,7 @@ export const dossierQuery = (symbol: string, includeArchived = true) =>
   queryOptions({
     queryKey: ['dossier', symbol, includeArchived ? 'all' : 'active'],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<DossierViewResponse | null> => {
       const { data, error, response } = await api.GET('/api/valuation/dossiers/{symbol}', {
@@ -291,7 +293,7 @@ export const dossierVersionsQuery = (symbol: string) =>
   queryOptions({
     queryKey: ['dossier-versions', symbol],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<DossierVersionsResponse | null> => {
       const { data, error, response } = await api.GET('/api/valuation/dossiers/{symbol}/versions', {
@@ -308,7 +310,7 @@ export const dossierVersionQuery = (symbol: string, version: number) =>
   queryOptions({
     queryKey: ['dossier-version', symbol, version],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<DossierViewResponse | null> => {
       const { data, error, response } = await api.GET('/api/valuation/dossiers/{symbol}/versions/{version}', {
@@ -383,7 +385,7 @@ export const eventTimelineQuery = (eventId: number) =>
   queryOptions({
     queryKey: ['event-timeline', eventId],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     placeholderData: keepPreviousData,
     queryFn: async ({ signal }): Promise<EventTimelineResponse> => {
@@ -439,7 +441,7 @@ export const strategySignalQuery = (strategyId: number, asOf?: string | null) =>
   queryOptions({
     queryKey: ['strategy-signal', strategyId, asOf?.trim() || 'latest'],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<TargetExposureSignalResponse> => {
       const cleanedAsOf = asOf?.trim()
@@ -489,7 +491,7 @@ export const crossAssetProfileQuery = (window = 252) =>
   queryOptions({
     queryKey: ['math-cross-asset-profile', window],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<CrossAssetProfileResponse | null> =>
       fetchReadOnlyOptionalJson<CrossAssetProfileResponse>(
@@ -517,7 +519,7 @@ export const regimeMatrixQuery = (target: {
       includeCrossAsset ? 'with-cross-asset' : 'regime-only',
     ],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<RegimeMatrixResponse | null> => {
       if (targetKind === 'none') return null
@@ -539,7 +541,7 @@ export const simulationsQuery = (strategyId: number, limit = 20) =>
   queryOptions({
     queryKey: ['simulations', strategyId, limit],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<SimulationsListResponse | null> => {
       if (strategyId <= 0) return null
@@ -559,7 +561,7 @@ export const strategyTearsheetQuery = (
   queryOptions({
     queryKey: ['strategy-tearsheet', strategyId, split, freq],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<StrategyTearsheetResponse | null> => {
       if (strategyId <= 0) return null
@@ -577,7 +579,7 @@ export const strategiesCompareQuery = (ids: readonly number[], split: QuantSplit
   return queryOptions({
     queryKey: ['strategies-compare', idsParam, split],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<StrategiesCompareResponse | null> => {
       if (normalizedIds.length < 2) return null
@@ -590,34 +592,6 @@ export const strategiesCompareQuery = (ids: readonly number[], split: QuantSplit
   })
 }
 
-const SCREEN_QUERY_KEYS = new Set<string>([
-  'market',
-  'breadth',
-  'volatility',
-  'sectors',
-  'sector',
-  'momentum',
-  'valuation',
-  'valuation-history',
-  'dossiers',
-  'dossier',
-  'dossier-versions',
-  'dossier-version',
-  'events',
-  'events-radar',
-  'event-trials',
-  'event-timeline',
-  'strategies',
-  'strategy-trials',
-  'strategy-signal',
-  'strategy-tearsheet',
-  'strategies-compare',
-  'math-cross-asset-profile',
-  'math-regime-matrix',
-  'simulations',
-  'status-stale',
-])
-
 const GENERATION_SYNC_DEBOUNCE_MS = 150
 
 function useInvalidateScreens() {
@@ -625,7 +599,7 @@ function useInvalidateScreens() {
   return useCallback(
     () =>
       queryClient.invalidateQueries({
-        predicate: (q) => SCREEN_QUERY_KEYS.has(q.queryKey[0] as string),
+        predicate: (q) => q.queryKey[0] !== 'status',
         refetchType: 'active',
       }),
     [queryClient],

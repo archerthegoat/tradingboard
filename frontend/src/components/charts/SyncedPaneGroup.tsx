@@ -1,4 +1,4 @@
-import type { LogicalRange, SeriesMarker, Time } from 'lightweight-charts'
+import type { IRange, SeriesMarker, Time } from 'lightweight-charts'
 import { RotateCcw } from 'lucide-react'
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { Segmented, type SegmentedOption } from '@/components/Primitives'
@@ -36,7 +36,7 @@ const SCALE_OPTIONS: readonly SegmentedOption<'normal' | 'log'>[] = [
 /**
  * Orchestrates 1–4 synchronized `LightweightChartWrapper` panes with:
  * - Crosshair position + shared HUD readout synchronization across all panes
- * - Bidirectional logical-range zoom/pan synchronization with re-entrancy guard
+ * - Bidirectional calendar TimeRange zoom/pan synchronization with re-entrancy guard
  * - Aligned right price scale width (`68px`) so vertical gridlines line up pixel-for-pixel
  * - Optional shared institutional toolbar (range, Linear/Log, crisis shading toggle, reset zoom)
  */
@@ -100,22 +100,33 @@ export function SyncedPaneGroup({
     handlesRef.current.set(paneId, handle)
 
     const ts = handle.chart.timeScale?.()
-    if (ts && typeof ts.subscribeVisibleLogicalRangeChange === 'function') {
-      const onLogicalRange = (nextRange: LogicalRange | null) => {
-        if (!nextRange || syncingRangeRef.current) return
+    if (ts && typeof ts.subscribeVisibleTimeRangeChange === 'function') {
+      const onTimeRange = (nextRange: IRange<Time> | null) => {
+        if (!nextRange || syncingRangeRef.current || handle.isUpdatingData?.()) return
+        if (String(nextRange.from) > String(nextRange.to)) return
         syncingRangeRef.current = true
         try {
           for (const [otherId, other] of handlesRef.current.entries()) {
             if (otherId === paneId) continue
-            other.chart.timeScale?.().setVisibleLogicalRange?.(nextRange)
+            const otherTs = other.chart.timeScale?.()
+            if (!otherTs || typeof otherTs.setVisibleRange !== 'function') continue
+            const cur = otherTs.getVisibleRange?.()
+            if (cur && String(cur.from) === String(nextRange.from) && String(cur.to) === String(nextRange.to)) {
+              continue
+            }
+            try {
+              otherTs.setVisibleRange(nextRange)
+            } catch {
+              // Ignore empty or non-overlapping sibling pane ranges safely.
+            }
           }
         } finally {
           syncingRangeRef.current = false
         }
       }
-      ts.subscribeVisibleLogicalRangeChange(onLogicalRange)
+      ts.subscribeVisibleTimeRangeChange(onTimeRange)
       rangeUnsubsRef.current.set(paneId, () => {
-        ts.unsubscribeVisibleLogicalRangeChange?.(onLogicalRange)
+        ts.unsubscribeVisibleTimeRangeChange?.(onTimeRange)
       })
     }
   }, [])

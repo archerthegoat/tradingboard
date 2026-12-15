@@ -864,3 +864,93 @@ test('Market workbench switches between 4 sub-tabs with persistent Hero and swit
   expect(await screen.findByRole('region', { name: '强弱排名' })).toBeInTheDocument()
   expect(screen.getByRole('region', { name: '今日' })).toHaveTextContent('信用压力')
 })
+
+test('B4 + B7 + B8: MarketPage gates unrelated sub-tab queries on /market?tab=macro, aligns XL SectorStrip to relative strength vs SPY, and shows Chinese telemetry label', async () => {
+  const macroTabUrls: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      macroTabUrls.push(url.pathname)
+      if (url.pathname === '/api/screens/market') return json(market)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  const { unmount } = render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/market?tab=macro']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  await screen.findByRole('region', { name: '宏观图表控制栏' })
+  // B4: landing on tab=macro MUST NOT fire breadth, sectors, or events/radar
+  expect(macroTabUrls).not.toContain('/api/screens/breadth')
+  expect(macroTabUrls).not.toContain('/api/screens/sectors')
+  expect(macroTabUrls).not.toContain('/api/events/radar')
+  unmount()
+
+  // B7 + B8: On overview, XL SectorStrip plots relative 1W (+1.8% vs SPY) alongside green 领先 instead of negative absolute -3.0% bar
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/market') return json(market)
+      if (url.pathname === '/api/screens/breadth') return json(breadth)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      if (url.pathname === '/api/screens/sectors') {
+        return json({
+          as_of: '2026-11-05',
+          rrg_version: 'v1',
+          stretch_version: 'stretch-v1',
+          stretch_min_obs: 252,
+          evidence_status: 'descriptive_only',
+          flows_connected: false,
+          summary: [],
+          groups: [
+            {
+              key: 'xl',
+              title: '标准 11',
+              computed: 1,
+              rows: [
+                {
+                  symbol: 'XLK',
+                  label: '科技',
+                  rel_1d: 0.5,
+                  rel_1w: 1.8,
+                  rel_1m: 3.2,
+                  rel_3m: 5.0,
+                  rel_6m: 8.0,
+                  trend: '上升',
+                  drawdown: -2.0,
+                  rvol_1d: 1.0,
+                  rvol_5d: 1.0,
+                  large_net: null,
+                  large_net_5d: null,
+                  flow_date: null,
+                  quadrant: '领先',
+                  as_of: '2026-11-05',
+                  gap: null,
+                },
+              ],
+            },
+          ],
+          trails: [],
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/market')
+  const radar = await screen.findByRole('region', { name: '四柱双平面雷达' })
+  expect(radar).toHaveTextContent('纯描述性遥测')
+
+  const strip = await screen.findByRole('region', { name: 'XL 板块涨跌' })
+  expect(await within(strip).findByText('领先')).toBeInTheDocument()
+  expect(strip).toHaveTextContent('XL 板块近一周相对强弱')
+  expect(strip).toHaveTextContent('+1.80%')
+  expect(strip).not.toHaveTextContent('-3.00%')
+})

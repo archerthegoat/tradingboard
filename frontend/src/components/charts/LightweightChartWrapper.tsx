@@ -37,7 +37,7 @@ import {
 
 export type ChartPoint = {
   time: string
-  value: number
+  value?: number | null
   color?: string
 }
 
@@ -80,6 +80,7 @@ export type ChartReadyHandle = {
   leadSeries: ISeriesApi<SeriesType> | null
   byTime: Map<string, number>
   fitContent: () => void
+  isUpdatingData?: () => boolean
 }
 
 function resolveLineStyle(style?: 'solid' | 'dashed' | 'dotted'): number {
@@ -147,6 +148,7 @@ export function LightweightChartWrapper({
   const markersLinePrimitiveRef = useRef<VerticalMarkerLinePrimitive | null>(null)
   const seriesMarkersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
   const priceLineHandlesRef = useRef<IPriceLine[]>([])
+  const updatingDataRef = useRef(false)
 
   const onCrosshairRef = useRef(onCrosshairTimeChange)
   const onChartReadyRef = useRef(onChartReady)
@@ -156,7 +158,12 @@ export function LightweightChartWrapper({
   const [localHoverTime, setLocalHoverTime] = useState<string | null>(null)
 
   const hasData = useMemo(
-    () => series.some((s) => (s.kind === 'candlestick' ? (s.candles?.length ?? 0) > 0 : s.data.length > 0)),
+    () =>
+      series.some((s) =>
+        s.kind === 'candlestick'
+          ? (s.candles?.length ?? 0) > 0
+          : s.data.some((pt) => pt.value != null && Number.isFinite(pt.value)),
+      ),
     [series],
   )
 
@@ -183,7 +190,11 @@ export function LightweightChartWrapper({
       if (s.kind === 'candlestick' && s.candles) {
         for (const c of s.candles) m.set(c.time, c.close)
       } else {
-        for (const pt of s.data) m.set(pt.time, pt.value)
+        for (const pt of s.data) {
+          if (pt.value != null && Number.isFinite(pt.value)) {
+            m.set(pt.time, pt.value)
+          }
+        }
       }
       map.set(s.id, m)
     }
@@ -331,6 +342,7 @@ export function LightweightChartWrapper({
       leadSeries: leadApi,
       byTime: leadByTimeRef.current,
       fitContent: () => chart.timeScale?.().fitContent?.(),
+      isUpdatingData: () => updatingDataRef.current,
     })
 
     return () => {
@@ -353,36 +365,49 @@ export function LightweightChartWrapper({
     const chart = chartRef.current
     if (!chart || !hasData) return
 
-    series.forEach((s, idx) => {
-      const api = seriesApisRef.current.get(s.id)
-      if (!api) return
-      if (s.kind === 'candlestick' && s.candles) {
-        ;(api as ISeriesApi<'Candlestick'>).setData(
-          s.candles.map((c) => ({ ...c, time: c.time as Time })),
-        )
-      } else if (s.kind === 'histogram') {
-        ;(api as ISeriesApi<'Histogram'>).setData(
-          s.data.map((pt) => ({
-            time: pt.time as Time,
-            value: pt.value,
-            ...(pt.color ? { color: pt.color } : {}),
-          })),
-        )
-      } else {
-        ;(api as ISeriesApi<'Line'>).setData(
-          s.data.map((pt) => ({ time: pt.time as Time, value: pt.value })),
-        )
-      }
-      if (idx === 0) {
-        leadByTimeRef.current.clear()
-        const m = seriesByTime.get(s.id)
-        if (m) {
-          for (const [k, v] of m.entries()) leadByTimeRef.current.set(k, v)
+    updatingDataRef.current = true
+    try {
+      series.forEach((s, idx) => {
+        const api = seriesApisRef.current.get(s.id)
+        if (!api) return
+        if (s.kind === 'candlestick' && s.candles) {
+          ;(api as ISeriesApi<'Candlestick'>).setData(
+            s.candles.map((c) => ({ ...c, time: c.time as Time })),
+          )
+        } else if (s.kind === 'histogram') {
+          ;(api as ISeriesApi<'Histogram'>).setData(
+            s.data.map((pt) =>
+              pt.value != null && Number.isFinite(pt.value)
+                ? {
+                    time: pt.time as Time,
+                    value: pt.value,
+                    ...(pt.color ? { color: pt.color } : {}),
+                  }
+                : { time: pt.time as Time },
+            ),
+          )
+        } else {
+          ;(api as ISeriesApi<'Line'>).setData(
+            s.data.map((pt) =>
+              pt.value != null && Number.isFinite(pt.value)
+                ? { time: pt.time as Time, value: pt.value }
+                : { time: pt.time as Time },
+            ),
+          )
         }
-      }
-    })
+        if (idx === 0) {
+          leadByTimeRef.current.clear()
+          const m = seriesByTime.get(s.id)
+          if (m) {
+            for (const [k, v] of m.entries()) leadByTimeRef.current.set(k, v)
+          }
+        }
+      })
 
-    chart.timeScale?.().fitContent?.()
+      chart.timeScale?.().fitContent?.()
+    } finally {
+      updatingDataRef.current = false
+    }
   }, [hasData, series, seriesByTime, structureKey])
 
   // Update price scale mode (Linear / Log) in-place.

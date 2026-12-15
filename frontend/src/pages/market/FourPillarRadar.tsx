@@ -317,8 +317,12 @@ export function FourPillarRadar({
           <h2 className="text-xs font-semibold tracking-tight text-foreground">
             四柱双平面雷达（趋势广度 · 波动尾部 · 信用资金 · 利率套息）
           </h2>
-          <span className="rounded border border-border-strong bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-            {provenance}
+          <span
+            title={`数据溯源标识：${provenance}`}
+            className="rounded border border-border-strong bg-inset px-1.5 py-0.5 text-[10px] text-muted-foreground"
+          >
+            纯描述性遥测
+            <span className="sr-only"> ({provenance})</span>
           </span>
           {fourPillars?.regime_label && (
             <span

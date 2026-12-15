@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react'
 export const WARM_CACHE_KEY = 'tb:warm-cache:v1'
 export const WARM_CACHE_SCHEMA = 4
 export const WARM_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000
-export const WARM_CACHE_MAX_CHARS = 1_800_000
+export const WARM_CACHE_MAX_CHARS = 400_000
 
 type CacheSpec = {
   id: string
@@ -17,9 +17,7 @@ const PERSISTED_SPECS: readonly CacheSpec[] = [
   { id: 'breadth', queryKey: ['breadth'] },
   { id: 'volatility', queryKey: ['volatility'] },
   { id: 'sectors', queryKey: ['sectors'] },
-  { id: 'valuation', queryKey: ['valuation', '', ''] },
-  // Momentum payload can be ~550KB; persisted only when total snapshot stays under budget.
-  { id: 'momentum', queryKey: ['momentum'], optional: true },
+  { id: 'valuation', queryKey: ['valuation', ''] },
 ]
 
 type StoredPayload = {
@@ -198,7 +196,7 @@ export function attachWarmCachePersistence(
   if (!target) return () => undefined
 
   let timer: ReturnType<typeof setTimeout> | null = null
-  const watchedRoots = new Set(['status', 'market', 'breadth', 'volatility', 'sectors', 'valuation', 'momentum'])
+  const watchedRoots = new Set(['status', 'market', 'breadth', 'volatility', 'sectors', 'valuation'])
 
   const flush = () => {
     timer = null
