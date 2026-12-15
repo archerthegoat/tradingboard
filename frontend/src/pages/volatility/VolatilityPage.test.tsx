@@ -475,6 +475,23 @@ test('C2: cross_asset tab renders 36-ETF 7-class filterable/sortable scoreboard,
 
   await screen.findByText('36 ETF × 7 类跨资产动量与因果波动记分牌')
   const board = screen.getByRole('region', { name: '36 ETF 跨资产记分牌' })
+  const scoreboardHeaders = within(board)
+    .getAllByRole('columnheader')
+    .map((th) => th.textContent?.replace(/[↑↓]/g, '').trim())
+  expect(scoreboardHeaders).toEqual([
+    '标的',
+    '价格',
+    '1W',
+    '1M',
+    '3M',
+    '1Y',
+    'TSMOM',
+    '年化波',
+    'EWMA',
+    'GARCH',
+    'MaxDD',
+    '波动分期',
+  ])
   expect(board).toHaveTextContent('SPY')
   expect(board).toHaveTextContent('+14.50%')
   expect(board).toHaveTextContent('TLT')
