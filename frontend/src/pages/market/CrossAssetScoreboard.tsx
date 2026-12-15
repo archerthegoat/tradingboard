@@ -262,7 +262,7 @@ export function CrossAssetScoreboard() {
   return (
     <section
       aria-label="36 ETF 跨资产记分牌"
-      className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5 text-xs"
+      className="@container flex flex-col gap-3 rounded-lg border border-border bg-surface p-3 text-xs"
     >
       {/* Header + 7-Class Filter Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
@@ -375,12 +375,12 @@ export function CrossAssetScoreboard() {
 
       {/* 36-ETF Sortable Table */}
       <div className="overflow-x-auto rounded-md border border-border">
-        <table className="w-full border-collapse text-xs tabular-nums">
+        <table className="w-full border-collapse text-[11px] tabular-nums">
           <thead className="sticky top-0 z-10 bg-inset text-[11px] text-muted-foreground">
             <tr className="border-b border-border">
-              <th className="px-2.5 py-1.5 text-left font-normal">标的 / 类别</th>
-              <th className="px-2 py-1.5 text-right font-normal">价格</th>
-              <th className="px-2 py-1.5 text-right font-normal">
+              <th className="py-1.5 pl-2 pr-1.5 text-left font-normal whitespace-nowrap">标的</th>
+              <th className="px-1.5 py-1.5 text-right font-normal whitespace-nowrap">价格</th>
+              <th className="px-1.5 py-1.5 text-right font-normal whitespace-nowrap">
                 <SortHeader
                   label="1W"
                   active={sortKey === 'ret_1w'}
@@ -388,7 +388,7 @@ export function CrossAssetScoreboard() {
                   onClick={() => toggleSort('ret_1w')}
                 />
               </th>
-              <th className="px-2 py-1.5 text-right font-normal">
+              <th className="px-1.5 py-1.5 text-right font-normal whitespace-nowrap">
                 <SortHeader
                   label="1M"
                   active={sortKey === 'ret_1m'}
@@ -396,7 +396,7 @@ export function CrossAssetScoreboard() {
                   onClick={() => toggleSort('ret_1m')}
                 />
               </th>
-              <th className="px-2 py-1.5 text-right font-normal">
+              <th className="px-1.5 py-1.5 text-right font-normal whitespace-nowrap">
                 <SortHeader
                   label="3M"
                   active={sortKey === 'ret_3m'}
@@ -404,7 +404,7 @@ export function CrossAssetScoreboard() {
                   onClick={() => toggleSort('ret_3m')}
                 />
               </th>
-              <th className="px-2 py-1.5 text-right font-normal">
+              <th className="px-1.5 py-1.5 text-right font-normal whitespace-nowrap">
                 <SortHeader
                   label="1Y"
                   active={sortKey === 'ret_1y'}
@@ -412,23 +412,29 @@ export function CrossAssetScoreboard() {
                   onClick={() => toggleSort('ret_1y')}
                 />
               </th>
-              <th className="px-2 py-1.5 text-right font-normal">
+              <th
+                className="px-1.5 py-1.5 text-right font-normal whitespace-nowrap"
+                title="TSMOM(126)：近 126 个交易日累计涨跌幅"
+              >
                 <SortHeader
-                  label="TSMOM(126)"
+                  label="TSMOM"
                   active={sortKey === 'tsmom_126'}
                   direction={sortDir}
                   onClick={() => toggleSort('tsmom_126')}
                 />
               </th>
-              <th className="px-2 py-1.5 text-right font-normal">
+              <th
+                className="px-1.5 py-1.5 text-right font-normal whitespace-nowrap"
+                title="Ann Vol：年化波动率"
+              >
                 <SortHeader
-                  label="Ann Vol"
+                  label="年化波"
                   active={sortKey === 'ann_vol'}
                   direction={sortDir}
                   onClick={() => toggleSort('ann_vol')}
                 />
               </th>
-              <th className="px-2 py-1.5 text-right font-normal">
+              <th className="px-1.5 py-1.5 text-right font-normal whitespace-nowrap">
                 <SortHeader
                   label="EWMA"
                   active={sortKey === 'ewma_vol'}
@@ -436,7 +442,7 @@ export function CrossAssetScoreboard() {
                   onClick={() => toggleSort('ewma_vol')}
                 />
               </th>
-              <th className="px-2 py-1.5 text-right font-normal">
+              <th className="px-1.5 py-1.5 text-right font-normal whitespace-nowrap">
                 <SortHeader
                   label="GARCH"
                   active={sortKey === 'garch_vol'}
@@ -444,7 +450,7 @@ export function CrossAssetScoreboard() {
                   onClick={() => toggleSort('garch_vol')}
                 />
               </th>
-              <th className="px-2 py-1.5 text-right font-normal">
+              <th className="px-1.5 py-1.5 text-right font-normal whitespace-nowrap">
                 <SortHeader
                   label="MaxDD"
                   active={sortKey === 'max_dd_1y'}
@@ -452,9 +458,12 @@ export function CrossAssetScoreboard() {
                   onClick={() => toggleSort('max_dd_1y')}
                 />
               </th>
-              <th className="px-2.5 py-1.5 text-right font-normal">
+              <th
+                className="py-1.5 pl-1.5 pr-2 text-right font-normal whitespace-nowrap"
+                title="Vol Regime：因果波动率分期"
+              >
                 <SortHeader
-                  label="Vol Regime"
+                  label="波动分期"
                   active={sortKey === 'vol_regime'}
                   direction={sortDir}
                   onClick={() => toggleSort('vol_regime')}
@@ -477,51 +486,67 @@ export function CrossAssetScoreboard() {
                     isSelected ? 'bg-hover ring-1 ring-inset ring-sky-400/40' : 'hover:bg-hover/60',
                   )}
                 >
-                  <td className="px-2.5 py-1.5 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          openQuickFact(row.symbol)
-                        }}
-                        title={`打开 ${row.symbol} 标的速览`}
-                        className="rounded border border-border-strong bg-inset px-1.5 py-0 font-mono text-[11px] font-semibold text-foreground transition-colors hover:border-sky-400/60 hover:text-info"
+                  <td className="py-1.5 pl-2 pr-1.5 whitespace-nowrap">
+                    <div className="flex flex-col gap-0.5 @[960px]:flex-row @[960px]:items-center @[960px]:gap-1.5">
+                      <div className="flex items-center gap-1 @[960px]:contents">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            openQuickFact(row.symbol)
+                          }}
+                          title={`打开 ${row.symbol} 标的速览`}
+                          className="rounded border border-border-strong bg-inset px-1.5 py-0 font-mono text-[11px] font-semibold text-foreground transition-colors hover:border-sky-400/60 hover:text-info @[960px]:order-1"
+                        >
+                          {row.symbol}
+                        </button>
+                        <span className="rounded bg-elevated px-1 py-0 text-[9px] text-muted-foreground @[960px]:order-3">
+                          {ASSET_CLASS_LABEL[row.asset_class]}
+                        </span>
+                      </div>
+                      <span
+                        className="max-w-[104px] truncate text-[10px] text-muted-foreground @[960px]:order-2 @[960px]:max-w-[130px] @[960px]:text-[11px] @[960px]:text-slate-300"
+                        title={row.name}
                       >
-                        {row.symbol}
-                      </button>
-                      <span className="max-w-[130px] truncate text-slate-300" title={row.name}>
                         {row.name}
-                      </span>
-                      <span className="rounded bg-elevated px-1 py-0 text-[9px] text-muted-foreground">
-                        {ASSET_CLASS_LABEL[row.asset_class]}
                       </span>
                     </div>
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono text-foreground">{price(row.price)}</td>
-                  <td className={cn('px-2 py-1.5 text-right font-mono', changeColor(row.ret_1w))}>
+                  <td className="px-1.5 py-1.5 text-right font-mono text-foreground whitespace-nowrap">
+                    {price(row.price)}
+                  </td>
+                  <td className={cn('px-1.5 py-1.5 text-right font-mono whitespace-nowrap', changeColor(row.ret_1w))}>
                     {percent(row.ret_1w)}
                   </td>
-                  <td className={cn('px-2 py-1.5 text-right font-mono', changeColor(row.ret_1m))}>
+                  <td className={cn('px-1.5 py-1.5 text-right font-mono whitespace-nowrap', changeColor(row.ret_1m))}>
                     {percent(row.ret_1m)}
                   </td>
-                  <td className={cn('px-2 py-1.5 text-right font-mono', changeColor(row.ret_3m))}>
+                  <td className={cn('px-1.5 py-1.5 text-right font-mono whitespace-nowrap', changeColor(row.ret_3m))}>
                     {percent(row.ret_3m)}
                   </td>
-                  <td className={cn('px-2 py-1.5 text-right font-mono', changeColor(row.ret_1y))}>
+                  <td className={cn('px-1.5 py-1.5 text-right font-mono whitespace-nowrap', changeColor(row.ret_1y))}>
                     {percent(row.ret_1y)}
                   </td>
-                  <td className={cn('px-2 py-1.5 text-right font-mono', changeColor(row.tsmom_126))}>
+                  <td className={cn('px-1.5 py-1.5 text-right font-mono whitespace-nowrap', changeColor(row.tsmom_126))}>
                     {percent(row.tsmom_126)}
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono text-slate-300">{fmtVolPct(row.ann_vol)}</td>
-                  <td className="px-2 py-1.5 text-right font-mono font-medium text-sky-300">
+                  <td className="px-1.5 py-1.5 text-right font-mono text-slate-300 whitespace-nowrap">
+                    {fmtVolPct(row.ann_vol)}
+                  </td>
+                  <td className="px-1.5 py-1.5 text-right font-mono font-medium text-sky-300 whitespace-nowrap">
                     {fmtVolPct(row.ewma_vol)}
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono text-amber-300">{fmtVolPct(row.garch_vol)}</td>
-                  <td className="px-2 py-1.5 text-right font-mono text-neg">{fmtMaxDd(row.max_dd_1y)}</td>
-                  <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
-                    <span className={cn('rounded border px-1.5 py-0.5 text-[10px] font-medium', regimeMeta.chip)}>
+                  <td className="px-1.5 py-1.5 text-right font-mono text-amber-300 whitespace-nowrap">
+                    {fmtVolPct(row.garch_vol)}
+                  </td>
+                  <td className="px-1.5 py-1.5 text-right font-mono text-neg whitespace-nowrap">
+                    {fmtMaxDd(row.max_dd_1y)}
+                  </td>
+                  <td className="py-1.5 pl-1.5 pr-2 text-right whitespace-nowrap">
+                    <span
+                      title={regimeMeta.label}
+                      className={cn('rounded border px-1 py-0.5 text-[10px] font-medium', regimeMeta.chip)}
+                    >
                       {regimeMeta.shortLabel}
                     </span>
                   </td>

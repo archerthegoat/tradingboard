@@ -2021,3 +2021,60 @@ test('Wave C3: ValuationContextStrip links cross-page, ReverseDcfRangeCard rende
   const qfDrawer = await screen.findByRole('complementary', { name: '标的速览 PEER_AUTO_1' })
   await waitFor(() => expect(qfDrawer).toHaveTextContent('Auto Peer One'))
 })
+
+test('Wave C4: skips guaranteed-404 dossier fetch for undossiered symbols, preserves active & archived fetches, and bounds detail sidebar height', async () => {
+  const archivedView = makeDossierView('STOCK_OLD')
+  archivedView.dossier.version = 2
+  archivedView.dossier.status = 'archived'
+
+  stub(
+    { ...screenPayload, rows: [makeRow('NVDA'), makeRow('STOCK_GROWTH'), makeRow('STOCK_OLD')] },
+    {
+      dossiers: {
+        dossier_version: 'v1.0',
+        as_of: '2026-11-30',
+        items: [
+          makeDossierSummary('STOCK_GROWTH'),
+          makeDossierSummary('STOCK_OLD', { version: 2, status: 'archived' }),
+        ],
+      },
+      dossierViews: {
+        STOCK_GROWTH: makeDossierView('STOCK_GROWTH'),
+        STOCK_OLD: archivedView,
+      },
+    },
+  )
+
+  renderAt('/valuation?symbol=NVDA')
+  const detail = await screen.findByRole('region', { name: '单票估值详情' })
+  expect(await within(detail).findByText('NVDA 尚无已发布研究档案')).toBeInTheDocument()
+
+  // Guaranteed-404 per-symbol dossier endpoint MUST NOT be fetched for undossiered NVDA.
+  expect(requests.some((r) => r.url.pathname === '/api/valuation/dossiers')).toBe(true)
+  expect(requests.some((r) => r.url.pathname === '/api/valuation/dossiers/NVDA')).toBe(false)
+
+  // Left inbox sidebar is sticky and viewport-bounded to avoid dead vertical void beside detail pane.
+  const sidebar = screen.getByRole('region', { name: '收件箱侧栏' })
+  expect(sidebar.className).toContain('lg:sticky')
+  expect(sidebar.className).toContain('lg:max-h-[calc(100vh-4.5rem)]')
+  expect(sidebar.className).toContain('lg:overflow-y-auto')
+
+  // Switching to active dossier STOCK_GROWTH fetches its dossier cleanly.
+  await userEvent.click(within(sidebar).getByText('STOCK_GROWTH'))
+  await waitFor(() =>
+    expect(within(detail).getByRole('region', { name: '研究档案' })).toHaveTextContent('STOCK_GROWTH 合成深度研究'),
+  )
+  expect(requests.some((r) => r.url.pathname === '/api/valuation/dossiers/STOCK_GROWTH')).toBe(true)
+
+  // Switching to archived dossier STOCK_OLD still fetches its archived dossier cleanly.
+  await userEvent.click(within(sidebar).getByRole('button', { name: /STOCK_OLD/ }))
+  await waitFor(() =>
+    expect(within(detail).getByRole('region', { name: '研究档案' })).toHaveTextContent('STOCK_OLD 合成深度研究'),
+  )
+  expect(requests.some((r) => r.url.pathname === '/api/valuation/dossiers/STOCK_OLD')).toBe(true)
+
+  // Returning to undossiered NVDA clears dossier view without firing a 404 fetch.
+  await userEvent.click(within(sidebar).getByText('NVDA'))
+  expect(await within(detail).findByText('NVDA 尚无已发布研究档案')).toBeInTheDocument()
+  expect(requests.some((r) => r.url.pathname === '/api/valuation/dossiers/NVDA')).toBe(false)
+})
