@@ -1,4 +1,4 @@
-.PHONY: install api check check-api check-workflows verify-smoke land dev dev-backend dev-frontend import-legacy backup refresh refresh-spx refresh-fundamentals backfill-macro-history seed start serve serve-install serve-restart serve-uninstall schedule-install schedule-uninstall systemd-render systemd-install systemd-restart systemd-uninstall deploy
+.PHONY: install api check check-api check-workflows verify-smoke dev dev-backend dev-frontend import-legacy backup refresh refresh-spx refresh-fundamentals backfill-macro-history seed start serve serve-install serve-restart serve-uninstall schedule-install schedule-uninstall systemd-render systemd-install systemd-restart systemd-uninstall deploy
 
 BACKEND := cd backend && uv run
 FRONTEND := cd frontend && npm run --silent
@@ -38,16 +38,6 @@ check:
 # Run offline isolated verification smoke (non-4200 port + synthetic disposable DB).
 verify-smoke:
 	./scripts/verify-smoke.sh
-
-# Mechanically land a verified branch into main per main:tier-map.yaml (`make land BRANCH=... STAGE=...`).
-land:
-	uv run --project backend python scripts/land.py \
-		--branch "$(BRANCH)" \
-		$(if $(APPROVE),--approve-patch-id "$(APPROVE)",) \
-		$(if $(AUDIT),--audit "$(AUDIT)",) \
-		$(if $(AUTHOR_TIER),--author-tier "$(AUTHOR_TIER)",) \
-		$(if $(STAGE),--stage "$(STAGE)",) \
-		$(if $(DRY_RUN),--dry-run,)
 
 # One-time read-only import of the old project's daily bars.
 import-legacy: backup
