@@ -442,6 +442,21 @@ class ApiClient:
         return self.request_json("GET", path, params=params)
 
 
+def build_read_api_client(
+    runtime: CliRuntime,
+    api_client: ApiClient | None = None,
+) -> ApiClient:
+    """Build a read-only `ApiClient` that never requires or forwards write/privilege tokens."""
+    if api_client is not None:
+        return api_client
+    else:
+        return ApiClient(
+            runtime.api_base_url(),
+            actor=runtime.actor.type,
+            actor_id=runtime.actor.id,
+        )
+
+
 def raise_if_cli_error(exc: Exception) -> None:
     """Re-raise `CliError` untouched; used in helper boundaries."""
     if isinstance(exc, CliError):

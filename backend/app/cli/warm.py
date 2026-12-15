@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from app.cli.envelope import markdown_header, markdown_warnings, table
+from app.cli.transport import CliRuntime
 
 DEFAULT_BASE_URL = "http://127.0.0.1:4200"
 DEFAULT_TIMEOUT_SECONDS = 120.0
@@ -34,8 +35,11 @@ WARM_ENDPOINTS: tuple[tuple[str, str], ...] = (
 def add_arguments(sub: argparse.ArgumentParser) -> None:
     sub.add_argument(
         "--base",
-        default=DEFAULT_BASE_URL,
-        help=f"本机 TradingBoard 服务地址（默认 {DEFAULT_BASE_URL}）",
+        default=None,
+        help=(
+            "本机或远程 TradingBoard 服务地址"
+            f"（省略时优先使用 --api / TRADINGBOARD_API_URL，否则默认 {DEFAULT_BASE_URL}）"
+        ),
     )
     sub.add_argument(
         "--timeout",
@@ -48,9 +52,20 @@ def add_arguments(sub: argparse.ArgumentParser) -> None:
 def run_warm(
     args: argparse.Namespace,
     *,
+    runtime: CliRuntime | None = None,
     client: httpx.Client | None = None,
 ) -> tuple[str | None, dict[str, Any], list[str], bool]:
-    base = str(args.base).rstrip("/")
+    raw_base = getattr(args, "base", None)
+    if raw_base is not None:
+        base = str(raw_base).strip().rstrip("/")
+        if not base:
+            raise ValueError("--base 不能为空")
+        else:
+            pass
+    elif runtime is not None and runtime.api_url is not None:
+        base = runtime.api_url.rstrip("/")
+    else:
+        base = DEFAULT_BASE_URL
     timeout = float(args.timeout)
     if timeout <= 0:
         raise ValueError("--timeout 必须大于 0")

@@ -7,7 +7,9 @@ from datetime import date, datetime
 from typing import Any
 
 from app.cli.envelope import markdown_header, markdown_warnings, num, table, text
-from app.screens.momentum import build_params, read_momentum
+from app.cli.errors import validation_error
+from app.cli.transport import ApiClient, CliRuntime, build_read_api_client
+from app.screens.momentum import MomentumScreen, build_params, read_momentum
 
 Snapshot = tuple[str | None, dict[str, Any], list[str]]
 
@@ -170,6 +172,54 @@ def scan(conn: sqlite3.Connection, args: argparse.Namespace, now: datetime) -> S
         **overrides,
     )
     screen = read_momentum(conn, now, params, sector=args.sector, as_of=args.as_of)
+    data = screen.model_dump(exclude={"as_of", "warnings"})
+    return screen.as_of, data, list(screen.warnings)
+
+
+def scan_api(
+    runtime: CliRuntime,
+    args: argparse.Namespace,
+    *,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    """Fetch `momentum scan` via `GET /api/screens/momentum` (fail-closed on DB-only `--as-of`)."""
+    if args.as_of is not None:
+        raise validation_error(
+            "参数无效：HTTP API 模式 `momentum scan` 暂不支持 `--as-of` 历史截断，"
+            "请改用 `--db` 以避免静默跳过点时截断",
+            code="api_param_unsupported",
+            details={"command": "momentum scan", "flag": "--as-of"},
+        )
+    else:
+        pass
+    overrides = {field: getattr(args, field) for field, _, _ in THRESHOLDS.values()}
+    overrides["require_positive_ocf"] = bool(args.require_positive_ocf)
+    overrides["require_positive_net_income"] = bool(args.require_positive_net_income)
+    overrides["with_valuation_brief"] = bool(args.with_valuation_brief)
+    build_params(
+        sector_scope=args.sector_scope,
+        only_pullback=args.only_pullback,
+        **overrides,
+    )
+    query: dict[str, Any] = {
+        "sector_scope": args.sector_scope,
+        "only_pullback": "true" if args.only_pullback else "false",
+        "require_positive_ocf": "true" if args.require_positive_ocf else "false",
+        "require_positive_net_income": "true" if args.require_positive_net_income else "false",
+        "with_valuation_brief": "true" if args.with_valuation_brief else "false",
+    }
+    if args.sector is not None:
+        query["sector"] = args.sector
+    else:
+        pass
+    for field, _, _ in THRESHOLDS.values():
+        val = getattr(args, field)
+        if val is not None:
+            query[field] = val
+        else:
+            pass
+    raw = build_read_api_client(runtime, api_client).get_json("/api/screens/momentum", params=query)
+    screen = MomentumScreen.model_validate(raw)
     data = screen.model_dump(exclude={"as_of", "warnings"})
     return screen.as_of, data, list(screen.warnings)
 

@@ -8,7 +8,6 @@ from typing import Any
 from app.cli.envelope import (
     is_stale,
     joined,
-    lag_days,
     markdown_header,
     markdown_warnings,
     num,
@@ -16,8 +15,9 @@ from app.cli.envelope import (
     text,
 )
 from app.cli.errors import not_found_error
-from app.data import store
-from app.screens.breadth import BreadthScreen, breadth_screen
+from app.cli.transport import ApiClient, CliRuntime, build_read_api_client
+from app.screens.breadth import BreadthScreen, breadth_screen, validate_as_of
+from app.screens.holdings import HoldingsNotFoundError, HoldingsScreen, read_holdings_screen
 from app.screens.market import MarketScreen, market_screen
 from app.screens.sectors import SectorsScreen, read_screen
 from app.screens.volatility import VolatilityScreen, volatility_screen
@@ -36,8 +36,7 @@ FUNDING_STATE_NAMES = {
 YES_NO = {True: "是", False: "否"}
 
 
-def market(conn: sqlite3.Connection) -> Snapshot:
-    screen = market_screen(conn)
+def _market_from_screen(screen: MarketScreen) -> Snapshot:
     env = screen.today.environment
     data = {
         "risk_version": screen.risk_version,
@@ -58,6 +57,19 @@ def market(conn: sqlite3.Connection) -> Snapshot:
         "positioning": screen.positioning.model_dump(),
     }
     return screen.as_of, data, _market_warnings(screen)
+
+
+def market(conn: sqlite3.Connection) -> Snapshot:
+    return _market_from_screen(market_screen(conn))
+
+
+def market_api(
+    runtime: CliRuntime,
+    *,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    raw = build_read_api_client(runtime, api_client).get_json("/api/screens/market")
+    return _market_from_screen(MarketScreen.model_validate(raw))
 
 
 def _market_warnings(screen: MarketScreen) -> list[str]:
@@ -87,8 +99,7 @@ def _market_warnings(screen: MarketScreen) -> list[str]:
     return warnings + joined("缺少读数", missing) + joined("读数滞后", stale)
 
 
-def sectors(conn: sqlite3.Connection, now: datetime) -> Snapshot:
-    screen = read_screen(conn, now)
+def _sectors_from_screen(screen: SectorsScreen) -> Snapshot:
     data = {
         "rrg_version": screen.rrg_version,
         "stretch_version": screen.stretch_version,
@@ -106,6 +117,19 @@ def sectors(conn: sqlite3.Connection, now: datetime) -> Snapshot:
         "trails": [t.model_dump() for t in screen.trails],
     }
     return screen.as_of, data, _sectors_warnings(screen)
+
+
+def sectors(conn: sqlite3.Connection, now: datetime) -> Snapshot:
+    return _sectors_from_screen(read_screen(conn, now))
+
+
+def sectors_api(
+    runtime: CliRuntime,
+    *,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    raw = build_read_api_client(runtime, api_client).get_json("/api/screens/sectors")
+    return _sectors_from_screen(SectorsScreen.model_validate(raw))
 
 
 def _sectors_warnings(screen: SectorsScreen) -> list[str]:
@@ -136,8 +160,7 @@ def _sectors_warnings(screen: SectorsScreen) -> list[str]:
     return warnings + joined("日线滞后", stale)
 
 
-def volatility(conn: sqlite3.Connection) -> Snapshot:
-    screen = volatility_screen(conn)
+def _volatility_from_screen(screen: VolatilityScreen) -> Snapshot:
     fcl = screen.funding_credit_leverage
     data = {
         "volatility_version": screen.volatility_version,
@@ -170,6 +193,19 @@ def volatility(conn: sqlite3.Connection) -> Snapshot:
         "etf_flow_proxy": screen.etf_flow_proxy.model_dump(),
     }
     return screen.as_of, data, _volatility_warnings(screen)
+
+
+def volatility(conn: sqlite3.Connection) -> Snapshot:
+    return _volatility_from_screen(volatility_screen(conn))
+
+
+def volatility_api(
+    runtime: CliRuntime,
+    *,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    raw = build_read_api_client(runtime, api_client).get_json("/api/screens/volatility")
+    return _volatility_from_screen(VolatilityScreen.model_validate(raw))
 
 
 def _volatility_warnings(screen: VolatilityScreen) -> list[str]:
@@ -213,8 +249,7 @@ def _volatility_warnings(screen: VolatilityScreen) -> list[str]:
     )
 
 
-def breadth(conn: sqlite3.Connection, *, as_of: str | None = None) -> Snapshot:
-    screen = breadth_screen(conn, as_of=as_of)
+def _breadth_from_screen(screen: BreadthScreen) -> Snapshot:
     data = {
         "breadth_version": screen.breadth_version,
         "survivor_bias_warning": screen.survivor_bias_warning,
@@ -226,6 +261,22 @@ def breadth(conn: sqlite3.Connection, *, as_of: str | None = None) -> Snapshot:
         "offense_defense": [r.model_dump(exclude={"sparkline"}) for r in screen.offense_defense],
     }
     return screen.as_of, data, _breadth_warnings(screen)
+
+
+def breadth(conn: sqlite3.Connection, *, as_of: str | None = None) -> Snapshot:
+    return _breadth_from_screen(breadth_screen(conn, as_of=as_of))
+
+
+def breadth_api(
+    runtime: CliRuntime,
+    *,
+    as_of: str | None = None,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    validated = validate_as_of(as_of)
+    params = {"as_of": validated} if validated is not None else None
+    raw = build_read_api_client(runtime, api_client).get_json("/api/screens/breadth", params=params)
+    return _breadth_from_screen(BreadthScreen.model_validate(raw))
 
 
 def _breadth_warnings(screen: BreadthScreen) -> list[str]:
@@ -275,87 +326,38 @@ def _breadth_warnings(screen: BreadthScreen) -> list[str]:
     )
 
 
+def _holdings_from_screen(screen: HoldingsScreen) -> Snapshot:
+    data = screen.model_dump(exclude={"as_of", "warnings"})
+    return screen.as_of, data, list(screen.warnings)
+
+
 def holdings(conn: sqlite3.Connection, *, etf_filter: str | None = None) -> Snapshot:
-    stored = store.list_holding_etfs(conn)
-    available = {etf: (cnt, as_of, fetched_at) for etf, cnt, as_of, fetched_at in stored}
-    if etf_filter is not None and etf_filter.strip():
-        requested = list(
-            dict.fromkeys(part.strip().upper() for part in etf_filter.split(",") if part.strip())
-        )
-        missing = [sym for sym in requested if sym not in available]
-        if missing:
-            known = "、".join(sorted(available)) or "无"
-            raise not_found_error(
-                f"未找到公开 ETF 成分快照：{'、'.join(missing)}（已存公开 ETF：{known}）",
-                code="etf_holdings_not_found",
-                details={"missing_etfs": missing, "available_etfs": sorted(available)},
-            )
-        else:
-            pass
-        selected = requested
-    elif etf_filter is not None:
+    try:
+        screen = read_holdings_screen(conn, etf_filter=etf_filter)
+    except HoldingsNotFoundError as exc:
+        raise not_found_error(
+            exc.message,
+            code="etf_holdings_not_found",
+            details={"missing_etfs": exc.missing, "available_etfs": exc.available},
+        ) from exc
+    return _holdings_from_screen(screen)
+
+
+def holdings_api(
+    runtime: CliRuntime,
+    *,
+    etf_filter: str | None = None,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    if etf_filter is not None and not etf_filter.strip():
         raise ValueError("--etf 参数不能为空")
     else:
-        selected = sorted(available)
-
-    items: list[dict[str, Any]] = []
-    for etf in selected:
-        rows = store.get_holdings(conn, etf)
-        _, snap_as_of, fetched_at = available[etf]
-        weight_sum = round(sum(float(r["weight"]) for r in rows), 2)
-        is_partial = weight_sum < 95.0
-        note = (
-            "仅含公开披露的前 N 大成分权重快照（非 100% 全量权重）"
-            if is_partial
-            else "公开成分权重汇总达到 95% 以上"
-        )
-        items.append(
-            {
-                "etf": etf,
-                "as_of": snap_as_of,
-                "fetched_at": fetched_at,
-                "constituent_count": len(rows),
-                "weight_sum_pct": weight_sum,
-                "is_top_holdings_snapshot": is_partial,
-                "coverage_note": note,
-                "holdings": [
-                    {
-                        "asset": str(r["asset"]),
-                        "name": r["name"],
-                        "weight": round(float(r["weight"]), 4),
-                    }
-                    for r in rows
-                ],
-            }
-        )
-
-    dated = [item["as_of"] for item in items if item["as_of"] is not None]
-    latest_as_of = max(dated) if dated else None
-    warnings: list[str] = []
-    if not items:
-        warnings.append(
-            "数据库暂无公开 ETF 成分快照"
-            "（可用 `python -m scripts.refresh --weekly` 拉取免费发行商持仓）"
-        )
-    else:
-        partial_etfs = [item["etf"] for item in items if item["is_top_holdings_snapshot"]]
-        warnings += joined("仅含公开前 N 大成分权重（非全量 100%）", partial_etfs)
-        if latest_as_of is not None:
-            stale_etfs = [
-                f"{item['etf']}（截至 {item['as_of']}）"
-                for item in items
-                if item["as_of"] is not None and lag_days(item["as_of"], latest_as_of) > 14
-            ]
-            warnings += joined("公开 ETF 成分快照相对最新快照滞后超过 14 天", stale_etfs)
-        else:
-            pass
-
-    data = {
-        "contains_personal_weights": False,
-        "etf_count": len(items),
-        "etfs": items,
-    }
-    return latest_as_of, data, warnings
+        pass
+    params = {"etf": etf_filter} if etf_filter is not None else None
+    raw = build_read_api_client(runtime, api_client).get_json(
+        "/api/screens/holdings", params=params
+    )
+    return _holdings_from_screen(HoldingsScreen.model_validate(raw))
 
 
 def _state(value: str | None) -> str:

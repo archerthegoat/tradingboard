@@ -295,6 +295,52 @@
         }
       }
     },
+    "/api/screens/holdings": {
+      "get": {
+        "summary": "Get Holdings Screen",
+        "operationId": "getHoldingsScreen",
+        "parameters": [
+          {
+            "name": "etf",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Etf"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldingsScreen"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/screens/momentum": {
       "get": {
         "summary": "Momentum Screen",
@@ -7388,6 +7434,71 @@
         ],
         "title": "EtfFlowProxyRow"
       },
+      "EtfHoldingsSnapshotModel": {
+        "properties": {
+          "etf": {
+            "type": "string",
+            "title": "Etf"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "constituent_count": {
+            "type": "integer",
+            "title": "Constituent Count"
+          },
+          "weight_sum_pct": {
+            "type": "number",
+            "title": "Weight Sum Pct"
+          },
+          "is_top_holdings_snapshot": {
+            "type": "boolean",
+            "title": "Is Top Holdings Snapshot"
+          },
+          "coverage_note": {
+            "type": "string",
+            "title": "Coverage Note"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/HoldingConstituentModel"
+            },
+            "type": "array",
+            "title": "Holdings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "etf",
+          "as_of",
+          "fetched_at",
+          "constituent_count",
+          "weight_sum_pct",
+          "is_top_holdings_snapshot",
+          "coverage_note",
+          "holdings"
+        ],
+        "title": "EtfHoldingsSnapshotModel"
+      },
       "EventBacktestResponse": {
         "properties": {
           "event": {
@@ -9948,6 +10059,36 @@
         ],
         "title": "HistoryStatsModel"
       },
+      "HoldingConstituentModel": {
+        "properties": {
+          "asset": {
+            "type": "string",
+            "title": "Asset"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "weight": {
+            "type": "number",
+            "title": "Weight"
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset",
+          "name",
+          "weight"
+        ],
+        "title": "HoldingConstituentModel"
+      },
       "HoldingRow": {
         "properties": {
           "symbol": {
@@ -10267,6 +10408,52 @@
           "large_net"
         ],
         "title": "HoldingRow"
+      },
+      "HoldingsScreen": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "contains_personal_weights": {
+            "type": "boolean",
+            "title": "Contains Personal Weights",
+            "default": false
+          },
+          "etf_count": {
+            "type": "integer",
+            "title": "Etf Count"
+          },
+          "etfs": {
+            "items": {
+              "$ref": "#/components/schemas/EtfHoldingsSnapshotModel"
+            },
+            "type": "array",
+            "title": "Etfs"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "etf_count",
+          "etfs",
+          "warnings"
+        ],
+        "title": "HoldingsScreen"
       },
       "HysteresisSpecInput": {
         "properties": {

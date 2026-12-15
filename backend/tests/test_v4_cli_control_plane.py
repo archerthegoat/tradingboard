@@ -575,25 +575,34 @@ def test_api_transport_fails_closed_on_unsupported_commands_and_explicit_db_igno
 
     monkeypatch.setattr(cli_pkg, "_open", _spy_open)
 
-    # 1. Explicit --api on snapshot market MUST fail closed with exit 10 and never open DB
-    rc_snap = cli_main(["snapshot", "market", "--api", "http://127.0.0.1:4299"], now=NOW)
-    out_snap, err_snap = capsys.readouterr()
-    assert rc_snap == EXIT_VALIDATION and out_snap == ""
-    err_snap_obj = json.loads(err_snap)
-    assert err_snap_obj["schema_version"] == "tb.error/1"
-    assert err_snap_obj["error"]["code"] == "api_transport_unsupported"
+    # 1. Explicit --api on local-only event-backtest MUST fail closed with exit 10 and never open DB
+    spec_file = seeded_db.parent / "dummy_event.json"
+    spec_file.write_text("{}", encoding="utf-8")
+    rc_ev = cli_main(
+        ["event-backtest", "--spec", str(spec_file), "--api", "http://127.0.0.1:4299"], now=NOW
+    )
+    out_ev, err_ev = capsys.readouterr()
+    assert rc_ev == EXIT_VALIDATION and out_ev == ""
+    err_ev_obj = json.loads(err_ev)
+    assert err_ev_obj["schema_version"] == "tb.error/1"
+    assert err_ev_obj["error"]["code"] == "api_transport_unsupported"
     assert opened == []
 
-    # 2. Explicit --api on warm MUST fail closed with exit 10 and never hit :4200
-    rc_warm = cli_main(["warm", "--api", "http://127.0.0.1:4299"], now=NOW)
-    out_warm, err_warm = capsys.readouterr()
-    assert rc_warm == EXIT_VALIDATION and out_warm == ""
-    assert json.loads(err_warm)["error"]["code"] == "api_transport_unsupported"
+    # 2. Explicit --api on local-only legacy check & schema MUST fail closed with exit 10
+    rc_leg = cli_main(["legacy", "check", "--api", "http://127.0.0.1:4299"], now=NOW)
+    out_leg, err_leg = capsys.readouterr()
+    assert rc_leg == EXIT_VALIDATION and out_leg == ""
+    assert json.loads(err_leg)["error"]["code"] == "api_transport_unsupported"
 
-    # 3. TRADINGBOARD_API_URL env without TRADINGBOARD_DB / --db also fails closed on DB commands
+    rc_schema = cli_main(["schema", "list", "--api", "http://127.0.0.1:4299"], now=NOW)
+    out_schema, err_schema = capsys.readouterr()
+    assert rc_schema == EXIT_VALIDATION and out_schema == ""
+    assert json.loads(err_schema)["error"]["code"] == "api_transport_unsupported"
+
+    # 3. TRADINGBOARD_API_URL without TRADINGBOARD_DB / --db fails closed on local-only commands
     monkeypatch.delenv("TRADINGBOARD_DB", raising=False)
     monkeypatch.setenv("TRADINGBOARD_API_URL", "http://127.0.0.1:4299")
-    rc_env = cli_main(["snapshot", "market"], now=NOW)
+    rc_env = cli_main(["event-backtest", "--spec", str(spec_file)], now=NOW)
     out_env, err_env = capsys.readouterr()
     assert rc_env == EXIT_VALIDATION and out_env == ""
     assert json.loads(err_env)["error"]["code"] == "api_transport_unsupported"
