@@ -187,9 +187,16 @@ export function ValuationPage() {
     [allRows, rawSymbol, rows],
   )
   const waitingForAdHocSymbol = Boolean(isPlaceholderData && rawSymbol && !selected)
-  const selectedDossierQuery = useQuery({ ...dossierQuery(selected?.symbol ?? ''), enabled: selected != null })
   const selectedSummary = selected ? dossierBySymbol.get(selected.symbol) : undefined
-  const selectedDossierView = selectedDossierQuery.data ?? null
+  const shouldFetchSelectedDossier =
+    selected != null && (selectedSummary != null || dossiersList.isError)
+  const selectedDossierQuery = useQuery({
+    ...dossierQuery(selected?.symbol ?? ''),
+    enabled: shouldFetchSelectedDossier,
+  })
+  const selectedDossierView = shouldFetchSelectedDossier ? (selectedDossierQuery.data ?? null) : null
+  const selectedDossierLoading =
+    selected != null && (dossiersList.isPending || (shouldFetchSelectedDossier && selectedDossierQuery.isPending))
 
   // Single table-driven URL normalization pass (preserves ?symbol= / ?drawer= while data is loading or placeholderData).
   useEffect(() => {
@@ -519,7 +526,7 @@ export function ValuationPage() {
               <table className="w-full border-collapse text-xs">
                 <thead className="bg-inset text-left text-[11px] text-muted-foreground">
                   <tr className="border-b border-border">
-                    <th className="px-3 py-2 font-medium whitespace-nowrap">
+                    <th className="py-2 pl-2.5 pr-2 font-medium whitespace-nowrap">
                       <SortHeader
                         label="标的"
                         active={sortKey === 'symbol'}
@@ -528,7 +535,7 @@ export function ValuationPage() {
                         align="left"
                       />
                     </th>
-                    <th className="px-2.5 py-2 font-medium whitespace-nowrap">
+                    <th className="px-2 py-2 font-medium whitespace-nowrap">
                       <SortHeader
                         label="需关注"
                         active={sortKey === 'attention'}
@@ -537,7 +544,7 @@ export function ValuationPage() {
                         align="left"
                       />
                     </th>
-                    <th className="px-2.5 py-2 text-right font-medium whitespace-nowrap">
+                    <th className="px-2 py-2 text-right font-medium whitespace-nowrap">
                       <SortHeader
                         label="现价"
                         active={sortKey === 'price'}
@@ -545,8 +552,8 @@ export function ValuationPage() {
                         onClick={() => handleSort('price')}
                       />
                     </th>
-                    <th className="px-2.5 py-2 font-medium whitespace-nowrap">5Y 历史带</th>
-                    <th className="px-2.5 py-2 font-medium whitespace-nowrap">
+                    <th className="px-2 py-2 font-medium whitespace-nowrap">5Y 历史带</th>
+                    <th className="px-2 py-2 font-medium whitespace-nowrap">
                       <SortHeader
                         label="目标价轨道"
                         active={sortKey === 'base_upside_pct'}
@@ -555,7 +562,7 @@ export function ValuationPage() {
                         align="left"
                       />
                     </th>
-                    <th className="px-2.5 py-2 font-medium whitespace-nowrap">
+                    <th className="px-2 py-2 font-medium whitespace-nowrap">
                       <SortHeader
                         label="财报日"
                         active={sortKey === 'days_to_earnings'}
@@ -564,7 +571,7 @@ export function ValuationPage() {
                         align="left"
                       />
                     </th>
-                    <th className="px-3 py-2 text-right font-medium whitespace-nowrap">版本 / 复核</th>
+                    <th className="py-2 pl-2 pr-2.5 text-right font-medium whitespace-nowrap">版本 / 复核</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -588,25 +595,28 @@ export function ValuationPage() {
                           cursorKey === r.symbol && 'outline-1 -outline-offset-1 outline-border-strong',
                         )}
                       >
-                        <td className="px-3 py-2 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
+                        <td className="py-2 pl-2.5 pr-2 whitespace-nowrap">
+                          <div className="flex items-center gap-1">
                             <span className="font-mono font-semibold text-foreground">{r.symbol}</span>
                             <span className={cn('rounded border px-1 py-0 text-[10px]', MODEL_BADGE[r.active_model])}>
                               {MODELS.find((m) => m.key === r.active_model)?.short ?? r.model_label}
                             </span>
                           </div>
-                          <div className="mt-0.5 max-w-[160px] truncate text-[11px] text-muted-foreground">
+                          <div
+                            className="mt-0.5 max-w-[120px] truncate text-[11px] text-muted-foreground xl:max-w-[140px]"
+                            title={r.name ?? undefined}
+                          >
                             {r.name ?? '—'}
                           </div>
                         </td>
-                        <td className="px-2.5 py-2">
+                        <td className="px-2 py-2">
                           {att.badges.length > 0 ? (
                             <div className="flex flex-wrap items-center gap-1">
                               {att.badges.slice(0, 3).map((b) => (
                                 <span
                                   key={b.key}
                                   className={cn(
-                                    'rounded border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap',
+                                    'rounded border px-1 py-0.5 text-[10px] font-medium whitespace-nowrap',
                                     b.tone === 'red'
                                       ? 'border-rose-500/28 bg-rose-500/14 text-rose-300'
                                       : b.tone === 'emerald'
@@ -622,11 +632,11 @@ export function ValuationPage() {
                             <span className="text-[11px] text-muted-foreground">{ds ? '正常' : '待建档'}</span>
                           )}
                         </td>
-                        <td className="px-2.5 py-2 text-right font-mono font-medium tabular-nums whitespace-nowrap text-foreground">
+                        <td className="px-2 py-2 text-right font-mono text-[11px] font-medium tabular-nums whitespace-nowrap text-foreground">
                           {price(r.price)}
                         </td>
-                        <td className="px-2.5 py-2 whitespace-nowrap tabular-nums">
-                          <div className="flex items-center gap-1.5">
+                        <td className="px-2 py-2 whitespace-nowrap tabular-nums">
+                          <div className="flex items-center gap-1 text-[11px]">
                             <span className="text-[10px] text-muted-foreground">{prim.label}</span>
                             <span className="font-mono font-medium text-foreground">{prim.value}</span>
                             {pct5y != null && (
@@ -670,25 +680,29 @@ export function ValuationPage() {
                             <div className="mt-0.5 text-[10px] text-muted-foreground">5Y 带样本不足</div>
                           )}
                         </td>
-                        <td className="px-2.5 py-2 whitespace-nowrap tabular-nums">
+                        <td className="px-2 py-2 whitespace-nowrap tabular-nums">
                           {ds ? (
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
                               <TargetRangeMiniGauge summary={ds} />
-                              <span className="font-mono text-[11px] text-muted-foreground">{price(ds.base_target)}</span>
-                              <span className={cn('font-mono text-[11px] font-medium', changeColor(ds.base_upside_pct))}>
-                                {fmtSignedPct(ds.base_upside_pct, 1)}
-                              </span>
+                              <div className="flex flex-col leading-tight">
+                                <span className="font-mono text-[11px] text-muted-foreground">
+                                  {price(ds.base_target)}
+                                </span>
+                                <span className={cn('font-mono text-[10px] font-medium', changeColor(ds.base_upside_pct))}>
+                                  {fmtSignedPct(ds.base_upside_pct, 1)}
+                                </span>
+                              </div>
                             </div>
                           ) : (
                             <span className="text-[11px] text-muted-foreground">—</span>
                           )}
                         </td>
-                        <td className="px-2.5 py-2 whitespace-nowrap">
+                        <td className="px-2 py-2 whitespace-nowrap">
                           <EarningsCell row={r} />
                         </td>
-                        <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                        <td className="py-2 pl-2 pr-2.5 text-right whitespace-nowrap tabular-nums">
                           {ds && fresh ? (
-                            <div className="inline-flex items-center gap-1.5">
+                            <div className="inline-flex items-center gap-1">
                               <span className="font-mono text-[11px] font-medium text-foreground">v{ds.version}</span>
                               <span className={cn('rounded border px-1 py-0 text-[10px]', fresh.cls)}>{fresh.text}</span>
                             </div>
@@ -707,9 +721,12 @@ export function ValuationPage() {
 
         {/* Single-Ticker Focused Research View + Compact Sidebar */}
         {data && selected && (
-          <div className="grid items-start gap-3 xl:grid-cols-[240px_minmax(0,1fr)]">
-            <section aria-label="收件箱侧栏" className="overflow-hidden rounded-lg border border-border bg-surface">
-              <div className="flex items-center justify-between border-b border-border bg-inset px-2.5 py-1.5 text-[11px]">
+          <div className="grid items-start gap-3 lg:grid-cols-[224px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)]">
+            <section
+              aria-label="收件箱侧栏"
+              className="overflow-hidden rounded-lg border border-border bg-surface lg:sticky lg:top-3 lg:max-h-[calc(100vh-4.5rem)] lg:overflow-y-auto"
+            >
+              <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-inset px-2.5 py-1.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => selectSymbol(null)}
@@ -794,7 +811,7 @@ export function ValuationPage() {
               )}
             </section>
 
-            <section aria-label="单票估值详情" className="flex flex-col gap-3">
+            <section aria-label="单票估值详情" className="flex min-w-0 flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3.5 py-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2 tabular-nums">
                   <span className="font-mono text-sm font-semibold text-foreground">{selected.symbol}</span>
@@ -879,8 +896,8 @@ export function ValuationPage() {
                 <DossierPanel
                   symbol={selected.symbol}
                   view={selectedDossierView}
-                  isLoading={selectedDossierQuery.isPending && Boolean(selectedSummary)}
-                  error={selectedDossierQuery.error}
+                  isLoading={selectedDossierLoading}
+                  error={shouldFetchSelectedDossier ? selectedDossierQuery.error : null}
                   onOpenDrawer={(tab) => patchParams({ drawer: tab, tab: null }, { replace: true })}
                 />
               </div>
@@ -890,7 +907,7 @@ export function ValuationPage() {
               openTab={drawerTab}
               row={selected}
               dossierView={selectedDossierView}
-              dossierLoading={selectedDossierQuery.isPending && Boolean(selectedSummary)}
+              dossierLoading={selectedDossierLoading}
               onChangeTab={(tab) => patchParams({ drawer: tab, tab: null }, { replace: true })}
               onClose={() => patchParams({ drawer: null, tab: null }, { replace: true })}
               onInspectPeer={(sym) =>
@@ -927,8 +944,8 @@ function TriggerCompactBadge({ summary }: { summary: DossierSummaryItem | undefi
 function EarningsCell({ row }: { row: ValuationFactsRow }) {
   if (row.earnings_status === 'blackout') {
     return (
-      <span className="inline-flex rounded border border-rose-500/28 bg-rose-500/14 px-1.5 py-0.5 text-[11px] font-medium text-rose-300">
-        黑窗 {row.days_to_earnings}天 ({row.next_earnings?.slice(5) ?? ''})
+      <span className="inline-flex rounded border border-rose-500/28 bg-rose-500/14 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-rose-300">
+        黑窗 {row.days_to_earnings}天{row.next_earnings ? ` (${row.next_earnings.slice(5)})` : ''}
       </span>
     )
   }
