@@ -94,58 +94,122 @@ def get_bars(
     end_date: str | None = None,
 ) -> list[Bar]:
     """Return `daily_bars` for `symbol` ordered ascending, with optional SQL date pushdown."""
-    if start_date is not None and end_date is not None:
-        rows = conn.execute(
-            "SELECT date, open, high, low, close, volume FROM daily_bars "
-            "WHERE symbol = ? AND date >= ? AND date <= ? ORDER BY date",
-            (symbol, start_date, end_date),
-        )
-    elif start_date is not None:
-        rows = conn.execute(
-            "SELECT date, open, high, low, close, volume FROM daily_bars "
-            "WHERE symbol = ? AND date >= ? ORDER BY date",
-            (symbol, start_date),
-        )
-    elif end_date is not None:
-        rows = conn.execute(
-            "SELECT date, open, high, low, close, volume FROM daily_bars "
-            "WHERE symbol = ? AND date <= ? ORDER BY date",
-            (symbol, end_date),
-        )
-    else:
-        rows = conn.execute(
-            "SELECT date, open, high, low, close, volume FROM daily_bars "
-            "WHERE symbol = ? ORDER BY date",
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        if start_date is not None and end_date is not None:
+            rows = cur.execute(
+                "SELECT date, open, high, low, close, volume FROM daily_bars "
+                "WHERE symbol = ? AND date >= ? AND date <= ? ORDER BY date",
+                (symbol, start_date, end_date),
+            ).fetchall()
+        elif start_date is not None:
+            rows = cur.execute(
+                "SELECT date, open, high, low, close, volume FROM daily_bars "
+                "WHERE symbol = ? AND date >= ? ORDER BY date",
+                (symbol, start_date),
+            ).fetchall()
+        elif end_date is not None:
+            rows = cur.execute(
+                "SELECT date, open, high, low, close, volume FROM daily_bars "
+                "WHERE symbol = ? AND date <= ? ORDER BY date",
+                (symbol, end_date),
+            ).fetchall()
+        else:
+            rows = cur.execute(
+                "SELECT date, open, high, low, close, volume FROM daily_bars "
+                "WHERE symbol = ? ORDER BY date",
+                (symbol,),
+            ).fetchall()
+    finally:
+        cur.close()
+    return [Bar(r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows]
+
+
+def get_closes(conn: sqlite3.Connection, symbol: str) -> list[tuple[str, float]]:
+    """Return ascending `(date, close)` tuples for `symbol` without allocating `Bar` objects."""
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        rows = cur.execute(
+            "SELECT date, close FROM daily_bars WHERE symbol = ? ORDER BY date",
             (symbol,),
-        )
-    return [Bar(*row) for row in rows]
+        ).fetchall()
+    finally:
+        cur.close()
+    return [(r[0], r[1]) for r in rows]
+
+
+def batch_closes(
+    conn: sqlite3.Connection, symbols: Sequence[str]
+) -> dict[str, list[tuple[str, float]]]:
+    """Batch-load ascending `(date, close)` tuples for `symbols` in chunked queries."""
+    unique = list(dict.fromkeys(symbols))
+    out: dict[str, list[tuple[str, float]]] = {s: [] for s in unique}
+    if not unique:
+        return out
+    else:
+        pass
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        chunk_size = 200
+        for idx in range(0, len(unique), chunk_size):
+            chunk = unique[idx : idx + chunk_size]
+            ph = ",".join("?" for _ in chunk)
+            rows = cur.execute(
+                f"SELECT symbol, date, close FROM daily_bars "
+                f"WHERE symbol IN ({ph}) ORDER BY symbol, date",
+                chunk,
+            ).fetchall()
+            for r in rows:
+                out[r[0]].append((r[1], r[2]))
+    finally:
+        cur.close()
+    return out
 
 
 def recent_bars(
     conn: sqlite3.Connection, symbols: list[str], limit: int = 260, as_of: str | None = None
 ) -> dict[str, list[Bar]]:
     """The last `limit` bars on or before `as_of` (all dates when None) for every symbol, oldest
-    first, in one query. Symbols travel as one JSON parameter to stay under D1's bind limit; each
-    symbol's first wanted date is one primary-key seek, so older history is never scanned.
-    Symbols without bars map to an empty list."""
+    first. Uses direct primary-key right-edge seeks on a plain tuple cursor (zero correlated
+    scalar subqueries, zero temp B-trees). Symbols without bars map to an empty list."""
     out: dict[str, list[Bar]] = {symbol: [] for symbol in symbols}
     if not symbols or limit <= 0:
         return out
     else:
         pass
-    rows = conn.execute(
-        "WITH wanted (symbol) AS (SELECT DISTINCT value FROM json_each(?1)), "
-        "starts AS (SELECT w.symbol, (SELECT b.date FROM daily_bars AS b WHERE b.symbol = w.symbol"
-        " AND (?2 IS NULL OR b.date <= ?2) ORDER BY b.date DESC LIMIT 1 OFFSET ?3 - 1) AS start"
-        " FROM wanted AS w) "
-        "SELECT d.symbol, d.date, d.open, d.high, d.low, d.close, d.volume"
-        " FROM starts AS s JOIN daily_bars AS d ON d.symbol = s.symbol"
-        " WHERE d.date >= COALESCE(s.start, '') AND (?2 IS NULL OR d.date <= ?2)"
-        " ORDER BY d.symbol, d.date",
-        (json.dumps(symbols), as_of, limit),
-    )
-    for row in rows:
-        out[row[0]].append(Bar(*row[1:]))
+    unique = list(dict.fromkeys(symbols))
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        if as_of is None:
+            sql = (
+                "SELECT date, open, high, low, close, volume FROM daily_bars "
+                "WHERE symbol = ? ORDER BY date DESC LIMIT ?"
+            )
+            for sym in unique:
+                rows = cur.execute(sql, (sym, limit)).fetchall()
+                if rows:
+                    rows.reverse()
+                    out[sym] = [Bar(r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows]
+                else:
+                    pass
+        else:
+            sql = (
+                "SELECT date, open, high, low, close, volume FROM daily_bars "
+                "WHERE symbol = ? AND date <= ? ORDER BY date DESC LIMIT ?"
+            )
+            for sym in unique:
+                rows = cur.execute(sql, (sym, as_of, limit)).fetchall()
+                if rows:
+                    rows.reverse()
+                    out[sym] = [Bar(r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows]
+                else:
+                    pass
+    finally:
+        cur.close()
     return out
 
 
@@ -155,27 +219,37 @@ def has_bars(conn: sqlite3.Connection, symbol: str) -> bool:
 
 
 def last_closes(conn: sqlite3.Connection, symbol: str, n: int = 2) -> list[tuple[str, float]]:
-    rows = conn.execute(
-        "SELECT date, close FROM daily_bars WHERE symbol = ? ORDER BY date DESC LIMIT ?",
-        (symbol, n),
-    )
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        rows = cur.execute(
+            "SELECT date, close FROM daily_bars WHERE symbol = ? ORDER BY date DESC LIMIT ?",
+            (symbol, n),
+        ).fetchall()
+    finally:
+        cur.close()
     return [(r[0], r[1]) for r in rows]
 
 
 def recent_closes(conn: sqlite3.Connection, symbols: list[str], n: int) -> dict[str, list[float]]:
-    """Newest-first closes, at most `n` each. One indexed read per symbol."""
+    """Newest-first closes, at most `n` each. Direct primary-key seeks on a tuple cursor."""
     if not symbols or n <= 0:
         return {}
     else:
         pass
     sql = "SELECT close FROM daily_bars WHERE symbol = ? ORDER BY date DESC LIMIT ?"
-    out = {}
-    for symbol in symbols:
-        rows = conn.execute(sql, (symbol, n)).fetchall()
-        if rows:
-            out[symbol] = [row[0] for row in rows]
-        else:
-            pass
+    out: dict[str, list[float]] = {}
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        for symbol in dict.fromkeys(symbols):
+            rows = cur.execute(sql, (symbol, n)).fetchall()
+            if rows:
+                out[symbol] = [row[0] for row in rows]
+            else:
+                pass
+    finally:
+        cur.close()
     return out
 
 
@@ -598,12 +672,32 @@ def upsert_financial_facts(
     facts: Iterable[FinancialFact],
 ) -> int:
     """Persist normalized point-in-time SEC EDGAR `financial_facts` rows (retaining all accns)."""
+    fact_list = list(facts)
+    if not fact_list:
+        return 0
+    else:
+        pass
+    unique_concepts = sorted({(f.taxonomy, f.concept) for f in fact_list})
+    conn.executemany(
+        "INSERT OR IGNORE INTO financial_concepts (taxonomy, concept) VALUES (?, ?)",
+        unique_concepts,
+    )
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        concept_ids: dict[tuple[str, str], int] = {
+            (str(r[1]), str(r[2])): int(r[0])
+            for r in cur.execute(
+                "SELECT concept_id, taxonomy, concept FROM financial_concepts"
+            ).fetchall()
+        }
+    finally:
+        cur.close()
     rows = [
         (
             f.symbol,
             f.cik,
-            f.taxonomy,
-            f.concept,
+            concept_ids[(f.taxonomy, f.concept)],
             f.start_date,
             f.end_date,
             f.value,
@@ -612,17 +706,13 @@ def upsert_financial_facts(
             f.accn,
             f.filed,
         )
-        for f in facts
+        for f in fact_list
     ]
-    if not rows:
-        return 0
-    else:
-        pass
     conn.executemany(
         "INSERT INTO financial_facts "
-        "(symbol, cik, taxonomy, concept, start_date, end_date, value, unit, form, accn, filed) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-        "ON CONFLICT (symbol, taxonomy, concept, start_date, end_date, unit, accn) DO UPDATE SET "
+        "(symbol, cik, concept_id, start_date, end_date, value, unit, form, accn, filed) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (symbol, concept_id, end_date, start_date, unit, accn) DO UPDATE SET "
         "cik = excluded.cik, value = excluded.value, form = excluded.form, filed = excluded.filed",
         rows,
     )
@@ -636,39 +726,56 @@ def get_financial_facts(
     as_of: str | None = None,
 ) -> list[FinancialFact]:
     """Read stored SEC EDGAR `financial_facts` for `symbol`, optionally filtered by `as_of`."""
+    cur = conn.cursor()
+    cur.row_factory = None
     try:
+        concept_map: dict[int, tuple[str, str]] = {
+            int(r[0]): (str(r[1]), str(r[2]))
+            for r in cur.execute(
+                "SELECT concept_id, taxonomy, concept FROM financial_concepts"
+            ).fetchall()
+        }
+        if not concept_map:
+            return []
+        else:
+            pass
         if as_of is None:
-            cur = conn.execute(
-                "SELECT symbol, cik, taxonomy, concept, start_date, end_date, value, unit, "
+            raw_rows = cur.execute(
+                "SELECT symbol, cik, concept_id, start_date, end_date, value, unit, "
                 "form, accn, filed FROM financial_facts WHERE symbol = ? "
                 "ORDER BY end_date, filed, accn",
                 (symbol,),
-            )
+            ).fetchall()
         else:
-            cur = conn.execute(
-                "SELECT symbol, cik, taxonomy, concept, start_date, end_date, value, unit, "
+            raw_rows = cur.execute(
+                "SELECT symbol, cik, concept_id, start_date, end_date, value, unit, "
                 "form, accn, filed FROM financial_facts WHERE symbol = ? AND filed <= ? "
                 "ORDER BY end_date, filed, accn",
                 (symbol, as_of),
-            )
+            ).fetchall()
     except sqlite3.OperationalError:
         return []
-    return [
-        FinancialFact(
-            symbol=str(r[0]),
-            cik=str(r[1]),
-            taxonomy=str(r[2]),
-            concept=str(r[3]),
-            start_date=str(r[4]),
-            end_date=str(r[5]),
-            value=float(r[6]),
-            unit=str(r[7]),
-            form=str(r[8]),
-            accn=str(r[9]),
-            filed=str(r[10]),
+    finally:
+        cur.close()
+    out: list[FinancialFact] = []
+    for r in raw_rows:
+        tax, cname = concept_map[r[2]]
+        out.append(
+            FinancialFact(
+                symbol=str(r[0]),
+                cik=str(r[1]),
+                taxonomy=tax,
+                concept=cname,
+                start_date=str(r[3]),
+                end_date=str(r[4]),
+                value=float(r[5]),
+                unit=str(r[6]),
+                form=str(r[7]),
+                accn=str(r[8]),
+                filed=str(r[9]),
+            )
         )
-        for r in cur.fetchall()
-    ]
+    return out
 
 
 def list_financial_facts_for_symbols(
@@ -680,16 +787,16 @@ def list_financial_facts_for_symbols(
     """Batch read-only loader of SEC EDGAR `financial_facts` for `symbols` (full split basis).
 
     Uses a plain tuple cursor without redundant `ORDER BY` (consumers group/sort in domain) and
-    optionally pushes `concept IN (...)` into SQLite so callers skip unreferenced XBRL concepts.
+    pushes integer `concept_id IN (...)` directly into the `WITHOUT ROWID` clustered primary key.
     """
     if not symbols:
         return {}
     else:
         pass
-    concept_list: list[str] = []
+    concept_set: set[str] | None = None
     if concepts is not None:
-        concept_list = sorted({str(c) for c in concepts if c})
-        if not concept_list:
+        concept_set = {str(c) for c in concepts if c}
+        if not concept_set:
             return {}
         else:
             pass
@@ -697,20 +804,46 @@ def list_financial_facts_for_symbols(
         pass
 
     out: dict[str, list[FinancialFact]] = {}
-    chunk_size = max(1, min(90, 900 - len(concept_list)))
-    concept_clause = (
-        f" AND concept IN ({','.join('?' for _ in concept_list)})" if concept_list else ""
-    )
     cur = conn.cursor()
     cur.row_factory = None
     try:
+        try:
+            concept_map: dict[int, tuple[str, str]] = {
+                int(r[0]): (str(r[1]), str(r[2]))
+                for r in cur.execute(
+                    "SELECT concept_id, taxonomy, concept FROM financial_concepts"
+                ).fetchall()
+            }
+        except sqlite3.OperationalError:
+            return out
+        if not concept_map:
+            return out
+        else:
+            pass
+
+        wanted_ids: list[int] = []
+        if concept_set is not None:
+            wanted_ids = sorted(
+                cid for cid, (_, cname) in concept_map.items() if cname in concept_set
+            )
+            if not wanted_ids:
+                return out
+            else:
+                pass
+        else:
+            pass
+
+        chunk_size = max(1, min(90, 900 - len(wanted_ids)))
+        concept_clause = (
+            f" AND concept_id IN ({','.join('?' for _ in wanted_ids)})" if wanted_ids else ""
+        )
         for idx in range(0, len(symbols), chunk_size):
             chunk = symbols[idx : idx + chunk_size]
             placeholders = ",".join("?" for _ in chunk)
-            params = [*chunk, *concept_list] if concept_list else chunk
+            params: list[object] = [*chunk, *wanted_ids] if wanted_ids else list(chunk)
             try:
                 rows = cur.execute(
-                    "SELECT symbol, cik, taxonomy, concept, start_date, end_date, value, unit, "
+                    "SELECT symbol, cik, concept_id, start_date, end_date, value, unit, "
                     f"form, accn, filed FROM financial_facts WHERE symbol IN ({placeholders})"
                     f"{concept_clause}",
                     params,
@@ -719,20 +852,21 @@ def list_financial_facts_for_symbols(
                 return out
             for r in rows:
                 sym = r[0]
-                bucket = out.get(sym)
+                tax, cname = concept_map[r[2]]
                 fact = FinancialFact(
                     sym,
                     r[1],
-                    r[2],
+                    tax,
+                    cname,
                     r[3],
                     r[4],
-                    r[5],
-                    float(r[6]),
+                    float(r[5]),
+                    r[6],
                     r[7],
                     r[8],
                     r[9],
-                    r[10],
                 )
+                bucket = out.get(sym)
                 if bucket is None:
                     out[sym] = [fact]
                 else:
@@ -2260,59 +2394,48 @@ def prune_freshness_except(conn: sqlite3.Connection, keep_keys: set[str]) -> int
 def bars_as_of_map(
     conn: sqlite3.Connection, symbols: list[str]
 ) -> dict[str, tuple[str | None, str | None]]:
-    """Latest bar `(date, source)` for each requested symbol in one query."""
+    """Latest bar `(date, source)` for each requested symbol via indexed right-edge PK seeks."""
     if not symbols:
         return {}
     else:
         pass
     out: dict[str, tuple[str | None, str | None]] = {sym: (None, None) for sym in symbols}
-    chunk_size = 400
-    for idx in range(0, len(symbols), chunk_size):
-        chunk = symbols[idx : idx + chunk_size]
-        placeholders = ",".join("?" for _ in chunk)
-        rows = conn.execute(
-            f"""
-            SELECT b.symbol, b.date, b.source
-            FROM daily_bars b
-            JOIN (
-                SELECT symbol, MAX(date) AS max_date
-                FROM daily_bars
-                WHERE symbol IN ({placeholders})
-                GROUP BY symbol
-            ) latest ON latest.symbol = b.symbol AND latest.max_date = b.date
-            """,
-            chunk,
-        ).fetchall()
-        for row in rows:
-            out[str(row["symbol"])] = (str(row["date"]), str(row["source"]))
+    sql = "SELECT date, source FROM daily_bars WHERE symbol = ? ORDER BY date DESC LIMIT 1"
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        for sym in dict.fromkeys(symbols):
+            row = cur.execute(sql, (sym,)).fetchone()
+            if row is not None:
+                out[sym] = (str(row[0]), str(row[1]))
+            else:
+                pass
+    finally:
+        cur.close()
     return out
 
 
 def series_as_of_map(
     conn: sqlite3.Connection, keys: list[str]
 ) -> dict[str, tuple[str | None, str | None]]:
-    """Latest series observation `(date, source)` for each requested series key."""
+    """Latest series observation `(date, source)` for each requested series via PK seeks."""
     if not keys:
         return {}
     else:
         pass
-    placeholders = ",".join("?" for _ in keys)
     out: dict[str, tuple[str | None, str | None]] = {key: (None, None) for key in keys}
-    rows = conn.execute(
-        f"""
-        SELECT s.series, s.date, s.source
-        FROM series_points s
-        JOIN (
-            SELECT series, MAX(date) AS max_date
-            FROM series_points
-            WHERE series IN ({placeholders})
-            GROUP BY series
-        ) latest ON latest.series = s.series AND latest.max_date = s.date
-        """,
-        keys,
-    ).fetchall()
-    for row in rows:
-        out[str(row["series"])] = (str(row["date"]), str(row["source"]))
+    sql = "SELECT date, source FROM series_points WHERE series = ? ORDER BY date DESC LIMIT 1"
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        for key in dict.fromkeys(keys):
+            row = cur.execute(sql, (key,)).fetchone()
+            if row is not None:
+                out[key] = (str(row[0]), str(row[1]))
+            else:
+                pass
+    finally:
+        cur.close()
     return out
 
 
@@ -2383,21 +2506,28 @@ def fundamentals_as_of_map(conn: sqlite3.Connection, symbols: list[str]) -> dict
 def financial_facts_max_filed_map(
     conn: sqlite3.Connection, symbols: list[str]
 ) -> dict[str, str | None]:
-    """Latest SEC `filed` date in `financial_facts` per symbol."""
+    """Latest SEC `filed` date in `financial_facts` per symbol via indexed right-edge seeks."""
     if not symbols:
         return {}
     else:
         pass
-    placeholders = ",".join("?" for _ in symbols)
+    sql = "SELECT filed FROM financial_facts WHERE symbol = ? ORDER BY filed DESC LIMIT 1"
+    out: dict[str, str | None] = {}
+    cur = conn.cursor()
+    cur.row_factory = None
     try:
-        rows = conn.execute(
-            f"SELECT symbol, MAX(filed) AS max_filed FROM financial_facts "
-            f"WHERE symbol IN ({placeholders}) GROUP BY symbol",
-            symbols,
-        ).fetchall()
-    except sqlite3.OperationalError:
-        return {}
-    return {str(row["symbol"]): str(row["max_filed"])[:10] for row in rows if row["max_filed"]}
+        for sym in dict.fromkeys(symbols):
+            try:
+                row = cur.execute(sql, (sym,)).fetchone()
+            except sqlite3.OperationalError:
+                return out
+            if row is not None and row[0]:
+                out[sym] = str(row[0])[:10]
+            else:
+                pass
+    finally:
+        cur.close()
+    return out
 
 
 def instrument_kind(conn: sqlite3.Connection, symbol: str) -> str | None:
@@ -3393,13 +3523,27 @@ def get_latest_strategy_trial_for_hash(
     conn: sqlite3.Connection,
     spec_hash: str,
     *,
-    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+    protocol_version: str | None = sp.STRATEGY_PROTOCOL_VERSION,
+    fallback_any_protocol: bool = False,
 ) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT * FROM strategy_trials "
-        "WHERE spec_hash = ? AND protocol_version = ? ORDER BY id DESC LIMIT 1",
-        (spec_hash, protocol_version),
-    ).fetchone()
+    if protocol_version is None or protocol_version == "all":
+        return conn.execute(
+            "SELECT * FROM strategy_trials WHERE spec_hash = ? ORDER BY id DESC LIMIT 1",
+            (spec_hash,),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT * FROM strategy_trials "
+            "WHERE spec_hash = ? AND protocol_version = ? ORDER BY id DESC LIMIT 1",
+            (spec_hash, protocol_version),
+        ).fetchone()
+        if row is not None or not fallback_any_protocol:
+            return row
+        else:
+            return conn.execute(
+                "SELECT * FROM strategy_trials WHERE spec_hash = ? ORDER BY id DESC LIMIT 1",
+                (spec_hash,),
+            ).fetchone()
 
 
 def get_strategy_ledger_head_hash(conn: sqlite3.Connection) -> str | None:

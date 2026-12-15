@@ -347,13 +347,9 @@ def _load_bars_for_symbols(
         return out
     else:
         pass
-    if as_of is None:
-        fetched = store.recent_bars(conn, missing, limit=limit)
-        for sym in missing:
-            out[sym] = fetched.get(sym, [])
-    else:
-        for sym in missing:
-            out[sym] = _truncate_bars_le(store.get_bars(conn, sym), as_of)
+    fetched = store.recent_bars(conn, missing, limit=limit, as_of=as_of)
+    for sym in missing:
+        out[sym] = fetched.get(sym, [])
     return out
 
 
@@ -1524,6 +1520,74 @@ def sectors_screen(request: Request, conn: ReadConn, now: Now) -> Response:
         lambda: _build_sectors_screen(conn, now),
         session_day=_sectors_session_bucket(now),
     )
+
+
+def read_xl_theme_strengths(
+    conn: sqlite3.Connection,
+    now: datetime,
+    as_of: str | None = None,
+) -> dict[str, dict[str, object]]:
+    """Lightweight PIT `(label, quadrant, trend, rel_1m, rel_3m)` for XL & theme groups only.
+
+    Reuses a warm `sectors` Memo v2 entry when already cached, and otherwise avoids loading the
+    500-SPX tier universe (`financial_facts`), flows, diagnostics, and stretch scorecards.
+    """
+    bucket = _sectors_session_bucket(now)
+    hit, cached_screen = memo.peek(conn, _sectors_cache_key(as_of), session_day=bucket)
+    if hit and isinstance(cached_screen, SectorsScreen):
+        return {
+            row.symbol: {
+                "symbol": row.symbol,
+                "label": row.label,
+                "quadrant": row.quadrant,
+                "trend": row.trend,
+                "rel_1m": row.rel_1m,
+                "rel_3m": row.rel_3m,
+            }
+            for g in cached_screen.groups
+            if g.key in ("xl", "themes")
+            for row in g.rows
+        }
+    else:
+        pass
+
+    light_key = (
+        f"sectors:strengths:{_SECTORS_CACHE_TAG}"
+        if as_of is None
+        else f"sectors:strengths:{_SECTORS_CACHE_TAG}:as_of={as_of}"
+    )
+
+    def _build() -> dict[str, dict[str, object]]:
+        if as_of is None:
+            bars, _, _, _, _ = _load_screen_baskets_live(conn)
+        else:
+            bars, _, _ = baskets.build_screen_baskets(conn, as_of=as_of)
+        spy_bars = bars["SPY"]
+        spy = _closes(spy_bars)
+        spy_weekly = _weekly(spy_bars, now)
+        out: dict[str, dict[str, object]] = {}
+        for key, _, members in SECTOR_GROUPS:
+            if key not in ("xl", "themes"):
+                continue
+            else:
+                pass
+            for sym in members:
+                sym_bars = bars[sym]
+                closes = _closes(sym_bars)
+                pts = rrg.rrg(_weekly(sym_bars, now), spy_weekly)
+                quad = rrg.quadrant(pts[-1]) if pts else None
+                trend_lbl = market.trend(closes).label
+                out[sym] = {
+                    "symbol": sym,
+                    "label": LABELS.get(sym, sym),
+                    "quadrant": quad,
+                    "trend": trend_lbl,
+                    "rel_1m": sectors.relative(closes, spy, 21),
+                    "rel_3m": sectors.relative(closes, spy, 63),
+                }
+        return out
+
+    return memo.remember(conn, light_key, _build, session_day=bucket)
 
 
 def read_screen(conn: sqlite3.Connection, now: datetime, as_of: str | None = None) -> SectorsScreen:

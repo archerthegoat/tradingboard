@@ -1,6 +1,6 @@
 """Sector ETF strength against SPY, relative volume, and descriptive Stretch & Volatility Scorecard.
 
-Strictly pure Python with zero I/O, zero pandas/numpy, and zero look-ahead.
+Strictly pure domain math (NumPy vectorized) with zero I/O, zero global RNG, and zero look-ahead.
 Every metric in the Sector Stretch & Volatility Scorecard is strictly descriptive
 (`evidence_status == "descriptive_only"`): zero fitted weights, zero composite crash scores,
 and zero predictive red-light alarms.
@@ -26,9 +26,12 @@ Statistical definitions (matching the 17-year pre-registered empirical study):
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal
+
+import numpy as np
 
 from app.domain.market import Series, change, rolling_excess
 
@@ -120,68 +123,207 @@ def net_sum(flows: Series, sessions: list[str]) -> float | None:
     return sum(by_date[d] for d in sessions)
 
 
-def _is_valid_price(value: object) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        and value > 0.0
-    )
+def _coerce_float_or_nan(value: object) -> float:
+    if type(value) is float:
+        return value
+    elif type(value) is int:
+        return float(value)
+    else:
+        return math.nan
 
 
-def _prepare_series(
+def _prepare_series_arrays(
     series: Series,
     as_of: str | None,
-) -> list[tuple[date, str, float | None]]:
-    """Sort chronologically, deduplicate by date, truncate `<= as_of`, preserving invalid markers.
+) -> tuple[list[str], np.ndarray]:
+    """Sort, deduplicate by ISO date, truncate `<= as_of`, returning `(dates, float64)`."""
+    if not series:
+        return [], np.empty(0, dtype=np.float64)
+    else:
+        pass
+    cutoff_str: str | None = (
+        date.fromisoformat(as_of[:10]).isoformat() if as_of is not None else None
+    )
 
-    Invalid prices (`<= 0`, `NaN`, `inf`, `bool`) stay as `None` slots rather than being dropped
-    so rolling windows never stitch across corrupted bars.
-    """
-    cutoff = date.fromisoformat(as_of[:10]) if as_of is not None else None
-    by_day: dict[date, tuple[str, float | None]] = {}
+    # Fast single-pass path when input is already strictly ascending YYYY-MM-DD (SQLite ORDER BY).
+    dates_out: list[str] = []
+    vals_out: list[float] = []
+    prev_day = ""
+    strictly_sorted = True
     for raw_d, raw_v in series:
-        day_str = raw_d[:10]
-        day_obj = date.fromisoformat(day_str)
-        if cutoff is not None and day_obj > cutoff:
+        day_str = raw_d if len(raw_d) == 10 else raw_d[:10]
+        if cutoff_str is not None and day_str > cutoff_str:
             continue
         else:
             pass
-        val: float | None = float(raw_v) if _is_valid_price(raw_v) else None
-        by_day[day_obj] = (day_str, val)
-    return [(d, by_day[d][0], by_day[d][1]) for d in sorted(by_day)]
+        if day_str > prev_day:
+            dates_out.append(day_str)
+            vals_out.append(_coerce_float_or_nan(raw_v))
+            prev_day = day_str
+        else:
+            strictly_sorted = False
+            break
+
+    if strictly_sorted:
+        arr = np.array(vals_out, dtype=np.float64)
+        arr[~(np.isfinite(arr) & (arr > 0.0))] = math.nan
+        return dates_out, arr
+    else:
+        pass
+
+    by_day: dict[str, float] = {}
+    for raw_d, raw_v in series:
+        day_str = raw_d if len(raw_d) == 10 else raw_d[:10]
+        if cutoff_str is not None and day_str > cutoff_str:
+            continue
+        else:
+            pass
+        by_day[day_str] = _coerce_float_or_nan(raw_v)
+    sorted_days = sorted(by_day)
+    arr = np.fromiter((by_day[d] for d in sorted_days), dtype=np.float64, count=len(sorted_days))
+    arr[~(np.isfinite(arr) & (arr > 0.0))] = math.nan
+    return sorted_days, arr
 
 
-def _exact_shifted_mean_and_pstdev(
-    shifted_values: list[float],
-    anchor: float,
-) -> tuple[float, float, float, float]:
-    """Two-pass exact mean & population stdev over shifted values `x - anchor`."""
-    n = len(shifted_values)
-    sum_y = sum(shifted_values)
-    sum_y2 = sum(v * v for v in shifted_values)
-    mean_y = sum_y / n
-    var_y = sum((v - mean_y) ** 2 for v in shifted_values) / n
-    return anchor + mean_y, math.sqrt(max(0.0, var_y)), sum_y, sum_y2
+def _latest_spy_day_and_rel63(
+    dates_str: list[str],
+    c: np.ndarray,
+    valid: np.ndarray,
+    spy_closes: Series,
+    as_of: str | None,
+) -> tuple[str | None, str | None, float | None]:
+    """Compute `(spy_last_day, rel63_as_of, rel63_pct)` touching only the tail when sorted."""
+    if not spy_closes:
+        return None, None, None
+    else:
+        pass
+    cutoff_str: str | None = (
+        date.fromisoformat(as_of[:10]).isoformat() if as_of is not None else None
+    )
+
+    # Check if spy_closes tail is strictly sorted so we avoid scanning 6,000+ historical SPY bars.
+    tail_span = STRETCH_REL63_WINDOW + 128
+    spy_n = len(spy_closes)
+    if cutoff_str is None:
+        tail_end = spy_n
+    else:
+        # Walk back past cutoff (or fall back if unsorted).
+        tail_end = spy_n
+        while tail_end > 0:
+            raw_d = spy_closes[tail_end - 1][0]
+            day_s = raw_d if len(raw_d) == 10 else raw_d[:10]
+            if day_s <= cutoff_str:
+                break
+            else:
+                tail_end -= 1
+    tail_start = max(0, tail_end - tail_span)
+
+    # Verify monotonicity of spy tail and that no later bar after tail_end <= cutoff exists.
+    spy_fast_ok = tail_end > 0
+    if spy_fast_ok and tail_end < spy_n and cutoff_str is not None:
+        first_d = spy_closes[0][0]
+        last_d = spy_closes[-1][0]
+        if (first_d if len(first_d) == 10 else first_d[:10]) > (
+            last_d if len(last_d) == 10 else last_d[:10]
+        ):
+            spy_fast_ok = False
+        else:
+            pass
+    else:
+        pass
+
+    spy_tail_map: dict[str, float] = {}
+    spy_last_str: str | None = None
+    if spy_fast_ok:
+        prev_s = ""
+        for idx in range(tail_start, tail_end):
+            raw_d, raw_v = spy_closes[idx]
+            day_s = raw_d if len(raw_d) == 10 else raw_d[:10]
+            if day_s <= prev_s or (cutoff_str is not None and day_s > cutoff_str):
+                spy_fast_ok = False
+                break
+            else:
+                prev_s = day_s
+                fv = _coerce_float_or_nan(raw_v)
+                if math.isfinite(fv) and fv > 0.0:
+                    spy_tail_map[day_s] = fv
+                else:
+                    pass
+        if spy_fast_ok:
+            spy_last_str = prev_s
+        else:
+            pass
+    else:
+        pass
+
+    if spy_fast_ok and spy_last_str is not None:
+        if not bool(valid[-1]):
+            return spy_last_str, None, None
+        else:
+            pass
+        # Collect last (STRETCH_REL63_WINDOW + 1) aligned valid pairs walking backward from tail!
+        need = STRETCH_REL63_WINDOW + 1
+        aligned_tail: list[tuple[str, float, float]] = []
+        for idx in range(len(dates_str) - 1, -1, -1):
+            if not bool(valid[idx]):
+                continue
+            else:
+                pass
+            day_s = dates_str[idx]
+            sv = spy_tail_map.get(day_s)
+            if sv is not None:
+                aligned_tail.append((day_s, float(c[idx]), sv))
+                if len(aligned_tail) == need:
+                    break
+                else:
+                    pass
+            else:
+                pass
+        if len(aligned_tail) == need:
+            last_d, a_now, b_now = aligned_tail[0]
+            _, a_prev, b_prev = aligned_tail[-1]
+            rel63 = ((a_now / a_prev - 1.0) - (b_now / b_prev - 1.0)) * 100.0
+            return spy_last_str, last_d, rel63
+        elif tail_start == 0:
+            # Already scanned all of spy_closes and fewer than 64 aligned points exist.
+            return spy_last_str, None, None
+        else:
+            pass
+    else:
+        pass
+
+    # Full fallback (unsorted SPY, sparse alignment, or historical gap requiring > 191 SPY bars).
+    spy_dates_str, spy_arr = _prepare_series_arrays(spy_closes, as_of)
+    spy_last_full: str | None = spy_dates_str[-1] if spy_dates_str else None
+    if not bool(valid[-1]) or spy_last_full is None:
+        return spy_last_full, None, None
+    else:
+        pass
+    valid_asset: Series = [
+        (dates_str[i], float(c[i])) for i in range(len(dates_str)) if bool(valid[i])
+    ]
+    valid_spy: Series = [
+        (spy_dates_str[i], float(spy_arr[i]))
+        for i in range(len(spy_dates_str))
+        if math.isfinite(float(spy_arr[i]))
+    ]
+    excess_series = rolling_excess(valid_asset, valid_spy, STRETCH_REL63_WINDOW)
+    if excess_series:
+        return spy_last_full, excess_series[-1][0], excess_series[-1][1]
+    else:
+        return spy_last_full, None, None
 
 
-def _exact_sample_stdev(values: list[float]) -> tuple[float, float, float]:
-    """Two-pass exact sample stdev (`ddof=1`), returning `(sd, sum_v, sum_v2)`."""
-    n = len(values)
-    sum_v = sum(values)
-    sum_v2 = sum(v * v for v in values)
-    mean_v = sum_v / n
-    var_v = sum((x - mean_v) ** 2 for x in values) / (n - 1)
-    return math.sqrt(max(0.0, var_v)), sum_v, sum_v2
-
-
-def _mid_rank_percentile(
-    history: list[tuple[date, float]],
-    latest_day: date,
-    latest_value: float | None,
+def _mid_rank_percentile_np(
+    values: np.ndarray,
+    valid_mask: np.ndarray,
     *,
+    window_offset: int,
+    rank_start_idx: int,
+    latest_day_str: str,
+    latest_value: float | None,
     rank_enabled: bool,
-    rank_start: date | None,
+    rank_basis_start: str | None,
     min_obs: int,
 ) -> tuple[float | None, int]:
     """Point-in-time mid-rank percentile `[0, 100]` over eligible observations `<= latest_day`."""
@@ -189,22 +331,30 @@ def _mid_rank_percentile(
         return None, 0
     else:
         pass
-    if rank_start is not None:
-        eligible = [round(v, 10) for d, v in history if d >= rank_start]
+    if values.size == 0:
+        return None, 0
     else:
-        eligible = [round(v, 10) for _, v in history]
-    obs = len(eligible)
+        pass
+    slice_start = max(0, rank_start_idx - window_offset)
+    if slice_start >= values.size:
+        return None, 0
+    else:
+        pass
+    sub_mask = valid_mask[slice_start:]
+    elig_raw = values[slice_start:][sub_mask]
+    obs = int(elig_raw.size)
     if latest_value is None or obs < min_obs:
         return None, obs
     else:
         pass
-    if rank_start is not None and latest_day < rank_start:
+    if rank_basis_start is not None and latest_day_str < rank_basis_start:
         return None, obs
     else:
         pass
+    elig = np.round(elig_raw, 10)
     target = round(latest_value, 10)
-    below = sum(1 for v in eligible if v < target)
-    ties = sum(1 for v in eligible if v == target)
+    below = int(np.count_nonzero(elig < target))
+    ties = int(np.count_nonzero(elig == target))
     rank = 100.0 * (below + 0.5 * ties) / obs
     return round(rank, 2), obs
 
@@ -227,8 +377,8 @@ def stretch_scorecard(
 ) -> StretchScorecard:
     """Compute purely descriptive stretch & volatility readings and point-in-time historical ranks.
 
-    Strictly O(n) amortized with fixed-anchor shifted sliding sums, periodic two-pass exact
-    recomputations (every 200 bars), and exact two-pass evaluation on the final `as_of` bar.
+    Vectorized O(n) NumPy implementation using shifted prefix sums, exact two-pass cancellation
+    guards (for constant/near-constant windows and the final `as_of` bar), and C-level mid-rank.
     """
     if min_pct_obs < 1:
         raise ValueError("min_pct_obs must be >= 1")
@@ -236,12 +386,11 @@ def stretch_scorecard(
         pass
 
     caveat = CUSTOM_BASKET_CAVEAT if is_custom_basket else None
-    rows = _prepare_series(closes, as_of)
-    spy_rows = _prepare_series(spy_closes, as_of)
-    spy_last_day: date | None = spy_rows[-1][0] if spy_rows else None
+    dates_str, c = _prepare_series_arrays(closes, as_of)
 
-    if not rows:
-        stale = spy_last_day is not None
+    if not dates_str:
+        spy_dates_empty, _ = _prepare_series_arrays(spy_closes, as_of)
+        stale = bool(spy_dates_empty)
         null_reason: NullReason = (
             "incomplete_basket_membership" if is_custom_basket else "insufficient_obs"
         )
@@ -274,50 +423,45 @@ def stretch_scorecard(
     else:
         pass
 
-    n = len(rows)
-    dates_obj = [r[0] for r in rows]
-    dates_str = [r[1] for r in rows]
-    vals = [r[2] for r in rows]
-
-    valid_indices = [i for i, v in enumerate(vals) if v is not None]
-    obs_days = len(valid_indices)
-    history_start = dates_str[valid_indices[0]] if valid_indices else None
+    n = len(dates_str)
+    valid = np.isfinite(c)
+    spy_last_str, rel63_as_of, rel63_pct = _latest_spy_day_and_rel63(
+        dates_str, c, valid, spy_closes, as_of
+    )
+    obs_days = int(np.count_nonzero(valid))
+    first_valid_idx = int(np.argmax(valid)) if obs_days > 0 else -1
+    history_start = dates_str[first_valid_idx] if first_valid_idx >= 0 else None
     resolved_as_of = dates_str[-1]
-    latest_day = dates_obj[-1]
-    stale = spy_last_day is not None and latest_day < spy_last_day
+    stale = spy_last_str is not None and resolved_as_of < spy_last_str
 
     if is_custom_basket:
         if full_membership_since is not None:
-            rank_start_obj: date | None = date.fromisoformat(full_membership_since[:10])
-            rank_basis_start: str | None = full_membership_since[:10]
+            rank_basis_start: str | None = date.fromisoformat(
+                full_membership_since[:10]
+            ).isoformat()
             rank_enabled = True
         else:
-            rank_start_obj = None
             rank_basis_start = None
             rank_enabled = False
     else:
-        rank_start_obj = date.fromisoformat(history_start) if history_start is not None else None
         rank_basis_start = history_start
         rank_enabled = history_start is not None
 
-    # Fixed shift anchor for numerically stable sliding sums.
-    anchor = vals[valid_indices[0]] if valid_indices else 0.0
-    assert anchor is not None
-    shifted: list[float | None] = [None if v is None else (v - anchor) for v in vals]
+    rank_start_idx = bisect_left(dates_str, rank_basis_start) if rank_basis_start is not None else 0
 
-    # Daily log returns: valid only when both adjacent closes are positive & finite.
-    log_rets: list[float | None] = [None] * n
-    for i in range(1, n):
-        cur, prev = vals[i], vals[i - 1]
-        if cur is not None and prev is not None:
-            log_rets[i] = math.log(cur / prev)
-        else:
-            pass
+    anchor = float(c[first_valid_idx]) if first_valid_idx >= 0 else 0.0
+    bad_cs = np.empty(n + 1, dtype=np.int64)
+    bad_cs[0] = 0
+    np.cumsum((~valid).astype(np.int64), out=bad_cs[1:])
 
-    ext50_hist: list[tuple[date, float]] = []
-    ext200_hist: list[tuple[date, float]] = []
-    sigma200_hist: list[tuple[date, float]] = []
-    rv20_hist: list[tuple[date, float]] = []
+    y = np.where(valid, c - anchor, 0.0)
+    y_cs = np.empty(n + 1, dtype=np.float64)
+    y_cs[0] = 0.0
+    np.cumsum(y, out=y_cs[1:])
+
+    y2_cs = np.empty(n + 1, dtype=np.float64)
+    y2_cs[0] = 0.0
+    np.cumsum(y * y, out=y2_cs[1:])
 
     latest_ext50: float | None = None
     latest_ext200: float | None = None
@@ -326,238 +470,202 @@ def stretch_scorecard(
     latest_rv60: float | None = None
     latest_window_invalid = False
 
-    # Sliding state for MA50
-    s50 = 0.0
-    bad50 = 0
-    # Sliding state for MA200 / STD200 (shifted)
-    s200 = 0.0
-    sq200 = 0.0
-    bad200 = 0
-    # Sliding state for RV20 and RV60 (log returns)
-    sr20 = 0.0
-    sr20_sq = 0.0
-    bad_r20 = 0
-    sr60 = 0.0
-    sr60_sq = 0.0
-    bad_r60 = 0
+    empty_f64 = np.empty(0, dtype=np.float64)
+    empty_bool = np.empty(0, dtype=np.bool_)
 
-    for i in range(n):
-        d_obj = dates_obj[i]
-        c = vals[i]
-        y = shifted[i]
-        is_last = i == n - 1
-
-        # --- MA50 sliding update ---
-        if y is None:
-            bad50 += 1
-        else:
-            s50 += y
-        if i >= STRETCH_MA50_WINDOW:
-            old_y50 = shifted[i - STRETCH_MA50_WINDOW]
-            if old_y50 is None:
-                bad50 -= 1
+    # --- MA50 / ext50 ---
+    w50 = STRETCH_MA50_WINDOW
+    if n >= w50:
+        ok50 = (bad_cs[w50:] - bad_cs[:-w50]) == 0
+        ma50 = anchor + (y_cs[w50:] - y_cs[:-w50]) / float(w50)
+        ext50_valid = ok50 & (ma50 > 0.0)
+        safe_ma50 = np.where(ext50_valid, ma50, 1.0)
+        ext50_arr = np.where(ext50_valid, (c[w50 - 1 :] / safe_ma50 - 1.0) * 100.0, 0.0)
+        if bool(ok50[-1]):
+            exact_ma50 = float(np.mean(c[-w50:]))
+            if exact_ma50 > 0.0:
+                latest_ext50 = (float(c[-1]) / exact_ma50 - 1.0) * 100.0
+                ext50_arr[-1] = latest_ext50
+                ext50_valid[-1] = True
             else:
-                s50 -= old_y50
+                ext50_valid[-1] = False
+        else:
+            latest_window_invalid = True
+    else:
+        ext50_arr = empty_f64
+        ext50_valid = empty_bool
+
+    # --- MA200 / ext200 / sigma_200d (population ddof=0) ---
+    w200 = STRETCH_MA200_WINDOW
+    if n >= w200:
+        ok200 = (bad_cs[w200:] - bad_cs[:-w200]) == 0
+        mean_y200 = (y_cs[w200:] - y_cs[:-w200]) / float(w200)
+        ma200 = anchor + mean_y200
+        ext200_valid = ok200 & (ma200 > 0.0)
+        safe_ma200 = np.where(ext200_valid, ma200, 1.0)
+        ext200_arr = np.where(ext200_valid, (c[w200 - 1 :] / safe_ma200 - 1.0) * 100.0, 0.0)
+
+        var_y200 = np.maximum(
+            0.0, (y2_cs[w200:] - y2_cs[:-w200]) / float(w200) - mean_y200 * mean_y200
+        )
+        # Recompute exact two-pass population variance whenever cancellation could affect digits.
+        cancel_mask = ok200 & (var_y200 <= 1e-6 * (mean_y200 * mean_y200 + 1e-30))
+        if bool(np.any(cancel_mask)):
+            for k in np.flatnonzero(cancel_mask):
+                seg = c[int(k) : int(k) + w200]
+                m_ex = float(np.mean(seg))
+                ma200[int(k)] = m_ex
+                diff = seg - m_ex
+                var_y200[int(k)] = max(0.0, float(np.dot(diff, diff)) / float(w200))
         else:
             pass
 
-        if i >= STRETCH_MA50_WINDOW - 1:
-            if bad50 == 0 and c is not None:
-                if is_last or i % STRETCH_RECOMPUTE_STRIDE == 0:
-                    s50 = sum(shifted[k] for k in range(i - STRETCH_MA50_WINDOW + 1, i + 1))  # type: ignore[misc]
-                else:
-                    pass
-                ma50 = anchor + s50 / STRETCH_MA50_WINDOW
-                if ma50 > 0.0:
-                    e50 = (c / ma50 - 1.0) * 100.0
-                    ext50_hist.append((d_obj, e50))
-                    if is_last:
-                        latest_ext50 = e50
-                    else:
-                        pass
-                else:
-                    pass
-            elif is_last:
-                latest_window_invalid = True
+        sd200 = np.sqrt(var_y200)
+        sigma200_valid = ok200 & (sd200 > 0.0)
+        safe_sd200 = np.where(sigma200_valid, sd200, 1.0)
+        sigma200_arr = np.where(sigma200_valid, (c[w200 - 1 :] - ma200) / safe_sd200, 0.0)
+
+        if bool(ok200[-1]):
+            seg_last = c[-w200:]
+            exact_ma200 = float(np.mean(seg_last))
+            diff_last = seg_last - exact_ma200
+            exact_sd200 = math.sqrt(max(0.0, float(np.dot(diff_last, diff_last)) / float(w200)))
+            if exact_ma200 > 0.0:
+                latest_ext200 = (float(c[-1]) / exact_ma200 - 1.0) * 100.0
+                ext200_arr[-1] = latest_ext200
+                ext200_valid[-1] = True
             else:
-                pass
+                ext200_valid[-1] = False
+            if exact_sd200 > 0.0:
+                latest_sigma200 = (float(c[-1]) - exact_ma200) / exact_sd200
+                sigma200_arr[-1] = latest_sigma200
+                sigma200_valid[-1] = True
+            else:
+                sigma200_valid[-1] = False
+        else:
+            latest_window_invalid = True
+    else:
+        ext200_arr = empty_f64
+        ext200_valid = empty_bool
+        sigma200_arr = empty_f64
+        sigma200_valid = empty_bool
+
+    # --- RV20 & RV60 (daily log return sample stdev ddof=1) ---
+    w20 = STRETCH_RV20_WINDOW
+    w60 = STRETCH_RV60_WINDOW
+    if n > 1:
+        r_valid = valid[1:] & valid[:-1]
+        r = np.zeros(n - 1, dtype=np.float64)
+        if bool(np.any(r_valid)):
+            r[r_valid] = np.log(c[1:][r_valid] / c[:-1][r_valid])
         else:
             pass
+        r_bad_cs = np.empty(n, dtype=np.int64)
+        r_bad_cs[0] = 0
+        np.cumsum((~r_valid).astype(np.int64), out=r_bad_cs[1:])
+        r_cs = np.empty(n, dtype=np.float64)
+        r_cs[0] = 0.0
+        np.cumsum(r, out=r_cs[1:])
+        r2_cs = np.empty(n, dtype=np.float64)
+        r2_cs[0] = 0.0
+        np.cumsum(r * r, out=r2_cs[1:])
 
-        # --- MA200 & STD200 (population ddof=0) sliding update ---
-        if y is None:
-            bad200 += 1
-        else:
-            s200 += y
-            sq200 += y * y
-        if i >= STRETCH_MA200_WINDOW:
-            old_y200 = shifted[i - STRETCH_MA200_WINDOW]
-            if old_y200 is None:
-                bad200 -= 1
-            else:
-                s200 -= old_y200
-                sq200 -= old_y200 * old_y200
-        else:
-            pass
-
-        if i >= STRETCH_MA200_WINDOW - 1:
-            if bad200 == 0 and c is not None:
-                if is_last or i % STRETCH_RECOMPUTE_STRIDE == 0:
-                    seg_y200 = [shifted[k] for k in range(i - STRETCH_MA200_WINDOW + 1, i + 1)]
-                    ma200, sd200, s200, sq200 = _exact_shifted_mean_and_pstdev(
-                        seg_y200,  # type: ignore[arg-type]
-                        anchor,
-                    )
-                else:
-                    mean_y = s200 / STRETCH_MA200_WINDOW
-                    ma200 = anchor + mean_y
-                    var_y = max(0.0, sq200 / STRETCH_MA200_WINDOW - mean_y * mean_y)
-                    sd200 = math.sqrt(var_y)
-                if ma200 > 0.0:
-                    e200 = (c / ma200 - 1.0) * 100.0
-                    ext200_hist.append((d_obj, e200))
-                    if is_last:
-                        latest_ext200 = e200
-                    else:
-                        pass
-                else:
-                    pass
-                if sd200 > 0.0:
-                    sig = (c - ma200) / sd200
-                    sigma200_hist.append((d_obj, sig))
-                    if is_last:
-                        latest_sigma200 = sig
-                    else:
-                        pass
-                else:
-                    pass
-            elif is_last:
-                latest_window_invalid = True
-            else:
-                pass
-        else:
-            pass
-
-        # --- RV20 (20 daily log returns -> needs i >= 20, i.e. 21 closes) ---
-        r_i = log_rets[i]
-        if i >= 1:
-            if r_i is None:
-                bad_r20 += 1
-                bad_r60 += 1
-            else:
-                sr20 += r_i
-                sr20_sq += r_i * r_i
-                sr60 += r_i
-                sr60_sq += r_i * r_i
-        else:
-            pass
-
-        if i > STRETCH_RV20_WINDOW:
-            old_r20 = log_rets[i - STRETCH_RV20_WINDOW]
-            if old_r20 is None:
-                bad_r20 -= 1
-            else:
-                sr20 -= old_r20
-                sr20_sq -= old_r20 * old_r20
-        else:
-            pass
-
-        if i >= STRETCH_RV20_WINDOW:
-            if bad_r20 == 0:
-                if is_last or i % STRETCH_RECOMPUTE_STRIDE == 0:
-                    seg_r20 = [log_rets[k] for k in range(i - STRETCH_RV20_WINDOW + 1, i + 1)]
-                    sd20, sr20, sr20_sq = _exact_sample_stdev(seg_r20)  # type: ignore[arg-type]
-                else:
-                    var20 = max(
-                        0.0,
-                        (sr20_sq - sr20 * sr20 / STRETCH_RV20_WINDOW) / (STRETCH_RV20_WINDOW - 1),
-                    )
-                    sd20 = math.sqrt(var20)
-                rv20_val = sd20 * ANNUALIZATION_FACTOR * 100.0
-                rv20_hist.append((d_obj, rv20_val))
-                if is_last:
-                    latest_rv20 = rv20_val
-                else:
-                    pass
-            elif is_last:
-                latest_window_invalid = True
+        if n - 1 >= w20:
+            ok_r20 = (r_bad_cs[w20:] - r_bad_cs[:-w20]) == 0
+            sr20 = r_cs[w20:] - r_cs[:-w20]
+            sr20_sq = r2_cs[w20:] - r2_cs[:-w20]
+            var20 = np.maximum(0.0, (sr20_sq - sr20 * sr20 / float(w20)) / float(w20 - 1))
+            r_cancel = ok_r20 & (var20 <= 1e-10 * (sr20 * sr20 / float(w20) + 1e-30))
+            if bool(np.any(r_cancel)):
+                for k in np.flatnonzero(r_cancel):
+                    seg = r[int(k) : int(k) + w20]
+                    m_r = float(np.mean(seg))
+                    diff = seg - m_r
+                    var20[int(k)] = max(0.0, float(np.dot(diff, diff)) / float(w20 - 1))
             else:
                 pass
-        else:
-            pass
-
-        # --- RV60 (60 daily log returns -> needs i >= 60, i.e. 61 closes) ---
-        if i > STRETCH_RV60_WINDOW:
-            old_r60 = log_rets[i - STRETCH_RV60_WINDOW]
-            if old_r60 is None:
-                bad_r60 -= 1
+            rv20_valid = ok_r20
+            rv20_arr = np.where(rv20_valid, np.sqrt(var20) * ANNUALIZATION_FACTOR * 100.0, 0.0)
+            if bool(ok_r20[-1]):
+                seg_r20 = r[-w20:]
+                m_r20 = float(np.mean(seg_r20))
+                diff_r20 = seg_r20 - m_r20
+                sd20 = math.sqrt(max(0.0, float(np.dot(diff_r20, diff_r20)) / float(w20 - 1)))
+                latest_rv20 = sd20 * ANNUALIZATION_FACTOR * 100.0
+                rv20_arr[-1] = latest_rv20
             else:
-                sr60 -= old_r60
-                sr60_sq -= old_r60 * old_r60
+                latest_window_invalid = True
         else:
-            pass
+            rv20_arr = empty_f64
+            rv20_valid = empty_bool
 
-        if is_last and i >= STRETCH_RV60_WINDOW:
-            if bad_r60 == 0:
-                seg_r60 = [log_rets[k] for k in range(i - STRETCH_RV60_WINDOW + 1, i + 1)]
-                sd60, _, _ = _exact_sample_stdev(seg_r60)  # type: ignore[arg-type]
+        if n - 1 >= w60:
+            if int(r_bad_cs[-1] - r_bad_cs[-1 - w60]) == 0:
+                seg_r60 = r[-w60:]
+                m_r60 = float(np.mean(seg_r60))
+                diff_r60 = seg_r60 - m_r60
+                sd60 = math.sqrt(max(0.0, float(np.dot(diff_r60, diff_r60)) / float(w60 - 1)))
                 latest_rv60 = sd60 * ANNUALIZATION_FACTOR * 100.0
             else:
                 latest_window_invalid = True
         else:
             pass
+    else:
+        rv20_arr = empty_f64
+        rv20_valid = empty_bool
 
     if latest_rv20 is not None and latest_rv60 is not None and latest_rv60 > 0.0:
         rv_ratio: float | None = latest_rv20 / latest_rv60
     else:
         rv_ratio = None
 
-    # Date-aligned 63-trading-day excess return vs SPY (identical formula to rolling_excess).
-    if vals[-1] is None:
-        rel63_as_of: str | None = None
-        rel63_pct: float | None = None
+    if not bool(valid[-1]):
         latest_window_invalid = True
     else:
-        valid_asset: Series = [(d_s, v) for _, d_s, v in rows if v is not None]
-        valid_spy: Series = [(d_s, v) for _, d_s, v in spy_rows if v is not None]
-        excess_series = rolling_excess(valid_asset, valid_spy, STRETCH_REL63_WINDOW)
-        if excess_series:
-            rel63_as_of = excess_series[-1][0]
-            rel63_pct = excess_series[-1][1]
-        else:
-            rel63_as_of = None
-            rel63_pct = None
+        pass
 
-    ext50_rank, ext50_obs = _mid_rank_percentile(
-        ext50_hist,
-        latest_day,
-        latest_ext50,
+    ext50_rank, ext50_obs = _mid_rank_percentile_np(
+        ext50_arr,
+        ext50_valid,
+        window_offset=w50 - 1,
+        rank_start_idx=rank_start_idx,
+        latest_day_str=resolved_as_of,
+        latest_value=latest_ext50,
         rank_enabled=rank_enabled,
-        rank_start=rank_start_obj,
+        rank_basis_start=rank_basis_start,
         min_obs=min_pct_obs,
     )
-    ext200_rank, ext200_obs = _mid_rank_percentile(
-        ext200_hist,
-        latest_day,
-        latest_ext200,
+    ext200_rank, ext200_obs = _mid_rank_percentile_np(
+        ext200_arr,
+        ext200_valid,
+        window_offset=w200 - 1,
+        rank_start_idx=rank_start_idx,
+        latest_day_str=resolved_as_of,
+        latest_value=latest_ext200,
         rank_enabled=rank_enabled,
-        rank_start=rank_start_obj,
+        rank_basis_start=rank_basis_start,
         min_obs=min_pct_obs,
     )
-    sigma200_rank, sigma200_obs = _mid_rank_percentile(
-        sigma200_hist,
-        latest_day,
-        latest_sigma200,
+    sigma200_rank, sigma200_obs = _mid_rank_percentile_np(
+        sigma200_arr,
+        sigma200_valid,
+        window_offset=w200 - 1,
+        rank_start_idx=rank_start_idx,
+        latest_day_str=resolved_as_of,
+        latest_value=latest_sigma200,
         rank_enabled=rank_enabled,
-        rank_start=rank_start_obj,
+        rank_basis_start=rank_basis_start,
         min_obs=min_pct_obs,
     )
-    rv20_rank, rv20_obs = _mid_rank_percentile(
-        rv20_hist,
-        latest_day,
-        latest_rv20,
+    rv20_rank, rv20_obs = _mid_rank_percentile_np(
+        rv20_arr,
+        rv20_valid,
+        window_offset=w20,
+        rank_start_idx=rank_start_idx,
+        latest_day_str=resolved_as_of,
+        latest_value=latest_rv20,
         rank_enabled=rank_enabled,
-        rank_start=rank_start_obj,
+        rank_basis_start=rank_basis_start,
         min_obs=min_pct_obs,
     )
 
@@ -569,7 +677,7 @@ def stretch_scorecard(
     )
     if all_ranks_present:
         rank_null_reason: NullReason | None = None
-    elif vals[-1] is None or latest_window_invalid:
+    elif not bool(valid[-1]) or latest_window_invalid:
         rank_null_reason = "invalid_price"
     elif is_custom_basket and not rank_enabled:
         rank_null_reason = "incomplete_basket_membership"

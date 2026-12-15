@@ -248,24 +248,30 @@ class _StrategyReadContext:
         chain_ok: bool,
     ) -> None:
         unique = list(dict.fromkeys(spec_hashes))
-        latest_map: dict[str, sqlite3.Row | None] = {h: None for h in unique}
+        latest_current: dict[str, sqlite3.Row | None] = {h: None for h in unique}
+        latest_any: dict[str, sqlite3.Row | None] = {h: None for h in unique}
         prom_map: dict[str, sqlite3.Row | None] = {h: None for h in unique}
         if unique:
             all_rows = conn.execute(
                 "SELECT * FROM strategy_trials "
-                "WHERE protocol_version = ? "
-                "AND spec_hash IN (SELECT DISTINCT value FROM json_each(?)) "
+                "WHERE spec_hash IN (SELECT DISTINCT value FROM json_each(?)) "
                 "ORDER BY id DESC",
-                (sp.STRATEGY_PROTOCOL_VERSION, json.dumps(unique)),
+                (json.dumps(unique),),
             ).fetchall()
             for tr_row in all_rows:
                 sh = str(tr_row["spec_hash"])
-                if latest_map.get(sh) is None:
-                    latest_map[sh] = tr_row
+                is_current_proto = str(tr_row["protocol_version"]) == sp.STRATEGY_PROTOCOL_VERSION
+                if latest_any.get(sh) is None:
+                    latest_any[sh] = tr_row
+                else:
+                    pass
+                if is_current_proto and latest_current.get(sh) is None:
+                    latest_current[sh] = tr_row
                 else:
                     pass
                 if (
                     chain_ok
+                    and is_current_proto
                     and prom_map.get(sh) is None
                     and str(tr_row["oos_start"]) == verify_core.FINAL_OOS_START
                     and str(tr_row["verdict"]) == "promotable"
@@ -282,7 +288,10 @@ class _StrategyReadContext:
                     pass
         else:
             pass
-        self.latest_trials_by_hash = latest_map
+        self.latest_trials_by_hash = {
+            h: (latest_current[h] if latest_current[h] is not None else latest_any[h])
+            for h in unique
+        }
         self.promotable_trials_by_hash = prom_map
 
 

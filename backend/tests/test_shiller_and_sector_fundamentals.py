@@ -1454,7 +1454,8 @@ def test_events_sector_fundamental_cache_survives_generation_bump_and_invalidate
         # Mutating an underlying SEC fact in-place MUST invalidate immediately via fingerprint.
         conn.execute(
             "UPDATE financial_facts SET value = 40.0 "
-            "WHERE symbol = 'SYN_SEMI' AND concept = 'NetIncomeLoss'"
+            "WHERE symbol = 'SYN_SEMI' AND concept_id = ("
+            "SELECT concept_id FROM financial_concepts WHERE concept = 'NetIncomeLoss')"
         )
         conn.commit()
         inp3 = events_screen.load_event_inputs(conn, needed_readings=keys, target_symbol="SMH")

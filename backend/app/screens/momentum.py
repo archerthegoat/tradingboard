@@ -376,10 +376,16 @@ def _sector_strengths(
         screen_now = min(now, close)
     else:
         screen_now = now
-    screen = sectors.read_screen(conn, screen_now, as_of)
-    rows = {row.symbol: row for g in screen.groups if g.key in ("xl", "themes") for row in g.rows}
+    rows = sectors.read_xl_theme_strengths(conn, screen_now, as_of)
     return {
-        symbol: SectorStrength(symbol, row.label, row.quadrant, row.trend, row.rel_1m, row.rel_3m)
+        symbol: SectorStrength(
+            symbol,
+            str(row["label"]),
+            row["quadrant"],  # type: ignore[arg-type]
+            str(row["trend"]),
+            row["rel_1m"],  # type: ignore[arg-type]
+            row["rel_3m"],  # type: ignore[arg-type]
+        )
         for symbol, row in rows.items()
     }
 
@@ -456,11 +462,11 @@ def _load_fundamental_inputs(
     include_estimates: bool,
 ) -> dict[str, screener.SymbolFundamentalInputs]:
     # Universe-level PIT screening reads only income/cashflow/share concepts; full valuation briefs
-    # (for the ~20 chosen candidates) load all curated concepts including balance-sheet items.
+    # (for ~20 chosen candidates) push down curated concepts rather than scanning unindexed rows.
     facts_by_sym = store.list_financial_facts_for_symbols(
         conn,
         symbols,
-        concepts=None if include_estimates else ef.SCREENER_PIT_CONCEPTS,
+        concepts=ef.CURATED_CONCEPTS if include_estimates else ef.SCREENER_PIT_CONCEPTS,
     )
     subs_by_sym = store.list_edgar_submissions(conn, symbols)
     legacy_by_sym = store.list_fundamentals_for_symbols(conn, symbols)
@@ -502,35 +508,25 @@ def _fx_map(conn: sqlite3.Connection) -> dict[str, list]:
     return {pair: store.get_bars(conn, pair) for pair in pairs}
 
 
-def read_momentum(
+def _momentum_cache_key(params: ScanParams, norm_sector: str, as_of: str | None) -> str:
+    base = (
+        f"momentum:{screener.SCREENER_VERSION}:{norm_sector}:"
+        f"{json.dumps(asdict(params), sort_keys=True)}"
+    )
+    if as_of is None:
+        return base
+    else:
+        return f"{base}:as_of={as_of}"
+
+
+def _read_momentum(
     conn: sqlite3.Connection,
     now: datetime,
     params: ScanParams = DEFAULT_PARAMS,
     sector: str | None = None,
     as_of: str | None = None,
 ) -> MomentumScreen:
-    """Scan on stored completed bars <= as_of (latest when None). Writes nothing.
-
-    Raises ValueError for an unknown sector, a malformed as_of or invalid thresholds."""
-    momentum.validate_params(params)
-    if as_of is not None:
-        if len(as_of) != 10:
-            raise ValueError(f"无效截断日期 {as_of!r}：应为 YYYY-MM-DD")
-        else:
-            pass
-        try:
-            date.fromisoformat(as_of)
-        except ValueError as exc:
-            raise ValueError(f"无效截断日期 {as_of!r}：应为 YYYY-MM-DD") from exc
-    else:
-        pass
-    tag = sector.strip().upper() if sector is not None else None
-    if tag is not None and tag not in TAG_SYMBOLS:
-        raise ValueError(
-            f"未知板块代码 {sector!r}：只支持标准 11 板块与 {len(MOMENTUM_THEMES)} 个核心主题代码"
-        )
-    else:
-        pass
+    """Uncached momentum scan on stored completed bars <= as_of (latest when None)."""
     universe = list(momentum.build_universe(_spx_members(), BASKET_MEMBERS))
     lookback_pad = max(params.streak_window, params.delta_lookback_sessions + 1)
     bars_limit = max(
@@ -540,7 +536,18 @@ def read_momentum(
     bars = store.recent_bars(conn, [*universe, BENCHMARK], bars_limit, as_of)
     alignment = momentum.resolve_aligned_as_of(universe, bars, bars[BENCHMARK], as_of=as_of)
     sector_as_of = alignment.as_of if alignment.as_of is not None else as_of
-    strengths = _sector_strengths(conn, now, sector_as_of)
+    use_live_sectors = False
+    if as_of is None and not alignment.fell_back:
+        if sector_as_of is None:
+            use_live_sectors = True
+        else:
+            close_dt = datetime.combine(_iso_day(sector_as_of, "as_of"), DAILY_BAR_FINAL, NEW_YORK)
+            use_live_sectors = sectors._sectors_session_bucket(
+                now
+            ) == sectors._sectors_session_bucket(min(now, close_dt))
+    else:
+        pass
+    strengths = _sector_strengths(conn, now, None if use_live_sectors else sector_as_of)
     xl_rows = [strengths[s] for s in XL if s in strengths]
     theme_rows = [strengths[s] for s in MOMENTUM_THEMES if s in strengths]
     strong_xl = momentum.classify_strong_group(
@@ -619,6 +626,7 @@ def read_momentum(
         replace(params, with_valuation_brief=False) if params.with_valuation_brief else params
     )
 
+    tag = sector.strip().upper() if sector is not None else None
     result = screener.screen(
         symbols=universe,
         bars_by_symbol=bars,
@@ -699,6 +707,55 @@ def read_momentum(
         candidates=[
             _candidate(c, result.valuation_briefs.get(c.symbol)) for c in result.candidates
         ],
+    )
+
+
+def _validate_momentum_inputs(
+    params: ScanParams,
+    sector: str | None,
+    as_of: str | None,
+) -> str | None:
+    momentum.validate_params(params)
+    if as_of is not None:
+        if len(as_of) != 10:
+            raise ValueError(f"无效截断日期 {as_of!r}：应为 YYYY-MM-DD")
+        else:
+            pass
+        try:
+            date.fromisoformat(as_of)
+        except ValueError as exc:
+            raise ValueError(f"无效截断日期 {as_of!r}：应为 YYYY-MM-DD") from exc
+    else:
+        pass
+    tag = sector.strip().upper() if sector is not None else None
+    if tag is not None and tag not in TAG_SYMBOLS:
+        raise ValueError(
+            f"未知板块代码 {sector!r}：只支持标准 11 板块与 {len(MOMENTUM_THEMES)} 个核心主题代码"
+        )
+    else:
+        pass
+    return tag
+
+
+def read_momentum(
+    conn: sqlite3.Connection,
+    now: datetime,
+    params: ScanParams = DEFAULT_PARAMS,
+    sector: str | None = None,
+    as_of: str | None = None,
+) -> MomentumScreen:
+    """Scan on stored completed bars <= as_of (latest when None). Writes nothing.
+
+    Cached via Memo v2 sharing the exact cache key with `GET /api/screens/momentum`.
+    Raises ValueError for an unknown sector, a malformed as_of or invalid thresholds.
+    """
+    tag = _validate_momentum_inputs(params, sector, as_of)
+    cache_key = _momentum_cache_key(params, tag or "", as_of)
+    return memo.remember(
+        conn,
+        cache_key,
+        lambda: _read_momentum(conn, now, params, tag, as_of),
+        session_day=memo.ny_session_day(now),
     )
 
 
@@ -805,17 +862,17 @@ def momentum_screen(
         delta_lookback_sessions=delta_lookback_sessions,
         with_valuation_brief=with_valuation_brief,
     )
-    norm_sector = sector.strip().upper() if sector else ""
-    cache_key = (
-        f"momentum:{screener.SCREENER_VERSION}:{norm_sector}:"
-        f"{json.dumps(asdict(params), sort_keys=True)}"
-    )
+    try:
+        tag = _validate_momentum_inputs(params, sector, None)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    cache_key = _momentum_cache_key(params, tag or "", None)
     try:
         return memo.cached_response(
             request,
             conn,
             cache_key,
-            lambda: read_momentum(conn, now, params, sector),
+            lambda: _read_momentum(conn, now, params, tag, None),
             session_day=memo.ny_session_day(now),
         )
     except ValueError as exc:

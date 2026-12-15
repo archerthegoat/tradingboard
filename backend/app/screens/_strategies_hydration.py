@@ -182,7 +182,9 @@ def _strategy_row_to_model(
     if ctx is not None and ctx.latest_trials_by_hash is not None:
         latest_trial_row = ctx.latest_trials_by_hash.get(spec_hash)
     else:
-        latest_trial_row = store.get_latest_strategy_trial_for_hash(conn, spec_hash)
+        latest_trial_row = store.get_latest_strategy_trial_for_hash(
+            conn, spec_hash, fallback_any_protocol=True
+        )
     latest_trial_model = (
         _try_strategy_trial_row_to_model(latest_trial_row, omit_report=summary)
         if latest_trial_row is not None

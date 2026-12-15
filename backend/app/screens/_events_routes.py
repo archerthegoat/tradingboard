@@ -139,47 +139,66 @@ def create_event_endpoint(body: EventCreateRequest, conn: Conn, now: Now) -> Eve
     )
 
 
-@router.get("/api/events/trials", operation_id="listEventTrials")
+@router.get(
+    "/api/events/trials",
+    operation_id="listEventTrials",
+    response_model=EventTrialsListResponse,
+)
 def list_event_trials_endpoint(
     conn: ReadConn,
     spec_hash: str | None = Query(default=None),
     hypothesis_family: str | None = Query(default=None),
     events_version: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
-) -> EventTrialsListResponse:
-    chain_valid, chain_errors = store.verify_event_trial_chain(conn)
-    fdr_table, families = _safe_current_fdr(conn, chain_ok=chain_valid)
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    clean_sh = spec_hash.strip() if spec_hash and spec_hash.strip() else None
+    clean_fam = (
+        hypothesis_family.strip() if hypothesis_family and hypothesis_family.strip() else None
+    )
     ver_filter = (
         events_version.strip()
         if events_version is not None and events_version.strip()
         else ev.EVENTS_VERSION
     )
-    rows = store.list_event_trials(
-        conn,
-        spec_hash=spec_hash.strip() if spec_hash and spec_hash.strip() else None,
-        hypothesis_family=(
-            hypothesis_family.strip() if hypothesis_family and hypothesis_family.strip() else None
-        ),
-        events_version=ver_filter,
-        limit=limit,
+    wm = _events_db_watermark(conn)
+    cache_key = (
+        f"events:trials:sh={clean_sh or ''}:fam={clean_fam or ''}:ev={ver_filter}:"
+        f"lim={limit}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
     )
-    parsed_trials: list[EventTrialModel] = []
-    for r in rows:
-        model = _try_trial_row_to_model(r)
-        if model is not None:
-            parsed_trials.append(model)
-        else:
-            pass
-    return EventTrialsListResponse(
-        events_version=ev.EVENTS_VERSION,
-        oos_start=ev.FINAL_OOS_START,
-        chain_valid=chain_valid,
-        chain_errors=chain_errors,
-        fdr_m_families=fdr_table.m_families,
-        fdr_passing_families=fdr_table.passing_families,
-        families=families,
-        trials=parsed_trials,
-    )
+
+    def _build() -> EventTrialsListResponse:
+        chain_valid, chain_errors = store.verify_event_trial_chain(conn)
+        fdr_table, families = _safe_current_fdr(conn, chain_ok=chain_valid)
+        rows = store.list_event_trials(
+            conn,
+            spec_hash=clean_sh,
+            hypothesis_family=clean_fam,
+            events_version=ver_filter,
+            limit=limit,
+        )
+        parsed_trials: list[EventTrialModel] = []
+        for r in rows:
+            model = _try_trial_row_to_model(r)
+            if model is not None:
+                parsed_trials.append(model)
+            else:
+                pass
+        return EventTrialsListResponse(
+            events_version=ev.EVENTS_VERSION,
+            oos_start=ev.FINAL_OOS_START,
+            chain_valid=chain_valid,
+            chain_errors=chain_errors,
+            fdr_m_families=fdr_table.m_families,
+            fdr_passing_families=fdr_table.passing_families,
+            families=families,
+            trials=parsed_trials,
+        )
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
+    else:
+        return memo.remember(conn, cache_key, _build)
 
 
 @router.post(
