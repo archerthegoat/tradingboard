@@ -17,12 +17,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from app.domain import calendar as cal
 from app.domain import events as ev
 from app.domain import total_return as tr
 from app.domain import verify_core
 
 STRATEGY_VERSION = "strategy-v1.0"
 STRATEGY_VERSION_V2 = "strategy-v2.0"
+STRATEGY_VERSION_V3 = "strategy-v3.0"
 STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.2"
 LEGACY_STRATEGY_PROTOCOL_VERSIONS = frozenset({"strategy-proto-v1.0", "strategy-proto-v1.1"})
 SUPPORTED_STRATEGY_PROTOCOL_VERSIONS = frozenset(
@@ -30,7 +32,10 @@ SUPPORTED_STRATEGY_PROTOCOL_VERSIONS = frozenset(
 )
 STRATEGY_SCHEMA_VERSION = "strategy/1"
 STRATEGY_SCHEMA_VERSION_V2 = "strategy/2"
-VALID_STRATEGY_SCHEMA_VERSIONS = frozenset({STRATEGY_SCHEMA_VERSION, STRATEGY_SCHEMA_VERSION_V2})
+STRATEGY_SCHEMA_VERSION_V3 = "strategy/3"
+VALID_STRATEGY_SCHEMA_VERSIONS = frozenset(
+    {STRATEGY_SCHEMA_VERSION, STRATEGY_SCHEMA_VERSION_V2, STRATEGY_SCHEMA_VERSION_V3}
+)
 DEFAULT_MAX_TOLERABLE_DD_FRAC = 0.25
 MIN_TOLERABLE_DD_FRAC = 0.05
 MAX_TOLERABLE_DD_FRAC = 0.80
@@ -50,6 +55,52 @@ MAX_PERSIST_DAYS = 21
 MAX_HOLD_OR_COOLDOWN_DAYS = 63
 MAX_EVENT_HOLD_DAYS = 252
 MIN_PCT_LOOKBACK = 20
+MIN_EXIT_RANK_BUFFER = 1
+MAX_EXIT_RANK_BUFFER = 20
+MIN_SERIES_THRESHOLD = -10000.0
+MAX_SERIES_THRESHOLD = 10000.0
+MAX_SERIES_THRESHOLD_DECIMALS = 6
+
+MACRO_SERIES_DEFAULT_AVAIL_RULES: Mapping[str, cal.AvailRule] = {
+    "VIX": "t0",
+    "VIX_RATIO": "t1",
+    "VIX3M": "t1",
+    "VIX9D": "t1",
+    "VIX6M": "t1",
+    "VXN": "t1",
+    "SKEW": "t1",
+    "MOVE": "t0",
+    "HY_OAS": "t1",
+    "BAA10Y": "t1",
+    "AAA10Y": "t1",
+    "BAA_AAA": "t1",
+    "HYG_IEF": "t0",
+    "SPX_CAPE": "monthly_next_15th",
+    "SPX_ERP": "t1",
+    "REAL10Y": "t1",
+    "US3M": "t1",
+    "US2Y": "t1",
+    "US10Y": "t1",
+    "US30Y": "t1",
+    "CURVE": "t1",
+    "CURVE_2Y": "t1",
+    "DXY": "t0",
+    "USDJPY": "t0",
+    "GOLD": "t0",
+    "SILVER": "t0",
+    "COPPER": "t0",
+    "WTI": "t1",
+    "COPPER_GOLD": "t0",
+    "RSP_EXCESS": "t0",
+    "SMH_EXCESS": "t0",
+    "XLK_EXCESS": "t0",
+    "XLI_EXCESS": "t0",
+    "DJI_EXCESS": "t0",
+}
+MACRO_SERIES_DEFAULT_CADENCES: Mapping[str, Literal["daily", "weekly", "monthly"]] = {
+    key: ("monthly" if key == "SPX_CAPE" else "daily") for key in MACRO_SERIES_DEFAULT_AVAIL_RULES
+}
+ELIGIBLE_MACRO_SERIES_KEYS: frozenset[str] = frozenset(MACRO_SERIES_DEFAULT_AVAIL_RULES.keys())
 
 EXPOSURE_GRID_STEPS = 20  # 0.05 increments in [0.0, 1.0]
 RISK_BUDGET_STEPS = 4  # 0.25 increments in [0.25, 10.0]
@@ -85,6 +136,8 @@ PrimitiveKind = Literal[
     "drawdown_from_high",
     "rel_strength",
     "event_ref",
+    "series_level",
+    "series_percentile",
 ]
 CompareOp = Literal["gt", "ge", "lt", "le"]
 CombineOp = Literal["and", "or", "not", "k_of_n"]
@@ -124,6 +177,8 @@ VALID_PRIMITIVES = frozenset(
         "drawdown_from_high",
         "rel_strength",
         "event_ref",
+        "series_level",
+        "series_percentile",
     }
 )
 VALID_COMPARE_OPS = frozenset({"gt", "ge", "lt", "le"})
@@ -177,6 +232,8 @@ class PrimitiveNode:
     events_version: str | None = None
     hold_days: int | None = None
     exit_event_ref: EventExitRef | None = None
+    series_key: str | None = None
+    threshold: float | None = None
 
 
 @dataclass(frozen=True)
@@ -210,12 +267,13 @@ class RegimeSpec:
 
 @dataclass(frozen=True)
 class SelectionSpec:
-    """Optional per-leg eligibility filter and `rel_strength` top-k selection."""
+    """Optional per-leg eligibility filter, `rel_strength` top-k ranking, and v3 rank buffer."""
 
     filter_signal: SignalNode | None = None
     rank_by_rel_strength_benchmark: str | None = None
     rank_window: int | None = None
     top_k: int | None = None
+    exit_rank_buffer: int | None = None
 
 
 @dataclass(frozen=True)
@@ -253,7 +311,7 @@ class StopsSpec:
 
 @dataclass(frozen=True)
 class ExecutionSpec:
-    """Execution timing, cash yield mode, linear friction, and v2 rebalance controls."""
+    """Execution timing, cash yield, linear friction, v2 rebalance controls, and v3 defense slot."""
 
     fill_convention: tr.FillConvention = "next_open"
     cash_yield: tr.CashYieldMode = "US3M"
@@ -262,6 +320,7 @@ class ExecutionSpec:
     slippage_bps: float = 3.0
     rebalance_cadence: RebalanceCadence = "daily"
     rebalance_band: float = 0.0
+    defensive_asset: str | None = None
 
 
 @dataclass(frozen=True)
@@ -273,7 +332,7 @@ class RiskLimitsSpec:
 
 @dataclass(frozen=True)
 class StrategySpec:
-    """Validated closed declarative `strategy/1` or `strategy/2` specification."""
+    """Validated closed declarative `strategy/1`, `strategy/2`, or `strategy/3` specification."""
 
     schema_version: str
     name: str
@@ -354,8 +413,10 @@ def resolve_max_tolerable_dd_frac(spec: StrategySpec) -> float:
 
 
 def engine_version_for_spec(spec: StrategySpec) -> str:
-    """Return engine version for `spec.schema_version` (`strategy-v1.0` or `strategy-v2.0`)."""
-    if spec.schema_version == STRATEGY_SCHEMA_VERSION_V2:
+    """Return engine version for `spec.schema_version` (`strategy-v1.0`/`v2.0`/`v3.0`)."""
+    if spec.schema_version == STRATEGY_SCHEMA_VERSION_V3:
+        return STRATEGY_VERSION_V3
+    elif spec.schema_version == STRATEGY_SCHEMA_VERSION_V2:
         return STRATEGY_VERSION_V2
     elif spec.schema_version == STRATEGY_SCHEMA_VERSION:
         return STRATEGY_VERSION
@@ -586,6 +647,7 @@ def _parse_primitive_node(
     *,
     allow_leg: bool,
     single_symbol: str | None,
+    schema_version: str = STRATEGY_SCHEMA_VERSION,
 ) -> PrimitiveNode:
     kind_raw = raw.get("kind")
     if not isinstance(kind_raw, str) or kind_raw not in VALID_PRIMITIVES:
@@ -769,6 +831,85 @@ def _parse_primitive_node(
                 benchmark=bench,
                 window=window,
             )
+    elif kind in {"series_level", "series_percentile"}:
+        if schema_version != STRATEGY_SCHEMA_VERSION_V3:
+            raise StrategySpecError(f"{ctx}.kind: {kind!r} requires schema_version='strategy/3'")
+        else:
+            pass
+        sk_raw = _require_str(raw, "series_key", ctx).upper()
+        inelig = ev.is_series_ineligible(sk_raw)
+        if inelig is not None:
+            raise StrategySpecError(
+                f"{ctx}.series_key: ineligible macro series {sk_raw!r}: {inelig}"
+            )
+        else:
+            pass
+        if sk_raw not in ELIGIBLE_MACRO_SERIES_KEYS:
+            raise StrategySpecError(
+                f"{ctx}.series_key: unsupported macro series {sk_raw!r} "
+                f"(not in eligible causal allowlist)"
+            )
+        else:
+            pass
+        op_raw = raw.get("op")
+        if not isinstance(op_raw, str) or op_raw not in VALID_COMPARE_OPS:
+            raise StrategySpecError(f"{ctx}.op: invalid compare op {op_raw!r}")
+        else:
+            op = op_raw  # type: ignore[assignment]
+        if kind == "series_level":
+            _check_allowed_keys(
+                raw,
+                frozenset({"type", "kind", "series_key", "op", "threshold"}),
+                ctx,
+            )
+            thr_val = _require_float(
+                raw,
+                "threshold",
+                ctx,
+                min_val=MIN_SERIES_THRESHOLD,
+                max_val=MAX_SERIES_THRESHOLD,
+            )
+            if round(thr_val, MAX_SERIES_THRESHOLD_DECIMALS) != thr_val:
+                raise StrategySpecError(
+                    f"{ctx}.threshold: float {thr_val!r} exceeds "
+                    f"{MAX_SERIES_THRESHOLD_DECIMALS} decimal places"
+                )
+            else:
+                pass
+            if thr_val == 0.0:
+                thr_val = 0.0
+            else:
+                pass
+            return PrimitiveNode(
+                kind="series_level",
+                series_key=sk_raw,
+                op=op,
+                threshold=thr_val,
+            )
+        else:
+            _check_allowed_keys(
+                raw,
+                frozenset({"type", "kind", "series_key", "op", "pct_lookback", "pct_threshold"}),
+                ctx,
+            )
+            plb = _require_int(
+                raw, "pct_lookback", ctx, min_val=MIN_PCT_LOOKBACK, max_val=MAX_WINDOW
+            )
+            pthr = _require_grid_float(
+                raw.get("pct_threshold"),
+                f"{ctx}.pct_threshold",
+                steps_per_unit=EXPOSURE_GRID_STEPS,
+                min_val=0.05,
+                max_val=0.95,
+                decimals=2,
+            )
+            return PrimitiveNode(
+                kind="series_percentile",
+                series_key=sk_raw,
+                op=op,
+                pct_lookback=plb,
+                pct_threshold=pthr,
+            )
     else:
         _check_allowed_keys(
             raw,
@@ -822,6 +963,7 @@ def _parse_signal_node(
     single_symbol: str | None,
     depth: int,
     counter: list[int],
+    schema_version: str = STRATEGY_SCHEMA_VERSION,
 ) -> SignalNode:
     if not isinstance(raw, Mapping):
         raise StrategySpecError(f"{ctx}: expected signal node object")
@@ -839,7 +981,13 @@ def _parse_signal_node(
 
     node_type = raw.get("type")
     if node_type == "primitive":
-        return _parse_primitive_node(raw, ctx, allow_leg=allow_leg, single_symbol=single_symbol)
+        return _parse_primitive_node(
+            raw,
+            ctx,
+            allow_leg=allow_leg,
+            single_symbol=single_symbol,
+            schema_version=schema_version,
+        )
     elif node_type == "combine":
         _check_allowed_keys(raw, frozenset({"type", "op", "children", "k"}), ctx)
         op_raw = raw.get("op")
@@ -860,6 +1008,7 @@ def _parse_signal_node(
                 single_symbol=single_symbol,
                 depth=depth + 1,
                 counter=counter,
+                schema_version=schema_version,
             )
             for i, c in enumerate(raw_children)
         )
@@ -1036,6 +1185,7 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
             single_symbol=single_sym,
             depth=1,
             counter=reg_counter,
+            schema_version=schema_version,
         )
         if len(ladder) != 2:
             raise StrategySpecError(
@@ -1066,6 +1216,7 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
                 single_symbol=single_sym,
                 depth=1,
                 counter=reg_counter,
+                schema_version=schema_version,
             )
             for i, v in enumerate(raw_votes)
         )
@@ -1083,11 +1234,31 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
     if raw_sel is None:
         selection = SelectionSpec()
     else:
-        _check_allowed_keys(
-            raw_sel,
-            frozenset({"filter_signal", "rank_by_rel_strength_benchmark", "rank_window", "top_k"}),
-            "spec.selection",
-        )
+        if not isinstance(raw_sel, Mapping):
+            raise StrategySpecError("spec.selection: expected JSON object")
+        else:
+            pass
+        if schema_version != STRATEGY_SCHEMA_VERSION_V3:
+            if "exit_rank_buffer" in raw_sel:
+                raise StrategySpecError(
+                    "spec.selection.exit_rank_buffer: requires schema_version='strategy/3'"
+                )
+            else:
+                pass
+            allowed_sel_keys = frozenset(
+                {"filter_signal", "rank_by_rel_strength_benchmark", "rank_window", "top_k"}
+            )
+        else:
+            allowed_sel_keys = frozenset(
+                {
+                    "filter_signal",
+                    "rank_by_rel_strength_benchmark",
+                    "rank_window",
+                    "top_k",
+                    "exit_rank_buffer",
+                }
+            )
+        _check_allowed_keys(raw_sel, allowed_sel_keys, "spec.selection")
         sel_counter = [0]
         raw_filter = raw_sel.get("filter_signal")
         filter_sig = (
@@ -1098,6 +1269,7 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
                 single_symbol=single_sym,
                 depth=1,
                 counter=sel_counter,
+                schema_version=schema_version,
             )
             if raw_filter is not None
             else None
@@ -1105,11 +1277,18 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
         raw_top_k = raw_sel.get("top_k")
         raw_bench = raw_sel.get("rank_by_rel_strength_benchmark")
         raw_rwin = raw_sel.get("rank_window")
+        raw_buf = raw_sel.get("exit_rank_buffer")
         rank_fields = (raw_top_k is not None, raw_bench is not None, raw_rwin is not None)
         if any(rank_fields) and not all(rank_fields):
             raise StrategySpecError(
                 "spec.selection: top_k, rank_by_rel_strength_benchmark, and rank_window "
                 "must all be provided together"
+            )
+        else:
+            pass
+        if raw_buf is not None and not all(rank_fields):
+            raise StrategySpecError(
+                "spec.selection.exit_rank_buffer: requires top_k ranking to be configured"
             )
         else:
             pass
@@ -1129,11 +1308,23 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
             rank_window = _require_int(
                 raw_sel, "rank_window", "spec.selection", min_val=MIN_WINDOW, max_val=MAX_WINDOW
             )
+            exit_rank_buffer = (
+                _require_int(
+                    raw_sel,
+                    "exit_rank_buffer",
+                    "spec.selection",
+                    min_val=MIN_EXIT_RANK_BUFFER,
+                    max_val=MAX_EXIT_RANK_BUFFER,
+                )
+                if raw_buf is not None
+                else None
+            )
             selection = SelectionSpec(
                 filter_signal=filter_sig,
                 rank_by_rel_strength_benchmark=rank_bench,
                 rank_window=rank_window,
                 top_k=top_k,
+                exit_rank_buffer=exit_rank_buffer,
             )
         else:
             selection = SelectionSpec(filter_signal=filter_sig)
@@ -1448,6 +1639,12 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
                     )
                 else:
                     pass
+            if "defensive_asset" in raw_ex:
+                raise StrategySpecError(
+                    "spec.execution.defensive_asset: requires schema_version='strategy/3'"
+                )
+            else:
+                pass
             allowed_ex_keys = frozenset(
                 {
                     "fill_convention",
@@ -1455,6 +1652,24 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
                     "commission_bps",
                     "spread_bps",
                     "slippage_bps",
+                }
+            )
+        elif schema_version == STRATEGY_SCHEMA_VERSION_V2:
+            if "defensive_asset" in raw_ex:
+                raise StrategySpecError(
+                    "spec.execution.defensive_asset: requires schema_version='strategy/3'"
+                )
+            else:
+                pass
+            allowed_ex_keys = frozenset(
+                {
+                    "fill_convention",
+                    "cash_yield",
+                    "commission_bps",
+                    "spread_bps",
+                    "slippage_bps",
+                    "rebalance_cadence",
+                    "rebalance_band",
                 }
             )
         else:
@@ -1467,6 +1682,7 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
                     "slippage_bps",
                     "rebalance_cadence",
                     "rebalance_band",
+                    "defensive_asset",
                 }
             )
         _check_allowed_keys(raw_ex, allowed_ex_keys, "spec.execution")
@@ -1495,7 +1711,7 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
             if "slippage_bps" in raw_ex and raw_ex["slippage_bps"] is not None
             else 3.0
         )
-        if schema_version == STRATEGY_SCHEMA_VERSION_V2:
+        if schema_version in {STRATEGY_SCHEMA_VERSION_V2, STRATEGY_SCHEMA_VERSION_V3}:
             rc_raw = (
                 raw_ex["rebalance_cadence"]
                 if "rebalance_cadence" in raw_ex and raw_ex["rebalance_cadence"] is not None
@@ -1520,6 +1736,30 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
         else:
             rebalance_cadence = "daily"
             rebalance_band = 0.0
+        if (
+            schema_version == STRATEGY_SCHEMA_VERSION_V3
+            and "defensive_asset" in raw_ex
+            and raw_ex["defensive_asset"] is not None
+        ):
+            def_sym: str | None = _validate_symbol(
+                raw_ex["defensive_asset"], "spec.execution.defensive_asset"
+            )
+            if def_sym in universe.symbols:
+                raise StrategySpecError(
+                    f"spec.execution.defensive_asset: {def_sym!r} must not appear in "
+                    "universe.symbols"
+                )
+            else:
+                pass
+            def_inelig = ev.is_series_ineligible(def_sym)
+            if def_inelig is not None:
+                raise StrategySpecError(
+                    f"spec.execution.defensive_asset: ineligible series {def_sym!r}: {def_inelig}"
+                )
+            else:
+                pass
+        else:
+            def_sym = None
         execution = ExecutionSpec(
             fill_convention=fill_conv,
             cash_yield=cash_yield,
@@ -1528,6 +1768,7 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
             slippage_bps=slip_bps,
             rebalance_cadence=rebalance_cadence,
             rebalance_band=rebalance_band,
+            defensive_asset=def_sym,
         )
 
     if execution.cash_yield == "US3M" and return_basis != "total_return":
@@ -1660,6 +1901,15 @@ def _node_to_canonical_dict(node: SignalNode) -> dict[str, Any]:
             base["symbol"] = node.symbol
             base["benchmark"] = node.benchmark
             base["window"] = int(node.window)  # type: ignore[arg-type]
+        elif node.kind == "series_level":
+            base["series_key"] = node.series_key
+            base["op"] = node.op
+            base["threshold"] = float(node.threshold)  # type: ignore[arg-type]
+        elif node.kind == "series_percentile":
+            base["series_key"] = node.series_key
+            base["op"] = node.op
+            base["pct_lookback"] = int(node.pct_lookback)  # type: ignore[arg-type]
+            base["pct_threshold"] = float(node.pct_threshold)  # type: ignore[arg-type]
         else:
             base["event_key"] = node.event_key
             base["event_version"] = node.event_version
@@ -1719,9 +1969,36 @@ def semantic_spec_dict(spec: StrategySpec) -> dict[str, Any]:
         "spread_bps": float(spec.execution.spread_bps),
         "slippage_bps": float(spec.execution.slippage_bps),
     }
-    if spec.schema_version == STRATEGY_SCHEMA_VERSION_V2:
+    if spec.schema_version in {STRATEGY_SCHEMA_VERSION_V2, STRATEGY_SCHEMA_VERSION_V3}:
         exec_dict["rebalance_cadence"] = spec.execution.rebalance_cadence
         exec_dict["rebalance_band"] = float(spec.execution.rebalance_band)
+        if (
+            spec.schema_version == STRATEGY_SCHEMA_VERSION_V3
+            and spec.execution.defensive_asset is not None
+        ):
+            exec_dict["defensive_asset"] = spec.execution.defensive_asset
+        else:
+            pass
+    else:
+        pass
+
+    sel_dict: dict[str, Any] = {
+        "filter_signal": (
+            _node_to_canonical_dict(spec.selection.filter_signal)
+            if spec.selection.filter_signal is not None
+            else None
+        ),
+        "rank_by_rel_strength_benchmark": spec.selection.rank_by_rel_strength_benchmark,
+        "rank_window": (
+            int(spec.selection.rank_window) if spec.selection.rank_window is not None else None
+        ),
+        "top_k": int(spec.selection.top_k) if spec.selection.top_k is not None else None,
+    }
+    if (
+        spec.schema_version == STRATEGY_SCHEMA_VERSION_V3
+        and spec.selection.exit_rank_buffer is not None
+    ):
+        sel_dict["exit_rank_buffer"] = int(spec.selection.exit_rank_buffer)
     else:
         pass
 
@@ -1740,18 +2017,7 @@ def semantic_spec_dict(spec: StrategySpec) -> dict[str, Any]:
             "votes": vote_dicts,
             "exposure_ladder": [float(x) for x in spec.regime.exposure_ladder],
         },
-        "selection": {
-            "filter_signal": (
-                _node_to_canonical_dict(spec.selection.filter_signal)
-                if spec.selection.filter_signal is not None
-                else None
-            ),
-            "rank_by_rel_strength_benchmark": spec.selection.rank_by_rel_strength_benchmark,
-            "rank_window": (
-                int(spec.selection.rank_window) if spec.selection.rank_window is not None else None
-            ),
-            "top_k": int(spec.selection.top_k) if spec.selection.top_k is not None else None,
-        },
+        "selection": sel_dict,
         "hysteresis": {
             "persist_days": int(spec.hysteresis.persist_days),
             "min_hold_days": int(spec.hysteresis.min_hold_days),
@@ -1826,6 +2092,10 @@ def _primitive_lookback(node: PrimitiveNode) -> int:
         return int(node.window or 0) - 1
     elif node.kind == "rel_strength":
         return int(node.window or 0)
+    elif node.kind == "series_level":
+        return 0
+    elif node.kind == "series_percentile":
+        return max(0, int(node.pct_lookback or 0) - 1)
     else:
         return int(node.hold_days or 0)
 
@@ -1945,6 +2215,23 @@ def referenced_event_keys(spec: StrategySpec) -> tuple[str, ...]:
     return tuple(sorted(keys))
 
 
+def referenced_macro_series(spec: StrategySpec) -> tuple[str, ...]:
+    """Return sorted unique causal macro series keys referenced by `series_*` primitives."""
+    all_prims: list[PrimitiveNode] = []
+    all_prims.extend(_collect_primitives(spec.regime.signal))
+    for vnode in spec.regime.votes:
+        all_prims.extend(_collect_primitives(vnode))
+    all_prims.extend(_collect_primitives(spec.selection.filter_signal))
+
+    keys: set[str] = set()
+    for p in all_prims:
+        if p.kind in {"series_level", "series_percentile"} and p.series_key is not None:
+            keys.add(p.series_key)
+        else:
+            pass
+    return tuple(sorted(keys))
+
+
 def referenced_symbols(spec: StrategySpec) -> tuple[str, ...]:
     """Return sorted unique concrete market symbols required to evaluate `spec`."""
     syms: set[str] = set(spec.universe.symbols)
@@ -1955,7 +2242,7 @@ def referenced_symbols(spec: StrategySpec) -> tuple[str, ...]:
     all_prims.extend(_collect_primitives(spec.selection.filter_signal))
 
     for p in all_prims:
-        if p.kind != "event_ref":
+        if p.kind not in {"event_ref", "series_level", "series_percentile"}:
             if p.symbol and p.symbol != "$leg":
                 syms.add(p.symbol)
             else:
@@ -1970,6 +2257,10 @@ def referenced_symbols(spec: StrategySpec) -> tuple[str, ...]:
         syms.add(spec.selection.rank_by_rel_strength_benchmark)
     else:
         pass
+    if spec.execution.defensive_asset is not None:
+        syms.add(spec.execution.defensive_asset)
+    else:
+        pass
     return tuple(sorted(syms))
 
 
@@ -1978,6 +2269,11 @@ def _primitive_factor_roots(
 ) -> frozenset[str]:
     if node.kind == "event_ref":
         return frozenset()
+    elif node.kind in {"series_level", "series_percentile"}:
+        if node.series_key is not None:
+            return frozenset({ev.reading_root(node.series_key)})
+        else:
+            return frozenset()
     else:
         pass
     targets = universe_symbols if node.symbol == "$leg" else (node.symbol,)
@@ -2267,10 +2563,23 @@ def _perturb_rebalance_band(val: float) -> tuple[float, float]:
 
 
 def _perturb_pct_threshold(val: float) -> tuple[float, float]:
-    """Perturb `realized_vol.pct_threshold` by `±20%` on the 0.05 grid clamped to `[0.05, 0.95]`."""
+    """Perturb `pct_threshold` by `±20%` on the 0.05 grid clamped to `[0.05, 0.95]`."""
     steps = round(val * EXPOSURE_GRID_STEPS)
     lo_s, hi_s = _perturb_int(steps, 1, EXPOSURE_GRID_STEPS - 1)
     return round(lo_s / EXPOSURE_GRID_STEPS, 2), round(hi_s / EXPOSURE_GRID_STEPS, 2)
+
+
+def _perturb_series_threshold(val: float) -> tuple[float, float]:
+    """Perturb non-zero `series_level.threshold` by `±20%` clamped to `[-10000, 10000]`."""
+    lo = max(
+        MIN_SERIES_THRESHOLD,
+        min(MAX_SERIES_THRESHOLD, round(val * 0.8, MAX_SERIES_THRESHOLD_DECIMALS)),
+    )
+    hi = max(
+        MIN_SERIES_THRESHOLD,
+        min(MAX_SERIES_THRESHOLD, round(val * 1.2, MAX_SERIES_THRESHOLD_DECIMALS)),
+    )
+    return lo, hi
 
 
 def _collect_node_perturbables(
@@ -2338,6 +2647,11 @@ def _collect_node_perturbables(
         out.append(PerturbableParam(f"{prefix}.pct_threshold", node.pct_threshold, lo_pt, hi_pt))
     else:
         pass
+    if node.threshold is not None and node.threshold != 0.0:
+        lo_t, hi_t = _perturb_series_threshold(node.threshold)
+        out.append(PerturbableParam(f"{prefix}.threshold", node.threshold, lo_t, hi_t))
+    else:
+        pass
     if node.hold_days is not None:
         lo, hi = _perturb_int(node.hold_days, 1, MAX_EVENT_HOLD_DAYS)
         out.append(PerturbableParam(f"{prefix}.hold_days", node.hold_days, lo, hi))
@@ -2360,6 +2674,22 @@ def perturbable_params(spec: StrategySpec) -> tuple[PerturbableParam, ...]:
     if spec.selection.rank_window is not None:
         lo, hi = _perturb_int(spec.selection.rank_window, MIN_WINDOW, MAX_WINDOW)
         out.append(PerturbableParam("selection.rank_window", spec.selection.rank_window, lo, hi))
+    else:
+        pass
+    if spec.selection.exit_rank_buffer is not None:
+        lo, hi = _perturb_int(
+            spec.selection.exit_rank_buffer,
+            MIN_EXIT_RANK_BUFFER,
+            MAX_EXIT_RANK_BUFFER,
+        )
+        out.append(
+            PerturbableParam(
+                "selection.exit_rank_buffer",
+                spec.selection.exit_rank_buffer,
+                lo,
+                hi,
+            )
+        )
     else:
         pass
     if spec.sizing.vol_window is not None:
@@ -2398,7 +2728,10 @@ def perturbable_params(spec: StrategySpec) -> tuple[PerturbableParam, ...]:
         out.append(PerturbableParam("stops.dd_threshold_pct", spec.stops.dd_threshold_pct, lo, hi))
     else:
         pass
-    if spec.schema_version == STRATEGY_SCHEMA_VERSION_V2 and spec.execution.rebalance_band > 0.0:
+    if (
+        spec.schema_version in {STRATEGY_SCHEMA_VERSION_V2, STRATEGY_SCHEMA_VERSION_V3}
+        and spec.execution.rebalance_band > 0.0
+    ):
         lo_b, hi_b = _perturb_rebalance_band(spec.execution.rebalance_band)
         if lo_b != spec.execution.rebalance_band or hi_b != spec.execution.rebalance_band:
             out.append(
@@ -2418,10 +2751,16 @@ def perturbable_params(spec: StrategySpec) -> tuple[PerturbableParam, ...]:
 
 __all__ = [
     "DEFAULT_MAX_TOLERABLE_DD_FRAC",
+    "ELIGIBLE_MACRO_SERIES_KEYS",
     "EXPOSURE_GRID_STEPS",
     "LEGACY_STRATEGY_PROTOCOL_VERSIONS",
+    "MACRO_SERIES_DEFAULT_AVAIL_RULES",
+    "MACRO_SERIES_DEFAULT_CADENCES",
     "MAX_EVENT_REFS",
+    "MAX_EXIT_RANK_BUFFER",
     "MAX_FLOAT_DECIMALS",
+    "MAX_SERIES_THRESHOLD",
+    "MAX_SERIES_THRESHOLD_DECIMALS",
     "MAX_SPEC_BYTES",
     "MAX_TOLERABLE_DD_FRAC",
     "MAX_TREE_DEPTH",
@@ -2429,14 +2768,18 @@ __all__ = [
     "MAX_UNIVERSE_SYMBOLS",
     "MAX_WINDOW",
     "MIN_COV_VOL_WINDOW",
+    "MIN_EXIT_RANK_BUFFER",
+    "MIN_SERIES_THRESHOLD",
     "MIN_TOLERABLE_DD_FRAC",
     "MIN_WINDOW",
     "REBALANCE_BAND_STEPS",
     "STRATEGY_PROTOCOL_VERSION",
     "STRATEGY_SCHEMA_VERSION",
     "STRATEGY_SCHEMA_VERSION_V2",
+    "STRATEGY_SCHEMA_VERSION_V3",
     "STRATEGY_VERSION",
     "STRATEGY_VERSION_V2",
+    "STRATEGY_VERSION_V3",
     "SUPPORTED_STRATEGY_PROTOCOL_VERSIONS",
     "VALID_CATEGORIES",
     "VALID_K_ATR",
@@ -2487,6 +2830,7 @@ __all__ = [
     "parse_strategy_spec_json",
     "perturbable_params",
     "referenced_event_keys",
+    "referenced_macro_series",
     "referenced_symbols",
     "resolve_max_tolerable_dd_frac",
     "semantic_spec_dict",

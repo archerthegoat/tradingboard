@@ -2113,6 +2113,14 @@ def _strategy_signal_data_schema(used: set[str]) -> dict[str, Any]:
         },
         additional=False,
     )
+    def_alloc_obj = _obj(
+        {
+            "symbol": _str(minLength=1),
+            "weight": _num(minimum=0.0, maximum=1.0),
+            "prev_weight": _num(nullable=True, minimum=0.0, maximum=1.0),
+        },
+        additional=False,
+    )
     return _obj(
         {
             "schema_version": _str(const="target_exposure/1"),
@@ -2136,9 +2144,11 @@ def _strategy_signal_data_schema(used: set[str]) -> dict[str, Any]:
             "sleeve_exposure": _num(nullable=True, minimum=0.0, maximum=1.0),
             "prev_sleeve_exposure": _num(nullable=True, minimum=0.0, maximum=1.0),
             "legs": _arr(leg_obj, maxItems=50),
+            "defensive_allocation": {"anyOf": [{"type": "null"}, def_alloc_obj]},
             "trial": {"anyOf": [{"type": "null"}, trial_obj]},
             "cost_assumptions": cost_obj,
         },
+        optional={"defensive_allocation"},
         additional=False,
         allOf=[
             {
@@ -2148,6 +2158,7 @@ def _strategy_signal_data_schema(used: set[str]) -> dict[str, Any]:
                         "sleeve_exposure": {"type": "null"},
                         "actionable": {"const": False},
                         "legs": {"maxItems": 0},
+                        "defensive_allocation": {"type": "null"},
                         "missing_reasons": {"minItems": 1},
                     }
                 },

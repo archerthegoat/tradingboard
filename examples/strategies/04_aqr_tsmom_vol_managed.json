@@ -1,0 +1,54 @@
+{
+  "schema_version": "strategy/3",
+  "name": "AQR TSMOM Volatility Managed",
+  "description": "Moskowitz-Ooi-Pedersen (2012) 时间序列动量与波动率管理模板：12-1 个月跳月动量选腿、SPY 20 日实现波动率阈值降档、12% 波动率目标定容与月频 SHY 避险槽。",
+  "category": "volatility_managed",
+  "objective_enum": "risk_adjusted",
+  "return_basis": "total_return",
+  "universe": {
+    "symbols": ["EFA", "GLD", "IWM", "QQQ", "SPY", "TLT"]
+  },
+  "regime": {
+    "mode": "signal",
+    "signal": {
+      "type": "primitive",
+      "kind": "realized_vol",
+      "symbol": "SPY",
+      "window": 20,
+      "op": "lt",
+      "threshold_pct": 25
+    },
+    "exposure_ladder": [0.5, 1.0]
+  },
+  "selection": {
+    "filter_signal": {
+      "type": "primitive",
+      "kind": "tsmom",
+      "symbol": "$leg",
+      "lookback": 252,
+      "skip_days": 21
+    }
+  },
+  "sizing": {
+    "mode": "vol_target",
+    "vol_window": 60,
+    "target_vol_pct": 12,
+    "max_single_weight": 0.35
+  },
+  "stops": {
+    "mode": "none"
+  },
+  "execution": {
+    "fill_convention": "next_open",
+    "cash_yield": "US3M",
+    "commission_bps": 1.0,
+    "spread_bps": 2.0,
+    "slippage_bps": 3.0,
+    "rebalance_cadence": "monthly",
+    "rebalance_band": 0.0,
+    "defensive_asset": "SHY"
+  },
+  "risk_limits": {
+    "max_tolerable_dd_pct": 0.25
+  }
+}

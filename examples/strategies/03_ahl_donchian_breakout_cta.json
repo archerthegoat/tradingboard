@@ -1,0 +1,61 @@
+{
+  "schema_version": "strategy/3",
+  "name": "AHL Donchian Breakout CTA",
+  "description": "经典唐奇安通道突破(55/20) 跨资产 CTA 模板：单腿收盘突破入场与 20 日通道离场，逆波加权定容、3x ATR(20) 追踪止损与 5 日冷却，余量配置 SHY 避险槽。",
+  "category": "trend_following",
+  "objective_enum": "risk_adjusted",
+  "return_basis": "total_return",
+  "universe": {
+    "symbols": ["DBC", "GLD", "QQQ", "SPY", "TLT"]
+  },
+  "regime": {
+    "mode": "signal",
+    "signal": {
+      "type": "primitive",
+      "kind": "realized_vol",
+      "symbol": "SPY",
+      "window": 20,
+      "op": "lt",
+      "threshold_pct": 35
+    },
+    "exposure_ladder": [0.5, 1.0]
+  },
+  "selection": {
+    "filter_signal": {
+      "type": "primitive",
+      "kind": "donchian_breakout",
+      "symbol": "$leg",
+      "entry_n": 55,
+      "exit_n": 20
+    }
+  },
+  "hysteresis": {
+    "persist_days": 1,
+    "min_hold_days": 0,
+    "cooldown_days": 5
+  },
+  "sizing": {
+    "mode": "inv_vol",
+    "vol_window": 60,
+    "max_single_weight": 0.35
+  },
+  "stops": {
+    "mode": "atr_trail",
+    "atr_window": 20,
+    "k_atr": 3.0,
+    "reentry_policy": "signal_on_after_cooldown"
+  },
+  "execution": {
+    "fill_convention": "next_open",
+    "cash_yield": "US3M",
+    "commission_bps": 1.0,
+    "spread_bps": 2.0,
+    "slippage_bps": 3.0,
+    "rebalance_cadence": "daily",
+    "rebalance_band": 0.0,
+    "defensive_asset": "SHY"
+  },
+  "risk_limits": {
+    "max_tolerable_dd_pct": 0.25
+  }
+}

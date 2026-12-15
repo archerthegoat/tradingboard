@@ -1,0 +1,63 @@
+{
+  "schema_version": "strategy/3",
+  "name": "Macro Risk Guard Composition",
+  "description": "三因子正交宏观风控组合模板：结合 SPY 200 日趋势、FRED BAA10Y 信用利差（严格 T+1 因果）与 VIX 252 日滚动分位投票阶梯（0/35%/70%/100%），3 日确认防抖，余量切入 SHY 避险槽。",
+  "category": "event_composition",
+  "objective_enum": "drawdown",
+  "return_basis": "total_return",
+  "universe": {
+    "symbols": ["SPY"]
+  },
+  "regime": {
+    "mode": "vote_ladder",
+    "votes": [
+      {
+        "type": "primitive",
+        "kind": "close_above_sma",
+        "symbol": "SPY",
+        "window": 200
+      },
+      {
+        "type": "primitive",
+        "kind": "series_level",
+        "series_key": "BAA10Y",
+        "op": "lt",
+        "threshold": 2.75
+      },
+      {
+        "type": "primitive",
+        "kind": "series_percentile",
+        "series_key": "VIX",
+        "op": "lt",
+        "pct_lookback": 252,
+        "pct_threshold": 0.85
+      }
+    ],
+    "exposure_ladder": [0.0, 0.35, 0.7, 1.0]
+  },
+  "hysteresis": {
+    "persist_days": 3,
+    "min_hold_days": 0,
+    "cooldown_days": 0
+  },
+  "sizing": {
+    "mode": "single_asset",
+    "max_single_weight": 1.0
+  },
+  "stops": {
+    "mode": "none"
+  },
+  "execution": {
+    "fill_convention": "next_open",
+    "cash_yield": "US3M",
+    "commission_bps": 1.0,
+    "spread_bps": 2.0,
+    "slippage_bps": 3.0,
+    "rebalance_cadence": "daily",
+    "rebalance_band": 0.0,
+    "defensive_asset": "SHY"
+  },
+  "risk_limits": {
+    "max_tolerable_dd_pct": 0.25
+  }
+}

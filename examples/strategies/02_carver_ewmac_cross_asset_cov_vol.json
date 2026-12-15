@@ -1,0 +1,53 @@
+{
+  "schema_version": "strategy/3",
+  "name": "Carver EWMAC Cross-Asset Cov-Vol",
+  "description": "Rob Carver EWMAC(16,64) 跨资产趋势模板：6 只跨资产 ETF 上按单腿双指数均线准入，采用因果 Ledoit-Wolf 协方差 12% 目标波定容、周频 5% 死区再平衡与 SHY 避险槽。",
+  "category": "trend_following",
+  "objective_enum": "risk_adjusted",
+  "return_basis": "total_return",
+  "universe": {
+    "symbols": ["DBC", "EFA", "GLD", "IEF", "SPY", "TLT"]
+  },
+  "regime": {
+    "mode": "signal",
+    "signal": {
+      "type": "primitive",
+      "kind": "tsmom",
+      "symbol": "SPY",
+      "lookback": 126,
+      "skip_days": 0
+    },
+    "exposure_ladder": [0.5, 1.0]
+  },
+  "selection": {
+    "filter_signal": {
+      "type": "primitive",
+      "kind": "ema_cross",
+      "symbol": "$leg",
+      "fast": 16,
+      "slow": 64
+    }
+  },
+  "sizing": {
+    "mode": "cov_vol_target",
+    "vol_window": 60,
+    "target_vol_pct": 12,
+    "max_single_weight": 0.35
+  },
+  "stops": {
+    "mode": "none"
+  },
+  "execution": {
+    "fill_convention": "next_open",
+    "cash_yield": "US3M",
+    "commission_bps": 1.0,
+    "spread_bps": 2.0,
+    "slippage_bps": 3.0,
+    "rebalance_cadence": "weekly",
+    "rebalance_band": 0.05,
+    "defensive_asset": "SHY"
+  },
+  "risk_limits": {
+    "max_tolerable_dd_pct": 0.25
+  }
+}

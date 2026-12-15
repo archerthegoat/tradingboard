@@ -39,6 +39,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any, Literal
 
+from app.domain import calendar as cal
 from app.domain import events as ev
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
@@ -842,6 +843,11 @@ def derive_strategy_hypothesis_family(
                         tokens.add(ex_fam)
             else:
                 pass
+        elif node.kind in {"series_level", "series_percentile"}:
+            if node.series_key is not None:
+                tokens.add(f"macro:{node.series_key}")
+            else:
+                pass
         else:
             if node.symbol and node.symbol != "$leg":
                 tokens.add(ev.reading_root(node.symbol))
@@ -946,6 +952,15 @@ def compute_strategy_data_fingerprint(
         tmap = bundle.event_timelines.get(ek, {})
         extra_series[f"event:{ek}"] = [
             (d, _encode_event_status_float(st)) for d, st in sorted(tmap.items()) if _in_dev(d)
+        ]
+
+    for mk in sp.referenced_macro_series(spec):
+        m_rule = bundle.macro_avail_rules.get(mk, sp.MACRO_SERIES_DEFAULT_AVAIL_RULES.get(mk, "t1"))
+        m_pts = bundle.macro_series.get(mk, ())
+        extra_series[f"macro:{mk}"] = [
+            (obs_d, float(v))
+            for obs_d, v in sorted(m_pts)
+            if _in_dev(obs_d) and _in_dev(cal.available_on(obs_d, m_rule))
         ]
 
     return verify_core.compute_data_fingerprint(
@@ -1781,9 +1796,10 @@ def _zigzag_bear_troughs(
 
 @dataclass(frozen=True)
 class _PrecomputedMarketMatrices:
-    """Row-major length-N market return tuples aligned to `backtest.days` indices `0 .. M-1`."""
+    """Row-major length-M market return tuples aligned to `backtest.days` indices `0 .. T-1`."""
 
     symbols: tuple[str, ...]
+    risky_symbols: tuple[str, ...]
     fill_convention: tr.FillConvention
     cash_yield: tr.CashYieldMode
     dates: tuple[str, ...]
@@ -1793,8 +1809,9 @@ class _PrecomputedMarketMatrices:
     y_mat: tuple[tuple[float, ...], ...]  # index k >= 1 -> (1 + r_id(k-1)) * r_on(k)
     r_cc: tuple[tuple[float, ...], ...]  # index k >= 1 -> (C_k + D_k)/C_{k-1} - 1
     c_on: tuple[float, ...]  # index k -> cash_accrual on days[k]
-    target_rows: tuple[tuple[float, ...], ...]  # index k -> decision.target_weights at days[k]
-    target_exps: tuple[float, ...]  # index k -> sum(target_rows[k])
+    target_rows: tuple[tuple[float, ...], ...]  # index k -> acct target weights at days[k]
+    target_exps: tuple[float, ...]  # index k -> sum(target_rows[k]) (1.0 with defensive_asset)
+    risky_exps: tuple[float, ...]  # index k -> decision.sleeve_exposure (risky sleeve only)
 
 
 def _build_market_matrices(
@@ -1803,7 +1820,9 @@ def _build_market_matrices(
     backtest: eng.StrategyBacktestResult,
 ) -> _PrecomputedMarketMatrices:
     """Precompute exact row-major market tuples for fast `math.sumprod` Stage A replay."""
-    symbols = spec.universe.symbols
+    risky_symbols = spec.universe.symbols
+    def_sym = spec.execution.defensive_asset
+    symbols = (*risky_symbols, def_sym) if def_sym is not None else risky_symbols
     days = backtest.days
     dates = tuple(d.date for d in days)
 
@@ -1860,13 +1879,24 @@ def _build_market_matrices(
             pass
 
     c_on = tuple(d.cash_accrual if spec.execution.cash_yield == "US3M" else 0.0 for d in days)
-    target_rows = tuple(
-        tuple(float(d.decision.target_weights.get(sym, 0.0)) for sym in symbols) for d in days
-    )
+    t_rows_list: list[tuple[float, ...]] = []
+    for d in days:
+        risky_row = tuple(float(d.decision.target_weights.get(sym, 0.0)) for sym in risky_symbols)
+        if def_sym is not None:
+            if d.decision.defensive_allocation is not None:
+                w_def = float(d.decision.defensive_allocation.weight)
+            else:
+                w_def = max(0.0, 1.0 - math.fsum(risky_row))
+            t_rows_list.append((*risky_row, w_def))
+        else:
+            t_rows_list.append(risky_row)
+    target_rows = tuple(t_rows_list)
     target_exps = tuple(math.fsum(row) for row in target_rows)
+    risky_exps = tuple(float(d.decision.sleeve_exposure) for d in days)
 
     return _PrecomputedMarketMatrices(
         symbols=symbols,
+        risky_symbols=risky_symbols,
         fill_convention=spec.execution.fill_convention,
         cash_yield=spec.execution.cash_yield,
         dates=dates,
@@ -1878,7 +1908,24 @@ def _build_market_matrices(
         c_on=c_on,
         target_rows=target_rows,
         target_exps=target_exps,
+        risky_exps=risky_exps,
     )
+
+
+def _applied_risky_exposures(
+    mats: _PrecomputedMarketMatrices,
+    start_idx: int,
+    end_idx: int,
+) -> list[float]:
+    """Extract applied risky sleeve exposure path for scored slice `[start_idx .. end_idx]`."""
+    if start_idx < 2 or end_idx < start_idx:
+        raise ValueError(f"invalid scored window [{start_idx}, {end_idx}] (requires start >= 2)")
+    else:
+        pass
+    if mats.fill_convention == "next_open":
+        return [mats.risky_exps[k - 1] for k in range(start_idx, end_idx + 1)]
+    else:
+        return [mats.risky_exps[k - 2] for k in range(start_idx, end_idx + 1)]
 
 
 def _applied_window_weights(
@@ -2060,6 +2107,7 @@ def _simulate_constant_benchmark_warm_started(
     start_idx: int,
     end_idx: int,
     weights: Mapping[str, float],
+    bench_symbols: tuple[str, ...] | None = None,
 ) -> tuple[tuple[float, ...], tuple[float, ...], tuple[float, ...]]:
     """Simulate a constant-weight benchmark with B1 warm start `[start_idx - 2 .. end_idx]`.
 
@@ -2069,8 +2117,24 @@ def _simulate_constant_benchmark_warm_started(
         raise ValueError(f"warm start requires start_idx >= 2, got [{start_idx}, {end_idx}]")
     else:
         pass
+    eff_syms = bench_symbols if bench_symbols is not None else spec.universe.symbols
     sim_dates = mats.dates[start_idx - 2 : end_idx + 1]
-    w_const = {sym: float(weights.get(sym, 0.0)) for sym in spec.universe.symbols}
+    def_sym = spec.execution.defensive_asset
+    w_const = {sym: float(weights.get(sym, 0.0)) for sym in eff_syms}
+    if def_sym is not None and def_sym in eff_syms and def_sym not in weights:
+        risky_sum = math.fsum(w_const[sym] for sym in spec.universe.symbols if sym in w_const)
+        w_const[def_sym] = max(0.0, 1.0 - risky_sum)
+    else:
+        pass
+    # Clamp tiny floating sum excess > 1.0 safely.
+    tot_w = max(math.fsum(w_const.values()), sum(w_const.values()))
+    if tot_w > 1.0:
+        scale = 1.0 / tot_w
+        w_const = {sym: val * scale for sym, val in w_const.items()}
+        while sum(w_const.values()) > 1.0 or math.fsum(w_const.values()) > 1.0:
+            w_const = {sym: val * (1.0 - 1e-15) for sym, val in w_const.items()}
+    else:
+        pass
     target_list = [w_const for _ in sim_dates]
     costs = tr.CostAssumptions(
         commission_bps=spec.execution.commission_bps,
@@ -2088,7 +2152,7 @@ def _simulate_constant_benchmark_warm_started(
         costs=costs,
         us3m_fixings=bundle.us3m_fixings if spec.execution.cash_yield == "US3M" else None,
         coverage_by_symbol=cov_arg,
-        symbols=spec.universe.symbols,
+        symbols=eff_syms,
         required_return_basis=spec.return_basis,
     )
     scored = sim.days[2:]
@@ -2139,28 +2203,50 @@ def compute_window_benchmarks(
     fallback_bench_a_weights: Mapping[str, float] | None = None,
     include_uniform_tilt: bool = True,
 ) -> WindowBenchmarkMetrics:
-    """Compute warm-started Benchmark B (`w_bar_i`), Benchmark A (`w_bar_i / e_bar`), and tilt."""
+    """Compute warm-started Benchmark B (`w_bar_i` + optional `defensive_asset`), Bench A, tilt."""
     symbols = spec.universe.symbols
+    def_sym = spec.execution.defensive_asset
+    acct_symbols = mats.symbols
     w_rows, _, _, _, _ = _applied_window_weights(mats, start_idx, end_idx)
     n_sess = len(w_rows)
     if override_w_bar is not None:
-        w_bar = {sym: float(override_w_bar.get(sym, 0.0)) for sym in symbols}
+        w_bar_risky = {sym: float(override_w_bar.get(sym, 0.0)) for sym in symbols}
     else:
-        w_bar = {sym: math.fsum(row[i] for row in w_rows) / n_sess for i, sym in enumerate(symbols)}
-    e_bar = math.fsum(w_bar.values())
+        w_bar_risky = {
+            sym: math.fsum(row[i] for row in w_rows) / n_sess for i, sym in enumerate(symbols)
+        }
+    e_bar = math.fsum(w_bar_risky.values())
     if e_bar > 1.0:
         scale = 1.0 / e_bar
-        w_bar = {sym: val * scale for sym, val in w_bar.items()}
-        e_bar = math.fsum(w_bar.values())
+        w_bar_risky = {sym: val * scale for sym, val in w_bar_risky.items()}
+        e_bar = math.fsum(w_bar_risky.values())
+    else:
+        pass
+
+    w_bar = dict(w_bar_risky)
+    if def_sym is not None:
+        w_bar[def_sym] = max(0.0, 1.0 - e_bar)
     else:
         pass
 
     r_a_b, r_b_b, uc_b = _simulate_constant_benchmark_warm_started(
-        spec, bundle, mats, start_idx=start_idx, end_idx=end_idx, weights=w_bar
+        spec,
+        bundle,
+        mats,
+        start_idx=start_idx,
+        end_idx=end_idx,
+        weights=w_bar,
+        bench_symbols=acct_symbols,
     )
-    w_a = _normalize_weights_for_benchmark_a(symbols, w_bar, fallback_bench_a_weights)
+    w_a = _normalize_weights_for_benchmark_a(symbols, w_bar_risky, fallback_bench_a_weights)
     r_a_a, r_b_a, _ = _simulate_constant_benchmark_warm_started(
-        spec, bundle, mats, start_idx=start_idx, end_idx=end_idx, weights=w_a
+        spec,
+        bundle,
+        mats,
+        start_idx=start_idx,
+        end_idx=end_idx,
+        weights=w_a,
+        bench_symbols=symbols,
     )
 
     cagr_b_a, ulcer_b_a, _, _ = _curve_drawdown_ulcer_cagr(r_a_b)
@@ -2170,8 +2256,18 @@ def compute_window_benchmarks(
     tilt_pp: float | None = None
     if include_uniform_tilt and len(symbols) > 1:
         w_uni = {sym: e_bar / len(symbols) for sym in symbols}
+        if def_sym is not None:
+            w_uni[def_sym] = max(0.0, 1.0 - e_bar)
+        else:
+            pass
         _, r_b_uni, _ = _simulate_constant_benchmark_warm_started(
-            spec, bundle, mats, start_idx=start_idx, end_idx=end_idx, weights=w_uni
+            spec,
+            bundle,
+            mats,
+            start_idx=start_idx,
+            end_idx=end_idx,
+            weights=w_uni,
+            bench_symbols=acct_symbols,
         )
         tilt_pp = (math.fsum(r_b_b[i] - r_b_uni[i] for i in range(n_sess)) / n_sess) * 252.0 * 100.0
     else:
@@ -2228,6 +2324,7 @@ def run_matched_nulls(
 ) -> tuple[tuple[NullTestResult, ...], float | None]:
     """Run applicable matched nulls on `[start_idx .. end_idx]` and return `(results, p_family)`."""
     w_rows, e_rows, w_pre, e_pre, g_id_pre = _applied_window_weights(mats, start_idx, end_idx)
+    risky_e_rows = _applied_risky_exposures(mats, start_idx, end_idx)
     t_len = len(w_rows)
     rid_sl = mats.rid[start_idx : end_idx + 1]
     y_sl = mats.y_mat[start_idx : end_idx + 1]
@@ -2376,18 +2473,20 @@ def run_matched_nulls(
             )
         )
     else:
-        # Decompose into maximal constant (level_row, length) runs.
+        # Decompose into maximal constant (level_row, length) runs by risky exposure.
         spells: list[tuple[tuple[float, ...], float, int]] = []
         cur_row = w_rows[0]
         cur_exp = e_rows[0]
+        cur_risky_exp = risky_e_rows[0]
         cur_len = 1
         for idx in range(1, t_len):
-            if abs(e_rows[idx] - cur_exp) <= 1e-12:
+            if abs(risky_e_rows[idx] - cur_risky_exp) <= 1e-12:
                 cur_len += 1
             else:
                 spells.append((cur_row, cur_exp, cur_len))
                 cur_row = w_rows[idx]
                 cur_exp = e_rows[idx]
+                cur_risky_exp = risky_e_rows[idx]
                 cur_len = 1
         spells.append((cur_row, cur_exp, cur_len))
 
@@ -2466,7 +2565,7 @@ def run_matched_nulls(
             )
         )
     else:
-        _, ep_spans = extract_dip_buy_episodes(e_rows)
+        _, ep_spans = extract_dip_buy_episodes(risky_e_rows)
         k_eps = len(ep_spans)
         if k_eps < MIN_DIP_BUY_EPISODES:
             results.append(
@@ -2795,7 +2894,7 @@ def evaluate_strategy_loco(
     """
     all_dev_indices = list(range(dev_start_idx, dev_end_idx + 1))
     w_all, _, _, _, _ = _applied_window_weights(mats, dev_start_idx, dev_end_idx)
-    n_syms = len(spec.universe.symbols)
+    n_syms = len(mats.symbols)
 
     crises: list[LocoCrisisResult] = []
     covered_count = 0
@@ -2993,6 +3092,13 @@ def _update_signal_node_by_tokens(
         field_name = tokens[0]
         if not isinstance(node, sp.PrimitiveNode):
             raise ValueError(f"expected PrimitiveNode for leaf field {field_name!r}")
+        elif field_name == "threshold":
+            rounded = round(float(new_value), sp.MAX_SERIES_THRESHOLD_DECIMALS)
+            if rounded == 0.0:
+                rounded = 0.0
+            else:
+                pass
+            return replace(node, threshold=rounded)
         else:
             return replace(node, **{field_name: new_value})
     else:
@@ -3085,9 +3191,7 @@ def _score_stage_a_from_common_start(
     end_idx = n_days - 1
     w_rows, _, _, _, _ = _applied_window_weights(mats, start_idx, end_idx)
     n_p = len(w_rows)
-    w_bar = tuple(
-        math.fsum(row[i] for row in w_rows) / n_p for i in range(len(spec.universe.symbols))
-    )
+    w_bar = tuple(math.fsum(row[i] for row in w_rows) / n_p for i in range(len(mats.symbols)))
     idx_range = list(range(start_idx, end_idx + 1))
     r_a_b = _eval_constant_row_stage_a_for_indices(w_bar, idx_range, mats)
     if r_a_b is None:
@@ -3374,10 +3478,22 @@ def evaluate_crisis_anatomy(
     if m_len >= 4:
         w_a_full = _normalize_weights_for_benchmark_a(spec.universe.symbols, dev_w_bar)
         _, r_b_a_full, _ = _simulate_constant_benchmark_warm_started(
-            spec, bundle, mats, start_idx=2, end_idx=m_len - 1, weights=w_a_full
+            spec,
+            bundle,
+            mats,
+            start_idx=2,
+            end_idx=m_len - 1,
+            weights=w_a_full,
+            bench_symbols=spec.universe.symbols,
         )
         _, r_b_dev_b_full, _ = _simulate_constant_benchmark_warm_started(
-            spec, bundle, mats, start_idx=2, end_idx=m_len - 1, weights=dev_w_bar
+            spec,
+            bundle,
+            mats,
+            start_idx=2,
+            end_idx=m_len - 1,
+            weights=dev_w_bar,
+            bench_symbols=mats.symbols,
         )
         eq_a = [1.0]
         cur = 1.0
@@ -3499,8 +3615,8 @@ def evaluate_crisis_anatomy(
             recovery_sessions = rec_found
             recovery_censored = rec_found is None
 
-        # Schmitt states (using Dev `e_bar` threshold) for trigger, lead/lag & whipsaw.
-        _, e_win, _, _, _ = _applied_window_weights(mats, w_s, w_e)
+        # Schmitt states (using Dev `e_bar` on risky exposure) for trigger, lead/lag & whipsaw.
+        e_win = _applied_risky_exposures(mats, w_s, w_e)
         _, _, sw_rel, states_win = compute_schmitt_switches(e_win, center=dev_e_bar)
         first_l_rel: int | None = None
         for rel in range(0, a_trough_rel + 1):
@@ -3749,10 +3865,13 @@ def evaluate_fresh_tail_oos(
     scored_start_date = mats.dates[oos_idx]
     scored_end_date = mats.dates[oos_end_idx]
 
-    w_oos, e_oos, _, _, _ = _applied_window_weights(mats, oos_idx, oos_end_idx)
+    w_oos, _, _, _, _ = _applied_window_weights(mats, oos_idx, oos_end_idx)
+    n_risky_oos = len(spec.universe.symbols)
+    w_oos_risky = [row[:n_risky_oos] for row in w_oos]
+    e_oos = _applied_risky_exposures(mats, oos_idx, oos_end_idx)
     e_bar_oos, switches_oos, _, _ = compute_schmitt_switches(e_oos)
-    is_multi_asset_oos = len(spec.universe.symbols) >= 2
-    oos_l1_disp, oos_mat_rebal = compute_weight_vector_activity(w_oos)
+    is_multi_asset_oos = n_risky_oos >= 2
+    oos_l1_disp, oos_mat_rebal = compute_weight_vector_activity(w_oos_risky)
     bench_oos = compute_window_benchmarks(
         spec,
         bundle,
@@ -3770,6 +3889,7 @@ def evaluate_fresh_tail_oos(
         start_idx=oos_idx,
         end_idx=oos_end_idx,
         weights=dev_w_bar,
+        bench_symbols=mats.symbols,
     )
     r_a_strat_oos = [backtest.days[k].r_stage_a for k in range(oos_idx, oos_end_idx + 1)]
     r_b_strat_oos = [backtest.days[k].r_stage_b for k in range(oos_idx, oos_end_idx + 1)]
@@ -5007,12 +5127,15 @@ def validate_strategy(
     dev_start_idx = 2
     n_dev = dev_end_idx - dev_start_idx + 1
 
-    # Dev activity gate, benchmarks, HAC Sharpe, and Stage B constraints.
-    w_dev, e_dev, _, _, _ = _applied_window_weights(dev_mats, dev_start_idx, dev_end_idx)
+    # Dev activity gate (strictly risky sleeve exposure & risky columns), benchmarks, HAC Sharpe.
+    w_dev, _, _, _, _ = _applied_window_weights(dev_mats, dev_start_idx, dev_end_idx)
+    n_risky_dev = len(spec.universe.symbols)
+    w_dev_risky = [row[:n_risky_dev] for row in w_dev]
+    e_dev_risky = _applied_risky_exposures(dev_mats, dev_start_idx, dev_end_idx)
     dev_activity = evaluate_dev_activity_gate(
-        e_dev,
+        e_dev_risky,
         objective=spec.objective_enum,
-        weight_rows=w_dev,
+        weight_rows=w_dev_risky,
     )
     dev_bench = compute_window_benchmarks(
         spec,

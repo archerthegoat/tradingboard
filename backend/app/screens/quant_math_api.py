@@ -1059,7 +1059,9 @@ def _extract_scored_strategy_arrays(
         include_uniform_tilt=False,
     )
 
-    syms = list(bt.symbols)
+    risky_syms = list(bt.symbols)
+    def_sym = spec.execution.defensive_asset
+    syms = [*risky_syms, def_sym] if def_sym is not None else list(risky_syms)
     scored_days = bt.days[2:]
     dates = [d.date for d in scored_days]
     # Use Stage B net returns (after commission + spread + slippage), matching `strategy_dev_net`.
@@ -1072,10 +1074,21 @@ def _extract_scored_strategy_arrays(
     # - `next_close`: close `k-1` decision fills at close `k`, earns on `k+1` (lag = 2).
     weight_lag = 1 if spec.execution.fill_convention == "next_open" else 2
     target_weights_2d: list[list[float]] = []
+    exposures: list[float] = []
     for k in range(2, len(bt.days)):
-        src_w = bt.days[k - weight_lag].decision.target_weights
-        target_weights_2d.append([float(src_w.get(s, 0.0)) for s in syms])
-    exposures = [float(sum(row_w)) for row_w in target_weights_2d]
+        dec = bt.days[k - weight_lag].decision
+        src_w = dec.target_weights
+        row_w = [float(src_w.get(s, 0.0)) for s in risky_syms]
+        exposures.append(float(dec.sleeve_exposure))
+        if def_sym is not None:
+            if dec.defensive_allocation is not None:
+                w_def = float(dec.defensive_allocation.weight)
+            else:
+                w_def = max(0.0, 1.0 - sum(row_w))
+            row_w.append(w_def)
+        else:
+            pass
+        target_weights_2d.append(row_w)
 
     bars_by_sym_date: dict[str, dict[str, Bar]] = {
         s: {b.date: b for b in bundle.bars_by_symbol.get(s, ())} for s in syms
@@ -1896,6 +1909,11 @@ def _build_joint_param_perturbation_specs(
             lo_v = max(1.0 if is_int else 1e-4, lo_v)
         elif base_f < 0.0:
             hi_v = min(-1.0 if is_int else -1e-4, hi_v)
+        else:
+            pass
+        if p.path == "selection.exit_rank_buffer":
+            lo_v = max(float(sp.MIN_EXIT_RANK_BUFFER), lo_v)
+            hi_v = min(float(sp.MAX_EXIT_RANK_BUFFER), hi_v)
         else:
             pass
         lo_v = min(lo_v, base_f)

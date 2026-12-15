@@ -71,6 +71,7 @@ REASON_CODE_ENUMS: Mapping[str, EnumItem] = {
     "selection_passed": EnumItem("selection_passed", "单腿准入通过"),
     "selection_filtered": EnumItem("selection_filtered", "单腿过滤剔除"),
     "selection_top_k_excluded": EnumItem("selection_top_k_excluded", "相对强度排名未入选"),
+    "selection_buffer_retained": EnumItem("selection_buffer_retained", "排名缓冲区保留持仓"),
     "sizing_clipped": EnumItem("sizing_clipped", "单标的权重上限截断"),
     "atr_trail_stopped": EnumItem("atr_trail_stopped", "触发单腿 ATR 追踪止损"),
     "atr_trail_cooldown": EnumItem("atr_trail_cooldown", "单腿 ATR 止损冷却中"),
@@ -93,6 +94,7 @@ MISSING_REASON_ENUMS: Mapping[str, EnumItem] = {
     "missing_us3m_fixing": EnumItem("missing_us3m_fixing", "缺少或过期的 US3M 定盘利率"),
     "missing_event_timeline": EnumItem("missing_event_timeline", "缺少上游事件时间线"),
     "missing_event_metadata": EnumItem("missing_event_metadata", "缺少上游事件正交元数据"),
+    "missing_macro_series": EnumItem("missing_macro_series", "缺少宏观序列数据"),
     "collinear_event_in_vote": EnumItem("collinear_event_in_vote", "投票组合中存在共线事件"),
     "missing_signal_value": EnumItem("missing_signal_value", "评估窗口内存在缺失信号值"),
     "no_overlapping_sessions": EnumItem("no_overlapping_sessions", "标的之间无重叠交易日"),
@@ -112,6 +114,11 @@ class MarketDataBundle:
     event_timelines: Mapping[str, Mapping[str, str | None]] = field(default_factory=dict)
     event_metadata: Mapping[str, sp.EventOrthogonalityMeta] = field(default_factory=dict)
     symbol_data_tiers: Mapping[str, tr.DataTier] = field(default_factory=dict)
+    macro_series: Mapping[str, Sequence[tuple[str, float]]] = field(default_factory=dict)
+    macro_avail_rules: Mapping[str, cal.AvailRule] = field(default_factory=dict)
+    macro_cadences: Mapping[str, Literal["daily", "weekly", "monthly"]] = field(
+        default_factory=dict
+    )
 
     def truncate_as_of(self, as_of: str) -> MarketDataBundle:
         """Physically truncate every time series in this bundle strictly to `<= as_of`."""
@@ -137,6 +144,14 @@ class MarketDataBundle:
             ek: {d: st for d, st in tmap.items() if d <= as_of}
             for ek, tmap in self.event_timelines.items()
         }
+        macro_cut: dict[str, tuple[tuple[str, float], ...]] = {}
+        for mk, pts in self.macro_series.items():
+            rule = self.macro_avail_rules.get(mk, sp.MACRO_SERIES_DEFAULT_AVAIL_RULES.get(mk, "t1"))
+            macro_cut[mk] = tuple(
+                (obs_d, float(val))
+                for obs_d, val in pts
+                if obs_d <= as_of and cal.available_on(obs_d, rule) <= as_of
+            )
         return MarketDataBundle(
             bars_by_symbol=bars_cut,
             dividends_by_symbol=divs_cut,
@@ -145,6 +160,9 @@ class MarketDataBundle:
             event_timelines=ev_cut,
             event_metadata=dict(self.event_metadata),
             symbol_data_tiers=dict(self.symbol_data_tiers),
+            macro_series=macro_cut,
+            macro_avail_rules=dict(self.macro_avail_rules),
+            macro_cadences=dict(self.macro_cadences),
         )
 
     def fingerprint_payload(
@@ -206,10 +224,13 @@ class MarketDataBundle:
                 }
             else:
                 ev_meta_part[ek] = None
-        tiers_part = {
-            sym: self.symbol_data_tiers.get(sym, "tradeable_etf") for sym in spec.universe.symbols
-        }
-        return {
+        tier_syms = (
+            (*spec.universe.symbols, spec.execution.defensive_asset)
+            if spec.execution.defensive_asset is not None
+            else spec.universe.symbols
+        )
+        tiers_part = {sym: self.symbol_data_tiers.get(sym, "tradeable_etf") for sym in tier_syms}
+        payload: dict[str, Any] = {
             "anchor_date": anchor_date,
             "end_date": end_date,
             "return_basis": spec.return_basis,
@@ -222,6 +243,26 @@ class MarketDataBundle:
             "event_metadata": ev_meta_part,
             "symbol_data_tiers": tiers_part,
         }
+        req_macro = sp.referenced_macro_series(spec)
+        if req_macro:
+            macro_part: dict[str, list[list[Any]]] = {}
+            macro_rules_part: dict[str, str] = {}
+            for mk in req_macro:
+                rule = self.macro_avail_rules.get(
+                    mk, sp.MACRO_SERIES_DEFAULT_AVAIL_RULES.get(mk, "t1")
+                )
+                macro_rules_part[mk] = rule
+                pts = self.macro_series.get(mk, ())
+                macro_part[mk] = [
+                    [obs_d, float(val)]
+                    for obs_d, val in sorted(pts)
+                    if obs_d <= end_date and cal.available_on(obs_d, rule) <= end_date
+                ]
+            payload["macro_series"] = macro_part
+            payload["macro_avail_rules"] = macro_rules_part
+        else:
+            pass
+        return payload
 
     def compute_data_hash(
         self,
@@ -264,6 +305,15 @@ class LegDecisionRecord:
 
 
 @dataclass(frozen=True)
+class DefensiveAllocationRecord:
+    """Residual defensive-asset allocation (`1 - sleeve_exposure`) when `defensive_asset` is set."""
+
+    symbol: str
+    weight: float
+    prev_weight: float | None
+
+
+@dataclass(frozen=True)
 class SessionDecisionRecord:
     """Complete per-session decision record emitted at close of `data_as_of` for next session."""
 
@@ -273,6 +323,7 @@ class SessionDecisionRecord:
     prev_sleeve_exposure: float | None
     target_weights: Mapping[str, float]
     legs: tuple[LegDecisionRecord, ...]
+    defensive_allocation: DefensiveAllocationRecord | None = None
 
 
 @dataclass(frozen=True)
@@ -413,6 +464,7 @@ class StrategySignalSnapshot:
     prev_sleeve_exposure: float | None
     legs: tuple[LegDecisionRecord, ...]
     collinear_warnings: tuple[sp.CollinearEventWarning, ...]
+    defensive_allocation: DefensiveAllocationRecord | None = None
 
 
 class HysteresisFSM:
@@ -1240,13 +1292,27 @@ def _prepare_engine_inputs(
     else:
         pass
 
-    # 2. Required symbol presence & aligned trading calendar [anchor, end]
+    # 2. Required symbol & macro series presence & aligned trading calendar [anchor, end]
+    req_macro = sp.referenced_macro_series(spec)
+    for mk in req_macro:
+        if not bundle.macro_series.get(mk):
+            if "missing_macro_series" not in reasons:
+                reasons.append("missing_macro_series")
+            else:
+                pass
+        else:
+            pass
+
     req_syms = sp.referenced_symbols(spec)
-    uni_set = frozenset(spec.universe.symbols)
+    def_sym = spec.execution.defensive_asset
+    acct_symbols = (
+        (*spec.universe.symbols, def_sym) if def_sym is not None else spec.universe.symbols
+    )
+    acct_set = frozenset(acct_symbols)
     for sym in req_syms:
         sym_bars = bundle.bars_by_symbol.get(sym)
         if not sym_bars:
-            code = "missing_symbol_bars" if sym in uni_set else "missing_benchmark_bars"
+            code = "missing_symbol_bars" if sym in acct_set else "missing_benchmark_bars"
             if code not in reasons:
                 reasons.append(code)
             else:
@@ -1315,7 +1381,18 @@ def _prepare_engine_inputs(
                 reasons.append("missing_symbol_bars")
             return None, reasons
 
-    # 4. Precompute regime signals, selection signals/scores, sizing vol/ATR, stop ATR
+    # 4. Precompute causal aligned macro series, regime/selection signals, sizing vol/ATR, stop ATR
+    aligned_macro_series: dict[str, tuple[float | None, ...]] = {}
+    for mk in req_macro:
+        m_rule = bundle.macro_avail_rules.get(mk, sp.MACRO_SERIES_DEFAULT_AVAIL_RULES.get(mk, "t1"))
+        m_cad = bundle.macro_cadences.get(mk, sp.MACRO_SERIES_DEFAULT_CADENCES.get(mk, "daily"))
+        aligned_macro_series[mk] = prim.align_causal_macro_series(
+            dates,
+            bundle.macro_series.get(mk, ()),
+            avail_rule=m_rule,
+            cadence=m_cad,
+        )
+
     if spec.regime.mode == "signal":
         assert spec.regime.signal is not None
         reg_bools = prim.evaluate_signal_tree(
@@ -1325,6 +1402,7 @@ def _prepare_engine_inputs(
             bars_aligned,
             divs_effective,
             bundle.event_timelines,
+            aligned_macro_series=aligned_macro_series,
         )
         reg_cand_opt: list[float | None] = [
             None
@@ -1342,6 +1420,7 @@ def _prepare_engine_inputs(
                 bars_aligned,
                 divs_effective,
                 bundle.event_timelines,
+                aligned_macro_series=aligned_macro_series,
             )
             for vnode in spec.regime.votes
         ]
@@ -1365,7 +1444,13 @@ def _prepare_engine_inputs(
     )
     ev_ref_series = [
         prim.evaluate_primitive_node(
-            p, dates, signal_closes, bars_aligned, divs_effective, bundle.event_timelines
+            p,
+            dates,
+            signal_closes,
+            bars_aligned,
+            divs_effective,
+            bundle.event_timelines,
+            aligned_macro_series=aligned_macro_series,
         )
         for p in reg_prims
         if p.kind == "event_ref"
@@ -1385,6 +1470,7 @@ def _prepare_engine_inputs(
                 divs_effective,
                 bundle.event_timelines,
                 leg_symbol=sym,
+                aligned_macro_series=aligned_macro_series,
             )
     else:
         pass
@@ -1471,7 +1557,14 @@ def _prepare_engine_inputs(
             pass
 
     if t0 is None:
-        # Check if flat bars specifically caused ATR failure
+        # Check if missing/stale macro or flat bars specifically caused failure
+        if req_macro and any(
+            all(v is None for v in aligned_macro_series[mk]) or aligned_macro_series[mk][-1] is None
+            for mk in req_macro
+        ):
+            return None, ["missing_macro_series"]
+        else:
+            pass
         uses_atr = bool(sizing_atr_by_sym or stop_atr_by_sym)
         if uses_atr and any(
             not tr.has_real_open(b) for sym in spec.universe.symbols for b in bars_aligned[sym]
@@ -1485,6 +1578,10 @@ def _prepare_engine_inputs(
     # Verify zero post-warmup gaps (`idx >= t0`)
     for idx in range(t0, len(dates)):
         if not _all_defined_at(idx):
+            if req_macro and any(aligned_macro_series[mk][idx] is None for mk in req_macro):
+                return None, ["missing_macro_series"]
+            else:
+                pass
             uses_atr = bool(sizing_atr_by_sym or stop_atr_by_sym)
             if uses_atr and any(
                 not tr.has_real_open(bars_aligned[sym][idx]) for sym in spec.universe.symbols
@@ -1497,7 +1594,7 @@ def _prepare_engine_inputs(
 
     # 6. Prepare accounting context on eval_dates = dates[t0:]
     eval_dates = dates[t0:]
-    bars_map = {sym: {b.date: b for b in bars_aligned[sym]} for sym in spec.universe.symbols}
+    bars_map = {sym: {b.date: b for b in bars_aligned[sym]} for sym in acct_symbols}
     costs = tr.CostAssumptions(
         commission_bps=spec.execution.commission_bps,
         spread_bps=spec.execution.spread_bps,
@@ -1507,13 +1604,13 @@ def _prepare_engine_inputs(
         acct_ctx = tr.prepare_accounting_context(
             eval_dates,
             bars_map,
-            {sym: divs_effective[sym] for sym in spec.universe.symbols},
+            {sym: divs_effective[sym] for sym in acct_symbols},
             fill_convention=spec.execution.fill_convention,
             cash_yield=spec.execution.cash_yield,
             costs=costs,
             us3m_fixings=bundle.us3m_fixings if spec.execution.cash_yield == "US3M" else None,
             coverage_by_symbol=bundle.coverage_by_symbol,
-            symbols=spec.universe.symbols,
+            symbols=acct_symbols,
             required_return_basis=spec.return_basis,
         )
     except ValueError as exc:
@@ -1560,10 +1657,13 @@ def _select_active_legs(
     spec: sp.StrategySpec,
     prepared: _PreparedEngineInputs,
     global_idx: int,
-) -> tuple[tuple[str, ...], set[str], set[str]]:
-    """Evaluate per-leg eligibility filter and optional `top_k` `rel_strength` ranking."""
+    *,
+    prev_active: frozenset[str] = frozenset(),
+) -> tuple[tuple[str, ...], set[str], set[str], set[str]]:
+    """Evaluate per-leg eligibility filter, `top_k` `rel_strength` ranking, and v3 rank buffer."""
     filtered_out: set[str] = set()
     rank_excluded: set[str] = set()
+    buffer_retained: set[str] = set()
     eligible: list[str] = []
 
     for sym in spec.universe.symbols:
@@ -1578,16 +1678,30 @@ def _select_active_legs(
             (-float(prepared.selection_rs_by_sym[sym][global_idx] or 0.0), sym) for sym in eligible
         ]
         scored.sort()
-        chosen = {sym for _, sym in scored[: spec.selection.top_k]}
+        top_k = spec.selection.top_k
+        buf = spec.selection.exit_rank_buffer
+        if buf is not None and buf > 0 and prev_active:
+            rank_by_sym = {sym: idx + 1 for idx, (_, sym) in enumerate(scored)}
+            keep_cutoff = top_k + buf
+            retained_ordered = [
+                sym for _, sym in scored if sym in prev_active and rank_by_sym[sym] <= keep_cutoff
+            ][:top_k]
+            retained_set = set(retained_ordered)
+            buffer_retained = {sym for sym in retained_set if rank_by_sym[sym] > top_k}
+            slots_left = top_k - len(retained_ordered)
+            fillers = [sym for _, sym in scored if sym not in retained_set][:slots_left]
+            chosen = retained_set | set(fillers)
+        else:
+            chosen = {sym for _, sym in scored[:top_k]}
         for sym in eligible:
             if sym not in chosen:
                 rank_excluded.add(sym)
             else:
                 pass
         active = tuple(sym for sym in spec.universe.symbols if sym in chosen)
-        return active, filtered_out, rank_excluded
+        return active, filtered_out, rank_excluded, buffer_retained
     else:
-        return tuple(eligible), filtered_out, rank_excluded
+        return tuple(eligible), filtered_out, rank_excluded, buffer_retained
 
 
 def _run_core_engine(
@@ -1598,7 +1712,27 @@ def _run_core_engine(
     acct_ctx = prepared.acct_ctx
     eval_dates = acct_ctx.dates
     symbols = spec.universe.symbols
+    def_sym = spec.execution.defensive_asset
+    acct_symbols = (*symbols, def_sym) if def_sym is not None else symbols
     max_ladder = max(spec.regime.exposure_ladder)
+
+    def _to_acct_weights(risky_w: Mapping[str, float]) -> dict[str, float]:
+        out = {sym: float(risky_w[sym]) for sym in symbols}
+        if def_sym is not None:
+            risky_sum = math.fsum(out.values())
+            w_def = max(0.0, 1.0 - risky_sum)
+            out[def_sym] = w_def
+            while math.fsum(out.values()) > 1.0 or sum(out.values()) > 1.0:
+                if w_def <= 0.0:
+                    break
+                else:
+                    pass
+                step = max(max(math.fsum(out.values()), sum(out.values())) - 1.0, math.ulp(1.0))
+                w_def = max(0.0, w_def - step)
+                out[def_sym] = w_def
+        else:
+            pass
+        return out
 
     hyst_fsm = HysteresisFSM(spec.hysteresis.persist_days, spec.hysteresis.min_hold_days)
     tracker = _StopTracker(
@@ -1617,9 +1751,14 @@ def _run_core_engine(
     acct_records: list[tr.DailyLegAccounting] = []
     decisions: list[SessionDecisionRecord] = []
     prev_targets: dict[str, float] = {sym: 0.0 for sym in symbols}
+    prev_acct_targets: dict[str, float] = {sym: 0.0 for sym in acct_symbols}
+    prev_def_weight: float | None = None
     prev_hold_drifted = False
     prev_sleeve_exp: float | None = None
-    is_v2 = spec.schema_version == sp.STRATEGY_SCHEMA_VERSION_V2
+    is_v2_plus = spec.schema_version in {
+        sp.STRATEGY_SCHEMA_VERSION_V2,
+        sp.STRATEGY_SCHEMA_VERSION_V3,
+    }
 
     for k, cur_d in enumerate(eval_dates):
         g_idx = prepared.t0 + k
@@ -1632,7 +1771,7 @@ def _run_core_engine(
                 port_state,
                 eval_dates[k - 1],
                 cur_d,
-                prev_targets,
+                prev_acct_targets,
                 acct_ctx,
                 hold_drifted=prev_hold_drifted,
             )
@@ -1681,10 +1820,17 @@ def _run_core_engine(
         band_held = False
         filtered_out: set[str] = set()
         rank_excluded: set[str] = set()
+        buffer_retained: set[str] = set()
         clipped_legs: set[str] = set()
 
         if scheduled:
-            active_legs, filtered_out, rank_excluded = _select_active_legs(spec, prepared, g_idx)
+            prev_active = frozenset(sym for sym in symbols if prev_targets.get(sym, 0.0) > 0.0)
+            active_legs, filtered_out, rank_excluded, buffer_retained = _select_active_legs(
+                spec,
+                prepared,
+                g_idx,
+                prev_active=prev_active,
+            )
             cur_lr_windows: dict[str, Sequence[float]] | None = None
             if spec.sizing.mode == "cov_vol_target" and spec.sizing.vol_window is not None:
                 vw = spec.sizing.vol_window
@@ -1715,9 +1861,9 @@ def _run_core_engine(
                 and not stopped_today_legs
                 and not sleeve_stopped_today
             ):
-                cur_ref_w = day_acc.close_weights if is_v2 else prev_targets
+                cur_ref_w = day_acc.close_weights if is_v2_plus else prev_targets
                 active_masked = {s for s, w in masked_w.items() if w > 0.0}
-                active_ref = {s for s, w in cur_ref_w.items() if w > 0.0}
+                active_ref = {s for s in symbols if cur_ref_w.get(s, 0.0) > 0.0}
                 if active_masked == active_ref and active_masked:
                     l1_delta = math.fsum(abs(masked_w[s] - cur_ref_w.get(s, 0.0)) for s in symbols)
                     if l1_delta < spec.execution.rebalance_band:
@@ -1730,7 +1876,7 @@ def _run_core_engine(
                     final_w = masked_w
             else:
                 final_w = masked_w
-            cur_hold_drifted = is_v2 and band_held
+            cur_hold_drifted = is_v2_plus and band_held
             ref_stops = _emit_episode_and_reference_stops(
                 tracker,
                 spec,
@@ -1761,8 +1907,18 @@ def _run_core_engine(
                 or (sleeve_masked and any(day_acc.close_weights[s] > 0.0 for s in symbols))
                 or any(day_acc.close_weights[s] > 0.0 for s in leg_masked)
             )
-            cur_hold_drifted = is_v2 and not any_held_stopped
+            cur_hold_drifted = is_v2_plus and not any_held_stopped
         cur_sleeve_exp = math.fsum(final_w.values())
+        acct_w = _to_acct_weights(final_w)
+        def_alloc: DefensiveAllocationRecord | None = (
+            DefensiveAllocationRecord(
+                symbol=def_sym,
+                weight=acct_w[def_sym],
+                prev_weight=prev_def_weight,
+            )
+            if def_sym is not None
+            else None
+        )
         next_sess = cal.next_trading_day(date.fromisoformat(cur_d)).isoformat()
 
         # Build closed EnumItem leg records
@@ -1801,6 +1957,8 @@ def _run_core_engine(
                     reason_keys.append("selection_filtered")
                 elif sym in rank_excluded:
                     reason_keys.append("selection_top_k_excluded")
+                elif sym in buffer_retained:
+                    reason_keys.append("selection_buffer_retained")
                 elif spec.selection.filter_signal is not None or spec.selection.top_k is not None:
                     reason_keys.append("selection_passed")
                 else:
@@ -1866,9 +2024,12 @@ def _run_core_engine(
                 prev_sleeve_exposure=prev_sleeve_exp,
                 target_weights=dict(final_w),
                 legs=tuple(leg_records),
+                defensive_allocation=def_alloc,
             )
         )
         prev_targets = dict(final_w)
+        prev_acct_targets = acct_w
+        prev_def_weight = acct_w[def_sym] if def_sym is not None else None
         prev_hold_drifted = cur_hold_drifted
         prev_sleeve_exp = cur_sleeve_exp
 
@@ -1920,9 +2081,13 @@ def run_strategy_backtest(
     acct_records, decisions = _run_core_engine(spec, prepared)
     daily_records = _zip_daily_records(acct_records, decisions)
     rg = build_reality_gap_report(acct_records, prepared.acct_ctx.costs)
+    tier_syms = (
+        (*spec.universe.symbols, spec.execution.defensive_asset)
+        if spec.execution.defensive_asset is not None
+        else spec.universe.symbols
+    )
     tiers: dict[str, tr.DataTier] = {
-        sym: active_bundle.symbol_data_tiers.get(sym, "tradeable_etf")
-        for sym in spec.universe.symbols
+        sym: active_bundle.symbol_data_tiers.get(sym, "tradeable_etf") for sym in tier_syms
     }
 
     return StrategyBacktestResult(
@@ -2024,6 +2189,7 @@ def evaluate_strategy_signal(
         prev_sleeve_exposure=last.prev_sleeve_exposure,
         legs=last.legs,
         collinear_warnings=prepared.collinear_warnings,
+        defensive_allocation=last.defensive_allocation,
     )
 
 
@@ -2037,6 +2203,7 @@ __all__ = [
     "RETURN_BASIS_ENUMS",
     "BreakEvenFrictionResult",
     "DailyStrategyRecord",
+    "DefensiveAllocationRecord",
     "DrawdownBreakEvenGridResult",
     "EnumItem",
     "HysteresisFSM",
