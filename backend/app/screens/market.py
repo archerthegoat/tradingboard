@@ -2,18 +2,23 @@
 previous session, readings, the XL strip and mini charts in one payload."""
 
 import json
+import math
+import re
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.data import cftc, store
+from app.data import shiller as shiller_data
 from app.deps import ReadConn
 from app.domain import breadth, market, positioning, risk, volatility
+from app.domain import quant_math as qm
+from app.domain import regime_stability as rs
 from app.domain.market import ChangeMode, Series
 from app.screens import memo
 from app.screens.events import EventPrompt, evaluate_published_prompts
@@ -23,10 +28,21 @@ from app.universe import TRACKED
 
 router = APIRouter()
 
+_SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9._\-]{0,23}$")
+TRACKED_LABELS: dict[str, str] = {sym: label for sym, label, _ in TRACKED}
+VOL_REGIME_LABELS: dict[str, str] = {
+    "low_vol": "低波",
+    "normal_vol": "常态",
+    "high_vol": "高波",
+    "crisis": "危机",
+    "unknown": "数据不足",
+}
+
 Unit = Literal["", "%", "pp"]
 Cadence = Literal["daily", "weekly"]
 Direction = Literal["up", "down"]
 Channel = Literal["trend", "volatility", "credit"]
+# Legacy tb.market/1 CLI compatibility enum (active 4-pillar radar uses purely descriptive labels).
 Stance = Literal["可以主动做", "保持保守"]
 YEAR = market.YEAR
 
@@ -187,11 +203,152 @@ class TrendBenchmark(BaseModel):
     above_ma200: bool | None
 
 
+class PillarMetricModel(BaseModel):
+    key: str
+    label: str
+    value: float | None
+    unit: str
+    as_of: str | None
+    state: risk.State | None = None
+    detail: str | None = None
+
+
+class FourPillarItemModel(BaseModel):
+    key: market.PillarKey
+    title: str
+    state: risk.State
+    state_label: str
+    summary: str
+    metrics: list[PillarMetricModel]
+
+
+class FourPillarsRadarModel(BaseModel):
+    """2-Plane 4-Pillar orthogonal descriptive telemetry radar (zero prescriptive wording)."""
+
+    provenance: Literal["descriptive_telemetry"] = "descriptive_telemetry"
+    as_of: str | None
+    overall_state: risk.State
+    regime_label: str
+    pillars: list[FourPillarItemModel]
+    trend_breadth: FourPillarItemModel
+    vol_tail: FourPillarItemModel
+    credit_funding: FourPillarItemModel
+    rates_carry: FourPillarItemModel
+
+
+class SlowCycleFootnoteModel(BaseModel):
+    """Explicitly non-timing slow-cycle valuation footnote (Shiller CAPE & SPX ERP)."""
+
+    provenance: Literal["slow_cycle_context"] = "slow_cycle_context"
+    timing_eligible: Literal[False] = False
+    disclaimer: str
+    cape: float | None
+    cape_as_of: str | None
+    cape_percentile: float | None
+    spx_erp_pct: float | None
+    spx_erp_as_of: str | None
+
+
+class RegimeZoneModel(BaseModel):
+    start: str
+    end: str
+    level: risk.State
+    label: str
+
+
+class SpxRegimeChartModel(BaseModel):
+    dates: list[str]
+    spx_close: list[float]
+    sma200: list[float | None]
+    regime_zones: list[RegimeZoneModel]
+
+
+class YieldCurveChartModel(BaseModel):
+    tenors: list[str]
+    today: list[float | None]
+    ago_1m: list[float | None]
+    ago_1y: list[float | None]
+    spread_dates: list[str]
+    spread_2s10s: list[float | None]
+    spread_3m10s: list[float | None]
+
+
+class CreditSpreadsChartModel(BaseModel):
+    dates: list[str]
+    hy_oas: list[float | None]
+    baa10y: list[float | None]
+    hy_oas_p20: list[float | None]
+    hy_oas_p50: list[float | None]
+    hy_oas_p80: list[float | None]
+
+
+class FedBalanceSheetChartModel(BaseModel):
+    """Standalone honest H.4.1 components in $T alongside SPX (zero synthetic liquidity index)."""
+
+    dates: list[str]
+    walcl_t: list[float | None]
+    wresbal_t: list[float | None]
+    wdtgal_t: list[float | None]
+    rrpontsyd_t: list[float | None]
+    spx_close: list[float | None]
+
+
+class CrossAssetRowModel(BaseModel):
+    symbol: str
+    name: str
+    asset_class: market.CrossAssetClass
+    price: float | None
+    ret_1w: float | None
+    ret_1m: float | None
+    ret_3m: float | None
+    ret_1y: float | None
+    tsmom_126: float | None
+    ann_vol: float | None
+    ewma_vol: float | None
+    garch_vol: float | None
+    max_dd_1y: float | None
+    vol_regime: rs.VolRegime
+
+
+class _CrossAsset36Cache(BaseModel):
+    rows: list[CrossAssetRowModel]
+
+
+class MacroChartsResponse(BaseModel):
+    range: market.MacroChartRange
+    as_of: str | None
+    spx_regime: SpxRegimeChartModel
+    yield_curve: YieldCurveChartModel
+    credit_spreads: CreditSpreadsChartModel
+    fed_balance_sheet: FedBalanceSheetChartModel
+    cross_asset_36: list[CrossAssetRowModel]
+
+
+class VolRegimeZoneModel(BaseModel):
+    start: str
+    end: str
+    regime: rs.VolRegime
+    label: str
+
+
+class MacroVolDrilldownResponse(BaseModel):
+    symbol: str
+    as_of: str | None
+    window: int
+    dates: list[str]
+    ewma_vol_pct: list[float | None]
+    rv21_vol_pct: list[float | None]
+    garch_latest_pct: float | None
+    regime_zones: list[VolRegimeZoneModel]
+
+
 class MarketScreen(BaseModel):
     as_of: str | None
     risk_version: str
     today: Today
     summary: Summary
+    four_pillars: FourPillarsRadarModel | None = None
+    slow_cycle_footnote: SlowCycleFootnoteModel | None = None
     trend_benchmarks: list[TrendBenchmark] = Field(default_factory=list)
     plumbing: PlumbingSummaryModel
     event_prompts: list[EventPrompt] = Field(default_factory=list)
@@ -814,8 +971,116 @@ def _trend_benchmarks(x: Loader, as_of: str | None) -> list[TrendBenchmark]:
     return out
 
 
+def _skew(loader: Loader) -> Series:
+    """Prefer official CBOE_SKEW (T+0) when populated and at least as fresh as SKEW."""
+    cboe_pts = loader.fred("CBOE_SKEW")
+    fallback_pts = loader.fred("SKEW")
+    if cboe_pts and (not fallback_pts or cboe_pts[-1][0] >= fallback_pts[-1][0]):
+        return cboe_pts
+    else:
+        return fallback_pts
+
+
+def _pillar_to_model(p: market.PillarReading) -> FourPillarItemModel:
+    return FourPillarItemModel(
+        key=p.key,
+        title=p.title,
+        state=p.state,
+        state_label=p.state_label,
+        summary=p.summary,
+        metrics=[
+            PillarMetricModel(
+                key=m.key,
+                label=m.label,
+                value=m.value,
+                unit=m.unit,
+                as_of=m.as_of,
+                state=m.state,
+                detail=m.detail,
+            )
+            for m in p.metrics
+        ],
+    )
+
+
+def _build_four_pillars(
+    conn: sqlite3.Connection,
+    x: Loader,
+    plumbing_summary: PlumbingSummaryModel,
+    as_of: str | None,
+) -> FourPillarsRadarModel:
+    spx_members = _spx_members()
+    if as_of is not None and spx_members:
+        bars_by_sym = store.recent_bars(conn, spx_members, limit=breadth.MA200_WINDOW, as_of=as_of)
+        internal = breadth.compute_internal_breadth(spx_members, bars_by_sym, as_of)
+        above_ma50 = internal.above_ma50_pct
+        above_ma200 = internal.above_ma200_pct
+        breadth_day = internal.as_of if internal.coverage.gate_passed else None
+    else:
+        above_ma50 = None
+        above_ma200 = None
+        breadth_day = None
+
+    snap = market.evaluate_four_pillars(
+        as_of=as_of,
+        spx=x.bars("SPX"),
+        spy=x.bars("SPY"),
+        qqq=x.bars("QQQ"),
+        rsp=x.bars("RSP"),
+        vix=x.bars("VIX"),
+        vix3m=_vix3m(x),
+        skew=_skew(x),
+        hy_oas=x.fred("HY_OAS"),
+        baa10y=x.fred("BAA10Y"),
+        hyg_ief=market.ratio(x.bars("HYG"), x.bars("IEF")),
+        us10y=x.bars("US10Y"),
+        real10y=x.fred("REAL10Y"),
+        move=x.bars("MOVE"),
+        usdjpy=x.bars("USDJPY"),
+        above_ma50_pct=above_ma50,
+        above_ma200_pct=above_ma200,
+        breadth_as_of=breadth_day,
+        sofr_iorb_5d_median_bp=plumbing_summary.sofr_iorb_5d_median_bp,
+        sofr_as_of=plumbing_summary.obs_dates.get("SOFR_IORB_BP"),
+        funding_state=plumbing_summary.funding_state,
+    )
+    tb = _pillar_to_model(snap.trend_breadth)
+    vt = _pillar_to_model(snap.vol_tail)
+    cf = _pillar_to_model(snap.credit_funding)
+    rc = _pillar_to_model(snap.rates_carry)
+    return FourPillarsRadarModel(
+        provenance=snap.provenance,
+        as_of=snap.as_of,
+        overall_state=snap.overall_state,
+        regime_label=snap.regime_label,
+        pillars=[tb, vt, cf, rc],
+        trend_breadth=tb,
+        vol_tail=vt,
+        credit_funding=cf,
+        rates_carry=rc,
+    )
+
+
+def _build_slow_cycle_footnote(x: Loader, as_of: str | None) -> SlowCycleFootnoteModel:
+    snap = market.build_slow_cycle_footnote(
+        x.fred(shiller_data.SERIES_KEY),
+        x.fred("REAL10Y"),
+        as_of=as_of,
+    )
+    return SlowCycleFootnoteModel(
+        provenance=snap.provenance,
+        timing_eligible=snap.timing_eligible,
+        disclaimer=snap.disclaimer,
+        cape=snap.cape,
+        cape_as_of=snap.cape_as_of,
+        cape_percentile=snap.cape_percentile,
+        spx_erp_pct=snap.spx_erp_pct,
+        spx_erp_as_of=snap.spx_erp_as_of,
+    )
+
+
 def _market_cache_key() -> str:
-    return f"market:{risk.RISK_COPY_VERSION}"
+    return f"market:{risk.RISK_COPY_VERSION}:4p"
 
 
 def market_screen(conn: sqlite3.Connection) -> MarketScreen:
@@ -901,16 +1166,341 @@ def _market_screen(conn: sqlite3.Connection) -> MarketScreen:
     ]
     summary = _summary(readings, histories, calendar, x.bars("SPX"))
     screen_as_of = by_key["SPX"].as_of
+    plumbing_summary = load_plumbing_summary(conn, screen_as_of)
     return MarketScreen(
         as_of=screen_as_of,
         risk_version=risk.RISK_VERSION,
         today=_today(summary.conclusion, by_key, summary.channels),
         summary=summary,
+        four_pillars=_build_four_pillars(conn, x, plumbing_summary, screen_as_of),
+        slow_cycle_footnote=_build_slow_cycle_footnote(x, screen_as_of),
         trend_benchmarks=_trend_benchmarks(x, screen_as_of),
-        plumbing=load_plumbing_summary(conn, screen_as_of),
+        plumbing=plumbing_summary,
         event_prompts=evaluate_published_prompts(conn, screen_as_of),
         groups=groups,
         sectors=sectors,
         charts=_charts(x, by_key, series),
         positioning=_positioning(conn),
+    )
+
+
+def _opt_round(val: float | None, digits: int) -> float | None:
+    if val is None or isinstance(val, bool) or not math.isfinite(val):
+        return None
+    else:
+        return round(float(val), digits)
+
+
+def _validate_symbol(raw: str) -> str:
+    cleaned = raw.strip().upper()
+    if not cleaned or not _SYMBOL_RE.match(cleaned):
+        raise HTTPException(status_code=422, detail=f"无效标的代码 {raw!r}")
+    else:
+        return cleaned
+
+
+def _sample_ann_vol_pct(returns: list[float]) -> float | None:
+    if len(returns) < 20:
+        return None
+    else:
+        pass
+    n = len(returns)
+    mean = math.fsum(returns) / float(n)
+    var = math.fsum((r - mean) * (r - mean) for r in returns) / float(n - 1)
+    if not math.isfinite(var) or var < 0.0:
+        return None
+    else:
+        return round(math.sqrt(var) * math.sqrt(float(YEAR)) * 100.0, 2)
+
+
+def _build_cross_asset_36(conn: sqlite3.Connection, as_of: str | None) -> list[CrossAssetRowModel]:
+    symbols = [sym for sym, _ in market.CROSS_ASSET_36_SPEC]
+    bars_map = store.recent_bars(conn, symbols, limit=800, as_of=as_of)
+    rows: list[CrossAssetRowModel] = []
+    for sym, asset_class in market.CROSS_ASSET_36_SPEC:
+        raw_bars = [b for b in bars_map.get(sym, ()) if math.isfinite(b.close) and b.close > 0.0]
+        if not raw_bars:
+            continue
+        else:
+            pass
+        series: Series = [(b.date, b.close) for b in raw_bars]
+        closes = [b.close for b in raw_bars]
+        rets = [closes[i] / closes[i - 1] - 1.0 for i in range(1, len(closes))]
+        r_tail = rets[-756:]
+
+        ann_vol = _sample_ann_vol_pct(rets[-YEAR:])
+        if len(r_tail) >= 20:
+            ewma_seq = qm.compute_causal_ewma_vol(r_tail, lam=0.94, seed_window=20)
+            latest_ewma = next((v for v in reversed(ewma_seq) if v is not None), None)
+            ewma_vol = _opt_round(latest_ewma, 2)
+        else:
+            ewma_vol = None
+
+        # Single-window fast causal GARCH(1,1) MLE on trailing <= 756 returns (never rolling refit).
+        if len(r_tail) >= 60:
+            garch_fit = qm.fit_garch11_mle(r_tail, dist="normal")
+            garch_vol = (
+                _opt_round(garch_fit.next_day_vol_ann_pct, 2)
+                if garch_fit.valid and garch_fit.next_day_vol_ann_pct is not None
+                else None
+            )
+        else:
+            garch_vol = None
+
+        if len(r_tail) >= 42:
+            eff_min = min(rs.DEFAULT_MIN_OBS, max(20, len(r_tail) // 4))
+            eff_win = max(eff_min, min(rs.DEFAULT_ROLLING_WINDOW, len(r_tail)))
+            cls = rs.classify_causal_vol_regimes(
+                regime_basis="asset_rv_percentile",
+                returns=r_tail,
+                rolling_window=eff_win,
+                min_obs=eff_min,
+            )
+            vol_reg: rs.VolRegime = cls.regimes[-1] if cls.valid and cls.regimes else "unknown"
+        else:
+            vol_reg = "unknown"
+
+        inst = store.instrument(conn, sym)
+        display_name = TRACKED_LABELS.get(sym) or (
+            str(inst["name"]) if inst and inst["name"] else sym
+        )
+        rows.append(
+            CrossAssetRowModel(
+                symbol=sym,
+                name=display_name,
+                asset_class=asset_class,
+                price=round(closes[-1], 4),
+                ret_1w=_opt_round(market.change(series, 5, "pct"), 2),
+                ret_1m=_opt_round(market.change(series, 21, "pct"), 2),
+                ret_3m=_opt_round(market.change(series, 63, "pct"), 2),
+                ret_1y=_opt_round(market.change(series, YEAR, "pct"), 2),
+                tsmom_126=_opt_round(market.change(series, 126, "pct"), 2),
+                ann_vol=ann_vol,
+                ewma_vol=ewma_vol,
+                garch_vol=garch_vol,
+                max_dd_1y=market.max_drawdown_pct(closes[-YEAR:]),
+                vol_regime=vol_reg,
+            )
+        )
+    return rows
+
+
+def build_macro_charts(
+    conn: sqlite3.Connection,
+    *,
+    chart_range: market.MacroChartRange = "5Y",
+    as_of: str | None = None,
+) -> MacroChartsResponse:
+    """Build multi-year causal macro charts & 36-ETF cross-asset scoreboard."""
+    x = Loader(conn)
+    spx = x.bars("SPX")
+    if as_of is not None:
+        eff_as_of: str | None = as_of[:10]
+    elif spx:
+        eff_as_of = spx[-1][0]
+    else:
+        hy_tmp = x.fred("HY_OAS")
+        eff_as_of = hy_tmp[-1][0] if hy_tmp else None
+
+    start_date = market.range_start_date(eff_as_of, chart_range)
+    vix = x.bars("VIX")
+    vix_ratio = market.ratio(vix, _vix3m(x))
+    hy_oas = x.fred("HY_OAS")
+    baa10y = x.fred("BAA10Y")
+
+    spx_reg = market.build_spx_regime_series(
+        spx,
+        vix=vix,
+        hy_oas=hy_oas,
+        baa10y=baa10y,
+        vix_ratio=vix_ratio,
+        as_of=eff_as_of,
+        start_date=start_date,
+    )
+    us5y = x.bars("US5Y") or x.fred("US5Y") or x.fred("DGS5")
+    yc = market.build_yield_curve_snapshot(
+        us3m=x.bars("US3M"),
+        us2y=x.fred("US2Y"),
+        us5y=us5y,
+        us10y=x.bars("US10Y"),
+        us30y=x.bars("US30Y"),
+        as_of=eff_as_of,
+        start_date=start_date,
+    )
+    cs = market.build_credit_spreads_series(
+        hy_oas=hy_oas,
+        baa10y=baa10y,
+        as_of=eff_as_of,
+        start_date=start_date,
+    )
+    fed_bs = market.build_fed_balance_sheet_series(
+        walcl=x.fred("WALCL"),
+        wresbal=x.fred("WRESBAL"),
+        wdtgal=x.fred("WDTGAL"),
+        rrpontsyd=x.fred("RRPONTSYD"),
+        spx=spx,
+        as_of=eff_as_of,
+        start_date=start_date,
+    )
+    ca36_key = f"macro-charts:ca36:{eff_as_of or 'none'}"
+    cross_asset_36 = remember(
+        conn, ca36_key, lambda: _CrossAsset36Cache(rows=_build_cross_asset_36(conn, eff_as_of))
+    ).rows
+
+    return MacroChartsResponse(
+        range=chart_range,
+        as_of=eff_as_of,
+        spx_regime=SpxRegimeChartModel(
+            dates=list(spx_reg.dates),
+            spx_close=list(spx_reg.spx_close),
+            sma200=list(spx_reg.sma200),
+            regime_zones=[
+                RegimeZoneModel(start=z.start, end=z.end, level=z.level, label=z.label)
+                for z in spx_reg.regime_zones
+            ],
+        ),
+        yield_curve=YieldCurveChartModel(
+            tenors=list(yc.tenors),
+            today=list(yc.today),
+            ago_1m=list(yc.ago_1m),
+            ago_1y=list(yc.ago_1y),
+            spread_dates=list(yc.spread_dates),
+            spread_2s10s=list(yc.spread_2s10s),
+            spread_3m10s=list(yc.spread_3m10s),
+        ),
+        credit_spreads=CreditSpreadsChartModel(
+            dates=list(cs.dates),
+            hy_oas=list(cs.hy_oas),
+            baa10y=list(cs.baa10y),
+            hy_oas_p20=list(cs.hy_oas_p20),
+            hy_oas_p50=list(cs.hy_oas_p50),
+            hy_oas_p80=list(cs.hy_oas_p80),
+        ),
+        fed_balance_sheet=FedBalanceSheetChartModel(
+            dates=list(fed_bs.dates),
+            walcl_t=list(fed_bs.walcl_t),
+            wresbal_t=list(fed_bs.wresbal_t),
+            wdtgal_t=list(fed_bs.wdtgal_t),
+            rrpontsyd_t=list(fed_bs.rrpontsyd_t),
+            spx_close=list(fed_bs.spx_close),
+        ),
+        cross_asset_36=cross_asset_36,
+    )
+
+
+def build_macro_vol_drilldown(
+    conn: sqlite3.Connection,
+    symbol: str,
+    *,
+    window: int = 252,
+    as_of: str | None = None,
+) -> MacroVolDrilldownResponse:
+    """Build trailing `window`-session EWMA, 21d RV, latest single-window GARCH, & regime zones."""
+    sym = _validate_symbol(symbol)
+    fetch_limit = window + 760
+    bars_map = store.recent_bars(conn, [sym], limit=fetch_limit, as_of=as_of)
+    raw_bars = [b for b in bars_map.get(sym, ()) if math.isfinite(b.close) and b.close > 0.0]
+    if len(raw_bars) < 2:
+        return MacroVolDrilldownResponse(
+            symbol=sym,
+            as_of=raw_bars[-1].date if raw_bars else None,
+            window=window,
+            dates=[],
+            ewma_vol_pct=[],
+            rv21_vol_pct=[],
+            garch_latest_pct=None,
+            regime_zones=[],
+        )
+    else:
+        pass
+
+    ret_dates = [raw_bars[i].date for i in range(1, len(raw_bars))]
+    rets = [raw_bars[i].close / raw_bars[i - 1].close - 1.0 for i in range(1, len(raw_bars))]
+    ewma_full = qm.compute_causal_ewma_vol(rets, lam=0.94, seed_window=20)
+    rv21_full = market.rolling_realized_vol_21d(rets, window=21)
+
+    r_garch = rets[-756:]
+    if len(r_garch) >= 60:
+        garch_fit = qm.fit_garch11_mle(r_garch, dist="normal")
+        garch_latest = (
+            _opt_round(garch_fit.next_day_vol_ann_pct, 2)
+            if garch_fit.valid and garch_fit.next_day_vol_ann_pct is not None
+            else None
+        )
+    else:
+        garch_latest = None
+
+    if len(rets) >= 42:
+        eff_min = min(rs.DEFAULT_MIN_OBS, max(20, len(rets) // 4))
+        eff_win = max(eff_min, min(rs.DEFAULT_ROLLING_WINDOW, len(rets)))
+        cls = rs.classify_causal_vol_regimes(
+            regime_basis="asset_rv_percentile",
+            returns=rets,
+            rolling_window=eff_win,
+            min_obs=eff_min,
+        )
+        all_regimes: tuple[rs.VolRegime, ...] = (
+            cls.regimes if cls.valid else tuple("unknown" for _ in rets)
+        )
+    else:
+        all_regimes = tuple("unknown" for _ in rets)
+
+    tail_dates = ret_dates[-window:]
+    tail_ewma = [_opt_round(v, 2) for v in ewma_full[-window:]]
+    tail_rv21 = rv21_full[-window:]
+    tail_regimes = list(all_regimes[-window:])
+    merged = market.merge_regime_zones(tail_dates, tail_regimes, VOL_REGIME_LABELS)
+    zones = [
+        VolRegimeZoneModel(start=st, end=en, regime=reg, label=lbl)  # type: ignore[arg-type]
+        for st, en, reg, lbl in merged
+    ]
+    return MacroVolDrilldownResponse(
+        symbol=sym,
+        as_of=raw_bars[-1].date,
+        window=window,
+        dates=tail_dates,
+        ewma_vol_pct=tail_ewma,
+        rv21_vol_pct=tail_rv21,
+        garch_latest_pct=garch_latest,
+        regime_zones=zones,
+    )
+
+
+@router.get(
+    "/api/screens/macro-charts",
+    operation_id="getMacroCharts",
+    response_model=MacroChartsResponse,
+)
+def get_macro_charts(
+    request: Request,
+    conn: ReadConn,
+    chart_range: Annotated[market.MacroChartRange, Query(alias="range")] = "5Y",
+) -> Response:
+    """Multi-year interactive causal macro charts & 36-ETF cross-asset scoreboard (cached)."""
+    return memo.cached_response(
+        request,
+        conn,
+        f"macro-charts:r={chart_range}",
+        lambda: build_macro_charts(conn, chart_range=chart_range),
+    )
+
+
+@router.get(
+    "/api/screens/macro-charts/vol/{symbol}",
+    operation_id="getMacroChartsVol",
+    response_model=MacroVolDrilldownResponse,
+)
+def get_macro_charts_vol(
+    symbol: str,
+    request: Request,
+    conn: ReadConn,
+    window: Annotated[int, Query(ge=21, le=1260)] = 252,
+) -> Response:
+    """Daily causal EWMA/RV21/GARCH volatility drilldown for any ETF/symbol (cached)."""
+    sym = _validate_symbol(symbol)
+    return memo.cached_response(
+        request,
+        conn,
+        f"macro-charts:vol:{sym}:w={window}",
+        lambda: build_macro_vol_drilldown(conn, sym, window=window),
     )

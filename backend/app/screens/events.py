@@ -36,6 +36,7 @@ from app.deps import (
 from app.domain import events as ev
 from app.domain import events_validation as ev_val
 from app.domain import market as market_domain
+from app.domain import plumbing as plumbing_domain
 from app.domain import risk
 from app.domain import sector_fundamentals as sec_fund
 from app.domain.bars import Bar
@@ -397,6 +398,48 @@ class EventTimelineResponse(BaseModel):
     episode_horizons_dev: list[RadarHorizonImpact] = Field(default_factory=list)
     episode_horizons_oos: list[RadarHorizonImpact] = Field(default_factory=list)
     oos_snapshot: EventOosSnapshotModel | None = None
+
+
+class CoOccurrenceMetricsModel(BaseModel):
+    vix: float | None = None
+    hy_oas: float | None = None
+    real10y: float | None = None
+    move: float | None = None
+    spx_dd_63d: float | None = None
+
+
+class CoOccurrenceTodayModel(BaseModel):
+    date: str | None = None
+    trend_breadth: risk.State
+    vol_tail: risk.State
+    credit_funding: risk.State
+    rates_carry: risk.State
+    metrics: CoOccurrenceMetricsModel
+
+
+class CoOccurrenceTriggerModel(BaseModel):
+    trigger_date: str
+    split: Literal["dev", "oos"]
+    trend_breadth: risk.State
+    vol_tail: risk.State
+    credit_funding: risk.State
+    rates_carry: risk.State
+    metrics: CoOccurrenceMetricsModel
+    fwd_63d_pct: float | None = None
+    fwd_126d_pct: float | None = None
+    fwd_252d_pct: float | None = None
+    outcome: Literal["win", "loss", "pending"]
+    similarity_score: float
+
+
+class EventCoOccurrenceResponse(BaseModel):
+    event_id: int
+    event_key: str
+    title: str
+    as_of: str | None = None
+    oos_redacted: bool = False
+    today: CoOccurrenceTodayModel
+    historical_triggers: list[CoOccurrenceTriggerModel]
 
 
 class RadarHorizonImpact(BaseModel):
@@ -2352,6 +2395,7 @@ def _unpublish_dependents(
 def _invalidate_event_caches(conn: sqlite3.Connection) -> None:
     memo.invalidate(conn, "market")
     memo.invalidate(conn, "event-timeline")
+    memo.invalidate(conn, "event-co-occurrence")
     memo.invalidate(conn, "events-radar")
     memo.invalidate(conn, "events")
 
@@ -3891,6 +3935,259 @@ def get_event_timeline_endpoint(event_id: int, request: Request, conn: ReadConn)
     """
     return memo.cached_response(
         request, conn, f"event-timeline:{event_id}", lambda: _build_event_timeline(conn, event_id)
+    )
+
+
+def _co_occurrence_metrics_model(m: market_domain.CoOccurrenceMetrics) -> CoOccurrenceMetricsModel:
+    return CoOccurrenceMetricsModel(
+        vix=m.vix,
+        hy_oas=m.hy_oas,
+        real10y=m.real10y,
+        move=m.move,
+        spx_dd_63d=m.spx_dd_63d,
+    )
+
+
+def _load_macro_index_for_co_occurrence(
+    conn: sqlite3.Connection,
+) -> tuple[market_domain.PointInTimeMacroIndex, str | None]:
+    def closes(sym: str) -> Series:
+        return [(b.date, b.close) for b in store.get_bars(conn, sym)]
+
+    spx = closes("SPX")
+    vix3m_cboe = store.get_series(conn, "CBOE_VIX3M")
+    vix3m_fred = store.get_series(conn, "VIX3M")
+    if vix3m_cboe and (not vix3m_fred or vix3m_cboe[-1][0] >= vix3m_fred[-1][0]):
+        vix3m = vix3m_cboe
+    else:
+        vix3m = vix3m_fred
+
+    skew_cboe = store.get_series(conn, "CBOE_SKEW")
+    skew_fb = store.get_series(conn, "SKEW")
+    if skew_cboe and (not skew_fb or skew_cboe[-1][0] >= skew_fb[-1][0]):
+        skew = skew_cboe
+    else:
+        skew = skew_fb
+
+    sofr_rows = plumbing_domain.compute_sofr_iorb_spread(
+        store.get_series(conn, "SOFR"),
+        store.get_series(conn, "IOER"),
+        store.get_series(conn, "IORB"),
+        as_of=None,
+    )
+    sofr_5d = plumbing_domain.compute_rolling_median([(d, v) for d, v, _ in sofr_rows])
+
+    idx = market_domain.PointInTimeMacroIndex(
+        spx=spx,
+        spy=closes("SPY"),
+        qqq=closes("QQQ"),
+        rsp=closes("RSP"),
+        vix=closes("VIX"),
+        vix3m=vix3m,
+        skew=skew,
+        hy_oas=store.get_series(conn, "HY_OAS"),
+        baa10y=store.get_series(conn, "BAA10Y"),
+        hyg_ief=market_domain.ratio(closes("HYG"), closes("IEF")),
+        us10y=closes("US10Y"),
+        real10y=store.get_series(conn, "REAL10Y"),
+        move=closes("MOVE"),
+        usdjpy=closes("USDJPY"),
+        sofr_iorb_5d_series=sofr_5d,
+    )
+    spx_as_of = spx[-1][0] if spx else None
+    return idx, spx_as_of
+
+
+def _build_event_co_occurrence(
+    conn: sqlite3.Connection, event_id: int
+) -> EventCoOccurrenceResponse:
+    row = store.get_event(conn, event_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
+    else:
+        pass
+
+    series_keys, state_keys = catalog_keys()
+    latest_specs, latest_versions, by_kv = _latest_specs_and_versions(conn)
+    raw_def = json.loads(row["definition"])
+    report = json.loads(row["report"]) if row["report"] else None
+    parsed_spec, eval_refs, refs_ok, spec_hash = _resolve_event_eval_context(
+        raw_def,
+        report if isinstance(report, Mapping) else None,
+        latest_specs=latest_specs,
+        latest_versions=latest_versions,
+        by_kv=by_kv,
+    )
+    if parsed_spec is None or spec_hash is None:
+        raise HTTPException(status_code=422, detail=f"事件 #{event_id} 定义或哈希解析失败")
+    else:
+        pass
+    try:
+        spec = ev.validate_spec(
+            parsed_spec,
+            available_series=series_keys,
+            eligible_series=series_keys,
+            available_states=state_keys,
+            allowed_targets=EVENT_TARGET_SYMBOLS,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    chain_ok, _ = store.verify_event_trial_chain(conn)
+    promotable = chain_ok and (
+        store.find_promotable_trial(conn, spec_hash=spec_hash, events_version=ev.EVENTS_VERSION)
+        is not None
+    )
+    legacy_v11 = _is_published_legacy_v11(row)
+    allow_oos = refs_ok and (promotable or legacy_v11)
+    oos_redacted = not allow_oos
+
+    try:
+        needed = _collect_needed_readings(spec, eval_refs)
+        inputs = load_event_inputs(
+            conn,
+            needed_readings=needed,
+            target_symbol=spec.target_symbol,
+            include_regime_channels=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    raw_bench = inputs.benchmark_for(spec.target_symbol)
+    dedup_bench: dict[str, float] = {}
+    for d, p in raw_bench:
+        if p > 0.0 and math.isfinite(p):
+            dedup_bench[d] = float(p)
+        else:
+            pass
+    clean_bench = sorted(dedup_bench.items())
+    dates = [d for d, _ in clean_bench]
+    prices = [p for _, p in clean_bench]
+
+    macro_index, spx_as_of = _load_macro_index_for_co_occurrence(conn)
+    today_date = spx_as_of or (dates[-1] if dates else None)
+    today_state = macro_index.evaluate(today_date)
+
+    if dates:
+        try:
+            statuses, _ = ev.evaluate_event_series(
+                spec,
+                calendar=dates,
+                series=inputs.series,
+                states=inputs.states,
+                cadences=inputs.cadences,
+                avail_rules=inputs.avail_rules,
+                eligible_series=series_keys,
+                state_members=inputs.state_members,
+                referenced_events=eval_refs,
+                as_of=dates[-1],
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        statuses = []
+
+    status_by_date = dict(statuses)
+    triggered_indices = [i for i, d in enumerate(dates) if status_by_date.get(d) == "triggered"]
+    gap = spec.gate.primary_horizon
+    onset_indices: list[int] = []
+    last_trig: int | None = None
+    for idx in triggered_indices:
+        if last_trig is None or idx - last_trig >= gap:
+            onset_indices.append(idx)
+        else:
+            pass
+        last_trig = idx
+
+    oos_split_idx = next(
+        (i for i, d in enumerate(dates) if d >= ev.FINAL_OOS_START),
+        len(dates),
+    )
+    # Physical truncation < FINAL_OOS_START guarantees zero OOS price leakage when unpromoted.
+    fwd_prices = prices if allow_oos else prices[:oos_split_idx]
+    ret_63 = ev_val.compute_forward_metrics(fwd_prices, 63, "return")
+    ret_126 = ev_val.compute_forward_metrics(fwd_prices, 126, "return")
+    ret_252 = ev_val.compute_forward_metrics(fwd_prices, 252, "return")
+    ret_primary = ev_val.compute_forward_metrics(fwd_prices, spec.gate.primary_horizon, "return")
+    dir_sign = 1 if spec.gate.direction == "better" else -1
+
+    triggers: list[CoOccurrenceTriggerModel] = []
+    for start_idx in onset_indices:
+        trig_date = dates[start_idx]
+        split: Literal["dev", "oos"] = "oos" if trig_date >= ev.FINAL_OOS_START else "dev"
+        hist_state = macro_index.evaluate(trig_date)
+        sim = market_domain.compute_co_occurrence_similarity(today_state, hist_state)
+
+        if split == "oos" and oos_redacted:
+            r63_val: float | None = None
+            r126_val: float | None = None
+            r252_val: float | None = None
+            outcome: Literal["win", "loss", "pending"] = "pending"
+        else:
+            r63_raw = ret_63[start_idx] if start_idx < len(ret_63) else None
+            r126_raw = ret_126[start_idx] if start_idx < len(ret_126) else None
+            r252_raw = ret_252[start_idx] if start_idx < len(ret_252) else None
+            prim_raw = ret_primary[start_idx] if start_idx < len(ret_primary) else None
+            r63_val = round(r63_raw, 2) if r63_raw is not None else None
+            r126_val = round(r126_raw, 2) if r126_raw is not None else None
+            r252_val = round(r252_raw, 2) if r252_raw is not None else None
+            if prim_raw is None:
+                outcome = "pending"
+            elif prim_raw * dir_sign > 0.0:
+                outcome = "win"
+            else:
+                outcome = "loss"
+
+        triggers.append(
+            CoOccurrenceTriggerModel(
+                trigger_date=trig_date,
+                split=split,
+                trend_breadth=hist_state.trend_breadth,
+                vol_tail=hist_state.vol_tail,
+                credit_funding=hist_state.credit_funding,
+                rates_carry=hist_state.rates_carry,
+                metrics=_co_occurrence_metrics_model(hist_state.metrics),
+                fwd_63d_pct=r63_val,
+                fwd_126d_pct=r126_val,
+                fwd_252d_pct=r252_val,
+                outcome=outcome,
+                similarity_score=sim,
+            )
+        )
+
+    return EventCoOccurrenceResponse(
+        event_id=int(row["id"]),
+        event_key=str(row["key"]),
+        title=spec.name,
+        as_of=today_date,
+        oos_redacted=oos_redacted,
+        today=CoOccurrenceTodayModel(
+            date=today_state.date,
+            trend_breadth=today_state.trend_breadth,
+            vol_tail=today_state.vol_tail,
+            credit_funding=today_state.credit_funding,
+            rates_carry=today_state.rates_carry,
+            metrics=_co_occurrence_metrics_model(today_state.metrics),
+        ),
+        historical_triggers=triggers,
+    )
+
+
+@router.get(
+    "/api/events/{event_id}/co-occurrence",
+    operation_id="getEventCoOccurrence",
+    response_model=EventCoOccurrenceResponse,
+)
+def get_event_co_occurrence_endpoint(event_id: int, request: Request, conn: ReadConn) -> Response:
+    """Today's 4-pillar descriptive macro state alongside every point-in-time historical trigger.
+
+    Cached via `memo.cached_response` with DB watermark protection; strictly redacts OOS forward
+    returns for any unpromoted event.
+    """
+    wm = _events_db_watermark(conn)
+    cache_key = f"event-co-occurrence:{event_id}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
+    return memo.cached_response(
+        request, conn, cache_key, lambda: _build_event_co_occurrence(conn, event_id)
     )
 
 
