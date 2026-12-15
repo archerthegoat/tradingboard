@@ -390,15 +390,45 @@ def test_anti_self_grading_blocks_delete_move_skip_xfail_and_comment_spoof(tmp_p
     assert any("assertion count decreased" in v for v in r_skip["violations"])
 
 
-def test_pr_size_caps_enforce_200_net_lines_and_5_files(tmp_path):
+def test_pr_size_caps_enforce_split_prod_test_limits_and_8_files(tmp_path):
     repo = _init_repo(tmp_path)
 
-    # 1. 6 non-generated files => BLOCKED
+    # 1. 8 non-generated/non-fixture files + 2 golden fixtures => PASS (8 <= 8)
+    _git(repo, "checkout", "-b", "agent/issue-30", "main")
+    for idx in range(8):
+        (repo / "docs" / f"ok{idx}.md").write_text(f"doc {idx}\n", encoding="utf-8")
+    (repo / "backend" / "tests" / "fixtures").mkdir(parents=True, exist_ok=True)
+    (repo / "backend" / "tests" / "fixtures" / "snap.json").write_text(
+        "\n".join(f'  "k{i}": {i},' for i in range(600)) + "\n",
+        encoding="utf-8",
+    )
+    (repo / "backend" / "tests" / "fixtures" / "bars.csv").write_text(
+        "\n".join(f"2026-01-{i % 28 + 1:02d},{i}" for i in range(600)) + "\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "docs: 8 files plus golden fixtures")
+    r_ok8 = guard.evaluate_pr_guard(
+        repo,
+        base_ref="main",
+        head_ref_commit="agent/issue-30",
+        head_branch="agent/issue-30",
+        pr_body="Fixes #30",
+        repo_slug=REPO_SLUG,
+        issue_fetcher=_ok_issue_fetcher,
+    )
+    assert r_ok8["status"] == "PASS"
+    assert r_ok8["counted_file_count"] == 8
+    assert r_ok8["excluded_fixture_file_count"] == 2
+    assert r_ok8["net_added_prod_lines"] == 8
+    assert r_ok8["net_added_test_lines"] == 0
+
+    # 2. 9 non-generated/non-fixture files => BLOCKED (> 8)
     _git(repo, "checkout", "-b", "agent/issue-31", "main")
-    for idx in range(6):
+    for idx in range(9):
         (repo / "docs" / f"f{idx}.md").write_text(f"doc {idx}\n", encoding="utf-8")
     _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "docs: 6 files")
+    _git(repo, "commit", "-m", "docs: 9 files")
     r_files = guard.evaluate_pr_guard(
         repo,
         base_ref="main",
@@ -409,16 +439,16 @@ def test_pr_size_caps_enforce_200_net_lines_and_5_files(tmp_path):
         issue_fetcher=_ok_issue_fetcher,
     )
     assert r_files["status"] == "BLOCKED"
-    assert any("6 files changed > limit 5" in v for v in r_files["violations"])
+    assert any("9 files changed > limit 8" in v for v in r_files["violations"])
 
-    # 2. 201 net added lines => BLOCKED
+    # 3. 201 net added prod lines => BLOCKED
     _git(repo, "checkout", "-b", "agent/issue-32", "main")
     (repo / "frontend" / "src" / "big.ts").write_text(
         "\n".join(f"export const v{i} = {i}" for i in range(201)) + "\n",
         encoding="utf-8",
     )
     _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "feat: 201 net lines")
+    _git(repo, "commit", "-m", "feat: 201 net prod lines")
     r_lines = guard.evaluate_pr_guard(
         repo,
         base_ref="main",
@@ -429,16 +459,16 @@ def test_pr_size_caps_enforce_200_net_lines_and_5_files(tmp_path):
         issue_fetcher=_ok_issue_fetcher,
     )
     assert r_lines["status"] == "BLOCKED"
-    assert any("net added lines 201 > limit 200" in v for v in r_lines["violations"])
+    assert any("net added prod lines 201 > limit 200" in v for v in r_lines["violations"])
 
-    # 3. Exactly 200 net added lines => PASS
+    # 4. Exactly 200 net added prod lines => PASS
     _git(repo, "checkout", "-b", "agent/issue-33", "main")
     (repo / "frontend" / "src" / "ok200.ts").write_text(
         "\n".join(f"export const v{i} = {i}" for i in range(200)) + "\n",
         encoding="utf-8",
     )
     _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "feat: 200 net lines")
+    _git(repo, "commit", "-m", "feat: 200 net prod lines")
     r_ok200 = guard.evaluate_pr_guard(
         repo,
         base_ref="main",
@@ -450,8 +480,9 @@ def test_pr_size_caps_enforce_200_net_lines_and_5_files(tmp_path):
     )
     assert r_ok200["status"] == "PASS"
     assert r_ok200["net_added_lines"] == 200
+    assert r_ok200["net_added_prod_lines"] == 200
 
-    # 4. 250 added and 100 deleted => net 150 <= 200 => PASS
+    # 5. 250 added and 100 deleted prod => net 150 <= 200 => PASS
     _git(repo, "checkout", "-b", "agent/issue-34-base", "main")
     (repo / "frontend" / "src" / "shrink.ts").write_text(
         "\n".join(f"export const old{i} = {i}" for i in range(100)) + "\n",
@@ -480,6 +511,179 @@ def test_pr_size_caps_enforce_200_net_lines_and_5_files(tmp_path):
     assert r_net150["added_lines"] == 250
     assert r_net150["deleted_lines"] == 100
     assert r_net150["net_added_lines"] == 150
+    assert r_net150["net_added_prod_lines"] == 150
+
+
+def test_split_prod_and_test_caps_block_overflow_cross_bucket_gaming_and_fixture_abuse(tmp_path):
+    repo = _init_repo(tmp_path)
+
+    # 1. 180 prod lines + 400 test lines (backend + frontend .test.tsx) => PASS
+    _git(repo, "checkout", "-b", "agent/issue-35", "main")
+    (repo / "frontend" / "src" / "feature.ts").write_text(
+        "\n".join(f"export const p{i} = {i}" for i in range(180)) + "\n",
+        encoding="utf-8",
+    )
+    (repo / "backend" / "tests" / "test_extra.py").write_text(
+        "\n".join(f"def test_case_{i}(): assert {i} == {i}" for i in range(250)) + "\n",
+        encoding="utf-8",
+    )
+    (repo / "frontend" / "src" / "pages").mkdir(parents=True, exist_ok=True)
+    (repo / "frontend" / "src" / "pages" / "Demo.test.tsx").write_text(
+        "\n".join(f"it('c{i}', () => {{ expect({i}).toBe({i}) }})" for i in range(150)) + "\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "feat: 180 prod + 400 test lines")
+    r_split_ok = guard.evaluate_pr_guard(
+        repo,
+        base_ref="main",
+        head_ref_commit="agent/issue-35",
+        head_branch="agent/issue-35",
+        pr_body="Fixes #35",
+        repo_slug=REPO_SLUG,
+        issue_fetcher=_ok_issue_fetcher,
+    )
+    assert r_split_ok["status"] == "PASS"
+    assert r_split_ok["net_added_prod_lines"] == 180
+    assert r_split_ok["net_added_test_lines"] == 400
+
+    # 2. 401 net added test lines => BLOCKED
+    _git(repo, "checkout", "-b", "agent/issue-36", "main")
+    (repo / "backend" / "tests" / "test_too_big.py").write_text(
+        "\n".join(f"def test_big_{i}(): assert {i} == {i}" for i in range(401)) + "\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "test: 401 test lines")
+    r_test_over = guard.evaluate_pr_guard(
+        repo,
+        base_ref="main",
+        head_ref_commit="agent/issue-36",
+        head_branch="agent/issue-36",
+        pr_body="Fixes #36",
+        repo_slug=REPO_SLUG,
+        issue_fetcher=_ok_issue_fetcher,
+    )
+    assert r_test_over["status"] == "BLOCKED"
+    assert any("net added test lines 401 > limit 400" in v for v in r_test_over["violations"])
+
+    # 3. Cross-bucket gaming: deleting 120 comment lines in tests CANNOT offset 201 prod lines
+    _git(repo, "checkout", "-b", "agent/issue-37-base", "main")
+    (repo / "backend" / "tests" / "test_comments.py").write_text(
+        "\n".join(f"# comment {i}" for i in range(120)) + "\ndef test_keep():\n    assert True\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "test: seed comments")
+    base_comments = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-b", "agent/issue-37")
+    (repo / "backend" / "tests" / "test_comments.py").write_text(
+        "def test_keep():\n    assert True\n",
+        encoding="utf-8",
+    )
+    (repo / "frontend" / "src" / "sneaky_prod.ts").write_text(
+        "\n".join(f"export const s{i} = {i}" for i in range(201)) + "\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "feat: attempt cross-bucket offset")
+    r_cross = guard.evaluate_pr_guard(
+        repo,
+        base_ref=base_comments,
+        head_ref_commit="agent/issue-37",
+        head_branch="agent/issue-37",
+        pr_body="Fixes #37",
+        repo_slug=REPO_SLUG,
+        issue_fetcher=_ok_issue_fetcher,
+    )
+    assert r_cross["status"] == "BLOCKED"
+    assert r_cross["net_added_lines"] == 81
+    assert r_cross["net_added_prod_lines"] == 201
+    assert any("net added prod lines 201 > limit 200" in v for v in r_cross["violations"])
+
+    # 4. Python file inside backend/tests/fixtures/ is NOT excluded as a golden data fixture
+    _git(repo, "checkout", "-b", "agent/issue-38", "main")
+    (repo / "backend" / "tests" / "fixtures").mkdir(parents=True, exist_ok=True)
+    (repo / "backend" / "tests" / "fixtures" / "sneak_code.py").write_text(
+        "\n".join(f"X_{i} = {i}" for i in range(401)) + "\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "test: python file in fixtures")
+    r_py_fix = guard.evaluate_pr_guard(
+        repo,
+        base_ref="main",
+        head_ref_commit="agent/issue-38",
+        head_branch="agent/issue-38",
+        pr_body="Fixes #38",
+        repo_slug=REPO_SLUG,
+        issue_fetcher=_ok_issue_fetcher,
+    )
+    assert r_py_fix["status"] == "BLOCKED"
+    assert any("net added test lines 401 > limit 400" in v for v in r_py_fix["violations"])
+
+    # 5. Golden fixtures STILL enforce anti-self-grading (delete blocked) and privacy hygiene
+    _git(repo, "checkout", "-b", "agent/issue-39-base", "main")
+    (repo / "backend" / "tests" / "fixtures").mkdir(parents=True, exist_ok=True)
+    (repo / "backend" / "tests" / "fixtures" / "golden.json").write_text("{}\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "test: seed golden fixture")
+    base_fix = _git(repo, "rev-parse", "HEAD")
+
+    _git(repo, "checkout", "-b", "agent/issue-39")
+    (repo / "backend" / "tests" / "fixtures" / "golden.json").unlink()
+    _git(repo, "add", "-u")
+    _git(repo, "commit", "-m", "test: delete golden fixture")
+    r_del_fix = guard.evaluate_pr_guard(
+        repo,
+        base_ref=base_fix,
+        head_ref_commit="agent/issue-39",
+        head_branch="agent/issue-39",
+        pr_body="Fixes #39",
+        repo_slug=REPO_SLUG,
+        issue_fetcher=_ok_issue_fetcher,
+    )
+    assert r_del_fix["status"] == "BLOCKED"
+    assert any("deleted test file" in v for v in r_del_fix["violations"])
+
+    _git(repo, "checkout", "-b", "agent/issue-40", base_fix)
+    leaked_home = "/" + "Users" + "/demo_user/secret.db"
+    (repo / "backend" / "tests" / "fixtures" / "golden.json").write_text(
+        json.dumps({"path": leaked_home}) + "\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "test: leak local path in golden fixture")
+    r_leak_fix = guard.evaluate_pr_guard(
+        repo,
+        base_ref=base_fix,
+        head_ref_commit="agent/issue-40",
+        head_branch="agent/issue-40",
+        pr_body="Fixes #40",
+        repo_slug=REPO_SLUG,
+        issue_fetcher=_ok_issue_fetcher,
+    )
+    assert r_leak_fix["status"] == "BLOCKED"
+    assert any("privacy hygiene: hardcoded local home path" in v for v in r_leak_fix["violations"])
+
+    # 6. Private tracked paths like .env / data/ are blocked by privacy hygiene
+    _git(repo, "checkout", "-b", "agent/issue-41", "main")
+    (repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    _git(repo, "add", ".env")
+    _git(repo, "commit", "-m", "chore: track env")
+    r_env = guard.evaluate_pr_guard(
+        repo,
+        base_ref="main",
+        head_ref_commit="agent/issue-41",
+        head_branch="agent/issue-41",
+        pr_body="Fixes #41",
+        repo_slug=REPO_SLUG,
+        issue_fetcher=_ok_issue_fetcher,
+    )
+    assert r_env["status"] == "BLOCKED"
+    assert any(
+        "privacy hygiene: forbidden private/local path: .env" in v for v in r_env["violations"]
+    )
 
 
 def test_linked_issue_provenance_enforces_owner_id_label_and_non_pr(tmp_path):
