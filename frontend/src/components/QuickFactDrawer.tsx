@@ -7,6 +7,7 @@ import {
   FileText,
   HelpCircle,
   Layers,
+  RotateCcw,
   X,
 } from 'lucide-react'
 import { useMemo } from 'react'
@@ -209,6 +210,11 @@ export function QuickFactDrawer({
 
   if (!symbol) return null
 
+  const isLiveLoaded = q.data != null
+  const isUsingCachedPreview = !isLiveLoaded && cachedFallback != null
+  const isLiveError = q.isError
+  const isLiveLoading = q.isPending
+  const liveErrorMessage = q.error instanceof Error ? q.error.message : '实时速览读取失败'
   const fact = q.data ?? cachedFallback
   const kind = kindMeta(fact?.kind)
   const tech = fact?.technicals
@@ -287,6 +293,11 @@ export function QuickFactDrawer({
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                 <span className="truncate">{fact?.name ?? '只读上下文标的速览'}</span>
                 {fact?.as_of && <span className="font-mono text-[10px] tabular-nums">截至 {fact.as_of}</span>}
+                {isUsingCachedPreview && (
+                  <span className="rounded border border-amber-500/28 bg-amber-500/12 px-1.5 py-0 text-[10px] text-amber-300">
+                    {isLiveLoading ? '缓存预览 · 实时加载中' : isLiveError ? '缓存预览 · 实时异常' : '缓存预览'}
+                  </span>
+                )}
               </div>
             </div>
             <button
@@ -328,11 +339,29 @@ export function QuickFactDrawer({
 
         {/* Scrollable Body */}
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 text-xs">
-          {q.isPending && !fact ? (
+          {isLiveLoading && !fact ? (
             <div role="status" aria-busy="true" className="flex flex-col gap-2.5">
               <div className="h-16 animate-pulse rounded-md border border-border bg-surface" />
               <div className="h-24 animate-pulse rounded-md border border-border bg-surface" />
               <div className="h-20 animate-pulse rounded-md border border-border bg-surface" />
+            </div>
+          ) : isLiveError && !fact ? (
+            <div
+              role="alert"
+              className="flex flex-col gap-2 rounded-md border border-rose-500/28 bg-rose-500/10 p-3.5 leading-relaxed text-rose-200"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-rose-100">{symbol} 实时速览读取失败</span>
+                <button
+                  type="button"
+                  onClick={() => void q.refetch()}
+                  className="inline-flex items-center gap-1 rounded border border-rose-400/40 bg-rose-500/18 px-2 py-0.5 text-[11px] font-medium text-rose-100 transition-colors hover:bg-rose-500/28"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  <span>重试</span>
+                </button>
+              </div>
+              <p className="text-[11px] text-rose-200/90">{liveErrorMessage}</p>
             </div>
           ) : !fact ? (
             <div className="rounded-md border border-dashed border-border-strong bg-surface p-3.5 leading-relaxed text-muted-foreground">
@@ -347,11 +376,16 @@ export function QuickFactDrawer({
               <section aria-label="量价技术位" className="rounded-md border border-border bg-surface p-3">
                 <div className="mb-2 flex items-center justify-between text-[11px]">
                   <span className="font-medium text-foreground">量价技术位与波动</span>
-                  {tech?.vs_ema20_pct != null && (
-                    <span className={cn('font-mono tabular-nums', changeColor(tech.vs_ema20_pct))}>
-                      较 20EMA {fmtSignedPct(tech.vs_ema20_pct, 1)}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {isUsingCachedPreview && isLiveLoading && (
+                      <span className="text-[10px] text-muted-foreground">实时均线与涨跌加载中…</span>
+                    )}
+                    {tech?.vs_ema20_pct != null && (
+                      <span className={cn('font-mono tabular-nums', changeColor(tech.vs_ema20_pct))}>
+                        较 20EMA {fmtSignedPct(tech.vs_ema20_pct, 1)}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5 font-mono tabular-nums">
                   <div className="rounded border border-border bg-inset px-2 py-1.5">
@@ -402,10 +436,20 @@ export function QuickFactDrawer({
                 <div className="mb-2 flex items-center justify-between text-[11px]">
                   <span className="font-medium text-foreground">客观财务排雷</span>
                   <span className="text-[10px] text-muted-foreground">
-                    {checkupChips.length > 0 ? `${checkupChips.length} 项自动事实` : '非 SEC 财报标的'}
+                    {isLiveLoaded && checkupChips.length > 0
+                      ? `${checkupChips.length} 项自动事实`
+                      : isLiveLoading
+                        ? '实时加载中…'
+                        : isLiveError
+                          ? '加载失败'
+                          : isUsingCachedPreview
+                            ? '缓存预览（无排雷明细）'
+                            : isStockLike
+                              ? '暂无 SEC 季报明细'
+                              : '非 SEC 财报标的'}
                   </span>
                 </div>
-                {checkupChips.length > 0 ? (
+                {isLiveLoaded && checkupChips.length > 0 ? (
                   <div className="grid grid-cols-1 gap-1.5">
                     {checkupChips.map((chip) => {
                       const st = CHIP_STYLE[chip.status] ?? CHIP_STYLE.na
@@ -439,6 +483,31 @@ export function QuickFactDrawer({
                       )
                     })}
                   </div>
+                ) : isLiveLoading ? (
+                  <div role="status" aria-busy="true" className="flex flex-col gap-1.5">
+                    <div className="h-10 animate-pulse rounded border border-border bg-inset" />
+                    <div className="h-10 animate-pulse rounded border border-border bg-inset" />
+                    <p className="text-[11px] text-muted-foreground">正在拉取实时 SEC 财报排雷与同业对比…</p>
+                  </div>
+                ) : isLiveError ? (
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between gap-2 rounded border border-rose-500/28 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-200"
+                  >
+                    <span className="min-w-0">实时排雷与量价速览读取失败（{liveErrorMessage}），下方估值/DCF 仅展示缓存预览。</span>
+                    <button
+                      type="button"
+                      onClick={() => void q.refetch()}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-rose-400/40 bg-rose-500/18 px-2 py-0.5 text-[11px] font-medium text-rose-100 transition-colors hover:bg-rose-500/28"
+                    >
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                      <span>重试</span>
+                    </button>
+                  </div>
+                ) : isUsingCachedPreview ? (
+                  <p className="rounded border border-dashed border-border bg-inset px-2.5 py-2 text-[11px] text-muted-foreground">
+                    实时速览接口未返回该标的排雷明细，下方仅展示已缓存的估值与技术位预览。
+                  </p>
                 ) : (
                   <p className="rounded border border-dashed border-border bg-inset px-2.5 py-2 text-[11px] text-muted-foreground">
                     {isStockLike
@@ -452,8 +521,13 @@ export function QuickFactDrawer({
               {valBand && (
                 <section aria-label="5Y 历史估值分位带" className="rounded-md border border-border bg-surface p-3 tabular-nums">
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="font-medium text-foreground">
-                      5Y 历史估值分位带（{valBand.metric}）
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                      <span>5Y 历史估值分位带（{valBand.metric}）</span>
+                      {isUsingCachedPreview && (
+                        <span className="rounded border border-amber-500/25 bg-amber-500/10 px-1 py-0 text-[9px] font-normal text-amber-300">
+                          缓存预览
+                        </span>
+                      )}
                     </span>
                     <div className="flex items-center gap-1.5 font-mono text-[11px]">
                       <span className="font-semibold text-foreground">
@@ -528,7 +602,14 @@ export function QuickFactDrawer({
                   className="rounded-md border border-border bg-surface p-3 tabular-nums"
                 >
                   <div className="mb-2 flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-foreground">反向 DCF 隐含增速 vs 3Y 营收 CAGR</span>
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                      <span>反向 DCF 隐含增速 vs 3Y 营收 CAGR</span>
+                      {isUsingCachedPreview && (
+                        <span className="rounded border border-amber-500/25 bg-amber-500/10 px-1 py-0 text-[9px] font-normal text-amber-300">
+                          缓存预览
+                        </span>
+                      )}
+                    </span>
                     <span className="text-[10px] text-muted-foreground">次级参考</span>
                   </div>
                   <div className="grid grid-cols-3 gap-2 font-mono">

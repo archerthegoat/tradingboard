@@ -65,7 +65,12 @@ type LabelLayout = {
   isActive: boolean
 }
 
-function layoutHeadLabels(items: LabelLayout[], labelMinY: number, labelMaxY: number): Map<string, LabelLayout> {
+function layoutHeadLabels(
+  items: LabelLayout[],
+  labelMinY: number,
+  labelMaxY: number,
+  centerY: number,
+): Map<string, LabelLayout> {
   // Deterministic top-to-bottom order so collision nudges never flicker between renders.
   const sorted = [...items].sort((a, b) => {
     if (a.cy !== b.cy) return a.cy - b.cy
@@ -73,11 +78,23 @@ function layoutHeadLabels(items: LabelLayout[], labelMinY: number, labelMaxY: nu
     return a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0
   })
 
+  // Clamp each label to its own half-plane around the 100 momentum axis so nudging never pushes a label across quadrants.
+  const boundsFor = (item: LabelLayout): [number, number] =>
+    item.cy < centerY
+      ? [labelMinY, Math.max(labelMinY, centerY - 3)]
+      : [Math.min(labelMaxY, centerY + 11), labelMaxY]
+
+  for (const item of sorted) {
+    const [lo, hi] = boundsFor(item)
+    item.ty = Math.min(hi, Math.max(lo, item.ty))
+  }
+
   for (let pass = 0; pass < 16; pass += 1) {
     let moved = false
     for (let i = 0; i < sorted.length; i += 1) {
       const a = sorted[i]
       if (!a) continue
+      const [aMin, aMax] = boundsFor(a)
       for (let j = i + 1; j < sorted.length; j += 1) {
         const b = sorted[j]
         if (!b) continue
@@ -85,17 +102,18 @@ function layoutHeadLabels(items: LabelLayout[], labelMinY: number, labelMaxY: nu
         if (!xOverlap) continue
         const gap = b.ty - a.ty
         if (gap >= LABEL_MIN_GAP_Y) continue
+        const [bMin, bMax] = boundsFor(b)
         const push = (LABEL_MIN_GAP_Y - gap) / 2
-        const nextA = Math.max(labelMinY, a.ty - push)
-        const nextB = Math.min(labelMaxY, b.ty + push)
+        const nextA = Math.min(aMax, Math.max(aMin, a.ty - push))
+        const nextB = Math.min(bMax, Math.max(bMin, b.ty + push))
         const remaining = LABEL_MIN_GAP_Y - (nextB - nextA)
         a.ty = nextA
         b.ty = nextB
         if (remaining > 0.01) {
-          if (b.ty < labelMaxY) {
-            b.ty = Math.min(labelMaxY, b.ty + remaining)
-          } else if (a.ty > labelMinY) {
-            a.ty = Math.max(labelMinY, a.ty - remaining)
+          if (b.ty < bMax) {
+            b.ty = Math.min(bMax, b.ty + remaining)
+          } else if (a.ty > aMin) {
+            a.ty = Math.max(aMin, a.ty - remaining)
           }
         }
         moved = true
@@ -191,7 +209,9 @@ export const RrgChart = memo(function RrgChart({
           const estW = estimateLabelWidth(text)
           const fitsRight = cx + 6 + estW <= plotMaxX
           const fitsLeft = cx - 6 - estW >= plotMinX
-          const anchor: 'start' | 'end' = fitsRight || !fitsLeft ? 'start' : 'end'
+          const crossesCenterRight = cx < centerX && cx + 6 + estW > centerX - 2
+          const anchor: 'start' | 'end' =
+            crossesCenterRight && fitsLeft ? 'end' : fitsRight || !fitsLeft ? 'start' : 'end'
           const rawTx = anchor === 'start' ? cx + 6 : cx - 6
           const tx =
             anchor === 'start'
@@ -214,7 +234,7 @@ export const RrgChart = memo(function RrgChart({
             isActive: focus === t.symbol,
           })
         })
-        const labelMap = layoutHeadLabels(rawLabels, labelMinY, labelMaxY)
+        const labelMap = layoutHeadLabels(rawLabels, labelMinY, labelMaxY, centerY)
 
         return (
           <>
@@ -295,7 +315,7 @@ export const RrgChart = memo(function RrgChart({
               const isActive = focus === t.symbol
               const dimmed = focus !== null && !isActive
               const trailOpacity = dimmed ? 0.25 : 1
-              const showLeader = Math.abs(layout.ty - (layout.cy + 3)) > 7
+              const showLeader = Math.abs(layout.ty - (layout.cy + 3)) > 5
               const leaderEndX = layout.anchor === 'start' ? layout.tx - 2 : layout.tx + 2
               return (
                 <g
@@ -326,8 +346,9 @@ export const RrgChart = memo(function RrgChart({
                       x2={leaderEndX}
                       y2={layout.ty - 3}
                       stroke={color}
-                      strokeWidth="0.6"
-                      strokeOpacity="0.5"
+                      strokeWidth="0.9"
+                      strokeOpacity="0.72"
+                      strokeDasharray="2 1.5"
                     />
                   )}
                   <circle

@@ -277,11 +277,13 @@ export type EventCoOccurrenceResponse = {
   historical_triggers: CoOccurrenceTriggerModel[]
 }
 
+const PARAMETERIZED_GC_TIME_MS = 15 * 60 * 1000
+
 export const macroChartsQuery = (range: MacroChartsRange = '5Y') =>
   queryOptions({
     queryKey: ['macro-charts', range],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     placeholderData: keepPreviousData,
     queryFn: async ({ signal }): Promise<MacroChartsResponse | null> =>
@@ -298,7 +300,7 @@ export const macroVolDrilldownQuery = (symbol: string, window = 252) => {
   return queryOptions({
     queryKey: ['macro-vol-drilldown', normalized, clampedWindow],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     placeholderData: keepPreviousData,
     queryFn: async ({ signal }): Promise<MacroVolDrilldownResponse | null> => {
@@ -317,7 +319,7 @@ export const eventCoOccurrenceQuery = (eventId: number | null | undefined) => {
   return queryOptions({
     queryKey: ['event-co-occurrence', validId],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<EventCoOccurrenceResponse | null> => {
       if (validId <= 0) return null

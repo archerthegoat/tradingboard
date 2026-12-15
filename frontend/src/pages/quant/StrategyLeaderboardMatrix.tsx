@@ -19,6 +19,7 @@ import {
   type ParsedStrategyReport,
   parseStrategyReport,
   readStrategySymbols,
+  shortProtocolVersion,
   STRATEGY_OBJECTIVE_META,
   STRATEGY_STATUS_META,
   STRATEGY_VERDICT_META,
@@ -56,6 +57,10 @@ type EnrichedRow = {
   turnoverAnn: number | null
   breakevenMult: number | null
   breakevenUnbounded: boolean
+  latestVerdict: string | null
+  reportProtocol: string | null
+  isLegacyProtocol: boolean
+  legacyVersionTag: string | null
   gateProgress: ReturnType<typeof computeStrategyGateProgress>
 }
 
@@ -83,11 +88,13 @@ const CORR_BASIS_OPTIONS: readonly SegmentedOption<'total' | 'active'>[] = [
 export function StrategyLeaderboardMatrix({
   groups,
   families,
+  protocolVersion,
   selectedGroupKey,
   onSelectStrategy,
 }: {
   groups: StrategyGroup[]
   families: StrategyFamilyFdrSummaryModel[]
+  protocolVersion?: string
   selectedGroupKey: string | null
   onSelectStrategy: (key: string) => void
 }) {
@@ -124,7 +131,9 @@ export function StrategyLeaderboardMatrix({
   const enrichedRows = useMemo<EnrichedRow[]>(() => {
     return groups.map((group) => {
       const rec = group.promotedVersion ?? group.latest
-      const report = parseStrategyReport(rec.latest_trial?.report ?? rec.latest_report)
+      const trialReport = parseStrategyReport(rec.latest_trial?.report)
+      const fallbackReport = parseStrategyReport(rec.latest_report)
+      const report = trialReport ?? fallbackReport
       const fdr = rec.hypothesis_family ? (familyMap.get(rec.hypothesis_family) ?? null) : null
       const cagrBPct =
         report?.reality_gap_dev?.compounded.cagr_b != null
@@ -134,8 +143,9 @@ export function StrategyLeaderboardMatrix({
       const activeCagrPp =
         cagrBPct != null && benchBCagrPct != null ? cagrBPct - benchBCagrPct : null
       const sharpeB = report?.dev_hac_stage_b?.sr_ann ?? null
-      const mddBPct =
-        report?.mdd_strat_dev_stage_b_frac != null ? report.mdd_strat_dev_stage_b_frac * 100 : null
+      const rawMddFrac =
+        report?.mdd_strat_dev_stage_b_frac ?? fallbackReport?.mdd_strat_dev_stage_b_frac ?? null
+      const mddBPct = rawMddFrac != null ? rawMddFrac * 100 : null
       const ulcerBPct =
         report?.dev_benchmark?.ulcer_b_stage_b_pct != null &&
         report.delta_ulcer_dev_stage_b_pct != null
@@ -147,6 +157,14 @@ export function StrategyLeaderboardMatrix({
         report?.breakeven_drawdown?.lower_bound_multiplier ??
         report?.breakeven_linear?.multiplier ??
         null
+      const latestVerdict = rec.latest_trial?.verdict ?? report?.verdict ?? null
+      const reportProtocol = rec.latest_trial?.protocol_version ?? report?.protocol_version ?? null
+      const isLegacyProtocol = Boolean(
+        report &&
+          ((rec.latest_trial == null && rec.status !== 'draft') ||
+            (protocolVersion != null && reportProtocol != null && reportProtocol !== protocolVersion)),
+      )
+      const legacyVersionTag = shortProtocolVersion(reportProtocol)
 
       return {
         group,
@@ -162,10 +180,14 @@ export function StrategyLeaderboardMatrix({
         turnoverAnn,
         breakevenMult,
         breakevenUnbounded,
+        latestVerdict,
+        reportProtocol,
+        isLegacyProtocol,
+        legacyVersionTag,
         gateProgress: computeStrategyGateProgress(rec, report, fdr),
       }
     })
-  }, [familyMap, groups])
+  }, [familyMap, groups, protocolVersion])
 
   const filteredAndSorted = useMemo(() => {
     const q = searchText.trim().toLowerCase()
@@ -472,7 +494,6 @@ export function StrategyLeaderboardMatrix({
                     const checkDisabled = !isChecked && validOverlayIds.length >= MAX_OVERLAY
                     const stMeta = STRATEGY_STATUS_META[row.rec.status]
                     const objMeta = STRATEGY_OBJECTIVE_META[row.rec.objective_enum]
-                    const latestVerdict = row.rec.latest_trial?.verdict
 
                     return (
                       <tr
@@ -583,6 +604,13 @@ export function StrategyLeaderboardMatrix({
                         <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
                           {row.mddBPct != null ? (
                             <span className="text-neg">-{row.mddBPct.toFixed(1)}%</span>
+                          ) : row.isLegacyProtocol ? (
+                            <span
+                              className="text-muted-foreground"
+                              title="旧协议报告未记录全 Dev Stage B 最大回撤，待在当前协议下重验补齐"
+                            >
+                              —
+                            </span>
                           ) : (
                             <span className="text-muted-foreground">—</span>
                           )}
@@ -635,15 +663,25 @@ export function StrategyLeaderboardMatrix({
                             <span className="rounded border border-emerald-500/25 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
                               PROMO
                             </span>
-                          ) : latestVerdict ? (
-                            <span
-                              className={cn(
-                                'rounded px-1.5 py-0.5 text-[10px] font-medium',
-                                STRATEGY_VERDICT_META[latestVerdict]?.chip ??
-                                  'border border-border bg-elevated text-slate-300',
+                          ) : row.latestVerdict ? (
+                            <span className="inline-flex items-center justify-end gap-1">
+                              <span
+                                className={cn(
+                                  'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                                  STRATEGY_VERDICT_META[row.latestVerdict]?.chip ??
+                                    'border border-border bg-elevated text-slate-300',
+                                )}
+                              >
+                                {row.latestVerdict.toUpperCase()}
+                              </span>
+                              {row.isLegacyProtocol && (
+                                <span
+                                  title={`该裁决来自旧协议 ${row.reportProtocol ?? '历史版本'}，需在当前协议${protocolVersion ? `（${protocolVersion}）` : ''}下重新探索入账`}
+                                  className="rounded border border-amber-500/25 bg-amber-500/10 px-1 py-0.5 font-mono text-[9px] font-normal text-amber-300/90"
+                                >
+                                  {row.legacyVersionTag ? `${row.legacyVersionTag} 待重验` : '待重验'}
+                                </span>
                               )}
-                            >
-                              {latestVerdict.toUpperCase()}
                             </span>
                           ) : (
                             <span className="text-[10px] text-muted-foreground">未试验</span>

@@ -1470,6 +1470,66 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
   await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '实战雷达' }))
   const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' }, { timeout: 5000 })
   expect(monitor).toHaveTextContent('当前暂无已晋升策略 · 全部策略处于 Dev 探索阶段，OOS 仍处于封存状态')
+  expect(monitor).not.toHaveTextContent('PRAGMA query_only = ON')
   const link = within(monitor).getByRole('link', { name: /查看策略验证/ })
   expect(link).toHaveAttribute('href', '/quant?tab=strategies')
+})
+
+test('B3 + B4: landing on /quant?tab=strategies skips unrelated events queries and omits premature 不可篡改账本 (0)', async () => {
+  const requestedPaths: string[] = []
+  const testedStrat = makeStrategy1({
+    id: 1,
+    key: 'spx_trend_vol_guard',
+    status: 'backtested',
+    latest_trial: makeStrategyTrial({ id: 401, strategy_id: 1, verdict: 'pass_dev' }),
+  })
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      requestedPaths.push(url.pathname)
+      if (url.pathname === '/api/strategies') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.2',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          items: [testedStrat],
+        })
+      }
+      if (url.pathname === '/api/strategies/trials') {
+        return json({
+          engine_version: 'strategy-v1.0',
+          protocol_version: 'strategy-proto-v1.2',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          fdr_m_families: 1,
+          fdr_passing_families: 1,
+          families: [],
+          trials: [testedStrat.latest_trial!],
+        })
+      }
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderApp('/quant?tab=strategies')
+  const viewSwitch = await screen.findByRole('group', { name: '量化验证子视图' }, { timeout: 5000 })
+  await waitFor(() => expect(within(viewSwitch).getByRole('button', { name: '策略验证 (1)' })).toBeInTheDocument())
+
+  // B3: Ledger tab must NOT falsely show (0) before event trials have been loaded
+  expect(within(viewSwitch).getByRole('button', { name: '不可篡改账本' })).toBeInTheDocument()
+  expect(within(viewSwitch).queryByRole('button', { name: '不可篡改账本 (0)' })).toBeNull()
+
+  // B4: Unrelated /api/events and /api/events/trials must NOT starve HTTP/1.1 sockets on /quant?tab=strategies
+  expect(requestedPaths).not.toContain('/api/events')
+  expect(requestedPaths).not.toContain('/api/events/trials')
+  // Tearsheet query runs cleanly once strategy list resolves
+  await waitFor(() => expect(requestedPaths).toContain('/api/strategies/1/tearsheet'))
 })

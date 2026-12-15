@@ -2,8 +2,7 @@ import { queryOptions } from '@tanstack/react-query'
 
 // ---------------------------------------------------------------------------
 // Wave C1 Locked OpenAPI Contracts (Strictly GET-only, zero mutations)
-// Matches backend schemas verbatim: QuickFactResponse, FourPillarsRadarModel,
-// and EventCoOccurrenceResponse.
+// Matches backend schemas verbatim: QuickFactResponse & FourPillarsRadarModel.
 // ---------------------------------------------------------------------------
 
 export type PillarRiskState = 'normal' | 'alert' | 'high' | 'unknown'
@@ -99,49 +98,13 @@ export type QuickFactResponse = {
   auto_peers?: QuickFactPeerModel[]
 }
 
-export type CoOccurrenceMetricsModel = {
-  vix?: number | null
-  hy_oas?: number | null
-  real10y?: number | null
-  move?: number | null
-  spx_dd_63d?: number | null
+function extractErrorDetail(payload: unknown, fallback: string): string {
+  const d = (payload as { detail?: unknown } | undefined)?.detail
+  if (typeof d === 'string' && d.trim()) return d
+  return fallback
 }
 
-export type CoOccurrenceTodayModel = {
-  date?: string | null
-  trend_breadth: PillarRiskState
-  vol_tail: PillarRiskState
-  credit_funding: PillarRiskState
-  rates_carry: PillarRiskState
-  metrics: CoOccurrenceMetricsModel
-}
-
-export type CoOccurrenceTriggerModel = {
-  trigger_date: string
-  split: 'dev' | 'oos'
-  trend_breadth: PillarRiskState
-  vol_tail: PillarRiskState
-  credit_funding: PillarRiskState
-  rates_carry: PillarRiskState
-  metrics: CoOccurrenceMetricsModel
-  fwd_63d_pct?: number | null
-  fwd_126d_pct?: number | null
-  fwd_252d_pct?: number | null
-  outcome: 'win' | 'loss' | 'pending'
-  similarity_score: number
-}
-
-export type EventCoOccurrenceResponse = {
-  event_id: number
-  event_key: string
-  title: string
-  as_of?: string | null
-  oos_redacted?: boolean
-  today: CoOccurrenceTodayModel
-  historical_triggers: CoOccurrenceTriggerModel[]
-}
-
-async function fetchGetOptionalJson<T>(path: string, signal?: AbortSignal): Promise<T | null> {
+async function fetchQuickFactJson<T>(path: string, fallbackError: string, signal?: AbortSignal): Promise<T | null> {
   const origin = globalThis.location?.origin || 'http://localhost'
   const url = new URL(path, origin).toString()
   const request = new Request(url, {
@@ -149,63 +112,48 @@ async function fetchGetOptionalJson<T>(path: string, signal?: AbortSignal): Prom
     headers: { Accept: 'application/json' },
     signal,
   })
-  let response: Response
-  try {
-    response = await globalThis.fetch(request)
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw err
-    }
-    return null
-  }
+  const response = await globalThis.fetch(request)
   if (response.status === 404 || response.status === 405 || response.status === 501) {
     return null
   }
   if (!response.ok) {
-    return null
+    let payload: unknown
+    try {
+      payload = await response.json()
+    } catch {
+      payload = undefined
+    }
+    throw new Error(extractErrorDetail(payload, `${fallbackError}（HTTP ${response.status}）`))
   }
   const text = await response.text()
   if (!text.trim()) return null
   try {
     return JSON.parse(text) as T
   } catch {
-    return null
+    throw new Error(`${fallbackError}（响应解析失败）`)
   }
 }
 
+const QUICK_FACT_GC_TIME_MS = 15 * 60 * 1000
+
 /**
  * Pure GET read-only QuickFact query for any symbol in `daily_bars` (stocks, ETFs, baskets).
- * Gracefully resolves to `null` on 404 / unavailable endpoint so drawers never surface raw 404 noise.
+ * Resolves to `null` only on 404/405/501 (not found); throws on network/5xx/parse failures so drawers surface retryable errors.
  */
 export const quickFactQuery = (rawSymbol: string) => {
   const cleaned = rawSymbol.trim().toUpperCase()
   return queryOptions({
     queryKey: ['quick-fact', cleaned],
     staleTime: 60_000,
-    gcTime: 300_000,
+    gcTime: QUICK_FACT_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<QuickFactResponse | null> => {
       if (!cleaned) return null
-      return fetchGetOptionalJson<QuickFactResponse>(
+      return fetchQuickFactJson<QuickFactResponse>(
         `/api/screens/quick-fact/${encodeURIComponent(cleaned)}`,
+        `${cleaned} 标的速览读取失败`,
         signal,
       )
     },
   })
 }
-
-/** Pure GET read-only event co-occurrence query with graceful 404 -> null fallback. */
-export const eventCoOccurrenceQuery = (eventId: number) =>
-  queryOptions({
-    queryKey: ['event-co-occurrence', eventId],
-    staleTime: 60_000,
-    gcTime: 300_000,
-    retry: false,
-    queryFn: async ({ signal }): Promise<EventCoOccurrenceResponse | null> => {
-      if (!Number.isInteger(eventId) || eventId <= 0) return null
-      return fetchGetOptionalJson<EventCoOccurrenceResponse>(
-        `/api/events/${encodeURIComponent(String(eventId))}/co-occurrence`,
-        signal,
-      )
-    },
-  })

@@ -3,7 +3,24 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { MomentumScreen, SectorDetail, SectorsScreen, ValuationScreen } from '@/api/queries'
+import {
+  PARAMETERIZED_GC_TIME_MS,
+  crossAssetProfileQuery,
+  dossierQuery,
+  eventTimelineQuery,
+  type MomentumScreen,
+  type SectorDetail,
+  type SectorsScreen,
+  sectorQuery,
+  simulationsQuery,
+  strategiesCompareQuery,
+  strategySignalQuery,
+  strategyTearsheetQuery,
+  type ValuationScreen,
+  valuationHistoryQuery,
+} from '@/api/queries'
+import { eventCoOccurrenceQuery, macroChartsQuery, macroVolDrilldownQuery } from '@/api/macroQueries'
+import { quickFactQuery } from '@/api/quickFactQueries'
 import App from '@/App'
 import {
   WARM_CACHE_KEY,
@@ -855,4 +872,130 @@ test('Wave C3: ⌘K indexes 36 cross-asset ETFs & full stock universe and opens 
   const nvdaDrawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
   await waitFor(() => expect(nvdaDrawer).toHaveTextContent('NVIDIA Corp.'))
   expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
+})
+
+test('Cache hygiene + B4 + B8: no boot prefetch storm, generation sync invalidates macro/quick-fact/co-occurrence roots, gcTime is capped <=15m, and header prevents overlap', async () => {
+  let generation = 30
+  let macroCalls = 0
+  let volDrillCalls = 0
+  let coOccCalls = 0
+  let quickFactCalls = 0
+  const fetchedPaths: string[] = []
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      fetchedPaths.push(url.pathname)
+      if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
+      if (url.pathname === '/api/screens/macro-charts') {
+        macroCalls += 1
+        return json({ range: '5Y', as_of: '2026-11-06', spx_regime: { dates: [], spx_close: [], sma200: [], regime_zones: [] }, yield_curve: { tenors: [], today: [], ago_1m: [], ago_1y: [], spread_dates: [], spread_2s10s: [], spread_3m10s: [] }, credit_spreads: { dates: [], hy_oas: [], baa10y: [], hy_oas_p20: [], hy_oas_p50: [], hy_oas_p80: [] }, fed_balance_sheet: { dates: [], walcl_t: [], wresbal_t: [], wdtgal_t: [], rrpontsyd_t: [], spx_close: [] }, cross_asset_36: [] })
+      }
+      if (url.pathname === '/api/screens/macro-charts/vol/SPY') {
+        volDrillCalls += 1
+        return json({ symbol: 'SPY', as_of: '2026-11-06', window: 252, dates: [], ewma_vol_pct: [], rv21_vol_pct: [], garch_latest_pct: null, regime_zones: [] })
+      }
+      if (url.pathname === '/api/events/17/co-occurrence') {
+        coOccCalls += 1
+        return json({ event_id: 17, event_key: 'test', title: 'test', today: { trend_breadth: 'normal', vol_tail: 'normal', credit_funding: 'normal', rates_carry: 'normal', metrics: {} }, historical_triggers: [] })
+      }
+      if (url.pathname === '/api/screens/quick-fact/NVDA') {
+        quickFactCalls += 1
+        return json({ symbol: 'NVDA', kind: 'stock', technicals: {}, checkup_chips: [], auto_peers: [] })
+      }
+      if (url.pathname === '/api/status') {
+        return json({
+          generation,
+          as_of: '2026-11-06',
+          generated_at: '2026-11-07T07:06:12+08:00',
+          cache_entries: 6,
+          cache_bytes: 120_000,
+          freshness: { expected_session: '2026-11-06', groups: [], stale: [] },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  // Pre-seed the 4 previously-stale query roots as active observers via fetchQuery
+  await Promise.all([
+    qc.fetchQuery(macroChartsQuery('5Y')),
+    qc.fetchQuery(macroVolDrilldownQuery('SPY', 252)),
+    qc.fetchQuery(eventCoOccurrenceQuery(17)),
+    qc.fetchQuery(quickFactQuery('NVDA')),
+  ])
+  expect([macroCalls, volDrillCalls, coOccCalls, quickFactCalls]).toEqual([1, 1, 1, 1])
+
+  // Verify parameterized queries all cap gcTime <= 15 min (never Infinity)
+  const cappedQueries = [
+    sectorQuery('XLK', 'day'),
+    valuationHistoryQuery('NVDA'),
+    dossierQuery('NVDA'),
+    eventTimelineQuery(17),
+    strategySignalQuery(1),
+    crossAssetProfileQuery(252),
+    simulationsQuery(1),
+    strategyTearsheetQuery(1),
+    strategiesCompareQuery([1, 2]),
+    macroChartsQuery('5Y'),
+    macroVolDrilldownQuery('SPY', 252),
+    eventCoOccurrenceQuery(17),
+    quickFactQuery('NVDA'),
+  ]
+  for (const qOpt of cappedQueries) {
+    expect(qOpt.gcTime).toBeLessThanOrEqual(PARAMETERIZED_GC_TIME_MS)
+  }
+
+  // Verify warmCache hydrates canonical ['valuation', ''] key (not stale 3-tuple)
+  window.localStorage.setItem(
+    WARM_CACHE_KEY,
+    JSON.stringify({
+      schema: WARM_CACHE_SCHEMA,
+      generation: 30,
+      savedAt: Date.now(),
+      entries: { valuation: valuationPayload },
+    }),
+  )
+  expect(hydrateWarmCache(qc, window.localStorage)).toBe(30)
+  expect(qc.getQueryData(['valuation', ''])).toEqual(valuationPayload)
+  resetWarmCacheState()
+
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/sectors']}>
+        <LocationProbe />
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  await screen.findByRole('region', { name: '强弱排名' })
+
+  // B8: Header layout protects nav from shrinking/overlapping and bounds freshness trigger width
+  const navContainer = screen.getByRole('navigation', { name: '主导航' }).parentElement
+  expect(navContainer?.className).toContain('shrink-0')
+  const freshnessBtn = screen.getByRole('button', { name: '数据新鲜度账本' })
+  expect(freshnessBtn.className).toContain('min-w-0')
+  expect(freshnessBtn.className).toMatch(/max-w-\[300px\]/)
+
+  // B4: Sitting idle past the old 800ms boot storm timer must NOT prefetch unrelated routes
+  await new Promise((r) => setTimeout(r, 900))
+  expect(fetchedPaths).not.toContain('/api/screens/valuation')
+  expect(fetchedPaths).not.toContain('/api/events')
+  expect(fetchedPaths).not.toContain('/api/events/radar')
+
+  // Generation bump 30 -> 31 marks ALL 4 previously-stale query roots invalidated (while keeping status intact)
+  generation = 31
+  await qc.invalidateQueries({ queryKey: ['status'] })
+  await waitFor(
+    () => {
+      expect(qc.getQueryState(['macro-charts', '5Y'])?.isInvalidated).toBe(true)
+      expect(qc.getQueryState(['macro-vol-drilldown', 'SPY', 252])?.isInvalidated).toBe(true)
+      expect(qc.getQueryState(['event-co-occurrence', 17])?.isInvalidated).toBe(true)
+      expect(qc.getQueryState(['quick-fact', 'NVDA'])?.isInvalidated).toBe(true)
+    },
+    { timeout: 1500 },
+  )
 })

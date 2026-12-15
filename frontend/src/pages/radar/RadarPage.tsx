@@ -272,14 +272,13 @@ export function RadarPage() {
             </span>
             {radarQuery.data?.as_of && (
               <span className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-                as_of {radarQuery.data.as_of}
+                截至 {radarQuery.data.as_of}
               </span>
             )}
             <MethodNote label="口径" title="实战雷达 60 秒晨间驾驶舱">
               <div className="space-y-1">
                 <p>
-                  自上而下汇总宏观四支柱与资金状态、已通过 Protocol v2 挂出的生效事件与正交多支柱共振、已晋升策略的
-                  target_exposure/1 实时目标暴露，以及自选关注提醒与动量回踩精选。
+                  自上而下汇总宏观四支柱与资金状态、已通过 Protocol v2 挂出的生效事件与正交多支柱共振、已晋升策略的实时目标暴露，以及自选关注提醒与动量回踩精选。
                 </p>
                 <p>
                   Web 看板保持 100% 纯只读；点击任意标的代码均可就地打开标的速览抽屉，事件与策略的新建、晋升检验与挂出均通过

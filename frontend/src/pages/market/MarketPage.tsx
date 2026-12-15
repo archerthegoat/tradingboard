@@ -124,11 +124,12 @@ export function MarketPage() {
   const rawTab = searchParams.get('tab')
   const activeTab = parseMarketTab(rawTab)
 
+  const needBreadthOrSectors = activeTab === 'overview' || activeTab === 'breadth_sectors'
   const query = useQuery(marketQuery)
-  const breadth = useQuery(breadthQuery)
-  const sectors = useQuery(sectorsQuery)
+  const breadth = useQuery({ ...breadthQuery, enabled: needBreadthOrSectors })
+  const sectors = useQuery({ ...sectorsQuery, enabled: needBreadthOrSectors })
   const status = useQuery(statusQuery)
-  const eventsRadar = useQuery({ ...eventsRadarQuery, retry: false })
+  const eventsRadar = useQuery({ ...eventsRadarQuery, retry: false, enabled: activeTab === 'overview' })
 
   const data = query.data as MarketScreenWithPillars | undefined
 
@@ -413,7 +414,8 @@ function CompactHero({
         )}
         <span className="text-border-strong">|</span>
         <span className="text-muted-foreground">
-          {channelSummary} · 广度 {breadthHeaderStatus(breadth)}
+          {channelSummary}
+          {breadth ? ` · 广度 ${breadthHeaderStatus(breadth)}` : ''}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
@@ -878,14 +880,27 @@ function SectorStrip({
   const [span, setSpan] = useState<'change_1w' | 'change_1m'>('change_1w')
   const [groupKey, setGroupKey] = useState<'xl' | 'themes'>('xl')
 
-  const xlQuadrantBySymbol = useMemo(() => {
-    const map = new Map<string, string>()
-    const xlGroup = sectorsScreen?.groups.find((g) => g.key === 'xl')
-    for (const row of xlGroup?.rows ?? []) {
-      if (row.quadrant) map.set(row.symbol.toUpperCase(), row.quadrant)
+  const xlAbsBySymbol = useMemo(() => {
+    const map = new Map<string, number | null>()
+    for (const s of sectors) {
+      map.set(s.symbol.toUpperCase(), s[span] ?? null)
     }
     return map
-  }, [sectorsScreen])
+  }, [sectors, span])
+
+  const xlRelativeRows = useMemo(() => {
+    const xlGroup = sectorsScreen?.groups.find((g) => g.key === 'xl')
+    const relKey = span === 'change_1w' ? 'rel_1w' : 'rel_1m'
+    return [...(xlGroup?.rows ?? [])]
+      .map((row) => ({
+        symbol: row.symbol,
+        label: row.label,
+        value: row[relKey] ?? null,
+        absValue: xlAbsBySymbol.get(row.symbol.toUpperCase()) ?? null,
+        quadrant: row.quadrant ?? null,
+      }))
+      .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))
+  }, [sectorsScreen, span, xlAbsBySymbol])
 
   const themeRows = useMemo(() => {
     const themesGroup = sectorsScreen?.groups.find((g) => g.key === 'themes')
@@ -895,6 +910,7 @@ function SectorStrip({
         symbol: row.symbol,
         label: row.label,
         value: row[relKey] ?? null,
+        absValue: null as number | null,
         quadrant: row.quadrant ?? null,
       }))
       .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))
@@ -902,18 +918,23 @@ function SectorStrip({
 
   const hasThemes = themeRows.length > 0
   const effectiveGroup = groupKey === 'themes' && hasThemes ? 'themes' : 'xl'
+  const xlUsesRelative = xlRelativeRows.length > 0
+  const isRelativeBasis = effectiveGroup === 'themes' || xlUsesRelative
 
   const items =
     effectiveGroup === 'themes'
       ? themeRows
-      : [...sectors]
-          .map((s) => ({
-            symbol: s.symbol,
-            label: s.label,
-            value: s[span] ?? null,
-            quadrant: xlQuadrantBySymbol.get(s.symbol.toUpperCase()) ?? null,
-          }))
-          .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))
+      : xlUsesRelative
+        ? xlRelativeRows
+        : [...sectors]
+            .map((s) => ({
+              symbol: s.symbol,
+              label: s.label,
+              value: s[span] ?? null,
+              absValue: s[span] ?? null,
+              quadrant: null as string | null,
+            }))
+            .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))
 
   const max = Math.max(3, ...items.map((item) => Math.abs(item.value ?? 0)))
 
@@ -925,9 +946,13 @@ function SectorStrip({
             ? span === 'change_1w'
               ? '科技细分近一周相对强弱'
               : '科技细分近一月相对强弱'
-            : span === 'change_1w'
-              ? 'XL 板块近一周涨跌'
-              : 'XL 板块近一月涨跌'}
+            : xlUsesRelative
+              ? span === 'change_1w'
+                ? 'XL 板块近一周相对强弱'
+                : 'XL 板块近一月相对强弱'
+              : span === 'change_1w'
+                ? 'XL 板块近一周涨跌'
+                : 'XL 板块近一月涨跌'}
         </span>
         <div className="flex items-center gap-1">
           {hasThemes && (
@@ -986,6 +1011,11 @@ function SectorStrip({
                 )}
               </Link>
               <span
+                title={
+                  isRelativeBasis && item.absValue != null
+                    ? `相对 SPY ${percent(v)} · 绝对涨跌 ${percent(item.absValue)}`
+                    : undefined
+                }
                 className={cn(
                   'text-right font-mono font-medium tabular-nums',
                   v == null ? 'text-muted-foreground' : v >= 0 ? 'text-pos' : 'text-neg',
@@ -998,7 +1028,7 @@ function SectorStrip({
         })}
       </div>
       <div className="mt-2 flex items-center justify-between border-t border-border pt-1.5 text-[11px] text-muted-foreground">
-        <span>{effectiveGroup === 'themes' ? '相对 SPY 超额 · 周线 RRG 象限' : '绝对区间涨跌 · 点击代码速览'}</span>
+        <span>{isRelativeBasis ? '相对 SPY 超额 · 周线 RRG 象限 · 点击代码速览' : '绝对区间涨跌 · 点击代码速览'}</span>
         <Link
           to={`/market?tab=sectors&group=${effectiveGroup}`}
           className="text-info underline-offset-2 hover:underline"

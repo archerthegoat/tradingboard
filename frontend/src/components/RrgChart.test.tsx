@@ -157,3 +157,41 @@ test('RrgChart handles empty trails gracefully without NaN coordinates', () => {
   expect(svg).toBeInTheDocument()
   expect(svg.innerHTML).not.toContain('NaN')
 })
+
+test('B7: RrgChart clamps colliding labels near momentum=100 axis to their own quadrant half-plane', () => {
+  const nearAxisTrails: Trail[] = [
+    {
+      symbol: 'XLP',
+      label: '必选消费',
+      group: 'xl',
+      quadrant: '转弱',
+      period: 'day',
+      points: [{ date: '2026-12-08', ratio: 101.2, momentum: 99.98 }],
+    },
+    {
+      symbol: 'XLU',
+      label: '公用事业',
+      group: 'xl',
+      quadrant: '转弱',
+      period: 'day',
+      points: [{ date: '2026-12-08', ratio: 101.25, momentum: 99.95 }],
+    },
+    {
+      symbol: 'XLRE',
+      label: '房地产',
+      group: 'xl',
+      quadrant: '转弱',
+      period: 'day',
+      points: [{ date: '2026-12-08', ratio: 101.22, momentum: 99.92 }],
+    },
+  ]
+
+  render(<RrgChart trails={nearAxisTrails} count={3} scale="balanced" onSelect={vi.fn()} />)
+  const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
+  for (const sym of ['XLP', 'XLU', 'XLRE']) {
+    const coords = headCoords(svg, sym)
+    // Center Y for 440x440 default viewBox is 220; lower-quadrant labels must stay below centerY
+    expect(coords.cy).toBeGreaterThan(220)
+    expect(coords.ty).toBeGreaterThan(220)
+  }
+})

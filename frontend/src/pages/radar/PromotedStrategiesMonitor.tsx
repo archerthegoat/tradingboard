@@ -47,13 +47,16 @@ export function PromotedStrategiesMonitor({
     <section aria-label="已晋升策略实时暴露监控" className="flex flex-col gap-2.5 border-t border-border pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-foreground" title="信号契约：target_exposure/1">
             <Radio className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-            <span>已晋升策略实时暴露（target_exposure/1）</span>
+            <span>已晋升策略实时暴露</span>
           </span>
           <span className="text-muted-foreground tabular-nums">已晋升生效 {promotedStrategies.length} 项</span>
-          <span className="rounded border border-border bg-inset px-1.5 py-0.5 text-[10px] text-muted-foreground">
-            PRAGMA query_only = ON · 归一化暴露 + 原始交易价参考止损
+          <span
+            title="底层数据库只读隔离 (PRAGMA query_only = ON)"
+            className="rounded border border-border bg-inset px-1.5 py-0.5 text-[10px] text-muted-foreground"
+          >
+            只读隔离 · 归一化暴露 + 原始交易价参考止损
           </span>
         </div>
         {promotedStrategies.length > 0 && (

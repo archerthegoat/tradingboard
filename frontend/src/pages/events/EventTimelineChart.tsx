@@ -116,7 +116,7 @@ export function EventTimelineChart({
             borderVisible: false,
             scaleMargins: { top: 0.14, bottom: 0.14 },
           },
-          timeScale: { borderVisible: false, rightOffset: 8 },
+          timeScale: { borderVisible: false, rightOffset: 8, minBarSpacing: 0.05 },
         }),
       )
     } catch {
@@ -227,7 +227,7 @@ export function EventTimelineChart({
 
     markers.sort((a, b) => String(a.time).localeCompare(String(b.time)))
     plugin.setMarkers(markers)
-  }, [episodeByDate, episodes.length, focusedEpisode, oosBoundaryIndex, points, timeline])
+  }, [episodeByDate, episodes.length, focusedEpisode, hasCanvas, oosBoundaryIndex, points, timeline])
 
   // Apply zoom range or focused episode window
   useEffect(() => {
@@ -255,7 +255,7 @@ export function EventTimelineChart({
       from: Math.max(0, points.length - lookback),
       to: points.length + 4,
     })
-  }, [dateToIndex, episodes, focusedEpisode, points.length, zoom])
+  }, [dateToIndex, episodes, focusedEpisode, hasCanvas, points.length, zoom])
 
   const handleZoomChange = (next: ZoomRange) => {
     setFocusedEpisode(null)

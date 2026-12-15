@@ -30,6 +30,16 @@ function ratioReading(value: number | null | undefined): string {
   return value.toFixed(Math.abs(value) < 10 ? 4 : 2)
 }
 
+const RANGE_TITLE_LABEL: Record<ChartRange, string> = {
+  '3M': '近 3M',
+  '6M': '近 6M',
+  '1Y': '近 1Y',
+  '3Y': '近 3Y',
+  '5Y': '近 5Y',
+  '10Y': '近 10Y',
+  MAX: '全部区间',
+}
+
 export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   const query = useQuery(breadthQuery)
   const [rawRange, setRange] = useLocalStorageState<ChartRange>(CHART_RANGE_STORAGE_KEY, '6M')
@@ -39,30 +49,39 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   const panes = useMemo<SyncedGroupPane[]>(() => {
     if (!data) return []
     const gated = data.history.filter((p) => p.gate_passed)
-    const ema20 = gated
-      .filter((p) => p.above_ema20_pct != null)
-      .map((p) => ({ time: p.date, value: p.above_ema20_pct as number }))
-    const ma50 = gated
-      .filter((p) => p.above_ma50_pct != null)
-      .map((p) => ({ time: p.date, value: p.above_ma50_pct as number }))
-    const ma200 = gated
-      .filter((p) => p.above_ma200_pct != null)
-      .map((p) => ({ time: p.date, value: p.above_ma200_pct as number }))
-    const net52 = gated
-      .filter((p) => p.net_new_high_52w != null)
-      .map((p) => {
-        const val = p.net_new_high_52w as number
-        return {
-          time: p.date,
-          value: val,
-          color: val >= 0 ? 'rgba(52, 211, 153, 0.78)' : 'rgba(251, 113, 133, 0.78)',
-        }
-      })
+    const rangeLabel = RANGE_TITLE_LABEL[range] ?? '近 1Y'
+    // Emit shared-calendar LWC whitespace points `{ time }` for nulls so both panes align date-for-date.
+    const ema20 = gated.some((p) => p.above_ema20_pct != null)
+      ? gated.map((p) =>
+          p.above_ema20_pct != null ? { time: p.date, value: p.above_ema20_pct } : { time: p.date },
+        )
+      : []
+    const ma50 = gated.some((p) => p.above_ma50_pct != null)
+      ? gated.map((p) =>
+          p.above_ma50_pct != null ? { time: p.date, value: p.above_ma50_pct } : { time: p.date },
+        )
+      : []
+    const ma200 = gated.some((p) => p.above_ma200_pct != null)
+      ? gated.map((p) =>
+          p.above_ma200_pct != null ? { time: p.date, value: p.above_ma200_pct } : { time: p.date },
+        )
+      : []
+    const net52 = gated.some((p) => p.net_new_high_52w != null)
+      ? gated.map((p) => {
+          if (p.net_new_high_52w == null) return { time: p.date }
+          const val = p.net_new_high_52w
+          return {
+            time: p.date,
+            value: val,
+            color: val >= 0 ? 'rgba(52, 211, 153, 0.78)' : 'rgba(251, 113, 133, 0.78)',
+          }
+        })
+      : []
 
     return [
       {
         id: 'breadth-ma',
-        title: `SP500 均线站上占比（近 ${data.history.length} 日）`,
+        title: `SP500 均线站上占比（${rangeLabel}）`,
         subtitle: '仅绘制覆盖率 ≥95% 门禁通过的交易日（%）· 20% / 80% 极端参考线 · 同步十字光标与缩放',
         height: 224,
         emptyMessage: '门禁通过历史点不足，暂不绘图',
@@ -105,7 +124,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       },
       {
         id: 'breadth-net52',
-        title: `SP500 52 周净新高（近 ${data.history.length} 日）`,
+        title: `SP500 52 周净新高（${rangeLabel}）`,
         subtitle: '翡翠绿为净新高，玫瑰红为净新低（点时截断，零前瞻）',
         height: 154,
         emptyMessage: '门禁通过历史点不足，暂不绘图',
@@ -123,7 +142,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
         ],
       },
     ]
-  }, [data])
+  }, [data, range])
 
   if (query.isPending) return <PageSkeleton />
   if (query.isError) {

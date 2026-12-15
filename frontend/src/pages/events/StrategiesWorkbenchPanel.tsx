@@ -46,6 +46,7 @@ import {
   readStrategyDescription,
   readStrategyName,
   readStrategySymbols,
+  shortProtocolVersion,
   STRATEGY_DATA_TIER_META,
   STRATEGY_MAX_OOS_PEEKS,
   STRATEGY_OBJECTIVE_META,
@@ -235,6 +236,7 @@ export function StrategiesWorkbenchPanel({
       <StrategyLeaderboardMatrix
         groups={groups}
         families={families}
+        protocolVersion={listQuery.data.protocol_version}
         selectedGroupKey={selectedGroup?.key ?? null}
         onSelectStrategy={(key) => selectStrategyTarget(key)}
       />
@@ -247,7 +249,7 @@ export function StrategiesWorkbenchPanel({
               <p className="text-sm font-medium text-foreground">声明式量化策略验证工作区（只读）</p>
               <p className="mt-1">
                 支持封闭 9 原语择时与事件组合（Event Composition），单引擎生成同一权重路径的 Stage A / Stage B
-                对照与 <code className="font-mono text-sky-300">target_exposure/1</code> 无状态只读信号契约。
+                对照与<span title="契约版本：target_exposure/1">标准无状态只读目标暴露信号契约</span>。
               </p>
               <p className="mt-2 font-mono text-[11px]">
                 请通过 Agent 或 CLI（tb strategies create / explore / promote）提交与验证策略
@@ -1000,7 +1002,12 @@ function StrategyTrialsLedgerSection({
               {versions.map((ver) => {
                 const isCur = ver.id === selectedStrategyId
                 const stMeta = STRATEGY_STATUS_META[ver.status]
-                const lv = ver.latest_trial?.verdict
+                const verReport = parseStrategyReport(ver.latest_trial?.report ?? ver.latest_report)
+                const lv = ver.latest_trial?.verdict ?? verReport?.verdict ?? null
+                const verLegacyTag =
+                  verReport && ver.latest_trial == null && ver.status !== 'draft'
+                    ? shortProtocolVersion(verReport.protocol_version)
+                    : null
                 return (
                   <tr key={ver.id} className={cn('border-b border-border/60 last:border-b-0', isCur && 'bg-sky-500/10')}>
                     <td className="px-3 py-1.5 font-mono font-medium">v{ver.version}</td>
@@ -1014,13 +1021,20 @@ function StrategyTrialsLedgerSection({
                     </td>
                     <td className="px-2 py-1.5">
                       {lv ? (
-                        <span
-                          className={cn(
-                            'rounded border px-1.5 py-0.5 text-[10px] font-medium',
-                            STRATEGY_VERDICT_META[lv]?.chip ?? 'border-border bg-elevated text-slate-300',
+                        <span className="inline-flex items-center gap-1">
+                          <span
+                            className={cn(
+                              'rounded border px-1.5 py-0.5 text-[10px] font-medium',
+                              STRATEGY_VERDICT_META[lv]?.chip ?? 'border-border bg-elevated text-slate-300',
+                            )}
+                          >
+                            {STRATEGY_VERDICT_META[lv]?.label ?? lv}
+                          </span>
+                          {verLegacyTag && (
+                            <span className="rounded border border-amber-500/25 bg-amber-500/10 px-1 py-0.5 font-mono text-[9px] text-amber-300/90">
+                              {verLegacyTag} 待重验
+                            </span>
                           )}
-                        >
-                          {STRATEGY_VERDICT_META[lv]?.label ?? lv}
                         </span>
                       ) : (
                         <span className="text-muted-foreground">未试验</span>
