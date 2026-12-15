@@ -16,6 +16,7 @@ Hard invariants:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sqlite3
 from datetime import datetime
@@ -23,12 +24,10 @@ from pathlib import Path
 from typing import Any
 
 from app.cli.envelope import markdown_header, markdown_warnings, num, table, text
-from app.cli.errors import not_found_error
-from app.cli.transport import read_spec_text
+from app.cli.errors import not_found_error, validation_error
+from app.cli.transport import ApiClient, CliRuntime, build_read_api_client, read_spec_text
 from app.data import store
-from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
-from app.domain import strategy_validation as sv
 from app.domain import verify_core
 from app.screens import strategies as strategies_screen
 
@@ -137,6 +136,147 @@ def resolve_strategy_spec_arg(
         )
 
 
+def _backtest_warnings(
+    data_tier: str,
+    survivorship_unverified: bool,
+    *,
+    has_oos_bars: bool,
+    embargo_sessions: int,
+) -> list[str]:
+    warnings: list[str] = []
+    if has_oos_bars:
+        warnings.append(
+            f"只读 CLI 回测按协议强制物理截断于样本外封存日 {verify_core.FINAL_OOS_START} 之前"
+            f"（含 {embargo_sessions} 交易日 embargo，仅输出 Dev 描述性试算，绝不泄露 OOS）"
+        )
+    else:
+        pass
+    if data_tier != "tradeable_etf":
+        warnings.append(f"当前标的池数据层级为 {data_tier}（非可交易 ETF），仅限探索研究、禁止晋升")
+    else:
+        pass
+    if survivorship_unverified:
+        warnings.append("标的池包含未核验幸存者偏差的单股成分，默认阻断晋升")
+    else:
+        pass
+    return warnings
+
+
+def _signal_warnings(signal_payload: dict[str, Any]) -> list[str]:
+    warnings: list[str] = []
+    if not signal_payload["complete"]:
+        reasons = "、".join(item["label"] for item in signal_payload["missing_reasons"])
+        warnings.append(
+            f"数据未齐（complete=false，sleeve_exposure=null，actionable=false）：{reasons}"
+        )
+    else:
+        pass
+    if signal_payload["stale"]:
+        warnings.append(f"行情数据滞后（data_as_of={signal_payload['data_as_of'] or '无'}）")
+    else:
+        pass
+    if signal_payload["complete"] and not signal_payload["actionable"]:
+        warnings.append("当前信号未满足可行动门控（actionable=false：未晋升或数据滞后）")
+    else:
+        pass
+    return warnings
+
+
+def _pick_best_strategy_item(items: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not items:
+        return None
+    else:
+        return max(
+            items,
+            key=lambda it: (
+                1 if it.get("status") == "promoted" else 0,
+                int(it.get("version") or 0),
+                int(it.get("id") or 0),
+            ),
+        )
+
+
+def _resolve_strategy_id_api(client: ApiClient, raw_spec: str) -> int:
+    cleaned = raw_spec.strip()
+    if not cleaned:
+        raise ValueError("--spec 不能为空")
+    else:
+        pass
+
+    candidate_path = Path(cleaned)
+    if cleaned == "-" or candidate_path.is_file():
+        spec = _load_strategy_file(cleaned)
+        digest = spec.spec_hash().lower()
+        listing = client.get_json(
+            "/api/strategies",
+            params={"include_archived": "true", "limit": 500, "summary": "true"},
+        )
+        matches = [
+            it
+            for it in (listing.get("items") or [])
+            if isinstance(it, dict)
+            and str(it.get("spec_hash") or "").removeprefix("sha256:").lower() == digest
+        ]
+        chosen = _pick_best_strategy_item(matches)
+        if chosen is None:
+            raise not_found_error(
+                f"HTTP API 模式未在服务端找到 spec_hash={digest[:12]} 对应的已注册策略，"
+                "请先通过 `tb strategies create` 注册或改用 `--db`",
+                code="strategy_not_found",
+            )
+        else:
+            return int(chosen["id"])
+    else:
+        pass
+
+    if cleaned.isdigit():
+        return int(cleaned)
+    else:
+        pass
+
+    hash_match = _SHA256_SPEC_RE.fullmatch(cleaned)
+    if hash_match is not None:
+        digest = hash_match.group(1).lower()
+        listing = client.get_json(
+            "/api/strategies",
+            params={"include_archived": "true", "limit": 500, "summary": "true"},
+        )
+        matches = [
+            it
+            for it in (listing.get("items") or [])
+            if isinstance(it, dict)
+            and str(it.get("spec_hash") or "").removeprefix("sha256:").lower() == digest
+        ]
+        chosen = _pick_best_strategy_item(matches)
+        if chosen is None:
+            raise not_found_error(
+                f"未找到 spec_hash={digest[:12]} 对应的策略",
+                code="strategy_not_found",
+            )
+        else:
+            return int(chosen["id"])
+    else:
+        pass
+
+    listing = client.get_json(
+        "/api/strategies",
+        params={"key": cleaned, "include_archived": "true", "limit": 50, "summary": "true"},
+    )
+    matches = [
+        it
+        for it in (listing.get("items") or [])
+        if isinstance(it, dict) and str(it.get("key") or "") == cleaned
+    ]
+    chosen = _pick_best_strategy_item(matches)
+    if chosen is not None:
+        return int(chosen["id"])
+    else:
+        raise not_found_error(
+            f"无法解析 --spec {raw_spec!r}（非有效文件路径、策略 ID、spec_hash 或策略 key）",
+            code="strategy_not_found",
+        )
+
+
 def run_strategy_backtest_cmd(
     conn: sqlite3.Connection,
     args: argparse.Namespace,
@@ -160,70 +300,55 @@ def run_strategy_backtest_cmd(
         else:
             pass
 
-    dev_scored_end, _ = strategies_screen._compute_dev_cutoff_from_bars(
-        conn,
-        spec,
-        as_of=as_of_cutoff,
-        oos_start=verify_core.FINAL_OOS_START,
+    res = strategies_screen.build_stateless_strategy_backtest(conn, spec, as_of=as_of_cutoff)
+    warnings = _backtest_warnings(
+        res.data_tier,
+        res.survivorship_unverified,
+        has_oos_bars=has_oos_bars,
+        embargo_sessions=res.embargo_sessions,
     )
-    eff_event_cutoff = dev_scored_end if as_of_cutoff is None else min(as_of_cutoff, dev_scored_end)
-    dev_bundle, _, survivorship_unverified = strategies_screen.load_strategy_market_bundle(
-        conn,
-        spec,
-        as_of=as_of_cutoff,
-        max_bar_date_exclusive=verify_core.FINAL_OOS_START,
-        event_cutoff=eff_event_cutoff,
-        require_event_ledger=False,
-    )
-    report = sv.validate_strategy(
-        spec,
-        dev_bundle,
-        mode="descriptive",
-        oos_start=verify_core.FINAL_OOS_START,
-        run_nulls=False,
-        run_plateau=False,
-        survivorship_unverified=survivorship_unverified,
-    )
+    return res.dev_end, res.model_dump(), warnings
 
-    warnings: list[str] = []
-    if has_oos_bars:
-        warnings.append(
-            f"只读 CLI 回测按协议强制物理截断于样本外封存日 {verify_core.FINAL_OOS_START} 之前"
-            f"（含 {report.embargo_sessions} 交易日 embargo，仅输出 Dev 描述性试算，绝不泄露 OOS）"
-        )
-    else:
-        pass
-    if report.data_tier != "tradeable_etf":
-        warnings.append(
-            f"当前标的池数据层级为 {report.data_tier}（非可交易 ETF），仅限探索研究、禁止晋升"
-        )
-    else:
-        pass
-    if report.survivorship_unverified:
-        warnings.append("标的池包含未核验幸存者偏差的单股成分，默认阻断晋升")
-    else:
-        pass
 
-    rb_enum = eng.RETURN_BASIS_ENUMS[spec.return_basis]
-    data: dict[str, Any] = {
-        "engine_version": report.engine_version,
-        "protocol_version": report.protocol_version,
-        "spec_hash": sp.format_sha256_prefixed(report.spec_hash),
-        "hypothesis_family": report.hypothesis_family,
-        "objective_enum": report.objective_enum,
-        "return_basis": spec.return_basis,
-        "return_basis_enum": {"code": rb_enum.code, "label": rb_enum.label},
-        "data_tier": report.data_tier,
-        "survivorship_unverified": report.survivorship_unverified,
-        "oos_start": report.oos_start,
-        "dev_start": report.dev_start,
-        "dev_end": report.dev_end,
-        "n_sessions_dev": report.n_sessions_dev,
-        "embargo_sessions": report.embargo_sessions,
-        "verdict": report.verdict,
-        "report": report.to_dict(),
-    }
-    return report.dev_end, data, warnings
+def run_strategy_backtest_api(
+    runtime: CliRuntime,
+    args: argparse.Namespace,
+    *,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    """Execute stateless Dev descriptive strategy backtest via `POST /api/strategies/backtest`."""
+    as_of_cutoff = strategies_screen.validate_optional_iso_day(args.as_of, param_name="--as-of")
+    client = build_read_api_client(runtime, api_client)
+    cleaned_spec = str(args.spec).strip()
+    if cleaned_spec.isdigit() and not Path(cleaned_spec).is_file():
+        strat_obj = client.get_json(f"/api/strategies/{int(cleaned_spec)}")
+        raw_spec = strat_obj.get("definition")
+        if not isinstance(raw_spec, dict):
+            raise validation_error(
+                f"策略 #{cleaned_spec} 返回缺少有效 definition 规格",
+                code="invalid_strategy_spec",
+            )
+        else:
+            pass
+    else:
+        raw_text = read_spec_text(args.spec, label="策略规格文件")
+        sp.parse_strategy_spec_json(raw_text)
+        raw_spec = json.loads(raw_text)
+
+    body: dict[str, Any] = {"spec": raw_spec}
+    if as_of_cutoff is not None:
+        body["as_of"] = as_of_cutoff
+    else:
+        pass
+    raw = client.request_json("POST", "/api/strategies/backtest", json_body=body)
+    data = dict(raw)
+    warnings = _backtest_warnings(
+        str(data.get("data_tier") or "tradeable_etf"),
+        bool(data.get("survivorship_unverified", False)),
+        has_oos_bars=False,
+        embargo_sessions=int(data.get("embargo_sessions") or 0),
+    )
+    return data.get("dev_end"), data, warnings
 
 
 def run_strategy_signal_cmd(
@@ -241,25 +366,22 @@ def run_strategy_signal_cmd(
         as_of=as_of_cutoff,
         now=now,
     )
+    return signal_payload["data_as_of"], signal_payload, _signal_warnings(signal_payload)
 
-    warnings: list[str] = []
-    if not signal_payload["complete"]:
-        reasons = "、".join(item["label"] for item in signal_payload["missing_reasons"])
-        warnings.append(
-            f"数据未齐（complete=false，sleeve_exposure=null，actionable=false）：{reasons}"
-        )
-    else:
-        pass
-    if signal_payload["stale"]:
-        warnings.append(f"行情数据滞后（data_as_of={signal_payload['data_as_of'] or '无'}）")
-    else:
-        pass
-    if signal_payload["complete"] and not signal_payload["actionable"]:
-        warnings.append("当前信号未满足可行动门控（actionable=false：未晋升或数据滞后）")
-    else:
-        pass
 
-    return signal_payload["data_as_of"], signal_payload, warnings
+def run_strategy_signal_api(
+    runtime: CliRuntime,
+    args: argparse.Namespace,
+    *,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    """Read `target_exposure/1` over `GET /api/strategies/{id}/signal` byte-identically."""
+    as_of_cutoff = strategies_screen.validate_optional_iso_day(args.as_of, param_name="--as-of")
+    client = build_read_api_client(runtime, api_client)
+    strategy_id = _resolve_strategy_id_api(client, str(args.spec))
+    params = {"as_of": as_of_cutoff} if as_of_cutoff is not None else None
+    signal_payload = dict(client.get_json(f"/api/strategies/{strategy_id}/signal", params=params))
+    return signal_payload["data_as_of"], signal_payload, _signal_warnings(signal_payload)
 
 
 def strategy_backtest_markdown(payload: dict[str, Any]) -> str:

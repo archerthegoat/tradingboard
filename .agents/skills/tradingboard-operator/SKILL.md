@@ -55,13 +55,20 @@ Configure the caller environment before running `tb` (from
 - `--actor agent|human`, `--actor-id <id>`, `--write-token-env <ENV_VAR>`
 
 **Transport Support (`--api` vs `--db`)**:
-- **Dual-transport (`--db` and `--api`)**: `data *`, `ledger verify`, `math *`,
-  `simulate *`, `watchlist *`, `market sector`, `valuation history`,
-  `valuation dossier {verify-grounding,put,archive}`, `events *`, `strategies *`.
-- **Direct read-only SQLite (`--db` only)**: `snapshot *`, `momentum scan`,
-  `valuation {facts,calc}`, `valuation dossier {list,get,history,validate}`,
-  `legacy check`. Passing `--api` to a `--db`-only command exits with code `10`
-  (`api_transport_unsupported`).
+- **Dual-transport (`--db` and `--api`)**: `snapshot *` (`market`, `breadth`,
+  `volatility`, `sectors`, `holdings`), `momentum scan`, `valuation {facts,calc,history}`,
+  `valuation dossier {list,get,history,validate,verify-grounding,put,archive}`,
+  `strategy {backtest,signal}`, `warm`, `data *` (except `data unquarantine`),
+  `ledger verify`, `math *`, `simulate *`, `watchlist *`, `market sector`,
+  `events *`, `strategies *`. Read-only `--api` commands require **zero** write
+  tokens (`TB_AGENT_TOKEN` / `TB_HUMAN_TOKEN` / `TB_WRITE_TOKEN`) and never
+  silently fall back to local SQLite.
+- **Local-only (`--db` / offline only)**: `schema`, `legacy check`,
+  `event-backtest`, and `data unquarantine`. Passing `--api` to a local-only
+  command exits with code `10` (`api_transport_unsupported`). DB-only flags on
+  remote routes (such as `tb momentum scan --as-of ... --api`) also fail closed
+  with exit code `10` (`api_param_unsupported`) rather than silently dropping
+  point-in-time truncation.
 
 **Envelope & Error Standards**:
 - v4/v5 control-plane commands emit Envelope `1.1` (`ok`, `dry_run`,
@@ -128,12 +135,12 @@ tb data sync-flows --workers 2                      # Intraday block/active flow
 ### 3.2 Read-Only Market Snapshots & Sector Drill-Down
 
 ```bash
-# Direct --db snapshots (read-only SQLite)
-tb snapshot market --compact
-tb snapshot breadth --compact                       # >=95% alignment gate + survivorship disclosure
-tb snapshot sectors --compact                       # 11 XL + 17 themes + 7 styles RS/RRG/stretch
-tb snapshot volatility --compact                    # CBOE 6-tenor IV curve, credit, plumbing
-tb snapshot holdings --etf SPY,XLK --compact        # Free SSGA public ETF constituents only
+# Dual-transport (--db or --api, zero write token required) snapshots
+tb snapshot market --api http://127.0.0.1:4200 --compact
+tb snapshot breadth --api http://127.0.0.1:4200 --compact        # >=95% alignment gate + survivorship disclosure
+tb snapshot sectors --api http://127.0.0.1:4200 --compact        # 11 XL + 17 themes + 7 styles RS/RRG/stretch
+tb snapshot volatility --api http://127.0.0.1:4200 --compact     # CBOE 6-tenor IV curve, credit, plumbing
+tb snapshot holdings --etf SPY,XLK --api http://127.0.0.1:4200 --compact  # Free SSGA public ETF constituents only
 
 # Dual-transport (--db or --api) single-sector drill-down
 tb market sector XLK --period day --api http://127.0.0.1:4200 --compact
@@ -148,13 +155,15 @@ tb watchlist star NVDA                              # Star (--off to unstar)
 tb watchlist remove NVDA --if-exists                # Idempotent remove
 ```
 
-### 3.4 Momentum Pullback Screening (`--db` Read-Only)
+### 3.4 Momentum Pullback Screening (`--db` or `--api` Read-Only)
 
 ```bash
 tb momentum scan \
   --sector-scope strong_any --strong-xl-top-k 4 --strong-theme-top-k 5 \
   --only-pullback --blackout-days 5 \
-  --streak-window 4 --pick-top-pool 30 --pick-count 5 --compact
+  --streak-window 4 --pick-top-pool 30 --pick-count 5 \
+  --api http://127.0.0.1:4200 --compact
+# Note: historical `--as-of` truncation on `momentum scan` requires `--db` (fails closed on `--api`).
 ```
 
 ### 3.5 Stateless Valuation & Mandatory `dossier/1` Grounding Gate (`D4`)
@@ -182,16 +191,16 @@ and rejects any violation with **HTTP `422` (`dossier_grounding_failed`)**:
    SHA-256 of the authoritative `LiveFactsSnapshot`.
 
 ```bash
-# Objective valuation facts & PIT 5Y multiple history
-tb valuation facts --symbols NVDA,AVGO --compact
+# Objective valuation facts, PIT 5Y multiple history & stateless calc (--db or --api)
+tb valuation facts --symbols NVDA,AVGO --api http://127.0.0.1:4200 --compact
 tb valuation history NVDA --api http://127.0.0.1:4200 --compact
-tb valuation calc --spec scenario.json
+tb valuation calc --spec scenario.json --api http://127.0.0.1:4200 --compact
 
-# Dossier read / structural validate / MANDATORY grounding gate / publish / archive
-tb valuation dossier list --compact
-tb valuation dossier get NVDA --compact
-tb valuation dossier history NVDA --compact
-tb valuation dossier validate --file nvda_dossier.json --compact
+# Dossier read / structural validate (--db or --api, zero token) / MANDATORY grounding gate / publish / archive
+tb valuation dossier list --api http://127.0.0.1:4200 --compact
+tb valuation dossier get NVDA --api http://127.0.0.1:4200 --compact
+tb valuation dossier history NVDA --api http://127.0.0.1:4200 --compact
+tb valuation dossier validate --file nvda_dossier.json --api http://127.0.0.1:4200 --compact
 
 # Mandatory zero-LLM grounding gate (supports both --db read-only and --api!)
 # Exit 0 => ok=true (returns authoritative tb_data_hash); Exit 10 => ok=false + violations report

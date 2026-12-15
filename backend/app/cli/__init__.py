@@ -419,6 +419,21 @@ def _momentum(
 
 _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
     {
+        "snapshot market",
+        "snapshot breadth",
+        "snapshot volatility",
+        "snapshot sectors",
+        "snapshot holdings",
+        "momentum scan",
+        "valuation facts",
+        "valuation calc",
+        "valuation dossier list",
+        "valuation dossier get",
+        "valuation dossier history",
+        "valuation dossier validate",
+        "strategy backtest",
+        "strategy signal",
+        "warm",
         "data status",
         "data stale",
         "data refresh",
@@ -535,7 +550,7 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
 
     if args.command == "warm":
         try:
-            as_of, data, warnings, all_ok = warm.run_warm(args)
+            as_of, data, warnings, all_ok = warm.run_warm(args, runtime=runtime)
         except ValueError as exc:
             raise validation_error(f"参数无效：{exc}") from exc
         payload = envelope("warm", as_of, data, warnings, now)
@@ -547,6 +562,10 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
         pass
 
     if args.command == "legacy" and args.kind == "check":
+        if runtime.use_api():
+            _reject_unsupported_api_transport(cmd_label)
+        else:
+            pass
         as_of, data, warnings = events.run_legacy_check(args)
         payload = envelope("legacy check", as_of, data, warnings, now)
         out = (
@@ -814,31 +833,33 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
             req = valuation.load_calc_request(args.spec, args.as_of)
         except ValueError as exc:
             raise validation_error(f"参数无效：{exc}") from exc
-        needs_db = valuation.calc_needs_db(req)
-        if needs_db and runtime.use_api():
-            _reject_unsupported_api_transport(cmd_label)
+        if runtime.use_api():
+            as_of, data, warnings = valuation.calc_api(req, runtime)
         else:
-            pass
-        conn_calc: sqlite3.Connection | None = _open(runtime.db_path) if needs_db else None
-        try:
+            needs_db = valuation.calc_needs_db(req)
+            conn_calc: sqlite3.Connection | None = _open(runtime.db_path) if needs_db else None
             try:
-                as_of, data, warnings = valuation.calc(req, conn_calc, now)
-            except ValueError as exc:
-                raise validation_error(f"参数无效：{exc}") from exc
-            render = valuation.calc_markdown
-        except sqlite3.Error as exc:
-            raise data_or_sla_error(
-                f"无法读取数据库 {runtime.db_path or db.db_path()}：{exc}",
-                code="db_unreadable",
-                retryable=False,
-            ) from exc
-        finally:
-            if conn_calc is not None:
-                conn_calc.close()
-            else:
-                pass
+                try:
+                    as_of, data, warnings = valuation.calc(req, conn_calc, now)
+                except ValueError as exc:
+                    raise validation_error(f"参数无效：{exc}") from exc
+            except sqlite3.Error as exc:
+                raise data_or_sla_error(
+                    f"无法读取数据库 {runtime.db_path or db.db_path()}：{exc}",
+                    code="db_unreadable",
+                    retryable=False,
+                ) from exc
+            finally:
+                if conn_calc is not None:
+                    conn_calc.close()
+                else:
+                    pass
         payload = envelope(f"{args.command} {args.kind}", as_of, data, warnings, now)
-        out = render(payload) if fmt == "md" else to_json(payload, compact=compact) + "\n"
+        out = (
+            valuation.calc_markdown(payload)
+            if fmt == "md"
+            else to_json(payload, compact=compact) + "\n"
+        )
         return out, EXIT_OK
     else:
         pass
@@ -911,22 +932,187 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
         except ValueError as exc:
             raise validation_error(f"参数无效：{exc}") from exc
         if runtime.use_api():
-            _reject_unsupported_api_transport(cmd_label)
+            as_of, data, warnings = dossier.validate_dossier_api(inp, runtime, args)
         else:
-            pass
-        target_db = runtime.db_path if runtime.db_path is not None else db.db_path()
-        if runtime.db_path is not None:
-            conn_val: sqlite3.Connection | None = _open(runtime.db_path)
-        elif target_db.is_file():
-            conn_val = _open(target_db)
-        else:
-            conn_val = None
-        try:
+            target_db = runtime.db_path if runtime.db_path is not None else db.db_path()
+            if runtime.db_path is not None:
+                conn_val: sqlite3.Connection | None = _open(runtime.db_path)
+            elif target_db.is_file():
+                conn_val = _open(target_db)
+            else:
+                conn_val = None
             try:
-                as_of, data, warnings = dossier.validate_dossier_cmd(inp, conn_val, args, now)
+                try:
+                    as_of, data, warnings = dossier.validate_dossier_cmd(inp, conn_val, args, now)
+                except ValueError as exc:
+                    raise validation_error(f"参数无效：{exc}") from exc
+            except sqlite3.Error as exc:
+                raise data_or_sla_error(
+                    f"无法读取数据库 {runtime.db_path or db.db_path()}：{exc}",
+                    code="db_unreadable",
+                    retryable=False,
+                ) from exc
+            finally:
+                if conn_val is not None:
+                    conn_val.close()
+                else:
+                    pass
+        payload = envelope("valuation dossier validate", as_of, data, warnings, now)
+        out = (
+            dossier.validate_markdown(payload)
+            if fmt == "md"
+            else to_json(payload, compact=compact) + "\n"
+        )
+        return out, EXIT_OK
+    else:
+        pass
+
+    if runtime.use_api():
+        if args.command == "event-backtest":
+            _reject_unsupported_api_transport(cmd_label)
+        elif args.command == "strategy" and args.kind == "backtest":
+            try:
+                as_of, data, warnings = strategies.run_strategy_backtest_api(runtime, args)
             except ValueError as exc:
                 raise validation_error(f"参数无效：{exc}") from exc
-            render = dossier.validate_markdown
+            render = strategies.strategy_backtest_markdown
+            cmd_name = "strategy backtest"
+        elif args.command == "strategy" and args.kind == "signal":
+            try:
+                as_of, data, warnings = strategies.run_strategy_signal_api(runtime, args)
+            except ValueError as exc:
+                raise validation_error(f"参数无效：{exc}") from exc
+            render = strategies.strategy_signal_markdown
+            cmd_name = "strategy signal"
+        elif args.command == "momentum":
+            try:
+                as_of, data, warnings = momentum.scan_api(runtime, args)
+            except ValueError as exc:
+                raise validation_error(f"参数无效：{exc}") from exc
+            render = momentum.momentum_markdown
+            cmd_name = f"{args.command} {args.kind}"
+        elif args.command == "valuation" and args.kind == "dossier":
+            try:
+                if args.dossier_action == "list":
+                    as_of, data, warnings = dossier.list_dossiers_api(runtime, args)
+                    render = dossier.list_markdown
+                elif args.dossier_action == "get":
+                    as_of, data, warnings = dossier.get_dossier_api(runtime, args)
+                    render = dossier.view_markdown
+                else:
+                    as_of, data, warnings = dossier.history_dossier_api(runtime, args)
+                    render = dossier.history_markdown
+            except ValueError as exc:
+                raise validation_error(f"参数无效：{exc}") from exc
+            cmd_name = f"valuation dossier {args.dossier_action}"
+        elif args.command == "valuation":
+            try:
+                as_of, data, warnings = valuation.facts_api(runtime, args)
+            except ValueError as exc:
+                raise validation_error(f"参数无效：{exc}") from exc
+            render = valuation.facts_markdown
+            cmd_name = f"{args.command} {args.kind}"
+        elif args.kind == "market":
+            as_of, data, warnings = snapshots.market_api(runtime)
+            render = snapshots.market_markdown
+            cmd_name = f"{args.command} {args.kind}"
+        elif args.kind == "breadth":
+            try:
+                as_of, data, warnings = snapshots.breadth_api(runtime, as_of=args.as_of)
+            except ValueError as exc:
+                raise validation_error(f"参数无效：{exc}") from exc
+            render = snapshots.breadth_markdown
+            cmd_name = f"{args.command} {args.kind}"
+        elif args.kind == "volatility":
+            as_of, data, warnings = snapshots.volatility_api(runtime)
+            render = snapshots.volatility_markdown
+            cmd_name = f"{args.command} {args.kind}"
+        elif args.kind == "holdings":
+            try:
+                as_of, data, warnings = snapshots.holdings_api(runtime, etf_filter=args.etf)
+            except ValueError as exc:
+                raise validation_error(f"参数无效：{exc}") from exc
+            render = snapshots.holdings_markdown
+            cmd_name = f"{args.command} {args.kind}"
+        else:
+            as_of, data, warnings = snapshots.sectors_api(runtime)
+            render = snapshots.sectors_markdown
+            cmd_name = f"{args.command} {args.kind}"
+    else:
+        conn = _open(runtime.db_path)
+        try:
+            if args.command == "event-backtest":
+                try:
+                    as_of, data, warnings = events.run_event_backtest(conn, args)
+                except ValueError as exc:
+                    raise validation_error(f"参数无效：{exc}") from exc
+                render = events.event_backtest_markdown
+                cmd_name = "event-backtest"
+            elif args.command == "strategy" and args.kind == "backtest":
+                try:
+                    as_of, data, warnings = strategies.run_strategy_backtest_cmd(conn, args, now)
+                except ValueError as exc:
+                    raise validation_error(f"参数无效：{exc}") from exc
+                render = strategies.strategy_backtest_markdown
+                cmd_name = "strategy backtest"
+            elif args.command == "strategy" and args.kind == "signal":
+                try:
+                    as_of, data, warnings = strategies.run_strategy_signal_cmd(conn, args, now)
+                except ValueError as exc:
+                    raise validation_error(f"参数无效：{exc}") from exc
+                render = strategies.strategy_signal_markdown
+                cmd_name = "strategy signal"
+            elif args.command == "momentum":
+                as_of, data, warnings = _momentum(conn, args, now)
+                render = momentum.momentum_markdown
+                cmd_name = f"{args.command} {args.kind}"
+            elif args.command == "valuation" and args.kind == "dossier":
+                try:
+                    if args.dossier_action == "list":
+                        as_of, data, warnings = dossier.list_dossiers_cmd(conn, args, now)
+                        render = dossier.list_markdown
+                    elif args.dossier_action == "get":
+                        as_of, data, warnings = dossier.get_dossier_cmd(conn, args, now)
+                        render = dossier.view_markdown
+                    else:
+                        as_of, data, warnings = dossier.history_dossier_cmd(conn, args)
+                        render = dossier.history_markdown
+                except ValueError as exc:
+                    raise validation_error(f"参数无效：{exc}") from exc
+                cmd_name = f"valuation dossier {args.dossier_action}"
+            elif args.command == "valuation":
+                try:
+                    as_of, data, warnings = valuation.facts(conn, args, now)
+                except ValueError as exc:
+                    raise validation_error(f"参数无效：{exc}") from exc
+                render = valuation.facts_markdown
+                cmd_name = f"{args.command} {args.kind}"
+            elif args.kind == "market":
+                as_of, data, warnings = snapshots.market(conn)
+                render = snapshots.market_markdown
+                cmd_name = f"{args.command} {args.kind}"
+            elif args.kind == "breadth":
+                try:
+                    as_of, data, warnings = snapshots.breadth(conn, as_of=args.as_of)
+                except ValueError as exc:
+                    raise validation_error(f"参数无效：{exc}") from exc
+                render = snapshots.breadth_markdown
+                cmd_name = f"{args.command} {args.kind}"
+            elif args.kind == "volatility":
+                as_of, data, warnings = snapshots.volatility(conn)
+                render = snapshots.volatility_markdown
+                cmd_name = f"{args.command} {args.kind}"
+            elif args.kind == "holdings":
+                try:
+                    as_of, data, warnings = snapshots.holdings(conn, etf_filter=args.etf)
+                except ValueError as exc:
+                    raise validation_error(f"参数无效：{exc}") from exc
+                render = snapshots.holdings_markdown
+                cmd_name = f"{args.command} {args.kind}"
+            else:
+                as_of, data, warnings = snapshots.sectors(conn, now)
+                render = snapshots.sectors_markdown
+                cmd_name = f"{args.command} {args.kind}"
         except sqlite3.Error as exc:
             raise data_or_sla_error(
                 f"无法读取数据库 {runtime.db_path or db.db_path()}：{exc}",
@@ -934,103 +1120,7 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
                 retryable=False,
             ) from exc
         finally:
-            if conn_val is not None:
-                conn_val.close()
-            else:
-                pass
-        payload = envelope("valuation dossier validate", as_of, data, warnings, now)
-        out = render(payload) if fmt == "md" else to_json(payload, compact=compact) + "\n"
-        return out, EXIT_OK
-    else:
-        pass
-
-    if runtime.use_api():
-        _reject_unsupported_api_transport(cmd_label)
-    else:
-        pass
-
-    conn = _open(runtime.db_path)
-    try:
-        if args.command == "event-backtest":
-            try:
-                as_of, data, warnings = events.run_event_backtest(conn, args)
-            except ValueError as exc:
-                raise validation_error(f"参数无效：{exc}") from exc
-            render = events.event_backtest_markdown
-            cmd_name = "event-backtest"
-        elif args.command == "strategy" and args.kind == "backtest":
-            try:
-                as_of, data, warnings = strategies.run_strategy_backtest_cmd(conn, args, now)
-            except ValueError as exc:
-                raise validation_error(f"参数无效：{exc}") from exc
-            render = strategies.strategy_backtest_markdown
-            cmd_name = "strategy backtest"
-        elif args.command == "strategy" and args.kind == "signal":
-            try:
-                as_of, data, warnings = strategies.run_strategy_signal_cmd(conn, args, now)
-            except ValueError as exc:
-                raise validation_error(f"参数无效：{exc}") from exc
-            render = strategies.strategy_signal_markdown
-            cmd_name = "strategy signal"
-        elif args.command == "momentum":
-            as_of, data, warnings = _momentum(conn, args, now)
-            render = momentum.momentum_markdown
-            cmd_name = f"{args.command} {args.kind}"
-        elif args.command == "valuation" and args.kind == "dossier":
-            try:
-                if args.dossier_action == "list":
-                    as_of, data, warnings = dossier.list_dossiers_cmd(conn, args, now)
-                    render = dossier.list_markdown
-                elif args.dossier_action == "get":
-                    as_of, data, warnings = dossier.get_dossier_cmd(conn, args, now)
-                    render = dossier.view_markdown
-                else:
-                    as_of, data, warnings = dossier.history_dossier_cmd(conn, args)
-                    render = dossier.history_markdown
-            except ValueError as exc:
-                raise validation_error(f"参数无效：{exc}") from exc
-            cmd_name = f"valuation dossier {args.dossier_action}"
-        elif args.command == "valuation":
-            try:
-                as_of, data, warnings = valuation.facts(conn, args, now)
-            except ValueError as exc:
-                raise validation_error(f"参数无效：{exc}") from exc
-            render = valuation.facts_markdown
-            cmd_name = f"{args.command} {args.kind}"
-        elif args.kind == "market":
-            as_of, data, warnings = snapshots.market(conn)
-            render = snapshots.market_markdown
-            cmd_name = f"{args.command} {args.kind}"
-        elif args.kind == "breadth":
-            try:
-                as_of, data, warnings = snapshots.breadth(conn, as_of=args.as_of)
-            except ValueError as exc:
-                raise validation_error(f"参数无效：{exc}") from exc
-            render = snapshots.breadth_markdown
-            cmd_name = f"{args.command} {args.kind}"
-        elif args.kind == "volatility":
-            as_of, data, warnings = snapshots.volatility(conn)
-            render = snapshots.volatility_markdown
-            cmd_name = f"{args.command} {args.kind}"
-        elif args.kind == "holdings":
-            try:
-                as_of, data, warnings = snapshots.holdings(conn, etf_filter=args.etf)
-            except ValueError as exc:
-                raise validation_error(f"参数无效：{exc}") from exc
-            render = snapshots.holdings_markdown
-            cmd_name = f"{args.command} {args.kind}"
-        else:
-            as_of, data, warnings = snapshots.sectors(conn, now)
-            render = snapshots.sectors_markdown
-            cmd_name = f"{args.command} {args.kind}"
-    except sqlite3.Error as exc:
-        raise data_or_sla_error(
-            f"无法读取数据库 {runtime.db_path or db.db_path()}：{exc}",
-            code="db_unreadable",
-            retryable=False,
-        ) from exc
-    finally:
-        conn.close()
+            conn.close()
     payload = envelope(cmd_name, as_of, data, warnings, now)
     out = render(payload) if fmt == "md" else to_json(payload, compact=compact) + "\n"
     return out, EXIT_OK
