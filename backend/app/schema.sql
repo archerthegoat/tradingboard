@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS watchlist (
 -- composite indexes (`idx_event_trials_ver_hash_id`, `idx_event_trials_ver_first`,
 -- `idx_strategy_trials_proto_first`, `idx_strategy_trials_fam_proto_verdict`,
 -- `idx_events_status_key_ver`, `idx_strategies_status_key_ver`,
--- `idx_simulation_runs_engine_created`), and Migration #23 (`strategy_trials` supporting
--- `protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1')` with per-protocol
--- `family_immutable` and `is_first_for_hash` uniqueness triggers) are applied idempotently
--- by `db.MIGRATIONS`.
+-- `idx_simulation_runs_engine_created`), Migration #23 (`strategy-proto-v1.1`), and Migration #24
+-- (`strategy_trials` supporting `protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1',
+-- 'strategy-proto-v1.2')` with per-protocol `family_immutable` and `is_first_for_hash` uniqueness
+-- triggers) are applied idempotently by `db.MIGRATIONS`.

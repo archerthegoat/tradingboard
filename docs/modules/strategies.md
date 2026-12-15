@@ -501,3 +501,25 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果；`regime` 管组合
    - `drawdown` 目标在 LOCO 中评估非危机段无退化纪律（`cagr_giveup_rem_pp <= 1.50` ∧ `ulcer_strat_rem <= 1.05 × ulcer_b_rem`）并要求在 Crisis Anatomy 中至少 2 轮不同历史危机实现最大回撤下降（`delta_mdd > 0`，杜绝单次危机巧合）；`risk_adjusted` / `dip_buy` 维持严格正残余主指标（含分段安全 HAC）。
 6. **G5 · 多资产轮动活跃度与满仓带宽（`N >= 2`）**：
    - 单标的择时（`N == 1`）严格保留 `e_bar ∈ [0.10, 0.95]` 与标量 Schmitt 切换；多资产组合（`N >= 2`）放宽至 `e_bar ∈ [0.10, 1.00]`，允许以 L1 权重分散度（`mean(||w_t - w_bar||_1) >= 0.15`）且实质调仓次数（`||w_t - w_{t-1}||_1 >= 0.10` 在 Dev `>= 10` / OOS `>= 4`）证明真实主动轮动（静态买入持有恒为 `0` 仍被拒绝）。
+
+---
+
+## 10. 增补：`strategy-proto-v1.2` 风控数学与最坏情景回撤底线硬门控（v5-d2）
+
+在 100% 冻结历史 `strategy-proto-v1.0` 与 `strategy-proto-v1.1` 账本哈希链、保持未声明 `risk_limits` 的全部 `strategy/1` & `strategy/2` 规格 `semantic_spec_dict` 与 SHA-256 `spec_hash` 逐字节不变、且不改变任何 `openapi.json` 路由契约的前提下，升级活动协议至 `STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.2"`，将 Dev 端风控数学与最坏情景回撤底线硬接入 OOS 揭封前门控：
+
+1. **Migration #24 与跨版本账本共存（`db.py` / `store.py`）**：
+   - 在原子 `BEGIN ... COMMIT` 事务内重建 `strategy_trials`（`strategy_trials_v24`），100% 逐字节保留全部既有 `strategy-proto-v1.0` 与 `strategy-proto-v1.1` 历史行及 `id`/`prev_row_hash`/`row_hash`/`sqlite_sequence`，扩展 `protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', 'strategy-proto-v1.2')` 并完整保留 4 个防篡改触发器与 `strategies` 晋升触发器。
+   - `v1.2` 实时 FDR 桶按 `protocol_version` 隔离（不与历史 `v1.0`/`v1.1` 混桶）；血缘 OOS 窥探预算（`<= 3`）继续跨协议累计不重置。
+2. **策略可声明的最坏可承受回撤底线（`risk_limits.max_tolerable_dd_pct`）**：
+   - `strategy/1` 与 `strategy/2` 均允许附带可选块 `risk_limits.max_tolerable_dd_pct`（实数比例 `(0.05, 0.80]`，如 `0.25` 表示 25% 最大回撤红线；省略时采用协议默认安全红线 `DEFAULT_MAX_TOLERABLE_DD_FRAC = 0.25`）。
+   - 向后兼容哈希不变量：未显式声明 `risk_limits`（或 `max_tolerable_dd_pct = null`）时，`semantic_spec_dict` 不包含 `risk_limits` 键，历史规格 `spec_hash()` 保持 100% 逐字节一致。
+3. **纯 stdlib Dev 风控数学评估（`domain/strategy_validation.py`，零 I/O、零 numpy/scipy）**：
+   - **Dev `MinTRL`（`compute_dev_min_trl`）**：使用 Bailey–López de Prado + Lo(2002) Bartlett HAC 闭式公式计算 95% 置信度所需最小观测期 `min_trl_sessions` 及 `min_trl_passed`（`risk_adjusted` / `dip_buy` 评估 Stage B 净超额收益 `d_b_dev`；`drawdown` 评估 Stage B 相对现金超额收益 `r_b_dev - c_on`）。
+   - **Dev 因果四态波动率分层防塌陷（`evaluate_dev_vol_regime_summary`）**：严格滞后 `<= t - 1`、物理截断 `<= dev_scored_end`，优先采用 `vix_hybrid`（不足时回退 21 日因果 EWMA 实现波动率滚动分位 `asset_rv_percentile`），检测四个波动状态（`low_vol` / `normal_vol` / `high_vol` / `crisis`）中是否存在任一覆盖状态（`>= 63` 交易日）发生灾难性塌陷（`active_cagr_pp < -15.0` 且 Bartlett HAC 夏普 `< -0.50`），并将 `regime_collapse_detected`、`worst_vol_regime_key`、`worst_vol_regime_active_cagr_pp` 持久化至 `report_json`。
+4. **OOS 揭封前硬风控门控 G5（`evaluate_dev_risk_hard_gate` → `store.evaluate_strategy_promote_eligibility`）**：
+   - 在 G1–G4 通过后、**揭封 OOS 之前**，依次校验 4 项硬底线，任一不通过即返回 HTTP `409` / CLI 退出码 `12`，**消耗 0 次 OOS 窥探额度**：
+     - `dev_min_trl_failed`：`min_trl_passed` 非 `True`（Dev 有效观测期短于 95% 置信度所需 MinTRL）。
+     - `dev_regime_collapse`：因果四态波动率分层检测到单一覆盖状态塌陷。
+     - `dev_mc_incomplete`：`simulation_runs` 中匹配当前 `spec_hash` 与 Dev 数据指纹的有效 `split='dev_only'` 记录未完整覆盖全部 3 项必需压力测试：`block_bootstrap`、`timing_jitter`（严格排除 `joint_param_perturbation`）、以及 `regime_stress (scenario_id='crisis_2x_overweight')`（严格剔除 `full_unsealed` 与无效记录）。
+     - `dev_worst_dd_exceeded`：上述 3 项必需 Dev 蒙特卡洛模拟中任一项的 P95 最大回撤（`max_drawdown_pct.p95 / 100.0`）超过 `max_tolerable_dd_pct` 底线。

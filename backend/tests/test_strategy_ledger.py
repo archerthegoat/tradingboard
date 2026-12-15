@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import sqlite3
@@ -144,6 +145,10 @@ def _insert_event_trial_row(
         "spec_hash": spec_hash,
         "mode": mode,
         "hypothesis_family": family,
+        "n_sessions_dev": 3000,
+        "min_trl_sessions": 420.0,
+        "min_trl_passed": True,
+        "regime_collapse_detected": False,
     }
     return store.insert_event_trial(
         conn,
@@ -242,6 +247,10 @@ def _build_strategy_trial_fields(
         "spec_hash": spec_hash,
         "mode": mode,
         "hypothesis_family": family,
+        "n_sessions_dev": 3000,
+        "min_trl_sessions": 420.0,
+        "min_trl_passed": True,
+        "regime_collapse_detected": False,
     }
     return {
         "created_at": "2026-12-10T00:00:00+00:00",
@@ -298,6 +307,54 @@ def _raw_insert_strategy_trial(conn: sqlite3.Connection, fields: dict) -> None:
     placeholders = ", ".join("?" for _ in cols)
     values = [normalized[col] for col in store._STRATEGY_TRIAL_HASH_COLUMNS] + [prev_hash, row_hash]
     conn.execute(f"INSERT INTO strategy_trials ({', '.join(cols)}) VALUES ({placeholders})", values)
+
+
+def _seed_passing_dev_mc_runs(
+    conn: sqlite3.Connection,
+    *,
+    spec_hash: str,
+    data_fingerprint: str,
+    strategy_id: int | None = None,
+    mdd_p95_pct: float = 14.0,
+) -> None:
+    """Seed the 3 required passing Dev MC runs (`strategy-proto-v1.2` pre-OOS hard gate)."""
+    for idx, (eng_name, scen_id) in enumerate(
+        (
+            ("block_bootstrap", "stationary_block"),
+            ("timing_jitter", "timing_friction_jitter"),
+            ("regime_stress", "crisis_2x_overweight"),
+        ),
+        start=1,
+    ):
+        store.save_simulation_run(
+            conn,
+            created_at=f"2026-12-09T00:0{idx}:00+00:00",
+            mc_version="mc-v1.0",
+            engine=eng_name,
+            scenario_id=scen_id,
+            strategy_id=strategy_id,
+            event_id=None,
+            spec_hash=spec_hash,
+            data_fingerprint=data_fingerprint,
+            config_hash=hashlib.sha256(
+                f"{spec_hash}:{data_fingerprint}:{eng_name}:{scen_id}".encode()
+            ).hexdigest(),
+            mc_seed=f"seed-{eng_name}-{idx}",
+            split="dev_only",
+            n_paths=500,
+            horizon_sessions=504,
+            actor="agent",
+            actor_id="tester",
+            report_json=verify_core.canonical_json(
+                {
+                    "valid": True,
+                    "split": "dev_only",
+                    "engine": eng_name,
+                    "scenario_id": scen_id,
+                    "max_drawdown_pct": {"p95": mdd_p95_pct},
+                }
+            ),
+        )
 
 
 def _seed_promotable_trial(
@@ -842,7 +899,13 @@ def test_cross_table_lineage_peeks_and_four_way_409_gates(conn: sqlite3.Connecti
     )
     assert el_ver.eligible is False and el_ver.block_code == "missing_matching_pass_dev"
 
-    # Matching key is eligible (lineage_peeks_before = 2 < 3 -> 1 peek left!).
+    # Seed the 3 required passing Dev MC runs (`strategy-proto-v1.2`), then matching key passes.
+    _seed_passing_dev_mc_runs(
+        conn,
+        spec_hash=SPEC_E1.spec_hash(),
+        data_fingerprint=FP_DEV_1,
+    )
+    conn.commit()
     el_ok = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
@@ -1384,7 +1447,13 @@ def test_strategies_table_audit_and_zero_oos_g3_created_at_fallback(conn: sqlite
     expected_recheck = verify_core.compute_insufficient_oos_recheck_after("2026-01-10", 1)
     assert el_early.recheck_after == expected_recheck
 
-    # On/after 2026-01-10 + 182 days -> eligible (NOT permanently bricked!).
+    # On/after 2026-01-10 + 182 days -> eligible once required Dev MC runs exist.
+    _seed_passing_dev_mc_runs(
+        conn,
+        spec_hash=SPEC_S1.spec_hash(),
+        data_fingerprint=FP_DEV_1,
+    )
+    conn.commit()
     el_ready = store.evaluate_strategy_promote_eligibility(
         conn,
         engine_version="strategy-v1.0",
@@ -2360,6 +2429,14 @@ def test_real_validate_strategy_report_to_ledger_and_promote_e2e():
                 created_at="2026-12-10T10:00:00+00:00",
                 is_first_for_hash=1,
             ),
+        )
+        c1.commit()
+
+        # Seed passing Dev MC runs required by `strategy-proto-v1.2` before OOS unseal.
+        _seed_passing_dev_mc_runs(
+            c1,
+            spec_hash=rep_exp.spec_hash,
+            data_fingerprint=rep_exp.data_fingerprint,
         )
         c1.commit()
 

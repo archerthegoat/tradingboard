@@ -161,11 +161,15 @@ def _raw_insert_trial_row(conn: sqlite3.Connection, fields: dict) -> sqlite3.Row
 
 
 def test_protocol_version_constants_and_active_v1_1():
-    assert sp.STRATEGY_PROTOCOL_VERSION == "strategy-proto-v1.1"
-    assert set(sp.LEGACY_STRATEGY_PROTOCOL_VERSIONS) == {"strategy-proto-v1.0"}
+    assert sp.STRATEGY_PROTOCOL_VERSION == "strategy-proto-v1.2"
+    assert set(sp.LEGACY_STRATEGY_PROTOCOL_VERSIONS) == {
+        "strategy-proto-v1.0",
+        "strategy-proto-v1.1",
+    }
     assert set(sp.SUPPORTED_STRATEGY_PROTOCOL_VERSIONS) == {
         "strategy-proto-v1.0",
         "strategy-proto-v1.1",
+        "strategy-proto-v1.2",
     }
 
 
@@ -307,11 +311,11 @@ def test_migration_22_to_23_preserves_v1_0_rows_byte_identically_and_appends_v1_
         ]
         assert len(pre_rows) == 2
 
-        # Apply Migration #23 (and re-run idempotently).
+        # Apply Migrations #23 & #24 (and re-run idempotently).
         db._ensure_schema(conn, memory=True)
         db._ensure_schema(conn, memory=True)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 23
-        assert len(db.MIGRATIONS) == 23
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
+        assert len(db.MIGRATIONS) == 24
 
         # 1) Existing v1.0 rows, event_trials SQL, and all 5 strategy_trials indexes preserved!
         post_rows = [
@@ -425,6 +429,10 @@ def test_migration_22_to_23_preserves_v1_0_rows_byte_identically_and_appends_v1_
                         "spec_hash": sh1,
                         "mode": "explore",
                         "hypothesis_family": fam1,
+                        "n_sessions_dev": 4100,
+                        "min_trl_sessions": 420.0,
+                        "min_trl_passed": True,
+                        "regime_collapse_detected": False,
                     }
                 ),
             },
@@ -432,7 +440,7 @@ def test_migration_22_to_23_preserves_v1_0_rows_byte_identically_and_appends_v1_
         conn.commit()
         assert v11_exp["id"] == 3
         assert v11_exp["prev_row_hash"] == post_rows[-1][-1]
-        assert v11_exp["protocol_version"] == "strategy-proto-v1.1"
+        assert v11_exp["protocol_version"] == sp.STRATEGY_PROTOCOL_VERSION
 
         # 6) Duplicate `is_first_for_hash=1` within v1.1 MUST abort via trigger!
         with pytest.raises(sqlite3.IntegrityError, match="duplicate is_first_for_hash"):
@@ -474,7 +482,43 @@ def test_migration_22_to_23_preserves_v1_0_rows_byte_identically_and_appends_v1_
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             conn.execute("DELETE FROM strategy_trials WHERE id = 1")
 
-        # 8) Promote a v1.1 trial & verify full v1.0 + v1.1 chain passes 100%!
+        # 8) Seed passing Dev MC runs, promote active trial & verify full chain passes 100%!
+        for mc_idx, (eng_name, scen_id) in enumerate(
+            (
+                ("block_bootstrap", "stationary_block"),
+                ("timing_jitter", "timing_friction_jitter"),
+                ("regime_stress", "crisis_2x_overweight"),
+            ),
+            start=1,
+        ):
+            store.save_simulation_run(
+                conn,
+                created_at=f"2026-12-02T00:0{mc_idx}:00+00:00",
+                mc_version="mc-v1.0",
+                engine=eng_name,
+                scenario_id=scen_id,
+                strategy_id=None,
+                event_id=None,
+                spec_hash=sh1,
+                data_fingerprint=FP_DEV_V11,
+                config_hash=f"{mc_idx:064x}",
+                mc_seed=f"seed-mc-{mc_idx}",
+                split="dev_only",
+                n_paths=500,
+                horizon_sessions=504,
+                actor="agent",
+                actor_id="v11_tester",
+                report_json=verify_core.canonical_json(
+                    {
+                        "valid": True,
+                        "split": "dev_only",
+                        "engine": eng_name,
+                        "scenario_id": scen_id,
+                        "max_drawdown_pct": {"p95": 14.5},
+                    }
+                ),
+            )
+        conn.commit()
         el_v11 = store.evaluate_strategy_promote_eligibility(
             conn,
             engine_version="strategy-v1.0",

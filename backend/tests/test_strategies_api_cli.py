@@ -541,9 +541,35 @@ def test_strategy_crud_auto_unpublish_and_forged_stats_ignored(tmp_path: Path):
         assert len(list_body["trials"]) == 1
         assert list_body["fdr_m_families"] == 1
 
-        # If v1 passed Dev, promote_check + promote should work end-to-end; then creating v2
-        # MUST auto-unpublish v1!
+        # If v1 passed Dev, run the 3 required Dev MC simulations (`strategy-proto-v1.2`),
+        # then promote_check + promote should work end-to-end; creating v2 MUST auto-unpublish v1!
         if trial["verdict"] == "pass_dev":
+            for mc_payload in (
+                {
+                    "strategy_id": v1["id"],
+                    "method": "block_bootstrap",
+                    "split": "dev_only",
+                    "n_paths": 50,
+                    "save": True,
+                },
+                {
+                    "strategy_id": v1["id"],
+                    "method": "timing_jitter",
+                    "split": "dev_only",
+                    "n_paths": 50,
+                    "save": True,
+                },
+                {
+                    "strategy_id": v1["id"],
+                    "method": "regime_stress",
+                    "scenario": "crisis_2x_overweight",
+                    "split": "dev_only",
+                    "n_paths": 50,
+                    "save": True,
+                },
+            ):
+                res_mc = client.post("/api/simulations", json=mc_payload)
+                assert res_mc.status_code == 200, res_mc.text
             res_prom_chk = client.post(
                 "/api/strategies/trials",
                 json={"strategy_id": v1["id"], "mode": "promote_check", "actor": "human"},
