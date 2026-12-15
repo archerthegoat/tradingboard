@@ -3765,7 +3765,12 @@ def _derive_expected_family_from_resolved_refs(
     else:
         pass
     for node in _collect_spec_primitives(parsed):
-        if node.kind != "event_ref":
+        if node.kind in {"series_level", "series_percentile"}:
+            if node.series_key is not None:
+                tokens.add(f"macro:{node.series_key}")
+            else:
+                pass
+        elif node.kind != "event_ref":
             if node.symbol and node.symbol != "$leg":
                 tokens.add(ev.reading_root(node.symbol))
             else:

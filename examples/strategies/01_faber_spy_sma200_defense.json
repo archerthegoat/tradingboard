@@ -1,0 +1,41 @@
+{
+  "schema_version": "strategy/3",
+  "name": "Faber SPY SMA200 Defense",
+  "description": "Meb Faber (2007) 经典 200 日均线月频择时防御模板：SPY 高于 200 日均线时满仓风险暴露，低于均线时切换至 SHY 短期美债避险槽。",
+  "category": "trend_following",
+  "objective_enum": "drawdown",
+  "return_basis": "total_return",
+  "universe": {
+    "symbols": ["SPY"]
+  },
+  "regime": {
+    "mode": "signal",
+    "signal": {
+      "type": "primitive",
+      "kind": "close_above_sma",
+      "symbol": "SPY",
+      "window": 200
+    },
+    "exposure_ladder": [0.0, 1.0]
+  },
+  "sizing": {
+    "mode": "single_asset",
+    "max_single_weight": 1.0
+  },
+  "stops": {
+    "mode": "none"
+  },
+  "execution": {
+    "fill_convention": "next_open",
+    "cash_yield": "US3M",
+    "commission_bps": 1.0,
+    "spread_bps": 2.0,
+    "slippage_bps": 3.0,
+    "rebalance_cadence": "monthly",
+    "rebalance_band": 0.0,
+    "defensive_asset": "SHY"
+  },
+  "risk_limits": {
+    "max_tolerable_dd_pct": 0.25
+  }
+}

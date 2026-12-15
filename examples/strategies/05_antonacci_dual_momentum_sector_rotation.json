@@ -1,0 +1,55 @@
+{
+  "schema_version": "strategy/3",
+  "name": "Antonacci Dual Momentum Sector Rotation",
+  "description": "Gary Antonacci 双动量行业轮动模板：9 只 1998 年起公开 SPDR 行业 ETF，叠加 SPY 252 日绝对动量门控、126 日相对强度 Top-3 与 exit_rank_buffer=2 换手缓冲，余量切入 IEF 中期美债避险槽。",
+  "category": "cross_sectional",
+  "objective_enum": "risk_adjusted",
+  "return_basis": "total_return",
+  "universe": {
+    "symbols": ["XLB", "XLE", "XLF", "XLI", "XLK", "XLP", "XLU", "XLV", "XLY"]
+  },
+  "regime": {
+    "mode": "signal",
+    "signal": {
+      "type": "primitive",
+      "kind": "tsmom",
+      "symbol": "SPY",
+      "lookback": 252,
+      "skip_days": 0
+    },
+    "exposure_ladder": [0.0, 1.0]
+  },
+  "selection": {
+    "filter_signal": {
+      "type": "primitive",
+      "kind": "tsmom",
+      "symbol": "$leg",
+      "lookback": 126,
+      "skip_days": 0
+    },
+    "rank_by_rel_strength_benchmark": "SPY",
+    "rank_window": 126,
+    "top_k": 3,
+    "exit_rank_buffer": 2
+  },
+  "sizing": {
+    "mode": "equal_weight",
+    "max_single_weight": 0.4
+  },
+  "stops": {
+    "mode": "none"
+  },
+  "execution": {
+    "fill_convention": "next_open",
+    "cash_yield": "US3M",
+    "commission_bps": 1.0,
+    "spread_bps": 2.0,
+    "slippage_bps": 3.0,
+    "rebalance_cadence": "monthly",
+    "rebalance_band": 0.0,
+    "defensive_asset": "IEF"
+  },
+  "risk_limits": {
+    "max_tolerable_dd_pct": 0.25
+  }
+}

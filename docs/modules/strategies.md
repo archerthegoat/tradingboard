@@ -523,3 +523,23 @@ signals (9 封闭纯函数原语，全部严格 <= t 因果；`regime` 管组合
      - `dev_regime_collapse`：因果四态波动率分层检测到单一覆盖状态塌陷。
      - `dev_mc_incomplete`：`simulation_runs` 中匹配当前 `spec_hash` 与 Dev 数据指纹的有效 `split='dev_only'` 记录未完整覆盖全部 3 项必需压力测试：`block_bootstrap`、`timing_jitter`（严格排除 `joint_param_perturbation`）、以及 `regime_stress (scenario_id='crisis_2x_overweight')`（严格剔除 `full_unsealed` 与无效记录）。
      - `dev_worst_dd_exceeded`：上述 3 项必需 Dev 蒙特卡洛模拟中任一项的 P95 最大回撤（`max_drawdown_pct.p95 / 100.0`）超过 `max_tolerable_dd_pct` 底线。
+
+---
+
+## 11. 增补：`strategy/3`（`engine_version = "strategy-v3.0"`，3 项低自由度实务原语与 `examples/strategies/` 经典模板包 · v5-d3）
+
+在不改动数据库表结构、保持 `strategy-proto-v1.2` 账本与全部既有 `strategy/1` & `strategy/2` 规格 `semantic_spec_dict`、`spec_hash()` 及 `MarketDataBundle.compute_data_hash()` **100% 逐字节冻结不变**的前提下，新增 `schema_version = "strategy/3"`（引擎版本 `engine_version = "strategy-v3.0"`），继承全部 `strategy/2` 能力（`cov_vol_target`、`rebalance_cadence`、`rebalance_band`、`hold_drifted` 零幽灵换手及 `risk_limits.max_tolerable_dd_pct`），并补齐 3 项最小高价值实务原语：
+
+1. **原语 A · 显式避险槽（`execution.defensive_asset: str | None = None`）**：
+   - 仅限 `strategy/3`（`strategy/1` 与 `strategy/2` 显式拒绝并报错 `requires schema_version='strategy/3'`）；必须为合法大写标的代码、禁止与 `universe.symbols` 重叠且禁止命中 `events.is_series_ineligible(...)`。
+   - 纳入 `referenced_symbols(spec)`、`resolve_universe_tiers_and_survivorship` 与 `StrategyBacktestResult.symbol_data_tiers`：强制校验日线对齐、真实开盘价（`next_open`）、全区间分红覆盖（`total_return`）及可交易 ETF 层级（非 ETF 标的一律降级为 `untradeable_index` 或标记 `survivorship_unverified` 阻断晋升）。
+   - **单引擎真实摩擦核算**：风险腿总暴露为 `sleeve_exposure = sum(w_risky) <= 1.0`，避险槽承接余量 `w_def = max(0.0, 1.0 - sleeve_exposure)` 并连同风险腿一并送入 `total_return.advance_session`，使风险资产与避险资产切换在 Stage A/B 中承担真实双边换手摩擦、除息与隔夜漂移；非再平衡日 / 死区保持且未触发止损时，`hold_drifted = True` 同时自然漂移风险腿与避险槽（零幽灵换手）；若单腿 ATR 或组合 DD 止损中途触发，释放权重立即切入避险槽并置 `hold_drifted = False`。
+   - **`target_exposure/1` 与验证不变量**：`legs` 与 `sleeve_exposure` 严格保持风险资产口径；新增可选 `defensive_allocation: {symbol, weight, prev_weight} | null`（当 `complete=True` 且配置 `defensive_asset` 时恒满足 `|sleeve_exposure + defensive_allocation.weight - 1.0| <= 1e-9`；缺失或未配置时为 `null`）。验证层 `Benchmark B` 使用精确暴露与避险槽匹配的静态均值组合 `(w_bar_0, ..., w_bar_{N-1}, 1 - e_bar)`，`Benchmark A` 保持 100% 归一化风险标的；环形平移、Spell-Shuffle 与 `dip_buy` 投放重排零假设成对携带风险与避险权重，而活跃度/Schmitt 门禁始终度量风险暴露 `sleeve_exposure`。
+2. **原语 B · 因果排名退出缓冲（`selection.exit_rank_buffer: int | None = None`）**：
+   - 仅限 `strategy/3` 且必须配合 `selection.top_k` 使用，合法整数范围 `[1, 20]`；纳入 `perturbable_params` 与 `±20%` 参数高原扰动。
+   - 严格因果状态化排名：在所有通过 `filter_signal` 的合格标的中按 `(-rel_strength, symbol)` 升序排 1-based 名次；优先保留上期在仓且排名 `<= top_k + exit_rank_buffer` 的老持仓（按名次最多保留 `top_k` 只），剩余名额由排名最高的非持仓合格标的补齐；因缓冲区得以保留（名次落于 `(top_k, top_k + exit_rank_buffer]`）的腿发出闭集原因码 `selection_buffer_retained`。
+3. **原语 C · 因果宏观序列直连原语（`series_level` / `series_percentile`）**：
+   - 仅限 `strategy/3`，可用于 `regime`（`signal` / `votes`）与 `selection.filter_signal`；`series_level` 支持带符号有限阈值 `[-10000.0, 10000.0]`（至多 6 位小数，支持 `CURVE_2Y < 0.0`、`REAL10Y` 等负值指标），`series_percentile` 在严格因果滚动窗口 `[t - pct_lookback + 1 .. t]`（`pct_lookback ∈ [20, 2520]`，`pct_threshold ∈ [0.05, 0.95]` 步长 `0.05`）上计算对称中位分位（任一缺失或非有限值即传播 `None`）。
+   - **Fail-Closed 资格准入与严格 `AvailRule`**：解析期拒绝所有 `events.is_series_ineligible(...)` 序列（`SOFR`、`IORB`、`IOER`、`RPONTSYD`、`RRPONTSYD`、`WRESBAL`、`WALCL`、`WDTGAL`、`NFCI`、`ANFCI`、`NFCILEVERAGE`、`COT_*`），并限定于显式闭集因果宏观白名单（`VIX`、`BAA10Y`、`HY_OAS`、`SPX_CAPE`、`CURVE_2Y` 等 34 条公开序列）；宏观键独立归口 `referenced_macro_series(spec)`（绝不进入 `referenced_symbols` 触发分红覆盖校验）、按显式保守 `AvailRule`（FRED/CBOE/曲线 `t1`、`SPX_CAPE` `monthly_next_15th`、同日行情收盘 `t0`）与 `MAX_LAG_DAYS` 因果对齐截断，缺失或过期时 fail-closed 返回 `missing_macro_series`，假设族根记为 `macro:<key>`。
+4. **`examples/strategies/` 5+1 经典公开模板包（永不自动入库）**：
+   - 在仓库 `examples/strategies/` 下提供 6 份零私人参数、纯公开 ETF / 宏观序列的 `strategy/3` 研究模板（Faber SMA200、Carver EWMAC Cov-Vol、AHL Donchian Breakout CTA、AQR TSMOM Vol-Managed、Antonacci Dual Momentum Sector Rotation 与三因子 Macro Risk Guard Composition）及使用说明 `examples/strategies/README.md`，仅供用户按需通过 `tb strategies backtest` / `tb strategy backtest` 只读试算或显式建稿，**绝不随数据库初始化自动写入 `strategies` 表**。

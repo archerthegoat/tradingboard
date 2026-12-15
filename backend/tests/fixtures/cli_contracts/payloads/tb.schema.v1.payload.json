@@ -1867,6 +1867,10 @@
           "label": "缺少上游事件正交元数据"
         },
         {
+          "code": "missing_macro_series",
+          "label": "缺少宏观序列数据"
+        },
+        {
           "code": "collinear_event_in_vote",
           "label": "投票组合中存在共线事件"
         },
@@ -1957,6 +1961,10 @@
         {
           "code": "selection_top_k_excluded",
           "label": "相对强度排名未入选"
+        },
+        {
+          "code": "selection_buffer_retained",
+          "label": "排名缓冲区保留持仓"
         },
         {
           "code": "sizing_clipped",

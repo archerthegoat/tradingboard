@@ -5824,6 +5824,37 @@
         ],
         "title": "CurveHistorySeries"
       },
+      "DefensiveAllocationOutput": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "weight": {
+            "type": "number",
+            "title": "Weight"
+          },
+          "prev_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Weight"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol",
+          "weight",
+          "prev_weight"
+        ],
+        "title": "DefensiveAllocationOutput"
+      },
       "DossierGroundingResponse": {
         "properties": {
           "ok": {
@@ -9237,6 +9268,17 @@
               }
             ],
             "title": "Rebalance Band"
+          },
+          "defensive_asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defensive Asset"
           }
         },
         "additionalProperties": false,
@@ -14813,7 +14855,9 @@
               "atr",
               "drawdown_from_high",
               "rel_strength",
-              "event_ref"
+              "event_ref",
+              "series_level",
+              "series_percentile"
             ],
             "title": "Kind"
           },
@@ -15030,6 +15074,28 @@
                 "type": "null"
               }
             ]
+          },
+          "series_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Key"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
           }
         },
         "additionalProperties": false,
@@ -18215,6 +18281,17 @@
               }
             ],
             "title": "Top K"
+          },
+          "exit_rank_buffer": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Rank Buffer"
           }
         },
         "additionalProperties": false,
@@ -20150,7 +20227,8 @@
             "type": "string",
             "enum": [
               "strategy/1",
-              "strategy/2"
+              "strategy/2",
+              "strategy/3"
             ],
             "title": "Schema Version",
             "default": "strategy/1"
@@ -21572,6 +21650,16 @@
             },
             "type": "array",
             "title": "Legs"
+          },
+          "defensive_allocation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DefensiveAllocationOutput"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "trial": {
             "anyOf": [

@@ -19,8 +19,13 @@ Shared invariants (docs/modules/strategies.md §3.3):
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right, insort
+from collections import deque
 from collections.abc import Mapping, Sequence
+from datetime import date
+from typing import Literal
 
+from app.domain import calendar as cal
 from app.domain import events as ev
 from app.domain import strategy_spec as spec_mod
 from app.domain import total_return as tr
@@ -601,6 +606,162 @@ def eval_event_ref(
     return tuple(out)
 
 
+def align_causal_macro_series(
+    calendar: Sequence[str],
+    points: Sequence[tuple[str, float]],
+    *,
+    avail_rule: cal.AvailRule,
+    cadence: Literal["daily", "weekly", "monthly"],
+) -> tuple[float | None, ...]:
+    """Causally align macro observations to NYSE `calendar` with `AvailRule` + max lag check.
+
+    For each session `d` in `calendar`, selects the latest finite observation `(obs_d, val)`
+    satisfying `available_on(obs_d, avail_rule) <= d` AND calendar-day lag
+    `0 <= (d - obs_d) <= MAX_LAG_DAYS[cadence]`. Returns `None` whenever no timely causal
+    observation exists (never fills forward past `MAX_LAG_DAYS` or peeks at unreleased points).
+    """
+    if cadence not in ev.MAX_LAG_DAYS:
+        raise ValueError(f"unsupported macro cadence: {cadence!r}")
+    else:
+        pass
+    n_cal = len(calendar)
+    if n_cal == 0:
+        return ()
+    else:
+        pass
+    if not points:
+        return tuple([None] * n_cal)
+    else:
+        pass
+
+    max_lag = ev.MAX_LAG_DAYS[cadence]
+    cleaned: dict[str, float] = {}
+    for raw_d, raw_v in points:
+        fv = float(raw_v)
+        if not math.isfinite(fv):
+            continue
+        else:
+            cleaned[raw_d[:10]] = fv
+    if not cleaned:
+        return tuple([None] * n_cal)
+    else:
+        pass
+
+    entries: list[tuple[str, int, float]] = []
+    for obs_d, fv in sorted(cleaned.items()):
+        avail_d = cal.available_on(obs_d, avail_rule)
+        obs_ord = date.fromisoformat(obs_d).toordinal()
+        entries.append((avail_d, obs_ord, fv))
+    entries.sort(key=lambda item: (item[0], item[1]))
+
+    out: list[float | None] = []
+    ptr = 0
+    n_pts = len(entries)
+    best_obs_ord: int | None = None
+    best_val: float | None = None
+    for d in calendar:
+        d_iso = d[:10]
+        while ptr < n_pts and entries[ptr][0] <= d_iso:
+            _, e_obs_ord, e_val = entries[ptr]
+            if best_obs_ord is None or e_obs_ord >= best_obs_ord:
+                best_obs_ord = e_obs_ord
+                best_val = e_val
+            else:
+                pass
+            ptr += 1
+        if best_obs_ord is None or best_val is None:
+            out.append(None)
+        else:
+            lag_days = date.fromisoformat(d_iso).toordinal() - best_obs_ord
+            if lag_days < 0 or lag_days > max_lag:
+                out.append(None)
+            else:
+                out.append(best_val)
+    return tuple(out)
+
+
+def eval_series_level(
+    values: Sequence[float | None],
+    op: spec_mod.CompareOp,
+    threshold: float,
+) -> tuple[bool | None, ...]:
+    """Primitive 10 (`strategy/3`): compare aligned causal macro series against signed level."""
+    thr = float(threshold)
+    if not math.isfinite(thr):
+        raise ValueError(f"series_level threshold must be finite, got {threshold!r}")
+    else:
+        pass
+    out: list[bool | None] = [None] * len(values)
+    for t, raw_v in enumerate(values):
+        if raw_v is None:
+            out[t] = None
+        else:
+            fv = float(raw_v)
+            if not math.isfinite(fv):
+                out[t] = None
+            else:
+                out[t] = _compare_value(fv, thr, op)
+    return tuple(out)
+
+
+def eval_series_percentile(
+    values: Sequence[float | None],
+    op: spec_mod.CompareOp,
+    pct_lookback: int,
+    pct_threshold: float,
+) -> tuple[bool | None, ...]:
+    """Primitive 11 (`strategy/3`): strictly causal rolling percentile on `[t-L+1 .. t]`.
+
+    Uses exact symmetric mid-rank `(count(< v) + (count(== v) - 1) / 2) / (L - 1)` in `[0, 1]`
+    in `O(N log L)` time. Returns `None` whenever any element in `[t - L + 1 .. t]` is `None`
+    or non-finite.
+    """
+    if pct_lookback < 2:
+        raise ValueError(f"series_percentile pct_lookback must be >= 2, got {pct_lookback}")
+    else:
+        pass
+    pthr = float(pct_threshold)
+    if not math.isfinite(pthr):
+        raise ValueError(f"series_percentile pct_threshold must be finite, got {pct_threshold!r}")
+    else:
+        pass
+
+    n = len(values)
+    out: list[bool | None] = [None] * n
+    sw: list[float] = []
+    win_q: deque[float] = deque()
+    denom = float(pct_lookback - 1)
+
+    for t, raw_v in enumerate(values):
+        if raw_v is None:
+            sw.clear()
+            win_q.clear()
+            out[t] = None
+        else:
+            cur = float(raw_v)
+            if not math.isfinite(cur):
+                sw.clear()
+                win_q.clear()
+                out[t] = None
+            else:
+                win_q.append(cur)
+                insort(sw, cur)
+                if len(win_q) > pct_lookback:
+                    old_val = win_q.popleft()
+                    sw.pop(bisect_left(sw, old_val))
+                else:
+                    pass
+                if len(sw) == pct_lookback:
+                    lo = bisect_left(sw, cur)
+                    hi = bisect_right(sw, cur)
+                    ties = hi - lo
+                    pct_t = (lo + (ties - 1) * 0.5) / denom
+                    out[t] = _compare_value(pct_t, pthr, op)
+                else:
+                    out[t] = None
+    return tuple(out)
+
+
 def evaluate_primitive_node(
     node: spec_mod.PrimitiveNode,
     dates: Sequence[str],
@@ -610,6 +771,7 @@ def evaluate_primitive_node(
     event_timelines: Mapping[str, Mapping[str, str | None]],
     *,
     leg_symbol: str | None = None,
+    aligned_macro_series: Mapping[str, Sequence[float | None]] | None = None,
 ) -> tuple[bool | None, ...]:
     """Evaluate a single validated `PrimitiveNode` across `dates`."""
     if node.kind == "event_ref":
@@ -629,6 +791,24 @@ def evaluate_primitive_node(
         else:
             pass
         return eval_event_ref(dates, en_map, int(node.hold_days or 1), exit_statuses=ex_map)
+    elif node.kind in {"series_level", "series_percentile"}:
+        sk = node.series_key or ""
+        m_seq = aligned_macro_series.get(sk) if aligned_macro_series is not None else None
+        if m_seq is None or len(m_seq) != len(dates):
+            return tuple([None] * len(dates))
+        elif node.kind == "series_level":
+            return eval_series_level(
+                m_seq,
+                node.op or "lt",
+                float(node.threshold if node.threshold is not None else 0.0),
+            )
+        else:
+            return eval_series_percentile(
+                m_seq,
+                node.op or "lt",
+                int(node.pct_lookback or 20),
+                float(node.pct_threshold if node.pct_threshold is not None else 0.5),
+            )
     else:
         pass
 
@@ -701,6 +881,7 @@ def evaluate_signal_tree(
     event_timelines: Mapping[str, Mapping[str, str | None]],
     *,
     leg_symbol: str | None = None,
+    aligned_macro_series: Mapping[str, Sequence[float | None]] | None = None,
 ) -> tuple[bool | None, ...]:
     """Evaluate a closed `SignalNode` tree across `dates` (fail-closed `None` propagation)."""
     if isinstance(node, spec_mod.PrimitiveNode):
@@ -712,6 +893,7 @@ def evaluate_signal_tree(
             dividends_by_symbol,
             event_timelines,
             leg_symbol=leg_symbol,
+            aligned_macro_series=aligned_macro_series,
         )
     else:
         child_series = [
@@ -723,6 +905,7 @@ def evaluate_signal_tree(
                 dividends_by_symbol,
                 event_timelines,
                 leg_symbol=leg_symbol,
+                aligned_macro_series=aligned_macro_series,
             )
             for c in node.children
         ]
@@ -746,6 +929,7 @@ def evaluate_signal_tree(
 
 __all__ = [
     "ANNUALIZATION_FACTOR",
+    "align_causal_macro_series",
     "build_signal_close_series",
     "compute_ema",
     "eval_atr",
@@ -760,6 +944,8 @@ __all__ = [
     "eval_realized_vol_signal",
     "eval_rel_strength",
     "eval_rel_strength_signal",
+    "eval_series_level",
+    "eval_series_percentile",
     "eval_tsmom",
     "evaluate_primitive_node",
     "evaluate_signal_tree",

@@ -53,6 +53,7 @@ from app.deps import (
     require_write_token,
     resolve_request_actor,
 )
+from app.domain import calendar as cal
 from app.domain import events as ev
 from app.domain import quant_math as qm
 from app.domain import strategy_engine as eng
@@ -127,6 +128,8 @@ class PrimitiveNodeInput(_StrictModel):
     events_version: str | None = None
     hold_days: int | None = None
     exit_event_ref: EventExitRefInput | None = None
+    series_key: str | None = None
+    threshold: float | None = None
 
 
 class CombineNodeInput(_StrictModel):
@@ -159,6 +162,7 @@ class SelectionSpecInput(_StrictModel):
     rank_by_rel_strength_benchmark: str | None = None
     rank_window: int | None = None
     top_k: int | None = None
+    exit_rank_buffer: int | None = None
 
 
 class HysteresisSpecInput(_StrictModel):
@@ -193,10 +197,11 @@ class ExecutionSpecInput(_StrictModel):
     slippage_bps: float | None = None
     rebalance_cadence: sp.RebalanceCadence | None = None
     rebalance_band: float | None = None
+    defensive_asset: str | None = None
 
 
 class StrategySpecInput(_StrictModel):
-    schema_version: Literal["strategy/1", "strategy/2"] = "strategy/1"
+    schema_version: Literal["strategy/1", "strategy/2", "strategy/3"] = "strategy/1"
     name: str
     description: str | None = ""
     category: sp.StrategyCategory = "custom"
@@ -305,6 +310,12 @@ class CostAssumptionsModel(_StrictModel):
     cash_yield: tr.CashYieldMode
 
 
+class DefensiveAllocationOutput(_StrictModel):
+    symbol: str
+    weight: float
+    prev_weight: float | None
+
+
 class TargetExposureSignalResponse(_StrictModel):
     """Exact bare `target_exposure/1` contract response (`docs/modules/strategies.md` §5.2)."""
 
@@ -329,6 +340,7 @@ class TargetExposureSignalResponse(_StrictModel):
     sleeve_exposure: float | None
     prev_sleeve_exposure: float | None
     legs: list[TargetExposureLegModel]
+    defensive_allocation: DefensiveAllocationOutput | None = None
     trial: TargetExposureTrialModel | None
     cost_assumptions: CostAssumptionsModel
 
@@ -956,10 +968,15 @@ def resolve_universe_tiers_and_survivorship(
     *,
     ctx: _StrategyReadContext | None = None,
 ) -> tuple[dict[str, tr.DataTier], tr.DataTier, bool]:
-    """Classify each universe symbol from `instruments.kind` (fail-closed for non-ETF)."""
+    """Classify each universe & defensive symbol from `instruments.kind` (fail-closed)."""
     tiers: dict[str, tr.DataTier] = {}
     survivorship_unverified = False
-    for sym in spec.universe.symbols:
+    tier_syms = (
+        (*spec.universe.symbols, spec.execution.defensive_asset)
+        if spec.execution.defensive_asset is not None
+        else spec.universe.symbols
+    )
+    for sym in tier_syms:
         kind = (
             ctx.get_instrument_kind(conn, sym)
             if ctx is not None
@@ -1313,6 +1330,50 @@ def load_strategy_market_bundle(
     else:
         pass
 
+    # Load strictly causal macro series ONLY when `strategy/3` references `series_*` primitives.
+    req_macro = sp.referenced_macro_series(spec)
+    macro_series: dict[str, list[tuple[str, float]]] = {}
+    macro_avail_rules: dict[str, cal.AvailRule] = {}
+    macro_cadences: dict[str, Literal["daily", "weekly", "monthly"]] = {}
+    if req_macro:
+        macro_inputs = events_screen.load_event_inputs(
+            conn,
+            needed_readings=frozenset(req_macro),
+            include_regime_channels=False,
+        )
+        for mk in req_macro:
+            rule = sp.MACRO_SERIES_DEFAULT_AVAIL_RULES[mk]
+            cad = sp.MACRO_SERIES_DEFAULT_CADENCES[mk]
+            macro_avail_rules[mk] = rule
+            macro_cadences[mk] = cad
+            raw_pts = macro_inputs.series.get(mk, [])
+            if not raw_pts:
+                raw_pts = store.get_series(conn, mk)
+            else:
+                pass
+            cut_pts: list[tuple[str, float]] = []
+            for obs_d, raw_v in raw_pts:
+                fv = float(raw_v)
+                if not math.isfinite(fv):
+                    continue
+                else:
+                    pass
+                avail_d = cal.available_on(obs_d, rule)
+                if as_of is not None and (obs_d > as_of or avail_d > as_of):
+                    continue
+                else:
+                    pass
+                if max_bar_date_exclusive is not None and (
+                    obs_d >= max_bar_date_exclusive or avail_d >= max_bar_date_exclusive
+                ):
+                    continue
+                else:
+                    pass
+                cut_pts.append((obs_d, fv))
+            macro_series[mk] = cut_pts
+    else:
+        pass
+
     bundle = eng.MarketDataBundle(
         bars_by_symbol=bars_by_sym,
         dividends_by_symbol=divs_by_sym,
@@ -1321,6 +1382,9 @@ def load_strategy_market_bundle(
         event_timelines=event_timelines,
         event_metadata=event_metadata,
         symbol_data_tiers=symbol_tiers,
+        macro_series=macro_series,
+        macro_avail_rules=macro_avail_rules,
+        macro_cadences=macro_cadences,
     )
     return bundle, agg_tier, survivorship_unverified
 
@@ -1638,6 +1702,18 @@ def build_target_exposure_signal(
         )
         data_as_of_out: str | None = snap.data_as_of
         signal_session_out: str | None = snap.signal_for_session
+        if snap.defensive_allocation is not None:
+            def_alloc_out: dict[str, Any] | None = {
+                "symbol": snap.defensive_allocation.symbol,
+                "weight": float(snap.defensive_allocation.weight),
+                "prev_weight": (
+                    float(snap.defensive_allocation.prev_weight)
+                    if snap.defensive_allocation.prev_weight is not None
+                    else None
+                ),
+            }
+        else:
+            def_alloc_out = None
     else:
         legs_out = []
         sleeve_exp_out = None
@@ -1651,6 +1727,7 @@ def build_target_exposure_signal(
         data_hash_out = None
         data_as_of_out = None
         signal_session_out = None
+        def_alloc_out = None
 
     actionable_flag = bool(
         snap.complete
@@ -1684,6 +1761,7 @@ def build_target_exposure_signal(
         "sleeve_exposure": sleeve_exp_out,
         "prev_sleeve_exposure": prev_sleeve_out,
         "legs": legs_out,
+        "defensive_allocation": def_alloc_out,
         "trial": trial_payload,
         "cost_assumptions": {
             "commission_bps": float(spec.execution.commission_bps),
@@ -3304,13 +3382,26 @@ def _build_blotter_and_leg_attribution(
     weights_by_symbol: Mapping[str, Sequence[float]],
 ) -> tuple[list[TearsheetBlotterEventModel], int, list[TearsheetLegAttributionModel]]:
     """Build capped execution blotter + exact Stage B leg attribution (including `"CASH"`)."""
-    syms = list(bt.symbols)
+    risky_syms = list(bt.symbols)
+    def_sym = spec.execution.defensive_asset
+    syms = [*risky_syms, def_sym] if def_sym is not None else list(risky_syms)
     n_scored = len(bt.days) - 2
     one_way_rate = (
         float(spec.execution.commission_bps)
         + 0.5 * float(spec.execution.spread_bps)
         + float(spec.execution.slippage_bps)
     ) / 10_000.0
+
+    def _acct_targets_for_decision(dec: eng.SessionDecisionRecord) -> dict[str, float]:
+        out = {s: float(dec.target_weights.get(s, 0.0)) for s in risky_syms}
+        if def_sym is not None:
+            if dec.defensive_allocation is not None:
+                out[def_sym] = float(dec.defensive_allocation.weight)
+            else:
+                out[def_sym] = max(0.0, 1.0 - sum(out.values()))
+        else:
+            pass
+        return out
 
     bars_by_sym_date: dict[str, dict[str, Bar]] = {
         s: {b.date: b for b in bundle.bars_by_symbol.get(s, ())} for s in syms
@@ -3354,7 +3445,7 @@ def _build_blotter_and_leg_attribution(
         # Executed leg turnover & post-trade weights matching `total_return.advance_session`.
         traded_any = day.turnover > 0.0
         w_drift = {s: float(day.drifted_rebalance_weights.get(s, 0.0)) for s in syms}
-        w_target_prev = {s: float(prev_day.decision.target_weights.get(s, 0.0)) for s in syms}
+        w_target_prev = _acct_targets_for_decision(prev_day.decision)
         if traded_any:
             w_eff = w_target_prev
             leg_turn = {s: abs(w_eff[s] - w_drift[s]) for s in syms}
@@ -3438,7 +3529,7 @@ def _build_blotter_and_leg_attribution(
                 stop_flag = bool(stop_today or stop_prev)
             else:
                 ev_before = {s: float(day.close_weights.get(s, 0.0)) for s in syms}
-                ev_after = {s: float(day.decision.target_weights.get(s, 0.0)) for s in syms}
+                ev_after = _acct_targets_for_decision(day.decision)
                 ev_codes = list(
                     dict.fromkeys(rc.code for leg in day.decision.legs for rc in leg.reason_codes)
                 )
@@ -3449,8 +3540,8 @@ def _build_blotter_and_leg_attribution(
                     date=cur_d,
                     turnover=float(day.turnover),
                     cost_bps=float(day.unit_cost) * 10_000.0,
-                    exposure_before=min(1.0, max(0.0, sum(ev_before.values()))),
-                    exposure_after=min(1.0, max(0.0, sum(ev_after.values()))),
+                    exposure_before=min(1.0, max(0.0, sum(ev_before[s] for s in risky_syms))),
+                    exposure_after=min(1.0, max(0.0, sum(ev_after[s] for s in risky_syms))),
                     stop_triggered=stop_flag,
                     reason_codes=ev_codes,
                     legs=[
@@ -3944,6 +4035,8 @@ def _build_strategy_tearsheet(
 
     scored_days = bt.days[2:]
     syms = list(bt.symbols)
+    def_sym = spec.execution.defensive_asset
+    acct_syms = [*syms, def_sym] if def_sym is not None else list(syms)
     dates_daily = [d.date for d in scored_days]
     r_a_list = [float(d.r_stage_a) for d in scored_days]
     r_b_list = [float(d.r_stage_b) for d in scored_days]
@@ -3955,18 +4048,22 @@ def _build_strategy_tearsheet(
     eq_ba_daily, _ = _normalized_equity_and_dd(r_bench_a_list)
     eq_bb_daily, dd_bb_daily = _normalized_equity_and_dd(r_bench_b_list)
 
-    weights_daily: dict[str, list[float]] = {s: [] for s in syms}
+    weights_daily: dict[str, list[float]] = {s: [] for s in acct_syms}
     weights_daily["CASH"] = []
     exposure_daily: list[float] = []
     for d in scored_days:
-        w_sum = 0.0
-        for s in syms:
+        risky_sum = 0.0
+        acct_sum = 0.0
+        for s in acct_syms:
             w_val = max(0.0, float(d.close_weights.get(s, 0.0)))
             weights_daily[s].append(w_val)
-            w_sum += w_val
-        exp_val = min(1.0, max(0.0, w_sum))
-        exposure_daily.append(exp_val)
-        weights_daily["CASH"].append(max(0.0, 1.0 - exp_val))
+            acct_sum += w_val
+            if s != def_sym:
+                risky_sum += w_val
+            else:
+                pass
+        exposure_daily.append(min(1.0, max(0.0, risky_sum)))
+        weights_daily["CASH"].append(max(0.0, 1.0 - min(1.0, max(0.0, acct_sum))))
 
     r_b_arr = np.asarray(r_b_list, dtype=np.float64)
     r_bb_arr = np.asarray(r_bench_b_list, dtype=np.float64)

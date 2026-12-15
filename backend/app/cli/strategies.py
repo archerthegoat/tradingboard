@@ -311,6 +311,21 @@ def strategy_signal_markdown(payload: dict[str, Any]) -> str:
             f" · actionable=`{d['actionable']}`"
         ),
         f"- 组合目标暴露：{exp_txt}（{d['return_basis_enum']['label']}，{d['fill_convention']}）",
+    ]
+    def_alloc = d.get("defensive_allocation")
+    if isinstance(def_alloc, dict):
+        prev_def = (
+            f"{def_alloc['prev_weight'] * 100.0:.2f}%"
+            if def_alloc.get("prev_weight") is not None
+            else "—"
+        )
+        lines.append(
+            f"- 避险槽配置：`{def_alloc['symbol']}` "
+            f"{def_alloc['weight'] * 100.0:.2f}%（前日目标 {prev_def}）"
+        )
+    else:
+        pass
+    lines += [
         "",
         "## 单腿目标暴露",
         "",

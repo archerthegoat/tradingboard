@@ -1778,6 +1778,15 @@ export interface components {
             /** Points */
             points: components["schemas"]["HistoryPoint"][];
         };
+        /** DefensiveAllocationOutput */
+        DefensiveAllocationOutput: {
+            /** Symbol */
+            symbol: string;
+            /** Weight */
+            weight: number;
+            /** Prev Weight */
+            prev_weight: number | null;
+        };
         /** DossierGroundingResponse */
         DossierGroundingResponse: {
             /** Ok */
@@ -2834,6 +2843,8 @@ export interface components {
             rebalance_cadence?: ("daily" | "weekly" | "monthly") | null;
             /** Rebalance Band */
             rebalance_band?: number | null;
+            /** Defensive Asset */
+            defensive_asset?: string | null;
         };
         /**
          * FedBalanceSheetChartModel
@@ -4496,7 +4507,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "close_above_sma" | "ema_cross" | "tsmom" | "donchian_breakout" | "realized_vol" | "atr" | "drawdown_from_high" | "rel_strength" | "event_ref";
+            kind: "close_above_sma" | "ema_cross" | "tsmom" | "donchian_breakout" | "realized_vol" | "atr" | "drawdown_from_high" | "rel_strength" | "event_ref" | "series_level" | "series_percentile";
             /** Symbol */
             symbol?: string | null;
             /** Window */
@@ -4534,6 +4545,10 @@ export interface components {
             /** Hold Days */
             hold_days?: number | null;
             exit_event_ref?: components["schemas"]["EventExitRefInput"] | null;
+            /** Series Key */
+            series_key?: string | null;
+            /** Threshold */
+            threshold?: number | null;
         };
         /** PublishedRadarEventItem */
         PublishedRadarEventItem: {
@@ -5413,6 +5428,8 @@ export interface components {
             rank_window?: number | null;
             /** Top K */
             top_k?: number | null;
+            /** Exit Rank Buffer */
+            exit_rank_buffer?: number | null;
         };
         /** SensitivityRowModel */
         SensitivityRowModel: {
@@ -6065,7 +6082,7 @@ export interface components {
              * @default strategy/1
              * @enum {string}
              */
-            schema_version: "strategy/1" | "strategy/2";
+            schema_version: "strategy/1" | "strategy/2" | "strategy/3";
             /** Name */
             name: string;
             /**
@@ -6513,6 +6530,7 @@ export interface components {
             prev_sleeve_exposure: number | null;
             /** Legs */
             legs: components["schemas"]["TargetExposureLegModel"][];
+            defensive_allocation?: components["schemas"]["DefensiveAllocationOutput"] | null;
             trial: components["schemas"]["TargetExposureTrialModel"] | null;
             cost_assumptions: components["schemas"]["CostAssumptionsModel"];
         };
