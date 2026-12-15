@@ -1,4 +1,4 @@
-"""`tb valuation dossier {list|get|history|validate}`: strictly read-only research dossier CLI."""
+"""`tb valuation dossier {list|get|history|validate|verify-grounding}`: read-only dossier CLI."""
 
 from __future__ import annotations
 
@@ -13,16 +13,19 @@ from pydantic import ValidationError
 
 from app.cli.envelope import markdown_header, markdown_warnings, num, table, text
 from app.cli.errors import not_found_error
-from app.cli.transport import read_spec_text
+from app.cli.transport import ApiClient, CliRuntime, read_spec_text
+from app.data import store
 from app.screens.dossier import (
     DossierInput,
     read_dossier_list,
     read_dossier_versions,
     read_dossier_view,
     run_dossier_validate,
+    run_dossier_verify_grounding,
 )
 
 Snapshot = tuple[str | None, dict[str, Any], list[str]]
+GroundingResultTuple = tuple[str | None, dict[str, Any], list[str], int | None, bool]
 
 FRESHNESS_LABELS = {
     "fresh": "新鲜",
@@ -99,6 +102,35 @@ def add_validate_arguments(sub: argparse.ArgumentParser) -> None:
     )
 
 
+def add_verify_grounding_arguments(sub: argparse.ArgumentParser) -> None:
+    sub.add_argument(
+        "--file",
+        type=Path,
+        required=True,
+        help="待核验的 dossier/1 JSON 文件路径（或 '-' 读 stdin；无状态核验，绝不写库）",
+    )
+    sub.add_argument(
+        "--as-of",
+        default=None,
+        help="截断日期 YYYY-MM-DD（默认最新完整交易日）",
+    )
+
+
+def _api_client_for(runtime: CliRuntime, api_client: ApiClient | None = None) -> ApiClient:
+    if api_client is not None:
+        return api_client
+    else:
+        tok_headers = runtime.resolve_write_headers(privileged=False)
+        return ApiClient(
+            runtime.api_base_url(),
+            agent_token=tok_headers.get("X-TB-Agent-Token"),
+            human_token=tok_headers.get("X-TB-Human-Token"),
+            write_token=tok_headers.get("X-TB-Write-Token"),
+            actor=runtime.resolve_effective_actor(privileged=False),
+            actor_id=runtime.actor.id,
+        )
+
+
 def load_dossier_input(path: Path | str) -> DossierInput:
     raw_text = read_spec_text(path, label="档案文件")
     try:
@@ -130,6 +162,15 @@ def list_dossiers_cmd(
     return res.as_of, res.model_dump(exclude={"as_of"}), []
 
 
+def _strip_unset_tb_data_hash(payload: dict[str, Any]) -> dict[str, Any]:
+    dos = payload.get("dossier")
+    if isinstance(dos, dict) and dos.get("tb_data_hash") is None:
+        dos.pop("tb_data_hash", None)
+    else:
+        pass
+    return payload
+
+
 def get_dossier_cmd(conn: sqlite3.Connection, args: argparse.Namespace, now: datetime) -> Snapshot:
     view = read_dossier_view(
         conn,
@@ -149,7 +190,11 @@ def get_dossier_cmd(conn: sqlite3.Connection, args: argparse.Namespace, now: dat
         else:
             raise not_found_error(f"未找到 {sym} 的研究档案", code="dossier_not_found")
     else:
-        return view.live.as_of, view.model_dump(), list(view.live.warnings)
+        return (
+            view.live.as_of,
+            _strip_unset_tb_data_hash(view.model_dump()),
+            list(view.live.warnings),
+        )
 
 
 def history_dossier_cmd(conn: sqlite3.Connection, args: argparse.Namespace) -> Snapshot:
@@ -170,7 +215,42 @@ def validate_dossier_cmd(
     now: datetime,
 ) -> Snapshot:
     res = run_dossier_validate(inp, conn=conn, now=now, as_of=args.as_of)
-    return res.live.as_of, res.model_dump(), list(res.live.warnings)
+    return res.live.as_of, _strip_unset_tb_data_hash(res.model_dump()), list(res.live.warnings)
+
+
+def verify_grounding_dossier_cmd(
+    inp: DossierInput,
+    runtime: CliRuntime,
+    args: argparse.Namespace,
+    now: datetime,
+    *,
+    conn: sqlite3.Connection | None = None,
+    api_client: ApiClient | None = None,
+) -> GroundingResultTuple:
+    """Execute stateless `verify-grounding` over `--db` (read-only) or `--api`."""
+    if api_client is not None or runtime.use_api():
+        sym = inp.symbol.strip().upper()
+        params = {"as_of": args.as_of} if args.as_of else None
+        raw = _api_client_for(runtime, api_client).request_json(
+            "POST",
+            f"/api/valuation/dossiers/{sym}/verify-grounding",
+            params=params,
+            json_body=inp.model_dump(),
+        )
+        data = dict(raw) if isinstance(raw, dict) else {}
+        grounded_ok = bool(data.get("ok", False))
+        as_of_val = args.as_of or data.get("research_as_of")
+        return (str(as_of_val) if as_of_val else None), data, [], None, grounded_ok
+    else:
+        res = run_dossier_verify_grounding(inp, conn=conn, now=now, as_of=args.as_of)
+        warnings: list[str] = []
+        if conn is None:
+            warnings.append("未找到本地数据库，仅执行离线结构/证据/PIT 核验，跳过实时数值比对")
+        else:
+            pass
+        db_gen = store.read_generation(conn) if conn is not None else None
+        as_of_val = args.as_of or res.research_as_of
+        return as_of_val, res.model_dump(), warnings, db_gen, res.ok
 
 
 def list_markdown(payload: dict[str, Any]) -> str:
@@ -307,4 +387,35 @@ def validate_markdown(payload: dict[str, Any]) -> str:
         "",
     ]
     lines += _render_live_section(d["live"])
+    return "\n".join(lines + markdown_warnings(payload["warnings"])) + "\n"
+
+
+def verify_grounding_markdown(payload: dict[str, Any]) -> str:
+    d = payload["data"]
+    ok_label = "通过（PASS）" if d.get("ok") else "未通过（FAIL）"
+    data_hash = d.get("tb_data_hash")
+    hash_label = f"`{str(data_hash)[:16]}...`" if data_hash else "—"
+    lines = markdown_header(f"估值研究档案事实与 PIT 核验 · {d['symbol']}", payload)
+    lines += [
+        f"- 核验结论：{ok_label}",
+        f"- 研究截止日：`{d['research_as_of']}` · 核对指标数：{d['checked_metrics']} · "
+        f"事实快照哈希：{hash_label}",
+        "",
+    ]
+    violations = d.get("violations") or []
+    if violations:
+        lines += ["## 违规明细", ""]
+        rows = [
+            [
+                str(v["code"]),
+                str(v["field"]),
+                text(v.get("claimed")),
+                text(v.get("observed")),
+                str(v["message"]),
+            ]
+            for v in violations
+        ]
+        lines += table(["违规代码", "字段", "声明值", "权威值", "说明"], rows)
+    else:
+        lines += ["全部 PIT 截断、非空证据、null 防编造与数值容差核验均已通过（未写库）。"]
     return "\n".join(lines + markdown_warnings(payload["warnings"])) + "\n"

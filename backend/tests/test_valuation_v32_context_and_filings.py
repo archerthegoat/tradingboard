@@ -102,8 +102,8 @@ def _sample_dossier(
                 {
                     "metric": "gross_margin_pct",
                     "label": "毛利率",
-                    "current": 45.0,
-                    "target": 47.0,
+                    "current": 53.8,
+                    "target": 56.0,
                     "unit": "%",
                     "by": "2027-09-30",
                     "evidence": ["E1"],

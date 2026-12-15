@@ -362,9 +362,9 @@ def _dossier_payload(symbol: str = "STOCK_D1") -> dict[str, Any]:
         "evidence": [
             {
                 "id": "E1",
-                "kind": "dataset",
-                "title": "Synthetic D1 dataset",
-                "publisher": "tradingboard",
+                "kind": "filing",
+                "title": "Synthetic D1 10-Q",
+                "publisher": "SEC EDGAR",
                 "as_of": "2026-11-20",
             }
         ],

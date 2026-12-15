@@ -165,6 +165,7 @@ class DossierInput(_StrictModel):
     triggers: list[DossierTriggerModel]
     evidence: list[EvidenceItemModel] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
+    tb_data_hash: str | None = None
 
 
 class StoredDossierMeta(BaseModel):
@@ -182,6 +183,7 @@ class StoredDossierMeta(BaseModel):
     triggers: list[DossierTriggerModel]
     evidence: list[EvidenceItemModel]
     limitations: list[str]
+    tb_data_hash: str | None = None
     version: int
     status: d.DossierStatus
     published_at: str
@@ -279,6 +281,23 @@ class DossierValidateResponse(BaseModel):
     content_sha256: str
     dossier: DossierInput
     live: DossierLiveModel
+
+
+class DossierGroundingViolationModel(BaseModel):
+    code: d.GroundingViolationCode
+    field: str
+    claimed: Any
+    observed: Any
+    message: str
+
+
+class DossierGroundingResponse(BaseModel):
+    ok: bool
+    symbol: str
+    research_as_of: str
+    tb_data_hash: str | None
+    checked_metrics: int
+    violations: list[DossierGroundingViolationModel]
 
 
 class DossierSummaryItem(BaseModel):
@@ -407,6 +426,11 @@ def _facts_snapshot(row: ValuationFactsRow) -> d.LiveFactsSnapshot:
         eps_rev_30d_direction=row.eps_revisions.rev_30d.direction,
         eps_rev_90d_direction=row.eps_revisions.rev_90d.direction,
         ps_now=row.ps_now,
+        market_cap=row.market_cap,
+        eps_ttm=row.eps_ttm,
+        revenue_ttm=row.revenue_ttm,
+        capex_to_revenue_pct=row.capex_to_revenue_pct,
+        revenue_cagr_3y_pct=row.reverse_dcf_range.revenue_cagr_3y_pct,
     )
 
 
@@ -836,6 +860,45 @@ def run_dossier_validate(
     )
 
 
+def run_dossier_verify_grounding(
+    inp: DossierInput,
+    *,
+    conn: sqlite3.Connection | None,
+    now: datetime,
+    as_of: str | None = None,
+) -> DossierGroundingResponse:
+    """Stateless zero-LLM anti-hallucination & PIT grounding verification (zero DB writes)."""
+    validated_as_of = _validate_iso_day(as_of)
+    raw_content = _to_domain_content(inp)
+    sym = raw_content.symbol.strip().upper()
+    peer_syms = [p.symbol.strip().upper() for p in raw_content.peers.rows]
+    want_syms = [sym, *peer_syms] if sym else []
+    _, facts_map = _load_facts_map(conn, now, want_syms, as_of=validated_as_of)
+    normalized, _, _ = d.validate_dossier(raw_content, live_facts=facts_map.get(sym))
+    res = d.verify_dossier_grounding(
+        normalized,
+        facts_map.get(normalized.symbol),
+        peer_facts=facts_map,
+    )
+    return DossierGroundingResponse(
+        ok=res.ok,
+        symbol=res.symbol,
+        research_as_of=res.research_as_of,
+        tb_data_hash=res.tb_data_hash,
+        checked_metrics=res.checked_metrics,
+        violations=[
+            DossierGroundingViolationModel(
+                code=viol.code,
+                field=viol.field,
+                claimed=viol.claimed,
+                observed=viol.observed,
+                message=viol.message,
+            )
+            for viol in res.violations
+        ],
+    )
+
+
 def _assert_stock_symbol(conn: sqlite3.Connection, symbol: str) -> None:
     if symbol in NON_STOCK_UNIVERSE:
         raise HTTPException(
@@ -885,6 +948,34 @@ def validate_dossier_endpoint(
 ) -> DossierValidateResponse:
     try:
         return run_dossier_validate(body, conn=conn, now=now, as_of=as_of)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post(
+    "/api/valuation/dossiers/{symbol}/verify-grounding",
+    operation_id="verifyValuationDossierGrounding",
+    response_model=DossierGroundingResponse,
+    dependencies=[Depends(require_write_token)],
+)
+def verify_dossier_grounding_endpoint(
+    symbol: str,
+    body: DossierInput,
+    conn: ReadConn,
+    now: Now,
+    as_of: str | None = None,
+    x_tb_write_token: str | None = Header(default=None, alias="X-TB-Write-Token"),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> DossierGroundingResponse:
+    _check_write_token(x_tb_write_token, authorization)
+    path_sym = symbol.strip().upper()
+    body_sym = body.symbol.strip().upper()
+    if not path_sym or path_sym != body_sym:
+        raise HTTPException(409, f"路径代码 {path_sym!r} 与档案正文代码 {body_sym!r} 不一致")
+    else:
+        pass
+    try:
+        return run_dossier_verify_grounding(body, conn=conn, now=now, as_of=as_of)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -973,18 +1064,60 @@ def put_dossier(
         raise HTTPException(409, f"路径代码 {path_sym!r} 与档案正文代码 {body_sym!r} 不一致")
     else:
         pass
+    if path_sym in NON_STOCK_UNIVERSE:
+        raise HTTPException(
+            409, f"{path_sym} 属于指数/ETF/宏观标的，研究档案仅支持个股（kind='stock'）"
+        )
+    else:
+        pass
 
     expected_ver = _parse_if_match(if_match)
 
-    # Pre-validate domain rules & load read-only live facts before acquiring the SQLite write lock.
+    # Pre-validate domain rules & grounding against live facts before acquiring the write lock.
     raw_content = _to_domain_content(body)
-    _, facts_map = _load_facts_map(conn, now, [path_sym], as_of=None)
+    peer_syms = [p.symbol.strip().upper() for p in raw_content.peers.rows]
+    _, facts_map = _load_facts_map(conn, now, [path_sym, *peer_syms], as_of=None)
     try:
         normalized, canonical_json, digest = d.validate_dossier(
             raw_content, live_facts=facts_map.get(path_sym)
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+    grounding = d.verify_dossier_grounding(
+        normalized,
+        facts_map.get(path_sym),
+        peer_facts=facts_map,
+    )
+    if not grounding.ok:
+        summary = "；".join(
+            f"[{viol.code}] {viol.field}: {viol.message}" for viol in grounding.violations
+        )
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "dossier_grounding_failed",
+                "message": (
+                    f"研究档案事实核验未通过（{len(grounding.violations)} 项违规）：{summary}"
+                ),
+                "symbol": grounding.symbol,
+                "research_as_of": grounding.research_as_of,
+                "tb_data_hash": grounding.tb_data_hash,
+                "checked_metrics": grounding.checked_metrics,
+                "violations": [
+                    {
+                        "code": viol.code,
+                        "field": viol.field,
+                        "claimed": viol.claimed,
+                        "observed": viol.observed,
+                        "message": viol.message,
+                    }
+                    for viol in grounding.violations
+                ],
+            },
+        )
+    else:
+        pass
 
     # Serialize stock check, If-Match, SHA-256 idempotency, and append-only version insert under
     # BEGIN IMMEDIATE so concurrent PUT/DELETE requests can never bypass optimistic concurrency.
