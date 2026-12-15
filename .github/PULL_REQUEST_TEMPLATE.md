@@ -4,14 +4,6 @@
 - **Risk Tier**（`T1` / `T2` / `T3`，按 `tier-map.yaml` 取最高级）：
 - **核心变更**：
 
-## 门控元数据（与 `make land` 校验绑定）
-
-- `base_sha`:
-- `head_sha`:
-- `tree_sha`:
-- `patch-id8`（`git diff main..HEAD | git patch-id --verbatim`）:
-- **反自评校验**：无删减断言、无新增 `skip`/`xfail`、无删除测试文件、无未授权改动 `verify-*` 场景列表（如有任一项，机械升为 `T1` 人工放行）
-
 ## 验证证据
 
 | 检查项 | 状态 (`PASS`/`FAIL`/`NOT RUN`/`PENDING`) | 说明 |
@@ -21,8 +13,8 @@
 | OpenAPI 契约 (`make check-api`) | | |
 | 前端检查与构建 (`typecheck` / `vitest` / `vite build`) | | |
 | `verify-tradingboard` / `make verify-smoke` / CLI 实测 | | |
-| 异构 Gemini 盲审 (`author_model` / `auditor_model` / `open_act_on` / `verify_rerun`) | | |
-| 人工验收（T1：`land <branch> <patch-id8>`） | `PENDING` | |
+| 独立只读 `@verifier` 审计（T1 / 高风险必填） | | |
+| GitHub Actions CI（4 项 Required Checks，含 `bot-path-guard`） | `PENDING` | |
 
 ## 四维自检清单
 

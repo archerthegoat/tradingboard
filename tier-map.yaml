@@ -1,14 +1,8 @@
-# Mechanical risk tiering map for `make land` (docs/GOVERNANCE.md §5.3).
-# Final tier = max(path_tier, author_tier, auditor_tier, anti_self_grade_tier).
-# Gate infrastructure is permanently T1 + human hash approval; it never self-approves.
+# Risk-tier & CI `bot-path-guard` path map for TradingBoard (`scripts/check_bot_pr_guard.py`).
+# Public repo merges go through GitHub PRs + zero-bypass Ruleset + CI (no local `make land`).
+# `gate_infra` and `T1` are permanently blocked on bot/`agent/*` PRs and require human review.
 
 default_tier: T2
-
-limits:
-  max_auto_lands_per_day: 5
-  max_auto_lands_per_stage: 10
-  freeze_lock: .git/land-freeze.lock
-  ledger: .git/land-ledger.jsonl
 
 gate_infra:
   - tier-map.yaml
