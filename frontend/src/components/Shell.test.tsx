@@ -7,8 +7,12 @@ import {
   PARAMETERIZED_GC_TIME_MS,
   crossAssetProfileQuery,
   dossierQuery,
+  eventCoOccurrenceQuery,
   eventTimelineQuery,
+  macroChartsQuery,
+  macroVolDrilldownQuery,
   type MomentumScreen,
+  quickFactQuery,
   type SectorDetail,
   type SectorsScreen,
   sectorQuery,
@@ -19,8 +23,6 @@ import {
   type ValuationScreen,
   valuationHistoryQuery,
 } from '@/api/queries'
-import { eventCoOccurrenceQuery, macroChartsQuery, macroVolDrilldownQuery } from '@/api/macroQueries'
-import { quickFactQuery } from '@/api/quickFactQueries'
 import App from '@/App'
 import {
   WARM_CACHE_KEY,
@@ -31,9 +33,12 @@ import {
   resetWarmCacheState,
 } from '@/lib/warmCache'
 
-vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
-vi.mock('@/components/SectorChart', () => ({ SectorChart: () => <div data-testid="sector-chart" /> }))
-vi.mock('@/components/SyncedLineCharts', () => ({ SyncedLineCharts: () => <div data-testid="synced-charts" /> }))
+vi.mock('@/components/charts/LightweightChartWrapper', () => ({
+  LightweightChartWrapper: ({ testId }: { testId?: string }) => <div data-testid={testId ?? 'lwc-chart'} />,
+}))
+vi.mock('@/components/charts/SyncedPaneGroup', () => ({
+  SyncedPaneGroup: () => <div data-testid="synced-charts" />,
+}))
 
 function LocationProbe() {
   const loc = useLocation()
@@ -391,7 +396,7 @@ test('A7: ⌘K navigates to sectors and valuation directly and Esc closes only t
   await userEvent.keyboard('{Enter}')
   await waitFor(() => {
     expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
-    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
+    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=breadth_sectors&group=themes&symbol=SMH')
   })
 
   // Re-open palette, search 'nvda' + Enter -> jumps straight to /valuation?symbols=NVDA&symbol=NVDA

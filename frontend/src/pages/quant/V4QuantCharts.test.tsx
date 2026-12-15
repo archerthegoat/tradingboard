@@ -13,9 +13,8 @@ import { crossAssetProfileQuery, regimeMatrixQuery, simulationsQuery, useGenerat
 import App from '@/App'
 import { CrossAssetPcaPanel } from '@/pages/volatility/CrossAssetPcaPanel'
 
-vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
-vi.mock('@/components/SyncedLineCharts', () => ({
-  SyncedLineCharts: () => <div data-testid="synced-charts" />,
+vi.mock('@/components/charts/SyncedPaneGroup', () => ({
+  SyncedPaneGroup: () => <div data-testid="synced-charts" />,
 }))
 
 function LocationProbe() {

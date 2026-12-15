@@ -1,6 +1,11 @@
-export type VolRegimeLabel = 'low_vol' | 'normal_vol' | 'high_vol' | 'crisis' | 'unknown'
+/**
+ * Narrow inner payload types & defensive normalizers for the 3 OpenAPI endpoints whose nested
+ * JSON dicts (`pca`, `stability`/`cross_asset`, `SimulationRunItem.report`) are typed as
+ * `Record<string, unknown>` in `schema.d.ts`. All top-level response schemas live in `api/queries.ts`.
+ */
+
 export type KnownVolRegimeLabel = 'low_vol' | 'normal_vol' | 'high_vol' | 'crisis'
-export type QuantSplitMode = 'dev_only' | 'full_unsealed'
+
 export type SimulationEngineId =
   | 'block_bootstrap'
   | 'cbb'
@@ -34,42 +39,6 @@ export interface CrossAssetPcaSummary {
   top_loadings: PcaLoadingItem[]
   valid?: boolean
   missing_reason?: string | null
-}
-
-export interface CrossAssetLedoitWolfSummary {
-  shrinkage_delta: number | null
-  cond_sample: number | null
-  cond_shrunk: number | null
-  symbols: string[]
-  corr_matrix: number[][]
-}
-
-export interface CrossAssetVolPoint {
-  date: string
-  ewma_vol_pct: number | null
-  realized_21d_pct: number | null
-}
-
-export interface CrossAssetVolSeriesItem {
-  symbol: string
-  ann_vol_pct: number | null
-  ewma_vol_pct: number | null
-  garch_vol_pct: number | null
-  vol_drag_pct: number | null
-  regime_label: VolRegimeLabel
-  recent_points: CrossAssetVolPoint[]
-}
-
-export interface CrossAssetProfileResponse {
-  schema_version: string
-  as_of: string | null
-  window: number
-  return_basis?: string | null
-  symbols: string[]
-  asset_classes: Record<string, string>
-  pca: CrossAssetPcaSummary | null
-  ledoit_wolf: CrossAssetLedoitWolfSummary | null
-  vol_series: CrossAssetVolSeriesItem[]
 }
 
 export interface RegimePerformanceMetrics {
@@ -140,14 +109,6 @@ export interface CrossAssetStabilitySummary {
   missing_reason?: string | null
 }
 
-export interface RegimeMatrixResponse {
-  schema_version: string
-  split: QuantSplitMode
-  basis: string
-  stability: RegimeStabilitySummary | null
-  cross_asset: CrossAssetStabilitySummary | null
-}
-
 export interface QuantileStats {
   p01?: number | null
   p05: number | null
@@ -207,7 +168,6 @@ export interface SimulationReport {
   drawdown_fan: DrawdownFanPoint[]
   terminal_cagr_hist?: SimulationHistogram | null
   terminal_mdd_hist?: SimulationHistogram | null
-  /* Engine 2b: joint_param (Stratified Latin Hypercube multi-parameter perturbation) */
   n_params?: number | null
   n_draws?: number | null
   n_valid_draws?: number | null
@@ -225,27 +185,6 @@ export interface SimulationReport {
   missing_reason?: string | null
 }
 
-export interface SimulationRunItem {
-  id: number
-  created_at: string
-  engine: SimulationEngineId
-  scenario_id: string
-  strategy_id: number | null
-  event_id: number | null
-  spec_hash: string
-  split: QuantSplitMode
-  n_paths: number
-  horizon_sessions: number
-  terminal_cagr_hist?: SimulationHistogram | null
-  terminal_mdd_hist?: SimulationHistogram | null
-  report: SimulationReport
-}
-
-export interface SimulationsListResponse {
-  schema_version: string
-  items: SimulationRunItem[]
-}
-
 export interface NormalizedHeatmapCell {
   asset_class: string
   regime: KnownVolRegimeLabel
@@ -259,69 +198,44 @@ export interface NormalizedHeatmapCell {
 export function getRegimeMap(
   stability: RegimeStabilitySummary | null | undefined,
 ): Record<string, RegimePerformanceMetrics> {
-  if (!stability) return {}
-  return stability.regimes ?? stability.by_regime ?? {}
+  return stability?.regimes ?? stability?.by_regime ?? {}
 }
 
 export function getCrossAssetHeatmapCells(
   crossAsset: CrossAssetStabilitySummary | null | undefined,
 ): NormalizedHeatmapCell[] {
-  if (!crossAsset) return []
-  const raw = crossAsset.heatmap ?? crossAsset.heatmap_cells ?? []
+  const raw = crossAsset?.heatmap ?? crossAsset?.heatmap_cells ?? []
   return raw.map((cell) => {
     const nSessions = cell.n_sessions ?? cell.total_sessions ?? 0
-    const lowSample = cell.low_sample ?? (cell.covered === false || nSessions < 30)
-    const activePp = cell.ann_active_pp ?? cell.median_active_pp ?? cell.mean_active_pp ?? null
     return {
       asset_class: cell.asset_class,
       regime: cell.regime,
       n_sessions: Number.isFinite(nSessions) ? nSessions : 0,
-      low_sample: Boolean(lowSample),
-      ann_active_pp: activePp,
+      low_sample: Boolean(cell.low_sample ?? (cell.covered === false || nSessions < 30)),
+      ann_active_pp: cell.ann_active_pp ?? cell.median_active_pp ?? cell.mean_active_pp ?? null,
       hac_sharpe: cell.hac_sharpe ?? null,
       hist_es_95_pct: cell.hist_es_95_pct ?? null,
     }
   })
 }
 
-export function getCrossAssetBreadthCounts(
-  crossAsset: CrossAssetStabilitySummary | null | undefined,
-): {
-  positiveAssets: number | null
-  totalAssets: number | null
-  positiveClasses: number | null
-  totalClasses: number | null
-} {
+export function getCrossAssetBreadthCounts(crossAsset: CrossAssetStabilitySummary | null | undefined) {
   if (!crossAsset) {
     return { positiveAssets: null, totalAssets: null, positiveClasses: null, totalClasses: null }
   }
+  const resolvePositive = (nPos?: number | null, breadthPos?: number | null, total?: number | null): number | null => {
+    if (nPos != null) return nPos
+    if (breadthPos == null) return null
+    if (Number.isInteger(breadthPos) && (total == null || breadthPos <= total)) return breadthPos
+    if (total != null && breadthPos <= 1) return Math.round(breadthPos * total)
+    return breadthPos
+  }
   const totalAssets = crossAsset.total_assets ?? crossAsset.n_assets_total ?? null
-  const positiveAssets =
-    crossAsset.n_positive_assets != null
-      ? crossAsset.n_positive_assets
-      : crossAsset.breadth_positive_assets != null &&
-          Number.isInteger(crossAsset.breadth_positive_assets) &&
-          (totalAssets == null || crossAsset.breadth_positive_assets <= totalAssets)
-        ? crossAsset.breadth_positive_assets
-        : crossAsset.breadth_positive_assets != null &&
-            totalAssets != null &&
-            crossAsset.breadth_positive_assets <= 1
-          ? Math.round(crossAsset.breadth_positive_assets * totalAssets)
-          : crossAsset.breadth_positive_assets ?? null
-
   const totalClasses = crossAsset.total_classes ?? crossAsset.n_classes_covered ?? null
-  const positiveClasses =
-    crossAsset.n_positive_classes != null
-      ? crossAsset.n_positive_classes
-      : crossAsset.breadth_positive_classes != null &&
-          Number.isInteger(crossAsset.breadth_positive_classes) &&
-          (totalClasses == null || crossAsset.breadth_positive_classes <= totalClasses)
-        ? crossAsset.breadth_positive_classes
-        : crossAsset.breadth_positive_classes != null &&
-            totalClasses != null &&
-            crossAsset.breadth_positive_classes <= 1
-          ? Math.round(crossAsset.breadth_positive_classes * totalClasses)
-          : crossAsset.breadth_positive_classes ?? null
-
-  return { positiveAssets, totalAssets, positiveClasses, totalClasses }
+  return {
+    positiveAssets: resolvePositive(crossAsset.n_positive_assets, crossAsset.breadth_positive_assets, totalAssets),
+    totalAssets,
+    positiveClasses: resolvePositive(crossAsset.n_positive_classes, crossAsset.breadth_positive_classes, totalClasses),
+    totalClasses,
+  }
 }

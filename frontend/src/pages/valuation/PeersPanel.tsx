@@ -1,13 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { Sparkles } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { type QuickFactPeerModel, quickFactQuery } from '@/api/quickFactQueries'
-import type {
-  CalcMethod,
-  DossierViewResponse,
-  LivePeerMetricCellModel,
-  LivePeerRowModel,
-  ValuationFactsRow,
+import {
+  type CalcMethod,
+  type DossierViewResponse,
+  type LivePeerMetricCellModel,
+  type LivePeerRowModel,
+  type QuickFactPeerModel,
+  quickFactQuery,
+  type ValuationFactsRow,
 } from '@/api/queries'
 import { SortHeader } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'

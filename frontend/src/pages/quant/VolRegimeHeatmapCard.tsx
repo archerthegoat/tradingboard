@@ -2,16 +2,14 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Grid3X3 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
+  getCrossAssetBreadthCounts,
+  getCrossAssetHeatmapCells,
+  getRegimeMap,
   type KnownVolRegimeLabel,
   type NormalizedHeatmapCell,
   type RegimePerformanceMetrics,
   regimeMatrixQuery,
 } from '@/api/queries'
-import {
-  getCrossAssetBreadthCounts,
-  getCrossAssetHeatmapCells,
-  getRegimeMap,
-} from '@/api/v4QuantTypes'
 import {
   DARK_HATCHED_NA_STYLE,
   darkDivergingCellStyle,

@@ -160,9 +160,8 @@ export function StrategyLeaderboardMatrix({
       const latestVerdict = rec.latest_trial?.verdict ?? report?.verdict ?? null
       const reportProtocol = rec.latest_trial?.protocol_version ?? report?.protocol_version ?? null
       const isLegacyProtocol = Boolean(
-        report &&
-          ((rec.latest_trial == null && rec.status !== 'draft') ||
-            (protocolVersion != null && reportProtocol != null && reportProtocol !== protocolVersion)),
+        (report && rec.latest_trial == null && rec.status !== 'draft') ||
+          (protocolVersion != null && reportProtocol != null && reportProtocol !== protocolVersion),
       )
       const legacyVersionTag = shortProtocolVersion(reportProtocol)
 

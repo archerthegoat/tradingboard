@@ -3,7 +3,7 @@ import type {
   QuantSplitMode,
   SimulationEngineId,
   VolRegimeLabel,
-} from '@/api/v4QuantTypes'
+} from '@/api/queries'
 import { DARK_HATCHED_NA_STYLE, darkCorrCellStyle } from '@/components/charts/chartTheme'
 
 export function isFiniteNum(value: number | null | undefined): value is number {

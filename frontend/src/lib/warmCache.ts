@@ -1,18 +1,11 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
-import { useSyncExternalStore } from 'react'
 
 export const WARM_CACHE_KEY = 'tb:warm-cache:v1'
 export const WARM_CACHE_SCHEMA = 4
 export const WARM_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000
 export const WARM_CACHE_MAX_CHARS = 400_000
 
-type CacheSpec = {
-  id: string
-  queryKey: QueryKey
-  optional?: boolean
-}
-
-const PERSISTED_SPECS: readonly CacheSpec[] = [
+const PERSISTED_SPECS: readonly { id: string; queryKey: QueryKey }[] = [
   { id: 'market', queryKey: ['market'] },
   { id: 'breadth', queryKey: ['breadth'] },
   { id: 'volatility', queryKey: ['volatility'] },
@@ -27,26 +20,11 @@ type StoredPayload = {
   entries: Record<string, unknown>
 }
 
-export type WarmCacheState = {
-  restored: boolean
-  restoredGeneration: number | null
-  verifiedGeneration: number | null
-  verified: boolean
-  hydratedAt: number
-}
-
-let state: WarmCacheState = {
+let state = {
   restored: false,
-  restoredGeneration: null,
-  verifiedGeneration: null,
+  restoredGeneration: null as number | null,
   verified: false,
   hydratedAt: 0,
-}
-
-const listeners = new Set<() => void>()
-
-function emit() {
-  for (const fn of listeners) fn()
 }
 
 function defaultStorage(): Storage | null {
@@ -58,14 +36,12 @@ function defaultStorage(): Storage | null {
 }
 
 export function resetWarmCacheState() {
-  state = { restored: false, restoredGeneration: null, verifiedGeneration: null, verified: false, hydratedAt: 0 }
-  emit()
+  state = { restored: false, restoredGeneration: null, verified: false, hydratedAt: 0 }
 }
 
 export function clearWarmCache(storage?: Storage | null) {
-  const target = storage === undefined ? defaultStorage() : storage
   try {
-    target?.removeItem(WARM_CACHE_KEY)
+    ;(storage === undefined ? defaultStorage() : storage)?.removeItem(WARM_CACHE_KEY)
   } catch {
     // Ignore restricted storage environments.
   }
@@ -105,86 +81,19 @@ export function hydrateWarmCache(queryClient: QueryClient, storage?: Storage | n
       return null
     }
 
-    state = {
-      restored: true,
-      restoredGeneration: parsed.generation,
-      verifiedGeneration: null,
-      verified: false,
-      hydratedAt,
-    }
-    emit()
+    state = { restored: true, restoredGeneration: parsed.generation, verified: false, hydratedAt }
     return parsed.generation
   } catch {
-    try {
-      target.removeItem(WARM_CACHE_KEY)
-    } catch {
-      // Ignore restricted storage environments.
-    }
+    clearWarmCache(target)
     return null
   }
 }
 
-/**
- * Reconciles live `/api/status` generation with any warm-cached snapshot at most once per boot.
- * Returns `true` only on the first verification when restored cache came from an older generation.
- */
 export function markWarmCacheVerified(liveGeneration: number): boolean {
   if (!state.restored || state.verified) return false
   const mismatched = state.restoredGeneration !== null && state.restoredGeneration !== liveGeneration
-  state = {
-    restored: true,
-    restoredGeneration: state.restoredGeneration,
-    verifiedGeneration: liveGeneration,
-    verified: true,
-    hydratedAt: state.hydratedAt,
-  }
-  emit()
+  state = { ...state, verified: true }
   return mismatched
-}
-
-function serializeSnapshot(queryClient: QueryClient, generation: number): string | null {
-  const requiredEntries: Record<string, unknown> = {}
-  const optionalEntries: Record<string, unknown> = {}
-
-  for (const spec of PERSISTED_SPECS) {
-    const queryState = queryClient.getQueryState(spec.queryKey)
-    const isFreshFromServer =
-      queryState != null &&
-      queryState.status === 'success' &&
-      queryState.data !== undefined &&
-      !queryState.isInvalidated &&
-      queryState.fetchStatus === 'idle' &&
-      (state.restoredGeneration === generation
-        ? true
-        : queryState.dataUpdatedAt > state.hydratedAt)
-    if (isFreshFromServer) {
-      if (spec.optional) optionalEntries[spec.id] = queryState.data
-      else requiredEntries[spec.id] = queryState.data
-    }
-  }
-
-  if (Object.keys(requiredEntries).length === 0 && Object.keys(optionalEntries).length === 0) {
-    return null
-  }
-
-  const withOptional: StoredPayload = {
-    schema: WARM_CACHE_SCHEMA,
-    generation,
-    savedAt: Date.now(),
-    entries: { ...requiredEntries, ...optionalEntries },
-  }
-  const fullJson = JSON.stringify(withOptional)
-  if (fullJson.length <= WARM_CACHE_MAX_CHARS) return fullJson
-
-  if (Object.keys(requiredEntries).length === 0) return null
-  const withoutOptional: StoredPayload = {
-    schema: WARM_CACHE_SCHEMA,
-    generation,
-    savedAt: Date.now(),
-    entries: requiredEntries,
-  }
-  const compactJson = JSON.stringify(withoutOptional)
-  return compactJson.length <= WARM_CACHE_MAX_CHARS ? compactJson : null
 }
 
 export function attachWarmCachePersistence(
@@ -210,20 +119,33 @@ export function attachWarmCachePersistence(
       return
     }
     const gen = statusState.data?.generation
-    if (typeof gen !== 'number' || !Number.isFinite(gen)) return
-    if (state.restored && !state.verified) return
+    if (typeof gen !== 'number' || !Number.isFinite(gen) || (state.restored && !state.verified)) return
+    const entries: Record<string, unknown> = {}
+    for (const spec of PERSISTED_SPECS) {
+      const qs = queryClient.getQueryState(spec.queryKey)
+      if (
+        qs != null &&
+        qs.status === 'success' &&
+        qs.data !== undefined &&
+        !qs.isInvalidated &&
+        qs.fetchStatus === 'idle' &&
+        (state.restoredGeneration === gen || qs.dataUpdatedAt > state.hydratedAt)
+      ) {
+        entries[spec.id] = qs.data
+      }
+    }
+    if (Object.keys(entries).length === 0) return
     try {
-      const payload = serializeSnapshot(queryClient, gen)
-      if (payload) target.setItem(WARM_CACHE_KEY, payload)
+      const json = JSON.stringify({ schema: WARM_CACHE_SCHEMA, generation: gen, savedAt: Date.now(), entries })
+      if (json.length <= WARM_CACHE_MAX_CHARS) target.setItem(WARM_CACHE_KEY, json)
     } catch {
-      // Ignore QuotaExceededError or private-mode write errors without crashing UI.
+      // Ignore quota/private-mode errors.
     }
   }
 
   const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== 'updated' || event.action.type !== 'success') return
-    const root = String(event.query.queryKey[0] ?? '')
-    if (!watchedRoots.has(root)) return
+    if (!watchedRoots.has(String(event.query.queryKey[0] ?? ''))) return
     if (timer !== null) clearTimeout(timer)
     timer = setTimeout(flush, debounceMs)
   })
@@ -232,17 +154,4 @@ export function attachWarmCachePersistence(
     unsubscribe()
     if (timer !== null) clearTimeout(timer)
   }
-}
-
-export function useWarmCacheStatus(): WarmCacheState {
-  return useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb)
-      return () => {
-        listeners.delete(cb)
-      }
-    },
-    () => state,
-    () => state,
-  )
 }

@@ -15,8 +15,6 @@ import type {
 } from '@/api/queries'
 import App from '@/App'
 
-vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
-
 function LocationProbe() {
   const loc = useLocation()
   return <output data-testid="location">{`${loc.pathname}${loc.search}`}</output>

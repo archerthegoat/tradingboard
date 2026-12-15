@@ -10,9 +10,9 @@ import {
   volatilityQuery,
 } from '@/api/queries'
 import { ResponsiveSvgChart } from '@/components/charts/ResponsiveSvgChart'
+import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { Disclosure, MethodNote, PageSkeleton, Segmented, StaleMark } from '@/components/Primitives'
-import { SyncedLineCharts, type SyncedPaneSpec } from '@/components/SyncedLineCharts'
 import { CHART_RANGE_OPTIONS, CHART_RANGE_STORAGE_KEY, type ChartRange } from '@/lib/chartRange'
 import { delta, reading } from '@/lib/format'
 import { formatShortDate, resolveStaleStatus } from '@/lib/stale'
@@ -77,30 +77,34 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
     el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
   }, [data, location.hash])
 
-  const historyPanes = useMemo<SyncedPaneSpec[]>(() => {
+  const historyPanes = useMemo<SyncedGroupPane[]>(() => {
     if (!data) return []
     const byKey = Object.fromEntries(data.iv_curve.history.map((s) => [s.key, s]))
     return [
       {
         id: 'vol-vix',
         title: 'VIX / VIX3M / VXN 历史走势',
-        heightClass: 'h-48',
+        height: 192,
         emptyMessage: '暂无 CBOE 历史序列',
         series: ['VIX', 'VIX3M', 'VXN'].map((k) => ({
-          name: k,
-          points: (byKey[k]?.points ?? []).map((p) => ({ time: p.date, value: p.value })),
+          id: k.toLowerCase(),
+          label: k,
+          kind: 'line' as const,
+          data: (byKey[k]?.points ?? []).map((p) => ({ time: p.date, value: p.value })),
           formatValue: (v) => v.toFixed(2),
         })),
       },
       {
         id: 'vol-skew',
         title: 'CBOE SKEW 历史走势',
-        heightClass: 'h-48',
+        height: 192,
         emptyMessage: '暂无 SKEW 历史序列',
         series: [
           {
-            name: 'SKEW',
-            points: (byKey.SKEW?.points ?? []).map((p) => ({ time: p.date, value: p.value })),
+            id: 'skew',
+            label: 'SKEW',
+            kind: 'line' as const,
+            data: (byKey.SKEW?.points ?? []).map((p) => ({ time: p.date, value: p.value })),
             formatValue: (v) => v.toFixed(1),
           },
         ],
@@ -139,7 +143,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
       </Disclosure>
 
       <section aria-label="IV 历史走势">
-        <SyncedLineCharts panes={historyPanes} range={range} className="grid gap-3 lg:grid-cols-2" />
+        <SyncedPaneGroup panes={historyPanes} range={range} layout="grid" />
       </section>
 
       <div id="cross-asset">

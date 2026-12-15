@@ -1,6 +1,7 @@
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { EventTimelineResponse } from '@/api/queries'
+import { filterPointsByRange } from '@/lib/chartRange'
 import { EventTimelineChart } from '@/pages/events/EventTimelineChart'
 import { getDarkChartOptions } from './chartTheme'
 import { type SyncedGroupPane, SyncedPaneGroup } from './SyncedPaneGroup'
@@ -16,6 +17,8 @@ interface MockChartInstance {
   setVisibleLogicalRange: ReturnType<typeof vi.fn>
   getVisibleRange: ReturnType<typeof vi.fn>
   timeRangeCallbacks: TimeRangeCb[]
+  crosshairCallbacks: ((param: { time?: string }) => void)[]
+  setCrosshairPosition: ReturnType<typeof vi.fn>
   subscribeVisibleLogicalRangeChange: ReturnType<typeof vi.fn>
   setMarkers: ReturnType<typeof vi.fn>
   remove: ReturnType<typeof vi.fn>
@@ -35,11 +38,13 @@ vi.mock('lightweight-charts', () => ({
   }),
   createChart: vi.fn((_el: HTMLElement, options: Record<string, unknown>) => {
     const timeRangeCallbacks: TimeRangeCb[] = []
+    const crosshairCallbacks: ((param: { time?: string }) => void)[] = []
     const setDataCalls: unknown[][] = []
     const fitContent = vi.fn()
     const setVisibleRange = vi.fn()
     const setVisibleLogicalRange = vi.fn()
     const getVisibleRange = vi.fn((): TimeRange | null => null)
+    const setCrosshairPosition = vi.fn()
     const subscribeVisibleLogicalRangeChange = vi.fn()
     const setMarkers = vi.fn()
     const remove = vi.fn()
@@ -52,6 +57,8 @@ vi.mock('lightweight-charts', () => ({
       setVisibleLogicalRange,
       getVisibleRange,
       timeRangeCallbacks,
+      crosshairCallbacks,
+      setCrosshairPosition,
       subscribeVisibleLogicalRangeChange,
       setMarkers,
       remove,
@@ -68,9 +75,11 @@ vi.mock('lightweight-charts', () => ({
         removePriceLine: vi.fn(),
       })),
       priceScale: vi.fn(() => ({ applyOptions: vi.fn() })),
-      subscribeCrosshairMove: vi.fn(),
+      subscribeCrosshairMove: vi.fn((cb: (param: { time?: string }) => void) => {
+        crosshairCallbacks.push(cb)
+      }),
       unsubscribeCrosshairMove: vi.fn(),
-      setCrosshairPosition: vi.fn(),
+      setCrosshairPosition,
       clearCrosshairPosition: vi.fn(),
       timeScale: vi.fn(() => ({
         fitContent,
@@ -125,9 +134,84 @@ afterEach(() => {
 })
 
 describe('B1 & B2: SyncedPaneGroup TimeRange sync, whitespace alignment, and minBarSpacing', () => {
-  test('getDarkChartOptions lowers timeScale.minBarSpacing to 0.05 so 36Y daily histories fit in 800px', () => {
+  test('getDarkChartOptions enforces minBarSpacing 0.05, >=12px fontSize, sparse horizontal grid, and 72px right axis', () => {
     const opts = getDarkChartOptions()
     expect(opts.timeScale?.minBarSpacing).toBe(0.05)
+    expect(opts.layout?.fontSize).toBeGreaterThanOrEqual(12)
+    expect(opts.rightPriceScale?.minimumWidth).toBe(72)
+    expect(opts.grid?.vertLines?.visible).toBe(false)
+  })
+
+  test('filterPointsByRange slices trailing 3M / 6M / 1Y relative to latest point', () => {
+    const pts = [
+      { time: '2025-10-01', value: 1 },
+      { time: '2026-03-01', value: 2 },
+      { time: '2026-07-15', value: 3 },
+      { time: '2026-11-01', value: 4 },
+    ]
+    expect(filterPointsByRange(pts, '3M').map((p) => p.time)).toEqual(['2026-11-01'])
+    expect(filterPointsByRange(pts, '6M').map((p) => p.time)).toEqual(['2026-07-15', '2026-11-01'])
+    expect(filterPointsByRange(pts, '1Y').map((p) => p.time)).toEqual(['2026-03-01', '2026-07-15', '2026-11-01'])
+  })
+
+  test('SyncedPaneGroup updates series via setData without rebuilding charts on range change, syncs crosshairs, and renders non-occluding external header legend', () => {
+    const panes: SyncedGroupPane[] = [
+      {
+        id: 'pane-a',
+        title: '均线占比',
+        height: 180,
+        series: [
+          {
+            id: 'ma50',
+            label: '50MA',
+            kind: 'line',
+            data: [
+              { time: '2026-04-01', value: 55.0 },
+              { time: '2026-11-01', value: 62.5 },
+            ],
+            formatValue: (v) => `${v.toFixed(1)}%`,
+          },
+        ],
+      },
+      {
+        id: 'pane-b',
+        title: '净新高',
+        height: 180,
+        series: [
+          {
+            id: 'net-high',
+            label: '净新高',
+            kind: 'line',
+            data: [
+              { time: '2026-04-01', value: 4 },
+              { time: '2026-11-01', value: 12 },
+            ],
+          },
+        ],
+      },
+    ]
+
+    const { rerender, unmount } = render(<SyncedPaneGroup panes={panes} range="6M" />)
+    expect(mockInstances).toHaveLength(2)
+    expect(mockInstances[0]!.setDataCalls).toHaveLength(1)
+    expect(screen.getByText('62.5%')).toBeInTheDocument()
+
+    // Legend sits ABOVE the canvas (non-occluding external header, NOT absolute overlay).
+    const hud = screen.getByTestId('synced-pane-pane-a-hud')
+    expect(hud.className).not.toContain('absolute')
+
+    // Switching range 6M -> 1Y updates via setData without rebuilding chart instances.
+    rerender(<SyncedPaneGroup panes={panes} range="1Y" />)
+    expect(mockInstances).toHaveLength(2)
+    expect(mockInstances[0]!.setDataCalls).toHaveLength(2)
+
+    // Crosshair move on pane-a syncs cursor position onto pane-b.
+    mockInstances[0]!.crosshairCallbacks[0]?.({ time: '2026-11-01' })
+    expect(mockInstances[1]!.setCrosshairPosition).toHaveBeenCalledWith(12, '2026-11-01', expect.anything())
+
+    unmount()
+    expect(mockInstances[0]!.remove).toHaveBeenCalledTimes(1)
+    expect(mockInstances[1]!.remove).toHaveBeenCalledTimes(1)
   })
 
   test('SyncedPaneGroup syncs sibling panes by calendar TimeRange (never bar-index LogicalRange) and passes whitespace points intact', () => {

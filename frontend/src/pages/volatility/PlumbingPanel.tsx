@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { PlumbingPanel as PlumbingPanelData, PlumbingSeries } from '@/api/queries'
+import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
 import { MethodNote } from '@/components/Primitives'
-import { SyncedLineCharts, type SyncedPaneSpec } from '@/components/SyncedLineCharts'
 import type { ChartRange } from '@/lib/chartRange'
 import { cn } from '@/lib/utils'
 
@@ -78,7 +78,7 @@ export function PlumbingPanel({
     return Object.fromEntries(data.balance_sheet_components.map((c) => [c.key, c]))
   }, [data.balance_sheet_components])
 
-  const panes = useMemo<SyncedPaneSpec[]>(() => {
+  const panes = useMemo<SyncedGroupPane[]>(() => {
     const spreadDaily = byKey.get('SOFR_IORB_BP')?.history ?? []
     const spread5d = data.sofr_iorb_5d_median_history ?? []
     const baaHist = byKey.get('BAA10Y')?.history ?? []
@@ -89,17 +89,21 @@ export function PlumbingPanel({
       {
         id: 'plumbing-sofr-iorb',
         title: 'SOFR − IORB 利差与 5 日中位 (bp)',
-        heightClass: 'h-40',
+        height: 160,
         emptyMessage: '暂无 SOFR / IORB / IOER 历史序列',
         series: [
           {
-            name: 'SOFR−IORB (bp)',
-            points: spreadDaily.map((p) => ({ time: p.date, value: p.value })),
+            id: 'sofr-iorb',
+            label: 'SOFR−IORB (bp)',
+            kind: 'line',
+            data: spreadDaily.map((p) => ({ time: p.date, value: p.value })),
             formatValue: (v) => `${v.toFixed(1)} bp`,
           },
           {
-            name: '5日中位 (bp)',
-            points: spread5d.map((p) => ({ time: p.date, value: p.value })),
+            id: 'sofr-iorb-5d',
+            label: '5日中位 (bp)',
+            kind: 'line',
+            data: spread5d.map((p) => ({ time: p.date, value: p.value })),
             formatValue: (v) => `${v.toFixed(1)} bp`,
           },
         ],
@@ -107,22 +111,28 @@ export function PlumbingPanel({
       {
         id: 'plumbing-balance-sheet',
         title: '联储资产负债表拆解 ($T · 仅分项展示，不做净流动性加减)',
-        heightClass: 'h-40',
+        height: 160,
         emptyMessage: '暂无 H.4.1 资产负债表拆解序列',
         series: [
           {
-            name: 'WALCL 总资产 (周三)',
-            points: (bsByKey.WALCL?.history ?? []).map((p) => ({ time: p.date, value: p.value })),
+            id: 'walcl',
+            label: 'WALCL 总资产 (周三)',
+            kind: 'line',
+            data: (bsByKey.WALCL?.history ?? []).map((p) => ({ time: p.date, value: p.value })),
             formatValue: (v) => `$${v.toFixed(2)}T`,
           },
           {
-            name: 'WRESBAL 准备金 (周均)',
-            points: (bsByKey.WRESBAL?.history ?? []).map((p) => ({ time: p.date, value: p.value })),
+            id: 'wresbal',
+            label: 'WRESBAL 准备金 (周均)',
+            kind: 'line',
+            data: (bsByKey.WRESBAL?.history ?? []).map((p) => ({ time: p.date, value: p.value })),
             formatValue: (v) => `$${v.toFixed(2)}T`,
           },
           {
-            name: 'WDTGAL TGA (周三)',
-            points: (bsByKey.WDTGAL?.history ?? []).map((p) => ({ time: p.date, value: p.value })),
+            id: 'wdtgal',
+            label: 'WDTGAL TGA (周三)',
+            kind: 'line',
+            data: (bsByKey.WDTGAL?.history ?? []).map((p) => ({ time: p.date, value: p.value })),
             formatValue: (v) => `$${v.toFixed(2)}T`,
           },
         ],
@@ -130,12 +140,14 @@ export function PlumbingPanel({
       {
         id: 'plumbing-baa10y',
         title: 'BAA10Y 投资级信用利差 (%) · 1986+ 长历史',
-        heightClass: 'h-40',
+        height: 160,
         emptyMessage: '暂无 BAA10Y 历史序列',
         series: [
           {
-            name: 'BAA10Y (%)',
-            points: baaHist.map((p) => ({ time: p.date, value: p.value })),
+            id: 'baa10y',
+            label: 'BAA10Y (%)',
+            kind: 'line',
+            data: baaHist.map((p) => ({ time: p.date, value: p.value })),
             formatValue: (v) => `${v.toFixed(2)}%`,
           },
         ],
@@ -143,17 +155,21 @@ export function PlumbingPanel({
       {
         id: 'plumbing-nfci-leverage',
         title: 'ANFCI & NFCILEVERAGE (Z 分数 · >0 紧绷去杠杆 / <0 宽松扩张)',
-        heightClass: 'h-40',
+        height: 160,
         emptyMessage: '暂无 ANFCI / NFCILEVERAGE 历史序列',
         series: [
           {
-            name: 'ANFCI',
-            points: anfciHist.map((p) => ({ time: p.date, value: p.value })),
+            id: 'anfci',
+            label: 'ANFCI',
+            kind: 'line',
+            data: anfciHist.map((p) => ({ time: p.date, value: p.value })),
             formatValue: (v) => v.toFixed(2),
           },
           {
-            name: 'NFCILEVERAGE',
-            points: levHist.map((p) => ({ time: p.date, value: p.value })),
+            id: 'nfcileverage',
+            label: 'NFCILEVERAGE',
+            kind: 'line',
+            data: levHist.map((p) => ({ time: p.date, value: p.value })),
             formatValue: (v) => v.toFixed(2),
           },
         ],
@@ -360,7 +376,7 @@ export function PlumbingPanel({
       </section>
 
       {/* 4 Synced Plumbing Charts */}
-      <SyncedLineCharts panes={panes} range={range} className="grid gap-3 lg:grid-cols-2" />
+      <SyncedPaneGroup panes={panes} range={range} layout="grid" />
 
       {/* Balance Sheet & Missing/Stale Footnote */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-[11px] text-muted-foreground">

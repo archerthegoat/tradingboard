@@ -17,8 +17,6 @@ import type {
 import App from '@/App'
 import { groupStrategiesByKey, summarizeSignalNode } from './strategyHelpers'
 
-vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
-
 function LocationProbe() {
   const loc = useLocation()
   return <output data-testid="location">{`${loc.pathname}${loc.search}`}</output>

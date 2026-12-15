@@ -884,4 +884,49 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     const draftRow = within(table).getByRole('row', { name: /未测试草稿/ })
     expect(draftRow).toHaveTextContent('未试验')
   })
+
+  test('B3 Material #3: StrategyLeaderboardMatrix flags legacy latest_trial protocol mismatch even when report is omitted', () => {
+    const legacyTrialNoReport = makeSampleStrategy(12, 'legacy_trial_only', '旧账本无报告', {
+      status: 'backtested',
+      latest_report: null,
+      latest_trial: {
+        id: 99,
+        created_at: '2026-12-10T00:00:00Z',
+        engine_version: 'strategy-v1.1',
+        protocol_version: 'strategy-proto-v1.1',
+        spec_hash: 'abc123',
+        hypothesis_family: 'fam_a',
+        objective_enum: 'risk_adjusted',
+        mode: 'explore',
+        actor: 'agent',
+        strategy_id: 12,
+        data_fingerprint: 'fp1',
+        data_tier: 'tradeable_etf',
+        survivorship_unverified: false,
+        oos_start: '2022-12-01',
+        is_first_for_hash: true,
+        oos_peek_count: 0,
+        verdict: 'promotable',
+        lineage: {},
+        python_version: '3.12',
+        report: {},
+        row_hash: 'h1',
+      },
+    })
+
+    const groups = groupStrategiesByKey([legacyTrialNoReport])
+    renderWrapped(
+      <StrategyLeaderboardMatrix
+        groups={groups}
+        families={[]}
+        protocolVersion="strategy-proto-v1.2"
+        selectedGroupKey="legacy_trial_only"
+        onSelectStrategy={vi.fn()}
+      />,
+    )
+
+    const table = screen.getByRole('table', { name: '策略横向指标排行表' })
+    const row = within(table).getByRole('row', { name: /旧账本无报告/ })
+    expect(row).toHaveTextContent('v1.1 待重验')
+  })
 })

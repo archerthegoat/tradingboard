@@ -379,7 +379,8 @@ export function QuantPage() {
     (trialsQuery.data != null || stratTrialsQuery.data != null) &&
     !(needEvents && trialsQuery.isPending) &&
     !(needStrategies && stratTrialsQuery.isPending) &&
-    (activeQuantTab !== 'strategies' || trialsQuery.data != null)
+    (activeQuantTab !== 'strategies' || trialsQuery.data != null) &&
+    (activeQuantTab !== 'events' || !query.isPending)
 
   const quantTabOptions: ReadonlyArray<{ value: QuantTab; label: string }> = [
     {

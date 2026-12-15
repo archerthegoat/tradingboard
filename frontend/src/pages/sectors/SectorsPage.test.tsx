@@ -6,8 +6,9 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { SectorDetail, SectorRow, SectorStretch, SectorsScreen } from '@/api/queries'
 import App from '@/App'
 
-vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
-vi.mock('@/components/SectorChart', () => ({ SectorChart: () => <div data-testid="sector-chart" /> }))
+vi.mock('@/components/charts/LightweightChartWrapper', () => ({
+  LightweightChartWrapper: ({ testId }: { testId?: string }) => <div data-testid={testId ?? 'lwc-chart'} />,
+}))
 
 function makeStretch(overrides: Partial<SectorStretch> = {}): SectorStretch {
   return {

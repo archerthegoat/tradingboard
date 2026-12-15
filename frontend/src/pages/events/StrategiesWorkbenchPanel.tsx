@@ -260,6 +260,7 @@ export function StrategiesWorkbenchPanel({
                 trials={allTrials}
                 families={families}
                 versions={[]}
+                protocolVersion={listQuery.data.protocol_version}
                 selectedStrategyId={null}
                 showAll={true}
                 trialsError={trialsQuery.isError ? trialsQuery.error.message : null}
@@ -493,6 +494,7 @@ export function StrategiesWorkbenchPanel({
                       trials={visibleLedgerTrials}
                       families={families}
                       versions={selectedGroup.versions}
+                      protocolVersion={listQuery.data.protocol_version}
                       selectedStrategyId={selectedStrategy.id}
                       showAll={showAllLedgerTrials}
                       trialsError={trialsQuery.isError ? trialsQuery.error.message : null}
@@ -816,6 +818,7 @@ function StrategyTrialsLedgerSection({
   trials,
   families,
   versions,
+  protocolVersion,
   selectedStrategyId,
   showAll,
   trialsError,
@@ -825,6 +828,7 @@ function StrategyTrialsLedgerSection({
   trials: StrategyTrialModel[]
   families: StrategyFamilyFdrSummaryModel[]
   versions: StrategyRecordModel[]
+  protocolVersion?: string | null
   selectedStrategyId: number | null
   showAll: boolean
   trialsError?: string | null
@@ -1004,10 +1008,11 @@ function StrategyTrialsLedgerSection({
                 const stMeta = STRATEGY_STATUS_META[ver.status]
                 const verReport = parseStrategyReport(ver.latest_trial?.report ?? ver.latest_report)
                 const lv = ver.latest_trial?.verdict ?? verReport?.verdict ?? null
-                const verLegacyTag =
-                  verReport && ver.latest_trial == null && ver.status !== 'draft'
-                    ? shortProtocolVersion(verReport.protocol_version)
-                    : null
+                const verProtocol = ver.latest_trial?.protocol_version ?? verReport?.protocol_version ?? null
+                const isVerLegacy =
+                  (verReport != null && ver.latest_trial == null && ver.status !== 'draft') ||
+                  (protocolVersion != null && verProtocol != null && verProtocol !== protocolVersion)
+                const verLegacyTag = isVerLegacy ? shortProtocolVersion(verProtocol) : null
                 return (
                   <tr key={ver.id} className={cn('border-b border-border/60 last:border-b-0', isCur && 'bg-sky-500/10')}>
                     <td className="px-3 py-1.5 font-mono font-medium">v{ver.version}</td>

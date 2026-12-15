@@ -3,10 +3,10 @@ import { ArrowUpRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { type Period, type SectorDetail, sectorQuery } from '@/api/queries'
-import { LineChart } from '@/components/LineChart'
+import { CHART_COLORS } from '@/components/charts/chartTheme'
+import { type ChartSeriesConfig, LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
 import { Inspector, Segmented, SortHeader } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
-import { SectorChart } from '@/components/SectorChart'
 import { money, percent, ratio } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { strength, TREND_STYLE } from './sectorStyles'
@@ -177,6 +177,73 @@ export function SectorDrawer({
   const query = useQuery(sectorQuery(symbol, period))
   const { openQuickFact } = useQuickFact()
 
+  const candleSeries = useMemo<ChartSeriesConfig[]>(() => {
+    const d = query.data
+    if (!d) return []
+    return [
+      {
+        id: 'candles',
+        label: d.symbol,
+        kind: 'candlestick',
+        data: [],
+        candles: d.candles,
+        formatValue: (v) => v.toFixed(2),
+      },
+      {
+        id: 'ma-short',
+        label: d.ma_labels[0] ?? 'MA 短',
+        kind: 'line',
+        color: CHART_COLORS.warn,
+        lineWidth: 1,
+        data: d.ma_short,
+        formatValue: (v) => v.toFixed(2),
+      },
+      {
+        id: 'ma-long',
+        label: d.ma_labels[1] ?? 'MA 长',
+        kind: 'line',
+        color: CHART_COLORS.info,
+        lineWidth: 1,
+        data: d.ma_long,
+        formatValue: (v) => v.toFixed(2),
+      },
+      {
+        id: 'volume',
+        label: '成交量',
+        kind: 'histogram',
+        color: 'rgba(148, 163, 184, 0.28)',
+        priceScaleId: 'volume',
+        data: d.volume,
+        hideInLegend: true,
+      },
+      {
+        id: 'volume-ma20',
+        label: '20期均量',
+        kind: 'line',
+        color: CHART_COLORS.benchB,
+        lineWidth: 1,
+        priceScaleId: 'volume',
+        data: d.volume_ma20,
+        hideInLegend: true,
+      },
+    ]
+  }, [query.data])
+
+  const ratioSeries = useMemo<ChartSeriesConfig[]>(() => {
+    const d = query.data
+    if (!d) return []
+    return [
+      {
+        id: 'ratio',
+        label: `${symbol} ÷ SPY`,
+        kind: 'line',
+        color: CHART_COLORS.info,
+        data: d.ratio,
+        formatValue: (v) => v.toFixed(3),
+      },
+    ]
+  }, [query.data, symbol])
+
   return (
     <Inspector
       ariaLabel={`${symbol} 详情`}
@@ -205,20 +272,28 @@ export function SectorDrawer({
       {query.data && (
         <div className="flex flex-col gap-3">
           <div>
-            <div className="h-60 rounded border border-border bg-inset">
-              <SectorChart data={query.data} />
-            </div>
-            <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+            <LightweightChartWrapper
+              series={candleSeries}
+              height={232}
+              scaleMargins={{ top: 0.05, bottom: 0.3 }}
+              priceScaleMargins={{ volume: { top: 0.75, bottom: 0 } }}
+              visibleLogicalTail={period === 'week' ? 160 : 260}
+              testId="sector-chart"
+            />
+            <p className="mt-1 text-xs text-muted tabular-nums">
               <span className="text-amber-400">● {query.data.ma_labels[0]}</span>
               <span className="ml-2.5 text-sky-400">● {query.data.ma_labels[1]}</span>
               <span className="ml-2.5">灰柱为成交量，灰线为 20 期均量 · 截至 {query.data.as_of ?? '—'}</span>
             </p>
           </div>
           <div>
-            <h3 className="mb-1 text-[11px] font-medium text-muted-foreground">相对 SPY 的比值</h3>
-            <div className="h-20 rounded border border-border bg-inset">
-              <LineChart lines={[{ name: `${symbol} ÷ SPY`, scale: 'right', points: query.data.ratio }]} />
-            </div>
+            <LightweightChartWrapper
+              series={ratioSeries}
+              height={88}
+              paneTitle="相对 SPY 的比值"
+              interactive={false}
+              testId="line-chart"
+            />
           </div>
           <Holdings key={query.data.symbol} data={query.data} />
         </div>
