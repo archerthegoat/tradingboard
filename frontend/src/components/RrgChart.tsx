@@ -1,21 +1,13 @@
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import type { Trail } from '@/api/queries'
-import { CATEGORICAL_8, CHART_COLORS, DARK_RRG_QUADRANTS } from '@/components/charts/chartTheme'
-import { ResponsiveSvgChart } from '@/components/charts/ResponsiveSvgChart'
+import { CATEGORICAL_12, CHART_COLORS, DARK_RRG_QUADRANTS } from '@/components/charts/chartTheme'
+import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
 import { formatRrgLabel } from '@/pages/sectors/sectorDisplay'
 
 export type RrgScale = 'balanced' | 'linear'
 
-const PAD = 28
-const LABEL_MIN_GAP_Y = 11.5
-
-const RRG_COLORS = [
-  ...CATEGORICAL_8,
-  '#38BDF8',
-  '#4ADE80',
-  '#F472B6',
-] as const
-
+const PAD = 30
+const LABEL_MIN_GAP_Y = 13.5
 const TICK_STEPS = [0.2, 0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 100] as const
 
 function percentile(sorted: number[], p: number, fallback: number): number {
@@ -27,14 +19,13 @@ function percentile(sorted: number[], p: number, fallback: number): number {
 function estimateLabelWidth(text: string): number {
   let width = 0
   for (const ch of text) {
-    width += ch.charCodeAt(0) > 0x7f ? 10.2 : 6.4
+    width += ch.charCodeAt(0) > 0x7f ? 12.2 : 7.4
   }
   return width
 }
 
 function formatTickValue(v: number): string {
-  if (Number.isInteger(v)) return String(v)
-  return v.toFixed(1).replace(/\.0$/, '')
+  return Number.isInteger(v) ? String(v) : v.toFixed(1).replace(/\.0$/, '')
 }
 
 function pickSymmetricTicks(mapOffset: (delta: number) => number, half: number): number[] {
@@ -42,8 +33,8 @@ function pickSymmetricTicks(mapOffset: (delta: number) => number, half: number):
   let prevPx = 0
   for (const step of TICK_STEPS) {
     const px = Math.abs(mapOffset(step))
-    if (px < 30 || px > half - 16) continue
-    if (prevPx > 0 && px - prevPx < 36) continue
+    if (px < 36 || px > half - 22) continue
+    if (prevPx > 0 && px - prevPx < 44) continue
     chosen.push(step)
     prevPx = px
     if (chosen.length >= 2) break
@@ -71,18 +62,13 @@ function layoutHeadLabels(
   labelMaxY: number,
   centerY: number,
 ): Map<string, LabelLayout> {
-  // Deterministic top-to-bottom order so collision nudges never flicker between renders.
-  const sorted = [...items].sort((a, b) => {
-    if (a.cy !== b.cy) return a.cy - b.cy
-    if (a.cx !== b.cx) return a.cx - b.cx
-    return a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0
-  })
+  const sorted = [...items].sort((a, b) => a.cy - b.cy || a.cx - b.cx || a.symbol.localeCompare(b.symbol))
 
-  // Clamp each label to its own half-plane around the 100 momentum axis so nudging never pushes a label across quadrants.
+  // Keep each label strictly inside its own quadrant half-plane around RS-Momentum = 100.
   const boundsFor = (item: LabelLayout): [number, number] =>
     item.cy < centerY
-      ? [labelMinY, Math.max(labelMinY, centerY - 3)]
-      : [Math.min(labelMaxY, centerY + 11), labelMaxY]
+      ? [labelMinY, Math.max(labelMinY, centerY - 4)]
+      : [Math.min(labelMaxY, centerY + 13), labelMaxY]
 
   for (const item of sorted) {
     const [lo, hi] = boundsFor(item)
@@ -92,14 +78,11 @@ function layoutHeadLabels(
   for (let pass = 0; pass < 16; pass += 1) {
     let moved = false
     for (let i = 0; i < sorted.length; i += 1) {
-      const a = sorted[i]
-      if (!a) continue
+      const a = sorted[i]!
       const [aMin, aMax] = boundsFor(a)
       for (let j = i + 1; j < sorted.length; j += 1) {
-        const b = sorted[j]
-        if (!b) continue
-        const xOverlap = a.xMin < b.xMax + 3 && b.xMin < a.xMax + 3
-        if (!xOverlap) continue
+        const b = sorted[j]!
+        if (!(a.xMin < b.xMax + 3 && b.xMin < a.xMax + 3)) continue
         const gap = b.ty - a.ty
         if (gap >= LABEL_MIN_GAP_Y) continue
         const [bMin, bMax] = boundsFor(b)
@@ -110,11 +93,8 @@ function layoutHeadLabels(
         a.ty = nextA
         b.ty = nextB
         if (remaining > 0.01) {
-          if (b.ty < bMax) {
-            b.ty = Math.min(bMax, b.ty + remaining)
-          } else if (a.ty > aMin) {
-            a.ty = Math.max(aMin, a.ty - remaining)
-          }
+          if (b.ty < bMax) b.ty = Math.min(bMax, b.ty + remaining)
+          else if (a.ty > aMin) a.ty = Math.max(aMin, a.ty - remaining)
         }
         moved = true
       }
@@ -144,12 +124,13 @@ export const RrgChart = memo(function RrgChart({
   selected,
   onHover,
 }: Props) {
+  const [tooltip, setTooltip] = useState<SvgTooltipState | null>(null)
+
   const visible = trails.map((t) => ({
     ...t,
     points: t.points.slice(-count).filter((p) => Number.isFinite(p.ratio) && Number.isFinite(p.momentum)),
   }))
   const all = visible.flatMap((t) => t.points)
-
   const absDx = all.map((p) => Math.abs(p.ratio - 100)).sort((a, b) => a - b)
   const absDy = all.map((p) => Math.abs(p.momentum - 100)).sort((a, b) => a - b)
   const focus = hovered ?? selected ?? null
@@ -162,6 +143,7 @@ export const RrgChart = memo(function RrgChart({
       ariaLabel="RRG 轮动图"
       className="mx-auto max-w-[480px]"
       svgProps={{ 'data-scale': scale }}
+      tooltip={tooltip}
     >
       {({ width, height }) => {
         const size = Math.min(width, height)
@@ -174,7 +156,7 @@ export const RrgChart = memo(function RrgChart({
         const plotBottom = centerY + half
         const plotMinX = plotLeft + 2
         const plotMaxX = plotRight - 2
-        const labelMinY = plotTop + 16
+        const labelMinY = plotTop + 18
         const labelMaxY = plotBottom - 8
 
         let mapDx: (delta: number) => number
@@ -207,30 +189,27 @@ export const RrgChart = memo(function RrgChart({
           const cy = y(last.momentum)
           const text = formatRrgLabel(t.symbol)
           const estW = estimateLabelWidth(text)
-          const fitsRight = cx + 6 + estW <= plotMaxX
-          const fitsLeft = cx - 6 - estW >= plotMinX
-          const crossesCenterRight = cx < centerX && cx + 6 + estW > centerX - 2
+          const fitsRight = cx + 7 + estW <= plotMaxX
+          const fitsLeft = cx - 7 - estW >= plotMinX
+          const crossesCenterRight = cx < centerX && cx + 7 + estW > centerX - 2
           const anchor: 'start' | 'end' =
             crossesCenterRight && fitsLeft ? 'end' : fitsRight || !fitsLeft ? 'start' : 'end'
-          const rawTx = anchor === 'start' ? cx + 6 : cx - 6
+          const rawTx = anchor === 'start' ? cx + 7 : cx - 7
           const tx =
             anchor === 'start'
               ? Math.min(plotMaxX - estW, Math.max(plotMinX, rawTx))
               : Math.max(plotMinX + estW, Math.min(plotMaxX, rawTx))
-          const xMin = anchor === 'start' ? tx : tx - estW
-          const xMax = anchor === 'start' ? tx + estW : tx
-          const ty = Math.min(labelMaxY, Math.max(labelMinY, cy + 3))
           rawLabels.push({
             symbol: t.symbol,
             text,
             cx,
             cy,
             tx,
-            ty,
+            ty: Math.min(labelMaxY, Math.max(labelMinY, cy + 4)),
             anchor,
-            xMin,
-            xMax,
-            color: RRG_COLORS[i % RRG_COLORS.length] ?? CHART_COLORS.benchB,
+            xMin: anchor === 'start' ? tx : tx - estW,
+            xMax: anchor === 'start' ? tx + estW : tx,
+            color: CATEGORICAL_12[i % CATEGORICAL_12.length] ?? CHART_COLORS.benchB,
             isActive: focus === t.symbol,
           })
         })
@@ -243,7 +222,7 @@ export const RrgChart = memo(function RrgChart({
               y={plotTop}
               width={half * 2}
               height={half * 2}
-              fill={CHART_COLORS.inset}
+              fill={CHART_COLORS.canvas}
               stroke={CHART_COLORS.border}
               strokeWidth="1"
             />
@@ -251,10 +230,10 @@ export const RrgChart = memo(function RrgChart({
               <g key={q.label}>
                 <rect x={plotLeft + q.x * half} y={plotTop + q.y * half} width={half} height={half} fill={q.fill} />
                 <text
-                  x={q.x ? plotRight - 6 : plotLeft + 6}
-                  y={q.y ? plotBottom - 6 : plotTop + 14}
+                  x={q.x ? plotRight - 8 : plotLeft + 8}
+                  y={q.y ? plotBottom - 8 : plotTop + 16}
                   textAnchor={q.x ? 'end' : 'start'}
-                  fontSize="11"
+                  fontSize="12"
                   fontWeight="600"
                   fill={q.text}
                 >
@@ -271,12 +250,12 @@ export const RrgChart = memo(function RrgChart({
                 const leftX = x(100 - step)
                 return (
                   <g key={`xt-${step}`}>
-                    <line x1={rightX} x2={rightX} y1={centerY - 2.5} y2={centerY + 2.5} stroke={CHART_COLORS.axisText} strokeWidth="0.75" />
-                    <text x={rightX} y={centerY + 11} textAnchor="middle" fontSize="8.5" fill={CHART_COLORS.axisText}>
+                    <line x1={rightX} x2={rightX} y1={centerY - 3} y2={centerY + 3} stroke={CHART_COLORS.axisText} strokeWidth="1" />
+                    <text x={rightX} y={centerY + 15} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
                       {formatTickValue(100 + step)}
                     </text>
-                    <line x1={leftX} x2={leftX} y1={centerY - 2.5} y2={centerY + 2.5} stroke={CHART_COLORS.axisText} strokeWidth="0.75" />
-                    <text x={leftX} y={centerY + 11} textAnchor="middle" fontSize="8.5" fill={CHART_COLORS.axisText}>
+                    <line x1={leftX} x2={leftX} y1={centerY - 3} y2={centerY + 3} stroke={CHART_COLORS.axisText} strokeWidth="1" />
+                    <text x={leftX} y={centerY + 15} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
                       {formatTickValue(100 - step)}
                     </text>
                   </g>
@@ -287,12 +266,12 @@ export const RrgChart = memo(function RrgChart({
                 const botY = y(100 - step)
                 return (
                   <g key={`yt-${step}`}>
-                    <line x1={centerX - 2.5} x2={centerX + 2.5} y1={topY} y2={topY} stroke={CHART_COLORS.axisText} strokeWidth="0.75" />
-                    <text x={centerX - 5} y={topY + 3} textAnchor="end" fontSize="8.5" fill={CHART_COLORS.axisText}>
+                    <line x1={centerX - 3} x2={centerX + 3} y1={topY} y2={topY} stroke={CHART_COLORS.axisText} strokeWidth="1" />
+                    <text x={centerX - 6} y={topY + 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
                       {formatTickValue(100 + step)}
                     </text>
-                    <line x1={centerX - 2.5} x2={centerX + 2.5} y1={botY} y2={botY} stroke={CHART_COLORS.axisText} strokeWidth="0.75" />
-                    <text x={centerX - 5} y={botY + 3} textAnchor="end" fontSize="8.5" fill={CHART_COLORS.axisText}>
+                    <line x1={centerX - 3} x2={centerX + 3} y1={botY} y2={botY} stroke={CHART_COLORS.axisText} strokeWidth="1" />
+                    <text x={centerX - 6} y={botY + 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
                       {formatTickValue(100 - step)}
                     </text>
                   </g>
@@ -300,53 +279,77 @@ export const RrgChart = memo(function RrgChart({
               })}
             </g>
 
-            <text x={plotRight} y={height - 8} textAnchor="end" fontSize="10" fill={CHART_COLORS.axisText}>
+            <text x={plotRight} y={height - 8} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
               RS-Ratio →
             </text>
-            <text x={plotLeft} y={plotTop - 10} fontSize="10" fill={CHART_COLORS.axisText}>
+            <text x={plotLeft} y={plotTop - 10} fontSize="12" fill={CHART_COLORS.axisText}>
               ↑ RS-Momentum
             </text>
 
             {visible.map((t, i) => {
-              const color = RRG_COLORS[i % RRG_COLORS.length] ?? CHART_COLORS.benchB
+              const color = CATEGORICAL_12[i % CATEGORICAL_12.length] ?? CHART_COLORS.benchB
               const last = t.points.at(-1)
               const layout = labelMap.get(t.symbol)
               if (!last || !layout) return null
               const isActive = focus === t.symbol
               const dimmed = focus !== null && !isActive
-              const trailOpacity = dimmed ? 0.25 : 1
-              const showLeader = Math.abs(layout.ty - (layout.cy + 3)) > 5
+              const showLeader = Math.abs(layout.ty - (layout.cy + 4)) > 6
               const leaderEndX = layout.anchor === 'start' ? layout.tx - 2 : layout.tx + 2
+              const showTip = () =>
+                setTooltip({
+                  x: layout.cx,
+                  y: layout.cy,
+                  content: (
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5 font-medium">
+                        <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+                        <span className="font-mono">{t.symbol}</span>
+                        <span className="text-secondary">{t.label}</span>
+                      </div>
+                      <div className="font-mono text-secondary">
+                        Ratio {last.ratio.toFixed(2)} · Mom {last.momentum.toFixed(2)}
+                      </div>
+                      <div className="text-muted">
+                        {last.date} · {t.quadrant}
+                      </div>
+                    </div>
+                  ),
+                })
+
               return (
                 <g
                   key={t.symbol}
                   data-symbol={t.symbol}
-                  opacity={trailOpacity}
+                  opacity={dimmed ? 0.25 : 1}
                   className="cursor-pointer transition-opacity duration-100"
-                  onMouseEnter={() => onHover?.(t.symbol)}
-                  onMouseLeave={() => onHover?.(null)}
+                  onMouseEnter={() => {
+                    onHover?.(t.symbol)
+                    showTip()
+                  }}
+                  onMouseLeave={() => {
+                    onHover?.(null)
+                    setTooltip(null)
+                  }}
                   onClick={() => onSelect(t.symbol)}
                 >
                   <polyline
                     points={t.points.map((p) => `${x(p.ratio).toFixed(1)},${y(p.momentum).toFixed(1)}`).join(' ')}
                     fill="none"
                     stroke={color}
-                    strokeWidth={isActive ? '2.25' : '1.35'}
-                    strokeOpacity={isActive ? '1' : '0.8'}
+                    strokeWidth={isActive ? '2.25' : '1.4'}
+                    strokeOpacity={isActive ? '1' : '0.82'}
                   />
                   {t.points.slice(0, -1).map((p) => (
-                    <circle key={p.date} cx={x(p.ratio)} cy={y(p.momentum)} r="1.75" fill={color} fillOpacity="0.6">
-                      <title>{`${t.symbol} ${t.label} ${p.date}：${p.ratio.toFixed(2)} / ${p.momentum.toFixed(2)}`}</title>
-                    </circle>
+                    <circle key={p.date} cx={x(p.ratio)} cy={y(p.momentum)} r="2" fill={color} fillOpacity="0.65" />
                   ))}
                   {showLeader && (
                     <line
                       x1={layout.cx}
                       y1={layout.cy}
                       x2={leaderEndX}
-                      y2={layout.ty - 3}
+                      y2={layout.ty - 4}
                       stroke={color}
-                      strokeWidth="0.9"
+                      strokeWidth="1"
                       strokeOpacity="0.72"
                       strokeDasharray="2 1.5"
                     />
@@ -355,18 +358,16 @@ export const RrgChart = memo(function RrgChart({
                     data-role="head"
                     cx={layout.cx}
                     cy={layout.cy}
-                    r={isActive ? '5' : '4'}
+                    r={isActive ? '5.5' : '4.25'}
                     fill={color}
                     stroke={CHART_COLORS.surface}
-                    strokeWidth="1"
-                  >
-                    <title>{`${t.symbol} ${t.label} ${last.date}：${last.ratio.toFixed(2)} / ${last.momentum.toFixed(2)}（${t.quadrant}）`}</title>
-                  </circle>
+                    strokeWidth="1.25"
+                  />
                   <text
                     x={layout.tx}
                     y={layout.ty}
                     textAnchor={layout.anchor}
-                    fontSize="10"
+                    fontSize="12"
                     fontWeight={isActive ? '700' : '500'}
                     fill={color}
                   >

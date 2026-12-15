@@ -29,7 +29,7 @@ export type VerticalMarkerLine = {
   labelTextColor?: string
 }
 
-function findFirstDateOnOrAfter(dates: readonly string[], target: string): string | null {
+function snapDate(dates: readonly string[], target: string, mode: 'onOrAfter' | 'onOrBefore'): string | null {
   if (dates.length === 0) return null
   let lo = 0
   let hi = dates.length - 1
@@ -37,26 +37,12 @@ function findFirstDateOnOrAfter(dates: readonly string[], target: string): strin
   while (lo <= hi) {
     const mid = (lo + hi) >> 1
     const v = dates[mid]
-    if (v != null && v >= target) {
+    const match = mode === 'onOrAfter' ? v != null && v >= target : v != null && v <= target
+    if (match) {
       ans = mid
-      hi = mid - 1
-    } else {
-      lo = mid + 1
-    }
-  }
-  return ans >= 0 ? (dates[ans] ?? null) : null
-}
-
-function findLastDateOnOrBefore(dates: readonly string[], target: string): string | null {
-  if (dates.length === 0) return null
-  let lo = 0
-  let hi = dates.length - 1
-  let ans = -1
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1
-    const v = dates[mid]
-    if (v != null && v <= target) {
-      ans = mid
+      if (mode === 'onOrAfter') hi = mid - 1
+      else lo = mid + 1
+    } else if (mode === 'onOrAfter') {
       lo = mid + 1
     } else {
       hi = mid - 1
@@ -65,13 +51,7 @@ function findLastDateOnOrBefore(dates: readonly string[], target: string): strin
   return ans >= 0 ? (dates[ans] ?? null) : null
 }
 
-type ResolvedZoneRect = {
-  x1: number
-  x2: number
-  fill: string
-  label?: string
-  labelColor: string
-}
+type ResolvedZoneRect = { x1: number; x2: number; fill: string; label?: string; labelColor: string }
 
 class ShadedZonesRenderer implements IPrimitivePaneRenderer {
   private readonly rects: ResolvedZoneRect[]
@@ -92,35 +72,17 @@ class ShadedZonesRenderer implements IPrimitivePaneRenderer {
         context.fillStyle = rect.fill
         context.fillRect(left, 0, w, mediaSize.height)
 
-        if (rect.label && w >= 28) {
-          context.font = "500 9px ui-monospace, 'JetBrains Mono', monospace"
+        // Staggered at y=30 below top vertical marker pills (y=6, h=20) so crisis labels never collide with OOS pills.
+        if (rect.label && w >= 36) {
+          context.font = "500 12px 'Geist Variable', -apple-system, 'PingFang SC', sans-serif"
           context.fillStyle = rect.labelColor
           context.textBaseline = 'top'
           context.textAlign = 'left'
-          const maxTextW = Math.max(0, w - 8)
-          context.fillText(rect.label, left + 4, 6, maxTextW)
+          context.fillText(rect.label, left + 6, 30, Math.max(0, w - 10))
         }
       }
       context.restore()
     })
-  }
-}
-
-class ShadedZonesPaneView implements IPrimitivePaneView {
-  private readonly source: ShadedZonesPrimitive
-
-  constructor(source: ShadedZonesPrimitive) {
-    this.source = source
-  }
-
-  zOrder(): PrimitivePaneViewZOrder {
-    return 'bottom'
-  }
-
-  renderer(): IPrimitivePaneRenderer | null {
-    const rects = this.source.resolveRects()
-    if (rects.length === 0) return null
-    return new ShadedZonesRenderer(rects)
   }
 }
 
@@ -138,7 +100,15 @@ export class ShadedZonesPrimitive implements ISeriesPrimitive<Time> {
   constructor(zones: ShadedZone[], dates: readonly string[] = []) {
     this.zones = zones
     this.dates = dates
-    this.views = [new ShadedZonesPaneView(this)]
+    this.views = [
+      {
+        zOrder: (): PrimitivePaneViewZOrder => 'bottom',
+        renderer: () => {
+          const rects = this.resolveRects()
+          return rects.length > 0 ? new ShadedZonesRenderer(rects) : null
+        },
+      },
+    ]
   }
 
   attached(param: SeriesAttachedParameter<Time>): void {
@@ -151,9 +121,7 @@ export class ShadedZonesPrimitive implements ISeriesPrimitive<Time> {
     this.requestUpdateFn = null
   }
 
-  updateAllViews(): void {
-    // Coordinates are resolved dynamically against current timeScale in renderer().
-  }
+  updateAllViews(): void {}
 
   paneViews(): readonly IPrimitivePaneView[] {
     return this.views
@@ -179,8 +147,8 @@ export class ShadedZonesPrimitive implements ISeriesPrimitive<Time> {
       if (this.dates.length > 0 && typeof z.start === 'string' && typeof z.end === 'string') {
         if (lastDate && z.start > lastDate) continue
         if (firstDate && z.end < firstDate) continue
-        const snappedStart = findFirstDateOnOrAfter(this.dates, z.start)
-        const snappedEnd = findLastDateOnOrBefore(this.dates, z.end)
+        const snappedStart = snapDate(this.dates, z.start, 'onOrAfter')
+        const snappedEnd = snapDate(this.dates, z.end, 'onOrBefore')
         if (!snappedStart || !snappedEnd || snappedStart > snappedEnd) continue
         startTime = snappedStart as Time
         endTime = snappedEnd as Time
@@ -226,6 +194,8 @@ class VerticalMarkerRenderer implements IPrimitivePaneRenderer {
     if (this.lines.length === 0) return
     target.useMediaCoordinateSpace(({ context, mediaSize }) => {
       context.save()
+      let lastPillRight = -Infinity
+      let row = 0
       for (const line of this.lines) {
         if (line.x < -1 || line.x > mediaSize.width + 1) continue
         const px = Math.round(line.x) + 0.5
@@ -239,25 +209,31 @@ class VerticalMarkerRenderer implements IPrimitivePaneRenderer {
         context.setLineDash([])
 
         if (line.label) {
-          context.font = "600 9.5px ui-monospace, 'JetBrains Mono', monospace"
+          context.font = "600 12px 'SF Mono', ui-monospace, Menlo, monospace"
           const textW = context.measureText(line.label).width
-          const pillW = textW + 10
-          const pillH = 16
+          const pillW = textW + 12
+          const pillH = 20
           const pillX = Math.min(Math.max(4, px + 4), Math.max(4, mediaSize.width - pillW - 4))
-          const pillY = 6
+          if (pillX < lastPillRight + 4) {
+            row = (row + 1) % 2
+          } else {
+            row = 0
+          }
+          const pillY = 6 + row * (pillH + 4)
+          lastPillRight = pillX + pillW
 
           context.fillStyle = line.labelBg
           context.strokeStyle = line.color
           context.lineWidth = 1
           context.beginPath()
-          context.roundRect(pillX, pillY, pillW, pillH, 3)
+          context.roundRect(pillX, pillY, pillW, pillH, 4)
           context.fill()
           context.stroke()
 
           context.fillStyle = line.labelTextColor
           context.textBaseline = 'middle'
           context.textAlign = 'left'
-          context.fillText(line.label, pillX + 5, pillY + pillH / 2 + 0.5)
+          context.fillText(line.label, pillX + 6, pillY + pillH / 2 + 0.5)
         }
       }
       context.restore()
@@ -265,27 +241,9 @@ class VerticalMarkerRenderer implements IPrimitivePaneRenderer {
   }
 }
 
-class VerticalMarkerPaneView implements IPrimitivePaneView {
-  private readonly source: VerticalMarkerLinePrimitive
-
-  constructor(source: VerticalMarkerLinePrimitive) {
-    this.source = source
-  }
-
-  zOrder(): PrimitivePaneViewZOrder {
-    return 'top'
-  }
-
-  renderer(): IPrimitivePaneRenderer | null {
-    const lines = this.source.resolveLines()
-    if (lines.length === 0) return null
-    return new VerticalMarkerRenderer(lines)
-  }
-}
-
 /**
  * Reusable lightweight-charts v5 canvas primitive drawing crisp full-height vertical
- * dashed marker lines (e.g. OOS ≥ 2022-12-01 seal boundary) with top pill tag.
+ * dashed marker lines (e.g. OOS ≥ 2022-12-01 seal boundary) with readable 12px top pill tags.
  */
 export class VerticalMarkerLinePrimitive implements ISeriesPrimitive<Time> {
   private chart: IChartApi | null = null
@@ -297,7 +255,15 @@ export class VerticalMarkerLinePrimitive implements ISeriesPrimitive<Time> {
   constructor(markers: VerticalMarkerLine[], dates: readonly string[] = []) {
     this.markers = markers
     this.dates = dates
-    this.views = [new VerticalMarkerPaneView(this)]
+    this.views = [
+      {
+        zOrder: (): PrimitivePaneViewZOrder => 'top',
+        renderer: () => {
+          const lines = this.resolveLines()
+          return lines.length > 0 ? new VerticalMarkerRenderer(lines) : null
+        },
+      },
+    ]
   }
 
   attached(param: SeriesAttachedParameter<Time>): void {
@@ -310,9 +276,7 @@ export class VerticalMarkerLinePrimitive implements ISeriesPrimitive<Time> {
     this.requestUpdateFn = null
   }
 
-  updateAllViews(): void {
-    // Dynamic resolution via timeScale.
-  }
+  updateAllViews(): void {}
 
   paneViews(): readonly IPrimitivePaneView[] {
     return this.views
@@ -331,7 +295,7 @@ export class VerticalMarkerLinePrimitive implements ISeriesPrimitive<Time> {
     for (const m of this.markers) {
       let targetTime: Time = m.time
       if (this.dates.length > 0 && typeof m.time === 'string') {
-        const snapped = findFirstDateOnOrAfter(this.dates, m.time)
+        const snapped = snapDate(this.dates, m.time, 'onOrAfter')
         if (!snapped) continue
         targetTime = snapped as Time
       }

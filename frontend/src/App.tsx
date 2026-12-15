@@ -1,34 +1,34 @@
-import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { type QueryClient, useQueryClient } from '@tanstack/react-query'
+import { Search } from 'lucide-react'
+import { lazy, Suspense, useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import {
   breadthQuery,
   eventsQuery,
   eventsRadarQuery,
-  type MarketCard,
   marketQuery,
   sectorsQuery,
   useGenerationSync,
   valuationQuery,
 } from '@/api/queries'
-import { CommandPalette, ShortcutSheet } from '@/components/CommandPalette'
 import { FreshnessIndicator } from '@/components/FreshnessIndicator'
 import { PageSkeleton } from '@/components/Primitives'
-import { QuickFactProvider, useQuickFact } from '@/components/QuickFactContext'
-import { changeColor, delta, reading, riskColor } from '@/lib/format'
+import { QuickFactProvider } from '@/components/QuickFactContext'
 import { HotkeysProvider } from '@/lib/hotkeys'
 import { isTypingTarget, useHotkeys, useHotkeysContext } from '@/lib/hotkeysStore'
-import { cn } from '@/lib/utils'
 
 const loadMarketPage = () => import('@/pages/market/MarketPage')
 const loadValuationPage = () => import('@/pages/valuation/ValuationPage')
 const loadRadarPage = () => import('@/pages/radar/RadarPage')
 const loadQuantPage = () => import('@/pages/quant/QuantPage')
+const loadCommandPalette = () => import('@/components/CommandPalette')
 
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
 const ValuationPage = lazy(() => loadValuationPage().then((m) => ({ default: m.ValuationPage })))
 const RadarPage = lazy(() => loadRadarPage().then((m) => ({ default: m.RadarPage })))
 const QuantPage = lazy(() => loadQuantPage().then((m) => ({ default: m.QuantPage })))
+const CommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })))
+const ShortcutSheet = lazy(() => loadCommandPalette().then((m) => ({ default: m.ShortcutSheet })))
 
 type WorkbenchNavItem = {
   to: string
@@ -43,9 +43,7 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
     to: '/market',
     label: '市场',
     hotkey: '1',
-    preloadChunk: () => {
-      void loadMarketPage().catch(() => undefined)
-    },
+    preloadChunk: () => void loadMarketPage().catch(() => undefined),
     prefetch: (qc) => {
       void qc.prefetchQuery(marketQuery)
       void qc.prefetchQuery(breadthQuery)
@@ -79,15 +77,10 @@ function LegacyRedirect({ toBase, defaultTab }: { toBase: string; defaultTab?: s
   const location = useLocation()
   const existing = new URLSearchParams(location.search)
   const params = new URLSearchParams()
-  if (defaultTab && !existing.has('tab')) {
-    params.set('tab', defaultTab)
-  }
-  existing.forEach((v, k) => {
-    params.append(k, v)
-  })
+  if (defaultTab && !existing.has('tab')) params.set('tab', defaultTab)
+  existing.forEach((v, k) => params.append(k, v))
   const search = params.toString()
-  const next = `${toBase}${search ? `?${search}` : ''}${location.hash}`
-  return <Navigate to={next} replace />
+  return <Navigate to={`${toBase}${search ? `?${search}` : ''}${location.hash}`} replace />
 }
 
 function EventsLegacyRedirect() {
@@ -100,152 +93,37 @@ function EventsLegacyRedirect() {
   const version = existing.get('v')
 
   if (view === 'strategies') {
-    const params = new URLSearchParams()
-    params.set('tab', 'strategies')
-    const skey = existing.get('skey')
-    const sv = existing.get('sv')
-    const stab = existing.get('stab')
-    if (skey) params.set('skey', skey)
-    if (sv) params.set('sv', sv)
-    if (stab) params.set('stab', stab)
+    const params = new URLSearchParams({ tab: 'strategies' })
+    for (const k of ['skey', 'sv', 'stab'] as const) {
+      const v = existing.get(k)
+      if (v) params.set(k, v)
+    }
     return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
   }
 
   if (view === 'inbox' || (view === 'review' && sub === 'inbox') || legacyTab === 'trials') {
-    const params = new URLSearchParams()
-    params.set('tab', 'ledger')
+    const params = new URLSearchParams({ tab: 'ledger' })
     if (key) params.set('key', key)
     if (version) params.set('v', version)
     return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
   }
 
   if (view === 'review') {
-    const params = new URLSearchParams()
-    params.set('tab', 'events')
-    params.set('sub', 'review')
+    const params = new URLSearchParams({ tab: 'events', sub: 'review' })
     if (key) params.set('key', key)
     if (version) params.set('v', version)
     return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
   }
 
   if (view === 'lab' || (view !== 'radar' && (key || legacyTab))) {
-    const params = new URLSearchParams()
-    params.set('tab', 'events')
+    const params = new URLSearchParams({ tab: 'events' })
     if (key) params.set('key', key)
     if (version) params.set('v', version)
-    if (legacyTab === 'definition' || legacyTab === 'versions') {
-      params.set('etab', legacyTab)
-    }
+    if (legacyTab === 'definition' || legacyTab === 'versions') params.set('etab', legacyTab)
     return <Navigate to={`/quant?${params.toString()}${location.hash}`} replace />
   }
 
   return <Navigate to={`/radar${location.hash}`} replace />
-}
-
-type PulseItem = {
-  id: string
-  label: string
-  valueText: string
-  deltaText: string | null
-  deltaTone: string
-  title: string
-  onClick: () => void
-}
-
-function formatPulseValue(value: number, unit: MarketCard['unit']): string {
-  if (unit === '%' || unit === 'pp') {
-    const text = value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    return unit === '%' ? `${text}%` : `${text} pp`
-  }
-  return reading(value, unit)
-}
-
-function MarketPulseStrip() {
-  const navigate = useNavigate()
-  const { openQuickFact } = useQuickFact()
-  // Reads from cached marketQuery (no extra API call when prefetched/loaded).
-  const market = useQuery({ ...marketQuery, retry: false })
-
-  const items = useMemo<PulseItem[]>(() => {
-    const data = market.data
-    if (!data || !Array.isArray(data.groups)) return []
-    const byKey = new Map<string, MarketCard>()
-    for (const group of data.groups) {
-      for (const card of group.cards ?? []) {
-        byKey.set(card.key, card)
-      }
-    }
-
-    const out: PulseItem[] = []
-    const pushCard = (
-      key: string,
-      label: string,
-      action: () => void,
-      useRiskTone: boolean,
-    ) => {
-      const card = byKey.get(key)
-      if (!card || card.value == null) return
-      const dText = card.change_1d != null ? delta(card.change_1d, card.change_mode, card.unit) : null
-      const dTone = useRiskTone ? riskColor(card.change_1d, card.risk_off) : changeColor(card.change_1d)
-      out.push({
-        id: key,
-        label,
-        valueText: formatPulseValue(card.value, card.unit),
-        deltaText: dText,
-        deltaTone: dTone,
-        title: `${card.label} (${card.as_of ?? data.as_of ?? '—'})`,
-        onClick: action,
-      })
-    }
-
-    pushCard('SPX', 'SPX', () => navigate('/market?tab=macro'), false)
-
-    const ndxCard = byKey.get('NDX') ?? byKey.get('QQQ')
-    if (ndxCard && ndxCard.value != null) {
-      pushCard(ndxCard.key, ndxCard.key === 'QQQ' ? 'QQQ' : 'NDX', () => openQuickFact('QQQ'), false)
-    } else {
-      const qqqBench = (data.trend_benchmarks ?? []).find((b) => b.symbol === 'QQQ')
-      if (qqqBench && qqqBench.close != null) {
-        out.push({
-          id: 'QQQ',
-          label: 'QQQ',
-          valueText: reading(qqqBench.close, ''),
-          deltaText: qqqBench.vs_ma200 != null ? `${qqqBench.vs_ma200 > 0 ? '+' : ''}${qqqBench.vs_ma200.toFixed(1)}%` : null,
-          deltaTone: changeColor(qqqBench.vs_ma200),
-          title: `QQQ 相对 200DMA (${qqqBench.as_of ?? data.as_of ?? '—'}) · 点击打开标的速览`,
-          onClick: () => openQuickFact('QQQ'),
-        })
-      }
-    }
-
-    pushCard('VIX', 'VIX', () => navigate('/market?tab=macro'), true)
-    pushCard('US10Y', 'US10Y', () => navigate('/market?tab=macro'), true)
-    pushCard('HY_OAS', 'HY_OAS', () => navigate('/market?tab=macro'), true)
-    return out
-  }, [market.data, navigate, openQuickFact])
-
-  if (items.length === 0) return null
-
-  return (
-    <div
-      aria-label="市场实时脉搏"
-      className="hidden min-w-0 flex-1 items-center justify-center gap-1 overflow-hidden 2xl:flex 2xl:gap-1.5"
-    >
-      {items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          onClick={item.onClick}
-          title={item.title}
-          className="inline-flex shrink-0 items-baseline gap-1 rounded border border-transparent bg-inset/70 px-1 py-0.5 font-mono text-[11px] tabular-nums transition-colors hover:border-border-strong hover:bg-hover 2xl:px-1.5"
-        >
-          <span className="text-[10px] text-muted-foreground">{item.label}</span>
-          <span className="font-medium text-foreground">{item.valueText}</span>
-          {item.deltaText && <span className={cn('text-[10px]', item.deltaTone)}>{item.deltaText}</span>}
-        </button>
-      ))}
-    </div>
-  )
 }
 
 function AppShell() {
@@ -290,22 +168,19 @@ function AppShell() {
   })
 
   return (
-    <div className="flex h-screen flex-col bg-canvas text-foreground">
-      <header className="@container flex h-11 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-border bg-surface px-3 2xl:gap-3 2xl:px-4">
-        <div className="flex shrink-0 items-center gap-2 2xl:gap-3">
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span className="text-sm font-semibold tracking-tight text-foreground">tradingboard</span>
+    <div className="flex h-screen flex-col bg-canvas text-primary">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface px-4">
+        <div className="flex shrink-0 items-center gap-4">
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="text-base font-semibold tracking-tight text-primary">tradingboard</span>
             <span
               title="AI-Native 只读可视化看板（变更操作由 tb CLI / Agent 执行）"
-              className="rounded border border-border-strong bg-inset px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wide text-muted-foreground"
+              className="rounded border border-border-strong bg-canvas px-1.5 py-0.5 font-mono text-xs font-medium tracking-wide text-muted"
             >
               READ-ONLY
             </span>
           </div>
-          <nav
-            aria-label="主导航"
-            className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-border bg-inset p-0.5"
-          >
+          <nav aria-label="主导航" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-canvas p-0.5">
             {WORKBENCHES.map((item) => (
               <NavLink
                 key={item.to}
@@ -319,8 +194,8 @@ function AppShell() {
                 }}
                 className={({ isActive }) =>
                   isActive
-                    ? 'inline-flex h-7 shrink-0 items-center rounded bg-hover px-2.5 text-[13px] font-medium text-foreground ring-1 ring-border-strong transition-colors 2xl:px-3.5'
-                    : 'inline-flex h-7 shrink-0 items-center rounded px-2.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground 2xl:px-3.5'
+                    ? 'inline-flex h-7 shrink-0 items-center rounded bg-hover px-3.5 text-sm font-medium text-primary ring-1 ring-border-strong transition-colors'
+                    : 'inline-flex h-7 shrink-0 items-center rounded px-3.5 text-sm text-secondary transition-colors hover:text-primary'
                 }
               >
                 {item.label}
@@ -329,25 +204,25 @@ function AppShell() {
           </nav>
         </div>
 
-        <MarketPulseStrip />
-
-        <div className="flex min-w-0 shrink items-center justify-end gap-1.5">
+        <div className="flex min-w-0 shrink items-center justify-end gap-2">
           <FreshnessIndicator />
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
             aria-label="打开命令面板"
             title="打开命令面板 (⌘K)"
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-border-strong bg-inset px-2 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+            className="inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-border-strong bg-canvas px-3 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
           >
-            ⌘K
+            <Search className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+            <span className="hidden sm:inline">搜索标的 / 跳转</span>
+            <kbd className="font-mono text-xs text-muted">⌘K</kbd>
           </button>
           <button
             type="button"
             onClick={() => setShortcutsOpen((v) => !v)}
             aria-label="快捷键速查表"
             title="快捷键速查表 (?)"
-            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border-strong bg-inset font-mono text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border-strong bg-canvas font-mono text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
           >
             ?
           </button>
@@ -396,8 +271,16 @@ function AppShell() {
         <Route path="/events" element={<EventsLegacyRedirect />} />
         <Route path="*" element={<Navigate to="/market" replace />} />
       </Routes>
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
-      <ShortcutSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+        </Suspense>
+      )}
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <ShortcutSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+        </Suspense>
+      )}
     </div>
   )
 }

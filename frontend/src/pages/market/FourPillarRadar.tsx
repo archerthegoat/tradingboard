@@ -1,20 +1,18 @@
 import { Clock } from 'lucide-react'
 import { Link } from 'react-router'
 import {
+  type BreadthScreen,
   type FourPillarItemModel,
   type FourPillarKey,
   type FourPillarsRadarModel,
+  type MarketCard,
+  type MarketScreen,
   PILLAR_STATE_STYLE,
   type PillarMetricModel,
   type PillarState,
+  type PlumbingSummary,
   type SlowCycleFootnoteModel,
-} from '@/api/macroQueries'
-import type {
-  BreadthScreen,
-  MarketCard,
-  MarketScreen,
-  PlumbingSummary,
-  TrendBenchmark,
+  type TrendBenchmark,
 } from '@/api/queries'
 import { MethodNote } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'

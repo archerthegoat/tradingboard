@@ -2,12 +2,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, AlertTriangle, ArrowRight, Flame, Radio, Sparkles } from 'lucide-react'
 import { useCallback, useMemo } from 'react'
 import { Link, useNavigate } from 'react-router'
-import type { FourPillarItemModel, FourPillarsRadarModel, PillarRiskState } from '@/api/quickFactQueries'
 import {
   type DossierSummaryItem,
   type EventRecordModel,
   type EventTrialModel,
+  type FourPillarItemModel,
+  type FourPillarsRadarModel,
   type MarketScreen,
+  type PillarRiskState,
   type StrategyRecordModel,
   dossiersQuery,
   eventsQuery,

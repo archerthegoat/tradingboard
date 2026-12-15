@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 import type { Trail } from '@/api/queries'
 import { RrgChart } from './RrgChart'
@@ -194,4 +194,39 @@ test('B7: RrgChart clamps colliding labels near momentum=100 axis to their own q
     expect(coords.cy).toBeGreaterThan(220)
     expect(coords.ty).toBeGreaterThan(220)
   }
+})
+
+test('Wave 2A: RrgChart enforces >=12px SVG typography, 12 distinct non-duplicate trail colors, and interactive HTML tooltip', () => {
+  const twelveTrails: Trail[] = Array.from({ length: 12 }, (_, idx) => ({
+    symbol: `S${idx + 1}`,
+    label: `板块${idx + 1}`,
+    group: 'xl',
+    quadrant: '领先',
+    period: 'day',
+    points: [
+      { date: '2026-12-07', ratio: 100.5 + idx * 0.4, momentum: 100.2 + idx * 0.2 },
+      { date: '2026-12-08', ratio: 101.0 + idx * 0.4, momentum: 100.5 + idx * 0.2 },
+    ],
+  }))
+
+  render(<RrgChart trails={twelveTrails} count={2} scale="balanced" onSelect={vi.fn()} />)
+  const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
+
+  const texts = Array.from(svg.querySelectorAll('text'))
+  expect(texts.length).toBeGreaterThan(0)
+  for (const el of texts) {
+    const size = Number(el.getAttribute('font-size'))
+    expect(size).toBeGreaterThanOrEqual(12)
+  }
+
+  const headColors = Array.from(svg.querySelectorAll('circle[data-role="head"]')).map((c) => c.getAttribute('fill'))
+  expect(new Set(headColors).size).toBe(12)
+
+  const g1 = svg.querySelector('g[data-symbol="S1"]')!
+  fireEvent.mouseEnter(g1)
+  const tip = screen.getByRole('tooltip')
+  expect(tip).toHaveTextContent('S1')
+  expect(tip).toHaveTextContent('板块1')
+  fireEvent.mouseLeave(g1)
+  expect(screen.queryByRole('tooltip')).toBeNull()
 })

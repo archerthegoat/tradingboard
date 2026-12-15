@@ -3,11 +3,12 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import {
   type CoOccurrenceTriggerModel,
+  type EventPrompt,
   eventCoOccurrenceQuery,
   PILLAR_STATE_STYLE,
   type PillarState,
-} from '@/api/macroQueries'
-import type { EventPrompt, PublishedRadarEventItem } from '@/api/queries'
+  type PublishedRadarEventItem,
+} from '@/api/queries'
 import { MethodNote, Segmented } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 

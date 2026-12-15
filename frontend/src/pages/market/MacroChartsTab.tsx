@@ -7,9 +7,9 @@ import {
   type MacroChartsRange,
   macroChartsQuery,
   type SpxRegimeChartModel,
+  volatilityQuery,
   type YieldCurveChartModel,
-} from '@/api/macroQueries'
-import { volatilityQuery } from '@/api/queries'
+} from '@/api/queries'
 import {
   type ChartPoint,
   type ChartPriceLine,

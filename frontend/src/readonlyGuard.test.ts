@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 
 const ALL_SOURCE_FILES = import.meta.glob<string>('./**/*.{ts,tsx}', {

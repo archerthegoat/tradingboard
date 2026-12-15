@@ -4,14 +4,14 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type {
+  BreadthScreen,
   EventCoOccurrenceResponse,
   MacroChartsResponse,
+  MarketCard,
   MarketScreenWithPillars,
-} from '@/api/macroQueries'
-import type { BreadthScreen, MarketCard, StatusResponse } from '@/api/queries'
+  StatusResponse,
+} from '@/api/queries'
 import App from '@/App'
-
-vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
 
 const FORBIDDEN_WORDING_RE = /买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i
 

@@ -35,10 +35,10 @@ const SCALE_OPTIONS: readonly SegmentedOption<'normal' | 'log'>[] = [
 
 /**
  * Orchestrates 1–4 synchronized `LightweightChartWrapper` panes with:
- * - Crosshair position + shared HUD readout synchronization across all panes
+ * - External non-occluding header legend + live crosshair readout synchronization
  * - Bidirectional calendar TimeRange zoom/pan synchronization with re-entrancy guard
- * - Aligned right price scale width (`68px`) so vertical gridlines line up pixel-for-pixel
- * - Optional shared institutional toolbar (range, Linear/Log, crisis shading toggle, reset zoom)
+ * - Aligned 72px right price scale width so vertical coordinates align across panes
+ * - Optional shared toolbar (range, Linear/Log, crisis shading toggle, reset zoom)
  */
 export function SyncedPaneGroup({
   panes,
@@ -174,7 +174,7 @@ export function SyncedPaneGroup({
   )
 
   return (
-    <div className={cn('flex flex-col gap-2', className)}>
+    <div className={cn('flex flex-col gap-2.5', className)}>
       {hasToolbar && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
@@ -203,26 +203,26 @@ export function SyncedPaneGroup({
                 aria-pressed={showZones}
                 onClick={() => onShowZonesChange(!showZones)}
                 className={cn(
-                  'rounded-md border px-2 py-0.5 text-[11px] transition-colors',
+                  'rounded-md border px-2.5 py-1 text-xs transition-colors',
                   showZones
                     ? 'border-rose-500/40 bg-rose-500/14 font-medium text-rose-300'
-                    : 'border-border bg-inset text-muted-foreground hover:text-foreground',
+                    : 'border-border bg-surface text-secondary hover:text-primary',
                 )}
               >
                 危机阴影 {showZones ? '开' : '关'}
               </button>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             {extraToolbarRight}
             {interactive && (
               <button
                 type="button"
                 onClick={resetZoom}
                 title="重置缩放至全区间（或双击画布）"
-                className="inline-flex h-6 items-center gap-1 rounded border border-border-strong bg-inset px-2 text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-border-strong bg-surface px-2.5 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
               >
-                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>重置缩放</span>
               </button>
             )}
@@ -230,17 +230,11 @@ export function SyncedPaneGroup({
         </div>
       )}
 
-      <div className={cn(layout === 'grid' ? 'grid gap-2.5 lg:grid-cols-2' : 'flex flex-col gap-1.5')}>
+      <div className={cn(layout === 'grid' ? 'grid gap-3 lg:grid-cols-2' : 'flex flex-col gap-2')}>
         {rangedPanes.map((pane, idx) => {
           const isBottom = layout === 'grid' || idx === rangedPanes.length - 1
           return (
             <figure key={pane.id} className="flex flex-col gap-1">
-              {pane.headerRight && (
-                <div className="flex items-center justify-between gap-2 px-0.5 text-[11px]">
-                  <span className="font-medium text-foreground">{pane.title}</span>
-                  {pane.headerRight}
-                </div>
-              )}
               <LightweightChartWrapper
                 series={pane.series}
                 height={pane.height}
@@ -251,14 +245,15 @@ export function SyncedPaneGroup({
                 markers={pane.markers}
                 interactive={interactive}
                 showTimeAxis={isBottom}
-                paneTitle={pane.headerRight ? undefined : pane.title}
+                paneTitle={pane.title}
+                headerRight={pane.headerRight}
                 externalCrosshairTime={hoveredTime}
                 onCrosshairTimeChange={(t) => handleCrosshairFromPane(pane.id, t)}
                 onChartReady={(h) => handleChartReady(pane.id, h)}
                 emptyMessage={pane.emptyMessage}
                 testId={pane.testId ?? `synced-pane-${pane.id}`}
               />
-              {pane.subtitle && <p className="px-0.5 text-[10px] text-muted-foreground">{pane.subtitle}</p>}
+              {pane.subtitle && <p className="px-1 text-xs text-muted">{pane.subtitle}</p>}
             </figure>
           )
         })}

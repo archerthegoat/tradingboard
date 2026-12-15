@@ -5,18 +5,18 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { StatusResponse, VolatilityScreen } from '@/api/queries'
 import App from '@/App'
-import type { SyncedPaneSpec } from '@/components/SyncedLineCharts'
+import type { SyncedGroupPane } from '@/components/charts/SyncedPaneGroup'
 
-vi.mock('@/components/SyncedLineCharts', () => ({
-  SyncedLineCharts: ({ panes, range }: { panes: SyncedPaneSpec[]; range: string }) => (
-    <div data-testid="synced-charts" data-range={range}>
+vi.mock('@/components/charts/SyncedPaneGroup', () => ({
+  SyncedPaneGroup: ({ panes, range }: { panes: SyncedGroupPane[]; range?: string }) => (
+    <div data-testid="synced-charts" data-range={range ?? ''}>
       {panes.map((p) => {
-        const hasPoints = p.series.some((s) => s.points.length > 0)
+        const hasPoints = p.series.some((s) => s.data.length > 0)
         return (
           <div key={p.id} data-testid={hasPoints ? 'line-chart' : 'empty-chart'}>
             <span>{p.title}</span>
             {hasPoints ? (
-              p.series.map((s) => <span key={s.name}>● {s.name}</span>)
+              p.series.map((s) => <span key={s.id}>● {s.label}</span>)
             ) : (
               <span>{p.emptyMessage ?? '暂无历史序列'}</span>
             )}

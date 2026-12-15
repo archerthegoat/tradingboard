@@ -7,7 +7,7 @@ import {
   type CrossAssetVolRegime,
   macroChartsQuery,
   macroVolDrilldownQuery,
-} from '@/api/macroQueries'
+} from '@/api/queries'
 import {
   type ChartPoint,
   type ChartPriceLine,

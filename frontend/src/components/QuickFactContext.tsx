@@ -1,5 +1,8 @@
-import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from 'react'
-import { QuickFactDrawer } from './QuickFactDrawer'
+import { createContext, lazy, type ReactNode, Suspense, useCallback, useContext, useMemo, useState } from 'react'
+
+const QuickFactDrawer = lazy(() =>
+  import('./QuickFactDrawer').then((m) => ({ default: m.QuickFactDrawer })),
+)
 
 export type QuickFactContextValue = {
   symbol: string | null
@@ -10,9 +13,7 @@ export type QuickFactContextValue = {
 const QuickFactContext = createContext<QuickFactContextValue | null>(null)
 
 /**
- * App-level QuickFact context mounting the full Obsidian Dark QuickFactDrawer
- * so clicking any ticker across /market, /radar, /quant, /valuation, or ⌘K
- * slides open an overlay drawer without losing page context.
+ * App-level QuickFact context lazily mounting QuickFactDrawer only when opened.
  */
 export function QuickFactProvider({
   children,
@@ -41,18 +42,20 @@ export function QuickFactProvider({
   return (
     <QuickFactContext.Provider value={value}>
       {children}
-      {renderDrawer ? (
-        renderDrawer(symbol, closeQuickFact)
-      ) : (
-        <QuickFactDrawer symbol={symbol} onSelectSymbol={openQuickFact} onClose={closeQuickFact} />
-      )}
+      {renderDrawer
+        ? renderDrawer(symbol, closeQuickFact)
+        : symbol != null && (
+            <Suspense fallback={null}>
+              <QuickFactDrawer symbol={symbol} onSelectSymbol={openQuickFact} onClose={closeQuickFact} />
+            </Suspense>
+          )}
     </QuickFactContext.Provider>
   )
 }
 
 /**
  * Hook for opening the global QuickFactDrawer from any ticker badge across workbenches.
- * Safe when called outside QuickFactProvider (returns no-op handlers in isolated unit tests).
+ * Safe outside QuickFactProvider (no-op handlers in isolated unit tests).
  */
 export function useQuickFact(): QuickFactContextValue {
   const ctx = useContext(QuickFactContext)

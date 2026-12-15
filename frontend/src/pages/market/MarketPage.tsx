@@ -3,17 +3,15 @@ import { ArrowUpRight, ChevronDown, ChevronRight } from 'lucide-react'
 import { Fragment, lazy, Suspense, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
-  macroChartsQuery,
-  type MarketScreenWithPillars,
-  PILLAR_STATE_STYLE,
-} from '@/api/macroQueries'
-import {
   type BreadthScreen,
   breadthQuery,
   type EventPrompt,
   eventsRadarQuery,
+  macroChartsQuery,
   type MarketCard,
   marketQuery,
+  type MarketScreenWithPillars,
+  PILLAR_STATE_STYLE,
   type PlumbingSummary,
   type RiskState,
   type SectorsScreen,
