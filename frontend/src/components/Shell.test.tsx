@@ -771,3 +771,88 @@ test('warmCache hydrates stored screen snapshot, verifies generation mismatch, a
   expect(hydrateWarmCache(qc, window.localStorage)).toBeNull()
   expect(window.localStorage.getItem(WARM_CACHE_KEY)).toBeNull()
 })
+
+test('Wave C3: ⌘K indexes 36 cross-asset ETFs & full stock universe and opens QuickFactDrawer via 快速体检 or Shift+Enter without leaving page', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
+      if (url.pathname === '/api/screens/sector') return json(detailPayload)
+      if (url.pathname === '/api/screens/momentum') return json(momentumPayload)
+      if (url.pathname === '/api/screens/valuation') return json(valuationPayload)
+      if (url.pathname === '/api/screens/quick-fact/TLT') {
+        return json({
+          symbol: 'TLT',
+          name: '20+ Year Treasury ETF',
+          kind: 'etf',
+          as_of: '2026-11-06',
+          price: 91.2,
+          ret_1d_pct: 0.32,
+          ret_1m_pct: -1.4,
+          ret_3m_pct: -3.2,
+          sector_etf: null,
+          technicals: { ema20: 91.8, ma50: 93.0, ma200: 94.5, atr14_pct: 1.1, dd_52w_pct: -8.2, vs_ema20_pct: -0.65 },
+          checkup_chips: [],
+          auto_peers: [],
+        })
+      }
+      if (url.pathname === '/api/screens/quick-fact/NVDA') {
+        return json({
+          symbol: 'NVDA',
+          name: 'NVIDIA Corp.',
+          kind: 'stock',
+          as_of: '2026-11-06',
+          price: 140.0,
+          ret_1d_pct: 1.5,
+          ret_1m_pct: 12.0,
+          ret_3m_pct: 25.0,
+          sector_etf: 'XLK',
+          technicals: { ema20: 135.0, ma50: 128.0, ma200: 112.0, atr14_pct: 3.8, dd_52w_pct: -3.4, vs_ema20_pct: 3.7 },
+          checkup_chips: [],
+          auto_peers: [],
+        })
+      }
+      if (url.pathname === '/api/status') {
+        return json({
+          generation: 7,
+          as_of: '2026-11-06',
+          generated_at: '2026-11-07T07:06:12+08:00',
+          cache_entries: 6,
+          cache_bytes: 120_000,
+          freshness: { expected_session: '2026-11-06', groups: [], stale: [] },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderShell('/sectors?group=themes&symbol=SMH')
+  expect(await screen.findByRole('complementary', { name: 'SMH 详情' })).toBeInTheDocument()
+
+  // Search cross-asset ETF 'tlt' and click dedicated 快速体检 button -> opens QuickFactDrawer without changing route!
+  await userEvent.keyboard('{Control>}k{/Control}')
+  const input = await screen.findByLabelText('命令搜索')
+  await userEvent.type(input, 'tlt')
+  const quickBtn = await screen.findByRole('button', { name: '快速体检 TLT' })
+  await userEvent.click(quickBtn)
+
+  const tltDrawer = await screen.findByRole('complementary', { name: '标的速览 TLT' })
+  await waitFor(() => expect(tltDrawer).toHaveTextContent('20+ Year Treasury ETF'))
+  expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
+
+  // Esc closes QuickFactDrawer
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('complementary', { name: '标的速览 TLT' })).toBeNull()
+
+  // Re-open ⌘K, search 'nvda', press Shift+Enter -> opens QuickFactDrawer for NVDA in-place!
+  await userEvent.keyboard('{Control>}k{/Control}')
+  const input2 = await screen.findByLabelText('命令搜索')
+  await userEvent.type(input2, 'nvda')
+  expect(await screen.findByText('动量 #1')).toBeInTheDocument()
+  await userEvent.keyboard('{Shift>}{Enter}{/Shift}')
+  const nvdaDrawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
+  await waitFor(() => expect(nvdaDrawer).toHaveTextContent('NVIDIA Corp.'))
+  expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
+})

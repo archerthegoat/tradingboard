@@ -1,5 +1,14 @@
-import { createChart, type IChartApi, type ISeriesApi, LineSeries, type MouseEventParams, type Time } from 'lightweight-charts'
+import {
+  createChart,
+  type IChartApi,
+  type ISeriesApi,
+  LineSeries,
+  type LogicalRange,
+  type MouseEventParams,
+  type Time,
+} from 'lightweight-charts'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { CATEGORICAL_8, getDarkChartOptions } from '@/components/charts/chartTheme'
 import { type ChartRange, filterPointsByRange } from '@/lib/chartRange'
 import { cn } from '@/lib/utils'
 
@@ -19,8 +28,7 @@ export type SyncedPaneSpec = {
   series: SyncedSeriesSpec[]
 }
 
-const DEFAULT_COLORS = ['#2563eb', '#d97706', '#16a34a', '#9333ea']
-const COLOR_TEXT = ['text-blue-600', 'text-amber-600', 'text-emerald-700', 'text-purple-600']
+const COLOR_TEXT = ['text-sky-400', 'text-emerald-400', 'text-amber-400', 'text-rose-400']
 
 type PaneHandle = {
   chart: IChartApi
@@ -28,10 +36,10 @@ type PaneHandle = {
 }
 
 /**
- * Multi-pane synchronized line charts (shared primitive #12):
+ * Obsidian Dark multi-pane synchronized line charts:
  * - Creates chart instances ONCE per pane and updates data via `setData()` without rebuilding canvases.
- * - Syncs crosshairs across panes via `subscribeCrosshairMove` + `setCrosshairPosition`.
- * - Displays cursor-synced value readouts in each pane header (falling back to latest point).
+ * - Syncs crosshairs AND logical zoom/pan ranges across panes.
+ * - Displays cursor-synced value readouts in each dark pane header (falling back to latest point).
  */
 export function SyncedLineCharts({
   panes,
@@ -46,6 +54,7 @@ export function SyncedLineCharts({
   const containerRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const handlesRef = useRef<Map<string, PaneHandle>>(new Map())
   const syncingRef = useRef(false)
+  const syncingRangeRef = useRef(false)
 
   const rangedPanes = useMemo(
     () =>
@@ -70,20 +79,24 @@ export function SyncedLineCharts({
       const el = containerRefs.current.get(pane.id)
       if (!el) continue
 
-      const chart = createChart(el, {
-        autoSize: true,
-        layout: { background: { color: 'transparent' }, textColor: '#737373', fontSize: 11 },
-        grid: { vertLines: { visible: false }, horzLines: { color: '#f3f3f3' } },
-        rightPriceScale: { borderVisible: false },
-        timeScale: { borderVisible: false },
-        crosshair: { horzLine: { visible: true, labelVisible: true }, vertLine: { visible: true, labelVisible: true } },
-        handleScroll: false,
-        handleScale: false,
-      })
+      let chart: IChartApi
+      try {
+        chart = createChart(
+          el,
+          getDarkChartOptions({
+            rightPriceScale: { borderVisible: true, minimumWidth: 64 },
+            timeScale: { borderVisible: true },
+            handleScroll: true,
+            handleScale: true,
+          }),
+        )
+      } catch {
+        continue
+      }
 
       const seriesList = pane.series.map((s, idx) => {
         const api = chart.addSeries(LineSeries, {
-          color: s.color ?? DEFAULT_COLORS[idx % DEFAULT_COLORS.length],
+          color: s.color ?? CATEGORICAL_8[idx % CATEGORICAL_8.length],
           lineWidth: 2,
           priceLineVisible: false,
           lastValueVisible: false,
@@ -116,9 +129,25 @@ export function SyncedLineCharts({
         }
       }
 
+      const ts = chart.timeScale?.()
+      const onLogicalRange = (nextRange: LogicalRange | null) => {
+        if (!nextRange || syncingRangeRef.current) return
+        syncingRangeRef.current = true
+        try {
+          for (const [otherId, other] of handles.entries()) {
+            if (otherId === pane.id) continue
+            other.chart.timeScale?.().setVisibleLogicalRange?.(nextRange)
+          }
+        } finally {
+          syncingRangeRef.current = false
+        }
+      }
+
       chart.subscribeCrosshairMove(onCrosshair)
+      ts?.subscribeVisibleLogicalRangeChange?.(onLogicalRange)
       handles.set(pane.id, { chart, seriesList })
       cleanups.push(() => {
+        ts?.unsubscribeVisibleLogicalRangeChange?.(onLogicalRange)
         chart.unsubscribeCrosshairMove(onCrosshair)
         chart.remove()
         handles.delete(pane.id)
@@ -152,14 +181,16 @@ export function SyncedLineCharts({
       {rangedPanes.map((pane) => {
         const hasData = pane.series.length > 0
         return (
-          <figure key={pane.id} className="rounded-lg border bg-background p-2.5">
-            <figcaption className="mb-1 flex flex-wrap items-baseline justify-between gap-2 text-xs">
+          <figure key={pane.id} className="rounded-lg border border-border bg-surface p-2.5">
+            <figcaption className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2 text-xs">
               <div className="flex items-baseline gap-2">
                 <span className="font-medium text-foreground">{pane.title}</span>
-                {hoveredTime && hasData && <span className="text-[11px] text-muted-foreground tabular-nums">{hoveredTime}</span>}
+                {hoveredTime && hasData && (
+                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{hoveredTime}</span>
+                )}
               </div>
               {hasData && (
-                <div className="flex flex-wrap items-center gap-3 tabular-nums">
+                <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">
                   {pane.series.map((s, idx) => {
                     const matched = hoveredTime ? s.points.find((pt) => pt.time === hoveredTime) : s.points[s.points.length - 1]
                     const displayVal = matched
@@ -169,7 +200,7 @@ export function SyncedLineCharts({
                       : '—'
                     return (
                       <span key={s.name} className={cn('inline-flex items-center gap-1', COLOR_TEXT[idx % COLOR_TEXT.length])}>
-                        <span>● {s.name}</span>
+                        <span style={s.color ? { color: s.color } : undefined}>● {s.name}</span>
                         <span className="font-medium text-foreground">{displayVal}</span>
                       </span>
                     )
@@ -177,7 +208,14 @@ export function SyncedLineCharts({
                 </div>
               )}
             </figcaption>
-            <div className={cn('w-full', pane.heightClass ?? 'h-44')}>
+            <div
+              className={cn('w-full rounded border border-border bg-inset', pane.heightClass ?? 'h-44')}
+              onDoubleClick={() => {
+                for (const handle of handlesRef.current.values()) {
+                  handle.chart.timeScale?.().fitContent?.()
+                }
+              }}
+            >
               {hasData ? (
                 <div
                   data-testid="synced-line-chart"

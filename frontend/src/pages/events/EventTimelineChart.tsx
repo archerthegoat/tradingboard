@@ -16,6 +16,7 @@ import type {
   EventTimelinePoint,
   EventTimelineResponse,
 } from '@/api/queries'
+import { CHART_COLORS, getDarkChartOptions } from '@/components/charts/chartTheme'
 import { Segmented } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import { fmtSignedPct, fmtSignedPp } from './eventsHelpers'
@@ -34,9 +35,9 @@ const ZOOM_OPTIONS: ReadonlyArray<{ value: ZoomRange; label: string }> = [
 function retTone(val: number | null | undefined, direction: 'better' | 'worse'): string {
   if (val == null) return 'text-muted-foreground'
   if (direction === 'worse') {
-    return val < 0 ? 'text-amber-800 font-medium' : 'text-neutral-700'
+    return val < 0 ? 'text-warn font-medium' : 'text-slate-300'
   }
-  return val >= 0 ? 'text-emerald-700 font-medium' : 'text-red-700 font-medium'
+  return val >= 0 ? 'text-pos font-medium' : 'text-neg font-medium'
 }
 
 export function EventTimelineChart({
@@ -67,13 +68,13 @@ export function EventTimelineChart({
   const hasCanvas = !isPending && !isError && Boolean(timeline) && points.length > 0
   const eventId = timeline?.event_id ?? null
 
-  // Reset focused episode & expanded toggle when switching to a different event
-  useEffect(() => {
+  const [prevEventId, setPrevEventId] = useState(eventId)
+  if (prevEventId !== eventId) {
+    setPrevEventId(eventId)
     setFocusedEpisode(null)
     setShowAllEpisodes(false)
-  }, [eventId])
+  }
 
-  // Newest episode first for quick visual inspection of recent behavior.
   const sortedEpisodes = useMemo(
     () => [...episodes].sort((a, b) => b.episode_index - a.episode_index),
     [episodes],
@@ -100,7 +101,7 @@ export function EventTimelineChart({
     return idx >= 0 ? idx : null
   }, [points, timeline])
 
-  // Mount Lightweight Charts ONCE per canvas lifecycle (no teardown/remount on event switch!)
+  // Mount Lightweight Charts ONCE per canvas lifecycle
   useEffect(() => {
     if (!hasCanvas) return
     const el = containerRef.current
@@ -108,25 +109,24 @@ export function EventTimelineChart({
 
     let chart: IChartApi
     try {
-      chart = createChart(el, {
-        autoSize: true,
-        layout: { background: { color: 'transparent' }, textColor: '#525252', fontSize: 11 },
-        grid: { vertLines: { visible: false }, horzLines: { color: '#f3f3f3' } },
-        rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.14, bottom: 0.14 } },
-        timeScale: { borderVisible: false, rightOffset: 8 },
-        crosshair: {
-          vertLine: { color: '#a3a3a3', width: 1, style: 2 },
-          horzLine: { color: '#a3a3a3', width: 1, style: 2 },
-        },
-      })
+      chart = createChart(
+        el,
+        getDarkChartOptions({
+          rightPriceScale: {
+            borderVisible: false,
+            scaleMargins: { top: 0.14, bottom: 0.14 },
+          },
+          timeScale: { borderVisible: false, rightOffset: 8 },
+        }),
+      )
     } catch {
       return
     }
 
     const area = chart.addSeries(AreaSeries, {
-      lineColor: '#262626',
-      topColor: 'rgba(38, 38, 38, 0.10)',
-      bottomColor: 'rgba(38, 38, 38, 0.00)',
+      lineColor: CHART_COLORS.info,
+      topColor: 'rgba(56, 189, 248, 0.22)',
+      bottomColor: 'rgba(56, 189, 248, 0.00)',
       lineWidth: 2,
       priceLineVisible: false,
       lastValueVisible: true,
@@ -172,13 +172,13 @@ export function EventTimelineChart({
         value: 1,
         color:
           !timeline.oos_truncated && pt.date >= timeline.oos_start
-            ? 'rgba(5, 150, 105, 0.35)'
-            : 'rgba(37, 99, 235, 0.25)',
+            ? 'rgba(52, 211, 153, 0.42)'
+            : 'rgba(56, 189, 248, 0.30)',
       }))
     triggerBars.setData(bandData)
   }, [hasCanvas, points, timeline])
 
-  // Update episode onset markers in place without tearing down the chart
+  // Update episode onset markers in place
   useEffect(() => {
     const plugin = markersPluginRef.current
     if (!plugin || !timeline || points.length === 0) return
@@ -193,7 +193,7 @@ export function EventTimelineChart({
         markers.push({
           time: boundaryDate as Time,
           position: 'aboveBar',
-          color: '#737373',
+          color: CHART_COLORS.warn,
           shape: 'square',
           text: 'OOS',
           size: 0.8,
@@ -207,14 +207,14 @@ export function EventTimelineChart({
       const isOos = ep?.split === 'oos'
       const isFocused = ep != null && focusedEpisode === ep.episode_index
       const markerColor = isFocused
-        ? '#111827'
+        ? '#F8FAFC'
         : isOos
           ? isRiskWarning
-            ? '#dc2626'
-            : '#059669'
+            ? CHART_COLORS.neg
+            : CHART_COLORS.pos
           : isRiskWarning
-            ? '#d97706'
-            : '#2563eb'
+            ? CHART_COLORS.warn
+            : CHART_COLORS.info
       markers.push({
         time: pt.date as Time,
         position: isRiskWarning ? 'aboveBar' : 'belowBar',
@@ -270,9 +270,9 @@ export function EventTimelineChart({
     return (
       <section
         aria-label="目标标的历史触发时间轴"
-        className="rounded-lg border bg-background p-3.5 text-xs text-muted-foreground"
+        className="rounded-lg border border-border bg-surface p-3.5 text-xs text-muted-foreground"
       >
-        <div className="h-[240px] animate-pulse rounded bg-neutral-100" />
+        <div className="h-[240px] animate-pulse rounded bg-inset" />
       </section>
     )
   }
@@ -281,7 +281,7 @@ export function EventTimelineChart({
     return (
       <section
         aria-label="目标标的历史触发时间轴"
-        className="rounded-lg border border-dashed bg-neutral-50/70 px-3.5 py-3 text-xs text-muted-foreground"
+        className="rounded-lg border border-dashed border-border bg-surface px-3.5 py-3 text-xs text-muted-foreground"
       >
         历史触发标点图暂不可用{errorMessage ? `：${errorMessage}` : '。'}
       </section>
@@ -296,19 +296,19 @@ export function EventTimelineChart({
   ).length
 
   return (
-    <section aria-label="目标标的历史触发时间轴" className="flex flex-col gap-3 rounded-lg border bg-background p-3.5">
+    <section aria-label="目标标的历史触发时间轴" className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5">
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
             {timeline.direction === 'worse' ? (
-              <TrendingDown className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+              <TrendingDown className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
             ) : (
-              <TrendingUp className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+              <TrendingUp className="h-3.5 w-3.5 text-pos" aria-hidden="true" />
             )}
             <span>目标标的 {timeline.target_symbol} 历史触发标点图</span>
           </h3>
-          <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-foreground tabular-nums">
+          <span className="rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-foreground tabular-nums">
             {timeline.target_symbol}
           </span>
           <span className="text-[11px] text-muted-foreground tabular-nums">
@@ -318,7 +318,7 @@ export function EventTimelineChart({
         </div>
         <div className="flex items-center gap-2">
           {isFetching && !isPending && (
-            <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            <span className="rounded border border-border bg-elevated px-1.5 py-0.5 text-[10px] text-muted-foreground">
               更新中…
             </span>
           )}
@@ -326,7 +326,7 @@ export function EventTimelineChart({
             <button
               type="button"
               onClick={() => setFocusedEpisode(null)}
-              className="rounded border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-neutral-50 hover:text-foreground"
+              className="rounded border border-border bg-elevated px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
             >
               取消定位 #{focusedEpisode}
             </button>
@@ -337,24 +337,24 @@ export function EventTimelineChart({
 
       {/* Anti-OOS-Oracle Truncation Notice + Frozen Snapshot Summary */}
       {timeline.oos_truncated && (
-        <div className="flex flex-col gap-1.5 rounded-md border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-950">
+        <div className="flex flex-col gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
           <div className="flex items-center gap-1.5">
-            <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+            <Lock className="h-3.5 w-3.5 shrink-0 text-warn" aria-hidden="true" />
             <span>
               封存 OOS（≥ {timeline.oos_start}）已严格截断：当前事件尚未通过 Protocol v2 晋升检验（promotable），仅展示 Dev
               样本内走势与触发标点。
             </span>
           </div>
           {timeline.oos_snapshot && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-amber-200/80 pt-1 text-[11px] tabular-nums">
-              <span className="font-medium">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-amber-500/25 pt-1 text-[11px] tabular-nums">
+              <span className="font-medium text-amber-100">
                 已冻结账本 OOS 快照（Trial #{timeline.oos_snapshot.trial_id} · {timeline.oos_snapshot.verdict}）：
               </span>
               <span>
                 {timeline.oos_snapshot.n_episodes} 轮 · 超额 {fmtSignedPp(timeline.oos_snapshot.mean_excess_pp)}
               </span>
               {(timeline.oos_snapshot.onset_dates ?? []).map((dt, idx) => (
-                <span key={`${dt}-${idx}`} className="rounded bg-background/80 px-1.5 py-0 font-mono text-[10px]">
+                <span key={`${dt}-${idx}`} className="rounded border border-amber-500/30 bg-canvas/70 px-1.5 py-0 font-mono text-[10px] text-amber-100">
                   {dt} ({fmtSignedPp(timeline.oos_snapshot?.onset_excess_pp?.[idx])})
                 </span>
               ))}
@@ -370,7 +370,7 @@ export function EventTimelineChart({
 
       {/* Chart Canvas */}
       {points.length === 0 ? (
-        <div className="flex h-[160px] items-center justify-center rounded-md border border-dashed bg-neutral-50/60 px-4 text-center text-xs text-muted-foreground">
+        <div className="flex h-[160px] items-center justify-center rounded-md border border-dashed border-border bg-inset/60 px-4 text-center text-xs text-muted-foreground">
           目标标的 {timeline.target_symbol} 在当前有效区间内暂无可绘价格序列（请先确认相关历史序列已补齐）。
         </div>
       ) : (
@@ -378,7 +378,7 @@ export function EventTimelineChart({
           <div
             ref={containerRef}
             data-testid="event-timeline-chart"
-            className="h-[240px] w-full rounded-md border border-neutral-100 bg-neutral-50/30"
+            className="h-[240px] w-full rounded-md border border-border bg-inset"
           />
           <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted-foreground">
             <div className="flex flex-wrap items-center gap-3">
@@ -387,7 +387,7 @@ export function EventTimelineChart({
                   aria-hidden="true"
                   className={cn(
                     'inline-block h-2 w-2 rounded-full',
-                    timeline.direction === 'worse' ? 'bg-amber-600' : 'bg-blue-600',
+                    timeline.direction === 'worse' ? 'bg-amber-400' : 'bg-sky-400',
                   )}
                 />
                 <span>Dev 独立触发起点（&lt; {timeline.oos_start} · {devCount} 轮）</span>
@@ -398,19 +398,19 @@ export function EventTimelineChart({
                     aria-hidden="true"
                     className={cn(
                       'inline-block h-2 w-2 rounded-full',
-                      timeline.direction === 'worse' ? 'bg-red-600' : 'bg-emerald-600',
+                      timeline.direction === 'worse' ? 'bg-rose-400' : 'bg-emerald-400',
                     )}
                   />
                   <span>封存 OOS 触发起点（≥ {timeline.oos_start} · {oosCount} 轮）</span>
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 text-amber-800">
+                <span className="inline-flex items-center gap-1 text-amber-300">
                   <Lock className="h-2.5 w-2.5" aria-hidden="true" />
                   <span>验证切分线 {timeline.oos_start} 后已封存截断</span>
                 </span>
               )}
             </div>
-            <span className="tabular-nums">
+            <span className="font-mono tabular-nums">
               {points[0]?.date} ~ {timeline.as_of ?? points[points.length - 1]?.date}
             </span>
           </div>
@@ -418,8 +418,8 @@ export function EventTimelineChart({
       )}
 
       {/* Episode Ledger Table */}
-      <div aria-label="历次触发明细" className="overflow-x-auto rounded-md border">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
+      <div aria-label="历次触发明细" className="overflow-x-auto rounded-md border border-border bg-inset/40">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-inset px-3 py-1.5 text-xs">
           <span className="font-medium text-foreground">
             历次触发 5 / 21 / 63 / 126 / 252 日真实收益与回撤（最新在前）
           </span>
@@ -441,7 +441,7 @@ export function EventTimelineChart({
         ) : (
           <>
             <table className="w-full text-xs tabular-nums">
-              <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+              <thead className="border-b border-border bg-inset/70 text-[11px] text-muted-foreground">
                 <tr>
                   <th className="px-3 py-1.5 text-left font-normal">轮次</th>
                   <th className="px-2 py-1.5 text-left font-normal">触发日期</th>
@@ -463,13 +463,13 @@ export function EventTimelineChart({
                       key={ep.episode_index}
                       onClick={() => handleSelectEpisode(ep.episode_index)}
                       className={cn(
-                        'cursor-pointer border-b transition-colors last:border-b-0 hover:bg-neutral-50',
-                        isFocused && 'bg-sky-50/70',
+                        'cursor-pointer border-b border-border/60 transition-colors last:border-b-0 hover:bg-hover/60',
+                        isFocused && 'bg-sky-500/15',
                       )}
                     >
                       <td className="px-3 py-1.5 font-mono font-medium text-foreground">
                         <span className="inline-flex items-center gap-1">
-                          {isFocused && <MapPin className="h-3 w-3 text-sky-700" aria-hidden="true" />}
+                          {isFocused && <MapPin className="h-3 w-3 text-info" aria-hidden="true" />}
                           <span>#{ep.episode_index}</span>
                         </span>
                       </td>
@@ -482,82 +482,82 @@ export function EventTimelineChart({
                       <td className="px-2 py-1.5 text-center">
                         <span
                           className={cn(
-                            'rounded px-1.5 py-0 text-[10px] font-medium',
+                            'rounded border px-1.5 py-0 text-[10px] font-medium',
                             ep.split === 'oos'
-                              ? 'bg-emerald-100 text-emerald-950'
-                              : 'bg-neutral-100 text-neutral-700',
+                              ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                              : 'border-border bg-elevated text-slate-300',
                           )}
                         >
                           {ep.split === 'oos' ? 'OOS' : 'Dev'}
                         </span>
                       </td>
-                      <td className="px-2 py-1.5 text-right text-foreground">{ep.entry_close.toFixed(2)}</td>
-                      <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                      <td className="px-2 py-1.5 text-right font-mono text-foreground">{ep.entry_close.toFixed(2)}</td>
+                      <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
                         {ep.return_5d_pct != null ? (
                           <span>
                             <span className={retTone(ep.return_5d_pct, timeline.direction)}>
                               {fmtSignedPct(ep.return_5d_pct)}
                             </span>
-                            <span className="mx-1 text-neutral-300">·</span>
+                            <span className="mx-1 text-border-strong">·</span>
                             <span className="text-muted-foreground">{fmtSignedPct(ep.drawdown_5d_pct)}</span>
                           </span>
                         ) : (
-                          <span className="text-[11px] text-muted-foreground">窗口未满</span>
+                          <span className="font-sans text-[11px] text-muted-foreground">窗口未满</span>
                         )}
                       </td>
-                      <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                      <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
                         {ep.return_21d_pct != null ? (
                           <span>
                             <span className={retTone(ep.return_21d_pct, timeline.direction)}>
                               {fmtSignedPct(ep.return_21d_pct)}
                             </span>
-                            <span className="mx-1 text-neutral-300">·</span>
+                            <span className="mx-1 text-border-strong">·</span>
                             <span className="text-muted-foreground">{fmtSignedPct(ep.drawdown_21d_pct)}</span>
                           </span>
                         ) : (
-                          <span className="text-[11px] text-muted-foreground">窗口未满</span>
+                          <span className="font-sans text-[11px] text-muted-foreground">窗口未满</span>
                         )}
                       </td>
-                      <td className="px-2 py-1.5 text-right whitespace-nowrap" title={ep.runup_63d_pct != null ? `63日最大浮盈 MFE: ${fmtSignedPct(ep.runup_63d_pct)}` : undefined}>
+                      <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap" title={ep.runup_63d_pct != null ? `63日最大浮盈 MFE: ${fmtSignedPct(ep.runup_63d_pct)}` : undefined}>
                         {ep.return_63d_pct != null ? (
                           <span>
                             <span className={retTone(ep.return_63d_pct, timeline.direction)}>
                               {fmtSignedPct(ep.return_63d_pct)}
                             </span>
-                            <span className="mx-1 text-neutral-300">·</span>
+                            <span className="mx-1 text-border-strong">·</span>
                             <span className="text-muted-foreground">{fmtSignedPct(ep.drawdown_63d_pct)}</span>
                           </span>
                         ) : (
-                          <span className="text-[11px] text-muted-foreground">窗口未满</span>
+                          <span className="font-sans text-[11px] text-muted-foreground">窗口未满</span>
                         )}
                       </td>
-                      <td className="px-2 py-1.5 text-right whitespace-nowrap" title={ep.runup_126d_pct != null ? `126日最大浮盈 MFE: ${fmtSignedPct(ep.runup_126d_pct)}` : undefined}>
+                      <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap" title={ep.runup_126d_pct != null ? `126日最大浮盈 MFE: ${fmtSignedPct(ep.runup_126d_pct)}` : undefined}>
                         {ep.return_126d_pct != null ? (
                           <span>
                             <span className={retTone(ep.return_126d_pct, timeline.direction)}>
                               {fmtSignedPct(ep.return_126d_pct)}
                             </span>
-                            <span className="mx-1 text-neutral-300">·</span>
+                            <span className="mx-1 text-border-strong">·</span>
                             <span className="text-muted-foreground">{fmtSignedPct(ep.drawdown_126d_pct)}</span>
                           </span>
                         ) : (
-                          <span className="text-[11px] text-muted-foreground">窗口未满</span>
+                          <span className="font-sans text-[11px] text-muted-foreground">窗口未满</span>
                         )}
                       </td>
-                      <td className="px-2 py-1.5 text-right whitespace-nowrap" title={ep.runup_252d_pct != null ? `252日最大浮盈 MFE: ${fmtSignedPct(ep.runup_252d_pct)}` : undefined}>
+                      <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap" title={ep.runup_252d_pct != null ? `252日最大浮盈 MFE: ${fmtSignedPct(ep.runup_252d_pct)}` : undefined}>
                         {ep.return_252d_pct != null ? (
                           <span>
                             <span className={retTone(ep.return_252d_pct, timeline.direction)}>
                               {fmtSignedPct(ep.return_252d_pct)}
                             </span>
-                            <span className="mx-1 text-neutral-300">·</span>
+                            <span className="mx-1 text-border-strong">·</span>
                             <span className="text-muted-foreground">{fmtSignedPct(ep.drawdown_252d_pct)}</span>
                           </span>
                         ) : (
-                          <span className="text-[11px] text-muted-foreground">窗口未满</span>
+                          <span className="font-sans text-[11px] text-muted-foreground">窗口未满</span>
                         )}
                       </td>
-                      <td className="px-3 py-1.5 text-right text-muted-foreground whitespace-nowrap">
+                      <td className="px-3 py-1.5 text-right font-mono text-muted-foreground whitespace-nowrap">
                         {ep.active_days} 天
                       </td>
                     </tr>
@@ -566,7 +566,7 @@ export function EventTimelineChart({
               </tbody>
             </table>
             {sortedEpisodes.length > 8 && (
-              <div className="border-t bg-neutral-50/50 px-3 py-1.5 text-center">
+              <div className="border-t border-border bg-inset/60 px-3 py-1.5 text-center">
                 <button
                   type="button"
                   onClick={() => setShowAllEpisodes((v) => !v)}

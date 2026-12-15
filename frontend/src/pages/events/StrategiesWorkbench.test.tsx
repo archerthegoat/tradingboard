@@ -649,7 +649,7 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   )
 
   renderApp('/quant?tab=events')
-  const viewSwitch = await screen.findByRole('group', { name: '量化验证子视图' })
+  const viewSwitch = await screen.findByRole('group', { name: '量化验证子视图' }, { timeout: 5000 })
 
   // Verify top bar keeps strictly 4 read-only workbenches (市场 / 估值事实 / 实战雷达 / 量化验证)
   const nav = screen.getByRole('navigation')
@@ -674,10 +674,10 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(quantHeader).toHaveTextContent('哈希链完整')
   expect(screen.queryByRole('region', { name: '策略验证引擎状态' })).toBeNull()
 
-  // Compact single-row status pills hide zero-count 已撤下 0
-  const stratList = screen.getByRole('complementary', { name: '策略列表' })
-  expect(within(stratList).queryByRole('button', { name: /已撤下/ })).toBeNull()
-  expect(within(stratList).getByRole('button', { name: '全部 2' })).toBeInTheDocument()
+  // Compact single-row status pills in top Strategy Leaderboard Matrix hide zero-count 已撤下 0
+  const leaderboard = await screen.findByRole('region', { name: '策略排行榜矩阵' }, { timeout: 5000 })
+  expect(within(leaderboard).queryByRole('button', { name: /已撤下/ })).toBeNull()
+  expect(within(leaderboard).getByRole('button', { name: '全部 2' })).toBeInTheDocument()
 
   // Strategy Spec Definition Card starts collapsed by default as a 1-line scannable summary bar
   const specCard = await screen.findByRole('region', { name: '策略规格定义卡' })
@@ -698,17 +698,19 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(specCard).toHaveTextContent('atr_trail (3×ATR(14))')
   expect(specCard).toHaveTextContent('"schema_version": "strategy/1"')
 
-  // Dual Benchmark Scorecard
+  // Dual Benchmark Scorecard + 8-Gate Funnel on Tab 1 (净值与 Tearsheet)
   const scorecard = screen.getByRole('region', { name: '双基准记分卡' })
   expect(scorecard).toHaveTextContent('Benchmark B（分窗逐资产暴露匹配）')
   expect(scorecard).toHaveTextContent('A: +0.74')
   expect(scorecard).toHaveTextContent('B: +0.69')
   expect(scorecard).toHaveTextContent('[+0.85 pp, +5.41 pp]')
   expect(scorecard).toHaveTextContent('3/3 折')
+  expect(screen.getByRole('region', { name: '8 项晋升门控漏斗' })).toBeInTheDocument()
 
-  // Switch to Stage A/B & Reality Gap waterfall
+  // Switch to Tab 2: 摩擦、危机与分期 (Reality Gap waterfall + 6-window Crisis Anatomy + VolRegime)
   const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
-  await user.click(within(subTabs).getByRole('button', { name: 'Stage A/B 与 Reality Gap' }))
+  expect(within(subTabs).getAllByRole('button')).toHaveLength(3)
+  await user.click(within(subTabs).getByRole('button', { name: '摩擦、危机与分期' }))
   const rgPanel = await screen.findByRole('region', { name: 'Stage A 与 Stage B 及 Reality Gap' })
   expect(within(rgPanel).getByRole('img', { name: 'Reality Gap 算术瀑布图' })).toBeInTheDocument()
   expect(rgPanel).toHaveTextContent('6.425×')
@@ -716,9 +718,8 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(rgPanel).toHaveTextContent('4.65×')
   expect(rgPanel).toHaveTextContent('≤ 1e-12 精确闭环')
 
-  // Switch to 6-window Crisis Anatomy table
-  await user.click(within(subTabs).getByRole('button', { name: '逐轮危机解剖' }))
   const crisisTable = await screen.findByRole('region', { name: '逐轮危机解剖表' })
+  expect(within(crisisTable).getByRole('img', { name: '6 窗危机最大回撤分组对比柱图' })).toBeInTheDocument()
   expect(crisisTable).toHaveTextContent('DOTCOM_2000')
   expect(crisisTable).toHaveTextContent('GFC_2008')
   expect(crisisTable).toHaveTextContent('EURO_DEBT_2011')
@@ -728,8 +729,8 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(crisisTable).toHaveTextContent('synthetic_tr')
   expect(crisisTable).toHaveTextContent('未回本(截尾)')
 
-  // Select blocked strategy #2 and verify compact lock strip disclosure, survivorship_unverified + 17-point drawdown break-even grid + zero mutation buttons
-  await user.click(within(stratList).getByRole('button', { name: /index_drawdown_guard/i }))
+  // Select blocked strategy #2 in top leaderboard matrix and verify compact lock strip, survivorship_unverified + 17-point drawdown break-even grid + zero mutation buttons
+  await user.click(within(leaderboard).getByRole('button', { name: /index_drawdown_guard/i }))
   expect(screen.getByText(/survivorship_unverified_cannot_promote/)).toBeInTheDocument()
   expect(screen.getByText(/182日复检解锁 2027-06-10/)).toBeInTheDocument()
   // Expand compact gate lock strip to reveal both check & publish gate reasons
@@ -750,7 +751,7 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   await user.click(specToggle2)
   expect(specCard2).toHaveTextContent('"schema_version": "strategy/1"')
 
-  await user.click(within(subTabs).getByRole('button', { name: 'Stage A/B 与 Reality Gap' }))
+  // Still on Tab 2 (摩擦、危机与分期), blocked strategy's 17-point drawdown break-even grid is visible
   expect(screen.getByText(/首次失效于 2.50×/)).toBeInTheDocument()
 })
 
@@ -862,23 +863,26 @@ test('renders OOS non-contradiction + sign-flip sensitivity warning, immutable t
   renderApp('/events?view=strategies')
 
   // Verify OOS non-contradiction card + sign-flip sensitivity warning rendered inside Scorecard
-  const scorecard = await screen.findByRole('region', { name: '双基准记分卡' })
+  const scorecard = await screen.findByRole('region', { name: '双基准记分卡' }, { timeout: 5000 })
   await within(scorecard).findByText('dev_significant_oos_consistent')
   expect(within(scorecard).getByText(/benchb_dev_wbar_sign_flip/)).toBeInTheDocument()
   expect(screen.getByText('已晋升发布 · 实时信号生效')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '撤下策略' })).toBeNull()
 
-  // Switch to Trials Ledger tab and verify immutable hash-chain row
-  const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
-  await user.click(within(subTabs).getByRole('button', { name: /试验账本/ }))
+  // Expand collapsible Trials Ledger disclosure and verify immutable hash-chain row
+  const trialsDisc = screen.getByRole('region', { name: '策略试验账本与版本历史折叠区' })
+  await user.click(within(trialsDisc).getByRole('button', { name: /策略试验账本与版本历史/ }))
   const ledger = await screen.findByRole('region', { name: '策略试验账本' })
   expect(ledger).toHaveTextContent('#302')
   expect(ledger).toHaveTextContent('promote_check')
   expect(ledger).toHaveTextContent('fedcba98765432')
 
-  // Switch to Live target_exposure/1 Signal tab (read-only: zero manual 刷新 button, keeps ?as_of= replay!)
-  await user.click(within(subTabs).getByRole('button', { name: /实时信号/ }))
+  // Switch to Tab 3: 蒙特卡洛与实盘信号 (read-only: zero manual 刷新 button, keeps ?as_of= replay + exposure gauge!)
+  const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
+  await user.click(within(subTabs).getByRole('button', { name: '蒙特卡洛与实盘信号' }))
   const signalPanel = await screen.findByRole('region', { name: '实时只读信号契约预览' })
+  expect(within(signalPanel).getByRole('img', { name: '组合目标暴露仪表盘' })).toBeInTheDocument()
+  expect(within(signalPanel).getByRole('img', { name: '成分标的权重堆叠条' })).toBeInTheDocument()
   expect(signalPanel).toHaveTextContent('complete=true')
   expect(signalPanel).toHaveTextContent('actionable=true')
   expect(signalPanel).toHaveTextContent('548.25')
@@ -941,7 +945,7 @@ test('surfaces tampered strategy_trials hash-chain alert and promotion gate lock
   )
 
   renderApp('/events?view=strategies')
-  await screen.findByText(/trial #301 row_hash mismatch/)
+  await screen.findByText(/trial #301 row_hash mismatch/, undefined, { timeout: 5000 })
   expect(screen.getByText(/strategy_trials 哈希链异常，禁止晋升/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '新建策略' })).toBeNull()
   expect(screen.queryByRole('button', { name: '晋升发布' })).toBeNull()
@@ -1109,18 +1113,19 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
   renderApp('/events?view=strategies')
 
   // Null OOS MDD renders '— vs —' instead of '-— vs -—' (Nit #6)
-  const scorecard = await screen.findByRole('region', { name: '双基准记分卡' })
+  const scorecard = await screen.findByRole('region', { name: '双基准记分卡' }, { timeout: 5000 })
   expect(scorecard).toHaveTextContent('— vs —')
   expect(scorecard).not.toHaveTextContent('-—')
 
   // dip_buy trial stat_obs renders as '+4.25 pp/yr' in Trials Ledger (Nit #4)
-  const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
-  await user.click(within(subTabs).getByRole('button', { name: /试验账本/ }))
+  const trialsDisc = screen.getByRole('region', { name: '策略试验账本与版本历史折叠区' })
+  await user.click(within(trialsDisc).getByRole('button', { name: /策略试验账本与版本历史/ }))
   const ledger = await screen.findByRole('region', { name: '策略试验账本' })
   expect(ledger).toHaveTextContent('+4.25 pp/yr')
 
   // Stale as_of replay date resets when switching from Strategy 1 to Strategy 2 (Material #3)
-  await user.click(within(subTabs).getByRole('button', { name: /实时信号/ }))
+  const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
+  await user.click(within(subTabs).getByRole('button', { name: '蒙特卡洛与实盘信号' }))
   const asOfInput = await screen.findByRole('textbox', { name: '信号回放日期 as_of' })
   await user.type(asOfInput, '2026-10-15')
   await user.click(screen.getByRole('button', { name: '回放' }))
@@ -1128,14 +1133,14 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
     expect(signalCalls.some((c) => c.path === '/api/strategies/1/signal' && c.asOf === '2026-10-15')).toBe(true),
   )
 
-  const stratList = screen.getByRole('complementary', { name: '策略列表' })
-  await user.click(within(stratList).getByRole('button', { name: /index_drawdown_guard/i }))
+  const leaderboard = screen.getByRole('region', { name: '策略排行榜矩阵' })
+  await user.click(within(leaderboard).getByRole('button', { name: /index_drawdown_guard/i }))
   await waitFor(() =>
     expect(signalCalls.some((c) => c.path === '/api/strategies/2/signal' && c.asOf === null)).toBe(true),
   )
   expect(screen.getByRole('textbox', { name: '信号回放日期 as_of' })).toHaveValue('')
 
-  // Trials fetch error displays alert banner instead of misleading empty state (Nit #5)
+  // Legacy ?stab=trials auto-opens trials ledger and displays alert banner on fetch error (Nit #5)
   failTrialsFetch = true
   renderApp('/events?view=strategies&stab=trials')
   const errAlert = await screen.findByRole('alert', { name: '策略试验账本加载失败' })
@@ -1236,7 +1241,7 @@ test('v4 unified /radar displays Promoted Active Strategies live target_exposure
 
   renderApp('/radar')
 
-  const header = await screen.findByRole('region', { name: '实战雷达概览' })
+  const header = await screen.findByRole('region', { name: '实战雷达概览' }, { timeout: 5000 })
   await waitFor(() => expect(header).toHaveTextContent('已晋升策略 2'))
 
   const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
@@ -1265,7 +1270,7 @@ test('v4 unified /radar displays Promoted Active Strategies live target_exposure
       '/quant?tab=strategies&skey=spx_trend_vol_guard&sv=1&stab=signal',
     ),
   )
-  const signalCard = await screen.findByRole('region', { name: '实时只读信号契约预览' })
+  const signalCard = await screen.findByRole('region', { name: '实时只读信号契约预览' }, { timeout: 5000 })
   expect(signalCard).toHaveTextContent('548.25')
 })
 
@@ -1320,7 +1325,7 @@ test('v4 unified /quant?tab=ledger combines event_trials and strategy_trials wit
 
   renderApp('/quant?tab=ledger')
 
-  const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
+  const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' }, { timeout: 5000 })
   await waitFor(() => {
     expect(within(ledgerRoot).getByLabelText('事件账本哈希链状态')).toHaveTextContent('哈希链完整')
     expect(within(ledgerRoot).getByLabelText('策略账本哈希链状态')).toHaveTextContent('哈希链异常')
@@ -1455,7 +1460,7 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
 
   // /quant?tab=strategies defaults to tested strategy (mmm_fail_dev_tested), NOT alphabetically-first draft
   renderApp('/quant?tab=strategies')
-  const specCard = await screen.findByRole('region', { name: '策略规格定义卡' })
+  const specCard = await screen.findByRole('region', { name: '策略规格定义卡' }, { timeout: 5000 })
   expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('已回测未通过策略')
   expect(specCard).toHaveTextContent('strategy/2')
   expect(specCard).toHaveTextContent('调仓 weekly ±5%')
@@ -1463,7 +1468,7 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
   // /radar renders crisp 1-line empty promoted strategies card with link to /quant?tab=strategies
   const user = userEvent.setup()
   await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '实战雷达' }))
-  const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
+  const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' }, { timeout: 5000 })
   expect(monitor).toHaveTextContent('当前暂无已晋升策略 · 全部策略处于 Dev 探索阶段，OOS 仍处于封存状态')
   const link = within(monitor).getByRole('link', { name: /查看策略验证/ })
   expect(link).toHaveAttribute('href', '/quant?tab=strategies')

@@ -22,7 +22,7 @@ export function StaleMark({
     <span
       title={reason ?? undefined}
       className={cn(
-        'inline-flex items-center gap-0.5 rounded border border-dashed border-neutral-300 px-1 py-0 text-[11px] font-normal text-neutral-400 tabular-nums whitespace-nowrap',
+        'inline-flex items-center gap-0.5 rounded border border-dashed border-border-strong px-1 py-0 text-[11px] font-normal text-slate-400 tabular-nums whitespace-nowrap',
         className,
       )}
     >
@@ -58,7 +58,7 @@ export function SortHeader({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        'inline-flex items-center gap-0.5 whitespace-nowrap hover:text-foreground',
+        'inline-flex items-center gap-0.5 whitespace-nowrap transition-colors hover:text-foreground',
         align === 'right' ? 'justify-end' : 'justify-start',
         active && 'font-medium text-foreground',
         className,
@@ -75,7 +75,7 @@ export type SegmentedOption<T extends string> = {
   label: string
 }
 
-/** Unified segmented control replacing ad-hoc `bg-foreground text-background` button rows. */
+/** Unified Obsidian segmented control. */
 export function Segmented<T extends string>({
   ariaLabel,
   value,
@@ -92,7 +92,11 @@ export function Segmented<T extends string>({
   className?: string
 }) {
   return (
-    <div role="group" aria-label={ariaLabel} className={cn('inline-flex items-center gap-0.5 rounded-md border bg-background p-0.5', className)}>
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className={cn('inline-flex items-center gap-0.5 rounded-md border border-border bg-inset p-0.5', className)}
+    >
       {options.map((opt) => {
         const active = opt.value === value
         return (
@@ -104,7 +108,9 @@ export function Segmented<T extends string>({
             className={cn(
               'rounded whitespace-nowrap transition-colors',
               size === 'xs' ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-0.5 text-xs',
-              active ? 'bg-foreground font-medium text-background' : 'text-muted-foreground hover:text-foreground',
+              active
+                ? 'bg-hover font-medium text-foreground ring-1 ring-border-strong'
+                : 'text-muted-foreground hover:text-foreground',
             )}
           >
             {opt.label}
@@ -141,14 +147,14 @@ export function Inspector({
     <aside
       aria-label={ariaLabel}
       className={cn(
-        'flex flex-col bg-background',
+        'flex flex-col text-foreground',
         variant === 'overlay'
-          ? 'fixed inset-y-0 right-0 z-30 w-full max-w-[560px] border-l shadow-xl'
-          : 'rounded-lg border',
+          ? 'fixed inset-y-0 right-0 z-30 w-full max-w-[560px] border-l border-border-strong bg-elevated shadow-2xl'
+          : 'rounded-lg border border-border bg-surface',
         className,
       )}
     >
-      <header className="flex items-center justify-between gap-2 border-b px-3 py-2">
+      <header className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
         <div className="flex min-w-0 items-baseline gap-2">
           <span className="font-semibold">{title}</span>
           {subtitle && <span className="truncate text-xs text-muted-foreground">{subtitle}</span>}
@@ -159,7 +165,7 @@ export function Inspector({
             type="button"
             onClick={onClose}
             aria-label="关闭"
-            className="ml-1 inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-neutral-100 hover:text-foreground"
+            className="ml-1 inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -193,12 +199,12 @@ export function Disclosure({
   const [open, setOpen] = useState(defaultOpen)
   const activeBadge = open && openBadge !== undefined ? openBadge : badge
   return (
-    <section aria-label={ariaLabel} className={cn('rounded-lg border bg-background', className)}>
+    <section aria-label={ariaLabel} className={cn('rounded-lg border border-border bg-surface', className)}>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs hover:bg-neutral-50/80"
+        className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs transition-colors hover:bg-hover/60"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {open ? (
@@ -211,7 +217,7 @@ export function Disclosure({
         </div>
         {activeBadge && <span className="shrink-0">{activeBadge}</span>}
       </button>
-      {open && <div className="border-t">{children}</div>}
+      {open && <div className="border-t border-border">{children}</div>}
     </section>
   )
 }
@@ -243,7 +249,7 @@ export function MethodNote({
         type="button"
         aria-label={title ?? label}
         className={cn(
-          'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-neutral-100 hover:text-foreground',
+          'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground',
           className,
         )}
       >
@@ -252,7 +258,7 @@ export function MethodNote({
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="start" sideOffset={6} className="z-40">
-          <Popover.Popup className="max-w-md rounded-lg border bg-background p-3 text-xs leading-relaxed text-muted-foreground shadow-lg">
+          <Popover.Popup className="max-w-md rounded-lg border border-border-strong bg-elevated p-3 text-xs leading-relaxed text-muted-foreground shadow-2xl">
             {title && <p className="mb-1 font-medium text-foreground">{title}</p>}
             {children}
           </Popover.Popup>
@@ -262,21 +268,21 @@ export function MethodNote({
   )
 }
 
-/** Fixed-height skeleton matching primary page geometry to avoid layout shift. */
+/** Fixed-height Obsidian skeleton matching primary page geometry to avoid layout shift. */
 export function PageSkeleton({ variant = 'default' }: { variant?: 'overview' | 'sectors' | 'default' }) {
   if (variant === 'sectors') {
     return (
-      <div role="status" className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60" aria-busy="true" aria-label="加载中">
+      <div role="status" className="min-h-0 flex-1 overflow-y-auto bg-canvas" aria-busy="true" aria-label="加载中">
         <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
-          <div className="h-9 rounded-lg border bg-background" />
+          <div className="h-9 animate-pulse rounded-lg border border-border bg-surface" />
           <div className="grid gap-3 xl:grid-cols-[minmax(0,58fr)_minmax(0,42fr)]">
-            <div className="h-[420px] rounded-lg border bg-background" />
-            <div className="h-[420px] rounded-lg border bg-background" />
+            <div className="h-[420px] animate-pulse rounded-lg border border-border bg-surface" />
+            <div className="h-[420px] animate-pulse rounded-lg border border-border bg-surface" />
           </div>
           <div className="flex flex-col gap-1.5">
-            <div className="h-8 rounded-lg border bg-background" />
-            <div className="h-8 rounded-lg border bg-background" />
-            <div className="h-8 rounded-lg border bg-background" />
+            <div className="h-8 animate-pulse rounded-lg border border-border bg-surface" />
+            <div className="h-8 animate-pulse rounded-lg border border-border bg-surface" />
+            <div className="h-8 animate-pulse rounded-lg border border-border bg-surface" />
           </div>
         </div>
       </div>
@@ -285,18 +291,18 @@ export function PageSkeleton({ variant = 'default' }: { variant?: 'overview' | '
 
   if (variant === 'overview') {
     return (
-      <div role="status" className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60" aria-busy="true" aria-label="加载中">
+      <div role="status" className="min-h-0 flex-1 overflow-y-auto bg-canvas" aria-busy="true" aria-label="加载中">
         <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
-          <div className="h-[84px] rounded-lg border bg-background" />
+          <div className="h-[84px] animate-pulse rounded-lg border border-border bg-surface" />
           <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            <div className="h-[104px] rounded-lg border bg-background" />
-            <div className="h-[104px] rounded-lg border bg-background" />
-            <div className="h-[104px] rounded-lg border bg-background" />
-            <div className="h-[104px] rounded-lg border bg-background" />
+            <div className="h-[104px] animate-pulse rounded-lg border border-border bg-surface" />
+            <div className="h-[104px] animate-pulse rounded-lg border border-border bg-surface" />
+            <div className="h-[104px] animate-pulse rounded-lg border border-border bg-surface" />
+            <div className="h-[104px] animate-pulse rounded-lg border border-border bg-surface" />
           </div>
           <div className="grid gap-3 lg:grid-cols-12">
-            <div className="h-[470px] rounded-lg border bg-background lg:col-span-8" />
-            <div className="h-[470px] rounded-lg border bg-background lg:col-span-4" />
+            <div className="h-[470px] animate-pulse rounded-lg border border-border bg-surface lg:col-span-8" />
+            <div className="h-[470px] animate-pulse rounded-lg border border-border bg-surface lg:col-span-4" />
           </div>
         </div>
       </div>
@@ -304,10 +310,10 @@ export function PageSkeleton({ variant = 'default' }: { variant?: 'overview' | '
   }
 
   return (
-    <div role="status" className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60" aria-busy="true" aria-label="加载中">
+    <div role="status" className="min-h-0 flex-1 overflow-y-auto bg-canvas" aria-busy="true" aria-label="加载中">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
-        <div className="h-10 rounded-lg border bg-background" />
-        <div className="h-[460px] rounded-lg border bg-background" />
+        <div className="h-10 animate-pulse rounded-lg border border-border bg-surface" />
+        <div className="h-[460px] animate-pulse rounded-lg border border-border bg-surface" />
       </div>
     </div>
   )

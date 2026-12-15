@@ -14,7 +14,7 @@ import {
   TrendingUp,
   XCircle,
 } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   type CatalogItem,
@@ -61,7 +61,9 @@ import {
   summarizeCondition,
 } from '@/pages/events/eventsHelpers'
 import { PromotionReviewPanel } from '@/pages/events/PromotionReviewPanel'
-import { StrategiesWorkbenchPanel } from '@/pages/events/StrategiesWorkbenchPanel'
+const StrategiesWorkbenchPanel = lazy(() =>
+  import('@/pages/events/StrategiesWorkbenchPanel').then((m) => ({ default: m.StrategiesWorkbenchPanel })),
+)
 import { groupStrategiesByKey, STRATEGY_FINAL_OOS_START } from '@/pages/events/strategyHelpers'
 import { UnifiedLedgerPanel } from './UnifiedLedgerPanel'
 import { VolRegimeHeatmapCard } from './VolRegimeHeatmapCard'
@@ -81,7 +83,7 @@ const EMPTY_STRATEGY_TRIALS: StrategyTrialModel[] = []
 const LIVE_PROMPT_BADGE: Record<EventPrompt['status'], { label: string; tone: string }> = {
   triggered: {
     label: '今日已触发',
-    tone: 'text-sky-700 font-medium',
+    tone: 'text-sky-300 font-medium',
   },
   not_triggered: {
     label: '今日未触发',
@@ -89,7 +91,7 @@ const LIVE_PROMPT_BADGE: Record<EventPrompt['status'], { label: string; tone: st
   },
   data_incomplete: {
     label: '今日数据未齐',
-    tone: 'text-amber-700 font-medium',
+    tone: 'text-amber-300 font-medium',
   },
 }
 
@@ -357,7 +359,7 @@ export function QuantPage() {
 
   if (activeQuantTab === 'events' && query.isPending) return <PageSkeleton />
   if (activeQuantTab === 'events' && query.isError) {
-    return <p className="p-6 text-sm text-red-600">{query.error.message}</p>
+    return <p className="p-6 text-sm text-neg">{query.error.message}</p>
   }
 
   const totalLedgerTrials = allTrials.length + strategyTrials.length
@@ -399,17 +401,17 @@ export function QuantPage() {
   ]
 
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
+    <main className="min-h-0 flex-1 overflow-y-auto bg-canvas">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
         {/* Flat 3-Tab Quant Lab Header */}
         <section
           aria-label="量化验证概览"
-          className="flex flex-col gap-1.5 rounded-lg border bg-background px-3.5 py-2"
+          className="flex flex-col gap-1.5 rounded-lg border border-border bg-surface px-3.5 py-2"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <h1 className="flex items-center gap-1.5 text-sm font-semibold text-foreground whitespace-nowrap">
-                <FlaskConical className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                <FlaskConical className="h-4 w-4 text-info" aria-hidden="true" />
                 <span>量化验证</span>
               </h1>
               {activeQuantTab === 'events' && query.data && (
@@ -419,28 +421,28 @@ export function QuantPage() {
               )}
               {activeQuantTab === 'strategies' && strategiesListQuery.data && (
                 <div className="flex flex-wrap items-center gap-1.5 text-[10px] tabular-nums">
-                  <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-muted-foreground whitespace-nowrap">
+                  <span className="rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-muted-foreground whitespace-nowrap">
                     {strategiesListQuery.data.engine_version} · {strategiesListQuery.data.protocol_version} · OOS ≥{' '}
                     {strategiesListQuery.data.oos_start}
                   </span>
-                  <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-muted-foreground whitespace-nowrap">
+                  <span className="rounded border border-border bg-elevated px-1.5 py-0.5 text-muted-foreground whitespace-nowrap">
                     两级 FDR {strategiesListQuery.data.fdr_passing_families}/{strategiesListQuery.data.fdr_m_families}
                   </span>
                   {stratChainValid ? (
                     <span
                       title="strategy_trials 4 触发器哈希链完整"
-                      className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-900 whitespace-nowrap"
+                      className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-medium text-emerald-300 whitespace-nowrap"
                     >
                       <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <span>哈希链完整</span>
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 rounded bg-red-100 px-1.5 py-0.5 font-medium text-red-900 whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-300 whitespace-nowrap">
                       <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <span>哈希链异常（{stratChainErrors.length}）</span>
                     </span>
                   )}
-                  <span className="hidden rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-muted-foreground whitespace-nowrap xl:inline-flex">
+                  <span className="hidden rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-muted-foreground whitespace-nowrap xl:inline-flex">
                     CLI: tb strategies
                   </span>
                 </div>
@@ -449,12 +451,12 @@ export function QuantPage() {
                 <div className="flex flex-wrap items-center gap-1.5 text-[10px] tabular-nums">
                   <span
                     className={cn(
-                      'inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium whitespace-nowrap',
+                      'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-medium whitespace-nowrap',
                       trialsQuery.isPending
-                        ? 'bg-neutral-100 text-neutral-700'
+                        ? 'border-border bg-elevated text-slate-300'
                         : evChainValid
-                          ? 'bg-emerald-50 text-emerald-900'
-                          : 'bg-red-100 text-red-900',
+                          ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                          : 'border-rose-500/35 bg-rose-500/15 text-rose-300',
                     )}
                   >
                     {trialsQuery.isPending ? (
@@ -469,12 +471,12 @@ export function QuantPage() {
                   </span>
                   <span
                     className={cn(
-                      'inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium whitespace-nowrap',
+                      'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-medium whitespace-nowrap',
                       stratTrialsQuery.isPending
-                        ? 'bg-neutral-100 text-neutral-700'
+                        ? 'border-border bg-elevated text-slate-300'
                         : stChainValid
-                          ? 'bg-emerald-50 text-emerald-900'
-                          : 'bg-red-100 text-red-900',
+                          ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                          : 'border-rose-500/35 bg-rose-500/15 text-rose-300',
                     )}
                   >
                     {stratTrialsQuery.isPending ? (
@@ -487,10 +489,10 @@ export function QuantPage() {
                     <span className="font-mono">strategy_trials</span>
                     <span>{stratTrialsQuery.isPending ? '校验中' : stChainValid ? '完整' : '异常'}</span>
                   </span>
-                  <span className="hidden rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-muted-foreground whitespace-nowrap md:inline-flex">
+                  <span className="hidden rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-muted-foreground whitespace-nowrap md:inline-flex">
                     OOS ≥ {trialsQuery.data?.oos_start ?? stratTrialsQuery.data?.oos_start ?? STRATEGY_FINAL_OOS_START}
                   </span>
-                  <span className="hidden rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-muted-foreground whitespace-nowrap xl:inline-flex">
+                  <span className="hidden rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-muted-foreground whitespace-nowrap xl:inline-flex">
                     CLI: tb events/strategies trials
                   </span>
                 </div>
@@ -513,7 +515,7 @@ export function QuantPage() {
 
           {activeQuantTab === 'events' && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
-              <span className="rounded bg-neutral-100 px-1.5 py-0.5">
+              <span className="rounded border border-border bg-inset px-1.5 py-0.5">
                 Protocol v2：Dev {MIN_PRIMARY_HORIZON}日独立轮次 ≥{PROTOCOL_V2_MIN_DEV_EPISODES} · 同向 ≥
                 {PROTOCOL_V2_MIN_SAME_SIGN_PCT}% · 超额 ≥{MIN_GATE_SPREAD_PP}pp · FDR q≤{PROTOCOL_V2_FDR_ALPHA} ·
                 封存 OOS ≥ {PROTOCOL_V2_FINAL_OOS_START}
@@ -548,7 +550,7 @@ export function QuantPage() {
             {/* Left Event List */}
             <aside
               aria-label="事件列表"
-              className="flex flex-col gap-2 rounded-lg border bg-background p-2.5"
+              className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-2.5"
             >
               <div className="flex flex-wrap gap-1" role="group" aria-label="事件状态筛选">
                 {filterOptions.map((opt) => (
@@ -559,8 +561,8 @@ export function QuantPage() {
                     className={cn(
                       'rounded border px-2 py-0.5 text-[11px] transition-colors tabular-nums',
                       statusFilter === opt.value
-                        ? 'border-neutral-900 bg-neutral-900 font-medium text-white'
-                        : 'border-neutral-200 bg-background text-muted-foreground hover:bg-neutral-50 hover:text-foreground',
+                        ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200'
+                        : 'border-border bg-inset text-muted-foreground hover:bg-hover hover:text-foreground',
                     )}
                   >
                     {opt.label}
@@ -574,8 +576,8 @@ export function QuantPage() {
                   className={cn(
                     'rounded border px-1.5 py-0.5 text-[10px] transition-colors',
                     categoryFilter === 'all'
-                      ? 'border-neutral-900 bg-neutral-900 font-medium text-white'
-                      : 'border-neutral-200 bg-background text-muted-foreground hover:bg-neutral-50',
+                      ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200'
+                      : 'border-border bg-inset text-muted-foreground hover:bg-hover',
                   )}
                 >
                   全部分类
@@ -590,8 +592,8 @@ export function QuantPage() {
                     className={cn(
                       'rounded border px-1.5 py-0.5 text-[10px] transition-colors tabular-nums',
                       categoryFilter === opt.value
-                        ? 'border-neutral-900 bg-neutral-900 font-medium text-white'
-                        : 'border-neutral-200 bg-background text-muted-foreground hover:bg-neutral-50',
+                        ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200'
+                        : 'border-border bg-inset text-muted-foreground hover:bg-hover',
                     )}
                   >
                     {EVENT_CATEGORY_META[opt.value].shortLabel} {categoryCounts[opt.value]}
@@ -610,7 +612,7 @@ export function QuantPage() {
                   onChange={(e) => setSearchText(e.target.value)}
                   placeholder="筛选事件 Key 或名称 (/)…"
                   aria-label="筛选事件"
-                  className="h-7 w-full rounded-md border bg-background pr-2 pl-7 text-xs outline-none focus:border-neutral-500"
+                  className="h-7 w-full rounded-md border border-border bg-inset pr-2 pl-7 text-xs text-foreground placeholder:text-muted-foreground/60 outline-none focus:border-sky-400/60"
                 />
               </div>
               {!searchText.trim() &&
@@ -622,8 +624,8 @@ export function QuantPage() {
                     className={cn(
                       'flex items-center justify-between gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors tabular-nums',
                       showFailedArchive
-                        ? 'border-neutral-300 bg-neutral-100 text-foreground'
-                        : 'border-dashed border-neutral-300 bg-neutral-50/70 text-muted-foreground hover:bg-neutral-100 hover:text-foreground',
+                        ? 'border-border-strong bg-elevated text-foreground'
+                        : 'border-dashed border-border bg-inset text-muted-foreground hover:bg-hover hover:text-foreground',
                     )}
                   >
                     <span className="inline-flex items-center gap-1">
@@ -639,7 +641,7 @@ export function QuantPage() {
                 )}
 
               {filteredGroups.length === 0 ? (
-                <div className="rounded-md border border-dashed bg-neutral-50/70 px-3 py-6 text-center text-xs text-muted-foreground">
+                <div className="rounded-md border border-dashed border-border bg-inset/60 px-3 py-6 text-center text-xs text-muted-foreground">
                   {groups.length === 0 ? (
                     <div className="space-y-1.5">
                       <p>尚无已保存的声明式事件规则。</p>
@@ -651,7 +653,7 @@ export function QuantPage() {
                       <button
                         type="button"
                         onClick={() => setShowFailedArchive(true)}
-                        className="inline-flex h-7 items-center gap-1 rounded border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-100"
+                        className="inline-flex h-7 items-center gap-1 rounded border border-border bg-elevated px-2.5 text-xs font-medium text-foreground hover:bg-hover"
                       >
                         <Archive className="h-3 w-3" aria-hidden="true" />
                         <span>展开 {hiddenFailedGroupCount} 条已证伪归档</span>
@@ -684,8 +686,8 @@ export function QuantPage() {
                           className={cn(
                             'flex w-full flex-col gap-1 rounded-md border px-2.5 py-2 text-left text-xs transition-colors',
                             isSelected
-                              ? 'border-neutral-400 bg-neutral-100/90'
-                              : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50',
+                              ? 'border-sky-400/50 bg-sky-500/10'
+                              : 'border-transparent hover:border-border hover:bg-hover/60',
                           )}
                         >
                           <div className="flex items-center justify-between gap-1.5">
@@ -699,45 +701,45 @@ export function QuantPage() {
                                 v{displayRecord.version}
                               </span>
                               {targetSym !== 'SPX' && (
-                                <span className="shrink-0 rounded bg-neutral-200/70 px-1 py-0 font-mono text-[9px] text-foreground">
+                                <span className="shrink-0 rounded border border-border bg-elevated px-1 py-0 font-mono text-[9px] text-foreground">
                                   {targetSym}
                                 </span>
                               )}
                             </div>
                             {displayRecord.promotable_trial_id != null ? (
-                              <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0 text-[10px] font-medium text-emerald-950">
+                              <span className="shrink-0 rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0 text-[10px] font-medium text-emerald-300">
                                 PROMO
                               </span>
                             ) : displayRecord.oos_snapshot?.verdict === 'insufficient_oos' &&
                               displayRecord.live_fdr_passed ? (
-                              <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0 text-[10px] font-medium text-amber-950">
+                              <span className="shrink-0 rounded border border-amber-500/35 bg-amber-500/15 px-1.5 py-0 text-[10px] font-medium text-amber-300">
                                 待 OOS
                               </span>
                             ) : displayRecord.latest_trial ? (
                               <span
                                 className={cn(
-                                  'shrink-0 rounded px-1.5 py-0 text-[10px] font-medium',
+                                  'shrink-0 rounded border px-1.5 py-0 text-[10px] font-medium',
                                   displayRecord.latest_trial.verdict === 'pass_dev'
-                                    ? 'bg-sky-100 text-sky-950'
+                                    ? 'border-sky-500/35 bg-sky-500/15 text-sky-300'
                                     : displayRecord.latest_trial.verdict === 'insufficient_oos'
-                                      ? 'bg-amber-100 text-amber-950'
-                                      : 'bg-red-100 text-red-900',
+                                      ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+                                      : 'border-rose-500/35 bg-rose-500/15 text-rose-300',
                                 )}
                               >
                                 {displayRecord.latest_trial.verdict.toUpperCase()}
                               </span>
                             ) : displayRecord.legacy_trial ? (
-                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-neutral-200 px-1.5 py-0 text-[10px] font-medium text-neutral-800">
+                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-elevated px-1.5 py-0 text-[10px] font-medium text-slate-300">
                                 <Archive className="h-2.5 w-2.5" aria-hidden="true" />
                                 <span>{displayRecord.legacy_trial.events_version}</span>
                               </span>
                             ) : parsedRep ? (
                               <span
                                 className={cn(
-                                  'shrink-0 rounded px-1.5 py-0 text-[10px] font-medium',
+                                  'shrink-0 rounded border px-1.5 py-0 text-[10px] font-medium',
                                   parsedRep.gate.passed
-                                    ? 'bg-emerald-100 text-emerald-950'
-                                    : 'bg-red-100 text-red-900',
+                                    ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                                    : 'border-rose-500/35 bg-rose-500/15 text-rose-300',
                                 )}
                               >
                                 {parsedRep.gate.passed ? 'PASS' : 'FAIL'}
@@ -746,7 +748,7 @@ export function QuantPage() {
                               <span className="shrink-0 text-[10px] text-muted-foreground">—</span>
                             )}
                           </div>
-                          <div className="truncate text-[11px] text-foreground/90">{group.name}</div>
+                          <div className="truncate text-[11px] text-slate-300">{group.name}</div>
                           <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground">
                             <span className="inline-flex items-center gap-1">
                               <span className={cn('rounded border px-1 py-0 text-[9px]', catMeta.chip)}>
@@ -778,7 +780,7 @@ export function QuantPage() {
                 urlKey && query.isFetching ? (
                   <PageSkeleton />
                 ) : (
-                  <div className="rounded-lg border border-dashed bg-background p-8 text-center text-xs text-muted-foreground">
+                  <div className="rounded-lg border border-dashed border-border bg-surface p-8 text-center text-xs text-muted-foreground">
                     <p className="text-sm font-medium text-foreground">事件验证工作台（只读）</p>
                     <p className="mx-auto mt-1 max-w-lg leading-relaxed">
                       外部研究 Agent 或 CLI 提交的事件规格、Protocol v2 探索与晋升检验记录统一汇入本只读视图与不可篡改账本。
@@ -787,7 +789,7 @@ export function QuantPage() {
                       <button
                         type="button"
                         onClick={() => setQuantTab('ledger')}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3.5 text-xs font-medium text-background hover:opacity-90"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-sky-400/50 bg-sky-500/15 px-3.5 text-xs font-medium text-sky-200 transition-colors hover:bg-sky-500/25"
                       >
                         <span>打开不可篡改账本与 Agent 流水</span>
                         <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -798,15 +800,15 @@ export function QuantPage() {
               ) : (
                 <>
                   {/* Selected Event Read-Only Governance Header */}
-                  <div className="flex flex-col gap-2.5 rounded-lg border bg-background p-3.5">
+                  <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface p-3.5">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <h2 className="font-mono text-sm font-semibold text-foreground">{selectedEvent.key}</h2>
-                          <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[11px] text-foreground tabular-nums">
+                          <span className="rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-[11px] text-foreground tabular-nums">
                             v{selectedEvent.version}
                           </span>
-                          <span className="rounded border bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                          <span className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                             标的 {readTargetSymbol(selectedEvent)}
                           </span>
                           <span
@@ -819,14 +821,14 @@ export function QuantPage() {
                           </span>
                           <span
                             className={cn(
-                              'rounded px-1.5 py-0.5 text-[11px] font-medium',
+                              'rounded border px-1.5 py-0.5 text-[11px] font-medium',
                               EVENT_STATUS_META[selectedEvent.status].chip,
                             )}
                           >
                             {EVENT_STATUS_META[selectedEvent.status].label}
                           </span>
                           {selectedEvent.version < selectedGroup.latest.version && (
-                            <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-950">
+                            <span className="rounded border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
                               历史版本（最新 v{selectedGroup.latest.version}）
                             </span>
                           )}
@@ -839,25 +841,25 @@ export function QuantPage() {
 
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
                         {selectedEvent.hypothesis_family && (
-                          <span className="rounded border bg-neutral-50 px-2 py-0.5 font-mono text-[10px] text-foreground">
+                          <span className="rounded border border-border bg-inset px-2 py-0.5 font-mono text-[10px] text-foreground">
                             假设族 {selectedEvent.hypothesis_family}
                           </span>
                         )}
-                        <span className="rounded border bg-neutral-50 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        <span className="rounded border border-border bg-inset px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
                           OOS 窥探 {selectedEvent.oos_peek_count}/{PROTOCOL_V2_MAX_OOS_PEEKS}
                         </span>
                         {selectedEvent.status === 'published' ? (
-                          <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-950">
+                          <span className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
                             <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                             <span>已挂出</span>
                           </span>
                         ) : publishReadiness.canPublish ? (
-                          <span className="inline-flex items-center gap-1 rounded bg-sky-100 px-2 py-0.5 text-[10px] font-medium text-sky-950">
+                          <span className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
                             <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                             <span>可由 CLI 挂出</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-[10px] text-muted-foreground">
+                          <span className="inline-flex items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 text-[10px] text-muted-foreground">
                             <Lock className="h-3 w-3" aria-hidden="true" />
                             <span>只读审计</span>
                           </span>
@@ -868,20 +870,20 @@ export function QuantPage() {
                     {!selectedEvent.promote_eligible &&
                       selectedEvent.promotable_trial_id == null &&
                       selectedEvent.promote_block_reason && (
-                        <div className="flex items-start gap-1.5 rounded bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-950">
-                          <Lock className="mt-0.5 h-3 w-3 shrink-0 text-amber-700" aria-hidden="true" />
+                        <div className="flex items-start gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                          <Lock className="mt-0.5 h-3 w-3 shrink-0 text-warn" aria-hidden="true" />
                           <span>晋升检验已锁定：{selectedEvent.promote_block_reason}</span>
                         </div>
                       )}
                     {selectedEvent.status !== 'published' && !publishReadiness.canPublish && (
-                      <div className="flex items-start gap-1.5 rounded bg-neutral-50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                      <div className="flex items-start gap-1.5 rounded border border-border bg-inset px-2.5 py-1.5 text-[11px] text-muted-foreground">
                         <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
                         <span>挂出已锁定：{publishReadiness.blockReasons.join('；')}</span>
                       </div>
                     )}
 
                     {/* Workspace Sub-tabs */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
                       <Segmented
                         ariaLabel="事件工作区视图"
                         value={activeWorkspaceTab}
@@ -892,7 +894,7 @@ export function QuantPage() {
                         <button
                           type="button"
                           onClick={() => setQuantTab('ledger')}
-                          className="font-medium text-sky-800 hover:underline"
+                          className="font-medium text-sky-300 hover:underline"
                         >
                           查看不可篡改账本 →
                         </button>
@@ -906,7 +908,7 @@ export function QuantPage() {
                     <div className="flex flex-col gap-3">
                       <section
                         aria-label="事件规则定义摘要"
-                        className="rounded-lg border bg-background px-3.5 py-2.5 text-xs"
+                        className="rounded-lg border border-border bg-surface px-3.5 py-2.5 text-xs"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
@@ -916,10 +918,10 @@ export function QuantPage() {
                             </span>
                             <span
                               className={cn(
-                                'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium',
+                                'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium',
                                 selectedDefinition.gate?.direction === 'worse'
-                                  ? 'bg-amber-100 text-amber-950'
-                                  : 'bg-emerald-100 text-emerald-950',
+                                  ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+                                  : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300',
                               )}
                             >
                               {selectedDefinition.gate?.direction === 'worse' ? (
@@ -933,7 +935,7 @@ export function QuantPage() {
                                   : '机会窗口 (better)'}
                               </span>
                             </span>
-                            <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
+                            <span className="rounded border border-border bg-elevated px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
                               主核对 {selectedDefinition.gate?.primary_horizon ?? MIN_PRIMARY_HORIZON}日 ·{' '}
                               {selectedDefinition.gate?.metric === 'drawdown' ? '回撤口径' : '收益口径'}
                             </span>
@@ -951,7 +953,7 @@ export function QuantPage() {
                           {selectedDefinition.conditions.map((cond, idx) => (
                             <span
                               key={`${cond.kind}-${cond.reading}-${idx}`}
-                              className="inline-flex items-center gap-1 rounded-md border bg-neutral-50 px-2 py-1 font-mono text-[11px] text-foreground"
+                              className="inline-flex items-center gap-1 rounded-md border border-border bg-inset px-2 py-1 font-mono text-[11px] text-foreground"
                             >
                               {idx > 0 && (
                                 <span className="mr-0.5 font-sans text-[10px] font-semibold text-muted-foreground">
@@ -963,7 +965,7 @@ export function QuantPage() {
                           ))}
                         </div>
 
-                        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-1.5 text-[11px] text-muted-foreground">
+                        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-1.5 text-[11px] text-muted-foreground">
                           <span>
                             触发提示：<span className="text-foreground">{selectedDefinition.prompt_active}</span>
                           </span>
@@ -1006,14 +1008,14 @@ export function QuantPage() {
                   {activeWorkspaceTab === 'definition' && (
                     <section
                       aria-label="事件只读规则规格"
-                      className="flex flex-col gap-3 rounded-lg border bg-background p-4 text-xs"
+                      className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4 text-xs"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="text-sm font-semibold text-foreground">
                             事件规则定义 · {selectedEvent.key} v{selectedEvent.version}
                           </h3>
-                          <span className="rounded border bg-neutral-50 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          <span className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                             只读规格 · 变更请通过 CLI 新建版本
                           </span>
                         </div>
@@ -1025,14 +1027,14 @@ export function QuantPage() {
                       </div>
 
                       <div className="grid gap-2 text-[11px] sm:grid-cols-2 lg:grid-cols-4">
-                        <div className="rounded border bg-neutral-50/70 p-2.5">
+                        <div className="rounded border border-border bg-inset p-2.5">
                           <div className="text-[10px] text-muted-foreground">标的 / 分类</div>
                           <div className="mt-0.5 font-mono font-semibold text-foreground">
                             {selectedDefinition.target_symbol} ·{' '}
                             {EVENT_CATEGORY_META[readEventCategory(selectedEvent)].label}
                           </div>
                         </div>
-                        <div className="rounded border bg-neutral-50/70 p-2.5">
+                        <div className="rounded border border-border bg-inset p-2.5">
                           <div className="text-[10px] text-muted-foreground">主核对窗口与方向</div>
                           <div className="mt-0.5 font-semibold text-foreground tabular-nums">
                             {selectedDefinition.gate.primary_horizon}日 ·{' '}
@@ -1040,7 +1042,7 @@ export function QuantPage() {
                             {selectedDefinition.gate.direction === 'worse' ? '风险预警 (worse)' : '机会窗口 (better)'}
                           </div>
                         </div>
-                        <div className="rounded border bg-neutral-50/70 p-2.5">
+                        <div className="rounded border border-border bg-inset p-2.5">
                           <div className="text-[10px] text-muted-foreground">硬门槛基线</div>
                           <div className="mt-0.5 font-semibold text-foreground tabular-nums">
                             样本 ≥{selectedDefinition.gate.min_samples} · 轮次 ≥
@@ -1048,7 +1050,7 @@ export function QuantPage() {
                             {selectedDefinition.gate.min_spread_pp}pp
                           </div>
                         </div>
-                        <div className="rounded border bg-neutral-50/70 p-2.5">
+                        <div className="rounded border border-border bg-inset p-2.5">
                           <div className="text-[10px] text-muted-foreground">对照组口径</div>
                           <div className="mt-0.5 font-semibold text-foreground">
                             {selectedDefinition.control_mode === 'condition_subset'
@@ -1066,7 +1068,7 @@ export function QuantPage() {
                           {selectedDefinition.conditions.map((cond, idx) => (
                             <span
                               key={`${cond.kind}-${cond.reading}-${idx}`}
-                              className="inline-flex items-center gap-1 rounded-md border bg-neutral-50 px-2 py-1 font-mono text-[11px] text-foreground"
+                              className="inline-flex items-center gap-1 rounded-md border border-border bg-inset px-2 py-1 font-mono text-[11px] text-foreground"
                             >
                               <span className="text-[10px] text-muted-foreground">#{idx}</span>
                               <span>{summarizeCondition(cond, catalogByKey)}</span>
@@ -1076,18 +1078,18 @@ export function QuantPage() {
                       </div>
 
                       <div className="grid gap-2 text-[11px] md:grid-cols-2">
-                        <div className="rounded border bg-neutral-50/60 p-2.5">
+                        <div className="rounded border border-border bg-inset p-2.5">
                           <div className="text-[10px] text-muted-foreground">触发态描述 (prompt_active)</div>
                           <div className="mt-0.5 text-foreground">{selectedDefinition.prompt_active || '—'}</div>
                         </div>
-                        <div className="rounded border bg-neutral-50/60 p-2.5">
+                        <div className="rounded border border-border bg-inset p-2.5">
                           <div className="text-[10px] text-muted-foreground">未触发描述 (prompt_inactive)</div>
                           <div className="mt-0.5 text-foreground">{selectedDefinition.prompt_inactive || '—'}</div>
                         </div>
                       </div>
 
                       {selectedDefinition.invalidation_conditions.length > 0 && (
-                        <div className="rounded border bg-neutral-50/60 p-2.5 text-[11px]">
+                        <div className="rounded border border-border bg-inset p-2.5 text-[11px]">
                           <div className="text-[10px] text-muted-foreground">失效边界 (invalidation_conditions)</div>
                           <ul className="mt-1 list-disc space-y-0.5 pl-4 text-foreground">
                             {selectedDefinition.invalidation_conditions.map((cond) => (
@@ -1102,7 +1104,7 @@ export function QuantPage() {
                         label="查看原始事件定义 JSON"
                         summary={`${selectedEvent.key} v${selectedEvent.version}`}
                       >
-                        <pre className="max-h-80 overflow-auto bg-neutral-50 p-3 font-mono text-[11px] leading-relaxed text-neutral-800">
+                        <pre className="max-h-80 overflow-auto bg-inset p-3 font-mono text-[11px] leading-relaxed text-slate-200">
                           {JSON.stringify(selectedEvent.definition, null, 2)}
                         </pre>
                       </Disclosure>
@@ -1110,15 +1112,15 @@ export function QuantPage() {
                   )}
 
                   {activeWorkspaceTab === 'versions' && (
-                    <section aria-label="事件版本历史" className="overflow-x-auto rounded-lg border bg-background">
-                      <div className="flex items-center justify-between border-b bg-neutral-50/80 px-3 py-2 text-xs">
+                    <section aria-label="事件版本历史" className="overflow-x-auto rounded-lg border border-border bg-surface">
+                      <div className="flex items-center justify-between border-b border-border bg-inset/70 px-3 py-2 text-xs">
                         <span className="font-medium text-foreground">
                           {selectedGroup.key} 版本历史（只增不改，共 {selectedGroup.versions.length} 版）
                         </span>
                         <span className="text-[11px] text-muted-foreground">点击任意版本检视其规则定义与回测记分卡</span>
                       </div>
                       <table className="w-full text-xs tabular-nums">
-                        <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                        <thead className="border-b border-border bg-inset text-[11px] text-muted-foreground">
                           <tr>
                             <th className="px-3 py-1.5 text-left font-normal">版本</th>
                             <th className="px-2 py-1.5 text-left font-normal">状态</th>
@@ -1138,30 +1140,30 @@ export function QuantPage() {
                             return (
                               <tr
                                 key={ver.id}
-                                className={cn('border-b last:border-b-0', isCur && 'bg-sky-50/50')}
+                                className={cn('border-b border-border/60 last:border-b-0', isCur && 'bg-sky-500/10')}
                               >
                                 <td className="px-3 py-1.5 font-mono font-medium">
                                   <span>v{ver.version}</span>
                                   {ver.version === selectedGroup.latest.version && (
-                                    <span className="ml-1.5 rounded bg-neutral-100 px-1 py-0 font-sans text-[10px] font-normal text-muted-foreground">
+                                    <span className="ml-1.5 rounded border border-border bg-elevated px-1 py-0 font-sans text-[10px] font-normal text-muted-foreground">
                                       最新
                                     </span>
                                   )}
                                 </td>
                                 <td className="px-2 py-1.5">
-                                  <span className={cn('rounded px-1.5 py-0.5 text-[11px] font-medium', st.chip)}>
+                                  <span className={cn('rounded border px-1.5 py-0.5 text-[11px] font-medium', st.chip)}>
                                     {st.label}
                                   </span>
                                 </td>
                                 <td className="px-2 py-1.5">
                                   {rep ? (
                                     rep.gate.passed ? (
-                                      <span className="inline-flex items-center gap-1 text-emerald-700">
+                                      <span className="inline-flex items-center gap-1 text-pos">
                                         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                                         <span>PASS</span>
                                       </span>
                                     ) : (
-                                      <span className="inline-flex items-center gap-1 text-red-700">
+                                      <span className="inline-flex items-center gap-1 text-neg">
                                         <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
                                         <span>FAIL</span>
                                       </span>
@@ -1170,11 +1172,11 @@ export function QuantPage() {
                                     <span className="text-muted-foreground">未回测</span>
                                   )}
                                 </td>
-                                <td className="px-2 py-1.5 text-right">{rep ? rep.gate.observed_samples : '—'}</td>
-                                <td className="px-2 py-1.5 text-right">
+                                <td className="px-2 py-1.5 text-right font-mono">{rep ? rep.gate.observed_samples : '—'}</td>
+                                <td className="px-2 py-1.5 text-right font-mono">
                                   {rep ? fmtSignedPp(rep.gate.observed_spread_pp) : '—'}
                                 </td>
-                                <td className="px-2 py-1.5 text-right">{rep ? rep.independent_episodes : '—'}</td>
+                                <td className="px-2 py-1.5 text-right font-mono">{rep ? rep.independent_episodes : '—'}</td>
                                 <td className="px-2 py-1.5 text-right text-muted-foreground">
                                   {formatShortTimestamp(ver.updated_at)}
                                 </td>
@@ -1185,7 +1187,7 @@ export function QuantPage() {
                                     <button
                                       type="button"
                                       onClick={() => selectEventTarget(ver.key, ver.version, 'scorecard')}
-                                      className="text-sky-700 underline-offset-2 hover:underline"
+                                      className="text-sky-300 underline-offset-2 hover:underline"
                                     >
                                       查看
                                     </button>
@@ -1204,12 +1206,14 @@ export function QuantPage() {
           </div>
         )}
 
-        {/* Tab 2: Strategy Verification (panel mounted on demand; list & trial counts shared with header) */}
+        {/* Tab 2: Strategy Verification (lazy-loaded to keep /quant?tab=events fast) */}
         {activeQuantTab === 'strategies' && (
-          <StrategiesWorkbenchPanel urlTabParam={{ key: 'tab', value: 'strategies' }} />
+          <Suspense fallback={<PageSkeleton />}>
+            <StrategiesWorkbenchPanel urlTabParam={{ key: 'tab', value: 'strategies' }} />
+          </Suspense>
         )}
 
-        {/* Tab 3: Unified Immutable Ledger (event_trials + strategy_trials + Agent discovery feed) */}
+        {/* Tab 3: Unified Immutable Ledger */}
         {activeQuantTab === 'ledger' && (
           <UnifiedLedgerPanel
             events={events}

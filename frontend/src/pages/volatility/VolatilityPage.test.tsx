@@ -366,3 +366,137 @@ test('volatility page handles empty CBOE history gracefully without crashing', a
   expect(screen.getByText('暂无 SKEW 历史序列')).toBeInTheDocument()
   expect(screen.queryByText('● SKEW')).toBeNull()
 })
+
+test('C2: cross_asset tab renders 36-ETF 7-class filterable/sortable scoreboard, 252d vol drilldown GET, and QuickFactDrawer badge', async () => {
+  const fetchedUrls: string[] = []
+  window.localStorage.clear()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      expect(request.method).toBe('GET')
+      fetchedUrls.push(request.url)
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/volatility') {
+        return new Response(JSON.stringify(volScreen), { headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/status') {
+        return new Response(JSON.stringify(statusPayload), { headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/screens/macro-charts') {
+        return new Response(
+          JSON.stringify({
+            range: '5Y',
+            as_of: '2026-11-27',
+            spx_regime: { dates: [], spx_close: [], sma200: [], regime_zones: [] },
+            yield_curve: { tenors: [], today: [], ago_1m: [], ago_1y: [], spread_dates: [], spread_2s10s: [], spread_3m10s: [] },
+            credit_spreads: { dates: [], hy_oas: [], baa10y: [], hy_oas_p20: [], hy_oas_p50: [], hy_oas_p80: [] },
+            fed_balance_sheet: { dates: [], walcl_t: [], wresbal_t: [], wdtgal_t: [], rrpontsyd_t: [], spx_close: [] },
+            cross_asset_36: [
+              {
+                symbol: 'SPY',
+                name: 'SPDR S&P 500',
+                asset_class: 'us_broad',
+                price: 602.5,
+                ret_1w: 1.2,
+                ret_1m: 3.4,
+                ret_3m: 8.1,
+                ret_1y: 22.5,
+                tsmom_126: 14.5,
+                ann_vol: 14.2,
+                ewma_vol: 15.8,
+                garch_vol: 16.3,
+                max_dd_1y: -8.4,
+                vol_regime: 'normal_vol',
+              },
+              {
+                symbol: 'TLT',
+                name: 'iShares 20+ Year Treasury',
+                asset_class: 'rates',
+                price: 91.4,
+                ret_1w: -0.8,
+                ret_1m: -2.1,
+                ret_3m: -4.5,
+                ret_1y: -1.2,
+                tsmom_126: -6.2,
+                ann_vol: 16.5,
+                ewma_vol: 18.2,
+                garch_vol: 19.1,
+                max_dd_1y: -14.2,
+                vol_regime: 'high_vol',
+              },
+              {
+                symbol: 'GLD',
+                name: 'SPDR Gold Shares',
+                asset_class: 'precious_metals',
+                price: 248.1,
+                ret_1w: 2.5,
+                ret_1m: 6.8,
+                ret_3m: 12.4,
+                ret_1y: 31.2,
+                tsmom_126: 21.5,
+                ann_vol: 13.8,
+                ewma_vol: 14.9,
+                garch_vol: 15.2,
+                max_dd_1y: -5.1,
+                vol_regime: 'low_vol',
+              },
+            ],
+          }),
+          { headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (url.pathname.startsWith('/api/screens/macro-charts/vol/')) {
+        const sym = url.pathname.split('/').pop() ?? 'SPY'
+        return new Response(
+          JSON.stringify({
+            symbol: sym,
+            as_of: '2026-11-27',
+            window: 252,
+            dates: ['2026-11-25', '2026-11-26', '2026-11-27'],
+            ewma_vol_pct: [15.1, 15.4, 15.8],
+            rv21_vol_pct: [14.0, 14.5, 14.9],
+            garch_latest_pct: 16.3,
+            regime_zones: [{ start: '2026-11-25', end: '2026-11-27', regime: 'high_vol', label: '高波' }],
+          }),
+          { headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/market?tab=cross_asset']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  await screen.findByText('36 ETF × 7 类跨资产动量与因果波动记分牌')
+  const board = screen.getByRole('region', { name: '36 ETF 跨资产记分牌' })
+  expect(board).toHaveTextContent('SPY')
+  expect(board).toHaveTextContent('+14.50%')
+  expect(board).toHaveTextContent('TLT')
+  expect(board).toHaveTextContent('-6.20%')
+  expect(board).toHaveTextContent('GLD')
+  expect(board).toHaveTextContent('+21.50%')
+  expect(board.textContent ?? '').not.toMatch(/买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i)
+
+  // Click TLT row -> triggers GET /api/screens/macro-charts/vol/TLT?window=252
+  const tltRow = within(board).getByRole('row', { name: /TLT/ })
+  await userEvent.click(tltRow)
+  expect(tltRow).toHaveAttribute('aria-selected', 'true')
+  expect(fetchedUrls.some((u) => u.includes('/api/screens/macro-charts/vol/TLT?window=252'))).toBe(true)
+
+  // Filter by 黄金贵金属 -> shows only GLD
+  const filterGroup = within(board).getByRole('group', { name: '资产类别筛选' })
+  await userEvent.click(within(filterGroup).getByRole('button', { name: /黄金贵金属/ }))
+  expect(within(board).queryByRole('row', { name: /TLT/ })).toBeNull()
+  const gldRow = within(board).getByRole('row', { name: /GLD/ })
+  expect(gldRow).toBeInTheDocument()
+
+  // Click GLD ticker badge -> opens QuickFactDrawer
+  await userEvent.click(within(gldRow).getByRole('button', { name: 'GLD' }))
+  expect(await screen.findByRole('complementary', { name: '标的速览 GLD' })).toBeInTheDocument()
+})

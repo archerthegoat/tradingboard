@@ -15,16 +15,16 @@ import {
 
 const STATUS_STYLE: Record<ForensicStatus, { badge: string; border: string }> = {
   pass: {
-    badge: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-    border: 'border-neutral-200 bg-neutral-50/60',
+    badge: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300',
+    border: 'border-border bg-inset',
   },
   warn: {
-    badge: 'border-amber-300 bg-amber-50 text-amber-900',
-    border: 'border-amber-200 bg-amber-50/30',
+    badge: 'border-amber-500/28 bg-amber-500/14 text-amber-300',
+    border: 'border-amber-500/28 bg-amber-500/8',
   },
   na: {
-    badge: 'border-neutral-200 bg-neutral-100 text-muted-foreground',
-    border: 'border-dashed border-neutral-200 bg-neutral-50/40',
+    badge: 'border-border-strong bg-elevated text-muted-foreground',
+    border: 'border-dashed border-border bg-inset/70',
   },
 }
 
@@ -64,20 +64,20 @@ export function ObjectiveFactCheckupCard({
   return (
     <section
       aria-label="零人工客观体检"
-      className="flex flex-col gap-3 rounded-lg border bg-background p-3.5 text-xs"
+      className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5 text-xs"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b pb-2.5">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-2.5">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-semibold text-foreground">零人工客观体检</h3>
-            <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0 text-[10px] font-medium text-sky-900">
+            <span className="rounded border border-sky-500/28 bg-sky-500/14 px-1.5 py-0 text-[10px] font-medium text-sky-300">
               自动事实 · 无需外部档案
             </span>
-            <span className="rounded border bg-neutral-50 px-1.5 py-0 text-[10px] text-muted-foreground tabular-nums">
+            <span className="rounded border border-border bg-inset px-1.5 py-0 font-mono text-[10px] text-muted-foreground tabular-nums">
               财报截至 {row.data_date ?? '—'}
             </span>
             {row.facts_source && (
-              <span className="rounded border bg-neutral-50 px-1.5 py-0 text-[10px] text-muted-foreground">
+              <span className="rounded border border-border bg-inset px-1.5 py-0 text-[10px] text-muted-foreground">
                 {row.facts_source}
               </span>
             )}
@@ -143,10 +143,10 @@ export function ObjectiveFactCheckupCard({
 
       {/* 4-Column Compact Financial Facts Strip */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 tabular-nums">
-        <div className="flex flex-col justify-between rounded-md border bg-neutral-50/70 p-2.5">
+        <div className="flex flex-col justify-between rounded-md border border-border bg-inset p-2.5">
           <div>
             <div className="text-[11px] text-muted-foreground">主倍数 · 5Y 分位</div>
-            <div className="mt-0.5 text-sm font-semibold text-foreground whitespace-nowrap">
+            <div className="mt-0.5 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
               {prim.label} {prim.value}
             </div>
           </div>
@@ -158,10 +158,10 @@ export function ObjectiveFactCheckupCard({
           </div>
         </div>
 
-        <div className="flex flex-col justify-between rounded-md border bg-neutral-50/70 p-2.5">
+        <div className="flex flex-col justify-between rounded-md border border-border bg-inset p-2.5">
           <div>
             <div className="text-[11px] text-muted-foreground">TTM 营收 · 同比</div>
-            <div className="mt-0.5 text-sm font-semibold text-foreground whitespace-nowrap">
+            <div className="mt-0.5 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
               {fmtBillions(row.revenue_ttm)}
             </div>
           </div>
@@ -182,10 +182,10 @@ export function ObjectiveFactCheckupCard({
           </div>
         </div>
 
-        <div className="flex flex-col justify-between rounded-md border bg-neutral-50/70 p-2.5">
+        <div className="flex flex-col justify-between rounded-md border border-border bg-inset p-2.5">
           <div>
             <div className="text-[11px] text-muted-foreground">TTM FCF · 收益率</div>
-            <div className="mt-0.5 text-sm font-semibold text-foreground whitespace-nowrap">
+            <div className="mt-0.5 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
               {fmtBillions(row.fcf_ttm)}
             </div>
           </div>
@@ -197,10 +197,10 @@ export function ObjectiveFactCheckupCard({
           </div>
         </div>
 
-        <div className="flex flex-col justify-between rounded-md border bg-neutral-50/70 p-2.5">
+        <div className="flex flex-col justify-between rounded-md border border-border bg-inset p-2.5">
           <div>
             <div className="text-[11px] text-muted-foreground">财报日 · 现价</div>
-            <div className="mt-0.5 text-sm font-semibold text-foreground whitespace-nowrap">
+            <div className="mt-0.5 font-mono text-sm font-semibold text-foreground whitespace-nowrap">
               {row.next_earnings
                 ? `${row.next_earnings.slice(5)} (${typeof row.days_to_earnings === 'number' && Number.isFinite(row.days_to_earnings) ? row.days_to_earnings : '—'}天)`
                 : row.earnings_status === 'clear'
@@ -219,14 +219,14 @@ export function ObjectiveFactCheckupCard({
       </div>
 
       {/* Compact Reverse DCF Fact Summary (full 3x3 grid remains in secondary drawer) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-neutral-50/60 px-3 py-2 text-[11px] tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-inset px-3 py-2 text-[11px] tabular-nums">
         <span className="font-medium text-foreground">反向 DCF 隐含增速（次级参考）</span>
         {rdcf.eligible ? (
           hasRdcfBase || hasRdcfBounds ? (
             <span className="text-muted-foreground">
               {hasRdcfBase && (
                 <>
-                  基准 <strong className="text-foreground">{fmtPct(rdcf.base_implied_growth_pct, 1)}</strong>
+                  基准 <strong className="font-mono text-foreground">{fmtPct(rdcf.base_implied_growth_pct, 1)}</strong>
                 </>
               )}
               {hasRdcfBounds && (
@@ -254,7 +254,7 @@ export function ObjectiveFactCheckupCard({
       </div>
 
       {/* Inline 4-Quarter Financial Quality Table */}
-      <div className="rounded-md border p-2.5">
+      <div className="rounded-md border border-border bg-inset/60 p-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-medium text-foreground">近 4 季财报事实速览</span>
           <span className="text-[11px] text-muted-foreground tabular-nums">
@@ -265,7 +265,7 @@ export function ObjectiveFactCheckupCard({
           <div className="mt-2 overflow-x-auto">
             <table className="w-full border-collapse text-[11px]">
               <thead>
-                <tr className="border-b text-left text-muted-foreground">
+                <tr className="border-b border-border text-left text-muted-foreground">
                   <th className="py-1 pr-2 font-medium">季度</th>
                   <th className="py-1 px-2 text-right font-medium">营收 (YoY)</th>
                   <th className="py-1 px-2 text-right font-medium">毛利率</th>
@@ -276,20 +276,20 @@ export function ObjectiveFactCheckupCard({
               </thead>
               <tbody>
                 {row.quality_4q.quarters.map((q) => (
-                  <tr key={q.date} className="border-b last:border-b-0 tabular-nums">
-                    <td className="py-1 pr-2 whitespace-nowrap">
+                  <tr key={q.date} className="border-b border-border last:border-b-0 font-mono tabular-nums">
+                    <td className="py-1 pr-2 whitespace-nowrap text-slate-300">
                       {q.date} {q.period ?? ''}
                     </td>
-                    <td className="py-1 px-2 text-right whitespace-nowrap">
+                    <td className="py-1 px-2 text-right whitespace-nowrap text-foreground">
                       {fmtBillions(q.revenue)}{' '}
                       {typeof q.revenue_yoy_pct === 'number' && Number.isFinite(q.revenue_yoy_pct) && (
                         <span className="text-muted-foreground">({fmtSignedPct(q.revenue_yoy_pct, 1)})</span>
                       )}
                     </td>
-                    <td className="py-1 px-2 text-right whitespace-nowrap">{fmtPct(q.gross_margin_pct, 1)}</td>
-                    <td className="py-1 px-2 text-right whitespace-nowrap">{fmtBillions(q.operating_cash_flow)}</td>
-                    <td className="py-1 px-2 text-right whitespace-nowrap">{fmtBillions(q.net_income)}</td>
-                    <td className="py-1 pl-2 text-right whitespace-nowrap">{fmtMult(q.cfo_to_net_income, 2)}</td>
+                    <td className="py-1 px-2 text-right whitespace-nowrap text-foreground">{fmtPct(q.gross_margin_pct, 1)}</td>
+                    <td className="py-1 px-2 text-right whitespace-nowrap text-foreground">{fmtBillions(q.operating_cash_flow)}</td>
+                    <td className="py-1 px-2 text-right whitespace-nowrap text-foreground">{fmtBillions(q.net_income)}</td>
+                    <td className="py-1 pl-2 text-right whitespace-nowrap text-foreground">{fmtMult(q.cfo_to_net_income, 2)}</td>
                   </tr>
                 ))}
               </tbody>

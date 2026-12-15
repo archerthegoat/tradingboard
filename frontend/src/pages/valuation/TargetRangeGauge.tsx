@@ -34,36 +34,36 @@ export function TargetRangeMiniGauge({
     <div className="inline-flex items-center gap-1.5" title={tooltip}>
       {hasRange && clampedPos != null ? (
         <div className="relative flex h-4 w-24 items-center">
-          <div className="h-[2px] w-full rounded bg-neutral-300" />
+          <div className="h-[2px] w-full rounded bg-slate-700" />
           {/* Bear & Bull end caps */}
-          <div className="absolute left-0 h-2 w-[1.5px] bg-neutral-400" />
-          <div className="absolute right-0 h-2 w-[1.5px] bg-neutral-400" />
+          <div className="absolute left-0 h-2 w-[1.5px] bg-slate-500" />
+          <div className="absolute right-0 h-2 w-[1.5px] bg-slate-500" />
           {/* Base tick */}
           <div
-            className="absolute h-2.5 w-[2px] -translate-x-1/2 bg-neutral-600"
+            className="absolute h-2.5 w-[2px] -translate-x-1/2 bg-sky-400"
             style={{ left: `${basePct}%` }}
           />
           {/* Live price marker */}
           <div
             className={cn(
-              'absolute h-2.5 w-2.5 -translate-x-1/2 rounded-full border border-white shadow-xs',
+              'absolute h-2.5 w-2.5 -translate-x-1/2 rounded-full border border-surface ring-1 ring-slate-200/50 shadow-xs',
               belowBear
-                ? 'bg-emerald-600'
+                ? 'bg-emerald-400'
                 : aboveBull
-                  ? 'bg-red-600'
+                  ? 'bg-rose-400'
                   : (summary.base_upside_pct ?? 0) >= 0
-                    ? 'bg-emerald-600'
-                    : 'bg-amber-600',
+                    ? 'bg-emerald-400'
+                    : 'bg-amber-400',
             )}
             style={{ left: `${clampedPos}%` }}
           />
           {belowBear && (
-            <span className="absolute -left-2 text-[9px] font-bold text-emerald-700" aria-label="低于 Bear">
+            <span className="absolute -left-2 text-[9px] font-bold text-pos" aria-label="低于 Bear">
               ◀
             </span>
           )}
           {aboveBull && (
-            <span className="absolute -right-2 text-[9px] font-bold text-red-600" aria-label="高于 Bull">
+            <span className="absolute -right-2 text-[9px] font-bold text-neg" aria-label="高于 Bull">
               ▶
             </span>
           )}
@@ -103,16 +103,16 @@ export function TargetRangeTrackCard({
   return (
     <section
       aria-label="目标价轨道"
-      className="flex flex-col gap-2.5 rounded-lg border bg-background p-3.5 text-xs"
+      className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface p-3.5 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-xs font-semibold text-foreground">目标价轨道（实时：TB 现价 vs 已发布档案）</h3>
-          <span className="rounded border bg-neutral-50 px-1.5 py-0.5 text-[10px] font-medium tabular-nums">
+          <span className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-300 tabular-nums">
             档案 v{dossier.version}
           </span>
           {dossier.status === 'archived' && (
-            <span className="rounded border border-neutral-300 bg-neutral-100 px-1.5 py-0.5 text-[10px] text-neutral-700">
+            <span className="rounded border border-border-strong bg-elevated px-1.5 py-0.5 text-[10px] text-slate-300">
               已归档
             </span>
           )}
@@ -124,14 +124,14 @@ export function TargetRangeTrackCard({
       </div>
 
       {/* Bear - Price - Base - Bull Visual Track */}
-      <div className="rounded-md border bg-neutral-50/60 px-3 py-2.5">
+      <div className="rounded-md border border-border bg-inset px-3 py-2.5">
         <div className="grid grid-cols-3 gap-2 tabular-nums">
           <div>
             <div className="text-[11px] text-muted-foreground">
               Bear ({Math.round(dossier.valuation.scenarios.bear.probability * 100)}%)
             </div>
-            <div className="text-sm font-semibold">{price(bear.target_price)}</div>
-            <div className={cn('text-[11px] font-medium', changeColor(bear.upside_pct))}>
+            <div className="font-mono text-sm font-semibold text-foreground">{price(bear.target_price)}</div>
+            <div className={cn('font-mono text-[11px] font-medium', changeColor(bear.upside_pct))}>
               {fmtSignedPct(bear.upside_pct, 1)}
             </div>
           </div>
@@ -139,8 +139,8 @@ export function TargetRangeTrackCard({
             <div className="text-[11px] text-muted-foreground">
               Base ({Math.round(dossier.valuation.scenarios.base.probability * 100)}%)
             </div>
-            <div className="text-sm font-semibold">{price(base.target_price)}</div>
-            <div className={cn('text-[11px] font-medium', changeColor(base.upside_pct))}>
+            <div className="font-mono text-sm font-semibold text-foreground">{price(base.target_price)}</div>
+            <div className={cn('font-mono text-[11px] font-medium', changeColor(base.upside_pct))}>
               {fmtSignedPct(base.upside_pct, 1)}
             </div>
           </div>
@@ -148,8 +148,8 @@ export function TargetRangeTrackCard({
             <div className="text-[11px] text-muted-foreground">
               Bull ({Math.round(dossier.valuation.scenarios.bull.probability * 100)}%)
             </div>
-            <div className="text-sm font-semibold">{price(bull.target_price)}</div>
-            <div className={cn('text-[11px] font-medium', changeColor(bull.upside_pct))}>
+            <div className="font-mono text-sm font-semibold text-foreground">{price(bull.target_price)}</div>
+            <div className={cn('font-mono text-[11px] font-medium', changeColor(bull.upside_pct))}>
               {fmtSignedPct(bull.upside_pct, 1)}
             </div>
           </div>
@@ -158,22 +158,20 @@ export function TargetRangeTrackCard({
         <div className="mt-3">
           {hasTrack ? (
             <div className="relative flex h-6 items-center">
-              <div className="h-1.5 w-full rounded-full bg-neutral-200" />
+              <div className="h-1.5 w-full rounded-full bg-hover" />
               <div
-                className="absolute h-3.5 w-[2px] -translate-x-1/2 bg-neutral-700"
+                className="absolute h-3.5 w-[2px] -translate-x-1/2 bg-sky-400"
                 style={{ left: `${basePct}%` }}
                 title={`Base 目标 ${price(base.target_price)}`}
               />
               <div
-                className={cn(
-                  'absolute flex -translate-x-1/2 flex-col items-center',
-                )}
+                className="absolute flex -translate-x-1/2 flex-col items-center"
                 style={{ left: `${clampedPos}%` }}
               >
                 <span
                   className={cn(
-                    'h-3 w-3 rounded-full border-2 border-white shadow',
-                    pos < 0 ? 'bg-emerald-600' : pos > 100 ? 'bg-red-600' : 'bg-foreground',
+                    'h-3 w-3 rounded-full border-2 border-surface ring-1 ring-slate-200/50 shadow',
+                    pos < 0 ? 'bg-emerald-400' : pos > 100 ? 'bg-rose-400' : 'bg-foreground',
                   )}
                 />
               </div>
@@ -185,12 +183,14 @@ export function TargetRangeTrackCard({
           )}
           <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
             <span>
-              现价 <strong className="font-semibold text-foreground">{price(live.price)}</strong>
-              {pos != null ? `（区间位置 ${pos.toFixed(1)}%${pos < 0 ? ' · 低于 Bear' : pos > 100 ? ' · 高于 Bull' : ''}）` : ''}
+              现价 <strong className="font-mono font-semibold text-foreground">{price(live.price)}</strong>
+              {pos != null
+                ? `（区间位置 ${pos.toFixed(1)}%${pos < 0 ? ' · 低于 Bear' : pos > 100 ? ' · 高于 Bull' : ''}）`
+                : ''}
             </span>
             <span>
-              概率加权 <strong className="font-semibold text-foreground">{price(live.prob_weighted.target_price)}</strong>{' '}
-              <span className={changeColor(live.prob_weighted.upside_pct)}>
+              概率加权 <strong className="font-mono font-semibold text-foreground">{price(live.prob_weighted.target_price)}</strong>{' '}
+              <span className={cn('font-mono', changeColor(live.prob_weighted.upside_pct))}>
                 ({fmtSignedPct(live.prob_weighted.upside_pct, 1)})
               </span>
             </span>
@@ -203,8 +203,8 @@ export function TargetRangeTrackCard({
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
           {row.analyst_target_median != null && (
             <span>
-              分析师中位 <strong className="font-medium text-foreground">{price(row.analyst_target_median)}</strong>
-              <span className="ml-1 rounded border border-neutral-300 bg-background px-1 py-0 text-[10px]">非官方</span>
+              分析师中位 <strong className="font-mono font-medium text-foreground">{price(row.analyst_target_median)}</strong>
+              <span className="ml-1 rounded border border-border-strong bg-inset px-1 py-0 text-[10px]">非官方</span>
             </span>
           )}
           {dossier.price_at_publish != null && (

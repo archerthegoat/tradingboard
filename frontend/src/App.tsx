@@ -1,10 +1,11 @@
-import { type QueryClient, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import {
   breadthQuery,
   eventsQuery,
   eventsRadarQuery,
+  type MarketCard,
   marketQuery,
   sectorsQuery,
   useGenerationSync,
@@ -14,8 +15,11 @@ import {
 import { CommandPalette, ShortcutSheet } from '@/components/CommandPalette'
 import { FreshnessIndicator } from '@/components/FreshnessIndicator'
 import { PageSkeleton } from '@/components/Primitives'
+import { QuickFactProvider, useQuickFact } from '@/components/QuickFactContext'
+import { changeColor, delta, reading, riskColor } from '@/lib/format'
 import { HotkeysProvider } from '@/lib/hotkeys'
 import { isTypingTarget, useHotkeys, useHotkeysContext } from '@/lib/hotkeysStore'
+import { cn } from '@/lib/utils'
 
 const loadMarketPage = () => import('@/pages/market/MarketPage')
 const loadBreadthPage = () => import('@/pages/breadth/BreadthPage')
@@ -146,6 +150,112 @@ function EventsLegacyRedirect() {
   return <Navigate to={`/radar${location.hash}`} replace />
 }
 
+type PulseItem = {
+  id: string
+  label: string
+  valueText: string
+  deltaText: string | null
+  deltaTone: string
+  title: string
+  onClick: () => void
+}
+
+function formatPulseValue(value: number, unit: MarketCard['unit']): string {
+  if (unit === '%' || unit === 'pp') {
+    const text = value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    return unit === '%' ? `${text}%` : `${text} pp`
+  }
+  return reading(value, unit)
+}
+
+function MarketPulseStrip() {
+  const navigate = useNavigate()
+  const { openQuickFact } = useQuickFact()
+  // Reads from cached marketQuery (no extra API call when prefetched/loaded).
+  const market = useQuery({ ...marketQuery, retry: false })
+
+  const items = useMemo<PulseItem[]>(() => {
+    const data = market.data
+    if (!data || !Array.isArray(data.groups)) return []
+    const byKey = new Map<string, MarketCard>()
+    for (const group of data.groups) {
+      for (const card of group.cards ?? []) {
+        byKey.set(card.key, card)
+      }
+    }
+
+    const out: PulseItem[] = []
+    const pushCard = (
+      key: string,
+      label: string,
+      action: () => void,
+      useRiskTone: boolean,
+    ) => {
+      const card = byKey.get(key)
+      if (!card || card.value == null) return
+      const dText = card.change_1d != null ? delta(card.change_1d, card.change_mode, card.unit) : null
+      const dTone = useRiskTone ? riskColor(card.change_1d, card.risk_off) : changeColor(card.change_1d)
+      out.push({
+        id: key,
+        label,
+        valueText: formatPulseValue(card.value, card.unit),
+        deltaText: dText,
+        deltaTone: dTone,
+        title: `${card.label} (${card.as_of ?? data.as_of ?? '—'})`,
+        onClick: action,
+      })
+    }
+
+    pushCard('SPX', 'SPX', () => navigate('/market?tab=macro'), false)
+
+    const ndxCard = byKey.get('NDX') ?? byKey.get('QQQ')
+    if (ndxCard && ndxCard.value != null) {
+      pushCard(ndxCard.key, ndxCard.key === 'QQQ' ? 'QQQ' : 'NDX', () => openQuickFact('QQQ'), false)
+    } else {
+      const qqqBench = (data.trend_benchmarks ?? []).find((b) => b.symbol === 'QQQ')
+      if (qqqBench && qqqBench.close != null) {
+        out.push({
+          id: 'QQQ',
+          label: 'QQQ',
+          valueText: reading(qqqBench.close, ''),
+          deltaText: qqqBench.vs_ma200 != null ? `${qqqBench.vs_ma200 > 0 ? '+' : ''}${qqqBench.vs_ma200.toFixed(1)}%` : null,
+          deltaTone: changeColor(qqqBench.vs_ma200),
+          title: `QQQ 相对 200DMA (${qqqBench.as_of ?? data.as_of ?? '—'}) · 点击打开标的速览`,
+          onClick: () => openQuickFact('QQQ'),
+        })
+      }
+    }
+
+    pushCard('VIX', 'VIX', () => navigate('/market?tab=macro'), true)
+    pushCard('US10Y', 'US10Y', () => navigate('/market?tab=macro'), true)
+    pushCard('HY_OAS', 'HY_OAS', () => navigate('/market?tab=macro'), true)
+    return out
+  }, [market.data, navigate, openQuickFact])
+
+  if (items.length === 0) return null
+
+  return (
+    <div
+      aria-label="市场实时脉搏"
+      className="hidden min-w-0 items-center gap-1 overflow-hidden xl:flex 2xl:gap-1.5"
+    >
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          onClick={item.onClick}
+          title={item.title}
+          className="inline-flex shrink-0 items-baseline gap-1 rounded border border-transparent bg-inset/70 px-1 py-0.5 font-mono text-[11px] tabular-nums transition-colors hover:border-border-strong hover:bg-hover 2xl:px-1.5"
+        >
+          <span className="text-[10px] text-muted-foreground">{item.label}</span>
+          <span className="font-medium text-foreground">{item.valueText}</span>
+          {item.deltaText && <span className={cn('text-[10px]', item.deltaTone)}>{item.deltaText}</span>}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function AppShell() {
   useGenerationSync()
   const queryClient = useQueryClient()
@@ -207,21 +317,21 @@ function AppShell() {
   })
 
   return (
-    <div className="flex h-screen flex-col text-foreground">
-      <header className="@container flex h-11 shrink-0 items-center justify-between gap-3 border-b bg-background px-4">
-        <div className="flex min-w-0 items-center gap-3">
+    <div className="flex h-screen flex-col bg-canvas text-foreground">
+      <header className="@container flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 2xl:gap-3 2xl:px-4">
+        <div className="flex min-w-0 items-center gap-2 2xl:gap-3">
           <div className="flex shrink-0 items-center gap-1.5">
-            <span className="text-sm font-semibold tracking-tight">tradingboard</span>
+            <span className="text-sm font-semibold tracking-tight text-foreground">tradingboard</span>
             <span
               title="AI-Native 只读可视化看板（变更操作由 tb CLI / Agent 执行）"
-              className="rounded border border-neutral-200 bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wide text-muted-foreground"
+              className="rounded border border-border-strong bg-inset px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wide text-muted-foreground"
             >
               READ-ONLY
             </span>
           </div>
           <nav
             aria-label="主导航"
-            className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg bg-neutral-100 p-0.5"
+            className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-border bg-inset p-0.5"
           >
             {WORKBENCHES.map((item) => (
               <NavLink
@@ -236,8 +346,8 @@ function AppShell() {
                 }}
                 className={({ isActive }) =>
                   isActive
-                    ? 'inline-flex h-7 shrink-0 items-center rounded-md bg-background px-3.5 text-[13px] font-medium text-foreground shadow-xs transition-colors'
-                    : 'inline-flex h-7 shrink-0 items-center rounded-md px-3.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground'
+                    ? 'inline-flex h-7 shrink-0 items-center rounded bg-hover px-2.5 text-[13px] font-medium text-foreground ring-1 ring-border-strong transition-colors 2xl:px-3.5'
+                    : 'inline-flex h-7 shrink-0 items-center rounded px-2.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground 2xl:px-3.5'
                 }
               >
                 {item.label}
@@ -245,6 +355,9 @@ function AppShell() {
             ))}
           </nav>
         </div>
+
+        <MarketPulseStrip />
+
         <div className="flex shrink-0 items-center gap-1.5">
           <FreshnessIndicator />
           <button
@@ -252,7 +365,7 @@ function AppShell() {
             onClick={() => setPaletteOpen(true)}
             aria-label="打开命令面板"
             title="打开命令面板 (⌘K)"
-            className="inline-flex h-6 items-center gap-1 rounded border px-2 font-mono text-[11px] text-muted-foreground hover:bg-neutral-100 hover:text-foreground"
+            className="inline-flex h-6 items-center gap-1 rounded border border-border-strong bg-inset px-2 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
           >
             ⌘K
           </button>
@@ -261,7 +374,7 @@ function AppShell() {
             onClick={() => setShortcutsOpen((v) => !v)}
             aria-label="快捷键速查表"
             title="快捷键速查表 (?)"
-            className="inline-flex h-6 w-6 items-center justify-center rounded border font-mono text-[11px] text-muted-foreground hover:bg-neutral-100 hover:text-foreground"
+            className="inline-flex h-6 w-6 items-center justify-center rounded border border-border-strong bg-inset font-mono text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
           >
             ?
           </button>
@@ -319,7 +432,9 @@ function AppShell() {
 export default function App() {
   return (
     <HotkeysProvider>
-      <AppShell />
+      <QuickFactProvider>
+        <AppShell />
+      </QuickFactProvider>
     </HotkeysProvider>
   )
 }

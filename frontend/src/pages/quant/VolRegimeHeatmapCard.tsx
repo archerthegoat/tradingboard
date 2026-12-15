@@ -12,6 +12,12 @@ import {
   getCrossAssetHeatmapCells,
   getRegimeMap,
 } from '@/api/v4QuantTypes'
+import {
+  DARK_HATCHED_NA_STYLE,
+  darkDivergingCellStyle,
+  darkEs95CellStyle,
+  darkSessionCountCellStyle,
+} from '@/components/charts/chartTheme'
 import { MethodNote, Segmented } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import {
@@ -21,7 +27,6 @@ import {
   fmtFinitePct,
   fmtFinitePp,
   formatAssetClassLabel,
-  HATCHED_NA_STYLE,
   isFiniteNum,
   SPLIT_MODE_META,
   VOL_REGIME_META,
@@ -42,47 +47,10 @@ function metricColorStyle(metric: HeatmapMetricKey, value: number | null): {
   color?: string
 } {
   if (!isFiniteNum(value)) return {}
-  if (metric === 'ann_active_pp') {
-    const mag = Math.min(1, Math.abs(value) / 10)
-    if (mag < 0.03) return { backgroundColor: '#f8fafc', color: '#334155' }
-    if (value > 0) {
-      const r = Math.round(240 - mag * (240 - 16))
-      const g = Math.round(253 - mag * (253 - 185))
-      const b = Math.round(244 - mag * (244 - 129))
-      return { backgroundColor: `rgb(${r}, ${g}, ${b})`, color: mag >= 0.65 ? '#ffffff' : '#065f46' }
-    }
-    const r = Math.round(254 - mag * (254 - 220))
-    const g = Math.round(242 - mag * (242 - 38))
-    const b = Math.round(242 - mag * (242 - 38))
-    return { backgroundColor: `rgb(${r}, ${g}, ${b})`, color: mag >= 0.65 ? '#ffffff' : '#991b1b' }
-  }
-  if (metric === 'hac_sharpe') {
-    const mag = Math.min(1, Math.abs(value) / 1.5)
-    if (mag < 0.03) return { backgroundColor: '#f8fafc', color: '#334155' }
-    if (value > 0) {
-      const r = Math.round(240 - mag * (240 - 5))
-      const g = Math.round(253 - mag * (253 - 150))
-      const b = Math.round(244 - mag * (244 - 105))
-      return { backgroundColor: `rgb(${r}, ${g}, ${b})`, color: mag >= 0.65 ? '#ffffff' : '#065f46' }
-    }
-    const r = Math.round(254 - mag * (254 - 220))
-    const g = Math.round(242 - mag * (242 - 38))
-    const b = Math.round(242 - mag * (242 - 38))
-    return { backgroundColor: `rgb(${r}, ${g}, ${b})`, color: mag >= 0.65 ? '#ffffff' : '#991b1b' }
-  }
-  if (metric === 'hist_es_95_pct') {
-    const mag = Math.min(1, Math.abs(value) / 6)
-    const r = Math.round(255 - mag * (255 - 220))
-    const g = Math.round(247 - mag * (247 - 38))
-    const b = Math.round(237 - mag * (237 - 38))
-    return { backgroundColor: `rgb(${r}, ${g}, ${b})`, color: mag >= 0.65 ? '#ffffff' : '#9a3412' }
-  }
-  // n_sessions
-  const mag = Math.min(1, Math.max(0, value) / 1000)
-  const r = Math.round(241 - mag * (241 - 186))
-  const g = Math.round(245 - mag * (245 - 230))
-  const b = Math.round(249 - mag * (249 - 253))
-  return { backgroundColor: `rgb(${r}, ${g}, ${b})`, color: '#0f172a' }
+  if (metric === 'ann_active_pp') return darkDivergingCellStyle(value, 10)
+  if (metric === 'hac_sharpe') return darkDivergingCellStyle(value, 1.5)
+  if (metric === 'hist_es_95_pct') return darkEs95CellStyle(value, 6)
+  return darkSessionCountCellStyle(value, 1000)
 }
 
 function readRegimeMetricValue(
@@ -207,17 +175,17 @@ export function VolRegimeHeatmapCard({
         role="status"
         aria-busy="true"
         aria-label="波动率分期稳定性热力图加载中"
-        className="rounded-lg border bg-background p-3.5 text-xs text-muted-foreground"
+        className="rounded-lg border border-border bg-surface p-3.5 text-xs text-muted-foreground"
       >
         <div className="flex items-center justify-between">
           <span className="font-semibold text-foreground">因果波动率分期稳定性与跨资产热力矩阵</span>
           <span className="text-[11px]">加载中…</span>
         </div>
         <div className="mt-2.5 grid grid-cols-2 gap-2 lg:grid-cols-4">
-          <div className="h-20 rounded border bg-neutral-50/70" />
-          <div className="h-20 rounded border bg-neutral-50/70" />
-          <div className="h-20 rounded border bg-neutral-50/70" />
-          <div className="h-20 rounded border bg-neutral-50/70" />
+          <div className="h-20 animate-pulse rounded border border-border bg-inset" />
+          <div className="h-20 animate-pulse rounded border border-border bg-inset" />
+          <div className="h-20 animate-pulse rounded border border-border bg-inset" />
+          <div className="h-20 animate-pulse rounded border border-border bg-inset" />
         </div>
       </div>
     )
@@ -227,10 +195,10 @@ export function VolRegimeHeatmapCard({
     return (
       <section
         aria-label="波动率分期稳定性热力图"
-        className="flex flex-col gap-1.5 rounded-lg border border-dashed bg-neutral-50/60 p-3.5 text-xs"
+        className="flex flex-col gap-1.5 rounded-lg border border-dashed border-border bg-surface p-3.5 text-xs"
       >
         <div className="flex items-center gap-1.5 font-semibold text-foreground">
-          <Grid3X3 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+          <Grid3X3 className="h-3.5 w-3.5 text-info" aria-hidden="true" />
           <span>因果波动率分期稳定性与跨资产热力矩阵</span>
         </div>
         <p className="text-muted-foreground">
@@ -253,31 +221,31 @@ export function VolRegimeHeatmapCard({
   return (
     <section
       aria-label="波动率分期稳定性热力图"
-      className="flex flex-col gap-3 rounded-lg border bg-background p-3.5 text-xs"
+      className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5 text-xs"
     >
       {/* Header & Split / Warning Badges + Read-Only Metric Toggle */}
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b pb-2.5">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-            <Grid3X3 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <Grid3X3 className="h-4 w-4 text-info" aria-hidden="true" />
             <span>因果波动率分期稳定性（4 态 Regime）</span>
           </h3>
           <span className={cn('rounded border px-1.5 py-0.5 text-[10px] font-medium', splitMeta.chip)}>
             {splitMeta.label}
           </span>
           {data.basis && (
-            <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            <span className="rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
               口径 {data.basis}
             </span>
           )}
           {stability?.regime_concentration_flag && (
-            <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-950">
+            <span className="inline-flex items-center gap-1 rounded border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
               <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>单一波动期依赖警示</span>
             </span>
           )}
           {crossAsset?.overfit_to_single_asset_flag && (
-            <span className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-950">
+            <span className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
               <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>单品种过拟合警示</span>
             </span>
@@ -290,7 +258,7 @@ export function VolRegimeHeatmapCard({
               </p>
               <p>
                 未晋升规格强制在 Dev 截断样本内评估；低样本单元（<code className="font-mono">low_sample=true</code>
-                ）统一灰底斜纹标注 <code className="font-mono">N/A</code>，不作夸大外推。
+                ）统一暗纹斜线标注 <code className="font-mono">N/A</code>，不作夸大外推。
               </p>
               <p>
                 若超额收益高度集中在单一波动分期则点亮「单一波动期依赖警示」；若跨资产有效独立资产数偏低或仅在单一品种成立则点亮「单品种过拟合警示」。
@@ -311,29 +279,29 @@ export function VolRegimeHeatmapCard({
       {/* Part A: 4-State Causal Volatility Regime Breakdown */}
       {stability && (
         <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded bg-neutral-50/80 px-2.5 py-1.5 text-[11px] text-muted-foreground tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded border border-border bg-inset px-2.5 py-1.5 text-[11px] text-muted-foreground tabular-nums">
             <span>
-              覆盖分期 <strong className="text-foreground">{stability.covered_regimes}/4</strong>
+              覆盖分期 <strong className="font-mono text-foreground">{stability.covered_regimes}/4</strong>
             </span>
             <span>
-              正超额分期 <strong className="text-foreground">{stability.positive_regimes_count}/4</strong>
+              正超额分期 <strong className="font-mono text-foreground">{stability.positive_regimes_count}/4</strong>
             </span>
             <span>
               分期离散度{' '}
-              <strong className="text-foreground">
+              <strong className="font-mono text-foreground">
                 {fmtFinitePp(stability.regime_active_dispersion, 2, false)}
               </strong>
             </span>
             <span>
               最弱分期{' '}
-              <strong className="text-foreground">
+              <strong className="font-mono text-foreground">
                 {worstRegimeMeta ? worstRegimeMeta.shortLabel : stability.worst_regime_key ?? '—'}{' '}
                 ({fmtFinitePp(stability.worst_regime_active_pp, 2, true)})
               </strong>
             </span>
             <span>
               危机尾部超额{' '}
-              <strong className="text-foreground">
+              <strong className="font-mono text-foreground">
                 {fmtFinitePp(stability.crisis_tail_alpha_pp, 2, true)}
               </strong>
             </span>
@@ -349,7 +317,7 @@ export function VolRegimeHeatmapCard({
               const row = regimeMap[regKey]
               const val = readRegimeMetricValue(row, metric)
               const isNaCell = metric !== 'n_sessions' && (!row || row.low_sample || !isFiniteNum(val))
-              const colorStyle = isNaCell ? HATCHED_NA_STYLE : metricColorStyle(metric, val)
+              const colorStyle = isNaCell ? DARK_HATCHED_NA_STYLE : metricColorStyle(metric, val)
 
               return (
                 <article
@@ -360,7 +328,9 @@ export function VolRegimeHeatmapCard({
                   style={colorStyle}
                   className={cn(
                     'flex flex-col justify-between gap-1.5 rounded-lg border p-2.5',
-                    isNaCell && 'border-dashed border-neutral-300 text-muted-foreground',
+                    isNaCell
+                      ? 'border-dashed border-border-strong text-muted-foreground'
+                      : 'border-white/10',
                   )}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -369,38 +339,38 @@ export function VolRegimeHeatmapCard({
                       <span>{regMeta.label}</span>
                     </span>
                     {row?.low_sample && (
-                      <span className="rounded bg-white/80 px-1 py-0 text-[9px] font-medium text-neutral-600">
+                      <span className="rounded border border-border bg-canvas/85 px-1 py-0 text-[9px] font-medium text-slate-300">
                         低样本
                       </span>
                     )}
                   </div>
 
-                  <div className="text-base font-semibold tracking-tight">
+                  <div className="font-mono text-base font-semibold tracking-tight">
                     {isNaCell ? 'N/A' : formatMetricValue(metric, val)}
                   </div>
 
-                  <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 rounded bg-white/75 px-2 py-1 text-[10px] text-neutral-700">
+                  <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 rounded border border-white/10 bg-canvas/75 px-2 py-1 text-[10px] text-slate-200">
                     <div>
-                      <dt className="text-neutral-500">样本占比</dt>
-                      <dd className="font-medium">
+                      <dt className="text-slate-400">样本占比</dt>
+                      <dd className="font-mono font-medium">
                         {row ? `${row.n_sessions}日 (${fmtFinitePct(row.pct_of_sample, 0)})` : '—'}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-neutral-500">CAGR 贡献</dt>
-                      <dd className="font-medium">
+                      <dt className="text-slate-400">CAGR 贡献</dt>
+                      <dd className="font-mono font-medium">
                         {row?.low_sample ? 'N/A' : fmtFinitePp(row?.cagr_contrib_pp, 2, true)}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-neutral-500">年化收益</dt>
-                      <dd className="font-medium">
+                      <dt className="text-slate-400">年化收益</dt>
+                      <dd className="font-mono font-medium">
                         {row?.low_sample ? 'N/A' : fmtFinitePct(row?.ann_return_pct, 1, true)}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-neutral-500">ES95 / 夏普</dt>
-                      <dd className="font-medium">
+                      <dt className="text-slate-400">ES95 / 夏普</dt>
+                      <dd className="font-mono font-medium">
                         {row?.low_sample
                           ? 'N/A'
                           : `${fmtEs95Loss(row?.hist_es_95_pct, 1)} / ${fmtFiniteFixed(row?.hac_sharpe, 2, true)}`}
@@ -419,30 +389,30 @@ export function VolRegimeHeatmapCard({
         <div
           role="region"
           aria-label="跨资产与波动分期二维热力矩阵"
-          className="flex flex-col gap-2 border-t pt-2.5"
+          className="flex flex-col gap-2 border-t border-border pt-2.5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums">
               <span className="font-semibold text-foreground">跨资产大类 × 波动分期二维热力矩阵</span>
-              <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-foreground">
+              <span className="rounded border border-border bg-elevated px-1.5 py-0.5 text-[10px] text-foreground">
                 有效独立资产数 N_eff ={' '}
-                <strong>{fmtFiniteFixed(crossAsset.effective_independent_assets, 2)}</strong>
+                <strong className="font-mono">{fmtFiniteFixed(crossAsset.effective_independent_assets, 2)}</strong>
               </span>
               <span className="text-muted-foreground">
                 正超额资产{' '}
-                <strong className="text-foreground">
+                <strong className="font-mono text-foreground">
                   {breadthCounts.positiveAssets ?? '—'}/{breadthCounts.totalAssets ?? '—'}
                 </strong>
               </span>
               <span className="text-muted-foreground">
                 正超额大类{' '}
-                <strong className="text-foreground">
+                <strong className="font-mono text-foreground">
                   {breadthCounts.positiveClasses ?? '—'}/{breadthCounts.totalClasses ?? '—'}
                 </strong>
               </span>
               <span className="text-muted-foreground">
                 跨资产中位超额{' '}
-                <strong className="text-foreground">
+                <strong className="font-mono text-foreground">
                   {fmtFinitePp(crossAsset.cross_asset_median_active_pp, 2, true)}
                 </strong>
               </span>
@@ -453,7 +423,7 @@ export function VolRegimeHeatmapCard({
               )}
             </div>
             {crossAsset.overfit_to_single_asset_flag && (
-              <span className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-medium text-red-900">
+              <span className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
                 <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                 <span>跨资产泛化不足 · 警惕单品种过拟合</span>
               </span>
@@ -485,7 +455,7 @@ export function VolRegimeHeatmapCard({
                           const val = readHeatmapCellMetricValue(cell, metric)
                           const isNaCell =
                             metric !== 'n_sessions' && (!cell || cell.low_sample || !isFiniteNum(val))
-                          const cellStyle = isNaCell ? HATCHED_NA_STYLE : metricColorStyle(metric, val)
+                          const cellStyle = isNaCell ? DARK_HATCHED_NA_STYLE : metricColorStyle(metric, val)
                           const display = isNaCell
                             ? 'N/A'
                             : formatMetricValue(metric, val)
@@ -507,16 +477,16 @@ export function VolRegimeHeatmapCard({
                                     : `${formatAssetClassLabel(ac)} × ${VOL_REGIME_META[regKey].shortLabel}：N/A`
                                 }
                                 className={cn(
-                                  'flex h-9 w-full flex-col items-center justify-center rounded border text-[11px] font-medium transition-shadow',
+                                  'flex h-9 w-full flex-col items-center justify-center rounded border font-mono text-[11px] font-medium transition-shadow',
                                   isNaCell
-                                    ? 'border-dashed border-neutral-300 text-neutral-500'
-                                    : 'border-black/5',
-                                  isHovered && 'ring-1 ring-neutral-900',
+                                    ? 'border-dashed border-border-strong text-muted-foreground'
+                                    : 'border-white/10',
+                                  isHovered && 'ring-1 ring-sky-400',
                                 )}
                               >
                                 <span>{display}</span>
                                 {cell?.low_sample && metric === 'n_sessions' && (
-                                  <span className="text-[9px] font-normal text-neutral-500">低样本</span>
+                                  <span className="font-sans text-[9px] font-normal text-slate-400">低样本</span>
                                 )}
                               </button>
                             </td>
@@ -532,14 +502,14 @@ export function VolRegimeHeatmapCard({
                 <div
                   role="status"
                   aria-live="polite"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded border bg-neutral-50/80 px-2.5 py-1.5 text-[11px] text-muted-foreground tabular-nums"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-inset px-2.5 py-1.5 text-[11px] text-muted-foreground tabular-nums"
                 >
                   <span className="font-medium text-foreground">
                     {formatAssetClassLabel(hoveredCell.asset_class)} ×{' '}
                     {VOL_REGIME_META[hoveredCell.regime]?.label ?? hoveredCell.regime}
                     {hoveredCell.low_sample && '（低样本）'}
                   </span>
-                  <span>
+                  <span className="font-mono">
                     样本 {hoveredCell.n_sessions}日 · 年化超额{' '}
                     {hoveredCell.low_sample ? 'N/A' : fmtFinitePp(hoveredCell.ann_active_pp, 2, true)} · HAC 夏普{' '}
                     {hoveredCell.low_sample ? 'N/A' : fmtFiniteFixed(hoveredCell.hac_sharpe, 2, true)} · ES95{' '}
@@ -549,7 +519,7 @@ export function VolRegimeHeatmapCard({
               )}
             </>
           ) : (
-            <p className="rounded border border-dashed bg-neutral-50/60 px-3 py-3 text-center text-[11px] text-muted-foreground">
+            <p className="rounded border border-dashed border-border bg-inset/60 px-3 py-3 text-center text-[11px] text-muted-foreground">
               暂无跨资产大类热力单元数据。
             </p>
           )}
@@ -558,7 +528,7 @@ export function VolRegimeHeatmapCard({
         <div
           role="region"
           aria-label="跨资产稳健性按需扫描"
-          className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-[11px]"
+          className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-[11px]"
         >
           <div className="flex flex-col gap-0.5">
             <span className="font-semibold text-foreground">跨资产大类 × 波动分期二维热力矩阵</span>
@@ -576,7 +546,7 @@ export function VolRegimeHeatmapCard({
             <button
               type="button"
               onClick={() => setExpandedCrossAssetKey(targetKey)}
-              className="rounded border border-neutral-300 bg-neutral-50 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-neutral-100"
+              className="rounded border border-sky-400/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/20"
             >
               展开跨资产稳健性矩阵
             </button>

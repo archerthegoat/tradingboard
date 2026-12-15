@@ -138,29 +138,29 @@ export function UnifiedLedgerPanel({
 
   return (
     <section aria-label="不可篡改账本" className="flex flex-col gap-3">
-      {/* Compact Unified Dual-Chain Status & Scope Toolbar (avoids duplicating QuantPage top header) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2 text-xs tabular-nums">
+      {/* Compact Unified Dual-Chain Status & Scope Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs tabular-nums">
         <div className="flex flex-wrap items-center gap-2">
           <div
             aria-label="事件账本哈希链状态"
             className={cn(
               'inline-flex flex-wrap items-center gap-1.5 rounded border px-2 py-0.5 text-[11px]',
               evChainValid === false
-                ? 'border-red-300 bg-red-50/70'
-                : 'border-neutral-200 bg-neutral-50/60',
+                ? 'border-rose-500/40 bg-rose-500/15'
+                : 'border-border bg-inset',
             )}
           >
             <span className="font-mono font-semibold text-foreground">event_trials</span>
             <span
               className={cn(
-                'inline-flex items-center gap-0.5 rounded px-1 py-0 text-[10px] font-medium whitespace-nowrap',
+                'inline-flex items-center gap-0.5 rounded border px-1 py-0 text-[10px] font-medium whitespace-nowrap',
                 evTrialsQuery.isPending
-                  ? 'bg-neutral-100 text-neutral-700'
+                  ? 'border-border bg-elevated text-slate-300'
                   : evTrialsQuery.isError || !evTrialsQuery.data
-                    ? 'bg-red-100 text-red-950'
+                    ? 'border-rose-500/35 bg-rose-500/15 text-rose-300'
                     : evTrialsQuery.data.chain_valid
-                      ? 'bg-emerald-100 text-emerald-950'
-                      : 'bg-red-100 text-red-950',
+                      ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                      : 'border-rose-500/35 bg-rose-500/15 text-rose-300',
               )}
             >
               {evTrialsQuery.isPending ? (
@@ -191,21 +191,21 @@ export function UnifiedLedgerPanel({
             className={cn(
               'inline-flex flex-wrap items-center gap-1.5 rounded border px-2 py-0.5 text-[11px]',
               stChainValid === false
-                ? 'border-red-300 bg-red-50/70'
-                : 'border-neutral-200 bg-neutral-50/60',
+                ? 'border-rose-500/40 bg-rose-500/15'
+                : 'border-border bg-inset',
             )}
           >
             <span className="font-mono font-semibold text-foreground">strategy_trials</span>
             <span
               className={cn(
-                'inline-flex items-center gap-0.5 rounded px-1 py-0 text-[10px] font-medium whitespace-nowrap',
+                'inline-flex items-center gap-0.5 rounded border px-1 py-0 text-[10px] font-medium whitespace-nowrap',
                 stTrialsQuery.isPending
-                  ? 'bg-neutral-100 text-neutral-700'
+                  ? 'border-border bg-elevated text-slate-300'
                   : stTrialsQuery.isError || !stTrialsQuery.data
-                    ? 'bg-red-100 text-red-950'
+                    ? 'border-rose-500/35 bg-rose-500/15 text-rose-300'
                     : stTrialsQuery.data.chain_valid
-                      ? 'bg-emerald-100 text-emerald-950'
-                      : 'bg-red-100 text-red-950',
+                      ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                      : 'border-rose-500/35 bg-rose-500/15 text-rose-300',
               )}
             >
               {stTrialsQuery.isPending ? (
@@ -245,9 +245,9 @@ export function UnifiedLedgerPanel({
       {evTrialsQuery.data && !evTrialsQuery.data.chain_valid && (
         <div
           role="alert"
-          className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs text-red-950"
+          className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-xs text-rose-200"
         >
-          <p className="font-medium">检测到事件试验账本（event_trials）哈希链异常，已阻断写入与挂出：</p>
+          <p className="font-medium text-rose-100">检测到事件试验账本（event_trials）哈希链异常，已阻断写入与挂出：</p>
           <ul className="mt-1 list-disc pl-4 text-[11px]">
             {evTrialsQuery.data.chain_errors.map((err) => (
               <li key={err}>{err}</li>
@@ -259,9 +259,9 @@ export function UnifiedLedgerPanel({
       {stTrialsQuery.data && !stTrialsQuery.data.chain_valid && (
         <div
           role="alert"
-          className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs text-red-950"
+          className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-xs text-rose-200"
         >
-          <p className="font-medium">检测到策略试验账本（strategy_trials）哈希链异常，已阻断写入与晋升：</p>
+          <p className="font-medium text-rose-100">检测到策略试验账本（strategy_trials）哈希链异常，已阻断写入与晋升：</p>
           <ul className="mt-1 list-disc pl-4 text-[11px]">
             {stTrialsQuery.data.chain_errors.map((err) => (
               <li key={err}>{err}</li>
@@ -285,8 +285,8 @@ export function UnifiedLedgerPanel({
 
           <section aria-label="试验账本" className="flex flex-col gap-3">
             {evTrialsQuery.data && evTrialsQuery.data.families.length > 0 && (
-              <div className="overflow-x-auto rounded-lg border bg-background">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
+              <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-inset/70 px-3 py-1.5 text-xs">
                   <span className="font-medium text-foreground">
                     只增不改试验账本（event_trials）· 假设族两级 Simes + BH-FDR 汇总（共 {evTrialsQuery.data.families.length} 族）
                   </span>
@@ -295,7 +295,7 @@ export function UnifiedLedgerPanel({
                       type="button"
                       aria-pressed={showFailedEventFamilies}
                       onClick={() => setShowFailedEventFamilies((prev) => !prev)}
-                      className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-neutral-100 tabular-nums whitespace-nowrap"
+                      className="inline-flex items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-hover tabular-nums whitespace-nowrap"
                     >
                       <Archive className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
                       <span>
@@ -312,7 +312,7 @@ export function UnifiedLedgerPanel({
                   </p>
                 ) : (
                   <table className="w-full text-xs tabular-nums">
-                    <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                    <thead className="border-b border-border bg-inset text-[11px] text-muted-foreground">
                       <tr>
                         <th className="px-3 py-1.5 text-left font-normal whitespace-nowrap">假设族</th>
                         <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">独立规格数</th>
@@ -325,27 +325,29 @@ export function UnifiedLedgerPanel({
                     </thead>
                     <tbody>
                       {visibleEventFamilies.map((fam) => (
-                        <tr key={fam.hypothesis_family} className="border-b last:border-b-0">
+                        <tr key={fam.hypothesis_family} className="border-b border-border/60 last:border-b-0 hover:bg-hover/50">
                           <td
                             title={fam.hypothesis_family}
                             className="max-w-[260px] truncate px-3 py-1.5 font-mono font-medium"
                           >
                             {fam.hypothesis_family}
                           </td>
-                          <td className="px-2 py-1.5 text-right whitespace-nowrap">{fam.n_specs}</td>
-                          <td className="px-2 py-1.5 text-right whitespace-nowrap">{fam.simes_p.toFixed(4)}</td>
-                          <td className="px-2 py-1.5 text-right whitespace-nowrap">{fam.q_value.toFixed(4)}</td>
+                          <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">{fam.n_specs}</td>
+                          <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">{fam.simes_p.toFixed(4)}</td>
+                          <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">{fam.q_value.toFixed(4)}</td>
                           <td className="px-2 py-1.5 text-center whitespace-nowrap">
                             <span
                               className={cn(
-                                'rounded px-1.5 py-0 text-[10px] font-medium',
-                                fam.passed ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-900',
+                                'rounded border px-1.5 py-0 text-[10px] font-medium',
+                                fam.passed
+                                  ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                                  : 'border-rose-500/35 bg-rose-500/15 text-rose-300',
                               )}
                             >
                               {fam.passed ? 'PASS' : 'FAIL'}
                             </span>
                           </td>
-                          <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                          <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
                             {fam.oos_peek_count}/3{fam.oos_contaminated ? ' ⚠' : ''}
                           </td>
                           <td
@@ -362,8 +364,8 @@ export function UnifiedLedgerPanel({
               </div>
             )}
 
-            <div className="overflow-x-auto rounded-lg border bg-background">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
+            <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-inset/70 px-3 py-1.5 text-xs">
                 <span className="font-medium text-foreground">
                   事件试验流水（event_trials，最新在前 · 共 {eventTrials.length} 条）
                 </span>
@@ -372,7 +374,7 @@ export function UnifiedLedgerPanel({
                     type="button"
                     aria-pressed={showFailedEventTrials}
                     onClick={() => setShowFailedEventTrials((prev) => !prev)}
-                    className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-neutral-100 tabular-nums"
+                    className="inline-flex items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-hover tabular-nums"
                   >
                     <Archive className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
                     <span>
@@ -395,7 +397,7 @@ export function UnifiedLedgerPanel({
                   <button
                     type="button"
                     onClick={() => setShowFailedEventTrials(true)}
-                    className="inline-flex h-7 items-center gap-1 rounded border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-100"
+                    className="inline-flex h-7 items-center gap-1 rounded border border-border bg-elevated px-2.5 text-xs font-medium text-foreground hover:bg-hover"
                   >
                     <Archive className="h-3 w-3" aria-hidden="true" />
                     <span>展开全部 {eventTrials.length} 条账本流水</span>
@@ -403,7 +405,7 @@ export function UnifiedLedgerPanel({
                 </div>
               ) : (
                 <table className="w-full text-xs tabular-nums">
-                  <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                  <thead className="border-b border-border bg-inset text-[11px] text-muted-foreground">
                     <tr>
                       <th className="px-2.5 py-1.5 text-left font-normal whitespace-nowrap">#</th>
                       <th className="px-2 py-1.5 text-left font-normal whitespace-nowrap">模式</th>
@@ -423,7 +425,7 @@ export function UnifiedLedgerPanel({
                         TRIAL_VERDICT_META[(t.verdict as TrialVerdict) ?? 'error'] ??
                         TRIAL_VERDICT_META.error
                       return (
-                        <tr key={t.id} className="border-b last:border-b-0">
+                        <tr key={t.id} className="border-b border-border/60 last:border-b-0 hover:bg-hover/50">
                           <td className="px-2.5 py-1.5 font-mono whitespace-nowrap">{t.id}</td>
                           <td className="px-2 py-1.5 font-mono text-[11px] whitespace-nowrap">{t.mode}</td>
                           <td
@@ -438,16 +440,16 @@ export function UnifiedLedgerPanel({
                           >
                             {t.spec_hash.slice(0, 12)}
                           </td>
-                          <td className="px-2 py-1.5 text-right whitespace-nowrap">{t.n_episodes_dev ?? '—'}</td>
-                          <td className="px-2 py-1.5 text-right whitespace-nowrap">{fmtSignedPp(t.stat_obs)}</td>
-                          <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                          <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">{t.n_episodes_dev ?? '—'}</td>
+                          <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">{fmtSignedPp(t.stat_obs)}</td>
+                          <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
                             {t.p_value != null ? t.p_value.toFixed(4) : '—'}
                           </td>
                           <td className="px-2 py-1.5 text-center whitespace-nowrap">
                             {t.is_first_for_hash ? '是' : '否'}
                           </td>
                           <td className="px-2 py-1.5 whitespace-nowrap">
-                            <span className={cn('rounded px-1.5 py-0 text-[10px] font-medium', vm.chip)}>
+                            <span className={cn('rounded border px-1.5 py-0 text-[10px] font-medium', vm.chip)}>
                               {t.verdict}
                             </span>
                           </td>
@@ -469,14 +471,14 @@ export function UnifiedLedgerPanel({
       {(scope === 'all' || scope === 'strategies') && (
         <section aria-label="策略试验账本" className="flex flex-col gap-3">
           {stTrialsQuery.isError && (
-            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-900">
+            <div role="alert" className="rounded-lg border border-rose-500/35 bg-rose-500/15 px-3.5 py-2 text-xs text-rose-200">
               策略试验账本读取失败：{stTrialsQuery.error.message}
             </div>
           )}
 
           {strategyFamilies.length > 0 && (
-            <div className="overflow-x-auto rounded-lg border bg-background">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
+            <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-inset/70 px-3 py-1.5 text-xs">
                 <span className="font-medium text-foreground">
                   策略假设族两级 Simes + BH + BB FDR 汇总（strategy_trials · 共 {strategyFamilies.length} 族）
                 </span>
@@ -485,7 +487,7 @@ export function UnifiedLedgerPanel({
                     type="button"
                     aria-pressed={showFailedStrategyFamilies}
                     onClick={() => setShowFailedStrategyFamilies((prev) => !prev)}
-                    className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-neutral-100 tabular-nums whitespace-nowrap"
+                    className="inline-flex items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-hover tabular-nums whitespace-nowrap"
                   >
                     <Archive className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
                     <span>
@@ -502,7 +504,7 @@ export function UnifiedLedgerPanel({
                 </p>
               ) : (
                 <table className="w-full text-xs tabular-nums">
-                  <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                  <thead className="border-b border-border bg-inset text-[11px] text-muted-foreground">
                     <tr>
                       <th className="px-3 py-1.5 text-left font-normal whitespace-nowrap">策略假设族</th>
                       <th className="px-2 py-1.5 text-right font-normal whitespace-nowrap">独立规格数</th>
@@ -515,27 +517,29 @@ export function UnifiedLedgerPanel({
                   </thead>
                   <tbody>
                     {visibleStrategyFamilies.map((fam) => (
-                      <tr key={fam.hypothesis_family} className="border-b last:border-b-0">
+                      <tr key={fam.hypothesis_family} className="border-b border-border/60 last:border-b-0 hover:bg-hover/50">
                         <td
                           title={fam.hypothesis_family}
                           className="max-w-[260px] truncate px-3 py-1.5 font-mono font-medium"
                         >
                           {fam.hypothesis_family}
                         </td>
-                        <td className="px-2 py-1.5 text-right whitespace-nowrap">{fam.n_specs}</td>
-                        <td className="px-2 py-1.5 text-right whitespace-nowrap">{fam.simes_p.toFixed(4)}</td>
-                        <td className="px-2 py-1.5 text-right whitespace-nowrap">{fam.q_value.toFixed(4)}</td>
+                        <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">{fam.n_specs}</td>
+                        <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">{fam.simes_p.toFixed(4)}</td>
+                        <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">{fam.q_value.toFixed(4)}</td>
                         <td className="px-2 py-1.5 text-center whitespace-nowrap">
                           <span
                             className={cn(
-                              'rounded px-1.5 py-0 text-[10px] font-medium',
-                              fam.passed ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-900',
+                              'rounded border px-1.5 py-0 text-[10px] font-medium',
+                              fam.passed
+                                ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                                : 'border-rose-500/35 bg-rose-500/15 text-rose-300',
                             )}
                           >
                             {fam.passed ? 'PASS' : 'FAIL'}
                           </span>
                         </td>
-                        <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                        <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
                           {fam.oos_peek_count}/{STRATEGY_MAX_OOS_PEEKS}
                           {fam.oos_contaminated ? ' ⚠' : ''}
                         </td>
@@ -553,8 +557,8 @@ export function UnifiedLedgerPanel({
             </div>
           )}
 
-          <div className="overflow-x-auto rounded-lg border bg-background">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/80 px-3 py-1.5 text-xs">
+          <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-inset/70 px-3 py-1.5 text-xs">
               <span className="font-medium text-foreground">
                 策略试验流水（strategy_trials，最新在前 · 共 {strategyTrials.length} 条）
               </span>
@@ -563,7 +567,7 @@ export function UnifiedLedgerPanel({
                   type="button"
                   aria-pressed={showFailedStrategyTrials}
                   onClick={() => setShowFailedStrategyTrials((prev) => !prev)}
-                  className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-neutral-100 tabular-nums"
+                  className="inline-flex items-center gap-1 rounded border border-border bg-elevated px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-hover tabular-nums"
                 >
                   <Archive className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
                   <span>
@@ -587,7 +591,7 @@ export function UnifiedLedgerPanel({
                 <button
                   type="button"
                   onClick={() => setShowFailedStrategyTrials(true)}
-                  className="inline-flex h-7 items-center gap-1 rounded border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-neutral-100"
+                  className="inline-flex h-7 items-center gap-1 rounded border border-border bg-elevated px-2.5 text-xs font-medium text-foreground hover:bg-hover"
                 >
                   <Archive className="h-3 w-3" aria-hidden="true" />
                   <span>展开全部 {strategyTrials.length} 条策略流水</span>
@@ -595,7 +599,7 @@ export function UnifiedLedgerPanel({
               </div>
             ) : (
               <table className="w-full text-xs tabular-nums">
-                <thead className="border-b bg-neutral-50/40 text-[11px] text-muted-foreground">
+                <thead className="border-b border-border bg-inset text-[11px] text-muted-foreground">
                   <tr>
                     <th className="px-2.5 py-1.5 text-left font-normal whitespace-nowrap">ID / 时间</th>
                     <th className="px-2 py-1.5 text-left font-normal whitespace-nowrap">模式 / 执行者</th>
@@ -612,11 +616,11 @@ export function UnifiedLedgerPanel({
                   {visibleStrategyTrials.map((t) => {
                     const vMeta = STRATEGY_VERDICT_META[t.verdict] ?? {
                       label: t.verdict,
-                      chip: 'bg-neutral-200 text-neutral-800',
+                      chip: 'border-border bg-elevated text-slate-300',
                     }
                     const matchedStrategy = t.strategy_id != null ? strategyById.get(t.strategy_id) : undefined
                     return (
-                      <tr key={t.id} className="border-b last:border-b-0">
+                      <tr key={t.id} className="border-b border-border/60 last:border-b-0 hover:bg-hover/50">
                         <td className="px-2.5 py-1.5 whitespace-nowrap">
                           <div className="font-mono font-medium text-foreground">#{t.id}</div>
                           <div className="text-[10px] text-muted-foreground">{formatShortTimestamp(t.created_at)}</div>
@@ -635,11 +639,11 @@ export function UnifiedLedgerPanel({
                           {t.hypothesis_family}
                         </td>
                         <td className="px-2 py-1.5 whitespace-nowrap">
-                          <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-medium', vMeta.chip)}>
+                          <span className={cn('rounded border px-1.5 py-0.5 text-[10px] font-medium', vMeta.chip)}>
                             {vMeta.label}
                           </span>
                           {t.evidence_grade && (
-                            <div className="mt-0.5 font-mono text-[9px] text-emerald-800">{t.evidence_grade}</div>
+                            <div className="mt-0.5 font-mono text-[9px] text-pos">{t.evidence_grade}</div>
                           )}
                         </td>
                         <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
@@ -648,7 +652,7 @@ export function UnifiedLedgerPanel({
                         <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
                           {t.p_value != null ? t.p_value.toFixed(4) : '—'}
                         </td>
-                        <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                        <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">
                           {t.oos_peek_count}/{STRATEGY_MAX_OOS_PEEKS}
                         </td>
                         <td
@@ -663,7 +667,7 @@ export function UnifiedLedgerPanel({
                               type="button"
                               title={matchedStrategy.key}
                               onClick={() => onInspectStrategy(matchedStrategy.key, matchedStrategy.version)}
-                              className="inline-flex max-w-full items-center gap-0.5 text-[11px] font-medium text-sky-800 hover:underline"
+                              className="inline-flex max-w-full items-center gap-0.5 text-[11px] font-medium text-sky-300 hover:underline"
                             >
                               <span className="truncate">{matchedStrategy.key}</span>
                               <ArrowRight className="h-3 w-3 shrink-0" aria-hidden="true" />

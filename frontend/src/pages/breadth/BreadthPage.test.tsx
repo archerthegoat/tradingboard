@@ -5,18 +5,18 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { BreadthScreen } from '@/api/queries'
 import App from '@/App'
-import type { SyncedPaneSpec } from '@/components/SyncedLineCharts'
+import type { SyncedGroupPane } from '@/components/charts/SyncedPaneGroup'
 
-vi.mock('@/components/SyncedLineCharts', () => ({
-  SyncedLineCharts: ({ panes, range }: { panes: SyncedPaneSpec[]; range: string }) => (
-    <div data-testid="synced-charts" data-range={range}>
+vi.mock('@/components/charts/SyncedPaneGroup', () => ({
+  SyncedPaneGroup: ({ panes, range }: { panes: readonly SyncedGroupPane[]; range?: string }) => (
+    <div data-testid="synced-charts" data-range={range ?? ''}>
       {panes.map((p) => {
-        const hasPoints = p.series.some((s) => s.points.length > 0)
+        const hasPoints = p.series.some((s) => s.data.length > 0)
         return (
           <div key={p.id} data-testid={hasPoints ? 'line-chart' : 'empty-chart'}>
             <span>{p.title}</span>
             {hasPoints ? (
-              p.series.map((s) => <span key={s.name}>● {s.name}</span>)
+              p.series.map((s) => <span key={s.id}>● {s.label}</span>)
             ) : (
               <span>{p.emptyMessage ?? '暂无历史序列'}</span>
             )}
@@ -228,6 +228,10 @@ test('breadth page shows >=95% passing coverage gate, neutral survivor note, syn
   await userEvent.click(within(header).getByRole('button', { name: '市场广度与覆盖率口径' }))
   expect(await screen.findByText(/规则 breadth-v1/)).toBeInTheDocument()
   expect(screen.getByText(WARNING)).toBeInTheDocument()
+
+  // Clicking SPY ticker opens context-preserving QuickFactDrawer
+  await userEvent.click(within(spyRow).getByRole('button', { name: 'SPY' }))
+  expect(await screen.findByRole('complementary', { name: '标的速览 SPY' })).toBeInTheDocument()
 })
 
 test('breadth page honestly blocks internal figures and charts when coverage falls below 95%', async () => {

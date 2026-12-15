@@ -5,6 +5,7 @@ export type SimulationEngineId =
   | 'block_bootstrap'
   | 'cbb'
   | 'timing_jitter'
+  | 'joint_param'
   | 'regime_stress'
   | 'garch_fhs'
   | 'stationary_block_bootstrap'
@@ -177,6 +178,11 @@ export interface DrawdownFanPoint {
   p99: number
 }
 
+export interface SimulationHistogram {
+  bin_edges: number[]
+  counts: number[]
+}
+
 export interface SimulationReport {
   mc_version: string
   mc_seed: string
@@ -199,6 +205,22 @@ export interface SimulationReport {
   observed_path_percentile_rank: number | null
   equity_fan: EquityFanPoint[]
   drawdown_fan: DrawdownFanPoint[]
+  terminal_cagr_hist?: SimulationHistogram | null
+  terminal_mdd_hist?: SimulationHistogram | null
+  /* Engine 2b: joint_param (Stratified Latin Hypercube multi-parameter perturbation) */
+  n_params?: number | null
+  n_draws?: number | null
+  n_valid_draws?: number | null
+  perturbation_fraction?: number | null
+  base_stat?: number | null
+  stat_quantiles?: QuantileStats | null
+  param_retention_p10?: number | null
+  param_retention_p50?: number | null
+  param_retention_min?: number | null
+  prob_positive_under_joint_perturbation?: number | null
+  prob_above_half_base?: number | null
+  worst_neighbor_stat?: number | null
+  worst_neighbor_diff?: Record<string, Record<string, number>> | null
   valid?: boolean
   missing_reason?: string | null
 }
@@ -214,6 +236,8 @@ export interface SimulationRunItem {
   split: QuantSplitMode
   n_paths: number
   horizon_sessions: number
+  terminal_cagr_hist?: SimulationHistogram | null
+  terminal_mdd_hist?: SimulationHistogram | null
   report: SimulationReport
 }
 
