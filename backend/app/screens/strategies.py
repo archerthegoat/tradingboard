@@ -25,12 +25,22 @@ import threading
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from app.cli.envelope import is_stale as is_date_stale
 from app.data import store
@@ -199,6 +209,37 @@ class StrategySpecInput(_StrictModel):
     sizing: SizingSpecInput
     stops: StopsSpecInput | None = None
     execution: ExecutionSpecInput | None = None
+    _risk_limits_raw: Any = PrivateAttr(default=None)
+    _risk_limits_set: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _extract_optional_risk_limits(
+        cls,
+        data: Any,
+        handler: ModelWrapValidatorHandler[StrategySpecInput],
+    ) -> StrategySpecInput:
+        if isinstance(data, Mapping) and "risk_limits" in data:
+            stripped = {k: v for k, v in data.items() if k != "risk_limits"}
+            inst = handler(stripped)
+            inst._risk_limits_raw = data["risk_limits"]
+            inst._risk_limits_set = True
+            return inst
+        else:
+            return handler(data)
+
+    @model_serializer(mode="wrap")
+    def _serialize_with_risk_limits(
+        self,
+        handler: SerializerFunctionWrapHandler,
+        info: SerializationInfo,
+    ) -> dict[str, Any]:
+        dumped = handler(self)
+        if self._risk_limits_set and (not info.exclude_none or self._risk_limits_raw is not None):
+            dumped["risk_limits"] = self._risk_limits_raw
+        else:
+            pass
+        return dumped
 
 
 StrategySpecInput.model_rebuild()
@@ -569,13 +610,17 @@ def _spec_input_to_raw_dict(inp: StrategySpecInput) -> dict[str, Any]:
         raw["schema_version"] = inp.schema_version
     else:
         pass
+    if inp._risk_limits_set and "risk_limits" not in raw:
+        raw["risk_limits"] = inp._risk_limits_raw
+    else:
+        pass
     return raw
 
 
 def spec_to_full_dict(spec: sp.StrategySpec) -> dict[str, Any]:
     """Serialize `StrategySpec` preserving display fields + canonical semantic fields."""
     sem = sp.semantic_spec_dict(spec)
-    return {
+    out: dict[str, Any] = {
         "schema_version": sem["schema_version"],
         "name": spec.name,
         "description": spec.description,
@@ -590,6 +635,11 @@ def spec_to_full_dict(spec: sp.StrategySpec) -> dict[str, Any]:
         "stops": sem["stops"],
         "execution": sem["execution"],
     }
+    if "risk_limits" in sem:
+        out["risk_limits"] = sem["risk_limits"]
+    else:
+        pass
+    return out
 
 
 _KEY_FORBIDDEN_TOKENS = frozenset(
@@ -655,7 +705,7 @@ def validate_optional_iso_day(raw: str | None, *, param_name: str = "as_of") -> 
 _DEV_FP_CACHE_MAX = 256
 _DEV_FP_CACHE_LOCK = threading.Lock()
 _DevFpCacheKey = tuple[str, memo.Stamp, str, int]
-_DevFpCacheVal = tuple[str, str, str | None]
+_DevFpCacheVal = tuple[str, str, str | None, str | None]
 _DEV_FP_CACHE: OrderedDict[_DevFpCacheKey, _DevFpCacheVal] = OrderedDict()
 
 
@@ -673,7 +723,7 @@ def _invalidate_strategy_caches(conn: sqlite3.Connection) -> None:
     clear_strategy_dev_cache()
 
 
-def _strategies_db_watermark(conn: sqlite3.Connection) -> tuple[int, str, str, str, int]:
+def _strategies_db_watermark(conn: sqlite3.Connection) -> tuple[int, str, str, str, int, str]:
     """Cheap index-backed watermark guarding against direct out-of-band & DDL mutations."""
     sv_row = conn.execute("PRAGMA schema_version").fetchone()
     schema_ver = int(sv_row[0]) if sv_row is not None else 0
@@ -682,12 +732,13 @@ def _strategies_db_watermark(conn: sqlite3.Connection) -> tuple[int, str, str, s
         "(SELECT COUNT(*) FROM strategies), "
         "(SELECT COALESCE(MAX(updated_at), '') FROM strategies), "
         "(SELECT COALESCE(MAX(id), 0) FROM strategy_trials), "
-        "(SELECT COALESCE(MAX(id), 0) FROM event_trials)"
+        "(SELECT COALESCE(MAX(id), 0) FROM event_trials), "
+        "(SELECT COALESCE(MAX(id), 0) FROM simulation_runs)"
     ).fetchone()
     if row is None:
-        return (0, "", "0", "0", schema_ver)
+        return (0, "", "0", "0", schema_ver, "0")
     else:
-        return (int(row[0]), str(row[1]), str(row[2]), str(row[3]), schema_ver)
+        return (int(row[0]), str(row[1]), str(row[2]), str(row[3]), schema_ver, str(row[4]))
 
 
 @dataclass
@@ -1313,6 +1364,74 @@ def _compute_dev_cutoff_from_bars(
     return sv.resolve_dev_scored_cutoff(spec, mini_bundle, oos_start=oos_start)
 
 
+def _load_dev_vix_series(
+    conn: sqlite3.Connection,
+    *,
+    max_date_inclusive: str,
+) -> list[tuple[str, float]] | None:
+    """Load strictly Dev-only (`<= max_date_inclusive` and `< FINAL_OOS_START`) VIX observations."""
+    vix_map: dict[str, float] = {}
+    for d_str, raw_v in store.get_series(conn, "VIX"):
+        if d_str <= max_date_inclusive and d_str < verify_core.FINAL_OOS_START:
+            fval = float(raw_v)
+            if math.isfinite(fval) and fval > 0.0:
+                vix_map[d_str] = fval
+            else:
+                pass
+        else:
+            pass
+    for bar in store.get_bars(conn, "VIX"):
+        if bar.date <= max_date_inclusive and bar.date < verify_core.FINAL_OOS_START:
+            fval = float(bar.close)
+            if math.isfinite(fval) and fval > 0.0:
+                vix_map[bar.date] = fval
+            else:
+                pass
+        else:
+            pass
+    return sorted(vix_map.items()) if vix_map else None
+
+
+def _compute_dev_sim_data_hash(
+    conn: sqlite3.Connection,
+    spec: sp.StrategySpec,
+    *,
+    dev_bundle: eng.MarketDataBundle | None = None,
+    ctx: _StrategyReadContext | None = None,
+) -> str | None:
+    """Compute exact `bt.data_hash` matching `POST /api/simulations` (`split='dev_only'`)."""
+    has_events = bool(sp.referenced_event_keys(spec))
+    if not has_events and dev_bundle is not None:
+        sim_bundle = dev_bundle
+    else:
+        dev_last = (date.fromisoformat(verify_core.FINAL_OOS_START) - timedelta(days=1)).isoformat()
+        sim_bundle, _, _ = load_strategy_market_bundle(
+            conn,
+            spec,
+            as_of=None,
+            max_bar_date_exclusive=verify_core.FINAL_OOS_START,
+            event_cutoff=dev_last,
+            require_event_ledger=False,
+            ctx=ctx,
+        )
+    req_syms = sp.referenced_symbols(spec)
+    if not req_syms:
+        return None
+    else:
+        pass
+    for sym in req_syms:
+        if not sim_bundle.bars_by_symbol.get(sym):
+            return None
+        else:
+            pass
+    anchor_date = max(sim_bundle.bars_by_symbol[sym][0].date for sym in req_syms)
+    end_date = min(sim_bundle.bars_by_symbol[sym][-1].date for sym in req_syms)
+    if anchor_date > end_date:
+        return None
+    else:
+        return sim_bundle.compute_data_hash(spec, anchor_date=anchor_date, end_date=end_date)
+
+
 def _cached_dev_fingerprint(
     conn: sqlite3.Connection,
     spec: sp.StrategySpec,
@@ -1322,8 +1441,8 @@ def _cached_dev_fingerprint(
     ctx: _StrategyReadContext | None = None,
     db_path: str | None = None,
     db_stamp: memo.Stamp | None = None,
-) -> tuple[str, str, str | None]:
-    """Compute or retrieve immutable Dev `(dev_end, dev_fp, latest_common_date)`."""
+) -> tuple[str, str, str | None, str | None]:
+    """Compute or retrieve immutable Dev `(dev_end, dev_fp, latest_common_date, sim_dev_hash)`."""
     eff_path = memo._db_file(conn) if db_path is None else db_path
     cache_key: _DevFpCacheKey | None = None
     if eff_path:
@@ -1355,7 +1474,8 @@ def _cached_dev_fingerprint(
         oos_start=verify_core.FINAL_OOS_START,
         dev_end_date=dev_end,
     )
-    result: _DevFpCacheVal = (dev_end, dev_fp, latest_common)
+    sim_dev_hash = _compute_dev_sim_data_hash(conn, spec, dev_bundle=dev_bundle, ctx=ctx)
+    result: _DevFpCacheVal = (dev_end, dev_fp, latest_common, sim_dev_hash)
     if cache_key is not None:
         with _DEV_FP_CACHE_LOCK:
             _DEV_FP_CACHE[cache_key] = result
@@ -1787,7 +1907,7 @@ def _strategy_row_to_model(
                 parsed_spec, resolved_refs
             )
             try:
-                _, dev_fp, latest_common = _cached_dev_fingerprint(
+                _, dev_fp, latest_common, sim_dev_hash = _cached_dev_fingerprint(
                     conn,
                     parsed_spec,
                     spec_hash=spec_hash,
@@ -1797,6 +1917,7 @@ def _strategy_row_to_model(
                     db_stamp=db_stamp,
                 )
                 current_as_of = latest_common or now.date().isoformat()
+                accepted_sim_fps = tuple(fp for fp in (dev_fp, sim_dev_hash) if fp)
                 elig = store.evaluate_strategy_promote_eligibility(
                     conn,
                     engine_version=sp.engine_version_for_spec(parsed_spec),
@@ -1809,6 +1930,8 @@ def _strategy_row_to_model(
                     data_tier=data_tier,
                     survivorship_unverified=survivorship_unverified,
                     verified_chain=verified_chain_arg,
+                    strategy_id=int(row["id"]),
+                    accepted_sim_data_fingerprints=accepted_sim_fps,
                 )
                 promote_eligible = elig.eligible
                 promote_block_code = elig.block_code
@@ -1996,7 +2119,7 @@ def list_strategies_endpoint(
     cache_key = (
         f"strategies:list:k={clean_key or ''}:s={status or ''}:"
         f"arch={int(bool(include_archived))}:lim={limit}:sum={int(bool(summary))}:"
-        f"day={now.date().isoformat()}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
+        f"day={now.date().isoformat()}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}:sim={wm[5]}"
     )
 
     def _build() -> StrategyListResponse:
@@ -2294,6 +2417,7 @@ def run_strategy_trial_endpoint(
             oos_start=verify_core.FINAL_OOS_START,
             dev_end_date=dev_scored_end,
         )
+        dev_vix = _load_dev_vix_series(conn, max_date_inclusive=dev_scored_end)
 
         already_has_first = store.has_first_strategy_trial_for_hash(
             conn, spec_hash, protocol_version=sp.STRATEGY_PROTOCOL_VERSION
@@ -2332,6 +2456,8 @@ def run_strategy_trial_endpoint(
             else:
                 pass
             current_market_as_of = _latest_common_bar_date(conn, validated_spec) or ts[:10]
+            sim_dev_hash = _compute_dev_sim_data_hash(conn, validated_spec, dev_bundle=dev_bundle)
+            accepted_sim_fps = tuple(fp for fp in (dev_fingerprint, sim_dev_hash) if fp)
             elig = store.evaluate_strategy_promote_eligibility(
                 conn,
                 engine_version=sp.engine_version_for_spec(validated_spec),
@@ -2344,6 +2470,8 @@ def run_strategy_trial_endpoint(
                 data_tier=data_tier,
                 survivorship_unverified=survivorship_unverified,
                 verified_chain=(chain_ok, chain_errs),
+                strategy_id=int(strategy_row["id"]) if strategy_row is not None else None,
+                accepted_sim_data_fingerprints=accepted_sim_fps,
             )
             if not elig.eligible:
                 raise HTTPException(
@@ -2378,7 +2506,7 @@ def run_strategy_trial_endpoint(
                 oos_scored_start=None,
             )
             if fdr_pass_bool:
-                # Only unseal post-OOS bars & event series AFTER G1-G4 and two-level FDR pass.
+                # Only unseal post-OOS bars & event series AFTER G1-G5 and two-level FDR pass.
                 eval_bundle, _, _ = load_strategy_market_bundle(
                     conn,
                     validated_spec,
@@ -2403,6 +2531,7 @@ def run_strategy_trial_endpoint(
                 upstream_last_peek_oos_end=elig.fresh_tail_last_peek_oos_end,
                 upstream_peek_end_unknown=False,
                 survivorship_unverified=survivorship_unverified,
+                vix_series=dev_vix,
             )
             if report.dev_pass is not True:
                 fdr_m_col = None
@@ -2432,6 +2561,7 @@ def run_strategy_trial_endpoint(
                 empirical_sr_var=emp_sr_var,
                 same_family_strategy_rows=fam_strat_rows,
                 survivorship_unverified=survivorship_unverified,
+                vix_series=dev_vix,
             )
 
         is_first_flag = 1 if (not already_has_first and report.p_family is not None) else 0
@@ -3437,6 +3567,7 @@ def build_stateless_strategy_backtest(
         event_cutoff=eff_ev_cut,
         require_event_ledger=False,
     )
+    dev_vix = _load_dev_vix_series(conn, max_date_inclusive=eff_ev_cut)
     rep = sv.validate_strategy(
         spec,
         dev_bundle,
@@ -3445,6 +3576,7 @@ def build_stateless_strategy_backtest(
         run_nulls=False,
         run_plateau=False,
         survivorship_unverified=surv,
+        vix_series=dev_vix,
     )
     rb_enum = eng.RETURN_BASIS_ENUMS[spec.return_basis]
     return StrategyBacktestResponse(
@@ -4008,7 +4140,7 @@ def get_strategy_endpoint(
     wm = _strategies_db_watermark(conn)
     cache_key = (
         f"strategy:item:{strategy_id}:day={now.date().isoformat()}:"
-        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
+        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}:sim={wm[5]}"
     )
     if request is not None:
         return memo.cached_response(

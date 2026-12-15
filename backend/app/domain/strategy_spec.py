@@ -23,12 +23,17 @@ from app.domain import verify_core
 
 STRATEGY_VERSION = "strategy-v1.0"
 STRATEGY_VERSION_V2 = "strategy-v2.0"
-STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.1"
-LEGACY_STRATEGY_PROTOCOL_VERSIONS = frozenset({"strategy-proto-v1.0"})
-SUPPORTED_STRATEGY_PROTOCOL_VERSIONS = frozenset({"strategy-proto-v1.0", "strategy-proto-v1.1"})
+STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.2"
+LEGACY_STRATEGY_PROTOCOL_VERSIONS = frozenset({"strategy-proto-v1.0", "strategy-proto-v1.1"})
+SUPPORTED_STRATEGY_PROTOCOL_VERSIONS = frozenset(
+    {"strategy-proto-v1.0", "strategy-proto-v1.1", "strategy-proto-v1.2"}
+)
 STRATEGY_SCHEMA_VERSION = "strategy/1"
 STRATEGY_SCHEMA_VERSION_V2 = "strategy/2"
 VALID_STRATEGY_SCHEMA_VERSIONS = frozenset({STRATEGY_SCHEMA_VERSION, STRATEGY_SCHEMA_VERSION_V2})
+DEFAULT_MAX_TOLERABLE_DD_FRAC = 0.25
+MIN_TOLERABLE_DD_FRAC = 0.05
+MAX_TOLERABLE_DD_FRAC = 0.80
 
 MAX_SPEC_BYTES = 64 * 1024
 MAX_UNIVERSE_SYMBOLS = 50
@@ -260,8 +265,15 @@ class ExecutionSpec:
 
 
 @dataclass(frozen=True)
+class RiskLimitsSpec:
+    """Optional worst-case drawdown tolerance limit (`(0.05, 0.80]` fraction, default `0.25`)."""
+
+    max_tolerable_dd_pct: float | None = None
+
+
+@dataclass(frozen=True)
 class StrategySpec:
-    """Validated closed declarative `strategy/1` specification."""
+    """Validated closed declarative `strategy/1` or `strategy/2` specification."""
 
     schema_version: str
     name: str
@@ -276,6 +288,7 @@ class StrategySpec:
     sizing: SizingSpec
     stops: StopsSpec
     execution: ExecutionSpec
+    risk_limits: RiskLimitsSpec | None = None
 
     @property
     def exposure_is_discrete_ladder(self) -> bool:
@@ -297,6 +310,9 @@ class StrategySpec:
 
     def effective_embargo_sessions(self) -> int:
         return effective_embargo_sessions(self)
+
+    def max_tolerable_dd_frac(self) -> float:
+        return resolve_max_tolerable_dd_frac(self)
 
 
 @dataclass(frozen=True)
@@ -327,6 +343,14 @@ class PerturbableParam:
     base_value: int | float
     minus_20_value: int | float
     plus_20_value: int | float
+
+
+def resolve_max_tolerable_dd_frac(spec: StrategySpec) -> float:
+    """Return resolved worst-case tolerable drawdown fraction in `(0.05, 0.80]` (default 0.25)."""
+    if spec.risk_limits is not None and spec.risk_limits.max_tolerable_dd_pct is not None:
+        return float(spec.risk_limits.max_tolerable_dd_pct)
+    else:
+        return DEFAULT_MAX_TOLERABLE_DD_FRAC
 
 
 def engine_version_for_spec(spec: StrategySpec) -> str:
@@ -899,6 +923,7 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
                 "sizing",
                 "stops",
                 "execution",
+                "risk_limits",
             }
         ),
         "spec",
@@ -1513,6 +1538,31 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
     else:
         pass
 
+    # Optional risk_limits (`strategy-proto-v1.2`, allowed on both strategy/1 & strategy/2)
+    raw_rl = raw.get("risk_limits")
+    if raw_rl is None:
+        risk_limits: RiskLimitsSpec | None = None
+    else:
+        _check_allowed_keys(raw_rl, frozenset({"max_tolerable_dd_pct"}), "spec.risk_limits")
+        if "max_tolerable_dd_pct" in raw_rl and raw_rl["max_tolerable_dd_pct"] is not None:
+            max_dd = _require_float(
+                raw_rl,
+                "max_tolerable_dd_pct",
+                "spec.risk_limits",
+                min_val=MIN_TOLERABLE_DD_FRAC,
+                max_val=MAX_TOLERABLE_DD_FRAC,
+            )
+            if max_dd <= MIN_TOLERABLE_DD_FRAC:
+                raise StrategySpecError(
+                    f"spec.risk_limits.max_tolerable_dd_pct: {max_dd} must be strictly > "
+                    f"{MIN_TOLERABLE_DD_FRAC} and <= {MAX_TOLERABLE_DD_FRAC}"
+                )
+            else:
+                pass
+            risk_limits = RiskLimitsSpec(max_tolerable_dd_pct=max_dd)
+        else:
+            risk_limits = None
+
     return StrategySpec(
         schema_version=schema_version,
         name=name,
@@ -1527,6 +1577,7 @@ def parse_strategy_spec(raw: Mapping[str, Any]) -> StrategySpec:
         sizing=sizing,
         stops=stops,
         execution=execution,
+        risk_limits=risk_limits,
     )
 
 
@@ -1674,7 +1725,7 @@ def semantic_spec_dict(spec: StrategySpec) -> dict[str, Any]:
     else:
         pass
 
-    return {
+    out: dict[str, Any] = {
         "schema_version": spec.schema_version,
         "objective_enum": spec.objective_enum,
         "return_basis": spec.return_basis,
@@ -1740,6 +1791,13 @@ def semantic_spec_dict(spec: StrategySpec) -> dict[str, Any]:
         },
         "execution": exec_dict,
     }
+    if spec.risk_limits is not None and spec.risk_limits.max_tolerable_dd_pct is not None:
+        out["risk_limits"] = {
+            "max_tolerable_dd_pct": float(spec.risk_limits.max_tolerable_dd_pct),
+        }
+    else:
+        pass
+    return out
 
 
 def canonical_strategy_spec_hash(spec: StrategySpec) -> str:
@@ -1853,14 +1911,14 @@ def effective_embargo_sessions_for_protocol(
     spec: StrategySpec,
     protocol_version: str = STRATEGY_PROTOCOL_VERSION,
 ) -> int:
-    """Protocol-versioned embargo helper for backward-compatible v1.0 / v1.1 ledger replay."""
-    if protocol_version in LEGACY_STRATEGY_PROTOCOL_VERSIONS:
+    """Protocol-versioned embargo helper for backward-compatible v1.0 / v1.1 / v1.2 replay."""
+    if protocol_version == "strategy-proto-v1.0":
         return max(
             verify_core.DEFAULT_EMBARGO_DAYS,
             max_lookback_sessions(spec),
             hysteresis_span_sessions(spec),
         )
-    elif protocol_version == STRATEGY_PROTOCOL_VERSION:
+    elif protocol_version in ("strategy-proto-v1.1", "strategy-proto-v1.2"):
         return effective_embargo_sessions(spec)
     else:
         raise StrategySpecError(f"unsupported protocol_version: {protocol_version!r}")
@@ -2359,16 +2417,19 @@ def perturbable_params(spec: StrategySpec) -> tuple[PerturbableParam, ...]:
 
 
 __all__ = [
+    "DEFAULT_MAX_TOLERABLE_DD_FRAC",
     "EXPOSURE_GRID_STEPS",
     "LEGACY_STRATEGY_PROTOCOL_VERSIONS",
     "MAX_EVENT_REFS",
     "MAX_FLOAT_DECIMALS",
     "MAX_SPEC_BYTES",
+    "MAX_TOLERABLE_DD_FRAC",
     "MAX_TREE_DEPTH",
     "MAX_TREE_NODES",
     "MAX_UNIVERSE_SYMBOLS",
     "MAX_WINDOW",
     "MIN_COV_VOL_WINDOW",
+    "MIN_TOLERABLE_DD_FRAC",
     "MIN_WINDOW",
     "REBALANCE_BAND_STEPS",
     "STRATEGY_PROTOCOL_VERSION",
@@ -2401,6 +2462,7 @@ __all__ = [
     "ReentryPolicy",
     "RegimeMode",
     "RegimeSpec",
+    "RiskLimitsSpec",
     "SelectionSpec",
     "SignalNode",
     "SizingMode",
@@ -2426,6 +2488,7 @@ __all__ = [
     "perturbable_params",
     "referenced_event_keys",
     "referenced_symbols",
+    "resolve_max_tolerable_dd_frac",
     "semantic_spec_dict",
     "warmup_sessions",
 ]

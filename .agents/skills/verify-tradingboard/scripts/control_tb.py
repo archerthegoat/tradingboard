@@ -1342,7 +1342,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     ok
                     and detail["engine_version"] == "strategy-v1.0"
                     and detail["protocol_version"]
-                    in ("strategy-proto-v1.0", "strategy-proto-v1.1")
+                    in ("strategy-proto-v1.0", "strategy-proto-v1.1", "strategy-proto-v1.2")
                     and detail["chain_valid"] is True
                     and detail["count"] >= 1
                 )
@@ -1355,7 +1355,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     ok
                     and detail["engine_version"] == "strategy-v1.0"
                     and detail["protocol_version"]
-                    in ("strategy-proto-v1.0", "strategy-proto-v1.1")
+                    in ("strategy-proto-v1.0", "strategy-proto-v1.1", "strategy-proto-v1.2")
                     and detail["chain_valid"] is True
                 )
             elif ep == "/api/strategies/1/signal" and code == 200:
@@ -1723,7 +1723,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                 if (
                     payload.get("engine_version") != "strategy-v1.0"
                     or payload.get("protocol_version")
-                    not in ("strategy-proto-v1.0", "strategy-proto-v1.1")
+                    not in ("strategy-proto-v1.0", "strategy-proto-v1.1", "strategy-proto-v1.2")
                     or payload.get("chain_valid") is not True
                     or not isinstance(payload.get("items"), list)
                     or len(payload.get("items", [])) < 1
@@ -1735,7 +1735,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                 if (
                     payload.get("engine_version") != "strategy-v1.0"
                     or payload.get("protocol_version")
-                    not in ("strategy-proto-v1.0", "strategy-proto-v1.1")
+                    not in ("strategy-proto-v1.0", "strategy-proto-v1.1", "strategy-proto-v1.2")
                     or payload.get("chain_valid") is not True
                     or not isinstance(payload.get("trials"), list)
                 ):

@@ -14,6 +14,7 @@ from typing import Any
 from app.domain import events as ev
 from app.domain import events_validation as ev_val
 from app.domain import strategy_spec as sp
+from app.domain import strategy_validation as sv
 from app.domain import verify_core
 from app.domain.bars import Bar
 from app.domain.edgar_facts import FinancialFact
@@ -2832,7 +2833,8 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "BEFORE INSERT ON strategies "
         "WHEN NEW.status = 'promoted' AND NOT EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash "
-        "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1') "
+        "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
+        "'strategy-proto-v1.2') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -2850,7 +2852,8 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "THEN RAISE(ABORT, 'strategies promotion conflict: another version is promoted') "
         "WHEN NOT EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash "
-        "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1') "
+        "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
+        "'strategy-proto-v1.2') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -2885,7 +2888,8 @@ STRATEGY_TRIAL_TRIGGER_SQL: dict[str, str] = {
         "THEN RAISE(ABORT, 'strategy_trials is append-only: duplicate row_hash is forbidden') "
         "WHEN NEW.id != -1 "
         "THEN RAISE(ABORT, 'strategy_trials is append-only: explicit id is forbidden') "
-        "WHEN NEW.protocol_version NOT IN ('strategy-proto-v1.0', 'strategy-proto-v1.1') "
+        "WHEN NEW.protocol_version NOT IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
+        "'strategy-proto-v1.2') "
         "THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version') "
         "WHEN NEW.is_first_for_hash = 1 AND EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash AND protocol_version = NEW.protocol_version "
@@ -4209,6 +4213,8 @@ def evaluate_strategy_promote_eligibility(
     data_tier: str = "tradeable_etf",
     survivorship_unverified: bool = False,
     verified_chain: tuple[bool, list[str]] | None = None,
+    strategy_id: int | None = None,
+    accepted_sim_data_fingerprints: Sequence[str] | None = None,
 ) -> StrategyPromoteEligibility:
     """Evaluate pre-guards and 4-way 409 lock (G1–G4) for strategy `promote_check`.
 
@@ -4405,7 +4411,8 @@ def evaluate_strategy_promote_eligibility(
     # G1: Latest explore row for (engine_version, protocol_version, spec_hash) must be pass_dev
     # with dev_pass = 1, valid p_value, and matching data_fingerprint.
     latest_exp = conn.execute(
-        "SELECT id, verdict, dev_pass, p_value, data_fingerprint FROM strategy_trials "
+        "SELECT id, verdict, dev_pass, p_value, data_fingerprint, report_json, strategy_id "
+        "FROM strategy_trials "
         "WHERE engine_version = ? AND protocol_version = ? AND spec_hash = ? "
         "AND mode = 'explore' ORDER BY id DESC LIMIT 1",
         (engine_version, protocol_version, spec_hash),
@@ -4522,6 +4529,64 @@ def evaluate_strategy_promote_eligibility(
                 f"血缘累计 OOS 查看次数已达上限（{lineage_peeks_before} / "
                 f"{verify_core.MAX_OOS_PEEKS_UNCONTAMINATED}）"
             ),
+            recheck_after=recheck_after,
+            lineage_peeks_before=lineage_peeks_before,
+            latest_explore_trial_id=latest_exp_id,
+            fresh_tail_last_peek_oos_end=fresh_anchor,
+        )
+    else:
+        pass
+
+    # G5 (Wave D2): Pre-OOS Dev risk hard gate (MinTRL, 4-state causal vol regime collapse,
+    # required 3 Dev MC runs, and worst-case P95 MaxDD <= max_tolerable_dd_frac).
+    # Runs strictly BEFORE OOS unsealing so failures spend ZERO OOS peeks.
+    exp_report_obj: dict[str, Any] | None = None
+    raw_exp_rep = latest_exp["report_json"]
+    if isinstance(raw_exp_rep, str):
+        try:
+            decoded_exp = json.loads(raw_exp_rep)
+        except json.JSONDecodeError:
+            decoded_exp = None
+        if isinstance(decoded_exp, dict):
+            exp_report_obj = decoded_exp
+        else:
+            pass
+    else:
+        pass
+
+    eff_sid = (
+        strategy_id
+        if strategy_id is not None
+        else (int(latest_exp["strategy_id"]) if latest_exp["strategy_id"] is not None else None)
+    )
+    dev_sim_runs = list_dev_simulation_runs_for_spec(
+        conn,
+        spec_hash,
+        strategy_id=eff_sid,
+    )
+    if accepted_sim_data_fingerprints is not None:
+        fp_list = [str(fp) for fp in accepted_sim_data_fingerprints if isinstance(fp, str) and fp]
+        if data_fingerprint not in fp_list:
+            fp_list.insert(0, data_fingerprint)
+        else:
+            pass
+        accepted_fps: tuple[str, ...] = tuple(fp_list)
+    else:
+        accepted_fps = (data_fingerprint,)
+
+    max_dd_frac = sp.resolve_max_tolerable_dd_frac(parsed_spec)
+    risk_ok, risk_code, risk_reason, _ = sv.evaluate_dev_risk_hard_gate(
+        exp_report_obj,
+        [dict(r) for r in dev_sim_runs],
+        max_tolerable_dd_frac=max_dd_frac,
+        expected_spec_hash=spec_hash,
+        accepted_data_fingerprints=accepted_fps,
+    )
+    if not risk_ok:
+        return StrategyPromoteEligibility(
+            eligible=False,
+            block_code=risk_code,
+            block_reason=risk_reason,
             recheck_after=recheck_after,
             lineage_peeks_before=lineage_peeks_before,
             latest_explore_trial_id=latest_exp_id,
@@ -5810,3 +5875,68 @@ def list_simulation_runs(
             params,
         )
     )
+
+
+def list_dev_simulation_runs_for_spec(
+    conn: sqlite3.Connection,
+    spec_hash: str,
+    *,
+    strategy_id: int | None = None,
+    limit: int = 200,
+) -> list[sqlite3.Row]:
+    """Return valid `dev_only` simulation runs for `spec_hash` ordered newest-first.
+
+    Strictly filters out `full_unsealed` rows, malformed JSON, and invalid (`valid != True`) runs.
+    When `strategy_id` is provided, matches runs bound to that `strategy_id` or unbound (`NULL`)
+    runs with matching `spec_hash`.
+    """
+    cleaned_hash = spec_hash.strip()
+    if not cleaned_hash:
+        return []
+    else:
+        pass
+    safe_limit = max(1, min(int(limit), 500))
+    if strategy_id is not None:
+        rows = list(
+            conn.execute(
+                "SELECT * FROM simulation_runs "
+                "WHERE split = 'dev_only' AND spec_hash = ? "
+                "AND (strategy_id = ? OR strategy_id IS NULL) "
+                "ORDER BY created_at DESC, id DESC LIMIT ?",
+                (cleaned_hash, int(strategy_id), safe_limit),
+            )
+        )
+    else:
+        rows = list(
+            conn.execute(
+                "SELECT * FROM simulation_runs "
+                "WHERE split = 'dev_only' AND spec_hash = ? "
+                "ORDER BY created_at DESC, id DESC LIMIT ?",
+                (cleaned_hash, safe_limit),
+            )
+        )
+    valid_rows: list[sqlite3.Row] = []
+    for row in rows:
+        raw_rep = row["report_json"]
+        if not isinstance(raw_rep, str):
+            continue
+        else:
+            pass
+        try:
+            parsed_rep = json.loads(raw_rep)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(parsed_rep, dict):
+            continue
+        else:
+            pass
+        if parsed_rep.get("valid") is not True:
+            continue
+        else:
+            pass
+        rep_split = parsed_rep.get("split")
+        if rep_split is not None and rep_split != "dev_only":
+            continue
+        else:
+            valid_rows.append(row)
+    return valid_rows
