@@ -206,6 +206,14 @@ def _seed_strategy_db(
     return dates, dates[-1]
 
 
+_TEST_HUMAN_TOKEN = "strategies-api-human-token"
+
+
+@pytest.fixture(autouse=True)
+def _human_token_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TB_HUMAN_TOKEN", _TEST_HUMAN_TOKEN)
+
+
 def _make_client(db_path: Path, fixed_now: datetime) -> TestClient:
     def _override_conn():
         c = connect(db_path)
@@ -225,7 +233,7 @@ def _make_client(db_path: Path, fixed_now: datetime) -> TestClient:
     app.dependency_overrides[get_read_conn] = _override_read_conn
     app.dependency_overrides[get_now] = lambda: fixed_now
     memo.clear()
-    return TestClient(app)
+    return TestClient(app, headers={"X-TB-Human-Token": _TEST_HUMAN_TOKEN})
 
 
 def _insert_synthetic_promotable_trial(
@@ -1571,7 +1579,7 @@ def test_signal_endpoint_uses_query_only_conn_and_http_explore_isolates_oos(tmp_
     app.dependency_overrides[get_read_conn] = _override_read_conn
     app.dependency_overrides[get_now] = lambda: fixed_now
     memo.clear()
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-TB-Human-Token": _TEST_HUMAN_TOKEN})
     try:
         spec_d = _sample_spec_dict(symbol="ETF_SYNTH_A", window=20)
         s_row = client.post("/api/strategies", json={"key": "iso_test", "spec": spec_d}).json()

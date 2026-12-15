@@ -270,8 +270,10 @@ def test_golden_end_to_end_event_trials_ledger_byte_identical(
         "invalidation_conditions": ["样本外超额收益转负"],
     }
 
+    human_tok = "golden-human-token"
+    monkeypatch.setenv("TB_HUMAN_TOKEN", human_tok)
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers={"X-TB-Human-Token": human_tok}) as client:
             c_res = client.post("/api/events", json=spec_payload)
             assert c_res.status_code == 200
             ev_id = c_res.json()["id"]

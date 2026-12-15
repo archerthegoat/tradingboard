@@ -175,17 +175,21 @@ def seeded_v2_db(tmp_path: Path, monkeypatch) -> tuple[Path, list[str]]:
 
 
 @pytest.fixture
-def v2_client(seeded_v2_db):
+def v2_client(seeded_v2_db, monkeypatch):
+    human_tok = "events-v2-human-token"
+    monkeypatch.setenv("TB_HUMAN_TOKEN", human_tok)
     app.dependency_overrides[get_now] = lambda: NOW
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-TB-Human-Token": human_tok}) as c:
         yield c
     app.dependency_overrides.clear()
 
 
 @pytest.fixture
-def client(seeded_db):
+def client(seeded_db, monkeypatch):
+    human_tok = "events-v1-human-token"
+    monkeypatch.setenv("TB_HUMAN_TOKEN", human_tok)
     app.dependency_overrides[get_now] = lambda: NOW
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-TB-Human-Token": human_tok}) as c:
         yield c
     app.dependency_overrides.clear()
 

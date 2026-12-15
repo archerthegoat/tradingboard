@@ -209,6 +209,8 @@ def _sample_strategy_spec() -> dict[str, Any]:
 
 @pytest.fixture()
 def ops_env(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("TB_AGENT_TOKEN", raising=False)
+    monkeypatch.delenv("TB_HUMAN_TOKEN", raising=False)
     monkeypatch.delenv("TB_WRITE_TOKEN", raising=False)
     monkeypatch.delenv("TB_OOS_PEEK_POLICY", raising=False)
     db_path = tmp_path / "v4_ops.sqlite"
@@ -364,6 +366,10 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
     assert json.loads(capsys.readouterr().err)["error"]["code"] == "expected_peeks_used_required"
 
     # 3. Atomic expected_peeks_used mismatch inside BEGIN IMMEDIATE -> HTTP 409 & CLI exit 12!
+    # Wave D1: privileged promote-check requires TB_HUMAN_TOKEN (human_only fail-closed default).
+    human_tok = "ops-human-secret"
+    monkeypatch.setenv("TB_HUMAN_TOKEN", human_tok)
+    human_hdr = {"X-TB-Human-Token": human_tok}
     ev_mismatch_http = client.post(
         "/api/events/trials",
         json={
@@ -371,8 +377,9 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
             "hypothesis_family": "ops_fam",
             "mode": "promote_check",
             "expected_peeks_used": 99,
-            "actor": "agent",
+            "actor": "human",
         },
+        headers=human_hdr,
     )
     assert ev_mismatch_http.status_code == 409
 
@@ -382,8 +389,9 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
             "strategy_id": st_id,
             "mode": "promote_check",
             "expected_peeks_used": 99,
-            "actor": "agent",
+            "actor": "human",
         },
+        headers=human_hdr,
     )
     assert st_mismatch_http.status_code == 409
 
@@ -404,6 +412,7 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
     out_mm, err_mm = capsys.readouterr()
     assert rc_mismatch_cli == EXIT_QUANT_GATE_BLOCKED and out_mm == ""
     assert json.loads(err_mm)["error"]["category"] == "quant_gate_blocked"
+    monkeypatch.delenv("TB_HUMAN_TOKEN", raising=False)
 
     # 4. Missing --confirm-publish -> exit 10
     assert (
@@ -541,7 +550,30 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
     assert rc_agent_blocked == EXIT_AUTH_REQUIRED and out_ab == ""
     assert json.loads(err_ab)["error"]["code"] == "oos_policy_human_only"
 
-    # Under human_only, --actor human passes policy gate (reaches dry-run preview with exit 0).
+    # Under human_only, bare `--actor human` WITHOUT TB_HUMAN_TOKEN MUST fail closed (exit 14)!
+    rc_bare_human_blocked = cli_main(
+        [
+            "strategies",
+            "promote-check",
+            "--strategy",
+            str(st_id),
+            "--confirm-oos-peek",
+            "--expected-peeks-used",
+            "0",
+            "--actor",
+            "human",
+            "--dry-run",
+            "--db",
+            str(db_path),
+        ],
+        now=NOW,
+    )
+    out_bh, err_bh = capsys.readouterr()
+    assert rc_bare_human_blocked == EXIT_AUTH_REQUIRED and out_bh == ""
+    assert json.loads(err_bh)["error"]["code"] == "oos_policy_human_only"
+
+    # Under human_only, valid TB_HUMAN_TOKEN passes policy gate (reaches dry-run preview exit 0).
+    monkeypatch.setenv("TB_HUMAN_TOKEN", human_tok)
     rc_human_ok = cli_main(
         [
             "strategies",

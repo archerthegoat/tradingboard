@@ -28,8 +28,8 @@ from app.deps import (
     Conn,
     Now,
     ReadConn,
-    enforce_oos_peek_policy,
     get_now,
+    require_human_privilege,
     require_write_token,
     resolve_request_actor,
 )
@@ -254,7 +254,7 @@ class EventTrialCreateRequest(BaseModel):
     event_id: int | None = None
     hypothesis_family: str
     mode: Literal["explore", "promote_check"] = "explore"
-    actor: Literal["human", "agent"] = "human"
+    actor: Literal["human", "agent"] = "agent"
     actor_id: str | None = None
     expected_peeks_used: int | None = None
 
@@ -2647,14 +2647,16 @@ def run_event_trial_endpoint(
         pass
 
     explicit_actor = body.actor if "actor" in body.model_fields_set else None
-    eff_actor = resolve_request_actor(request, explicit_actor=explicit_actor, default="human")
+    eff_actor = resolve_request_actor(request, explicit_actor=explicit_actor)
     eff_actor_id = (
         body.actor_id.strip()
         if body.actor_id and body.actor_id.strip()
         else ((request.headers.get("X-TB-Actor-Id") or "").strip() or None)
     )
     if body.mode == "promote_check":
-        enforce_oos_peek_policy(eff_actor, action="events promote_check")
+        eff_actor = require_human_privilege(
+            request, action="events promote_check", explicit_actor=explicit_actor
+        )
     else:
         pass
 
@@ -2752,7 +2754,9 @@ def run_event_trial_endpoint(
             pass
 
         if body.mode == "promote_check":
-            enforce_oos_peek_policy(eff_actor, action="events promote_check")
+            eff_actor = require_human_privilege(
+                request, action="events promote_check", explicit_actor=explicit_actor
+            )
             prior_peeks_check = store.get_family_oos_peek_count(conn, fam)
             if (
                 body.expected_peeks_used is not None
@@ -4271,8 +4275,7 @@ def publish_event_endpoint(
     actor: Literal["human", "agent"] | None = Query(default=None),
 ) -> EventRecordModel:
     """Publish to Overview ONLY if a matching Protocol v2.1 `promotable` ledger row exists."""
-    eff_actor = resolve_request_actor(request, explicit_actor=actor, default="human")
-    enforce_oos_peek_policy(eff_actor, action="events publish")
+    require_human_privilege(request, action="events publish", explicit_actor=actor)
     pre_row = store.get_event(conn, event_id)
     if pre_row is None:
         raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")

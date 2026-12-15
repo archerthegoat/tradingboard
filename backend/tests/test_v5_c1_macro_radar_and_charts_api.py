@@ -748,11 +748,13 @@ def test_event_co_occurrence_pit_macro_state_similarity_and_oos_redaction(
 
     # Promote the event -> OOS forward returns now disclosed!
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_clean))
+    human_tok = "c1-co-occ-human-token"
+    monkeypatch.setenv("TB_HUMAN_TOKEN", human_tok)
     reset_init_cache()
     memo.clear()
     app.dependency_overrides[get_now] = lambda: NOW
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers={"X-TB-Human-Token": human_tok}) as client:
             r_exp = client.post(
                 "/api/events/trials",
                 json={
@@ -771,7 +773,7 @@ def test_event_co_occurrence_pit_macro_state_similarity_and_oos_redaction(
                     "event_id": ev_id,
                     "hypothesis_family": "co_occ_fam",
                     "mode": "promote_check",
-                    "actor": "agent",
+                    "actor": "human",
                     "actor_id": "unit",
                 },
             )

@@ -38,8 +38,8 @@ from app.deps import (
     Conn,
     Now,
     ReadConn,
-    enforce_oos_peek_policy,
     get_now,
+    require_human_privilege,
     require_write_token,
     resolve_request_actor,
 )
@@ -215,7 +215,7 @@ class StrategyTrialCreateRequest(BaseModel):
     strategy_id: int | None = None
     spec: StrategySpecInput | None = None
     mode: StrategyTrialMode = "explore"
-    actor: StrategyActor = "human"
+    actor: StrategyActor = "agent"
     actor_id: str | None = None
     expected_peeks_used: int | None = None
 
@@ -2158,14 +2158,16 @@ def run_strategy_trial_endpoint(
         pass
 
     explicit_actor = body.actor if "actor" in body.model_fields_set else None
-    eff_actor = resolve_request_actor(request, explicit_actor=explicit_actor, default="human")
+    eff_actor = resolve_request_actor(request, explicit_actor=explicit_actor)
     eff_actor_id = (
         body.actor_id.strip()
         if body.actor_id and body.actor_id.strip()
         else ((request.headers.get("X-TB-Actor-Id") or "").strip() or None)
     )
     if body.mode == "promote_check":
-        enforce_oos_peek_policy(eff_actor, action="strategies promote_check")
+        eff_actor = require_human_privilege(
+            request, action="strategies promote_check", explicit_actor=explicit_actor
+        )
     else:
         pass
 
@@ -2305,7 +2307,9 @@ def run_strategy_trial_endpoint(
         fdr_pass_col: int | None = None
 
         if body.mode == "promote_check":
-            enforce_oos_peek_policy(eff_actor, action="strategies promote_check")
+            eff_actor = require_human_privilege(
+                request, action="strategies promote_check", explicit_actor=explicit_actor
+            )
             lineage_guard = store.compute_strategy_lineage_snapshot(
                 conn,
                 spec_json=spec_json_str,
@@ -2575,8 +2579,7 @@ def promote_strategy_endpoint(
     request: Request,
     actor: Annotated[StrategyActor | None, Query()] = None,
 ) -> StrategyRecordModel:
-    eff_actor = resolve_request_actor(request, explicit_actor=actor, default="human")
-    enforce_oos_peek_policy(eff_actor, action="strategies promote")
+    require_human_privilege(request, action="strategies promote", explicit_actor=actor)
     if conn.in_transaction:
         conn.commit()
     else:
