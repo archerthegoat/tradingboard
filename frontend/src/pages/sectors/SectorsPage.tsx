@@ -23,6 +23,7 @@ import { useLocalStorageState } from '@/lib/urlState'
 import { useRowCursor } from '@/lib/useRowCursor'
 import { cn } from '@/lib/utils'
 import { SectorDrawer } from './SectorDrawer'
+import { SectorMomentumScatter } from './SectorMomentumScatter'
 import { basketShortName, formatBasketTooltip } from './sectorDisplay'
 import { QUADRANT_STYLE, strength, TREND_STYLE } from './sectorStyles'
 import { StretchScorecard } from './StretchScorecard'
@@ -79,6 +80,13 @@ const RRG_SCALE_OPTIONS = [
   { value: 'balanced', label: '均衡' },
   { value: 'linear', label: '线性' },
 ] as const
+
+const CHART_VIEW_OPTIONS = [
+  { value: 'rrg', label: 'RRG 轮动' },
+  { value: 'scatter', label: '1M vs 3M 动量散点' },
+] as const
+
+type RightViewMode = 'rrg' | 'scatter' | 'detail'
 
 type TrailPrefs = {
   periodByGroup: Record<GroupKey, 'day' | 'week'>
@@ -141,9 +149,6 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   const data = query.data
 
-  // Prefer the requested group when a symbol appears in multiple tabs (e.g. XLP/XLV/XLU in both
-  // `xl` and `themes`); otherwise fall back to the symbol's owning group for deep-links like
-  // `/sectors?group=xl&symbol=SMH`.
   const symbolOwnerGroup = useMemo(() => {
     if (!data || !parsedSymbol) return null
     const requested = data.groups.find((g) => g.key === group)
@@ -181,9 +186,14 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [detailPeriod, setDetailPeriod] = useLocalStorageState<Period>('tb.sectors.detailPeriod', 'day')
   const [trailPrefs, setTrailPrefs] = useLocalStorageState<TrailPrefs>('tb.sectors.trail', DEFAULT_TRAIL_PREFS)
   const [hovered, setHovered] = useState<string | null>(null)
-  // Scope RRG tab preference to the active symbol so external ⌘K/history switches open detail automatically.
-  const [preferRrgForSymbol, setPreferRrgForSymbol] = useState<string | null>(null)
-  const rightTab: 'rrg' | 'detail' = selected && preferRrgForSymbol !== selected ? 'detail' : 'rrg'
+  const [idleChartMode, setIdleChartMode] = useState<'rrg' | 'scatter'>('rrg')
+  // Scope right-pane view override to the active symbol so external switches open detail automatically.
+  const [overrideForSymbol, setOverrideForSymbol] = useState<{ symbol: string; view: 'rrg' | 'scatter' } | null>(null)
+  const rightTab: RightViewMode = selected
+    ? overrideForSymbol && overrideForSymbol.symbol === selected
+      ? overrideForSymbol.view
+      : 'detail'
+    : idleChartMode
 
   const patchParams = useCallback(
     (
@@ -219,9 +229,6 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     [setSearchParams],
   )
 
-  // Single atomic URL normalization pass (eliminates multi-effect setSearchParams clobbering).
-  // Preserves explicit `?group=themes` deep-links (e.g. from CommandPalette) while keeping default
-  // `/market?tab=sectors` clean without forcing `?group=themes`.
   useEffect(() => {
     const desired = new URLSearchParams(searchParams)
     desired.delete('etf')
@@ -248,7 +255,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     (sym: string | null) => {
       patchParams({ symbol: sym }, true)
       if (sym) {
-        setPreferRrgForSymbol(null)
+        setOverrideForSymbol(null)
       } else {
         setHovered(null)
       }
@@ -256,15 +263,12 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     [patchParams],
   )
 
-  // Act On #1: when right pane is switched back to RRG while a sector remains selected,
-  // <Inspector> is unmounted so SectorsPage owns the Esc-to-clear-selection handler.
   useEscHandler(
     ESC_PRIORITY.INSPECTOR,
-    isDesktop && Boolean(selected) && rightTab === 'rrg',
+    isDesktop && Boolean(selected) && rightTab !== 'detail',
     () => selectSymbol(null),
   )
 
-  // Atomic group + symbol update so switching tabs while a sector is inspected never snaps back.
   const changeGroup = useCallback(
     (next: GroupKey) => {
       const clearSelection = Boolean(selected && symbolOwnerGroup !== next)
@@ -273,7 +277,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
         true,
       )
       if (clearSelection) {
-        setPreferRrgForSymbol(null)
+        setOverrideForSymbol(null)
         setHovered(null)
       }
     },
@@ -330,7 +334,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
         Boolean(themes?.rows.some((r) => r.symbol.toUpperCase() === selected && r.cluster === next))
       patchParams(keepSelected ? { cluster: next } : { cluster: next, symbol: null }, true)
       if (!keepSelected) {
-        setPreferRrgForSymbol(null)
+        setOverrideForSymbol(null)
         setHovered(null)
       }
     },
@@ -346,7 +350,6 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     enabled: Boolean(data),
   })
 
-  // Scroll deep-linked / group-corrected symbol cleanly into view.
   useEffect(() => {
     if (selected && rowKeys.includes(selected)) {
       scrollRow(selected)
@@ -354,7 +357,16 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   }, [rowKeys, scrollRow, selected])
 
   if (query.isPending) return <PageSkeleton variant="sectors" />
-  if (query.isError || !data) return <p className="p-6 text-sm text-red-600">{query.error?.message ?? '板块页读取失败'}</p>
+  if (query.isError || !data) {
+    return (
+      <section
+        aria-label="板块读取异常"
+        className="rounded-lg border border-dashed border-border bg-surface p-4 text-xs text-rose-300"
+      >
+        {query.error?.message ?? '板块页读取失败'}
+      </section>
+    )
+  }
 
   const period = trailPrefs.periodByGroup[effectiveGroup] ?? (effectiveGroup === 'xl' ? 'week' : 'day')
   const length = period === 'week' ? trailPrefs.weeks : trailPrefs.days
@@ -384,156 +396,191 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
     <div className={cn('flex flex-col gap-2.5', !embedded && 'mx-auto max-w-[1440px] p-3')}>
       <section
         aria-label="顶部"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-1.5"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-1.5"
       >
         <div className="flex flex-wrap items-center gap-2.5">
-          <Heading className="text-sm font-semibold">聪明钱与板块</Heading>
-            <MethodNote label="口径" title="板块强弱、核心赛道 v2 与 RRG 规则">
-              <div className="space-y-1.5">
-                <p>
-                  截至 {data.as_of ?? '—'} · RRG {data.rrg_version} · 分层 {data.tier_version} · 篮子{' '}
-                  {data.basket_version} · 回调 {data.resilience_version}。
-                </p>
-                <p>
-                  相对强弱 = ETF/Capped-CW 篮子区间涨跌幅 − SPY 区间涨跌幅（百分点）；中位1周 = 成分股横截面 1W 相对 SPY 中位数，支持一键切换对比。
-                </p>
-                <p>
-                  🔥 情绪警报仅在非情绪主导板块内、情绪股正向贡献占比 &gt; 50% 且当周涨幅通过 52 周历史波动率显著性门禁时点亮，严禁将局部妖股暴涨当作机构主线追高。
-                </p>
-                <p>大单净额按单笔大小估算，属于盘中大单代理，不代表真实机构身份或一级市场申赎净流入；自定义篮子覆盖率 &lt; 70% 时保守置空并标出覆盖比例。</p>
-                {data.tier_benchmark_warning && <p>{data.tier_benchmark_warning}</p>}
-              </div>
-            </MethodNote>
-            <Segmented ariaLabel="板块组" value={effectiveGroup} options={TABS} onChange={changeGroup} size="xs" />
-            {pw?.active && (
-              <span
-                aria-label="大盘回调窗口状态"
-                title={`SPX 回调窗口：${pw.t_high ?? '—'} → ${pw.t_low ?? '—'} · ATR% ${pw.spx_atr_pct ?? '—'}% · 距顶 ${pw.sessions_since_high ?? '—'} 交易日`}
-                className={cn(
-                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums',
-                  pw.phase === 'rebound'
-                    ? 'border-sky-200 bg-sky-50 text-sky-800'
-                    : 'border-amber-200 bg-amber-50 text-amber-800',
-                )}
-              >
-                <span>SPX 回调·{pw.phase === 'rebound' ? '反弹期' : '下跌期'}</span>
-                <span>
-                  {percent(pw.spx_drawdown_pct)}
-                  {pw.phase === 'rebound' && pw.spx_rebound_pct != null ? ` / ${percent(pw.spx_rebound_pct)}` : ''}
-                </span>
-              </span>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <div className="flex items-center gap-1.5">
-              <span className="text-muted-foreground">RRG</span>
-              <Segmented ariaLabel="四象限周期" value={period} options={RRG_PERIOD_OPTIONS} onChange={setPeriod} size="xs" />
-              <Segmented ariaLabel="RRG坐标" value={rrgScale} options={RRG_SCALE_OPTIONS} onChange={setRrgScale} size="xs" />
+          <Heading className="text-sm font-semibold text-foreground">聪明钱与板块</Heading>
+          <MethodNote label="口径" title="板块强弱、核心赛道 v2 与 RRG 规则">
+            <div className="space-y-1.5">
+              <p>
+                截至 {data.as_of ?? '—'} · RRG {data.rrg_version} · 分层 {data.tier_version} · 篮子{' '}
+                {data.basket_version} · 回调 {data.resilience_version}。
+              </p>
+              <p>
+                相对强弱 = ETF/Capped-CW 篮子区间涨跌幅 − SPY 区间涨跌幅（百分点）；中位1周 = 成分股横截面 1W 相对 SPY 中位数，支持一键切换对比。
+              </p>
+              <p>
+                🔥 情绪警报仅在非情绪主导板块内、情绪股正向贡献占比 &gt; 50% 且当周涨幅通过 52 周历史波动率显著性门禁时点亮，严禁将局部妖股暴涨当作机构主线追高。
+              </p>
+              <p>大单净额按单笔大小估算，属于盘中大单代理，不代表真实机构身份或一级市场申赎净流入；自定义篮子覆盖率 &lt; 70% 时保守置空并标出覆盖比例。</p>
+              {data.tier_benchmark_warning && <p>{data.tier_benchmark_warning}</p>}
             </div>
-            <label className="flex items-center gap-1.5 text-muted-foreground tabular-nums">
+          </MethodNote>
+          <Segmented ariaLabel="板块组" value={effectiveGroup} options={TABS} onChange={changeGroup} size="xs" />
+          {pw?.active && (
+            <span
+              aria-label="大盘回调窗口状态"
+              title={`SPX 回调窗口：${pw.t_high ?? '—'} → ${pw.t_low ?? '—'} · ATR% ${pw.spx_atr_pct ?? '—'}% · 距顶 ${pw.sessions_since_high ?? '—'} 交易日`}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums',
+                pw.phase === 'rebound'
+                  ? 'border-sky-500/28 bg-sky-500/14 text-sky-300'
+                  : 'border-amber-500/28 bg-amber-500/14 text-amber-300',
+              )}
+            >
+              <span>SPX 回调·{pw.phase === 'rebound' ? '反弹期' : '下跌期'}</span>
               <span>
-                轨迹 {length} {period === 'week' ? '周' : '日'}
+                {percent(pw.spx_drawdown_pct)}
+                {pw.phase === 'rebound' && pw.spx_rebound_pct != null ? ` / ${percent(pw.spx_rebound_pct)}` : ''}
               </span>
-              <input
-                type="range"
-                aria-label="轨迹长度"
-                className="w-20 accent-neutral-900"
-                min={period === 'week' ? 2 : 3}
-                max={period === 'week' ? 8 : 20}
-                value={length}
-                onChange={(e) => setLength(Number(e.target.value))}
-              />
-            </label>
-          </div>
-        </section>
-
-        <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,62fr)_minmax(0,38fr)]">
-          <Ranking
-            data={data}
-            effectiveGroup={effectiveGroup}
-            cluster={effectiveCluster}
-            clusterCounts={clusterCounts}
-            onClusterChange={changeCluster}
-            activeGroup={activeGroup}
-            sort={sort}
-            onSort={(k) => patchParams({ sort: k }, true)}
-            selected={selected}
-            cursorKey={cursorKey}
-            hovered={hovered}
-            detailPeriod={detailPeriod}
-            rowRef={rowRef}
-            onHover={setHovered}
-            onSelect={(sym) => selectSymbol(sym)}
-          />
-
-          <div className="flex flex-col gap-2 xl:sticky xl:top-3">
-            {isDesktop && selected && (
-              <div className="flex items-center justify-between gap-2">
-                <Segmented
-                  ariaLabel="右栏视图"
-                  value={rightTab}
-                  options={[
-                    { value: 'rrg', label: 'RRG' },
-                    { value: 'detail', label: `详情 · ${basketShortName(selected) ?? selected}` },
-                  ]}
-                  onChange={(next) => setPreferRrgForSymbol(next === 'rrg' ? selected : null)}
-                  size="xs"
-                />
-                <span className="text-[11px] text-muted-foreground">↑/↓ 切换 · Esc 返回 RRG</span>
-              </div>
-            )}
-
-            {showDockedDetail && selected ? (
-              <SectorDrawer
-                symbol={selected}
-                period={detailPeriod}
-                onPeriodChange={setDetailPeriod}
-                variant="docked"
-                onClose={() => selectSymbol(null)}
-              />
-            ) : (
-              <section aria-label="RRG 轮动" className="rounded-lg border bg-background p-2.5">
-                <RrgChart
-                  trails={trails}
-                  count={length}
-                  scale={rrgScale}
-                  hovered={hovered}
-                  selected={selected}
-                  onHover={setHovered}
-                  onSelect={(sym) => selectSymbol(sym)}
-                />
-                <p className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span>
-                    {TABS.find((t) => t.value === effectiveGroup)?.label} · {period === 'week' ? '周线' : '日线'}（基准 SPY · {data.rrg_version} · {rrgScale === 'balanced' ? '均衡坐标' : '线性坐标'}）
-                  </span>
-                  <span>悬停联动 · 点击打开详情</span>
-                </p>
-              </section>
-            )}
-          </div>
+            </span>
+          )}
         </div>
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <div className="flex items-center gap-1.5">
+            <span className="text-muted-foreground">RRG</span>
+            <Segmented ariaLabel="四象限周期" value={period} options={RRG_PERIOD_OPTIONS} onChange={setPeriod} size="xs" />
+            <Segmented ariaLabel="RRG坐标" value={rrgScale} options={RRG_SCALE_OPTIONS} onChange={setRrgScale} size="xs" />
+          </div>
+          <label className="flex items-center gap-1.5 text-muted-foreground tabular-nums">
+            <span>
+              轨迹 {length} {period === 'week' ? '周' : '日'}
+            </span>
+            <input
+              type="range"
+              aria-label="轨迹长度"
+              className="w-20 accent-sky-400"
+              min={period === 'week' ? 2 : 3}
+              max={period === 'week' ? 8 : 20}
+              value={length}
+              onChange={(e) => setLength(Number(e.target.value))}
+            />
+          </label>
+        </div>
+      </section>
 
-        <StretchScorecard
+      <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,62fr)_minmax(0,38fr)]">
+        <Ranking
           data={data}
-          groupKey={effectiveGroup}
-          clusterFilter={effectiveGroup === 'themes' ? effectiveCluster : 'all'}
+          effectiveGroup={effectiveGroup}
+          cluster={effectiveCluster}
+          clusterCounts={clusterCounts}
+          onClusterChange={changeCluster}
+          activeGroup={activeGroup}
+          sort={sort}
+          onSort={(k) => patchParams({ sort: k }, true)}
           selected={selected}
+          cursorKey={cursorKey}
           hovered={hovered}
+          detailPeriod={detailPeriod}
+          rowRef={rowRef}
           onHover={setHovered}
           onSelect={(sym) => selectSymbol(sym)}
         />
 
-        <section aria-label="聪明钱面板" className="flex flex-col gap-1.5">
-          <SummaryDisclosure data={data} />
-          <CotDisclosure
-            note={market.data?.positioning.note}
-            rows={market.data?.positioning.rows}
-            loading={market.isPending}
-            error={market.isError}
-          />
-          <FlowDisclosure panel={vol.data?.etf_flow_proxy} loading={vol.isPending} error={vol.isError} />
-        </section>
+        <div className="flex flex-col gap-2 xl:sticky xl:top-3">
+          {isDesktop && selected ? (
+            <div className="flex items-center justify-between gap-2">
+              <Segmented<RightViewMode>
+                ariaLabel="右栏视图"
+                value={rightTab}
+                options={[
+                  { value: 'rrg', label: 'RRG' },
+                  { value: 'scatter', label: '动量散点' },
+                  { value: 'detail', label: `详情 · ${basketShortName(selected) ?? selected}` },
+                ]}
+                onChange={(next) => {
+                  if (next === 'detail') {
+                    setOverrideForSymbol(null)
+                  } else {
+                    setOverrideForSymbol({ symbol: selected, view: next })
+                    setIdleChartMode(next)
+                  }
+                }}
+                size="xs"
+              />
+              <span className="text-[11px] text-muted-foreground">↑/↓ 切换 · Esc 返回</span>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <Segmented<'rrg' | 'scatter'>
+                ariaLabel="轮动图表切换"
+                value={idleChartMode}
+                options={CHART_VIEW_OPTIONS}
+                onChange={setIdleChartMode}
+                size="xs"
+              />
+              <span className="text-[11px] text-muted-foreground">悬停联动 · 点击开详情</span>
+            </div>
+          )}
+
+          {showDockedDetail && selected ? (
+            <SectorDrawer
+              symbol={selected}
+              period={detailPeriod}
+              onPeriodChange={setDetailPeriod}
+              variant="docked"
+              onClose={() => selectSymbol(null)}
+            />
+          ) : rightTab === 'scatter' ? (
+            <section aria-label="板块动量散点" className="rounded-lg border border-border bg-surface p-2.5">
+              <SectorMomentumScatter
+                rows={activeGroup?.rows ?? []}
+                hovered={hovered}
+                selected={selected}
+                onHover={setHovered}
+                onSelect={(sym) => selectSymbol(sym)}
+              />
+              <p className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
+                <span>
+                  {TABS.find((t) => t.value === effectiveGroup)?.label} · X=3M 相对强弱 / Y=1M 相对强弱 · 气泡=5d 量比
+                </span>
+                <span>点击开详情 · Shift+点击开速览</span>
+              </p>
+            </section>
+          ) : (
+            <section aria-label="RRG 轮动" className="rounded-lg border border-border bg-surface p-2.5">
+              <RrgChart
+                trails={trails}
+                count={length}
+                scale={rrgScale}
+                hovered={hovered}
+                selected={selected}
+                onHover={setHovered}
+                onSelect={(sym) => selectSymbol(sym)}
+              />
+              <p className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
+                <span>
+                  {TABS.find((t) => t.value === effectiveGroup)?.label} · {period === 'week' ? '周线' : '日线'}（基准 SPY · {data.rrg_version} · {rrgScale === 'balanced' ? '均衡坐标' : '线性坐标'}）
+                </span>
+                <span>悬停联动 · 点击打开详情</span>
+              </p>
+            </section>
+          )}
+        </div>
       </div>
+
+      <StretchScorecard
+        data={data}
+        groupKey={effectiveGroup}
+        clusterFilter={effectiveGroup === 'themes' ? effectiveCluster : 'all'}
+        selected={selected}
+        hovered={hovered}
+        onHover={setHovered}
+        onSelect={(sym) => selectSymbol(sym)}
+      />
+
+      <section aria-label="聪明钱面板" className="flex flex-col gap-1.5">
+        <SummaryDisclosure data={data} />
+        <CotDisclosure
+          note={market.data?.positioning.note}
+          rows={market.data?.positioning.rows}
+          loading={market.isPending}
+          error={market.isError}
+        />
+        <FlowDisclosure panel={vol.data?.etf_flow_proxy} loading={vol.isPending} error={vol.isError} />
+      </section>
+    </div>
   )
 
   const overlay =
@@ -557,7 +604,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   }
 
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">
+    <main className="min-h-0 flex-1 overflow-y-auto bg-canvas">
       {content}
       {overlay}
     </main>
@@ -604,9 +651,9 @@ function Ranking({
   const rankMode: RankModeValue = sort === 'median_1w' ? 'median' : sort === 'rel_1w' ? 'cw' : 'other'
 
   return (
-    <section aria-label="强弱排名" className="overflow-x-auto rounded-lg border bg-background">
+    <section aria-label="强弱排名" className="overflow-x-auto rounded-lg border border-border bg-surface">
       {effectiveGroup === 'themes' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/70 px-2.5 py-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-inset px-2.5 py-1.5">
           <div role="group" aria-label="赛道集群筛选" className="flex flex-wrap items-center gap-1">
             {CLUSTER_PILLS.map((pill) => {
               const active = cluster === pill.value
@@ -620,13 +667,13 @@ function Ranking({
                   className={cn(
                     'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors whitespace-nowrap',
                     active
-                      ? 'border-foreground bg-foreground font-medium text-background'
-                      : 'border-neutral-200 bg-background text-muted-foreground hover:border-neutral-300 hover:text-foreground',
+                      ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200'
+                      : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
                   )}
                 >
                   <span>{pill.label}</span>
                   {count > 0 && (
-                    <span className={cn('text-[10px] tabular-nums', active ? 'text-background/75' : 'text-neutral-400')}>
+                    <span className={cn('font-mono text-[10px] tabular-nums', active ? 'text-sky-200/80' : 'text-slate-400')}>
                       {count}
                     </span>
                   )}
@@ -647,8 +694,8 @@ function Ranking({
         </div>
       )}
       <table className="w-full text-xs tabular-nums" aria-activedescendant={cursorKey ? `sector-row-${cursorKey}` : undefined}>
-        <thead className="sticky top-0 z-10 bg-background text-[11px] text-muted-foreground">
-          <tr className="border-b">
+        <thead className="sticky top-0 z-10 bg-inset text-[11px] text-muted-foreground">
+          <tr className="border-b border-border">
             <th className="px-1.5 py-1.5 text-left font-normal">板块</th>
             <th className="px-[3px] py-1.5 text-right font-normal">
               <SortHeader label="1日" active={sort === 'rel_1d'} onClick={() => onSort('rel_1d')} />
@@ -696,7 +743,7 @@ function Ranking({
         </thead>
         {activeGroup && (
           <tbody>
-            <tr className="border-b bg-neutral-50">
+            <tr className="border-b border-border bg-inset/70">
               <td colSpan={colCount} className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
                 {activeGroup.title}
                 {effectiveGroup === 'themes' && cluster !== 'all'
@@ -741,14 +788,14 @@ function Ranking({
                   }}
                   onMouseLeave={() => onHover(null)}
                   className={cn(
-                    'h-7 cursor-pointer border-b last:border-0 transition-colors',
+                    'h-7 cursor-pointer border-b border-border last:border-0 transition-colors',
                     isSelected
-                      ? 'bg-neutral-100'
+                      ? 'bg-hover ring-1 ring-inset ring-sky-400/40'
                       : isHovered
-                        ? 'bg-neutral-100/75'
+                        ? 'bg-hover/75'
                         : isCursor
-                          ? 'bg-neutral-50 ring-1 ring-inset ring-neutral-300'
-                          : 'hover:bg-neutral-50',
+                          ? 'bg-elevated ring-1 ring-inset ring-border-strong'
+                          : 'hover:bg-hover/50',
                   )}
                 >
                   <td className="px-1.5 py-1 whitespace-nowrap">
@@ -767,7 +814,7 @@ function Ranking({
                         }
                         return (
                           <>
-                            <span className="font-medium text-foreground">{row.symbol}</span>
+                            <span className="font-mono font-medium text-foreground">{row.symbol}</span>
                             <span className="text-muted-foreground">{row.label}</span>
                           </>
                         )
@@ -776,7 +823,7 @@ function Ranking({
                         <span
                           aria-label="局部情绪警报"
                           title={`局部情绪炒作警报：情绪股贡献 ${row.hype_share_1w != null ? `${(row.hype_share_1w * 100).toFixed(0)}%` : '—'}${row.spec_spread_1w != null ? ` · 利差 ${percent(row.spec_spread_1w)}` : ''}`}
-                          className="rounded border border-amber-200 bg-amber-50 px-1 py-0 text-[10px] font-medium text-amber-800"
+                          className="rounded border border-amber-500/28 bg-amber-500/14 px-1 py-0 text-[10px] font-medium text-amber-300"
                         >
                           🔥情绪
                         </span>
@@ -784,7 +831,7 @@ function Ranking({
                       {row.weighting_mode === 'equal_weight_fallback' && (
                         <span
                           title="当前篮子因市值覆盖历史不足，整段回退等权基准（非 Capped-CW）"
-                          className="rounded border border-neutral-200 bg-neutral-50 px-1 py-0 text-[10px] text-neutral-500"
+                          className="rounded border border-border bg-elevated px-1 py-0 font-mono text-[10px] text-slate-400"
                         >
                           EW
                         </span>
@@ -793,22 +840,22 @@ function Ranking({
                         <span
                           title={row.gap}
                           aria-label={`数据缺口：${row.gap}`}
-                          className="inline-flex text-neutral-400 hover:text-foreground"
+                          className="inline-flex text-slate-400 hover:text-foreground"
                         >
                           <Info className="h-3 w-3" aria-hidden="true" />
                         </span>
                       )}
                     </span>
                   </td>
-                  <td className="px-[3px] py-1 text-right" style={strength(row.rel_1d)}>
+                  <td className="px-[3px] py-1 text-right font-mono" style={strength(row.rel_1d)}>
                     {percent(row.rel_1d)}
                   </td>
-                  <td className="px-[3px] py-1 text-right" style={strength(row.rel_1w)}>
+                  <td className="px-[3px] py-1 text-right font-mono" style={strength(row.rel_1w)}>
                     {percent(row.rel_1w)}
                   </td>
                   {showDiagCols && (
                     <td
-                      className="px-[3px] py-1 text-right"
+                      className="px-[3px] py-1 text-right font-mono"
                       style={strength(row.median_1w)}
                       title={medianTooltipParts.length > 0 ? medianTooltipParts.join(' · ') : undefined}
                     >
@@ -816,13 +863,13 @@ function Ranking({
                     </td>
                   )}
                   {(['rel_1m', 'rel_3m', 'rel_6m'] as const).map((k) => (
-                    <td key={k} className="px-[3px] py-1 text-right" style={strength(row[k])}>
+                    <td key={k} className="px-[3px] py-1 text-right font-mono" style={strength(row[k])}>
                       {percent(row[k])}
                     </td>
                   ))}
                   {showDiagCols && (
                     <td
-                      className="px-[3px] py-1 text-right text-muted-foreground"
+                      className="px-[3px] py-1 text-right font-mono text-muted-foreground"
                       title={breadthTooltipParts.length > 0 ? breadthTooltipParts.join(' · ') : undefined}
                     >
                       {row.breadth_ema20_pct != null ? (
@@ -834,21 +881,21 @@ function Ranking({
                       )}
                     </td>
                   )}
-                  <td className="px-[3px] py-1 text-right">{percent(row.drawdown)}</td>
-                  <td className="px-[3px] py-1 text-right whitespace-nowrap text-muted-foreground">
+                  <td className="px-[3px] py-1 text-right font-mono">{percent(row.drawdown)}</td>
+                  <td className="px-[3px] py-1 text-right font-mono whitespace-nowrap text-muted-foreground">
                     <span className="text-foreground">{ratio(row.rvol_1d)}</span>
-                    <span className="mx-0.5 text-neutral-300">/</span>
+                    <span className="mx-0.5 text-slate-600">/</span>
                     <span>{ratio(row.rvol_5d)}</span>
                   </td>
                   {showFlowCol && (
                     <td
-                      className="px-[3px] py-1 text-right whitespace-nowrap"
+                      className="px-[3px] py-1 text-right font-mono whitespace-nowrap"
                       title={flowTooltipParts.length > 0 ? flowTooltipParts.join(' · ') : undefined}
                     >
                       {row.large_net != null ? (
                         money(row.large_net)
                       ) : row.flow_coverage ? (
-                        <span className="text-[10px] text-neutral-400">{row.flow_coverage}</span>
+                        <span className="text-[10px] text-slate-400">{row.flow_coverage}</span>
                       ) : (
                         ''
                       )}
@@ -886,21 +933,21 @@ function SummaryDisclosure({ data }: { data: SectorsScreen }) {
     <Disclosure ariaLabel="风险偏好与市场结构" label="风险偏好" summary={summaryText || '暂无数据'}>
       <div className="grid grid-cols-2 gap-2 p-2.5 lg:grid-cols-4">
         {data.summary.map((card) => (
-          <article key={card.key} aria-label={card.label} className="rounded-md border bg-background p-2.5">
+          <article key={card.key} aria-label={card.label} className="rounded-md border border-border bg-inset p-2.5">
             <div className="flex items-start justify-between gap-2">
               <span className="text-xs text-muted-foreground">{card.label}</span>
               {card.above_ma50 != null && (
-                <span className={cn('text-xs', card.above_ma50 ? 'text-emerald-700' : 'text-red-700')}>
+                <span className={cn('text-xs', card.above_ma50 ? 'text-pos' : 'text-neg')}>
                   {card.above_ma50 ? '在 50 日线上' : '在 50 日线下'}
                 </span>
               )}
             </div>
             <div className="mt-0.5 flex items-end justify-between gap-2">
-              <span className="text-base font-semibold tabular-nums">
+              <span className="font-mono text-base font-semibold text-foreground tabular-nums">
                 {percent(card.change_1w)}
-                <span className="ml-1 text-xs font-normal text-muted-foreground">近一周</span>
+                <span className="ml-1 font-sans text-xs font-normal text-muted-foreground">近一周</span>
               </span>
-              <Sparkline values={card.sparkline} width={84} height={24} className="text-neutral-400" />
+              <Sparkline values={card.sparkline} width={84} height={24} className="text-slate-400" />
             </div>
             <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{card.note}</p>
           </article>
@@ -923,7 +970,7 @@ function CotDisclosure({
 }) {
   const latestDate = rows?.map((r) => r.as_of).find((d): d is string => Boolean(d))
   const summary = error ? (
-    <span className="text-red-600">COT 持仓读取失败</span>
+    <span className="text-rose-300">COT 持仓读取失败</span>
   ) : loading && !rows ? (
     '正在读取 COT 持仓…'
   ) : !rows || rows.length === 0 ? (
@@ -943,14 +990,14 @@ function CotDisclosure({
       ariaLabel="CFTC COT 机构持仓"
       label="COT 周度"
       summary={summary}
-      badge={latestDate ? <span className="text-[11px] text-muted-foreground tabular-nums">截至 {formatShortDate(latestDate) ?? latestDate}</span> : undefined}
+      badge={latestDate ? <span className="font-mono text-[11px] text-muted-foreground tabular-nums">截至 {formatShortDate(latestDate) ?? latestDate}</span> : undefined}
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b bg-neutral-50/50 px-3 py-1.5">
-        <span className="text-xs font-medium">CFTC COT 机构持仓分位</span>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border bg-inset px-3 py-1.5">
+        <span className="text-xs font-medium text-foreground">CFTC COT 机构持仓分位</span>
         <span className="text-[11px] text-muted-foreground">{note ?? 'CFTC 官方周度非商业持仓'}</span>
       </div>
       {error ? (
-        <p className="p-3 text-xs text-red-600">COT 持仓读取失败</p>
+        <p className="p-3 text-xs text-rose-300">COT 持仓读取失败</p>
       ) : loading && !rows ? (
         <p className="p-3 text-xs text-muted-foreground">正在读取 COT 持仓…</p>
       ) : !rows || rows.length === 0 ? (
@@ -958,8 +1005,8 @@ function CotDisclosure({
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-xs tabular-nums">
-            <thead className="text-[11px] text-muted-foreground">
-              <tr className="border-b">
+            <thead className="bg-inset text-[11px] text-muted-foreground">
+              <tr className="border-b border-border">
                 <th className="px-3 py-1.5 text-left font-normal">合约</th>
                 <th className="px-2 py-1.5 text-right font-normal">非商业净头寸</th>
                 <th className="px-2 py-1.5 text-left font-normal">3 年分位</th>
@@ -969,30 +1016,34 @@ function CotDisclosure({
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.symbol} className="border-b last:border-0">
+                <tr key={r.symbol} className="border-b border-border last:border-0 hover:bg-hover/60">
                   <td className="px-3 py-1.5">
-                    <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-xs font-medium">{r.symbol}</span>
-                    <span className="ml-2 text-xs text-foreground">{r.label}</span>
+                    <span className="rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
+                      {r.symbol}
+                    </span>
+                    <span className="ml-2 text-xs text-slate-300">{r.label}</span>
                   </td>
-                  <td className={cn('px-2 py-1.5 text-right text-xs', changeColor(r.net))}>{signedContracts(r.net)}</td>
+                  <td className={cn('px-2 py-1.5 text-right font-mono text-xs', changeColor(r.net))}>
+                    {signedContracts(r.net)}
+                  </td>
                   <td className="px-2 py-1.5">
                     <div className="flex items-center gap-2">
-                      <div className="h-1.5 w-20 overflow-hidden rounded-full bg-neutral-100">
+                      <div className="h-1.5 w-20 overflow-hidden rounded-full bg-elevated">
                         <div
                           className={cn(
                             'h-full rounded-full',
                             r.percentile == null
-                              ? 'bg-neutral-300'
+                              ? 'bg-slate-600'
                               : r.crowd === '空头拥挤'
-                                ? 'bg-red-600'
+                                ? 'bg-rose-400'
                                 : r.crowd === '多头拥挤'
-                                  ? 'bg-amber-500'
-                                  : 'bg-sky-600',
+                                  ? 'bg-amber-400'
+                                  : 'bg-sky-400',
                           )}
                           style={{ width: `${r.percentile == null ? 0 : Math.min(100, Math.max(0, r.percentile))}%` }}
                         />
                       </div>
-                      <span className="text-xs text-muted-foreground">
+                      <span className="font-mono text-xs text-muted-foreground">
                         {r.percentile == null ? '—' : `${r.percentile.toFixed(0)}%`}
                       </span>
                     </div>
@@ -1001,8 +1052,10 @@ function CotDisclosure({
                     {r.crowd ? (
                       <span
                         className={cn(
-                          'rounded px-1.5 py-0.5 font-medium',
-                          r.crowd === '空头拥挤' ? 'bg-red-100 text-red-900' : 'bg-amber-100 text-amber-900',
+                          'rounded border px-1.5 py-0.5 font-medium',
+                          r.crowd === '空头拥挤'
+                            ? 'border-rose-500/28 bg-rose-500/14 text-rose-300'
+                            : 'border-amber-500/28 bg-amber-500/14 text-amber-300',
                         )}
                       >
                         {r.crowd}
@@ -1013,7 +1066,7 @@ function CotDisclosure({
                       <span className="text-muted-foreground">—</span>
                     )}
                   </td>
-                  <td className="px-3 py-1.5 text-right text-xs text-muted-foreground whitespace-nowrap">
+                  <td className="px-3 py-1.5 text-right font-mono text-xs text-muted-foreground whitespace-nowrap">
                     {r.as_of ?? '—'}
                   </td>
                 </tr>
@@ -1036,7 +1089,7 @@ function FlowDisclosure({
   error: boolean
 }) {
   const summary = error ? (
-    <span className="text-red-600">核心 ETF 大单流向读取失败</span>
+    <span className="text-rose-300">核心 ETF 大单流向读取失败</span>
   ) : loading && !panel ? (
     '正在读取核心 ETF 资金分布…'
   ) : !panel || panel.rows.length === 0 ? (
@@ -1048,8 +1101,10 @@ function FlowDisclosure({
   const badge = panel ? (
     <span
       className={cn(
-        'rounded px-1.5 py-0.5 text-[11px] font-medium',
-        panel.connected ? 'bg-emerald-50 text-emerald-700' : 'bg-neutral-100 text-muted-foreground',
+        'rounded border px-1.5 py-0.5 text-[11px] font-medium',
+        panel.connected
+          ? 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300'
+          : 'border-border bg-elevated text-muted-foreground',
       )}
     >
       {panel.connected ? '长桥已连接' : '未连接'}
@@ -1061,13 +1116,13 @@ function FlowDisclosure({
       {panel && (
         <p
           aria-label="流向代理免责声明"
-          className="border-b bg-amber-50/70 px-3 py-1.5 text-[11px] leading-snug text-amber-950"
+          className="border-b border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-[11px] leading-snug text-amber-300"
         >
           {panel.disclaimer}
         </p>
       )}
       {error ? (
-        <p className="p-3 text-xs text-red-600">核心 ETF 大单流向读取失败</p>
+        <p className="p-3 text-xs text-rose-300">核心 ETF 大单流向读取失败</p>
       ) : loading && !panel ? (
         <p className="p-3 text-xs text-muted-foreground">正在读取核心 ETF 资金分布…</p>
       ) : !panel || panel.rows.length === 0 ? (
@@ -1075,8 +1130,8 @@ function FlowDisclosure({
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-xs tabular-nums">
-            <thead className="text-[11px] text-muted-foreground">
-              <tr className="border-b">
+            <thead className="bg-inset text-[11px] text-muted-foreground">
+              <tr className="border-b border-border">
                 <th className="px-3 py-1.5 text-left font-normal">ETF</th>
                 <th className="px-2 py-1.5 text-right font-normal">当日大单净额</th>
                 <th className="px-2 py-1.5 text-right font-normal">5日累计</th>
@@ -1086,21 +1141,21 @@ function FlowDisclosure({
             </thead>
             <tbody>
               {panel.rows.map((r) => (
-                <tr key={r.symbol} className="border-b last:border-0">
+                <tr key={r.symbol} className="border-b border-border last:border-0 hover:bg-hover/60">
                   <td className="px-3 py-1.5">
-                    <span className="font-medium">{r.symbol}</span>
+                    <span className="font-mono font-medium text-foreground">{r.symbol}</span>
                     <span className="ml-2 text-xs text-muted-foreground">{r.label}</span>
                   </td>
-                  <td className={cn('px-2 py-1.5 text-right text-xs font-medium', changeColor(r.large_net))}>
+                  <td className={cn('px-2 py-1.5 text-right font-mono text-xs font-medium', changeColor(r.large_net))}>
                     {money(r.large_net)}
                   </td>
-                  <td className={cn('px-2 py-1.5 text-right text-xs', changeColor(r.large_net_5d))}>
+                  <td className={cn('px-2 py-1.5 text-right font-mono text-xs', changeColor(r.large_net_5d))}>
                     {money(r.large_net_5d)}
                   </td>
-                  <td className="px-2 py-1.5 text-right text-xs text-muted-foreground">
+                  <td className="px-2 py-1.5 text-right font-mono text-xs text-muted-foreground">
                     {r.large_share_pct == null ? '—' : `${r.large_share_pct.toFixed(1)}%`}
                   </td>
-                  <td className="px-3 py-1.5 text-right text-xs text-muted-foreground whitespace-nowrap">
+                  <td className="px-3 py-1.5 text-right font-mono text-xs text-muted-foreground whitespace-nowrap">
                     {r.as_of ?? '—'}
                   </td>
                 </tr>

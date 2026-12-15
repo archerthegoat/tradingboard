@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
+import { ArrowUpRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { type Period, type SectorDetail, sectorQuery } from '@/api/queries'
 import { LineChart } from '@/components/LineChart'
 import { Inspector, Segmented, SortHeader } from '@/components/Primitives'
+import { useQuickFact } from '@/components/QuickFactContext'
 import { SectorChart } from '@/components/SectorChart'
 import { money, percent, ratio } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -53,10 +55,10 @@ const DEFAULT_STATUS_BADGE = {
 }
 
 const STATUS_BADGE: Record<string, { label: string; className: string; rank: number }> = {
-  held_plus: { label: 'Held+', className: 'bg-emerald-50 text-emerald-700 border-emerald-200', rank: 4 },
-  held: { label: 'Held', className: 'bg-sky-50 text-sky-700 border-sky-200', rank: 3 },
-  normal: { label: '正常', className: 'bg-neutral-50 text-neutral-700 border-neutral-200', rank: 2 },
-  broke_after_trough: { label: '补跌', className: 'bg-red-50 text-red-700 border-red-200', rank: 1 },
+  held_plus: { label: 'Held+', className: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300', rank: 4 },
+  held: { label: 'Held', className: 'border-sky-500/28 bg-sky-500/14 text-sky-300', rank: 3 },
+  normal: { label: '正常', className: 'border-border bg-elevated text-slate-300', rank: 2 },
+  broke_after_trough: { label: '补跌', className: 'border-rose-500/28 bg-rose-500/14 text-rose-300', rank: 1 },
   inactive: DEFAULT_STATUS_BADGE,
 }
 
@@ -80,10 +82,10 @@ function formatMaState(state: string | null | undefined, reclaimDate: string | n
   text: string
   className: string
 } {
-  if (state === 'never_broke') return { text: '未破', className: 'text-emerald-700' }
+  if (state === 'never_broke') return { text: '未破', className: 'text-pos' }
   if (state === 'reclaimed') {
     const short = reclaimDate && reclaimDate.length >= 10 ? reclaimDate.slice(5, 10) : null
-    return { text: short ? `收复 ${short}` : '收复', className: 'text-sky-700' }
+    return { text: short ? `收复 ${short}` : '收复', className: 'text-info' }
   }
   if (state === 'below') return { text: '线下', className: 'text-muted-foreground' }
   return { text: '—', className: 'text-muted-foreground' }
@@ -173,6 +175,7 @@ export function SectorDrawer({
   onClose: () => void
 }) {
   const query = useQuery(sectorQuery(symbol, period))
+  const { openQuickFact } = useQuickFact()
 
   return (
     <Inspector
@@ -182,27 +185,38 @@ export function SectorDrawer({
       variant={variant}
       onClose={onClose}
       actions={
-        <Segmented ariaLabel="K线周期" value={period} options={PERIOD_OPTIONS} onChange={onPeriodChange} size="xs" />
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => openQuickFact(symbol)}
+            title={`打开 ${symbol} 标的速览`}
+            className="inline-flex h-6 items-center gap-0.5 rounded border border-border-strong bg-inset px-1.5 text-[11px] text-info transition-colors hover:bg-hover"
+          >
+            <span>速览</span>
+            <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+          </button>
+          <Segmented ariaLabel="K线周期" value={period} options={PERIOD_OPTIONS} onChange={onPeriodChange} size="xs" />
+        </div>
       }
       className={variant === 'docked' ? 'max-h-[calc(100vh-112px)]' : undefined}
     >
       {query.isPending && <p className="py-4 text-xs text-muted-foreground">正在读取…</p>}
-      {query.isError && <p className="py-4 text-xs text-red-600">{query.error.message}</p>}
+      {query.isError && <p className="py-4 text-xs text-rose-300">{query.error.message}</p>}
       {query.data && (
         <div className="flex flex-col gap-3">
           <div>
-            <div className="h-60">
+            <div className="h-60 rounded border border-border bg-inset">
               <SectorChart data={query.data} />
             </div>
             <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">
-              <span className="text-amber-600">● {query.data.ma_labels[0]}</span>
-              <span className="ml-2.5 text-blue-600">● {query.data.ma_labels[1]}</span>
+              <span className="text-amber-400">● {query.data.ma_labels[0]}</span>
+              <span className="ml-2.5 text-sky-400">● {query.data.ma_labels[1]}</span>
               <span className="ml-2.5">灰柱为成交量，灰线为 20 期均量 · 截至 {query.data.as_of ?? '—'}</span>
             </p>
           </div>
           <div>
             <h3 className="mb-1 text-[11px] font-medium text-muted-foreground">相对 SPY 的比值</h3>
-            <div className="h-20">
+            <div className="h-20 rounded border border-border bg-inset">
               <LineChart lines={[{ name: `${symbol} ÷ SPY`, scale: 'right', points: query.data.ratio }]} />
             </div>
           </div>
@@ -214,6 +228,7 @@ export function SectorDrawer({
 }
 
 function Holdings({ data }: { data: SectorDetail }) {
+  const { openQuickFact } = useQuickFact()
   const [view, setView] = useState<HoldingView>('strength')
   const [hideSpec, setHideSpec] = useState(false)
   const [sortState, setSortState] = useState<{ key: HoldingSortKey; dir: SortDir }>({
@@ -285,37 +300,37 @@ function Holdings({ data }: { data: SectorDetail }) {
     <section aria-label="成分股明细" className="flex flex-col gap-1.5">
       <div
         aria-label="成分摘要"
-        className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border bg-neutral-50/80 px-2 py-1 text-[11px] text-muted-foreground tabular-nums"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border bg-inset px-2 py-1 text-[11px] text-muted-foreground tabular-nums"
       >
         <span>
-          机构龙头 <strong className="font-medium text-foreground">{data.leader_count ?? '—'}</strong> 只
+          机构龙头 <strong className="font-mono font-medium text-foreground">{data.leader_count ?? '—'}</strong> 只
         </span>
         <span aria-hidden="true">·</span>
         <span>
-          情绪股 <strong className="font-medium text-foreground">{data.spec_count ?? '—'}</strong> 只
+          情绪股 <strong className="font-mono font-medium text-foreground">{data.spec_count ?? '—'}</strong> 只
         </span>
         <span aria-hidden="true">·</span>
         <span>
           站上 EMA20{' '}
-          <strong className="font-medium text-foreground">
+          <strong className="font-mono font-medium text-foreground">
             {data.breadth_ema20_pct != null ? `${Math.round(data.breadth_ema20_pct)}%` : '—'}
           </strong>
         </span>
         <span aria-hidden="true">·</span>
         <span
           className={cn(
-            pw?.active ? (pw.phase === 'rebound' ? 'font-medium text-sky-700' : 'font-medium text-amber-800') : '',
+            pw?.active ? (pw.phase === 'rebound' ? 'font-medium text-info' : 'font-medium text-warn') : '',
           )}
         >
           {pullbackLabel}
         </span>
         {data.is_local_hype && (
-          <span className="rounded border border-amber-200 bg-amber-50 px-1 py-0 text-[10px] font-medium text-amber-800">
+          <span className="rounded border border-amber-500/28 bg-amber-500/14 px-1 py-0 text-[10px] font-medium text-amber-300">
             🔥局部情绪
           </span>
         )}
         {data.holdings_mode === 'curated_proxy' && (
-          <span className="rounded border border-neutral-200 bg-background px-1 py-0 text-[10px] text-neutral-600">
+          <span className="rounded border border-border bg-elevated px-1 py-0 text-[10px] text-slate-300">
             代理成分
           </span>
         )}
@@ -337,8 +352,8 @@ function Holdings({ data }: { data: SectorDetail }) {
               className={cn(
                 'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition-colors whitespace-nowrap',
                 hideSpec
-                  ? 'border-amber-300 bg-amber-50 font-medium text-amber-900'
-                  : 'border-neutral-200 bg-background text-muted-foreground hover:text-foreground',
+                  ? 'border-amber-500/35 bg-amber-500/14 font-medium text-amber-300'
+                  : 'border-border bg-inset text-muted-foreground hover:text-foreground',
               )}
             >
               <span>隐藏 🔥 情绪股</span>
@@ -352,7 +367,7 @@ function Holdings({ data }: { data: SectorDetail }) {
         <p className="text-[11px] leading-snug text-muted-foreground">{data.holdings_note ?? data.purity_note}</p>
       )}
       {data.tier_benchmark_status !== 'ok' && data.tier_benchmark_warning && (
-        <p className="text-[11px] leading-snug text-amber-800">{data.tier_benchmark_warning}</p>
+        <p className="text-[11px] leading-snug text-amber-300">{data.tier_benchmark_warning}</p>
       )}
 
       {data.holdings.length === 0 ? (
@@ -362,8 +377,8 @@ function Holdings({ data }: { data: SectorDetail }) {
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-xs tabular-nums">
-            <thead className="text-[11px] text-muted-foreground">
-              <tr className="border-b">
+            <thead className="bg-inset text-[11px] text-muted-foreground">
+              <tr className="border-b border-border">
                 <th className="py-1 text-left font-normal">
                   <SortHeader
                     label="代码"
@@ -545,27 +560,40 @@ function Holdings({ data }: { data: SectorDetail }) {
                 const emaInfo = formatMaState(h.ema20_state, h.reclaim_ema20_date)
                 const smaInfo = formatMaState(h.sma50_state, h.reclaim_sma50_date)
                 return (
-                  <tr key={h.symbol} className="group border-b last:border-0 hover:bg-neutral-50">
+                  <tr key={h.symbol} className="group border-b border-border last:border-0 hover:bg-hover/60">
                     <td className="py-1 pr-1">
                       <div className="flex items-center gap-1 whitespace-nowrap">
-                        <span className="font-medium text-foreground">{h.symbol}</span>
+                        {h.us_listed ? (
+                          <button
+                            type="button"
+                            onClick={() => openQuickFact(h.symbol)}
+                            title={`打开 ${h.symbol} 标的速览`}
+                            className="text-left underline-offset-2 hover:underline"
+                          >
+                            <span className="font-mono font-medium text-foreground hover:text-info">{h.symbol}</span>
+                          </button>
+                        ) : (
+                          <span className="font-mono font-medium text-foreground">{h.symbol}</span>
+                        )}
                         {h.tier === 'leader' && (
-                          <span className="rounded bg-emerald-50 px-1 py-0 text-[10px] font-medium text-emerald-700">
+                          <span className="rounded border border-emerald-500/25 bg-emerald-500/12 px-1 py-0 text-[10px] font-medium text-emerald-300">
                             龙头
                           </span>
                         )}
                         {h.tier === 'core_mid' && (
-                          <span className="rounded bg-neutral-100 px-1 py-0 text-[10px] text-neutral-600">中坚</span>
+                          <span className="rounded border border-border bg-elevated px-1 py-0 text-[10px] text-slate-300">
+                            中坚
+                          </span>
                         )}
                         {h.tier === 'speculative' && (
-                          <span className="rounded bg-amber-50 px-1 py-0 text-[10px] font-medium text-amber-800">
+                          <span className="rounded border border-amber-500/28 bg-amber-500/14 px-1 py-0 text-[10px] font-medium text-amber-300">
                             🔥情绪
                           </span>
                         )}
                         {h.is_theme_anchor && (
                           <span
                             title="赛道流动性中军（按市值与 20 日均成交额综合排序前 1–2）"
-                            className="rounded bg-sky-50 px-1 py-0 text-[10px] font-medium text-sky-700"
+                            className="rounded border border-sky-500/28 bg-sky-500/14 px-1 py-0 text-[10px] font-medium text-sky-300"
                           >
                             中军
                           </span>
@@ -573,7 +601,7 @@ function Holdings({ data }: { data: SectorDetail }) {
                         {h.scale && (
                           <span
                             title={`规模档位 ${h.scale}${h.market_cap != null ? ` · 20日均市值 ${compactUsd(h.market_cap)}` : ''}`}
-                            className="text-[10px] text-neutral-400"
+                            className="text-[10px] text-slate-400"
                           >
                             {h.scale}
                           </span>
@@ -582,7 +610,7 @@ function Holdings({ data }: { data: SectorDetail }) {
                           <span
                             aria-label="事件跳空标记"
                             title="回调窗口内存在财报日或单日跳空 ≥15%，请区分事件跳空与趋势承接"
-                            className="text-[11px] text-amber-700"
+                            className="text-[11px] text-warn"
                           >
                             ⚠
                           </span>
@@ -591,7 +619,7 @@ function Holdings({ data }: { data: SectorDetail }) {
                           <span
                             aria-label="低置信度标记"
                             title="缺 SEC 10-K/10-Q 点时财报，已按市场指标低置信度兜底（data_lag_or_unknown）"
-                            className="rounded border border-dashed border-neutral-300 px-0.5 text-[9px] text-neutral-500"
+                            className="rounded border border-dashed border-border-strong px-0.5 text-[9px] text-slate-400"
                           >
                             低置信
                           </span>
@@ -599,7 +627,7 @@ function Holdings({ data }: { data: SectorDetail }) {
                         {reitCaveat && (
                           <span
                             title="REIT（SIC 6798）按净利润口径评估，未用 FFO，请人工复核"
-                            className="text-[9px] text-neutral-400"
+                            className="text-[9px] text-slate-400"
                           >
                             REIT
                           </span>
@@ -608,7 +636,7 @@ function Holdings({ data }: { data: SectorDetail }) {
                           <span className="ml-auto inline-flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                             <Link
                               to={`/valuation?symbols=${encodeURIComponent(h.symbol)}&symbol=${encodeURIComponent(h.symbol)}`}
-                              className="rounded bg-neutral-100 px-1 py-0 text-[10px] text-sky-700 hover:underline"
+                              className="rounded border border-border bg-elevated px-1 py-0 text-[10px] text-info hover:underline"
                             >
                               估值 →
                             </Link>
@@ -618,22 +646,22 @@ function Holdings({ data }: { data: SectorDetail }) {
                     </td>
                     {view === 'strength' && (
                       <>
-                        <td className="px-1 py-1 text-right">{h.weight.toFixed(1)}%</td>
+                        <td className="px-1 py-1 text-right font-mono">{h.weight.toFixed(1)}%</td>
                         {h.us_listed ? (
                           <>
-                            <td className="px-1 py-1 text-right" style={strength(h.rel_1w)}>
+                            <td className="px-1 py-1 text-right font-mono" style={strength(h.rel_1w)}>
                               {percent(h.rel_1w)}
                             </td>
-                            <td className="px-1 py-1 text-right" style={strength(h.rel_1m)}>
+                            <td className="px-1 py-1 text-right font-mono" style={strength(h.rel_1m)}>
                               {percent(h.rel_1m)}
                             </td>
-                            <td className="px-1 py-1 text-right" style={strength(h.rel_vs_sector_1m)}>
+                            <td className="px-1 py-1 text-right font-mono" style={strength(h.rel_vs_sector_1m)}>
                               {percent(h.rel_vs_sector_1m)}
                             </td>
                             <td className={cn('whitespace-nowrap py-1 pl-1.5', h.trend ? TREND_STYLE[h.trend] : undefined)}>
                               {h.trend ?? '—'}
                             </td>
-                            <td className="px-1 py-1 text-right">{ratio(h.rvol_1d)}</td>
+                            <td className="px-1 py-1 text-right font-mono">{ratio(h.rvol_1d)}</td>
                           </>
                         ) : (
                           <td colSpan={colCount - 2} className="py-1 pl-2 text-[11px] text-muted-foreground">
@@ -650,16 +678,16 @@ function Holdings({ data }: { data: SectorDetail }) {
                               {statusInfo.label}
                             </span>
                           </td>
-                          <td className={cn('px-1 py-1 text-right', h.d_atr != null && h.d_atr >= 0 ? 'text-emerald-700' : '')}>
+                          <td className={cn('px-1 py-1 text-right font-mono', h.d_atr != null && h.d_atr >= 0 ? 'text-pos' : '')}>
                             {signedFixed(h.d_atr, 2)}
                           </td>
-                          <td className={cn('px-1 py-1 text-right', h.s50 != null && h.s50 >= 0 ? 'text-emerald-700' : 'text-muted-foreground')}>
+                          <td className={cn('px-1 py-1 text-right font-mono', h.s50 != null && h.s50 >= 0 ? 'text-pos' : 'text-muted-foreground')}>
                             {signedFixed(h.s50, 2)}
                           </td>
                           <td
                             className={cn(
-                              'px-1 py-1 text-right',
-                              h.rr != null && h.rr >= 1.5 ? 'font-medium text-emerald-700' : '',
+                              'px-1 py-1 text-right font-mono',
+                              h.rr != null && h.rr >= 1.5 ? 'font-medium text-pos' : '',
                             )}
                           >
                             {h.rr != null ? `${h.rr.toFixed(2)}×` : '—'}
@@ -678,23 +706,23 @@ function Holdings({ data }: { data: SectorDetail }) {
                       ))}
                     {view === 'flow' && (
                       <>
-                        <td className="px-1 py-1 text-right">{h.weight.toFixed(1)}%</td>
+                        <td className="px-1 py-1 text-right font-mono">{h.weight.toFixed(1)}%</td>
                         {h.us_listed ? (
                           <>
-                            <td className="px-1 py-1 text-right">{compactUsd(h.market_cap)}</td>
-                            <td className="px-1 py-1 text-right">{compactUsd(h.adv20)}</td>
-                            <td className="px-1 py-1 text-right">
+                            <td className="px-1 py-1 text-right font-mono">{compactUsd(h.market_cap)}</td>
+                            <td className="px-1 py-1 text-right font-mono">{compactUsd(h.adv20)}</td>
+                            <td className="px-1 py-1 text-right font-mono">
                               {h.adr20_pct != null ? `${h.adr20_pct.toFixed(1)}%` : '—'}
                             </td>
-                            <td className="px-1 py-1 text-right">{money(h.large_net)}</td>
+                            <td className="px-1 py-1 text-right font-mono">{money(h.large_net)}</td>
                             <td
                               className={cn(
-                                'px-1 py-1 text-right',
+                                'px-1 py-1 text-right font-mono',
                                 h.large_net_pct_dv != null
                                   ? h.large_net_pct_dv > 0
-                                    ? 'text-emerald-700'
+                                    ? 'text-pos'
                                     : h.large_net_pct_dv < 0
-                                      ? 'text-red-600'
+                                      ? 'text-neg'
                                       : ''
                                   : 'text-muted-foreground',
                               )}

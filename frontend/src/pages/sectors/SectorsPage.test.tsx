@@ -457,7 +457,7 @@ test('clicking a row opens docked inspector with holdings and keyboard arrows st
     'href',
     '/valuation?symbols=PG&symbol=PG',
   )
-  expect(within(xlkDrawer).getByText('上升')).toHaveClass('text-emerald-700')
+  expect(within(xlkDrawer).getByText('上升')).toHaveClass('text-pos')
   expect(within(xlkDrawer).getByText('非美股，不计算')).toBeInTheDocument()
   expect(within(xlkDrawer).queryByRole('button', { name: '加入名单' })).toBeNull()
 
@@ -1129,4 +1129,61 @@ test('TB-S4: SectorDrawer drawdown phase orders Held+ -> Held -> normal(d_atr) -
   const normLowRow = within(drawer).getByRole('row', { name: /NORM_LOW/ })
   expect(normLowRow).toHaveTextContent('收复')
   expect(normLowRow).not.toHaveTextContent('收复 收复')
+})
+
+test('C2: SectorMomentumScatter toggles alongside RRG, renders 1M vs 3M quadrant bubbles, and opens SectorDrawer / QuickFactDrawer', async () => {
+  const with3m: SectorsScreen = {
+    ...sectors,
+    groups: sectors.groups.map((g) =>
+      g.key === 'themes'
+        ? {
+            ...g,
+            rows: g.rows.map((r) =>
+              r.symbol === 'SMH'
+                ? { ...r, rel_1m: 9.4, rel_3m: 18.2, rvol_5d: 1.5 }
+                : r.symbol === 'AIDC'
+                  ? { ...r, rel_1m: 12.1, rel_3m: 22.0, rvol_5d: 1.9 }
+                  : { ...r, rel_1m: 3.5, rel_3m: -4.2, rvol_5d: 1.1 },
+            ),
+          }
+        : g,
+    ),
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(with3m)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/volatility') return json(volatilityFlowPayload)
+      if (url.pathname === '/api/screens/sector') return json(makeDetail('SMH', '半导体'))
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors')
+  await screen.findByRole('region', { name: 'RRG 轮动' })
+
+  const chartToggle = screen.getByRole('group', { name: '轮动图表切换' })
+  await userEvent.click(within(chartToggle).getByRole('button', { name: '1M vs 3M 动量散点' }))
+
+  const scatterRegion = await screen.findByRole('region', { name: '板块动量散点' })
+  const svg = within(scatterRegion).getByRole('img', { name: '板块 1M vs 3M 动量象限散点图' })
+  expect(svg).toHaveTextContent('强势延续 (+3M / +1M)')
+  expect(svg).toHaveTextContent('短期反转改善 (−3M / +1M)')
+  const smhDot = svg.querySelector('g[data-scatter-symbol="SMH"]') as Element
+  expect(smhDot).not.toBeNull()
+
+  await userEvent.hover(smhDot)
+  expect(screen.getByTestId('sector-scatter-tooltip')).toHaveTextContent('SMH')
+  expect(screen.getByTestId('sector-scatter-tooltip')).toHaveTextContent('+18.20%')
+
+  // Clicking quick fact button inside tooltip opens QuickFactDrawer
+  await userEvent.click(within(scatterRegion).getByRole('button', { name: '标的速览' }))
+  expect(await screen.findByRole('complementary', { name: '标的速览 SMH' })).toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
+
+  // Clicking scatter dot opens SectorDrawer
+  await userEvent.click(smhDot)
+  expect(await screen.findByRole('complementary', { name: 'SMH 详情' })).toBeInTheDocument()
 })
