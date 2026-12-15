@@ -6,9 +6,11 @@ import {
   type IndexSnapshot,
   type StructureRatio,
 } from '@/api/queries'
+import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
+import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { MethodNote, PageSkeleton, Segmented } from '@/components/Primitives'
+import { useQuickFact } from '@/components/QuickFactContext'
 import { Sparkline } from '@/components/Sparkline'
-import { SyncedLineCharts, type SyncedPaneSpec } from '@/components/SyncedLineCharts'
 import { CHART_RANGE_OPTIONS, CHART_RANGE_STORAGE_KEY, type ChartRange } from '@/lib/chartRange'
 import { changeColor, percent, price } from '@/lib/format'
 import { useLocalStorageState } from '@/lib/urlState'
@@ -30,10 +32,11 @@ function ratioReading(value: number | null | undefined): string {
 
 export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   const query = useQuery(breadthQuery)
-  const [range, setRange] = useLocalStorageState<ChartRange>(CHART_RANGE_STORAGE_KEY, '6M')
+  const [rawRange, setRange] = useLocalStorageState<ChartRange>(CHART_RANGE_STORAGE_KEY, '6M')
+  const range: ChartRange = rawRange === '3M' || rawRange === '6M' || rawRange === '1Y' ? rawRange : '1Y'
 
   const data = query.data
-  const panes = useMemo<SyncedPaneSpec[]>(() => {
+  const panes = useMemo<SyncedGroupPane[]>(() => {
     if (!data) return []
     const gated = data.history.filter((p) => p.gate_passed)
     const ema20 = gated
@@ -47,34 +50,92 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       .map((p) => ({ time: p.date, value: p.above_ma200_pct as number }))
     const net52 = gated
       .filter((p) => p.net_new_high_52w != null)
-      .map((p) => ({ time: p.date, value: p.net_new_high_52w as number }))
+      .map((p) => {
+        const val = p.net_new_high_52w as number
+        return {
+          time: p.date,
+          value: val,
+          color: val >= 0 ? 'rgba(52, 211, 153, 0.78)' : 'rgba(251, 113, 133, 0.78)',
+        }
+      })
 
     return [
       {
         id: 'breadth-ma',
         title: `SP500 均线站上占比（近 ${data.history.length} 日）`,
-        subtitle: '仅绘制覆盖率 ≥95% 门禁通过的交易日（%）· 共享时间轴与同步十字光标',
-        heightClass: 'h-48',
+        subtitle: '仅绘制覆盖率 ≥95% 门禁通过的交易日（%）· 20% / 80% 极端参考线 · 同步十字光标与缩放',
+        height: 224,
         emptyMessage: '门禁通过历史点不足，暂不绘图',
+        testId: 'breadth-ma-chart',
+        priceLines: [
+          { price: 80, color: CHART_COLORS.neg, title: '80%', lineStyle: 'dashed' },
+          { price: 20, color: CHART_COLORS.pos, title: '20%', lineStyle: 'dashed' },
+        ],
         series: [
-          { name: '20EMA', points: ema20, formatValue: (v) => `${v.toFixed(1)}%` },
-          { name: '50MA', points: ma50, formatValue: (v) => `${v.toFixed(1)}%` },
-          { name: '200MA', points: ma200, formatValue: (v) => `${v.toFixed(1)}%` },
+          {
+            id: 'ema20',
+            label: '20EMA',
+            kind: 'area',
+            color: CHART_COLORS.info,
+            topColor: 'rgba(56, 189, 248, 0.16)',
+            bottomColor: 'rgba(56, 189, 248, 0.01)',
+            lineWidth: 2,
+            data: ema20,
+            formatValue: (v) => `${v.toFixed(1)}%`,
+          },
+          {
+            id: 'ma50',
+            label: '50MA',
+            kind: 'line',
+            color: CHART_COLORS.pos,
+            lineWidth: 2,
+            data: ma50,
+            formatValue: (v) => `${v.toFixed(1)}%`,
+          },
+          {
+            id: 'ma200',
+            label: '200MA',
+            kind: 'line',
+            color: CHART_COLORS.warn,
+            lineWidth: 2,
+            data: ma200,
+            formatValue: (v) => `${v.toFixed(1)}%`,
+          },
         ],
       },
       {
         id: 'breadth-net52',
         title: `SP500 52 周净新高（近 ${data.history.length} 日）`,
-        subtitle: '正值表示创新高家数多于创新低家数（点时截断，零前瞻）',
-        heightClass: 'h-40',
+        subtitle: '翡翠绿为净新高，玫瑰红为净新低（点时截断，零前瞻）',
+        height: 154,
         emptyMessage: '门禁通过历史点不足，暂不绘图',
-        series: [{ name: '新高 − 新低', points: net52, formatValue: (v) => `${v > 0 ? '+' : ''}${Math.round(v)}` }],
+        testId: 'breadth-net52-chart',
+        priceLines: [{ price: 0, color: CHART_COLORS.axisText, title: '0', lineStyle: 'dashed' }],
+        series: [
+          {
+            id: 'net52',
+            label: '新高 − 新低',
+            kind: 'histogram',
+            color: CHART_COLORS.pos,
+            data: net52,
+            formatValue: (v) => `${v > 0 ? '+' : ''}${Math.round(v)}`,
+          },
+        ],
       },
     ]
   }, [data])
 
   if (query.isPending) return <PageSkeleton />
-  if (query.isError) return <p className="p-6 text-sm text-red-600">{query.error.message}</p>
+  if (query.isError) {
+    return (
+      <section
+        aria-label="广度读取异常"
+        className="rounded-lg border border-dashed border-border bg-surface p-4 text-xs text-rose-300"
+      >
+        {query.error.message}
+      </section>
+    )
+  }
   if (!data) return null
 
   const cov = data.internal.coverage
@@ -86,7 +147,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       {!cov.gate_passed && (
         <section
           aria-label="覆盖率门禁阻断"
-          className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+          className="rounded-lg border border-rose-500/28 bg-rose-500/12 px-3 py-2 text-xs text-rose-300"
         >
           <span className="font-medium">SP500 内部广度已阻断出数：</span>
           <span>{cov.gate_reason ?? `成分覆盖率低于 ${cov.gate_pct.toFixed(0)}% 门禁`}</span>
@@ -94,8 +155,8 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       )}
 
       <div className="grid items-start gap-3 lg:grid-cols-12">
-        <section aria-label="内部广度走势" className="lg:col-span-7">
-          <SyncedLineCharts panes={panes} range={range} />
+        <section aria-label="内部广度走势" className="rounded-lg border border-border bg-surface p-2.5 lg:col-span-7">
+          <SyncedPaneGroup panes={panes} range={range} />
         </section>
 
         <div className="flex flex-col gap-2.5 lg:col-span-5">
@@ -118,7 +179,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   if (embedded) return content
 
-  return <main className="min-h-0 flex-1 overflow-y-auto bg-neutral-50/60">{content}</main>
+  return <main className="min-h-0 flex-1 overflow-y-auto bg-canvas">{content}</main>
 }
 
 function Header({
@@ -137,7 +198,7 @@ function Header({
   return (
     <section
       aria-label="广度顶部"
-      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2"
     >
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <Heading className="text-base font-semibold tracking-tight text-foreground">市场广度与结构</Heading>
@@ -150,8 +211,10 @@ function Header({
         </MethodNote>
         <span
           className={cn(
-            'rounded px-2 py-0.5 font-medium tabular-nums',
-            cov.gate_passed ? 'bg-emerald-100 text-emerald-950' : 'bg-red-100 text-red-950',
+            'rounded border px-2 py-0.5 font-medium tabular-nums',
+            cov.gate_passed
+              ? 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300'
+              : 'border-rose-500/28 bg-rose-500/14 text-rose-300',
           )}
         >
           {cov.gate_passed ? '门禁通过' : '门禁阻断'} · {cov.aligned}/{cov.total}（{cov.coverage_pct.toFixed(1)}%）
@@ -189,14 +252,14 @@ function InternalCompactPanel({ data }: { data: BreadthScreen }) {
   const nl = gated ? it.new_low_52w : null
 
   return (
-    <section aria-label="SP500 内部广度" className="rounded-lg border bg-background">
-      <div className="flex items-center justify-between gap-2 border-b bg-neutral-50/70 px-3 py-1 text-[11px] font-medium text-muted-foreground">
+    <section aria-label="SP500 内部广度" className="rounded-lg border border-border bg-surface">
+      <div className="flex items-center justify-between gap-2 border-b border-border bg-inset px-3 py-1 text-[11px] font-medium text-muted-foreground">
         <span>内部广度（SP500 成分）</span>
         {it.as_of && it.as_of !== data.as_of && (
-          <span className="tabular-nums text-amber-800">截至 {it.as_of}（等待最新成分日线）</span>
+          <span className="tabular-nums text-amber-300">截至 {it.as_of}（等待最新成分日线）</span>
         )}
       </div>
-      <div className="divide-y">
+      <div className="divide-y divide-border">
         {pctRows.map((row) => (
           <article
             key={row.key}
@@ -204,17 +267,17 @@ function InternalCompactPanel({ data }: { data: BreadthScreen }) {
             className="grid grid-cols-[minmax(0,1fr)_88px_56px_74px] items-center gap-2 px-3 py-1.5 text-xs tabular-nums"
           >
             <span className="truncate font-medium text-foreground">{row.short}</span>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-elevated">
               <div
                 className={cn(
                   'h-full rounded-full',
-                  row.value == null ? 'bg-neutral-300' : row.value >= 50 ? 'bg-emerald-600' : 'bg-amber-600',
+                  row.value == null ? 'bg-slate-600' : row.value >= 50 ? 'bg-emerald-400' : 'bg-amber-400',
                 )}
                 style={{ width: `${row.value == null ? 0 : Math.min(100, Math.max(0, row.value))}%` }}
               />
             </div>
-            <span className="text-right font-semibold">{pctValue(row.value)}</span>
-            <span className="text-right text-[11px] text-muted-foreground">
+            <span className="text-right font-mono font-semibold text-foreground">{pctValue(row.value)}</span>
+            <span className="text-right font-mono text-[11px] text-muted-foreground">
               {row.eligible}/{it.coverage.total}
             </span>
           </article>
@@ -226,10 +289,12 @@ function InternalCompactPanel({ data }: { data: BreadthScreen }) {
           <span className="font-medium text-foreground">52 周新高 − 新低</span>
           <div className="flex items-center gap-3">
             <span className="text-[11px] text-muted-foreground">
-              新高 <span className="font-medium text-emerald-700">{nh ?? '—'}</span> · 新低{' '}
-              <span className="font-medium text-red-700">{nl ?? '—'}</span>
+              新高 <span className="font-mono font-medium text-pos">{nh ?? '—'}</span> · 新低{' '}
+              <span className="font-mono font-medium text-neg">{nl ?? '—'}</span>
             </span>
-            <span className={cn('min-w-[40px] text-right font-semibold', changeColor(net))}>{signedInt(net)}</span>
+            <span className={cn('min-w-[40px] text-right font-mono font-semibold', changeColor(net))}>
+              {signedInt(net)}
+            </span>
           </div>
         </article>
       </div>
@@ -238,14 +303,15 @@ function InternalCompactPanel({ data }: { data: BreadthScreen }) {
 }
 
 function IndicesCompactTable({ indices }: { indices: IndexSnapshot[] }) {
+  const { openQuickFact } = useQuickFact()
   return (
-    <section aria-label="核心指数快照" className="overflow-x-auto rounded-lg border bg-background">
-      <div className="border-b bg-neutral-50/70 px-3 py-1 text-[11px] font-medium text-muted-foreground">
+    <section aria-label="核心指数快照" className="overflow-x-auto rounded-lg border border-border bg-surface">
+      <div className="border-b border-border bg-inset px-3 py-1 text-[11px] font-medium text-muted-foreground">
         核心基准指数（SPY / QQQ / IWM / RSP）
       </div>
       <table className="w-full border-collapse text-xs tabular-nums">
-        <thead className="text-[11px] text-muted-foreground">
-          <tr className="border-b">
+        <thead className="bg-inset text-[11px] text-muted-foreground">
+          <tr className="border-b border-border">
             <th className="px-3 py-1 text-left font-normal">代码</th>
             <th className="px-2 py-1 text-right font-normal">收盘</th>
             <th className="px-2 py-1 text-right font-normal">1日</th>
@@ -257,17 +323,24 @@ function IndicesCompactTable({ indices }: { indices: IndexSnapshot[] }) {
         </thead>
         <tbody>
           {indices.map((idx) => (
-            <tr key={idx.symbol} aria-label={idx.symbol} className="border-b last:border-0 hover:bg-neutral-50">
+            <tr key={idx.symbol} aria-label={idx.symbol} className="border-b border-border last:border-0 hover:bg-hover/60">
               <td className="px-3 py-1 whitespace-nowrap">
-                <span className="font-semibold text-foreground">{idx.symbol}</span>
+                <button
+                  type="button"
+                  onClick={() => openQuickFact(idx.symbol)}
+                  title={`打开 ${idx.symbol} 标的速览`}
+                  className="font-mono font-semibold text-foreground underline-offset-2 transition-colors hover:text-info hover:underline"
+                >
+                  {idx.symbol}
+                </button>
                 <span className="ml-1.5 text-[11px] text-muted-foreground">{idx.label}</span>
               </td>
-              <td className="px-2 py-1 text-right font-medium">{price(idx.close)}</td>
-              <td className={cn('px-2 py-1 text-right', changeColor(idx.change_1d))}>{percent(idx.change_1d)}</td>
-              <td className={cn('px-2 py-1 text-right', changeColor(idx.change_1w))}>{percent(idx.change_1w)}</td>
-              <td className={cn('px-2 py-1 text-right', changeColor(idx.change_1m))}>{percent(idx.change_1m)}</td>
-              <td className={cn('px-2 py-1 text-right', changeColor(idx.vs_ma50))}>{percent(idx.vs_ma50)}</td>
-              <td className={cn('px-3 py-1 text-right', changeColor(idx.vs_ma200))}>{percent(idx.vs_ma200)}</td>
+              <td className="px-2 py-1 text-right font-mono font-medium text-foreground">{price(idx.close)}</td>
+              <td className={cn('px-2 py-1 text-right font-mono', changeColor(idx.change_1d))}>{percent(idx.change_1d)}</td>
+              <td className={cn('px-2 py-1 text-right font-mono', changeColor(idx.change_1w))}>{percent(idx.change_1w)}</td>
+              <td className={cn('px-2 py-1 text-right font-mono', changeColor(idx.change_1m))}>{percent(idx.change_1m)}</td>
+              <td className={cn('px-2 py-1 text-right font-mono', changeColor(idx.vs_ma50))}>{percent(idx.vs_ma50)}</td>
+              <td className={cn('px-3 py-1 text-right font-mono', changeColor(idx.vs_ma200))}>{percent(idx.vs_ma200)}</td>
             </tr>
           ))}
         </tbody>
@@ -286,11 +359,11 @@ function RatiosCompactTable({
   items: StructureRatio[]
 }) {
   return (
-    <section aria-label={ariaLabel} className="overflow-x-auto rounded-lg border bg-background">
-      <div className="border-b bg-neutral-50/70 px-3 py-1 text-[11px] font-medium text-muted-foreground">{title}</div>
+    <section aria-label={ariaLabel} className="overflow-x-auto rounded-lg border border-border bg-surface">
+      <div className="border-b border-border bg-inset px-3 py-1 text-[11px] font-medium text-muted-foreground">{title}</div>
       <table className="w-full border-collapse text-xs tabular-nums">
-        <thead className="text-[11px] text-muted-foreground">
-          <tr className="border-b">
+        <thead className="bg-inset text-[11px] text-muted-foreground">
+          <tr className="border-b border-border">
             <th className="px-3 py-1 text-left font-normal">比值</th>
             <th className="px-2 py-1 text-right font-normal">读数</th>
             <th className="px-2 py-1 text-right font-normal">1周</th>
@@ -302,19 +375,21 @@ function RatiosCompactTable({
         </thead>
         <tbody>
           {items.map((item) => (
-            <tr key={item.key} aria-label={item.label} className="border-b last:border-0 hover:bg-neutral-50">
+            <tr key={item.key} aria-label={item.label} className="border-b border-border last:border-0 hover:bg-hover/60">
               <td className="max-w-[175px] truncate px-3 py-1 text-foreground" title={item.label}>
                 {item.label}
               </td>
-              <td className="px-2 py-1 text-right font-medium">{ratioReading(item.value)}</td>
-              <td className={cn('px-2 py-1 text-right', changeColor(item.change_1w))}>{percent(item.change_1w)}</td>
-              <td className={cn('px-2 py-1 text-right', changeColor(item.change_1m))}>{percent(item.change_1m)}</td>
+              <td className="px-2 py-1 text-right font-mono font-medium text-foreground">{ratioReading(item.value)}</td>
+              <td className={cn('px-2 py-1 text-right font-mono', changeColor(item.change_1w))}>{percent(item.change_1w)}</td>
+              <td className={cn('px-2 py-1 text-right font-mono', changeColor(item.change_1m))}>{percent(item.change_1m)}</td>
               <td className="px-2 py-1 text-center whitespace-nowrap">
                 {item.above_ma50 != null ? (
                   <span
                     className={cn(
-                      'rounded px-1 py-0 text-[10px]',
-                      item.above_ma50 ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700',
+                      'rounded border px-1 py-0 text-[10px]',
+                      item.above_ma50
+                        ? 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300'
+                        : 'border-rose-500/28 bg-rose-500/14 text-rose-300',
                     )}
                   >
                     {item.above_ma50 ? '在 50 日线上' : '在 50 日线下'}
@@ -323,11 +398,11 @@ function RatiosCompactTable({
                   <span className="text-muted-foreground">—</span>
                 )}
               </td>
-              <td className="px-2 py-1 text-right text-[11px] text-muted-foreground">
+              <td className="px-2 py-1 text-right font-mono text-[11px] text-muted-foreground">
                 {item.pct_1y == null ? '—' : `${item.pct_1y.toFixed(0)}%`}
               </td>
               <td className="px-3 py-1 text-right">
-                <Sparkline values={item.sparkline} className="inline-block h-4 w-12 text-neutral-500" />
+                <Sparkline values={item.sparkline} className="inline-block h-4 w-12 text-slate-400" />
               </td>
             </tr>
           ))}

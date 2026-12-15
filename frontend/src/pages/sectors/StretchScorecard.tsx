@@ -67,12 +67,12 @@ function NeutralRankCell({
   const tip = rankTooltip(metricLabel, rank, obs, minObs, basisStart, nullReason)
   return (
     <div className="flex flex-col items-end gap-0.5" title={tip}>
-      <span className="text-foreground">{valueText}</span>
+      <span className="font-mono text-foreground">{valueText}</span>
       <div className="flex items-center gap-1">
-        <div className="h-1 w-10 overflow-hidden rounded-full bg-neutral-100">
-          {rank != null && <div className="h-full rounded-full bg-slate-500/80" style={{ width: `${clamped}%` }} />}
+        <div className="h-1 w-10 overflow-hidden rounded-full bg-elevated">
+          {rank != null && <div className="h-full rounded-full bg-slate-400/80" style={{ width: `${clamped}%` }} />}
         </div>
-        <span className="w-7 text-right text-[10px] text-muted-foreground">
+        <span className="w-7 text-right font-mono text-[10px] text-muted-foreground">
           {rank == null ? 'N/A' : `${rank.toFixed(0)}%`}
         </span>
       </div>
@@ -140,13 +140,13 @@ export function StretchScorecard({
   return (
     <section
       aria-label="伸展与波动分位卡"
-      className="flex flex-col overflow-hidden rounded-lg border bg-background"
+      className="flex flex-col overflow-hidden rounded-lg border border-border bg-surface"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-neutral-50/60 px-3 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-inset px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <h2 className="font-semibold text-foreground">伸展与波动分位卡</h2>
           <span className="text-[11px] text-muted-foreground">Sector Stretch &amp; Volatility Scorecard</span>
-          <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+          <span className="rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
             纯描述性分位 · 非预测信号（{data.evidence_status ?? 'descriptive_only'}）
           </span>
         </div>
@@ -155,7 +155,7 @@ export function StretchScorecard({
             <button
               type="button"
               onClick={() => setSortKey(null)}
-              className="rounded border bg-background px-1.5 py-0.5 text-[10px] text-foreground hover:bg-neutral-100"
+              className="rounded border border-border-strong bg-surface px-1.5 py-0.5 text-[10px] text-foreground transition-colors hover:bg-hover"
             >
               恢复默认排序
             </button>
@@ -191,24 +191,24 @@ export function StretchScorecard({
         <div
           role="note"
           aria-label="2026 自定义篮子说明"
-          className="flex flex-wrap items-center justify-between gap-2 border-b bg-slate-50 px-3 py-1.5 text-[11px] text-slate-700"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-elevated/60 px-3 py-1.5 text-[11px] text-slate-300"
         >
           <span>
-            <strong className="font-medium text-slate-900">
+            <strong className="font-medium text-foreground">
               {basketCaveat ?? '2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）'}
             </strong>
-            <span className="ml-2 text-slate-600">
+            <span className="ml-2 text-muted-foreground">
               涉及：{customBaskets.map((r) => r.symbol).join(' / ')}
             </span>
           </span>
-          <span className="text-[10px] text-slate-500">分位仅在全成员均已上市窗口内计算，不足 {minObs} 日显示 N/A</span>
+          <span className="text-[10px] text-slate-400">分位仅在全成员均已上市窗口内计算，不足 {minObs} 日显示 N/A</span>
         </div>
       )}
 
       <div className="overflow-x-auto">
         <table className="w-full text-xs tabular-nums">
-          <thead className="bg-background text-[11px] text-muted-foreground">
-            <tr className="border-b">
+          <thead className="bg-inset text-[11px] text-muted-foreground">
+            <tr className="border-b border-border">
               <th className="px-2.5 py-1.5 text-left font-normal">板块 / 代码</th>
               <th className="px-2 py-1.5 text-right font-normal">
                 <SortHeader
@@ -269,18 +269,18 @@ export function StretchScorecard({
                   onMouseEnter={() => onHover(row.symbol)}
                   onMouseLeave={() => onHover(null)}
                   className={cn(
-                    'cursor-pointer border-b last:border-0 transition-colors',
-                    isSelected ? 'bg-neutral-100' : isHovered ? 'bg-neutral-100/75' : 'hover:bg-neutral-50',
+                    'cursor-pointer border-b border-border last:border-0 transition-colors',
+                    isSelected ? 'bg-hover' : isHovered ? 'bg-hover/70' : 'hover:bg-hover/50',
                   )}
                 >
                   <td className="px-2.5 py-1.5 whitespace-nowrap">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-medium text-foreground">{row.symbol}</span>
+                      <span className="font-mono font-medium text-foreground">{row.symbol}</span>
                       <span className="text-muted-foreground">{row.label}</span>
                       {st?.is_custom_basket && (
                         <span
                           title={st.basket_caveat ?? '2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）'}
-                          className="rounded border border-slate-300 bg-slate-100 px-1 py-0 text-[10px] font-medium text-slate-700"
+                          className="rounded border border-border-strong bg-elevated px-1 py-0 text-[10px] font-medium text-slate-300"
                         >
                           2026 篮子·仅现状
                         </span>
@@ -288,7 +288,7 @@ export function StretchScorecard({
                       {st?.stale && (
                         <span
                           title={`最新日线 ${st.as_of ?? '—'} 滞后于 SPY`}
-                          className="rounded border border-dashed border-neutral-300 px-1 py-0 text-[10px] text-neutral-500"
+                          className="rounded border border-dashed border-border-strong px-1 py-0 text-[10px] text-slate-400"
                         >
                           滞后
                         </span>
@@ -339,16 +339,16 @@ export function StretchScorecard({
                       nullReason={st?.rank_null_reason ?? null}
                     />
                   </td>
-                  <td className="px-2 py-1.5 text-right text-foreground">
+                  <td className="px-2 py-1.5 text-right font-mono text-foreground">
                     {ratio(st?.rv20_rv60_ratio)}
                   </td>
                   <td
-                    className="px-2 py-1.5 text-right text-foreground"
+                    className="px-2 py-1.5 text-right font-mono text-foreground"
                     title={st?.rel63_as_of ? `按共同交易日对齐至 ${st.rel63_as_of}` : undefined}
                   >
                     {percent(st?.rel63_pct)}
                   </td>
-                  <td className="px-2.5 py-1.5 text-right text-[11px] text-muted-foreground whitespace-nowrap" title={obs.title}>
+                  <td className="px-2.5 py-1.5 text-right font-mono text-[11px] text-muted-foreground whitespace-nowrap" title={obs.title}>
                     {obs.text}
                   </td>
                 </tr>

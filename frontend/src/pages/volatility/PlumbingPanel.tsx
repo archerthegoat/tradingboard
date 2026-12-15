@@ -12,26 +12,26 @@ export const FUNDING_STATE_STYLE: Record<
   ample: {
     label: '充裕（ample）',
     shortLabel: '充裕',
-    chip: 'bg-emerald-100 text-emerald-950',
-    dot: 'bg-emerald-600',
+    chip: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300',
+    dot: 'bg-emerald-400',
   },
   tightening: {
     label: '边际收紧（tightening）',
     shortLabel: '边际收紧',
-    chip: 'bg-amber-100 text-amber-950',
-    dot: 'bg-amber-500',
+    chip: 'border-amber-500/28 bg-amber-500/14 text-amber-300',
+    dot: 'bg-amber-400',
   },
   stressed: {
     label: '承压（stressed）',
     shortLabel: '承压',
-    chip: 'bg-red-100 text-red-950',
-    dot: 'bg-red-600',
+    chip: 'border-rose-500/28 bg-rose-500/14 text-rose-300',
+    dot: 'bg-rose-400',
   },
   unknown: {
     label: '数据不足（unknown）',
     shortLabel: '数据不足',
-    chip: 'bg-neutral-100 text-muted-foreground',
-    dot: 'bg-neutral-400',
+    chip: 'border-border bg-elevated text-muted-foreground',
+    dot: 'bg-slate-500',
   },
 }
 
@@ -56,7 +56,15 @@ function fmtPctMeta(s: PlumbingSeries | undefined): string {
   return `扩展分位 ${s.expanding_percentile.toFixed(0)}%${since ? `（${since} · ${s.n_obs}期）` : ''}`
 }
 
-export function PlumbingPanel({ data, range }: { data: PlumbingPanelData; range: ChartRange }) {
+export function PlumbingPanel({
+  data,
+  range,
+  embeddedInDisclosure = false,
+}: {
+  data: PlumbingPanelData
+  range: ChartRange
+  embeddedInDisclosure?: boolean
+}) {
   const { summary, leverage_legend: legend } = data
   const stateStyle = FUNDING_STATE_STYLE[summary.funding_state]
 
@@ -169,29 +177,32 @@ export function PlumbingPanel({ data, range }: { data: PlumbingPanelData; range:
 
   return (
     <section
-      id="plumbing"
+      id={embeddedInDisclosure ? undefined : 'plumbing'}
       aria-label="Funding, Credit & Leverage Context"
-      className="flex flex-col gap-3 rounded-lg border bg-background p-3"
+      className={cn(
+        'flex flex-col gap-3',
+        !embeddedInDisclosure && 'rounded-lg border border-border bg-surface p-3',
+      )}
     >
       {/* Panel Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <h2 className="text-sm font-semibold text-foreground">Funding, Credit &amp; Leverage Context</h2>
-          <span className={cn('inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium', stateStyle.chip)}>
+          <span className={cn('inline-flex items-center gap-1 rounded border px-2 py-0.5 font-medium', stateStyle.chip)}>
             <span className={cn('h-1.5 w-1.5 rounded-full', stateStyle.dot)} aria-hidden="true" />
             <span>{stateStyle.label}</span>
           </span>
           {periodEndText && (
-            <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-900">
+            <span className="rounded border border-amber-500/28 bg-amber-500/14 px-1.5 py-0.5 text-[11px] text-amber-300">
               {periodEndText}（排除单日 SRF 毛刺）
             </span>
           )}
-          <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[11px] text-muted-foreground">
-            纯描述性管道水位 · 非卖出/逃顶信号（{data.predictive_validity}）
+          <span className="rounded border border-border bg-inset px-1.5 py-0.5 text-[11px] text-muted-foreground">
+            纯描述性管道水位 · 非择时或交易信号（{data.predictive_validity}）
           </span>
         </div>
         <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-          <span className="tabular-nums">
+          <span className="font-mono tabular-nums">
             {data.methodology_version} · 截至 {data.as_of ?? '—'}
           </span>
           <MethodNote label="管道口径" title="宏观资金管道、因果滞后与分档口径">
@@ -216,100 +227,100 @@ export function PlumbingPanel({ data, range }: { data: PlumbingPanelData; range:
       {/* 6 KPI Context Cards */}
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         {/* 1. SOFR - IORB */}
-        <article aria-label="SOFR − IORB 利差" className="rounded-md border bg-neutral-50/50 p-2.5 text-xs tabular-nums">
+        <article aria-label="SOFR − IORB 利差" className="rounded-md border border-border bg-inset p-2.5 text-xs tabular-nums">
           <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
             <span>SOFR − IORB (5日中位)</span>
-            <span>{summary.admin_rate_source ?? 'IORB/IOER'}</span>
+            <span className="font-mono">{summary.admin_rate_source ?? 'IORB/IOER'}</span>
           </div>
           <div className="mt-1 flex items-baseline gap-1.5">
-            <span className="text-base font-semibold text-foreground">
+            <span className="font-mono text-base font-semibold text-foreground">
               {fmtOpt(summary.sofr_iorb_5d_median_bp, 1, ' bp', true)}
             </span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="font-mono text-[11px] text-muted-foreground">
               单日 {fmtOpt(summary.sofr_iorb_bp, 1, ' bp', true)}
             </span>
           </div>
           <div className="mt-1 text-[10px] text-muted-foreground">{fmtPctMeta(spreadSeries)}</div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">观测日 {spreadSeries?.obs_date ?? '—'}（T+1）</div>
+          <div className="mt-0.5 text-[10px] text-slate-400">观测日 {spreadSeries?.obs_date ?? '—'}（T+1）</div>
         </article>
 
         {/* 2. SRF */}
-        <article aria-label="SRF 动用" className="rounded-md border bg-neutral-50/50 p-2.5 text-xs tabular-nums">
+        <article aria-label="SRF 动用" className="rounded-md border border-border bg-inset p-2.5 text-xs tabular-nums">
           <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
             <span>SRF 动用</span>
-            <span>RPONTSYD</span>
+            <span className="font-mono">RPONTSYD</span>
           </div>
           <div className="mt-1 flex items-baseline gap-1.5">
-            <span className="text-base font-semibold text-foreground">
+            <span className="font-mono text-base font-semibold text-foreground">
               {summary.srf_takeup_bn == null ? '—' : `$${summary.srf_takeup_bn.toFixed(3)}B`}
             </span>
           </div>
           <div className="mt-1 text-[10px] text-muted-foreground">
             近 252 日动用 {data.srf_takeup_days_252 ?? '—'} 天 · 非期末 &gt;$0.5B 承压
           </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">观测日 {srfSeries?.obs_date ?? '—'}（T+1）</div>
+          <div className="mt-0.5 text-[10px] text-slate-400">观测日 {srfSeries?.obs_date ?? '—'}（T+1）</div>
         </article>
 
         {/* 3. ON RRP */}
-        <article aria-label="ON RRP 缓冲" className="rounded-md border bg-neutral-50/50 p-2.5 text-xs tabular-nums">
+        <article aria-label="ON RRP 缓冲" className="rounded-md border border-border bg-inset p-2.5 text-xs tabular-nums">
           <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
             <span>ON RRP 缓冲</span>
-            <span>RRPONTSYD</span>
+            <span className="font-mono">RRPONTSYD</span>
           </div>
           <div className="mt-1 flex items-baseline gap-1.5">
-            <span className="text-base font-semibold text-foreground">
+            <span className="font-mono text-base font-semibold text-foreground">
               {summary.rrp_buffer_bn == null ? '—' : `$${summary.rrp_buffer_bn.toFixed(2)}B`}
             </span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="font-mono text-[11px] text-muted-foreground">
               1M {fmtOpt(rrpSeries?.change_1m, 1, 'B', true)}
             </span>
           </div>
           <div className="mt-1 text-[10px] text-muted-foreground">{fmtPctMeta(rrpSeries)}</div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">观测日 {rrpSeries?.obs_date ?? '—'}（T+1）</div>
+          <div className="mt-0.5 text-[10px] text-slate-400">观测日 {rrpSeries?.obs_date ?? '—'}（T+1）</div>
         </article>
 
         {/* 4. Reserves */}
-        <article aria-label="银行准备金" className="rounded-md border bg-neutral-50/50 p-2.5 text-xs tabular-nums">
+        <article aria-label="银行准备金" className="rounded-md border border-border bg-inset p-2.5 text-xs tabular-nums">
           <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
             <span>银行准备金 (周均)</span>
-            <span>WRESBAL</span>
+            <span className="font-mono">WRESBAL</span>
           </div>
           <div className="mt-1 flex items-baseline gap-1.5">
-            <span className="text-base font-semibold text-foreground">
+            <span className="font-mono text-base font-semibold text-foreground">
               {summary.reserves_tn == null ? '—' : `$${summary.reserves_tn.toFixed(3)}T`}
             </span>
           </div>
           <div className="mt-1 text-[10px] text-muted-foreground">
             13周 {fmtOpt(data.reserves_13w_change_tn, 3, 'T', true)} · 4周 {fmtOpt(data.reserves_4w_change_tn, 3, 'T', true)}
           </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">
+          <div className="mt-0.5 text-[10px] text-slate-400">
             观测日 {resSeries?.obs_date ?? '—'}（H.4.1 周五可用）
           </div>
         </article>
 
         {/* 5. BAA10Y */}
-        <article aria-label="BAA10Y 投资级利差" className="rounded-md border bg-neutral-50/50 p-2.5 text-xs tabular-nums">
+        <article aria-label="BAA10Y 投资级利差" className="rounded-md border border-border bg-inset p-2.5 text-xs tabular-nums">
           <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
             <span>BAA10Y 信用利差</span>
-            <span className="rounded bg-sky-50 px-1 text-[10px] text-sky-800">可回测</span>
+            <span className="rounded border border-sky-500/28 bg-sky-500/14 px-1 text-[10px] text-sky-300">可回测</span>
           </div>
           <div className="mt-1 flex items-baseline gap-1.5">
-            <span className="text-base font-semibold text-foreground">{fmtOpt(summary.baa10y_pct, 2, '%')}</span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="font-mono text-base font-semibold text-foreground">{fmtOpt(summary.baa10y_pct, 2, '%')}</span>
+            <span className="font-mono text-[11px] text-muted-foreground">
               1M {fmtOpt(baaSeries?.change_1m, 2, 'pp', true)}
             </span>
           </div>
           <div className="mt-1 text-[10px] text-muted-foreground">{fmtPctMeta(baaSeries)}</div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">观测日 {baaSeries?.obs_date ?? '—'}（T+1）</div>
+          <div className="mt-0.5 text-[10px] text-slate-400">观测日 {baaSeries?.obs_date ?? '—'}（T+1）</div>
         </article>
 
         {/* 6. ANFCI & NFCILEVERAGE */}
-        <article aria-label="ANFCI 与 NFCILEVERAGE" className="rounded-md border bg-neutral-50/50 p-2.5 text-xs tabular-nums">
+        <article aria-label="ANFCI 与 NFCILEVERAGE" className="rounded-md border border-border bg-inset p-2.5 text-xs tabular-nums">
           <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
             <span>ANFCI / 杠杆</span>
             <span>周度重估</span>
           </div>
-          <div className="mt-1 flex items-baseline gap-2">
+          <div className="mt-1 flex items-baseline gap-2 font-mono">
             <span className="text-sm font-semibold text-foreground" title="ANFCI">
               {fmtOpt(summary.anfci, 2, '', true)}
             </span>
@@ -318,9 +329,9 @@ export function PlumbingPanel({ data, range }: { data: PlumbingPanelData; range:
               className={cn(
                 'text-sm font-semibold',
                 legend.sign_state === 'tight_stress'
-                  ? 'text-red-700'
+                  ? 'text-neg'
                   : legend.sign_state === 'loose_expansion'
-                    ? 'text-emerald-700'
+                    ? 'text-pos'
                     : 'text-foreground',
               )}
               title="NFCILEVERAGE"
@@ -331,28 +342,28 @@ export function PlumbingPanel({ data, range }: { data: PlumbingPanelData; range:
           <div className="mt-1 text-[10px] text-muted-foreground">
             杠杆 {fmtPctMeta(levSeries)} · 金融条件 {anfciSeries?.expanding_percentile != null ? `${anfciSeries.expanding_percentile.toFixed(0)}%` : '—'}
           </div>
-          <div className="mt-0.5 text-[10px] text-muted-foreground">观测日 {levSeries?.obs_date ?? '—'}（+5d 周三发）</div>
+          <div className="mt-0.5 text-[10px] text-slate-400">观测日 {levSeries?.obs_date ?? '—'}（+5d 周三发）</div>
         </article>
       </div>
 
       {/* Explicit NFCILEVERAGE Sign Legend & Weekly Revision Disclosure */}
       <section
         aria-label="NFCILEVERAGE 符号图例"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed bg-neutral-50/70 px-3 py-1.5 text-[11px] text-muted-foreground"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border bg-inset px-3 py-1.5 text-[11px] text-muted-foreground"
       >
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-medium text-foreground">NFCILEVERAGE 符号契约：</span>
-          <span className="text-red-700">{legend.positive_meaning}</span>
-          <span className="text-emerald-700">{legend.negative_meaning}</span>
+          <span className="text-neg">{legend.positive_meaning}</span>
+          <span className="text-pos">{legend.negative_meaning}</span>
         </div>
-        <span className="text-[10px]">{legend.methodology_caveat}</span>
+        <span className="text-[10px] text-slate-400">{legend.methodology_caveat}</span>
       </section>
 
       {/* 4 Synced Plumbing Charts */}
       <SyncedLineCharts panes={panes} range={range} className="grid gap-3 lg:grid-cols-2" />
 
       {/* Balance Sheet & Missing/Stale Footnote */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-[11px] text-muted-foreground">
         <span>{data.balance_sheet_note}</span>
         {(missingInputs.length > 0 || staleInputs.length > 0) && (
           <span className="tabular-nums">
