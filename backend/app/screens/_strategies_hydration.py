@@ -1,0 +1,449 @@
+"""Strategy trial hydration, family FDR summary, and list/get payload builders."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime
+from typing import Any
+
+from fastapi import HTTPException
+
+from app.data import store
+from app.domain import strategy_spec as sp
+from app.domain import verify_core
+from app.screens import memo
+from app.screens._strategies_bundle import (
+    _DEV_FP_CACHE,
+    _DEV_FP_CACHE_LOCK,
+    _cached_dev_fingerprint,
+    _StrategyReadContext,
+    resolve_universe_tiers_and_survivorship,
+)
+from app.screens._strategies_models import (
+    StrategyFamilyFdrSummaryModel,
+    StrategyListResponse,
+    StrategyRecordModel,
+    StrategyStatus,
+    StrategyTrialModel,
+)
+
+
+def _strategy_trial_row_to_model(
+    row: sqlite3.Row,
+    *,
+    omit_report: bool = False,
+) -> StrategyTrialModel:
+    return StrategyTrialModel(
+        id=int(row["id"]),
+        created_at=str(row["created_at"]),
+        engine_version=str(row["engine_version"]),
+        protocol_version=str(row["protocol_version"]),
+        spec_hash=str(row["spec_hash"]),
+        hypothesis_family=str(row["hypothesis_family"]),
+        objective_enum=row["objective_enum"],
+        mode=row["mode"],
+        actor=row["actor"],
+        actor_id=str(row["actor_id"]) if row["actor_id"] is not None else None,
+        strategy_id=int(row["strategy_id"]) if row["strategy_id"] is not None else None,
+        data_fingerprint=str(row["data_fingerprint"]),
+        data_tier=row["data_tier"],
+        survivorship_unverified=bool(row["survivorship_unverified"]),
+        dev_start=str(row["dev_start"]) if row["dev_start"] is not None else None,
+        dev_end=str(row["dev_end"]) if row["dev_end"] is not None else None,
+        oos_start=str(row["oos_start"]),
+        oos_end=str(row["oos_end"]) if row["oos_end"] is not None else None,
+        n_sessions_dev=int(row["n_sessions_dev"]) if row["n_sessions_dev"] is not None else None,
+        n_sessions_oos=int(row["n_sessions_oos"]) if row["n_sessions_oos"] is not None else None,
+        stat_obs=float(row["stat_obs"]) if row["stat_obs"] is not None else None,
+        p_value=float(row["p_value"]) if row["p_value"] is not None else None,
+        n_perm=int(row["n_perm"]) if row["n_perm"] is not None else None,
+        perm_seed=str(row["perm_seed"]) if row["perm_seed"] is not None else None,
+        is_first_for_hash=bool(row["is_first_for_hash"]),
+        fdr_m=int(row["fdr_m"]) if row["fdr_m"] is not None else None,
+        fdr_threshold=float(row["fdr_threshold"]) if row["fdr_threshold"] is not None else None,
+        fdr_pass=bool(row["fdr_pass"]) if row["fdr_pass"] is not None else None,
+        dev_pass=bool(row["dev_pass"]) if row["dev_pass"] is not None else None,
+        oos_pass=bool(row["oos_pass"]) if row["oos_pass"] is not None else None,
+        oos_peek_count=int(row["oos_peek_count"]),
+        verdict=str(row["verdict"]),
+        evidence_grade=str(row["evidence_grade"]) if row["evidence_grade"] is not None else None,
+        lineage=json.loads(str(row["lineage_json"])),
+        python_version=str(row["python_version"]),
+        report={} if omit_report else json.loads(str(row["report_json"])),
+        prev_row_hash=str(row["prev_row_hash"]) if row["prev_row_hash"] is not None else None,
+        row_hash=str(row["row_hash"]),
+    )
+
+
+def _try_strategy_trial_row_to_model(
+    row: sqlite3.Row,
+    *,
+    omit_report: bool = False,
+) -> StrategyTrialModel | None:
+    try:
+        model = _strategy_trial_row_to_model(row, omit_report=omit_report)
+        if store.exceeds_json_depth(model.report) or store.exceeds_json_depth(model.lineage):
+            return None
+        else:
+            pass
+        return model
+    except (ValueError, TypeError, RecursionError, json.JSONDecodeError, KeyError):
+        return None
+
+
+def _compute_current_strategy_fdr(
+    conn: sqlite3.Connection,
+    *,
+    include_summaries: bool = True,
+) -> tuple[verify_core.SimesBHFdrResult, list[StrategyFamilyFdrSummaryModel]]:
+    rows = store.list_strategy_fdr_registered_trials(
+        conn, protocol_version=sp.STRATEGY_PROTOCOL_VERSION
+    )
+    fdr_inputs = [
+        verify_core.FdrTrialInput(
+            spec_hash=str(r["spec_hash"]),
+            hypothesis_family=str(r["hypothesis_family"]),
+            p_value=float(r["p_value"]),
+            is_first_for_hash=bool(r["is_first_for_hash"]),
+        )
+        for r in rows
+    ]
+    table = verify_core.evaluate_simes_bh_fdr(fdr_inputs, alpha=verify_core.FDR_ALPHA)
+    if not include_summaries:
+        return table, []
+    else:
+        pass
+    summaries: list[StrategyFamilyFdrSummaryModel] = []
+    for fam_res in sorted(
+        table.families.values(), key=lambda item: (item.rank, item.hypothesis_family)
+    ):
+        peeks = store.get_strategy_family_combined_oos_peek_count(conn, fam_res.hypothesis_family)
+        promoted_hash = store.get_promoted_strategy_spec_in_family(
+            conn, fam_res.hypothesis_family, protocol_version=sp.STRATEGY_PROTOCOL_VERSION
+        )
+        summaries.append(
+            StrategyFamilyFdrSummaryModel(
+                hypothesis_family=fam_res.hypothesis_family,
+                n_specs=fam_res.n_specs,
+                simes_p=round(fam_res.simes_p, 6),
+                rank=fam_res.rank,
+                bh_threshold=round(fam_res.bh_threshold, 6),
+                q_value=round(fam_res.q_value, 6),
+                passed=fam_res.passed,
+                oos_peek_count=peeks,
+                oos_contaminated=peeks > verify_core.MAX_OOS_PEEKS_UNCONTAMINATED,
+                promoted_spec_hash=promoted_hash,
+            )
+        )
+    return table, summaries
+
+
+def _safe_current_strategy_fdr(
+    conn: sqlite3.Connection,
+    *,
+    chain_ok: bool,
+    include_summaries: bool = True,
+) -> tuple[verify_core.SimesBHFdrResult, list[StrategyFamilyFdrSummaryModel]]:
+    empty = verify_core.SimesBHFdrResult(
+        alpha=verify_core.FDR_ALPHA, m_families=0, passing_families=0, families={}, specs={}
+    )
+    if not chain_ok:
+        return empty, []
+    else:
+        pass
+    try:
+        return _compute_current_strategy_fdr(conn, include_summaries=include_summaries)
+    except ValueError:
+        return empty, []
+
+
+def _strategy_row_to_model(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    *,
+    fdr_table: verify_core.SimesBHFdrResult,
+    chain_ok: bool,
+    now: datetime,
+    chain_errors: list[str] | None = None,
+    summary: bool = False,
+    ctx: _StrategyReadContext | None = None,
+    db_path: str | None = None,
+    db_stamp: memo.Stamp | None = None,
+) -> StrategyRecordModel:
+    raw_def_str = str(row["definition_json"])
+    definition_obj: dict[str, Any] = json.loads(raw_def_str)
+    parsed_spec = sp.parse_strategy_spec_json(raw_def_str)
+    spec_hash = str(row["spec_hash"])
+    _, data_tier, survivorship_unverified = resolve_universe_tiers_and_survivorship(
+        conn, parsed_spec, ctx=ctx
+    )
+
+    if ctx is not None and ctx.latest_trials_by_hash is not None:
+        latest_trial_row = ctx.latest_trials_by_hash.get(spec_hash)
+    else:
+        latest_trial_row = store.get_latest_strategy_trial_for_hash(conn, spec_hash)
+    latest_trial_model = (
+        _try_strategy_trial_row_to_model(latest_trial_row, omit_report=summary)
+        if latest_trial_row is not None
+        else None
+    )
+    if not chain_ok:
+        prom_trial = None
+    elif ctx is not None and ctx.promotable_trials_by_hash is not None:
+        prom_trial = ctx.promotable_trials_by_hash.get(spec_hash)
+    else:
+        prom_trial = store.find_promotable_strategy_trial(conn, spec_hash=spec_hash)
+    promotable_trial_id = int(prom_trial["id"]) if prom_trial is not None else None
+
+    latest_report_obj: dict[str, Any] | None = None
+    if not summary and row["latest_report_json"]:
+        try:
+            cand_rep = json.loads(str(row["latest_report_json"]))
+            if isinstance(cand_rep, dict) and not store.exceeds_json_depth(cand_rep):
+                latest_report_obj = cand_rep
+            else:
+                pass
+        except json.JSONDecodeError:
+            latest_report_obj = None
+    else:
+        pass
+
+    # Derive hypothesis_family and promote eligibility safely without failing list endpoints.
+    hypothesis_family: str | None = None
+    promote_eligible = False
+    promote_block_code: str | None = None
+    promote_block_reason: str | None = None
+    promote_recheck_after: str | None = None
+    lineage_peeks_used = 0
+    verified_chain_arg: tuple[bool, list[str]] | None = (
+        (chain_ok, chain_errors) if chain_errors is not None else None
+    )
+
+    try:
+        if ctx is not None:
+            wm_id = ctx.get_event_watermark_id(conn)
+        else:
+            tail = conn.execute("SELECT id FROM event_trials ORDER BY id DESC LIMIT 1").fetchone()
+            wm_id = int(tail["id"]) if tail is not None else 0
+        _, resolved_refs, missing_ev = store.extract_and_resolve_spec_event_refs(
+            conn, raw_def_str, watermark_id=wm_id
+        )
+        if not missing_ev:
+            hypothesis_family = store._derive_expected_family_from_resolved_refs(
+                parsed_spec, resolved_refs
+            )
+            try:
+                _, dev_fp, latest_common, sim_dev_hash = _cached_dev_fingerprint(
+                    conn,
+                    parsed_spec,
+                    spec_hash=spec_hash,
+                    wm_id=wm_id,
+                    ctx=ctx,
+                    db_path=db_path,
+                    db_stamp=db_stamp,
+                )
+                current_as_of = latest_common or now.date().isoformat()
+                accepted_sim_fps = tuple(fp for fp in (dev_fp, sim_dev_hash) if fp)
+                elig = store.evaluate_strategy_promote_eligibility(
+                    conn,
+                    engine_version=sp.engine_version_for_spec(parsed_spec),
+                    protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+                    spec_hash=spec_hash,
+                    spec_json=raw_def_str,
+                    hypothesis_family=hypothesis_family,
+                    data_fingerprint=dev_fp,
+                    as_of=current_as_of,
+                    data_tier=data_tier,
+                    survivorship_unverified=survivorship_unverified,
+                    verified_chain=verified_chain_arg,
+                    strategy_id=int(row["id"]),
+                    accepted_sim_data_fingerprints=accepted_sim_fps,
+                )
+                promote_eligible = elig.eligible
+                promote_block_code = elig.block_code
+                promote_block_reason = elig.block_reason
+                promote_recheck_after = elig.recheck_after
+                lineage_peeks_used = elig.lineage_peeks_before
+            except (ValueError, sp.StrategySpecError) as exc:
+                promote_eligible = False
+                promote_block_code = "insufficient_dev_data"
+                promote_block_reason = f"当前库内 Dev 区间行情/数据未齐：{exc}"
+                _, _, ev_peeks_fallback, _ = store._recompute_event_lineage_at_watermark(
+                    conn, resolved_refs, wm_id
+                )
+                lineage_peeks_used = (
+                    store.get_strategy_family_oos_peek_count(conn, hypothesis_family)
+                    + ev_peeks_fallback
+                )
+        else:
+            promote_eligible = False
+            promote_block_code = "upstream_event_unverified_or_drifted"
+            promote_block_reason = f"引用事件缺少账本记录：{', '.join(sorted(set(missing_ev)))}"
+    except (ValueError, sp.StrategySpecError) as exc:
+        promote_eligible = False
+        promote_block_code = "spec_invalid"
+        promote_block_reason = str(exc)
+
+    live_fdr_passed: bool | None = None
+    live_fdr_q: float | None = None
+    if chain_ok:
+        spec_fdr = fdr_table.specs.get(spec_hash)
+        if spec_fdr is not None:
+            live_fdr_passed = spec_fdr.passed
+            fam_fdr = fdr_table.families.get(spec_fdr.hypothesis_family)
+            live_fdr_q = fam_fdr.q_value if fam_fdr is not None else spec_fdr.within_family_q
+        else:
+            pass
+    else:
+        pass
+
+    return StrategyRecordModel(
+        id=int(row["id"]),
+        key=str(row["key"]),
+        version=int(row["version"]),
+        spec_hash=spec_hash,
+        status=row["status"],
+        definition=definition_obj,
+        objective_enum=parsed_spec.objective_enum,
+        return_basis=parsed_spec.return_basis,
+        data_tier=data_tier,
+        survivorship_unverified=survivorship_unverified,
+        hypothesis_family=hypothesis_family,
+        promotable_trial_id=promotable_trial_id,
+        latest_trial=latest_trial_model,
+        latest_report=latest_report_obj,
+        live_fdr_passed=live_fdr_passed,
+        live_fdr_q=live_fdr_q,
+        lineage_peeks_used=lineage_peeks_used,
+        oos_peeks_remaining=max(0, verify_core.MAX_OOS_PEEKS_UNCONTAMINATED - lineage_peeks_used),
+        promote_eligible=promote_eligible,
+        promote_block_code=promote_block_code,
+        promote_block_reason=promote_block_reason,
+        promote_recheck_after=promote_recheck_after,
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _build_list_strategies(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    clean_key: str | None,
+    status: StrategyStatus | None,
+    include_archived: bool,
+    limit: int,
+    summary: bool = False,
+) -> StrategyListResponse:
+    chain_valid, chain_errors = store.verify_strategy_trial_chain(conn)
+    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_valid, include_summaries=False)
+    rows = store.list_strategies(
+        conn,
+        key=clean_key,
+        status=status,
+        include_archived=include_archived,
+        limit=limit,
+    )
+    ctx = _StrategyReadContext()
+    db_path = memo._db_file(conn)
+    db_stamp = memo._stamp(conn, db_path) if db_path else None
+    wm_id = ctx.get_event_watermark_id(conn)
+    if rows:
+        ctx.preload_strategy_trials(
+            conn,
+            [str(r["spec_hash"]) for r in rows],
+            chain_ok=chain_valid,
+        )
+        syms_to_preload: list[str] = []
+        need_divs = False
+        need_us3m = False
+        with _DEV_FP_CACHE_LOCK:
+            cached_keys = set(_DEV_FP_CACHE.keys()) if (db_path and db_stamp is not None) else set()
+        for r in rows:
+            try:
+                ps = sp.parse_strategy_spec_json(str(r["definition_json"]))
+            except (ValueError, sp.StrategySpecError):
+                continue
+            for u_sym in ps.universe.symbols:
+                syms_to_preload.append(u_sym)
+            sh = str(r["spec_hash"])
+            is_cached = (
+                db_path and db_stamp is not None and (db_path, db_stamp, sh, wm_id) in cached_keys
+            )
+            if not is_cached:
+                syms_to_preload.extend(sp.referenced_symbols(ps))
+                if ps.return_basis == "total_return":
+                    need_divs = True
+                else:
+                    pass
+                if ps.execution.cash_yield == "US3M":
+                    need_us3m = True
+                else:
+                    pass
+            else:
+                pass
+        if syms_to_preload or need_us3m:
+            ctx.preload_symbols(
+                conn,
+                syms_to_preload,
+                need_dividends=need_divs,
+                need_us3m=need_us3m,
+            )
+        else:
+            pass
+    else:
+        pass
+    items = [
+        _strategy_row_to_model(
+            conn,
+            r,
+            fdr_table=fdr_table,
+            chain_ok=chain_valid,
+            chain_errors=chain_errors,
+            summary=summary,
+            now=now,
+            ctx=ctx,
+            db_path=db_path,
+            db_stamp=db_stamp,
+        )
+        for r in rows
+    ]
+    return StrategyListResponse(
+        engine_version=sp.STRATEGY_VERSION,
+        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+        oos_start=verify_core.FINAL_OOS_START,
+        chain_valid=chain_valid,
+        chain_errors=chain_errors,
+        fdr_m_families=fdr_table.m_families,
+        fdr_passing_families=fdr_table.passing_families,
+        items=items,
+    )
+
+
+def _build_get_strategy(
+    conn: sqlite3.Connection,
+    strategy_id: int,
+    now: datetime,
+) -> StrategyRecordModel:
+    row = store.get_strategy(conn, strategy_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"策略 #{strategy_id} 不存在")
+    else:
+        pass
+    chain_ok, chain_errs = store.verify_strategy_trial_chain(conn)
+    fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok, include_summaries=False)
+    ctx = _StrategyReadContext()
+    db_path = memo._db_file(conn)
+    db_stamp = memo._stamp(conn, db_path) if db_path else None
+    return _strategy_row_to_model(
+        conn,
+        row,
+        fdr_table=fdr_table,
+        chain_ok=chain_ok,
+        chain_errors=chain_errs,
+        now=now,
+        ctx=ctx,
+        db_path=db_path,
+        db_stamp=db_stamp,
+    )
