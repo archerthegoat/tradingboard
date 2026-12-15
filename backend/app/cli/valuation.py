@@ -10,9 +10,11 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.cli.envelope import markdown_header, markdown_warnings, num, table, text
-from app.cli.transport import read_spec_text
+from app.cli.transport import ApiClient, CliRuntime, build_read_api_client, read_spec_text
 from app.screens.valuation import (
     ValuationCalcRequest,
+    ValuationCalcResponse,
+    ValuationScreen,
     needs_db_hydration,
     parse_model_overrides,
     parse_symbol_list,
@@ -78,7 +80,7 @@ def _read_symbols_file(path: Path) -> list[str]:
     return parsed or []
 
 
-def facts(conn: sqlite3.Connection, args: argparse.Namespace, now: datetime) -> Snapshot:
+def _resolve_facts_inputs(args: argparse.Namespace) -> tuple[list[str] | None, dict[str, Any]]:
     symbols: list[str] | None = None
     combined: list[str] = []
     if args.symbols_file is not None:
@@ -101,9 +103,43 @@ def facts(conn: sqlite3.Connection, args: argparse.Namespace, now: datetime) -> 
     else:
         pass
     overrides = parse_model_overrides(args.model_override)
+    return symbols, overrides
+
+
+def facts(conn: sqlite3.Connection, args: argparse.Namespace, now: datetime) -> Snapshot:
+    symbols, overrides = _resolve_facts_inputs(args)
     screen = read_valuation_facts(
         conn, now, symbols=symbols, model_overrides=overrides, as_of=args.as_of
     )
+    data = screen.model_dump(exclude={"as_of", "warnings"})
+    return screen.as_of, data, list(screen.warnings)
+
+
+def facts_api(
+    runtime: CliRuntime,
+    args: argparse.Namespace,
+    *,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    symbols, _ = _resolve_facts_inputs(args)
+    params: dict[str, Any] = {}
+    if symbols is not None:
+        params["symbols"] = ",".join(symbols)
+    else:
+        pass
+    if args.model_override is not None:
+        params["model_overrides"] = args.model_override
+    else:
+        pass
+    if args.as_of is not None:
+        params["as_of"] = args.as_of
+    else:
+        pass
+    raw = build_read_api_client(runtime, api_client).get_json(
+        "/api/screens/valuation",
+        params=params or None,
+    )
+    screen = ValuationScreen.model_validate(raw)
     data = screen.model_dump(exclude={"as_of", "warnings"})
     return screen.as_of, data, list(screen.warnings)
 
@@ -138,6 +174,21 @@ def calc(
     now: datetime,
 ) -> Snapshot:
     res = run_stateless_calc(req, conn=conn, now=now)
+    return res.as_of, res.model_dump(exclude={"as_of"}), []
+
+
+def calc_api(
+    req: ValuationCalcRequest,
+    runtime: CliRuntime,
+    *,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    raw = build_read_api_client(runtime, api_client).request_json(
+        "POST",
+        "/api/valuation/calc",
+        json_body=req.model_dump(mode="json", exclude_none=True),
+    )
+    res = ValuationCalcResponse.model_validate(raw)
     return res.as_of, res.model_dump(exclude={"as_of"}), []
 
 

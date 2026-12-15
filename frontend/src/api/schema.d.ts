@@ -163,6 +163,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screens/holdings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Holdings Screen */
+        get: operations["getHoldingsScreen"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screens/momentum": {
         parameters: {
             query?: never;
@@ -2264,6 +2281,25 @@ export interface components {
             /** Sessions */
             sessions: number;
         };
+        /** EtfHoldingsSnapshotModel */
+        EtfHoldingsSnapshotModel: {
+            /** Etf */
+            etf: string;
+            /** As Of */
+            as_of: string | null;
+            /** Fetched At */
+            fetched_at: string | null;
+            /** Constituent Count */
+            constituent_count: number;
+            /** Weight Sum Pct */
+            weight_sum_pct: number;
+            /** Is Top Holdings Snapshot */
+            is_top_holdings_snapshot: boolean;
+            /** Coverage Note */
+            coverage_note: string;
+            /** Holdings */
+            holdings: components["schemas"]["HoldingConstituentModel"][];
+        };
         /** EventBacktestResponse */
         EventBacktestResponse: {
             event: components["schemas"]["EventRecordModel"];
@@ -3083,6 +3119,15 @@ export interface components {
             /** Sample Days */
             sample_days: number;
         };
+        /** HoldingConstituentModel */
+        HoldingConstituentModel: {
+            /** Asset */
+            asset: string;
+            /** Name */
+            name: string | null;
+            /** Weight */
+            weight: number;
+        };
         /** HoldingRow */
         HoldingRow: {
             /** Symbol */
@@ -3157,6 +3202,22 @@ export interface components {
              * @default false
              */
             event_gap_flag: boolean;
+        };
+        /** HoldingsScreen */
+        HoldingsScreen: {
+            /** As Of */
+            as_of: string | null;
+            /**
+             * Contains Personal Weights
+             * @default false
+             */
+            contains_personal_weights: boolean;
+            /** Etf Count */
+            etf_count: number;
+            /** Etfs */
+            etfs: components["schemas"]["EtfHoldingsSnapshotModel"][];
+            /** Warnings */
+            warnings: string[];
         };
         /** HysteresisSpecInput */
         HysteresisSpecInput: {
@@ -7650,6 +7711,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SectorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getHoldingsScreen: {
+        parameters: {
+            query?: {
+                etf?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldingsScreen"];
                 };
             };
             /** @description Validation Error */

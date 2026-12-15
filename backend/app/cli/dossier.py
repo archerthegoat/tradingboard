@@ -8,15 +8,20 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from pydantic import ValidationError
 
 from app.cli.envelope import markdown_header, markdown_warnings, num, table, text
 from app.cli.errors import not_found_error
-from app.cli.transport import ApiClient, CliRuntime, read_spec_text
+from app.cli.transport import ApiClient, CliRuntime, build_read_api_client, read_spec_text
 from app.data import store
 from app.screens.dossier import (
     DossierInput,
+    DossierListResponse,
+    DossierValidateResponse,
+    DossierVersionsResponse,
+    DossierViewResponse,
     read_dossier_list,
     read_dossier_versions,
     read_dossier_view,
@@ -162,6 +167,32 @@ def list_dossiers_cmd(
     return res.as_of, res.model_dump(exclude={"as_of"}), []
 
 
+def list_dossiers_api(
+    runtime: CliRuntime,
+    args: argparse.Namespace,
+    *,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    params: dict[str, Any] = {}
+    if args.state is not None:
+        params["state"] = args.state
+    else:
+        pass
+    if args.include_archived:
+        params["include_archived"] = "true"
+    else:
+        pass
+    if args.as_of is not None:
+        params["as_of"] = args.as_of
+    else:
+        pass
+    raw = build_read_api_client(runtime, api_client).get_json(
+        "/api/valuation/dossiers", params=params or None
+    )
+    res = DossierListResponse.model_validate(raw)
+    return res.as_of, res.model_dump(exclude={"as_of"}), []
+
+
 def _strip_unset_tb_data_hash(payload: dict[str, Any]) -> dict[str, Any]:
     dos = payload.get("dossier")
     if isinstance(dos, dict) and dos.get("tb_data_hash") is None:
@@ -197,6 +228,40 @@ def get_dossier_cmd(conn: sqlite3.Connection, args: argparse.Namespace, now: dat
         )
 
 
+def get_dossier_api(
+    runtime: CliRuntime,
+    args: argparse.Namespace,
+    *,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    sym = args.symbol.strip().upper()
+    if not sym:
+        raise ValueError("个股代码不能为空")
+    else:
+        pass
+    encoded = quote(sym, safe="")
+    params: dict[str, Any] = {}
+    if args.as_of is not None:
+        params["as_of"] = args.as_of
+    else:
+        pass
+    if args.version is not None:
+        path = f"/api/valuation/dossiers/{encoded}/versions/{args.version}"
+    else:
+        path = f"/api/valuation/dossiers/{encoded}"
+        if args.include_archived:
+            params["include_archived"] = "true"
+        else:
+            pass
+    raw = build_read_api_client(runtime, api_client).get_json(path, params=params or None)
+    view = DossierViewResponse.model_validate(raw)
+    return (
+        view.live.as_of,
+        _strip_unset_tb_data_hash(view.model_dump()),
+        list(view.live.warnings),
+    )
+
+
 def history_dossier_cmd(conn: sqlite3.Connection, args: argparse.Namespace) -> Snapshot:
     res = read_dossier_versions(conn, args.symbol)
     if res is None:
@@ -208,6 +273,25 @@ def history_dossier_cmd(conn: sqlite3.Connection, args: argparse.Namespace) -> S
         return None, res.model_dump(), []
 
 
+def history_dossier_api(
+    runtime: CliRuntime,
+    args: argparse.Namespace,
+    *,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    sym = args.symbol.strip().upper()
+    if not sym:
+        raise ValueError("个股代码不能为空")
+    else:
+        pass
+    encoded = quote(sym, safe="")
+    raw = build_read_api_client(runtime, api_client).get_json(
+        f"/api/valuation/dossiers/{encoded}/versions"
+    )
+    res = DossierVersionsResponse.model_validate(raw)
+    return None, res.model_dump(), []
+
+
 def validate_dossier_cmd(
     inp: DossierInput,
     conn: sqlite3.Connection | None,
@@ -215,6 +299,24 @@ def validate_dossier_cmd(
     now: datetime,
 ) -> Snapshot:
     res = run_dossier_validate(inp, conn=conn, now=now, as_of=args.as_of)
+    return res.live.as_of, _strip_unset_tb_data_hash(res.model_dump()), list(res.live.warnings)
+
+
+def validate_dossier_api(
+    inp: DossierInput,
+    runtime: CliRuntime,
+    args: argparse.Namespace,
+    *,
+    api_client: ApiClient | None = None,
+) -> Snapshot:
+    params = {"as_of": args.as_of} if args.as_of else None
+    raw = build_read_api_client(runtime, api_client).request_json(
+        "POST",
+        "/api/valuation/dossiers/validate",
+        params=params,
+        json_body=inp.model_dump(mode="json"),
+    )
+    res = DossierValidateResponse.model_validate(raw)
     return res.live.as_of, _strip_unset_tb_data_hash(res.model_dump()), list(res.live.warnings)
 
 
