@@ -168,19 +168,36 @@ TB_DEPLOY_HOST=<ssh-alias> make deploy
 
 ## 7. Mode B 7×24 隔离 PR 工厂运维指南
 
-用于运行 Loop (a) 无人值守公仓 Draft PR 工厂（`tb-agent-pr-worker.timer` / `tb-agent-pr-worker.service`，详见 [`docs/GOVERNANCE.md §5.5`](GOVERNANCE.md#55-远程代理--模式-b-身份隔离与-bot-pr-守卫bot-path-guard)），与生产 `:4200` 服务及外部私有研究闭环严格物理/权限隔离。
+用于运行 Loop (a) 无人值守公仓 Draft PR 工厂（详见 [`docs/GOVERNANCE.md §5.5`](GOVERNANCE.md#55-远程代理--模式-b-身份隔离与-bot-pr-守卫bot-path-guard)），与生产 `:4200` 服务及外部私有研究闭环严格物理/权限隔离。仓内已完整版本化全部运行件与模板：
+
+- **工作器脚本**：[`scripts/mode_b_worker.py`](../scripts/mode_b_worker.py)（纯 Python 3.12 标准库，支持 `--once`、`--dry-run` 与 `--sync-open-prs` 过期 Draft PR 分支同步，通过 `TB_MODE_B_RUNNER_CMD` 注入外部代理 CLI，仓库内零厂商 SDK 与密钥）；
+- **`systemd` 模板**：[`ops/systemd/tb-agent-pr-worker.service.tmpl`](../ops/systemd/tb-agent-pr-worker.service.tmpl) 与 [`ops/systemd/tb-agent-pr-worker.timer`](../ops/systemd/tb-agent-pr-worker.timer)；
+- **Issue 表单模板**：[`.github/ISSUE_TEMPLATE/agent_task.yml`](../.github/ISSUE_TEMPLATE/agent_task.yml)（默认仅挂 `agent-candidate`，**绝不自动挂 `agent-ok`**）；
+- **周度只读候选扫描器**：[`scripts/scan_agent_issues.py`](../scripts/scan_agent_issues.py)（严格排除 `T1` / `gate_infra` / `backend/app/domain/**` / 锁文件 / `docs/PRD.md`，输出 Markdown/JSON 候选清单供 Owner 审阅后手动打标 `agent-ok`）。
 
 ### 7.1 安全与资源隔离边界
 
-- **低权运行账号与资源上限**：以独立无 `sudo` 系统账号运行于隔离工作目录（`<agent-home>/tradingboard`），`systemd` 服务强制 `MemoryMax=3G` 资源上限；主机内核防火墙阻断该账号访问本机 `:4200` 与云元数据服务，绝不接触生产数据库或私有 `.env`。
-- **最小权限 GitHub App 身份**：仅持有专用非 Owner GitHub App（`[bot]` 身份），仓库权限限定 `contents: write`、`pull_requests: write`、`issues: read`，**严禁授予 `workflows` 或 `administration`**。
-- **分支与改动范围硬锁**：配合 GitHub Repository Ruleset 仅允许推送 `agent/issue-*`（`agent/**`）分支并提交 **Draft PR**（`main` 零 Bypass，须经全部 4 项 Required CI 且仅允许 `--no-ff` 合入）；每次提交同时受 `scripts/check_bot_pr_guard.py` 强制限制：单 PR **≤ 5 个非生成文件、≤ 200 净增行**，严禁触碰 `backend/app/domain/**`、`tier-map.yaml` 中 `T1` 与 `gate_infra` 路径、`docs/PRD.md` 及依赖锁文件。
+- **低权运行账号与资源上限**：以独立无 `sudo` 系统账号（模板占位 `__USER__`）运行于隔离工作目录（`<agent-home>/tradingboard`），`systemd` 服务强制 `MemoryMax=3G`、`NoNewPrivileges=true`、`ProtectSystem=strict`、`PrivateTmp=true` 与受限 `ReadWritePaths=__STATE_DIR__ __REPO__`；主机内核防火墙阻断该账号访问本机 `:4200` 与云元数据服务，绝不接触生产数据库或私有 `.env`。
+- **最小权限 GitHub App 身份**：仅持有专用非 Owner GitHub App（`[bot]` 身份），由外部签发的短时 `GITHUB_TOKEN` 与 `TB_MODE_B_RUNNER_CMD` 存放于 `<worker-state-dir>/worker.env`（`chmod 600`），仓库权限限定 `contents: write`、`pull_requests: write`、`issues: read`，**严禁授予 `workflows` 或 `administration`**，绝不配置 `TB_HUMAN_TOKEN`。
+- **分支与改动范围硬锁**：配合 GitHub Repository Ruleset 仅允许推送 `agent/issue-*`（`agent/**`）分支并提交 **Draft PR**（`main` 零 Bypass，须经全部 4 项 Required CI 且仅允许 `--no-ff` 合入）；每次推送前工作器先在隔离 worktree 内本地预检 `make check` 与 `scripts/check_bot_pr_guard.py --force`，强制限制单 PR **≤ 8 个非生成/非夹具文件、≤ 200 生产代码净增行、≤ 400 测试代码净增行**（排除 `openapi.json`、`frontend/src/api/schema.d.ts` 及 `backend/tests/fixtures/**` 下非 Python 黄金夹具，但对全量文件持续强校验反自评与隐私卫生），并**永久阻断** `backend/app/domain/**`、`tier-map.yaml` 中 `T1` 与 `gate_infra` 路径、`docs/PRD.md` 及依赖锁文件。
 
-### 7.2 日常巡检、手动触发与日志排障
+### 7.2 模板渲染、日常巡检与日志排障
 
 以下运维命令在主机管理员会话下执行（状态与逐单日志目录以占位路径 `<worker-state-dir>` 表示，切勿在文档或脚本中硬编码真实账号路径、主机名、IP、App ID 或私钥路径）：
 
 ```bash
+# 0) 渲染并安装受限 systemd 模板（将 __USER__/__REPO__/__STATE_DIR__/__PATH__ 替换为目标隔离环境）
+sed \
+  -e "s#__USER__#<agent-user>#g" \
+  -e "s#__REPO__#<agent-home>/tradingboard#g" \
+  -e "s#__STATE_DIR__#<worker-state-dir>#g" \
+  -e "s#__PATH__#<agent-path>#g" \
+  ops/systemd/tb-agent-pr-worker.service.tmpl \
+  | sudo tee /etc/systemd/system/tb-agent-pr-worker.service >/dev/null
+sudo cp ops/systemd/tb-agent-pr-worker.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now tb-agent-pr-worker.timer
+
 # 1) 查看 7×24 定时器与服务状态
 systemctl status tb-agent-pr-worker.timer tb-agent-pr-worker.service
 
@@ -193,11 +210,18 @@ journalctl -u tb-agent-pr-worker.service -n 100 --no-pager
 # 4) 检查工作器状态计数与逐单运行日志（只读）
 cat <worker-state-dir>/state.json
 ls -lt <worker-state-dir>/logs | head -n 20
+
+# 5) 同步落后于 origin/main 的开放 agent/issue-* Draft PR（遇冲突自动 abort 不强解）
+cd backend && uv run python ../scripts/mode_b_worker.py \
+  --sync-open-prs --repo-dir .. --state-dir <worker-state-dir>
+
+# 6) 周度只读扫描安全 T2 候选技术债 / 测试缺口（默认只读，绝不自动打标 agent-ok）
+cd backend && uv run python ../scripts/scan_agent_issues.py --format md --limit 10
 ```
 
 ### 7.3 紧急暂停与恢复
 
-- **软熔断（推荐，不改 systemd 状态）**：通过状态目录下的 `PAUSE` 熔断文件即时暂停派单，定时触发将直接空转退出：
+- **软熔断（推荐，不改 systemd 状态）**：通过状态目录下的 `PAUSE` 熔断文件即时暂停派单，定时触发将直接输出 `PAUSED` 并以 `0` 退出：
   ```bash
   # 暂停派单
   touch <worker-state-dir>/PAUSE
@@ -216,7 +240,7 @@ ls -lt <worker-state-dir>/logs | head -n 20
 
 ### 7.4 认领门槛、幂等防重与配额保护
 
-- **Owner 白名单认领**：仅认领由仓库 Owner 打标 `agent-ok` 的开放 Issue，且仅在隔离工作树干净拉取最新 `origin/main` 后开工；无合规任务时输出 `IDLE` 并以 `0` 退出。
+- **Owner 白名单认领**：仅认领由仓库 Owner 创建**且**由 Owner 亲自打标 `agent-ok` 的开放 Issue，且仅在隔离 `git worktree` 干净拉取最新 `origin/main` 后开工；无合规任务时输出 `IDLE` 并以 `0` 退出。
 - **幂等防重**：若仓库已存在对应 `agent/issue-<N>` 开放 PR（无论草稿或就绪），自动以 `open_pr_exists` 跳过，绝不重复建分支或重复提 PR。
 - **每日配额与失败上限**：受每日最大派单配额上限（触顶返回 `DAILY_CAP_REACHED` 待次日 UTC 归零）与单 Issue 失败重试次数上限约束，避免异常环境（如测试超时）引发死循环重试。
 
