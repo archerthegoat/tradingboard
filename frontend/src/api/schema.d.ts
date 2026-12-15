@@ -285,6 +285,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/valuation/dossiers/{symbol}/verify-grounding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify Dossier Grounding Endpoint */
+        post: operations["verifyValuationDossierGrounding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/valuation/dossiers/{symbol}": {
         parameters: {
             query?: never;
@@ -1761,6 +1778,37 @@ export interface components {
             /** Points */
             points: components["schemas"]["HistoryPoint"][];
         };
+        /** DossierGroundingResponse */
+        DossierGroundingResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Symbol */
+            symbol: string;
+            /** Research As Of */
+            research_as_of: string;
+            /** Tb Data Hash */
+            tb_data_hash: string | null;
+            /** Checked Metrics */
+            checked_metrics: number;
+            /** Violations */
+            violations: components["schemas"]["DossierGroundingViolationModel"][];
+        };
+        /** DossierGroundingViolationModel */
+        DossierGroundingViolationModel: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "pit_evidence_future_date" | "empty_evidence" | "pillar_missing_evidence" | "null_fact_fabricated" | "numeric_fact_mismatch" | "data_hash_mismatch";
+            /** Field */
+            field: string;
+            /** Claimed */
+            claimed: unknown;
+            /** Observed */
+            observed: unknown;
+            /** Message */
+            message: string;
+        };
         /** DossierInput */
         DossierInput: {
             /**
@@ -1794,6 +1842,8 @@ export interface components {
             evidence?: components["schemas"]["EvidenceItemModel"][];
             /** Limitations */
             limitations?: string[];
+            /** Tb Data Hash */
+            tb_data_hash?: string | null;
         };
         /** DossierListResponse */
         DossierListResponse: {
@@ -5749,6 +5799,8 @@ export interface components {
             evidence: components["schemas"]["EvidenceItemModel"][];
             /** Limitations */
             limitations: string[];
+            /** Tb Data Hash */
+            tb_data_hash?: string | null;
             /** Version */
             version: number;
             /**
@@ -7845,6 +7897,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DossierValidateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verifyValuationDossierGrounding: {
+        parameters: {
+            query?: {
+                as_of?: string | null;
+            };
+            header?: {
+                "X-TB-Write-Token"?: string | null;
+                Authorization?: string | null;
+            };
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DossierInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DossierGroundingResponse"];
                 };
             };
             /** @description Validation Error */

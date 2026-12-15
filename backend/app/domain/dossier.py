@@ -29,9 +29,21 @@ DEFAULT_PRICE_DRIFT_REVIEW_PCT = 25.0
 DEFAULT_STALE_DAYS = 180
 PROBABILITY_SUM_TOLERANCE = 0.001
 DECLARED_MISMATCH_WARN_PCT = 1.0
+DEFAULT_GROUNDING_REL_TOL = 0.05
+DEFAULT_GROUNDING_ABS_TOL = 0.01
 
 SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9._\-]{0,23}$")
+SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 LOCAL_PATH_RE = re.compile(r"(/Users/|/home/|[A-Za-z]:\\|\.local/)", re.IGNORECASE)
+
+GroundingViolationCode = Literal[
+    "pit_evidence_future_date",
+    "empty_evidence",
+    "pillar_missing_evidence",
+    "null_fact_fabricated",
+    "numeric_fact_mismatch",
+    "data_hash_mismatch",
+]
 
 DossierStatus = Literal["active", "superseded", "archived"]
 FreshnessState = Literal["fresh", "review_due", "stale"]
@@ -292,6 +304,7 @@ class DossierContent:
     triggers: tuple[DossierTrigger, ...]
     evidence: tuple[EvidenceItem, ...]
     limitations: tuple[str, ...]
+    tb_data_hash: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,6 +340,34 @@ class LiveFactsSnapshot:
     eps_rev_30d_direction: str | None
     eps_rev_90d_direction: str | None
     ps_now: float | None = None
+    market_cap: float | None = None
+    eps_ttm: float | None = None
+    revenue_ttm: float | None = None
+    capex_to_revenue_pct: float | None = None
+    revenue_cagr_3y_pct: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DossierGroundingViolation:
+    """Single deterministic anti-hallucination or PIT grounding violation."""
+
+    code: GroundingViolationCode
+    field: str
+    claimed: Any
+    observed: Any
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class DossierGroundingResult:
+    """Deterministic verification outcome binding a dossier to authoritative TB live facts."""
+
+    ok: bool
+    symbol: str
+    research_as_of: str
+    tb_data_hash: str | None
+    checked_metrics: int
+    violations: tuple[DossierGroundingViolation, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -515,6 +556,11 @@ def canonical_content_dict(content: DossierContent) -> dict[str, Any]:
     # Normalize nested mappings to plain dicts for canonical JSON.
     for row in raw["peers"]["rows"]:
         row["authored_metrics"] = dict(row["authored_metrics"])
+    # Preserve byte-identical canonical JSON & SHA-256 when optional tb_data_hash is unset.
+    if raw.get("tb_data_hash") is None:
+        raw.pop("tb_data_hash", None)
+    else:
+        pass
     return raw
 
 
@@ -1068,6 +1114,20 @@ def validate_dossier(
         _lint_text(cleaned_lim, f"limitations[{idx}]")
         norm_limitations.append(cleaned_lim)
 
+    # Optional tb_data_hash provenance binding
+    norm_data_hash: str | None = None
+    if content.tb_data_hash is not None:
+        cleaned_hash = content.tb_data_hash.strip().lower()
+        if cleaned_hash:
+            if not SHA256_HEX_RE.fullmatch(cleaned_hash):
+                raise ValueError("tb_data_hash 必须为 64 位十六进制 SHA-256 哈希")
+            else:
+                norm_data_hash = cleaned_hash
+        else:
+            pass
+    else:
+        pass
+
     normalized = DossierContent(
         schema_version=SCHEMA_VERSION,
         symbol=symbol,
@@ -1100,6 +1160,7 @@ def validate_dossier(
         triggers=tuple(norm_triggers),
         evidence=tuple(norm_evidence),
         limitations=tuple(norm_limitations),
+        tb_data_hash=norm_data_hash,
     )
     canonical_json, digest = content_sha256(normalized)
     return normalized, canonical_json, digest
@@ -1613,6 +1674,11 @@ def parse_content_dict(raw: Mapping[str, Any]) -> DossierContent:
         for ev in raw.get("evidence", ())
     )
 
+    raw_hash = raw.get("tb_data_hash")
+    tb_data_hash = (
+        str(raw_hash).strip().lower() if isinstance(raw_hash, str) and raw_hash.strip() else None
+    )
+
     return DossierContent(
         schema_version=str(raw["schema_version"]),
         symbol=str(raw["symbol"]),
@@ -1653,4 +1719,496 @@ def parse_content_dict(raw: Mapping[str, Any]) -> DossierContent:
         triggers=tuple(triggers),
         evidence=evidence,
         limitations=tuple(str(x) for x in raw.get("limitations", ())),
+        tb_data_hash=tb_data_hash,
+    )
+
+
+RUNWAY_DRIVER_PCT_TO_SNAPSHOT_FIELD: dict[str, str] = {
+    "revenue_growth_pct": "revenue_yoy_pct",
+    "gross_margin_pct": "gross_margin_ttm_pct",
+    "fcf_margin_pct": "fcf_margin_pct",
+    "capex_to_revenue_pct": "capex_to_revenue_pct",
+}
+
+PEER_METRIC_TO_SNAPSHOT_FIELD: dict[str, str] = {
+    # Exact LiveFactsSnapshot numeric fields
+    "price": "price",
+    "shares": "shares",
+    "net_debt": "net_debt",
+    "discount_rate_pct": "discount_rate_pct",
+    "market_cap": "market_cap",
+    "eps_ttm": "eps_ttm",
+    "eps_fy1": "eps_fy1",
+    "eps_fy2": "eps_fy2",
+    "revenue_ttm": "revenue_ttm",
+    "revenue_fy1": "revenue_fy1",
+    "revenue_fy2": "revenue_fy2",
+    "ttm_pe": "ttm_pe",
+    "forward_pe_fy1": "forward_pe_fy1",
+    "forward_pe_fy2": "forward_pe_fy2",
+    "pe_percentile_5y": "pe_percentile_5y",
+    "ev_ntm_sales": "ev_ntm_sales",
+    "ev_sales_ttm": "ev_sales_ttm",
+    "ev_ebitda_ttm": "ev_ebitda_ttm",
+    "pb_now": "pb_now",
+    "ps_now": "ps_now",
+    "fcf_yield_pct": "fcf_yield_pct",
+    "gross_margin_ttm_pct": "gross_margin_ttm_pct",
+    "revenue_yoy_pct": "revenue_yoy_pct",
+    "fcf_margin_pct": "fcf_margin_pct",
+    "capex_to_revenue_pct": "capex_to_revenue_pct",
+    "revenue_cagr_3y_pct": "revenue_cagr_3y_pct",
+    "rule_of_40": "rule_of_40",
+    "sbc_to_fcf_pct": "sbc_to_fcf_pct",
+    "cash_runway_months": "cash_runway_months",
+    # Canonical shorthand aliases -> exact LiveFactsSnapshot fields
+    "pe": "ttm_pe",
+    "pb": "pb_now",
+    "ps": "ps_now",
+    "ev_sales": "ev_sales_ttm",
+    "ev_ebitda": "ev_ebitda_ttm",
+    "fcf_yield": "fcf_yield_pct",
+    "gross_margin": "gross_margin_ttm_pct",
+    "gross_margin_pct": "gross_margin_ttm_pct",
+    "revenue_growth_pct": "revenue_yoy_pct",
+    "revenue_cagr_3y": "revenue_cagr_3y_pct",
+    "fcf_margin": "fcf_margin_pct",
+}
+
+_EXTERNAL_EVIDENCE_KINDS = frozenset({"filing", "transcript", "article", "dataset"})
+_TRACKED_NUMERIC_FIELDS: tuple[str, ...] = (
+    "price",
+    "shares",
+    "net_debt",
+    "market_cap",
+    "eps_ttm",
+    "eps_fy1",
+    "eps_fy2",
+    "revenue_ttm",
+    "revenue_fy1",
+    "revenue_fy2",
+    "ttm_pe",
+    "forward_pe_fy1",
+    "forward_pe_fy2",
+    "ev_ntm_sales",
+    "ev_sales_ttm",
+    "ev_ebitda_ttm",
+    "pb_now",
+    "ps_now",
+    "fcf_yield_pct",
+    "gross_margin_ttm_pct",
+    "revenue_yoy_pct",
+    "fcf_margin_pct",
+    "capex_to_revenue_pct",
+    "revenue_cagr_3y_pct",
+    "rule_of_40",
+    "sbc_to_fcf_pct",
+    "cash_runway_months",
+)
+
+
+def compute_live_facts_hash(live_facts: LiveFactsSnapshot | None) -> str | None:
+    """Compute canonical deterministic SHA-256 over symbol, as_of, and sorted non-null facts."""
+    if live_facts is None:
+        return None
+    else:
+        pass
+    raw = asdict(live_facts)
+    symbol = str(raw.pop("symbol", "")).strip().upper()
+    as_of = raw.pop("as_of", None)
+    non_null_facts: dict[str, Any] = {}
+    for key in sorted(raw):
+        val = raw[key]
+        if val is None:
+            continue
+        elif isinstance(val, bool):
+            non_null_facts[key] = val
+        elif isinstance(val, (int, float)):
+            fval = float(val)
+            if math.isfinite(fval):
+                non_null_facts[key] = round(0.0 if fval == 0.0 else fval, 8)
+            else:
+                continue
+        else:
+            non_null_facts[key] = str(val)
+    canonical_payload = {
+        "symbol": symbol,
+        "as_of": as_of,
+        "facts": non_null_facts,
+    }
+    encoded = json.dumps(
+        canonical_payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _has_tb_facts(facts: LiveFactsSnapshot | None) -> bool:
+    if facts is None:
+        return False
+    else:
+        pass
+    for attr in _TRACKED_NUMERIC_FIELDS:
+        val = getattr(facts, attr, None)
+        if (
+            isinstance(val, (int, float))
+            and not isinstance(val, bool)
+            and math.isfinite(float(val))
+        ):
+            return True
+        else:
+            pass
+    return False
+
+
+def _is_tracked_snapshot(facts: LiveFactsSnapshot | None) -> bool:
+    if facts is None:
+        return False
+    else:
+        return _has_tb_facts(facts) or (facts.as_of is not None and bool(facts.as_of.strip()))
+
+
+def _is_tb_publisher(publisher: str) -> bool:
+    norm = re.sub(r"[^a-z0-9]", "", publisher.lower())
+    return norm in {"tb", "tradingboard"} or "tradingboard" in norm
+
+
+def _has_external_non_tb_evidence(
+    refs: tuple[str, ...], ev_by_id: Mapping[str, EvidenceItem]
+) -> bool:
+    for ref in refs:
+        ev = ev_by_id.get(ref.strip())
+        if ev is None:
+            continue
+        elif ev.kind in _EXTERNAL_EVIDENCE_KINDS and not _is_tb_publisher(ev.publisher):
+            return True
+        else:
+            pass
+    return False
+
+
+def _resolve_runway_driver_field(driver: RunwayDriver) -> str | None:
+    if driver.metric in RUNWAY_DRIVER_PCT_TO_SNAPSHOT_FIELD:
+        if driver.unit == "%":
+            return RUNWAY_DRIVER_PCT_TO_SNAPSHOT_FIELD[driver.metric]
+        else:
+            return None
+    elif driver.metric == "eps" and driver.unit == "$":
+        if re.search(r"\bFY2\b", driver.label, re.IGNORECASE) is not None:
+            return "eps_fy2"
+        elif re.search(r"\bFY1\b", driver.label, re.IGNORECASE) is not None:
+            return "eps_fy1"
+        else:
+            return "eps_ttm"
+    elif driver.metric == "revenue" and driver.unit == "$":
+        if re.search(r"\bFY2\b", driver.label, re.IGNORECASE) is not None:
+            return "revenue_fy2"
+        elif re.search(r"\bFY1\b", driver.label, re.IGNORECASE) is not None:
+            return "revenue_fy1"
+        else:
+            return "revenue_ttm"
+    else:
+        return None
+
+
+def _resolve_peer_metric_field(metric_key: str) -> str | None:
+    return PEER_METRIC_TO_SNAPSHOT_FIELD.get(metric_key.strip().lower())
+
+
+def _within_tolerance(claimed: float, observed: float, *, rel_tol: float, abs_tol: float) -> bool:
+    if not (math.isfinite(claimed) and math.isfinite(observed)):
+        return False
+    else:
+        pass
+    allowed = max(abs_tol, rel_tol * abs(observed))
+    return abs(claimed - observed) <= allowed + 1e-12
+
+
+def _check_numeric_claim(
+    *,
+    field_path: str,
+    snap_field: str,
+    claimed: float,
+    snap: LiveFactsSnapshot,
+    evidence_refs: tuple[str, ...],
+    ev_by_id: Mapping[str, EvidenceItem],
+    rel_tol: float,
+    abs_tol: float,
+    violations: list[DossierGroundingViolation],
+) -> None:
+    obs_raw = getattr(snap, snap_field, None)
+    if (
+        isinstance(obs_raw, (int, float))
+        and not isinstance(obs_raw, bool)
+        and math.isfinite(obs_raw)
+    ):
+        observed = float(obs_raw)
+        if not _within_tolerance(claimed, observed, rel_tol=rel_tol, abs_tol=abs_tol):
+            allowed = max(abs_tol, rel_tol * abs(observed))
+            violations.append(
+                DossierGroundingViolation(
+                    code="numeric_fact_mismatch",
+                    field=field_path,
+                    claimed=claimed,
+                    observed=observed,
+                    message=(
+                        f"{field_path} 声明值 {claimed} 与 TradingBoard 权威值 "
+                        f"{snap.symbol}.{snap_field}={observed} 偏差超出容差 ±{allowed:.4g}"
+                    ),
+                )
+            )
+        else:
+            pass
+    else:
+        # Authoritative TradingBoard metric is None (missing/unavailable).
+        if abs(claimed) <= abs_tol:
+            violations.append(
+                DossierGroundingViolation(
+                    code="null_fact_fabricated",
+                    field=field_path,
+                    claimed=claimed,
+                    observed=None,
+                    message=(
+                        f"{field_path} 将 TradingBoard 缺失指标 {snap.symbol}.{snap_field}=null "
+                        f"填报为 {claimed}（禁止以 0 替代缺失事实）"
+                    ),
+                )
+            )
+        elif not _has_external_non_tb_evidence(evidence_refs, ev_by_id):
+            violations.append(
+                DossierGroundingViolation(
+                    code="null_fact_fabricated",
+                    field=field_path,
+                    claimed=claimed,
+                    observed=None,
+                    message=(
+                        f"{field_path} 声明数值 {claimed}，但 TradingBoard 权威指标 "
+                        f"{snap.symbol}.{snap_field} 为 null 且缺少明确的外部非 TB 来源证据引用"
+                    ),
+                )
+            )
+        else:
+            pass
+
+
+def verify_dossier_grounding(
+    content: DossierContent,
+    live_facts: LiveFactsSnapshot | None,
+    *,
+    peer_facts: Mapping[str, LiveFactsSnapshot] | None = None,
+    expected_data_hash: str | None = None,
+    rel_tol: float = DEFAULT_GROUNDING_REL_TOL,
+    abs_tol: float = DEFAULT_GROUNDING_ABS_TOL,
+) -> DossierGroundingResult:
+    """Zero-LLM deterministic anti-hallucination & PIT grounding gate for `dossier/1`.
+
+    Enforces 4 hard invariants:
+    1. PIT evidence cutoff (`pit_evidence_future_date`): every `evidence[*].as_of`, peer
+       `authored_metrics[*].as_of`, and `valuation.pinned.as_of` MUST be `<= research_as_of`.
+    2. Non-empty evidence discipline (`empty_evidence` / `pillar_missing_evidence`):
+       `len(content.evidence) >= 1` and every `thesis.pillars[*]` cites >= 1 valid evidence ID.
+    3. Null-to-zero / missing-fact fabrication (`null_fact_fabricated`): claiming `0`/`0.0` or
+       an unsourced numeric value when a tracked TradingBoard metric is `None`.
+    4. Numeric fact grounding & `tb_data_hash` binding (`numeric_fact_mismatch` /
+       `data_hash_mismatch`): `runway.drivers[*].current` and tracked peer `authored_metrics`
+       must match authoritative `LiveFactsSnapshot` within `max(abs_tol, rel_tol * abs(observed))`.
+    """
+    if not (math.isfinite(rel_tol) and rel_tol >= 0.0):
+        raise ValueError(f"rel_tol 必须为非负有限数，收到 {rel_tol!r}")
+    else:
+        pass
+    if not (math.isfinite(abs_tol) and abs_tol >= 0.0):
+        raise ValueError(f"abs_tol 必须为非负有限数，收到 {abs_tol!r}")
+    else:
+        pass
+
+    symbol = content.symbol.strip().upper()
+    research_day = _parse_iso_day(content.research_as_of, "research_as_of")
+    research_iso = research_day.isoformat()
+    violations: list[DossierGroundingViolation] = []
+
+    # 1. Non-empty evidence & PIT cutoff on every evidence item.
+    ev_by_id: dict[str, EvidenceItem] = {}
+    if len(content.evidence) == 0:
+        violations.append(
+            DossierGroundingViolation(
+                code="empty_evidence",
+                field="evidence",
+                claimed=0,
+                observed=1,
+                message="evidence 不可为空数组（研究档案必须至少包含 1 条可核验来源）",
+            )
+        )
+    else:
+        for idx, item in enumerate(content.evidence):
+            ev_id = item.id.strip()
+            if ev_id:
+                ev_by_id[ev_id] = item
+            else:
+                pass
+            ev_day = _parse_iso_day(item.as_of, f"evidence[{idx}].as_of")
+            if ev_day > research_day:
+                violations.append(
+                    DossierGroundingViolation(
+                        code="pit_evidence_future_date",
+                        field=f"evidence[{idx}].as_of",
+                        claimed=ev_day.isoformat(),
+                        observed=research_iso,
+                        message=(
+                            f"证据 {ev_id or idx} 日期 {ev_day.isoformat()} 晚于研究截止日 "
+                            f"{research_iso}（违反 PIT 截断，禁止混入未来信息）"
+                        ),
+                    )
+                )
+            else:
+                pass
+
+    # Also enforce PIT cutoff on pinned capital structure snapshot date if declared.
+    if content.valuation.pinned is not None and content.valuation.pinned.as_of is not None:
+        pinned_day = _parse_iso_day(content.valuation.pinned.as_of, "valuation.pinned.as_of")
+        if pinned_day > research_day:
+            violations.append(
+                DossierGroundingViolation(
+                    code="pit_evidence_future_date",
+                    field="valuation.pinned.as_of",
+                    claimed=pinned_day.isoformat(),
+                    observed=research_iso,
+                    message=(
+                        f"valuation.pinned.as_of ({pinned_day.isoformat()}) 晚于研究截止日 "
+                        f"{research_iso}（违反 PIT 截断）"
+                    ),
+                )
+            )
+        else:
+            pass
+    else:
+        pass
+
+    # 2. Every core thesis pillar MUST cite >= 1 valid evidence reference.
+    for idx, pillar in enumerate(content.thesis.pillars):
+        valid_refs = [ref.strip() for ref in pillar.evidence if ref.strip() in ev_by_id]
+        if not valid_refs:
+            violations.append(
+                DossierGroundingViolation(
+                    code="pillar_missing_evidence",
+                    field=f"thesis.pillars[{idx}].evidence",
+                    claimed=list(pillar.evidence),
+                    observed=sorted(ev_by_id),
+                    message=(
+                        f"核心论点支柱 {pillar.id} 必须至少引用 1 条有效 evidence 条目"
+                        "（不可为空数组或悬空引用）"
+                    ),
+                )
+            )
+        else:
+            pass
+
+    # 3 & 4. Numeric grounding & null-fabrication checks on runway drivers and peers.
+    checked_metrics = 0
+    if _is_tracked_snapshot(live_facts) and live_facts is not None:
+        for idx, drv in enumerate(content.runway.drivers):
+            snap_field = _resolve_runway_driver_field(drv)
+            if snap_field is None:
+                continue
+            else:
+                pass
+            checked_metrics += 1
+            _check_numeric_claim(
+                field_path=f"runway.drivers[{idx}].current",
+                snap_field=snap_field,
+                claimed=float(drv.current),
+                snap=live_facts,
+                evidence_refs=drv.evidence,
+                ev_by_id=ev_by_id,
+                rel_tol=rel_tol,
+                abs_tol=abs_tol,
+                violations=violations,
+            )
+    else:
+        pass
+
+    norm_peer_facts: dict[str, LiveFactsSnapshot] = {}
+    if peer_facts is not None:
+        for k, pf_snap in peer_facts.items():
+            norm_peer_facts[k.strip().upper()] = pf_snap
+    else:
+        pass
+
+    for p_idx, peer in enumerate(content.peers.rows):
+        psym = peer.symbol.strip().upper()
+        pf = norm_peer_facts.get(psym)
+        peer_tracked = _is_tracked_snapshot(pf) and pf is not None
+        for mkey, am in peer.authored_metrics.items():
+            am_day = _parse_iso_day(am.as_of, f"peers.rows[{p_idx}].authored_metrics[{mkey}].as_of")
+            if am_day > research_day:
+                violations.append(
+                    DossierGroundingViolation(
+                        code="pit_evidence_future_date",
+                        field=f"peers.rows[{p_idx}].authored_metrics[{mkey}].as_of",
+                        claimed=am_day.isoformat(),
+                        observed=research_iso,
+                        message=(
+                            f"同业 {psym} 指标 {mkey} 日期 {am_day.isoformat()} 晚于研究截止日 "
+                            f"{research_iso}（违反 PIT 截断）"
+                        ),
+                    )
+                )
+            else:
+                pass
+            if not peer_tracked or pf is None:
+                continue
+            else:
+                pass
+            snap_field = _resolve_peer_metric_field(mkey)
+            if snap_field is None:
+                continue
+            else:
+                pass
+            checked_metrics += 1
+            am_refs = (am.evidence,) if am.evidence else ()
+            _check_numeric_claim(
+                field_path=f"peers.rows[{p_idx}].authored_metrics[{mkey}].value",
+                snap_field=snap_field,
+                claimed=float(am.value),
+                snap=pf,
+                evidence_refs=am_refs,
+                ev_by_id=ev_by_id,
+                rel_tol=rel_tol,
+                abs_tol=abs_tol,
+                violations=violations,
+            )
+
+    # 4b. Compute canonical tb_data_hash and verify binding when declared.
+    computed_hash = compute_live_facts_hash(live_facts)
+    declared_raw = expected_data_hash if expected_data_hash is not None else content.tb_data_hash
+    if declared_raw is not None and declared_raw.strip():
+        claimed_hash = declared_raw.strip().lower()
+        if computed_hash is None or claimed_hash != computed_hash:
+            violations.append(
+                DossierGroundingViolation(
+                    code="data_hash_mismatch",
+                    field="tb_data_hash",
+                    claimed=claimed_hash,
+                    observed=computed_hash,
+                    message=(
+                        f"tb_data_hash 不匹配：声明 {claimed_hash[:12]}...，"
+                        f"当前权威事实快照为 "
+                        f"{(computed_hash[:12] + '...') if computed_hash else 'null'}"
+                    ),
+                )
+            )
+        else:
+            pass
+    else:
+        pass
+
+    return DossierGroundingResult(
+        ok=len(violations) == 0,
+        symbol=symbol,
+        research_as_of=research_iso,
+        tb_data_hash=computed_hash,
+        checked_metrics=checked_metrics,
+        violations=tuple(violations),
     )

@@ -1131,6 +1131,103 @@
         }
       }
     },
+    "/api/valuation/dossiers/{symbol}/verify-grounding": {
+      "post": {
+        "summary": "Verify Dossier Grounding Endpoint",
+        "operationId": "verifyValuationDossierGrounding",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
+            }
+          },
+          {
+            "name": "X-TB-Write-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tb-Write-Token"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DossierInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DossierGroundingResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/valuation/dossiers/{symbol}": {
       "get": {
         "summary": "Get Dossier",
@@ -5727,6 +5824,93 @@
         ],
         "title": "CurveHistorySeries"
       },
+      "DossierGroundingResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "research_as_of": {
+            "type": "string",
+            "title": "Research As Of"
+          },
+          "tb_data_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tb Data Hash"
+          },
+          "checked_metrics": {
+            "type": "integer",
+            "title": "Checked Metrics"
+          },
+          "violations": {
+            "items": {
+              "$ref": "#/components/schemas/DossierGroundingViolationModel"
+            },
+            "type": "array",
+            "title": "Violations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "symbol",
+          "research_as_of",
+          "tb_data_hash",
+          "checked_metrics",
+          "violations"
+        ],
+        "title": "DossierGroundingResponse"
+      },
+      "DossierGroundingViolationModel": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "pit_evidence_future_date",
+              "empty_evidence",
+              "pillar_missing_evidence",
+              "null_fact_fabricated",
+              "numeric_fact_mismatch",
+              "data_hash_mismatch"
+            ],
+            "title": "Code"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "claimed": {
+            "title": "Claimed"
+          },
+          "observed": {
+            "title": "Observed"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "field",
+          "claimed",
+          "observed",
+          "message"
+        ],
+        "title": "DossierGroundingViolationModel"
+      },
       "DossierInput": {
         "properties": {
           "schema_version": {
@@ -5797,6 +5981,17 @@
             },
             "type": "array",
             "title": "Limitations"
+          },
+          "tb_data_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tb Data Hash"
           }
         },
         "additionalProperties": false,
@@ -19151,6 +19346,17 @@
             },
             "type": "array",
             "title": "Limitations"
+          },
+          "tb_data_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tb Data Hash"
           },
           "version": {
             "type": "integer",

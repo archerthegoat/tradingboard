@@ -93,7 +93,7 @@ def _sample_payload(symbol: str = "STOCK_GROWTH", **overrides: Any) -> dict[str,
                         "forward_pe_fy1": {
                             "value": 24.5,
                             "as_of": "2026-11-20",
-                            "evidence": "E2",
+                            "evidence": "E1",
                         }
                     },
                 },
