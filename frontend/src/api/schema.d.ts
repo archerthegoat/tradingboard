@@ -2568,7 +2568,7 @@ export interface components {
             mode: "explore" | "promote_check";
             /**
              * Actor
-             * @default human
+             * @default agent
              * @enum {string}
              */
             actor: "human" | "agent";
@@ -6103,7 +6103,7 @@ export interface components {
             mode: "explore" | "promote_check";
             /**
              * Actor
-             * @default human
+             * @default agent
              * @enum {string}
              */
             actor: "human" | "agent";

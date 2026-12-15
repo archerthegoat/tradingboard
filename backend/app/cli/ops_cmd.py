@@ -59,9 +59,12 @@ from app.screens import watchlist as watchlist_screen
 OpsResult = tuple[str | None, dict[str, Any], list[str], int | None, bool]
 
 
-def _make_local_request(runtime: CliRuntime, *, clock_overridden: bool = True) -> Any:
+def _make_local_request(
+    runtime: CliRuntime, *, clock_overridden: bool = True, privileged: bool = False
+) -> Any:
     overrides = {deps.get_now: True} if clock_overridden else {}
-    headers: dict[str, str] = {"X-TB-Actor": runtime.actor.type}
+    headers: dict[str, str] = {"X-TB-Actor": runtime.resolve_effective_actor(privileged=privileged)}
+    headers.update(runtime.resolve_write_headers(privileged=privileged))
     if runtime.actor.id:
         headers["X-TB-Actor-Id"] = runtime.actor.id
     else:
@@ -72,14 +75,19 @@ def _make_local_request(runtime: CliRuntime, *, clock_overridden: bool = True) -
     )
 
 
-def _client_for(runtime: CliRuntime, api_client: ApiClient | None = None) -> ApiClient:
+def _client_for(
+    runtime: CliRuntime, api_client: ApiClient | None = None, *, privileged: bool = False
+) -> ApiClient:
     if api_client is not None:
         return api_client
     else:
+        tok_headers = runtime.resolve_write_headers(privileged=privileged)
         return ApiClient(
             runtime.api_base_url(),
-            write_token=runtime.resolve_write_token(),
-            actor=runtime.actor.type,
+            agent_token=tok_headers.get("X-TB-Agent-Token"),
+            human_token=tok_headers.get("X-TB-Human-Token"),
+            write_token=tok_headers.get("X-TB-Write-Token"),
+            actor=runtime.resolve_effective_actor(privileged=privileged),
             actor_id=runtime.actor.id,
         )
 
@@ -112,9 +120,13 @@ def _parse_pydantic(model_cls, payload: dict[str, Any]):
         raise validation_error(f"参数校验失败（{loc}）：{first['msg']}") from exc
 
 
-def _enforce_cli_oos_policy(runtime: CliRuntime, *, action: str) -> None:
+def _enforce_cli_oos_policy(runtime: CliRuntime, *, action: str) -> str:
     try:
-        deps.enforce_oos_peek_policy(runtime.actor.type, action=action)
+        return deps.enforce_cli_human_privilege(
+            action=action,
+            actor=runtime.actor.type,
+            explicit_actor=runtime.explicit_actor,
+        )
     except HTTPException as exc:
         raise auth_required_error(
             str(exc.detail),
@@ -1332,7 +1344,8 @@ def run_events_ops(
 
     elif kind in ("explore", "promote-check"):
         mode: str = "explore" if kind == "explore" else "promote_check"
-        if mode == "promote_check":
+        privileged = mode == "promote_check"
+        if privileged:
             if not bool(args.confirm_oos_peek):
                 raise validation_error(
                     "执行 OOS 晋升检验必须显式传入 --confirm-oos-peek",
@@ -1347,7 +1360,10 @@ def run_events_ops(
                 )
             else:
                 pass
-            _enforce_cli_oos_policy(runtime, action="events promote-check")
+            if not use_api or runtime.dry_run:
+                _enforce_cli_oos_policy(runtime, action="events promote-check")
+            else:
+                pass
         else:
             pass
 
@@ -1356,10 +1372,11 @@ def run_events_ops(
             spec_payload = _load_json_object(args.spec, label="事件规格文件")
         else:
             pass
+        eff_actor = runtime.resolve_effective_actor(privileged=privileged)
         req_dict: dict[str, Any] = {
             "hypothesis_family": args.family,
             "mode": mode,
-            "actor": runtime.actor.type,
+            "actor": eff_actor,
             "actor_id": runtime.actor.id,
         }
         if args.event is not None:
@@ -1370,7 +1387,7 @@ def run_events_ops(
             req_dict["spec"] = spec_payload
         else:
             pass
-        if mode == "promote_check":
+        if privileged:
             req_dict["expected_peeks_used"] = args.expected_peeks_used
         else:
             pass
@@ -1394,7 +1411,7 @@ def run_events_ops(
             pass
 
         if use_api:
-            data = _client_for(runtime, api_client).request_json(
+            data = _client_for(runtime, api_client, privileged=privileged).request_json(
                 "POST", "/api/events/trials", json_body=req.model_dump(exclude_none=True)
             )
             return None, dict(data), [], None, False
@@ -1402,7 +1419,7 @@ def run_events_ops(
             assert conn is not None
             try:
                 res = events_screen.run_event_trial_endpoint(
-                    req, conn, now, _make_local_request(runtime)
+                    req, conn, now, _make_local_request(runtime, privileged=privileged)
                 )
             except HTTPException as exc:
                 raise from_http_status(exc.status_code, str(exc.detail)) from exc
@@ -1416,7 +1433,11 @@ def run_events_ops(
             )
         else:
             pass
-        _enforce_cli_oos_policy(runtime, action="events publish")
+        if not use_api or runtime.dry_run:
+            _enforce_cli_oos_policy(runtime, action="events publish")
+        else:
+            pass
+        eff_actor = runtime.resolve_effective_actor(privileged=True)
         if runtime.dry_run:
             return (
                 None,
@@ -1428,10 +1449,10 @@ def run_events_ops(
         else:
             pass
         if use_api:
-            data = _client_for(runtime, api_client).request_json(
+            data = _client_for(runtime, api_client, privileged=True).request_json(
                 "POST",
                 f"/api/events/{args.event_id}/publish",
-                params={"actor": runtime.actor.type},
+                params={"actor": eff_actor},
             )
             return None, dict(data), [], None, False
         else:
@@ -1441,8 +1462,8 @@ def run_events_ops(
                     args.event_id,
                     conn,
                     now,
-                    _make_local_request(runtime),
-                    actor=runtime.actor.type,
+                    _make_local_request(runtime, privileged=True),
+                    actor=eff_actor,
                 )
             except HTTPException as exc:
                 raise from_http_status(exc.status_code, str(exc.detail)) from exc
@@ -1720,7 +1741,8 @@ def run_strategies_ops(
 
     elif kind in ("explore", "promote-check"):
         mode: str = "explore" if kind == "explore" else "promote_check"
-        if mode == "promote_check":
+        privileged = mode == "promote_check"
+        if privileged:
             if not bool(args.confirm_oos_peek):
                 raise validation_error(
                     "执行策略 OOS 晋升检验必须显式传入 --confirm-oos-peek",
@@ -1735,13 +1757,17 @@ def run_strategies_ops(
                 )
             else:
                 pass
-            _enforce_cli_oos_policy(runtime, action="strategies promote-check")
+            if not use_api or runtime.dry_run:
+                _enforce_cli_oos_policy(runtime, action="strategies promote-check")
+            else:
+                pass
         else:
             pass
 
+        eff_actor = runtime.resolve_effective_actor(privileged=privileged)
         req_dict: dict[str, Any] = {
             "mode": mode,
-            "actor": runtime.actor.type,
+            "actor": eff_actor,
             "actor_id": runtime.actor.id,
         }
         if args.strategy is not None:
@@ -1752,7 +1778,7 @@ def run_strategies_ops(
             req_dict["spec"] = _load_json_object(args.spec, label="策略规格文件")
         else:
             pass
-        if mode == "promote_check":
+        if privileged:
             req_dict["expected_peeks_used"] = args.expected_peeks_used
         else:
             pass
@@ -1775,7 +1801,7 @@ def run_strategies_ops(
             pass
 
         if use_api:
-            data = _client_for(runtime, api_client).request_json(
+            data = _client_for(runtime, api_client, privileged=privileged).request_json(
                 "POST", "/api/strategies/trials", json_body=req.model_dump(exclude_none=True)
             )
             return None, dict(data), [], None, False
@@ -1783,7 +1809,7 @@ def run_strategies_ops(
             assert conn is not None
             try:
                 res = strategies_screen.run_strategy_trial_endpoint(
-                    req, conn, now, _make_local_request(runtime)
+                    req, conn, now, _make_local_request(runtime, privileged=privileged)
                 )
             except HTTPException as exc:
                 raise from_http_status(exc.status_code, str(exc.detail)) from exc
@@ -1797,7 +1823,11 @@ def run_strategies_ops(
             )
         else:
             pass
-        _enforce_cli_oos_policy(runtime, action="strategies promote")
+        if not use_api or runtime.dry_run:
+            _enforce_cli_oos_policy(runtime, action="strategies promote")
+        else:
+            pass
+        eff_actor = runtime.resolve_effective_actor(privileged=True)
         if runtime.dry_run:
             return (
                 None,
@@ -1809,10 +1839,10 @@ def run_strategies_ops(
         else:
             pass
         if use_api:
-            data = _client_for(runtime, api_client).request_json(
+            data = _client_for(runtime, api_client, privileged=True).request_json(
                 "POST",
                 f"/api/strategies/{args.strategy_id}/promote",
-                params={"actor": runtime.actor.type},
+                params={"actor": eff_actor},
             )
             return None, dict(data), [], None, False
         else:
@@ -1822,8 +1852,8 @@ def run_strategies_ops(
                     args.strategy_id,
                     conn,
                     now,
-                    _make_local_request(runtime),
-                    actor=runtime.actor.type,
+                    _make_local_request(runtime, privileged=True),
+                    actor=eff_actor,
                 )
             except HTTPException as exc:
                 raise from_http_status(exc.status_code, str(exc.detail)) from exc

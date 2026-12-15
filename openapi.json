@@ -8322,7 +8322,7 @@
               "agent"
             ],
             "title": "Actor",
-            "default": "human"
+            "default": "agent"
           },
           "actor_id": {
             "anyOf": [
@@ -20214,7 +20214,7 @@
               "agent"
             ],
             "title": "Actor",
-            "default": "human"
+            "default": "agent"
           },
           "actor_id": {
             "anyOf": [

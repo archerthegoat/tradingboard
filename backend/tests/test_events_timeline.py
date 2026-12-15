@@ -124,8 +124,9 @@ def _seed_timeline_db(
 
 def _make_client(db_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
+    monkeypatch.setenv("TB_HUMAN_TOKEN", "timeline-human-token")
     app.dependency_overrides[get_now] = lambda: NOW
-    return TestClient(app)
+    return TestClient(app, headers={"X-TB-Human-Token": "timeline-human-token"})
 
 
 def _spec_payload(key: str, *, target_symbol: str = "SPX") -> dict[str, object]:
@@ -237,8 +238,8 @@ def test_timeline_discloses_oos_after_promotable_and_tracks_smh_target_and_fails
                 "event_id": ev_id,
                 "hypothesis_family": "fx_semi_rebound",
                 "mode": "promote_check",
-                "actor": "agent",
-                "actor_id": "unit-miner",
+                "actor": "human",
+                "actor_id": "unit-reviewer",
             },
         )
         assert r_pro.status_code == 200
@@ -327,7 +328,7 @@ def test_timeline_truncates_oos_when_referenced_child_event_drifts(
                     "event_id": parent_id,
                     "hypothesis_family": "comp_drift_fam",
                     "mode": "promote_check",
-                    "actor": "agent",
+                    "actor": "human",
                 },
             ).json()["trial"]["verdict"]
             == "promotable"

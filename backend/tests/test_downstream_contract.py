@@ -1309,7 +1309,7 @@ def test_all_domain_and_screen_enums_map_deterministically_without_fallback():
 
 
 def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parity(
-    contract_env, tmp_path: Path
+    contract_env, tmp_path: Path, monkeypatch
 ):
     """Run all 16 `tb` commands via subprocess (plus `warm` via TestClient) and validate every
     output strictly against its own `tb schema <cmd>` Draft 2020-12 schema."""
@@ -1561,6 +1561,8 @@ def test_all_16_tb_commands_conform_to_emitted_json_schemas_and_subprocess_parit
         v4_conn.commit()
     finally:
         v4_conn.close()
+
+    monkeypatch.setenv("TB_HUMAN_TOKEN", "contract-human-token")
 
     def _run_v4_cli(cmd_name: str, argv: list[str]) -> dict[str, Any]:
         buf = io.StringIO()

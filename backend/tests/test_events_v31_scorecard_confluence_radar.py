@@ -441,8 +441,10 @@ def test_published_events_radar_and_v21_trial_diagnostics_end_to_end(tmp_path: P
     db_file = tmp_path / "radar_pub.sqlite"
     _seed_radar_db(db_file, tamper_oos_prices=False)
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_file))
+    human_tok = "radar-pub-human-token"
+    monkeypatch.setenv("TB_HUMAN_TOKEN", human_tok)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-TB-Human-Token": human_tok}) as client:
         # Create two orthogonal events: credit_liquidity (DXY) + volatility_tail (VIX)
         p1 = {
             "key": "DXY_HIGH_PUB",

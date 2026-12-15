@@ -170,6 +170,14 @@ def _spec_payload(
     }
 
 
+_TEST_HUMAN_TOKEN = "promote-guards-human-token"
+
+
+@pytest.fixture(autouse=True)
+def _human_token_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TB_HUMAN_TOKEN", _TEST_HUMAN_TOKEN)
+
+
 def test_promote_check_requires_explore_and_matching_fingerprint_and_locks_final_verdict(
     tmp_path: Path, monkeypatch
 ):
@@ -180,7 +188,7 @@ def test_promote_check_requires_explore_and_matching_fingerprint_and_locks_final
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
     app.dependency_overrides[get_now] = lambda: NOW
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers={"X-TB-Human-Token": _TEST_HUMAN_TOKEN}) as client:
             ev_obj = client.post("/api/events", json=_spec_payload(key="dxy_fp")).json()
             assert ev_obj["promote_eligible"] is False
             assert "explore" in (ev_obj["promote_block_reason"] or "")
@@ -277,7 +285,7 @@ def test_insufficient_oos_fixed_recheck_frozen_snapshot_and_live_fdr_waiting_poo
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
     app.dependency_overrides[get_now] = lambda: NOW
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers={"X-TB-Human-Token": _TEST_HUMAN_TOKEN}) as client:
             ev_obj = client.post("/api/events", json=_spec_payload(key="dxy_rare")).json()
             r_exp = client.post(
                 "/api/events/trials",
@@ -414,7 +422,7 @@ def test_episode_horizons_dev_10x_oos_tamper_invariance_and_required_as_of(
         monkeypatch.setenv("TRADINGBOARD_DB", str(db_file))
         app.dependency_overrides[get_now] = lambda: NOW
         try:
-            with TestClient(app) as client:
+            with TestClient(app, headers={"X-TB-Human-Token": _TEST_HUMAN_TOKEN}) as client:
                 ev_obj = client.post("/api/events", json=_spec_payload(key="dxy_inv")).json()
                 assert (
                     client.post(
@@ -470,7 +478,7 @@ def test_legacy_v20_archive_metadata_and_contaminated_snapshot_hidden(tmp_path: 
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
     app.dependency_overrides[get_now] = lambda: NOW
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers={"X-TB-Human-Token": _TEST_HUMAN_TOKEN}) as client:
             ev_leg = client.post(
                 "/api/events",
                 json=_spec_payload(key="legacy_v20_ev", reading="GOLD", threshold=2500.0),
@@ -660,7 +668,7 @@ def test_composite_event_ref_drift_hash_consistent_across_list_radar_and_timelin
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
     app.dependency_overrides[get_now] = lambda: NOW
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers={"X-TB-Human-Token": _TEST_HUMAN_TOKEN}) as client:
             child_v1 = client.post(
                 "/api/events", json=_spec_payload(key="child_dxy", threshold=130.0)
             ).json()
@@ -737,7 +745,7 @@ def test_waiting_oos_pool_tracks_live_fdr_eviction_and_peek_cap(tmp_path: Path, 
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
     app.dependency_overrides[get_now] = lambda: NOW
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers={"X-TB-Human-Token": _TEST_HUMAN_TOKEN}) as client:
             ev_obj = client.post("/api/events", json=_spec_payload(key="dxy_fdr_evict")).json()
             sh = ev_obj["spec_hash"]
             conn = connect(db_path)

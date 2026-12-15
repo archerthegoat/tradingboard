@@ -198,13 +198,17 @@ def _spec_payload(
     }
 
 
+_TEST_HUMAN_TOKEN = "events-trials-human-token"
+
+
 @pytest.fixture
 def ledger_env(tmp_path: Path, monkeypatch):
     path = tmp_path / "ledger.sqlite"
     days = _seed_17y_db(path)
     monkeypatch.setenv("TRADINGBOARD_DB", str(path))
+    monkeypatch.setenv("TB_HUMAN_TOKEN", _TEST_HUMAN_TOKEN)
     app.dependency_overrides[get_now] = lambda: NOW
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-TB-Human-Token": _TEST_HUMAN_TOKEN}) as client:
         yield client, path, days
     app.dependency_overrides.clear()
 
@@ -473,8 +477,9 @@ def test_http_backtest_clamps_dev_no_free_oracle_and_writes_zero_trials(
     reports: list[dict] = []
     for db_file in (db_base, db_mut):
         monkeypatch.setenv("TRADINGBOARD_DB", str(db_file))
+        monkeypatch.setenv("TB_HUMAN_TOKEN", _TEST_HUMAN_TOKEN)
         app.dependency_overrides[get_now] = lambda: NOW
-        with TestClient(app) as c:
+        with TestClient(app, headers={"X-TB-Human-Token": _TEST_HUMAN_TOKEN}) as c:
             ev_obj = c.post("/api/events", json=_spec_payload()).json()
             bt = c.post(f"/api/events/{ev_obj['id']}/backtest")
             assert bt.status_code == 200
@@ -518,7 +523,7 @@ def test_publish_requires_matching_v2_promotable_ledger_enforces_one_per_family_
                 "spec": inline_spec,
                 "hypothesis_family": "usd_macro",
                 "mode": "promote_check",
-                "actor": "agent",
+                "actor": "human",
             },
         ).status_code
         == 409
@@ -540,7 +545,7 @@ def test_publish_requires_matching_v2_promotable_ledger_enforces_one_per_family_
             "spec": inline_spec,
             "hypothesis_family": "usd_macro",
             "mode": "promote_check",
-            "actor": "agent",
+            "actor": "human",
         },
     )
     assert tr.status_code == 200
@@ -614,10 +619,11 @@ def test_oos_peek_count_enforces_three_peek_cap_and_blocks_fourth_without_leakin
     db_path = tmp_path / "oos_peeks.sqlite"
     _seed_17y_db(db_path, oos_positive=False, oos_episodes=4)
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
+    monkeypatch.setenv("TB_HUMAN_TOKEN", _TEST_HUMAN_TOKEN)
     app.dependency_overrides[get_now] = lambda: NOW
 
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers={"X-TB-Human-Token": _TEST_HUMAN_TOKEN}) as client:
             # First run a noise spec in the same family -> fails Dev, burns 0 OOS peeks;
             # attempting promote_check on a failed-Dev spec is blocked with 409.
             noise_spec = _spec_payload(key="gold_noise", reading="GOLD", threshold=2500.0)
@@ -1038,10 +1044,11 @@ def test_deep_dict_report_json_depth_bound_prevents_serialization_500(tmp_path: 
     db_path = tmp_path / "deep_dict.sqlite"
     _seed_17y_db(db_path)
     monkeypatch.setenv("TRADINGBOARD_DB", str(db_path))
+    monkeypatch.setenv("TB_HUMAN_TOKEN", _TEST_HUMAN_TOKEN)
     app.dependency_overrides[get_now] = lambda: NOW
 
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers={"X-TB-Human-Token": _TEST_HUMAN_TOKEN}) as client:
             ev_obj = client.post("/api/events", json=_spec_payload(key="deep_evt")).json()
             spec_hash = ev_obj["spec_hash"]
             assert isinstance(spec_hash, str) and len(spec_hash) == 64

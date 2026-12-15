@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hmac
 import os
 import re
 import sys
@@ -25,6 +26,8 @@ from app.cli.errors import (
 ActorType = Literal["agent", "human"]
 OutputFormat = Literal["json", "md"]
 
+AGENT_TOKEN_ENV = "TB_AGENT_TOKEN"
+HUMAN_TOKEN_ENV = "TB_HUMAN_TOKEN"
 DEFAULT_WRITE_TOKEN_ENV = "TB_WRITE_TOKEN"
 API_URL_ENV = "TRADINGBOARD_API_URL"
 ACTOR_ENV = "TB_ACTOR"
@@ -54,10 +57,84 @@ class CliRuntime:
     actor: ActorContext
     explicit_db: bool
     explicit_api: bool
+    explicit_write_token_env: bool = False
+    explicit_actor: bool = False
 
-    def resolve_write_token(self) -> str | None:
+    def resolve_agent_token(self) -> str | None:
+        raw = os.environ.get(AGENT_TOKEN_ENV, "").strip()
+        return raw if raw else None
+
+    def resolve_human_token(self) -> str | None:
+        raw = os.environ.get(HUMAN_TOKEN_ENV, "").strip()
+        return raw if raw else None
+
+    def resolve_legacy_write_token(self) -> str | None:
         raw = os.environ.get(self.write_token_env, "").strip()
         return raw if raw else None
+
+    def resolve_write_token(self) -> str | None:
+        if self.explicit_write_token_env:
+            return self.resolve_legacy_write_token()
+        else:
+            return (
+                self.resolve_agent_token()
+                or self.resolve_human_token()
+                or self.resolve_legacy_write_token()
+            )
+
+    def resolve_effective_actor(self, *, privileged: bool = False) -> ActorType:
+        if not privileged or self.explicit_actor:
+            return self.actor.type
+        else:
+            agent_tok = self.resolve_agent_token()
+            human_tok = self.resolve_human_token()
+            if human_tok and not (agent_tok and hmac.compare_digest(agent_tok, human_tok)):
+                return "human"
+            else:
+                return "agent"
+
+    def resolve_write_headers(self, *, privileged: bool = False) -> dict[str, str]:
+        """Build auth token headers without ever upgrading `TB_AGENT_TOKEN` into human privilege."""
+        if self.explicit_write_token_env:
+            tok = self.resolve_legacy_write_token()
+            if not tok:
+                return {}
+            elif self.write_token_env == HUMAN_TOKEN_ENV:
+                return {"X-TB-Human-Token": tok}
+            elif self.write_token_env == AGENT_TOKEN_ENV:
+                return {"X-TB-Agent-Token": tok}
+            else:
+                return {"X-TB-Write-Token": tok}
+        else:
+            pass
+
+        agent_tok = self.resolve_agent_token()
+        human_tok = self.resolve_human_token()
+        legacy_tok = self.resolve_legacy_write_token()
+
+        if privileged:
+            if self.explicit_actor and self.actor.type == "agent":
+                return {"X-TB-Agent-Token": agent_tok} if agent_tok else {}
+            elif human_tok:
+                if agent_tok and hmac.compare_digest(agent_tok, human_tok):
+                    return {"X-TB-Human-Token": human_tok, "X-TB-Agent-Token": agent_tok}
+                else:
+                    return {"X-TB-Human-Token": human_tok}
+            elif agent_tok:
+                return {"X-TB-Agent-Token": agent_tok}
+            elif legacy_tok:
+                return {"X-TB-Write-Token": legacy_tok}
+            else:
+                return {}
+        else:
+            if agent_tok:
+                return {"X-TB-Agent-Token": agent_tok}
+            elif human_tok:
+                return {"X-TB-Human-Token": human_tok}
+            elif legacy_tok:
+                return {"X-TB-Write-Token": legacy_tok}
+            else:
+                return {}
 
     def use_api(self) -> bool:
         """True when dual-transport commands should talk over HTTP rather than direct SQLite."""
@@ -128,7 +205,9 @@ def resolve_runtime(args: argparse.Namespace) -> CliRuntime:
         env_api = os.environ.get(API_URL_ENV, "").strip()
         api_url = validate_api_url(env_api) if env_api else None
 
-    token_env_raw = getattr(args, "write_token_env", None) or DEFAULT_WRITE_TOKEN_ENV
+    raw_token_env = getattr(args, "write_token_env", None)
+    explicit_write_token_env = raw_token_env is not None
+    token_env_raw = raw_token_env or DEFAULT_WRITE_TOKEN_ENV
     token_env = str(token_env_raw).strip()
     if not _ENV_VAR_RE.fullmatch(token_env):
         raise validation_error(
@@ -143,8 +222,10 @@ def resolve_runtime(args: argparse.Namespace) -> CliRuntime:
         env_actor = os.environ.get(ACTOR_ENV, "").strip().lower()
         if not env_actor:
             actor_type: ActorType = "agent"
+            explicit_actor = False
         elif env_actor in _VALID_ACTORS:
             actor_type = env_actor  # type: ignore[assignment]
+            explicit_actor = True
         else:
             raise validation_error(
                 f"环境变量 {ACTOR_ENV} 无效：{env_actor!r}（仅支持 agent 或 human）",
@@ -152,6 +233,7 @@ def resolve_runtime(args: argparse.Namespace) -> CliRuntime:
             )
     else:
         actor_type = raw_actor
+        explicit_actor = True
 
     raw_actor_id = getattr(args, "actor_id", None)
     if raw_actor_id is not None:
@@ -169,6 +251,8 @@ def resolve_runtime(args: argparse.Namespace) -> CliRuntime:
         actor=ActorContext(type=actor_type, id=actor_id),
         explicit_db=explicit_db,
         explicit_api=explicit_api,
+        explicit_write_token_env=explicit_write_token_env,
+        explicit_actor=explicit_actor,
     )
 
 
@@ -250,6 +334,8 @@ class ApiClient:
         base_url: str,
         *,
         write_token: str | None = None,
+        agent_token: str | None = None,
+        human_token: str | None = None,
         actor: str | None = None,
         actor_id: str | None = None,
         timeout: float = DEFAULT_API_TIMEOUT_SECONDS,
@@ -257,6 +343,8 @@ class ApiClient:
     ) -> None:
         self.base_url = validate_api_url(base_url)
         self.write_token = write_token
+        self.agent_token = agent_token
+        self.human_token = human_token
         self.actor = actor
         self.actor_id = actor_id
         self.timeout = timeout
@@ -264,6 +352,14 @@ class ApiClient:
 
     def _headers(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
         headers: dict[str, str] = {"Accept": "application/json"}
+        if self.agent_token:
+            headers["X-TB-Agent-Token"] = self.agent_token
+        else:
+            pass
+        if self.human_token:
+            headers["X-TB-Human-Token"] = self.human_token
+        else:
+            pass
         if self.write_token:
             headers["X-TB-Write-Token"] = self.write_token
         else:

@@ -119,7 +119,8 @@ def _add_global_flags(parser: argparse.ArgumentParser, *, suppress_defaults: boo
         "--write-token-env",
         default=d_none,
         help=(
-            f"承载写操作令牌的环境变量名（默认 {DEFAULT_WRITE_TOKEN_ENV}，绝不从命令行明文传密钥）"
+            "承载写操作令牌的环境变量名（默认优先 TB_AGENT_TOKEN / TB_HUMAN_TOKEN，"
+            f"兼容已弃用的 {DEFAULT_WRITE_TOKEN_ENV}，绝不从命令行明文传密钥）"
         ),
     )
     parser.add_argument(
@@ -698,6 +699,16 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
             "strategies tearsheet": "tb.strategies.tearsheet/1",
             "strategies compare": "tb.strategies.compare/1",
         }
+        _privileged_ops = {
+            "events promote-check",
+            "events publish",
+            "strategies promote-check",
+            "strategies promote",
+        }
+        eff_actor_dict = {
+            "type": runtime.resolve_effective_actor(privileged=cmd_label in _privileged_ops),
+            "id": runtime.actor.id,
+        }
         if cmd_label in _experimental_ops_schemas:
             payload = {
                 "schema_version": _experimental_ops_schemas[cmd_label],
@@ -712,7 +723,7 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
                 "dry_run": runtime.dry_run,
                 "idempotent_replay": replayed,
                 "db_generation": db_gen,
-                "actor": runtime.actor.to_dict(),
+                "actor": eff_actor_dict,
             }
         else:
             payload = envelope(
@@ -725,7 +736,7 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
                 dry_run=runtime.dry_run,
                 idempotent_replay=replayed,
                 db_generation=db_gen,
-                actor=runtime.actor.to_dict(),
+                actor=eff_actor_dict,
             )
         out = (
             ops_cmd.ops_markdown(payload)
