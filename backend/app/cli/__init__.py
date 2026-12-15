@@ -34,6 +34,7 @@ from app.cli.errors import (
     EXIT_DATA_OR_SLA_ERROR,
     EXIT_OK,
     EXIT_USAGE,
+    EXIT_VALIDATION,
     CliError,
     data_or_sla_error,
     internal_error,
@@ -255,6 +256,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     _common(sub_d_val)
     dossier.add_validate_arguments(sub_d_val)
+    sub_d_ground = dossier_actions.add_parser(
+        "verify-grounding",
+        help=(
+            "无状态确定性核验 dossier/1 事实容差、tb_data_hash、非空证据与 PIT 截断"
+            "（支持 --db / --api，绝不写库）"
+        ),
+    )
+    _common(sub_d_ground)
+    dossier.add_verify_grounding_arguments(sub_d_ground)
     ops_cmd.add_valuation_ops_subcommands(val_actions, dossier_actions, _common)
 
     events_cmd = commands.add_parser(
@@ -438,6 +448,7 @@ _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
         "watchlist remove",
         "market sector",
         "valuation history",
+        "valuation dossier verify-grounding",
         "valuation dossier put",
         "valuation dossier archive",
         "events catalog",
@@ -829,6 +840,68 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
         payload = envelope(f"{args.command} {args.kind}", as_of, data, warnings, now)
         out = render(payload) if fmt == "md" else to_json(payload, compact=compact) + "\n"
         return out, EXIT_OK
+    else:
+        pass
+
+    if (
+        args.command == "valuation"
+        and args.kind == "dossier"
+        and args.dossier_action == "verify-grounding"
+    ):
+        try:
+            inp = dossier.load_dossier_input(args.file)
+        except ValueError as exc:
+            raise validation_error(f"参数无效：{exc}") from exc
+        conn_ground: sqlite3.Connection | None = None
+        if not runtime.use_api():
+            target_db = runtime.db_path if runtime.db_path is not None else db.db_path()
+            if runtime.db_path is not None:
+                conn_ground = _open(runtime.db_path)
+            elif target_db.is_file():
+                conn_ground = _open(target_db)
+            else:
+                conn_ground = None
+        else:
+            pass
+        try:
+            try:
+                as_of, data, warnings, db_gen, grounded_ok = dossier.verify_grounding_dossier_cmd(
+                    inp, runtime, args, now, conn=conn_ground
+                )
+            except ValueError as exc:
+                raise validation_error(f"参数无效：{exc}") from exc
+        except sqlite3.Error as exc:
+            raise data_or_sla_error(
+                f"无法读取数据库 {runtime.db_path or db.db_path()}：{exc}",
+                code="db_unreadable",
+                retryable=False,
+            ) from exc
+        finally:
+            if conn_ground is not None:
+                conn_ground.close()
+            else:
+                pass
+        payload = {
+            "schema_version": "tb.valuation.dossier.verify_grounding/1",
+            "envelope_version": contracts.ENVELOPE_VERSION_V1_1,
+            "stability": "experimental",
+            "command": "valuation dossier verify-grounding",
+            "as_of": as_of,
+            "generated_at": now.astimezone(UTC).isoformat(timespec="seconds"),
+            "data": data,
+            "warnings": warnings,
+            "ok": grounded_ok,
+            "dry_run": runtime.dry_run,
+            "idempotent_replay": False,
+            "db_generation": db_gen,
+            "actor": runtime.actor.to_dict(),
+        }
+        out = (
+            dossier.verify_grounding_markdown(payload)
+            if fmt == "md"
+            else to_json(payload, compact=compact) + "\n"
+        )
+        return out, EXIT_OK if grounded_ok else EXIT_VALIDATION
     else:
         pass
 

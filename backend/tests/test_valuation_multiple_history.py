@@ -892,7 +892,7 @@ def test_http_dossiers_list_exposes_price_drifted_boolean(tmp_path, monkeypatch)
         "business_model": "growth",
         "thesis": {
             "summary": "Synthetic growth thesis.",
-            "pillars": [{"id": "P1", "title": "Moat", "detail": "Scale", "evidence": []}],
+            "pillars": [{"id": "P1", "title": "Moat", "detail": "Scale", "evidence": ["E1"]}],
             "variant_perception": "Synthetic edge.",
         },
         "runway": {"horizon_months": 12, "drivers": [], "catalysts": []},
@@ -935,7 +935,15 @@ def test_http_dossiers_list_exposes_price_drifted_boolean(tmp_path, monkeypatch)
                 "review_note": "Review thesis",
             }
         ],
-        "evidence": [],
+        "evidence": [
+            {
+                "id": "E1",
+                "kind": "filing",
+                "title": "Synthetic 10-K",
+                "publisher": "SEC EDGAR",
+                "as_of": "2026-10-30",
+            }
+        ],
         "limitations": [],
     }
 
