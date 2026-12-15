@@ -1,4 +1,4 @@
-# TradingBoard 2.0 / v3.0 / v4.0 / v5.0 工程治理与交付准则
+# TradingBoard 2.0 / v3.0 / v4.0 / v5.0 / v6.0 工程治理与交付准则
 
 本文档是 **`AGENTS.md` 与代码风格门控之外，独属于本仓库演进期的工程治理与交付总纲**。它管辖范围边界、模块化分层、PR 序列与分支编号、并发与 Worktree 规则、Gemini 执行与异构盲审政策，以及基于 `tier-map.yaml` 与 `make land` 的风险分层门控。
 
@@ -7,7 +7,7 @@
 ## 1. 项目边界与开源纯净铁律
 
 1. **纯软件、零个人私密数据、独立可用、可插拔解耦**：
-   - 本仓库是 100% 独立可用的个人中低频风控雷达、客观事实底座与简单基准/防御规则数学证伪引擎（Obsidian Dark 机构暗色纯只读 4 工作台 + 确定性 `tb` CLI / HTTP API 控制面），仅包含公共行情与因子管道、确定性计算与量化硬门禁引擎、双通道 CLI / HTTP API、纯只读可视化终端与通用操作 Skill。
+   - 本仓库是 100% 独立可用的个人中低频风控雷达、客观事实底座与低自由度基准/防御规则数学证伪引擎（Refined High-Legibility Obsidian Dark 暗色单主题纯只读 4 工作台 + 确定性 `tb` CLI / HTTP API 控制面），仅包含公共行情与因子管道、确定性计算与量化硬门禁引擎、双通道 CLI / HTTP API、纯只读可视化终端与通用操作 Skill。
    - **明确排除在外（严禁在本仓实现或托管）**：个人持仓、券商/IBKR 账号与同步快照、个人仓位比例/目标权重/现金下限、含个人资金的双穿透风控、个人计划卡、自动下单、盘中高频行情、新闻爬虫与 X 舆情。
    - 观察池所需标的列表仅通过 CLI 参数或 `.gitignore` 隔离的 `.local/` 读取；文档与测试中的个股/ETF 示例一律采用 **100% 合成代号**（如 `STOCK_GROWTH`、`STOCK_CYCLE`、`STOCK_SAAS`、`STOCK_NEW`、`ETF_BROAD`）及公开市场指数/宏观/行业基准。
    - **1.0 历史遗留收口状态（已全部完成）**：
@@ -55,8 +55,8 @@
   - `app/domain` **不依赖任何其他层**。
 - **`backend/app/domain/`（v4.0 数值边界与冻结分级）**：
   - **全层通用铁律**：100% 纯计算、零 I/O、零 `adjclose`、零全局可变状态、`BARE_IF_LIMIT = 0`、失败闭环（缺失输出 `None` + `missing_reason`，严禁输出 `NaN`/`Inf`）；**AST 门控全面禁止全局随机状态**（`np.random.seed`、`np.random.rand`/`randn`/`normal`、`random.seed` 等），随机算法必须使用 SHA-256 派生种子的局部生成器（`np.random.Generator(np.random.PCG64(...))` / `random.Random(...)`）；可调参数的算法必须声明模块版本号与默认参数，改动规则即升级版本号并同步更新标准答案测试。
-  - **v3.3 冻结纯 stdlib 模块**（`verify_core.py`、`total_return.py`、`events_validation.py`、`strategy_spec.py`、`strategy_primitives.py`、`strategy_engine.py`、`strategy_validation.py`）：保持零第三方依赖，确保历史 `event_trials` / `strategy_trials` SHA-256 哈希链逐字节连续。
-  - **v4.0 / v5.0 数值科学计算模块**（`quant_math.py`、`regime_stability.py`、`monte_carlo.py` 及后续获批模块）：正式解除早期废弃 Cloudflare Workers 调研遗留的“零 `numpy`/`pandas`”限制，授权直接使用 PyPI 预编译 **`numpy` + `scipy`**，并在有充分依据的表格/横截面计算模块允许引入 **`pandas`**（明确不做离线 LightGBM / Qlib ML Alpha 挖掘工厂）；系统服务与 CI 统一注入 `OPENBLAS_NUM_THREADS=1`、`OMP_NUM_THREADS=1`、`MKL_NUM_THREADS=1` 保障确定性与内存边界。
+  - **v3.3 冻结纯 stdlib 模块**（`verify_core.py`、`total_return.py`、`events_validation.py`、`strategy_spec.py`、`strategy_primitives.py`、`strategy_engine.py`、`strategy_validation.py` 及 `_sv_*` 拆分子模块）：对历史 `strategy-proto-v1.0`/`v1.1`/`v1.2` 与 `event_trials` 保持纯 stdlib 冻结，确保历史 SHA-256 哈希链逐字节连续。
+  - **v4.0 / v5.0 / v6.0 数值科学计算与向量化模块**（`quant_math.py`、`regime_stability.py`、`monte_carlo.py`、非账本横截面向量化模块及 v6.0 独立版本门控的 **`strategy-proto-v1.3`** 50× NumPy 向量化路径）：授权使用 PyPI 预编译 **`numpy` + `scipy`**（明确排除离线 LightGBM / Qlib ML Alpha 挖掘工厂）；任何改变浮点舍入次序的策略验证向量化**必须**通过协议版本升级（`strategy-proto-v1.3`）与旧账本物理隔离；系统服务与 CI 统一注入 `OPENBLAS_NUM_THREADS=1`、`OMP_NUM_THREADS=1`、`MKL_NUM_THREADS=1` 保障确定性与内存边界。
 - **`backend/app/cli/`**：提供 `cd backend && uv run python -m app.cli ...` 与 `tb` 入口；默认输出结构化 JSON，强制包含标准信封字段：
   - `schema_version`、`command`、`as_of`（最新完整交易日）、`generated_at`（UTC ISO-8601）、`data`、`warnings`（数组，无告警时为 `[]`），并支持 `--format md`；v4.0 增量支持结构化错误信封 `tb.error/1`、10 语义退出码与 `--db`/`--api` 双通道控制面。
 - **数据缺失语义**：缺失即缺失，不补零、不沿用前值、不静默吞错；外部 CLI/API 认证过期必须返回明确可操作提示且不中断批次中其余标的。
@@ -74,8 +74,8 @@
 
 ### 3.1 命名与切片粒度规则
 
-- **Slice / PR 编号**：v2.0 已合入切片沿用 `V2-<NN>`；v2.3/v3.x 切片采用 `TB-P<X>` / `v3.*`；v4.0 采用 `v4-*`；v5.0 按波次采用 `v5-<a|b|c|d><n>`（如 `v5-a1`、`v5-d0`、`v5-d1`）。
-- **分支命名**：v5.0 新切片采用 `<type>/v5-<wave><n>-<short-slug>`（`<type>` 为 `feat`、`fix`、`perf`、`docs`、`chore`），兼容历史 `v2-*` / `tb-p*` / `v3-*` / `v4-*` 分支命名。
+- **Slice / PR 编号**：v2.0 已合入切片沿用 `V2-<NN>`；v2.3/v3.x 切片采用 `TB-P<X>` / `v3.*`；v4.0 采用 `v4-*`；v5.0 按波次采用 `v5-<a|b|c|d><n>`；v6.0 `/max` 演进按波次采用 `v6-w<n>[a|b|f]`（如 `v6-w0`、`v6-w1b`、`v6-w1f`、`v6-w2`、`v6-w3`、`v6-w4a`、`v6-w4b`）。
+- **分支命名**：v6.0 新切片采用 `<type>/v6-w<n>-<short-slug>`（PRD 对齐切片为 `docs/v6-0-max-overhaul-prd`，`<type>` 为 `feat`、`fix`、`perf`、`docs`、`chore`、`refactor`），兼容历史 `v2-*` / `tb-p*` / `v3-*` / `v4-*` / `v5-*` 分支命名。
 - **PR 标题**：`[<Slice ID>] <type>(<scope>): <imperative summary>`。
 - **Commit 信息**：小步原子提交，`<type>(<scope>): <imperative summary>`，一次提交只做一件事。
 - **单 PR 体积控制**：严格一切片一目标，建议单个 PR 净增代码控制在 **300–600 行**内（不含自动生成的 `openapi.json` / `schema.d.ts` 与测试 fixture），确保独立审计可逐行深挖。
@@ -204,7 +204,7 @@
 | **v4-5c** | `feat/v4-5c-ui-panels-polish` | **T2** | 4 大只读工作台面板精修与 `19×19` 跨资产热图裁切修复 | `v4-4b`, `v4-5a` | `make check` + 浏览器验收 + 异构盲审 | **已合入 `main`（PR #72）** |
 | **v4-5b** | `feat/v4-5b-strategy-v2-rebalance-and-cov` | **T1** | 新增 `strategy/2`（`rebalance_cadence` 调仓周期、`rebalance_band` 漂移容忍带、纯 stdlib 因果 Ledoit-Wolf `cov_vol_target` 协方差目标波定仓）并锁定冻结 `strategy/1` 隔离 | `v4-5a` | `make check` + `verify-smoke` + 异构盲审 + **T1 人工放行** | **已合入 `main`（PR #73）** |
 
-### 3.9 v5.0 阶段 PR 序列注册表（Wave A–D 核心已合入 PR #74–#90 + Wave D5 维护债）
+### 3.9 v5.0 阶段 PR 序列注册表（Wave A–D 全部已合入 PR #74–#93）
 
 > **Wave D 热点串行约束**：`backend/app/deps.py`、`backend/app/db.py`、`backend/app/screens/{events,strategies,dossier}.py`、`backend/app/cli/`、`openapi.json` 与 `frontend/src/api/schema.d.ts` 均为强串行热点文件，Wave `D1` → `D2` → `D3` → `D4` 须严格遵守 Worktree 隔离与热点串行锁，禁止两路并行改写同一契约链或迁移序号；Wave `D5a`（CLI `--api` 对等）与 `D5b`（后端巨石拆分重构）严格文件隔离，可独立 Worktree 并行推进。
 
@@ -227,8 +227,24 @@
 | **v5-d2** (`D2`) | `feat/v5-d2-risk-gate-mc-and-worst-dd` | **T1** | **Wave D2（风控数学与最坏情景回撤底线硬接入晋级门控）**：协议升 `strategy-proto-v1.2`（保持 `v1.0`/`v1.1` 旧账本向后兼容），在 `StrategySpec` 增加 `risk_limits.max_tolerable_dd_pct`；`promote-check` 揭封 OOS 前强制核验 Dev `MinTRL`、`regime_stability` 与持久化 Dev `simulation_runs`（`block_bootstrap` + `timing_jitter` + `regime_stress` 2× 危机加权）下 **P95 MaxDD `<= max_tolerable_dd_pct`**（未达标 `409`/exit `12`，不消耗 OOS 查看次数） | `v5-d1` | `make check` + `verify-smoke` + 异构盲审 + **T1 人工放行** | **已合入 `main`（PR #89）** |
 | **v5-d3** (`D3`) | `feat/v5-d3-simple-cta-buffers-and-starters` | **T1** | **Wave D3（`strategy/3` 低换手原语 + 5+1 经典初始策略模板包）**：新增 `execution.defensive_asset` 避险 ETF 槽、`selection.exit_rank_buffer` 换出排位缓冲、因果宏观序列直连原语（`series_level`/`series_percentile` + `AvailRule`）；落地 `examples/strategies/` 5+1 套经典低自由度公开基准模板（纯公开 JSON，默认绝不自动入库）并产出客观 Dev 实测记录 | `v5-d2` | `make check` + `verify-smoke` + 异构盲审 + **T1 人工放行** | **已合入 `main`（PR #90）** |
 | **v5-d4** (`D4`) | `feat/v5-d4-dossier-grounding-and-operator-v5` | **T1/T2** | **Wave D4（`dossier/1` 零 LLM 数值/PIT 防幻觉 + `tradingboard-operator` v5 契约）**：新增 `tb valuation dossier verify-grounding` 并在 `PUT /api/valuation/dossiers/{sym}` 服务端同步强校验（`LiveFactsSnapshot` 容差 + `tb_data_hash`、`evidence[*].as_of <= research_as_of` PIT 门禁、非空证据数组、`null` 编造 `422` 拒收），升级 `.agents/skills/tradingboard-operator/SKILL.md` 至 v5 双密钥与轻量化三角色协作契约（触及 `screens/dossier.py` 归属 T1） | `v5-d3` | `make check` + `verify-smoke` + 异构盲审 + **T1 人工放行** | **已合入 `main`（PR #88）** |
-| **v5-d5a** (`D5a`) | `chore/v5-d5a-cli-api-parity` | **T2（工程维护债）** | **Wave D5a（CLI `--api` 双通道对等补齐）**：补齐其余 `tb` CLI 命令的 `--api` 远端通道对等与契约回归覆盖（与 D5b 严格文件隔离） | `v5-d3`, `v5-d4` | `make check` + 异构盲审 + PR CI 全绿 | **进行中** |
-| **v5-d5b** (`D5b`) | `refactor/v5-d5b-backend-monolith-split` | **T1（纯重构 · 触及 `domain/`）** | **Wave D5b（后端三大巨石纯行为等价拆分）**：将 `domain/strategy_validation.py`（5,674 行）、`screens/strategies.py`（4,305 行）与 `screens/events.py`（4,595 行）拆分为单职责子模块（每模块 `<= 1,500` 行、零循环依赖、纯 stdlib 域边界不变、100% 向后兼容 Facade 与零字节 OpenAPI 漂移），并同步本 PR 注册表 | `v5-d3`, `v5-d4` | `make check` + `make check-api`（0 diff）+ 异构盲审 + **T1 人工放行** | **进行中** |
+| **v5-d5a** (`D5a`) | `chore/v5-d5a-cli-api-parity` | **T2（工程维护债）** | **Wave D5a（CLI `--api` 双通道对等补齐）**：补齐其余 15 个 `tb` CLI 命令的 `--api` 远端通道对等与契约回归覆盖（与 D5b 严格文件隔离） | `v5-d3`, `v5-d4` | `make check` + 异构盲审 + PR CI 全绿 | **已合入 `main`（PR #93）** |
+| **v5-d5b** (`D5b`) | `refactor/v5-d5b-backend-monolith-split` | **T1（纯重构 · 触及 `domain/`）** | **Wave D5b（后端三大巨石纯行为等价拆分）**：将 `domain/strategy_validation.py`（5,674 行）、`screens/strategies.py`（4,305 行）与 `screens/events.py`（4,595 行）拆分为单职责子模块（每模块 `<= 1,500` 行、零循环依赖、纯 stdlib 域边界不变、100% 向后兼容 Facade 与零字节 OpenAPI 漂移），并同步本 PR 注册表 | `v5-d3`, `v5-d4` | `make check` + `make check-api`（0 diff）+ 异构盲审 + **T1 人工放行** | **已合入 `main`（PR #92）** |
+
+### 3.10 v6.0 `/max` 演进阶段 PR 序列注册表（Wave 0–4）
+
+> **Wave 0–4 热点串行锁与并行隔离约束**：
+> - **Wave 0 (`v6-w0`) ∥ Wave 1 (`v6-w1b` / `v6-w1f`)**：严格按目录隔离（`docs/**` vs `backend/**`+`Makefile` vs `frontend/**`），Wave 1 保持零破坏性 `openapi.json` 漂移，允许在独立 Worktree 中安全并行并在合入时串行复跑 `make check`。
+> - **热点强串行文件**：`backend/app/db.py` + `backend/app/schema.sql`（Migration #25 归属 `v6-w1b`，基线收口/清理归属 `v6-w3`）、`openapi.json` + `frontend/src/api/schema.d.ts`（`v6-w2` 补 `/api/screens/radar` & `search-index` 后与 `v6-w3` / `v6-w4a` 严格串行）、`backend/app/domain/` 策略验证链（`v6-w1b` 严禁触碰冻结 v3.3 账本模块；`v6-w3` 独占 `strategy-proto-v1.3` 升级）、`scripts/check_bot_pr_guard.py` + `ops/systemd/`（`v6-w4b` 独占且永久 T1 人工放行）。
+
+| Slice ID | 分支名 | Tier | 核心交付与模块范围 | 前置依赖 | 审计与放行门控 | 状态 |
+| --- | --- | :---: | --- | --- | --- | --- |
+| **v6-w0** (`W0`) | `docs/v6-0-max-overhaul-prd` | **T3（PRD 人工审批）** | **Wave 0（PRD v6.0、治理与过时文档清理）**：升级 `docs/PRD.md` 至 v6.0（Refined High-Legibility Obsidian Dark 暗色单主题、两阶段 7×24 策略/事件验证闭环、可复现 Mode B PR 工厂、`strategy-proto-v1.3` 50× NumPy 路线与 Wave 1–4 排期）；同步 `docs/GOVERNANCE.md`（标定 `v5-d5a` PR #93 / `v5-d5b` PR #92 已合入并新增本节 §3.10）与 `docs/architecture.md`；删除退役 `docs/design/v2.4-preview.html` 与 8 份退役 v1/v2 模块文档并收口 `docs/architecture-v2-roadmap.md` 归档重定向 | `v5-d5a`, `v5-d5b` | `make check` + 隐私卫生扫描 + 人工审阅批准 PRD 变更 | **进行中** |
+| **v6-w1b** (`W1b`) | `feat/v6-w1-backend-bugs-and-speed` | **T1（`db.py` / `domain/` / `Makefile` `gate_infra`）** | **Wave 1 后端（线上缺陷 B1/B3/B5/B6/B7 修复 + SQLite/查询/缓存 10×–550× 提速）**：修复广度 252 日截断（B1）、策略列表跨协议 `latest_trial` 分裂（B3，晋级门控严格锁定当前协议）、`quick-fact` 串行 7× 全估值（B5）、成熟股缺失 EPS 误判 `new`（B6）与板块条一致（B7）；落盘线程局部 SQLite 只读连接池 + `1 GiB` `mmap` + `synchronous=NORMAL` + `PRAGMA optimize`、Migration #25 `financial_facts` `WITHOUT ROWID` + `financial_concepts(concept_id)` 与新鲜库 `schema.sql` 直出、551× `bars_as_of_map`、去 N+1/双读与 `memo` 全覆盖、48× NumPy `stretch_scorecard` 及 `Makefile` 并行单测对齐（零触碰冻结 v3.3 账本模块、零破坏性 OpenAPI 漂移） | `v5-d5a`, `v5-d5b` | `make check` + `verify-smoke` + 前后实测基准 + 异构盲审 + **T1 人工放行** | **进行中** |
+| **v6-w1f** (`W1f`) | `feat/v6-w1-frontend-bugs-and-cache` | **T2** | **Wave 1 前端（线上缺陷 B1–B5/B7–B8 修复 + 缓存/预取卫生）**：广度 `TimeRange` 同步与 whitespace 对齐（B1）、`minBarSpacing=0.05` 解除 1990–2026 截断（B2）、Leaderboard 跨协议裁决与账本计数（B3）、移除启动 7 路由预取风暴并按激活 Tab 启用查询（B4）、`QuickFactDrawer` 诚实加载/报错态（B5）、RRG 周期一致与 `SectorStrip` 语义对齐（B7）、清理裸技术词与顶栏零重叠（B8），以及 `useGenerationSync` 谓词失效与参数化 `gcTime` 上限（严格 `0 useMutation`） | `v5-d5a`, `v5-d5b` | `make check` + `verify-smoke` + 浏览器验收 + 异构盲审 + PR CI 全绿 | **进行中** |
+| **v6-w2** (`W2`) | `feat/v6-w2-obsidian-dark-max-ui` | **T2（若删改既有测试文件或触及 `verify-tradingboard` 则机械升 T1）** | **Wave 2（Refined High-Legibility Obsidian Dark `/max` 前端重塑）**：强制全站 `≥12px` 排版底线、4 级明度层级、统一单图表引擎暗色规范与 `≥55%` UI 视觉与胶水代码减法；API 层全量收口至 `openapi-fetch`（清理重复类型与同步 `localStorage` `warmCache` 阻塞）、新增单读接口 `/api/screens/radar` BFF 与 `/api/screens/search-index`、精简无用依赖与 Rollup 分包并提速 Vitest，永久保持 `0 useMutation` | `v6-w0`, `v6-w1b`, `v6-w1f` | `make check` + `verify-tradingboard` + 1440/1280 真机视觉验收 + 异构盲审 | **待排期** |
+| **v6-w3** (`W3`) | `feat/v6-w3-proto-v1-3-numpy-and-backend-slim` | **T1（触及 `domain/` / `data/` / `db.py` / 协议升级）** | **Wave 3（`strategy-proto-v1.3` 50× NumPy 向量化引擎 + 后端深度减法）**：新增独立协议版本 `strategy-proto-v1.3`（NumPy 原语、不可变 `MarketDataBundle` 跨高原/WF 复用、批量 BLAS/NumPy 匹配零模型与 MC/协方差向量化，冻结并逐字节保持 `v1.0`/`v1.1`/`v1.2` 账本哈希连续）；后端结构减法（Pydantic 自动派生 CLI JSON Schema、收敛 `v5-d5b` 纯转发 Facade 与 `quant_math_api.py` 重复胶水、清理已退役空表/死代码与统一刷新管道、`daily_bars` `WITHOUT ROWID` 收口） | `v6-w1b`, `v6-w2` | `make check` + `verify-smoke` + 10× 未来篡改 & `v1.0`–`v1.2` 哈希连续性回归 + 异构盲审 + **T1 人工放行** | **待排期** |
+| **v6-w4a** (`W4a`) | `feat/v6-w4a-two-stage-qualify-and-starters-bench` | **T1（触及控制面鉴权与下游契约测试）** | **Wave 4A（Loop (b) 7×24 两阶段策略/事件证伪管道与基准实测）**：交付单命令幂等 `tb strategies qualify` / `tb events qualify`（Stage 1 零账本 `backtest` 预筛防 FDR 爆炸 → Stage 2 配额封顶 `--commit` Dev `explore` + `math` + 3 组 Dev MC `--save` + Role-3 反方证伪输出契约 → Daily Human OOS Review Inbox；严格 `TB_AGENT_TOKEN` 零 OOS 接触、`TB_HUMAN_TOKEN` 人工独占 OOS 揭封）；补齐 6 套 `examples/strategies/` 真实行情 Dev 实测记录与 `tradingboard-operator` Skill 同步 | `v6-w3` | `make check` + `verify-smoke` + 双密钥隔离负向测试 + 异构盲审 + **T1 人工放行** | **待排期** |
+| **v6-w4b** (`W4b`) | `feat/v6-w4b-mode-b-pr-factory-and-guard-cal` | **T1（触及 `gate_infra` `check_bot_pr_guard.py` 与 `ops/systemd/`，永久 T1 人工放行）** | **Wave 4B（Loop (a) 7×24 可复现 Mode B PR 工厂与守卫校准）**：仓内版本化 `scripts/mode_b_worker.py`、`ops/systemd/tb-agent-pr-worker.{service.tmpl,timer}`、`.github/ISSUE_TEMPLATE/agent_task.yml` 与周度只读技术债候选 Issue 扫描器（Owner 显式 `agent-ok` 放行）；校准 `scripts/check_bot_pr_guard.py` 拆分生产 vs 测试/夹具独立 LOC 口径（排除 `backend/tests/fixtures/**`、适度上调文件上限），**完整保留**隔离 Bot 身份、`agent/**` Ruleset、零 Bypass、`T1`/`domain/**`/`gate_infra`/`docs/PRD.md` 硬锁与反自评升级 | `v6-w0`, `v6-w3` | `make check` + `test_bot_pr_guard.py` 全覆盖 + 异构盲审 + **T1 人工放行** | **待排期** |
 
 ---
 
@@ -317,7 +333,7 @@
      - `head` 分支非空且不以 `agent/` 开头；
      - 同仓非 Fork PR（`pull_request.head.repo.full_name == repository.full_name`）；
      - PR 创建者（`pull_request.user`）**与**事件触发者（`sender`）的数字 ID 均命中显式人类 Owner 白名单（默认仅 Owner 数字 ID，拒绝 `bool`/缺失/未知 ID）、`type == "User"` 且登录名非空、不以 `[bot]` 结尾。
-   - 所有未豁免 PR 除执行禁用路径（`tier-map.yaml` `gate_infra`/`T1`/`backend/app/domain/**`/依赖锁文件/`docs/PRD.md`）、反自评、规模上限（≤5 非生成文件、≤200 净增行）与 Owner `agent-ok` Issue 溯源校验外，**同时强制要求 `head` 分支位于 `agent/*`**（与 Ruleset 形成纵深防御）。
+   - 所有未豁免 PR 除执行禁用路径（`tier-map.yaml` `gate_infra`/`T1`/`backend/app/domain/**`/依赖锁文件/`docs/PRD.md`）、反自评、规模上限（现行 ≤5 非生成文件、≤200 净增行；Wave `v6-w4b` 起校准为生产代码 vs 测试/夹具独立 LOC 口径，其余硬锁不变）与 Owner `agent-ok` Issue 溯源校验外，**同时强制要求 `head` 分支位于 `agent/*`**（与 Ruleset 形成纵深防御）。
 
 ---
 
