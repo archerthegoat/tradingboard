@@ -5,10 +5,13 @@ internal breadth readings, preserves missing data as `None`, and guarantees poin
 evaluation with zero future leakage.
 """
 
-from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
+
+import numpy as np
+from scipy.ndimage import maximum_filter1d, minimum_filter1d
+from scipy.signal import lfilter
 
 from app.domain import market, volatility
 from app.domain.bars import Bar, ema
@@ -280,102 +283,108 @@ def compute_breadth_history(
     else:
         pass
     target_days = list(session_dates[-limit:])
-    wanted = set(target_days)
+    day_to_col = {d: idx for idx, d in enumerate(target_days)}
+    num_days = len(target_days)
     last_day = target_days[-1]
 
-    aligned_cnt = {d: 0 for d in target_days}
-    elig_20 = {d: 0 for d in target_days}
-    above_20 = {d: 0 for d in target_days}
-    elig_50 = {d: 0 for d in target_days}
-    above_50 = {d: 0 for d in target_days}
-    elig_200 = {d: 0 for d in target_days}
-    above_200 = {d: 0 for d in target_days}
-    elig_52w = {d: 0 for d in target_days}
-    highs_52w = {d: 0 for d in target_days}
-    lows_52w = {d: 0 for d in target_days}
+    aligned_cnt = np.zeros(num_days, dtype=np.int64)
+    elig_20 = np.zeros(num_days, dtype=np.int64)
+    above_20 = np.zeros(num_days, dtype=np.int64)
+    elig_50 = np.zeros(num_days, dtype=np.int64)
+    above_50 = np.zeros(num_days, dtype=np.int64)
+    elig_200 = np.zeros(num_days, dtype=np.int64)
+    above_200 = np.zeros(num_days, dtype=np.int64)
+    elig_52w = np.zeros(num_days, dtype=np.int64)
+    highs_52w = np.zeros(num_days, dtype=np.int64)
+    lows_52w = np.zeros(num_days, dtype=np.int64)
 
     alpha20 = 2.0 / (EMA20_WINDOW + 1)
+    beta20 = 1.0 - alpha20
+    b_coeff = np.array([alpha20], dtype=np.float64)
+    a_coeff = np.array([1.0, -beta20], dtype=np.float64)
+    hl_origin = (HIGH_LOW_WINDOW - 1) // 2
+
     for sym in unique:
-        pts = [b for b in bars_by_symbol.get(sym, ()) if b.date <= last_day]
-        if not pts:
+        raw = bars_by_symbol.get(sym, ())
+        if not raw:
             continue
         else:
             pass
-        ema_val = 0.0
-        prefix: list[float] = [0.0]
-        max_dq: deque[tuple[int, float]] = deque()
-        min_dq: deque[tuple[int, float]] = deque()
-
+        pts = [b for b in raw if b.date <= last_day]
+        m = len(pts)
+        if m == 0:
+            continue
+        else:
+            pass
+        src_idx: list[int] = []
+        dst_col: list[int] = []
         for i, bar in enumerate(pts):
-            close = bar.close
-            ema_val = close if i == 0 else alpha20 * close + (1.0 - alpha20) * ema_val
-            prefix.append(prefix[-1] + close)
+            col = day_to_col.get(bar.date)
+            if col is not None:
+                src_idx.append(i)
+                dst_col.append(col)
+            else:
+                pass
+        if not src_idx:
+            continue
+        else:
+            pass
 
-            while max_dq and max_dq[-1][1] <= bar.high:
-                max_dq.pop()
-            max_dq.append((i, bar.high))
-            if max_dq[0][0] <= i - HIGH_LOW_WINDOW:
-                max_dq.popleft()
-            else:
-                pass
+        si = np.array(src_idx, dtype=np.intp)
+        dc = np.array(dst_col, dtype=np.intp)
+        aligned_cnt[dc] += 1
 
-            while min_dq and min_dq[-1][1] >= bar.low:
-                min_dq.pop()
-            min_dq.append((i, bar.low))
-            if min_dq[0][0] <= i - HIGH_LOW_WINDOW:
-                min_dq.popleft()
-            else:
-                pass
+        closes = np.fromiter((b.close for b in pts), dtype=np.float64, count=m)
+        m20 = si >= (EMA20_WINDOW - 1)
+        if bool(np.any(m20)):
+            ema_arr, _ = lfilter(
+                b_coeff, a_coeff, closes, zi=np.array([closes[0] * beta20], dtype=np.float64)
+            )
+            s20, d20 = si[m20], dc[m20]
+            elig_20[d20] += 1
+            above_20[d20] += (closes[s20] > ema_arr[s20]).astype(np.int64)
+        else:
+            pass
 
-            day = bar.date
-            if day not in wanted:
-                continue
+        m50 = si >= (MA50_WINDOW - 1)
+        m200 = si >= (MA200_WINDOW - 1)
+        if bool(np.any(m50)) or bool(np.any(m200)):
+            cs = np.empty(m + 1, dtype=np.float64)
+            cs[0] = 0.0
+            np.cumsum(closes, out=cs[1:])
+            if bool(np.any(m50)):
+                s50, d50 = si[m50], dc[m50]
+                elig_50[d50] += 1
+                ma50 = (cs[s50 + 1] - cs[s50 + 1 - MA50_WINDOW]) / float(MA50_WINDOW)
+                above_50[d50] += (closes[s50] > ma50).astype(np.int64)
             else:
                 pass
-            n = i + 1
-            aligned_cnt[day] += 1
-            if n >= EMA20_WINDOW:
-                elig_20[day] += 1
-                if close > ema_val:
-                    above_20[day] += 1
-                else:
-                    pass
+            if bool(np.any(m200)):
+                s200, d200 = si[m200], dc[m200]
+                elig_200[d200] += 1
+                ma200 = (cs[s200 + 1] - cs[s200 + 1 - MA200_WINDOW]) / float(MA200_WINDOW)
+                above_200[d200] += (closes[s200] > ma200).astype(np.int64)
             else:
                 pass
-            if n >= MA50_WINDOW:
-                elig_50[day] += 1
-                ma50 = (prefix[n] - prefix[n - MA50_WINDOW]) / MA50_WINDOW
-                if close > ma50:
-                    above_50[day] += 1
-                else:
-                    pass
-            else:
-                pass
-            if n >= MA200_WINDOW:
-                elig_200[day] += 1
-                ma200 = (prefix[n] - prefix[n - MA200_WINDOW]) / MA200_WINDOW
-                if close > ma200:
-                    above_200[day] += 1
-                else:
-                    pass
-            else:
-                pass
-            if n >= HIGH_LOW_WINDOW:
-                elig_52w[day] += 1
-                if bar.high >= max_dq[0][1]:
-                    highs_52w[day] += 1
-                else:
-                    pass
-                if bar.low <= min_dq[0][1]:
-                    lows_52w[day] += 1
-                else:
-                    pass
-            else:
-                pass
+        else:
+            pass
+
+        m52 = si >= (HIGH_LOW_WINDOW - 1)
+        if bool(np.any(m52)):
+            s52, d52 = si[m52], dc[m52]
+            highs = np.fromiter((b.high for b in pts), dtype=np.float64, count=m)
+            lows = np.fromiter((b.low for b in pts), dtype=np.float64, count=m)
+            wmax = maximum_filter1d(highs, size=HIGH_LOW_WINDOW, origin=hl_origin, mode="nearest")
+            wmin = minimum_filter1d(lows, size=HIGH_LOW_WINDOW, origin=hl_origin, mode="nearest")
+            elig_52w[d52] += 1
+            highs_52w[d52] += (highs[s52] >= wmax[s52]).astype(np.int64)
+            lows_52w[d52] += (lows[s52] <= wmin[s52]).astype(np.int64)
+        else:
+            pass
 
     history: list[BreadthHistoryPoint] = []
-    for day in target_days:
-        cov = _coverage(total, aligned_cnt[day])
+    for col, day in enumerate(target_days):
+        cov = _coverage(total, int(aligned_cnt[col]))
         if not cov.gate_passed:
             history.append(
                 BreadthHistoryPoint(day, cov.coverage_pct, False, None, None, None, None)
@@ -383,22 +392,22 @@ def compute_breadth_history(
             continue
         else:
             pass
+        e20_c = int(elig_20[col])
+        e50_c = int(elig_50[col])
+        e200_c = int(elig_200[col])
+        e52_c = int(elig_52w[col])
         p20 = (
-            round(100.0 * above_20[day] / elig_20[day], 2)
-            if _metric_gate_ok(elig_20[day], total)
-            else None
+            round(100.0 * int(above_20[col]) / e20_c, 2) if _metric_gate_ok(e20_c, total) else None
         )
         p50 = (
-            round(100.0 * above_50[day] / elig_50[day], 2)
-            if _metric_gate_ok(elig_50[day], total)
-            else None
+            round(100.0 * int(above_50[col]) / e50_c, 2) if _metric_gate_ok(e50_c, total) else None
         )
         p200 = (
-            round(100.0 * above_200[day] / elig_200[day], 2)
-            if _metric_gate_ok(elig_200[day], total)
+            round(100.0 * int(above_200[col]) / e200_c, 2)
+            if _metric_gate_ok(e200_c, total)
             else None
         )
-        net_hl = highs_52w[day] - lows_52w[day] if _metric_gate_ok(elig_52w[day], total) else None
+        net_hl = int(highs_52w[col]) - int(lows_52w[col]) if _metric_gate_ok(e52_c, total) else None
         history.append(BreadthHistoryPoint(day, cov.coverage_pct, True, p20, p50, p200, net_hl))
     return history
 

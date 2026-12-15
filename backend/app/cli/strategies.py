@@ -113,7 +113,9 @@ def resolve_strategy_spec_arg(
         if row is not None:
             return sp.parse_strategy_spec_json(str(row["definition_json"])), row
         else:
-            trial_row = store.get_latest_strategy_trial_for_hash(conn, digest)
+            trial_row = store.get_latest_strategy_trial_for_hash(
+                conn, digest, fallback_any_protocol=True
+            )
             if trial_row is not None:
                 return sp.parse_strategy_spec_json(str(trial_row["spec_json"])), None
             else:

@@ -779,8 +779,8 @@ def classify_business_model(
         return "new", "上市交易日不足 2 年，采用新股/前瞻成长视角（不强算 PE）"
     else:
         pass
-    profitable = any(val is not None and val > 0.0 for val in (eps_ttm, eps_fy1, eps_fy2))
-    if not profitable:
+    eps_values = [val for val in (eps_ttm, eps_fy1, eps_fy2) if val is not None]
+    if eps_values and not any(val > 0.0 for val in eps_values):
         return "new", "近 4 季与前瞻财年预期均未稳定盈利，采用前瞻期成长视角（不强算 PE）"
     else:
         pass
@@ -801,6 +801,11 @@ def classify_business_model(
         return (
             "saas_capex",
             "高增速软件或高 CapEx 平台特征，采用 EV/Sales、Rule of 40 与 P/OCF 视角",
+        )
+    elif not eps_values:
+        return (
+            "growth",
+            "上市满 2 年但暂缺 EPS 与一致预期数据，默认采用成熟成长视角（缺失项不补零）",
         )
     else:
         return "growth", "成熟盈利成长标的，采用前瞻 PE、5 年分位、反向 DCF 与 FCF/SBC 视角"
@@ -2917,6 +2922,82 @@ def analyze_symbol(
         reverse_dcf_range=reverse_dcf_range,
         limitations=tuple(limitations),
     )
+
+
+def compute_quick_multiples(
+    *,
+    latest_bar: Bar,
+    listed_days: int,
+    fundamentals: Mapping[str, Sequence[Mapping[str, object]]],
+    fx_bars_by_pair: Mapping[str, Sequence[Bar]] = {},
+    share_basis: ShareBasisReport | None = None,
+) -> tuple[float | None, float | None]:
+    """Fast current `(ttm_pe, ev_sales_ttm)` on latest bar only (skips 5Y bands & Reverse DCF)."""
+    if not math.isfinite(latest_bar.close) or latest_bar.close <= 0.0:
+        return None, None
+    else:
+        pass
+    effective_as_of = latest_bar.date
+    profile_list = fundamentals.get("profile") or ()
+    profile = dict(profile_list[0]) if profile_list else {}
+    is_adr = bool(profile.get("isAdr"))
+
+    income = _sorted_rows_as_of(fundamentals.get("income_quarter") or (), effective_as_of)
+    balance = _sorted_rows_as_of(fundamentals.get("balance_quarter") or (), effective_as_of)
+
+    currency: str | None = None
+    if income and isinstance(income[-1].get("reportedCurrency"), str):
+        currency = str(income[-1]["reportedCurrency"]).upper()
+    elif isinstance(profile.get("currency"), str):
+        currency = str(profile["currency"]).upper()
+    else:
+        pass
+
+    foreign_blocked = False
+    if currency is not None and currency != "USD":
+        fx_pair = FX_PAIR_BY_CURRENCY.get(currency)
+        if fx_pair is None or not is_adr:
+            foreign_blocked = True
+        else:
+            fx_bars = _checked_bars(fx_bars_by_pair.get(fx_pair, ()), effective_as_of)
+            stmt_shares = _pos_float(income[-1].get("weightedAverageShsOutDil")) if income else None
+            listed_sh = listed_shares(
+                _pos_float(profile.get("marketCap")), _pos_float(profile.get("price"))
+            )
+            scale = (
+                infer_adr_share_scale(stmt_shares, listed_sh)
+                if stmt_shares is not None and listed_sh is not None
+                else None
+            )
+            if not fx_bars or scale is None:
+                foreign_blocked = True
+            else:
+                converted = _convert_adr_statements(income, [], balance, [], fx_bars, scale)
+                if converted is None:
+                    foreign_blocked = True
+                else:
+                    income, _, balance, _ = converted
+    else:
+        pass
+
+    if foreign_blocked:
+        return None, None
+    else:
+        pass
+
+    basis = (
+        share_basis if share_basis is not None else ShareBasisReport("no_edgar_facts", (), None, ())
+    )
+    series_core = _build_multiple_series_core(
+        [latest_bar],
+        income,
+        balance,
+        share_basis=basis,
+    )
+    eps_ttm = _sum_last_4(income, "epsDiluted")
+    hide_pe = listed_days < 2 * 252 or (eps_ttm is not None and eps_ttm <= 0.0)
+    shown_ttm_pe = None if hide_pe else series_core.pe.stats.current
+    return shown_ttm_pe, series_core.ev_sales.stats.current
 
 
 def build_multiple_history(

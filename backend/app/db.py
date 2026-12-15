@@ -1,10 +1,14 @@
 import os
 import sqlite3
 import threading
+from collections import OrderedDict
 from collections.abc import Iterator
+from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 
 SCHEMA = Path(__file__).with_name("schema.sql")
+SCHEMA_LATEST = Path(__file__).with_name("schema_latest.sql")
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "data" / "tradingboard.sqlite"
 # Applied in order on top of schema.sql; PRAGMA user_version records how many have run.
 MIGRATIONS = [
@@ -1684,17 +1688,93 @@ MIGRATIONS = [
         END;
     END;
     """,
+    # Normalize `financial_facts` concepts into `financial_concepts` lookup table and rebuild
+    # `financial_facts` as `WITHOUT ROWID` clustered on
+    # `(symbol, concept_id, end_date, start_date, unit, accn)` (eliminates duplicate 7-col TEXT
+    # autoindex; preserves exact 1:1 PK & PIT `filed <= as_of` queries).
+    """
+    CREATE TABLE IF NOT EXISTS financial_concepts (
+        concept_id INTEGER PRIMARY KEY,
+        taxonomy TEXT NOT NULL,
+        concept TEXT NOT NULL,
+        UNIQUE (taxonomy, concept)
+    );
+    INSERT OR IGNORE INTO financial_concepts (taxonomy, concept)
+        SELECT DISTINCT taxonomy, concept
+        FROM financial_facts
+        ORDER BY taxonomy, concept;
+    CREATE TABLE financial_facts_new (
+        symbol TEXT NOT NULL,
+        cik TEXT NOT NULL,
+        concept_id INTEGER NOT NULL REFERENCES financial_concepts (concept_id),
+        start_date TEXT NOT NULL DEFAULT '',
+        end_date TEXT NOT NULL,
+        value REAL NOT NULL,
+        unit TEXT NOT NULL,
+        form TEXT NOT NULL,
+        accn TEXT NOT NULL,
+        filed TEXT NOT NULL,
+        PRIMARY KEY (symbol, concept_id, end_date, start_date, unit, accn)
+    ) WITHOUT ROWID;
+    INSERT INTO financial_facts_new (
+        symbol, cik, concept_id, start_date, end_date, value, unit, form, accn, filed
+    )
+    SELECT
+        f.symbol, f.cik, c.concept_id, f.start_date, f.end_date,
+        f.value, f.unit, f.form, f.accn, f.filed
+    FROM financial_facts AS f
+    JOIN financial_concepts AS c
+      ON c.taxonomy = f.taxonomy AND c.concept = f.concept;
+    DROP TABLE financial_facts;
+    ALTER TABLE financial_facts_new RENAME TO financial_facts;
+    CREATE INDEX IF NOT EXISTS idx_financial_facts_symbol_filed
+        ON financial_facts (symbol, filed);
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()
 _INITIALIZED_FILES: set[tuple[str, int, int]] = set()
+_LATEST_SCHEMA_CACHE: str | None = None
+_BASE_SCHEMA_CACHE: str | None = None
+
 READ_CACHE_KIB = -131072  # 128 MiB SQLite page cache
-READ_MMAP_BYTES = 536870912  # 512 MiB memory-mapped I/O
+READ_MMAP_BYTES = 1073741824  # 1 GiB memory-mapped I/O
 BUSY_TIMEOUT_MS = 5000
+MAX_POOLED_READ_PATHS_PER_THREAD = 4
+
+
+@dataclass
+class _PooledReadEntry:
+    ident: tuple[str, int, int]
+    conn: sqlite3.Connection
+    in_use: bool = False
+    closed: bool = False
+
+
+_POOL_LOCK = threading.Lock()
+_READ_POOLS: dict[int, OrderedDict[str, _PooledReadEntry]] = {}
 
 
 def db_path() -> Path:
     return Path(os.environ.get("TRADINGBOARD_DB", DEFAULT_PATH))
+
+
+def _load_base_schema() -> str:
+    global _BASE_SCHEMA_CACHE
+    if _BASE_SCHEMA_CACHE is None:
+        _BASE_SCHEMA_CACHE = SCHEMA.read_text(encoding="utf-8")
+    else:
+        pass
+    return _BASE_SCHEMA_CACHE
+
+
+def _load_latest_schema() -> str | None:
+    global _LATEST_SCHEMA_CACHE
+    if _LATEST_SCHEMA_CACHE is None and SCHEMA_LATEST.is_file():
+        _LATEST_SCHEMA_CACHE = SCHEMA_LATEST.read_text(encoding="utf-8")
+    else:
+        pass
+    return _LATEST_SCHEMA_CACHE
 
 
 def _file_identity(path: Path) -> tuple[str, int, int] | None:
@@ -1716,6 +1796,10 @@ def _apply_pragmas(conn: sqlite3.Connection, *, readonly: bool, memory: bool) ->
     if readonly:
         conn.execute("PRAGMA query_only = ON")
     else:
+        if not memory:
+            conn.execute("PRAGMA synchronous = NORMAL")
+        else:
+            pass
         conn.execute("PRAGMA foreign_keys = ON")
 
 
@@ -1723,15 +1807,106 @@ def _ensure_schema(conn: sqlite3.Connection, *, memory: bool) -> None:
     if not memory:
         # Readers (the page) keep working while the daily refresh writes.
         conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
     else:
         pass
-    conn.executescript(SCHEMA.read_text())
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    # Foreign keys stay off while migrations rebuild referenced tables (SQLite's documented way).
-    for i, script in enumerate(MIGRATIONS[version:], start=version + 1):
-        conn.executescript(f"BEGIN; {script} PRAGMA user_version = {i}; COMMIT;")
+    if version >= len(MIGRATIONS):
+        conn.execute("PRAGMA foreign_keys = ON")
+        return
+    else:
+        pass
+
+    has_tables = (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+        ).fetchone()
+        is not None
+    )
+    latest_sql = _load_latest_schema() if (version == 0 and not has_tables) else None
+    if latest_sql is not None:
+        conn.executescript(latest_sql)
+    else:
+        conn.executescript(_load_base_schema())
+        # Keep foreign keys off while migrations rebuild referenced tables (SQLite guidance).
+        for i, script in enumerate(MIGRATIONS[version:], start=version + 1):
+            conn.executescript(f"BEGIN; {script} PRAGMA user_version = {i}; COMMIT;")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.commit()
+
+
+def _prune_dead_thread_pools_locked() -> list[sqlite3.Connection]:
+    live_tids = {t.ident for t in threading.enumerate() if t.ident is not None}
+    stale_tids = [tid for tid in _READ_POOLS if tid not in live_tids]
+    to_close: list[sqlite3.Connection] = []
+    for tid in stale_tids:
+        bucket = _READ_POOLS.pop(tid, None)
+        if bucket is not None:
+            for entry in bucket.values():
+                entry.closed = True
+                if not entry.in_use:
+                    to_close.append(entry.conn)
+                else:
+                    pass
+        else:
+            pass
+    return to_close
+
+
+def close_read_pool(path: Path | str | None = None) -> None:
+    """Close pooled thread-local read-only SQLite connections (all paths or a single path)."""
+    target_key = str(Path(path).resolve()) if path is not None else None
+    to_close: list[sqlite3.Connection] = []
+    with _POOL_LOCK:
+        for tid in list(_READ_POOLS.keys()):
+            bucket = _READ_POOLS[tid]
+            if target_key is None:
+                for entry in bucket.values():
+                    entry.closed = True
+                    if not entry.in_use:
+                        to_close.append(entry.conn)
+                    else:
+                        pass
+                _READ_POOLS.pop(tid, None)
+            else:
+                entry = bucket.pop(target_key, None)
+                if entry is not None:
+                    entry.closed = True
+                    if not entry.in_use:
+                        to_close.append(entry.conn)
+                    else:
+                        pass
+                else:
+                    pass
+                if not bucket:
+                    _READ_POOLS.pop(tid, None)
+                else:
+                    pass
+    for conn in to_close:
+        with suppress(sqlite3.Error):
+            conn.close()
+
+
+def optimize_db(path: Path | str | None = None) -> None:
+    """Run SQLite `PRAGMA optimize` on shutdown/maintenance (no-op for missing/`:memory:` DBs)."""
+    target = str(path if path is not None else db_path())
+    if target == ":memory:":
+        return
+    else:
+        pass
+    resolved = Path(target).resolve()
+    if not resolved.is_file() or resolved.stat().st_size <= 0:
+        return
+    else:
+        pass
+    with suppress(sqlite3.Error, OSError):
+        conn = sqlite3.connect(str(resolved), check_same_thread=False)
+        try:
+            conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+            conn.execute("PRAGMA optimize")
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def init_db(path: Path | str | None = None) -> Path | None:
@@ -1769,7 +1944,8 @@ def init_db(path: Path | str | None = None) -> Path | None:
 
 
 def reset_init_cache() -> None:
-    """Clear the per-inode initialization cache (primarily for tests)."""
+    """Clear the per-inode initialization cache and close pooled read connections (for tests)."""
+    close_read_pool()
     with _INIT_LOCK:
         _INITIALIZED_FILES.clear()
 
@@ -1806,10 +1982,120 @@ def get_conn() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _borrow_pooled_read_conn(resolved: Path) -> tuple[_PooledReadEntry | None, sqlite3.Connection]:
+    """Borrow (or lazily open) this thread's cached read-only SQLite connection for `resolved`."""
+    ident = _file_identity(resolved)
+    if ident is None or ident not in _INITIALIZED_FILES:
+        init_db(resolved)
+        ident = _file_identity(resolved)
+    else:
+        pass
+    if ident is None:
+        return None, connect(resolved, readonly=True)
+    else:
+        pass
+
+    key = str(resolved)
+    tid = threading.get_ident()
+    stale_conns: list[sqlite3.Connection] = []
+    with _POOL_LOCK:
+        stale_conns.extend(_prune_dead_thread_pools_locked())
+        bucket = _READ_POOLS.get(tid)
+        if bucket is not None:
+            existing = bucket.get(key)
+            if existing is not None:
+                if existing.ident == ident and not existing.closed:
+                    if not existing.in_use:
+                        existing.in_use = True
+                        bucket.move_to_end(key)
+                        chosen: _PooledReadEntry | None = existing
+                    else:
+                        # Re-entrant checkout on same thread -> ephemeral connection.
+                        chosen = None
+                else:
+                    bucket.pop(key, None)
+                    existing.closed = True
+                    if not existing.in_use:
+                        stale_conns.append(existing.conn)
+                    else:
+                        pass
+                    chosen = None
+            else:
+                chosen = None
+        else:
+            chosen = None
+    for sc in stale_conns:
+        with suppress(sqlite3.Error):
+            sc.close()
+
+    if chosen is not None:
+        return chosen, chosen.conn
+    else:
+        pass
+
+    fresh = sqlite3.connect(key, check_same_thread=False)
+    fresh.row_factory = sqlite3.Row
+    _apply_pragmas(fresh, readonly=True, memory=False)
+    entry = _PooledReadEntry(ident=ident, conn=fresh, in_use=True)
+
+    evicted_conns: list[sqlite3.Connection] = []
+    with _POOL_LOCK:
+        bucket = _READ_POOLS.setdefault(tid, OrderedDict())
+        if key in bucket:
+            # Another nested borrow already placed a pooled entry; keep `fresh` ephemeral.
+            return None, fresh
+        else:
+            bucket[key] = entry
+            while len(bucket) > MAX_POOLED_READ_PATHS_PER_THREAD:
+                old_key, old_entry = bucket.popitem(last=False)
+                if old_entry.in_use:
+                    bucket[old_key] = old_entry
+                    break
+                else:
+                    old_entry.closed = True
+                    evicted_conns.append(old_entry.conn)
+    for ec in evicted_conns:
+        with suppress(sqlite3.Error):
+            ec.close()
+    return entry, fresh
+
+
 def get_read_conn() -> Iterator[sqlite3.Connection]:
-    """FastAPI read-only dependency: enforces PRAGMA query_only = ON with fast read pragmas."""
-    conn = connect(readonly=True)
+    """FastAPI read-only dependency: pooled query_only connection keeping SQLite page cache."""
+    target = str(db_path())
+    if target == ":memory:":
+        conn = connect(target, readonly=True)
+        try:
+            yield conn
+        finally:
+            conn.close()
+        return
+    else:
+        pass
+
+    resolved = Path(target).resolve()
+    entry, conn = _borrow_pooled_read_conn(resolved)
     try:
         yield conn
     finally:
-        conn.close()
+        if entry is None:
+            with suppress(sqlite3.Error):
+                conn.close()
+        else:
+            with suppress(sqlite3.Error):
+                if conn.in_transaction:
+                    conn.rollback()
+                else:
+                    pass
+            should_close = False
+            with _POOL_LOCK:
+                entry.in_use = False
+                if entry.closed:
+                    should_close = True
+                else:
+                    pass
+            if should_close:
+                with suppress(sqlite3.Error):
+                    conn.close()
+            else:
+                pass

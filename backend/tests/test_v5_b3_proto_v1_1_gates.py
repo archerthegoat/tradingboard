@@ -311,11 +311,11 @@ def test_migration_22_to_23_preserves_v1_0_rows_byte_identically_and_appends_v1_
         ]
         assert len(pre_rows) == 2
 
-        # Apply Migrations #23 & #24 (and re-run idempotently).
+        # Apply Migrations #23..#25 (and re-run idempotently).
         db._ensure_schema(conn, memory=True)
         db._ensure_schema(conn, memory=True)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
-        assert len(db.MIGRATIONS) == 24
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 25
+        assert len(db.MIGRATIONS) == 25
 
         # 1) Existing v1.0 rows, event_trials SQL, and all 5 strategy_trials indexes preserved!
         post_rows = [
