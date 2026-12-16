@@ -268,22 +268,19 @@ test('the overview page leads with Obsidian pure-fact header, four-pillar radar,
 
   const volCard = within(radar).getByRole('article', { name: '波动 & 尾部雷达卡' })
   expect(volCard).toHaveTextContent('高')
-  expect(within(volCard).getByRole('link')).toHaveAttribute('href', '/market?tab=cross_asset#iv')
+  expect(within(volCard).getByRole('link')).toHaveAttribute('href', '/market?tab=cross_asset&sub=iv')
 
   const creditCard = within(radar).getByRole('article', { name: '信用 & 资金雷达卡' })
   expect(creditCard).toHaveTextContent('高')
-  expect(within(creditCard).getByRole('link')).toHaveAttribute('href', '/market?tab=cross_asset#credit')
+  expect(within(creditCard).getByRole('link')).toHaveAttribute('href', '/market?tab=macro#plumbing')
 
   const ratesCard = within(radar).getByRole('article', { name: '利率 & 套息雷达卡' })
   expect(ratesCard).toHaveTextContent('4.84%')
   expect(within(ratesCard).getByRole('link')).toHaveAttribute('href', '/market?tab=macro')
 
-  const fundingBar = screen.getByRole('region', { name: 'Funding 摘要灯' })
-  expect(fundingBar).toHaveTextContent('充裕')
-  expect(fundingBar).toHaveTextContent('纯描述性管道水位（非择时或交易信号）')
-  expect(fundingBar).toHaveTextContent('-1.5bp')
-  expect(fundingBar).toHaveTextContent('1.62%')
-  expect(within(fundingBar).getByRole('link', { name: '管道详情 →' })).toHaveAttribute('href', '/market?tab=macro#plumbing')
+  // Single RegimeHeadlineStrip absorbs Funding status cleanly (no separate stacked Funding banner above the fold).
+  expect(screen.queryByRole('region', { name: 'Funding 摘要灯' })).toBeNull()
+  expect(within(today).getByRole('link', { name: /Funding.*充裕/ })).toHaveAttribute('href', '/market?tab=macro#plumbing')
   expect(screen.getByRole('main').textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
 
   const nav = screen.getByRole('navigation', { name: '主导航' })
@@ -447,6 +444,7 @@ test('C1/C2: renders explicit four_pillars (incl. rates_carry) + slow_cycle_foot
     ],
   }
 
+  const fetchedCoOcc: string[] = []
   vi.stubGlobal(
     'fetch',
     vi.fn(async (request: Request) => {
@@ -455,7 +453,10 @@ test('C1/C2: renders explicit four_pillars (incl. rates_carry) + slow_cycle_foot
       if (url.pathname === '/api/screens/market') return json(enrichedMarket)
       if (url.pathname === '/api/screens/breadth') return json(breadth)
       if (url.pathname === '/api/status') return json(statusPayload)
-      if (url.pathname === '/api/events/17/co-occurrence') return json(coOccPayload)
+      if (url.pathname === '/api/events/17/co-occurrence') {
+        fetchedCoOcc.push(url.pathname)
+        return json(coOccPayload)
+      }
       return new Response('{}', { status: 404 })
     }),
   )
@@ -481,8 +482,14 @@ test('C1/C2: renders explicit four_pillars (incl. rates_carry) + slow_cycle_foot
   expect(await screen.findByRole('complementary', { name: '标的速览 SPY' })).toBeInTheDocument()
   await userEvent.keyboard('{Escape}')
 
-  // CoOccurrenceMatrixCard displays Today row + historical rows + OOS redaction cleanly
+  // CoOccurrenceMatrixCard is collapsed by default and lazy-fetches only when user expands disclosure!
+  expect(screen.queryByRole('region', { name: '历史四柱共现矩阵' })).toBeNull()
+  expect(fetchedCoOcc).toEqual([])
+  const coOccDisclosure = screen.getByRole('region', { name: '历史四柱共现折叠栏' })
+  await userEvent.click(within(coOccDisclosure).getByRole('button', { name: /历史四柱共现对照矩阵/ }))
+
   const coOcc = await screen.findByRole('region', { name: '历史四柱共现矩阵' })
+  expect(fetchedCoOcc).toEqual(['/api/events/17/co-occurrence'])
   expect(coOcc).toHaveTextContent('#17 · 波动期限压力共振')
   expect(coOcc).toHaveTextContent('OOS 收益已脱敏封存')
   expect(within(coOcc).getByRole('region', { name: '今日四柱对照基准' })).toHaveTextContent('TODAY · 2026-11-05')
@@ -583,8 +590,11 @@ test('legacy /market route lists changes since the previous session', async () =
   expect(changes).toHaveTextContent('VIX：警戒 → 高')
 })
 
-test('grouped core table colors deltas by risk meaning, opens QuickFact badge, and expands row note on click', async () => {
+test('grouped core table expands from disclosure, colors deltas by risk meaning, opens QuickFact badge, and expands row note on click', async () => {
   renderAt('/overview')
+  const disclosure = await screen.findByRole('region', { name: '核心宏观读数明细' })
+  expect(screen.queryByRole('region', { name: '核心风险与利率锚' })).toBeNull()
+  await userEvent.click(within(disclosure).getByRole('button', { name: /核心风险与利率锚明细/ }))
   const tableRegion = await screen.findByRole('region', { name: '核心风险与利率锚' })
   const spxRow = within(tableRegion).getByRole('row', { name: /标普500/ })
   expect(within(spxRow).getByText('-4.36%')).toHaveClass('dark:text-neg')
@@ -647,18 +657,20 @@ test('A9: stale daily anchor renders neutral desaturated cells with zero red/gre
   )
 
   renderAt('/overview')
+  const disclosure = await screen.findByRole('region', { name: '核心宏观读数明细' })
+  await userEvent.click(within(disclosure).getByRole('button', { name: /核心风险与利率锚明细/ }))
   const tableRegion = await screen.findByRole('region', { name: '核心风险与利率锚' })
   const moveRow = within(tableRegion).getByRole('row', { name: /MOVE 债市波动/ })
   expect(moveRow).toHaveTextContent('截至 10-20')
   expect(moveRow).toHaveTextContent('滞后')
   const cells = within(moveRow).getAllByRole('cell')
-  for (const cell of cells.slice(1, 5)) {
-    expect(cell.className).toContain('text-slate-500')
-    expect(cell.className).not.toMatch(/text-(emerald|red|rose|pos|neg)-/)
+  for (const cell of cells.slice(1, 4)) {
+    expect(cell.className).toContain('text-muted')
+    expect(cell.className).not.toMatch(/text-(emerald|red|rose|amber|pos|neg)/)
   }
 })
 
-test('overview links stay strictly on canonical market subtabs and sector inspector', async () => {
+test('overview links stay strictly on canonical market subtabs, radar, and sector inspector', async () => {
   renderAt('/overview')
   const main = await screen.findByRole('main')
   await screen.findByRole('region', { name: '今日' })
@@ -669,18 +681,18 @@ test('overview links stay strictly on canonical market subtabs and sector inspec
   expect(
     hrefs.every(
       (h) =>
+        h === '/radar' ||
         h === '/market?tab=macro' ||
         h === '/market?tab=macro#plumbing' ||
         h === '/market?tab=cross_asset' ||
-        h === '/market?tab=cross_asset#iv' ||
-        h === '/market?tab=cross_asset#credit' ||
+        h === '/market?tab=cross_asset&sub=iv' ||
         h === '/market?tab=breadth_sectors' ||
         h === '/market?tab=sectors&group=xl' ||
         h?.startsWith('/market?tab=sectors&group=xl&symbol='),
     ),
   ).toBe(true)
   expect(hrefs).toContain('/market?tab=breadth_sectors')
-  expect(hrefs).toContain('/market?tab=cross_asset')
+  expect(hrefs).toContain('/market?tab=cross_asset&sub=iv')
   expect(hrefs).toContain('/market?tab=macro')
 })
 
@@ -755,15 +767,17 @@ test('renders published macro event prompts for triggered, not_triggered, and da
     }),
   )
   renderAt('/overview')
-  const alertBanner = await screen.findByRole('region', { name: '已触发事件告警' })
-  expect(alertBanner).toHaveTextContent('事件触发 1')
-  expect(within(alertBanner).getByRole('link', { name: /流动性收紧/ })).toHaveAttribute('href', '/quant?tab=events&key=liq_tight')
+  // Trigger count lives cleanly inside the single RegimeHeadlineStrip (zero duplicate stacked alert banner).
+  const today = await screen.findByRole('region', { name: '今日' })
+  expect(today).toHaveTextContent('宏观事件：1/3 已触发')
+  expect(screen.queryByRole('region', { name: '已触发事件告警' })).toBeNull()
   const section = await screen.findByRole('region', { name: '宏观事件提示' })
+  expect(within(section).getByRole('link', { name: /流动性收紧/ })).toHaveAttribute('href', '/quant?tab=events&key=liq_tight')
   expect(within(section).getByText('已触发')).toBeInTheDocument()
   expect(within(section).getByText('未触发')).toBeInTheDocument()
   expect(within(section).getByText('数据未齐')).toBeInTheDocument()
   expect(within(section).getByText(/美元与实际利率同步收紧/)).toBeInTheDocument()
-  expect(within(section).getByText(/63日回测：样本 145/)).toBeInTheDocument()
+  expect(within(section).getByText(/63日：样本 145/)).toBeInTheDocument()
   expect(within(section).getByText(/失效条件：美元指数回落至 105 以下/)).toBeInTheDocument()
   expect(within(section).getByText(/HY_OAS\(2026-11-03\)/)).toBeInTheDocument()
 })
@@ -857,12 +871,18 @@ test('Market workbench switches between 4 sub-tabs with persistent Hero and swit
     '/market?tab=sectors&group=themes&symbol=SMH',
   )
 
-  // Switch Market sub-tab to 广度 & 板块轮动 -> compact Hero stays visible above embedded Breadth & Sectors!
+  // Switch Market sub-tab to 广度 & 板块轮动 -> clean internal switcher defaults to 板块轮动 (never vertically duct-taping both full pages!).
   const tablist = screen.getByRole('tablist', { name: '市场工作台视角' })
   await userEvent.click(within(tablist).getByRole('tab', { name: /广度 & 板块轮动/ }))
-  expect(await screen.findByRole('region', { name: '广度顶部' })).toBeInTheDocument()
   expect(await screen.findByRole('region', { name: '强弱排名' })).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: '广度顶部' })).toBeNull()
   expect(screen.getByRole('region', { name: '今日' })).toHaveTextContent('信用压力')
+
+  // Switch internal pill to 市场广度 -> mounts BreadthPage cleanly without stacking SectorsPage.
+  const subSwitch = screen.getByRole('group', { name: '广度与板块子视图' })
+  await userEvent.click(within(subSwitch).getByRole('button', { name: '市场广度' }))
+  expect(await screen.findByRole('region', { name: '广度顶部' })).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: '强弱排名' })).toBeNull()
 })
 
 test('B4 + B7 + B8: MarketPage gates unrelated sub-tab queries on /market?tab=macro, aligns XL SectorStrip to relative strength vs SPY, and shows Chinese telemetry label', async () => {

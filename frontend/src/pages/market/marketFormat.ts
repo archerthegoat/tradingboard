@@ -1,0 +1,50 @@
+import type { PillarState, PlumbingPanel as PlumbingPanelData } from '@/api/queries'
+import type { ChartPoint } from '@/components/charts/LightweightChartWrapper'
+import type { StatusBadgeTone } from '@/components/Primitives'
+
+export const STATE_TONE: Record<PillarState, StatusBadgeTone> = {
+  normal: 'pos',
+  alert: 'warn',
+  high: 'neg',
+  unknown: 'neutral',
+}
+
+export const FUNDING_STATE_STYLE: Record<
+  PlumbingPanelData['summary']['funding_state'],
+  { label: string; shortLabel: string; tone: StatusBadgeTone; dot: string }
+> = {
+  ample: { label: '充裕（ample）', shortLabel: '充裕', tone: 'pos', dot: 'bg-emerald-400' },
+  tightening: { label: '边际收紧（tightening）', shortLabel: '边际收紧', tone: 'warn', dot: 'bg-amber-400' },
+  stressed: { label: '承压（stressed）', shortLabel: '承压', tone: 'neg', dot: 'bg-rose-400' },
+  unknown: { label: '数据不足（unknown）', shortLabel: '数据不足', tone: 'neutral', dot: 'bg-slate-500' },
+}
+
+export function isNum(v: number | null | undefined): v is number {
+  return typeof v === 'number' && Number.isFinite(v)
+}
+
+export function fmtFixed(v: number | null | undefined, digits = 2, signed = false): string {
+  return isNum(v) ? `${signed && v > 0 ? '+' : ''}${v.toFixed(digits)}` : '—'
+}
+
+export function fmtSignedPct(v: number | null | undefined, digits = 1): string {
+  return isNum(v) ? `${v > 0 ? '+' : ''}${v.toFixed(digits)}%` : '—'
+}
+
+export function fmtSignedPp(v: number | null | undefined, digits = 1): string {
+  return isNum(v) ? `${v > 0 ? '+' : ''}${v.toFixed(digits)}pp` : '—'
+}
+
+export function fmtPct(v: number | null | undefined, digits = 1): string {
+  return isNum(v) ? `${v.toFixed(digits)}%` : '—'
+}
+
+export function zipPoints(dates: readonly string[], values: readonly (number | null | undefined)[]): ChartPoint[] {
+  const out: ChartPoint[] = []
+  for (let i = 0; i < Math.min(dates.length, values.length); i += 1) {
+    const t = dates[i]
+    const v = values[i]
+    if (t && isNum(v)) out.push({ time: t, value: v })
+  }
+  return out
+}

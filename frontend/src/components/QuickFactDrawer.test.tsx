@@ -252,12 +252,14 @@ test('QuickFactDrawer renders clean ETF non-SEC notice and handles 404 gracefull
   expect(within(missDrawer).queryByRole('alert')).toBeNull()
 })
 
-test('RadarPage renders 60s Obsidian Dark cockpit with 4-pillar strip, attention alerts, momentum spotlight, and clickable QuickFact triggers', async () => {
+test('RadarPage renders lean 60s Obsidian Dark cockpit without 550KB momentum fetch, shows 4-pillar verdict strip, and opens QuickFactDrawer from active event target', async () => {
+  const fetchedPaths: string[] = []
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const req = input instanceof Request ? input : new Request(input, init)
       const url = new URL(req.url)
+      fetchedPaths.push(url.pathname)
       if (url.pathname === '/api/screens/quick-fact/NVDA') return json(NVDA_QUICK_FACT)
       if (url.pathname === '/api/screens/market') {
         return json({
@@ -342,8 +344,46 @@ test('RadarPage renders 60s Obsidian Dark cockpit with 4-pillar strip, attention
           as_of: '2026-12-10',
           oos_start: '2022-12-01',
           recent_window_days: 30,
-          published_active: [],
-          published_all: [],
+          published_active: [
+            {
+              event_id: 91,
+              key: 'ai_capex_breakout',
+              version: 1,
+              name: 'AI 算力景气扩散',
+              target_symbol: 'NVDA',
+              direction: 'better',
+              status: 'triggered',
+              triggered_today: true,
+              recently_active: true,
+              current_episode_start: '2026-12-08',
+              active_trading_days: 3,
+              historical_impact: [
+                { horizon_days: 21, n_episodes: 14, median_return_pct: 6.2, excess_median_return_pp: 4.1, win_rate_pct: 71 },
+                { horizon_days: 63, n_episodes: 12, median_return_pct: 14.8, excess_median_return_pp: 9.5, win_rate_pct: 75 },
+              ],
+              recent_analogs: [],
+            },
+          ],
+          published_all: [
+            {
+              event_id: 91,
+              key: 'ai_capex_breakout',
+              version: 1,
+              name: 'AI 算力景气扩散',
+              target_symbol: 'NVDA',
+              direction: 'better',
+              status: 'triggered',
+              triggered_today: true,
+              recently_active: true,
+              current_episode_start: '2026-12-08',
+              active_trading_days: 3,
+              historical_impact: [
+                { horizon_days: 21, n_episodes: 14, median_return_pct: 6.2, excess_median_return_pp: 4.1, win_rate_pct: 71 },
+                { horizon_days: 63, n_episodes: 12, median_return_pct: 14.8, excess_median_return_pp: 9.5, win_rate_pct: 75 },
+              ],
+              recent_analogs: [],
+            },
+          ],
           waiting_oos_pool: [],
           watch_pool: [],
           confluence: null,
@@ -457,19 +497,23 @@ test('RadarPage renders 60s Obsidian Dark cockpit with 4-pillar strip, attention
   )
 
   const pillarsStrip = await screen.findByRole('region', { name: '四支柱宏观状态条' })
-  expect(pillarsStrip).toHaveTextContent('常态扩张')
-  expect(pillarsStrip).toHaveTextContent('资金充裕')
+  const overview = screen.getByRole('region', { name: '实战雷达概览' })
+  expect(overview).toHaveTextContent('常态扩张')
+  expect(overview).toHaveTextContent('资金充裕')
   expect(pillarsStrip).toHaveTextContent('趋势与广度')
   expect(pillarsStrip).toHaveTextContent('波动与尾部')
   expect(pillarsStrip).toHaveTextContent('信用与资金')
   expect(pillarsStrip).toHaveTextContent('利率与套息')
 
-  const spotlight = await screen.findByRole('region', { name: '动量回踩精选' })
-  expect(spotlight).toHaveTextContent('NVDA')
-  expect(spotlight).toHaveTextContent('回踩就绪')
+  // RadarPage MUST NOT drag the 550 KB /api/screens/momentum payload on morning checks.
+  expect(fetchedPaths).not.toContain('/api/screens/momentum')
 
-  // Click NVDA inside Momentum Spotlight -> opens global QuickFactDrawer in-place!
-  await user.click(within(spotlight).getByRole('button', { name: 'NVDA' }))
+  const eventsPanel = await screen.findByRole('region', { name: '生效事件雷达' })
+  expect(eventsPanel).toHaveTextContent('AI 算力景气扩散')
+  expect(eventsPanel).toHaveTextContent('NVDA')
+
+  // Click NVDA target badge inside active event card -> opens global QuickFactDrawer in-place!
+  await user.click(within(eventsPanel).getByRole('button', { name: 'NVDA' }))
   const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
   await waitFor(() => expect(drawer).toHaveTextContent('NVIDIA Corp.'))
   expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
