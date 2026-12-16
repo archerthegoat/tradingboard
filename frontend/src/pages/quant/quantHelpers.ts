@@ -36,15 +36,15 @@ export type StrategyStatus = StrategyRecordModel['status']
 export type StrategyDataTier = StrategyRecordModel['data_tier']
 export type StrategyReturnBasis = StrategyRecordModel['return_basis']
 
-export const TRIAL_VERDICT_META: Record<TrialVerdict, { label: string; tone: StatusBadgeTone; chip: string }> = {
-  promotable: { label: 'PROMOTABLE · 可晋升挂出', tone: 'pos', chip: 'border border-emerald-500/30 bg-emerald-500/12 text-pos' },
-  pass_dev: { label: 'PASS_DEV · Dev 达标', tone: 'info', chip: 'border border-sky-500/30 bg-sky-500/12 text-info' },
-  insufficient_oos: { label: 'INSUFFICIENT_OOS · OOS 样本不足', tone: 'warn', chip: 'border border-amber-500/30 bg-amber-500/12 text-warn' },
-  fail_dev: { label: 'FAIL_DEV · Dev 未通过', tone: 'neg', chip: 'border border-rose-500/30 bg-rose-500/12 text-neg' },
-  fail_fdr: { label: 'FAIL_FDR · FDR 未通过', tone: 'neg', chip: 'border border-rose-500/30 bg-rose-500/12 text-neg' },
-  fail_oos: { label: 'FAIL_OOS · OOS 未通过', tone: 'neg', chip: 'border border-rose-500/30 bg-rose-500/12 text-neg' },
-  descriptive: { label: 'DESCRIPTIVE · 描述性视图', tone: 'neutral', chip: 'border border-border-strong bg-elevated text-secondary' },
-  error: { label: 'ERROR · 执行异常', tone: 'neg', chip: 'border border-rose-500/30 bg-rose-500/12 text-neg' },
+export const TRIAL_VERDICT_META: Record<TrialVerdict, { label: string; shortLabel: string; tone: StatusBadgeTone; chip: string }> = {
+  promotable: { label: '可上线', shortLabel: '可上线', tone: 'pos', chip: 'border border-emerald-500/30 bg-emerald-500/12 text-pos' },
+  pass_dev: { label: '探索通过', shortLabel: '探索通过', tone: 'info', chip: 'border border-sky-500/30 bg-sky-500/12 text-info' },
+  insufficient_oos: { label: '待样本外积累', shortLabel: '待样本外', tone: 'warn', chip: 'border border-amber-500/30 bg-amber-500/12 text-warn' },
+  fail_dev: { label: '未达标', shortLabel: '未达标', tone: 'neg', chip: 'border border-rose-500/30 bg-rose-500/12 text-neg' },
+  fail_fdr: { label: '多重检验未过', shortLabel: '多重检验未过', tone: 'neg', chip: 'border border-rose-500/30 bg-rose-500/12 text-neg' },
+  fail_oos: { label: '样本外未过', shortLabel: '样本外未过', tone: 'neg', chip: 'border border-rose-500/30 bg-rose-500/12 text-neg' },
+  descriptive: { label: '描述性试算', shortLabel: '描述性', tone: 'neutral', chip: 'border border-border-strong bg-elevated text-secondary' },
+  error: { label: '执行异常', shortLabel: '异常', tone: 'neg', chip: 'border border-rose-500/30 bg-rose-500/12 text-neg' },
 }
 
 export const EVENT_STATUS_META: Record<EventRecordModel['status'], { label: string; dot: string; tone: StatusBadgeTone }> = {
@@ -80,22 +80,22 @@ export const STRATEGY_OBJECTIVE_META: Record<StrategyObjective, { label: string;
 
 export const STRATEGY_DATA_TIER_META: Record<StrategyDataTier, { label: string; tone: StatusBadgeTone; note: string }> = {
   tradeable_etf: { label: '可交易 ETF', tone: 'pos', note: '公开可交易 ETF 宇宙，满足晋升资质' },
-  untradeable_index: { label: '现金指数 (不可晋升)', tone: 'warn', note: '现金指数不可直接交易，禁止晋升' },
-  synthetic_tr: { label: '合成全收益 (不可晋升)', tone: 'warn', note: '含 1993 年前 Shiller 摊销全收益背景，严禁计入晋升' },
+  untradeable_index: { label: '非可交易指数', tone: 'warn', note: '现金指数不可直接交易，禁止晋升' },
+  synthetic_tr: { label: '历史合成收益(仅参考)', tone: 'warn', note: '含 1993 年前历史合成全收益背景，严禁计入晋升' },
 }
 
 export const STRATEGY_RETURN_BASIS_META: Record<StrategyReturnBasis, { label: string; shortLabel: string; tone: StatusBadgeTone }> = {
   total_return: { label: '全收益 (含现金分红)', shortLabel: '全收益 TR', tone: 'pos' },
-  price_return_only: { label: '仅价格收益 (禁 US3M)', shortLabel: '仅价格收益', tone: 'neutral' },
+  price_return_only: { label: '仅价格收益 (无现金息)', shortLabel: '仅价格收益', tone: 'neutral' },
 }
 
 export const STRATEGY_VERDICT_META: Record<string, { label: string; tone: StatusBadgeTone }> = {
-  promotable: { label: '可晋升 (OOS 非矛盾)', tone: 'pos' },
-  pass_dev: { label: 'Dev 通过', tone: 'info' },
-  insufficient_oos: { label: 'OOS 样本不足', tone: 'warn' },
-  fail_dev: { label: 'Dev 未通过', tone: 'neg' },
-  fail_fdr: { label: 'FDR 未通过', tone: 'neg' },
-  fail_oos: { label: 'OOS 未通过', tone: 'neg' },
+  promotable: { label: '可上线', tone: 'pos' },
+  pass_dev: { label: '探索通过', tone: 'info' },
+  insufficient_oos: { label: '待样本外', tone: 'warn' },
+  fail_dev: { label: '未达标', tone: 'neg' },
+  fail_fdr: { label: '多重检验未过', tone: 'neg' },
+  fail_oos: { label: '样本外未过', tone: 'neg' },
   descriptive: { label: '描述性试算', tone: 'neutral' },
   error: { label: '执行异常', tone: 'neg' },
 }
@@ -116,23 +116,37 @@ export const NULL_TEST_LABELS: Record<string, { label: string; desc: string }> =
 }
 
 const FAIL_REASON_LABELS: Record<string, string> = {
-  exposure_out_of_band: 'Dev 平均暴露越界（要求 ∈ [10%, 95%]）',
-  insufficient_dev: 'Dev 有效切换或抄底投放段数不足（round_trips ≥ 10）',
-  p_family_above_threshold: '匹配零假设保守家族 p_family > 0.10',
-  walk_forward_failed: '3 折 Purged Walk-Forward 未达 ≥ 2/3 通过',
-  loco_failed: '4 窗单危机剔除（LOCO）存在未通过窗口',
-  plateau_failed: '±20% 参数高原存在变体 <= 0 或留存率 < 50%',
-  stage_b_net_active_non_positive: 'Stage B 含摩擦净主动指标 <= 0',
-  breakeven_below_2x: '保本摩擦倍数低于 2.0× 硬闸门',
-  drawdown_constraints_failed: '控回撤约束未满足（ΔUlcer ≤ 0 或 CAGR 放弃 > 1.0 pp/yr）',
-  fdr_failed: '两级 Simes + BH + BB FDR（q ≤ 0.10）未通过',
-  dev_min_trl_failed: 'Dev 样本长度短于 95% 置信度最小记录长度 MinTRL',
-  dev_regime_collapse: '因果 4 态波动分期出现显著崩塌（Regime Collapse）',
-  dev_mc_missing: '缺少必需的 3 组 Dev 蒙特卡洛压力测试快照',
-  dev_mc_worst_dd_exceeded: '蒙特卡洛最坏情形 P95 MaxDD 超过最大容忍回撤红线',
+  exposure_out_of_band: '样本内平均暴露越界（要求 ∈ [10%, 95%]）',
+  insufficient_dev: '样本内有效切换或投放段数不足（要求 ≥ 10 轮）',
+  p_family_above_threshold: '匹配零假设保守显著性检验未过（p > 0.10）',
+  walk_forward_failed: '3 折滚动外推未达 ≥ 2/3 通过',
+  loco_failed: '4 窗单危机剔除检验存在失效窗口',
+  plateau_failed: '±20% 参数高原存在变体收益 ≤ 0 或留存率 < 50%',
+  stage_b_net_active_non_positive: '含摩擦净主动收益 ≤ 0',
+  breakeven_below_2x: '保本摩擦倍数低于 2.0× 硬门槛',
+  drawdown_constraints_failed: '控回撤约束未满足（溃疡指数未改善或年化放弃 > 1.0 pp）',
+  fdr_failed: '两级多重检验校正未通过（q > 0.10）',
+  dev_min_trl_failed: '样本内长度短于 95% 置信度最小记录长度',
+  dev_regime_collapse: '因果 4 态波动分期出现显著失稳',
+  dev_mc_missing: '缺少必需的 3 组蒙特卡洛压力测试快照',
+  dev_mc_worst_dd_exceeded: '蒙特卡洛最坏情形 P95 回撤突破最大容忍红线',
+  missing_matching_pass_dev: '需先通过当前规格的样本内探索检验',
+  survivorship_unverified_cannot_promote: '成分未校验幸存者偏差，暂不允许晋升',
+  already_terminal_verdict: '当前规格已有终局检验裁决',
+  oos_recheck_locked: '处于 182 日样本外复检锁定期内',
+  untradeable_data_tier: '非可交易 ETF 标的宇宙，仅限研究对照',
 }
 
 export const formatFailReason = (code: string): string => FAIL_REASON_LABELS[code] ?? code
+
+const EVIDENCE_GRADE_LABELS: Record<string, string> = {
+  dev_significant_oos_consistent: '样本内显著 · 样本外一致',
+  dev_significant_oos_strong: '样本内显著 · 样本外强化',
+  dev_only_exploratory: '仅样本内探索',
+}
+
+export const formatEvidenceGrade = (grade: string | null | undefined): string | null =>
+  grade ? (EVIDENCE_GRADE_LABELS[grade] ?? grade) : null
 
 // ---------------------------------------------------------------------------
 // Primitive Helpers & Formatters
@@ -1103,7 +1117,7 @@ export function computeStrategyGateProgress(
       id: 'fdr',
       label: '8. 两级 FDR 家族校正',
       thresholdLabel: 'q ≤ 0.10',
-      observedLabel: fdrQ != null ? `q = ${fdrQ.toFixed(4)}` : ok ? 'PASS' : 'FAIL',
+      observedLabel: fdrQ != null ? `q = ${fdrQ.toFixed(4)}` : ok ? '通过' : '未通过',
       deltaLabel: fdrQ != null ? (ok ? `余量 ${(0.1 - fdrQ).toFixed(3)}` : `超出 +${(fdrQ - 0.1).toFixed(3)}`) : ok ? '通过' : '未通过',
       status: ok ? 'pass' : 'fail',
       progressRatio: clamp01(fdrQ != null ? (ok ? 0.7 + 0.3 * clamp01((0.1 - fdrQ) / 0.1) : 0.7 * clamp01(1 - (fdrQ - 0.1) / 0.9)) : ok ? 0.85 : 0.25),
@@ -1117,9 +1131,9 @@ export function computeStrategyGateProgress(
     const req = report.min_trl_sessions
     gates.push({
       id: 'min_trl',
-      label: '9. MinTRL 样本置信长度 (v1.2)',
-      thresholdLabel: req != null ? `Dev ≥ ${Math.ceil(req)} 日` : '95% 置信度',
-      observedLabel: req != null ? `${report.n_sessions_dev}/${Math.ceil(req)} 日` : ok ? 'PASS' : '样本不足',
+      label: '9. MinTRL 样本置信长度',
+      thresholdLabel: req != null ? `样本内 ≥ ${Math.ceil(req)} 日` : '95% 置信度',
+      observedLabel: req != null ? `${report.n_sessions_dev}/${Math.ceil(req)} 日` : ok ? '达标' : '样本不足',
       deltaLabel: ok ? '置信达标' : report.min_trl_reason ?? '记录过短',
       status: ok ? 'pass' : 'fail',
       progressRatio: req != null && req > 0 ? clamp01(report.n_sessions_dev / (req * 1.3)) : ok ? 0.9 : 0.25,
@@ -1133,10 +1147,10 @@ export function computeStrategyGateProgress(
     const worstLabel = worstKey && worstKey in VOL_REGIME_META ? VOL_REGIME_META[worstKey as keyof typeof VOL_REGIME_META].shortLabel : worstKey
     gates.push({
       id: 'regime_stability',
-      label: '10. 波动分期稳定性 (v1.2)',
-      thresholdLabel: '无分期崩塌',
-      observedLabel: worstLabel ? `最弱 ${worstLabel} ${fmtPpVal(report.worst_vol_regime_active_cagr_pp, 1, true)}` : ok ? '全分期稳健' : '分期崩塌',
-      deltaLabel: ok ? '无崩塌' : '触发 Regime Collapse',
+      label: '10. 波动分期稳定性',
+      thresholdLabel: '无分期失稳',
+      observedLabel: worstLabel ? `最弱 ${worstLabel} ${fmtPpVal(report.worst_vol_regime_active_cagr_pp, 1, true)}` : ok ? '全分期稳健' : '分期失稳',
+      deltaLabel: ok ? '稳健' : '分期失稳',
       status: ok ? 'pass' : 'fail',
       progressRatio: ok ? 0.88 : 0.2,
       thresholdTick: 0.6,
@@ -1149,9 +1163,9 @@ export function computeStrategyGateProgress(
     const ok = obsDdPct != null ? obsDdPct <= limit : !report.fail_reasons.includes('dev_mc_worst_dd_exceeded')
     gates.push({
       id: 'max_dd_limit',
-      label: '11. 个人回撤红线 (v1.2)',
+      label: '11. 个人回撤红线',
       thresholdLabel: `≤ -${limit.toFixed(0)}%`,
-      observedLabel: obsDdPct != null ? `Dev -${obsDdPct.toFixed(1)}%` : `红线 -${limit.toFixed(0)}%`,
+      observedLabel: obsDdPct != null ? `实测 -${obsDdPct.toFixed(1)}%` : `红线 -${limit.toFixed(0)}%`,
       deltaLabel: ok ? '红线内' : '超容忍回撤',
       status: ok ? 'pass' : 'fail',
       progressRatio: obsDdPct != null ? clamp01(1 - obsDdPct / (limit * 1.5)) : ok ? 0.8 : 0.2,
@@ -1165,4 +1179,62 @@ export function computeStrategyGateProgress(
     totalCount: gates.length,
     gates,
   }
+}
+
+export const MAX_STRATEGY_OVERLAY = 4
+
+export type EnrichedStrategyRow = {
+  group: StrategyGroup
+  rec: StrategyRecordModel
+  report: ParsedStrategyReport | null
+  symbols: string[]
+  cagrBPct: number | null
+  activeCagrPp: number | null
+  sharpeB: number | null
+  mddBPct: number | null
+  latestVerdict: string | null
+  reportProtocol: string | null
+  isLegacyProtocol: boolean
+  legacyVersionTag: string | null
+  gateProgress: ReturnType<typeof computeStrategyGateProgress>
+}
+
+export function buildEnrichedStrategyRows(
+  groups: StrategyGroup[],
+  families: StrategyFamilyFdrSummaryModel[],
+  protocolVersion?: string,
+): EnrichedStrategyRow[] {
+  const familyMap = new Map(families.map((f) => [f.hypothesis_family, f]))
+  return groups.map((group) => {
+    const rec = group.promotedVersion ?? group.latest
+    const trialReport = parseStrategyReport(rec.latest_trial?.report)
+    const fallbackReport = parseStrategyReport(rec.latest_report)
+    const report = trialReport ?? fallbackReport
+    const fdr = rec.hypothesis_family ? (familyMap.get(rec.hypothesis_family) ?? null) : null
+    const cagrBPct = report?.reality_gap_dev?.compounded.cagr_b != null ? report.reality_gap_dev.compounded.cagr_b * 100 : null
+    const benchB = report?.dev_benchmark?.cagr_b_stage_b_pct ?? null
+    const rawMdd = report?.mdd_strat_dev_stage_b_frac ?? fallbackReport?.mdd_strat_dev_stage_b_frac ?? null
+    const latestVerdict = rec.latest_trial?.verdict ?? report?.verdict ?? null
+    const reportProtocol = rec.latest_trial?.protocol_version ?? report?.protocol_version ?? null
+    const isLegacyProtocol = Boolean(
+      (report && rec.latest_trial == null && rec.status !== 'draft') ||
+        (protocolVersion != null && reportProtocol != null && reportProtocol !== protocolVersion),
+    )
+
+    return {
+      group,
+      rec,
+      report,
+      symbols: readStrategySymbols(rec),
+      cagrBPct,
+      activeCagrPp: cagrBPct != null && benchB != null ? cagrBPct - benchB : null,
+      sharpeB: report?.dev_hac_stage_b?.sr_ann ?? null,
+      mddBPct: rawMdd != null ? rawMdd * 100 : null,
+      latestVerdict,
+      reportProtocol,
+      isLegacyProtocol,
+      legacyVersionTag: shortProtocolVersion(reportProtocol),
+      gateProgress: computeStrategyGateProgress(rec, report, fdr),
+    }
+  })
 }

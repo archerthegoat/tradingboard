@@ -12,6 +12,7 @@ import {
   fmtPctVal,
   fmtPpVal,
   fmtPrimaryStat,
+  formatEvidenceGrade,
   formatFailReason,
   NULL_TEST_LABELS,
   type ParsedStrategyReport,
@@ -35,21 +36,23 @@ export function StrategyGateFunnel({
   const bench = report?.dev_benchmark
   const oos = report?.oos
 
+  const evidenceLabel = formatEvidenceGrade(report?.evidence_grade)
+
   return (
-    <section aria-label="策略门控漏斗与双基准审计" className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+    <section aria-label="策略门控漏斗与双基准审计" className="tb-glass flex flex-col gap-3 rounded-xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <ShieldCheck className="h-4 w-4 text-info" aria-hidden="true" />
           <h3 className="text-body font-semibold text-primary">
-            晋升门控漏斗（点击任意项展开原始审计表）
+            晋升门控漏斗
           </h3>
           {verdictMeta && <StatusBadge tone={verdictMeta.tone}>{verdictMeta.label}</StatusBadge>}
-          {report?.evidence_grade && <StatusBadge tone="pos">{report.evidence_grade}</StatusBadge>}
+          {evidenceLabel && <StatusBadge tone="pos">{evidenceLabel}</StatusBadge>}
         </div>
         <div className="flex flex-wrap items-center gap-2 tabular-nums">
           {report && (
             <span className="font-mono text-xs text-muted">
-              Dev {report.dev_start ?? '—'} ~ {report.dev_end ?? '—'} ({report.n_sessions_dev}日)
+              样本内 {report.dev_start ?? '—'} ~ {report.dev_end ?? '—'} ({report.n_sessions_dev}日)
             </span>
           )}
           <StatusBadge tone={progress.passedCount === progress.totalCount ? 'pos' : progress.passedCount >= 6 ? 'warn' : 'neg'}>
@@ -60,11 +63,11 @@ export function StrategyGateFunnel({
 
       {report && (report.fail_reasons.length > 0 || report.promotion_blocked_reason) && (
         <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-neg">
-          <div className="font-semibold">未通过项 / 阻断明细：</div>
+          <div className="font-semibold">未通过项 / 阻断说明：</div>
           <ul className="mt-1 list-disc space-y-0.5 pl-4">
-            {report.promotion_blocked_reason && <li className="font-mono">{report.promotion_blocked_reason}</li>}
+            {report.promotion_blocked_reason && <li>{formatFailReason(report.promotion_blocked_reason)}</li>}
             {report.fail_reasons.map((code) => (
-              <li key={code}>{formatFailReason(code)} <span className="font-mono text-muted">({code})</span></li>
+              <li key={code}>{formatFailReason(code)}</li>
             ))}
           </ul>
         </div>
@@ -99,7 +102,7 @@ export function StrategyGateFunnel({
                 </div>
                 <div className="flex justify-between font-mono text-xs text-muted">
                   <span>门槛 {g.thresholdLabel}</span>
-                  <span>{g.status === 'pass' ? 'PASS' : g.status === 'fail' ? 'FAIL' : '待运行'}</span>
+                  <span>{g.status === 'pass' ? '通过' : g.status === 'fail' ? '未通过' : '待运行'}</span>
                 </div>
               </button>
 
@@ -169,7 +172,9 @@ export function StrategyGateFunnel({
               </span>
               {oos ? (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <StatusBadge tone={oos.passed ? 'pos' : 'neg'}>{oos.status}</StatusBadge>
+                  <StatusBadge tone={oos.passed ? 'pos' : 'neg'}>
+                    {oos.passed ? '样本外通过' : oos.status === 'insufficient_oos' ? '样本外不足' : '样本外未过'}
+                  </StatusBadge>
                   <StatusBadge tone="neutral">窥探 {oos.oos_peek_count}/{STRATEGY_MAX_OOS_PEEKS}</StatusBadge>
                 </div>
               ) : (
@@ -178,14 +183,14 @@ export function StrategyGateFunnel({
             </div>
             {!oos ? (
               <p className="text-secondary">
-                探索模式物理截断至 <code className="font-mono text-primary">{report.oos_start}</code> 之前；满足全部 Dev 与 FDR 门控后方可消耗 1 次窥探额度揭封。
+                探索模式物理截断至 <code className="font-mono text-primary">{report.oos_start}</code> 之前；满足全部样本内与多重检验门控后方可消耗 1 次窥探额度揭封。
               </p>
             ) : (
               <>
                 {oos.benchb_dev_wbar_sign_flip && (
                   <div className="flex items-center gap-1.5 rounded border border-amber-500/30 bg-amber-500/12 px-2.5 py-1.5 text-warn">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>敏感性告警（benchb_dev_wbar_sign_flip）：Dev 权重下净主动 {fmtFracAsPct(oos.dev_wbar_ann_net_active_b, 2, true)} 变号。</span>
+                    <span>权重敏感性预警：沿用样本内权重下净主动 {fmtFracAsPct(oos.dev_wbar_ann_net_active_b, 2, true)} 出现方向反转。</span>
                   </div>
                 )}
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 font-mono tabular-nums">
@@ -243,7 +248,7 @@ function GateExpandedDetail({
               <td className="py-1 font-mono">F{f.fold_index}</td>
               <td className="py-1 font-mono text-secondary">{f.start_date?.slice(0, 7) ?? '—'}~{f.end_date?.slice(0, 7) ?? '—'}</td>
               <td className="py-1 text-right font-mono">{fmtPrimaryStat(f.stat_stage_a, report.objective_enum)}</td>
-              <td className="py-1 text-right font-mono">{f.status}</td>
+              <td className="py-1 text-right font-mono">{f.status === 'pass' ? '通过' : f.status === 'fail' ? '未过' : '不适用'}</td>
             </tr>
           ))}
         </tbody>
@@ -259,7 +264,7 @@ function GateExpandedDetail({
             <tr key={c.crisis_key} className="border-b border-border/60 last:border-b-0">
               <td className="py-1 text-primary">{CRISIS_WINDOW_LABELS[c.crisis_key] ?? c.crisis_key}</td>
               <td className="py-1 text-right font-mono">{fmtPrimaryStat(c.stat_remaining, report.objective_enum)}</td>
-              <td className="py-1 text-right font-mono">{c.status}</td>
+              <td className="py-1 text-right font-mono">{c.status === 'pass' ? '通过' : c.status === 'fail' ? '未过' : '不适用'}</td>
             </tr>
           ))}
         </tbody>
@@ -275,7 +280,7 @@ function GateExpandedDetail({
             <tr key={`${v.param_path}-${i}`} className="border-b border-border/60 last:border-b-0">
               <td className="py-1 font-mono text-secondary">{v.param_path} ({v.base_value}→{v.perturbed_value})</td>
               <td className="py-1 text-right font-mono">{v.retention_ratio != null ? `${(v.retention_ratio * 100).toFixed(0)}%` : '—'}</td>
-              <td className="py-1 text-right font-mono">{v.passed ? 'PASS' : 'FAIL'}</td>
+              <td className="py-1 text-right font-mono">{v.passed ? '通过' : '未过'}</td>
             </tr>
           ))}
         </tbody>

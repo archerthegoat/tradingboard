@@ -556,7 +556,6 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
   })
 
   test('MonteCarloPanel overlays Realized Historical Path and renders Terminal Distribution Side Histogram when tearsheetSeries is provided', async () => {
-    const user = userEvent.setup()
     const simPayload: SimulationsListResponse = {
       schema_version: 'tb.simulations/1',
       items: [
@@ -619,14 +618,15 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     )
 
     const panel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
-    const eqSvg = within(panel).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
+    const dualFans = within(panel).getByTestId('mc-dual-fans')
+    const eqSvg = within(dualFans).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
     expect(eqSvg.querySelector('[data-line="realized-path"]')).not.toBeNull()
     const eqHist = eqSvg.querySelector('[data-terminal-hist="equity"]')
     expect(eqHist).not.toBeNull()
     expect(eqHist).toHaveAttribute('data-hist-source', 'quantile-fallback')
 
-    await user.click(within(panel).getByRole('button', { name: '回撤分位扇形图' }))
-    const ddSvg = within(panel).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
+    // Dual Side-by-Side Fans: Drawdown fan renders simultaneously alongside Equity fan!
+    const ddSvg = within(dualFans).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
     expect(ddSvg.querySelector('[data-line="dd-realized"]')).not.toBeNull()
     expect(ddSvg.querySelector('[data-line="max-dd-redline"]')).not.toBeNull()
     const ddHist = ddSvg.querySelector('[data-terminal-hist="drawdown"]')
@@ -635,7 +635,6 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
   })
 
   test('MonteCarloPanel prefers backend terminal_cagr_hist & terminal_mdd_hist bins and suppresses realized overlay in weekly mode', async () => {
-    const user = userEvent.setup()
     const cagrHist = {
       bin_edges: [-5, 0, 5, 10, 15, 20],
       counts: [120, 340, 680, 540, 320],
@@ -710,7 +709,8 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     )
 
     const panel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
-    const eqSvg = within(panel).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
+    const dualFans = within(panel).getByTestId('mc-dual-fans')
+    const eqSvg = within(dualFans).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
     // Material #2: weekly tearsheet must NOT overlay daily step_session MC fan
     expect(eqSvg.querySelector('[data-line="realized-path"]')).toBeNull()
     // Material #1: backend terminal_cagr_hist used directly
@@ -718,8 +718,8 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     expect(eqHist).toHaveAttribute('data-hist-source', 'backend')
     expect(eqHist?.querySelectorAll('rect').length).toBe(5)
 
-    await user.click(within(panel).getByRole('button', { name: '回撤分位扇形图' }))
-    const ddSvg = within(panel).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
+    // Drawdown fan renders simultaneously without needing a toggle click
+    const ddSvg = within(dualFans).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
     expect(ddSvg.querySelector('[data-line="dd-realized"]')).toBeNull()
     const ddHist = ddSvg.querySelector('[data-terminal-hist="drawdown"]')
     expect(ddHist).toHaveAttribute('data-hist-source', 'backend')
@@ -834,12 +834,12 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     const panel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
     const engineGroup = within(panel).getByRole('group', { name: '蒙特卡洛引擎切换' })
 
-    // Block Bootstrap stays default & does NOT get hijacked by joint_param
-    expect(within(engineGroup).getByRole('button', { name: /Block Bootstrap/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(within(engineGroup).getByRole('button', { name: /Timing & Param Jitter/ })).toBeEnabled()
+    // 稳态块自助法 stays default & does NOT get hijacked by joint_param
+    expect(within(engineGroup).getByRole('button', { name: /稳态块自助法/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(engineGroup).getByRole('button', { name: /时滞与摩擦扰动/ })).toBeEnabled()
 
-    // Switch to Timing & Param Jitter -> renders dedicated joint_param summary
-    await user.click(within(engineGroup).getByRole('button', { name: /Timing & Param Jitter/ }))
+    // Switch to 时滞与摩擦扰动 -> renders dedicated joint_param summary
+    await user.click(within(engineGroup).getByRole('button', { name: /时滞与摩擦扰动/ }))
     const summary = within(panel).getByRole('region', { name: '联合参数扰动稳健性摘要' })
     expect(summary.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
     expect(summary.textContent ?? '').not.toContain('NaN')
@@ -893,7 +893,7 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
 
     const table = screen.getByRole('table', { name: '策略横向指标排行表' })
     const legacyRow = within(table).getByRole('row', { name: /旧协议策略/ })
-    expect(legacyRow).toHaveTextContent('FAIL_DEV')
+    expect(legacyRow).toHaveTextContent('未达标')
     expect(legacyRow).toHaveTextContent('v1.1 待重验')
     expect(legacyRow).toHaveTextContent('-21.4%')
     expect(legacyRow).not.toHaveTextContent('未试验')

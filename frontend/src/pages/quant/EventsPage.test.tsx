@@ -427,21 +427,21 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   renderEvents('/events?view=lab')
   const overview = await screen.findByRole('region', { name: '量化验证概览' })
   expect(overview).toHaveTextContent('3 序列 / 2 状态')
-  expect(within(overview).getByRole('button', { name: /Protocol v2\.1 事件与 strategy-proto-v1\.2/ })).toBeInTheDocument()
+  expect(within(overview).getByRole('button', { name: '量化验证防过拟合口径与协议边界' })).toBeInTheDocument()
 
-  // Left list shows live Overview status pill and PROMO badge on published event
+  // Left list shows live Overview status pill and 可上线 badge on published event
   const list = screen.getByRole('complementary', { name: '事件列表' })
   expect(list).toHaveTextContent('VIX_HIGH')
-  expect(list).toHaveTextContent('PROMO')
+  expect(list).toHaveTextContent('可上线')
   expect(list).toHaveTextContent('今日已触发')
 
   // Workspace shows Protocol v2 promotable verdict and collapsed Legacy v1.1 disclosure
   const workspace = screen.getByRole('region', { name: '事件工作区' })
-  expect(workspace).toHaveTextContent('可晋升')
+  expect(workspace).toHaveTextContent('可上线')
   const legacyDisc = within(workspace).getByRole('region', { name: '历史 v1.1 重叠日旧口径折叠区' })
   await userEvent.click(within(legacyDisc).getByRole('button'))
   const scorecard = within(workspace).getByRole('region', { name: '历史旧口径记分卡' })
-  expect(scorecard).toHaveTextContent('PASS · 通过旧门控')
+  expect(scorecard).toHaveTextContent('通过旧门控')
   expect(scorecard).toHaveTextContent('独立触发段')
   expect(scorecard).toHaveTextContent('≥5 独立轮次')
   const table = within(scorecard).getByRole('table')
@@ -450,7 +450,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   // Switch to CREDIT_SHOCK (FAIL + <5 independent episodes warning + read-only publish lock explanation)
   await userEvent.click(within(list).getByRole('button', { name: /CREDIT_SHOCK/ }))
   const failCard = await within(workspace).findByRole('region', { name: '历史旧口径记分卡' })
-  expect(failCard).toHaveTextContent('FAIL · 未通过旧门控')
+  expect(failCard).toHaveTextContent('未通过旧门控')
   expect(failCard).toHaveTextContent('<5 聚集风险')
   expect(failCard).toHaveTextContent('仅对应 3 个独立事件轮次')
   expect(screen.getByText(/挂出已锁定：.*缺少匹配的 Protocol v2\.1 晋升通过/)).toBeInTheDocument()
@@ -577,7 +577,7 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
   expect(famTable).toHaveTextContent('vol_mean_reversion')
   await userEvent.click(within(ledgerRoot).getByRole('button', { name: /哈希链流水/ }))
   const stream = within(ledgerRoot).getByRole('region', { name: '哈希链流水' })
-  expect(stream).toHaveTextContent('promotable')
+  expect(stream).toHaveTextContent('可上线')
 })
 
 test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63d episode ledger, and OOS truncation lock on unpromoted drafts', async () => {
@@ -965,7 +965,7 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
 
   // Expanding active family reveals promotable member & read-only jump to Events workspace
   await userEvent.click(within(famSummary).getByText('semi_pe_cycle'))
-  expect(famSummary).toHaveTextContent('promotable')
+  expect(famSummary).toHaveTextContent('可上线')
   await userEvent.click(within(famSummary).getByRole('button', { name: /SMH_DEEP_VALUE/ }))
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=events&key=SMH_DEEP_VALUE&v=1'))
 })

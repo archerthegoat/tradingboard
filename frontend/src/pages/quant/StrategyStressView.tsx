@@ -156,7 +156,7 @@ export function VolRegimeHeatmapCard({
   const breadth = getCrossAssetBreadthCounts(crossAsset)
 
   return (
-    <section aria-label="波动率分期稳定性热力图" className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4 text-xs">
+    <section aria-label="波动率分期稳定性热力图" className="tb-glass flex flex-col gap-3 rounded-xl p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-semibold text-primary">
@@ -164,11 +164,10 @@ export function VolRegimeHeatmapCard({
             <span>因果波动率分期稳定性（4 态 Regime）</span>
           </h3>
           <StatusBadge tone={data.split === 'full_unsealed' ? 'pos' : 'info'}>{splitMeta.label}</StatusBadge>
-          {data.basis && <StatusBadge tone="neutral">口径 {data.basis}</StatusBadge>}
           {stability?.regime_concentration_flag && <StatusBadge tone="warn">单一波动期依赖警示</StatusBadge>}
           {crossAsset?.overfit_to_single_asset_flag && <StatusBadge tone="neg">单品种过拟合警示</StatusBadge>}
           <MethodNote label="口径" title="严格因果波动率分层">
-            <p>交易日 t 的波动率分期严格由 ≤ t-1 历史滚动分位判定（低波/常态/高波/危机），低样本单元（low_sample=true）统一暗纹斜线标注 N/A。</p>
+            <p>交易日 t 的波动率分期严格由 ≤ t-1 历史滚动分位判定（低波/常态/高波/危机），低样本单元统一以暗纹斜线标注 N/A。</p>
           </MethodNote>
         </div>
         <Segmented ariaLabel="热力图指标切换" value={metric} options={METRIC_OPTIONS} onChange={setMetric} size="xs" />
@@ -316,11 +315,11 @@ export function StrategyCrisisTable({ rows }: { rows: ParsedCrisisAnatomyRow[] }
   const covered = rows.filter((r) => r.covered && (r.mdd_a_pct != null || r.mdd_b_pct != null || r.mdd_strat_pct != null))
 
   return (
-    <section aria-label="逐轮危机解剖表" className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4 text-xs">
+    <section aria-label="逐轮危机解剖表" className="tb-glass flex flex-col gap-3 rounded-xl p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex items-center gap-2">
           <ShieldAlert className="h-4 w-4 text-info" aria-hidden="true" />
-          <h3 className="text-sm font-semibold text-primary">6 窗逐轮危机解剖（Stage B 含摩擦）</h3>
+          <h3 className="text-sm font-semibold text-primary">6 窗逐轮危机解剖（含摩擦）</h3>
         </div>
         <button type="button" onClick={() => setShowAllCols((v) => !v)} className="rounded border border-border bg-elevated px-2.5 py-1 text-xs text-secondary hover:text-primary">
           {showAllCols ? '精简 6 列视图' : '展开全部 11 列'}
@@ -330,7 +329,7 @@ export function StrategyCrisisTable({ rows }: { rows: ParsedCrisisAnatomyRow[] }
       {hasSynthetic && (
         <div role="note" className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-warn">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>标记 <code className="font-mono font-semibold">synthetic_tr</code> 的行含 1993 年前 Shiller 摊销全收益背景，<strong>仅作历史解剖展示，严禁计入 Stage B、OOS 或晋升裁决</strong>。</span>
+          <span>标记「历史合成收益(仅参考)」的行含 1993 年前历史合成背景，<strong>仅作历史解剖对照，严禁计入样本外或晋升裁决</strong>。</span>
         </div>
       )}
 
@@ -425,7 +424,7 @@ export function StrategyCrisisTable({ rows }: { rows: ParsedCrisisAnatomyRow[] }
                 <td className="px-3 py-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-medium text-primary">{CRISIS_WINDOW_LABELS[row.crisis_key] ?? row.crisis_key}</span>
-                    {row.synthetic_tr && <StatusBadge tone="warn">synthetic_tr</StatusBadge>}
+                    {row.synthetic_tr && <StatusBadge tone="warn">历史合成收益(仅参考)</StatusBadge>}
                   </div>
                   <div className="font-mono text-xs text-muted">{row.start_date} ~ {row.end_date}</div>
                 </td>
@@ -499,7 +498,7 @@ export function StrategyRealityGapPanel({ report, definition }: { report: Parsed
   const yMax = Math.max(0.5, stageA, stageB) + Math.max(0.8, Math.abs(stageA) * 0.2)
 
   return (
-    <section aria-label="Stage A 与 Stage B 及 Reality Gap" className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4 text-xs">
+    <section aria-label="Stage A 与 Stage B 及 Reality Gap" className="tb-glass flex flex-col gap-3 rounded-xl p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold text-primary">Reality Gap 摩擦磨损瀑布（同权重 w_t）</h3>

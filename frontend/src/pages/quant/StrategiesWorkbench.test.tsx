@@ -666,36 +666,36 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   await user.click(within(viewSwitch).getByRole('button', { name: '策略验证 (2)' }))
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=strategies'))
 
-  // Workbench header keeps compact single header bar with protocol MethodNote (no redundant second engine banner)
+  // Workbench header keeps compact single header bar with MethodologyPopover (no redundant second engine banner)
   const quantHeader = screen.getByRole('region', { name: '量化验证概览' })
-  expect(within(quantHeader).getByRole('button', { name: /Protocol v2\.1 事件与 strategy-proto-v1\.2/ })).toBeInTheDocument()
+  expect(within(quantHeader).getByRole('button', { name: '量化验证防过拟合口径与协议边界' })).toBeInTheDocument()
   expect(screen.queryByRole('region', { name: '策略验证引擎状态' })).toBeNull()
 
-  // Compact Leaderboard Matrix uses clean status dropdown instead of bloated pill strips
-  const leaderboard = await screen.findByRole('region', { name: '策略排行榜矩阵' }, { timeout: 5000 })
-  expect(within(leaderboard).getByRole('combobox', { name: '策略状态筛选' })).toBeInTheDocument()
-  expect(within(leaderboard).getByRole('button', { name: /etf_event_combo/i })).toBeInTheDocument()
+  // Compact Sticky Strategy Directory Rail uses clean status dropdown instead of bloated pill strips
+  const strategyRail = await screen.findByRole('complementary', { name: '策略排行榜矩阵' }, { timeout: 5000 })
+  expect(within(strategyRail).getByRole('combobox', { name: '策略状态筛选' })).toBeInTheDocument()
+  expect(within(strategyRail).getByRole('button', { name: /etf_event_combo/i })).toBeInTheDocument()
 
-  // Strategy Spec Definition Card starts collapsed by default as a 1-line scannable summary bar
+  // Strategy Spec Definition Card starts collapsed by default with jargon-free Chinese summary
   const specCard = await screen.findByRole('region', { name: '策略规格定义卡' })
-  const specToggle = within(specCard).getByRole('button', { name: /不可变规格 \(strategy\/1\)/ })
+  const specToggle = within(specCard).getByRole('button', { name: /策略规则摘要与技术审计/ })
   expect(specToggle).toHaveAttribute('aria-expanded', 'false')
-  expect(specCard).toHaveTextContent('strategy/1')
   expect(specCard).toHaveTextContent('风险调整')
   expect(specCard).toHaveTextContent('全收益 TR')
-  expect(specCard).toHaveTextContent('next_open/US3M')
-  expect(specCard).not.toHaveTextContent('atr_trail (3×ATR(14))')
+  expect(specCard).toHaveTextContent('次日开盘 · 美债短息')
+  expect(specCard).not.toHaveTextContent('next_open/US3M')
+  expect(specCard).not.toHaveTextContent('ATR 跟踪止损')
 
   // 1-click expand reveals full 4-card spec breakdown, Merkle-locked upstream event_ref & raw JSON
   await user.click(specToggle)
   expect(specToggle).toHaveAttribute('aria-expanded', 'true')
   expect(specCard).toHaveTextContent('SYNTH_VOL_INVERSION v1')
   expect(specCard).toHaveTextContent('#eeee111122')
-  expect(specCard).toHaveTextContent('hold=21d')
-  expect(specCard).toHaveTextContent('atr_trail (3×ATR(14))')
+  expect(specCard).toHaveTextContent('持有 21日')
+  expect(specCard).toHaveTextContent('ATR 跟踪止损 (3×ATR(14))')
   expect(specCard).toHaveTextContent('"schema_version": "strategy/1"')
 
-  // Unified Gate Funnel + Dual Benchmark Audit on Tab 1 (收益曲线与门控)
+  // Unified Gate Funnel + Dual Benchmark Audit on Tab 1 (回测对比与曲线)
   const gateFunnel = screen.getByRole('region', { name: '策略门控漏斗与双基准审计' })
   expect(gateFunnel).toHaveTextContent('Benchmark B（暴露匹配）')
   expect(gateFunnel).toHaveTextContent('3/3 折')
@@ -705,10 +705,10 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(gateFunnel).toHaveTextContent('+0.69')
   expect(gateFunnel).toHaveTextContent('[+0.85 pp, +5.41 pp]')
 
-  // Switch to Tab 2: 危机与压力 (6-window Crisis Anatomy + VolRegime + Reality Gap waterfall)
+  // Switch to Tab 3: 压力与危机 (6-window Crisis Anatomy + VolRegime + Reality Gap waterfall)
   const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
   expect(within(subTabs).getAllByRole('button')).toHaveLength(3)
-  await user.click(within(subTabs).getByRole('button', { name: '危机与压力' }))
+  await user.click(within(subTabs).getByRole('button', { name: '压力与危机' }))
   const rgPanel = await screen.findByRole('region', { name: 'Stage A 与 Stage B 及 Reality Gap' })
   expect(within(rgPanel).getByRole('img', { name: 'Reality Gap 算术瀑布图' })).toBeInTheDocument()
   expect(rgPanel).toHaveTextContent('6.42× → 6.22×')
@@ -723,16 +723,17 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(crisisTable).toHaveTextContent('2018Q4 紧缩急跌')
   expect(crisisTable).toHaveTextContent('2020 疫情流动性危机')
   expect(crisisTable).toHaveTextContent('2022 加息熊市')
-  expect(crisisTable).toHaveTextContent('synthetic_tr')
+  expect(crisisTable).toHaveTextContent('历史合成收益(仅参考)')
+  expect(crisisTable).not.toHaveTextContent('synthetic_tr')
   expect(crisisTable).toHaveTextContent('截尾')
 
-  // Select blocked strategy #2 in top leaderboard matrix and verify lock banner, survivorship_unverified + drawdown break-even + zero mutation buttons
-  await user.click(within(leaderboard).getByRole('button', { name: /index_drawdown_guard/i }))
-  expect(screen.getByText(/survivorship_unverified_cannot_promote/)).toBeInTheDocument()
-  expect(screen.getByText(/182日复检 2027-06-10/)).toBeInTheDocument()
-  expect(screen.getByText('晋升门控锁定')).toBeInTheDocument()
-  expect(screen.getByText('survivorship_unverified')).toBeInTheDocument()
-  expect(screen.getByText(/不允许晋升/)).toBeInTheDocument()
+  // Select blocked strategy #2 in left strategy rail and verify sleek status pill + popover gate detail + zero raw bloat/mutation buttons
+  await user.click(within(strategyRail).getByRole('button', { name: /index_drawdown_guard/i }))
+  expect(screen.getByText('晋升门控未齐')).toBeInTheDocument()
+  expect(screen.queryByText('survivorship_unverified')).toBeNull()
+  await user.click(screen.getByRole('button', { name: /规格与门控详情/ }))
+  expect(await screen.findByText(/成分未核验幸存者偏差，暂不允许晋升/)).toBeInTheDocument()
+  expect(screen.getByText(/182日复检解锁 2027-06-10/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '新建策略' })).toBeNull()
   expect(screen.queryByRole('button', { name: '运行 Dev 探索' })).toBeNull()
   expect(screen.queryByRole('button', { name: '执行晋升检验 (OOS)' })).toBeNull()
@@ -742,12 +743,12 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
 
   // Switching strategy resets collapsible spec card to collapsed default; 1 click reveals its raw JSON
   const specCard2 = screen.getByRole('region', { name: '策略规格定义卡' })
-  const specToggle2 = within(specCard2).getByRole('button', { name: /不可变规格 \(strategy\/1\)/ })
+  const specToggle2 = within(specCard2).getByRole('button', { name: /策略规则摘要与技术审计/ })
   expect(specToggle2).toHaveAttribute('aria-expanded', 'false')
   await user.click(specToggle2)
   expect(specCard2).toHaveTextContent('"schema_version": "strategy/1"')
 
-  // Still on Tab 2 (危机与压力), blocked strategy's drawdown break-even threshold is visible
+  // Still on Tab 3 (压力与危机), blocked strategy's drawdown break-even threshold is visible
   expect(screen.getByText(/首次失效于 2.50×/)).toBeInTheDocument()
 })
 
@@ -858,33 +859,42 @@ test('renders OOS non-contradiction + sign-flip sensitivity warning, immutable t
 
   renderApp('/events?view=strategies')
 
-  // Verify OOS non-contradiction card + sign-flip sensitivity warning rendered inside Gate Funnel
+  // Verify OOS non-contradiction card + sign-flip sensitivity warning rendered cleanly in Chinese inside Gate Funnel
   const gateFunnel = await screen.findByRole('region', { name: '策略门控漏斗与双基准审计' }, { timeout: 5000 })
-  await within(gateFunnel).findByText('dev_significant_oos_consistent')
-  expect(within(gateFunnel).getByText(/benchb_dev_wbar_sign_flip/)).toBeInTheDocument()
-  expect(screen.getByText('已晋升 · 实时信号生效')).toBeInTheDocument()
+  await within(gateFunnel).findByText('样本内显著 · 样本外一致')
+  expect(within(gateFunnel).getByText(/权重敏感性预警：沿用样本内权重下净主动/)).toBeInTheDocument()
+  expect(gateFunnel).not.toHaveTextContent('dev_significant_oos_consistent')
+  expect(gateFunnel).not.toHaveTextContent('benchb_dev_wbar_sign_flip')
+  expect(screen.getByText('已晋升 · 实时生效')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '撤下策略' })).toBeNull()
 
-  // Switch to Tab 3: 蒙特卡洛与信号 (read-only: zero manual 刷新 button, keeps ?as_of= replay + exposure gauge!)
+  // Switch to Tab 2: 蒙特卡洛模拟 (read-only: zero manual 刷新 button, keeps ?as_of= replay + shared ExposureArcGauge + jargon-free pills!)
   const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
-  await user.click(within(subTabs).getByRole('button', { name: '蒙特卡洛与信号' }))
+  await user.click(within(subTabs).getByRole('button', { name: /蒙特卡洛模拟/ }))
   const signalPanel = await screen.findByRole('region', { name: '实时只读信号契约预览' })
   expect(within(signalPanel).getByRole('img', { name: '组合目标暴露仪表盘' })).toBeInTheDocument()
   expect(within(signalPanel).getByRole('img', { name: '成分标的权重堆叠条' })).toBeInTheDocument()
-  expect(signalPanel).toHaveTextContent('complete=true')
-  expect(signalPanel).toHaveTextContent('actionable=true')
+  expect(signalPanel).toHaveTextContent('数据齐备')
+  expect(signalPanel).toHaveTextContent('可参考')
   expect(signalPanel).toHaveTextContent('548.25')
-  expect(signalPanel).toHaveTextContent('split_adj_div_unadj')
+  expect(signalPanel).toHaveTextContent('拆股复权原始价')
+  expect(signalPanel).not.toHaveTextContent('complete=true')
+  expect(signalPanel).not.toHaveTextContent('actionable=true')
+  expect(signalPanel).not.toHaveTextContent('split_adj_div_unadj')
   expect(within(signalPanel).queryByRole('button', { name: '刷新信号' })).toBeNull()
 
-  // Replay historical as_of returning fail-closed complete=false
+  // Replay historical as_of returning fail-closed complete=false (jargon-free primary alert + raw code inside collapsed audit drawer)
   const asOfInput = screen.getByRole('textbox', { name: '信号回放日期 as_of' })
   await user.type(asOfInput, '2026-11-01')
   await user.click(screen.getByRole('button', { name: '回放' }))
   const failAlert = await screen.findByRole('alert', { name: '失败闭环告警' })
-  expect(failAlert).toHaveTextContent('complete=false')
-  expect(failAlert).toHaveTextContent('sleeve_exposure=null')
-  expect(failAlert).toHaveTextContent('missing_dividend_coverage')
+  expect(failAlert).toHaveTextContent('数据未齐 · 暂停输出目标仓位')
+  expect(failAlert).toHaveTextContent('缺少覆盖全区间的分红核验')
+  expect(failAlert).not.toHaveTextContent('complete=false')
+  expect(failAlert).not.toHaveTextContent('sleeve_exposure=null')
+  const auditDisc = within(signalPanel).getByRole('region', { name: '技术审计详情' })
+  await user.click(within(auditDisc).getByRole('button'))
+  expect(auditDisc).toHaveTextContent('missing_dividend_coverage')
 
   // Deep-link cleanly to unified /quant?tab=ledger&scope=strategies and verify immutable hash-chain row
   await user.click(screen.getByRole('button', { name: /策略不可篡改账本 \(2\)/ }))
@@ -944,7 +954,7 @@ test('surfaces tampered strategy_trials hash-chain alert and promotion gate lock
 
   renderApp('/events?view=strategies')
   await screen.findByText(/trial #301 row_hash mismatch/, undefined, { timeout: 5000 })
-  expect(screen.getByText(/strategy_trials 哈希链异常，禁止晋升/)).toBeInTheDocument()
+  expect(screen.getByText(/不可篡改账本校验告警（已锁死晋升）/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '新建策略' })).toBeNull()
   expect(screen.queryByRole('button', { name: '晋升发布' })).toBeNull()
 })
@@ -1117,7 +1127,7 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
 
   // Stale as_of replay date resets when switching from Strategy 1 to Strategy 2 (Material #3)
   const subTabs = screen.getByRole('group', { name: '策略详情子视图' })
-  await user.click(within(subTabs).getByRole('button', { name: '蒙特卡洛与信号' }))
+  await user.click(within(subTabs).getByRole('button', { name: /蒙特卡洛模拟/ }))
   const asOfInput = await screen.findByRole('textbox', { name: '信号回放日期 as_of' })
   await user.type(asOfInput, '2026-10-15')
   await user.click(screen.getByRole('button', { name: '回放' }))
@@ -1125,8 +1135,8 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
     expect(signalCalls.some((c) => c.path === '/api/strategies/1/signal' && c.asOf === '2026-10-15')).toBe(true),
   )
 
-  const leaderboard = screen.getByRole('region', { name: '策略排行榜矩阵' })
-  await user.click(within(leaderboard).getByRole('button', { name: /index_drawdown_guard/i }))
+  const strategyRail = screen.getByRole('complementary', { name: '策略排行榜矩阵' })
+  await user.click(within(strategyRail).getByRole('button', { name: /index_drawdown_guard/i }))
   await waitFor(() =>
     expect(signalCalls.some((c) => c.path === '/api/strategies/2/signal' && c.asOf === null)).toBe(true),
   )
@@ -1463,8 +1473,9 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
   renderApp('/quant?tab=strategies')
   const specCard = await screen.findByRole('region', { name: '策略规格定义卡' }, { timeout: 5000 })
   expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('已回测未通过策略')
-  expect(specCard).toHaveTextContent('strategy/2')
-  expect(specCard).toHaveTextContent('调仓 weekly ±5%')
+  expect(specCard).toHaveTextContent('调仓 周频 ±5%')
+  await userEvent.click(within(specCard).getByRole('button', { name: /策略规则摘要与技术审计/ }))
+  expect(specCard).toHaveTextContent('"schema_version": "strategy/2"')
 
   // /radar renders crisp 1-line empty promoted strategies card with link to /quant?tab=strategies
   const user = userEvent.setup()
