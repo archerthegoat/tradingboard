@@ -961,7 +961,10 @@ def test_e2e_strategy_v2_api_trial_ledger_and_cli_signal_byte_parity(
         assert http_sig["engine_version"] == "strategy-v2.0"
         assert http_sig["protocol_version"] == sp.STRATEGY_PROTOCOL_VERSION
         assert http_sig["complete"] is True
-        assert http_sig["data_as_of"] == last_date
+        # Unpromoted draft physically truncates signal evaluation strictly < FINAL_OOS_START.
+        assert http_sig["data_as_of"] is not None
+        assert http_sig["data_as_of"] < verify_core.FINAL_OOS_START
+        assert http_sig["actionable"] is False
         assert len(http_sig["legs"]) == 2
 
         # 5. CLI `tb strategy signal` MUST be byte-for-byte identical to HTTP /signal,

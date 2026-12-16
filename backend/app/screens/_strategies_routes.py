@@ -151,6 +151,17 @@ def create_strategy_endpoint(
     try:
         conn.execute("BEGIN IMMEDIATE")
         ts = store.resolve_locked_trial_timestamp(conn, now, clock_overridden=clock_overridden)
+        existing_promoted = conn.execute(
+            "SELECT id FROM strategies WHERE key = ? AND status = 'promoted' LIMIT 1",
+            (cleaned_key,),
+        ).fetchone()
+        if existing_promoted is not None:
+            require_human_privilege(
+                request,
+                action=f"strategies overwrite promoted key '{cleaned_key}'",
+            )
+        else:
+            pass
         # Parameter edits create a new version and auto-unpublish any prior promoted row.
         store.unpublish_promoted_strategies_for_key(conn, cleaned_key, ts)
         saved = store.create_strategy_version(
@@ -867,6 +878,7 @@ def unpublish_strategy_endpoint(
     now: Now,
     request: Request,
 ) -> StrategyRecordModel:
+    require_human_privilege(request, action="strategies unpublish")
     if conn.in_transaction:
         conn.commit()
     else:

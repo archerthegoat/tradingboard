@@ -213,7 +213,7 @@ def v4a_env(tmp_path: Path, monkeypatch):
         memo.clear()
 
 
-def test_migration_21_triggers_and_soft_archive(v4a_env, capsys):
+def test_migration_21_triggers_and_soft_archive(v4a_env, capsys, monkeypatch):
     """Migration #21 preserves 4-trigger chains, no-delete trigger, and soft archive."""
     client, db_path = v4a_env
 
@@ -373,9 +373,14 @@ def test_migration_21_triggers_and_soft_archive(v4a_env, capsys):
     assert rc == EXIT_QUANT_GATE_BLOCKED and out == ""
     assert json.loads(err)["schema_version"] == "tb.error/1"
 
-    # 4. Unpublish first, then archive succeeds and hides from default list.
-    assert client.post(f"/api/events/{ev_id}/unpublish").status_code == 200
-    assert client.post(f"/api/strategies/{st_id}/unpublish").status_code == 200
+    # 4. Unpublish requires TB_HUMAN_TOKEN (403 without), then archive succeeds and hides from list.
+    assert client.post(f"/api/events/{ev_id}/unpublish").status_code == 403
+    assert client.post(f"/api/strategies/{st_id}/unpublish").status_code == 403
+    monkeypatch.setenv("TB_HUMAN_TOKEN", "v4a-unpublish-human-token")
+    human_hdr = {"X-TB-Human-Token": "v4a-unpublish-human-token"}
+    assert client.post(f"/api/events/{ev_id}/unpublish", headers=human_hdr).status_code == 200
+    assert client.post(f"/api/strategies/{st_id}/unpublish", headers=human_hdr).status_code == 200
+    monkeypatch.delenv("TB_HUMAN_TOKEN", raising=False)
 
     arc_ev = client.post(f"/api/events/{ev_id}/archive")
     assert arc_ev.status_code == 200 and arc_ev.json()["status"] == "archived"
