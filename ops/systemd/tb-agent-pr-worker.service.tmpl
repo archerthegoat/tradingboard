@@ -2,8 +2,10 @@
 # into /etc/systemd/system/tb-agent-pr-worker.service (see docs/deployment.md §7).
 # Security contract:
 # - Run under a dedicated non-sudo system user (__USER__) physically/firewall-isolated from :4200.
-# - Keep GitHub App credentials & TB_MODE_B_RUNNER_CMD in __STATE_DIR__/worker.env (chmod 600),
-#   never tracked in Git and never holding Owner PAT or TB_HUMAN_TOKEN.
+# - Keep GitHub App credentials (TB_GITHUB_APP_ID / TB_GITHUB_APP_INSTALLATION_ID /
+#   TB_GITHUB_APP_PRIVATE_KEY_FILE) and TB_MODE_B_RUNNER_CMD + TB_AGENT_CLI_CMD in
+#   __STATE_DIR__/worker.env (chmod 600), never tracked in Git and never holding Owner PAT or
+#   TB_HUMAN_TOKEN.
 [Unit]
 Description=TradingBoard Mode B Isolated Draft PR Worker (Loop a)
 After=network-online.target
@@ -14,20 +16,29 @@ Type=oneshot
 User=__USER__
 WorkingDirectory=__REPO__
 Environment=PATH=__PATH__
+Environment=HOME=__STATE_DIR__/home
+Environment=XDG_CONFIG_HOME=__STATE_DIR__/home/.config
+Environment=XDG_CACHE_HOME=__STATE_DIR__/home/.cache
+Environment=npm_config_cache=__STATE_DIR__/npm-cache
 Environment=UV_PYTHON_PREFERENCE=managed
 Environment=UV_CACHE_DIR=__STATE_DIR__/uv-cache
+Environment=PYTEST_ADDOPTS=-n 2
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
 Environment=MKL_NUM_THREADS=1
 Environment=TB_MODE_B_STATE_DIR=__STATE_DIR__
 EnvironmentFile=-__STATE_DIR__/worker.env
-ExecStart=/usr/bin/env uv run --project __REPO__/backend --no-sync python __REPO__/scripts/mode_b_worker.py --once --repo-dir __REPO__ --state-dir __STATE_DIR__
+ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/home/.config __STATE_DIR__/home/.cache __STATE_DIR__/npm-cache __STATE_DIR__/uv-cache
+ExecStart=/usr/bin/env uv run --project __REPO__/backend --no-sync python __REPO__/scripts/mode_b_worker.py --once --auto-fix-open-prs --repo-dir __REPO__ --state-dir __STATE_DIR__
+UMask=0077
 MemoryMax=3G
 TasksMax=256
 TimeoutStartSec=1800
 NoNewPrivileges=true
 ProtectSystem=strict
+ProtectHome=read-only
 PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 ReadWritePaths=__STATE_DIR__ __REPO__
 StandardOutput=journal
 StandardError=journal
