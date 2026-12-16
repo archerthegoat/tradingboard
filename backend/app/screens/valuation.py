@@ -557,12 +557,13 @@ def _risk_free_as_of(conn: sqlite3.Connection, as_of: str | None) -> float | Non
 
 def _needs_fx_conversion(fundamentals: dict) -> bool:
     income = fundamentals.get("income_quarter") or ()
-    if income:
-        last_inc = income[-1]
-        if isinstance(last_inc, dict) and isinstance(last_inc.get("reportedCurrency"), str):
-            return str(last_inc["reportedCurrency"]).upper() != "USD"
-        else:
-            pass
+    if any(
+        isinstance(row, dict)
+        and isinstance(row.get("reportedCurrency"), str)
+        and str(row["reportedCurrency"]).upper() != "USD"
+        for row in income
+    ):
+        return True
     else:
         pass
     profile = fundamentals.get("profile") or ()

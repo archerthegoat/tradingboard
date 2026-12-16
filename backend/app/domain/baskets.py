@@ -29,7 +29,7 @@ theme curve) with two complementary views plus zero-parameter anti-distortion di
    - `breadth_ema20_pct` / `breadth_sma50_pct`: fraction of aligned constituents closing above
      their bounded-warmup `EMA20` / `SMA50`.
 
-Strictly pure Python: zero I/O, zero pandas/numpy, zero look-ahead.
+Strictly pure numerical domain: zero I/O, zero `adjclose`, zero look-ahead.
 """
 
 from __future__ import annotations
@@ -39,6 +39,8 @@ from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+
+import numpy as np
 
 from app.domain import edgar_facts as ef
 from app.domain import share_basis as sb
@@ -167,15 +169,37 @@ def _slice_bars_le(bars: Sequence[Bar], as_of: str | None) -> list[Bar]:
         return []
     else:
         pass
+    cutoff = as_of[:10] if as_of is not None else None
+    # Fast O(T) path when input bars are already strictly ascending with 10-char ISO dates.
+    n = len(bars)
+    prev_d = ""
+    strictly_asc = True
+    out_fast: list[Bar] = []
+    for i in range(n):
+        bar = bars[i]
+        d = bar.date if len(bar.date) == 10 else bar.date[:10]
+        if d <= prev_d:
+            strictly_asc = False
+            break
+        else:
+            prev_d = d
+            if cutoff is None or d <= cutoff:
+                out_fast.append(bar)
+            else:
+                pass
+    if strictly_asc:
+        return out_fast
+    else:
+        pass
+
     by_day: dict[str, Bar] = {}
     for bar in sorted(bars, key=lambda b: b.date):
         by_day[bar.date[:10]] = bar
     ordered = [by_day[d] for d in sorted(by_day)]
-    if as_of is None:
+    if cutoff is None:
         return ordered
     else:
         pass
-    cutoff = as_of[:10]
     dates = [b.date[:10] for b in ordered]
     pos = bisect_right(dates, cutoff)
     return ordered[:pos]
@@ -183,10 +207,16 @@ def _slice_bars_le(bars: Sequence[Bar], as_of: str | None) -> list[Bar]:
 
 def _close_map(bars: Sequence[Bar], as_of: str | None) -> dict[str, float]:
     out: dict[str, float] = {}
+    isfinite = math.isfinite
     for bar in _slice_bars_le(bars, as_of):
-        c = _finite_pos(bar.close)
-        if c is not None:
-            out[bar.date[:10]] = c
+        c = bar.close
+        if not isinstance(c, bool) and isinstance(c, (int, float)):
+            fc = float(c)
+            if isfinite(fc) and fc > 0.0:
+                d = bar.date
+                out[d if len(d) == 10 else d[:10]] = fc
+            else:
+                pass
         else:
             pass
     return out
@@ -618,20 +648,25 @@ def capped_cw_series(
 
     cutoff = as_of[:10] if as_of is not None else None
     configured = sorted(member_bars.keys())
+    n_syms = len(configured)
     close_maps = {sym: _close_map(member_bars[sym], cutoff) for sym in configured}
+    isfinite = math.isfinite
     mcap_maps: dict[str, dict[str, float]] = {}
     for sym in configured:
         raw_map = member_mcaps_by_date.get(sym) or {}
         filtered: dict[str, float] = {}
         for d_raw, val_raw in raw_map.items():
-            d_iso = d_raw[:10]
+            d_iso = d_raw if len(d_raw) == 10 else d_raw[:10]
             if cutoff is not None and d_iso > cutoff:
                 continue
             else:
                 pass
-            pos = _finite_pos(val_raw)
-            if pos is not None:
-                filtered[d_iso] = pos
+            if not isinstance(val_raw, bool) and isinstance(val_raw, (int, float)):
+                pos = float(val_raw)
+                if isfinite(pos) and pos > 0.0:
+                    filtered[d_iso] = pos
+                else:
+                    pass
             else:
                 pass
         mcap_maps[sym] = filtered
@@ -648,7 +683,8 @@ def capped_cw_series(
             all_dates.update(cmap.keys())
         cal = sorted(all_dates)
 
-    if len(cal) < 2:
+    n_cal = len(cal)
+    if n_cal < 2 or n_syms == 0:
         return CappedCwSeries(
             version=BASKET_VERSION,
             points=(),
@@ -659,61 +695,140 @@ def capped_cw_series(
     else:
         pass
 
-    first_date_by_sym: dict[str, str] = {
-        sym: min(close_maps[sym].keys()) for sym in configured if close_maps[sym]
-    }
+    # Vectorized (T, N) close & prior-session market-cap matrices + batched water-filling.
+    day_to_idx = {d: i for i, d in enumerate(cal)}
+    close_mat = np.full((n_cal, n_syms), np.nan, dtype=np.float64)
+    mcap_mat = np.full((n_cal, n_syms), np.nan, dtype=np.float64)
+    first_idx = np.full(n_syms, n_cal, dtype=np.int64)
+
+    for j, sym in enumerate(configured):
+        cmap = close_maps[sym]
+        if cmap:
+            first_d = min(cmap.keys())
+            first_idx[j] = bisect_right(cal, first_d) - 1
+            if first_idx[j] < 0 or (first_idx[j] < n_cal and cal[first_idx[j]] < first_d):
+                # `first_d` may precede `cal[0]` (always listed from idx 0) or sit between sessions.
+                first_idx[j] = 0 if first_d <= cal[0] else bisect_right(cal, first_d)
+            else:
+                pass
+            for d, cv in cmap.items():
+                ti = day_to_idx.get(d)
+                if ti is not None:
+                    close_mat[ti, j] = cv
+                else:
+                    pass
+        else:
+            pass
+        mmap = mcap_maps[sym]
+        if mmap:
+            for d, mv in mmap.items():
+                ti = day_to_idx.get(d)
+                if ti is not None:
+                    mcap_mat[ti, j] = mv
+                else:
+                    pass
+        else:
+            pass
+
+    # Strictly prior-session masks for transition idx = 1 .. n_cal - 1 (prev_day = idx - 1).
+    prev_indices = np.arange(n_cal - 1, dtype=np.int64)[:, np.newaxis]
+    listed_mask = first_idx[np.newaxis, :] <= prev_indices
+    has_prev_close = np.isfinite(close_mat[:-1, :])
+    has_cur_close = np.isfinite(close_mat[1:, :])
+    has_prev_mcap = np.isfinite(mcap_mat[:-1, :])
+    valid_mask = listed_mask & has_prev_close & has_cur_close & has_prev_mcap
+
+    n_active_arr = listed_mask.sum(axis=1)
+    n_valid_arr = valid_mask.sum(axis=1)
+    safe_active = np.where(n_active_arr > 0, n_active_arr, 1)
+    cov_arr = n_valid_arr / safe_active
+    pass_mask = (
+        (n_active_arr > 0) & (n_valid_arr >= min_weighted_members) & (cov_arr >= min_coverage_ratio)
+    )
+
+    pass_rows = np.flatnonzero(pass_mask)
+    if pass_rows.size == 0:
+        return CappedCwSeries(
+            version=BASKET_VERSION,
+            points=(),
+            latest_segment_id=None,
+            has_segment_breaks=False,
+            used_total_mcap_fallback=used_total_mcap_fallback,
+        )
+    else:
+        pass
+
+    # Vectorized iterative water-filling over all passing days simultaneously `(M, N)`.
+    vm_p = valid_mask[pass_rows]
+    mc_p = np.where(vm_p, mcap_mat[pass_rows], 0.0)
+    nv_p = n_valid_arr[pass_rows].astype(np.float64)
+    caps = np.minimum(1.0, np.maximum(min_cap, cap_numerator / nv_p))[:, np.newaxis]
+    w_mat = np.zeros_like(mc_p)
+    free_mask = vm_p.copy()
+    rem = np.ones((pass_rows.size, 1), dtype=np.float64)
+
+    for _ in range(n_syms + 1):
+        free_mc = np.where(free_mask, mc_p, 0.0)
+        tot_free = free_mc.sum(axis=1, keepdims=True)
+        has_free = tot_free > 0.0
+        if not bool(np.any(has_free)):
+            break
+        else:
+            pass
+        safe_tot = np.where(has_free, tot_free, 1.0)
+        cand = np.where(free_mask, rem * (free_mc / safe_tot), 0.0)
+        over = free_mask & (cand > caps + 1e-15)
+        any_over_row = over.any(axis=1, keepdims=True)
+        done_rows = has_free & (~any_over_row)
+        w_mat = np.where(done_rows & free_mask, cand, w_mat)
+        free_mask = np.where(done_rows, False, free_mask)
+        if not bool(np.any(any_over_row)):
+            break
+        else:
+            w_mat = np.where(over, caps, w_mat)
+            rem = rem - over.sum(axis=1, keepdims=True) * caps
+            free_mask = free_mask & (~over)
+
+    row_sums = w_mat.sum(axis=1, keepdims=True)
+    need_renorm = (row_sums > 0.0) & (np.abs(row_sums - 1.0) > 1e-15)
+    safe_sums = np.where(need_renorm, row_sums, 1.0)
+    w_mat = np.where(need_renorm, w_mat / safe_sums, w_mat)
+
+    c_prev_p = np.where(vm_p, close_mat[pass_rows], 1.0)
+    c_cur_p = np.where(vm_p, close_mat[pass_rows + 1], 1.0)
+    daily_rets_p = np.sum(w_mat * (c_cur_p / c_prev_p - 1.0), axis=1)
+
+    pass_pos_by_t = {int(t_idx): pos for pos, t_idx in enumerate(pass_rows.tolist())}
     points: list[CappedCwPoint] = []
     segment_id = 0
     in_segment = False
     level = 100.0
 
-    for idx in range(1, len(cal)):
-        prev_day = cal[idx - 1]
-        day = cal[idx]
-        listed = [
-            sym
-            for sym in configured
-            if sym in first_date_by_sym and first_date_by_sym[sym] <= prev_day
-        ]
-        if not listed:
+    for t_idx in range(n_cal - 1):
+        p_pos = pass_pos_by_t.get(t_idx)
+        if p_pos is None:
+            in_segment = False
+            continue
+        else:
+            pass
+        daily_ret = float(daily_rets_p[p_pos])
+        if not isfinite(daily_ret):
             in_segment = False
             continue
         else:
             pass
 
-        weighted_mcaps: dict[str, float] = {}
-        excluded: list[str] = []
-        for sym in listed:
-            has_bars = prev_day in close_maps[sym] and day in close_maps[sym]
-            m_prev = mcap_maps[sym].get(prev_day) if has_bars else None
-            if m_prev is not None:
-                weighted_mcaps[sym] = m_prev
-            else:
-                excluded.append(sym)
-
-        n_active = len(listed)
-        n_valid = len(weighted_mcaps)
-        cov = n_valid / n_active
-        if n_valid < min_weighted_members or cov < min_coverage_ratio:
-            in_segment = False
-            continue
-        else:
-            pass
-
-        weights = capped_weights(weighted_mcaps, min_cap=min_cap, cap_numerator=cap_numerator)
-        daily_ret = math.fsum(
-            w * (close_maps[sym][day] / close_maps[sym][prev_day] - 1.0)
-            for sym, w in weights.items()
-        )
-        if not math.isfinite(daily_ret):
-            in_segment = False
-            continue
-        else:
-            pass
-
-        weights_tuple = tuple(weights.items())
-        excluded_tuple = tuple(excluded)
+        prev_day = cal[t_idx]
+        day = cal[t_idx + 1]
+        n_active = int(n_active_arr[t_idx])
+        n_valid = int(n_valid_arr[t_idx])
+        cov = float(cov_arr[t_idx])
         partial = n_valid < n_active
+        w_row = w_mat[p_pos]
+        v_row = vm_p[p_pos]
+        l_row = listed_mask[t_idx]
+        weights_tuple = tuple((configured[j], float(w_row[j])) for j in range(n_syms) if v_row[j])
+        excluded_tuple = tuple(configured[j] for j in range(n_syms) if l_row[j] and not v_row[j])
 
         if not in_segment:
             segment_id += 1

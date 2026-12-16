@@ -1752,6 +1752,7 @@ class _PooledReadEntry:
 
 
 _POOL_LOCK = threading.Lock()
+_POOL_EPOCH = 0
 _READ_POOLS: dict[int, OrderedDict[str, _PooledReadEntry]] = {}
 
 
@@ -1855,9 +1856,11 @@ def _prune_dead_thread_pools_locked() -> list[sqlite3.Connection]:
 
 def close_read_pool(path: Path | str | None = None) -> None:
     """Close pooled thread-local read-only SQLite connections (all paths or a single path)."""
+    global _POOL_EPOCH
     target_key = str(Path(path).resolve()) if path is not None else None
     to_close: list[sqlite3.Connection] = []
     with _POOL_LOCK:
+        _POOL_EPOCH += 1
         for tid in list(_READ_POOLS.keys()):
             bucket = _READ_POOLS[tid]
             if target_key is None:
@@ -1999,6 +2002,7 @@ def _borrow_pooled_read_conn(resolved: Path) -> tuple[_PooledReadEntry | None, s
     tid = threading.get_ident()
     stale_conns: list[sqlite3.Connection] = []
     with _POOL_LOCK:
+        epoch_before = _POOL_EPOCH
         stale_conns.extend(_prune_dead_thread_pools_locked())
         bucket = _READ_POOLS.get(tid)
         if bucket is not None:
@@ -2040,6 +2044,11 @@ def _borrow_pooled_read_conn(resolved: Path) -> tuple[_PooledReadEntry | None, s
 
     evicted_conns: list[sqlite3.Connection] = []
     with _POOL_LOCK:
+        if epoch_before != _POOL_EPOCH:
+            # `close_read_pool()` ran while opening `fresh`; keep it ephemeral.
+            return None, fresh
+        else:
+            pass
         bucket = _READ_POOLS.setdefault(tid, OrderedDict())
         if key in bucket:
             # Another nested borrow already placed a pooled entry; keep `fresh` ephemeral.

@@ -8,6 +8,8 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Literal
 
+import numpy as np
+
 from app.domain.bars import Bar, ema
 from app.domain.market import Series, rolling_excess
 from app.domain.momentum_tags import (
@@ -331,18 +333,19 @@ class V4CoreResult:
 
 @dataclass(frozen=True, slots=True)
 class _FastSeries:
-    """Prefix-sum representation of checked bars <= as_of for O(1) historical v4 scoring."""
+    """NumPy prefix-sum representation of checked bars <= as_of for O(1) historical v4 scoring."""
 
     date_to_idx: dict[str, int]
-    closes: list[float]
-    highs: list[float]
-    pref_y: list[float]
-    pref_y2: list[float]
-    pref_iy: list[float]
-    pref_neg_r2: list[float]
-    pref_bad_close: list[int]
-    pref_novol: list[int]
-    pref_dv: list[float]
+    closes: np.ndarray
+    highs: np.ndarray
+    pref_y: np.ndarray
+    pref_y2: np.ndarray
+    pref_iy: np.ndarray
+    pref_neg_r2: np.ndarray
+    pref_bad_close: np.ndarray
+    pref_bad_high: np.ndarray
+    pref_novol: np.ndarray
+    pref_dv: np.ndarray
 
 
 def _is_finite_real(val: object) -> bool:
@@ -823,53 +826,62 @@ def max_single_day_gap_pct(bars: Sequence[Bar], window: int = GAP_LOOKBACK_WINDO
 def _build_fast_series(bars: Sequence[Bar]) -> _FastSeries:
     n = len(bars)
     date_to_idx = {bar.date: i for i, bar in enumerate(bars)}
-    closes = [bar.close for bar in bars]
-    highs = [bar.high for bar in bars]
-    pref_y = [0.0] * (n + 1)
-    pref_y2 = [0.0] * (n + 1)
-    pref_iy = [0.0] * (n + 1)
-    pref_neg_r2 = [0.0] * (n + 1)
-    pref_bad_close = [0] * (n + 1)
-    pref_novol = [0] * (n + 1)
-    pref_dv = [0.0] * (n + 1)
+    closes = np.fromiter((bar.close for bar in bars), dtype=np.float64, count=n)
+    highs = np.fromiter((bar.high for bar in bars), dtype=np.float64, count=n)
+    vols = np.fromiter(
+        (math.nan if bar.volume is None else bar.volume for bar in bars),
+        dtype=np.float64,
+        count=n,
+    )
 
-    anchor: float | None = None
-    for c in closes:
-        if c > 0.0 and math.isfinite(c):
-            anchor = math.log(c)
-            break
-        else:
-            pass
-    anchor_val = anchor if anchor is not None else 0.0
+    good_c = np.isfinite(closes) & (closes > 0.0)
+    bad_c = (~good_c).astype(np.int64)
+    bad_h = (~(np.isfinite(highs) & (highs > 0.0))).astype(np.int64)
 
-    for i, bar in enumerate(bars):
-        c = bar.close
-        bad = 1 if (c <= 0.0 or not math.isfinite(c)) else 0
-        pref_bad_close[i + 1] = pref_bad_close[i] + bad
-        if bad == 0:
-            y = math.log(c) - anchor_val
-            pref_y[i + 1] = pref_y[i] + y
-            pref_y2[i + 1] = pref_y2[i] + y * y
-            pref_iy[i + 1] = pref_iy[i] + i * y
-        else:
-            pref_y[i + 1] = pref_y[i]
-            pref_y2[i + 1] = pref_y2[i]
-            pref_iy[i + 1] = pref_iy[i]
+    pref_bad_close = np.empty(n + 1, dtype=np.int64)
+    pref_bad_close[0] = 0
+    np.cumsum(bad_c, out=pref_bad_close[1:])
 
-        if i > 0 and bad == 0 and closes[i - 1] > 0.0 and math.isfinite(closes[i - 1]):
-            lr = math.log(c / closes[i - 1])
-            neg = lr * lr if lr < 0.0 else 0.0
-            pref_neg_r2[i + 1] = pref_neg_r2[i] + neg
-        else:
-            pref_neg_r2[i + 1] = pref_neg_r2[i]
+    pref_bad_high = np.empty(n + 1, dtype=np.int64)
+    pref_bad_high[0] = 0
+    np.cumsum(bad_h, out=pref_bad_high[1:])
 
-        vol = bar.volume
-        if bad == 0 and vol is not None and math.isfinite(vol) and vol >= 0.0:
-            pref_novol[i + 1] = pref_novol[i]
-            pref_dv[i + 1] = pref_dv[i] + c * vol
-        else:
-            pref_novol[i + 1] = pref_novol[i] + 1
-            pref_dv[i + 1] = pref_dv[i]
+    safe_c = np.where(good_c, closes, 1.0)
+    log_c = np.where(good_c, np.log(safe_c), 0.0)
+    anchor_val = float(log_c[int(np.argmax(good_c))]) if bool(np.any(good_c)) else 0.0
+    y = np.where(good_c, log_c - anchor_val, 0.0)
+    idx_f = np.arange(n, dtype=np.float64)
+
+    pref_y = np.empty(n + 1, dtype=np.float64)
+    pref_y[0] = 0.0
+    np.cumsum(y, out=pref_y[1:])
+
+    pref_y2 = np.empty(n + 1, dtype=np.float64)
+    pref_y2[0] = 0.0
+    np.cumsum(y * y, out=pref_y2[1:])
+
+    pref_iy = np.empty(n + 1, dtype=np.float64)
+    pref_iy[0] = 0.0
+    np.cumsum(idx_f * y, out=pref_iy[1:])
+
+    pref_neg_r2 = np.zeros(n + 1, dtype=np.float64)
+    if n > 1:
+        pair_ok = good_c[1:] & good_c[:-1]
+        lr = np.where(pair_ok, np.log(safe_c[1:] / safe_c[:-1]), 0.0)
+        neg = np.where(lr < 0.0, lr * lr, 0.0)
+        np.cumsum(neg, out=pref_neg_r2[2:])
+    else:
+        pass
+
+    good_vol = good_c & np.isfinite(vols) & (vols >= 0.0)
+    pref_novol = np.empty(n + 1, dtype=np.int64)
+    pref_novol[0] = 0
+    np.cumsum((~good_vol).astype(np.int64), out=pref_novol[1:])
+
+    dv = np.where(good_vol, safe_c * np.where(good_vol, vols, 0.0), 0.0)
+    pref_dv = np.empty(n + 1, dtype=np.float64)
+    pref_dv[0] = 0.0
+    np.cumsum(dv, out=pref_dv[1:])
 
     return _FastSeries(
         date_to_idx=date_to_idx,
@@ -880,6 +892,7 @@ def _build_fast_series(bars: Sequence[Bar]) -> _FastSeries:
         pref_iy=pref_iy,
         pref_neg_r2=pref_neg_r2,
         pref_bad_close=pref_bad_close,
+        pref_bad_high=pref_bad_high,
         pref_novol=pref_novol,
         pref_dv=pref_dv,
     )
@@ -892,13 +905,13 @@ def _fast_log_slope_r2(fs: _FastSeries, end_idx: int, window: int) -> tuple[floa
     else:
         pass
     start_idx = end_idx - window + 1
-    if fs.pref_bad_close[end_idx + 1] - fs.pref_bad_close[start_idx] > 0:
+    if int(fs.pref_bad_close[end_idx + 1]) - int(fs.pref_bad_close[start_idx]) > 0:
         return None
     else:
         pass
-    sum_y = fs.pref_y[end_idx + 1] - fs.pref_y[start_idx]
-    sum_y2 = fs.pref_y2[end_idx + 1] - fs.pref_y2[start_idx]
-    sum_ky = (fs.pref_iy[end_idx + 1] - fs.pref_iy[start_idx]) - start_idx * sum_y
+    sum_y = float(fs.pref_y[end_idx + 1] - fs.pref_y[start_idx])
+    sum_y2 = float(fs.pref_y2[end_idx + 1] - fs.pref_y2[start_idx])
+    sum_ky = float(fs.pref_iy[end_idx + 1] - fs.pref_iy[start_idx]) - start_idx * sum_y
     xm = (window - 1) / 2.0
     sxx = window * (window * window - 1) / 12.0
     sxy = sum_ky - xm * sum_y
@@ -919,11 +932,11 @@ def _fast_downside_vol(fs: _FastSeries, end_idx: int, window: int) -> float | No
     else:
         pass
     start_idx = end_idx - window
-    if fs.pref_bad_close[end_idx + 1] - fs.pref_bad_close[start_idx] > 0:
+    if int(fs.pref_bad_close[end_idx + 1]) - int(fs.pref_bad_close[start_idx]) > 0:
         return None
     else:
         pass
-    neg_sq = fs.pref_neg_r2[end_idx + 1] - fs.pref_neg_r2[start_idx + 1]
+    neg_sq = float(fs.pref_neg_r2[end_idx + 1] - fs.pref_neg_r2[start_idx + 1])
     return math.sqrt(max(0.0, neg_sq) / window) * SQRT_252
 
 
@@ -969,6 +982,25 @@ def _cross_sectional_z(
 
 
 def _checked_bars(bars: Sequence[Bar], as_of: str | None, label: str) -> list[Bar]:
+    # Fast single-pass verification for already strictly ascending bars (SQLite ORDER BY date).
+    prev_d = ""
+    strictly_asc = True
+    out_fast: list[Bar] = []
+    for bar in bars:
+        d = bar.date
+        if d <= prev_d:
+            strictly_asc = False
+            break
+        else:
+            prev_d = d
+            if as_of is None or d <= as_of:
+                out_fast.append(bar)
+            else:
+                pass
+    if strictly_asc:
+        return out_fast
+    else:
+        pass
     ordered = sorted(
         (bar for bar in bars if as_of is None or bar.date <= as_of), key=lambda b: b.date
     )
@@ -981,12 +1013,48 @@ def _checked_bars(bars: Sequence[Bar], as_of: str | None, label: str) -> list[Ba
     return ordered
 
 
-def _aligned_excess(series: Series, benchmark: Series, window: int, as_of: str) -> float | None:
-    points = rolling_excess(series, benchmark, window)
-    if not points or points[-1][0] != as_of:
+def _aligned_excess(
+    series: Series,
+    benchmark: Series,
+    window: int,
+    as_of: str,
+    *,
+    bench_map: Mapping[str, float] | None = None,
+) -> float | None:
+    if bench_map is not None:
+        if not series or series[-1][0] != as_of:
+            return None
+        else:
+            pass
+        b_now = bench_map.get(as_of)
+        if b_now is None or b_now == 0.0:
+            return None
+        else:
+            pass
+        # Walk backwards from `as_of` to find the `(window)`-th prior aligned bar in O(window).
+        aligned_seen = 0
+        a_now = series[-1][1]
+        for idx in range(len(series) - 2, -1, -1):
+            d_i, a_i = series[idx]
+            b_i = bench_map.get(d_i)
+            if b_i is not None:
+                aligned_seen += 1
+                if aligned_seen == window:
+                    if a_i == 0.0 or b_i == 0.0:
+                        return None
+                    else:
+                        return ((a_now / a_i - 1.0) - (b_now / b_i - 1.0)) * 100.0
+                else:
+                    pass
+            else:
+                pass
         return None
     else:
-        return points[-1][1]
+        points = rolling_excess(series, benchmark, window)
+        if not points or points[-1][0] != as_of:
+            return None
+        else:
+            return points[-1][1]
 
 
 def _avg_dollar_volume(bars: Sequence[Bar], window: int = 20) -> float | None:
@@ -1075,9 +1143,13 @@ def _prepare_symbol(
     earnings_dates: Sequence[str],
     earnings_coverage: tuple[str, str] | None,
     params: ScanParams,
+    *,
+    fs: _FastSeries | None = None,
+    bench_map: Mapping[str, float] | None = None,
 ) -> tuple[_Prepared | None, str | None]:
     min_needed = max(params.min_bars, MIN_REQUIRED_BARS, params.high_window)
-    if len(usable) < min_needed:
+    n_u = len(usable)
+    if n_u < min_needed:
         return None, "insufficient_history"
     else:
         pass
@@ -1092,7 +1164,13 @@ def _prepare_symbol(
     else:
         pass
 
-    avg_dv = _avg_dollar_volume(usable, 20)
+    if fs is not None:
+        if int(fs.pref_novol[n_u]) - int(fs.pref_novol[n_u - 20]) > 0:
+            avg_dv: float | None = None
+        else:
+            avg_dv = float(fs.pref_dv[n_u] - fs.pref_dv[n_u - 20]) / 20.0
+    else:
+        avg_dv = _avg_dollar_volume(usable, 20)
     if avg_dv is None or not math.isfinite(avg_dv):
         return None, "missing_volume"
     else:
@@ -1102,19 +1180,30 @@ def _prepare_symbol(
     else:
         pass
 
-    closes = [bar.close for bar in usable]
-    ema10 = ema(closes, 10)[-1]
-    ema20 = ema(closes, 20)[-1]
-    ema50_series = ema(closes, 50)
+    closes_list = fs.closes.tolist() if fs is not None else [bar.close for bar in usable]
+    ema10 = ema(closes_list, 10)[-1]
+    ema20 = ema(closes_list, 20)[-1]
+    ema50_series = ema(closes_list, 50)
     ema50 = ema50_series[-1]
     ema50_prev = ema50_series[-(EMA50_SLOPE_LOOKBACK + 1)]
-    ma200 = sum(closes[-MA200_WINDOW:]) / MA200_WINDOW
-    recent_highs = [bar.high for bar in usable[-params.high_window :]]
-    if any(not math.isfinite(h) or h <= 0.0 for h in recent_highs):
-        return None, "invalid_price"
+    ma200 = (
+        float(np.mean(fs.closes[-MA200_WINDOW:]))
+        if fs is not None
+        else sum(closes_list[-MA200_WINDOW:]) / MA200_WINDOW
+    )
+    if fs is not None:
+        if int(fs.pref_bad_high[n_u]) - int(fs.pref_bad_high[n_u - params.high_window]) > 0:
+            return None, "invalid_price"
+        else:
+            pass
+        peak_high = float(np.max(fs.highs[-params.high_window :]))
     else:
-        pass
-    peak_high = max(recent_highs)
+        recent_highs = [bar.high for bar in usable[-params.high_window :]]
+        if any(not math.isfinite(h) or h <= 0.0 for h in recent_highs):
+            return None, "invalid_price"
+        else:
+            pass
+        peak_high = max(recent_highs)
     if not all(
         math.isfinite(val) and val > 0.0
         for val in (ema10, ema20, ema50, ema50_prev, ma200, peak_high)
@@ -1123,17 +1212,28 @@ def _prepare_symbol(
     else:
         pass
 
-    dv126 = downside_volatility(closes, 126)
-    dv252 = downside_volatility(closes, 252)
+    if fs is not None:
+        end_i = n_u - 1
+        dv126 = _fast_downside_vol(fs, end_i, 126)
+        dv252 = _fast_downside_vol(fs, end_i, 252)
+    else:
+        dv126 = downside_volatility(closes_list, 126)
+        dv252 = downside_volatility(closes_list, 252)
     if dv126 is None or dv252 is None:
         return None, "invalid_price"
     else:
         pass
     dvol = max(dv126, dv252, VOL_FLOOR)
 
-    sr63 = log_slope_r2(closes, 63)
-    sr126 = log_slope_r2(closes, 126)
-    sr252 = log_slope_r2(closes, 252)
+    if fs is not None:
+        end_i = n_u - 1
+        sr63 = _fast_log_slope_r2(fs, end_i, 63)
+        sr126 = _fast_log_slope_r2(fs, end_i, 126)
+        sr252 = _fast_log_slope_r2(fs, end_i, 252)
+    else:
+        sr63 = log_slope_r2(closes_list, 63)
+        sr126 = log_slope_r2(closes_list, 126)
+        sr252 = log_slope_r2(closes_list, 252)
     if sr63 is None or sr126 is None or sr252 is None:
         return None, "zero_volatility"
     else:
@@ -1144,8 +1244,8 @@ def _prepare_symbol(
     q_252d = swing_quality_factor(sr252[0], sr252[1], dvol)
 
     series = [(bar.date, bar.close) for bar in usable]
-    rel_1m = _aligned_excess(series, benchmark, 21, as_of)
-    rel_3m = _aligned_excess(series, benchmark, 63, as_of)
+    rel_1m = _aligned_excess(series, benchmark, 21, as_of, bench_map=bench_map)
+    rel_3m = _aligned_excess(series, benchmark, 63, as_of, bench_map=bench_map)
     pullback_pct = (close / peak_high - 1.0) * 100.0
     ema_gap_pct = min(abs(close / ema10 - 1.0), abs(close / ema20 - 1.0)) * 100.0
     rvol_5d = relative_volume([bar.volume for bar in usable], days=5, base=20)
@@ -1310,22 +1410,22 @@ def _ranks_on_historical_day(
             continue
         else:
             pass
-        close = fs.closes[idx]
+        close = float(fs.closes[idx])
         if not math.isfinite(close) or close <= 0.0 or close < params.min_price:
             continue
         else:
             pass
-        if fs.pref_novol[idx + 1] - fs.pref_novol[idx + 1 - 20] > 0:
+        if int(fs.pref_novol[idx + 1]) - int(fs.pref_novol[idx + 1 - 20]) > 0:
             continue
         else:
             pass
-        avg_dv = (fs.pref_dv[idx + 1] - fs.pref_dv[idx + 1 - 20]) / 20.0
+        avg_dv = float(fs.pref_dv[idx + 1] - fs.pref_dv[idx + 1 - 20]) / 20.0
         if not math.isfinite(avg_dv) or avg_dv < params.min_avg_dollar_volume:
             continue
         else:
             pass
-        if fs.pref_bad_close[idx + 1] > 0:
-            slice_closes = fs.closes[: idx + 1]
+        if int(fs.pref_bad_close[idx + 1]) > 0:
+            slice_closes = fs.closes[: idx + 1].tolist()
             e10 = ema(slice_closes, 10)[-1]
             e20 = ema(slice_closes, 20)[-1]
             e50_seq = ema(slice_closes, 50)
@@ -1338,12 +1438,11 @@ def _ranks_on_historical_day(
                 pass
         else:
             pass
-        recent_highs = fs.highs[idx + 1 - params.high_window : idx + 1]
-        if any(not math.isfinite(h) or h <= 0.0 for h in recent_highs):
+        if int(fs.pref_bad_high[idx + 1]) - int(fs.pref_bad_high[idx + 1 - params.high_window]) > 0:
             continue
         else:
             pass
-        peak_high = max(recent_highs)
+        peak_high = float(np.max(fs.highs[idx + 1 - params.high_window : idx + 1]))
         if not math.isfinite(peak_high) or peak_high <= 0.0:
             continue
         else:
@@ -1544,6 +1643,7 @@ def scan_v4_core(
         date.fromisoformat(effective_as_of) + timedelta(days=params.earnings_blackout_days)
     ).isoformat()
     benchmark_series = [(bar.date, bar.close) for bar in bench_filtered]
+    bench_map = {bar.date: bar.close for bar in bench_filtered}
     default_tag = SymbolTags(None, (), None, (), False, False, False, ())
 
     evaluated = 0
@@ -1562,8 +1662,10 @@ def scan_v4_core(
             untagged += 1
         usable = _checked_bars(bars_by_symbol.get(symbol, ()), effective_as_of, symbol)
         checked_bars_by_symbol[symbol] = usable
+        fs_sym: _FastSeries | None = None
         if usable:
-            fast_by_symbol[symbol] = _build_fast_series(usable)
+            fs_sym = _build_fast_series(usable)
+            fast_by_symbol[symbol] = fs_sym
         else:
             pass
         item, reason = _prepare_symbol(
@@ -1575,6 +1677,8 @@ def scan_v4_core(
             earnings_dates=earnings_by_symbol.get(symbol, ()),
             earnings_coverage=earnings_coverage,
             params=params,
+            fs=fs_sym,
+            bench_map=bench_map,
         )
         if reason in {"insufficient_history", "stale_bars"}:
             insufficient += 1

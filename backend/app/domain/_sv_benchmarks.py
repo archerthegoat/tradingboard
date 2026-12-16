@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
@@ -39,12 +39,18 @@ class _PrecomputedMarketMatrices:
     target_rows: tuple[tuple[float, ...], ...]  # index k -> acct target weights at days[k]
     target_exps: tuple[float, ...]  # index k -> sum(target_rows[k]) (1.0 with defensive_asset)
     risky_exps: tuple[float, ...]  # index k -> decision.sleeve_exposure (risky sleeve only)
+    us3m_fix_dates: tuple[str, ...] = ()
+    us3m_fix_rates: tuple[float, ...] = ()
+    us3m_accruals: Mapping[tuple[str, str], float] = field(default_factory=dict)
 
 
 def _build_market_matrices(
     spec: sp.StrategySpec,
     bundle: eng.MarketDataBundle,
     backtest: eng.StrategyBacktestResult,
+    *,
+    shared_bars_map: Mapping[str, Mapping[str, tr.Bar]] | None = None,
+    shared_fixings: tuple[tuple[str, ...], tuple[float, ...]] | None = None,
 ) -> _PrecomputedMarketMatrices:
     """Precompute exact row-major market tuples for fast `math.sumprod` Stage A replay."""
     risky_symbols = spec.universe.symbols
@@ -53,9 +59,12 @@ def _build_market_matrices(
     days = backtest.days
     dates = tuple(d.date for d in days)
 
-    bars_map: dict[str, dict[str, tr.Bar]] = {}
+    bars_map: dict[str, Mapping[str, tr.Bar]] = {}
     for sym in symbols:
-        bars_map[sym] = {b.date: b for b in bundle.bars_by_symbol.get(sym, ())}
+        if shared_bars_map is not None and sym in shared_bars_map:
+            bars_map[sym] = shared_bars_map[sym]
+        else:
+            bars_map[sym] = {b.date: b for b in bundle.bars_by_symbol.get(sym, ())}
 
     divs_effective: dict[str, Mapping[str, float]] = {}
     for sym in symbols:
@@ -121,6 +130,23 @@ def _build_market_matrices(
     target_exps = tuple(math.fsum(row) for row in target_rows)
     risky_exps = tuple(float(d.decision.sleeve_exposure) for d in days)
 
+    if shared_fixings is not None:
+        fix_dates, fix_rates = shared_fixings
+    elif spec.execution.cash_yield == "US3M" and bundle.us3m_fixings:
+        fd_list, fr_list = tr._prepare_fixings(bundle.us3m_fixings)
+        fix_dates = tuple(fd_list)
+        fix_rates = tuple(fr_list)
+    else:
+        fix_dates = ()
+        fix_rates = ()
+
+    us3m_accruals_map: dict[tuple[str, str], float] = {}
+    if spec.execution.cash_yield == "US3M":
+        for k in range(1, len(dates)):
+            us3m_accruals_map[(dates[k - 1], dates[k])] = c_on[k]
+    else:
+        pass
+
     return _PrecomputedMarketMatrices(
         symbols=symbols,
         risky_symbols=risky_symbols,
@@ -136,6 +162,9 @@ def _build_market_matrices(
         target_rows=target_rows,
         target_exps=target_exps,
         risky_exps=risky_exps,
+        us3m_fix_dates=fix_dates,
+        us3m_fix_rates=fix_rates,
+        us3m_accruals=us3m_accruals_map,
     )
 
 
@@ -362,31 +391,148 @@ def _simulate_constant_benchmark_warm_started(
             w_const = {sym: val * (1.0 - 1e-15) for sym, val in w_const.items()}
     else:
         pass
-    target_list = [w_const for _ in sim_dates]
     costs = tr.CostAssumptions(
         commission_bps=spec.execution.commission_bps,
         spread_bps=spec.execution.spread_bps,
         slippage_bps=spec.execution.slippage_bps,
     )
-    cov_arg = bundle.coverage_by_symbol if spec.return_basis == "total_return" else None
-    sim = tr.simulate_portfolio_returns(
-        sim_dates,
-        mats.bars_map,
-        mats.divs_effective,
-        target_list,
-        fill_convention=spec.execution.fill_convention,
-        cash_yield=spec.execution.cash_yield,
-        costs=costs,
-        us3m_fixings=bundle.us3m_fixings if spec.execution.cash_yield == "US3M" else None,
-        coverage_by_symbol=cov_arg,
-        symbols=eff_syms,
-        required_return_basis=spec.return_basis,
-    )
-    scored = sim.days[2:]
-    r_a = tuple(d.r_stage_a for d in scored)
-    r_b = tuple(d.r_stage_b for d in scored)
-    u_cost = tuple(d.cost_commission + d.cost_spread + d.cost_slippage for d in scored)
-    return r_a, r_b, u_cost
+    # `mats.dates`, `mats.bars_map`, `mats.divs_effective`, and `mats.us3m_fix_*` were already
+    # validated by `backtest` over the superset `mats.dates` — run an exact bit-identical
+    # single-pass constant-weight loop without per-day dataclass / dict allocations.
+    if set(eff_syms).issubset(mats.bars_map.keys()) and (
+        spec.execution.cash_yield != "US3M" or bool(mats.us3m_fix_dates)
+    ):
+        sym_set = frozenset(eff_syms)
+        w_valid = tr._validate_target_weights(w_const, sym_set, eff_syms, sim_dates[0])
+        m_syms = len(eff_syms)
+        w_tgt = [w_valid[sym] for sym in eff_syms]
+        w_close = [0.0] * m_syms
+        bars_seq = [mats.bars_map[sym] for sym in eff_syms]
+        is_tr = spec.return_basis == "total_return"
+        divs_seq = [mats.divs_effective.get(sym, {}) if is_tr else {} for sym in eff_syms]
+        is_next_open = spec.execution.fill_convention == "next_open"
+        is_us3m = spec.execution.cash_yield == "US3M"
+        us3m_acc = mats.us3m_accruals if is_us3m else {}
+        fix_dates = mats.us3m_fix_dates
+        fix_rates = mats.us3m_fix_rates
+        max_stale = tr.MAX_US3M_FIXING_STALE_CALENDAR_DAYS
+        comm_rate = costs.commission_bps / 10_000.0
+        half_spread_rate = (0.5 * costs.spread_bps) / 10_000.0
+        slip_rate = costs.slippage_bps / 10_000.0
+
+        r_a_list: list[float] = []
+        r_b_list: list[float] = []
+        u_cost_list: list[float] = []
+        for idx in range(1, len(sim_dates)):
+            prev_d = sim_dates[idx - 1]
+            cur_d = sim_dates[idx]
+            if is_us3m:
+                cached_c = us3m_acc.get((prev_d, cur_d))
+                if cached_c is not None:
+                    c_on = cached_c
+                else:
+                    c_on = tr._accrue_from_indexed_fixings(
+                        prev_d, cur_d, fix_dates, fix_rates, max_stale
+                    )
+            else:
+                c_on = 0.0
+            cash_prev = max(0.0, 1.0 - sum(w_close))
+
+            if is_next_open:
+                r_on_vals = [0.0] * m_syms
+                risky_on = 0.0
+                for si in range(m_syms):
+                    prev_bar = bars_seq[si][prev_d]
+                    cur_bar = bars_seq[si][cur_d]
+                    div_t = float(divs_seq[si].get(cur_d, 0.0)) if is_tr else 0.0
+                    r_on = (cur_bar.open + div_t) / prev_bar.close - 1.0
+                    r_on_vals[si] = r_on
+                    risky_on += w_close[si] * r_on
+                g_on = 1.0 + risky_on + cash_prev * c_on
+                if not math.isfinite(g_on) or g_on <= 0.0:
+                    raise ValueError(f"non-positive overnight gross factor on {cur_d}: {g_on!r}")
+                else:
+                    pass
+                turnover = 0.0
+                for si in range(m_syms):
+                    w_d = (w_close[si] * (1.0 + r_on_vals[si])) / g_on
+                    turnover += abs(w_tgt[si] - w_d)
+
+                r_id_vals = [0.0] * m_syms
+                risky_id = 0.0
+                for si in range(m_syms):
+                    cur_bar = bars_seq[si][cur_d]
+                    r_id = cur_bar.close / cur_bar.open - 1.0
+                    r_id_vals[si] = r_id
+                    risky_id += w_tgt[si] * r_id
+                g_id = 1.0 + risky_id
+                if not math.isfinite(g_id) or g_id <= 0.0:
+                    raise ValueError(f"non-positive intraday gross factor on {cur_d}: {g_id!r}")
+                else:
+                    pass
+                w_close = [(w_tgt[si] * (1.0 + r_id_vals[si])) / g_id for si in range(m_syms)]
+                r_a_val = g_on * g_id - 1.0
+            else:
+                r_cc_vals = [0.0] * m_syms
+                risky_cc = 0.0
+                for si in range(m_syms):
+                    prev_bar = bars_seq[si][prev_d]
+                    cur_bar = bars_seq[si][cur_d]
+                    div_t = float(divs_seq[si].get(cur_d, 0.0)) if is_tr else 0.0
+                    r_cc = (cur_bar.close + div_t) / prev_bar.close - 1.0
+                    r_cc_vals[si] = r_cc
+                    risky_cc += w_close[si] * r_cc
+                g_cc = 1.0 + risky_cc + cash_prev * c_on
+                if not math.isfinite(g_cc) or g_cc <= 0.0:
+                    raise ValueError(
+                        f"non-positive close-to-close gross factor on {cur_d}: {g_cc!r}"
+                    )
+                else:
+                    pass
+                turnover = 0.0
+                for si in range(m_syms):
+                    w_d = (w_close[si] * (1.0 + r_cc_vals[si])) / g_cc
+                    turnover += abs(w_tgt[si] - w_d)
+                w_close = list(w_tgt)
+                r_a_val = g_cc - 1.0
+
+            cost_comm = turnover * comm_rate
+            cost_spread = turnover * half_spread_rate
+            cost_slip = turnover * slip_rate
+            cost_tot = cost_comm + cost_spread + cost_slip
+            r_b_val = r_a_val - cost_tot
+            if not math.isfinite(r_b_val) or 1.0 + r_b_val <= 0.0:
+                raise ValueError(f"non-positive Stage B gross factor on {cur_d}: {1.0 + r_b_val!r}")
+            else:
+                pass
+            if idx >= 2:
+                r_a_list.append(r_a_val)
+                r_b_list.append(r_b_val)
+                u_cost_list.append(cost_tot)
+            else:
+                pass
+        return tuple(r_a_list), tuple(r_b_list), tuple(u_cost_list)
+    else:
+        target_list = [w_const for _ in sim_dates]
+        cov_arg = bundle.coverage_by_symbol if spec.return_basis == "total_return" else None
+        sim = tr.simulate_portfolio_returns(
+            sim_dates,
+            mats.bars_map,
+            mats.divs_effective,
+            target_list,
+            fill_convention=spec.execution.fill_convention,
+            cash_yield=spec.execution.cash_yield,
+            costs=costs,
+            us3m_fixings=bundle.us3m_fixings if spec.execution.cash_yield == "US3M" else None,
+            coverage_by_symbol=cov_arg,
+            symbols=eff_syms,
+            required_return_basis=spec.return_basis,
+        )
+        scored = sim.days[2:]
+        r_a = tuple(d.r_stage_a for d in scored)
+        r_b = tuple(d.r_stage_b for d in scored)
+        u_cost = tuple(d.cost_commission + d.cost_spread + d.cost_slippage for d in scored)
+        return r_a, r_b, u_cost
 
 
 def _normalize_weights_for_benchmark_a(
