@@ -14,9 +14,9 @@ import type {
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { HotkeysProvider } from '@/lib/hotkeys'
 import { MonteCarloPanel } from './MonteCarloAndSignalView'
-import { groupStrategiesByKey, parseStrategyReport } from './quantHelpers'
+import { computeStrategyGateProgress, groupStrategiesByKey, parseStrategyReport } from './quantHelpers'
 import { StrategyDirectory } from './StrategyDirectory'
-import { computeStrategyGateProgress, StrategyGateFunnel } from './StrategyGateFunnel'
+import { StrategyGateFunnel } from './StrategyGateFunnel'
 import { MonthlyReturnHeatmap, RebalanceBlotterPanel, RollingDiagnosticsStrip, StrategyTearsheetChart } from './StrategyTearsheetView'
 
 const FORBIDDEN_WORDING_RE = /买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i

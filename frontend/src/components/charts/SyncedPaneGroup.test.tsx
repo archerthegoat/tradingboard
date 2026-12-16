@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { EventTimelineResponse } from '@/api/queries'
 import { filterPointsByRange } from '@/lib/chartRange'
-import { EventTimelineChart } from '@/pages/events/EventTimelineChart'
+import { EventTimelineChart } from '@/pages/quant/EventTimelineChart'
 import { getDarkChartOptions } from './chartTheme'
 import { type SyncedGroupPane, SyncedPaneGroup } from './SyncedPaneGroup'
 

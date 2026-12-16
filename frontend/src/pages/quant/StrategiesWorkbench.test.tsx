@@ -1247,20 +1247,21 @@ test('v4 unified /radar displays Promoted Active Strategies live target_exposure
   expect(monitor).toHaveTextContent('已晋升生效 2 项')
   expect(monitor).not.toHaveTextContent('index_drawdown_guard')
 
-  // Healthy promoted strategy card shows normalized exposure, per-leg weight & raw-price ATR reference stop
+  // Healthy promoted strategy card shows clean Chinese status badge (zero raw debug/command strings), normalized exposure, per-leg weight & raw-price ATR reference stop
   const healthyCard = await within(monitor).findByRole('article', { name: '策略暴露 spx_trend_vol_guard' })
-  await waitFor(() => expect(healthyCard).toHaveTextContent('complete=true'))
-  expect(healthyCard).toHaveTextContent('actionable=true')
+  await waitFor(() => expect(healthyCard).toHaveTextContent('数据完整'))
   expect(healthyCard).toHaveTextContent('100.0%')
   expect(healthyCard).toHaveTextContent('前日 50.0%')
   expect(healthyCard).toHaveTextContent('548.25')
+  expect(healthyCard.textContent ?? '').not.toMatch(/complete=true|actionable=true|target_exposure\/1|PRAGMA/)
 
-  // Fail-closed promoted strategy card shows prominent alert & missing_reasons
+  // Fail-closed promoted strategy card shows prominent Chinese fail-closed alert & missing_reasons (never carries forward prior exposure)
   const failCard = await within(monitor).findByRole('article', { name: '策略暴露 qqq_dip_sleeve' })
-  await waitFor(() => expect(failCard).toHaveTextContent('complete=false'))
-  expect(failCard).toHaveTextContent('Fail-Closed')
-  expect(failCard).toHaveTextContent('sleeve_exposure=null')
+  await waitFor(() => expect(failCard).toHaveTextContent('数据缺失·暂停'))
+  expect(within(failCard).getByRole('alert')).toHaveTextContent('Fail-Closed')
+  expect(failCard).toHaveTextContent('严禁沿用前值')
   expect(failCard).toHaveTextContent('missing_dividend_coverage')
+  expect(failCard.textContent ?? '').not.toMatch(/complete=false|sleeve_exposure=null|PRAGMA/)
 
   // Clicking "详情与历史回放" deep-links straight to /quant?tab=strategies&skey=...&sv=1&stab=signal
   await user.click(within(healthyCard).getByRole('button', { name: /详情与历史回放/ }))

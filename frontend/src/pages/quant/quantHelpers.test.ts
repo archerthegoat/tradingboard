@@ -186,7 +186,7 @@ describe('groupEventsByKey, buildLatestVersionMap & summarizeCondition', () => {
   })
 })
 
-const OWNED_SOURCES = import.meta.glob<string>('../{valuation,quant,events}/*.{ts,tsx}', {
+const OWNED_SOURCES = import.meta.glob<string>('../{valuation,quant}/*.{ts,tsx}', {
   query: '?raw',
   import: 'default',
   eager: true,
@@ -194,10 +194,10 @@ const OWNED_SOURCES = import.meta.glob<string>('../{valuation,quant,events}/*.{t
 
 describe('v6 Obsidian Dark legibility & zero-cycle static invariants', () => {
   const prodEntries = Object.entries(OWNED_SOURCES).filter(
-    ([rel]) => !/\.test\.(ts|tsx)$/.test(rel) && !rel.endsWith('/ActiveRadarPanel.tsx'),
+    ([rel]) => !/\.test\.(ts|tsx)$/.test(rel),
   )
 
-  it('enforces zero <12px Tailwind classes and zero SVG fontSize < 12 across valuation/quant/events', () => {
+  it('enforces zero <12px Tailwind classes and zero SVG fontSize < 12 across valuation/quant', () => {
     expect(prodEntries.length).toBeGreaterThanOrEqual(15)
     const sub12Pattern =
       /text-\[(?:[0-9]|1[01])(?:\.\d+)?px\]|fontSize=(?:["'](?:[0-9]|1[01])(?:\.\d+)?["']|\{(?:[0-9]|1[01])(?:\.\d+)?\})/g
