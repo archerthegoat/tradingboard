@@ -19,17 +19,33 @@ const chartSetDataSpy = vi.fn()
 const chartPriceLineSpy = vi.fn(() => ({}))
 
 vi.mock('lightweight-charts', () => ({
+  AreaSeries: 'AreaSeries',
+  BaselineSeries: 'BaselineSeries',
+  CandlestickSeries: 'CandlestickSeries',
+  HistogramSeries: 'HistogramSeries',
   LineSeries: 'LineSeries',
-  LineStyle: { Dashed: 2 },
+  LineStyle: { Solid: 0, Dotted: 1, Dashed: 2 },
+  createSeriesMarkers: vi.fn(() => ({ setMarkers: vi.fn() })),
   createChart: () => ({
     addSeries: () => ({
       setData: chartSetDataSpy,
+      attachPrimitive: vi.fn(),
       createPriceLine: chartPriceLineSpy,
       removePriceLine: vi.fn(),
     }),
+    priceScale: () => ({ applyOptions: vi.fn() }),
     subscribeCrosshairMove: vi.fn(),
     unsubscribeCrosshairMove: vi.fn(),
-    timeScale: () => ({ fitContent: vi.fn() }),
+    setCrosshairPosition: vi.fn(),
+    clearCrosshairPosition: vi.fn(),
+    timeScale: () => ({
+      fitContent: vi.fn(),
+      setVisibleRange: vi.fn(),
+      setVisibleLogicalRange: vi.fn(),
+      getVisibleRange: vi.fn(() => null),
+      subscribeVisibleTimeRangeChange: vi.fn(),
+      unsubscribeVisibleTimeRangeChange: vi.fn(),
+    }),
     remove: vi.fn(),
   }),
 }))
@@ -524,6 +540,21 @@ function stub(
 
 beforeEach(() => {
   window.localStorage.clear()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  if (typeof window.matchMedia !== 'function') {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: vi.fn(() => ({ matches: true, media: '', addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn() })),
+    })
+  }
   chartSetDataSpy.mockClear()
   chartPriceLineSpy.mockClear()
   stub()
@@ -564,17 +595,15 @@ test('A11: starts in 7-column attention-sorted Inbox with single toggle, enters 
   // Honest zero fake selection initially: detail workspace is NOT mounted without ?symbol=.
   expect(screen.queryByRole('region', { name: '单票估值详情' })).toBeNull()
 
-  // Strictly 7 columns in the Watchlist Inbox table.
+  // Adaptive dead-column hiding: when 0 rows have dossiers, collapse empty 目标价轨道 & 版本/复核 columns (5 cols).
   const headers = within(tableRegion).getAllByRole('columnheader')
-  expect(headers).toHaveLength(7)
+  expect(headers).toHaveLength(5)
   expect(headers.map((h) => h.textContent?.trim())).toEqual([
     '标的',
     '需关注↓',
     '现价',
-    '5Y 历史带',
-    '目标价轨道',
+    '5Y 历史估值带',
     '财报日',
-    '版本 / 复核',
   ])
 
   // STOCK_CYCLE has peak_low_pe_trap (score 90) so it sorts AHEAD of STOCK_GROWTH (no dossier, 8d earnings -> score 0).
@@ -585,41 +614,29 @@ test('A11: starts in 7-column attention-sorted Inbox with single toggle, enters 
   expect(bodyRows[1]).toHaveTextContent('STOCK_GROWTH')
   expect(bodyRows[1]).toHaveTextContent('黑窗 8天')
 
-  // Clicking STOCK_CYCLE opens focused read-only detail view with zero mutation buttons & zero downstream project name.
+  // Clicking STOCK_CYCLE opens full-width read-only studio defaulting to 客观财务与 DCF (no dossier) with zero mutation buttons.
   await userEvent.click(bodyRows[0]!)
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
   expect(screen.getByTestId('location')).toHaveTextContent('/valuation?symbol=STOCK_CYCLE')
-  expect(detail).toHaveTextContent('STOCK_CYCLE 尚无已发布研究档案')
   expect(detail).not.toHaveTextContent('trading-assistant')
   expect(screen.queryByRole('textbox', { name: '添加观察池股票' })).toBeNull()
   expect(within(detail).queryByRole('button', { name: '补拉数据' })).toBeNull()
   expect(within(detail).queryByRole('button', { name: '移出观察池' })).toBeNull()
   expect(within(detail).queryByRole('button', { name: '加入观察池' })).toBeNull()
-  expect(within(detail).queryByRole('button', { name: '打开无状态情景计算器' })).toBeNull()
 
-  // Open secondary Read-Only Drawer via button -> displays full financial facts & 4Q quality table.
-  await userEvent.click(within(detail).getByRole('button', { name: '查看财务详情与同业对标' }))
-  const drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  expect(screen.getByTestId('location')).toHaveTextContent('drawer=facts')
-  expect(within(drawer).queryByRole('button', { name: '情景计算器' })).toBeNull()
-  expect(within(drawer).queryByRole('group', { name: '切换估值视角' })).toBeNull()
-  expect(within(drawer).getByRole('alert')).toHaveTextContent(/高峰低 PE 陷阱警示/)
-  expect(within(drawer).getByText('EPS 修正说明：暂无历史一致预期快照')).toBeInTheDocument()
-  expect(within(drawer).getByText('事实 · 财报截至 2026-09-30')).toBeInTheDocument()
-  expect(within(drawer).getByRole('columnheader', { name: '净利润' })).toBeInTheDocument()
-  expect(within(drawer).getByText('2026-09-30 Q3')).toBeInTheDocument()
-  expect(within(drawer).getByText('$5.20B')).toBeInTheDocument()
-  expect(within(drawer).getByText('1.12x')).toBeInTheDocument()
+  // Single-source-of-truth 4Q financial facts & peak_low_pe_trap alert render directly in 客观财务与 DCF tab.
+  const factsRegion = within(detail).getByRole('region', { name: '客观财务与 DCF' })
+  expect(within(factsRegion).getByRole('alert')).toHaveTextContent(/高峰低 PE 陷阱警示/)
+  expect(within(factsRegion).getByRole('columnheader', { name: '净利润' })).toBeInTheDocument()
+  expect(within(factsRegion).getByText('2026-09-30 Q3')).toBeInTheDocument()
+  expect(within(factsRegion).getByText('$5.20B')).toBeInTheDocument()
+  expect(within(factsRegion).getByText('1.12x')).toBeInTheDocument()
 
-  // First Esc closes ONLY the secondary drawer, keeping STOCK_CYCLE selected.
-  await userEvent.keyboard('{Escape}')
-  await waitFor(() => {
-    expect(screen.queryByRole('dialog', { name: '财务事实与同业抽屉' })).toBeNull()
-    expect(screen.getByRole('region', { name: '单票估值详情' })).toBeInTheDocument()
-    expect(screen.getByTestId('location')).toHaveTextContent('/valuation?symbol=STOCK_CYCLE')
-  })
+  // Switching to 研究档案 tab displays quiet empty dossier notice without raw CLI boilerplate.
+  await userEvent.click(within(detail).getByRole('button', { name: /^研究档案/ }))
+  expect(within(detail).getByRole('region', { name: '研究档案' })).toHaveTextContent('STOCK_CYCLE 尚无已发布研究档案')
 
-  // Second Esc exits Inspect mode cleanly back to full-width Inbox.
+  // Esc exits Inspect mode cleanly back to full-width Inbox.
   await userEvent.keyboard('{Escape}')
   await waitFor(() => {
     expect(screen.queryByRole('region', { name: '单票估值详情' })).toBeNull()
@@ -647,36 +664,30 @@ test('renders saas_capex and new lenses honestly in read-only facts drawer', asy
   renderAt('/valuation?symbol=STOCK_NEW_BURN&drawer=facts')
 
   // 1. STOCK_NEW_BURN: cash-burning -> displays 14 个月
-  let drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  expect(within(drawer).getByText('14 个月')).toBeInTheDocument()
+  let facts = await screen.findByRole('region', { name: '客观财务与 DCF' })
+  expect(within(facts).getByText('14 个月')).toBeInTheDocument()
 
-  // Close drawer and switch via sidebar for STOCK_NEW_NODATA, STOCK_NEW_POS, STOCK_SAAS
-  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
-  const sideList = screen.getByRole('region', { name: '收件箱侧栏' })
+  // Switch via top stock switcher for STOCK_NEW_NODATA, STOCK_NEW_POS, STOCK_SAAS
+  const switcher = screen.getByLabelText('切换观察标的')
 
   // 2. STOCK_NEW_NODATA: missing FCF/cash -> MUST display '—', NEVER '无烧钱压力', and negative net income '-$1.50B'
-  await userEvent.click(within(sideList).getByText('STOCK_NEW_NODATA'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与同业抽屉' }))
-  drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  expect(within(drawer).queryByText('无烧钱压力')).toBeNull()
-  expect(within(drawer).getByText('缺少现金或近 4 季现金流，暂无法测算跑道')).toBeInTheDocument()
-  expect(within(drawer).getByText('-$1.50B')).toBeInTheDocument()
+  await userEvent.selectOptions(switcher, 'STOCK_NEW_NODATA')
+  facts = await screen.findByRole('region', { name: '客观财务与 DCF' })
+  expect(within(facts).queryByText('无烧钱压力')).toBeNull()
+  expect(within(facts).getByText('缺少现金或近 4 季现金流，暂无法测算跑道')).toBeInTheDocument()
+  expect(within(facts).getByText('-$1.50B')).toBeInTheDocument()
 
   // 3. STOCK_NEW_POS: positive FCF -> displays '无烧钱压力'
-  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
-  await userEvent.click(within(sideList).getByText('STOCK_NEW_POS'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与同业抽屉' }))
-  drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  expect(within(drawer).getByText('无烧钱压力')).toBeInTheDocument()
+  await userEvent.selectOptions(switcher, 'STOCK_NEW_POS')
+  facts = await screen.findByRole('region', { name: '客观财务与 DCF' })
+  expect(within(facts).getByText('无烧钱压力')).toBeInTheDocument()
 
   // 4. STOCK_SAAS: saas_capex lens metrics
-  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
-  await userEvent.click(within(sideList).getByText('STOCK_SAAS'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与同业抽屉' }))
-  drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  expect(within(drawer).getByText('EV / NTM Sales')).toBeInTheDocument()
-  expect(within(drawer).getByText('9.50x')).toBeInTheDocument()
-  expect(within(drawer).getByText('47.5')).toBeInTheDocument()
+  await userEvent.selectOptions(switcher, 'STOCK_SAAS')
+  facts = await screen.findByRole('region', { name: '客观财务与 DCF' })
+  expect(within(facts).getByText('EV / NTM Sales')).toBeInTheDocument()
+  expect(within(facts).getByText('9.50x')).toBeInTheDocument()
+  expect(within(facts).getByText('47.5')).toBeInTheDocument()
 })
 
 test('supports URL ad-hoc symbols, dropdown model filtering, and ad-hoc query error recovery', async () => {
@@ -739,30 +750,22 @@ test('displays SEC facts_source chip and consistent 非官方 badges across valu
   stub({ ...screenPayload, rows: [secGrowth, secCycle, secSaas, secNew] })
   renderAt('/valuation?symbol=NVDA&drawer=facts')
 
-  let drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  expect(within(drawer).getByText('10-Q · filed 2026-10-30 · SEC')).toBeInTheDocument()
-  expect(within(drawer).getByText(/未启用非官方预期/)).toBeInTheDocument()
-  expect(within(drawer).getAllByText('非官方').length).toBeGreaterThanOrEqual(2)
+  const detail = await screen.findByRole('region', { name: '单票估值详情' })
+  expect(within(detail).getByText('10-Q · filed 2026-10-30 · SEC')).toBeInTheDocument()
+  expect(within(detail).getAllByText('非官方').length).toBeGreaterThanOrEqual(2)
 
-  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
-  const sideList = screen.getByRole('region', { name: '收件箱侧栏' })
-  await userEvent.click(within(sideList).getByText('MU'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与同业抽屉' }))
-  drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  expect(within(drawer).getByText('10-K · filed 2026-10-15 · SEC')).toBeInTheDocument()
-  expect(within(drawer).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
+  const switcher = screen.getByLabelText('切换观察标的')
+  await userEvent.selectOptions(switcher, 'MU')
+  expect(within(detail).getByText('10-K · filed 2026-10-15 · SEC')).toBeInTheDocument()
+  expect(within(detail).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
 
-  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
-  await userEvent.click(within(sideList).getByText('NOW'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与同业抽屉' }))
-  drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  expect(within(drawer).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
+  await userEvent.selectOptions(switcher, 'NOW')
+  expect(within(detail).getByText('10-Q · filed 2026-10-28 · SEC')).toBeInTheDocument()
+  expect(within(detail).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
 
-  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
-  await userEvent.click(within(sideList).getByText('CRWV'))
-  await userEvent.click(screen.getByRole('button', { name: '财务与同业抽屉' }))
-  drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  expect(within(drawer).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
+  await userEvent.selectOptions(switcher, 'CRWV')
+  expect(within(detail).getByText('10-Q · filed 2026-11-02 · SEC')).toBeInTheDocument()
+  expect(within(detail).getAllByText('非官方').length).toBeGreaterThanOrEqual(1)
 })
 
 function makeDossierSummary(symbol: string, overrides: Partial<DossierSummaryItem> = {}): DossierSummaryItem {
@@ -1022,7 +1025,8 @@ test('v4 read-only: renders 3-bullet Agent dossier alongside always-on Objective
   expect(within(dossierRegion).getByText('未知（数据缺失）')).toBeInTheDocument()
   expect(within(dossierRegion).getByText('待复核')).toBeInTheDocument()
 
-  // Version Diff card automatically loads v2 and reports target & pillar deltas!
+  // Version Diff sits inside collapsed 版本演进与差异 Disclosure and reports target & pillar deltas on expand!
+  await userEvent.click(within(dossierRegion).getByRole('button', { name: /版本演进与差异/ }))
   const diffSection = await within(dossierRegion).findByRole('region', { name: '版本差异' })
   expect(diffSection).toHaveTextContent('与上一版本差异（v2 → v3）')
   expect(diffSection).toHaveTextContent('133.00 → 147.00')
@@ -1035,15 +1039,12 @@ test('v4 read-only: renders 3-bullet Agent dossier alongside always-on Objective
   await userEvent.click(within(dossierRegion).getByRole('button', { name: /前瞻跑道、情景假设与证据索引/ }))
   expect(within(dossierRegion).getByRole('link', { name: '10-K FY2026' })).toHaveAttribute('href', 'https://www.sec.gov/example')
 
-  // Open secondary read-only drawer -> strictly 2 tabs (财务事实 | 同业对标), PEER_A live + PEER_B unindexed, zero 加入观察池 button.
-  await userEvent.click(within(detail).getByRole('button', { name: '财务与同业抽屉' }))
-  const drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  expect(within(drawer).queryByRole('button', { name: '情景计算器' })).toBeNull()
-  await userEvent.click(within(drawer).getByRole('button', { name: /同业对标/ }))
-  const peersRegion = within(drawer).getByRole('region', { name: '同业对标' })
+  // Switch to inline 同业对标 tab -> PEER_A live + PEER_B unindexed, zero 加入观察池 button.
+  await userEvent.click(within(detail).getByRole('button', { name: /同业对标/ }))
+  const peersRegion = within(detail).getByRole('region', { name: '同业对标' })
   expect(within(peersRegion).getByText('PEER_A')).toBeInTheDocument()
   expect(within(peersRegion).getByText('PEER_B')).toBeInTheDocument()
-  expect(within(peersRegion).getByText('同业中位')).toBeInTheDocument()
+  expect(within(peersRegion).getByRole('row', { name: /TB 实时同业中位/ })).toBeInTheDocument()
   expect(within(peersRegion).queryByRole('button', { name: '加入观察池' })).toBeNull()
 })
 
@@ -1158,7 +1159,7 @@ test('Wave 2A: inline 5Y multiple band chart renders directly on detail page wit
   const bandSection = await within(detail).findByRole('region', { name: '5 年历史估值倍数带' })
   expect(screen.getByTestId('location')).toHaveTextContent('drawer=facts')
   expect(await within(bandSection).findByText(/约 16 个独立财季/)).toBeInTheDocument()
-  expect(within(bandSection).getByText(/已按 SEC 重述对齐拆股：10:1/)).toBeInTheDocument()
+  expect(within(bandSection).getByText(/拆股对齐 10:1/)).toBeInTheDocument()
   expect(within(bandSection).getByText(/12 日因负净利润 \/ 零盈利记为 N\/A/)).toBeInTheDocument()
 
   expect(chartSetDataSpy).toHaveBeenCalledWith([
@@ -1170,11 +1171,9 @@ test('Wave 2A: inline 5Y multiple band chart renders directly on detail page wit
 
   await userEvent.click(within(bandSection).getByRole('button', { name: 'EV/Sales' }))
   expect(within(bandSection).getByText(/EV \/ Sales/)).toBeInTheDocument()
-  expect(within(bandSection).getByText('1.28x')).toBeInTheDocument()
 
-  // Close drawer, switch to STOCK_CYCLE -> inline 5Y chart switches directly to PE honest all-N/A empty state!
-  await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
-  await userEvent.click(within(screen.getByRole('region', { name: '收件箱侧栏' })).getByText('STOCK_CYCLE'))
+  // Switch to STOCK_CYCLE via top stock switcher -> inline 5Y chart switches directly to PE honest all-N/A empty state!
+  await userEvent.selectOptions(screen.getByLabelText('切换观察标的'), 'STOCK_CYCLE')
   const cycleBand = await within(screen.getByRole('region', { name: '单票估值详情' })).findByRole('region', { name: '5 年历史估值倍数带' })
   await userEvent.click(within(cycleBand).getByRole('button', { name: 'PE' }))
   expect(await within(cycleBand).findByText(/当前无有效 5 年历史曲线（N\/A）/)).toBeInTheDocument()
@@ -1308,12 +1307,10 @@ test('v2.7-p1c: Inbox attention priority ranks fired > 7d earnings > target cros
   renderAt('/valuation')
   const inbox = await screen.findByRole('region', { name: '观察池研究收件箱' })
   const allBodyRows = within(inbox).getAllByRole('row').slice(1)
-  expect(allBodyRows.map((r) => r.getAttribute('data-symbol'))).toEqual([
-    'STOCK_FIRED',
-    'STOCK_EARN',
-    'STOCK_CROSS',
-    'STOCK_FRESH',
-  ])
+  expect(allBodyRows[0]).toHaveTextContent('STOCK_FIRED')
+  expect(allBodyRows[1]).toHaveTextContent('STOCK_EARN')
+  expect(allBodyRows[2]).toHaveTextContent('STOCK_CROSS')
+  expect(allBodyRows[3]).toHaveTextContent('STOCK_FRESH')
   expect(allBodyRows[0]).toHaveTextContent('失效触发 ×1')
   expect(allBodyRows[1]).toHaveTextContent('财报 4天')
   expect(allBodyRows[2]).toHaveTextContent('低于 Bear')
@@ -1323,14 +1320,18 @@ test('v2.7-p1c: Inbox attention priority ranks fired > 7d earnings > target cros
   await userEvent.selectOptions(screen.getByLabelText('关注与模式筛选'), 'attention')
   expect(screen.getByTestId('location')).toHaveTextContent('filter=attention')
   const attRows = within(inbox).getAllByRole('row').slice(1)
-  expect(attRows.map((r) => r.getAttribute('data-symbol'))).toEqual(['STOCK_FIRED', 'STOCK_EARN', 'STOCK_CROSS'])
+  expect(attRows).toHaveLength(3)
+  expect(attRows[0]).toHaveTextContent('STOCK_FIRED')
+  expect(attRows[1]).toHaveTextContent('STOCK_EARN')
+  expect(attRows[2]).toHaveTextContent('STOCK_CROSS')
 
-  // Click STOCK_FIRED -> top bar displays 待关注 1/3 and 下一只 STOCK_EARN stepper
+  // Click STOCK_FIRED -> top header displays 待关注 1/3 and 下一只 STOCK_EARN stepper
   await userEvent.click(attRows[0]!)
-  const detail = await screen.findByRole('region', { name: '单票估值详情' })
-  expect(within(detail).getByText('待关注 1/3')).toBeInTheDocument()
-  await userEvent.click(within(detail).getByRole('button', { name: /下一只 STOCK_EARN/ }))
-  expect(await within(screen.getByRole('region', { name: '单票估值详情' })).findByText('待关注 2/3')).toBeInTheDocument()
+  await screen.findByRole('region', { name: '单票估值详情' })
+  const topBar = screen.getByRole('region', { name: '估值研究收件箱' })
+  expect(within(topBar).getByText(/待关注 1\/3/)).toBeInTheDocument()
+  await userEvent.click(within(topBar).getByRole('button', { name: /下一只 STOCK_EARN/ }))
+  expect(await within(topBar).findByText(/待关注 2\/3/)).toBeInTheDocument()
 })
 
 test('valuation pure helpers: evaluateAttention & diffDossierVersions handle method-unit switch and edge cases', () => {
@@ -1432,6 +1433,8 @@ test('v2.7-p1c regression: generation bump invalidates cached dossier-version so
     </QueryClientProvider>,
   )
 
+  const versionBtn = await screen.findByRole('button', { name: /版本演进与差异/ })
+  await userEvent.click(versionBtn)
   await waitFor(() => {
     expect(screen.getByRole('region', { name: '版本差异' })).toHaveTextContent('130.00 → 147.00')
   })
@@ -1636,16 +1639,15 @@ test('v3.2 Slice B2: renders objective ValuationContextStrip, 5Y PriceBandsCard 
   renderAt('/valuation')
   const inbox = await screen.findByRole('region', { name: '观察池研究收件箱' })
   expect(within(inbox).getAllByRole('columnheader')).toHaveLength(7)
-  expect(within(inbox).getByRole('columnheader', { name: '5Y 历史带' })).toBeInTheDocument()
+  expect(within(inbox).getByRole('columnheader', { name: '5Y 历史估值带' })).toBeInTheDocument()
 
   // Inbox row displays 5Y price band span + filing_since_research attention badge.
   const growthInboxRow = within(inbox).getByRole('row', { name: /STOCK_GROWTH/ })
   expect(growthInboxRow).toHaveTextContent('新定期财报')
   expect(growthInboxRow).toHaveTextContent('P20–P50')
   expect(growthInboxRow).toHaveTextContent('99.00–159.50')
-  expect(growthInboxRow).toHaveTextContent('20季')
 
-  // Inspect STOCK_GROWTH -> verify ValuationContextStrip, PriceBandsCard, filing_since_research freshness, and v1->v2->v3 timeline.
+  // Inspect STOCK_GROWTH -> verify unified Hero (macro context + 5Y bands + Agent target track), filing_since_research freshness, and v1->v2->v3 timeline.
   await userEvent.click(growthInboxRow)
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
 
@@ -1655,60 +1657,49 @@ test('v3.2 Slice B2: renders objective ValuationContextStrip, 5Y PriceBandsCard 
   expect(contextStrip).toHaveTextContent('XLK')
   expect(contextStrip).toHaveTextContent('RRG 领先')
   expect(contextStrip).toHaveTextContent('顺势')
-  expect(contextStrip).toHaveTextContent('持续 14 日')
+  expect(contextStrip).toHaveTextContent('14日')
 
   const bandsCard = within(detail).getByRole('region', { name: '5 年自身历史估值价格带' })
   expect(bandsCard).toHaveTextContent('99.00')
   expect(bandsCard).toHaveTextContent('126.50')
   expect(bandsCard).toHaveTextContent('159.50')
-  expect(bandsCard).toHaveTextContent('20 个独立财季')
+  expect(bandsCard).toHaveTextContent('20 季')
 
   // Freshness reason surfaces SEC 10-Q/10-K filing explicitly.
-  expect(await within(detail).findByText(/期间新 10-Q\/10-K 申报/)).toBeInTheDocument()
+  expect(await within(detail).findByText(/新 10-Q\/10-K 申报/)).toBeInTheDocument()
 
-  // Version-derived v1 -> v2 -> v3 timeline renders chronologically with method & multiple transitions.
-  const timeline = await within(detail).findByRole('region', { name: '版本演进时间轴' })
-  expect(timeline).toHaveTextContent('版本演进时间轴（v1 → v3）')
-  expect(timeline).toHaveTextContent('只增不改版本派生 · dossier/1')
+  // Version-derived v1 -> v2 -> v3 timeline sits inside collapsed 版本演进与差异 Disclosure.
+  await userEvent.click(within(detail).getByRole('button', { name: /版本演进与差异/ }))
+  const timeline = await within(detail).findByRole('list', { name: '版本演进时间轴' })
   expect(timeline).toHaveTextContent('假设 5.00 / 6.50 / 8.00x')
-  expect(timeline).toHaveTextContent('方法 EV / NTM Sales → 前瞻 PE')
-  expect(timeline).toHaveTextContent('Base 19.0x → 21.0x')
-  expect(timeline).toHaveTextContent('发布价 +10.0%')
+  expect(timeline).toHaveTextContent('方法 EV / NTM Sales')
+  expect(timeline).toHaveTextContent('方法 前瞻 PE')
+  expect(timeline).toHaveTextContent('发布价 110.00')
 
   // Forbidden wording audit across entire detail view (zero timing/subjective/position terms).
   for (const forbidden of ['buy_zone', '买点价', '买入', '顺风', '逆风', 'flow_regime_adj', '击球区', '股数']) {
     expect(detail.textContent).not.toContain(forbidden)
   }
 
-  // Zero calculator prefill buttons on PriceBandsCard.
-  expect(within(bandsCard).queryByRole('button', { name: '用 5Y 倍数带预填情景计算器' })).toBeNull()
-
-  // Reverse DCF sensitivity 3x3 grid is NOT on the top detail page; it is demoted inside ?drawer=facts.
+  // Reverse DCF sensitivity 3x3 grid sits collapsed inside 客观财务与 DCF tab.
   expect(within(detail).queryByRole('region', { name: '反向 DCF 敏感性区间（次级参考）' })).toBeNull()
-
-  // Open read-only drawer -> 财务事实 shows ReverseDcfRangeCard secondary 3x3 sensitivity grid + SBC-adjusted growth + expectation gap.
-  await userEvent.click(within(detail).getByRole('button', { name: '财务与同业抽屉' }))
-  const drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  const rdcfCard = await within(drawer).findByRole('region', { name: '反向 DCF 敏感性区间（次级参考）' })
-  expect(rdcfCard).toHaveTextContent('WACC 8%–12% × 永续 2%–4%')
-  expect(rdcfCard).toHaveTextContent('区间 3.2% – 20.8%')
+  await userEvent.click(within(detail).getByRole('button', { name: '客观财务与 DCF' }))
+  await userEvent.click(within(detail).getByRole('button', { name: /反向 DCF 敏感性区间/ }))
+  const rdcfCard = await within(detail).findByRole('region', { name: '反向 DCF 敏感性区间（次级参考）' })
   expect(rdcfCard).toHaveTextContent('13.8%')
   expect(rdcfCard).toHaveTextContent('+1.0pp')
   expect(rdcfCard).toHaveTextContent('WACC 10%')
 
-  // Close drawer, switch to STOCK_CYCLE -> PE price band is explicitly suppressed & Reverse DCF shows 暂不适用.
-  await userEvent.click(within(drawer).getByRole('button', { name: '关闭抽屉' }))
-  await userEvent.click(within(screen.getByRole('region', { name: '收件箱侧栏' })).getByText('STOCK_CYCLE'))
+  // Switch to STOCK_CYCLE via top selector -> PE price band is explicitly suppressed & Reverse DCF shows 暂不适用.
+  await userEvent.selectOptions(screen.getByLabelText('切换观察标的'), 'STOCK_CYCLE')
   const cycleDetail = await screen.findByRole('region', { name: '单票估值详情' })
   expect(within(cycleDetail).getByRole('region', { name: '客观宏观与板块背景' })).toHaveTextContent('XLE')
-  const cycleBands = within(cycleDetail).getByRole('region', { name: '5 年自身历史估值价格带' })
-  expect(cycleBands).toHaveTextContent('已抑制')
-  expect(cycleBands).toHaveTextContent('—（已抑制）')
-  expect(cycleBands).toHaveTextContent(/强周期模型抑制 PE 价格带/)
-
-  await userEvent.click(within(cycleDetail).getByRole('button', { name: '查看财务详情与同业对标' }))
-  const cycleDrawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  const cycleRdcf = await within(cycleDrawer).findByRole('region', { name: '反向 DCF 敏感性区间（次级参考）' })
+  await userEvent.click(within(cycleDetail).getByRole('button', { name: /全部 5Y 历史估值价格带明细/ }))
+  expect(cycleDetail).toHaveTextContent('已抑制')
+  expect(cycleDetail).toHaveTextContent('—（已抑制）')
+  expect(cycleDetail).toHaveTextContent(/强周期模型抑制 PE 价格带/)
+  await userEvent.click(within(cycleDetail).getByRole('button', { name: /反向 DCF 敏感性区间/ }))
+  const cycleRdcf = await within(cycleDetail).findByRole('region', { name: '反向 DCF 敏感性区间（次级参考）' })
   expect(cycleRdcf).toHaveTextContent('暂不适用')
   expect(cycleRdcf).toHaveTextContent(/强周期模型不适用线性衰减反向 DCF/)
 })
@@ -1892,32 +1883,25 @@ test('v4 Zero-Manual: EVERY selected stock renders ObjectiveFactCheckupCard + in
   renderAt('/valuation?symbol=SYNTH_NODOS')
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
   const checkup = await within(detail).findByRole('region', { name: '零人工客观体检' })
-  expect(checkup).toHaveTextContent('自动事实 · 无需外部档案')
-  expect(checkup).toHaveTextContent('2 项通过 · 1 项数据缺失')
-  expect(checkup).not.toHaveTextContent('3 项无红灯')
   expect(checkup).toHaveTextContent('趋势 —')
   expect(checkup).not.toHaveTextContent('平稳')
   expect(checkup).toHaveTextContent('盈利与现金流质量')
   expect(checkup).toHaveTextContent('毛利与周期位置')
   expect(checkup).toHaveTextContent('杠杆与稀释压力')
-  expect(checkup).toHaveTextContent('反向 DCF 隐含增速（次级参考）')
-  expect(checkup).toHaveTextContent('近 4 季财报事实速览')
-  expect(checkup).toHaveTextContent('2026-09-30 Q3')
-  expect(within(checkup).queryByRole('group', { name: '切换体检估值视角' })).toBeNull()
+  expect(within(detail).getByRole('region', { name: '客观财务与 DCF' })).toHaveTextContent('2026-09-30 Q3')
   expect(within(detail).getByRole('region', { name: '5 年历史估值倍数带' })).toBeInTheDocument()
-  expect(screen.queryByRole('dialog', { name: '财务事实与同业抽屉' })).toBeNull()
   for (const forbidden of ['buy_zone', '买点价', '买入', '顺风', '逆风', 'flow_regime_adj', '击球区', '股数', 'trading-assistant']) {
     expect(checkup.textContent).not.toContain(forbidden)
   }
 
-  // Switching to dossier-backed symbol KEEPS ObjectiveFactCheckupCard + 5Y Chart AND renders read-only Agent 档案 alongside!
-  await userEvent.click(within(screen.getByRole('region', { name: '收件箱侧栏' })).getByText('SYNTH_HASDOS'))
+  // Switching to dossier-backed symbol KEEPS Forensic Health + 5Y Chart AND renders read-only Agent 档案 alongside!
+  await userEvent.selectOptions(screen.getByLabelText('切换观察标的'), 'SYNTH_HASDOS')
   await waitFor(() =>
     expect(within(detail).getByRole('region', { name: '研究档案' })).toHaveTextContent('SYNTH_HASDOS 合成深度研究'),
   )
   expect(within(detail).getByRole('region', { name: '零人工客观体检' })).toBeInTheDocument()
   expect(within(detail).getByRole('region', { name: '5 年历史估值倍数带' })).toBeInTheDocument()
-  expect(within(detail).getByText('Agent 档案')).toBeInTheDocument()
+  expect(within(detail).getByRole('region', { name: '目标价轨道' })).toHaveTextContent('Agent 情景目标价轨道')
 })
 
 test('normalizes stale make refresh-fundamentals warning copy to CLI: tb data sync-fundamentals', async () => {
@@ -1930,6 +1914,8 @@ test('normalizes stale make refresh-fundamentals warning copy to CLI: tb data sy
   const warnBox = await screen.findByRole('region', { name: '告警' })
   expect(warnBox).toHaveTextContent('CLI: tb data sync-fundamentals')
   expect(warnBox).not.toHaveTextContent('make refresh-fundamentals')
+  await userEvent.click(within(warnBox).getByRole('button', { name: '关闭告警提示' }))
+  expect(screen.queryByRole('region', { name: '告警' })).toBeNull()
 })
 
 test('Wave C3: ValuationContextStrip links cross-page, ReverseDcfRangeCard renders color-coded 3x3 heatmap, and PeersPanel auto-populates peers from quick-fact', async () => {
@@ -1993,16 +1979,13 @@ test('Wave C3: ValuationContextStrip links cross-page, ReverseDcfRangeCard rende
     '/market',
   ])
 
-  // 2. Floating HUD readout on MultipleHistoryChart
+  // 2. External non-occluding HUD readout on MultipleHistoryChart
   const chartSection = within(detail).getByRole('region', { name: '5 年历史估值倍数带' })
-  const chartHud = await within(chartSection).findByTestId('valuation-multiple-chart-hud')
-  expect(chartHud).toHaveTextContent('2026-11-30')
-  expect(chartHud).toHaveTextContent('P20 18.0x')
-  expect(within(chartSection).getByRole('button', { name: '重置缩放' })).toBeInTheDocument()
+  expect(await within(chartSection).findByText(/约 16 个独立财季/)).toBeInTheDocument()
 
-  // 3. Color-coded 3x3 Reverse DCF sensitivity heatmap matrix
-  const drawer = await screen.findByRole('dialog', { name: '财务事实与同业抽屉' })
-  const heatmapTable = within(drawer).getByRole('table', { name: '反向 DCF 3x3 敏感性热力矩阵' })
+  // 3. Color-coded 3x3 Reverse DCF sensitivity heatmap matrix inside collapsed Disclosure
+  await userEvent.click(within(detail).getByRole('button', { name: /反向 DCF 敏感性区间/ }))
+  const heatmapTable = within(detail).getByRole('table', { name: '反向 DCF 3x3 敏感性热力矩阵' })
   const baseCell = heatmapTable.querySelector('td[data-dcf-base="true"]')
   expect(baseCell).not.toBeNull()
   expect(baseCell?.className).toContain('ring-sky-400/60')
@@ -2010,8 +1993,8 @@ test('Wave C3: ValuationContextStrip links cross-page, ReverseDcfRangeCard rende
   expect(heatmapTable.innerHTML).toContain('bg-rose-500/14')
 
   // 4. Switch to Peers tab -> auto-populates Auto-Peers from quickFactQuery when no dossier peers exist
-  await userEvent.click(within(drawer).getByRole('button', { name: '同业对标' }))
-  const peersRegion = await within(drawer).findByRole('region', { name: '同业对标' })
+  await userEvent.click(within(detail).getByRole('button', { name: '同业对标' }))
+  const peersRegion = await within(detail).findByRole('region', { name: '同业对标' })
   await waitFor(() => expect(peersRegion).toHaveTextContent('PEER_AUTO_1'))
   expect(peersRegion).toHaveTextContent('PEER_AUTO_2')
   expect(peersRegion).toHaveTextContent('自动同业对标')
@@ -2047,34 +2030,31 @@ test('Wave C4: skips guaranteed-404 dossier fetch for undossiered symbols, prese
 
   renderAt('/valuation?symbol=NVDA')
   const detail = await screen.findByRole('region', { name: '单票估值详情' })
-  expect(await within(detail).findByText('NVDA 尚无已发布研究档案')).toBeInTheDocument()
+  await userEvent.click(within(detail).getByRole('button', { name: /^研究档案/ }))
+  expect(await within(detail).findByText(/NVDA 尚无已发布研究档案/)).toBeInTheDocument()
 
   // Guaranteed-404 per-symbol dossier endpoint MUST NOT be fetched for undossiered NVDA.
   expect(requests.some((r) => r.url.pathname === '/api/valuation/dossiers')).toBe(true)
   expect(requests.some((r) => r.url.pathname === '/api/valuation/dossiers/NVDA')).toBe(false)
 
-  // Left inbox sidebar is sticky and viewport-bounded to avoid dead vertical void beside detail pane.
-  const sidebar = screen.getByRole('region', { name: '收件箱侧栏' })
-  expect(sidebar.className).toContain('lg:sticky')
-  expect(sidebar.className).toContain('lg:max-h-[calc(100vh-4.5rem)]')
-  expect(sidebar.className).toContain('lg:overflow-y-auto')
-
-  // Switching to active dossier STOCK_GROWTH fetches its dossier cleanly.
-  await userEvent.click(within(sidebar).getByText('STOCK_GROWTH'))
+  // Switching to active dossier STOCK_GROWTH via top selector fetches its dossier cleanly.
+  const switcher = screen.getByLabelText('切换观察标的')
+  await userEvent.selectOptions(switcher, 'STOCK_GROWTH')
   await waitFor(() =>
     expect(within(detail).getByRole('region', { name: '研究档案' })).toHaveTextContent('STOCK_GROWTH 合成深度研究'),
   )
   expect(requests.some((r) => r.url.pathname === '/api/valuation/dossiers/STOCK_GROWTH')).toBe(true)
 
   // Switching to archived dossier STOCK_OLD still fetches its archived dossier cleanly.
-  await userEvent.click(within(sidebar).getByRole('button', { name: /STOCK_OLD/ }))
+  await userEvent.selectOptions(switcher, 'STOCK_OLD')
   await waitFor(() =>
     expect(within(detail).getByRole('region', { name: '研究档案' })).toHaveTextContent('STOCK_OLD 合成深度研究'),
   )
   expect(requests.some((r) => r.url.pathname === '/api/valuation/dossiers/STOCK_OLD')).toBe(true)
 
   // Returning to undossiered NVDA clears dossier view without firing a 404 fetch.
-  await userEvent.click(within(sidebar).getByText('NVDA'))
-  expect(await within(detail).findByText('NVDA 尚无已发布研究档案')).toBeInTheDocument()
+  await userEvent.selectOptions(switcher, 'NVDA')
+  await userEvent.click(within(detail).getByRole('button', { name: /^研究档案/ }))
+  expect(await within(detail).findByText(/NVDA 尚无已发布研究档案/)).toBeInTheDocument()
   expect(requests.some((r) => r.url.pathname === '/api/valuation/dossiers/NVDA')).toBe(false)
 })

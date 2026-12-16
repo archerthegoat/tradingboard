@@ -21,8 +21,8 @@ function LocationProbe() {
   const loc = useLocation()
   return <output data-testid="location">{`${loc.pathname}${loc.search}`}</output>
 }
-import { MonteCarloPanel } from './MonteCarloPanel'
-import { VolRegimeHeatmapCard } from './VolRegimeHeatmapCard'
+import { MonteCarloPanel } from './MonteCarloAndSignalView'
+import { VolRegimeHeatmapCard } from './StrategyStressView'
 import {
   fmtDrawdownMag,
   fmtEs95Loss,
@@ -936,18 +936,18 @@ describe('MonteCarloPanel', () => {
     expect(eqSvg.querySelector('[data-line="bench-b-p50"]')).not.toBeNull()
     expect(screen.getByTestId('mc-fan-readout')).toHaveTextContent('P50 1.43×')
 
-    // All Tail Risk & Survival KPIs + Lucky Path Warning (>90%)
+    // 4 Survival KPIs + Lucky Path Warning (>90%)
     const kpiRegion = within(panel).getByRole('region', { name: '尾部风险与生存概率指标' })
-    expect(within(kpiRegion).getByRole('article', { name: '最大回撤分位与ES95' })).toHaveTextContent('-15.8% / -29.4% / -38.6%')
-    expect(within(kpiRegion).getByRole('article', { name: '最大回撤分位与ES95' })).toHaveTextContent('ES95 MaxDD -34.2%')
-    expect(within(kpiRegion).getByRole('article', { name: '最长水下期' })).toHaveTextContent('P50 164日 · P95 468日')
-    expect(within(kpiRegion).getByRole('article', { name: '最长水下期' })).toHaveTextContent('P(>1Y) 28.5% · P(>2Y) 4.1%')
-    expect(within(kpiRegion).getByRole('article', { name: '亏损与跑输概率' })).toHaveTextContent('亏损 11.4%')
-    expect(within(kpiRegion).getByRole('article', { name: '亏损与跑输概率' })).toHaveTextContent('跑输B 16.2%')
-    expect(within(kpiRegion).getByRole('article', { name: '深回撤与破产概率' })).toHaveTextContent('54.2% / 28.6% / 4.4%')
-    expect(within(kpiRegion).getByRole('article', { name: '深回撤与破产概率' })).toHaveTextContent('2.2%')
-    expect(within(kpiRegion).getByRole('article', { name: '年化夏普90%置信区间' })).toHaveTextContent('[+0.14, +1.34]')
-    expect(within(kpiRegion).getByRole('article', { name: '真实历史路径分位' })).toHaveTextContent('P93.6')
+    expect(kpiRegion).toHaveTextContent('-29.4% / -34.2%')
+    expect(kpiRegion).toHaveTextContent('P50 -15.8%')
+    expect(kpiRegion).toHaveTextContent('P99 -38.6%')
+    expect(kpiRegion).toHaveTextContent('11.4% / 16.2%')
+    expect(kpiRegion).toHaveTextContent('触及止损 2.2%')
+    expect(kpiRegion).toHaveTextContent('468日')
+    expect(kpiRegion).toHaveTextContent('P50 164日')
+    expect(kpiRegion).toHaveTextContent('P(>1Y) 28.5%')
+    expect(kpiRegion).toHaveTextContent('P93.6')
+    expect(kpiRegion).toHaveTextContent('[+0.14, +1.34]')
     expect(panel).toHaveTextContent('幸运路径警示 (>P90)')
 
     // Provenance footer
@@ -973,7 +973,7 @@ describe('MonteCarloPanel', () => {
     await user.click(within(scenarioGroup).getByRole('button', { name: /cbb_block21/ }))
     expect(panel).toHaveTextContent('Block Bootstrap (CBB)')
     expect(panel).not.toHaveTextContent('幸运路径警示 (>P90)')
-    expect(within(kpiRegion).getByRole('article', { name: '真实历史路径分位' })).toHaveTextContent('P88.0')
+    expect(kpiRegion).toHaveTextContent('P88.0')
 
     // Switch engine to Vol-Regime Stress -> updates scenario, split badge, clears lucky path pill
     const engineGroup = within(panel).getByRole('group', { name: '蒙特卡洛引擎切换' })
@@ -982,7 +982,7 @@ describe('MonteCarloPanel', () => {
     expect(panel).toHaveTextContent('crisis_2x_overweight')
     expect(panel).toHaveTextContent('全样本（OOS 已揭封）')
     expect(panel).not.toHaveTextContent('幸运路径警示 (>P90)')
-    expect(within(kpiRegion).getByRole('article', { name: '真实历史路径分位' })).toHaveTextContent('P62.4')
+    expect(kpiRegion).toHaveTextContent('P62.4')
     expect(footer).toHaveTextContent('n_paths=3,000')
 
     // Switch to GARCH-FHS (no bench_b_p50)
@@ -1296,15 +1296,15 @@ describe('v4 workbench routing & panel wiring integration', () => {
       </QueryClientProvider>,
     )
 
-    // Switch to Tab 2 (摩擦、危机与分期) -> mounts VolRegimeHeatmapCard
+    // Switch to Tab 2 (危机与压力) -> mounts VolRegimeHeatmapCard
     const subTabs = await screen.findByRole('group', { name: '策略详情子视图' })
-    await user.click(within(subTabs).getByRole('button', { name: '摩擦、危机与分期' }))
+    await user.click(within(subTabs).getByRole('button', { name: '危机与压力' }))
     expect(screen.getByTestId('location')).toHaveTextContent('stab=friction_regime')
     const heatmap = await screen.findByRole('region', { name: '波动率分期稳定性热力图' })
     expect(heatmap).toHaveTextContent('单一波动期依赖警示')
 
-    // Click Tab 3 (蒙特卡洛与实盘信号) -> updates URL & mounts MonteCarloPanel
-    await user.click(within(subTabs).getByRole('button', { name: '蒙特卡洛与实盘信号' }))
+    // Click Tab 3 (蒙特卡洛与信号) -> updates URL & mounts MonteCarloPanel
+    await user.click(within(subTabs).getByRole('button', { name: '蒙特卡洛与信号' }))
     expect(screen.getByTestId('location')).toHaveTextContent('stab=mc_signal')
     const mcPanel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
     expect(mcPanel).toHaveTextContent('幸运路径警示 (>P90)')
