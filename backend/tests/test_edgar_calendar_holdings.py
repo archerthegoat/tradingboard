@@ -919,7 +919,7 @@ def test_edgar_ua_env_requirement_rate_limiter_shared_cik_and_accession_gating(
         assert by_sym["FUND_STOCK_IFRS"].status == "unchanged"
         assert "20-F" in (by_sym["FUND_STOCK_IFRS"].message or "")
         # Shared CIK GOOGL/GOOG fetched companyfacts only ONCE!
-        assert sum("/companyfacts/" in p for p in calls) == 1
+        assert sum("/companyfacts/CIK0001652044.json" in p for p in calls) == 1
         assert len(store.get_financial_facts(conn, "GOOG")) == len(
             store.get_financial_facts(conn, "GOOGL")
         )

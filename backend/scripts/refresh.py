@@ -1,9 +1,8 @@
-"""Refresh stored data: `make refresh` for zero-FMP daily refresh (Yahoo v8 + FRED + CBOE + CFTC
-+ Longbridge flows), `make refresh SYMBOLS="MU SPX"` for specific bars, `make refresh-spx` for
-the full SPX + custom basket momentum universe, or `--catchup` for idempotent SLA gap fill.
+"""Refresh stored data: `make refresh` (EOD bars + dividends + FRED + CBOE + CFTC + flows),
+`make refresh-spx`, `--catchup`, `--weekly`, `--dividends`, `--fundamentals`, `--flows-only`.
 
-Default `--source yahoo` makes zero FMP API calls even when `FMP_API_KEY` is present in `.env`.
-Exit codes reflect both fetch failures and per-dataset freshness SLAs (`dataset_freshness`).
+Uses unified `PipelineContext` + shared `YahooCircuitBreaker` with Massive dividend fallback,
+`edgar_http` catchup wiring, and SP500 >=95% breadth SLA gating.
 """
 
 import argparse
@@ -18,16 +17,21 @@ from app.actions.refresh import (
     DAILY_WORKERS,
     FLOW_WORKERS,
     LONGBRIDGE_AUTH_HINT,
+    SPX_BREADTH_MIN_RATIO,
     SPX_DEFAULT_BACKFILL_LIMIT,
     SPX_DEFERRED_MESSAGE,
     SPX_LB_BREAKER_MESSAGE,
     YAHOO_BREAKER_MESSAGE,
+    PipelineContext,
     _lb_fallback_allowed,
     capture_flows,
+    compute_spx_latest_breadth_ratio,
     daily_bar_symbols,
     daily_flow_plan,
     dividend_eligible_symbols,
+    finalize_freshness,
     has_blocking_failure,
+    pending_dividend_symbols,
     reconcile_edgar_symbols,
     refresh_catchup,
     refresh_cboe,
@@ -96,14 +100,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--weekly",
         action="store_true",
-        help="Weekly refresh: CFTC COT, free issuer ETF holdings (SSGA), and EDGAR sweep",
+        help="Weekly refresh: CFTC COT, free issuer ETF holdings (SSGA), dividends, and EDGAR",
     )
     parser.add_argument(
         "--macro-fallback",
         action="store_true",
-        help=(
-            "Refresh Yahoo-only proprietary macro/index symbols (RUT/MOVE/COPPER/GOLD/SILVER/YCA.L)"
-        ),
+        help="Refresh Yahoo-only macro/index symbols (RUT/MOVE/COPPER/GOLD/SILVER/YCA.L)",
     )
     parser.add_argument(
         "--reconcile-edgar",
@@ -142,7 +144,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dividends",
         action="store_true",
-        help="Sync split-adjusted cash dividends & coverage via Yahoo v8 (non-blocking on 429)",
+        help="Sync split-adjusted cash dividends & coverage via Yahoo v8 with Massive fallback",
     )
     parser.add_argument(
         "--max-symbols",
@@ -188,6 +190,18 @@ def _report_freshness(snap: freshness.FreshnessSnapshot) -> None:
         )
 
 
+def _report_flows(flows, total_planned: int) -> None:
+    report("capital distribution", [r for r in flows if r.status == "failed"])
+    updated_n = sum(r.status == "updated" for r in flows)
+    unchanged_n = sum(r.status == "unchanged" for r in flows)
+    non_blocking_failed = sum(r.status == "failed" and r.non_blocking for r in flows)
+    cap_note = f" capped_at={DAILY_FLOW_MAX}" if total_planned >= DAILY_FLOW_MAX else ""
+    print(
+        f"capital distribution: updated={updated_n} unchanged={unchanged_n} "
+        f"non_blocking_failed={non_blocking_failed} total={len(flows)}{cap_note}"
+    )
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -213,6 +227,23 @@ def _open_massive_or_error(source: str) -> tuple[object, bool]:
             return nullcontext(None), False
 
 
+def _optional_massive_ctx(source: str) -> tuple[object, bool]:
+    """Require Massive when `source == 'massive'`; else open opportunistically if configured."""
+    if source == "massive":
+        return _open_massive_or_error(source)
+    elif massive.is_configured():
+        return massive.client(), True
+    else:
+        return nullcontext(None), True
+
+
+def _sla_exclude_keys(source: str) -> frozenset[str]:
+    if source == "massive":
+        return MASSIVE_NON_BLOCKING_KEYS | freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
+    else:
+        return freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     source = _resolve_source(args.source)
@@ -232,18 +263,8 @@ def main(argv: list[str] | None = None) -> int:
                 skip_fresh=not args.force,
                 non_blocking_symbols=tail_flow_symbols,
             )
-            report("capital distribution", [r for r in flows if r.status == "failed"])
-            updated_n = sum(r.status == "updated" for r in flows)
-            unchanged_n = sum(r.status == "unchanged" for r in flows)
-            non_blocking_failed = sum(r.status == "failed" and r.non_blocking for r in flows)
-            cap_note = f" capped_at={DAILY_FLOW_MAX}" if len(flow_targets) >= DAILY_FLOW_MAX else ""
-            print(
-                f"capital distribution: updated={updated_n} "
-                f"unchanged={unchanged_n} non_blocking_failed={non_blocking_failed} "
-                f"total={len(flows)}{cap_note}"
-            )
-            flow_failed = has_blocking_failure(flows)
-            return 1 if flow_failed else 0
+            _report_flows(flows, len(flow_targets))
+            return 1 if has_blocking_failure(flows) else 0
         else:
             pass
 
@@ -253,7 +274,8 @@ def main(argv: list[str] | None = None) -> int:
                 for sym in ("RUT", "MOVE", "COPPER", "GOLD", "SILVER", "YCA.L")
                 if store.instrument_exists(conn, sym)
             ]
-            with yahoo.client() as y_http:
+            with PipelineContext() as ctx:
+                y_http = ctx.open("yahoo", yahoo.client)
                 macro_results = refresh_symbols(
                     conn,
                     None,
@@ -261,14 +283,11 @@ def main(argv: list[str] | None = None) -> int:
                     now=now,
                     source="yahoo",
                     yahoo_http=y_http,
+                    yahoo_breaker=ctx.yahoo_breaker,
                     rebackfill_yahoo=args.rebackfill_yahoo,
                     lb_allowed_symbols=set(),
                 )
-            freshness.record_fetch_errors(conn, macro_results, now)
-            snap = freshness.evaluate_freshness(conn, now, include_spx=False)
-            freshness.persist_freshness(conn, snap, now)
-            store.bump_generation(conn)
-            conn.commit()
+            snap = finalize_freshness(conn, macro_results, now, include_spx=False)
             report("macro fallback (Yahoo proprietary tail)", macro_results)
             _report_freshness(snap)
             return 1 if any(r.status == "failed" for r in macro_results) else 0
@@ -276,55 +295,47 @@ def main(argv: list[str] | None = None) -> int:
             pass
 
         if args.catchup:
-            m_ctx, ok = _open_massive_or_error(source)
+            m_ctx, ok = _optional_massive_ctx(source)
             if not ok:
                 return 1
             else:
                 pass
             cnbc_ctx = cnbc.client() if source == "massive" else nullcontext(None)
+            edgar_ctx = edgar.client() if edgar.is_configured() else nullcontext(None)
             with (
+                PipelineContext() as ctx,
                 m_ctx as m_http,
-                yahoo.client() as y_http,
-                fred.client() as fr_http,
-                cboe.client() as cb_http,
-                cftc.client() as cf_http,
                 cnbc_ctx as cn_http,
-                shiller.client() as sh_http,
+                edgar_ctx as e_http,
             ):
                 catchup_results = refresh_catchup(
                     conn,
-                    y_http,
-                    fr_http,
-                    cb_http,
-                    cf_http,
+                    ctx.open("yahoo", yahoo.client),
+                    ctx.open("fred", fred.client),
+                    ctx.open("cboe", cboe.client),
+                    ctx.open("cftc", cftc.client),
                     now,
                     force=args.force,
                     source=source,  # type: ignore[arg-type]
                     massive_http=m_http,
                     cnbc_http=cn_http,
-                    shiller_http=sh_http,
+                    yahoo_breaker=ctx.yahoo_breaker,
+                    shiller_http=ctx.open("shiller", shiller.client),
+                    edgar_http=e_http,
                 )
             report("catchup", catchup_results)
             snap = freshness.evaluate_freshness(conn, now, include_spx=True)
             _report_freshness(snap)
             has_err = has_blocking_failure(catchup_results)
-            exclude = (
-                MASSIVE_NON_BLOCKING_KEYS | freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
-                if source == "massive"
-                else freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
-            )
-            sla_breach = freshness.has_sla_breach(snap, exclude_keys=exclude)
+            sla_breach = freshness.has_sla_breach(snap, exclude_keys=_sla_exclude_keys(source))
             return 1 if has_err or sla_breach else 0
         else:
             pass
 
         use_fmp = _use_fmp(source)
         if args.reconcile_edgar:
-            targets = [s.strip().upper() for s in args.symbols if s.strip()]
-            if not targets:
-                targets = store.watchlist_stocks(conn)
-            else:
-                pass
+            explicit = [s.strip().upper() for s in args.symbols if s.strip()]
+            targets = explicit or store.watchlist_stocks(conn)
             rows = reconcile_edgar_symbols(conn, targets)
             print(f"-- EDGAR vs legacy FMP TTM reconciliation: {len(rows)}")
             for row in rows:
@@ -347,9 +358,22 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.dividends:
             targets = [s.strip().upper() for s in args.symbols if s.strip()] or None
-            with yahoo.client() as y_http:
-                div_results = refresh_dividends(conn, y_http, targets, now, force=args.force)
-            report("dividends (Yahoo events=div,split)", div_results)
+            m_ctx, ok = _optional_massive_ctx(source)
+            if not ok:
+                return 1
+            else:
+                pass
+            with PipelineContext() as ctx, m_ctx as m_http:
+                div_results = refresh_dividends(
+                    conn,
+                    ctx.open("yahoo", yahoo.client),
+                    targets,
+                    now,
+                    force=args.force,
+                    breaker=ctx.yahoo_breaker,
+                    massive_http=m_http,
+                )
+            report("dividends (Yahoo events=div,split + Massive fallback)", div_results)
             return 1 if has_blocking_failure(div_results) else 0
         else:
             pass
@@ -360,13 +384,12 @@ def main(argv: list[str] | None = None) -> int:
                 print("INFO: SEC_USER_AGENT unset; skipping weekly EDGAR submissions sweep")
             else:
                 pass
-            with (
-                holdings_free.client() as h_http,
-                cftc.client() as cf_http,
-                edgar_ctx as e_http,
-                yahoo.client() as y_http,
-                shiller.client() as sh_http,
-            ):
+            m_ctx, ok = _optional_massive_ctx(source)
+            if not ok:
+                return 1
+            else:
+                pass
+            with PipelineContext() as ctx, edgar_ctx as e_http, m_ctx as m_http:
                 explicit_syms = [s.strip().upper() for s in args.symbols if s.strip()]
                 eligible_etfs = set(dividend_eligible_symbols())
                 div_targets = (
@@ -374,16 +397,18 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 weekly_results = refresh_weekly(
                     conn,
-                    h_http,
-                    cf_http,
+                    ctx.open("holdings", holdings_free.client),
+                    ctx.open("cftc", cftc.client),
                     e_http,
                     now,
                     force=args.force,
-                    yahoo_http=y_http,
+                    yahoo_http=ctx.open("yahoo", yahoo.client),
+                    yahoo_breaker=ctx.yahoo_breaker,
                     edgar_symbols=explicit_syms or None,
                     enable_yahoo_estimates=yahoo.estimates_enabled(),
-                    shiller_http=sh_http,
+                    shiller_http=ctx.open("shiller", shiller.client),
                     dividend_symbols=div_targets,
+                    massive_http=m_http,
                 )
             report("weekly (CFTC + issuer holdings + EDGAR)", weekly_results)
             snap = freshness.evaluate_freshness(conn, now, include_spx=False)
@@ -395,15 +420,12 @@ def main(argv: list[str] | None = None) -> int:
             pass
 
         if args.fundamentals:
-            targets = [s.strip().upper() for s in args.symbols if s.strip()]
-            if not targets:
-                targets = store.watchlist_stocks(conn)
-            else:
-                pass
+            explicit = [s.strip().upper() for s in args.symbols if s.strip()]
+            targets = explicit or store.watchlist_stocks(conn)
             if source in {"fmp", "auto"}:
                 fund_fmp = bool(os.environ.get("FMP_API_KEY", "").strip())
-                ctx = fmp.client() if fund_fmp else nullcontext(None)
-                with ctx as http:
+                fmp_ctx = fmp.client() if fund_fmp else nullcontext(None)
+                with fmp_ctx as http:
                     fund_results = refresh_fundamentals(conn, http, targets, now, force=args.force)
                 quota_warns = [r for r in fund_results if r.fmp_quota_limited]
                 report(
@@ -424,8 +446,8 @@ def main(argv: list[str] | None = None) -> int:
                 except edgar.SecConfigError as exc:
                     print(f"error: {exc}", file=sys.stderr)
                     return 1
-                yahoo_ctx = yahoo.client() if yahoo.estimates_enabled() else nullcontext(None)
-                with edgar_ctx as e_http, yahoo_ctx as y_http:
+                with PipelineContext() as ctx, edgar_ctx as e_http:
+                    y_http = ctx.open("yahoo", yahoo.client, enabled=yahoo.estimates_enabled())
                     fund_results = refresh_fundamentals_edgar(
                         conn,
                         e_http,
@@ -433,11 +455,11 @@ def main(argv: list[str] | None = None) -> int:
                         now,
                         force=args.force,
                         yahoo_http=y_http,
+                        yahoo_breaker=ctx.yahoo_breaker,
                     )
-                freshness.record_fetch_errors(conn, fund_results, now)
-                snap = freshness.evaluate_freshness(conn, now, include_spx=False)
-                freshness.persist_freshness(conn, snap, now)
-                conn.commit()
+                snap = finalize_freshness(
+                    conn, fund_results, now, include_spx=False, bump_generation=False
+                )
                 report("fundamentals (SEC EDGAR)", fund_results)
                 _report_freshness(snap)
                 return 1 if has_blocking_failure(fund_results) else 0
@@ -461,12 +483,12 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 pass
             discrepancies: list[dict[str, object]] = []
-            fmp_ctx = fmp.client() if use_fmp else nullcontext(None)
-            yahoo_ctx = yahoo.client() if source in {"yahoo", "massive"} else nullcontext(None)
-            with m_ctx as m_http, fmp_ctx as http, yahoo_ctx as y_http:
+            with PipelineContext() as ctx, m_ctx as m_http:
+                fmp_http = ctx.open("fmp", fmp.client, enabled=use_fmp)
+                y_http = ctx.open("yahoo", yahoo.client, enabled=source in {"yahoo", "massive"})
                 spx_results = refresh_spx_bars(
                     conn,
-                    http,
+                    fmp_http,
                     now,
                     source=source,  # type: ignore[arg-type]
                     workers=args.workers if args.workers is not None else DAILY_WORKERS,
@@ -474,6 +496,7 @@ def main(argv: list[str] | None = None) -> int:
                     backfill_limit=args.backfill_limit,
                     max_symbols=args.max_symbols,
                     yahoo_http=y_http,
+                    yahoo_breaker=ctx.yahoo_breaker,
                     rebackfill_yahoo=args.rebackfill_yahoo,
                     discrepancies=discrepancies,
                     massive_http=m_http,
@@ -495,11 +518,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             report("spx failures", failed_items)
             _report_discrepancies(discrepancies)
-            freshness.record_fetch_errors(conn, spx_results, now)
-            snap = freshness.evaluate_freshness(conn, now, include_spx=True)
-            freshness.persist_freshness(conn, snap, now, prune_stale_keys=True)
-            store.bump_generation(conn)
-            conn.commit()
+            snap = finalize_freshness(
+                conn, spx_results, now, include_spx=True, prune_stale_keys=True
+            )
             _report_freshness(snap)
             fatal_spx = any(
                 (r.message or "")
@@ -507,11 +528,22 @@ def main(argv: list[str] | None = None) -> int:
                 for r in blocking_failed
             )
             exclude = MASSIVE_NON_BLOCKING_KEYS if source == "massive" else frozenset()
+            breadth_ratio = compute_spx_latest_breadth_ratio(
+                conn, snap.expected_session, [r.symbol for r in spx_results]
+            )
+            breadth_breach = breadth_ratio is not None and breadth_ratio < SPX_BREADTH_MIN_RATIO
             spx_sla_breach = (
                 source in {"yahoo", "massive"}
                 and args.max_symbols is None
-                and deferred == 0
-                and freshness.has_sla_breach(snap, check_groups=("bars",), exclude_keys=exclude)
+                and (
+                    breadth_breach
+                    or (
+                        deferred == 0
+                        and freshness.has_sla_breach(
+                            snap, check_groups=("bars",), exclude_keys=exclude
+                        )
+                    )
+                )
             )
             return 1 if fatal_spx or (blocking_failed and updated == 0) or spx_sla_breach else 0
         else:
@@ -523,31 +555,21 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             else:
                 pass
-            fmp_ctx = fmp.client() if use_fmp else nullcontext(None)
-            yahoo_ctx = yahoo.client() if source in {"yahoo", "massive"} else nullcontext(None)
-            fred_ctx = fred.client() if source == "massive" else nullcontext(None)
-            cboe_ctx = cboe.client() if source == "massive" else nullcontext(None)
-            cnbc_ctx = cnbc.client() if source == "massive" else nullcontext(None)
-            with (
-                m_ctx as m_http,
-                fmp_ctx as http,
-                yahoo_ctx as y_http,
-                fred_ctx as fr_http,
-                cboe_ctx as cb_http,
-                cnbc_ctx as cn_http,
-            ):
+            with PipelineContext() as ctx, m_ctx as m_http:
+                y_http = ctx.open("yahoo", yahoo.client, enabled=source in {"yahoo", "massive"})
                 results = refresh_symbols(
                     conn,
-                    http,
+                    ctx.open("fmp", fmp.client, enabled=use_fmp),
                     args.symbols,
                     now=now,
                     source=source,  # type: ignore[arg-type]
                     yahoo_http=y_http,
+                    yahoo_breaker=ctx.yahoo_breaker,
                     rebackfill_yahoo=args.rebackfill_yahoo,
                     massive_http=m_http,
-                    fred_http=fr_http,
-                    cboe_http=cb_http,
-                    cnbc_http=cn_http,
+                    fred_http=ctx.open("fred", fred.client, enabled=source == "massive"),
+                    cboe_http=ctx.open("cboe", cboe.client, enabled=source == "massive"),
+                    cnbc_http=ctx.open("cnbc", cnbc.client, enabled=source == "massive"),
                     lb_allowed_symbols=_lb_fallback_allowed(conn),
                     force=args.force,
                 )
@@ -557,23 +579,27 @@ def main(argv: list[str] | None = None) -> int:
         else:
             pass
 
+        # Default EOD run: core bars + Nasdaq earnings + FRED/CNBC + Shiller + CBOE + CFTC +
+        # dividends (with Massive fallback) + Longbridge flows.
         symbols = daily_bar_symbols(conn)
         holdings = []
         core = []
         earnings_note: list = []
-        if source == "massive":
-            m_ctx, ok = _open_massive_or_error(source)
-            if not ok:
-                return 1
-            else:
-                pass
-            with (
-                m_ctx as m_http,
-                fred.client() as fr_http,
-                cboe.client() as cb_http,
-                cnbc.client() as cn_http,
-                yahoo.client() as y_http,
-            ):
+        m_ctx, ok = _optional_massive_ctx(source)
+        if not ok:
+            return 1
+        else:
+            pass
+
+        with PipelineContext() as ctx, m_ctx as m_http:
+            fr_http = ctx.open("fred", fred.client)
+            cb_http = ctx.open("cboe", cboe.client)
+            cf_http = ctx.open("cftc", cftc.client)
+            sh_http = ctx.open("shiller", shiller.client)
+            cn_http = ctx.open("cnbc", cnbc.client, enabled=source == "massive")
+            y_http = ctx.open("yahoo", yahoo.client, enabled=source in {"massive", "yahoo"})
+
+            if source == "massive":
                 core = refresh_symbols(
                     conn,
                     None,
@@ -581,6 +607,7 @@ def main(argv: list[str] | None = None) -> int:
                     now=now,
                     source="massive",
                     yahoo_http=y_http,
+                    yahoo_breaker=ctx.yahoo_breaker,
                     massive_http=m_http,
                     fred_http=fr_http,
                     cboe_http=cb_http,
@@ -588,10 +615,10 @@ def main(argv: list[str] | None = None) -> int:
                     lb_allowed_symbols=_lb_fallback_allowed(conn),
                     force=args.force,
                 )
-            with nasdaq.client() as n_http:
-                earnings_note.append(refresh_earnings_nasdaq(conn, n_http, now))
-        elif source == "yahoo":
-            with yahoo.client() as y_http:
+                earnings_note.append(
+                    refresh_earnings_nasdaq(conn, ctx.open("nasdaq", nasdaq.client), now)
+                )
+            elif source == "yahoo":
                 core = refresh_symbols(
                     conn,
                     None,
@@ -599,49 +626,60 @@ def main(argv: list[str] | None = None) -> int:
                     now=now,
                     source="yahoo",
                     yahoo_http=y_http,
+                    yahoo_breaker=ctx.yahoo_breaker,
                     rebackfill_yahoo=args.rebackfill_yahoo,
+                    force=args.force,
                 )
-            with nasdaq.client() as n_http:
-                earnings_note.append(refresh_earnings_nasdaq(conn, n_http, now))
-        else:
-            ctx = fmp.client() if use_fmp else nullcontext(None)
-            with ctx as http:
-                holdings = refresh_holdings(conn, http, SECTOR_ETFS, now)
+                earnings_note.append(
+                    refresh_earnings_nasdaq(conn, ctx.open("nasdaq", nasdaq.client), now)
+                )
+            else:
+                fmp_http = ctx.open("fmp", fmp.client, enabled=use_fmp)
+                holdings = refresh_holdings(conn, fmp_http, SECTOR_ETFS, now)
                 holdings_429 = any(
                     r.fmp_quota_limited and "429" in (r.message or "") for r in holdings
                 )
                 effective_source = "longbridge" if (not use_fmp or holdings_429) else source
                 core = refresh_symbols(
                     conn,
-                    http,
+                    fmp_http,
                     symbols,
                     now=now,
                     source=effective_source,  # type: ignore[arg-type]
                 )
                 core_429 = any(r.fmp_quota_limited and "429" in (r.message or "") for r in core)
-                if http is not None and not holdings_429 and not core_429:
-                    refresh_earnings(conn, http, now)
+                if fmp_http is not None and not holdings_429 and not core_429:
+                    refresh_earnings(conn, fmp_http, now)
                 else:
                     pass
 
-        cnbc_series_ctx = cnbc.client() if source == "massive" else nullcontext(None)
-        with fred.client() as http, cnbc_series_ctx as cn_http:
-            core += refresh_series(conn, http, now, cnbc_http=cn_http, force=args.force)
-        with shiller.client() as http:
-            core += refresh_shiller(conn, http, now, force=args.force)
-        with cboe.client() as http:
-            core += refresh_cboe(conn, http, now)
-        with cftc.client() as http:
-            core += refresh_cftc(conn, http, now)
+            core += refresh_series(conn, fr_http, now, cnbc_http=cn_http, force=args.force)
+            core += refresh_shiller(conn, sh_http, now, force=args.force)
+            core += refresh_cboe(conn, cb_http, now)
+            core += refresh_cftc(conn, cf_http, now)
+
+            if source in {"massive", "yahoo"}:
+                div_targets = pending_dividend_symbols(conn, force=args.force)
+                if div_targets:
+                    core += refresh_dividends(
+                        conn,
+                        y_http,
+                        div_targets,
+                        now,
+                        force=args.force,
+                        breaker=ctx.yahoo_breaker,
+                        massive_http=m_http,
+                    )
+                else:
+                    pass
+            else:
+                pass
+
         flow_targets, tail_flow_symbols = daily_flow_plan(conn)
         flows = capture_flows(conn, flow_targets, now, non_blocking_symbols=tail_flow_symbols)
         materialize_baskets(conn, now.isoformat(timespec="seconds"))
 
-        freshness.record_fetch_errors(conn, holdings + core, now)
-        snap = freshness.evaluate_freshness(conn, now, include_spx=False)
-        freshness.persist_freshness(conn, snap, now)
-        store.bump_generation(conn)
-        conn.commit()
+        snap = finalize_freshness(conn, holdings + core, now, include_spx=False)
 
         quota_warnings = [r for r in holdings + core if r.fmp_quota_limited]
         if holdings:
@@ -662,26 +700,13 @@ def main(argv: list[str] | None = None) -> int:
             report(warn_title, quota_warnings)
         else:
             pass
-        report("capital distribution", [r for r in flows if r.status == "failed"])
-        updated_n = sum(r.status == "updated" for r in flows)
-        unchanged_n = sum(r.status == "unchanged" for r in flows)
-        non_blocking_failed = sum(r.status == "failed" and r.non_blocking for r in flows)
-        cap_note = f" capped_at={DAILY_FLOW_MAX}" if len(flow_targets) >= DAILY_FLOW_MAX else ""
-        print(
-            f"capital distribution: updated={updated_n} unchanged={unchanged_n} "
-            f"non_blocking_failed={non_blocking_failed} total={len(flows)}{cap_note}"
-        )
+        _report_flows(flows, len(flow_targets))
         _report_freshness(snap)
 
         failed = has_blocking_failure(holdings + core)
         flow_failed = has_blocking_failure(flows)
-        exclude = (
-            MASSIVE_NON_BLOCKING_KEYS | freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
-            if source == "massive"
-            else freshness.NON_BLOCKING_SUPPLEMENTAL_KEYS
-        )
         sla_breach = source in {"yahoo", "massive"} and freshness.has_sla_breach(
-            snap, exclude_keys=exclude
+            snap, exclude_keys=_sla_exclude_keys(source)
         )
         return 1 if failed or flow_failed or sla_breach else 0
     finally:

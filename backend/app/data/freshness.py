@@ -25,6 +25,7 @@ from app.domain.calendar import (
 from app.domain.calendar import (
     previous_trading_day as _previous_trading_day,
 )
+from app.domain.market import CROSS_ASSET_36_SPEC
 from app.universe import BASKET_MEMBERS, INDEX, TRACKED
 
 SPX_MEMBERS = Path(__file__).resolve().parent / "spx_members.json"
@@ -65,6 +66,7 @@ GROUP_LABELS: dict[GroupKey, str] = {
 }
 
 SLA_BARS_DAILY = 1
+SLA_DIVIDENDS_WEEKLY = 7
 SLA_FRED_DAILY = 2
 SLA_FRED_WEEKLY = 7
 # Monthly causal release (`monthly_next_15th`) spans ~53 NYSE sessions if DataHub lags 1 day
@@ -104,6 +106,58 @@ CORE_BAR_SYMBOLS: tuple[str, ...] = tuple(
 MACRO_BAR_LIST: tuple[str, ...] = tuple(
     sym for sym, _, _ in TRACKED if sym in yahoo.MACRO_BAR_SYMBOLS
 )
+CROSS_ASSET_DIVIDEND_SYMBOLS: tuple[str, ...] = tuple(sym for sym, _ in CROSS_ASSET_36_SPEC)
+
+
+def _dividend_coverage_map(
+    conn: sqlite3.Connection, symbols: tuple[str, ...]
+) -> dict[str, tuple[str, str, str]]:
+    """Batch-read `(synced_from, synced_to, source)` from `dividend_coverage` for `symbols`."""
+    if not symbols:
+        return {}
+    else:
+        pass
+    placeholders = ",".join("?" for _ in symbols)
+    try:
+        rows = conn.execute(
+            f"SELECT symbol, synced_from, synced_to, source FROM dividend_coverage "
+            f"WHERE symbol IN ({placeholders})",
+            symbols,
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {str(r[0]): (str(r[1]), str(r[2]), str(r[3])) for r in rows}
+
+
+def _bars_min_max_map(
+    conn: sqlite3.Connection, symbols: tuple[str, ...]
+) -> dict[str, tuple[str | None, str | None]]:
+    """Indexed `MIN(date), MAX(date)` span per symbol without calling `store.get_bars`."""
+    if not symbols:
+        return {}
+    else:
+        pass
+    out: dict[str, tuple[str | None, str | None]] = {sym: (None, None) for sym in symbols}
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        for sym in symbols:
+            first_row = cur.execute(
+                "SELECT date FROM daily_bars WHERE symbol = ? ORDER BY date ASC LIMIT 1",
+                (sym,),
+            ).fetchone()
+            if first_row is None:
+                continue
+            else:
+                pass
+            last_row = cur.execute(
+                "SELECT date FROM daily_bars WHERE symbol = ? ORDER BY date DESC LIMIT 1",
+                (sym,),
+            ).fetchone()
+            out[sym] = (str(first_row[0]), str(last_row[0]) if last_row is not None else None)
+    finally:
+        cur.close()
+    return out
 
 
 @dataclass(frozen=True)
@@ -349,6 +403,8 @@ def evaluate_freshness(
         pass
 
     bar_meta = store.bars_as_of_map(conn, bar_symbols)
+    div_cov_meta = _dividend_coverage_map(conn, CROSS_ASSET_DIVIDEND_SYMBOLS)
+    div_bar_spans = _bars_min_max_map(conn, CROSS_ASSET_DIVIDEND_SYMBOLS)
     macro_bar_meta = store.bars_as_of_map(conn, list(MACRO_BAR_LIST))
     fred_meta = store.series_as_of_map(conn, list(fred.SERIES))
     shiller_meta = store.series_as_of_map(conn, [shiller.SERIES_KEY])
@@ -376,6 +432,55 @@ def evaluate_freshness(
                 recorded=recorded,
             )
         )
+
+    for sym in CROSS_ASSET_DIVIDEND_SYMBOLS:
+        div_key = f"DIV_{sym}"
+        cov = div_cov_meta.get(sym)
+        bar_min, _ = div_bar_spans.get(sym, (None, None))
+        if cov is None:
+            items.append(
+                FreshnessItem(
+                    key=div_key,
+                    group="bars",
+                    as_of=None,
+                    lag_sessions=None,
+                    sla_sessions=SLA_DIVIDENDS_WEEKLY,
+                    state="missing",
+                    source="yahoo",
+                    last_error="缺少分红覆盖记录（dividend_coverage 为空）",
+                )
+            )
+        else:
+            synced_from, synced_to, div_src = cov
+            lag = compute_session_lag(synced_to, expected, spy_sessions)
+            if bar_min is not None and synced_from > bar_min:
+                items.append(
+                    FreshnessItem(
+                        key=div_key,
+                        group="bars",
+                        as_of=synced_to,
+                        lag_sessions=lag,
+                        sla_sessions=SLA_DIVIDENDS_WEEKLY,
+                        state="stale",
+                        source=div_src or "yahoo",
+                        last_error=(
+                            f"分红覆盖起点晚于日线起点（cov={synced_from} > bar_min={bar_min}）"
+                        ),
+                    )
+                )
+            else:
+                items.append(
+                    _classify_item(
+                        key=div_key,
+                        group="bars",
+                        as_of=synced_to,
+                        source=div_src or "yahoo",
+                        sla_sessions=SLA_DIVIDENDS_WEEKLY,
+                        expected=expected,
+                        spy_sessions=spy_sessions,
+                        recorded=recorded,
+                    )
+                )
 
     for sym in MACRO_BAR_LIST:
         as_of, src = macro_bar_meta.get(sym, (None, None))
@@ -699,6 +804,8 @@ def _default_source_for_key(key: str) -> str:
 def _default_sla_for_key(key: str) -> int:
     if key == shiller.SERIES_KEY:
         return SLA_SHILLER_MONTHLY
+    elif key.startswith("DIV_"):
+        return SLA_DIVIDENDS_WEEKLY
     elif key in fred.SERIES:
         return SLA_FRED_WEEKLY if key in FRED_WEEKLY_KEYS else SLA_FRED_DAILY
     elif key in cboe.SERIES:
