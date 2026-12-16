@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 from app.cli.contracts import (
@@ -23,6 +22,9 @@ ISO_DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
 
 def _def_name(registry: str) -> str:
     return "".join(part.capitalize() for part in registry.split("_")) + "Enum"
+
+
+_REG_BY_DEF: dict[str, str] = {_def_name(r): r for r in ENUM_REGISTRIES}
 
 
 def _coded_label_base() -> dict[str, Any]:
@@ -57,12 +59,6 @@ def _str(*, nullable: bool = False, enum: list[str] | None = None, **extra: Any)
         node["enum"] = [*enum, None] if nullable else list(enum)
     else:
         pass
-    node.update(extra)
-    return node
-
-
-def _num(*, nullable: bool = False, **extra: Any) -> dict[str, Any]:
-    node: dict[str, Any] = {"type": ["number", "null"] if nullable else "number"}
     node.update(extra)
     return node
 
@@ -105,2496 +101,1210 @@ def _obj(
     return node
 
 
-def _enum_ref(
-    registry: str,
-    used: set[str],
-    *,
-    nullable: bool = False,
-    **extra: Any,
-) -> dict[str, Any]:
-    used.add(registry)
-    ref = {"$ref": f"#/$defs/{_def_name(registry)}"}
-    if nullable:
-        node: dict[str, Any] = {"anyOf": [ref, {"type": "null"}]}
+_SCALAR_TOKENS: dict[str, dict[str, Any]] = {
+    "s": {"type": "string"},
+    "s?": {"type": ["string", "null"]},
+    "n": {"type": "number"},
+    "n?": {"type": ["number", "null"]},
+    "i": {"type": "integer"},
+    "i?": {"type": ["integer", "null"]},
+    "b": {"type": "boolean"},
+    "b?": {"type": ["boolean", "null"]},
+    "O": {"type": "object"},
+    "O?": {"type": ["object", "null"]},
+    "o": {"type": "object", "additionalProperties": {}},
+    "o?": {"type": ["object", "null"], "additionalProperties": {}},
+}
+
+
+def _collect_refs_in_raw(node: Any, used: set[str]) -> None:
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/$defs/"):
+            reg = _REG_BY_DEF.get(ref[len("#/$defs/") :])
+            if reg is not None:
+                used.add(reg)
+            else:
+                pass
+        else:
+            pass
+        for val in node.values():
+            _collect_refs_in_raw(val, used)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_refs_in_raw(item, used)
     else:
-        node = dict(ref)
-    node.update(extra)
+        pass
+
+
+def _o(
+    fields: str,
+    *,
+    opt: str = "",
+    nullable: bool = False,
+    add: bool | dict[str, Any] = True,
+    exp: bool = False,
+    extra: dict[str, Any] | None = None,
+) -> tuple[str, str, str, bool, bool | dict[str, Any], bool, dict[str, Any] | None]:
+    return ("obj", fields, opt, nullable, add, exp, extra)
+
+
+def _a(item: str, *, exp: bool = False) -> tuple[str, str, bool]:
+    return ("arr", item, exp)
+
+
+def _compile_token(tok: str, used: set[str]) -> dict[str, Any]:
+    exp = tok.startswith("!")
+    core = tok[1:] if exp else tok
+    if core in _SCALAR_TOKENS:
+        node: dict[str, Any] = dict(_SCALAR_TOKENS[core])
+    elif core == "#CodedLabel":
+        node = {"$ref": "#/$defs/CodedLabel"}
+    elif core.startswith("^"):
+        node = _compile_node(_NODES[core[1:]], used)
+    elif core.startswith("@"):
+        nullable = core.endswith("?")
+        reg = core[1:-1] if nullable else core[1:]
+        used.add(reg)
+        ref = {"$ref": f"#/$defs/{_def_name(reg)}"}
+        node = {"anyOf": [ref, {"type": "null"}]} if nullable else ref
+    elif core.startswith("="):
+        nullable = core.endswith("?")
+        reg = core[1:-1] if nullable else core[1:]
+        node = _str(nullable=nullable, enum=enum_codes(reg))
+    elif core.startswith("m:"):
+        node = {"type": "object", "additionalProperties": _compile_token(core[2:], used)}
+    elif core.startswith("[") and core.endswith("]"):
+        node = {"type": "array", "items": _compile_token(core[1:-1], used)}
+    else:
+        raise ValueError(f"unknown schema DSL token: {tok!r}")
+    if exp:
+        node["x-stability"] = "experimental"
+    else:
+        pass
     return node
 
 
-def _plumbing_summary_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "as_of": _str(nullable=True),
-            "funding_state": _str(enum=enum_codes("funding_state")),
-            "funding_state_enum": _enum_ref("funding_state", used),
-            "sofr_iorb_bp": _num(nullable=True),
-            "sofr_iorb_5d_median_bp": _num(nullable=True),
-            "is_period_end_window": _bool(nullable=True),
-            "srf_takeup_bn": _num(nullable=True),
-            "rrp_buffer_bn": _num(nullable=True),
-            "reserves_tn": _num(nullable=True),
-            "baa10y_pct": _num(nullable=True),
-            "anfci": _num(nullable=True),
-            "nfci_leverage": _num(nullable=True),
-            "evidence_status": _str(const="descriptive_only"),
-            "predictive_validity": _str(const="NO-GO"),
-            "methodology_version": _str(),
-            "admin_rate_source": _str(nullable=True, enum=["IORB", "IOER"]),
-            "period_end_ref_date": _str(nullable=True),
-            "period_end_reason": _str(nullable=True),
-            "obs_dates": {"type": "object", "additionalProperties": _str(nullable=True)},
-            "reasons": _arr(_str()),
-            "missing_inputs": _arr(_str()),
-            "stale_inputs": _arr(_str()),
+def _compile_node(spec: Any, used: set[str]) -> dict[str, Any]:
+    if isinstance(spec, str):
+        return _compile_token(spec, used)
+    elif isinstance(spec, tuple) and spec[0] == "arr":
+        _, item, exp = spec
+        node = {"type": "array", "items": _compile_token(item, used)}
+        if exp:
+            node["x-stability"] = "experimental"
+        else:
+            pass
+        return node
+    elif isinstance(spec, tuple) and spec[0] == "obj":
+        _, fields, opt, nullable, add, exp, extra = spec
+        props: dict[str, dict[str, Any]] = {}
+        for pair in fields.split():
+            fname, tok = pair.split(":", 1)
+            props[fname] = _compile_token(tok, used)
+        opt_set = set(opt.split()) if opt else set()
+        req = [k for k in props if k not in opt_set]
+        out: dict[str, Any] = {
+            "type": ["object", "null"] if nullable else "object",
+            "required": req,
+            "properties": props,
+            "additionalProperties": add,
         }
-    )
-
-
-def _market_data_schema(used: set[str]) -> dict[str, Any]:
-    exp = {"x-stability": "experimental"}
-    environment = _obj(
-        {
-            "conclusion": _str(),
-            "conclusion_enum": _enum_ref("risk_conclusion", used),
-            "level": _str(enum=enum_codes("risk_state")),
-            "level_enum": _enum_ref("risk_state", used),
-            "stance": _str(nullable=True, **exp),
-            "stance_enum": _enum_ref("market_stance", used, nullable=True, **exp),
-            "sentiment": _str(),
-            "sentiment_enum": _enum_ref("market_sentiment", used),
-            "appetite": _str(),
-            "appetite_enum": _enum_ref("market_appetite", used),
-            "concentration": _str(),
-            "concentration_enum": _enum_ref("market_concentration", used),
-        }
-    )
-    episode_horizon_stats = _obj(
-        {
-            "horizon_days": _int(),
-            "episodes": _int(),
-            "median_return_pct": _num(nullable=True),
-            "unconditional_median_return_pct": _num(nullable=True),
-            "excess_median_return_pp": _num(nullable=True),
-            "median_drawdown_pct": _num(nullable=True),
-            "unconditional_median_drawdown_pct": _num(nullable=True),
-            "excess_median_drawdown_pp": _num(nullable=True),
-            "same_sign_rate_pct": _num(nullable=True),
-            "status": _str(enum=enum_codes("episode_stats_status")),
-            "status_enum": _enum_ref("episode_stats_status", used),
-        },
-        nullable=True,
-    )
-    summary = _obj(
-        {
-            "conclusion": _obj(
-                {
-                    "key": _str(enum=enum_codes("risk_conclusion")),
-                    "name": _str(),
-                    "level": _str(enum=enum_codes("risk_state")),
-                    "level_enum": _enum_ref("risk_state", used),
-                    "conclusion_enum": _enum_ref("risk_conclusion", used),
-                    "note": _str(),
-                    "since": _str(nullable=True),
-                    "duration_days": _int(nullable=True),
-                }
-            ),
-            "previous_conclusion": _str(nullable=True),
-            "previous_conclusion_enum": _enum_ref("risk_conclusion", used, nullable=True),
-            "channels": _arr(
-                _obj(
-                    {
-                        "key": _str(enum=["trend", "volatility", "credit"]),
-                        "title": _str(),
-                        "state": _str(enum=enum_codes("risk_state")),
-                        "state_enum": _enum_ref("risk_state", used),
-                        "readings": _arr(_str()),
-                    }
-                )
-            ),
-            "previous_date": _str(nullable=True),
-            "changes": _arr(
-                _obj(
-                    {
-                        "label": _str(),
-                        "before": _str(enum=enum_codes("risk_state")),
-                        "before_enum": _enum_ref("risk_state", used),
-                        "after": _str(enum=enum_codes("risk_state")),
-                        "after_enum": _enum_ref("risk_state", used),
-                    }
-                )
-            ),
-            "sample_21": _int(nullable=True, **exp),
-            "median_return_21": _num(nullable=True, **exp),
-            "median_drawdown_21": _num(nullable=True, **exp),
-            "sample_63": _int(nullable=True, **exp),
-            "median_return_63": _num(nullable=True, **exp),
-            "median_drawdown_63": _num(nullable=True, **exp),
-            "episode_stats_21": episode_horizon_stats,
-            "episode_stats_63": episode_horizon_stats,
-        }
-    )
-    card = _obj(
-        {
-            "key": _str(),
-            "label": _str(),
-            "note": _str(),
-            "risk_off": _str(nullable=True, enum=["up", "down"]),
-            "unit": _str(enum=["", "%", "pp"]),
-            "value": _num(nullable=True),
-            "as_of": _str(nullable=True),
-            "change_mode": _str(enum=["pct", "diff"]),
-            "cadence": _str(enum=["daily", "weekly"]),
-            "change_1d": _num(nullable=True),
-            "change_1w": _num(nullable=True),
-            "change_1m": _num(nullable=True),
-            "state": _str(nullable=True, enum=enum_codes("risk_state")),
-            "state_enum": _enum_ref("risk_state", used, nullable=True),
-            "state_since": _str(nullable=True),
-            "trend": _obj(
-                {
-                    "label": _str(),
-                    "trend_enum": _enum_ref("market_trend", used),
-                    "vs_ma50": _num(nullable=True),
-                    "vs_ma200": _num(nullable=True),
-                    "drawdown": _num(nullable=True),
-                }
-            ),
-        }
-    )
-    return _obj(
-        {
-            "risk_version": _str(),
-            "environment": environment,
-            "summary": summary,
-            "trend_benchmarks": _arr(
-                _obj(
-                    {
-                        "symbol": _str(enum=["SPY", "QQQ"]),
-                        "label": _str(),
-                        "as_of": _str(nullable=True),
-                        "close": _num(nullable=True),
-                        "vs_ma200": _num(nullable=True),
-                        "above_ma200": _bool(nullable=True),
-                    }
-                )
-            ),
-            "plumbing": _plumbing_summary_schema(used),
-            "event_prompts": _arr(
-                _obj(
-                    {
-                        "id": _int(),
-                        "key": _str(),
-                        "version": _int(),
-                        "name": _str(),
-                        "status": _str(enum=enum_codes("event_prompt_status")),
-                        "status_enum": _enum_ref("event_prompt_status", used),
-                        "triggered": _bool(),
-                        "prompt": _str(),
-                        "as_of": _str(nullable=True),
-                        "data_as_of": _str(nullable=True),
-                        "lagging_readings": _arr(_str()),
-                        "sample_63": _int(nullable=True),
-                        "median_return_63": _num(nullable=True),
-                        "median_drawdown_63": _num(nullable=True),
-                        "control_median_return_63": _num(nullable=True),
-                        "control_median_drawdown_63": _num(nullable=True),
-                        "invalidation_conditions": _arr(_str()),
-                    }
-                )
-            ),
-            "groups": _arr(_obj({"key": _str(), "title": _str(), "cards": _arr(card)})),
-            "sectors": _arr(
-                _obj(
-                    {
-                        "symbol": _str(),
-                        "label": _str(),
-                        "change_1w": _num(nullable=True),
-                        "change_1m": _num(nullable=True),
-                    }
-                )
-            ),
-            "positioning": _obj(
-                {
-                    "note": _str(),
-                    "rows": _arr(
-                        _obj(
-                            {
-                                "symbol": _str(),
-                                "label": _str(),
-                                "net": _num(nullable=True),
-                                "percentile": _num(nullable=True),
-                                "crowd": _str(nullable=True),
-                                "crowd_enum": _enum_ref("positioning_crowd", used, nullable=True),
-                                "as_of": _str(nullable=True),
-                            }
-                        )
-                    ),
-                }
-            ),
-        }
-    )
-
-
-def _breadth_data_schema(used: set[str]) -> dict[str, Any]:
-    ratio_item = _obj(
-        {
-            "key": _str(),
-            "label": _str(),
-            "group": _str(enum=enum_codes("ratio_group")),
-            "group_enum": _enum_ref("ratio_group", used),
-            "as_of": _str(nullable=True),
-            "value": _num(nullable=True),
-            "change_1d": _num(nullable=True),
-            "change_1w": _num(nullable=True),
-            "change_1m": _num(nullable=True),
-            "above_ma50": _bool(nullable=True),
-            "pct_1y": _num(nullable=True),
-        }
-    )
-    return _obj(
-        {
-            "breadth_version": _str(),
-            "survivor_bias_warning": _str(),
-            "internal": _obj(
-                {
-                    "as_of": _str(nullable=True),
-                    "coverage": _obj(
-                        {
-                            "total": _int(),
-                            "aligned": _int(),
-                            "coverage_pct": _num(),
-                            "gate_pct": _num(),
-                            "gate_passed": _bool(),
-                            "gate_status_enum": _enum_ref("breadth_gate_status", used),
-                            "gate_reason": _str(nullable=True),
-                        }
-                    ),
-                    "above_ema20_pct": _num(nullable=True),
-                    "above_ma50_pct": _num(nullable=True),
-                    "above_ma200_pct": _num(nullable=True),
-                    "new_high_52w": _int(nullable=True),
-                    "new_low_52w": _int(nullable=True),
-                    "net_new_high_52w": _int(nullable=True),
-                    "eligible_ema20": _int(),
-                    "eligible_ma50": _int(),
-                    "eligible_ma200": _int(),
-                    "eligible_52w": _int(),
-                    "survivor_bias_warning": _str(),
-                }
-            ),
-            "indices": _arr(
-                _obj(
-                    {
-                        "symbol": _str(),
-                        "label": _str(),
-                        "as_of": _str(nullable=True),
-                        "close": _num(nullable=True),
-                        "change_1d": _num(nullable=True),
-                        "change_1w": _num(nullable=True),
-                        "change_1m": _num(nullable=True),
-                        "vs_ma50": _num(nullable=True),
-                        "vs_ma200": _num(nullable=True),
-                    }
-                )
-            ),
-            "divergence_ratios": _arr(ratio_item),
-            "offense_defense": _arr(ratio_item),
-        }
-    )
-
-
-def _volatility_data_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "volatility_version": _str(),
-            "iv_curve": _obj(
-                {
-                    "regime": _str(enum=enum_codes("iv_curve_regime")),
-                    "regime_enum": _enum_ref("iv_curve_regime", used),
-                    "regime_note": _str(),
-                    "points": _arr(
-                        _obj(
-                            {
-                                "key": _str(),
-                                "label": _str(),
-                                "source": _str(),
-                                "as_of": _str(nullable=True),
-                                "value": _num(nullable=True),
-                                "change_1d": _num(nullable=True),
-                                "change_1w": _num(nullable=True),
-                                "change_1m": _num(nullable=True),
-                                "pct_1y": _num(nullable=True),
-                                "pct_5y": _num(nullable=True),
-                                "obs_count": _int(),
-                            }
-                        )
-                    ),
-                    "ratios": _arr(
-                        _obj(
-                            {
-                                "key": _str(),
-                                "label": _str(),
-                                "as_of": _str(nullable=True),
-                                "ratio": _num(nullable=True),
-                                "spread": _num(nullable=True),
-                                "inverted": _bool(nullable=True),
-                                "pct_1y": _num(nullable=True),
-                                "pct_5y": _num(nullable=True),
-                                "obs_count": _int(),
-                            }
-                        )
-                    ),
-                }
-            ),
-            "gex": _obj(
-                {
-                    "available": _bool(),
-                    "value": _num(nullable=True),
-                    "as_of": _str(nullable=True),
-                    "note": _str(),
-                }
-            ),
-            "credit_liquidity": _arr(
-                _obj(
-                    {
-                        "key": _str(),
-                        "label": _str(),
-                        "unit": _str(enum=["", "%", "pp"]),
-                        "source": _str(),
-                        "cadence": _str(enum=["daily", "weekly"]),
-                        "change_mode": _str(enum=["pct", "diff"]),
-                        "as_of": _str(nullable=True),
-                        "value": _num(nullable=True),
-                        "change_1d": _num(nullable=True),
-                        "change_1w": _num(nullable=True),
-                        "change_1m": _num(nullable=True),
-                        "pct_1y": _num(nullable=True),
-                    }
-                )
-            ),
-            "funding_credit_leverage": _obj(
-                {
-                    "as_of": _str(nullable=True),
-                    "methodology_version": _str(),
-                    "evidence_status": _str(const="descriptive_only"),
-                    "predictive_validity": _str(const="NO-GO"),
-                    "summary": _plumbing_summary_schema(used),
-                    "reserves_4w_change_tn": _num(nullable=True),
-                    "reserves_13w_change_tn": _num(nullable=True),
-                    "srf_takeup_days_252": _int(nullable=True),
-                    "series": _arr(
-                        _obj(
-                            {
-                                "key": _str(),
-                                "label": _str(),
-                                "unit": _str(),
-                                "cadence": _str(enum=["daily", "weekly"]),
-                                "source_ids": _arr(_str()),
-                                "avail_rule": _str(),
-                                "events_eligible": _bool(),
-                                "obs_date": _str(nullable=True),
-                                "available_date": _str(nullable=True),
-                                "value": _num(nullable=True),
-                                "change_1w": _num(nullable=True),
-                                "change_1m": _num(nullable=True),
-                                "expanding_percentile": _num(nullable=True),
-                                "n_obs": _int(),
-                                "history_start_observed": _str(nullable=True),
-                                "percentile_status": _str(
-                                    enum=enum_codes("plumbing_percentile_status")
-                                ),
-                                "percentile_status_enum": _enum_ref(
-                                    "plumbing_percentile_status", used
-                                ),
-                                "freshness_status": _str(
-                                    enum=enum_codes("plumbing_freshness_status")
-                                ),
-                                "freshness_status_enum": _enum_ref(
-                                    "plumbing_freshness_status", used
-                                ),
-                                "expected_obs": _str(nullable=True),
-                                "caveats": _arr(_str()),
-                            }
-                        )
-                    ),
-                    "balance_sheet_obs_date": _str(nullable=True),
-                    "balance_sheet_note": _str(),
-                    "balance_sheet_components": _arr(
-                        _obj(
-                            {
-                                "key": _str(),
-                                "label": _str(),
-                                "basis": _str(enum=["wednesday_level", "week_average"]),
-                                "unit": _str(const="tn_usd"),
-                                "obs_date": _str(nullable=True),
-                                "value": _num(nullable=True),
-                            }
-                        )
-                    ),
-                    "leverage_legend": _obj(
-                        {
-                            "series": _str(const="NFCILEVERAGE"),
-                            "sign_state": _str(enum=enum_codes("leverage_sign_state")),
-                            "sign_state_enum": _enum_ref("leverage_sign_state", used),
-                            "positive_meaning": _str(),
-                            "negative_meaning": _str(),
-                            "zero_meaning": _str(),
-                            "methodology_caveat": _str(),
-                        }
-                    ),
-                    "caveats": _arr(_str()),
-                }
-            ),
-            "etf_flow_proxy": _obj(
-                {
-                    "flow_kind": _str(const="block_active_flow_proxy"),
-                    "label": _str(),
-                    "disclaimer": _str(),
-                    "connected": _bool(),
-                    "rows": _arr(
-                        _obj(
-                            {
-                                "symbol": _str(),
-                                "label": _str(),
-                                "flow_kind": _str(const="block_active_flow_proxy"),
-                                "as_of": _str(nullable=True),
-                                "large_in": _num(nullable=True),
-                                "large_out": _num(nullable=True),
-                                "large_net": _num(nullable=True),
-                                "large_net_5d": _num(nullable=True),
-                                "total_net": _num(nullable=True),
-                                "large_share_pct": _num(nullable=True),
-                                "sessions": _int(),
-                            }
-                        )
-                    ),
-                }
-            ),
-        }
-    )
-
-
-def _sectors_data_schema(used: set[str]) -> dict[str, Any]:
-    stretch = _obj(
-        {
-            "as_of": _str(nullable=True),
-            "stale": _bool(),
-            "obs_days": _int(),
-            "history_start": _str(nullable=True),
-            "rank_basis_start": _str(nullable=True),
-            "ext50_pct": _num(nullable=True),
-            "ext50_pct_rank": _num(nullable=True),
-            "ext50_obs": _int(),
-            "ext200_pct": _num(nullable=True),
-            "ext200_pct_rank": _num(nullable=True),
-            "ext200_obs": _int(),
-            "sigma_200d": _num(nullable=True),
-            "sigma_200d_pct_rank": _num(nullable=True),
-            "sigma_200d_obs": _int(),
-            "rv20_pct": _num(nullable=True),
-            "rv20_pct_rank": _num(nullable=True),
-            "rv20_obs": _int(),
-            "rv20_rv60_ratio": _num(nullable=True),
-            "rel63_pct": _num(nullable=True),
-            "rel63_as_of": _str(nullable=True),
-            "rank_null_reason": _str(nullable=True, enum=enum_codes("stretch_null_reason")),
-            "rank_null_reason_enum": _enum_ref("stretch_null_reason", used, nullable=True),
-            "is_custom_basket": _bool(),
-            "basket_caveat": _str(nullable=True),
-            "evidence_status": _str(const="descriptive_only"),
-        },
-        nullable=True,
-    )
-    row = _obj(
-        {
-            "symbol": _str(),
-            "label": _str(),
-            "rel_1d": _num(nullable=True),
-            "rel_1w": _num(nullable=True),
-            "rel_1m": _num(nullable=True),
-            "rel_3m": _num(nullable=True),
-            "rel_6m": _num(nullable=True),
-            "trend": _str(),
-            "trend_enum": _enum_ref("market_trend", used),
-            "drawdown": _num(nullable=True),
-            "rvol_1d": _num(nullable=True),
-            "rvol_5d": _num(nullable=True),
-            "large_net": _num(nullable=True),
-            "large_net_5d": _num(nullable=True),
-            "flow_date": _str(nullable=True),
-            "quadrant": _str(nullable=True),
-            "quadrant_enum": _enum_ref("rrg_quadrant", used, nullable=True),
-            "as_of": _str(nullable=True),
-            "gap": _str(nullable=True),
-            "stretch": stretch,
-            "cluster": _str(nullable=True, enum=enum_codes("theme_cluster")),
-            "cluster_enum": _enum_ref("theme_cluster", used, nullable=True),
-            "weighting_mode": _str(enum=enum_codes("sector_weighting_mode")),
-            "weighting_mode_enum": _enum_ref("sector_weighting_mode", used),
-            "median_1w": _num(nullable=True),
-            "median_1m": _num(nullable=True),
-            "median_3m": _num(nullable=True),
-            "skew_gap_1w": _num(nullable=True),
-            "skew_gap_1m": _num(nullable=True),
-            "hype_share_1w": _num(nullable=True),
-            "is_local_hype": _bool(nullable=True),
-            "spec_spread_1w": _num(nullable=True),
-            "breadth_ema20_pct": _num(nullable=True),
-            "breadth_sma50_pct": _num(nullable=True),
-            "leader_count": _int(nullable=True),
-            "spec_count": _int(nullable=True),
-            "flow_coverage": _str(nullable=True),
-        }
-    )
-    pullback_window = _obj(
-        {
-            "version": _str(),
-            "active": _bool(),
-            "phase": _str(enum=enum_codes("pullback_phase")),
-            "phase_enum": _enum_ref("pullback_phase", used),
-            "as_of": _str(nullable=True),
-            "t_high": _str(nullable=True),
-            "t_low": _str(nullable=True),
-            "spx_drawdown_pct": _num(nullable=True),
-            "spx_rebound_pct": _num(nullable=True),
-            "spx_atr_pct": _num(nullable=True),
-            "sessions_since_high": _int(nullable=True),
-        }
-    )
-    return _obj(
-        {
-            "rrg_version": _str(),
-            "stretch_version": _str(),
-            "stretch_min_obs": _int(),
-            "evidence_status": _str(const="descriptive_only"),
-            "tier_version": _str(),
-            "basket_version": _str(),
-            "resilience_version": _str(),
-            "tier_benchmark_status": _str(enum=enum_codes("tier_benchmark_status")),
-            "tier_benchmark_status_enum": _enum_ref("tier_benchmark_status", used),
-            "tier_benchmark_warning": _str(nullable=True),
-            "pullback_window": pullback_window,
-            "flows_connected": _bool(),
-            "summary": _arr(
-                _obj(
-                    {
-                        "key": _str(),
-                        "label": _str(),
-                        "note": _str(),
-                        "change_1w": _num(nullable=True),
-                        "above_ma50": _bool(nullable=True),
-                    }
-                )
-            ),
-            "groups": _arr(
-                _obj({"key": _str(), "title": _str(), "computed": _int(), "rows": _arr(row)})
-            ),
-            "trails": _arr(
-                _obj(
-                    {
-                        "symbol": _str(),
-                        "label": _str(),
-                        "group": _str(),
-                        "period": _str(enum=["day", "week"]),
-                        "quadrant": _str(),
-                        "quadrant_enum": _enum_ref("rrg_quadrant", used),
-                        "points": _arr(_obj({"date": _str(), "ratio": _num(), "momentum": _num()})),
-                    }
-                )
-            ),
-        }
-    )
-
-
-def _holdings_data_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "contains_personal_weights": _bool(const=False),
-            "etf_count": _int(),
-            "etfs": _arr(
-                _obj(
-                    {
-                        "etf": _str(),
-                        "as_of": _str(nullable=True),
-                        "fetched_at": _str(nullable=True),
-                        "constituent_count": _int(),
-                        "weight_sum_pct": _num(),
-                        "is_top_holdings_snapshot": _bool(),
-                        "coverage_status_enum": _enum_ref("holdings_coverage_status", used),
-                        "coverage_note": _str(),
-                        "holdings": _arr(
-                            _obj({"asset": _str(), "name": _str(nullable=True), "weight": _num()})
-                        ),
-                    }
-                )
-            ),
-        }
-    )
-
-
-def _history_stats_schema() -> dict[str, Any]:
-    return _obj(
-        {
-            "current": _num(nullable=True),
-            "p20": _num(nullable=True),
-            "median": _num(nullable=True),
-            "p80": _num(nullable=True),
-            "percentile_5y": _num(nullable=True),
-            "sample_days": _int(),
-        }
-    )
-
-
-def _valuation_facts_data_schema(used: set[str]) -> dict[str, Any]:
-    rev_win = _obj(
-        {
-            "window_days": _int(),
-            "baseline_date": _str(nullable=True),
-            "baseline_eps": _num(nullable=True),
-            "current_eps": _num(nullable=True),
-            "change_pct": _num(nullable=True),
-            "direction": _str(nullable=True),
-            "direction_enum": _enum_ref("revision_direction", used, nullable=True),
-        }
-    )
-    row = _obj(
-        {
-            "symbol": _str(),
-            "name": _str(nullable=True),
-            "sector": _str(nullable=True),
-            "industry": _str(nullable=True),
-            "as_of": _str(nullable=True),
-            "data_date": _str(nullable=True),
-            "currency": _str(nullable=True),
-            "adr_note": _str(nullable=True),
-            "suggested_model": _str(enum=enum_codes("business_model")),
-            "suggested_model_enum": _enum_ref("business_model", used),
-            "active_model": _str(enum=enum_codes("business_model")),
-            "active_model_enum": _enum_ref("business_model", used),
-            "model_label": _str(),
-            "model_reason": _str(),
-            "model_overridden": _bool(),
-            "price": _num(nullable=True),
-            "market_cap": _num(nullable=True),
-            "enterprise_value": _num(nullable=True),
-            "shares": _num(nullable=True),
-            "net_debt": _num(nullable=True),
-            "net_cash": _num(nullable=True),
-            "fiscal_years": _arr(_str()),
-            "eps_ttm": _num(nullable=True),
-            "eps_fy1": _num(nullable=True),
-            "eps_fy2": _num(nullable=True),
-            "revenue_ttm": _num(nullable=True),
-            "revenue_fy1": _num(nullable=True),
-            "revenue_fy2": _num(nullable=True),
-            "analysts_eps": _int(nullable=True),
-            "analyst_target_low": _num(nullable=True),
-            "analyst_target_median": _num(nullable=True),
-            "analyst_target_high": _num(nullable=True),
-            "eps_revisions": _obj(
-                {
-                    "fiscal_year_end": _str(nullable=True),
-                    "rev_30d": rev_win,
-                    "rev_90d": rev_win,
-                    "note": _str(nullable=True),
-                }
-            ),
-            "next_earnings": _str(nullable=True),
-            "days_to_earnings": _int(nullable=True),
-            "earnings_status": _str(enum=enum_codes("earnings_status")),
-            "earnings_status_enum": _enum_ref("earnings_status", used),
-            "ttm_pe": _num(nullable=True),
-            "forward_pe_fy1": _num(nullable=True),
-            "forward_pe_fy2": _num(nullable=True),
-            "pe_5y": _history_stats_schema(),
-            "reverse_dcf_growth_pct": _num(nullable=True),
-            "discount_rate_pct": _num(nullable=True),
-            "fcf_ttm": _num(nullable=True),
-            "fcf_yield_pct": _num(nullable=True),
-            "sbc_ttm": _num(nullable=True),
-            "sbc_to_mcap_pct": _num(nullable=True),
-            "sbc_to_fcf_pct": _num(nullable=True),
-            "pb_now": _num(nullable=True),
-            "book_value_per_share": _num(nullable=True),
-            "pb_5y": _history_stats_schema(),
-            "ps_now": _num(nullable=True),
-            "ps_5y": _history_stats_schema(),
-            "gross_margin_ttm_pct": _num(nullable=True),
-            "gross_margin_5y_pct": _num(nullable=True),
-            "normalized_net_margin_pct": _num(nullable=True),
-            "normalized_pe": _num(nullable=True),
-            "peak_low_pe_trap": _bool(),
-            "peak_low_pe_trap_reason": _str(nullable=True),
-            "ev_ntm_sales": _num(nullable=True),
-            "ev_sales_ttm": _num(nullable=True),
-            "revenue_yoy_pct": _num(nullable=True),
-            "fcf_margin_pct": _num(nullable=True),
-            "rule_of_40": _num(nullable=True),
-            "ebitda_ttm": _num(nullable=True),
-            "ev_ebitda_ttm": _num(nullable=True),
-            "ocf_ttm": _num(nullable=True),
-            "p_ocf_ttm": _num(nullable=True),
-            "capex_to_revenue_pct": _num(nullable=True),
-            "cash_and_st_investments": _num(nullable=True),
-            "cash_runway_quarters": _num(nullable=True),
-            "cash_runway_months": _num(nullable=True),
-            "cash_runway_note": _str(nullable=True),
-            "quality_4q": _obj(
-                {
-                    "quarters": _arr(
-                        _obj(
-                            {
-                                "date": _str(),
-                                "period": _str(nullable=True),
-                                "revenue": _num(nullable=True),
-                                "gross_margin_pct": _num(nullable=True),
-                                "operating_cash_flow": _num(nullable=True),
-                                "net_income": _num(nullable=True),
-                                "cfo_to_net_income": _num(nullable=True),
-                                "accounts_receivable": _num(nullable=True),
-                                "revenue_yoy_pct": _num(nullable=True),
-                                "ar_yoy_pct": _num(nullable=True),
-                            }
-                        )
-                    ),
-                    "gross_margin_trend": _str(nullable=True),
-                    "gross_margin_trend_enum": _enum_ref("margin_trend", used, nullable=True),
-                    "ttm_cfo_to_net_income": _num(nullable=True),
-                    "cfo_quality_warning": _bool(),
-                    "ar_outpacing_revenue_warning": _bool(),
-                    "notes": _arr(_str()),
-                }
-            ),
-            "price_bands": _obj(
-                {
-                    "primary_metric": _str(nullable=True, enum=enum_codes("price_band_metric")),
-                    "primary_metric_enum": _enum_ref("price_band_metric", used, nullable=True),
-                    "primary_label": _str(nullable=True),
-                    "primary_p20_price": _num(nullable=True),
-                    "primary_median_price": _num(nullable=True),
-                    "primary_p80_price": _num(nullable=True),
-                    "primary_percentile_5y": _num(nullable=True),
-                    "primary_position_zone": _str(
-                        nullable=True, enum=enum_codes("price_band_zone")
-                    ),
-                    "primary_position_zone_enum": _enum_ref("price_band_zone", used, nullable=True),
-                    "primary_position_label": _str(nullable=True),
-                    "primary_independent_quarters": _int(nullable=True),
-                    "bands": _arr(
-                        _obj(
-                            {
-                                "metric": _str(enum=enum_codes("price_band_metric")),
-                                "metric_enum": _enum_ref("price_band_metric", used),
-                                "label": _str(),
-                                "is_primary": _bool(),
-                                "current_multiple": _num(nullable=True),
-                                "p20_multiple": _num(nullable=True),
-                                "median_multiple": _num(nullable=True),
-                                "p80_multiple": _num(nullable=True),
-                                "percentile_5y": _num(nullable=True),
-                                "p20_price": _num(nullable=True),
-                                "median_price": _num(nullable=True),
-                                "p80_price": _num(nullable=True),
-                                "band_position_pct": _num(nullable=True),
-                                "position_zone": _str(
-                                    nullable=True, enum=enum_codes("price_band_zone")
-                                ),
-                                "position_zone_enum": _enum_ref(
-                                    "price_band_zone", used, nullable=True
-                                ),
-                                "position_label": _str(nullable=True),
-                                "independent_quarters": _int(),
-                                "sample_days": _int(),
-                                "na_ratio_pct": _num(nullable=True),
-                                "suppressed": _bool(),
-                                "suppression_reason": _str(nullable=True),
-                                "basis_note": _str(nullable=True),
-                            }
-                        )
-                    ),
-                    "reference_note": _str(),
-                }
-            ),
-            "reverse_dcf_range": _obj(
-                {
-                    "eligible": _bool(),
-                    "ineligible_reason": _str(nullable=True),
-                    "base_discount_rate_pct": _num(),
-                    "base_terminal_growth_pct": _num(),
-                    "base_implied_growth_pct": _num(nullable=True),
-                    "min_implied_growth_pct": _num(nullable=True),
-                    "max_implied_growth_pct": _num(nullable=True),
-                    "sbc_adjusted_fcf_ttm": _num(nullable=True),
-                    "sbc_adjusted_implied_growth_pct": _num(nullable=True),
-                    "revenue_cagr_3y_pct": _num(nullable=True),
-                    "expectation_gap_pp": _num(nullable=True),
-                    "grid": _arr(
-                        _obj(
-                            {
-                                "discount_rate_pct": _num(),
-                                "terminal_growth_pct": _num(),
-                                "implied_start_growth_pct": _num(nullable=True),
-                            }
-                        )
-                    ),
-                    "horizon_note": _str(),
-                }
-            ),
-            "sector_context": _obj(
-                {
-                    "sector_etf": _str(nullable=True),
-                    "sector_etf_label": _str(nullable=True),
-                    "mapping_source": _str(nullable=True, enum=["spx_constituent", "gics_sector"]),
-                    "as_of": _str(nullable=True),
-                    "rrg_quadrant": _str(nullable=True),
-                    "rrg_quadrant_enum": _enum_ref("rrg_quadrant", used, nullable=True),
-                    "rs_ratio": _num(nullable=True),
-                    "rs_momentum": _num(nullable=True),
-                    "rel_1m_pct": _num(nullable=True),
-                    "rel_3m_pct": _num(nullable=True),
-                }
-            ),
-            "limitations": _arr(_str()),
-            "facts_source": _str(nullable=True),
-            "estimates_source": _str(nullable=True),
-        }
-    )
-    return _obj(
-        {
-            "version": _str(),
-            "risk_free": _num(nullable=True),
-            "macro_context": _obj(
-                {
-                    "as_of": _str(nullable=True),
-                    "real10y_level_pct": _num(nullable=True),
-                    "real10y_as_of": _str(nullable=True),
-                    "real10y_percentile_5y": _num(nullable=True),
-                    "real10y_sample_days": _int(),
-                    "risk_conclusion_key": _str(),
-                    "risk_conclusion_label": _str(),
-                    "risk_conclusion_enum": _enum_ref("risk_conclusion", used),
-                    "risk_level": _str(enum=enum_codes("risk_state")),
-                    "risk_level_enum": _enum_ref("risk_state", used),
-                    "risk_duration_days": _int(nullable=True),
-                }
-            ),
-            "earnings_coverage": _obj({"start": _str(), "end": _str()}, nullable=True),
-            "rows": _arr(row),
-        }
-    )
-
-
-def _valuation_calc_data_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "version": _str(),
-            "symbol": _str(nullable=True),
-            "method": _str(enum=enum_codes("calc_method")),
-            "method_enum": _enum_ref("calc_method", used),
-            "price": _num(),
-            "implied_metric_name": _str(),
-            "implied_metric_value": _num(nullable=True),
-            "implied_metric_unit": _str(),
-            "scenarios": _arr(
-                _obj(
-                    {
-                        "case": _str(enum=enum_codes("scenario_case")),
-                        "case_enum": _enum_ref("scenario_case", used),
-                        "label": _str(),
-                        "assumption": _num(),
-                        "assumption_unit": _str(),
-                        "target_price": _num(),
-                        "upside_pct": _num(),
-                    }
-                )
-            ),
-            "sensitivity_row_axis": _str(),
-            "sensitivity_col_axis": _str(),
-            "sensitivity": _arr(
-                _obj(
-                    {
-                        "row_label": _str(),
-                        "row_value": _num(),
-                        "bear_price": _num(),
-                        "base_price": _num(),
-                        "bull_price": _num(),
-                    }
-                )
-            ),
-            "stateless_notice": _str(),
-        }
-    )
-
-
-def _dossier_body_schema(used: set[str], *, stored: bool) -> dict[str, Any]:
-    authored_metric = _obj({"value": _num(), "as_of": _str(), "evidence": _str(nullable=True)})
-    scenario_spec = _obj(
-        {
-            "probability": _num(),
-            "multiple": _num(),
-            "driver_value": _num(),
-            "driver_label": _str(),
-            "narrative": _str(),
-            "declared_target": _num(nullable=True),
-        }
-    )
-    props: dict[str, dict[str, Any]] = {
-        "schema_version": _str(),
-        "symbol": _str(),
-        "title": _str(),
-        "source_label": _str(),
-        "research_as_of": _str(),
-        "review_by": _str(),
-        "business_model": _str(enum=enum_codes("business_model")),
-        "business_model_enum": _enum_ref("business_model", used),
-        "thesis": _obj(
-            {
-                "summary": _str(),
-                "pillars": _arr(
-                    _obj(
-                        {
-                            "id": _str(),
-                            "title": _str(),
-                            "detail": _str(),
-                            "evidence": _arr(_str()),
-                        }
-                    )
-                ),
-                "variant_perception": _str(),
-            }
-        ),
-        "runway": _obj(
-            {
-                "horizon_months": _int(enum=[12, 24, 36]),
-                "drivers": _arr(
-                    _obj(
-                        {
-                            "metric": _str(),
-                            "label": _str(),
-                            "current": _num(),
-                            "target": _num(),
-                            "unit": _str(enum=["%", "$", "x", "abs"]),
-                            "by": _str(),
-                            "evidence": _arr(_str()),
-                        }
-                    )
-                ),
-                "catalysts": _arr(
-                    _obj(
-                        {
-                            "window_start": _str(),
-                            "window_end": _str(),
-                            "label": _str(),
-                            "skew": _str(enum=enum_codes("dossier_catalyst_skew")),
-                            "skew_enum": _enum_ref("dossier_catalyst_skew", used),
-                            "links": _arr(_str(enum=enum_codes("scenario_case"))),
-                            "evidence": _arr(_str()),
-                        }
-                    )
-                ),
-            }
-        ),
-        "peers": _obj(
-            {
-                "basis": _str(enum=enum_codes("calc_method")),
-                "basis_enum": _enum_ref("calc_method", used),
-                "rows": _arr(
-                    _obj(
-                        {
-                            "symbol": _str(),
-                            "role": _str(enum=enum_codes("dossier_peer_role")),
-                            "role_enum": _enum_ref("dossier_peer_role", used),
-                            "rationale": _str(),
-                            "authored_metrics": {
-                                "type": "object",
-                                "additionalProperties": authored_metric,
-                            },
-                        }
-                    )
-                ),
-            }
-        ),
-        "valuation": _obj(
-            {
-                "method": _str(enum=enum_codes("calc_method")),
-                "method_enum": _enum_ref("calc_method", used),
-                "target_horizon": _str(),
-                "capital_structure": _str(enum=enum_codes("dossier_capital_structure")),
-                "capital_structure_enum": _enum_ref("dossier_capital_structure", used),
-                "pinned": _obj(
-                    {
-                        "net_debt": _num(nullable=True),
-                        "shares": _num(nullable=True),
-                        "as_of": _str(nullable=True),
-                    },
-                    nullable=True,
-                ),
-                "scenarios": _obj(
-                    {"bear": scenario_spec, "base": scenario_spec, "bull": scenario_spec}
-                ),
-                "discount_rate": _num(nullable=True),
-                "terminal_growth": _num(),
-                "years": _int(),
-            }
-        ),
-        "triggers": _arr(
-            _obj(
-                {
-                    "id": _str(),
-                    "effect": _str(enum=enum_codes("dossier_trigger_effect")),
-                    "effect_enum": _enum_ref("dossier_trigger_effect", used),
-                    "check": {
-                        "anyOf": [
-                            _obj(
-                                {
-                                    "kind": _str(const="metric"),
-                                    "metric": _str(),
-                                    "op": _str(),
-                                    "value": {"type": ["number", "string"]},
-                                }
-                            ),
-                            _obj({"kind": _str(const="manual"), "check_by": _str()}),
-                        ]
-                    },
-                    "label": _str(),
-                    "review_note": _str(),
-                }
-            )
-        ),
-        "evidence": _arr(
-            _obj(
-                {
-                    "id": _str(),
-                    "kind": _str(enum=enum_codes("dossier_evidence_kind")),
-                    "kind_enum": _enum_ref("dossier_evidence_kind", used),
-                    "title": _str(),
-                    "publisher": _str(),
-                    "as_of": _str(),
-                    "url": _str(nullable=True),
-                }
-            )
-        ),
-        "limitations": _arr(_str()),
-    }
-    if stored:
-        props.update(
-            {
-                "version": _int(),
-                "status": _str(enum=enum_codes("dossier_status")),
-                "status_enum": _enum_ref("dossier_status", used),
-                "published_at": _str(),
-                "price_at_publish": _num(nullable=True),
-                "price_as_of_at_publish": _str(nullable=True),
-                "content_sha256": _str(),
-                "dossier_version": _str(),
-            }
-        )
+        if exp:
+            out["x-stability"] = "experimental"
+        else:
+            pass
+        if extra:
+            _collect_refs_in_raw(extra, used)
+            out.update(extra)
+        else:
+            pass
+        return out
+    elif isinstance(spec, dict):
+        _collect_refs_in_raw(spec, used)
+        return dict(spec)
     else:
-        pass
-    return _obj(props)
+        raise TypeError(f"unsupported schema spec node: {spec!r}")
 
 
-def _dossier_live_schema(used: set[str]) -> dict[str, Any]:
-    target = _obj(
-        {
-            "target_price": _num(nullable=True),
-            "upside_pct": _num(nullable=True),
-            "declared_target": _num(nullable=True),
-            "declared_mismatch_pct": _num(nullable=True),
-        }
-    )
-    authored_metric = _obj({"value": _num(), "as_of": _str(), "evidence": _str(nullable=True)})
-    resolved_cell = _obj(
-        {
-            "value": _num(nullable=True),
-            "source": _str(enum=enum_codes("dossier_peer_metric_source")),
-            "source_enum": _enum_ref("dossier_peer_metric_source", used),
-            "as_of": _str(nullable=True),
-        }
-    )
-    return _obj(
-        {
-            "as_of": _str(nullable=True),
-            "price": _num(nullable=True),
-            "targets": _obj({"bear": target, "base": target, "bull": target}),
-            "prob_weighted": _obj(
-                {"target_price": _num(nullable=True), "upside_pct": _num(nullable=True)}
-            ),
-            "range_position_pct": _num(nullable=True),
-            "consensus_gap": _obj(
-                {
-                    "driver_label": _str(),
-                    "author": _num(),
-                    "consensus": _num(),
-                    "gap_pct": _num(),
-                    "source": _str(),
-                },
-                nullable=True,
-            ),
-            "triggers": _arr(
-                _obj(
-                    {
-                        "id": _str(),
-                        "effect": _str(enum=enum_codes("dossier_trigger_effect")),
-                        "effect_enum": _enum_ref("dossier_trigger_effect", used),
-                        "label": _str(),
-                        "review_note": _str(),
-                        "kind": _str(enum=["metric", "manual"]),
-                        "state": _str(enum=enum_codes("dossier_trigger_state")),
-                        "state_enum": _enum_ref("dossier_trigger_state", used),
-                        "observed": {"type": ["number", "string", "null"]},
-                        "observed_as_of": _str(nullable=True),
-                    }
-                )
-            ),
-            "freshness": _obj(
-                {
-                    "days_since_research": _int(),
-                    "review_overdue": _bool(),
-                    "earnings_since_research": _bool(),
-                    "filing_since_research": _bool(),
-                    "price_drift_pct": _num(nullable=True),
-                    "price_drifted": _bool(),
-                    "state": _str(enum=enum_codes("dossier_freshness_state")),
-                    "state_enum": _enum_ref("dossier_freshness_state", used),
-                }
-            ),
-            "peers": _arr(
-                _obj(
-                    {
-                        "symbol": _str(),
-                        "role": _str(enum=enum_codes("dossier_peer_role")),
-                        "role_enum": _enum_ref("dossier_peer_role", used),
-                        "rationale": _str(),
-                        "in_tb": _bool(),
-                        "as_of": _str(nullable=True),
-                        "metrics": {"type": "object", "additionalProperties": _num(nullable=True)},
-                        "authored_metrics": {
-                            "type": "object",
-                            "additionalProperties": authored_metric,
-                        },
-                        "resolved_metrics": {
-                            "type": "object",
-                            "additionalProperties": resolved_cell,
-                        },
-                    }
-                )
-            ),
-            "warnings": _arr(_str()),
-        }
-    )
-
-
-def _dossier_list_data_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "dossier_version": _str(),
-            "items": _arr(
-                _obj(
-                    {
-                        "symbol": _str(),
-                        "version": _int(),
-                        "status": _str(enum=enum_codes("dossier_status")),
-                        "status_enum": _enum_ref("dossier_status", used),
-                        "title": _str(),
-                        "source_label": _str(),
-                        "business_model": _str(enum=enum_codes("business_model")),
-                        "business_model_enum": _enum_ref("business_model", used),
-                        "method": _str(enum=enum_codes("calc_method")),
-                        "method_enum": _enum_ref("calc_method", used),
-                        "research_as_of": _str(),
-                        "review_by": _str(),
-                        "published_at": _str(),
-                        "price": _num(nullable=True),
-                        "bear_target": _num(nullable=True),
-                        "base_target": _num(nullable=True),
-                        "bull_target": _num(nullable=True),
-                        "base_upside_pct": _num(nullable=True),
-                        "prob_weighted_target": _num(nullable=True),
-                        "prob_weighted_upside_pct": _num(nullable=True),
-                        "range_position_pct": _num(nullable=True),
-                        "fired_trigger_count": _int(),
-                        "invalidate_fired_count": _int(),
-                        "unknown_trigger_count": _int(),
-                        "manual_review_due_count": _int(),
-                        "freshness_state": _str(enum=enum_codes("dossier_freshness_state")),
-                        "freshness_state_enum": _enum_ref("dossier_freshness_state", used),
-                        "earnings_since_research": _bool(),
-                        "filing_since_research": _bool(),
-                        "review_overdue": _bool(),
-                        "price_drift_pct": _num(nullable=True),
-                        "price_drifted": _bool(),
-                    }
-                )
-            ),
-        }
-    )
-
-
-def _dossier_get_data_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "dossier": _dossier_body_schema(used, stored=True),
-            "live": _dossier_live_schema(used),
-        }
-    )
-
-
-def _dossier_history_data_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "symbol": _str(),
-            "versions": _arr(
-                _obj(
-                    {
-                        "version": _int(),
-                        "status": _str(enum=enum_codes("dossier_status")),
-                        "status_enum": _enum_ref("dossier_status", used),
-                        "title": _str(),
-                        "source_label": _str(),
-                        "research_as_of": _str(),
-                        "review_by": _str(),
-                        "published_at": _str(),
-                        "price_at_publish": _num(nullable=True),
-                        "price_as_of_at_publish": _str(nullable=True),
-                        "content_sha256": _str(),
-                        "method": _str(enum=enum_codes("calc_method")),
-                        "method_enum": _enum_ref("calc_method", used),
-                        "bear_multiple": _num(nullable=True),
-                        "base_multiple": _num(nullable=True),
-                        "bull_multiple": _num(nullable=True),
-                        "base_driver_label": _str(nullable=True),
-                        "base_driver_value": _num(nullable=True),
-                        "base_declared_target": _num(nullable=True),
-                        "pillar_count": _int(),
-                        "trigger_count": _int(),
-                    }
-                )
-            ),
-        }
-    )
-
-
-def _dossier_validate_data_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "valid": _bool(),
-            "dossier_version": _str(),
-            "content_sha256": _str(),
-            "dossier": _dossier_body_schema(used, stored=False),
-            "live": _dossier_live_schema(used),
-        }
-    )
-
-
-def _legacy_check_data_schema(used: set[str]) -> dict[str, Any]:
-    source = _obj(
-        {
-            "kind": _str(enum=["panel", "workstation", "sqlite"]),
-            "path": _str(nullable=True),
-            "exists": _bool(),
-            "readable": _bool(),
-            "status_enum": _enum_ref("legacy_source_status", used),
-            "symbols": _int(),
-            "bars": _int(),
-            "invalid_rows": _int(),
-            "date_range": _obj({"start": _str(nullable=True), "end": _str(nullable=True)}),
-            "error": _str(nullable=True),
-        }
-    )
-    return _obj(
-        {
-            "read_only": _bool(const=True),
-            "legacy_dir": _str(nullable=True),
-            "panel": source,
-            "workstation": source,
-            "extra_sqlite_files": _arr(source),
-            "overlap": _obj(
-                {
-                    "symbols": _int(),
-                    "checked_bars": _int(),
-                    "mismatch_symbols": _int(),
-                    "mismatches": {"type": "object", "additionalProperties": _int()},
-                }
-            ),
-        }
-    )
-
-
-def _warm_data_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "base": _str(),
-            "generation": _int(nullable=True),
-            "total_ms": _num(),
-            "ok": _bool(),
-            "status_enum": _enum_ref("warm_overall_status", used),
-            "screens": _arr(
-                _obj(
-                    {
-                        "screen": _str(),
-                        "path": _str(),
-                        "status": _int(),
-                        "bytes": _int(),
-                        "ms": _num(),
-                        "ok": _bool(),
-                        "status_enum": _enum_ref("warm_screen_status", used),
-                        "error": _str(),
-                    },
-                    optional={"error"},
-                )
-            ),
-        }
-    )
-
-
-def _momentum_scan_data_schema(used: set[str]) -> dict[str, Any]:
-    tag = _obj(
-        {
-            "symbol": _str(),
-            "label": _str(),
-            "group": _str(enum=["xl", "themes"]),
-            "strong": _bool(),
-            "quadrant": _str(nullable=True),
-            "quadrant_enum": _enum_ref("rrg_quadrant", used, nullable=True),
-            "trend": _str(),
-            "trend_enum": _enum_ref("market_trend", used),
-            "rel_1m": _num(nullable=True),
-        }
-    )
-    brief = _obj(
-        {
-            "business_model": _str(enum=enum_codes("business_model")),
-            "business_model_enum": _enum_ref("business_model", used),
-            "market_cap": _num(nullable=True),
-            "mcap_source": _str(nullable=True),
-            "revenue_ttm": _num(nullable=True),
-            "revenue_yoy_pct": _num(nullable=True),
-            "gross_margin_ttm_pct": _num(nullable=True),
-            "ocf_ttm": _num(nullable=True),
-            "fcf_ttm": _num(nullable=True),
-            "fcf_yield_pct": _num(nullable=True),
-            "ttm_pe": _num(nullable=True),
-            "forward_pe_fy1": _num(nullable=True),
-            "pe_5y_pct": _num(nullable=True),
-            "pb_now": _num(nullable=True),
-            "ps_now": _num(nullable=True),
-            "ev_sales_ttm": _num(nullable=True),
-            "ev_ebitda_ttm": _num(nullable=True),
-            "peak_low_pe_trap": _bool(),
-            "cfo_quality_warning": _bool(),
-            "ar_outpacing_revenue_warning": _bool(),
-            "facts_source": _str(nullable=True),
-            "data_date": _str(nullable=True),
-        },
+_NODES: dict[str, Any] = {
+    "environment": _o(
+        "conclusion:s conclusion_enum:@risk_conclusion level:=risk_state "
+        "level_enum:@risk_state stance:!s? stance_enum:!@market_stance? "
+        "sentiment:s sentiment_enum:@market_sentiment appetite:s "
+        "appetite_enum:@market_appetite concentration:s "
+        "concentration_enum:@market_concentration"
+    ),
+    "conclusion": _o(
+        "key:=risk_conclusion name:s level:=risk_state level_enum:@risk_state "
+        "conclusion_enum:@risk_conclusion note:s since:s? duration_days:i?"
+    ),
+    "key": {"type": "string", "enum": ["trend", "volatility", "credit"]},
+    "channels_item": _o("key:^key title:s state:=risk_state state_enum:@risk_state readings:[s]"),
+    "changes_item": _o(
+        "label:s before:=risk_state before_enum:@risk_state after:=risk_state "
+        "after_enum:@risk_state"
+    ),
+    "episode_stats_21": _o(
+        "horizon_days:i episodes:i median_return_pct:n? "
+        "unconditional_median_return_pct:n? excess_median_return_pp:n? "
+        "median_drawdown_pct:n? unconditional_median_drawdown_pct:n? "
+        "excess_median_drawdown_pp:n? same_sign_rate_pct:n? "
+        "status:=episode_stats_status status_enum:@episode_stats_status",
         nullable=True,
-    )
-    cand = _obj(
-        {
-            "symbol": _str(),
-            "as_of": _str(),
-            "rank": _int(),
-            "close": _num(),
-            "primary_sector": _str(nullable=True),
-            "primary_sector_label": _str(nullable=True),
-            "sector_rank": _int(nullable=True),
-            "sector_total": _int(nullable=True),
-            "theme_tags": _arr(_str()),
-            "theme_labels": _arr(_str()),
-            "strong_xl": _str(nullable=True),
-            "strong_themes": _arr(_str()),
-            "strong_sectors": _arr(_str()),
-            "in_strong_xl": _bool(),
-            "in_strong_theme": _bool(),
-            "in_strong_sector": _bool(),
-            "trend_state": _str(),
-            "trend_state_enum": _enum_ref("momentum_trend_state", used),
-            "ema10": _num(),
-            "ema20": _num(),
-            "ema50": _num(),
-            "ma200": _num(),
-            "rel_1m": _num(nullable=True),
-            "rel_3m": _num(nullable=True),
-            "pullback_pct": _num(),
-            "ema_gap_pct": _num(),
-            "rvol_5d": _num(nullable=True),
-            "avg_dollar_volume_20d": _num(nullable=True),
-            "next_earnings": _str(nullable=True),
-            "days_to_earnings": _int(nullable=True),
-            "earnings_status": _str(enum=enum_codes("earnings_status")),
-            "earnings_status_enum": _enum_ref("earnings_status", used),
-            "z_63d": _num(nullable=True),
-            "z_126d": _num(nullable=True),
-            "z_252d": _num(nullable=True),
-            "r2_126d": _num(nullable=True),
-            "downside_vol": _num(nullable=True),
-            "z_composite": _num(),
-            "momentum_rank_pct": _num(),
-            "score": _num(),
-            "rank_change_1d": _int(nullable=True),
-            "rank_change_5d": _int(nullable=True),
-            "streak_days": _int(),
-            "days_in_top_20d": _int(),
-            "is_new_entry": _bool(),
-            "pullback_ready": _bool(),
-            "pullback_reasons": _arr(_str()),
-            "is_featured": _bool(),
-            "featured_rank": _int(nullable=True),
-            "featured_reason": _str(nullable=True),
-            "adr20_pct": _num(nullable=True),
-            "atr14_pct": _num(nullable=True),
-            "ann_vol_63d": _num(nullable=True),
-            "max_single_day_gap_126d": _num(nullable=True),
-            "market_cap": _num(nullable=True),
-            "mcap_source": _str(nullable=True),
-            "ttm_revenue": _num(nullable=True),
-            "ttm_net_income": _num(nullable=True),
-            "ttm_ocf": _num(nullable=True),
-            "revenue_yoy_pct": _num(nullable=True),
-            "gross_margin_pct": _num(nullable=True),
-            "net_margin_pct": _num(nullable=True),
-            "ttm_pe": _num(nullable=True),
-            "ttm_ps": _num(nullable=True),
-            "ttm_fcf_yield_pct": _num(nullable=True),
-            "subindustry": _str(nullable=True),
-            "final_rank": _int(nullable=True),
-            "weekly_status": _str(nullable=True, enum=enum_codes("weekly_status")),
-            "weekly_status_enum": _enum_ref("weekly_status", used, nullable=True),
-            "prior_rank": _int(nullable=True),
-            "valuation_brief": brief,
-        }
-    )
-    wd_entry = _obj(
-        {
-            "symbol": _str(),
-            "primary_sector": _str(nullable=True),
-            "current_rank": _int(),
-            "global_rank": _int(),
-            "prior_rank": _int(nullable=True),
-            "rank_change": _int(nullable=True),
-            "score": _num(),
-            "pullback_ready": _bool(),
-        }
-    )
-    return _obj(
-        {
-            "version": _str(),
-            "screener_version": _str(),
-            "sector_scope": _str(enum=enum_codes("sector_scope")),
-            "sector_scope_enum": _enum_ref("sector_scope", used),
-            "only_pullback": _bool(),
-            "sector": _str(nullable=True),
-            "params": _obj(
-                {
-                    "min_bars": _int(),
-                    "strong_xl_top_k": _int(),
-                    "strong_theme_top_k": _int(),
-                    "strong_sector_min_rel_1m": _num(),
-                    "w_63": _num(),
-                    "w_126": _num(),
-                    "w_252": _num(),
-                    "sector_scope": _str(enum=enum_codes("sector_scope")),
-                    "only_pullback": _bool(),
-                    "top_n": _int(),
-                    "streak_top_n": _int(),
-                    "streak_window": _int(),
-                    "pick_top_pool": _int(),
-                    "pick_count": _int(),
-                    "min_rel_1m": _num(),
-                    "high_window": _int(),
-                    "min_pullback_pct": _num(),
-                    "max_pullback_pct": _num(),
-                    "max_ema_gap_pct": _num(),
-                    "max_pullback_rvol": _num(),
-                    "require_volume_contraction": _bool(),
-                    "min_price": _num(),
-                    "min_avg_dollar_volume": _num(),
-                    "earnings_blackout_days": _int(),
-                    "min_adr20_pct": _num(),
-                    "min_market_cap": _num(nullable=True),
-                    "max_ann_vol": _num(nullable=True),
-                    "max_single_day_gap_pct": _num(nullable=True),
-                    "max_atr_pct": _num(nullable=True),
-                    "min_ttm_revenue": _num(nullable=True),
-                    "require_positive_ocf": _bool(),
-                    "require_positive_net_income": _bool(),
-                    "min_revenue_yoy_pct": _num(nullable=True),
-                    "min_gross_margin_pct": _num(nullable=True),
-                    "max_ttm_pe": _num(nullable=True),
-                    "exclude_sectors": _arr(_str()),
-                    "exclude_subindustries": _arr(_str()),
-                    "per_sector_cap": _int(nullable=True),
-                    "delta_lookback_sessions": _int(),
-                    "with_valuation_brief": _bool(),
-                }
-            ),
-            "strong_xl": _arr(tag),
-            "strong_themes": _arr(tag),
-            "featured_picks": _arr(cand),
-            "streak_window_days": _int(),
-            "sector_options": _arr(tag),
-            "coverage": _obj(
-                {
-                    "universe_count": _int(),
-                    "evaluated_count": _int(),
-                    "insufficient_history_count": _int(),
-                    "tagged_count": _int(),
-                    "untagged_count": _int(),
-                    "pullback_ready_count": _int(),
-                    "strong_xl_count": _int(),
-                    "strong_theme_count": _int(),
-                    "uptrend_count": _int(),
-                    "broken_count": _int(),
-                    "new_entry_count": _int(),
-                    "featured_pick_count": _int(),
-                    "excluded_by_market_cap": _int(),
-                    "excluded_by_vol_or_gap": _int(),
-                    "excluded_by_fundamental": _int(),
-                    "excluded_by_missing_data": _int(),
-                    "excluded_by_sector_or_subindustry": _int(),
-                    "excluded_by_sector_cap": _int(),
-                    "survivorship_bias_disclosed": _bool(),
-                }
-            ),
-            "weekly_delta": _obj(
-                {
-                    "lookback_sessions": _int(),
-                    "as_of": _str(nullable=True),
-                    "prior_as_of": _str(nullable=True),
-                    "effective_top_n": _int(),
-                    "insufficient_history": _bool(),
-                    "new_weekly_entrants": _arr(wd_entry),
-                    "sustained_leaders": _arr(wd_entry),
-                    "pullback_ready": _arr(wd_entry),
-                    "dropped_from_top": _arr(
-                        _obj(
-                            {
-                                "symbol": _str(),
-                                "primary_sector": _str(nullable=True),
-                                "prior_rank": _int(),
-                                "current_rank": _int(nullable=True),
-                                "drop_reason": _str(enum=enum_codes("drop_reason")),
-                                "drop_reason_enum": _enum_ref("drop_reason", used),
-                            }
-                        )
-                    ),
-                }
-            ),
-            "earnings_coverage": _obj({"start": _str(), "end": _str()}, nullable=True),
-            "candidates": _arr(cand),
-        }
-    )
-
-
-def _event_backtest_data_schema(used: set[str]) -> dict[str, Any]:
-    bucket = _obj(
-        {
-            "sample_count": _int(),
-            "win_rate_pct": _num(nullable=True),
-            "median_return_pct": _num(nullable=True),
-            "mean_return_pct": _num(nullable=True),
-            "median_drawdown_pct": _num(nullable=True),
-            "max_drawdown_pct": _num(nullable=True),
-            "median_runup_pct": _num(nullable=True),
-            "max_runup_pct": _num(nullable=True),
-            "payoff_ratio": _num(nullable=True),
-            "profit_factor": _num(nullable=True),
-        }
-    )
-    protocol_v2_schema = _obj(
-        {
-            "protocol_version": _str(),
-            "mode": _str(enum=("descriptive", "explore", "promote_check")),
-            "verdict": _str(
-                enum=(
-                    "descriptive",
-                    "fail_dev",
-                    "pass_dev",
-                    "fail_fdr",
-                    "fail_oos",
-                    "insufficient_oos",
-                    "promotable",
-                    "error",
-                )
-            ),
-            "event_key": _str(),
-            "name": _str(),
-            "target_symbol": _str(),
-            "spec_hash": _str(),
-            "hypothesis_family": _str(nullable=True),
-            "data_fingerprint": _str(),
-            "primary_horizon": _int(),
-            "metric": _str(enum=enum_codes("event_gate_metric")),
-            "direction": _str(enum=enum_codes("event_gate_direction")),
-            "direction_sign": _int(),
-            "control_mode": _str(enum=enum_codes("event_control_mode")),
-            "dev_range": _obj(
-                {
-                    "start": _str(nullable=True),
-                    "end": _str(nullable=True),
-                    "purge_end": _str(nullable=True),
-                    "embargo_days": _int(),
-                }
-            ),
-            "oos_range": _obj(
-                {
-                    "start": _str(),
-                    "end": _str(nullable=True),
-                }
-            ),
-            "dev_evaluable_days": _int(),
-            "n_episodes_dev": _int(),
-            "dev_onset_dates": _arr(_str()),
-            "dev_onset_excess_pp": _arr(_num()),
-            "stat_obs": _num(nullable=True),
-            "median_excess_pp": _num(nullable=True),
-            "min_spread_pp": _num(),
-            "same_sign": _obj(
-                {
-                    "count": _int(),
-                    "required": _int(),
-                    "rate": _num(nullable=True),
-                }
-            ),
-            "incremental": _obj(
-                {
-                    "status": _str(enum=("ok", "insufficient")),
-                    "passed": _bool(),
-                    "n_onsets": _int(),
-                    "joint_onsets": _int(),
-                    "trend_only_onsets": _int(),
-                    "unconditional_onsets": _int(),
-                    "missing_onsets": _int(),
-                    "fallback_onset_share": _num(),
-                    "onset_levels": _arr(
-                        _str(enum=("joint", "trend_only", "unconditional", "missing"))
-                    ),
-                    "reason": _str(nullable=True),
-                }
-            ),
-            "walk_forward": _obj(
-                {
-                    "evaluable_folds": _int(),
-                    "passing_folds": _int(),
-                    "passed": _bool(),
-                    "reason": _str(nullable=True),
-                    "folds": _arr(
-                        _obj(
-                            {
-                                "fold_index": _int(),
-                                "date_start": _str(nullable=True),
-                                "date_end": _str(nullable=True),
-                                "evaluable_days": _int(),
-                                "n_episodes": _int(),
-                                "mean_excess_pp": _num(nullable=True),
-                                "same_sign_rate": _num(nullable=True),
-                                "status": _str(enum=("pass", "fail", "na")),
-                            }
-                        )
-                    ),
-                },
-                nullable=True,
-            ),
-            "leave_one_episode_out": _obj(
-                {
-                    "total_excess_pp": _num(nullable=True),
-                    "best_episode_excess_pp": _num(nullable=True),
-                    "max_episode_share": _num(nullable=True),
-                    "mean_without_best_pp": _num(nullable=True),
-                    "passed": _bool(),
-                    "reason": _str(nullable=True),
-                },
-                nullable=True,
-            ),
-            "leave_one_crisis_out": _obj(
-                {
-                    "covered_crises": _int(),
-                    "passed": _bool(),
-                    "reason": _str(nullable=True),
-                    "crises": _arr(
-                        _obj(
-                            {
-                                "crisis_key": _str(),
-                                "window_start": _str(),
-                                "window_end": _str(),
-                                "covered": _bool(),
-                                "dropped_episodes": _int(),
-                                "remaining_episodes": _int(),
-                                "mean_excess_pp": _num(nullable=True),
-                                "status": _str(enum=("pass", "fail", "na")),
-                            }
-                        )
-                    ),
-                },
-                nullable=True,
-            ),
-            "parameter_plateau": _obj(
-                {
-                    "status": _str(enum=("pass", "fail", "not_applicable")),
-                    "passed": _bool(),
-                    "min_required_episodes": _int(),
-                    "min_required_excess_pp": _num(nullable=True),
-                    "reason": _str(nullable=True),
-                    "variants": _arr(
-                        _obj(
-                            {
-                                "label": _str(),
-                                "condition_index": _int(),
-                                "parameter": _str(enum=("threshold", "window")),
-                                "direction": _str(enum=("-20%", "+20%")),
-                                "original_value": _num(),
-                                "perturbed_value": _num(),
-                                "n_episodes_dev": _int(),
-                                "mean_excess_pp": _num(nullable=True),
-                                "passed": _bool(),
-                            }
-                        )
-                    ),
-                },
-                nullable=True,
-            ),
-            "placebo": _obj(
-                {
-                    "stat_obs": _num(),
-                    "p_value": _num(),
-                    "n_perm": _int(),
-                    "perm_seed": _str(),
-                    "ge_count": _int(),
-                    "k_onsets": _int(),
-                    "eligible_days": _int(),
-                    "extended_adaptive": _bool(),
-                    "sampler": _str(enum=("stars_and_bars", "dp_exact")),
-                },
-                nullable=True,
-            ),
-            "fdr": _obj(
-                {
-                    "hypothesis_family": _str(),
-                    "n_specs": _int(),
-                    "m_families": _int(nullable=True),
-                    "simes_p": _num(),
-                    "rank": _int(),
-                    "bh_threshold": _num(),
-                    "q_value": _num(),
-                    "family_passed": _bool(),
-                    "registered_p": _num(nullable=True),
-                    "rank_in_family": _int(nullable=True),
-                    "within_family_alpha": _num(nullable=True),
-                    "within_family_threshold": _num(nullable=True),
-                    "within_family_q": _num(nullable=True),
-                    "passed": _bool(),
-                },
-                nullable=True,
-            ),
-            "oos": _obj(
-                {
-                    "oos_start": _str(),
-                    "oos_end": _str(nullable=True),
-                    "evaluable_days": _int(),
-                    "n_episodes": _int(),
-                    "missing_baseline_episodes": _int(),
-                    "mean_excess_pp": _num(nullable=True),
-                    "median_excess_pp": _num(nullable=True),
-                    "win_rate": _num(nullable=True),
-                    "status": _str(enum=("pass", "fail", "insufficient_oos")),
-                    "passed": _bool(),
-                    "oos_peek_count": _int(),
-                    "oos_contaminated": _bool(),
-                    "onset_dates": _arr(_str()),
-                    "onset_excess_pp": _arr(_num()),
-                    "reason": _str(nullable=True),
-                },
-                nullable=True,
-            ),
-            "dsr": _obj(
-                {
-                    "dsr": _num(nullable=True),
-                    "sr_episode": _num(nullable=True),
-                    "sr_star": _num(nullable=True),
-                    "skewness": _num(nullable=True),
-                    "kurtosis": _num(nullable=True),
-                    "n_trials": _int(),
-                    "k_episodes": _int(),
-                    "valid": _bool(),
-                    "reason": _str(nullable=True),
-                },
-                nullable=True,
-            ),
-            "bootstrap_ci": _obj(
-                {
-                    "mean_pp": _num(),
-                    "ci_low_pp": _num(),
-                    "ci_high_pp": _num(),
-                    "n_boot": _int(),
-                    "k_episodes": _int(),
-                    "excludes_zero": _bool(),
-                },
-                nullable=True,
-            ),
-            "wfe_dev": _num(nullable=True),
-            "wfe_oos": _num(nullable=True),
-            "cycle_breakdown": _arr(
-                _obj(
-                    {
-                        "cycle_key": _str(),
-                        "label": _str(),
-                        "start_date": _str(),
-                        "end_date": _str(nullable=True),
-                        "split": _str(enum=("dev", "oos")),
-                        "covered": _bool(),
-                        "evaluable_days": _int(),
-                        "n_episodes": _int(),
-                        "mean_excess_pp": _num(nullable=True),
-                        "win_rate_pct": _num(nullable=True),
-                    }
-                )
-            ),
-            "dev_pass": _bool(nullable=True),
-            "fdr_pass": _bool(nullable=True),
-            "oos_pass": _bool(nullable=True),
-            "failure_reasons": _arr(_str()),
-        }
-    )
-    return _obj(
-        {
-            "report": _obj(
-                {
-                    "events_version": _str(),
-                    "event_key": _str(),
-                    "name": _str(),
-                    "category": _str(
-                        enum=(
-                            "macro_valuation",
-                            "volatility_tail",
-                            "credit_liquidity",
-                            "sector_fundamental",
-                            "breadth_rotation",
-                            "custom",
-                        )
-                    ),
-                    "rationale": _str(),
-                    "target_symbol": _str(),
-                    "date_range": _obj({"start": _str(nullable=True), "end": _str(nullable=True)}),
-                    "total_calendar_days": _int(),
-                    "evaluated_days": _int(),
-                    "insufficient_days": _int(),
-                    "triggered_days": _int(),
-                    "control_days": _int(),
-                    "control_mode": _str(enum=enum_codes("event_control_mode")),
-                    "control_mode_enum": _enum_ref("event_control_mode", used),
-                    "independent_episodes": _int(),
-                    "horizons": _arr(
-                        _obj(
-                            {
-                                "horizon_days": _int(),
-                                "triggered": bucket,
-                                "control": bucket,
-                                "unconditional": bucket,
-                                "spread_median_return_pp": _num(nullable=True),
-                                "spread_median_drawdown_pp": _num(nullable=True),
-                            }
-                        )
-                    ),
-                    "gate": _obj(
-                        {
-                            "metric": _str(enum=enum_codes("event_gate_metric")),
-                            "metric_enum": _enum_ref("event_gate_metric", used),
-                            "direction": _str(enum=enum_codes("event_gate_direction")),
-                            "direction_enum": _enum_ref("event_gate_direction", used),
-                            "primary_horizon": _int(),
-                            "min_samples": _int(),
-                            "min_spread_pp": _num(),
-                            "min_independent_episodes": _int(),
-                            "observed_samples": _int(),
-                            "observed_spread_pp": _num(nullable=True),
-                            "observed_episodes": _int(),
-                            "passed": _bool(),
-                            "status_enum": _enum_ref("event_gate_status", used),
-                            "reasons": _arr(_str()),
-                        }
-                    ),
-                    "overfitting_warnings": _arr(_str()),
-                    "invalidation_conditions": _arr(_str()),
-                }
-            ),
-            "protocol_v2": protocol_v2_schema,
-            "live": _obj(
-                {
-                    "event_key": _str(),
-                    "name": _str(),
-                    "status": _str(enum=enum_codes("event_prompt_status")),
-                    "status_enum": _enum_ref("event_prompt_status", used),
-                    "triggered": _bool(),
-                    "prompt": _str(),
-                    "as_of": _str(nullable=True),
-                    "data_as_of": _str(nullable=True),
-                    "lagging_readings": _arr(_str()),
-                }
-            ),
-            "legacy_supplement_symbols": _int(),
-        }
-    )
-
-
-def _strategy_backtest_data_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "engine_version": _str(minLength=1),
-            "protocol_version": _str(minLength=1),
-            "spec_hash": _str(pattern=r"^sha256:[0-9a-f]{64}$"),
-            "hypothesis_family": _str(minLength=1),
-            "objective_enum": _str(enum=enum_codes("strategy_objective")),
-            "objective_detail_enum": _enum_ref("strategy_objective", used),
-            "return_basis": _str(enum=enum_codes("strategy_return_basis")),
-            "return_basis_enum": _enum_ref("strategy_return_basis", used),
-            "data_tier": _str(enum=enum_codes("strategy_data_tier")),
-            "data_tier_enum": _enum_ref("strategy_data_tier", used),
-            "survivorship_unverified": _bool(),
-            "oos_start": _str(pattern=ISO_DATE_PATTERN),
-            "dev_start": _str(nullable=True, pattern=ISO_DATE_PATTERN),
-            "dev_end": _str(nullable=True, pattern=ISO_DATE_PATTERN),
-            "n_sessions_dev": _int(minimum=0),
-            "embargo_sessions": _int(minimum=0),
-            "verdict": _str(enum=enum_codes("strategy_verdict")),
-            "verdict_enum": _enum_ref("strategy_verdict", used),
-            "report": {"type": "object"},
-        }
-    )
-
-
-def _strategy_signal_data_schema(used: set[str]) -> dict[str, Any]:
-    """Exact Draft 2020-12 JSON Schema for `target_exposure/1` (strategies.md §5.2)."""
-    sha_pat = r"^sha256:[0-9a-f]{64}$"
-    ref_stop_obj = _obj(
-        {
-            "type": _str(const="atr_trail"),
-            "level_raw": _num(exclusiveMinimum=0.0),
-            "hwm_raw": _num(exclusiveMinimum=0.0),
-            "trigger_basis": _str(const="close"),
-            "price_basis_enum": _enum_ref("strategy_price_basis", used),
-            "valid_for_session": _str(pattern=ISO_DATE_PATTERN),
-            "atr_value": _num(exclusiveMinimum=0.0),
-            "atr_window": _int(minimum=2, maximum=2520),
-            "k_atr": _num(exclusiveMinimum=0.0),
+    ),
+    "summary": _o(
+        "conclusion:^conclusion previous_conclusion:s? "
+        "previous_conclusion_enum:@risk_conclusion? channels:[^channels_item] "
+        "previous_date:s? changes:[^changes_item] sample_21:!i? "
+        "median_return_21:!n? median_drawdown_21:!n? sample_63:!i? "
+        "median_return_63:!n? median_drawdown_63:!n? "
+        "episode_stats_21:^episode_stats_21 episode_stats_63:^episode_stats_21"
+    ),
+    "symbol": {"type": "string", "enum": ["SPY", "QQQ"]},
+    "trend_benchmarks_item": _o(
+        "symbol:^symbol label:s as_of:s? close:n? vs_ma200:n? above_ma200:b?"
+    ),
+    "evidence_status": {"type": "string", "const": "descriptive_only"},
+    "predictive_validity": {"type": "string", "const": "NO-GO"},
+    "admin_rate_source": {"type": ["string", "null"], "enum": ["IORB", "IOER", None]},
+    "plumbing": _o(
+        "as_of:s? funding_state:=funding_state funding_state_enum:@funding_state "
+        "sofr_iorb_bp:n? sofr_iorb_5d_median_bp:n? is_period_end_window:b? "
+        "srf_takeup_bn:n? rrp_buffer_bn:n? reserves_tn:n? baa10y_pct:n? anfci:n? "
+        "nfci_leverage:n? evidence_status:^evidence_status "
+        "predictive_validity:^predictive_validity methodology_version:s "
+        "admin_rate_source:^admin_rate_source period_end_ref_date:s? "
+        "period_end_reason:s? obs_dates:m:s? reasons:[s] missing_inputs:[s] "
+        "stale_inputs:[s]"
+    ),
+    "event_prompts_item": _o(
+        "id:i key:s version:i name:s status:=event_prompt_status "
+        "status_enum:@event_prompt_status triggered:b prompt:s as_of:s? "
+        "data_as_of:s? lagging_readings:[s] sample_63:i? median_return_63:n? "
+        "median_drawdown_63:n? control_median_return_63:n? "
+        "control_median_drawdown_63:n? invalidation_conditions:[s]"
+    ),
+    "risk_off": {"type": ["string", "null"], "enum": ["up", "down", None]},
+    "unit": {"type": "string", "enum": ["", "%", "pp"]},
+    "change_mode": {"type": "string", "enum": ["pct", "diff"]},
+    "cadence": {"type": "string", "enum": ["daily", "weekly"]},
+    "trend": _o("label:s trend_enum:@market_trend vs_ma50:n? vs_ma200:n? drawdown:n?"),
+    "cards_item": _o(
+        "key:s label:s note:s risk_off:^risk_off unit:^unit value:n? as_of:s? "
+        "change_mode:^change_mode cadence:^cadence change_1d:n? change_1w:n? "
+        "change_1m:n? state:=risk_state? state_enum:@risk_state? state_since:s? "
+        "trend:^trend"
+    ),
+    "groups_item": _o("key:s title:s cards:[^cards_item]"),
+    "sectors_item": _o("symbol:s label:s change_1w:n? change_1m:n?"),
+    "rows_item": _o(
+        "symbol:s label:s net:n? percentile:n? crowd:s? crowd_enum:@positioning_crowd? as_of:s?"
+    ),
+    "positioning": _o("note:s rows:[^rows_item]"),
+    "snapshot_market": _o(
+        "risk_version:s environment:^environment summary:^summary "
+        "trend_benchmarks:[^trend_benchmarks_item] plumbing:^plumbing "
+        "event_prompts:[^event_prompts_item] groups:[^groups_item] "
+        "sectors:[^sectors_item] positioning:^positioning"
+    ),
+    "coverage": _o(
+        "total:i aligned:i coverage_pct:n gate_pct:n gate_passed:b "
+        "gate_status_enum:@breadth_gate_status gate_reason:s?"
+    ),
+    "internal": _o(
+        "as_of:s? coverage:^coverage above_ema20_pct:n? above_ma50_pct:n? "
+        "above_ma200_pct:n? new_high_52w:i? new_low_52w:i? net_new_high_52w:i? "
+        "eligible_ema20:i eligible_ma50:i eligible_ma200:i eligible_52w:i "
+        "survivor_bias_warning:s"
+    ),
+    "indices_item": _o(
+        "symbol:s label:s as_of:s? close:n? change_1d:n? change_1w:n? "
+        "change_1m:n? vs_ma50:n? vs_ma200:n?"
+    ),
+    "divergence_ratios_item": _o(
+        "key:s label:s group:=ratio_group group_enum:@ratio_group as_of:s? "
+        "value:n? change_1d:n? change_1w:n? change_1m:n? above_ma50:b? pct_1y:n?"
+    ),
+    "snapshot_breadth": _o(
+        "breadth_version:s survivor_bias_warning:s internal:^internal "
+        "indices:[^indices_item] divergence_ratios:[^divergence_ratios_item] "
+        "offense_defense:[^divergence_ratios_item]"
+    ),
+    "points_item": _o(
+        "key:s label:s source:s as_of:s? value:n? change_1d:n? change_1w:n? "
+        "change_1m:n? pct_1y:n? pct_5y:n? obs_count:i"
+    ),
+    "ratios_item": _o(
+        "key:s label:s as_of:s? ratio:n? spread:n? inverted:b? pct_1y:n? pct_5y:n? obs_count:i"
+    ),
+    "iv_curve": _o(
+        "regime:=iv_curve_regime regime_enum:@iv_curve_regime regime_note:s "
+        "points:[^points_item] ratios:[^ratios_item]"
+    ),
+    "gex": _o("available:b value:n? as_of:s? note:s"),
+    "credit_liquidity_item": _o(
+        "key:s label:s unit:^unit source:s cadence:^cadence "
+        "change_mode:^change_mode as_of:s? value:n? change_1d:n? change_1w:n? "
+        "change_1m:n? pct_1y:n?"
+    ),
+    "series_item": _o(
+        "key:s label:s unit:s cadence:^cadence source_ids:[s] avail_rule:s "
+        "events_eligible:b obs_date:s? available_date:s? value:n? change_1w:n? "
+        "change_1m:n? expanding_percentile:n? n_obs:i history_start_observed:s? "
+        "percentile_status:=plumbing_percentile_status "
+        "percentile_status_enum:@plumbing_percentile_status "
+        "freshness_status:=plumbing_freshness_status "
+        "freshness_status_enum:@plumbing_freshness_status expected_obs:s? "
+        "caveats:[s]"
+    ),
+    "basis": {"type": "string", "enum": ["wednesday_level", "week_average"]},
+    "unit_2": {"type": "string", "const": "tn_usd"},
+    "balance_sheet_components_item": _o(
+        "key:s label:s basis:^basis unit:^unit_2 obs_date:s? value:n?"
+    ),
+    "series": {"type": "string", "const": "NFCILEVERAGE"},
+    "leverage_legend": _o(
+        "series:^series sign_state:=leverage_sign_state "
+        "sign_state_enum:@leverage_sign_state positive_meaning:s "
+        "negative_meaning:s zero_meaning:s methodology_caveat:s"
+    ),
+    "funding_credit_leverage": _o(
+        "as_of:s? methodology_version:s evidence_status:^evidence_status "
+        "predictive_validity:^predictive_validity summary:^plumbing "
+        "reserves_4w_change_tn:n? reserves_13w_change_tn:n? "
+        "srf_takeup_days_252:i? series:[^series_item] balance_sheet_obs_date:s? "
+        "balance_sheet_note:s "
+        "balance_sheet_components:[^balance_sheet_components_item] "
+        "leverage_legend:^leverage_legend caveats:[s]"
+    ),
+    "flow_kind": {"type": "string", "const": "block_active_flow_proxy"},
+    "rows_item_2": _o(
+        "symbol:s label:s flow_kind:^flow_kind as_of:s? large_in:n? large_out:n? "
+        "large_net:n? large_net_5d:n? total_net:n? large_share_pct:n? sessions:i"
+    ),
+    "etf_flow_proxy": _o(
+        "flow_kind:^flow_kind label:s disclaimer:s connected:b rows:[^rows_item_2]"
+    ),
+    "snapshot_volatility": _o(
+        "volatility_version:s iv_curve:^iv_curve gex:^gex "
+        "credit_liquidity:[^credit_liquidity_item] "
+        "funding_credit_leverage:^funding_credit_leverage "
+        "etf_flow_proxy:^etf_flow_proxy"
+    ),
+    "pullback_window": _o(
+        "version:s active:b phase:=pullback_phase phase_enum:@pullback_phase "
+        "as_of:s? t_high:s? t_low:s? spx_drawdown_pct:n? spx_rebound_pct:n? "
+        "spx_atr_pct:n? sessions_since_high:i?"
+    ),
+    "summary_item": _o("key:s label:s note:s change_1w:n? above_ma50:b?"),
+    "stretch": _o(
+        "as_of:s? stale:b obs_days:i history_start:s? rank_basis_start:s? "
+        "ext50_pct:n? ext50_pct_rank:n? ext50_obs:i ext200_pct:n? "
+        "ext200_pct_rank:n? ext200_obs:i sigma_200d:n? sigma_200d_pct_rank:n? "
+        "sigma_200d_obs:i rv20_pct:n? rv20_pct_rank:n? rv20_obs:i "
+        "rv20_rv60_ratio:n? rel63_pct:n? rel63_as_of:s? "
+        "rank_null_reason:=stretch_null_reason? "
+        "rank_null_reason_enum:@stretch_null_reason? is_custom_basket:b "
+        "basket_caveat:s? evidence_status:^evidence_status",
+        nullable=True,
+    ),
+    "rows_item_3": _o(
+        "symbol:s label:s rel_1d:n? rel_1w:n? rel_1m:n? rel_3m:n? rel_6m:n? "
+        "trend:s trend_enum:@market_trend drawdown:n? rvol_1d:n? rvol_5d:n? "
+        "large_net:n? large_net_5d:n? flow_date:s? quadrant:s? "
+        "quadrant_enum:@rrg_quadrant? as_of:s? gap:s? stretch:^stretch "
+        "cluster:=theme_cluster? cluster_enum:@theme_cluster? "
+        "weighting_mode:=sector_weighting_mode "
+        "weighting_mode_enum:@sector_weighting_mode median_1w:n? median_1m:n? "
+        "median_3m:n? skew_gap_1w:n? skew_gap_1m:n? hype_share_1w:n? "
+        "is_local_hype:b? spec_spread_1w:n? breadth_ema20_pct:n? "
+        "breadth_sma50_pct:n? leader_count:i? spec_count:i? flow_coverage:s?"
+    ),
+    "groups_item_2": _o("key:s title:s computed:i rows:[^rows_item_3]"),
+    "period": {"type": "string", "enum": ["day", "week"]},
+    "points_item_2": _o("date:s ratio:n momentum:n"),
+    "trails_item": _o(
+        "symbol:s label:s group:s period:^period quadrant:s "
+        "quadrant_enum:@rrg_quadrant points:[^points_item_2]"
+    ),
+    "snapshot_sectors": _o(
+        "rrg_version:s stretch_version:s stretch_min_obs:i "
+        "evidence_status:^evidence_status tier_version:s basket_version:s "
+        "resilience_version:s tier_benchmark_status:=tier_benchmark_status "
+        "tier_benchmark_status_enum:@tier_benchmark_status "
+        "tier_benchmark_warning:s? pullback_window:^pullback_window "
+        "flows_connected:b summary:[^summary_item] groups:[^groups_item_2] "
+        "trails:[^trails_item]"
+    ),
+    "contains_personal_weights": {"type": "boolean", "const": False},
+    "holdings_item": _o("asset:s name:s? weight:n"),
+    "etfs_item": _o(
+        "etf:s as_of:s? fetched_at:s? constituent_count:i weight_sum_pct:n "
+        "is_top_holdings_snapshot:b "
+        "coverage_status_enum:@holdings_coverage_status coverage_note:s "
+        "holdings:[^holdings_item]"
+    ),
+    "snapshot_holdings": _o(
+        "contains_personal_weights:^contains_personal_weights etf_count:i etfs:[^etfs_item]"
+    ),
+    "macro_context": _o(
+        "as_of:s? real10y_level_pct:n? real10y_as_of:s? real10y_percentile_5y:n? "
+        "real10y_sample_days:i risk_conclusion_key:s risk_conclusion_label:s "
+        "risk_conclusion_enum:@risk_conclusion risk_level:=risk_state "
+        "risk_level_enum:@risk_state risk_duration_days:i?"
+    ),
+    "earnings_coverage": _o("start:s end:s", nullable=True),
+    "rev_30d": _o(
+        "window_days:i baseline_date:s? baseline_eps:n? current_eps:n? "
+        "change_pct:n? direction:s? direction_enum:@revision_direction?"
+    ),
+    "eps_revisions": _o("fiscal_year_end:s? rev_30d:^rev_30d rev_90d:^rev_30d note:s?"),
+    "pe_5y": _o("current:n? p20:n? median:n? p80:n? percentile_5y:n? sample_days:i"),
+    "quarters_item": _o(
+        "date:s period:s? revenue:n? gross_margin_pct:n? operating_cash_flow:n? "
+        "net_income:n? cfo_to_net_income:n? accounts_receivable:n? "
+        "revenue_yoy_pct:n? ar_yoy_pct:n?"
+    ),
+    "quality_4q": _o(
+        "quarters:[^quarters_item] gross_margin_trend:s? "
+        "gross_margin_trend_enum:@margin_trend? ttm_cfo_to_net_income:n? "
+        "cfo_quality_warning:b ar_outpacing_revenue_warning:b notes:[s]"
+    ),
+    "bands_item": _o(
+        "metric:=price_band_metric metric_enum:@price_band_metric label:s "
+        "is_primary:b current_multiple:n? p20_multiple:n? median_multiple:n? "
+        "p80_multiple:n? percentile_5y:n? p20_price:n? median_price:n? "
+        "p80_price:n? band_position_pct:n? position_zone:=price_band_zone? "
+        "position_zone_enum:@price_band_zone? position_label:s? "
+        "independent_quarters:i sample_days:i na_ratio_pct:n? suppressed:b "
+        "suppression_reason:s? basis_note:s?"
+    ),
+    "price_bands": _o(
+        "primary_metric:=price_band_metric? "
+        "primary_metric_enum:@price_band_metric? primary_label:s? "
+        "primary_p20_price:n? primary_median_price:n? primary_p80_price:n? "
+        "primary_percentile_5y:n? primary_position_zone:=price_band_zone? "
+        "primary_position_zone_enum:@price_band_zone? primary_position_label:s? "
+        "primary_independent_quarters:i? bands:[^bands_item] reference_note:s"
+    ),
+    "grid_item": _o("discount_rate_pct:n terminal_growth_pct:n implied_start_growth_pct:n?"),
+    "reverse_dcf_range": _o(
+        "eligible:b ineligible_reason:s? base_discount_rate_pct:n "
+        "base_terminal_growth_pct:n base_implied_growth_pct:n? "
+        "min_implied_growth_pct:n? max_implied_growth_pct:n? "
+        "sbc_adjusted_fcf_ttm:n? sbc_adjusted_implied_growth_pct:n? "
+        "revenue_cagr_3y_pct:n? expectation_gap_pp:n? grid:[^grid_item] "
+        "horizon_note:s"
+    ),
+    "mapping_source": {
+        "type": ["string", "null"],
+        "enum": ["spx_constituent", "gics_sector", None],
+    },
+    "sector_context": _o(
+        "sector_etf:s? sector_etf_label:s? mapping_source:^mapping_source "
+        "as_of:s? rrg_quadrant:s? rrg_quadrant_enum:@rrg_quadrant? rs_ratio:n? "
+        "rs_momentum:n? rel_1m_pct:n? rel_3m_pct:n?"
+    ),
+    "rows_item_4": _o(
+        "symbol:s name:s? sector:s? industry:s? as_of:s? data_date:s? currency:s? "
+        "adr_note:s? suggested_model:=business_model "
+        "suggested_model_enum:@business_model active_model:=business_model "
+        "active_model_enum:@business_model model_label:s model_reason:s "
+        "model_overridden:b price:n? market_cap:n? enterprise_value:n? shares:n? "
+        "net_debt:n? net_cash:n? fiscal_years:[s] eps_ttm:n? eps_fy1:n? "
+        "eps_fy2:n? revenue_ttm:n? revenue_fy1:n? revenue_fy2:n? analysts_eps:i? "
+        "analyst_target_low:n? analyst_target_median:n? analyst_target_high:n? "
+        "eps_revisions:^eps_revisions next_earnings:s? days_to_earnings:i? "
+        "earnings_status:=earnings_status earnings_status_enum:@earnings_status "
+        "ttm_pe:n? forward_pe_fy1:n? forward_pe_fy2:n? pe_5y:^pe_5y "
+        "reverse_dcf_growth_pct:n? discount_rate_pct:n? fcf_ttm:n? "
+        "fcf_yield_pct:n? sbc_ttm:n? sbc_to_mcap_pct:n? sbc_to_fcf_pct:n? "
+        "pb_now:n? book_value_per_share:n? pb_5y:^pe_5y ps_now:n? ps_5y:^pe_5y "
+        "gross_margin_ttm_pct:n? gross_margin_5y_pct:n? "
+        "normalized_net_margin_pct:n? normalized_pe:n? peak_low_pe_trap:b "
+        "peak_low_pe_trap_reason:s? ev_ntm_sales:n? ev_sales_ttm:n? "
+        "revenue_yoy_pct:n? fcf_margin_pct:n? rule_of_40:n? ebitda_ttm:n? "
+        "ev_ebitda_ttm:n? ocf_ttm:n? p_ocf_ttm:n? capex_to_revenue_pct:n? "
+        "cash_and_st_investments:n? cash_runway_quarters:n? cash_runway_months:n? "
+        "cash_runway_note:s? quality_4q:^quality_4q price_bands:^price_bands "
+        "reverse_dcf_range:^reverse_dcf_range sector_context:^sector_context "
+        "limitations:[s] facts_source:s? estimates_source:s?"
+    ),
+    "valuation_facts": _o(
+        "version:s risk_free:n? macro_context:^macro_context "
+        "earnings_coverage:^earnings_coverage rows:[^rows_item_4]"
+    ),
+    "scenarios_item": _o(
+        "case:=scenario_case case_enum:@scenario_case label:s assumption:n "
+        "assumption_unit:s target_price:n upside_pct:n"
+    ),
+    "sensitivity_item": _o("row_label:s row_value:n bear_price:n base_price:n bull_price:n"),
+    "valuation_calc": _o(
+        "version:s symbol:s? method:=calc_method method_enum:@calc_method price:n "
+        "implied_metric_name:s implied_metric_value:n? implied_metric_unit:s "
+        "scenarios:[^scenarios_item] sensitivity_row_axis:s "
+        "sensitivity_col_axis:s sensitivity:[^sensitivity_item] "
+        "stateless_notice:s"
+    ),
+    "items_item": _o(
+        "symbol:s version:i status:=dossier_status status_enum:@dossier_status "
+        "title:s source_label:s business_model:=business_model "
+        "business_model_enum:@business_model method:=calc_method "
+        "method_enum:@calc_method research_as_of:s review_by:s published_at:s "
+        "price:n? bear_target:n? base_target:n? bull_target:n? base_upside_pct:n? "
+        "prob_weighted_target:n? prob_weighted_upside_pct:n? "
+        "range_position_pct:n? fired_trigger_count:i invalidate_fired_count:i "
+        "unknown_trigger_count:i manual_review_due_count:i "
+        "freshness_state:=dossier_freshness_state "
+        "freshness_state_enum:@dossier_freshness_state earnings_since_research:b "
+        "filing_since_research:b review_overdue:b price_drift_pct:n? "
+        "price_drifted:b"
+    ),
+    "valuation_dossier_list": _o("dossier_version:s items:[^items_item]"),
+    "pillars_item": _o("id:s title:s detail:s evidence:[s]"),
+    "thesis": _o("summary:s pillars:[^pillars_item] variant_perception:s"),
+    "horizon_months": {"type": "integer", "enum": [12, 24, 36]},
+    "unit_3": {"type": "string", "enum": ["%", "$", "x", "abs"]},
+    "drivers_item": _o("metric:s label:s current:n target:n unit:^unit_3 by:s evidence:[s]"),
+    "catalysts_item": _o(
+        "window_start:s window_end:s label:s skew:=dossier_catalyst_skew "
+        "skew_enum:@dossier_catalyst_skew links:[=scenario_case] evidence:[s]"
+    ),
+    "runway": _o(
+        "horizon_months:^horizon_months drivers:[^drivers_item] catalysts:[^catalysts_item]"
+    ),
+    "authored_metrics": {
+        "type": "object",
+        "additionalProperties": {
+            "type": "object",
+            "required": ["value", "as_of", "evidence"],
+            "properties": {
+                "value": {"type": "number"},
+                "as_of": {"type": "string"},
+                "evidence": {"type": ["string", "null"]},
+            },
+            "additionalProperties": True,
         },
-        additional=False,
-    )
-    leg_obj = _obj(
-        {
-            "symbol": _str(minLength=1),
-            "weight": _num(minimum=0.0, maximum=1.0),
-            "prev_weight": _num(nullable=True, minimum=0.0, maximum=1.0),
-            "state": _enum_ref("strategy_leg_state", used),
-            "reason_codes": _arr(_enum_ref("strategy_reason_code", used)),
-            "reference_stop": {"anyOf": [{"type": "null"}, ref_stop_obj]},
-        },
-        additional=False,
-    )
-    trial_obj = _obj(
-        {
-            "trial_id": _int(minimum=1),
-            "ledger_head_hash": _str(pattern=sha_pat),
-            "verdict_enum": _enum_ref("strategy_verdict", used),
-            "oos_status_enum": _enum_ref("strategy_oos_status", used),
-            "evidence_grade": _str(nullable=True),
-            "peeks_used": _int(minimum=0, maximum=3),
-            "promoted": _bool(),
-            "promoted_at": _str(nullable=True),
-        },
-        additional=False,
-    )
-    cost_obj = _obj(
-        {
-            "commission_bps": _num(minimum=0.0),
-            "spread_bps": _num(minimum=0.0),
-            "slippage_bps": _num(minimum=0.0),
-            "cash_yield": _str(enum=["US3M", "none"]),
-        },
-        additional=False,
-    )
-    def_alloc_obj = _obj(
-        {
-            "symbol": _str(minLength=1),
-            "weight": _num(minimum=0.0, maximum=1.0),
-            "prev_weight": _num(nullable=True, minimum=0.0, maximum=1.0),
-        },
-        additional=False,
-    )
-    return _obj(
-        {
-            "schema_version": _str(const="target_exposure/1"),
-            "producer": _str(const="tradingboard"),
-            "engine_version": _str(minLength=1),
-            "protocol_version": _str(minLength=1),
-            "stability": _str(enum=["experimental", "stable"]),
-            "strategy_id": _str(minLength=1),
-            "strategy_spec_hash": _str(pattern=sha_pat),
-            "data_hash": _str(nullable=True, pattern=sha_pat),
-            "return_basis": _str(enum=enum_codes("strategy_return_basis")),
-            "return_basis_enum": _enum_ref("strategy_return_basis", used),
-            "data_as_of": _str(nullable=True, pattern=ISO_DATE_PATTERN),
-            "signal_for_session": _str(nullable=True, pattern=ISO_DATE_PATTERN),
-            "signal_basis": _str(const="close"),
-            "fill_convention": _str(enum=["next_open", "next_close"]),
-            "stale": _bool(),
-            "complete": _bool(),
-            "actionable": _bool(),
-            "missing_reasons": _arr(_enum_ref("strategy_missing_reason", used)),
-            "sleeve_exposure": _num(nullable=True, minimum=0.0, maximum=1.0),
-            "prev_sleeve_exposure": _num(nullable=True, minimum=0.0, maximum=1.0),
-            "legs": _arr(leg_obj, maxItems=50),
-            "defensive_allocation": {"anyOf": [{"type": "null"}, def_alloc_obj]},
-            "trial": {"anyOf": [{"type": "null"}, trial_obj]},
-            "cost_assumptions": cost_obj,
-        },
-        optional={"defensive_allocation"},
-        additional=False,
-        allOf=[
+    },
+    "rows_item_5": _o(
+        "symbol:s role:=dossier_peer_role role_enum:@dossier_peer_role "
+        "rationale:s authored_metrics:^authored_metrics"
+    ),
+    "peers": _o("basis:=calc_method basis_enum:@calc_method rows:[^rows_item_5]"),
+    "pinned": _o("net_debt:n? shares:n? as_of:s?", nullable=True),
+    "bear": _o(
+        "probability:n multiple:n driver_value:n driver_label:s narrative:s declared_target:n?"
+    ),
+    "scenarios": _o("bear:^bear base:^bear bull:^bear"),
+    "valuation": _o(
+        "method:=calc_method method_enum:@calc_method target_horizon:s "
+        "capital_structure:=dossier_capital_structure "
+        "capital_structure_enum:@dossier_capital_structure pinned:^pinned "
+        "scenarios:^scenarios discount_rate:n? terminal_growth:n years:i"
+    ),
+    "check": {
+        "anyOf": [
             {
-                "if": {"properties": {"complete": {"const": False}}, "required": ["complete"]},
-                "then": {
-                    "properties": {
-                        "sleeve_exposure": {"type": "null"},
-                        "actionable": {"const": False},
-                        "legs": {"maxItems": 0},
-                        "defensive_allocation": {"type": "null"},
-                        "missing_reasons": {"minItems": 1},
-                    }
-                },
-            },
-            {
-                "if": {"properties": {"complete": {"const": True}}, "required": ["complete"]},
-                "then": {
-                    "properties": {
-                        "sleeve_exposure": {"type": "number", "minimum": 0.0, "maximum": 1.0},
-                        "missing_reasons": {"maxItems": 0},
-                    }
-                },
-            },
-        ],
-    )
-
-
-def _freshness_stale_item_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "key": _str(),
-            "group": _str(enum=["bars", "macro", "iv", "positioning", "fundamentals"]),
-            "as_of": _str(nullable=True),
-            "lag_sessions": _int(nullable=True),
-            "sla_sessions": _int(),
-            "state": _str(enum=enum_codes("freshness_item_state")),
-            "state_enum": _enum_ref("freshness_item_state", used),
-            "source": _str(),
-            "last_error": _str(nullable=True),
-        }
-    )
-
-
-def _data_status_data_schema(used: set[str]) -> dict[str, Any]:
-    group_item = _obj(
-        {
-            "key": _str(enum=["bars", "macro", "iv", "positioning", "fundamentals"]),
-            "label": _str(),
-            "fresh": _int(),
-            "total": _int(),
-            "state": _str(enum=enum_codes("freshness_group_state")),
-            "state_enum": _enum_ref("freshness_group_state", used),
-            "has_quarantined": _bool(),
-        }
-    )
-    return _obj(
-        {
-            "transport": _str(enum=enum_codes("cli_transport")),
-            "transport_enum": _enum_ref("cli_transport", used),
-            "generation": _int(),
-            "as_of": _str(nullable=True),
-            "cache_entries": _int(),
-            "cache_bytes": _int(),
-            "freshness": _obj(
-                {
-                    "expected_session": _str(nullable=True),
-                    "groups": _arr(group_item),
-                    "stale": _arr(_freshness_stale_item_schema(used)),
-                    "stale_total": _int(),
-                    "stale_truncated": _bool(),
-                }
-            ),
-        }
-    )
-
-
-def _data_stale_data_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "transport": _str(enum=enum_codes("cli_transport")),
-            "transport_enum": _enum_ref("cli_transport", used),
-            "generation": _int(),
-            "expected_session": _str(nullable=True),
-            "group_filter": {
-                "anyOf": [
-                    _arr(_str(enum=["bars", "macro", "iv", "positioning", "fundamentals"])),
-                    {"type": "null"},
-                ]
-            },
-            "total": _int(),
-            "unfiltered_total": _int(),
-            "items": _arr(_freshness_stale_item_schema(used)),
-        }
-    )
-
-
-def _ledger_verify_data_schema(used: set[str]) -> dict[str, Any]:
-    chain_section = _obj(
-        {
-            "valid": _bool(),
-            "status": _str(enum=enum_codes("ledger_verify_status")),
-            "status_enum": _enum_ref("ledger_verify_status", used),
-            "count": _int(nullable=True),
-            "head_id": _int(nullable=True),
-            "head_hash": _str(nullable=True),
-            "errors": _arr(_str()),
-        }
-    )
-    div_section = _obj(
-        {
-            "checked": _bool(),
-            "sanity_ok": _bool(),
-            "coverage_symbols": _int(nullable=True),
-            "dividend_rows": _int(nullable=True),
-            "invalid_coverage_rows": _int(nullable=True),
-            "orphan_dividend_rows": _int(nullable=True),
-            "non_positive_rows": _int(nullable=True),
-            "unmatched_ex_date_rows": _int(nullable=True),
-            "errors": _arr(_str()),
-        }
-    )
-    return _obj(
-        {
-            "transport": _str(enum=enum_codes("cli_transport")),
-            "transport_enum": _enum_ref("cli_transport", used),
-            "all_valid": _bool(),
-            "status": _str(enum=enum_codes("ledger_verify_status")),
-            "status_enum": _enum_ref("ledger_verify_status", used),
-            "db_user_version": _int(nullable=True),
-            "generation": _int(),
-            "event_trials": chain_section,
-            "strategy_trials": chain_section,
-            "dividends": div_section,
-        }
-    )
-
-
-def _schema_list_data_schema(used: set[str]) -> dict[str, Any]:
-    return _obj(
-        {
-            "envelope_version": _str(const=ENVELOPE_VERSION),
-            "compatibility_policy": {"type": "object"},
-            "commands": _arr(
-                _obj(
-                    {
-                        "command": _str(),
-                        "schema_version": _str(),
-                        "stability": _str(enum=enum_codes("contract_stability")),
-                        "stability_enum": _enum_ref("contract_stability", used),
-                        "aliases": _arr(_str()),
-                        "summary": _str(),
-                    }
-                )
-            ),
-            "enum_registries": {
                 "type": "object",
-                "additionalProperties": _arr({"$ref": "#/$defs/CodedLabel"}),
+                "required": ["kind", "metric", "op", "value"],
+                "properties": {
+                    "kind": {"type": "string", "const": "metric"},
+                    "metric": {"type": "string"},
+                    "op": {"type": "string"},
+                    "value": {"type": ["number", "string"]},
+                },
+                "additionalProperties": True,
             },
-        }
-    )
-
-
-def _exp_obj(
-    properties: dict[str, dict[str, Any]],
-    *,
-    optional: set[str] | None = None,
-) -> dict[str, Any]:
-    """Experimental v4 command payload schema: strict on declared fields, open to additions."""
-    return _obj(properties, optional=optional, additional={})
-
-
-def _math_metrics_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "schema_version": _str(),
-            "as_of": _str(nullable=True),
-            "return_basis": _str(),
-            "n_obs": _int(),
-            "min_trl": {"type": "object", "additionalProperties": {}},
-            "time_under_water": {"type": "object", "additionalProperties": {}},
-            "var_es": {"type": "object", "additionalProperties": {}},
-            "vol_drag": {"type": "object", "additionalProperties": {}},
+            {
+                "type": "object",
+                "required": ["kind", "check_by"],
+                "properties": {
+                    "kind": {"type": "string", "const": "manual"},
+                    "check_by": {"type": "string"},
+                },
+                "additionalProperties": True,
+            },
+        ]
+    },
+    "triggers_item": _o(
+        "id:s effect:=dossier_trigger_effect effect_enum:@dossier_trigger_effect "
+        "check:^check label:s review_note:s"
+    ),
+    "evidence_item": _o(
+        "id:s kind:=dossier_evidence_kind kind_enum:@dossier_evidence_kind "
+        "title:s publisher:s as_of:s url:s?"
+    ),
+    "dossier": _o(
+        "schema_version:s symbol:s title:s source_label:s research_as_of:s "
+        "review_by:s business_model:=business_model "
+        "business_model_enum:@business_model thesis:^thesis runway:^runway "
+        "peers:^peers valuation:^valuation triggers:[^triggers_item] "
+        "evidence:[^evidence_item] limitations:[s] version:i "
+        "status:=dossier_status status_enum:@dossier_status published_at:s "
+        "price_at_publish:n? price_as_of_at_publish:s? content_sha256:s "
+        "dossier_version:s"
+    ),
+    "bear_2": _o("target_price:n? upside_pct:n? declared_target:n? declared_mismatch_pct:n?"),
+    "targets": _o("bear:^bear_2 base:^bear_2 bull:^bear_2"),
+    "prob_weighted": _o("target_price:n? upside_pct:n?"),
+    "consensus_gap": _o("driver_label:s author:n consensus:n gap_pct:n source:s", nullable=True),
+    "kind": {"type": "string", "enum": ["metric", "manual"]},
+    "observed": {"type": ["number", "string", "null"]},
+    "triggers_item_2": _o(
+        "id:s effect:=dossier_trigger_effect effect_enum:@dossier_trigger_effect "
+        "label:s review_note:s kind:^kind state:=dossier_trigger_state "
+        "state_enum:@dossier_trigger_state observed:^observed observed_as_of:s?"
+    ),
+    "freshness": _o(
+        "days_since_research:i review_overdue:b earnings_since_research:b "
+        "filing_since_research:b price_drift_pct:n? price_drifted:b "
+        "state:=dossier_freshness_state state_enum:@dossier_freshness_state"
+    ),
+    "resolved_metrics": {
+        "type": "object",
+        "additionalProperties": {
+            "type": "object",
+            "required": ["value", "source", "source_enum", "as_of"],
+            "properties": {
+                "value": {"type": ["number", "null"]},
+                "source": {"type": "string", "enum": ["live", "authored", "missing"]},
+                "source_enum": {"$ref": "#/$defs/DossierPeerMetricSourceEnum"},
+                "as_of": {"type": ["string", "null"]},
+            },
+            "additionalProperties": True,
         },
-        optional={"as_of"},
-    )
-
-
-def _math_factors_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "schema_version": _str(),
-            "as_of": _str(nullable=True),
-            "return_basis": _str(),
-            "factor_ols": {"type": "object", "additionalProperties": {}},
+    },
+    "peers_item": _o(
+        "symbol:s role:=dossier_peer_role role_enum:@dossier_peer_role "
+        "rationale:s in_tb:b as_of:s? metrics:m:n? "
+        "authored_metrics:^authored_metrics resolved_metrics:^resolved_metrics"
+    ),
+    "live": _o(
+        "as_of:s? price:n? targets:^targets prob_weighted:^prob_weighted "
+        "range_position_pct:n? consensus_gap:^consensus_gap "
+        "triggers:[^triggers_item_2] freshness:^freshness peers:[^peers_item] "
+        "warnings:[s]"
+    ),
+    "valuation_dossier_get": _o("dossier:^dossier live:^live"),
+    "versions_item": _o(
+        "version:i status:=dossier_status status_enum:@dossier_status title:s "
+        "source_label:s research_as_of:s review_by:s published_at:s "
+        "price_at_publish:n? price_as_of_at_publish:s? content_sha256:s "
+        "method:=calc_method method_enum:@calc_method bear_multiple:n? "
+        "base_multiple:n? bull_multiple:n? base_driver_label:s? "
+        "base_driver_value:n? base_declared_target:n? pillar_count:i "
+        "trigger_count:i"
+    ),
+    "valuation_dossier_history": _o("symbol:s versions:[^versions_item]"),
+    "dossier_2": _o(
+        "schema_version:s symbol:s title:s source_label:s research_as_of:s "
+        "review_by:s business_model:=business_model "
+        "business_model_enum:@business_model thesis:^thesis runway:^runway "
+        "peers:^peers valuation:^valuation triggers:[^triggers_item] "
+        "evidence:[^evidence_item] limitations:[s]"
+    ),
+    "valuation_dossier_validate": _o(
+        "valid:b dossier_version:s content_sha256:s dossier:^dossier_2 live:^live"
+    ),
+    "read_only": {"type": "boolean", "const": True},
+    "kind_2": {"type": "string", "enum": ["panel", "workstation", "sqlite"]},
+    "date_range": _o("start:s? end:s?"),
+    "panel": _o(
+        "kind:^kind_2 path:s? exists:b readable:b "
+        "status_enum:@legacy_source_status symbols:i bars:i invalid_rows:i "
+        "date_range:^date_range error:s?"
+    ),
+    "overlap": _o("symbols:i checked_bars:i mismatch_symbols:i mismatches:m:i"),
+    "legacy_check": _o(
+        "read_only:^read_only legacy_dir:s? panel:^panel workstation:^panel "
+        "extra_sqlite_files:[^panel] overlap:^overlap"
+    ),
+    "screens_item": _o(
+        "screen:s path:s status:i bytes:i ms:n ok:b status_enum:@warm_screen_status error:s",
+        opt="error",
+    ),
+    "warm": _o(
+        "base:s generation:i? total_ms:n ok:b status_enum:@warm_overall_status "
+        "screens:[^screens_item]"
+    ),
+    "params": _o(
+        "min_bars:i strong_xl_top_k:i strong_theme_top_k:i "
+        "strong_sector_min_rel_1m:n w_63:n w_126:n w_252:n "
+        "sector_scope:=sector_scope only_pullback:b top_n:i streak_top_n:i "
+        "streak_window:i pick_top_pool:i pick_count:i min_rel_1m:n high_window:i "
+        "min_pullback_pct:n max_pullback_pct:n max_ema_gap_pct:n "
+        "max_pullback_rvol:n require_volume_contraction:b min_price:n "
+        "min_avg_dollar_volume:n earnings_blackout_days:i min_adr20_pct:n "
+        "min_market_cap:n? max_ann_vol:n? max_single_day_gap_pct:n? "
+        "max_atr_pct:n? min_ttm_revenue:n? require_positive_ocf:b "
+        "require_positive_net_income:b min_revenue_yoy_pct:n? "
+        "min_gross_margin_pct:n? max_ttm_pe:n? exclude_sectors:[s] "
+        "exclude_subindustries:[s] per_sector_cap:i? delta_lookback_sessions:i "
+        "with_valuation_brief:b"
+    ),
+    "group": {"type": "string", "enum": ["xl", "themes"]},
+    "strong_xl_item": _o(
+        "symbol:s label:s group:^group strong:b quadrant:s? "
+        "quadrant_enum:@rrg_quadrant? trend:s trend_enum:@market_trend rel_1m:n?"
+    ),
+    "valuation_brief": _o(
+        "business_model:=business_model business_model_enum:@business_model "
+        "market_cap:n? mcap_source:s? revenue_ttm:n? revenue_yoy_pct:n? "
+        "gross_margin_ttm_pct:n? ocf_ttm:n? fcf_ttm:n? fcf_yield_pct:n? ttm_pe:n? "
+        "forward_pe_fy1:n? pe_5y_pct:n? pb_now:n? ps_now:n? ev_sales_ttm:n? "
+        "ev_ebitda_ttm:n? peak_low_pe_trap:b cfo_quality_warning:b "
+        "ar_outpacing_revenue_warning:b facts_source:s? data_date:s?",
+        nullable=True,
+    ),
+    "featured_picks_item": _o(
+        "symbol:s as_of:s rank:i close:n primary_sector:s? "
+        "primary_sector_label:s? sector_rank:i? sector_total:i? theme_tags:[s] "
+        "theme_labels:[s] strong_xl:s? strong_themes:[s] strong_sectors:[s] "
+        "in_strong_xl:b in_strong_theme:b in_strong_sector:b trend_state:s "
+        "trend_state_enum:@momentum_trend_state ema10:n ema20:n ema50:n ma200:n "
+        "rel_1m:n? rel_3m:n? pullback_pct:n ema_gap_pct:n rvol_5d:n? "
+        "avg_dollar_volume_20d:n? next_earnings:s? days_to_earnings:i? "
+        "earnings_status:=earnings_status earnings_status_enum:@earnings_status "
+        "z_63d:n? z_126d:n? z_252d:n? r2_126d:n? downside_vol:n? z_composite:n "
+        "momentum_rank_pct:n score:n rank_change_1d:i? rank_change_5d:i? "
+        "streak_days:i days_in_top_20d:i is_new_entry:b pullback_ready:b "
+        "pullback_reasons:[s] is_featured:b featured_rank:i? featured_reason:s? "
+        "adr20_pct:n? atr14_pct:n? ann_vol_63d:n? max_single_day_gap_126d:n? "
+        "market_cap:n? mcap_source:s? ttm_revenue:n? ttm_net_income:n? ttm_ocf:n? "
+        "revenue_yoy_pct:n? gross_margin_pct:n? net_margin_pct:n? ttm_pe:n? "
+        "ttm_ps:n? ttm_fcf_yield_pct:n? subindustry:s? final_rank:i? "
+        "weekly_status:=weekly_status? weekly_status_enum:@weekly_status? "
+        "prior_rank:i? valuation_brief:^valuation_brief"
+    ),
+    "coverage_2": _o(
+        "universe_count:i evaluated_count:i insufficient_history_count:i "
+        "tagged_count:i untagged_count:i pullback_ready_count:i strong_xl_count:i "
+        "strong_theme_count:i uptrend_count:i broken_count:i new_entry_count:i "
+        "featured_pick_count:i excluded_by_market_cap:i excluded_by_vol_or_gap:i "
+        "excluded_by_fundamental:i excluded_by_missing_data:i "
+        "excluded_by_sector_or_subindustry:i excluded_by_sector_cap:i "
+        "survivorship_bias_disclosed:b"
+    ),
+    "new_weekly_entrants_item": _o(
+        "symbol:s primary_sector:s? current_rank:i global_rank:i prior_rank:i? "
+        "rank_change:i? score:n pullback_ready:b"
+    ),
+    "dropped_from_top_item": _o(
+        "symbol:s primary_sector:s? prior_rank:i current_rank:i? "
+        "drop_reason:=drop_reason drop_reason_enum:@drop_reason"
+    ),
+    "weekly_delta": _o(
+        "lookback_sessions:i as_of:s? prior_as_of:s? effective_top_n:i "
+        "insufficient_history:b new_weekly_entrants:[^new_weekly_entrants_item] "
+        "sustained_leaders:[^new_weekly_entrants_item] "
+        "pullback_ready:[^new_weekly_entrants_item] "
+        "dropped_from_top:[^dropped_from_top_item]"
+    ),
+    "momentum_scan": _o(
+        "version:s screener_version:s sector_scope:=sector_scope "
+        "sector_scope_enum:@sector_scope only_pullback:b sector:s? params:^params "
+        "strong_xl:[^strong_xl_item] strong_themes:[^strong_xl_item] "
+        "featured_picks:[^featured_picks_item] streak_window_days:i "
+        "sector_options:[^strong_xl_item] coverage:^coverage_2 "
+        "weekly_delta:^weekly_delta earnings_coverage:^earnings_coverage "
+        "candidates:[^featured_picks_item]"
+    ),
+    "category": {
+        "type": "string",
+        "enum": [
+            "macro_valuation",
+            "volatility_tail",
+            "credit_liquidity",
+            "sector_fundamental",
+            "breadth_rotation",
+            "custom",
+        ],
+    },
+    "triggered": _o(
+        "sample_count:i win_rate_pct:n? median_return_pct:n? mean_return_pct:n? "
+        "median_drawdown_pct:n? max_drawdown_pct:n? median_runup_pct:n? "
+        "max_runup_pct:n? payoff_ratio:n? profit_factor:n?"
+    ),
+    "horizons_item": _o(
+        "horizon_days:i triggered:^triggered control:^triggered "
+        "unconditional:^triggered spread_median_return_pp:n? "
+        "spread_median_drawdown_pp:n?"
+    ),
+    "gate": _o(
+        "metric:=event_gate_metric metric_enum:@event_gate_metric "
+        "direction:=event_gate_direction direction_enum:@event_gate_direction "
+        "primary_horizon:i min_samples:i min_spread_pp:n "
+        "min_independent_episodes:i observed_samples:i observed_spread_pp:n? "
+        "observed_episodes:i passed:b status_enum:@event_gate_status reasons:[s]"
+    ),
+    "report": _o(
+        "events_version:s event_key:s name:s category:^category rationale:s "
+        "target_symbol:s date_range:^date_range total_calendar_days:i "
+        "evaluated_days:i insufficient_days:i triggered_days:i control_days:i "
+        "control_mode:=event_control_mode control_mode_enum:@event_control_mode "
+        "independent_episodes:i horizons:[^horizons_item] gate:^gate "
+        "overfitting_warnings:[s] invalidation_conditions:[s]"
+    ),
+    "mode": {"type": "string", "enum": ["descriptive", "explore", "promote_check"]},
+    "verdict": {
+        "type": "string",
+        "enum": [
+            "descriptive",
+            "fail_dev",
+            "pass_dev",
+            "fail_fdr",
+            "fail_oos",
+            "insufficient_oos",
+            "promotable",
+            "error",
+        ],
+    },
+    "dev_range": _o("start:s? end:s? purge_end:s? embargo_days:i"),
+    "oos_range": _o("start:s end:s?"),
+    "same_sign": _o("count:i required:i rate:n?"),
+    "status": {"type": "string", "enum": ["ok", "insufficient"]},
+    "onset_levels_item": {
+        "type": "string",
+        "enum": ["joint", "trend_only", "unconditional", "missing"],
+    },
+    "incremental": _o(
+        "status:^status passed:b n_onsets:i joint_onsets:i trend_only_onsets:i "
+        "unconditional_onsets:i missing_onsets:i fallback_onset_share:n "
+        "onset_levels:[^onset_levels_item] reason:s?"
+    ),
+    "status_2": {"type": "string", "enum": ["pass", "fail", "na"]},
+    "folds_item": _o(
+        "fold_index:i date_start:s? date_end:s? evaluable_days:i n_episodes:i "
+        "mean_excess_pp:n? same_sign_rate:n? status:^status_2"
+    ),
+    "walk_forward": _o(
+        "evaluable_folds:i passing_folds:i passed:b reason:s? folds:[^folds_item]", nullable=True
+    ),
+    "leave_one_episode_out": _o(
+        "total_excess_pp:n? best_episode_excess_pp:n? max_episode_share:n? "
+        "mean_without_best_pp:n? passed:b reason:s?",
+        nullable=True,
+    ),
+    "crises_item": _o(
+        "crisis_key:s window_start:s window_end:s covered:b dropped_episodes:i "
+        "remaining_episodes:i mean_excess_pp:n? status:^status_2"
+    ),
+    "leave_one_crisis_out": _o(
+        "covered_crises:i passed:b reason:s? crises:[^crises_item]", nullable=True
+    ),
+    "status_3": {"type": "string", "enum": ["pass", "fail", "not_applicable"]},
+    "parameter": {"type": "string", "enum": ["threshold", "window"]},
+    "direction": {"type": "string", "enum": ["-20%", "+20%"]},
+    "variants_item": _o(
+        "label:s condition_index:i parameter:^parameter direction:^direction "
+        "original_value:n perturbed_value:n n_episodes_dev:i mean_excess_pp:n? "
+        "passed:b"
+    ),
+    "parameter_plateau": _o(
+        "status:^status_3 passed:b min_required_episodes:i "
+        "min_required_excess_pp:n? reason:s? variants:[^variants_item]",
+        nullable=True,
+    ),
+    "sampler": {"type": "string", "enum": ["stars_and_bars", "dp_exact"]},
+    "placebo": _o(
+        "stat_obs:n p_value:n n_perm:i perm_seed:s ge_count:i k_onsets:i "
+        "eligible_days:i extended_adaptive:b sampler:^sampler",
+        nullable=True,
+    ),
+    "fdr": _o(
+        "hypothesis_family:s n_specs:i m_families:i? simes_p:n rank:i "
+        "bh_threshold:n q_value:n family_passed:b registered_p:n? "
+        "rank_in_family:i? within_family_alpha:n? within_family_threshold:n? "
+        "within_family_q:n? passed:b",
+        nullable=True,
+    ),
+    "status_4": {"type": "string", "enum": ["pass", "fail", "insufficient_oos"]},
+    "oos": _o(
+        "oos_start:s oos_end:s? evaluable_days:i n_episodes:i "
+        "missing_baseline_episodes:i mean_excess_pp:n? median_excess_pp:n? "
+        "win_rate:n? status:^status_4 passed:b oos_peek_count:i "
+        "oos_contaminated:b onset_dates:[s] onset_excess_pp:[n] reason:s?",
+        nullable=True,
+    ),
+    "dsr": _o(
+        "dsr:n? sr_episode:n? sr_star:n? skewness:n? kurtosis:n? n_trials:i "
+        "k_episodes:i valid:b reason:s?",
+        nullable=True,
+    ),
+    "bootstrap_ci": _o(
+        "mean_pp:n ci_low_pp:n ci_high_pp:n n_boot:i k_episodes:i excludes_zero:b", nullable=True
+    ),
+    "split": {"type": "string", "enum": ["dev", "oos"]},
+    "cycle_breakdown_item": _o(
+        "cycle_key:s label:s start_date:s end_date:s? split:^split covered:b "
+        "evaluable_days:i n_episodes:i mean_excess_pp:n? win_rate_pct:n?"
+    ),
+    "protocol_v2": _o(
+        "protocol_version:s mode:^mode verdict:^verdict event_key:s name:s "
+        "target_symbol:s spec_hash:s hypothesis_family:s? data_fingerprint:s "
+        "primary_horizon:i metric:=event_gate_metric "
+        "direction:=event_gate_direction direction_sign:i "
+        "control_mode:=event_control_mode dev_range:^dev_range "
+        "oos_range:^oos_range dev_evaluable_days:i n_episodes_dev:i "
+        "dev_onset_dates:[s] dev_onset_excess_pp:[n] stat_obs:n? "
+        "median_excess_pp:n? min_spread_pp:n same_sign:^same_sign "
+        "incremental:^incremental walk_forward:^walk_forward "
+        "leave_one_episode_out:^leave_one_episode_out "
+        "leave_one_crisis_out:^leave_one_crisis_out "
+        "parameter_plateau:^parameter_plateau placebo:^placebo fdr:^fdr oos:^oos "
+        "dsr:^dsr bootstrap_ci:^bootstrap_ci wfe_dev:n? wfe_oos:n? "
+        "cycle_breakdown:[^cycle_breakdown_item] dev_pass:b? fdr_pass:b? "
+        "oos_pass:b? failure_reasons:[s]"
+    ),
+    "live_2": _o(
+        "event_key:s name:s status:=event_prompt_status "
+        "status_enum:@event_prompt_status triggered:b prompt:s as_of:s? "
+        "data_as_of:s? lagging_readings:[s]"
+    ),
+    "event_backtest": _o(
+        "report:^report protocol_v2:^protocol_v2 live:^live_2 legacy_supplement_symbols:i"
+    ),
+    "engine_version": {"type": "string", "minLength": 1},
+    "spec_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "oos_start": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+    "dev_start": {"type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+    "n_sessions_dev": {"type": "integer", "minimum": 0},
+    "strategy_backtest": _o(
+        "engine_version:^engine_version protocol_version:^engine_version "
+        "spec_hash:^spec_hash hypothesis_family:^engine_version "
+        "objective_enum:=strategy_objective "
+        "objective_detail_enum:@strategy_objective "
+        "return_basis:=strategy_return_basis "
+        "return_basis_enum:@strategy_return_basis data_tier:=strategy_data_tier "
+        "data_tier_enum:@strategy_data_tier survivorship_unverified:b "
+        "oos_start:^oos_start dev_start:^dev_start dev_end:^dev_start "
+        "n_sessions_dev:^n_sessions_dev embargo_sessions:^n_sessions_dev "
+        "verdict:=strategy_verdict verdict_enum:@strategy_verdict report:O"
+    ),
+    "schema_version": {"type": "string", "const": "target_exposure/1"},
+    "producer": {"type": "string", "const": "tradingboard"},
+    "stability": {"type": "string", "enum": ["experimental", "stable"]},
+    "data_hash": {"type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$"},
+    "signal_basis": {"type": "string", "const": "close"},
+    "fill_convention": {"type": "string", "enum": ["next_open", "next_close"]},
+    "sleeve_exposure": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+    "legs": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "required": [
+                "symbol",
+                "weight",
+                "prev_weight",
+                "state",
+                "reason_codes",
+                "reference_stop",
+            ],
+            "properties": {
+                "symbol": {"type": "string", "minLength": 1},
+                "weight": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                "prev_weight": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+                "state": {"$ref": "#/$defs/StrategyLegStateEnum"},
+                "reason_codes": {
+                    "type": "array",
+                    "items": {"$ref": "#/$defs/StrategyReasonCodeEnum"},
+                },
+                "reference_stop": {
+                    "anyOf": [
+                        {"type": "null"},
+                        {
+                            "type": "object",
+                            "required": [
+                                "type",
+                                "level_raw",
+                                "hwm_raw",
+                                "trigger_basis",
+                                "price_basis_enum",
+                                "valid_for_session",
+                                "atr_value",
+                                "atr_window",
+                                "k_atr",
+                            ],
+                            "properties": {
+                                "type": {"type": "string", "const": "atr_trail"},
+                                "level_raw": {"type": "number", "exclusiveMinimum": 0.0},
+                                "hwm_raw": {"type": "number", "exclusiveMinimum": 0.0},
+                                "trigger_basis": {"type": "string", "const": "close"},
+                                "price_basis_enum": {"$ref": "#/$defs/StrategyPriceBasisEnum"},
+                                "valid_for_session": {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                },
+                                "atr_value": {"type": "number", "exclusiveMinimum": 0.0},
+                                "atr_window": {"type": "integer", "minimum": 2, "maximum": 2520},
+                                "k_atr": {"type": "number", "exclusiveMinimum": 0.0},
+                            },
+                            "additionalProperties": False,
+                        },
+                    ]
+                },
+            },
+            "additionalProperties": False,
         },
-        optional={"as_of"},
-    )
-
-
-def _math_vol_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "schema_version": _str(),
-            "as_of": _str(nullable=True),
-            "return_basis": _str(),
-            "n_obs": _int(),
-            "ewma_vol_ann_pct": _num(nullable=True),
-            "garch_vol_ann_pct": _num(nullable=True),
-            "vol_drag": {"type": "object", "additionalProperties": {}},
-            "garch_fit": {"type": ["object", "null"], "additionalProperties": {}},
-            "recent_points": _arr({"type": "object", "additionalProperties": {}}),
+        "maxItems": 50,
+    },
+    "defensive_allocation": {
+        "anyOf": [
+            {"type": "null"},
+            {
+                "type": "object",
+                "required": ["symbol", "weight", "prev_weight"],
+                "properties": {
+                    "symbol": {"type": "string", "minLength": 1},
+                    "weight": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                    "prev_weight": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+                },
+                "additionalProperties": False,
+            },
+        ]
+    },
+    "trial": {
+        "anyOf": [
+            {"type": "null"},
+            {
+                "type": "object",
+                "required": [
+                    "trial_id",
+                    "ledger_head_hash",
+                    "verdict_enum",
+                    "oos_status_enum",
+                    "evidence_grade",
+                    "peeks_used",
+                    "promoted",
+                    "promoted_at",
+                ],
+                "properties": {
+                    "trial_id": {"type": "integer", "minimum": 1},
+                    "ledger_head_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+                    "verdict_enum": {"$ref": "#/$defs/StrategyVerdictEnum"},
+                    "oos_status_enum": {"$ref": "#/$defs/StrategyOosStatusEnum"},
+                    "evidence_grade": {"type": ["string", "null"]},
+                    "peeks_used": {"type": "integer", "minimum": 0, "maximum": 3},
+                    "promoted": {"type": "boolean"},
+                    "promoted_at": {"type": ["string", "null"]},
+                },
+                "additionalProperties": False,
+            },
+        ]
+    },
+    "commission_bps": {"type": "number", "minimum": 0.0},
+    "cash_yield": {"type": "string", "enum": ["US3M", "none"]},
+    "cost_assumptions": _o(
+        "commission_bps:^commission_bps spread_bps:^commission_bps "
+        "slippage_bps:^commission_bps cash_yield:^cash_yield",
+        add=False,
+    ),
+    "strategy_signal": _o(
+        "schema_version:^schema_version producer:^producer "
+        "engine_version:^engine_version protocol_version:^engine_version "
+        "stability:^stability strategy_id:^engine_version "
+        "strategy_spec_hash:^spec_hash data_hash:^data_hash "
+        "return_basis:=strategy_return_basis "
+        "return_basis_enum:@strategy_return_basis data_as_of:^dev_start "
+        "signal_for_session:^dev_start signal_basis:^signal_basis "
+        "fill_convention:^fill_convention stale:b complete:b actionable:b "
+        "missing_reasons:[@strategy_missing_reason] "
+        "sleeve_exposure:^sleeve_exposure prev_sleeve_exposure:^sleeve_exposure "
+        "legs:^legs defensive_allocation:^defensive_allocation trial:^trial "
+        "cost_assumptions:^cost_assumptions",
+        opt="defensive_allocation",
+        add=False,
+        extra={
+            "allOf": [
+                {
+                    "if": {"properties": {"complete": {"const": False}}, "required": ["complete"]},
+                    "then": {
+                        "properties": {
+                            "sleeve_exposure": {"type": "null"},
+                            "actionable": {"const": False},
+                            "legs": {"maxItems": 0},
+                            "defensive_allocation": {"type": "null"},
+                            "missing_reasons": {"minItems": 1},
+                        }
+                    },
+                },
+                {
+                    "if": {"properties": {"complete": {"const": True}}, "required": ["complete"]},
+                    "then": {
+                        "properties": {
+                            "sleeve_exposure": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                            "missing_reasons": {"maxItems": 0},
+                        }
+                    },
+                },
+            ]
         },
-        optional={"as_of", "ewma_vol_ann_pct", "garch_vol_ann_pct", "garch_fit"},
-    )
-
-
-def _math_cov_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "schema_version": _str(),
-            "as_of": _str(nullable=True),
-            "return_basis": _str(),
-            "ledoit_wolf": {"type": "object", "additionalProperties": {}},
-        },
-        optional={"as_of"},
-    )
-
-
-def _math_pca_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "schema_version": _str(),
-            "as_of": _str(nullable=True),
-            "return_basis": _str(),
-            "pca": {"type": "object", "additionalProperties": {}},
-        },
-        optional={"as_of"},
-    )
-
-
-def _math_stationarity_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "schema_version": _str(),
-            "as_of": _str(nullable=True),
-            "n_obs": _int(),
-            "stationarity": {"type": "object", "additionalProperties": {}},
-        },
-        optional={"as_of"},
-    )
-
-
-def _math_regime_matrix_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "schema_version": _str(),
-            "as_of": _str(nullable=True),
-            "split": _str(enum=["dev_only", "full_unsealed"]),
-            "basis": _str(),
-            "stability": {"type": "object", "additionalProperties": {}},
-            "cross_asset": {"type": ["object", "null"], "additionalProperties": {}},
-        },
-        optional={"as_of", "cross_asset"},
-    )
-
-
-def _math_cross_asset_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "schema_version": _str(),
-            "as_of": _str(nullable=True),
-            "window": _int(),
-            "return_basis": _str(),
-            "symbols": _arr(_str()),
-            "asset_classes": {"type": "object", "additionalProperties": _str()},
-            "pca": {"type": "object", "additionalProperties": {}},
-            "ledoit_wolf": {"type": "object", "additionalProperties": {}},
-            "vol_series": _arr({"type": "object", "additionalProperties": {}}),
-        },
-        optional={"as_of"},
-    )
-
-
-def _simulate_run_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "id": _int(nullable=True),
-            "engine": _str(),
-            "scenario_id": _str(),
-            "split": _str(enum=["dev_only", "full_unsealed"]),
-            "n_paths": _int(),
-            "horizon_sessions": _int(),
-            "saved": _bool(),
-            "report": {"type": "object", "additionalProperties": {}},
-        },
-        optional={"id"},
-    )
-
-
-def _simulate_list_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "schema_version": _str(),
-            "items": _arr({"type": "object", "additionalProperties": {}}),
-        }
-    )
-
-
-def _simulate_compare_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "schema_version": _str(),
-            "run_a": {"type": "object", "additionalProperties": {}},
-            "run_b": {"type": "object", "additionalProperties": {}},
-            "deltas_b_minus_a": {"type": "object", "additionalProperties": _num(nullable=True)},
-        }
-    )
-
-
-def _ops_generic_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj({})
-
-
-def _watchlist_list_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "lists": _arr({"type": "object", "additionalProperties": {}}),
-        },
-        optional={"lists"},
-    )
-
-
-def _events_catalog_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "events_version": _str(),
-            "catalog": _arr({"type": "object", "additionalProperties": {}}),
-            "allowed_targets": _arr(_str()),
-        }
-    )
-
-
-def _events_list_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "events_version": _str(),
-            "catalog": _arr({"type": "object", "additionalProperties": {}}),
-            "events": _arr({"type": "object", "additionalProperties": {}}),
-        }
-    )
-
-
-def _strategies_list_data_schema(_used: set[str]) -> dict[str, Any]:
-    return _exp_obj(
-        {
-            "engine_version": _str(),
-            "protocol_version": _str(),
-            "oos_start": _str(),
-            "chain_valid": _bool(),
-            "items": _arr({"type": "object", "additionalProperties": {}}),
-        }
-    )
-
-
-_DATA_BUILDERS: dict[str, Callable[[set[str]], dict[str, Any]]] = {
-    "snapshot market": _market_data_schema,
-    "snapshot breadth": _breadth_data_schema,
-    "snapshot volatility": _volatility_data_schema,
-    "snapshot sectors": _sectors_data_schema,
-    "snapshot holdings": _holdings_data_schema,
-    "valuation facts": _valuation_facts_data_schema,
-    "valuation calc": _valuation_calc_data_schema,
-    "valuation dossier list": _dossier_list_data_schema,
-    "valuation dossier get": _dossier_get_data_schema,
-    "valuation dossier history": _dossier_history_data_schema,
-    "valuation dossier validate": _dossier_validate_data_schema,
-    "legacy check": _legacy_check_data_schema,
-    "warm": _warm_data_schema,
-    "momentum scan": _momentum_scan_data_schema,
-    "event-backtest": _event_backtest_data_schema,
-    "strategy backtest": _strategy_backtest_data_schema,
-    "strategy signal": _strategy_signal_data_schema,
-    "data status": _data_status_data_schema,
-    "data stale": _data_stale_data_schema,
-    "ledger verify": _ledger_verify_data_schema,
-    "math metrics": _math_metrics_data_schema,
-    "math factors": _math_factors_data_schema,
-    "math vol": _math_vol_data_schema,
-    "math cov": _math_cov_data_schema,
-    "math pca": _math_pca_data_schema,
-    "math stationarity": _math_stationarity_data_schema,
-    "math regime-matrix": _math_regime_matrix_data_schema,
-    "math cross-asset": _math_cross_asset_data_schema,
-    "simulate run": _simulate_run_data_schema,
-    "simulate list": _simulate_list_data_schema,
-    "simulate get": _simulate_run_data_schema,
-    "simulate compare": _simulate_compare_data_schema,
-    "data refresh": _ops_generic_data_schema,
-    "data sync-symbols": _ops_generic_data_schema,
-    "data sync-spx": _ops_generic_data_schema,
-    "data catchup": _ops_generic_data_schema,
-    "data sync-weekly": _ops_generic_data_schema,
-    "data sync-fundamentals": _ops_generic_data_schema,
-    "data sync-dividends": _ops_generic_data_schema,
-    "data sync-flows": _ops_generic_data_schema,
-    "watchlist list": _watchlist_list_data_schema,
-    "watchlist add": _ops_generic_data_schema,
-    "watchlist star": _ops_generic_data_schema,
-    "watchlist remove": _ops_generic_data_schema,
-    "market sector": _ops_generic_data_schema,
-    "valuation history": _ops_generic_data_schema,
-    "valuation dossier put": _ops_generic_data_schema,
-    "valuation dossier archive": _ops_generic_data_schema,
-    "events catalog": _events_catalog_data_schema,
-    "events list": _events_list_data_schema,
-    "events get": _ops_generic_data_schema,
-    "events radar": _ops_generic_data_schema,
-    "events timeline": _ops_generic_data_schema,
-    "events create": _ops_generic_data_schema,
-    "events backtest": _ops_generic_data_schema,
-    "events explore": _ops_generic_data_schema,
-    "events promote-check": _ops_generic_data_schema,
-    "events publish": _ops_generic_data_schema,
-    "events unpublish": _ops_generic_data_schema,
-    "events archive": _ops_generic_data_schema,
-    "events trials": _ops_generic_data_schema,
-    "strategies list": _strategies_list_data_schema,
-    "strategies get": _ops_generic_data_schema,
-    "strategies create": _ops_generic_data_schema,
-    "strategies backtest": _ops_generic_data_schema,
-    "strategies explore": _ops_generic_data_schema,
-    "strategies promote-check": _ops_generic_data_schema,
-    "strategies promote": _ops_generic_data_schema,
-    "strategies unpublish": _ops_generic_data_schema,
-    "strategies archive": _ops_generic_data_schema,
-    "strategies signal": _ops_generic_data_schema,
-    "strategies trials": _ops_generic_data_schema,
-    "schema": _schema_list_data_schema,
+    ),
+    "key_2": {"type": "string", "enum": ["bars", "macro", "iv", "positioning", "fundamentals"]},
+    "groups_item_3": _o(
+        "key:^key_2 label:s fresh:i total:i state:=freshness_group_state "
+        "state_enum:@freshness_group_state has_quarantined:b"
+    ),
+    "stale_item": _o(
+        "key:s group:^key_2 as_of:s? lag_sessions:i? sla_sessions:i "
+        "state:=freshness_item_state state_enum:@freshness_item_state source:s "
+        "last_error:s?"
+    ),
+    "freshness_2": _o(
+        "expected_session:s? groups:[^groups_item_3] stale:[^stale_item] "
+        "stale_total:i stale_truncated:b"
+    ),
+    "data_status": _o(
+        "transport:=cli_transport transport_enum:@cli_transport generation:i "
+        "as_of:s? cache_entries:i cache_bytes:i freshness:^freshness_2"
+    ),
+    "group_filter": {
+        "anyOf": [
+            {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                    "enum": ["bars", "macro", "iv", "positioning", "fundamentals"],
+                },
+            },
+            {"type": "null"},
+        ]
+    },
+    "data_stale": _o(
+        "transport:=cli_transport transport_enum:@cli_transport generation:i "
+        "expected_session:s? group_filter:^group_filter total:i "
+        "unfiltered_total:i items:[^stale_item]"
+    ),
+    "event_trials": _o(
+        "valid:b status:=ledger_verify_status status_enum:@ledger_verify_status "
+        "count:i? head_id:i? head_hash:s? errors:[s]"
+    ),
+    "dividends": _o(
+        "checked:b sanity_ok:b coverage_symbols:i? dividend_rows:i? "
+        "invalid_coverage_rows:i? orphan_dividend_rows:i? non_positive_rows:i? "
+        "unmatched_ex_date_rows:i? errors:[s]"
+    ),
+    "ledger_verify": _o(
+        "transport:=cli_transport transport_enum:@cli_transport all_valid:b "
+        "status:=ledger_verify_status status_enum:@ledger_verify_status "
+        "db_user_version:i? generation:i event_trials:^event_trials "
+        "strategy_trials:^event_trials dividends:^dividends"
+    ),
+    "math_metrics": _o(
+        "schema_version:s as_of:s? return_basis:s n_obs:i min_trl:o "
+        "time_under_water:o var_es:o vol_drag:o",
+        opt="as_of",
+        add={},
+    ),
+    "math_factors": _o(
+        "schema_version:s as_of:s? return_basis:s factor_ols:o", opt="as_of", add={}
+    ),
+    "math_vol": _o(
+        "schema_version:s as_of:s? return_basis:s n_obs:i ewma_vol_ann_pct:n? "
+        "garch_vol_ann_pct:n? vol_drag:o garch_fit:o? recent_points:[o]",
+        opt="as_of ewma_vol_ann_pct garch_vol_ann_pct garch_fit",
+        add={},
+    ),
+    "math_cov": _o("schema_version:s as_of:s? return_basis:s ledoit_wolf:o", opt="as_of", add={}),
+    "math_pca": _o("schema_version:s as_of:s? return_basis:s pca:o", opt="as_of", add={}),
+    "math_stationarity": _o(
+        "schema_version:s as_of:s? n_obs:i stationarity:o", opt="as_of", add={}
+    ),
+    "split_2": {"type": "string", "enum": ["dev_only", "full_unsealed"]},
+    "math_regime_matrix": _o(
+        "schema_version:s as_of:s? split:^split_2 basis:s stability:o cross_asset:o?",
+        opt="as_of cross_asset",
+        add={},
+    ),
+    "math_cross_asset": _o(
+        "schema_version:s as_of:s? window:i return_basis:s symbols:[s] "
+        "asset_classes:m:s pca:o ledoit_wolf:o vol_series:[o]",
+        opt="as_of",
+        add={},
+    ),
+    "simulate_run": _o(
+        "id:i? engine:s scenario_id:s split:^split_2 n_paths:i horizon_sessions:i saved:b report:o",
+        opt="id",
+        add={},
+    ),
+    "simulate_list": _o("schema_version:s items:[o]", add={}),
+    "simulate_compare": _o("schema_version:s run_a:o run_b:o deltas_b_minus_a:m:n?", add={}),
+    "watchlist_list": _o("lists:[o]", opt="lists", add={}),
+    "events_catalog": _o("events_version:s catalog:[o] allowed_targets:[s]", add={}),
+    "events_list": _o("events_version:s catalog:[o] events:[o]", add={}),
+    "strategies_list": _o(
+        "engine_version:s protocol_version:s oos_start:s chain_valid:b items:[o]", add={}
+    ),
+    "envelope_version": {"type": "string", "const": "1.0"},
+    "commands_item": _o(
+        "command:s schema_version:s stability:=contract_stability "
+        "stability_enum:@contract_stability aliases:[s] summary:s"
+    ),
+    "enum_registries": {
+        "type": "object",
+        "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/CodedLabel"}},
+    },
+    "schema": _o(
+        "envelope_version:^envelope_version compatibility_policy:O "
+        "commands:[^commands_item] enum_registries:^enum_registries"
+    ),
 }
+
+_COMMAND_NODE: dict[str, str] = {
+    "snapshot market": "snapshot_market",
+    "snapshot breadth": "snapshot_breadth",
+    "snapshot volatility": "snapshot_volatility",
+    "snapshot sectors": "snapshot_sectors",
+    "snapshot holdings": "snapshot_holdings",
+    "valuation facts": "valuation_facts",
+    "valuation calc": "valuation_calc",
+    "valuation dossier list": "valuation_dossier_list",
+    "valuation dossier get": "valuation_dossier_get",
+    "valuation dossier history": "valuation_dossier_history",
+    "valuation dossier validate": "valuation_dossier_validate",
+    "legacy check": "legacy_check",
+    "warm": "warm",
+    "momentum scan": "momentum_scan",
+    "event-backtest": "event_backtest",
+    "strategy backtest": "strategy_backtest",
+    "strategy signal": "strategy_signal",
+    "data status": "data_status",
+    "data stale": "data_stale",
+    "ledger verify": "ledger_verify",
+    "math metrics": "math_metrics",
+    "math factors": "math_factors",
+    "math vol": "math_vol",
+    "math cov": "math_cov",
+    "math pca": "math_pca",
+    "math stationarity": "math_stationarity",
+    "math regime-matrix": "math_regime_matrix",
+    "math cross-asset": "math_cross_asset",
+    "simulate run": "simulate_run",
+    "simulate list": "simulate_list",
+    "simulate get": "simulate_run",
+    "simulate compare": "simulate_compare",
+    "watchlist list": "watchlist_list",
+    "events catalog": "events_catalog",
+    "events list": "events_list",
+    "strategies list": "strategies_list",
+    "schema": "schema",
+}
+
+
+def _build_data_schema(command: str, used: set[str]) -> dict[str, Any]:
+    node_key = _COMMAND_NODE.get(command)
+    if node_key is None:
+        return {"type": "object", "required": [], "properties": {}, "additionalProperties": {}}
+    else:
+        return _compile_node(_NODES[node_key], used)
 
 
 def build_command_schema(command: str) -> dict[str, Any]:
     """Build the canonical Draft 2020-12 JSON Schema for a registered `tb` command."""
     contract: CommandContract = get_contract(command)
     used_registries: set[str] = set()
-    data_schema = _DATA_BUILDERS[contract.command](used_registries)
+    data_schema = _build_data_schema(contract.command, used_registries)
     defs: dict[str, Any] = {"CodedLabel": _coded_label_base()}
     for reg in sorted(used_registries):
         defs[_def_name(reg)] = _enum_def(reg)

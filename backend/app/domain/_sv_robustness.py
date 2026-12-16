@@ -661,6 +661,7 @@ def evaluate_strategy_plateau(
     base_stat: float | None,
     base_backtest: eng.StrategyBacktestResult | None = None,
     base_mats: _PrecomputedMarketMatrices | None = None,
+    prep_cache: eng.BundlePrepCache | None = None,
 ) -> StrategyPlateauResult:
     """Common-window distribution-level `±20%` numeric parameter plateau check (G3)."""
     params = sp.perturbable_params(spec)
@@ -685,16 +686,44 @@ def evaluate_strategy_plateau(
     else:
         pass
 
+    local_cache = (
+        prep_cache
+        if (prep_cache is not None and prep_cache.bundle is dev_bundle)
+        else eng.BundlePrepCache(dev_bundle)
+    )
+    # Reuse `dev_bundle` directly ONLY when every series in `dev_bundle` is already <= dev_end_date.
+    already_bounded = (
+        all(
+            not bars or bars[-1].date <= dev_end_date for bars in dev_bundle.bars_by_symbol.values()
+        )
+        and all(
+            all(d <= dev_end_date for d in dmap) for dmap in dev_bundle.dividends_by_symbol.values()
+        )
+        and all(
+            cov is None or cov.synced_to <= dev_end_date
+            for cov in dev_bundle.coverage_by_symbol.values()
+        )
+        and all(d <= dev_end_date for d, _ in dev_bundle.us3m_fixings)
+        and all(
+            all(d <= dev_end_date for d in tmap) for tmap in dev_bundle.event_timelines.values()
+        )
+        and all(
+            all(obs_d <= dev_end_date for obs_d, _ in pts)
+            for pts in dev_bundle.macro_series.values()
+        )
+    )
+    eff_as_of: str | None = None if already_bounded else dev_end_date
     eff_base_bt = (
         base_backtest
         if base_backtest is not None
-        else eng.run_strategy_backtest(spec, dev_bundle, as_of=dev_end_date)
+        else eng.run_strategy_backtest(spec, dev_bundle, as_of=eff_as_of, prep_cache=local_cache)
     )
     eff_base_mats = (
         base_mats
         if base_mats is not None
         else _build_market_matrices(spec, dev_bundle, eff_base_bt)
     )
+    shared_fixings = (eff_base_mats.us3m_fix_dates, eff_base_mats.us3m_fix_rates)
     if len(eff_base_mats.dates) < 3:
         return StrategyPlateauResult(
             status="not_applicable",
@@ -744,8 +773,16 @@ def evaluate_strategy_plateau(
                     continue
                 else:
                     seen_hashes.add(pert_hash)
-                pert_bt = eng.run_strategy_backtest(pert_spec, dev_bundle, as_of=dev_end_date)
-                pert_mats = _build_market_matrices(pert_spec, dev_bundle, pert_bt)
+                pert_bt = eng.run_strategy_backtest(
+                    pert_spec, dev_bundle, as_of=eff_as_of, prep_cache=local_cache
+                )
+                pert_mats = _build_market_matrices(
+                    pert_spec,
+                    dev_bundle,
+                    pert_bt,
+                    shared_bars_map=eff_base_mats.bars_map,
+                    shared_fixings=shared_fixings,
+                )
                 if len(pert_mats.dates) >= 3 and pert_mats.dates[2] > common_start_date:
                     common_start_date = pert_mats.dates[2]
                 else:

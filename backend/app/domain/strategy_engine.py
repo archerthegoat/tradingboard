@@ -23,8 +23,8 @@ Hard invariants (docs/modules/strategies.md §3.2, §3.3, §5.2):
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Literal
 
@@ -769,6 +769,9 @@ def _compute_sized_weights(
     cur_vols: Mapping[str, float | None],
     cur_sizing_atrs: Mapping[str, float | None],
     cur_log_return_windows: Mapping[str, Sequence[float]] | None = None,
+    cov_cache: dict[tuple[object, ...], dict[tuple[str, str], float]] | None = None,
+    cov_cache_key: tuple[object, ...] | None = None,
+    cov_fn: Callable[[Mapping[str, Sequence[float]]], dict[tuple[str, str], float]] | None = None,
 ) -> tuple[dict[str, float], set[str]]:
     """Step 5: compute per-leg weights and clip each leg at `max_single_weight` (excess -> cash)."""
     weights: dict[str, float] = {sym: 0.0 for sym in spec.universe.symbols}
@@ -833,8 +836,16 @@ def _compute_sized_weights(
             raise ValueError("missing_cov_vol_target_returns: log return windows required")
         else:
             pass
-        active_lr = {sym: cur_log_return_windows[sym] for sym in active_legs}
-        sigma_hat = _ledoit_wolf_const_corr_cov(active_lr)
+        if cov_cache is not None and cov_cache_key is not None and cov_cache_key in cov_cache:
+            sigma_hat = cov_cache[cov_cache_key]
+        else:
+            active_lr = {sym: cur_log_return_windows[sym] for sym in active_legs}
+            eff_cov_fn = cov_fn if cov_fn is not None else _ledoit_wolf_const_corr_cov
+            sigma_hat = eff_cov_fn(active_lr)
+            if cov_cache is not None and cov_cache_key is not None:
+                cov_cache[cov_cache_key] = sigma_hat
+            else:
+                pass
         port_var_daily = math.fsum(
             base_w_cov[si] * base_w_cov[sj] * sigma_hat[(si, sj)]
             for si in active_legs
@@ -1239,6 +1250,71 @@ def scan_drawdown_breakeven_grid(
     )
 
 
+class BundlePrepCache:
+    """Explicitly scoped, zero-global-state memoization over one immutable `MarketDataBundle`.
+
+    Safe across `v1.0`/`v1.1`/`v1.2` and `v1.3`: caches ONLY exact deterministic pure derivations
+    of this bundle (truncated sub-bundles, aligned bars, TR signal closes, aligned macro series,
+    unperturbed primitive series, `bars_map`, canonical `data_hash`, and validated accounting
+    contexts) so plateau / walk-forward / benchmark loops never recompute immutable bundle work.
+    """
+
+    def __init__(self, bundle: MarketDataBundle) -> None:
+        self.bundle = bundle
+        self.truncated: dict[str, tuple[MarketDataBundle, BundlePrepCache]] = {}
+        self.aligned: dict[
+            tuple[str, ...],
+            tuple[str, str, tuple[str, ...], dict[str, tuple[Bar, ...]]] | str,
+        ] = {}
+        self.signal_closes: dict[
+            tuple[str, str, str, tr.ReturnBasis],
+            tuple[tuple[float, ...], dict[str, float]],
+        ] = {}
+        self.aligned_macro: dict[
+            tuple[str, str, str, cal.AvailRule, str],
+            tuple[float | None, ...],
+        ] = {}
+        self.prim_caches: dict[
+            tuple[str, str, tr.ReturnBasis],
+            dict[tuple[object, ...], object],
+        ] = {}
+        self.bars_maps: dict[tuple[str, str, str], dict[str, Bar]] = {}
+        self.data_hashes: dict[tuple[Any, ...], str] = {}
+        self.acct_contexts: dict[tuple[Any, ...], tr.SessionAccountingContext] = {}
+        self.cov_caches: dict[
+            tuple[str, str, tr.ReturnBasis],
+            dict[tuple[object, ...], dict[tuple[str, str], float]],
+        ] = {}
+        self.next_sessions: dict[str, str] = {}
+
+    def for_as_of(self, as_of: str | None) -> tuple[MarketDataBundle, BundlePrepCache]:
+        if as_of is None:
+            return self.bundle, self
+        else:
+            cached = self.truncated.get(as_of)
+            if cached is not None:
+                return cached
+            else:
+                trunc = self.bundle.truncate_as_of(as_of)
+                sub = BundlePrepCache(trunc)
+                self.truncated[as_of] = (trunc, sub)
+                return trunc, sub
+
+
+@dataclass(frozen=True)
+class _EngineAccelerationHooks:
+    """Optional pure-stdlib callback hooks used by `strategy_fast` (`strategy-proto-v1.3`)."""
+
+    eval_signal_tree: Callable[..., tuple[bool | None, ...]]
+    eval_primitive_node: Callable[..., tuple[bool | None, ...]]
+    eval_rel_strength: Callable[..., tuple[float | None, ...]]
+    eval_realized_vol: Callable[..., tuple[float | None, ...]]
+    eval_atr: Callable[..., tuple[float | None, ...]]
+    eval_cov: Callable[[Mapping[str, Sequence[float]]], dict[tuple[str, str], float]]
+    build_log_returns: Callable[[Sequence[float]], Sequence[float]] | None = None
+    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION
+
+
 @dataclass(frozen=True)
 class _PreparedEngineInputs:
     dates: tuple[str, ...]
@@ -1256,20 +1332,26 @@ class _PreparedEngineInputs:
     sizing_vol_by_sym: dict[str, tuple[float | None, ...]]
     sizing_atr_by_sym: dict[str, tuple[float | None, ...]]
     stop_atr_by_sym: dict[str, tuple[float | None, ...]]
-    log_returns_by_sym: dict[str, tuple[float, ...]]
+    log_returns_by_sym: dict[str, Sequence[float]]
     collinear_warnings: tuple[sp.CollinearEventWarning, ...]
     acct_ctx: tr.SessionAccountingContext
     data_hash: str
+    cov_cache: dict[tuple[object, ...], dict[tuple[str, str], float]] | None = None
+    next_sessions: dict[str, str] | None = None
 
 
 def _prepare_engine_inputs(
     spec: sp.StrategySpec,
     bundle: MarketDataBundle,
+    *,
+    prep_cache: BundlePrepCache | None = None,
+    _hooks: _EngineAccelerationHooks | None = None,
 ) -> tuple[_PreparedEngineInputs | None, list[str]]:
     """Validate and precompute all causal signals, vols, ATRs, and accounting context.
 
     Returns `(prepared, [])` on success, or `(None, missing_reason_codes)` on fail-closed issues.
     """
+    cache = prep_cache if (prep_cache is not None and prep_cache.bundle is bundle) else None
     reasons: list[str] = []
 
     # 1. Orthogonality check for event_refs
@@ -1324,78 +1406,147 @@ def _prepare_engine_inputs(
     else:
         pass
 
-    anchor_date = max(bundle.bars_by_symbol[sym][0].date for sym in req_syms)
-    end_date = min(bundle.bars_by_symbol[sym][-1].date for sym in req_syms)
-    if anchor_date > end_date:
-        return None, ["no_overlapping_sessions"]
+    req_syms_key = tuple(req_syms)
+    cached_aligned = cache.aligned.get(req_syms_key) if cache is not None else None
+    if isinstance(cached_aligned, str):
+        return None, [cached_aligned]
+    elif cached_aligned is not None:
+        anchor_date, end_date, dates, bars_aligned = cached_aligned
     else:
-        pass
-
-    bars_aligned: dict[str, tuple[Bar, ...]] = {}
-    ref_dates: tuple[str, ...] | None = None
-    for sym in req_syms:
-        sliced = tuple(b for b in bundle.bars_by_symbol[sym] if anchor_date <= b.date <= end_date)
-        d_tuple = tuple(b.date for b in sliced)
-        if not sliced:
+        anchor_date = max(bundle.bars_by_symbol[sym][0].date for sym in req_syms)
+        end_date = min(bundle.bars_by_symbol[sym][-1].date for sym in req_syms)
+        if anchor_date > end_date:
+            if cache is not None:
+                cache.aligned[req_syms_key] = "no_overlapping_sessions"
+            else:
+                pass
             return None, ["no_overlapping_sessions"]
         else:
             pass
-        if ref_dates is None:
-            ref_dates = d_tuple
-        elif d_tuple != ref_dates:
-            return None, ["non_aligned_symbol_dates"]
+
+        bars_aligned = {}
+        ref_dates: tuple[str, ...] | None = None
+        for sym in req_syms:
+            sliced = tuple(
+                b for b in bundle.bars_by_symbol[sym] if anchor_date <= b.date <= end_date
+            )
+            d_tuple = tuple(b.date for b in sliced)
+            if not sliced:
+                if cache is not None:
+                    cache.aligned[req_syms_key] = "no_overlapping_sessions"
+                else:
+                    pass
+                return None, ["no_overlapping_sessions"]
+            else:
+                pass
+            if ref_dates is None:
+                ref_dates = d_tuple
+            elif d_tuple != ref_dates:
+                if cache is not None:
+                    cache.aligned[req_syms_key] = "non_aligned_symbol_dates"
+                else:
+                    pass
+                return None, ["non_aligned_symbol_dates"]
+            else:
+                pass
+            bars_aligned[sym] = sliced
+
+        assert ref_dates is not None
+        dates = ref_dates
+        if cache is not None:
+            cache.aligned[req_syms_key] = (anchor_date, end_date, dates, bars_aligned)
         else:
             pass
-        bars_aligned[sym] = sliced
-
-    assert ref_dates is not None
-    dates = ref_dates
 
     # 3. Build causal forward TR (or explicit price_return_only) close series across [anchor, end]
     signal_closes: dict[str, tuple[float, ...]] = {}
     divs_effective: dict[str, dict[str, float]] = {}
     for sym in req_syms:
-        raw_div_map = (
-            dict(bundle.dividends_by_symbol.get(sym, {}))
-            if spec.return_basis == "total_return"
-            else {}
-        )
-        divs_effective[sym] = raw_div_map
-        try:
-            signal_closes[sym] = prim.build_signal_close_series(
-                bars_aligned[sym],
-                raw_div_map,
-                bundle.coverage_by_symbol.get(sym),
-                return_basis=spec.return_basis,
-                symbol=sym,
+        sc_key = (sym, anchor_date, end_date, spec.return_basis)
+        cached_sc = cache.signal_closes.get(sc_key) if cache is not None else None
+        if cached_sc is not None:
+            signal_closes[sym], divs_effective[sym] = cached_sc
+        else:
+            raw_div_map = (
+                dict(bundle.dividends_by_symbol.get(sym, {}))
+                if spec.return_basis == "total_return"
+                else {}
             )
-        except ValueError as exc:
-            msg = str(exc)
-            if "total_return_coverage_missing" in msg:
-                reasons.append("missing_dividend_coverage")
-            elif "unmatched_dividend_ex_date" in msg:
-                reasons.append("unmatched_dividend_ex_date")
-            elif "invalid_close" in msg or "bars_not_ascending" in msg or "invalid_dividend" in msg:
-                reasons.append("invalid_bar_data")
+            divs_effective[sym] = raw_div_map
+            try:
+                sc_vals = prim.build_signal_close_series(
+                    bars_aligned[sym],
+                    raw_div_map,
+                    bundle.coverage_by_symbol.get(sym),
+                    return_basis=spec.return_basis,
+                    symbol=sym,
+                )
+            except ValueError as exc:
+                msg = str(exc)
+                if "total_return_coverage_missing" in msg:
+                    reasons.append("missing_dividend_coverage")
+                elif "unmatched_dividend_ex_date" in msg:
+                    reasons.append("unmatched_dividend_ex_date")
+                elif (
+                    "invalid_close" in msg
+                    or "bars_not_ascending" in msg
+                    or "invalid_dividend" in msg
+                ):
+                    reasons.append("invalid_bar_data")
+                else:
+                    reasons.append("missing_symbol_bars")
+                return None, reasons
+            signal_closes[sym] = sc_vals
+            if cache is not None:
+                cache.signal_closes[sc_key] = (sc_vals, raw_div_map)
             else:
-                reasons.append("missing_symbol_bars")
-            return None, reasons
+                pass
 
     # 4. Precompute causal aligned macro series, regime/selection signals, sizing vol/ATR, stop ATR
     aligned_macro_series: dict[str, tuple[float | None, ...]] = {}
     for mk in req_macro:
         m_rule = bundle.macro_avail_rules.get(mk, sp.MACRO_SERIES_DEFAULT_AVAIL_RULES.get(mk, "t1"))
         m_cad = bundle.macro_cadences.get(mk, sp.MACRO_SERIES_DEFAULT_CADENCES.get(mk, "daily"))
-        aligned_macro_series[mk] = prim.align_causal_macro_series(
-            dates,
-            bundle.macro_series.get(mk, ()),
-            avail_rule=m_rule,
-            cadence=m_cad,
-        )
+        m_key = (mk, anchor_date, end_date, m_rule, m_cad)
+        cached_m = cache.aligned_macro.get(m_key) if cache is not None else None
+        if cached_m is not None:
+            aligned_macro_series[mk] = cached_m
+        else:
+            aligned_m = prim.align_causal_macro_series(
+                dates,
+                bundle.macro_series.get(mk, ()),
+                avail_rule=m_rule,
+                cadence=m_cad,
+            )
+            aligned_macro_series[mk] = aligned_m
+            if cache is not None:
+                cache.aligned_macro[m_key] = aligned_m
+            else:
+                pass
+
+    prim_cache: dict[tuple[object, ...], object] | None = None
+    if cache is not None:
+        pc_key = (anchor_date, end_date, spec.return_basis)
+        prim_cache = cache.prim_caches.get(pc_key)
+        if prim_cache is None:
+            prim_cache = {}
+            cache.prim_caches[pc_key] = prim_cache
+        else:
+            pass
+    else:
+        pass
+
+    eval_tree_fn = _hooks.eval_signal_tree if _hooks is not None else prim.evaluate_signal_tree
+    eval_prim_fn = (
+        _hooks.eval_primitive_node if _hooks is not None else prim.evaluate_primitive_node
+    )
+    eval_rs_fn = _hooks.eval_rel_strength if _hooks is not None else prim.eval_rel_strength
+    eval_rv_fn = _hooks.eval_realized_vol if _hooks is not None else prim.eval_realized_vol
+    eval_atr_fn = _hooks.eval_atr if _hooks is not None else prim.eval_atr
 
     if spec.regime.mode == "signal":
         assert spec.regime.signal is not None
-        reg_bools = prim.evaluate_signal_tree(
+        reg_bools = eval_tree_fn(
             spec.regime.signal,
             dates,
             signal_closes,
@@ -1403,6 +1554,7 @@ def _prepare_engine_inputs(
             divs_effective,
             bundle.event_timelines,
             aligned_macro_series=aligned_macro_series,
+            prim_cache=prim_cache,
         )
         reg_cand_opt: list[float | None] = [
             None
@@ -1413,7 +1565,7 @@ def _prepare_engine_inputs(
         reg_on_opt: list[bool | None] = list(reg_bools)
     else:
         vote_series = [
-            prim.evaluate_signal_tree(
+            eval_tree_fn(
                 vnode,
                 dates,
                 signal_closes,
@@ -1421,6 +1573,7 @@ def _prepare_engine_inputs(
                 divs_effective,
                 bundle.event_timelines,
                 aligned_macro_series=aligned_macro_series,
+                prim_cache=prim_cache,
             )
             for vnode in spec.regime.votes
         ]
@@ -1443,7 +1596,7 @@ def _prepare_engine_inputs(
         else [p for vn in spec.regime.votes for p in sp._collect_primitives(vn)]
     )
     ev_ref_series = [
-        prim.evaluate_primitive_node(
+        eval_prim_fn(
             p,
             dates,
             signal_closes,
@@ -1451,6 +1604,7 @@ def _prepare_engine_inputs(
             divs_effective,
             bundle.event_timelines,
             aligned_macro_series=aligned_macro_series,
+            prim_cache=prim_cache,
         )
         for p in reg_prims
         if p.kind == "event_ref"
@@ -1462,7 +1616,7 @@ def _prepare_engine_inputs(
     selection_filter_by_sym: dict[str, tuple[bool | None, ...]] = {}
     if spec.selection.filter_signal is not None:
         for sym in spec.universe.symbols:
-            selection_filter_by_sym[sym] = prim.evaluate_signal_tree(
+            selection_filter_by_sym[sym] = eval_tree_fn(
                 spec.selection.filter_signal,
                 dates,
                 signal_closes,
@@ -1471,6 +1625,7 @@ def _prepare_engine_inputs(
                 bundle.event_timelines,
                 leg_symbol=sym,
                 aligned_macro_series=aligned_macro_series,
+                prim_cache=prim_cache,
             )
     else:
         pass
@@ -1481,49 +1636,97 @@ def _prepare_engine_inputs(
         and spec.selection.rank_by_rel_strength_benchmark is not None
         and spec.selection.rank_window is not None
     ):
-        bench_closes = signal_closes[spec.selection.rank_by_rel_strength_benchmark]
+        bench_sym = spec.selection.rank_by_rel_strength_benchmark
+        bench_closes = signal_closes[bench_sym]
+        rw = spec.selection.rank_window
         for sym in spec.universe.symbols:
-            selection_rs_by_sym[sym] = prim.eval_rel_strength(
-                signal_closes[sym], bench_closes, spec.selection.rank_window
-            )
+            rs_ck: tuple[object, ...] = ("rel_strength_num", sym, bench_sym, rw)
+            if prim_cache is not None and rs_ck in prim_cache:
+                selection_rs_by_sym[sym] = prim_cache[rs_ck]  # type: ignore[assignment]
+            else:
+                rs_vals = eval_rs_fn(signal_closes[sym], bench_closes, rw)
+                selection_rs_by_sym[sym] = rs_vals
+                if prim_cache is not None:
+                    prim_cache[rs_ck] = rs_vals
+                else:
+                    pass
     else:
         pass
 
     sizing_vol_by_sym: dict[str, tuple[float | None, ...]] = {}
     if spec.sizing.vol_window is not None:
+        vw = spec.sizing.vol_window
         for sym in spec.universe.symbols:
-            sizing_vol_by_sym[sym] = prim.eval_realized_vol(
-                signal_closes[sym], spec.sizing.vol_window
-            )
+            rv_ck: tuple[object, ...] = ("realized_vol_num", sym, vw)
+            if prim_cache is not None and rv_ck in prim_cache:
+                sizing_vol_by_sym[sym] = prim_cache[rv_ck]  # type: ignore[assignment]
+            else:
+                rv_vals = eval_rv_fn(signal_closes[sym], vw)
+                sizing_vol_by_sym[sym] = rv_vals
+                if prim_cache is not None:
+                    prim_cache[rv_ck] = rv_vals
+                else:
+                    pass
     else:
         pass
 
     sizing_atr_by_sym: dict[str, tuple[float | None, ...]] = {}
     if spec.sizing.atr_window is not None:
+        aw = spec.sizing.atr_window
         for sym in spec.universe.symbols:
-            sizing_atr_by_sym[sym] = prim.eval_atr(
-                bars_aligned[sym], divs_effective[sym], spec.sizing.atr_window
-            )
+            atr_ck: tuple[object, ...] = ("atr_num", sym, aw)
+            if prim_cache is not None and atr_ck in prim_cache:
+                sizing_atr_by_sym[sym] = prim_cache[atr_ck]  # type: ignore[assignment]
+            else:
+                atr_vals = eval_atr_fn(bars_aligned[sym], divs_effective[sym], aw)
+                sizing_atr_by_sym[sym] = atr_vals
+                if prim_cache is not None:
+                    prim_cache[atr_ck] = atr_vals
+                else:
+                    pass
     else:
         pass
 
     stop_atr_by_sym: dict[str, tuple[float | None, ...]] = {}
     if spec.stops.mode == "atr_trail" and spec.stops.atr_window is not None:
+        saw = spec.stops.atr_window
         for sym in spec.universe.symbols:
-            stop_atr_by_sym[sym] = prim.eval_atr(
-                bars_aligned[sym], divs_effective[sym], spec.stops.atr_window
-            )
+            satr_ck: tuple[object, ...] = ("atr_num", sym, saw)
+            if prim_cache is not None and satr_ck in prim_cache:
+                stop_atr_by_sym[sym] = prim_cache[satr_ck]  # type: ignore[assignment]
+            else:
+                satr_vals = eval_atr_fn(bars_aligned[sym], divs_effective[sym], saw)
+                stop_atr_by_sym[sym] = satr_vals
+                if prim_cache is not None:
+                    prim_cache[satr_ck] = satr_vals
+                else:
+                    pass
     else:
         pass
 
-    log_returns_by_sym: dict[str, tuple[float, ...]] = {}
+    log_returns_by_sym: dict[str, Sequence[float]] = {}
     if spec.sizing.mode == "cov_vol_target":
+        lr_builder = _hooks.build_log_returns if _hooks is not None else None
+        lr_tag = "log_returns_fast" if lr_builder is not None else "log_returns"
         for sym in spec.universe.symbols:
-            closes = signal_closes[sym]
-            lrs = [0.0]
-            for c_idx in range(1, len(closes)):
-                lrs.append(math.log(closes[c_idx] / closes[c_idx - 1]))
-            log_returns_by_sym[sym] = tuple(lrs)
+            lr_ck: tuple[object, ...] = (lr_tag, sym)
+            if prim_cache is not None and lr_ck in prim_cache:
+                log_returns_by_sym[sym] = prim_cache[lr_ck]  # type: ignore[assignment]
+            else:
+                closes = signal_closes[sym]
+                if lr_builder is not None:
+                    lr_seq = lr_builder(closes)
+                else:
+                    lrs = [0.0]
+                    log = math.log
+                    for c_idx in range(1, len(closes)):
+                        lrs.append(log(closes[c_idx] / closes[c_idx - 1]))
+                    lr_seq = tuple(lrs)
+                log_returns_by_sym[sym] = lr_seq
+                if prim_cache is not None:
+                    prim_cache[lr_ck] = lr_seq
+                else:
+                    pass
     else:
         pass
 
@@ -1594,41 +1797,112 @@ def _prepare_engine_inputs(
 
     # 6. Prepare accounting context on eval_dates = dates[t0:]
     eval_dates = dates[t0:]
-    bars_map = {sym: {b.date: b for b in bars_aligned[sym]} for sym in acct_symbols}
+    bars_map: dict[str, dict[str, Bar]] = {}
+    for sym in acct_symbols:
+        bm_key = (sym, anchor_date, end_date)
+        cached_bm = cache.bars_maps.get(bm_key) if cache is not None else None
+        if cached_bm is not None:
+            bars_map[sym] = cached_bm
+        else:
+            bm = {b.date: b for b in bars_aligned[sym]}
+            bars_map[sym] = bm
+            if cache is not None:
+                cache.bars_maps[bm_key] = bm
+            else:
+                pass
+
     costs = tr.CostAssumptions(
         commission_bps=spec.execution.commission_bps,
         spread_bps=spec.execution.spread_bps,
         slippage_bps=spec.execution.slippage_bps,
     )
-    try:
-        acct_ctx = tr.prepare_accounting_context(
-            eval_dates,
-            bars_map,
-            {sym: divs_effective[sym] for sym in acct_symbols},
-            fill_convention=spec.execution.fill_convention,
-            cash_yield=spec.execution.cash_yield,
-            costs=costs,
-            us3m_fixings=bundle.us3m_fixings if spec.execution.cash_yield == "US3M" else None,
-            coverage_by_symbol=bundle.coverage_by_symbol,
-            symbols=acct_symbols,
-            required_return_basis=spec.return_basis,
+    acct_group_key = (
+        acct_symbols,
+        spec.execution.fill_convention,
+        spec.execution.cash_yield,
+        costs,
+        spec.return_basis,
+        end_date,
+    )
+    cached_ctx = cache.acct_contexts.get(acct_group_key) if cache is not None else None
+    if (
+        cached_ctx is not None
+        and cached_ctx.dates
+        and cached_ctx.dates[0] <= eval_dates[0]
+        and cached_ctx.dates[-1] == eval_dates[-1]
+    ):
+        acct_ctx = (
+            cached_ctx
+            if cached_ctx.dates[0] == eval_dates[0] and len(cached_ctx.dates) == len(eval_dates)
+            else replace(cached_ctx, dates=eval_dates)
         )
-    except ValueError as exc:
-        msg = str(exc)
-        if "has_real_open_failed" in msg:
-            return None, ["missing_real_open"]
-        elif "us3m_fixing" in msg:
-            return None, ["missing_us3m_fixing"]
-        elif "total_return_required" in msg or "total_return_coverage_missing" in msg:
-            return None, ["missing_dividend_coverage"]
-        elif "unmatched_dividend_ex_date" in msg:
-            return None, ["unmatched_dividend_ex_date"]
-        elif "invalid close" in msg or "invalid dividend" in msg or "strictly ascending" in msg:
-            return None, ["invalid_bar_data"]
+    else:
+        try:
+            acct_ctx = tr.prepare_accounting_context(
+                eval_dates,
+                bars_map,
+                {sym: divs_effective[sym] for sym in acct_symbols},
+                fill_convention=spec.execution.fill_convention,
+                cash_yield=spec.execution.cash_yield,
+                costs=costs,
+                us3m_fixings=bundle.us3m_fixings if spec.execution.cash_yield == "US3M" else None,
+                coverage_by_symbol=bundle.coverage_by_symbol,
+                symbols=acct_symbols,
+                required_return_basis=spec.return_basis,
+            )
+        except ValueError as exc:
+            msg = str(exc)
+            if "has_real_open_failed" in msg:
+                return None, ["missing_real_open"]
+            elif "us3m_fixing" in msg:
+                return None, ["missing_us3m_fixing"]
+            elif "total_return_required" in msg or "total_return_coverage_missing" in msg:
+                return None, ["missing_dividend_coverage"]
+            elif "unmatched_dividend_ex_date" in msg:
+                return None, ["unmatched_dividend_ex_date"]
+            elif "invalid close" in msg or "invalid dividend" in msg or "strictly ascending" in msg:
+                return None, ["invalid_bar_data"]
+            else:
+                return None, ["missing_symbol_bars"]
+        if cache is not None:
+            if cached_ctx is None or eval_dates[0] < cached_ctx.dates[0]:
+                cache.acct_contexts[acct_group_key] = acct_ctx
+            else:
+                pass
         else:
-            return None, ["missing_symbol_bars"]
+            pass
 
-    data_hash = bundle.compute_data_hash(spec, anchor_date=anchor_date, end_date=end_date)
+    dh_key = (
+        req_syms_key,
+        tuple(req_events),
+        tuple(req_macro),
+        spec.return_basis,
+        spec.execution.cash_yield,
+        acct_symbols,
+        anchor_date,
+        end_date,
+    )
+    cached_dh = cache.data_hashes.get(dh_key) if cache is not None else None
+    if cached_dh is not None:
+        data_hash = cached_dh
+    else:
+        data_hash = bundle.compute_data_hash(spec, anchor_date=anchor_date, end_date=end_date)
+        if cache is not None:
+            cache.data_hashes[dh_key] = data_hash
+        else:
+            pass
+    cov_cache_map: dict[tuple[object, ...], dict[tuple[str, str], float]] | None = None
+    if cache is not None and spec.sizing.mode == "cov_vol_target":
+        cc_key = (anchor_date, end_date, spec.return_basis)
+        cov_cache_map = cache.cov_caches.get(cc_key)
+        if cov_cache_map is None:
+            cov_cache_map = {}
+            cache.cov_caches[cc_key] = cov_cache_map
+        else:
+            pass
+    else:
+        pass
+
     prepared = _PreparedEngineInputs(
         dates=dates,
         anchor_date=anchor_date,
@@ -1649,6 +1923,8 @@ def _prepare_engine_inputs(
         collinear_warnings=collinear_warnings,
         acct_ctx=acct_ctx,
         data_hash=data_hash,
+        cov_cache=cov_cache_map,
+        next_sessions=cache.next_sessions if cache is not None else None,
     )
     return prepared, []
 
@@ -1707,6 +1983,8 @@ def _select_active_legs(
 def _run_core_engine(
     spec: sp.StrategySpec,
     prepared: _PreparedEngineInputs,
+    *,
+    _hooks: _EngineAccelerationHooks | None = None,
 ) -> tuple[list[tr.DailyLegAccounting], list[SessionDecisionRecord]]:
     """Run the deterministic single-pass FSM loop (decisions observe ONLY Stage A / raw prices)."""
     acct_ctx = prepared.acct_ctx
@@ -1832,12 +2110,20 @@ def _run_core_engine(
                 prev_active=prev_active,
             )
             cur_lr_windows: dict[str, Sequence[float]] | None = None
+            cov_key: tuple[object, ...] | None = None
             if spec.sizing.mode == "cov_vol_target" and spec.sizing.vol_window is not None:
                 vw = spec.sizing.vol_window
-                cur_lr_windows = {
-                    sym: prepared.log_returns_by_sym[sym][g_idx - vw + 1 : g_idx + 1]
-                    for sym in active_legs
-                }
+                if prepared.cov_cache is not None:
+                    cov_key = (active_legs, g_idx, vw)
+                else:
+                    pass
+                if prepared.cov_cache is None or cov_key not in prepared.cov_cache:
+                    cur_lr_windows = {
+                        sym: prepared.log_returns_by_sym[sym][g_idx - vw + 1 : g_idx + 1]
+                        for sym in active_legs
+                    }
+                else:
+                    cur_lr_windows = {}
             else:
                 pass
             sized_w, clipped_legs = _compute_sized_weights(
@@ -1848,6 +2134,9 @@ def _run_core_engine(
                 cur_vols=cur_vols,
                 cur_sizing_atrs=cur_sz_atrs,
                 cur_log_return_windows=cur_lr_windows,
+                cov_cache=prepared.cov_cache,
+                cov_cache_key=cov_key,
+                cov_fn=_hooks.eval_cov if _hooks is not None else None,
             )
             masked_w, leg_masked, sleeve_masked = _apply_stop_mask(
                 tracker,
@@ -1919,7 +2208,16 @@ def _run_core_engine(
             if def_sym is not None
             else None
         )
-        next_sess = cal.next_trading_day(date.fromisoformat(cur_d)).isoformat()
+        ns_cache = prepared.next_sessions
+        if ns_cache is not None:
+            cached_ns = ns_cache.get(cur_d)
+            if cached_ns is not None:
+                next_sess = cached_ns
+            else:
+                next_sess = cal.next_trading_day(date.fromisoformat(cur_d)).isoformat()
+                ns_cache[cur_d] = next_sess
+        else:
+            next_sess = cal.next_trading_day(date.fromisoformat(cur_d)).isoformat()
 
         # Build closed EnumItem leg records
         leg_records: list[LegDecisionRecord] = []
@@ -2069,16 +2367,24 @@ def run_strategy_backtest(
     bundle: MarketDataBundle,
     *,
     as_of: str | None = None,
+    prep_cache: BundlePrepCache | None = None,
+    _hooks: _EngineAccelerationHooks | None = None,
 ) -> StrategyBacktestResult:
     """Execute fail-closed backtest mode: raises `ValueError` on any missing/invalid input."""
-    active_bundle = bundle.truncate_as_of(as_of) if as_of is not None else bundle
-    prepared, missing_codes = _prepare_engine_inputs(spec, active_bundle)
+    if prep_cache is not None and prep_cache.bundle is bundle:
+        active_bundle, active_cache = prep_cache.for_as_of(as_of)
+    else:
+        active_bundle = bundle.truncate_as_of(as_of) if as_of is not None else bundle
+        active_cache = None
+    prepared, missing_codes = _prepare_engine_inputs(
+        spec, active_bundle, prep_cache=active_cache, _hooks=_hooks
+    )
     if prepared is None:
         raise ValueError(f"strategy_backtest_failed: {', '.join(missing_codes)}")
     else:
         pass
 
-    acct_records, decisions = _run_core_engine(spec, prepared)
+    acct_records, decisions = _run_core_engine(spec, prepared, _hooks=_hooks)
     daily_records = _zip_daily_records(acct_records, decisions)
     rg = build_reality_gap_report(acct_records, prepared.acct_ctx.costs)
     tier_syms = (
@@ -2092,7 +2398,9 @@ def run_strategy_backtest(
 
     return StrategyBacktestResult(
         engine_version=sp.engine_version_for_spec(spec),
-        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+        protocol_version=(
+            _hooks.protocol_version if _hooks is not None else sp.STRATEGY_PROTOCOL_VERSION
+        ),
         spec_hash=spec.spec_hash(),
         data_hash=prepared.data_hash,
         anchor_date=prepared.anchor_date,
@@ -2202,6 +2510,7 @@ __all__ = [
     "REASON_CODE_ENUMS",
     "RETURN_BASIS_ENUMS",
     "BreakEvenFrictionResult",
+    "BundlePrepCache",
     "DailyStrategyRecord",
     "DefensiveAllocationRecord",
     "DrawdownBreakEvenGridResult",

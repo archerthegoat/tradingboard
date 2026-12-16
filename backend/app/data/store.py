@@ -725,57 +725,53 @@ def get_financial_facts(
     *,
     as_of: str | None = None,
 ) -> list[FinancialFact]:
-    """Read stored SEC EDGAR `financial_facts` for `symbol`, optionally filtered by `as_of`."""
+    """Read stored SEC EDGAR `financial_facts` for `symbol`, optionally filtered by `as_of`.
+
+    Uses a single-statement JOIN against `financial_concepts` for WAL snapshot atomicity.
+    """
     cur = conn.cursor()
     cur.row_factory = None
     try:
-        concept_map: dict[int, tuple[str, str]] = {
-            int(r[0]): (str(r[1]), str(r[2]))
-            for r in cur.execute(
-                "SELECT concept_id, taxonomy, concept FROM financial_concepts"
-            ).fetchall()
-        }
-        if not concept_map:
-            return []
-        else:
-            pass
         if as_of is None:
             raw_rows = cur.execute(
-                "SELECT symbol, cik, concept_id, start_date, end_date, value, unit, "
-                "form, accn, filed FROM financial_facts WHERE symbol = ? "
-                "ORDER BY end_date, filed, accn",
+                "SELECT f.symbol, f.cik, c.taxonomy, c.concept, f.start_date, f.end_date, "
+                "f.value, f.unit, f.form, f.accn, f.filed "
+                "FROM financial_facts AS f "
+                "JOIN financial_concepts AS c ON c.concept_id = f.concept_id "
+                "WHERE f.symbol = ? "
+                "ORDER BY f.end_date, f.filed, f.accn",
                 (symbol,),
             ).fetchall()
         else:
             raw_rows = cur.execute(
-                "SELECT symbol, cik, concept_id, start_date, end_date, value, unit, "
-                "form, accn, filed FROM financial_facts WHERE symbol = ? AND filed <= ? "
-                "ORDER BY end_date, filed, accn",
+                "SELECT f.symbol, f.cik, c.taxonomy, c.concept, f.start_date, f.end_date, "
+                "f.value, f.unit, f.form, f.accn, f.filed "
+                "FROM financial_facts AS f "
+                "JOIN financial_concepts AS c ON c.concept_id = f.concept_id "
+                "WHERE f.symbol = ? AND f.filed <= ? "
+                "ORDER BY f.end_date, f.filed, f.accn",
                 (symbol, as_of),
             ).fetchall()
     except sqlite3.OperationalError:
         return []
     finally:
         cur.close()
-    out: list[FinancialFact] = []
-    for r in raw_rows:
-        tax, cname = concept_map[r[2]]
-        out.append(
-            FinancialFact(
-                symbol=str(r[0]),
-                cik=str(r[1]),
-                taxonomy=tax,
-                concept=cname,
-                start_date=str(r[3]),
-                end_date=str(r[4]),
-                value=float(r[5]),
-                unit=str(r[6]),
-                form=str(r[7]),
-                accn=str(r[8]),
-                filed=str(r[9]),
-            )
+    return [
+        FinancialFact(
+            symbol=str(r[0]),
+            cik=str(r[1]),
+            taxonomy=str(r[2]),
+            concept=str(r[3]),
+            start_date=str(r[4]),
+            end_date=str(r[5]),
+            value=float(r[6]),
+            unit=str(r[7]),
+            form=str(r[8]),
+            accn=str(r[9]),
+            filed=str(r[10]),
         )
-    return out
+        for r in raw_rows
+    ]
 
 
 def list_financial_facts_for_symbols(
@@ -786,17 +782,18 @@ def list_financial_facts_for_symbols(
 ) -> dict[str, list[FinancialFact]]:
     """Batch read-only loader of SEC EDGAR `financial_facts` for `symbols` (full split basis).
 
-    Uses a plain tuple cursor without redundant `ORDER BY` (consumers group/sort in domain) and
-    pushes integer `concept_id IN (...)` directly into the `WITHOUT ROWID` clustered primary key.
+    Uses a plain tuple cursor with a single-statement `JOIN financial_concepts` (WAL snapshot
+    atomic — zero `KeyError` under concurrent writers) and pushes `concept_id` directly into the
+    `WITHOUT ROWID` clustered primary key.
     """
     if not symbols:
         return {}
     else:
         pass
-    concept_set: set[str] | None = None
+    concept_list: list[str] | None = None
     if concepts is not None:
-        concept_set = {str(c) for c in concepts if c}
-        if not concept_set:
+        concept_list = sorted({str(c) for c in concepts if c})
+        if not concept_list:
             return {}
         else:
             pass
@@ -807,64 +804,47 @@ def list_financial_facts_for_symbols(
     cur = conn.cursor()
     cur.row_factory = None
     try:
-        try:
-            concept_map: dict[int, tuple[str, str]] = {
-                int(r[0]): (str(r[1]), str(r[2]))
-                for r in cur.execute(
-                    "SELECT concept_id, taxonomy, concept FROM financial_concepts"
-                ).fetchall()
-            }
-        except sqlite3.OperationalError:
-            return out
-        if not concept_map:
-            return out
-        else:
-            pass
-
-        wanted_ids: list[int] = []
-        if concept_set is not None:
-            wanted_ids = sorted(
-                cid for cid, (_, cname) in concept_map.items() if cname in concept_set
-            )
-            if not wanted_ids:
-                return out
-            else:
-                pass
-        else:
-            pass
-
-        chunk_size = max(1, min(90, 900 - len(wanted_ids)))
+        n_concepts = len(concept_list) if concept_list is not None else 0
+        chunk_size = max(1, min(90, 900 - n_concepts))
+        c_ph = ",".join("?" for _ in concept_list) if concept_list is not None else ""
         concept_clause = (
-            f" AND concept_id IN ({','.join('?' for _ in wanted_ids)})" if wanted_ids else ""
+            " AND f.concept_id IN ("
+            f"SELECT concept_id FROM financial_concepts WHERE concept IN ({c_ph})"
+            ")"
+            if concept_list is not None
+            else ""
         )
         for idx in range(0, len(symbols), chunk_size):
             chunk = symbols[idx : idx + chunk_size]
             placeholders = ",".join("?" for _ in chunk)
-            params: list[object] = [*chunk, *wanted_ids] if wanted_ids else list(chunk)
+            params: list[object] = (
+                [*chunk, *concept_list] if concept_list is not None else list(chunk)
+            )
             try:
                 rows = cur.execute(
-                    "SELECT symbol, cik, concept_id, start_date, end_date, value, unit, "
-                    f"form, accn, filed FROM financial_facts WHERE symbol IN ({placeholders})"
-                    f"{concept_clause}",
+                    "SELECT f.symbol, f.cik, c.taxonomy, c.concept, f.start_date, f.end_date, "
+                    "f.value, f.unit, f.form, f.accn, f.filed "
+                    "FROM financial_facts AS f "
+                    "JOIN financial_concepts AS c ON c.concept_id = f.concept_id "
+                    f"WHERE f.symbol IN ({placeholders}){concept_clause}",
                     params,
                 ).fetchall()
             except sqlite3.OperationalError:
                 return out
             for r in rows:
                 sym = r[0]
-                tax, cname = concept_map[r[2]]
                 fact = FinancialFact(
                     sym,
                     r[1],
-                    tax,
-                    cname,
+                    r[2],
                     r[3],
                     r[4],
-                    float(r[5]),
-                    r[6],
+                    r[5],
+                    float(r[6]),
                     r[7],
                     r[8],
                     r[9],
+                    r[10],
                 )
                 bucket = out.get(sym)
                 if bucket is None:
@@ -1128,122 +1108,6 @@ def delete_watchlist(conn: sqlite3.Connection, symbol: str) -> None:
     conn.execute("DELETE FROM watchlist WHERE symbol = ?", (symbol,))
 
 
-def save_backtest(
-    conn: sqlite3.Connection,
-    rule: str,
-    version: str,
-    params: str,
-    universe: str,
-    passed: bool,
-    summary: str,
-    samples: str,
-    ran_at: str,
-) -> None:
-    conn.execute(
-        "INSERT INTO backtest_runs "
-        "(rule, version, params, universe, passed, summary, samples, ran_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (rule, version, params, universe, int(passed), summary, samples, ran_at),
-    )
-
-
-def latest_backtest(conn: sqlite3.Connection, rule: str) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT rule, version, params, universe, passed, summary, samples, ran_at "
-        "FROM backtest_runs WHERE rule = ? ORDER BY id DESC LIMIT 1",
-        (rule,),
-    ).fetchone()
-
-
-def passed_rules(conn: sqlite3.Connection, versions: dict[str, str]) -> set[str]:
-    rows = conn.execute(
-        "SELECT rule, version, passed FROM backtest_runs "
-        "WHERE id IN (SELECT MAX(id) FROM backtest_runs GROUP BY rule)"
-    )
-    passed = set()
-    for row in rows:
-        current = row["passed"] and versions.get(row["rule"]) == row["version"]
-        if current:
-            passed.add(row["rule"])
-        else:
-            pass
-    return passed
-
-
-def etf_for_asset(conn: sqlite3.Connection, asset: str) -> str | None:
-    row = conn.execute(
-        "SELECT etf FROM etf_holdings WHERE asset = ? ORDER BY weight DESC LIMIT 1",
-        (asset,),
-    ).fetchone()
-    return row[0] if row else None
-
-
-def etfs_holding(conn: sqlite3.Connection, asset: str) -> list[str]:
-    rows = conn.execute(
-        "SELECT etf FROM etf_holdings WHERE asset = ? ORDER BY weight DESC",
-        (asset,),
-    )
-    return [row[0] for row in rows]
-
-
-def insert_analysis(conn: sqlite3.Connection, row: dict) -> int:
-    cursor = conn.execute(
-        "INSERT INTO analyses "
-        "(subject, as_of, model, prompt_version, result, raw, checks, tokens, created_at) "
-        "VALUES (:subject, :as_of, :model, :prompt_version, :result, :raw, :checks, :tokens, "
-        ":created_at)",
-        row,
-    )
-    return int(cursor.lastrowid or 0)
-
-
-def get_analysis(conn: sqlite3.Connection, analysis_id: int) -> sqlite3.Row | None:
-    return conn.execute("SELECT * FROM analyses WHERE id = ?", (analysis_id,)).fetchone()
-
-
-def latest_draft(conn: sqlite3.Connection, subject: str) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT * FROM analyses WHERE subject = ? AND saved_at IS NULL ORDER BY id DESC LIMIT 1",
-        (subject,),
-    ).fetchone()
-
-
-def saved_analyses(conn: sqlite3.Connection, subject: str | None = None) -> list[sqlite3.Row]:
-    if subject is None:
-        return list(
-            conn.execute(
-                "SELECT * FROM analyses WHERE saved_at IS NOT NULL ORDER BY saved_at DESC, id DESC"
-            )
-        )
-    else:
-        pass
-    return list(
-        conn.execute(
-            "SELECT * FROM analyses WHERE subject = ? AND saved_at IS NOT NULL "
-            "ORDER BY saved_at DESC, id DESC",
-            (subject,),
-        )
-    )
-
-
-def mark_saved(
-    conn: sqlite3.Connection, analysis_id: int, saved_at: str, status: str, status_date: str | None
-) -> None:
-    conn.execute(
-        "UPDATE analyses SET saved_at = ?, status = ?, status_date = ? WHERE id = ?",
-        (saved_at, status, status_date, analysis_id),
-    )
-
-
-def set_analysis_status(
-    conn: sqlite3.Connection, analysis_id: int, status: str, status_date: str | None
-) -> None:
-    conn.execute(
-        "UPDATE analyses SET status = ?, status_date = ? WHERE id = ?",
-        (status, status_date, analysis_id),
-    )
-
-
 def upsert_cot(conn: sqlite3.Connection, symbol: str, rows: Iterable, fetched_at: str) -> None:
     conn.executemany(
         "INSERT INTO cot_snapshots (symbol, date, long_qty, short_qty, fetched_at) "
@@ -1260,70 +1124,6 @@ def cot_rows(conn: sqlite3.Connection, symbol: str) -> list[tuple[str, float, fl
         (symbol,),
     )
     return [(row[0], row[1], row[2]) for row in rows]
-
-
-def latest_holder_quarter(conn: sqlite3.Connection, symbol: str) -> str | None:
-    row = conn.execute(
-        "SELECT MAX(quarter) FROM holder_snapshots WHERE symbol = ?", (symbol,)
-    ).fetchone()
-    return row[0] if row else None
-
-
-def upsert_holder(
-    conn: sqlite3.Connection,
-    symbol: str,
-    quarter: str,
-    shares: float,
-    holders: int,
-    fetched_at: str,
-) -> None:
-    conn.execute(
-        "INSERT INTO holder_snapshots (symbol, quarter, shares, holders, fetched_at) "
-        "VALUES (?, ?, ?, ?, ?) ON CONFLICT (symbol, quarter) DO UPDATE SET "
-        "shares = excluded.shares, holders = excluded.holders, fetched_at = excluded.fetched_at",
-        (symbol, quarter, shares, holders, fetched_at),
-    )
-
-
-def holder_rows(conn: sqlite3.Connection, symbol: str) -> list[tuple[str, float, int]]:
-    rows = conn.execute(
-        "SELECT quarter, shares, holders FROM holder_snapshots WHERE symbol = ? "
-        "ORDER BY quarter DESC LIMIT 2",
-        (symbol,),
-    )
-    return [(row[0], row[1], row[2]) for row in rows]
-
-
-def upsert_insiders(conn: sqlite3.Connection, symbol: str, rows: Iterable, fetched_at: str) -> None:
-    conn.executemany(
-        "INSERT INTO insider_prints (symbol, date, name, kind, shares, price, fetched_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (symbol, date, name, kind, shares) DO UPDATE SET "
-        "price = excluded.price, fetched_at = excluded.fetched_at",
-        [(symbol, row.date, row.name, row.kind, row.shares, row.price, fetched_at) for row in rows],
-    )
-
-
-def insert_valuation(
-    conn: sqlite3.Connection,
-    symbol: str,
-    version: str,
-    reported_date: str | None,
-    payload: str,
-    created_at: str,
-) -> None:
-    conn.execute(
-        "INSERT INTO valuation_snapshots (symbol, version, reported_date, payload, created_at) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (symbol, version, reported_date, payload, created_at),
-    )
-
-
-def latest_valuation(conn: sqlite3.Connection, symbol: str, version: str) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT reported_date, payload, created_at FROM valuation_snapshots "
-        "WHERE symbol = ? AND version = ? ORDER BY id DESC LIMIT 1",
-        (symbol, version),
-    ).fetchone()
 
 
 def list_valuation_snapshots_for_symbols(
@@ -1365,16 +1165,6 @@ def list_valuation_snapshots_for_symbols(
             else:
                 pass
     return out
-
-
-def insider_rows(conn: sqlite3.Connection, symbol: str) -> list[sqlite3.Row]:
-    return list(
-        conn.execute(
-            "SELECT date, name, kind, shares, price FROM insider_prints "
-            "WHERE symbol = ? ORDER BY date DESC",
-            (symbol,),
-        )
-    )
 
 
 def replace_earnings(
@@ -1841,26 +1631,6 @@ def find_promotable_trial(
         "ORDER BY id DESC LIMIT 1",
         (spec_hash, events_version),
     ).fetchone()
-
-
-def get_latest_trial_for_hash(
-    conn: sqlite3.Connection,
-    spec_hash: str,
-    *,
-    events_version: str | None = None,
-) -> sqlite3.Row | None:
-    """Return the most recent trial row for `spec_hash` (optionally scoped by version), or None."""
-    if events_version is not None:
-        return conn.execute(
-            "SELECT * FROM event_trials "
-            "WHERE spec_hash = ? AND events_version = ? ORDER BY id DESC LIMIT 1",
-            (spec_hash, events_version),
-        ).fetchone()
-    else:
-        return conn.execute(
-            "SELECT * FROM event_trials WHERE spec_hash = ? ORDER BY id DESC LIMIT 1",
-            (spec_hash,),
-        ).fetchone()
 
 
 def list_trials_for_hash(

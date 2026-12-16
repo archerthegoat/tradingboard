@@ -41,6 +41,7 @@ V4_NUMERICAL_DOMAIN_MODULES: tuple[str, ...] = (
     "quant_math.py",
     "regime_stability.py",
     "monte_carlo.py",
+    "strategy_fast.py",
 )
 
 ALLOWED_V4_THIRD_PARTY_IMPORTS: frozenset[str] = frozenset({"numpy", "scipy", "pandas"})

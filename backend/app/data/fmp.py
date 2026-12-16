@@ -136,10 +136,6 @@ def parse_stock_news(rows: object) -> list[Headline]:
     return found[:5]
 
 
-def parse_general_news(rows: object) -> list[Headline]:
-    return parse_stock_news(rows)
-
-
 def parse_calendar(rows: object, start: str, end: str) -> list[Headline]:
     """US high-impact releases from /economic-calendar, inside the window."""
     if not isinstance(rows, list):
@@ -164,24 +160,6 @@ def parse_calendar(rows: object, start: str, end: str) -> list[Headline]:
             pass
         found.append(Headline(day, name.strip()))
     return sorted(found, key=lambda item: item.date)[:6]
-
-
-def fetch_stock_news(http: httpx.Client, symbol: str) -> list[Headline]:
-    response = http.get("/news/stock", params={"symbols": symbol, "limit": 5})
-    response.raise_for_status()
-    return parse_stock_news(response.json())
-
-
-def fetch_general_news(http: httpx.Client) -> list[Headline]:
-    response = http.get("/news/general-latest", params={"page": 0, "limit": 5})
-    response.raise_for_status()
-    return parse_general_news(response.json())
-
-
-def fetch_calendar(http: httpx.Client, start: str, end: str) -> list[Headline]:
-    response = http.get("/economic-calendar", params={"from": start, "to": end})
-    response.raise_for_status()
-    return parse_calendar(response.json(), start, end)
 
 
 def fetch_earnings(http: httpx.Client, start: str, end: str) -> list[Earning]:
@@ -399,105 +377,6 @@ def cot_legs(row: dict) -> tuple[str, float, float] | None:
     else:
         pass
     return day, float(long), float(short)
-
-
-def fetch_cot(http: httpx.Client, symbol: str, start: str, end: str) -> list[CotReport]:
-    """Non-commercial positions from /commitment-of-traders-report."""
-    response = http.get(
-        "/commitment-of-traders-report", params={"symbol": symbol, "from": start, "to": end}
-    )
-    response.raise_for_status()
-    rows = response.json()
-    if not isinstance(rows, list):
-        raise ValueError("FMP returned an unexpected response")
-    else:
-        pass
-    reports = []
-    for row in rows:
-        legs = cot_legs(row)
-        if legs is not None:
-            reports.append(CotReport(*legs))
-        else:
-            pass
-    return sorted(reports, key=lambda report: report.date)
-
-
-@dataclass(frozen=True)
-class HolderSummary:
-    quarter: str
-    shares: float
-    holders: int
-
-
-def fetch_holder_summary(
-    http: httpx.Client, symbol: str, year: int, quarter: int
-) -> HolderSummary | None:
-    """One quarter from /institutional-ownership/symbol-positions-summary."""
-    response = http.get(
-        "/institutional-ownership/symbol-positions-summary",
-        params={"symbol": symbol, "year": year, "quarter": quarter},
-    )
-    response.raise_for_status()
-    rows = response.json()
-    if not isinstance(rows, list) or not rows:
-        return None
-    else:
-        pass
-    row = rows[0]
-    shares = row.get("numberOf13Fshares")
-    holders = row.get("investorsHolding")
-    if row.get("date") is None or shares is None or holders is None:
-        return None
-    else:
-        pass
-    return HolderSummary(row["date"][:10], float(shares), int(holders))
-
-
-@dataclass(frozen=True)
-class InsiderPrint:
-    date: str
-    name: str
-    kind: str
-    shares: float
-    price: float | None
-
-
-def fetch_insiders(http: httpx.Client, symbol: str) -> list[InsiderPrint]:
-    """Form 4 rows from /insider-trading/search. The page shows 90 days; older rows stay stored."""
-    response = http.get(
-        "/insider-trading/search", params={"symbol": symbol, "page": 0, "limit": 100}
-    )
-    response.raise_for_status()
-    rows = response.json()
-    if not isinstance(rows, list):
-        raise ValueError("FMP returned an unexpected response")
-    else:
-        pass
-    prints = []
-    for row in rows:
-        filed = (row.get("filingDate") or row.get("transactionDate") or "")[:10]
-        name = row.get("reportingName")
-        shares = row.get("securitiesTransacted")
-        if not filed or not name or shares is None:
-            continue
-        else:
-            pass
-        price = row.get("price")
-        prints.append(
-            InsiderPrint(
-                filed,
-                name,
-                _insider_kind(row.get("transactionType") or ""),
-                float(shares),
-                None if price is None else float(price),
-            )
-        )
-    return prints
-
-
-def _insider_kind(code: str) -> str:
-    prefix = code.split("-", 1)[0]
-    return {"P": "公开买入", "S": "公开卖出", "A": "授予", "M": "行权"}.get(prefix, "其他")
 
 
 def fetch_name(http: httpx.Client, symbol: str) -> str | None:

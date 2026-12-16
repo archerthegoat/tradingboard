@@ -50,6 +50,29 @@ def _is_valid_positive(val: float | None) -> bool:
     return val is not None and math.isfinite(val) and val > 0.0
 
 
+def _prevalidate_positive_prices(
+    prices: Sequence[float | None],
+) -> tuple[list[float], list[int]]:
+    """Single-pass O(T) positive finite validation returning `(clean_floats, valid_run_lengths)`."""
+    n = len(prices)
+    clean: list[float] = [0.0] * n
+    runs: list[int] = [0] * n
+    run = 0
+    isfinite = math.isfinite
+    for t, raw in enumerate(prices):
+        if raw is not None:
+            fv = float(raw)
+            if isfinite(fv) and fv > 0.0:
+                clean[t] = fv
+                run += 1
+                runs[t] = run
+            else:
+                run = 0
+        else:
+            run = 0
+    return clean, runs
+
+
 def build_signal_close_series(
     bars: Sequence[Bar],
     dividends_by_date: Mapping[str, float],
@@ -126,14 +149,21 @@ def eval_close_above_sma(
         pass
     n = len(prices)
     out: list[bool | None] = [None] * n
+    if n < window:
+        return tuple(out)
+    else:
+        pass
+    clean, runs = _prevalidate_positive_prices(prices)
+    fsum = math.fsum
+    inv_w = 1.0 / window
+    # Keep exact `fsum(...) / window` division for bit-exact v1.0-v1.2 ledger continuity.
+    _ = inv_w
     for t in range(window - 1, n):
-        win = prices[t - window + 1 : t + 1]
-        if not all(_is_valid_positive(v) for v in win):
-            out[t] = None
+        if runs[t] >= window:
+            sma = fsum(clean[t - window + 1 : t + 1]) / window
+            out[t] = clean[t] > sma
         else:
-            clean = [float(v) for v in win]  # type: ignore[arg-type]
-            sma = math.fsum(clean) / window
-            out[t] = clean[-1] > sma
+            out[t] = None
     return tuple(out)
 
 
@@ -242,29 +272,51 @@ def eval_donchian_breakout(
         pass
     n = len(prices)
     out: list[bool | None] = [None] * n
+    if n <= entry_n:
+        return tuple(out)
+    else:
+        pass
+    clean, runs = _prevalidate_positive_prices(prices)
+    # O(T) monotonic deques tracking rolling max/min over [t-entry_n..t-1] and [t-exit_n..t-1].
+    max_dq: deque[int] = deque()
+    min_dq: deque[int] = deque()
+    req_run = entry_n + 1
     state = False
-    for t in range(entry_n, n):
-        cur = prices[t]
-        prior_entry = prices[t - entry_n : t]
-        prior_exit = prices[t - exit_n : t]
-        if (
-            not _is_valid_positive(cur)
-            or not all(_is_valid_positive(v) for v in prior_entry)
-            or not all(_is_valid_positive(v) for v in prior_exit)
-        ):
-            state = False
-            out[t] = None
-        else:
-            fcur = float(cur)  # type: ignore[arg-type]
-            hi = max(float(v) for v in prior_entry)  # type: ignore[arg-type]
-            lo = min(float(v) for v in prior_exit)  # type: ignore[arg-type]
-            if fcur > hi:
-                state = True
-            elif fcur < lo:
+
+    for t in range(n):
+        if t >= entry_n:
+            while max_dq and max_dq[0] < t - entry_n:
+                max_dq.popleft()
+            while min_dq and min_dq[0] < t - exit_n:
+                min_dq.popleft()
+            if runs[t] < req_run:
                 state = False
+                out[t] = None
             else:
-                pass
-            out[t] = state
+                fcur = clean[t]
+                hi = clean[max_dq[0]]
+                lo = clean[min_dq[0]]
+                if fcur > hi:
+                    state = True
+                elif fcur < lo:
+                    state = False
+                else:
+                    pass
+                out[t] = state
+        else:
+            pass
+
+        if runs[t] > 0:
+            v = clean[t]
+            while max_dq and clean[max_dq[-1]] <= v:
+                max_dq.pop()
+            max_dq.append(t)
+            while min_dq and clean[min_dq[-1]] >= v:
+                min_dq.pop()
+            min_dq.append(t)
+        else:
+            max_dq.clear()
+            min_dq.clear()
     return tuple(out)
 
 
@@ -275,6 +327,8 @@ def eval_realized_vol(
     """Primitive 5 (numeric): annualized sample stdev (`ddof=1`) of log returns in percent.
 
     First defined at index `window` (uses `window` log returns over `P[t - window .. t]`).
+    Uses single-pass O(T) pre-validation and precomputed `log(P_t / P_{t-1})` with exact
+    `math.fsum` over each slice for bit-identical v1.0-v1.2 parity.
     """
     if window < 2:
         raise ValueError(f"realized_vol window must be >= 2, got {window}")
@@ -282,16 +336,30 @@ def eval_realized_vol(
         pass
     n = len(prices)
     out: list[float | None] = [None] * n
-    for t in range(window, n):
-        span = prices[t - window : t + 1]
-        if not all(_is_valid_positive(v) for v in span):
-            out[t] = None
+    if n <= window:
+        return tuple(out)
+    else:
+        pass
+    clean, runs = _prevalidate_positive_prices(prices)
+    lrs: list[float] = [0.0] * n
+    log = math.log
+    for t in range(1, n):
+        if runs[t] >= 2:
+            lrs[t] = log(clean[t] / clean[t - 1])
         else:
-            clean = [float(v) for v in span]  # type: ignore[arg-type]
-            lrs = [math.log(clean[i] / clean[i - 1]) for i in range(1, len(clean))]
-            mean_lr = math.fsum(lrs) / window
-            var = math.fsum((r - mean_lr) ** 2 for r in lrs) / (window - 1)
-            out[t] = math.sqrt(max(0.0, var)) * ANNUALIZATION_FACTOR * 100.0
+            pass
+    fsum = math.fsum
+    sqrt = math.sqrt
+    denom = window - 1
+    req_run = window + 1
+    for t in range(window, n):
+        if runs[t] >= req_run:
+            w_lrs = lrs[t - window + 1 : t + 1]
+            mean_lr = fsum(w_lrs) / window
+            var = fsum((r - mean_lr) ** 2 for r in w_lrs) / denom
+            out[t] = sqrt(max(0.0, var)) * ANNUALIZATION_FACTOR * 100.0
+        else:
+            out[t] = None
     return tuple(out)
 
 
@@ -303,9 +371,10 @@ def eval_realized_vol_signal(
     threshold_pct: int | None = None,
     pct_lookback: int | None = None,
     pct_threshold: float | None = None,
+    precomputed_vols: Sequence[float | None] | None = None,
 ) -> tuple[bool | None, ...]:
     """Primitive 5 (boolean): fixed annualized vol threshold OR rolling causal percentile."""
-    vols = eval_realized_vol(prices, window)
+    vols = precomputed_vols if precomputed_vols is not None else eval_realized_vol(prices, window)
     n = len(vols)
     out: list[bool | None] = [None] * n
 
@@ -325,24 +394,31 @@ def eval_realized_vol_signal(
             pass
         m = pct_lookback
         pthr = float(pct_threshold)
-        for t in range(m, n):
+        sw: list[float] = []
+        win_q: deque[float] = deque()
+        for t in range(n):
             cur = vols[t]
-            prior = vols[t - m : t]
-            if cur is None or any(v is None for v in prior):
-                out[t] = None
-            else:
-                less = 0
-                equal = 0
-                for pv in prior:
-                    fpv = float(pv)  # type: ignore[arg-type]
-                    if fpv < cur:
-                        less += 1
-                    elif fpv == cur:
-                        equal += 1
-                    else:
-                        pass
-                pct_t = (less + 0.5 * equal) / m
+            if len(sw) == m and cur is not None:
+                fcur = float(cur)
+                lo = bisect_left(sw, fcur)
+                hi = bisect_right(sw, fcur)
+                pct_t = (lo + 0.5 * (hi - lo)) / m
                 out[t] = _compare_value(pct_t, pthr, op)
+            else:
+                out[t] = None
+
+            if cur is None:
+                sw.clear()
+                win_q.clear()
+            else:
+                fcur = float(cur)
+                win_q.append(fcur)
+                insort(sw, fcur)
+                if len(win_q) > m:
+                    old_v = win_q.popleft()
+                    sw.pop(bisect_left(sw, old_v))
+                else:
+                    pass
         return tuple(out)
     else:
         raise ValueError(
@@ -772,6 +848,7 @@ def evaluate_primitive_node(
     *,
     leg_symbol: str | None = None,
     aligned_macro_series: Mapping[str, Sequence[float | None]] | None = None,
+    prim_cache: dict[tuple[object, ...], object] | None = None,
 ) -> tuple[bool | None, ...]:
     """Evaluate a single validated `PrimitiveNode` across `dates`."""
     if node.kind == "event_ref":
@@ -781,34 +858,59 @@ def evaluate_primitive_node(
             return tuple([None] * len(dates))
         else:
             pass
+        ex_ek = node.exit_event_ref.event_key if node.exit_event_ref is not None else None
         ex_map: Mapping[str, str | None] | None = None
-        if node.exit_event_ref is not None:
-            ex_map = event_timelines.get(node.exit_event_ref.event_key)
+        if ex_ek is not None:
+            ex_map = event_timelines.get(ex_ek)
             if ex_map is None:
                 return tuple([None] * len(dates))
             else:
                 pass
         else:
             pass
-        return eval_event_ref(dates, en_map, int(node.hold_days or 1), exit_statuses=ex_map)
+        h_days = int(node.hold_days or 1)
+        ck: tuple[object, ...] = ("event_ref", ek, ex_ek, h_days)
+        if prim_cache is not None and ck in prim_cache:
+            return prim_cache[ck]  # type: ignore[return-value]
+        else:
+            res = eval_event_ref(dates, en_map, h_days, exit_statuses=ex_map)
+            if prim_cache is not None:
+                prim_cache[ck] = res
+            else:
+                pass
+            return res
     elif node.kind in {"series_level", "series_percentile"}:
         sk = node.series_key or ""
         m_seq = aligned_macro_series.get(sk) if aligned_macro_series is not None else None
         if m_seq is None or len(m_seq) != len(dates):
             return tuple([None] * len(dates))
         elif node.kind == "series_level":
-            return eval_series_level(
-                m_seq,
-                node.op or "lt",
-                float(node.threshold if node.threshold is not None else 0.0),
-            )
+            op = node.op or "lt"
+            thr = float(node.threshold if node.threshold is not None else 0.0)
+            ck = ("series_level", sk, op, thr)
+            if prim_cache is not None and ck in prim_cache:
+                return prim_cache[ck]  # type: ignore[return-value]
+            else:
+                res = eval_series_level(m_seq, op, thr)
+                if prim_cache is not None:
+                    prim_cache[ck] = res
+                else:
+                    pass
+                return res
         else:
-            return eval_series_percentile(
-                m_seq,
-                node.op or "lt",
-                int(node.pct_lookback or 20),
-                float(node.pct_threshold if node.pct_threshold is not None else 0.5),
-            )
+            op = node.op or "lt"
+            plb = int(node.pct_lookback or 20)
+            pth = float(node.pct_threshold if node.pct_threshold is not None else 0.5)
+            ck = ("series_percentile", sk, op, plb, pth)
+            if prim_cache is not None and ck in prim_cache:
+                return prim_cache[ck]  # type: ignore[return-value]
+            else:
+                res = eval_series_percentile(m_seq, op, plb, pth)
+                if prim_cache is not None:
+                    prim_cache[ck] = res
+                else:
+                    pass
+                return res
     else:
         pass
 
@@ -823,13 +925,36 @@ def evaluate_primitive_node(
         if bars is None or len(bars) != len(dates):
             return tuple([None] * len(dates))
         else:
-            return eval_atr_pct_signal(
-                bars,
-                dividends_by_symbol.get(sym, {}),
-                int(node.window or 14),
-                op=node.op or "gt",
-                threshold_pct=int(node.threshold_pct or 1),
-            )
+            w = int(node.window or 14)
+            op = node.op or "gt"
+            thr_pct = int(node.threshold_pct or 1)
+            ck = ("atr_sig", sym, w, op, thr_pct)
+            if prim_cache is not None and ck in prim_cache:
+                return prim_cache[ck]  # type: ignore[return-value]
+            else:
+                atr_ck = ("atr_num", sym, w)
+                if prim_cache is not None and atr_ck in prim_cache:
+                    atrs: tuple[float | None, ...] = prim_cache[atr_ck]  # type: ignore[assignment]
+                else:
+                    atrs = eval_atr(bars, dividends_by_symbol.get(sym, {}), w)
+                    if prim_cache is not None:
+                        prim_cache[atr_ck] = atrs
+                    else:
+                        pass
+                thr_f = float(thr_pct)
+                out_atr: list[bool | None] = [None] * len(bars)
+                for t, atr_v in enumerate(atrs):
+                    c = bars[t].close
+                    if atr_v is None or not math.isfinite(c) or c <= 0.0:
+                        out_atr[t] = None
+                    else:
+                        out_atr[t] = _compare_value((atr_v / c) * 100.0, thr_f, op)
+                res = tuple(out_atr)
+                if prim_cache is not None:
+                    prim_cache[ck] = res
+                else:
+                    pass
+                return res
     else:
         pass
 
@@ -840,36 +965,157 @@ def evaluate_primitive_node(
         pass
 
     if node.kind == "close_above_sma":
-        return eval_close_above_sma(prices, int(node.window or 2))
+        w = int(node.window or 2)
+        ck = ("close_above_sma", sym, w)
+        if prim_cache is not None and ck in prim_cache:
+            return prim_cache[ck]  # type: ignore[return-value]
+        else:
+            res = eval_close_above_sma(prices, w)
+            if prim_cache is not None:
+                prim_cache[ck] = res
+            else:
+                pass
+            return res
     elif node.kind == "ema_cross":
-        return eval_ema_cross(prices, int(node.fast or 2), int(node.slow or 3))
+        fast = int(node.fast or 2)
+        slow = int(node.slow or 3)
+        ck = ("ema_cross", sym, fast, slow)
+        if prim_cache is not None and ck in prim_cache:
+            return prim_cache[ck]  # type: ignore[return-value]
+        else:
+            if fast < 2 or slow <= fast:
+                raise ValueError(
+                    f"ema_cross requires 2 <= fast < slow, got fast={fast}, slow={slow}"
+                )
+            else:
+                pass
+            ef_ck = ("ema_num", sym, fast)
+            es_ck = ("ema_num", sym, slow)
+            if prim_cache is not None and ef_ck in prim_cache:
+                ema_f: tuple[float | None, ...] = prim_cache[ef_ck]  # type: ignore[assignment]
+            else:
+                ema_f = compute_ema(prices, fast)
+                if prim_cache is not None:
+                    prim_cache[ef_ck] = ema_f
+                else:
+                    pass
+            if prim_cache is not None and es_ck in prim_cache:
+                ema_s: tuple[float | None, ...] = prim_cache[es_ck]  # type: ignore[assignment]
+            else:
+                ema_s = compute_ema(prices, slow)
+                if prim_cache is not None:
+                    prim_cache[es_ck] = ema_s
+                else:
+                    pass
+            out_ema: list[bool | None] = [None] * len(prices)
+            for t in range(len(prices)):
+                vf = ema_f[t]
+                vs = ema_s[t]
+                if vf is None or vs is None:
+                    out_ema[t] = None
+                else:
+                    out_ema[t] = vf > vs
+            res = tuple(out_ema)
+            if prim_cache is not None:
+                prim_cache[ck] = res
+            else:
+                pass
+            return res
     elif node.kind == "tsmom":
-        return eval_tsmom(prices, int(node.lookback or 2), int(node.skip_days or 0))
+        lb = int(node.lookback or 2)
+        sk_d = int(node.skip_days or 0)
+        ck = ("tsmom", sym, lb, sk_d)
+        if prim_cache is not None and ck in prim_cache:
+            return prim_cache[ck]  # type: ignore[return-value]
+        else:
+            res = eval_tsmom(prices, lb, sk_d)
+            if prim_cache is not None:
+                prim_cache[ck] = res
+            else:
+                pass
+            return res
     elif node.kind == "donchian_breakout":
-        return eval_donchian_breakout(prices, int(node.entry_n or 2), int(node.exit_n or 2))
+        en = int(node.entry_n or 2)
+        ex = int(node.exit_n or 2)
+        ck = ("donchian_breakout", sym, en, ex)
+        if prim_cache is not None and ck in prim_cache:
+            return prim_cache[ck]  # type: ignore[return-value]
+        else:
+            res = eval_donchian_breakout(prices, en, ex)
+            if prim_cache is not None:
+                prim_cache[ck] = res
+            else:
+                pass
+            return res
     elif node.kind == "realized_vol":
-        return eval_realized_vol_signal(
-            prices,
-            int(node.window or 2),
-            op=node.op or "gt",
-            threshold_pct=node.threshold_pct,
-            pct_lookback=node.pct_lookback,
-            pct_threshold=node.pct_threshold,
+        w = int(node.window or 2)
+        op = node.op or "gt"
+        ck = (
+            "realized_vol_sig",
+            sym,
+            w,
+            op,
+            node.threshold_pct,
+            node.pct_lookback,
+            node.pct_threshold,
         )
+        if prim_cache is not None and ck in prim_cache:
+            return prim_cache[ck]  # type: ignore[return-value]
+        else:
+            rv_ck = ("realized_vol_num", sym, w)
+            if prim_cache is not None and rv_ck in prim_cache:
+                vols: tuple[float | None, ...] = prim_cache[rv_ck]  # type: ignore[assignment]
+            else:
+                vols = eval_realized_vol(prices, w)
+                if prim_cache is not None:
+                    prim_cache[rv_ck] = vols
+                else:
+                    pass
+            res = eval_realized_vol_signal(
+                prices,
+                w,
+                op=op,
+                threshold_pct=node.threshold_pct,
+                pct_lookback=node.pct_lookback,
+                pct_threshold=node.pct_threshold,
+                precomputed_vols=vols,
+            )
+            if prim_cache is not None:
+                prim_cache[ck] = res
+            else:
+                pass
+            return res
     elif node.kind == "drawdown_from_high":
-        return eval_drawdown_signal(
-            prices,
-            int(node.window or 2),
-            op=node.op or "le",
-            threshold_pct=int(node.threshold_pct or -10),
-        )
+        w = int(node.window or 2)
+        op = node.op or "le"
+        thr_pct = int(node.threshold_pct or -10)
+        ck = ("drawdown_from_high", sym, w, op, thr_pct)
+        if prim_cache is not None and ck in prim_cache:
+            return prim_cache[ck]  # type: ignore[return-value]
+        else:
+            res = eval_drawdown_signal(prices, w, op=op, threshold_pct=thr_pct)
+            if prim_cache is not None:
+                prim_cache[ck] = res
+            else:
+                pass
+            return res
     else:
         bench_sym = node.benchmark or ""
         bench_prices = signal_closes_by_symbol.get(bench_sym)
         if bench_prices is None or len(bench_prices) != len(dates):
             return tuple([None] * len(dates))
         else:
-            return eval_rel_strength_signal(prices, bench_prices, int(node.window or 2))
+            w = int(node.window or 2)
+            ck = ("rel_strength_sig", sym, bench_sym, w)
+            if prim_cache is not None and ck in prim_cache:
+                return prim_cache[ck]  # type: ignore[return-value]
+            else:
+                res = eval_rel_strength_signal(prices, bench_prices, w)
+                if prim_cache is not None:
+                    prim_cache[ck] = res
+                else:
+                    pass
+                return res
 
 
 def evaluate_signal_tree(
@@ -882,6 +1128,7 @@ def evaluate_signal_tree(
     *,
     leg_symbol: str | None = None,
     aligned_macro_series: Mapping[str, Sequence[float | None]] | None = None,
+    prim_cache: dict[tuple[object, ...], object] | None = None,
 ) -> tuple[bool | None, ...]:
     """Evaluate a closed `SignalNode` tree across `dates` (fail-closed `None` propagation)."""
     if isinstance(node, spec_mod.PrimitiveNode):
@@ -894,6 +1141,7 @@ def evaluate_signal_tree(
             event_timelines,
             leg_symbol=leg_symbol,
             aligned_macro_series=aligned_macro_series,
+            prim_cache=prim_cache,
         )
     else:
         child_series = [
@@ -906,6 +1154,7 @@ def evaluate_signal_tree(
                 event_timelines,
                 leg_symbol=leg_symbol,
                 aligned_macro_series=aligned_macro_series,
+                prim_cache=prim_cache,
             )
             for c in node.children
         ]

@@ -7,9 +7,9 @@ zero `pandas`/`numpy`, zero `adjclose`, `BARE_IF_LIMIT = 0`).
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
-from dataclasses import replace
-from typing import Literal
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from typing import Any, Literal
 
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
@@ -438,6 +438,17 @@ def evaluate_fresh_tail_oos(
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _ValidationAccelerationHooks:
+    """Optional pure-stdlib callback hooks used by `strategy_fast` (`strategy-proto-v1.3`)."""
+
+    protocol_version: str
+    run_backtest: Callable[..., eng.StrategyBacktestResult]
+    run_matched_nulls: Callable[..., Any]
+    politis_romano_ci: Callable[..., Any]
+    evaluate_plateau: Callable[..., StrategyPlateauResult]
+
+
 def validate_strategy(
     spec: sp.StrategySpec,
     bundle: eng.MarketDataBundle,
@@ -457,6 +468,7 @@ def validate_strategy(
     null_max_draws: int = NULL_MAX_DRAWS,
     bootstrap_resamples: int = BOOTSTRAP_RESAMPLES,
     vix_series: Sequence[tuple[str, float]] | None = None,
+    _hooks: _ValidationAccelerationHooks | None = None,
 ) -> StrategyValidationReport:
     """Execute Strategy Verification Protocol v1 in `descriptive`, `explore`, or `promote_check`.
 
@@ -505,7 +517,9 @@ def validate_strategy(
     )
     _, perm_seed = verify_core.derive_perm_seed(spec_hash, data_fp)
 
-    dev_backtest = eng.run_strategy_backtest(spec, dev_bundle)
+    dev_prep_cache = eng.BundlePrepCache(dev_bundle)
+    bt_fn = _hooks.run_backtest if _hooks is not None else eng.run_strategy_backtest
+    dev_backtest = bt_fn(spec, dev_bundle, prep_cache=dev_prep_cache)
     data_tier = resolve_strategy_data_tier(dev_backtest.symbol_data_tiers)
     if mode == "promote_check" and data_tier == "synthetic_tr":
         raise ValueError("synthetic_tr_forbidden_for_oos_and_promotion")
@@ -680,7 +694,8 @@ def validate_strategy(
     # Matched nulls, Politis–Romano CI, Strategy DSR.
     do_nulls = (mode != "descriptive") if run_nulls is None else bool(run_nulls)
     if do_nulls:
-        null_results, p_family = run_matched_nulls(
+        nulls_fn = _hooks.run_matched_nulls if _hooks is not None else run_matched_nulls
+        null_results, p_family = nulls_fn(
             spec,
             dev_mats,
             start_idx=dev_start_idx,
@@ -696,7 +711,8 @@ def validate_strategy(
         p_family = None
     n_perm_total = sum(r.n_draws for r in null_results)
 
-    boot_ci = compute_politis_romano_ci(
+    boot_fn = _hooks.politis_romano_ci if _hooks is not None else compute_politis_romano_ci
+    boot_ci = boot_fn(
         d_b_dev,
         perm_seed=perm_seed,
         window_id="dev",
@@ -738,13 +754,15 @@ def validate_strategy(
     )
     do_plateau = (mode != "descriptive") if run_plateau is None else bool(run_plateau)
     if do_plateau:
-        plateau_res = evaluate_strategy_plateau(
+        plateau_fn = _hooks.evaluate_plateau if _hooks is not None else evaluate_strategy_plateau
+        plateau_res = plateau_fn(
             spec,
             dev_bundle,
             dev_end_date=dev_scored_end,
             base_stat=stat_obs_a,
             base_backtest=dev_backtest,
             base_mats=dev_mats,
+            prep_cache=dev_prep_cache,
         )
     else:
         plateau_res = StrategyPlateauResult(
@@ -846,7 +864,7 @@ def validate_strategy(
                     upstream_peek_end_unknown=upstream_peek_end_unknown,
                 )
             else:
-                full_backtest = eng.run_strategy_backtest(spec, bundle)
+                full_backtest = bt_fn(spec, bundle)
                 full_mats = _build_market_matrices(spec, bundle, full_backtest)
                 oos_idx = _resolve_fresh_tail_oos_start_idx(
                     full_mats.dates,
@@ -907,7 +925,9 @@ def validate_strategy(
 
     return StrategyValidationReport(
         engine_version=sp.engine_version_for_spec(spec),
-        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+        protocol_version=(
+            _hooks.protocol_version if _hooks is not None else sp.STRATEGY_PROTOCOL_VERSION
+        ),
         spec_hash=spec_hash,
         hypothesis_family=hypothesis_family,
         objective_enum=spec.objective_enum,

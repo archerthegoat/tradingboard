@@ -218,15 +218,27 @@ def _latest_spy_day_and_rel63(
                 tail_end -= 1
     tail_start = max(0, tail_end - tail_span)
 
-    # Verify monotonicity of spy tail and that no later bar after tail_end <= cutoff exists.
+    # Verify full-prefix & tail strict monotonicity so unsorted SPY falls back cleanly.
     spy_fast_ok = tail_end > 0
-    if spy_fast_ok and tail_end < spy_n and cutoff_str is not None:
-        first_d = spy_closes[0][0]
-        last_d = spy_closes[-1][0]
-        if (first_d if len(first_d) == 10 else first_d[:10]) > (
-            last_d if len(last_d) == 10 else last_d[:10]
-        ):
-            spy_fast_ok = False
+    if spy_fast_ok:
+        prev_prefix = ""
+        for idx in range(tail_start):
+            raw_d = spy_closes[idx][0]
+            day_s = raw_d if len(raw_d) == 10 else raw_d[:10]
+            if day_s <= prev_prefix or (cutoff_str is not None and day_s > cutoff_str):
+                spy_fast_ok = False
+                break
+            else:
+                prev_prefix = day_s
+        if spy_fast_ok and tail_end < spy_n and cutoff_str is not None:
+            for idx in range(tail_end, spy_n):
+                raw_d = spy_closes[idx][0]
+                day_s = raw_d if len(raw_d) == 10 else raw_d[:10]
+                if day_s <= cutoff_str:
+                    spy_fast_ok = False
+                    break
+                else:
+                    pass
         else:
             pass
     else:
@@ -235,7 +247,7 @@ def _latest_spy_day_and_rel63(
     spy_tail_map: dict[str, float] = {}
     spy_last_str: str | None = None
     if spy_fast_ok:
-        prev_s = ""
+        prev_s = (spy_closes[tail_start - 1][0][:10]) if tail_start > 0 else ""
         for idx in range(tail_start, tail_end):
             raw_d, raw_v = spy_closes[idx]
             day_s = raw_d if len(raw_d) == 10 else raw_d[:10]
@@ -501,9 +513,6 @@ def stretch_scorecard(
         ok200 = (bad_cs[w200:] - bad_cs[:-w200]) == 0
         mean_y200 = (y_cs[w200:] - y_cs[:-w200]) / float(w200)
         ma200 = anchor + mean_y200
-        ext200_valid = ok200 & (ma200 > 0.0)
-        safe_ma200 = np.where(ext200_valid, ma200, 1.0)
-        ext200_arr = np.where(ext200_valid, (c[w200 - 1 :] / safe_ma200 - 1.0) * 100.0, 0.0)
 
         var_y200 = np.maximum(
             0.0, (y2_cs[w200:] - y2_cs[:-w200]) / float(w200) - mean_y200 * mean_y200
@@ -519,6 +528,10 @@ def stretch_scorecard(
                 var_y200[int(k)] = max(0.0, float(np.dot(diff, diff)) / float(w200))
         else:
             pass
+
+        ext200_valid = ok200 & (ma200 > 0.0)
+        safe_ma200 = np.where(ext200_valid, ma200, 1.0)
+        ext200_arr = np.where(ext200_valid, (c[w200 - 1 :] / safe_ma200 - 1.0) * 100.0, 0.0)
 
         sd200 = np.sqrt(var_y200)
         sigma200_valid = ok200 & (sd200 > 0.0)

@@ -56,652 +56,287 @@ class CommandContract:
         return f"urn:tradingboard:cli:{name}:v{major}"
 
 
+def _c(
+    command: str,
+    summary: str,
+    *,
+    sv: str | None = None,
+    stable: bool = False,
+    aliases: tuple[str, ...] | None = None,
+    fix: str | None = None,
+    env: str = ENVELOPE_VERSION,
+) -> CommandContract:
+    schema_v = sv if sv is not None else f"tb.{command.replace(' ', '.')}/1"
+    stab: Stability = "stable" if stable else "experimental"
+    al = aliases if aliases is not None else (command,)
+    if fix is not None:
+        fixture: str | None = fix
+    elif stable:
+        fixture = f"{schema_v.split('/', 1)[0]}.v1.schema.json"
+    else:
+        fixture = None
+    return CommandContract(command, schema_v, stab, al, summary, fixture, env)
+
+
 COMMAND_LIST: tuple[CommandContract, ...] = (
-    CommandContract(
-        command="snapshot market",
-        schema_version="tb.market/1",
-        stability="stable",
+    _c(
+        "snapshot market",
+        "客观市场状态、风险三渠道、管道摘要、读数、XL 板块与期货持仓快照",
+        sv="tb.market/1",
+        stable=True,
         aliases=("market", "snapshot market"),
-        summary="客观市场状态、风险三渠道、管道摘要、读数、XL 板块与期货持仓快照",
-        fixture_name="tb.market.v1.schema.json",
     ),
-    CommandContract(
-        command="snapshot breadth",
-        schema_version="tb.breadth/1",
-        stability="stable",
+    _c(
+        "snapshot breadth",
+        "SP500 内部市场广度（>=95% 门禁）、核心宽基与大小盘/攻防结构比值",
+        sv="tb.breadth/1",
+        stable=True,
         aliases=("breadth", "snapshot breadth"),
-        summary="SP500 内部市场广度（>=95% 门禁）、核心宽基与大小盘/攻防结构比值",
-        fixture_name="tb.breadth.v1.schema.json",
     ),
-    CommandContract(
-        command="snapshot volatility",
-        schema_version="tb.volatility/1",
-        stability="stable",
+    _c(
+        "snapshot volatility",
+        "CBOE 期权 IV 曲线与分位、信用流动性、资金管道与核心 ETF 大单代理",
+        sv="tb.volatility/1",
+        stable=True,
         aliases=("volatility", "snapshot volatility"),
-        summary="CBOE 期权 IV 曲线与分位、信用流动性、资金管道与核心 ETF 大单代理",
-        fixture_name="tb.volatility.v1.schema.json",
     ),
-    CommandContract(
-        command="snapshot sectors",
-        schema_version="tb.sectors/1",
-        stability="stable",
+    _c(
+        "snapshot sectors",
+        "标准 11 板块、17 核心赛道与 7 风格相对强弱、RRG 象限轨迹与伸展分位",
+        sv="tb.sectors/1",
+        stable=True,
         aliases=("sectors", "snapshot sectors"),
-        summary="标准 11 板块、17 核心赛道与 7 风格相对强弱、RRG 象限轨迹与伸展分位",
-        fixture_name="tb.sectors.v1.schema.json",
     ),
-    CommandContract(
-        command="snapshot holdings",
-        schema_version="tb.holdings/1",
-        stability="stable",
+    _c(
+        "snapshot holdings",
+        "公开 ETF 成分权重只读快照导出（不含任何个人持仓权重）",
+        sv="tb.holdings/1",
+        stable=True,
         aliases=("holdings", "snapshot holdings"),
-        summary="公开 ETF 成分权重只读快照导出（不含任何个人持仓权重）",
-        fixture_name="tb.holdings.v1.schema.json",
     ),
-    CommandContract(
-        command="valuation facts",
-        schema_version="tb.valuation.facts/1",
-        stability="stable",
+    _c(
+        "valuation facts",
+        "无状态观察池估值事实、4 类商业模式倍数分位、财务质检与 EPS 修正",
+        stable=True,
         aliases=("valuation facts", "facts"),
-        summary="无状态观察池估值事实、4 类商业模式倍数分位、财务质检与 EPS 修正",
-        fixture_name="tb.valuation.facts.v1.schema.json",
     ),
-    CommandContract(
-        command="valuation calc",
-        schema_version="tb.valuation.calc/1",
-        stability="stable",
+    _c(
+        "valuation calc",
+        "纯函数无状态估值三情景与敏感性矩阵反算",
+        stable=True,
         aliases=("valuation calc", "calc"),
-        summary="纯函数无状态估值三情景与敏感性矩阵反算",
-        fixture_name="tb.valuation.calc.v1.schema.json",
     ),
-    CommandContract(
-        command="valuation dossier list",
-        schema_version="tb.valuation.dossier.list/1",
-        stability="stable",
+    _c(
+        "valuation dossier list",
+        "已发布估值研究档案列表与实时空间/触发状态",
+        stable=True,
         aliases=("valuation dossier list", "dossier list"),
-        summary="已发布估值研究档案列表与实时空间/触发状态",
-        fixture_name="tb.valuation.dossier.list.v1.schema.json",
     ),
-    CommandContract(
-        command="valuation dossier get",
-        schema_version="tb.valuation.dossier.get/1",
-        stability="stable",
+    _c(
+        "valuation dossier get",
+        "指定个股估值研究档案全文与实时重算视图",
+        stable=True,
         aliases=("valuation dossier get", "dossier get"),
-        summary="指定个股估值研究档案全文与实时重算视图",
-        fixture_name="tb.valuation.dossier.get.v1.schema.json",
     ),
-    CommandContract(
-        command="valuation dossier history",
-        schema_version="tb.valuation.dossier.history/1",
-        stability="stable",
+    _c(
+        "valuation dossier history",
+        "指定个股估值研究档案历史版本索引",
+        stable=True,
         aliases=("valuation dossier history", "dossier history"),
-        summary="指定个股估值研究档案历史版本索引",
-        fixture_name="tb.valuation.dossier.history.v1.schema.json",
     ),
-    CommandContract(
-        command="valuation dossier validate",
-        schema_version="tb.valuation.dossier.validate/1",
-        stability="stable",
+    _c(
+        "valuation dossier validate",
+        "无状态校验并试算本地 dossier/1 JSON 文件",
+        stable=True,
         aliases=("valuation dossier validate", "dossier validate"),
-        summary="无状态校验并试算本地 dossier/1 JSON 文件",
-        fixture_name="tb.valuation.dossier.validate.v1.schema.json",
     ),
-    CommandContract(
-        command="legacy check",
-        schema_version="tb.legacy.check/1",
-        stability="stable",
+    _c(
+        "legacy check",
+        "严格只读（mode=ro）核查本地可选历史数据源覆盖率与重叠一致性",
+        stable=True,
         aliases=("legacy check", "legacy"),
-        summary="严格只读（mode=ro）核查本地可选历史数据源覆盖率与重叠一致性",
-        fixture_name="tb.legacy.check.v1.schema.json",
     ),
-    CommandContract(
-        command="warm",
-        schema_version="tb.warm/1",
-        stability="stable",
-        aliases=("warm",),
-        summary="通过本机回环 HTTP 串行预热全站页面与状态缓存",
-        fixture_name="tb.warm.v1.schema.json",
-    ),
-    CommandContract(
-        command="momentum scan",
-        schema_version="tb.momentum.scan/1",
-        stability="experimental",
+    _c("warm", "通过本机回环 HTTP 串行预热全站页面与状态缓存", stable=True),
+    _c(
+        "momentum scan",
+        "v4/v5 质量动量榜、机构卫生过滤与周度增量发现（实验契约）",
         aliases=("momentum", "momentum scan"),
-        summary="v4/v5 质量动量榜、机构卫生过滤与周度增量发现（实验契约）",
-        fixture_name=None,
     ),
-    CommandContract(
-        command="event-backtest",
-        schema_version="tb.event_backtest/1",
-        stability="experimental",
+    _c(
+        "event-backtest",
+        "声明式点时事件流前瞻回测与实时判定（实验契约）",
+        sv="tb.event_backtest/1",
         aliases=("event-backtest", "events"),
-        summary="声明式点时事件流前瞻回测与实时判定（实验契约）",
-        fixture_name=None,
     ),
-    CommandContract(
-        command="strategy backtest",
-        schema_version="tb.strategy.backtest/1",
-        stability="experimental",
+    _c(
+        "strategy backtest",
+        "声明式策略 Dev 描述性回测（严格只读、物理截断于 OOS 封存日之前，实验契约）",
         aliases=("strategy backtest", "strategy-backtest"),
-        summary="声明式策略 Dev 描述性回测（严格只读、物理截断于 OOS 封存日之前，实验契约）",
-        fixture_name=None,
     ),
-    CommandContract(
-        command="strategy signal",
-        schema_version="tb.strategy.signal/1",
-        stability="experimental",
+    _c(
+        "strategy signal",
+        (
+            "读取策略目标暴露信号 target_exposure/1（严格只读，da"
+            "ta 与 HTTP /signal 规范 JSON 逐字节等价，实验契约）"
+        ),
         aliases=("strategy signal", "strategy-signal"),
-        summary=(
-            "读取策略目标暴露信号 target_exposure/1"
-            "（严格只读，data 与 HTTP /signal 规范 JSON 逐字节等价，实验契约）"
-        ),
-        fixture_name=None,
     ),
-    CommandContract(
-        command="data status",
-        schema_version="tb.data.status/1",
-        stability="experimental",
+    _c(
+        "data status",
+        "查询数据库 generation、as_of 与数据集分组新鲜度摘要（双通道 --db / --api，v4 控制面）",
         aliases=("data status", "status"),
-        summary=(
-            "查询数据库 generation、as_of 与数据集分组新鲜度摘要（双通道 --db / --api，v4 控制面）"
-        ),
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+        env="1.1",
     ),
-    CommandContract(
-        command="data stale",
-        schema_version="tb.data.stale/1",
-        stability="experimental",
+    _c(
+        "data stale",
+        "查询全部滞后、隔离或缺失数据集明细（支持 --group 过滤与双通道 --db / --api）",
         aliases=("data stale", "stale"),
-        summary="查询全部滞后、隔离或缺失数据集明细（支持 --group 过滤与双通道 --db / --api）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+        env="1.1",
     ),
-    CommandContract(
-        command="ledger verify",
-        schema_version="tb.ledger.verify/1",
-        stability="experimental",
+    _c(
+        "ledger verify",
+        "校验 event_trials 与 strategy_trials 四触发器哈希链及分红覆盖完整性（异常退出码 21）",
         aliases=("ledger verify", "ledger"),
-        summary=(
-            "校验 event_trials 与 strategy_trials 四触发器哈希链及分红覆盖完整性（异常退出码 21）"
-        ),
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+        env="1.1",
     ),
-    CommandContract(
-        command="math metrics",
-        schema_version="tb.math.metrics/1",
-        stability="experimental",
-        aliases=("math metrics",),
-        summary="无状态计算 MinTRL、水下时长 TUW、历史/修正 VaR-ES 与波动率拖累",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c("math metrics", "无状态计算 MinTRL、水下时长 TUW、历史/修正 VaR-ES 与波动率拖累", env="1.1"),
+    _c("math factors", "无状态计算 Newey-West HAC 多因子 OLS 归因与特质 Alpha", env="1.1"),
+    _c("math vol", "无状态计算严格因果 EWMA、GARCH(1,1) 与波动率拖累", env="1.1"),
+    _c("math cov", "无状态计算 Ledoit-Wolf 收缩协方差与相关矩阵", env="1.1"),
+    _c("math pca", "无状态计算跨资产 PCA、有效独立下注数 N_eff 与吸收率", env="1.1"),
+    _c(
+        "math stationarity",
+        "无状态计算序列平稳性（ADF、OU/AR(1) 半衰期）与自相关（ACF、Ljung-Box）诊断",
+        env="1.1",
     ),
-    CommandContract(
-        command="math factors",
-        schema_version="tb.math.factors/1",
-        stability="experimental",
-        aliases=("math factors",),
-        summary="无状态计算 Newey-West HAC 多因子 OLS 归因与特质 Alpha",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c(
+        "math regime-matrix",
+        "无状态计算 4 档波动状态稳定性矩阵与可选跨资产稳健热力图（未晋升严格截断 Dev）",
+        sv="tb.math.regime_matrix/1",
+        env="1.1",
     ),
-    CommandContract(
-        command="math vol",
-        schema_version="tb.math.vol/1",
-        stability="experimental",
-        aliases=("math vol",),
-        summary="无状态计算严格因果 EWMA、GARCH(1,1) 与波动率拖累",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c(
+        "math cross-asset",
+        "计算跨资产 ETF 的 PCA、Ledoit-Wolf 相关矩阵与因果波动率面板",
+        sv="tb.math.cross_asset/1",
+        env="1.1",
     ),
-    CommandContract(
-        command="math cov",
-        schema_version="tb.math.cov/1",
-        stability="experimental",
-        aliases=("math cov",),
-        summary="无状态计算 Ledoit-Wolf 收缩协方差与相关矩阵",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c(
+        "simulate run", "运行确定性非高斯蒙特卡洛模拟（支持 5 引擎与 --save 去重持久化）", env="1.1"
     ),
-    CommandContract(
-        command="math pca",
-        schema_version="tb.math.pca/1",
-        stability="experimental",
-        aliases=("math pca",),
-        summary="无状态计算跨资产 PCA、有效独立下注数 N_eff 与吸收率",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c("simulate list", "列出已持久化的蒙特卡洛模拟快照（simulation_runs）", env="1.1"),
+    _c("simulate get", "读取单条蒙特卡洛模拟快照详情", env="1.1"),
+    _c("simulate compare", "对比两条蒙特卡洛模拟快照的分位数与尾险差异（B - A）", env="1.1"),
+    _c(
+        "data refresh",
+        "刷新核心跟踪标的、宏观、IV 与持仓数据（支持 --dry-run 与双通道）",
+        env="1.1",
     ),
-    CommandContract(
-        command="math stationarity",
-        schema_version="tb.math.stationarity/1",
-        stability="experimental",
-        aliases=("math stationarity",),
-        summary="无状态计算序列平稳性（ADF、OU/AR(1) 半衰期）与自相关（ACF、Ljung-Box）诊断",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c(
+        "data sync-symbols",
+        "按需校验并补拉 1..5 只个股的日线/EDGAR/财报日历",
+        sv="tb.data.sync_symbols/1",
+        env="1.1",
     ),
-    CommandContract(
-        command="math regime-matrix",
-        schema_version="tb.math.regime_matrix/1",
-        stability="experimental",
-        aliases=("math regime-matrix",),
-        summary="无状态计算 4 档波动状态稳定性矩阵与可选跨资产稳健热力图（未晋升严格截断 Dev）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c(
+        "data sync-spx",
+        "增量刷新 SP500 成分与自定义主题篮子日线",
+        sv="tb.data.sync_spx/1",
+        env="1.1",
     ),
-    CommandContract(
-        command="math cross-asset",
-        schema_version="tb.math.cross_asset/1",
-        stability="experimental",
-        aliases=("math cross-asset",),
-        summary="计算跨资产 ETF 的 PCA、Ledoit-Wolf 相关矩阵与因果波动率面板",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c("data catchup", "幂等补拉滞后或超 SLA 数据集", env="1.1"),
+    _c(
+        "data sync-weekly",
+        "周度刷新任务：COT、公开 ETF 成分、EDGAR、Shiller 与分红",
+        sv="tb.data.sync_weekly/1",
+        env="1.1",
     ),
-    CommandContract(
-        command="simulate run",
-        schema_version="tb.simulate.run/1",
-        stability="experimental",
-        aliases=("simulate run",),
-        summary="运行确定性非高斯蒙特卡洛模拟（支持 5 引擎与 --save 去重持久化）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c(
+        "data sync-fundamentals",
+        "刷新观察池或指定个股 SEC EDGAR（或 FMP）基本面",
+        sv="tb.data.sync_fundamentals/1",
+        env="1.1",
     ),
-    CommandContract(
-        command="simulate list",
-        schema_version="tb.simulate.list/1",
-        stability="experimental",
-        aliases=("simulate list",),
-        summary="列出已持久化的蒙特卡洛模拟快照（simulation_runs）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c(
+        "data sync-dividends",
+        "同步拆股复权现金分红事实与覆盖区间（Yahoo v8）",
+        sv="tb.data.sync_dividends/1",
+        env="1.1",
     ),
-    CommandContract(
-        command="simulate get",
-        schema_version="tb.simulate.get/1",
-        stability="experimental",
-        aliases=("simulate get",),
-        summary="读取单条蒙特卡洛模拟快照详情",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c("data sync-flows", "抓取盘中大单/主动流向代理快照", sv="tb.data.sync_flows/1", env="1.1"),
+    _c("watchlist list", "列出指数与观察池名单（零个人持仓权重）", env="1.1"),
+    _c(
+        "watchlist add",
+        "添加个股至观察池（支持 --if-not-exists / --sync，严禁 --holding）",
+        env="1.1",
     ),
-    CommandContract(
-        command="simulate compare",
-        schema_version="tb.simulate.compare/1",
-        stability="experimental",
-        aliases=("simulate compare",),
-        summary="对比两条蒙特卡洛模拟快照的分位数与尾险差异（B - A）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="data refresh",
-        schema_version="tb.data.refresh/1",
-        stability="experimental",
-        aliases=("data refresh",),
-        summary="刷新核心跟踪标的、宏观、IV 与持仓数据（支持 --dry-run 与双通道）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="data sync-symbols",
-        schema_version="tb.data.sync_symbols/1",
-        stability="experimental",
-        aliases=("data sync-symbols",),
-        summary="按需校验并补拉 1..5 只个股的日线/EDGAR/财报日历",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="data sync-spx",
-        schema_version="tb.data.sync_spx/1",
-        stability="experimental",
-        aliases=("data sync-spx",),
-        summary="增量刷新 SP500 成分与自定义主题篮子日线",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="data catchup",
-        schema_version="tb.data.catchup/1",
-        stability="experimental",
-        aliases=("data catchup",),
-        summary="幂等补拉滞后或超 SLA 数据集",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="data sync-weekly",
-        schema_version="tb.data.sync_weekly/1",
-        stability="experimental",
-        aliases=("data sync-weekly",),
-        summary="周度刷新任务：COT、公开 ETF 成分、EDGAR、Shiller 与分红",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="data sync-fundamentals",
-        schema_version="tb.data.sync_fundamentals/1",
-        stability="experimental",
-        aliases=("data sync-fundamentals",),
-        summary="刷新观察池或指定个股 SEC EDGAR（或 FMP）基本面",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="data sync-dividends",
-        schema_version="tb.data.sync_dividends/1",
-        stability="experimental",
-        aliases=("data sync-dividends",),
-        summary="同步拆股复权现金分红事实与覆盖区间（Yahoo v8）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="data sync-flows",
-        schema_version="tb.data.sync_flows/1",
-        stability="experimental",
-        aliases=("data sync-flows",),
-        summary="抓取盘中大单/主动流向代理快照",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="watchlist list",
-        schema_version="tb.watchlist.list/1",
-        stability="experimental",
-        aliases=("watchlist list",),
-        summary="列出指数与观察池名单（零个人持仓权重）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="watchlist add",
-        schema_version="tb.watchlist.add/1",
-        stability="experimental",
-        aliases=("watchlist add",),
-        summary="添加个股至观察池（支持 --if-not-exists / --sync，严禁 --holding）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="watchlist star",
-        schema_version="tb.watchlist.star/1",
-        stability="experimental",
-        aliases=("watchlist star",),
-        summary="设置或取消观察池标的标星",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="watchlist remove",
-        schema_version="tb.watchlist.remove/1",
-        stability="experimental",
-        aliases=("watchlist remove",),
-        summary="从观察池移除标的（支持 --if-exists 幂等重放）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="market sector",
-        schema_version="tb.market.sector/1",
-        stability="experimental",
-        aliases=("market sector",),
-        summary="查询单个板块/主题的 RRG 轨迹、成分分层与资金流详情",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="valuation history",
-        schema_version="tb.valuation.history/1",
-        stability="experimental",
-        aliases=("valuation history",),
-        summary="查询个股点时 PE/PS/PB/EV-Sales 5 年历史倍数序列",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="valuation dossier put",
-        schema_version="tb.valuation.dossier.put/1",
-        stability="experimental",
+    _c("watchlist star", "设置或取消观察池标的标星", env="1.1"),
+    _c("watchlist remove", "从观察池移除标的（支持 --if-exists 幂等重放）", env="1.1"),
+    _c("market sector", "查询单个板块/主题的 RRG 轨迹、成分分层与资金流详情", env="1.1"),
+    _c("valuation history", "查询个股点时 PE/PS/PB/EV-Sales 5 年历史倍数序列", env="1.1"),
+    _c(
+        "valuation dossier put",
+        "发布或更新个股估值研究档案（支持 --if-match 乐观锁与 --dry-run）",
         aliases=("valuation dossier put", "dossier put"),
-        summary="发布或更新个股估值研究档案（支持 --if-match 乐观锁与 --dry-run）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+        env="1.1",
     ),
-    CommandContract(
-        command="valuation dossier archive",
-        schema_version="tb.valuation.dossier.archive/1",
-        stability="experimental",
+    _c(
+        "valuation dossier archive",
+        "软归档个股估值研究档案（物理清除需 --purge --confirm-purge）",
         aliases=("valuation dossier archive", "dossier archive"),
-        summary="软归档个股估值研究档案（物理清除需 --purge --confirm-purge）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+        env="1.1",
     ),
-    CommandContract(
-        command="events catalog",
-        schema_version="tb.events.catalog/1",
-        stability="experimental",
-        aliases=("events catalog",),
-        summary="列出声明式事件可用读数、状态与目标标的目录",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c("events catalog", "列出声明式事件可用读数、状态与目标标的目录", env="1.1"),
+    _c("events list", "列出事件版本与实时 FDR / 晋升门控状态（默认隐藏 archived）", env="1.1"),
+    _c("events get", "读取单个事件版本详情与实时 OOS 检验状态", env="1.1"),
+    _c("events radar", "读取三层事件雷达与正交共振面板", env="1.1"),
+    _c("events timeline", "读取事件历史时间线与周期统计", env="1.1"),
+    _c("events create", "创建新声明式事件草稿版本", env="1.1"),
+    _c("events backtest", "对已存事件运行 Dev 描述性回测并写入报告快照", env="1.1"),
+    _c("events explore", "运行事件 Protocol v2 Dev 探索试验并入账 event_trials", env="1.1"),
+    _c(
+        "events promote-check",
+        "执行受门控的事件 OOS 晋升检验（需 --confirm-oos-peek 与 --expected-peeks-used）",
+        sv="tb.events.promote_check/1",
+        env="1.1",
     ),
-    CommandContract(
-        command="events list",
-        schema_version="tb.events.list/1",
-        stability="experimental",
-        aliases=("events list",),
-        summary="列出事件版本与实时 FDR / 晋升门控状态（默认隐藏 archived）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c("events publish", "将通过晋升检验的事件挂出至总览（需 --confirm-publish）", env="1.1"),
+    _c("events unpublish", "下线已挂出事件", env="1.1"),
+    _c("events archive", "软归档非挂出态事件（保留不可篡改账本，绝不删行）", env="1.1"),
+    _c("events trials", "查询 event_trials 不可篡改账本与实时 BH-FDR 汇总", env="1.1"),
+    _c("strategies list", "列出策略版本与实时晋升门控状态（默认隐藏 archived）", env="1.1"),
+    _c("strategies get", "读取单个策略版本详情与 OOS 检验状态", env="1.1"),
+    _c("strategies create", "创建新 strategy/1 策略草稿版本", env="1.1"),
+    _c(
+        "strategies backtest",
+        "本地只读 Dev 描述性策略回测（支持 ID / spec_hash / key / JSON 文件）",
+        env="1.1",
     ),
-    CommandContract(
-        command="events get",
-        schema_version="tb.events.get/1",
-        stability="experimental",
-        aliases=("events get",),
-        summary="读取单个事件版本详情与实时 OOS 检验状态",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c("strategies explore", "运行策略 Dev 探索试验并入账 strategy_trials", env="1.1"),
+    _c(
+        "strategies promote-check",
+        "执行受门控的策略 OOS 晋升检验（需 --confirm-oos-peek 与 --expected-peeks-used）",
+        sv="tb.strategies.promote_check/1",
+        env="1.1",
     ),
-    CommandContract(
-        command="events radar",
-        schema_version="tb.events.radar/1",
-        stability="experimental",
-        aliases=("events radar",),
-        summary="读取三层事件雷达与正交共振面板",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c("strategies promote", "晋升已通过检验的策略（需 --confirm-publish）", env="1.1"),
+    _c("strategies unpublish", "下线已晋升策略", env="1.1"),
+    _c(
+        "strategies archive",
+        "软归档非晋升态策略（保留不可篡改账本与 no-delete 触发器，绝不删行）",
+        env="1.1",
     ),
-    CommandContract(
-        command="events timeline",
-        schema_version="tb.events.timeline/1",
-        stability="experimental",
-        aliases=("events timeline",),
-        summary="读取事件历史时间线与周期统计",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
+    _c(
+        "strategies signal",
+        "读取策略目标暴露只读信号 target_exposure/1（双通道 --db / --api）",
+        env="1.1",
     ),
-    CommandContract(
-        command="events create",
-        schema_version="tb.events.create/1",
-        stability="experimental",
-        aliases=("events create",),
-        summary="创建新声明式事件草稿版本",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="events backtest",
-        schema_version="tb.events.backtest/1",
-        stability="experimental",
-        aliases=("events backtest",),
-        summary="对已存事件运行 Dev 描述性回测并写入报告快照",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="events explore",
-        schema_version="tb.events.explore/1",
-        stability="experimental",
-        aliases=("events explore",),
-        summary="运行事件 Protocol v2 Dev 探索试验并入账 event_trials",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="events promote-check",
-        schema_version="tb.events.promote_check/1",
-        stability="experimental",
-        aliases=("events promote-check",),
-        summary="执行受门控的事件 OOS 晋升检验（需 --confirm-oos-peek 与 --expected-peeks-used）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="events publish",
-        schema_version="tb.events.publish/1",
-        stability="experimental",
-        aliases=("events publish",),
-        summary="将通过晋升检验的事件挂出至总览（需 --confirm-publish）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="events unpublish",
-        schema_version="tb.events.unpublish/1",
-        stability="experimental",
-        aliases=("events unpublish",),
-        summary="下线已挂出事件",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="events archive",
-        schema_version="tb.events.archive/1",
-        stability="experimental",
-        aliases=("events archive",),
-        summary="软归档非挂出态事件（保留不可篡改账本，绝不删行）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="events trials",
-        schema_version="tb.events.trials/1",
-        stability="experimental",
-        aliases=("events trials",),
-        summary="查询 event_trials 不可篡改账本与实时 BH-FDR 汇总",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="strategies list",
-        schema_version="tb.strategies.list/1",
-        stability="experimental",
-        aliases=("strategies list",),
-        summary="列出策略版本与实时晋升门控状态（默认隐藏 archived）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="strategies get",
-        schema_version="tb.strategies.get/1",
-        stability="experimental",
-        aliases=("strategies get",),
-        summary="读取单个策略版本详情与 OOS 检验状态",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="strategies create",
-        schema_version="tb.strategies.create/1",
-        stability="experimental",
-        aliases=("strategies create",),
-        summary="创建新 strategy/1 策略草稿版本",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="strategies backtest",
-        schema_version="tb.strategies.backtest/1",
-        stability="experimental",
-        aliases=("strategies backtest",),
-        summary="本地只读 Dev 描述性策略回测（支持 ID / spec_hash / key / JSON 文件）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="strategies explore",
-        schema_version="tb.strategies.explore/1",
-        stability="experimental",
-        aliases=("strategies explore",),
-        summary="运行策略 Dev 探索试验并入账 strategy_trials",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="strategies promote-check",
-        schema_version="tb.strategies.promote_check/1",
-        stability="experimental",
-        aliases=("strategies promote-check",),
-        summary="执行受门控的策略 OOS 晋升检验（需 --confirm-oos-peek 与 --expected-peeks-used）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="strategies promote",
-        schema_version="tb.strategies.promote/1",
-        stability="experimental",
-        aliases=("strategies promote",),
-        summary="晋升已通过检验的策略（需 --confirm-publish）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="strategies unpublish",
-        schema_version="tb.strategies.unpublish/1",
-        stability="experimental",
-        aliases=("strategies unpublish",),
-        summary="下线已晋升策略",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="strategies archive",
-        schema_version="tb.strategies.archive/1",
-        stability="experimental",
-        aliases=("strategies archive",),
-        summary="软归档非晋升态策略（保留不可篡改账本与 no-delete 触发器，绝不删行）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="strategies signal",
-        schema_version="tb.strategies.signal/1",
-        stability="experimental",
-        aliases=("strategies signal",),
-        summary="读取策略目标暴露只读信号 target_exposure/1（双通道 --db / --api）",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="strategies trials",
-        schema_version="tb.strategies.trials/1",
-        stability="experimental",
-        aliases=("strategies trials",),
-        summary="查询 strategy_trials 不可篡改账本与实时 BH-FDR 汇总",
-        fixture_name=None,
-        envelope_version=ENVELOPE_VERSION_V1_1,
-    ),
-    CommandContract(
-        command="schema",
-        schema_version="tb.schema/1",
-        stability="stable",
+    _c("strategies trials", "查询 strategy_trials 不可篡改账本与实时 BH-FDR 汇总", env="1.1"),
+    _c(
+        "schema",
+        "离线查询全部 tb CLI 命令契约目录、版本与稳定性级别",
+        stable=True,
         aliases=("schema", "schema list"),
-        summary="离线查询全部 tb CLI 命令契约目录、版本与稳定性级别",
-        fixture_name="tb.schema.v1.schema.json",
     ),
 )
 
@@ -747,397 +382,178 @@ def resolve_command(tokens: Sequence[str]) -> CommandContract:
         return contract
 
 
+def _parse_registry(spec: str) -> dict[str, tuple[str, str]]:
+    out: dict[str, tuple[str, str]] = {}
+    for entry in spec.split("|"):
+        left, label = entry.split(":", 1)
+        if "=" in left:
+            raw, code = left.split("=", 1)
+        else:
+            raw = code = left
+        out[raw] = (code, label)
+    return out
+
+
 # Canonical enum registries: registry_name -> {raw_value: (ascii_snake_case_code, display_label)}.
+_ENUM_TABLE: dict[str, str] = {
+    "risk_state": "normal:正常|alert:警戒|high:高|unknown:数据不足",
+    "risk_conclusion": (
+        "calm:顺势|顺势=calm:顺势|vol_shock:情绪性波动|情绪性波动=vol_shock:情绪性波动|"
+        "trend_weak:趋势转弱|趋势转弱=trend_weak:趋势转弱|correction:调整进行中|"
+        "调整进行中=correction:调整进行中|credit_stress:信用压力|"
+        "信用压力=credit_stress:信用压力|risk_off:全面避险|全面避险=risk_off:全面避险|"
+        "unknown:数据不足|数据不足=unknown:数据不足"
+    ),
+    "market_stance": "可以主动做=active:可以主动做|保持保守=defensive:保持保守",
+    "episode_stats_status": (
+        "insufficient_episodes:样本不足|not_significant:未达显著|notable:历史偏离显著"
+    ),
+    "market_sentiment": (
+        "平稳=calm:平稳|偏警戒=alert:偏警戒|偏紧=tight:偏紧|数据不足=unknown:数据不足"
+    ),
+    "market_appetite": (
+        "稳定=steady:稳定|转弱=weakening:转弱|下降=declining:下降|数据不足=unknown:数据不足"
+    ),
+    "market_concentration": (
+        "集中在权重股=mega_cap_concentrated:集中在权重股|"
+        "扩散到等权=broadening_equal_weight:扩散到等权|无明显集中=balanced:无明显集中|"
+        "数据不足=unknown:数据不足"
+    ),
+    "market_trend": (
+        "上升=uptrend:上升|下降=downtrend:下降|震荡=sideways:震荡|"
+        "历史不足=insufficient_history:历史不足|—=not_applicable:—"
+    ),
+    "rrg_quadrant": "领先=leading:领先|转弱=weakening:转弱|落后=lagging:落后|改善=improving:改善",
+    "positioning_crowd": "多头拥挤=crowded_long:多头拥挤|空头拥挤=crowded_short:空头拥挤",
+    "funding_state": "ample:充裕|tightening:边际收紧|stressed:承压|unknown:数据不足",
+    "iv_curve_regime": "contango:正向升水|flat:平坦|backwardation:倒挂|unknown:数据不足",
+    "event_prompt_status": "triggered:已触发|not_triggered:未触发|data_incomplete:数据未齐",
+    "breadth_gate_status": "passed:达标|blocked:阻断",
+    "ratio_group": "divergence:大小盘与等权背离|offense_defense:进攻/防守比",
+    "plumbing_percentile_status": "ok:有效|insufficient_history:历史样本不足|not_applicable:不适用",
+    "plumbing_freshness_status": "ok:新鲜|stale:滞后|missing:缺失",
+    "leverage_sign_state": (
+        "tight_stress:杠杆紧绷|loose_expansion:杠杆宽松|neutral:中性|unknown:数据不足"
+    ),
+    "stretch_null_reason": (
+        "insufficient_obs:有效观测不足|stale:数据滞后|invalid_price:价格异常|"
+        "incomplete_basket_membership:篮子成分未全员上市"
+    ),
+    "holdings_coverage_status": "partial_top_holdings:部分前N大成分|full_holdings:完整成分",
+    "business_model": (
+        "growth:成熟盈利成长|cycle:强周期|saas_capex:高增软件/高CapEx|new:新股/前瞻成长"
+    ),
+    "earnings_status": "clear:安全|blackout:黑窗|unknown:未知",
+    "revision_direction": "上修=up:上修|持平=flat:持平|下修=down:下修",
+    "margin_trend": "改善=improving:改善|稳定=stable:稳定|承压=pressured:承压",
+    "price_band_metric": (
+        "pe:PE (TTM 总额口径)|pb:PB (市净率)|ps:PS (市销率)|ev_sales:EV / Sales|"
+        "normalized_pe:常态化盈利 PE（5Y 中位净利率）"
+    ),
+    "price_band_zone": (
+        "below_p20:低于自身 5Y P20|p20_to_p50:自身 5Y P20–P50 区间|"
+        "p50_to_p80:自身 5Y P50–P80 区间|above_p80:高于自身 5Y P80"
+    ),
+    "calc_method": (
+        "forward_pe:远期市盈率|ev_sales:EV/营收|ev_ebitda:EV/EBITDA|pb:市净率|faded_dcf:衰减DCF"
+    ),
+    "scenario_case": "bear:悲观|base:基准|bull:乐观",
+    "dossier_status": "active:生效|superseded:已替代|archived:已归档",
+    "dossier_freshness_state": "fresh:新鲜|review_due:待复核|stale:过期",
+    "dossier_trigger_effect": "rerate_up:上修|rerate_down:下修|invalidate:失效",
+    "dossier_trigger_state": "fired:已触发|armed:待命|unknown:未知|review_due:待复核|manual:人工",
+    "dossier_peer_role": "direct:直接对标|adjacent:相邻赛道|aspirational:标杆参照",
+    "dossier_peer_metric_source": "live:实时库内|authored:研究引用|missing:缺失",
+    "dossier_evidence_kind": (
+        "filing:监管披露|transcript:业绩会纪要|dataset:数据集|article:研究文章|model:测算模型"
+    ),
+    "dossier_capital_structure": "live:实时资本结构|pinned:锁定资本结构",
+    "dossier_catalyst_skew": "up:偏上行|down:偏下行|binary:双向事件",
+    "legacy_source_status": "ready:可读|unreadable:不可读|missing:缺失",
+    "warm_overall_status": "ok:全部预热成功|degraded:部分预热失败",
+    "warm_screen_status": "ok:成功|failed:失败",
+    "sector_scope": (
+        "all:全市场|strong_xl:仅强行业|strong_themes:仅强主题|strong_any:强行业或强主题"
+    ),
+    "momentum_trend_state": "多头=uptrend:多头|震荡=consolidation:震荡|破位=broken:破位",
+    "weekly_status": "new_entrant:本周新进|sustained_leader:持续领涨",
+    "drop_reason": (
+        "excluded_by_v4_filter:未过基础过滤|"
+        "excluded_by_sector_or_subindustry:板块/子行业排除|"
+        "excluded_by_missing_data:数据缺失剔除|excluded_by_market_cap:市值低于门槛|"
+        "excluded_by_vol_or_gap:波动/跳空/ATR超限|excluded_by_fundamental:SEC基本面未达标|"
+        "excluded_by_sector_cap:单板块席位上限|rank_below_top:排名跌出前N|"
+        "not_scored:未入围评分池"
+    ),
+    "event_control_mode": "non_triggered:非触发日全样本|condition_subset:条件子集对照",
+    "event_gate_metric": "return:收益中位数|drawdown:回撤中位数",
+    "event_gate_direction": "better:优于对照|worse:差于对照",
+    "event_gate_status": "passed:通过|failed:未通过",
+    "contract_stability": "stable:稳定契约|experimental:实验契约",
+    "theme_cluster": (
+        "ai_infra:AI底座|software_frontier:软件前沿|consumer_defense:消费防御|cyclical_bio:周期国防"
+    ),
+    "sector_weighting_mode": "etf:直连 ETF|capped_cw:截尾市值加权|equal_weight_fallback:等权回退",
+    "pullback_phase": "none:未激活|drawdown:下跌期|rebound:反弹期",
+    "tier_benchmark_status": "ok:覆盖达标|insufficient_universe:覆盖不足",
+    "strategy_return_basis": (
+        "total_return:全收益（含分红）|price_return_only:仅价格收益（不含分红）"
+    ),
+    "strategy_price_basis": "split_adj_div_unadj:拆股复权原始交易价（不含分红）",
+    "strategy_leg_state": (
+        "active_full:满额持仓|active_reduced:降档持仓|flat_signal_off:信号空仓|"
+        "flat_filtered_out:选股过滤空仓|flat_stopped_atr:ATR 追踪止损空仓|"
+        "flat_stopped_dd:组合回撤止损空仓"
+    ),
+    "strategy_reason_code": (
+        "regime_signal_on:状态信号开启|regime_signal_off:状态信号关闭|"
+        "regime_ladder_step:状态阶梯降档|hysteresis_persist_hold:确认期防抖保持|"
+        "hysteresis_min_hold:最短持有期锁定|selection_passed:单腿准入通过|"
+        "selection_filtered:单腿过滤剔除|selection_top_k_excluded:相对强度排名未入选|"
+        "selection_buffer_retained:排名缓冲区保留持仓|sizing_clipped:单标的权重上限截断|"
+        "atr_trail_stopped:触发单腿 ATR 追踪止损|atr_trail_cooldown:单腿 ATR 止损冷却中|"
+        "fixed_dd_stopped:触发组合 Stage A 回撤止损|fixed_dd_cooldown:组合回撤止损冷却中|"
+        "event_ref_active:上游事件窗生效|rebalance_cadence_hold:非再平衡日维持目标权重|"
+        "rebalance_band_hold:权重变动低于再平衡阈值维持"
+    ),
+    "strategy_missing_reason": (
+        "missing_symbol_bars:缺少标的日线行情|missing_benchmark_bars:缺少基准日线行情|"
+        "non_aligned_symbol_dates:多标的交易日历不对齐|"
+        "insufficient_warmup:历史交易日不足原语预热窗口|"
+        "missing_dividend_coverage:缺少覆盖全区间的分红核验|"
+        "unmatched_dividend_ex_date:存在无对应日线的除息日|"
+        "missing_real_open:缺少真实开盘价（平棒）|"
+        "atr_requires_real_range:ATR 需要真实日内振幅|"
+        "missing_us3m_fixing:缺少或过期的 US3M 定盘利率|"
+        "missing_event_timeline:缺少上游事件时间线|"
+        "missing_event_metadata:缺少上游事件正交元数据|missing_macro_series:缺少宏观序列数据|"
+        "collinear_event_in_vote:投票组合中存在共线事件|"
+        "missing_signal_value:评估窗口内存在缺失信号值|"
+        "no_overlapping_sessions:标的之间无重叠交易日|"
+        "invalid_bar_data:行情或分红数据非法（非正/无序）|"
+        "accounting_error:收益核算或定容数值异常"
+    ),
+    "strategy_verdict": (
+        "descriptive:描述性试算|pass_dev:Dev 通过|fail_dev:Dev 未通过|fail_fdr:FDR 未通过|"
+        "insufficient_oos:OOS 样本不足|fail_oos:OOS 未通过|promotable:可晋升|error:执行异常"
+    ),
+    "strategy_oos_status": (
+        "oos_pass:OOS 非矛盾通过|oos_fail:OOS 未通过|insufficient_oos:OOS 样本不足|"
+        "not_evaluated:尚未评估 OOS"
+    ),
+    "strategy_objective": (
+        "risk_adjusted:风险调整主动夏普|drawdown:回撤控制 Martin Ratio|dip_buy:择时抄底年化超额"
+    ),
+    "strategy_data_tier": (
+        "tradeable_etf:可交易 ETF|untradeable_index:不可交易指数|synthetic_tr:合成全收益背景"
+    ),
+    "freshness_group_state": "ok:正常|late:滞后",
+    "freshness_item_state": "stale:滞后|quarantined:已隔离|missing:缺失",
+    "ledger_verify_status": "ok:校验通过|corrupt:账本损坏",
+    "cli_transport": "db:直连只读 SQLite|api:HTTP JSON API",
+}
 ENUM_REGISTRIES: dict[str, dict[str, tuple[str, str]]] = {
-    "risk_state": {
-        "normal": ("normal", "正常"),
-        "alert": ("alert", "警戒"),
-        "high": ("high", "高"),
-        "unknown": ("unknown", "数据不足"),
-    },
-    "risk_conclusion": {
-        "calm": ("calm", "顺势"),
-        "顺势": ("calm", "顺势"),
-        "vol_shock": ("vol_shock", "情绪性波动"),
-        "情绪性波动": ("vol_shock", "情绪性波动"),
-        "trend_weak": ("trend_weak", "趋势转弱"),
-        "趋势转弱": ("trend_weak", "趋势转弱"),
-        "correction": ("correction", "调整进行中"),
-        "调整进行中": ("correction", "调整进行中"),
-        "credit_stress": ("credit_stress", "信用压力"),
-        "信用压力": ("credit_stress", "信用压力"),
-        "risk_off": ("risk_off", "全面避险"),
-        "全面避险": ("risk_off", "全面避险"),
-        "unknown": ("unknown", "数据不足"),
-        "数据不足": ("unknown", "数据不足"),
-    },
-    "market_stance": {
-        "可以主动做": ("active", "可以主动做"),
-        "保持保守": ("defensive", "保持保守"),
-    },
-    "episode_stats_status": {
-        "insufficient_episodes": ("insufficient_episodes", "样本不足"),
-        "not_significant": ("not_significant", "未达显著"),
-        "notable": ("notable", "历史偏离显著"),
-    },
-    "market_sentiment": {
-        "平稳": ("calm", "平稳"),
-        "偏警戒": ("alert", "偏警戒"),
-        "偏紧": ("tight", "偏紧"),
-        "数据不足": ("unknown", "数据不足"),
-    },
-    "market_appetite": {
-        "稳定": ("steady", "稳定"),
-        "转弱": ("weakening", "转弱"),
-        "下降": ("declining", "下降"),
-        "数据不足": ("unknown", "数据不足"),
-    },
-    "market_concentration": {
-        "集中在权重股": ("mega_cap_concentrated", "集中在权重股"),
-        "扩散到等权": ("broadening_equal_weight", "扩散到等权"),
-        "无明显集中": ("balanced", "无明显集中"),
-        "数据不足": ("unknown", "数据不足"),
-    },
-    "market_trend": {
-        "上升": ("uptrend", "上升"),
-        "下降": ("downtrend", "下降"),
-        "震荡": ("sideways", "震荡"),
-        "历史不足": ("insufficient_history", "历史不足"),
-        "—": ("not_applicable", "—"),
-    },
-    "rrg_quadrant": {
-        "领先": ("leading", "领先"),
-        "转弱": ("weakening", "转弱"),
-        "落后": ("lagging", "落后"),
-        "改善": ("improving", "改善"),
-    },
-    "positioning_crowd": {
-        "多头拥挤": ("crowded_long", "多头拥挤"),
-        "空头拥挤": ("crowded_short", "空头拥挤"),
-    },
-    "funding_state": {
-        "ample": ("ample", "充裕"),
-        "tightening": ("tightening", "边际收紧"),
-        "stressed": ("stressed", "承压"),
-        "unknown": ("unknown", "数据不足"),
-    },
-    "iv_curve_regime": {
-        "contango": ("contango", "正向升水"),
-        "flat": ("flat", "平坦"),
-        "backwardation": ("backwardation", "倒挂"),
-        "unknown": ("unknown", "数据不足"),
-    },
-    "event_prompt_status": {
-        "triggered": ("triggered", "已触发"),
-        "not_triggered": ("not_triggered", "未触发"),
-        "data_incomplete": ("data_incomplete", "数据未齐"),
-    },
-    "breadth_gate_status": {
-        "passed": ("passed", "达标"),
-        "blocked": ("blocked", "阻断"),
-    },
-    "ratio_group": {
-        "divergence": ("divergence", "大小盘与等权背离"),
-        "offense_defense": ("offense_defense", "进攻/防守比"),
-    },
-    "plumbing_percentile_status": {
-        "ok": ("ok", "有效"),
-        "insufficient_history": ("insufficient_history", "历史样本不足"),
-        "not_applicable": ("not_applicable", "不适用"),
-    },
-    "plumbing_freshness_status": {
-        "ok": ("ok", "新鲜"),
-        "stale": ("stale", "滞后"),
-        "missing": ("missing", "缺失"),
-    },
-    "leverage_sign_state": {
-        "tight_stress": ("tight_stress", "杠杆紧绷"),
-        "loose_expansion": ("loose_expansion", "杠杆宽松"),
-        "neutral": ("neutral", "中性"),
-        "unknown": ("unknown", "数据不足"),
-    },
-    "stretch_null_reason": {
-        "insufficient_obs": ("insufficient_obs", "有效观测不足"),
-        "stale": ("stale", "数据滞后"),
-        "invalid_price": ("invalid_price", "价格异常"),
-        "incomplete_basket_membership": ("incomplete_basket_membership", "篮子成分未全员上市"),
-    },
-    "holdings_coverage_status": {
-        "partial_top_holdings": ("partial_top_holdings", "部分前N大成分"),
-        "full_holdings": ("full_holdings", "完整成分"),
-    },
-    "business_model": {
-        "growth": ("growth", "成熟盈利成长"),
-        "cycle": ("cycle", "强周期"),
-        "saas_capex": ("saas_capex", "高增软件/高CapEx"),
-        "new": ("new", "新股/前瞻成长"),
-    },
-    "earnings_status": {
-        "clear": ("clear", "安全"),
-        "blackout": ("blackout", "黑窗"),
-        "unknown": ("unknown", "未知"),
-    },
-    "revision_direction": {
-        "上修": ("up", "上修"),
-        "持平": ("flat", "持平"),
-        "下修": ("down", "下修"),
-    },
-    "margin_trend": {
-        "改善": ("improving", "改善"),
-        "稳定": ("stable", "稳定"),
-        "承压": ("pressured", "承压"),
-    },
-    "price_band_metric": {
-        "pe": ("pe", "PE (TTM 总额口径)"),
-        "pb": ("pb", "PB (市净率)"),
-        "ps": ("ps", "PS (市销率)"),
-        "ev_sales": ("ev_sales", "EV / Sales"),
-        "normalized_pe": ("normalized_pe", "常态化盈利 PE（5Y 中位净利率）"),
-    },
-    "price_band_zone": {
-        "below_p20": ("below_p20", "低于自身 5Y P20"),
-        "p20_to_p50": ("p20_to_p50", "自身 5Y P20–P50 区间"),
-        "p50_to_p80": ("p50_to_p80", "自身 5Y P50–P80 区间"),
-        "above_p80": ("above_p80", "高于自身 5Y P80"),
-    },
-    "calc_method": {
-        "forward_pe": ("forward_pe", "远期市盈率"),
-        "ev_sales": ("ev_sales", "EV/营收"),
-        "ev_ebitda": ("ev_ebitda", "EV/EBITDA"),
-        "pb": ("pb", "市净率"),
-        "faded_dcf": ("faded_dcf", "衰减DCF"),
-    },
-    "scenario_case": {
-        "bear": ("bear", "悲观"),
-        "base": ("base", "基准"),
-        "bull": ("bull", "乐观"),
-    },
-    "dossier_status": {
-        "active": ("active", "生效"),
-        "superseded": ("superseded", "已替代"),
-        "archived": ("archived", "已归档"),
-    },
-    "dossier_freshness_state": {
-        "fresh": ("fresh", "新鲜"),
-        "review_due": ("review_due", "待复核"),
-        "stale": ("stale", "过期"),
-    },
-    "dossier_trigger_effect": {
-        "rerate_up": ("rerate_up", "上修"),
-        "rerate_down": ("rerate_down", "下修"),
-        "invalidate": ("invalidate", "失效"),
-    },
-    "dossier_trigger_state": {
-        "fired": ("fired", "已触发"),
-        "armed": ("armed", "待命"),
-        "unknown": ("unknown", "未知"),
-        "review_due": ("review_due", "待复核"),
-        "manual": ("manual", "人工"),
-    },
-    "dossier_peer_role": {
-        "direct": ("direct", "直接对标"),
-        "adjacent": ("adjacent", "相邻赛道"),
-        "aspirational": ("aspirational", "标杆参照"),
-    },
-    "dossier_peer_metric_source": {
-        "live": ("live", "实时库内"),
-        "authored": ("authored", "研究引用"),
-        "missing": ("missing", "缺失"),
-    },
-    "dossier_evidence_kind": {
-        "filing": ("filing", "监管披露"),
-        "transcript": ("transcript", "业绩会纪要"),
-        "dataset": ("dataset", "数据集"),
-        "article": ("article", "研究文章"),
-        "model": ("model", "测算模型"),
-    },
-    "dossier_capital_structure": {
-        "live": ("live", "实时资本结构"),
-        "pinned": ("pinned", "锁定资本结构"),
-    },
-    "dossier_catalyst_skew": {
-        "up": ("up", "偏上行"),
-        "down": ("down", "偏下行"),
-        "binary": ("binary", "双向事件"),
-    },
-    "legacy_source_status": {
-        "ready": ("ready", "可读"),
-        "unreadable": ("unreadable", "不可读"),
-        "missing": ("missing", "缺失"),
-    },
-    "warm_overall_status": {
-        "ok": ("ok", "全部预热成功"),
-        "degraded": ("degraded", "部分预热失败"),
-    },
-    "warm_screen_status": {
-        "ok": ("ok", "成功"),
-        "failed": ("failed", "失败"),
-    },
-    "sector_scope": {
-        "all": ("all", "全市场"),
-        "strong_xl": ("strong_xl", "仅强行业"),
-        "strong_themes": ("strong_themes", "仅强主题"),
-        "strong_any": ("strong_any", "强行业或强主题"),
-    },
-    "momentum_trend_state": {
-        "多头": ("uptrend", "多头"),
-        "震荡": ("consolidation", "震荡"),
-        "破位": ("broken", "破位"),
-    },
-    "weekly_status": {
-        "new_entrant": ("new_entrant", "本周新进"),
-        "sustained_leader": ("sustained_leader", "持续领涨"),
-    },
-    "drop_reason": {
-        "excluded_by_v4_filter": ("excluded_by_v4_filter", "未过基础过滤"),
-        "excluded_by_sector_or_subindustry": (
-            "excluded_by_sector_or_subindustry",
-            "板块/子行业排除",
-        ),
-        "excluded_by_missing_data": ("excluded_by_missing_data", "数据缺失剔除"),
-        "excluded_by_market_cap": ("excluded_by_market_cap", "市值低于门槛"),
-        "excluded_by_vol_or_gap": ("excluded_by_vol_or_gap", "波动/跳空/ATR超限"),
-        "excluded_by_fundamental": ("excluded_by_fundamental", "SEC基本面未达标"),
-        "excluded_by_sector_cap": ("excluded_by_sector_cap", "单板块席位上限"),
-        "rank_below_top": ("rank_below_top", "排名跌出前N"),
-        "not_scored": ("not_scored", "未入围评分池"),
-    },
-    "event_control_mode": {
-        "non_triggered": ("non_triggered", "非触发日全样本"),
-        "condition_subset": ("condition_subset", "条件子集对照"),
-    },
-    "event_gate_metric": {
-        "return": ("return", "收益中位数"),
-        "drawdown": ("drawdown", "回撤中位数"),
-    },
-    "event_gate_direction": {
-        "better": ("better", "优于对照"),
-        "worse": ("worse", "差于对照"),
-    },
-    "event_gate_status": {
-        "passed": ("passed", "通过"),
-        "failed": ("failed", "未通过"),
-    },
-    "contract_stability": {
-        "stable": ("stable", "稳定契约"),
-        "experimental": ("experimental", "实验契约"),
-    },
-    "theme_cluster": {
-        "ai_infra": ("ai_infra", "AI底座"),
-        "software_frontier": ("software_frontier", "软件前沿"),
-        "consumer_defense": ("consumer_defense", "消费防御"),
-        "cyclical_bio": ("cyclical_bio", "周期国防"),
-    },
-    "sector_weighting_mode": {
-        "etf": ("etf", "直连 ETF"),
-        "capped_cw": ("capped_cw", "截尾市值加权"),
-        "equal_weight_fallback": ("equal_weight_fallback", "等权回退"),
-    },
-    "pullback_phase": {
-        "none": ("none", "未激活"),
-        "drawdown": ("drawdown", "下跌期"),
-        "rebound": ("rebound", "反弹期"),
-    },
-    "tier_benchmark_status": {
-        "ok": ("ok", "覆盖达标"),
-        "insufficient_universe": ("insufficient_universe", "覆盖不足"),
-    },
-    "strategy_return_basis": {
-        "total_return": ("total_return", "全收益（含分红）"),
-        "price_return_only": ("price_return_only", "仅价格收益（不含分红）"),
-    },
-    "strategy_price_basis": {
-        "split_adj_div_unadj": ("split_adj_div_unadj", "拆股复权原始交易价（不含分红）"),
-    },
-    "strategy_leg_state": {
-        "active_full": ("active_full", "满额持仓"),
-        "active_reduced": ("active_reduced", "降档持仓"),
-        "flat_signal_off": ("flat_signal_off", "信号空仓"),
-        "flat_filtered_out": ("flat_filtered_out", "选股过滤空仓"),
-        "flat_stopped_atr": ("flat_stopped_atr", "ATR 追踪止损空仓"),
-        "flat_stopped_dd": ("flat_stopped_dd", "组合回撤止损空仓"),
-    },
-    "strategy_reason_code": {
-        "regime_signal_on": ("regime_signal_on", "状态信号开启"),
-        "regime_signal_off": ("regime_signal_off", "状态信号关闭"),
-        "regime_ladder_step": ("regime_ladder_step", "状态阶梯降档"),
-        "hysteresis_persist_hold": ("hysteresis_persist_hold", "确认期防抖保持"),
-        "hysteresis_min_hold": ("hysteresis_min_hold", "最短持有期锁定"),
-        "selection_passed": ("selection_passed", "单腿准入通过"),
-        "selection_filtered": ("selection_filtered", "单腿过滤剔除"),
-        "selection_top_k_excluded": ("selection_top_k_excluded", "相对强度排名未入选"),
-        "selection_buffer_retained": ("selection_buffer_retained", "排名缓冲区保留持仓"),
-        "sizing_clipped": ("sizing_clipped", "单标的权重上限截断"),
-        "atr_trail_stopped": ("atr_trail_stopped", "触发单腿 ATR 追踪止损"),
-        "atr_trail_cooldown": ("atr_trail_cooldown", "单腿 ATR 止损冷却中"),
-        "fixed_dd_stopped": ("fixed_dd_stopped", "触发组合 Stage A 回撤止损"),
-        "fixed_dd_cooldown": ("fixed_dd_cooldown", "组合回撤止损冷却中"),
-        "event_ref_active": ("event_ref_active", "上游事件窗生效"),
-        "rebalance_cadence_hold": ("rebalance_cadence_hold", "非再平衡日维持目标权重"),
-        "rebalance_band_hold": ("rebalance_band_hold", "权重变动低于再平衡阈值维持"),
-    },
-    "strategy_missing_reason": {
-        "missing_symbol_bars": ("missing_symbol_bars", "缺少标的日线行情"),
-        "missing_benchmark_bars": ("missing_benchmark_bars", "缺少基准日线行情"),
-        "non_aligned_symbol_dates": ("non_aligned_symbol_dates", "多标的交易日历不对齐"),
-        "insufficient_warmup": ("insufficient_warmup", "历史交易日不足原语预热窗口"),
-        "missing_dividend_coverage": ("missing_dividend_coverage", "缺少覆盖全区间的分红核验"),
-        "unmatched_dividend_ex_date": ("unmatched_dividend_ex_date", "存在无对应日线的除息日"),
-        "missing_real_open": ("missing_real_open", "缺少真实开盘价（平棒）"),
-        "atr_requires_real_range": ("atr_requires_real_range", "ATR 需要真实日内振幅"),
-        "missing_us3m_fixing": ("missing_us3m_fixing", "缺少或过期的 US3M 定盘利率"),
-        "missing_event_timeline": ("missing_event_timeline", "缺少上游事件时间线"),
-        "missing_event_metadata": ("missing_event_metadata", "缺少上游事件正交元数据"),
-        "missing_macro_series": ("missing_macro_series", "缺少宏观序列数据"),
-        "collinear_event_in_vote": ("collinear_event_in_vote", "投票组合中存在共线事件"),
-        "missing_signal_value": ("missing_signal_value", "评估窗口内存在缺失信号值"),
-        "no_overlapping_sessions": ("no_overlapping_sessions", "标的之间无重叠交易日"),
-        "invalid_bar_data": ("invalid_bar_data", "行情或分红数据非法（非正/无序）"),
-        "accounting_error": ("accounting_error", "收益核算或定容数值异常"),
-    },
-    "strategy_verdict": {
-        "descriptive": ("descriptive", "描述性试算"),
-        "pass_dev": ("pass_dev", "Dev 通过"),
-        "fail_dev": ("fail_dev", "Dev 未通过"),
-        "fail_fdr": ("fail_fdr", "FDR 未通过"),
-        "insufficient_oos": ("insufficient_oos", "OOS 样本不足"),
-        "fail_oos": ("fail_oos", "OOS 未通过"),
-        "promotable": ("promotable", "可晋升"),
-        "error": ("error", "执行异常"),
-    },
-    "strategy_oos_status": {
-        "oos_pass": ("oos_pass", "OOS 非矛盾通过"),
-        "oos_fail": ("oos_fail", "OOS 未通过"),
-        "insufficient_oos": ("insufficient_oos", "OOS 样本不足"),
-        "not_evaluated": ("not_evaluated", "尚未评估 OOS"),
-    },
-    "strategy_objective": {
-        "risk_adjusted": ("risk_adjusted", "风险调整主动夏普"),
-        "drawdown": ("drawdown", "回撤控制 Martin Ratio"),
-        "dip_buy": ("dip_buy", "择时抄底年化超额"),
-    },
-    "strategy_data_tier": {
-        "tradeable_etf": ("tradeable_etf", "可交易 ETF"),
-        "untradeable_index": ("untradeable_index", "不可交易指数"),
-        "synthetic_tr": ("synthetic_tr", "合成全收益背景"),
-    },
-    "freshness_group_state": {
-        "ok": ("ok", "正常"),
-        "late": ("late", "滞后"),
-    },
-    "freshness_item_state": {
-        "stale": ("stale", "滞后"),
-        "quarantined": ("quarantined", "已隔离"),
-        "missing": ("missing", "缺失"),
-    },
-    "ledger_verify_status": {
-        "ok": ("ok", "校验通过"),
-        "corrupt": ("corrupt", "账本损坏"),
-    },
-    "cli_transport": {
-        "db": ("db", "直连只读 SQLite"),
-        "api": ("api", "HTTP JSON API"),
-    },
+    name: _parse_registry(spec) for name, spec in _ENUM_TABLE.items()
 }
 
 
@@ -1713,7 +1129,7 @@ def _enrich_schema_list(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-_ENRICHERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+_EXPLICIT_ENRICHERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "snapshot market": _enrich_market,
     "snapshot breadth": _enrich_breadth,
     "snapshot volatility": _enrich_volatility,
@@ -1734,59 +1150,11 @@ _ENRICHERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "data status": _enrich_data_status,
     "data stale": _enrich_data_stale,
     "ledger verify": _enrich_ledger_verify,
-    "math metrics": _enrich_passthrough,
-    "math factors": _enrich_passthrough,
-    "math vol": _enrich_passthrough,
-    "math cov": _enrich_passthrough,
-    "math pca": _enrich_passthrough,
-    "math stationarity": _enrich_passthrough,
-    "math regime-matrix": _enrich_passthrough,
-    "math cross-asset": _enrich_passthrough,
-    "simulate run": _enrich_passthrough,
-    "simulate list": _enrich_passthrough,
-    "simulate get": _enrich_passthrough,
-    "simulate compare": _enrich_passthrough,
-    "data refresh": _enrich_passthrough,
-    "data sync-symbols": _enrich_passthrough,
-    "data sync-spx": _enrich_passthrough,
-    "data catchup": _enrich_passthrough,
-    "data sync-weekly": _enrich_passthrough,
-    "data sync-fundamentals": _enrich_passthrough,
-    "data sync-dividends": _enrich_passthrough,
-    "data sync-flows": _enrich_passthrough,
-    "watchlist list": _enrich_passthrough,
-    "watchlist add": _enrich_passthrough,
-    "watchlist star": _enrich_passthrough,
-    "watchlist remove": _enrich_passthrough,
-    "market sector": _enrich_passthrough,
-    "valuation history": _enrich_passthrough,
-    "valuation dossier put": _enrich_passthrough,
-    "valuation dossier archive": _enrich_passthrough,
-    "events catalog": _enrich_passthrough,
-    "events list": _enrich_passthrough,
-    "events get": _enrich_passthrough,
-    "events radar": _enrich_passthrough,
-    "events timeline": _enrich_passthrough,
-    "events create": _enrich_passthrough,
-    "events backtest": _enrich_passthrough,
-    "events explore": _enrich_passthrough,
-    "events promote-check": _enrich_passthrough,
-    "events publish": _enrich_passthrough,
-    "events unpublish": _enrich_passthrough,
-    "events archive": _enrich_passthrough,
-    "events trials": _enrich_passthrough,
-    "strategies list": _enrich_passthrough,
-    "strategies get": _enrich_passthrough,
-    "strategies create": _enrich_passthrough,
-    "strategies backtest": _enrich_passthrough,
-    "strategies explore": _enrich_passthrough,
-    "strategies promote-check": _enrich_passthrough,
-    "strategies promote": _enrich_passthrough,
-    "strategies unpublish": _enrich_passthrough,
-    "strategies archive": _enrich_passthrough,
-    "strategies signal": _enrich_passthrough,
-    "strategies trials": _enrich_passthrough,
     "schema": _enrich_schema_list,
+}
+
+_ENRICHERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    c.command: _EXPLICIT_ENRICHERS.get(c.command, _enrich_passthrough) for c in COMMAND_LIST
 }
 
 

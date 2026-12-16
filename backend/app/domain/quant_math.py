@@ -232,24 +232,41 @@ def _safe_cond_from_svd(mat: np.ndarray) -> float | None:
 
 def _cov_to_corr(cov: np.ndarray) -> tuple[np.ndarray | None, MissingReason | None]:
     """Convert symmetric PSD covariance matrix to correlation matrix cleanly."""
-    diag = np.diag(cov)
-    if not bool(np.all(np.isfinite(diag))) or bool(np.any(diag <= 1e-18)):
+    diag = np.diagonal(cov)
+    if not bool(np.isfinite(diag).all()) or bool((diag <= 1e-18).any()):
         return None, "degenerate_variance"
     else:
         pass
-    stds = np.sqrt(diag)
-    corr = cov / np.outer(stds, stds)
-    corr = 0.5 * (corr + corr.T)
-    corr = np.clip(corr, -1.0, 1.0)
+    inv_stds = 1.0 / np.sqrt(diag)
+    corr = cov * inv_stds[:, np.newaxis]
+    corr *= inv_stds[np.newaxis, :]
+    corr += corr.T
+    corr *= 0.5
+    np.clip(corr, -1.0, 1.0, out=corr)
     np.fill_diagonal(corr, 1.0)
-    if not bool(np.all(np.isfinite(corr))):
+    if not bool(np.isfinite(corr).all()):
         return None, "singular_matrix"
     else:
         return corr, None
 
 
+def _safe_cond_from_eigvals(eigvals: np.ndarray) -> float | None:
+    """Compute exact condition number for a real symmetric matrix from its eigenvalues."""
+    if eigvals.size == 0 or not bool(np.all(np.isfinite(eigvals))):
+        return None
+    else:
+        pass
+    abs_e = np.abs(eigvals)
+    s_max = float(np.max(abs_e))
+    s_min = float(np.min(abs_e))
+    if s_min <= 1e-15 or s_max <= 0.0:
+        return None
+    else:
+        return _finite_float(s_max / s_min)
+
+
 def _matrix_to_tuples(mat: np.ndarray) -> tuple[tuple[float, ...], ...]:
-    return tuple(tuple(float(v) for v in row) for row in mat.tolist())
+    return tuple(map(tuple, mat.tolist()))
 
 
 def _matrix_to_lists(mat: tuple[tuple[float, ...], ...] | None) -> list[list[float]] | None:
@@ -1665,72 +1682,162 @@ def compute_ledoit_wolf_cov(
 
     x_mat = arr - np.mean(arr, axis=0, keepdims=True)
     sample_cov = (x_mat.T @ x_mat) / float(n_obs)
-    sample_cov = 0.5 * (sample_cov + sample_cov.T)
-    diag_s = np.diag(sample_cov)
-    if float(np.max(diag_s)) <= 1e-18:
+    sample_cov += sample_cov.T
+    sample_cov *= 0.5
+    if target == "scaled_identity":
+        row_norm_sq = np.einsum("ij,ij->i", x_mat, x_mat)
+        mean_norm4 = float(np.dot(row_norm_sq, row_norm_sq)) / float(n_obs)
+        return _finish_lw_from_sample_cov(
+            sample_cov,
+            sym_tuple,
+            n_obs,
+            target,
+            mean_norm4=mean_norm4,
+        )
+    else:
+        return _finish_lw_from_sample_cov(
+            sample_cov,
+            sym_tuple,
+            n_obs,
+            target,
+            x_mat=x_mat,
+        )
+
+
+def _sanitize_single_row(
+    row: Any,
+    n_assets: int,
+) -> tuple[np.ndarray | None, MissingReason | None]:
+    """Validate and convert ONE return row strictly causally (never inspects other rows)."""
+    if isinstance(row, np.ndarray):
+        if row.ndim != 1 or row.shape[0] != n_assets:
+            return None, "length_mismatch"
+        else:
+            pass
+        if row.dtype == bool:
+            return None, "non_finite_input"
+        else:
+            pass
+        if row.dtype != object:
+            arr = np.asarray(row, dtype=np.float64)
+            if not bool(np.all(np.isfinite(arr))):
+                return None, "non_finite_input"
+            else:
+                return arr, None
+        else:
+            seq: Sequence[Any] = row.tolist()
+    else:
+        if len(row) != n_assets:
+            return None, "length_mismatch"
+        else:
+            pass
+        seq = row
+
+    clean: list[float] = []
+    for item in seq:
+        if item is None or isinstance(item, bool):
+            return None, "non_finite_input"
+        else:
+            pass
+        try:
+            fval = float(item)
+        except (TypeError, ValueError):
+            return None, "non_finite_input"
+        if not math.isfinite(fval):
+            return None, "non_finite_input"
+        else:
+            clean.append(fval)
+    return np.asarray(clean, dtype=np.float64), None
+
+
+def _finish_lw_from_sample_cov(
+    sample_cov: np.ndarray,
+    sym_tuple: tuple[str, ...],
+    n_obs: int,
+    target: ShrinkageTarget,
+    *,
+    mean_norm4: float | None = None,
+    x_mat: np.ndarray | None = None,
+) -> LedoitWolfCovResult:
+    """Complete Ledoit-Wolf shrinkage, correlation, and conditioning from `sample_cov`."""
+    n_assets = len(sym_tuple)
+    diag_s = np.diagonal(sample_cov)
+    if float(diag_s.max()) <= 1e-18:
         return _fail_lw(sym_tuple, target, n_obs, "degenerate_variance")
     else:
         pass
 
+    sample_eigs = np.linalg.eigvalsh(sample_cov)
+    sample_eigs_ann = sample_eigs * TRADING_DAYS_PER_YEAR
+    cond_sample = _safe_cond_from_eigvals(sample_eigs_ann)
+
     if target == "scaled_identity":
-        mu = float(np.trace(sample_cov)) / float(n_assets)
-        target_mat = mu * np.eye(n_assets, dtype=np.float64)
-        diff = sample_cov - target_mat
-        d_sq = float(np.sum(diff * diff)) / float(n_assets)
-        # Exact identity: (1/T) sum_t ||x_t x_t^T - S||_F^2 = (1/T) sum_t ||x_t||_2^4 - ||S||_F^2.
-        row_norm_sq = np.sum(x_mat * x_mat, axis=1)
-        mean_norm4 = float(np.mean(row_norm_sq * row_norm_sq))
-        s_frob_sq = float(np.sum(sample_cov * sample_cov))
+        mu = float(diag_s.sum()) / float(n_assets)
+        s_frob_sq = float(np.einsum("ij,ij->", sample_cov, sample_cov))
+        # Exact identity: ||S - mu I||_F^2 = ||S||_F^2 - n * mu^2 (since tr(S) = n * mu).
+        d_sq = max(0.0, s_frob_sq - float(n_assets) * mu * mu) / float(n_assets)
+        assert mean_norm4 is not None
         b_bar_sq = max(0.0, (mean_norm4 - s_frob_sq) / (float(n_obs) * float(n_assets)))
         if d_sq <= 1e-24:
             delta = 0.0
         else:
             b_sq = min(b_bar_sq, d_sq)
             delta = max(0.0, min(1.0, b_sq / d_sq))
+
+        shrunk_ann = ((1.0 - delta) * TRADING_DAYS_PER_YEAR) * sample_cov
+        shrunk_ann.flat[:: n_assets + 1] += delta * mu * TRADING_DAYS_PER_YEAR
+        corr_mat, corr_err = _cov_to_corr(shrunk_ann)
+        if corr_mat is None or corr_err is not None:
+            return _fail_lw(sym_tuple, target, n_obs, corr_err or "singular_matrix")
+        else:
+            pass
+        # Exact spectrum shift: eig((1 - d) S + d mu I) = (1 - d) eig(S) + d mu.
+        shrunk_eigs_ann = (1.0 - delta) * sample_eigs_ann + (delta * mu * TRADING_DAYS_PER_YEAR)
+        min_eig = _finite_float(shrunk_eigs_ann[0])
+        cond_shrunk = _safe_cond_from_eigvals(shrunk_eigs_ann)
     else:
-        if bool(np.any(diag_s <= 1e-18)):
+        if bool((diag_s <= 1e-18).any()):
             return _fail_lw(sym_tuple, target, n_obs, "degenerate_variance")
         else:
             pass
+        assert x_mat is not None
         stds = np.sqrt(diag_s)
-        sample_corr = sample_cov / np.outer(stds, stds)
-        r_bar = float(np.sum(sample_corr) - float(n_assets)) / float(n_assets * (n_assets - 1))
-        target_mat = r_bar * np.outer(stds, stds)
+        outer_stds = stds[:, np.newaxis] * stds[np.newaxis, :]
+        sample_corr = sample_cov / outer_stds
+        r_bar = float(sample_corr.sum() - float(n_assets)) / float(n_assets * (n_assets - 1))
+        target_mat = r_bar * outer_stds
         np.fill_diagonal(target_mat, diag_s)
 
         y_sq = x_mat * x_mat
         pi_mat = (y_sq.T @ y_sq) / float(n_obs) - sample_cov * sample_cov
-        pi_hat = float(np.sum(pi_mat))
+        pi_hat = float(pi_mat.sum())
 
-        # Exact Ledoit-Wolf (2004b) Appendix B off-diagonal rho estimator:
-        # theta_{ii,ij} = (1/T) sum_t x_{ti}^3 x_{tj} - s_{ii} s_{ij}.
         theta_mat = ((x_mat * y_sq).T @ x_mat) / float(n_obs) - diag_s[:, np.newaxis] * sample_cov
-        ratio_mat = np.outer(1.0 / stds, stds)  # ratio_mat[i, j] = std_j / std_i
+        ratio_mat = (1.0 / stds)[:, np.newaxis] * stds[np.newaxis, :]
         rho_off_mat = ratio_mat * theta_mat + (ratio_mat.T) * (theta_mat.T)
         np.fill_diagonal(rho_off_mat, 0.0)
-        rho_hat = float(np.sum(np.diag(pi_mat))) + 0.5 * r_bar * float(np.sum(rho_off_mat))
+        rho_hat = float(np.diagonal(pi_mat).sum()) + 0.5 * r_bar * float(rho_off_mat.sum())
 
         diff = target_mat - sample_cov
-        gamma_hat = float(np.sum(diff * diff))
+        gamma_hat = float(np.einsum("ij,ij->", diff, diff))
         if gamma_hat <= 1e-24:
             delta = 0.0
         else:
             kappa = (pi_hat - rho_hat) / gamma_hat
             delta = max(0.0, min(1.0, kappa / float(n_obs)))
 
-    shrunk = (1.0 - delta) * sample_cov + delta * target_mat
-    shrunk = 0.5 * (shrunk + shrunk.T)
-    shrunk_ann = shrunk * TRADING_DAYS_PER_YEAR
-    corr_mat, corr_err = _cov_to_corr(shrunk_ann)
-    if corr_mat is None or corr_err is not None:
-        return _fail_lw(sym_tuple, target, n_obs, corr_err or "singular_matrix")
-    else:
-        pass
-
-    eigvals = linalg.eigvalsh(shrunk_ann)
-    min_eig = _finite_float(eigvals[0])
-    cond_sample = _safe_cond_from_svd(sample_cov * TRADING_DAYS_PER_YEAR)
-    cond_shrunk = _safe_cond_from_svd(shrunk_ann)
+        shrunk = (1.0 - delta) * sample_cov + delta * target_mat
+        shrunk += shrunk.T
+        shrunk *= 0.5
+        shrunk_ann = shrunk * TRADING_DAYS_PER_YEAR
+        corr_mat, corr_err = _cov_to_corr(shrunk_ann)
+        if corr_mat is None or corr_err is not None:
+            return _fail_lw(sym_tuple, target, n_obs, corr_err or "singular_matrix")
+        else:
+            pass
+        shrunk_eigs_ann = np.linalg.eigvalsh(shrunk_ann)
+        min_eig = _finite_float(shrunk_eigs_ann[0])
+        cond_shrunk = _safe_cond_from_eigvals(shrunk_eigs_ann)
 
     return LedoitWolfCovResult(
         symbols=sym_tuple,
@@ -1757,8 +1864,9 @@ def rolling_ledoit_wolf_cov(
 ) -> tuple[LedoitWolfCovResult | None, ...]:
     """Strictly causal rolling Ledoit-Wolf covariance (`t` reads ONLY `[t - window + 1 .. t]`).
 
-    Emits `None` for indices `< window - 1`. Never inspects any row `> t`, guaranteeing
-    bitwise invariance under arbitrary future mutation, NaN injection, or truncation.
+    Uses O(N^2) rank-1 sliding covariance updates with periodic re-anchoring and single-spectrum
+    eigenvalue shifts (`scaled_identity`) while never inspecting any row `> t`, guaranteeing
+    exact bitwise invariance under arbitrary future mutation, NaN injection, or truncation.
     """
     if window < 20:
         raise ValueError(f"rolling_ledoit_wolf_cov requires window >= 20, got {window}")
@@ -1766,9 +1874,147 @@ def rolling_ledoit_wolf_cov(
         pass
     n_total = len(returns_2d)
     out: list[LedoitWolfCovResult | None] = [None] * n_total
-    for idx in range(window - 1, n_total):
-        win_slice = returns_2d[idx - window + 1 : idx + 1]
-        out[idx] = compute_ledoit_wolf_cov(win_slice, symbols, target=target)
+    if n_total < window:
+        return tuple(out)
+    else:
+        pass
+
+    sym_tuple = tuple(s.strip() for s in symbols)
+    if target not in ("scaled_identity", "constant_corr"):
+        for idx in range(window - 1, n_total):
+            out[idx] = _fail_lw(sym_tuple, "scaled_identity", window, "invalid_parameter")
+        return tuple(out)
+    else:
+        pass
+    if len(sym_tuple) < 2 or any(not s for s in sym_tuple) or len(set(sym_tuple)) != len(sym_tuple):
+        for idx in range(window - 1, n_total):
+            out[idx] = _fail_lw(sym_tuple, target, window, "invalid_parameter")
+        return tuple(out)
+    else:
+        pass
+
+    n_assets = len(sym_tuple)
+    if isinstance(returns_2d, np.ndarray) and (
+        returns_2d.ndim != 2 or returns_2d.shape[1] != n_assets
+    ):
+        for idx in range(window - 1, n_total):
+            out[idx] = _fail_lw(sym_tuple, target, window, "length_mismatch")
+        return tuple(out)
+    else:
+        pass
+
+    is_fast_nd = (
+        isinstance(returns_2d, np.ndarray)
+        and returns_2d.dtype != bool
+        and returns_2d.dtype != object
+    )
+    inv_w = 1.0 / float(window)
+    reanchor_period = 128
+
+    # Circular ring buffers storing strictly past/current rows `[0 .. idx]`.
+    win_buf = np.zeros((window, n_assets), dtype=np.float64)
+    r2_buf = np.zeros(window, dtype=np.float64)
+    err_ring: list[MissingReason | None] = [None] * window
+    bad_count = 0
+    sum_x = np.zeros(n_assets, dtype=np.float64)
+    s_xx = np.zeros((n_assets, n_assets), dtype=np.float64)
+    valid_streak = 0
+    outer_tmp = np.empty((n_assets, n_assets), dtype=np.float64)
+
+    for idx in range(n_total):
+        slot = idx % window
+        if idx >= window:
+            old_err = err_ring[slot]
+            if old_err is not None:
+                bad_count -= 1
+            else:
+                old_row = win_buf[slot]
+                sum_x -= old_row
+                np.multiply(old_row[:, np.newaxis], old_row[np.newaxis, :], out=outer_tmp)
+                s_xx -= outer_tmp
+        else:
+            pass
+
+        if is_fast_nd:
+            raw_r = np.asarray(returns_2d[idx], dtype=np.float64)
+            if bool(np.isfinite(raw_r).all()):
+                cur_row: np.ndarray | None = raw_r
+                cur_err: MissingReason | None = None
+            else:
+                cur_row = None
+                cur_err = "non_finite_input"
+        else:
+            cur_row, cur_err = _sanitize_single_row(returns_2d[idx], n_assets)
+
+        err_ring[slot] = cur_err
+        if cur_err is not None or cur_row is None:
+            bad_count += 1
+            win_buf[slot].fill(0.0)
+            r2_buf[slot] = 0.0
+            valid_streak = 0
+        else:
+            win_buf[slot] = cur_row
+            r2_buf[slot] = float(np.dot(cur_row, cur_row))
+            sum_x += cur_row
+            np.multiply(cur_row[:, np.newaxis], cur_row[np.newaxis, :], out=outer_tmp)
+            s_xx += outer_tmp
+            valid_streak += 1
+
+        if idx < window - 1:
+            continue
+        else:
+            pass
+
+        if bad_count > 0:
+            # Match exact first-row error precedence of `compute_ledoit_wolf_cov(win_slice)`.
+            first_err: MissingReason = "non_finite_input"
+            for off in range(window):
+                e_slot = err_ring[(idx - window + 1 + off) % window]
+                if e_slot is not None:
+                    first_err = e_slot
+                    break
+                else:
+                    pass
+            out[idx] = _fail_lw(sym_tuple, target, window, first_err)
+            continue
+        else:
+            pass
+
+        # Periodic re-anchoring every `reanchor_period` valid steps keeps drift < 1e-13.
+        if valid_streak == window or (valid_streak % reanchor_period == 0):
+            sum_x = np.sum(win_buf, axis=0)
+            s_xx = win_buf.T @ win_buf
+        else:
+            pass
+
+        mu_x = sum_x * inv_w
+        np.multiply(mu_x[:, np.newaxis], mu_x[np.newaxis, :], out=outer_tmp)
+        sample_cov = s_xx * inv_w - outer_tmp
+        sample_cov += sample_cov.T
+        sample_cov *= 0.5
+
+        if target == "scaled_identity":
+            # Exact identity: ||x_t - mu||^2 = ||x_t||^2 - 2 (x_t . mu) + ||mu||^2.
+            x_dot_mu = win_buf @ mu_x
+            mu_norm_sq = float(np.dot(mu_x, mu_x))
+            norm_sq = r2_buf - 2.0 * x_dot_mu + mu_norm_sq
+            mean_norm4 = float(np.dot(norm_sq, norm_sq)) * inv_w
+            out[idx] = _finish_lw_from_sample_cov(
+                sample_cov,
+                sym_tuple,
+                window,
+                target,
+                mean_norm4=mean_norm4,
+            )
+        else:
+            x_mat = win_buf - mu_x[np.newaxis, :]
+            out[idx] = _finish_lw_from_sample_cov(
+                sample_cov,
+                sym_tuple,
+                window,
+                target,
+                x_mat=x_mat,
+            )
     return tuple(out)
 
 

@@ -29,7 +29,8 @@ check:
 	$(MAKE) --no-print-directory check-workflows
 	$(BACKEND) ruff check .
 	$(BACKEND) ruff format --check .
-	$(BACKEND) pytest -n auto --dist worksteal -m "not slow" -k "not perf_gate" -q && $(BACKEND) pytest -m "not slow" -k "perf_gate" -q
+	$(BACKEND) pytest -n auto --dist worksteal -m "not slow" -k "not perf_gate" -q
+	$(BACKEND) pytest -m "not slow" -k "perf_gate" -q
 	$(MAKE) --no-print-directory check-api
 	$(FRONTEND) typecheck
 	$(FRONTEND) test

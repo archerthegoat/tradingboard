@@ -2665,59 +2665,6 @@ def refresh_cftc(conn: sqlite3.Connection, http: httpx.Client, now: datetime) ->
     return results
 
 
-def refresh_positioning(
-    conn: sqlite3.Connection,
-    http: httpx.Client,
-    now: datetime,
-    cftc_http: httpx.Client | None = None,
-) -> None:
-    """Weekly futures reports (official CFTC) and stock filings. Failures leave previous rows."""
-    fetched_at = now.isoformat(timespec="seconds")
-    if cftc_http is not None:
-        refresh_cftc(conn, cftc_http, now)
-    else:
-        with cftc.client() as owned_cftc:
-            refresh_cftc(conn, owned_cftc, now)
-    for symbol in store.watchlist_stocks(conn):
-        _pull_holders(conn, http, symbol, now, fetched_at)
-        _keep(lambda symbol=symbol: _insiders(conn, http, symbol, fetched_at))
-    store.bump_generation(conn)
-    conn.commit()
-
-
-def _pull_holders(conn, http, symbol: str, now: datetime, fetched_at: str) -> None:
-    quarters = _recent_quarters(now.date())
-    if quarters and store.latest_holder_quarter(conn, symbol) == quarters[-1].isoformat():
-        return
-    else:
-        pass
-
-    def pull() -> None:
-        for quarter in quarters:
-            summary = fmp.fetch_holder_summary(http, symbol, quarter.year, (quarter.month + 2) // 3)
-            if summary is not None:
-                store.upsert_holder(
-                    conn, symbol, summary.quarter, summary.shares, summary.holders, fetched_at
-                )
-            else:
-                pass
-
-    _keep(pull)
-
-
-def _recent_quarters(today: date) -> list[date]:
-    ends = [
-        date(year, month, day)
-        for year in range(today.year - 1, today.year + 1)
-        for month, day in ((3, 31), (6, 30), (9, 30), (12, 31))
-    ]
-    return [day for day in ends if day <= today][-3:]
-
-
-def _insiders(conn, http, symbol: str, fetched_at: str) -> None:
-    store.upsert_insiders(conn, symbol, fmp.fetch_insiders(http, symbol), fetched_at)
-
-
 def refresh_earnings(conn: sqlite3.Connection, http: httpx.Client, now: datetime) -> None:
     """The next three weeks of announcement dates via FMP. A failed fetch keeps previous rows."""
     today = now.astimezone(NEW_YORK).date()

@@ -44,6 +44,7 @@ from app.domain._sv_nulls import (
 )
 from app.domain._sv_oos import (
     _resolve_fresh_tail_oos_start_idx,
+    _ValidationAccelerationHooks,
     evaluate_fresh_tail_oos,
     validate_strategy,
 )

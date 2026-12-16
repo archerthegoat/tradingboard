@@ -25,7 +25,7 @@ from __future__ import annotations
 import bisect
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal
 
@@ -123,6 +123,7 @@ class SessionAccountingContext:
     comm_rate: float
     half_spread_rate: float
     slip_rate: float
+    us3m_accruals: Mapping[tuple[str, str], float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -440,6 +441,7 @@ def prepare_accounting_context(
     else:
         pass
 
+    us3m_accruals: dict[tuple[str, str], float] = {}
     if cash_yield == "US3M":
         if us3m_fixings is None:
             raise ValueError("us3m_fixing_stale_or_missing: us3m_fixings required for US3M mode")
@@ -451,6 +453,21 @@ def prepare_accounting_context(
         validate_us3m_fixings_for_dates(
             dates, fix_dates, max_stale_calendar_days=max_stale_calendar_days
         )
+        # Precompute exact Act/365 overnight accruals once per consecutive session pair.
+        date_ords = [date.fromisoformat(d).toordinal() for d in dates]
+        fix_ords = [date.fromisoformat(fd).toordinal() for fd in fix_dates]
+        f_ptr = 0
+        n_fix = len(fix_dates)
+        for idx in range(1, len(dates)):
+            prev_d = dates[idx - 1]
+            cur_d = dates[idx]
+            delta_days = date_ords[idx] - date_ords[idx - 1]
+            while f_ptr + 1 < n_fix and fix_dates[f_ptr + 1] <= prev_d:
+                f_ptr += 1
+            if date_ords[idx - 1] - fix_ords[f_ptr] <= max_stale_calendar_days:
+                us3m_accruals[(prev_d, cur_d)] = (fix_rates[f_ptr] / 100.0) * (delta_days / 365.0)
+            else:
+                pass
     else:
         fix_dates = ()
         fix_rates = ()
@@ -514,6 +531,7 @@ def prepare_accounting_context(
         comm_rate=costs.commission_bps / 10_000.0,
         half_spread_rate=(0.5 * costs.spread_bps) / 10_000.0,
         slip_rate=costs.slippage_bps / 10_000.0,
+        us3m_accruals=us3m_accruals,
     )
 
 
@@ -568,13 +586,16 @@ def advance_session(
     """
     w_target = _validate_target_weights(target_weights, ctx.sym_set, ctx.symbols, prev_d)
     w_close = state.close_weights
-    c_on = (
-        _accrue_from_indexed_fixings(
-            prev_d, cur_d, ctx.fix_dates, ctx.fix_rates, ctx.max_stale_calendar_days
-        )
-        if ctx.cash_yield == "US3M"
-        else 0.0
-    )
+    if ctx.cash_yield == "US3M":
+        cached_c = ctx.us3m_accruals.get((prev_d, cur_d))
+        if cached_c is not None:
+            c_on = cached_c
+        else:
+            c_on = _accrue_from_indexed_fixings(
+                prev_d, cur_d, ctx.fix_dates, ctx.fix_rates, ctx.max_stale_calendar_days
+            )
+    else:
+        c_on = 0.0
     cash_prev = max(0.0, 1.0 - sum(w_close.values()))
 
     if ctx.fill_convention == "next_open":

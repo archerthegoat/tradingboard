@@ -38,6 +38,7 @@ TRADING_DAYS_PER_YEAR = 252.0
 SQRT_252 = math.sqrt(TRADING_DAYS_PER_YEAR)
 DEFAULT_DEV_CUTOFF = verify_core.FINAL_OOS_START
 DEFAULT_CHUNK_SIZE = 1_000
+_MC_MICRO_BATCH = 250
 DEFAULT_FAN_STEP = 21
 DEFAULT_DD_THRESHOLDS_PCT: tuple[int, ...] = (10, 15, 20, 30, 40, 50)
 MIN_AUTO_BLOCK = 10
@@ -599,6 +600,9 @@ def _evaluate_chunk_metrics(
     r_strat: np.ndarray,
     r_bench: np.ndarray | None,
     fan_steps: tuple[int, ...],
+    *,
+    log1p_strat: np.ndarray | None = None,
+    log1p_bench: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
     """Vectorized per-path log-space ruin-masked metrics (bitwise chunk-size invariant)."""
     n_chunk, horizon = r_strat.shape
@@ -617,36 +621,57 @@ def _evaluate_chunk_metrics(
         sharpe = np.full(n_chunk, np.nan, dtype=np.float64)
 
     # Unconditional per-path log-space accumulation with per-step ruin mask (zero chunk-level
-    # branching => exact bitwise chunk_size invariance and zero float64 cumprod/std overflow).
-    is_ruin = r_strat <= -1.0 + 1e-12
-    ruined = np.maximum.accumulate(is_ruin, axis=1)
-    safe_r = np.where(is_ruin, 0.0, r_strat)
-    del is_ruin
-    buf = np.log1p(safe_r)
-    del safe_r
+    # branching on value semantics => exact bitwise chunk_size invariance and zero overflow).
+    if log1p_strat is not None:
+        ruined: np.ndarray | None = None
+        buf = log1p_strat
+    else:
+        is_ruin = r_strat <= -1.0 + 1e-12
+        if bool(np.any(is_ruin)):
+            ruined = np.maximum.accumulate(is_ruin, axis=1)
+            safe_r = np.where(is_ruin, 0.0, r_strat)
+            del is_ruin
+            buf = np.log1p(safe_r)
+            del safe_r
+        else:
+            del is_ruin
+            ruined = None
+            buf = np.log1p(r_strat)
     np.cumsum(buf, axis=1, out=buf)
 
-    term_ruined = ruined[:, -1]
     term_log_eq = buf[:, -1].copy()
-    term_ret_pct = np.where(
-        term_ruined,
-        -100.0,
-        np.expm1(np.minimum(term_log_eq, LOG_EQ_CAP)) * 100.0,
-    )
-    cagr_pct = np.where(
-        term_ruined,
-        -100.0,
-        np.expm1(np.minimum(term_log_eq * ann_exp, LOG_EQ_CAP)) * 100.0,
-    )
+    if ruined is not None:
+        term_ruined = ruined[:, -1]
+        term_ret_pct = np.where(
+            term_ruined,
+            -100.0,
+            np.expm1(np.minimum(term_log_eq, LOG_EQ_CAP)) * 100.0,
+        )
+        cagr_pct = np.where(
+            term_ruined,
+            -100.0,
+            np.expm1(np.minimum(term_log_eq * ann_exp, LOG_EQ_CAP)) * 100.0,
+        )
+    else:
+        term_ret_pct = np.expm1(np.minimum(term_log_eq, LOG_EQ_CAP)) * 100.0
+        cagr_pct = np.expm1(np.minimum(term_log_eq * ann_exp, LOG_EQ_CAP)) * 100.0
+
+    nz_fi = [fi for fi, s in enumerate(fan_steps) if s > 0]
+    nz_cols = np.asarray([fan_steps[fi] - 1 for fi in nz_fi], dtype=np.intp)
     for fi, step in enumerate(fan_steps):
         if step == 0:
             eq_fan_chunk[:, fi] = 1.0
+            dd_fan_chunk[:, fi] = 0.0
         else:
-            eq_fan_chunk[:, fi] = np.where(
-                ruined[:, step - 1],
-                0.0,
-                np.exp(np.minimum(buf[:, step - 1], LOG_EQ_CAP)),
-            )
+            pass
+    if nz_fi:
+        eq_slices = np.exp(np.minimum(buf[:, nz_cols], LOG_EQ_CAP))
+        if ruined is not None:
+            eq_fan_chunk[:, nz_fi] = np.where(ruined[:, nz_cols], 0.0, eq_slices)
+        else:
+            eq_fan_chunk[:, nz_fi] = eq_slices
+    else:
+        pass
 
     log_peak = np.maximum.accumulate(buf, axis=1)
     np.maximum(0.0, log_peak, out=log_peak)
@@ -655,15 +680,17 @@ def _evaluate_chunk_metrics(
     np.expm1(buf, out=buf)
     np.negative(buf, out=buf)
     np.clip(buf, 0.0, 1.0, out=buf)
-    buf[ruined] = 1.0
-    del ruined
+    if ruined is not None:
+        buf[ruined] = 1.0
+        del ruined
+    else:
+        pass
 
     max_dd_pct = np.max(buf, axis=1) * 100.0
-    for fi, step in enumerate(fan_steps):
-        if step == 0:
-            dd_fan_chunk[:, fi] = 0.0
-        else:
-            dd_fan_chunk[:, fi] = buf[:, step - 1] * 100.0
+    if nz_fi:
+        dd_fan_chunk[:, nz_fi] = buf[:, nz_cols] * 100.0
+    else:
+        pass
 
     # Vectorized exact max consecutive underwater sessions (zero Python inner loop).
     uw = buf > 1e-12
@@ -700,27 +727,43 @@ def _evaluate_chunk_metrics(
 
     if r_bench is not None:
         bench_fan_chunk = np.empty((n_chunk, n_fan), dtype=np.float64)
-        is_ruin_b = r_bench <= -1.0 + 1e-12
-        ruined_b = np.maximum.accumulate(is_ruin_b, axis=1)
-        safe_b = np.where(is_ruin_b, 0.0, r_bench)
-        del is_ruin_b
-        buf_b = np.log1p(safe_b)
-        del safe_b
+        if log1p_bench is not None:
+            ruined_b: np.ndarray | None = None
+            buf_b = log1p_bench
+        else:
+            is_ruin_b = r_bench <= -1.0 + 1e-12
+            if bool(np.any(is_ruin_b)):
+                ruined_b = np.maximum.accumulate(is_ruin_b, axis=1)
+                safe_b = np.where(is_ruin_b, 0.0, r_bench)
+                del is_ruin_b
+                buf_b = np.log1p(safe_b)
+                del safe_b
+            else:
+                del is_ruin_b
+                ruined_b = None
+                buf_b = np.log1p(r_bench)
         np.cumsum(buf_b, axis=1, out=buf_b)
-        cagr_b = np.where(
-            ruined_b[:, -1],
-            -100.0,
-            np.expm1(np.minimum(buf_b[:, -1] * ann_exp, LOG_EQ_CAP)) * 100.0,
-        )
+        if ruined_b is not None:
+            cagr_b = np.where(
+                ruined_b[:, -1],
+                -100.0,
+                np.expm1(np.minimum(buf_b[:, -1] * ann_exp, LOG_EQ_CAP)) * 100.0,
+            )
+        else:
+            cagr_b = np.expm1(np.minimum(buf_b[:, -1] * ann_exp, LOG_EQ_CAP)) * 100.0
         for fi, step in enumerate(fan_steps):
             if step == 0:
                 bench_fan_chunk[:, fi] = 1.0
             else:
-                bench_fan_chunk[:, fi] = np.where(
-                    ruined_b[:, step - 1],
-                    0.0,
-                    np.exp(np.minimum(buf_b[:, step - 1], LOG_EQ_CAP)),
-                )
+                pass
+        if nz_fi:
+            b_slices = np.exp(np.minimum(buf_b[:, nz_cols], LOG_EQ_CAP))
+            if ruined_b is not None:
+                bench_fan_chunk[:, nz_fi] = np.where(ruined_b[:, nz_cols], 0.0, b_slices)
+            else:
+                bench_fan_chunk[:, nz_fi] = b_slices
+        else:
+            pass
         del buf_b, ruined_b
         out["active_cagr_pp"] = cagr_pct - cagr_b
         out["bench_fan"] = bench_fan_chunk
@@ -779,20 +822,37 @@ def _evaluate_indexed_chunk_metrics(
     bench_arr: np.ndarray | None,
     fan_steps: tuple[int, ...],
     stripe_size: int = 200,
+    *,
+    log1p_strat_1d: np.ndarray | None = None,
+    log1p_bench_1d: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
     """Evaluate metrics for an `(M, H)` int32 index chunk in bounded-RAM stripes."""
     n_chunk = int(idx_mat.shape[0])
     has_bench = bench_arr is not None
     out = _alloc_chunk_metrics(n_chunk, len(fan_steps), has_bench)
+    no_ruin_s = not bool(np.any(strat_arr <= -1.0 + 1e-12))
+    lp_s_1d = (
+        (log1p_strat_1d if log1p_strat_1d is not None else np.log1p(strat_arr))
+        if no_ruin_s
+        else None
+    )
+    no_ruin_b = bench_arr is not None and not bool(np.any(bench_arr <= -1.0 + 1e-12))
+    lp_b_1d = (
+        (log1p_bench_1d if log1p_bench_1d is not None else np.log1p(bench_arr))
+        if (bench_arr is not None and no_ruin_b)
+        else None
+    )
 
     s0 = 0
     while s0 < n_chunk:
         s1 = min(n_chunk, s0 + stripe_size)
         sub_idx = idx_mat[s0:s1]
         r_s = strat_arr[sub_idx]
+        lp_s = lp_s_1d[sub_idx] if lp_s_1d is not None else None
         r_b = bench_arr[sub_idx] if bench_arr is not None else None
-        sub_m = _evaluate_chunk_metrics(r_s, r_b, fan_steps)
-        del r_s, r_b
+        lp_b = lp_b_1d[sub_idx] if lp_b_1d is not None else None
+        sub_m = _evaluate_chunk_metrics(r_s, r_b, fan_steps, log1p_strat=lp_s, log1p_bench=lp_b)
+        del r_s, r_b, lp_s, lp_b
         _copy_stripe_metrics(out, sub_m, s0, s1, has_bench)
         del sub_m
         s0 = s1
@@ -1004,6 +1064,65 @@ def estimate_auto_block_length(returns: np.ndarray) -> int:
     b_vol = _politis_white_block_length_1d(centered * centered)
     chosen = int(round(max(b_ret, b_vol)))
     return max(MIN_AUTO_BLOCK, min(MAX_AUTO_BLOCK, chosen))
+
+
+def _sample_stationary_block_indices_batch(
+    rng: np.random.Generator,
+    batch_size: int,
+    n_obs: int,
+    horizon: int,
+    mean_block: int,
+) -> np.ndarray:
+    """Vectorized Politis-Romano stationary block indices for `(batch_size, horizon)` int32."""
+    if mean_block <= 1:
+        return rng.integers(0, n_obs, size=(batch_size, horizon), dtype=np.int32)
+    else:
+        pass
+    p_geo = 1.0 / float(mean_block)
+    n_init = max(8, int(math.ceil(float(horizon) / float(mean_block) * 1.25)) + 16)
+    lengths = rng.geometric(p_geo, size=(batch_size, n_init))
+    starts = rng.integers(0, n_obs, size=(batch_size, n_init))
+    row_sums = np.sum(lengths, axis=1)
+    while int(np.min(row_sums)) < horizon:
+        deficit = horizon - int(np.min(row_sums))
+        extra_n = max(8, int(math.ceil(float(deficit) / float(mean_block) * 1.3)) + 12)
+        extra_l = rng.geometric(p_geo, size=(batch_size, extra_n))
+        extra_s = rng.integers(0, n_obs, size=(batch_size, extra_n))
+        lengths = np.concatenate((lengths, extra_l), axis=1)
+        starts = np.concatenate((starts, extra_s), axis=1)
+        row_sums = row_sums + np.sum(extra_l, axis=1)
+
+    cum = np.cumsum(lengths, axis=1)
+    prev_cum = cum - lengths
+    eff_len = np.clip(horizon - prev_cum, 0, lengths)
+    eff_flat = eff_len.ravel()
+    nz = eff_flat > 0
+    nz_len = eff_flat[nz]
+    nz_start = starts.ravel()[nz]
+    seg_pos = np.cumsum(nz_len) - nz_len
+    total_el = batch_size * horizon
+    base_delta = nz_start - seg_pos
+    flat_idx = (
+        (np.repeat(base_delta, nz_len) + np.arange(total_el, dtype=np.int64)) % n_obs
+    ).astype(np.int32, copy=False)
+    return flat_idx.reshape((batch_size, horizon))
+
+
+def _sample_cbb_indices_batch(
+    rng: np.random.Generator,
+    batch_size: int,
+    n_obs: int,
+    horizon: int,
+    block_length: int,
+) -> np.ndarray:
+    """Vectorized Circular Block Bootstrap indices for `(batch_size, horizon)` int32."""
+    n_blocks = int(math.ceil(float(horizon) / float(block_length)))
+    starts = rng.integers(0, n_obs, size=(batch_size, n_blocks))
+    offsets = np.arange(block_length, dtype=np.int64)
+    idx_3d = (starts[:, :, np.newaxis] + offsets[np.newaxis, np.newaxis, :]) % n_obs
+    return idx_3d.reshape((batch_size, n_blocks * block_length))[:, :horizon].astype(
+        np.int32, copy=False
+    )
 
 
 def _sample_stationary_block_indices(
@@ -1260,14 +1379,25 @@ def run_block_bootstrap_mc(
     def _eval_chunk(p_start: int, p_end: int, fan_steps: tuple[int, ...]) -> dict[str, np.ndarray]:
         cur_m = p_end - p_start
         idx_mat = np.empty((cur_m, horizon), dtype=np.int32)
-        for local_i, p_idx in enumerate(range(p_start, p_end)):
-            rng_p = np.random.Generator(np.random.PCG64(_path_seed_64(seed_int, p_idx)))
+        b_first = p_start // _MC_MICRO_BATCH
+        b_last = (p_end - 1) // _MC_MICRO_BATCH
+        out_pos = 0
+        for b_id in range(b_first, b_last + 1):
+            rng_b = np.random.Generator(np.random.PCG64(_path_seed_64(seed_int, b_id)))
             if method == "stationary":
-                idx_mat[local_i, :] = _sample_stationary_block_indices(
-                    rng_p, n_obs, horizon, eff_block
+                batch_idx = _sample_stationary_block_indices_batch(
+                    rng_b, _MC_MICRO_BATCH, n_obs, horizon, eff_block
                 )
             else:
-                idx_mat[local_i, :] = _sample_cbb_indices(rng_p, n_obs, horizon, eff_block)
+                batch_idx = _sample_cbb_indices_batch(
+                    rng_b, _MC_MICRO_BATCH, n_obs, horizon, eff_block
+                )
+            g0 = b_id * _MC_MICRO_BATCH
+            lo = max(p_start, g0) - g0
+            hi = min(p_end, g0 + _MC_MICRO_BATCH) - g0
+            take = hi - lo
+            idx_mat[out_pos : out_pos + take, :] = batch_idx[lo:hi, :]
+            out_pos += take
         return _evaluate_indexed_chunk_metrics(idx_mat, strat_arr, bench_arr, fan_steps)
 
     block_kind = (
@@ -2089,6 +2219,98 @@ def _build_regime_markov_model(
     return active_names, pools, pi_init, trans_eff, onset_state, note_extra
 
 
+def _sample_regime_markov_batch_indices(
+    rng: np.random.Generator,
+    *,
+    batch_size: int,
+    horizon: int,
+    mean_block: int,
+    all_pools: np.ndarray,
+    pool_lens: np.ndarray,
+    pool_offsets: np.ndarray,
+    pi_cdf: np.ndarray,
+    trans_cdf: np.ndarray,
+    scenario: VolStressScenario,
+    onset_state: int,
+    onset_sessions: int,
+) -> np.ndarray:
+    """Vectorized Regime-Markov block switching across `(batch_size, horizon)` int32 paths."""
+    out = np.empty((batch_size, horizon), dtype=np.int32)
+    n_states = int(pool_lens.size)
+    p_geo = 1.0 / float(max(1, mean_block))
+    pos0 = 0
+
+    if scenario == "vol_shock_onset" and onset_sessions > 0:
+        force_n = min(horizon, onset_sessions)
+        onset_len = int(pool_lens[onset_state])
+        onset_base = int(pool_offsets[onset_state])
+        onset_local = _sample_stationary_block_indices_batch(
+            rng, batch_size, onset_len, force_n, mean_block
+        )
+        out[:, :force_n] = all_pools[onset_base + onset_local]
+        pos0 = force_n
+        if pos0 >= horizon:
+            return out
+        else:
+            pass
+        u_after = rng.random(batch_size)
+        cur_state = np.minimum(
+            np.searchsorted(trans_cdf[onset_state], u_after, side="right"),
+            n_states - 1,
+        )
+    else:
+        u0 = rng.random(batch_size)
+        cur_state = np.minimum(np.searchsorted(pi_cdf, u0, side="right"), n_states - 1)
+
+    rem = horizon - pos0
+    if p_geo >= 1.0:
+        n_blocks = rem
+        lengths = np.ones((batch_size, n_blocks), dtype=np.int64)
+    else:
+        n_init = max(8, int(math.ceil(float(rem) / float(mean_block) * 1.25)) + 16)
+        lengths = rng.geometric(p_geo, size=(batch_size, n_init))
+        row_sums = np.sum(lengths, axis=1)
+        while int(np.min(row_sums)) < rem:
+            deficit = rem - int(np.min(row_sums))
+            extra_n = max(8, int(math.ceil(float(deficit) / float(mean_block) * 1.3)) + 12)
+            extra_l = rng.geometric(p_geo, size=(batch_size, extra_n))
+            lengths = np.concatenate((lengths, extra_l), axis=1)
+            row_sums = row_sums + np.sum(extra_l, axis=1)
+        n_blocks = int(lengths.shape[1])
+
+    states = np.empty((batch_size, n_blocks), dtype=np.int64)
+    states[:, 0] = cur_state
+    if n_blocks > 1:
+        u_tr = rng.random((batch_size, n_blocks - 1))
+        for k in range(1, n_blocks):
+            cdfs = trans_cdf[cur_state]
+            nxt = np.sum(cdfs <= u_tr[:, k - 1 : k], axis=1)
+            cur_state = np.minimum(nxt, n_states - 1)
+            states[:, k] = cur_state
+    else:
+        pass
+
+    cum = np.cumsum(lengths, axis=1)
+    prev_cum = cum - lengths
+    eff_len = np.clip(rem - prev_cum, 0, lengths)
+    eff_flat = eff_len.ravel()
+    nz = eff_flat > 0
+    nz_len = eff_flat[nz]
+    nz_state = states.ravel()[nz]
+    nz_plen = pool_lens[nz_state]
+    nz_pbase = pool_offsets[nz_state]
+    nz_start = np.floor(rng.random(nz_state.size) * nz_plen).astype(np.int64)
+
+    seg_pos = np.cumsum(nz_len) - nz_len
+    total_el = batch_size * rem
+    local_idx = (
+        np.repeat(nz_start - seg_pos, nz_len) + np.arange(total_el, dtype=np.int64)
+    ) % np.repeat(nz_plen, nz_len)
+    flat_idx = all_pools[np.repeat(nz_pbase, nz_len) + local_idx]
+    out[:, pos0:] = flat_idx.reshape((batch_size, rem))
+    return out
+
+
 def _sample_regime_markov_path_indices(
     rng: np.random.Generator,
     *,
@@ -2368,22 +2590,43 @@ def run_vol_stress_mc(
     trans_cdf = np.cumsum(trans_eff, axis=1)
     trans_cdf[:, -1] = 1.0
 
+    n_states = len(active_names)
+    pool_lens = np.asarray([int(pools[s].size) for s in range(n_states)], dtype=np.int64)
+    pool_offsets = np.zeros(n_states, dtype=np.int64)
+    if n_states > 1:
+        np.cumsum(pool_lens[:-1], out=pool_offsets[1:])
+    else:
+        pass
+    all_pools = np.concatenate([pools[s] for s in range(n_states)]).astype(np.int32, copy=False)
+
     def _eval_chunk(p_start: int, p_end: int, fan_steps: tuple[int, ...]) -> dict[str, np.ndarray]:
         cur_m = p_end - p_start
         idx_mat = np.empty((cur_m, horizon), dtype=np.int32)
-        for local_i, p_idx in enumerate(range(p_start, p_end)):
-            rng_p = np.random.Generator(np.random.PCG64(_path_seed_64(seed_int, p_idx)))
-            idx_mat[local_i, :] = _sample_regime_markov_path_indices(
-                rng_p,
+        b_first = p_start // _MC_MICRO_BATCH
+        b_last = (p_end - 1) // _MC_MICRO_BATCH
+        out_pos = 0
+        for b_id in range(b_first, b_last + 1):
+            rng_b = np.random.Generator(np.random.PCG64(_path_seed_64(seed_int, b_id)))
+            batch_idx = _sample_regime_markov_batch_indices(
+                rng_b,
+                batch_size=_MC_MICRO_BATCH,
                 horizon=horizon,
                 mean_block=mean_block_length,
-                pools=pools,
+                all_pools=all_pools,
+                pool_lens=pool_lens,
+                pool_offsets=pool_offsets,
                 pi_cdf=pi_cdf,
                 trans_cdf=trans_cdf,
                 scenario=scenario,
                 onset_state=onset_state,
                 onset_sessions=onset_crisis_sessions,
             )
+            g0 = b_id * _MC_MICRO_BATCH
+            lo = max(p_start, g0) - g0
+            hi = min(p_end, g0 + _MC_MICRO_BATCH) - g0
+            take = hi - lo
+            idx_mat[out_pos : out_pos + take, :] = batch_idx[lo:hi, :]
+            out_pos += take
         return _evaluate_indexed_chunk_metrics(idx_mat, strat_arr, bench_arr, fan_steps)
 
     note = (
@@ -2716,50 +2959,82 @@ def run_garch_fhs_stress_mc(
         cur_m = p_end - p_start
         has_bench = z_pool_b is not None
         out = _alloc_chunk_metrics(cur_m, len(fan_steps), has_bench)
-        # Process in 200-path stripes so E3b stays strictly < 25 MB peak RAM even at chunk=1000.
-        stripe_size = 200
+        # Process in 500-path stripes in contiguous `(horizon, sm)` layout so E3b stays < 25 MB RAM
+        # while slashing per-step Python dispatch count by 2.5x.
+        stripe_size = 500 if not has_bench else 250
         max_daily_var = 1.0
         s0 = 0
         while s0 < cur_m:
             s1 = min(cur_m, s0 + stripe_size)
             sm = s1 - s0
-            z_s = np.empty((sm, horizon), dtype=np.float64)
-            z_b = np.empty((sm, horizon), dtype=np.float64) if has_bench else None
+            g_start = p_start + s0
+            g_end = p_start + s1
+            z_s_t = np.empty((horizon, sm), dtype=np.float64)
+            z_b_t = np.empty((horizon, sm), dtype=np.float64) if has_bench else None
 
-            for local_i, p_idx in enumerate(range(p_start + s0, p_start + s1)):
-                rng_p = np.random.Generator(np.random.PCG64(_path_seed_64(seed_int, p_idx)))
+            b_first = g_start // _MC_MICRO_BATCH
+            b_last = (g_end - 1) // _MC_MICRO_BATCH
+            col_pos = 0
+            for b_id in range(b_first, b_last + 1):
+                rng_b = np.random.Generator(np.random.PCG64(_path_seed_64(seed_int, b_id)))
+                g0 = b_id * _MC_MICRO_BATCH
+                lo = max(g_start, g0) - g0
+                hi = min(g_end, g0 + _MC_MICRO_BATCH) - g0
+                take = hi - lo
                 if innovations == "empirical_fhs":
-                    picks = rng_p.integers(0, pool_len, size=horizon)
-                    z_s[local_i, :] = z_pool_s[picks]
-                    if z_b is not None and z_pool_b is not None:
-                        z_b[local_i, :] = z_pool_b[picks]
+                    picks = rng_b.integers(0, pool_len, size=(horizon, _MC_MICRO_BATCH))
+                    sub_picks = picks[:, lo:hi]
+                    z_s_t[:, col_pos : col_pos + take] = z_pool_s[sub_picks]
+                    if z_b_t is not None and z_pool_b is not None:
+                        z_b_t[:, col_pos : col_pos + take] = z_pool_b[sub_picks]
                     else:
                         pass
                 else:
-                    z_s[local_i, :] = rng_p.standard_t(student_t_df, size=horizon) * t_norm_factor
+                    draws_t = rng_b.standard_t(student_t_df, size=(horizon, _MC_MICRO_BATCH))
+                    np.multiply(
+                        draws_t[:, lo:hi],
+                        t_norm_factor,
+                        out=z_s_t[:, col_pos : col_pos + take],
+                    )
+                col_pos += take
 
             # Cap daily conditional variance at 1.0 (100% daily std ~1587% ann vol) to prevent
             # float64 overflow on extreme Student-t stress draws while preserving genuine ruin.
             sig2_s = np.full(sm, min(sigma0_sq_s, max_daily_var), dtype=np.float64)
+            sig_buf = np.empty(sm, dtype=np.float64)
+            eps_buf = np.empty(sm, dtype=np.float64)
             for t in range(horizon):
-                eps_t = np.sqrt(sig2_s) * z_s[:, t]
-                z_s[:, t] = np.clip(mu_s + eps_t, -1.0, 5.0)
+                row_s = z_s_t[t]
+                np.sqrt(sig2_s, out=sig_buf)
+                np.multiply(sig_buf, row_s, out=eps_buf)
+                np.add(eps_buf, mu_s, out=row_s)
+                np.maximum(row_s, -1.0, out=row_s)
+                np.minimum(row_s, 5.0, out=row_s)
                 sig2_s = np.minimum(
-                    omega_s + alpha_s * (eps_t * eps_t) + beta_s * sig2_s, max_daily_var
+                    omega_s + alpha_s * (eps_buf * eps_buf) + beta_s * sig2_s, max_daily_var
                 )
 
-            if z_b is not None:
+            if z_b_t is not None:
                 sig2_b = np.full(sm, min(sigma0_sq_b, max_daily_var), dtype=np.float64)
                 for t in range(horizon):
-                    eps_b = np.sqrt(sig2_b) * z_b[:, t]
-                    z_b[:, t] = np.clip(mu_b + eps_b, -1.0, 5.0)
+                    row_b = z_b_t[t]
+                    np.sqrt(sig2_b, out=sig_buf)
+                    np.multiply(sig_buf, row_b, out=eps_buf)
+                    np.add(eps_buf, mu_b, out=row_b)
+                    np.maximum(row_b, -1.0, out=row_b)
+                    np.minimum(row_b, 5.0, out=row_b)
                     sig2_b = np.minimum(
-                        omega_b + alpha_b * (eps_b * eps_b) + beta_b * sig2_b, max_daily_var
+                        omega_b + alpha_b * (eps_buf * eps_buf) + beta_b * sig2_b, max_daily_var
                     )
             else:
                 pass
-            sub_m = _evaluate_chunk_metrics(z_s, z_b, fan_steps)
-            del z_s, z_b
+
+            r_s_c = np.ascontiguousarray(z_s_t.T)
+            del z_s_t
+            r_b_c = np.ascontiguousarray(z_b_t.T) if z_b_t is not None else None
+            del z_b_t
+            sub_m = _evaluate_chunk_metrics(r_s_c, r_b_c, fan_steps)
+            del r_s_c, r_b_c
             _copy_stripe_metrics(out, sub_m, s0, s1, has_bench)
             del sub_m
             s0 = s1
