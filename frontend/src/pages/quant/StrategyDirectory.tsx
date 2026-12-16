@@ -8,6 +8,7 @@ import { Segmented, type SegmentedOption, SortHeader, StatusBadge } from '@/comp
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import {
+  computeStrategyGateProgress,
   fmtFixed,
   fmtPctVal,
   fmtPpVal,
@@ -22,7 +23,6 @@ import {
   type StrategyObjective,
   type StrategyStatus,
 } from './quantHelpers'
-import { computeStrategyGateProgress } from './StrategyGateFunnel'
 import { isFiniteNum } from './v4QuantFormat'
 
 type MatrixSortKey = 'priority' | 'cagr_b' | 'sharpe_b' | 'mdd_b' | 'gates'

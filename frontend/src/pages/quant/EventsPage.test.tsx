@@ -826,8 +826,9 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
   expect(radar).toHaveTextContent('SMH')
   expect(radar).toHaveTextContent('今日已触发')
 
-  // Clicking the published radar card opens Research Lab directly on SMH_PE_COMPRESS
-  await userEvent.click(within(radar).getByRole('button', { name: /SMH_PE_COMPRESS/ }))
+  // Clicking "事件档案" on the published radar card opens Research Lab directly on SMH_PE_COMPRESS
+  const smhCard = within(radar).getByRole('article', { name: '事件 SMH_PE_COMPRESS' })
+  await userEvent.click(within(smhCard).getByRole('button', { name: /事件档案/ }))
 
   // Timeline header & collapsed episode ledger for SMH published event (OOS disclosed)
   const tl = await screen.findByRole('region', { name: '目标标的历史触发时间轴' })
@@ -1281,12 +1282,17 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
 
   renderEvents('/events')
 
-  // Dual-Layer Active Radar + Orthogonal Confluence + Greyed Watch Pool
+  // Dual-Layer Active Radar + Orthogonal Confluence + collapsed Research Backlog (OOS-safe Watch Pool)
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
   await waitFor(() => expect(radar).toHaveTextContent('2026-11-03'))
   expect(radar).toHaveTextContent('机会窗口支柱 2 · 共振激活')
-  expect(radar).toHaveTextContent('研究观察池（未挂出 · 共 1 项）')
-  expect(radar).toHaveTextContent('2026-10-29')
+  const backlog = screen.getByRole('region', { name: '研究候补池' })
+  expect(backlog).toHaveTextContent('严禁泄露 ≥ 2022-12-01 OOS 收益')
+  expect(within(backlog).queryByText('2026-10-29')).toBeNull()
+  await userEvent.click(within(backlog).getByRole('button', { expanded: false }))
+  expect(backlog).toHaveTextContent('研究观察池（未挂出 · 共 1 项）')
+  expect(backlog).toHaveTextContent('严禁泄露 OOS 收益')
+  expect(backlog).toHaveTextContent('2026-10-29')
 
   // Switch to Quant Lab workbench to inspect Event Definition Card, DSR/CI/WFE/Cycle & 6-Category Filter
   await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化验证' }))
@@ -1570,14 +1576,22 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
   expect(screen.queryByRole('complementary', { name: '事件列表' })).not.toBeInTheDocument()
   await waitFor(() => expect(radar).toHaveTextContent('当前暂无已通过完整验证并挂出可用的事件（0 项）'))
-  expect(radar).toHaveTextContent('Dev+FDR 已通过 · 待 OOS 样本（1 项）')
-  expect(radar).toHaveTextContent('VOL_VIX_PANIC_DD63')
-  expect(radar).toHaveTextContent('2025-04-04 (+24.68 pp)')
-  expect(radar).toHaveTextContent('复检解锁 2027-06-08')
-  expect(radar).toHaveTextContent('v2.0 归档')
+
+  // Collapsed OOS-safe Research Backlog discloses waiting_oos_pool (frozen snapshot only) & watch_pool on 1 click
+  const backlog = screen.getByRole('region', { name: '研究候补池' })
+  expect(backlog).toHaveTextContent('严禁泄露 ≥ 2022-12-01 OOS 收益')
+  expect(within(backlog).queryByText('VOL_VIX_PANIC_DD63')).toBeNull()
+  await userEvent.click(within(backlog).getByRole('button', { expanded: false }))
+  expect(backlog).toHaveTextContent('Dev+FDR 已通过 · 待 OOS 样本（1 项）')
+  expect(backlog).toHaveTextContent('仅展示上次入账冻结快照，零新增泄漏')
+  expect(backlog).toHaveTextContent('VOL_VIX_PANIC_DD63')
+  expect(backlog).toHaveTextContent('冻结快照 #31：1/2 轮 · +24.68pp')
+  expect(backlog).toHaveTextContent('复检解锁 2027-06-08')
+  expect(backlog).toHaveTextContent('严禁泄露 OOS 收益')
+  expect(backlog).toHaveTextContent('v2.0 归档')
 
   // 2. Click "查看审核档案" -> opens unified Events Verification view in stage-grouped mode on VOL_VIX_PANIC_DD63
-  await userEvent.click(within(radar).getByRole('button', { name: /查看审核档案/ }))
+  await userEvent.click(within(backlog).getByRole('button', { name: /查看审核档案/ }))
   const ws = await screen.findByRole('region', { name: '事件工作区' })
   const sidebar = screen.getByRole('complementary', { name: '事件列表' })
   expect(within(sidebar).getByRole('button', { name: '按阶段' })).toHaveAttribute('aria-pressed', 'true')

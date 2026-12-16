@@ -1107,6 +1107,7 @@ describe('v4QuantFormat finite fail-closed helpers', () => {
 
 describe('v4 workbench routing & panel wiring integration', () => {
   test('Market workbench labels tab as 波动与跨资产 with ?tab=volatility and mounts CrossAssetPcaPanel', async () => {
+    const user = userEvent.setup()
     vi.stubGlobal(
       'fetch',
       vi.fn(async (request: Request) => {
@@ -1182,6 +1183,9 @@ describe('v4 workbench routing & panel wiring integration', () => {
     const volTab = within(tablist).getByRole('tab', { name: '波动与跨资产' })
     expect(volTab).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=volatility')
+
+    const subSwitch = screen.getByRole('group', { name: '跨资产与波动子视图' })
+    await user.click(within(subSwitch).getByRole('button', { name: '跨资产相关性 & PCA' }))
 
     const pcaPanel = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
     expect(pcaPanel).toHaveTextContent('3.12')
