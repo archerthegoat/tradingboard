@@ -11,6 +11,19 @@ WorkingDirectory=__REPO__
 Environment=PATH=__PATH__
 Environment=UV_PYTHON_PREFERENCE=managed
 Environment=LONGBRIDGE_REGION=global
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
 Environment=TB_REFRESH_MODE=weekly
 EnvironmentFile=-__REPO__/.env
+Nice=10
+MemoryMax=2G
+TasksMax=128
+TimeoutStartSec=3600
+TimeoutStopSec=60
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+UMask=0077
+ReadWritePaths=__REPO__/data
 ExecStart=/bin/bash __REPO__/ops/systemd/refresh-job.sh

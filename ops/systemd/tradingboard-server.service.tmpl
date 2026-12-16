@@ -18,6 +18,15 @@ EnvironmentFile=-__REPO__/.env
 ExecStart=/usr/bin/env uv run uvicorn app.main:app --host 127.0.0.1 --port 4200 --timeout-keep-alive 75
 Restart=always
 RestartSec=5
+MemoryMax=3G
+TasksMax=256
+TimeoutStartSec=120
+TimeoutStopSec=60
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+UMask=0077
+ReadWritePaths=__REPO__/data
 StandardOutput=append:__REPO__/data/logs/server.log
 StandardError=append:__REPO__/data/logs/server.log
 

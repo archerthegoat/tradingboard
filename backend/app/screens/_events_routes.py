@@ -14,6 +14,7 @@ from app.deps import (
     Conn,
     Now,
     ReadConn,
+    enforce_cli_human_privilege,
     get_now,
     require_human_privilege,
     require_write_token,
@@ -90,12 +91,68 @@ def list_events_endpoint(
         return memo.remember(conn, cache_key, _build)
 
 
+def _would_auto_unpublish_published_event(conn: sqlite3.Connection, changed_key: str) -> bool:
+    """Return True when creating a new version of `changed_key` would unpublish a published row."""
+    own_pub = conn.execute(
+        "SELECT id FROM events WHERE key = ? AND status = 'published' LIMIT 1",
+        (changed_key,),
+    ).fetchone()
+    if own_pub is not None:
+        return True
+    else:
+        pass
+    latest_specs, _, _ = _latest_specs_and_versions(conn)
+    for row in store.list_published_events(conn):
+        if str(row["key"]) == changed_key:
+            return True
+        else:
+            pass
+        report = json.loads(row["report"]) if row["report"] else None
+        raw_pinned = report.get("referenced_event_versions") if isinstance(report, dict) else None
+        if isinstance(raw_pinned, dict) and changed_key in raw_pinned:
+            return True
+        else:
+            pass
+        try:
+            spec = ev.spec_from_dict(json.loads(row["definition"]))
+        except ValueError:
+            continue
+        seen: set[str] = {spec.key}
+        stack = [spec]
+        while stack:
+            cur = stack.pop()
+            for cond in cur.conditions:
+                if cond.kind != "event_ref":
+                    continue
+                else:
+                    pass
+                if cond.reading == changed_key:
+                    return True
+                else:
+                    pass
+                if cond.reading not in seen:
+                    seen.add(cond.reading)
+                    dep = latest_specs.get(cond.reading)
+                    if dep is not None:
+                        stack.append(dep)
+                    else:
+                        pass
+                else:
+                    pass
+    return False
+
+
 @router.post(
     "/api/events",
     operation_id="createEvent",
     dependencies=[Depends(require_write_token)],
 )
-def create_event_endpoint(body: EventCreateRequest, conn: Conn, now: Now) -> EventRecordModel:
+def create_event_endpoint(
+    body: EventCreateRequest,
+    conn: Conn,
+    now: Now,
+    request: Request = None,  # type: ignore[assignment]
+) -> EventRecordModel:
     series_keys, state_keys = catalog_keys()
     refs, _, _ = _latest_specs_and_versions(conn)
     known_keys = frozenset(refs.keys())
@@ -120,16 +177,43 @@ def create_event_endpoint(body: EventCreateRequest, conn: Conn, now: Now) -> Eve
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    if conn.in_transaction:
+        conn.commit()
+    else:
+        pass
+
     ts = _now_iso(now)
-    row = store.insert_event_version(
-        conn,
-        key=validated.key,
-        definition_json=json.dumps(ev.spec_to_dict(validated), ensure_ascii=False),
-        updated_at=ts,
-    )
-    _unpublish_dependents(conn, validated.key, ts)
-    store.bump_generation(conn)
-    conn.commit()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if _would_auto_unpublish_published_event(conn, validated.key):
+            if request is not None:
+                require_human_privilege(
+                    request,
+                    action=f"events overwrite published key '{validated.key}'",
+                )
+            else:
+                enforce_cli_human_privilege(
+                    action=f"events overwrite published key '{validated.key}'",
+                    actor="agent",
+                    explicit_actor=False,
+                )
+        else:
+            pass
+        row = store.insert_event_version(
+            conn,
+            key=validated.key,
+            definition_json=json.dumps(ev.spec_to_dict(validated), ensure_ascii=False),
+            updated_at=ts,
+        )
+        _unpublish_dependents(conn, validated.key, ts)
+        store.bump_generation(conn)
+        conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
     _invalidate_event_caches(conn)
     latest_specs, _, _ = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)
@@ -869,7 +953,16 @@ def publish_event_endpoint(
     operation_id="unpublishEvent",
     dependencies=[Depends(require_write_token)],
 )
-def unpublish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordModel:
+def unpublish_event_endpoint(
+    event_id: int,
+    conn: Conn,
+    now: Now,
+    request: Request = None,  # type: ignore[assignment]
+) -> EventRecordModel:
+    if request is not None:
+        require_human_privilege(request, action="events unpublish")
+    else:
+        enforce_cli_human_privilege(action="events unpublish", actor="agent", explicit_actor=False)
     row = store.get_event(conn, event_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")

@@ -923,14 +923,6 @@ def build_target_exposure_signal(
         else f"spec_{spec_hash[:12]}"
     )
 
-    bundle, _, _ = load_strategy_market_bundle(
-        conn,
-        spec,
-        as_of=validated_as_of,
-        require_event_ledger=True,
-    )
-    snap = eng.evaluate_strategy_signal(spec, bundle, as_of=validated_as_of)
-
     chain_ok, _ = store.verify_strategy_trial_chain(conn)
     trial_payload: dict[str, Any] | None = None
     promoted_verified = False
@@ -975,6 +967,31 @@ def build_target_exposure_signal(
             pass
     else:
         pass
+
+    # Anti-0-peek OOS oracle guard: unpromoted/unverified strategies NEVER load or evaluate
+    # bars, dividends, US3M, or upstream event timelines on or after FINAL_OOS_START.
+    if promoted_verified:
+        max_bar_date_exclusive: str | None = None
+        effective_as_of: str | None = validated_as_of
+    else:
+        max_bar_date_exclusive = verify_core.FINAL_OOS_START
+        dev_last_day = (
+            date.fromisoformat(verify_core.FINAL_OOS_START) - timedelta(days=1)
+        ).isoformat()
+        if validated_as_of is None or validated_as_of >= verify_core.FINAL_OOS_START:
+            effective_as_of = dev_last_day
+        else:
+            effective_as_of = validated_as_of
+
+    bundle, _, _ = load_strategy_market_bundle(
+        conn,
+        spec,
+        as_of=effective_as_of,
+        max_bar_date_exclusive=max_bar_date_exclusive,
+        event_cutoff=effective_as_of,
+        require_event_ledger=True,
+    )
+    snap = eng.evaluate_strategy_signal(spec, bundle, as_of=effective_as_of)
 
     ref_day = (
         validated_as_of if validated_as_of is not None else now.astimezone(UTC).date().isoformat()

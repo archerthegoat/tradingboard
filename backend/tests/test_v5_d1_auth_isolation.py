@@ -709,8 +709,9 @@ def test_http_agent_token_writes_pass_but_privileged_routes_permanently_403(
     r_st_pub = client.post(f"/api/strategies/{st_id}/promote", headers=human_hdr)
     assert r_st_pub.status_code in (200, 409), r_st_pub.text
 
-    # Agent token can still unpublish/archive non-privileged lifecycle actions.
-    assert client.post(f"/api/events/{ev_id}/unpublish", headers=agent_hdr).status_code == 200
+    # Unpublish is a privileged human action (agent -> 403; human -> 200); archive stays agent-ok.
+    assert client.post(f"/api/events/{ev_id}/unpublish", headers=agent_hdr).status_code == 403
+    assert client.post(f"/api/events/{ev_id}/unpublish", headers=human_hdr).status_code == 200
     assert client.post(f"/api/events/{ev_id}/archive", headers=agent_hdr).status_code == 200
     assert client.post(f"/api/strategies/{st_id}/archive", headers=agent_hdr).status_code == 200
 
@@ -1151,7 +1152,16 @@ def test_legacy_write_token_logs_deprecation_warning_and_yields_to_dual_tokens(
         ).status_code
         == 403
     )
-    # With explicit X-TB-Actor: human + valid legacy token -> passes auth gate, hits 409 quant gate.
+    # Under default `human_only`, legacy TB_WRITE_TOKEN is REJECTED (403) even with actor=human.
+    assert (
+        client.post(
+            f"/api/events/{ev_id}/publish",
+            headers={"X-TB-Write-Token": LEGACY_SECRET, "X-TB-Actor": "human"},
+        ).status_code
+        == 403
+    )
+    # Only under explicit `TB_OOS_PEEK_POLICY=confirm`, legacy token + actor=human hits 409 gate.
+    monkeypatch.setenv(deps.OOS_PEEK_POLICY_ENV, "confirm")
     assert (
         client.post(
             f"/api/events/{ev_id}/publish",
@@ -1159,6 +1169,7 @@ def test_legacy_write_token_logs_deprecation_warning_and_yields_to_dual_tokens(
         ).status_code
         == 409
     )
+    monkeypatch.delenv(deps.OOS_PEEK_POLICY_ENV, raising=False)
 
     # Once TB_AGENT_TOKEN is configured, legacy TB_WRITE_TOKEN is ignored (no legacy bypass).
     monkeypatch.setenv(deps.AGENT_TOKEN_ENV, AGENT_SECRET)

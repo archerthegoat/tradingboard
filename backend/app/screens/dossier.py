@@ -13,11 +13,19 @@ import sqlite3
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.data import store
-from app.deps import Conn, Now, ReadConn, check_write_token, require_write_token
+from app.deps import (
+    Conn,
+    Now,
+    ReadConn,
+    check_write_token,
+    enforce_cli_human_privilege,
+    require_human_privilege,
+    require_write_token,
+)
 from app.domain import dossier as d
 from app.domain import valuation as v
 from app.screens import memo
@@ -1213,8 +1221,18 @@ def delete_dossier(
     purge: bool = False,
     x_tb_write_token: str | None = Header(default=None, alias="X-TB-Write-Token"),
     authorization: str | None = Header(default=None, alias="Authorization"),
+    request: Request = None,  # type: ignore[assignment]
 ) -> Response:
     _check_write_token(x_tb_write_token, authorization)
+    if purge:
+        if request is not None:
+            require_human_privilege(request, action="valuation dossier purge")
+        else:
+            enforce_cli_human_privilege(
+                action="valuation dossier purge", actor="agent", explicit_actor=False
+            )
+    else:
+        pass
     sym = symbol.strip().upper()
     if not conn.in_transaction:
         conn.execute("BEGIN IMMEDIATE")

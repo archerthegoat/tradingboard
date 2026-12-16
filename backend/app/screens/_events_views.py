@@ -1121,6 +1121,16 @@ def _build_event_co_occurrence(
         else:
             pass
     clean_bench = sorted(dedup_bench.items())
+    # Physical truncation <= dev_cutoff (< FINAL_OOS_START) matches `_build_event_timeline` so
+    # ZERO OOS trigger dates or OOS macro co-occurrence states ever leak for unpromoted events.
+    eval_as_of: str | None
+    if oos_redacted:
+        dev_cutoff = _dev_cutoff_date()
+        clean_bench = [(d, p) for d, p in clean_bench if d <= dev_cutoff]
+        eval_as_of = dev_cutoff
+    else:
+        eval_as_of = clean_bench[-1][0] if clean_bench else None
+
     dates = [d for d, _ in clean_bench]
     prices = [p for _, p in clean_bench]
 
@@ -1140,7 +1150,7 @@ def _build_event_co_occurrence(
                 eligible_series=series_keys,
                 state_members=inputs.state_members,
                 referenced_events=eval_refs,
-                as_of=dates[-1],
+                as_of=eval_as_of,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc

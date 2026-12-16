@@ -595,7 +595,9 @@ def test_gated_oos_peek_policy_and_atomic_expected_peeks_used(ops_env, monkeypat
     capsys.readouterr()
 
 
-def test_watchlist_sector_valuation_dossier_and_momentum_cli(ops_env, tmp_path: Path, capsys):
+def test_watchlist_sector_valuation_dossier_and_momentum_cli(
+    ops_env, tmp_path: Path, capsys, monkeypatch
+):
     """End-to-end tests for watchlist, sector, valuation history/dossier, and momentum flags."""
     _, db_path = ops_env
 
@@ -831,7 +833,7 @@ def test_watchlist_sector_valuation_dossier_and_momentum_cli(ops_env, tmp_path: 
     )
     capsys.readouterr()
 
-    # soft archive & purge with --confirm-purge -> exit 0
+    # soft archive succeeds unprivileged; physical purge requires TB_HUMAN_TOKEN (exit 14 without)
     assert (
         cli_main(["valuation", "dossier", "archive", "STOCK_OPS", "--db", str(db_path)], now=NOW)
         == EXIT_OK
@@ -851,8 +853,27 @@ def test_watchlist_sector_valuation_dossier_and_momentum_cli(ops_env, tmp_path: 
             ],
             now=NOW,
         )
+        == EXIT_AUTH_REQUIRED
+    )
+    capsys.readouterr()
+    monkeypatch.setenv("TB_HUMAN_TOKEN", "v4-ops-purge-human-token")
+    assert (
+        cli_main(
+            [
+                "valuation",
+                "dossier",
+                "archive",
+                "STOCK_OPS",
+                "--purge",
+                "--confirm-purge",
+                "--db",
+                str(db_path),
+            ],
+            now=NOW,
+        )
         == EXIT_OK
     )
+    monkeypatch.delenv("TB_HUMAN_TOKEN", raising=False)
     capsys.readouterr()
 
     # 5. Momentum scan new flag parity (--streak-window, --pick-top-pool, --pick-count)

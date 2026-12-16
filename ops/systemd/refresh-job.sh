@@ -11,14 +11,19 @@
 #   uv run --project backend python -m scripts.refresh --weekly -> non-fatal tb warm.
 set -uo pipefail
 
-REPO_ROOT="${TB_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+SCRIPT_SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+REPO_ROOT="${TB_REPO_ROOT:-$(cd "$(dirname "$SCRIPT_SELF")/../.." && pwd)}"
 LOG_FILE="${TB_REFRESH_LOG:-$REPO_ROOT/data/logs/refresh.log}"
+LOCK_FILE="${TB_REFRESH_LOCK:-$REPO_ROOT/data/logs/refresh.lock}"
+LOCK_WAIT_SECONDS="${TB_REFRESH_LOCK_WAIT_SECONDS:-0}"
 RETENTION_DAYS="${TB_BACKUP_RETENTION_DAYS:-14}"
 REFRESH_MODE="${TB_REFRESH_MODE:-eod}"
 SPX_SOURCE="${TB_SPX_SOURCE:-}"
 MAKE_BIN="${TB_MAKE_BIN:-make}"
 GCLOUD_BIN="${TB_GCLOUD_BIN:-gcloud}"
 UV_BIN="${TB_UV_BIN:-uv}"
+FLOCK_BIN="${TB_FLOCK_BIN:-flock}"
+PYTHON_BIN="${TB_PYTHON_BIN:-python3}"
 
 if [ -z "$SPX_SOURCE" ]; then
   has_massive_key=0
@@ -46,15 +51,82 @@ if ! [[ "$RETENTION_DAYS" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
+if ! [[ "$LOCK_WAIT_SECONDS" =~ ^[0-9]+$ ]]; then
+  echo "error: TB_REFRESH_LOCK_WAIT_SECONDS must be a non-negative integer (got '$LOCK_WAIT_SECONDS')" >&2
+  exit 2
+fi
+
 if [ -d "$HOME/.local/bin" ]; then
   export PATH="$HOME/.local/bin:$PATH"
 fi
 
 export UV_PYTHON_PREFERENCE="${UV_PYTHON_PREFERENCE:-managed}"
 export LONGBRIDGE_REGION="${LONGBRIDGE_REGION:-global}"
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
+export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
 
 cd "$REPO_ROOT" || exit 1
-mkdir -p "$(dirname "$LOG_FILE")" data/logs data/backups || exit 1
+mkdir -p "$(dirname "$LOG_FILE")" "$(dirname "$LOCK_FILE")" data/logs data/backups || exit 1
+
+if [ "${TB_REFRESH_LOCK_HELD:-0}" != "1" ]; then
+  if command -v "$FLOCK_BIN" >/dev/null 2>&1; then
+    exec 9>"$LOCK_FILE"
+    flock_rc=0
+    if [ "$LOCK_WAIT_SECONDS" -eq 0 ]; then
+      "$FLOCK_BIN" -n 9 || flock_rc=$?
+    else
+      "$FLOCK_BIN" -w "$LOCK_WAIT_SECONDS" 9 || flock_rc=$?
+    fi
+    if [ "$flock_rc" -ne 0 ]; then
+      echo "WARN: refresh lock busy ($LOCK_FILE); skipping overlapping mode=$REFRESH_MODE $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$LOG_FILE"
+      exit 0
+    fi
+    export TB_REFRESH_LOCK_HELD=1
+  elif command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+    exec "$PYTHON_BIN" - "$LOCK_FILE" "$LOCK_WAIT_SECONDS" "$LOG_FILE" "$REFRESH_MODE" "$SCRIPT_SELF" "$@" <<'PYEOF'
+import fcntl, os, subprocess, sys, time
+lock_path, wait_s, log_path, mode, script_path = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
+extra_args = sys.argv[6:]
+deadline = time.monotonic() + wait_s
+fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+acquired = False
+while True:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        acquired = True
+        break
+    except BlockingIOError:
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.1)
+if not acquired:
+    os.close(fd)
+    with open(log_path, "a", encoding="utf-8") as fh:
+        fh.write(f"WARN: refresh lock busy ({lock_path}); skipping overlapping mode={mode}\n")
+    sys.exit(0)
+env = dict(os.environ)
+env["TB_REFRESH_LOCK_HELD"] = "1"
+res = subprocess.run(["/bin/bash", script_path, *extra_args], env=env, close_fds=False)
+os.close(fd)
+sys.exit(res.returncode)
+PYEOF
+  fi
+fi
+
+sync_dividends() {
+  if [ "${TB_SKIP_DIVIDENDS:-0}" != "1" ]; then
+    if command -v "$UV_BIN" >/dev/null 2>&1; then
+      local div_rc=0
+      "$UV_BIN" run --project "$REPO_ROOT/backend" python -m scripts.refresh --dividends || div_rc=$?
+      if [ "$div_rc" -ne 0 ]; then
+        echo "WARN: dividends sync exited with $div_rc (non-fatal; daily bars preserved)"
+      fi
+    else
+      echo "WARN: $UV_BIN is unavailable; skipping post-bars dividends sync"
+    fi
+  fi
+}
 
 warm_cache() {
   if [ "${TB_SKIP_WARM:-0}" != "1" ]; then
@@ -111,6 +183,8 @@ run_all() {
     echo "WARN: make refresh-spx SOURCE=$SPX_SOURCE exited with $step_rc"
     rc=$step_rc
   fi
+
+  sync_dividends
 
   local has_sec_ua=0
   if [ -n "${SEC_USER_AGENT:-}" ]; then
