@@ -427,7 +427,7 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   renderEvents('/events?view=lab')
   const overview = await screen.findByRole('region', { name: '量化验证概览' })
   expect(overview).toHaveTextContent('3 序列 / 2 状态')
-  expect(overview).toHaveTextContent('Protocol v2：Dev 63日独立轮次 ≥8 · 同向 ≥65% · 超额 ≥1.5pp')
+  expect(within(overview).getByRole('button', { name: /Protocol v2\.1 事件与 strategy-proto-v1\.2/ })).toBeInTheDocument()
 
   // Left list shows live Overview status pill and PROMO badge on published event
   const list = screen.getByRole('complementary', { name: '事件列表' })
@@ -435,24 +435,22 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
   expect(list).toHaveTextContent('PROMO')
   expect(list).toHaveTextContent('今日已触发')
 
-  // Scorecard shows Protocol v2 promotable banner, 8 independent episodes, and 3-group 5/21/63d table
-  const scorecard = screen.getByRole('region', { name: '回测记分卡' })
-  expect(scorecard).toHaveTextContent('PROMOTABLE · 可晋升挂出')
-  expect(scorecard).toHaveTextContent('PASS · 通过硬门槛')
+  // Workspace shows Protocol v2 promotable verdict and collapsed Legacy v1.1 disclosure
+  const workspace = screen.getByRole('region', { name: '事件工作区' })
+  expect(workspace).toHaveTextContent('可晋升')
+  const legacyDisc = within(workspace).getByRole('region', { name: '历史 v1.1 重叠日旧口径折叠区' })
+  await userEvent.click(within(legacyDisc).getByRole('button'))
+  const scorecard = within(workspace).getByRole('region', { name: '历史旧口径记分卡' })
+  expect(scorecard).toHaveTextContent('PASS · 通过旧门控')
   expect(scorecard).toHaveTextContent('独立触发段')
   expect(scorecard).toHaveTextContent('≥5 独立轮次')
   const table = within(scorecard).getByRole('table')
-  const headers = within(table).getAllByRole('columnheader')
-  expect(headers).toHaveLength(10)
-  const firstBodyRow = within(table).getAllByRole('row')[1]!
-  expect(within(firstBodyRow).getAllByRole('cell')).toHaveLength(10)
-  expect(table).toHaveTextContent('63日')
-  expect(table).toHaveTextContent('★ 主核对')
+  expect(table).toHaveTextContent('63日 ★')
 
   // Switch to CREDIT_SHOCK (FAIL + <5 independent episodes warning + read-only publish lock explanation)
   await userEvent.click(within(list).getByRole('button', { name: /CREDIT_SHOCK/ }))
-  const failCard = await screen.findByRole('region', { name: '回测记分卡' })
-  expect(failCard).toHaveTextContent('FAIL · 未通过硬门槛')
+  const failCard = await within(workspace).findByRole('region', { name: '历史旧口径记分卡' })
+  expect(failCard).toHaveTextContent('FAIL · 未通过旧门控')
   expect(failCard).toHaveTextContent('<5 聚集风险')
   expect(failCard).toHaveTextContent('仅对应 3 个独立事件轮次')
   expect(screen.getByText(/挂出已锁定：.*缺少匹配的 Protocol v2\.1 晋升通过/)).toBeInTheDocument()
@@ -466,24 +464,24 @@ test('renders scorecard with prominent independent_episodes warning, 3-group hor
 
   // Switch to COMPOSITE_DRIFT (gate passed, but VIX_HIGH drifted v1 -> v2)
   await userEvent.click(within(list).getByRole('button', { name: /COMPOSITE_DRIFT/ }))
-  const driftCard = await screen.findByRole('region', { name: '回测记分卡' })
-  expect(driftCard).toHaveTextContent('引用子事件版本已漂移')
-  expect(driftCard).toHaveTextContent('引用子事件 VIX_HIGH 已更新至 v2（回测基线为 v1）')
+  expect(workspace).toHaveTextContent('引用子事件版本已漂移')
+  expect(workspace).toHaveTextContent('引用子事件 VIX_HIGH 已更新至 v2（基线 v1）')
   expect(screen.getByText(/挂出已锁定：.*引用事件版本已漂移/)).toBeInTheDocument()
-  expect(within(driftCard).queryByRole('button', { name: '重新回测' })).toBeNull()
+  expect(within(workspace).queryByRole('button', { name: '重新回测' })).toBeNull()
 
-  // Inspect Read-Only Spec & Raw JSON tab
-  await userEvent.click(screen.getByRole('button', { name: '规则定义' }))
-  const specRegion = await screen.findByRole('region', { name: '事件只读规则规格' })
+  // Expand Read-Only Spec & Version History Disclosure
+  const specDisc = within(workspace).getByRole('region', { name: '完整规则规格与版本历史折叠区' })
+  await userEvent.click(within(specDisc).getByRole('button'))
+  const specRegion = await within(workspace).findByRole('region', { name: '事件只读规则规格' })
   expect(specRegion).toHaveTextContent('COMPOSITE_DRIFT v1')
-  expect(specRegion).toHaveTextContent('只读规格')
-  await userEvent.click(within(specRegion).getByRole('button', { name: /查看原始事件定义 JSON/ }))
+  expect(specRegion).toHaveTextContent('只读规格 JSON')
   expect(specRegion).toHaveTextContent('"key": "COMPOSITE_DRIFT"')
 
-  // Check Version History tab on VIX_HIGH
+  // Check Version History on VIX_HIGH
   await userEvent.click(within(list).getByRole('button', { name: /VIX_HIGH/ }))
-  await userEvent.click(screen.getByRole('button', { name: /版本 \(2\)/ }))
-  const versionRegion = await screen.findByRole('region', { name: '事件版本历史' })
+  const vixSpecDisc = within(workspace).getByRole('region', { name: '完整规则规格与版本历史折叠区' })
+  await userEvent.click(within(vixSpecDisc).getByRole('button'))
+  const versionRegion = await within(workspace).findByRole('region', { name: '事件版本历史' })
   expect(versionRegion).toHaveTextContent('v2')
   expect(versionRegion).toHaveTextContent('v1')
   await userEvent.click(within(versionRegion).getByRole('button', { name: '查看' }))
@@ -508,7 +506,10 @@ test('deep link /events?key=CREDIT_SHOCK opens that event directly', async () =>
 
   renderEvents('/events?key=CREDIT_SHOCK')
   const workspace = await screen.findByRole('region', { name: '事件工作区' })
-  expect(within(workspace).getByRole('heading', { level: 2 })).toHaveTextContent('CREDIT_SHOCK')
+  expect(within(workspace).getByRole('heading', { level: 2 })).toHaveTextContent('信用利差聚集冲击')
+  expect(workspace).toHaveTextContent('CREDIT_SHOCK v1')
+  const legacyDisc = within(workspace).getByRole('region', { name: '历史 v1.1 重叠日旧口径折叠区' })
+  await userEvent.click(within(legacyDisc).getByRole('button'))
   expect(workspace).toHaveTextContent('<5 聚集风险')
 })
 
@@ -555,8 +556,11 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
   )
 
   renderEvents('/events?view=lab')
-  const scorecard = await screen.findByRole('region', { name: '回测记分卡' })
-  expect(scorecard).toHaveTextContent('该记录基于历史 v1.1 口径生成')
+  const workspace = await screen.findByRole('region', { name: '事件工作区' })
+  const legacyDisc = within(workspace).getByRole('region', { name: '历史 v1.1 重叠日旧口径折叠区' })
+  await userEvent.click(within(legacyDisc).getByRole('button'))
+  const scorecard = await within(workspace).findByRole('region', { name: '历史旧口径记分卡' })
+  expect(scorecard).toHaveTextContent('该记录基于历史 v1.1 重叠日口径生成')
 
   // Even an otherwise-promotable event MUST show hash-chain lock warning when chain_valid is false (and render zero publish buttons)
   const list = screen.getByRole('complementary', { name: '事件列表' })
@@ -569,10 +573,11 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
   const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
   expect(ledgerRoot).toHaveTextContent('哈希链异常')
   expect(ledgerRoot).toHaveTextContent('trial #101 row_hash 校验失败')
-  const ledger = within(ledgerRoot).getByRole('region', { name: '试验账本' })
-  expect(ledger).toHaveTextContent('只增不改试验账本（event_trials）')
-  expect(ledger).toHaveTextContent('vol_mean_reversion')
-  expect(ledger).toHaveTextContent('promotable')
+  const famTable = within(ledgerRoot).getByRole('region', { name: '假设族 FDR 汇总' })
+  expect(famTable).toHaveTextContent('vol_mean_reversion')
+  await userEvent.click(within(ledgerRoot).getByRole('button', { name: /哈希链流水/ }))
+  const stream = within(ledgerRoot).getByRole('region', { name: '哈希链流水' })
+  expect(stream).toHaveTextContent('promotable')
 })
 
 test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63d episode ledger, and OOS truncation lock on unpromoted drafts', async () => {
@@ -824,13 +829,15 @@ test('v3.0 Events Hub renders Active Event Radar, target-symbol timeline & 21/63
   // Clicking the published radar card opens Research Lab directly on SMH_PE_COMPRESS
   await userEvent.click(within(radar).getByRole('button', { name: /SMH_PE_COMPRESS/ }))
 
-  // Timeline header & episode ledger for SMH published event (OOS disclosed)
+  // Timeline header & collapsed episode ledger for SMH published event (OOS disclosed)
   const tl = await screen.findByRole('region', { name: '目标标的历史触发时间轴' })
   expect(tl).toHaveTextContent('目标标的 SMH 历史触发标点图')
   expect(tl).not.toHaveTextContent('封存 OOS（≥ 2022-12-01）已严格截断')
-  expect(tl).toHaveTextContent('2024-08-05')
-  expect(tl).toHaveTextContent('+18.6%')
-  expect(tl).toHaveTextContent('OOS')
+  const epDisc = await screen.findByRole('region', { name: '独立触发轮次明细折叠区' })
+  await userEvent.click(within(epDisc).getByRole('button'))
+  expect(epDisc).toHaveTextContent('2024-08-05')
+  expect(epDisc).toHaveTextContent('+18.6%')
+  expect(epDisc).toHaveTextContent('OOS')
 
   // Switching to unpromoted draft CREDIT_SHOCK MUST show OOS truncation notice
   const list = screen.getByRole('complementary', { name: '事件列表' })
@@ -940,23 +947,25 @@ test('Agent Discovery Inbox groups orthogonal families, exposes rejection reason
   )
 
   renderEvents('/events?view=inbox')
-  const inbox = await screen.findByRole('region', { name: 'Agent 挖掘收件箱' })
-  await waitFor(() => expect(inbox).toHaveTextContent('semi_pe_cycle'))
-  // Active promotable family stays expanded while failed (fail_dev) family is collapsed by default
-  expect(inbox).not.toHaveTextContent('noisy_credit_guess')
-  expect(inbox).toHaveTextContent('标的 SMH')
-  expect(inbox).toHaveTextContent('PROMOTABLE · 待 CLI 挂出')
-  expect(within(inbox).queryByRole('button', { name: '批准挂出' })).toBeNull()
+  const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
+  const famSummary = within(ledgerRoot).getByRole('region', { name: '假设族 FDR 汇总' })
+  await waitFor(() => expect(famSummary).toHaveTextContent('semi_pe_cycle'))
+  // Active promotable family stays visible while failed (fail_dev) family is collapsed by default
+  expect(famSummary).not.toHaveTextContent('noisy_credit_guess')
+  expect(within(ledgerRoot).queryByRole('button', { name: '批准挂出' })).toBeNull()
   expect(screen.queryByRole('button', { name: '新建事件' })).toBeNull()
 
-  // 1-click expand reveals collapsed failed hypothesis family & rejection reason
-  await userEvent.click(within(inbox).getAllByRole('button', { name: /展开全部失败试验 \(1\)/ })[0]!)
-  expect(inbox).toHaveTextContent('noisy_credit_guess')
-  expect(inbox).toHaveTextContent('Dev 独立触发轮次仅 4 轮，低于底线 8 轮')
-  expect(inbox).toHaveTextContent('private-miner-v3')
+  // 1-click expand reveals collapsed failed hypothesis family & member rejection reason
+  await userEvent.click(within(ledgerRoot).getByRole('button', { name: /展开失败归档/ }))
+  expect(famSummary).toHaveTextContent('noisy_credit_guess')
+  await userEvent.click(within(famSummary).getByText('noisy_credit_guess'))
+  expect(famSummary).toHaveTextContent('Dev 独立触发轮次仅 4 轮，低于底线 8 轮')
+  expect(famSummary).toHaveTextContent('private-miner-v3')
 
-  // Read-only jump to scorecard/timeline works cleanly
-  await userEvent.click(within(inbox).getByRole('button', { name: '查看标点图' }))
+  // Expanding active family reveals promotable member & read-only jump to Events workspace
+  await userEvent.click(within(famSummary).getByText('semi_pe_cycle'))
+  expect(famSummary).toHaveTextContent('promotable')
+  await userEvent.click(within(famSummary).getByRole('button', { name: /SMH_DEEP_VALUE/ }))
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/quant?tab=events&key=SMH_DEEP_VALUE&v=1'))
 })
 
@@ -1048,13 +1057,12 @@ test('spec-only trials workspace renders cleanly on /quant?tab=ledger and naviga
   )
 
   renderEvents('/quant?tab=ledger')
-  const inbox = await screen.findByRole('region', { name: 'Agent 挖掘收件箱' })
-  // Pure fail_dev spec-only family is collapsed by default with 1-click toggle
-  await waitFor(() =>
-    expect(within(inbox).getAllByRole('button', { name: /展开全部失败试验 \(1\)/ }).length).toBeGreaterThan(0),
-  )
-  await userEvent.click(within(inbox).getAllByRole('button', { name: /展开全部失败试验 \(1\)/ })[0]!)
-  await waitFor(() => expect(inbox).toHaveTextContent('spec-only-miner'))
+  const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
+  // Pure fail_dev spec-only trial is collapsed by default with 1-click toggle
+  await waitFor(() => expect(within(ledgerRoot).getByRole('button', { name: /展开失败归档/ })).toBeInTheDocument())
+  await userEvent.click(within(ledgerRoot).getByRole('button', { name: /哈希链流水/ }))
+  await userEvent.click(within(ledgerRoot).getByRole('button', { name: /展开失败归档/ }))
+  await waitFor(() => expect(ledgerRoot).toHaveTextContent('spec-only-miner'))
 
   // Switching to Radar workbench via top nav shows clean empty radar
   await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '实战雷达' }))
@@ -1283,28 +1291,24 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
   // Switch to Quant Lab workbench to inspect Event Definition Card, DSR/CI/WFE/Cycle & 6-Category Filter
   await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化验证' }))
 
-  // Prominent Event Definition Card visible immediately on Scorecard tab
-  const defCard = await screen.findByRole('region', { name: '事件规则定义摘要' })
-  expect(defCard).toHaveTextContent('触发规则定义（全部 AND 同时成立）')
-  expect(defCard).toHaveTextContent('VIX')
+  // Inline Event Rule Definition visible immediately in headline workspace card
+  const ws = await screen.findByRole('region', { name: '事件工作区' })
+  expect(ws).toHaveTextContent('VIX')
 
-  // DSR, Bootstrap 95% CI, WFE, and Disjoint Cycle Breakdown
-  const diagStrip = screen.getByLabelText('反过拟合诊断指标')
-  expect(diagStrip).toHaveTextContent('94.2%')
-  expect(diagStrip).toHaveTextContent('下界 > 0')
-  expect(diagStrip).toHaveTextContent('Dev 68%')
-  expect(diagStrip).toHaveTextContent('OOS 72%')
+  // DSR, Bootstrap 95% CI, WFE, and Disjoint Cycle Breakdown live cleanly inside Robustness disclosure
+  const robDisc = within(ws).getByRole('region', { name: '稳健性与反过拟合诊断折叠区' })
+  expect(robDisc).toHaveTextContent('94.2%')
+  expect(robDisc).toHaveTextContent('WFE Dev 68%')
+  expect(robDisc).toHaveTextContent('OOS 72%')
+  await userEvent.click(within(robDisc).getByRole('button'))
+  expect(robDisc).toHaveTextContent('[+1.8 pp, +7.4 pp]')
+  expect(robDisc).toHaveTextContent('1990s 扩张期')
+  expect(robDisc).toHaveTextContent('未覆盖')
+  expect(robDisc).toHaveTextContent('2009–2019 QE 长牛')
 
-  const cycleBox = screen.getByLabelText('历史大周期拆分')
-  expect(cycleBox).toHaveTextContent('1990s 扩张期')
-  expect(cycleBox).toHaveTextContent('未覆盖')
-  expect(cycleBox).toHaveTextContent('2009–2019 QE 长牛')
-  expect(cycleBox).toHaveTextContent('已覆盖 (2500日)')
-
-  // 6-Category Filter Chips in sidebar
-  const catGroup = screen.getByRole('group', { name: '事件分类筛选' })
-  await userEvent.click(within(catGroup).getByRole('button', { name: /信用流动/ }))
+  // Single Category/Status Filter Dropdown in sidebar replaces 12 pills
   const list = screen.getByRole('complementary', { name: '事件列表' })
+  await userEvent.selectOptions(within(list).getByRole('combobox', { name: '筛选事件状态或分类' }), 'cat:credit_liquidity')
   expect(list).toHaveTextContent('CREDIT_SHOCK')
   expect(list).not.toHaveTextContent('VIX_HIGH')
 })
@@ -1572,39 +1576,38 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
   expect(radar).toHaveTextContent('复检解锁 2027-06-08')
   expect(radar).toHaveTextContent('v2.0 归档')
 
-  // 2. Click "查看审核档案" -> opens Promotion Review Dossier directly on VOL_VIX_PANIC_DD63
+  // 2. Click "查看审核档案" -> opens unified Events Verification view in stage-grouped mode on VOL_VIX_PANIC_DD63
   await userEvent.click(within(radar).getByRole('button', { name: /查看审核档案/ }))
-  const dossier = await screen.findByRole('region', { name: '晋升审核档案' })
-  expect(dossier).toHaveTextContent('短期恐慌飙升且 63 日明显回撤后风险溢价补偿显著。')
-  expect(dossier).toHaveTextContent('5日')
-  expect(dossier).toHaveTextContent('252日')
-  expect(dossier).toHaveTextContent('+22.9%')
-  expect(dossier).toHaveTextContent('冻结账本快照 · Trial #31')
-  expect(dossier).toHaveTextContent('2025-04-04')
-  expect(dossier).toHaveTextContent('2027-06-08')
-  expect(within(dossier).queryByRole('button', { name: '执行晋升检验' })).toBeNull()
-  expect(within(dossier).queryByRole('button', { name: '批准挂到实战雷达' })).toBeNull()
-  expect(dossier).toHaveTextContent('晋升检验已门控锁定：该规格上次 OOS 样本不足')
+  const ws = await screen.findByRole('region', { name: '事件工作区' })
+  const sidebar = screen.getByRole('complementary', { name: '事件列表' })
+  expect(within(sidebar).getByRole('button', { name: '按阶段' })).toHaveAttribute('aria-pressed', 'true')
+  expect(ws).toHaveTextContent('短期恐慌飙升且 63 日明显回撤后风险溢价补偿显著。')
+  await waitFor(() => expect(ws).toHaveTextContent('+22.9%'))
+  expect(ws).toHaveTextContent('5日')
+  expect(ws).toHaveTextContent('252日')
+  expect(ws).toHaveTextContent('冻结快照')
+  expect(ws).toHaveTextContent('Trial #31')
+  expect(ws).toHaveTextContent('2025-04-04')
+  expect(ws).toHaveTextContent('2027-06-08')
+  expect(within(ws).queryByRole('button', { name: '执行晋升检验' })).toBeNull()
+  expect(within(ws).queryByRole('button', { name: '批准挂到实战雷达' })).toBeNull()
+  expect(ws).toHaveTextContent('挂出已锁定')
+  expect(ws).toHaveTextContent('该规格上次 OOS 样本不足')
 
-  // 3. Switch in queue to LEGACY_V20_FAIL -> displays v2.0 archive badge & legacy failure reason
-  const queue = screen.getByRole('complementary', { name: '晋升审核队列' })
-  await userEvent.click(within(queue).getByRole('button', { name: /LEGACY_V20_FAIL/ }))
-  await waitFor(() => expect(dossier).toHaveTextContent('v2.0 历史归档 · 需在 v2.1 重验'))
-  expect(dossier).toHaveTextContent('Dev 同向独立事件仅 10/19 轮')
+  // 3. Switch in sidebar to LEGACY_V20_FAIL -> displays v2.0 archive badge & legacy failure reason
+  await userEvent.click(within(sidebar).getByRole('button', { name: /LEGACY_V20_FAIL/ }))
+  await waitFor(() => expect(ws).toHaveTextContent('v2.0 历史归档 · 需在 v2.1 重验'))
+  expect(ws).toHaveTextContent('Dev 同向独立事件仅 10/19 轮')
 
   // 4. Switch to READY_FOR_PROMOTE -> shows read-only Dev eligible badge (zero mutation buttons!)
-  await userEvent.click(within(queue).getByRole('button', { name: /READY_FOR_PROMOTE/ }))
-  await waitFor(() => expect(dossier).toHaveTextContent('Dev 达标 · 可由 CLI 发起晋升检验'))
-  expect(within(dossier).queryByRole('button', { name: '执行晋升检验' })).toBeNull()
+  await userEvent.click(within(sidebar).getByRole('button', { name: /READY_FOR_PROMOTE/ }))
+  await waitFor(() => expect(ws).toHaveTextContent('Dev 达标 · 可由 CLI 发起晋升检验'))
+  expect(within(ws).queryByRole('button', { name: '执行晋升检验' })).toBeNull()
 
-  // 5. Open Research Lab on VOL_VIX_PANIC_DD63 -> verify 5-horizon episode column & read-only lock banner
-  await userEvent.click(within(queue).getByRole('button', { name: /VOL_VIX_PANIC_DD63/ }))
-  await userEvent.click(within(dossier).getByRole('button', { name: /在研究实验室打开完整图谱/ }))
+  // 5. Switch back to VOL_VIX_PANIC_DD63 -> unified timeline already enforces OOS truncation & lock banner
+  await userEvent.click(within(sidebar).getByRole('button', { name: /VOL_VIX_PANIC_DD63/ }))
   const tl = await screen.findByRole('region', { name: '目标标的历史触发时间轴' })
-  expect(tl).toHaveTextContent('5日收益 · 回撤')
-  expect(tl).toHaveTextContent('+2.5%')
-  expect(tl).toHaveTextContent('已冻结账本 OOS 快照（Trial #31 · insufficient_oos）')
-  expect(screen.getByText(/晋升检验已锁定：该规格上次 OOS 样本不足/)).toBeInTheDocument()
+  expect(tl).toHaveTextContent('封存 OOS（≥ 2022-12-01）已严格截断')
   expect(screen.queryByRole('button', { name: /^晋升检验/ })).toBeNull()
 })
 
@@ -1788,54 +1791,53 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
   expect(list).toHaveTextContent('SYNTH_WAIT_UNLOCKED')
   expect(list).not.toHaveTextContent('SYNTH_FAIL_DEV')
   expect(list).not.toHaveTextContent('SYNTH_FAIL_FDR')
-  const labToggle = within(list).getByRole('button', { name: /已折叠 2 条 fail_dev\/fail_fdr 归档/ })
+  const labToggle = within(list).getByRole('button', { name: /展开失败归档 \(2\)/ })
   expect(labToggle).toHaveAttribute('aria-pressed', 'false')
 
   // 2. Typing in search box reveals matching failed archive event and hides the redundant toggle button
-  const searchInput = within(list).getByRole('textbox', { name: '筛选事件' })
+  const searchInput = within(list).getByRole('searchbox', { name: '搜索事件' })
   await userEvent.type(searchInput, 'SYNTH_FAIL_DEV')
   expect(list).toHaveTextContent('SYNTH_FAIL_DEV')
-  expect(within(list).queryByRole('button', { name: /fail_dev\/fail_fdr 归档/ })).toBeNull()
+  expect(within(list).queryByRole('button', { name: /展开失败归档/ })).toBeNull()
   await userEvent.clear(searchInput)
   expect(list).not.toHaveTextContent('SYNTH_FAIL_DEV')
 
   // 3. 1-click expand reveals both archived events and 1-click re-collapse hides them
-  await userEvent.click(within(list).getByRole('button', { name: /已折叠 2 条 fail_dev\/fail_fdr 归档/ }))
+  await userEvent.click(within(list).getByRole('button', { name: /展开失败归档 \(2\)/ }))
   expect(list).toHaveTextContent('SYNTH_FAIL_DEV')
   expect(list).toHaveTextContent('SYNTH_FAIL_FDR')
-  await userEvent.click(within(list).getByRole('button', { name: /已展开 fail_dev\/fail_fdr 归档 \(2\)/ }))
+  await userEvent.click(within(list).getByRole('button', { name: '隐藏失败归档' }))
   expect(list).not.toHaveTextContent('SYNTH_FAIL_DEV')
 
   // 4. Unified Ledger tab keeps immutable total count (4) and M=4 while collapsing 2 failed rows by default
   await userEvent.click(screen.getByRole('button', { name: /不可篡改账本 \(4\)/ }))
   const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
   expect(ledgerRoot).toHaveTextContent('M=4 族')
-  const ledger = within(ledgerRoot).getByRole('region', { name: '试验账本' })
-  expect(ledger).toHaveTextContent('共 4 条')
-  expect(ledger).toHaveTextContent('vol_mean_reversion')
-  expect(ledger).not.toHaveTextContent('fam_fail_dev')
-  expect(ledger).not.toHaveTextContent('fam_fail_fdr')
-  await userEvent.click(within(ledger).getByRole('button', { name: /展开 fail_dev\/fail_fdr（已折叠 2\/4 条）/ }))
-  expect(ledger).toHaveTextContent('fam_fail_dev')
-  expect(ledger).toHaveTextContent('fam_fail_fdr')
+  await userEvent.click(within(ledgerRoot).getByRole('button', { name: /哈希链流水 \(4\)/ }))
+  const stream = within(ledgerRoot).getByRole('region', { name: '哈希链流水' })
+  expect(stream).toHaveTextContent('vol_mean_reversion')
+  expect(stream).not.toHaveTextContent('fam_fail_dev')
+  expect(stream).not.toHaveTextContent('fam_fail_fdr')
+  await userEvent.click(within(ledgerRoot).getByRole('button', { name: /展开失败归档/ }))
+  expect(stream).toHaveTextContent('fam_fail_dev')
+  expect(stream).toHaveTextContent('fam_fail_fdr')
 
-  // 5. Promotion Review under Event Verification: 182d-unlocked waiting_oos routes to ready (可发起晋升检验), archive collapses fail_dev/fail_fdr while keeping Z_LEGACY_V20 visible, and expanded fail_fdr shows FAIL_FDR (NOT 可晋升检验)
+  // 5. Stage-grouped mode in Events sidebar: 182d-unlocked waiting_oos routes to 晋升 / 复检就绪, fail_dev/fail_fdr stay collapsed, and expanded fail_fdr shows FAIL_FDR
   const quantTabs = screen.getByRole('group', { name: '量化验证子视图' })
   await userEvent.click(within(quantTabs).getByRole('button', { name: /事件验证/ }))
-  await userEvent.click(screen.getByRole('button', { name: '晋升审核档案' }))
-  const reviewQueue = await screen.findByRole('complementary', { name: '晋升审核队列' })
-  expect(reviewQueue).toHaveTextContent('可发起晋升检验')
-  expect(reviewQueue).toHaveTextContent('SYNTH_WAIT_UNLOCKED')
-  expect(reviewQueue).not.toHaveTextContent('等待 OOS 新样本')
-  expect(reviewQueue).toHaveTextContent('VIX_HIGH')
-  expect(reviewQueue).toHaveTextContent('Z_LEGACY_V20')
-  expect(reviewQueue).not.toHaveTextContent('SYNTH_FAIL_DEV')
-  expect(reviewQueue).not.toHaveTextContent('SYNTH_FAIL_FDR')
-  await userEvent.click(within(reviewQueue).getByRole('button', { name: /已折叠 2 条 fail_dev\/fail_fdr 归档/ }))
-  expect(reviewQueue).toHaveTextContent('SYNTH_FAIL_DEV')
-  const failFdrBtn = within(reviewQueue).getByRole('button', { name: /SYNTH_FAIL_FDR/ })
+  const evSidebar = await screen.findByRole('complementary', { name: '事件列表' })
+  await userEvent.click(within(evSidebar).getByRole('button', { name: '按阶段' }))
+  expect(evSidebar).toHaveTextContent('晋升 / 复检就绪')
+  expect(evSidebar).toHaveTextContent('SYNTH_WAIT_UNLOCKED')
+  expect(evSidebar).not.toHaveTextContent('Dev+FDR 达标 · 待 OOS 样本')
+  expect(evSidebar).toHaveTextContent('VIX_HIGH')
+  expect(evSidebar).toHaveTextContent('Z_LEGACY_V20')
+  expect(evSidebar).not.toHaveTextContent('SYNTH_FAIL_DEV')
+  expect(evSidebar).not.toHaveTextContent('SYNTH_FAIL_FDR')
+  await userEvent.click(within(evSidebar).getByRole('button', { name: /展开失败归档 \(2\)/ }))
+  expect(evSidebar).toHaveTextContent('SYNTH_FAIL_DEV')
+  const failFdrBtn = within(evSidebar).getByRole('button', { name: /SYNTH_FAIL_FDR/ })
   expect(failFdrBtn).toHaveTextContent('FAIL_FDR')
-  expect(failFdrBtn).not.toHaveTextContent('可晋升检验')
 })
 
 test('Phase 0: deep-link to collapsed fail_dev works in Lab & Review, and Review default-selection avoids split-brain', async () => {
@@ -1941,19 +1943,20 @@ test('Phase 0: deep-link to collapsed fail_dev works in Lab & Review, and Review
 
   // 1. Review without ?key= defaults to visible Z_LEGACY_V20 (not hidden A_FAIL_DEV -> zero split-brain)
   renderEvents('/events?view=review')
-  const queue1 = await screen.findByRole('complementary', { name: '晋升审核队列' })
-  const dossier1 = await screen.findByRole('region', { name: '晋升审核档案' })
+  const queue1 = await screen.findByRole('complementary', { name: '事件列表' })
+  const ws1 = await screen.findByRole('region', { name: '事件工作区' })
+  expect(within(queue1).getByRole('button', { name: '按阶段' })).toHaveAttribute('aria-pressed', 'true')
   expect(queue1).toHaveTextContent('Z_LEGACY_V20')
   expect(queue1).not.toHaveTextContent('A_FAIL_DEV')
-  expect(dossier1).toHaveTextContent('Z_LEGACY_V20')
+  expect(ws1).toHaveTextContent('Z_LEGACY_V20')
   cleanup()
 
-  // 2. Deep-link /events?view=review&key=A_FAIL_DEV keeps A_FAIL_DEV visible in queue & selected in dossier
+  // 2. Deep-link /events?view=review&key=A_FAIL_DEV keeps A_FAIL_DEV visible in sidebar & selected in workspace
   renderEvents('/events?view=review&key=A_FAIL_DEV')
-  const queue2 = await screen.findByRole('complementary', { name: '晋升审核队列' })
-  const dossier2 = await screen.findByRole('region', { name: '晋升审核档案' })
+  const queue2 = await screen.findByRole('complementary', { name: '事件列表' })
+  const ws2 = await screen.findByRole('region', { name: '事件工作区' })
   expect(queue2).toHaveTextContent('A_FAIL_DEV')
-  expect(dossier2).toHaveTextContent('A_FAIL_DEV')
+  expect(ws2).toHaveTextContent('A_FAIL_DEV')
   cleanup()
 
   // 3. Deep-link /events?view=lab&key=A_FAIL_DEV keeps A_FAIL_DEV visible in sidebar & active in workspace
@@ -1961,5 +1964,6 @@ test('Phase 0: deep-link to collapsed fail_dev works in Lab & Review, and Review
   const labList = await screen.findByRole('complementary', { name: '事件列表' })
   const labWs = await screen.findByRole('region', { name: '事件工作区' })
   expect(labList).toHaveTextContent('A_FAIL_DEV')
-  expect(within(labWs).getByRole('heading', { level: 2 })).toHaveTextContent('A_FAIL_DEV')
+  expect(within(labWs).getByRole('heading', { level: 2 })).toHaveTextContent('排序在前的失败事件')
+  expect(labWs).toHaveTextContent('A_FAIL_DEV v1')
 })

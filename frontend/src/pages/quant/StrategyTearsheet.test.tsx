@@ -13,15 +13,11 @@ import type {
 } from '@/api/queries'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { HotkeysProvider } from '@/lib/hotkeys'
-import { groupStrategiesByKey, parseStrategyReport } from '@/pages/events/strategyHelpers'
-import { StrategyScorecardPanel } from '@/pages/events/StrategyScorecardPanel'
-import { computeStrategyGateProgress, GateFunnelCard } from './GateFunnelCard'
-import { MonteCarloPanel } from './MonteCarloPanel'
-import { MonthlyReturnHeatmap } from './MonthlyReturnHeatmap'
-import { RebalanceBlotterPanel } from './RebalanceBlotterPanel'
-import { RollingDiagnosticsStrip } from './RollingDiagnosticsStrip'
-import { StrategyLeaderboardMatrix } from './StrategyLeaderboardMatrix'
-import { StrategyTearsheetChart } from './StrategyTearsheetChart'
+import { MonteCarloPanel } from './MonteCarloAndSignalView'
+import { groupStrategiesByKey, parseStrategyReport } from './quantHelpers'
+import { StrategyDirectory } from './StrategyDirectory'
+import { computeStrategyGateProgress, StrategyGateFunnel } from './StrategyGateFunnel'
+import { MonthlyReturnHeatmap, RebalanceBlotterPanel, RollingDiagnosticsStrip, StrategyTearsheetChart } from './StrategyTearsheetView'
 
 const FORBIDDEN_WORDING_RE = /买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i
 
@@ -350,8 +346,8 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     expect(progress.passedCount).toBe(8)
     expect(progress.failedCount).toBe(0)
 
-    renderWrapped(<GateFunnelCard strategy={strat} report={rep} familyFdr={fdr} />)
-    const card = screen.getByRole('region', { name: '8 项晋升门控漏斗' })
+    renderWrapped(<StrategyGateFunnel strategy={strat} report={rep} familyFdr={fdr} />)
+    const card = screen.getByRole('region', { name: '策略门控漏斗与双基准审计' })
     expect(card.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
     expect(card).toHaveTextContent('8/8')
     expect(card).toHaveTextContent('1. 活跃度与暴露区间')
@@ -492,7 +488,7 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     const onSelect = vi.fn()
 
     renderWrapped(
-      <StrategyLeaderboardMatrix
+      <StrategyDirectory
         groups={groups}
         families={[]}
         selectedGroupKey="spy_qqq_regime_sleeve"
@@ -509,7 +505,7 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     await user.click(within(matrix).getByRole('checkbox', { name: '叠加对比 spy_qqq_regime_sleeve' }))
     await user.click(within(matrix).getByRole('checkbox', { name: '叠加对比 spy_trend_guard' }))
 
-    const overlay = await screen.findByRole('region', { name: '多策略净值叠加对比' })
+    const overlay = await screen.findByRole('region', { name: '多策略叠加对比卡' })
     await waitFor(() => expect(seenCompareUrls.length).toBeGreaterThan(0))
     expect(decodeURIComponent(seenCompareUrls[0]!)).toContain('/api/strategies/compare?ids=2,3')
     expect(overlay).toHaveTextContent('0.78')
@@ -527,17 +523,36 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     expect(negCell).not.toHaveClass('text-pos')
   })
 
-  test('StrategyScorecardPanel styles negative Stage B CAGR with text-neg instead of text-pos', () => {
+  test('StrategyGateFunnel renders full-Dev MDD, Benchmark A/B comparison, negative Stage B CAGR styling, and Wave D2 risk gates (MinTRL, regime stability, MaxDD redline)', () => {
     const negStrat = makeSampleStrategy(9, 'neg_cagr_strat', '负收益对照组')
     const rawRep = negStrat.latest_report as Record<string, unknown>
     const rg = rawRep.reality_gap_dev as { compounded: Record<string, unknown> }
     rg.compounded.cagr_b = -0.0325
+    rawRep.mdd_strat_dev_stage_b_frac = 0.184
+    rawRep.cagr_a_stage_b_pct = 11.25
+    rawRep.ulcer_a_stage_b_pct = 8.64
+    rawRep.min_trl_sessions = 3600
+    rawRep.min_trl_passed = true
+    rawRep.regime_collapse_detected = false
+    rawRep.worst_vol_regime_key = 'low_vol'
+    rawRep.worst_vol_regime_active_cagr_pp = 1.2
+    rawRep.max_tolerable_dd_pct = 0.25
     const rep = parseStrategyReport(negStrat.latest_report)
+    expect(rep?.mdd_strat_dev_stage_b_frac).toBeCloseTo(0.184)
+    expect(rep?.max_tolerable_dd_pct).toBeCloseTo(25)
 
-    renderWrapped(<StrategyScorecardPanel strategy={negStrat} report={rep} familyFdr={null} />)
+    const progress = computeStrategyGateProgress(negStrat, rep, null)
+    expect(progress.totalCount).toBe(11)
+
+    renderWrapped(<StrategyGateFunnel strategy={negStrat} report={rep} familyFdr={null} />)
     const cell = screen.getByText('-3.25%')
     expect(cell).toHaveClass('text-neg')
     expect(cell).not.toHaveClass('text-pos')
+    expect(screen.getByText('-18.4%')).toBeInTheDocument()
+    expect(screen.getByText('+11.25%')).toBeInTheDocument()
+    expect(screen.getByText(/MinTRL/)).toBeInTheDocument()
+    expect(screen.getByText(/波动分期稳定性/)).toBeInTheDocument()
+    expect(screen.getByText(/个人回撤红线/)).toBeInTheDocument()
   })
 
   test('MonteCarloPanel overlays Realized Historical Path and renders Terminal Distribution Side Histogram when tearsheetSeries is provided', async () => {
@@ -599,6 +614,7 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
         strategyKey="spy_qqq_regime_sleeve"
         version={1}
         tearsheetSeries={SAMPLE_TEARSHEET.series}
+        maxTolerableDdPct={25}
       />,
     )
 
@@ -612,6 +628,7 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     await user.click(within(panel).getByRole('button', { name: '回撤分位扇形图' }))
     const ddSvg = within(panel).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
     expect(ddSvg.querySelector('[data-line="dd-realized"]')).not.toBeNull()
+    expect(ddSvg.querySelector('[data-line="max-dd-redline"]')).not.toBeNull()
     const ddHist = ddSvg.querySelector('[data-terminal-hist="drawdown"]')
     expect(ddHist).not.toBeNull()
     expect(ddHist).toHaveAttribute('data-hist-source', 'quantile-fallback')
@@ -865,7 +882,7 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
 
     const groups = groupStrategiesByKey([legacyBacktested, untestedDraft])
     renderWrapped(
-      <StrategyLeaderboardMatrix
+      <StrategyDirectory
         groups={groups}
         families={[]}
         protocolVersion="strategy-proto-v1.2"
@@ -916,7 +933,7 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
 
     const groups = groupStrategiesByKey([legacyTrialNoReport])
     renderWrapped(
-      <StrategyLeaderboardMatrix
+      <StrategyDirectory
         groups={groups}
         families={[]}
         protocolVersion="strategy-proto-v1.2"

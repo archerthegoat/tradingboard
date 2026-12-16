@@ -2,11 +2,12 @@
 import { describe, expect, it } from 'vitest'
 import type { CatalogItem, EventConditionModel, EventRecordModel } from '@/api/queries'
 import {
-  EVENT_CATEGORY_OPTIONS, buildLatestVersionMap,
+  buildLatestVersionMap,
+  EVENT_CATEGORY_META,
   fmtSignedPct, fmtSignedPp, fmtWinRate, formatShortTimestamp,
   groupEventsByKey, isFailedArchiveEventGroup, isFailedArchiveTrialVerdict,
   normalizeEventCategory, parseEventDefinition, summarizeCondition,
-} from './eventsHelpers'
+} from './quantHelpers'
 
 function makeEventRecord(overrides: Partial<EventRecordModel> = {}): EventRecordModel {
   return {
@@ -19,7 +20,7 @@ function makeEventRecord(overrides: Partial<EventRecordModel> = {}): EventRecord
 
 describe('normalizeEventCategory', () => {
   it('passes through all 6 valid categories and falls back to custom', () => {
-    const valid = EVENT_CATEGORY_OPTIONS.map((o) => o.value)
+    const valid = Object.keys(EVENT_CATEGORY_META)
     expect(valid).toHaveLength(6)
     expect(valid.map((c) => normalizeEventCategory(c))).toEqual(valid)
     for (const invalid of ['', 'unknown', 'MACRO_VALUATION', null, undefined, 42, {}]) {
@@ -182,5 +183,43 @@ describe('groupEventsByKey, buildLatestVersionMap & summarizeCondition', () => {
     expect(byKey.get('recovered_fdr_evt')).toBe(false)
     expect(byKey.get('fail_dev_in_passing_fam')).toBe(true)
     expect(byKey.get('waiting_oos_evt')).toBe(false)
+  })
+})
+
+const OWNED_SOURCES = import.meta.glob<string>('../{valuation,quant,events}/*.{ts,tsx}', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+})
+
+describe('v6 Obsidian Dark legibility & zero-cycle static invariants', () => {
+  const prodEntries = Object.entries(OWNED_SOURCES).filter(
+    ([rel]) => !/\.test\.(ts|tsx)$/.test(rel) && !rel.endsWith('/ActiveRadarPanel.tsx'),
+  )
+
+  it('enforces zero <12px Tailwind classes and zero SVG fontSize < 12 across valuation/quant/events', () => {
+    expect(prodEntries.length).toBeGreaterThanOrEqual(15)
+    const sub12Pattern =
+      /text-\[(?:[0-9]|1[01])(?:\.\d+)?px\]|fontSize=(?:["'](?:[0-9]|1[01])(?:\.\d+)?["']|\{(?:[0-9]|1[01])(?:\.\d+)?\})/g
+    const violations: string[] = []
+    for (const [rel, src] of prodEntries) {
+      const hits = src.match(sub12Pattern)
+      if (hits && hits.length > 0) {
+        violations.push(`${rel}: ${hits.join(', ')}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('enforces zero imports from pages/events inside pages/quant (no circular cycle)', () => {
+    const quantEntries = prodEntries.filter(([rel]) => rel.startsWith('./') || rel.startsWith('../quant/'))
+    expect(quantEntries.length).toBeGreaterThanOrEqual(10)
+    const cycleHits: string[] = []
+    for (const [rel, src] of quantEntries) {
+      if (/from\s+['"][^'"]*pages\/events|from\s+['"]\.\.\/events/.test(src)) {
+        cycleHits.push(rel)
+      }
+    }
+    expect(cycleHits).toEqual([])
   })
 })
