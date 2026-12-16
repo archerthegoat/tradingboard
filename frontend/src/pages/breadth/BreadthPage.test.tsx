@@ -220,18 +220,19 @@ test('breadth page shows >=95% passing coverage gate, neutral survivor note, syn
   expect(window.localStorage.getItem('tb.chart.range')).toBe('"1Y"')
 
   const indices = screen.getByRole('region', { name: '核心指数快照' })
-  const spyRow = within(indices).getByRole('row', { name: 'SPY' })
-  expect(spyRow).toHaveTextContent('728.32')
-  expect(spyRow).toHaveTextContent('+1.62%')
+  const spyCard = within(indices).getByRole('article', { name: 'SPY' })
+  expect(spyCard).toHaveTextContent('728.32')
+  expect(spyCard).toHaveTextContent('+1.62%')
+  expect(spyCard).toHaveTextContent('200D +4.12%')
 
-  const divSection = screen.getByRole('region', { name: '大小盘与等权背离' })
-  expect(divSection).toHaveTextContent('0.2998')
-  expect(divSection).toHaveTextContent('在 50 日线上')
-  expect(divSection).toHaveTextContent('72%')
-
-  const offSection = screen.getByRole('region', { name: '进攻与防守比' })
-  expect(offSection).toHaveTextContent('0.1841')
-  expect(offSection).toHaveTextContent('在 50 日线下')
+  const ratioSection = screen.getByRole('region', { name: '市场结构比值' })
+  expect(ratioSection).toHaveTextContent('标普等权 ÷ 标普市值（RSP ÷ SPY）')
+  expect(ratioSection).toHaveTextContent('0.2998')
+  expect(ratioSection).toHaveTextContent('在 50 日线上')
+  expect(ratioSection).toHaveTextContent('72%')
+  expect(ratioSection).toHaveTextContent('半导体 ÷ 标普500（SOXX ÷ SPY）')
+  expect(ratioSection).toHaveTextContent('0.1841')
+  expect(ratioSection).toHaveTextContent('在 50 日线下')
 
   // MethodNote popover reveals full methodology & survivor bias text.
   await userEvent.click(within(header).getByRole('button', { name: '市场广度与覆盖率口径' }))
@@ -239,7 +240,7 @@ test('breadth page shows >=95% passing coverage gate, neutral survivor note, syn
   expect(screen.getByText(WARNING)).toBeInTheDocument()
 
   // Clicking SPY ticker opens context-preserving QuickFactDrawer
-  await userEvent.click(within(spyRow).getByRole('button', { name: 'SPY' }))
+  await userEvent.click(within(spyCard).getByRole('button', { name: 'SPY' }))
   expect(await screen.findByRole('complementary', { name: '标的速览 SPY' })).toBeInTheDocument()
 })
 
