@@ -1,6 +1,7 @@
-import { type ReactNode, useState } from 'react'
-import { ResponsiveSvgChart, SvgChartAxes, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
+import { type ReactNode, useId, useState } from 'react'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
+import { ResponsiveSvgChart, SvgChartAxes, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
+import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
 import { cn } from '@/lib/utils'
 import { isNum } from './marketFormat'
 
@@ -64,7 +65,7 @@ export type TermCurveSeries = {
   primary?: boolean
 }
 
-/** Shared Obsidian multi-line term curve SVG (Yield Curve 3M–30Y & CBOE IV VIX9D–VIX6M) with >=12px ticks & HTML tooltip. */
+/** Shared Obsidian multi-line term curve SVG (Yield Curve 3M–30Y & CBOE IV VIX9D–VIX6M) with luminous glow & >=12px ticks. */
 export function TermCurveSvg({
   xLabels,
   curves,
@@ -82,6 +83,7 @@ export function TermCurveSvg({
   yDecimals?: number
   valDecimals?: number
 }) {
+  const uid = useId().replace(/:/g, '')
   const [tooltip, setTooltip] = useState<SvgTooltipState | null>(null)
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
   const primary = curves.find((c) => c.primary) ?? curves[0]
@@ -109,6 +111,7 @@ export function TermCurveSvg({
 
           return (
             <>
+              <WarRoomSvgDefs prefix={uid} />
               <SvgChartAxes
                 x1={padL}
                 x2={width - padR}
@@ -128,6 +131,7 @@ export function TermCurveSvg({
                     strokeWidth={c.primary ? 2.5 : 1.5}
                     strokeDasharray={c.dashed}
                     strokeLinejoin="round"
+                    filter={c.primary ? `url(#${uid}-glow-cyan)` : undefined}
                   />
                 ) : null
               })}

@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { Fragment, useMemo, useState } from 'react'
 import { type CreditLiquidityCard, type IvPoint, type StatusResponse, type VolatilityScreen, statusQuery, volatilityQuery } from '@/api/queries'
-import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
-import { ChartCard, DataTable, type DataTableColumn, Disclosure, MethodNote, PageSkeleton, Segmented, StaleMark, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
+import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
+import { ChartCard, DataTable, type DataTableColumn, Disclosure, MethodologyPopover, PageSkeleton, Segmented, StaleMark, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { CHART_RANGE_OPTIONS, CHART_RANGE_STORAGE_KEY, type ChartRange } from '@/lib/chartRange'
 import { delta, reading } from '@/lib/format'
 import { formatShortDate, resolveStaleStatus } from '@/lib/stale'
@@ -48,14 +48,30 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
         title: 'VIX / VIX3M / VXN 历史走势',
         height: 204,
         emptyMessage: '暂无 CBOE 历史序列',
-        series: ['VIX', 'VIX3M', 'VXN'].map((k) => ({ id: k.toLowerCase(), label: k, kind: 'line' as const, data: (byKey[k]?.points ?? []).map((p) => ({ time: p.date, value: p.value })), formatValue: (v) => v.toFixed(2) })),
+        series: ['VIX', 'VIX3M', 'VXN'].map((k, idx) => ({
+          id: k.toLowerCase(),
+          label: k,
+          kind: 'line' as const,
+          glow: idx === 0,
+          data: (byKey[k]?.points ?? []).map((p) => ({ time: p.date, value: p.value })),
+          formatValue: (v) => v.toFixed(2),
+        })),
       },
       {
         id: 'vol-skew',
         title: 'CBOE SKEW 历史走势',
         height: 164,
         emptyMessage: '暂无 SKEW 历史序列',
-        series: [{ id: 'skew', label: 'SKEW', kind: 'line' as const, data: (byKey.SKEW?.points ?? []).map((p) => ({ time: p.date, value: p.value })), formatValue: (v) => v.toFixed(1) }],
+        series: [
+          {
+            id: 'skew',
+            label: 'SKEW',
+            kind: 'line' as const,
+            glow: true,
+            data: (byKey.SKEW?.points ?? []).map((p) => ({ time: p.date, value: p.value })),
+            formatValue: (v) => v.toFixed(1),
+          },
+        ],
       },
     ]
   }, [data])
@@ -75,14 +91,26 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
 
   const content = (
     <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1440px] p-4')}>
-      <section aria-label="波动顶部" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-xs">
+      <section aria-label="波动顶部" className="tb-glass flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
           <Heading className="text-heading font-semibold tracking-tight text-primary">波动、信用与期权 IV 曲线</Heading>
           <StatusBadge tone={style.tone}>{style.label}</StatusBadge>
           <span className="text-secondary">{data.iv_curve.regime_note}</span>
-          <MethodNote title="波动与信用口径">
-            <p>规则 {data.volatility_version} · 截至 {data.as_of ?? '—'}。期限曲线 1 周前 / 1 月前对比由 CBOE 节点差值口径反推；过期或隔离数据统一中性去饱和，周度序列不按日度滞后误判。</p>
-          </MethodNote>
+          <MethodologyPopover
+            label="口径"
+            title="波动与信用口径"
+            align="start"
+            items={[
+              {
+                label: 'CBOE 期限结构',
+                detail: `规则 ${data.volatility_version} · 截至 ${data.as_of ?? '—'}。期限曲线 1 周前 / 1 月前对比由 CBOE 节点差值口径反推。`,
+              },
+              {
+                label: '新鲜度与周度频次',
+                detail: '过期或隔离数据统一中性去饱和展示，周度序列不按日度滞后误判。',
+              },
+            ]}
+          />
         </div>
         <div className="flex items-center gap-2">
           <span className="text-secondary">区间</span>
@@ -93,8 +121,13 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
       <div className="grid items-start gap-4 lg:grid-cols-12">
         <section id="iv" aria-label="期权 IV 期限曲线" className="flex flex-col gap-3 lg:col-span-6">
           <ChartCard
+            glass
             title="CBOE VIX 期限结构（VIX9D → VIX6M）"
-            legend={[{ id: 'today', label: '今日', color: style.stroke }, ...(hasW1 ? [{ id: '1w', label: '1周前', color: '#94A3B8' }] : []), ...(hasM1 ? [{ id: '1m', label: '1月前', color: '#4B586E' }] : [])]}
+            legend={[
+              { id: 'today', label: '今日', color: style.stroke },
+              ...(hasW1 ? [{ id: '1w', label: '1周前', color: '#94A3B8' }] : []),
+              ...(hasM1 ? [{ id: '1m', label: '1月前', color: '#4B586E' }] : []),
+            ]}
           >
             {todayVals.filter(isNum).length >= 2 ? (
               <TermCurveSvg
@@ -114,7 +147,12 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
 
           <div aria-label="期限比值判定" role="region" className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
             {data.iv_curve.ratios.map((r) => (
-              <article key={r.key} aria-label={r.label} title={`利差 ${fmtFixed(r.spread, 2, true)} · 1Y分位 ${pct0(r.pct_1y)} · 5Y分位 ${pct0(r.pct_5y)} · 截至 ${r.as_of ?? '—'}`} className="inline-flex items-center gap-2 rounded-md border border-border bg-surface px-3 py-1.5">
+              <article
+                key={r.key}
+                aria-label={r.label}
+                title={`利差 ${fmtFixed(r.spread, 2, true)} · 1Y分位 ${pct0(r.pct_1y)} · 5Y分位 ${pct0(r.pct_5y)} · 截至 ${r.as_of ?? '—'}`}
+                className="tb-glass inline-flex items-center gap-2 rounded-lg px-3 py-1.5"
+              >
                 <span className="text-secondary">{r.label}</span>
                 <span className="font-mono text-table font-semibold text-primary">{fmtFixed(r.ratio, 4)}</span>
                 <StatusBadge tone={r.inverted == null ? 'neutral' : r.inverted ? 'neg' : 'pos'}>
@@ -126,7 +164,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {([['VXN · 纳指100', byKey.VXN], ['SKEW · 尾部左偏', byKey.SKEW]] as const).map(([title, pt]) => (
-              <article key={title} aria-label={pt?.key ?? title} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-xs tabular-nums">
+              <article key={title} aria-label={pt?.key ?? title} className="tb-glass flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-xs tabular-nums">
                 <div>
                   <div className="text-secondary">{title}</div>
                   <div className="mt-0.5 flex items-baseline gap-2">
@@ -142,7 +180,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
             ))}
           </div>
 
-          <section aria-label="SPX GEX 扩展槽" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border bg-surface px-3.5 py-2 text-xs text-secondary">
+          <section aria-label="SPX GEX 扩展槽" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-surface/80 px-3.5 py-2 text-xs text-secondary">
             <div className="flex items-center gap-2">
               <span className="font-medium text-primary">SPX GEX</span>
               <StatusBadge tone="neutral">{data.gex.available ? '已接入' : '暂未接入 · 预留扩展槽'}</StatusBadge>
@@ -151,7 +189,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
           </section>
         </section>
 
-        <section aria-label="IV 历史走势" className="lg:col-span-6">
+        <section aria-label="IV 历史走势" className="tb-glass rounded-xl p-3 lg:col-span-6">
           <SyncedPaneGroup panes={historyPanes} range={range} layout="stacked" />
         </section>
       </div>
@@ -170,7 +208,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
     </div>
   )
 
-  return embedded ? content : <main className="min-h-0 flex-1 overflow-y-auto bg-canvas">{content}</main>
+  return embedded ? content : <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas">{content}</main>
 }
 
 function CreditLiquidityTable({ items, statusData, screenAsOf }: { items: CreditLiquidityCard[]; statusData: StatusResponse | undefined; screenAsOf: string | null }) {

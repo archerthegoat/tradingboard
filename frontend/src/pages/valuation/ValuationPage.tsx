@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowLeft, ChevronDown, ChevronRight, X } from 'lucide-r
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { type BusinessModel, type DossierSummaryItem, type ValuationFactsRow, dossierQuery, dossiersQuery, valuationQuery } from '@/api/queries'
-import { DataTable, type DataTableColumn, MethodNote, PageSkeleton, Segmented, type SegmentedOption, SortHeader, StatusBadge } from '@/components/Primitives'
+import { DataTable, type DataTableColumn, MethodologyPopover, PageSkeleton, Segmented, type SegmentedOption, SortHeader, StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { changeColor, price } from '@/lib/format'
 import { ESC_PRIORITY, useEscHandler, useSearchFocusTarget } from '@/lib/hotkeysStore'
@@ -41,6 +41,27 @@ const defaultSortDir = (key: SortKey): SortDir => (key === 'symbol' || key === '
 
 const parseSymbols = (raw: string | null) =>
   raw ? [...new Set(raw.split(/[,\s]+/).map((t) => t.trim().toUpperCase()).filter(Boolean))].join(',') : ''
+
+function PercentileMiniBar({ pct }: { pct: number | null }) {
+  if (pct == null || !Number.isFinite(pct)) return null
+  const clamped = Math.max(0, Math.min(100, pct))
+  const dotCls = clamped >= 80 ? 'bg-rose-400' : clamped <= 25 ? 'bg-emerald-400' : 'bg-sky-400'
+  return (
+    <div
+      data-percentile-bar="true"
+      className="relative flex h-3 w-16 items-center"
+      title={`5Y 历史分位 ${pct.toFixed(0)}%（绿区 <P20 · 蓝区 P20–P80 · 红区 >P80）`}
+    >
+      <div className="h-[4px] w-full overflow-hidden rounded-full bg-elevated">
+        <div className="ml-[20%] h-full w-[60%] bg-sky-500/25" />
+      </div>
+      <div
+        className={cn('absolute h-2.5 w-2.5 -translate-x-1/2 rounded-full border border-canvas shadow-[0_0_6px_rgba(56,189,248,0.5)]', dotCls)}
+        style={{ left: `${clamped}%` }}
+      />
+    </div>
+  )
+}
 
 function EarningsCell({ row }: { row: ValuationFactsRow }) {
   if (row.earnings_status === 'blackout') {
@@ -158,11 +179,15 @@ export function ValuationPage() {
   const selectSymbol = useCallback(
     (sym: string | null, opts?: { drawer?: DetailTab | null; adHocSymbol?: string | null }) => {
       const updates: Record<string, string | null> = { symbol: sym, drawer: sym && opts?.drawer && opts.drawer !== 'dossier' ? opts.drawer : null, tab: null }
-      if (opts?.adHocSymbol !== undefined) updates.symbols = opts.adHocSymbol
+      if (opts?.adHocSymbol !== undefined) {
+        updates.symbols = opts.adHocSymbol
+      } else if (sym === null && activeSymbols && !activeSymbols.includes(',') && activeSymbols === rawSymbol) {
+        updates.symbols = null
+      }
       if (sym) updates.pool = null
       patchParams(updates, { replace: true })
     },
-    [patchParams],
+    [activeSymbols, patchParams, rawSymbol],
   )
 
   useEscHandler(ESC_PRIORITY.INSPECTOR, selected !== null, () => selectSymbol(null))
@@ -228,6 +253,7 @@ export function ValuationPage() {
             <div className="flex items-center gap-1.5 text-table">
               <span className="text-xs text-muted">{prim.label}</span>
               <span className="font-mono font-medium text-primary">{prim.value}</span>
+              <PercentileMiniBar pct={pct} />
               {pct != null && <span className={cn('font-mono text-xs', pct >= 80 ? 'font-medium text-neg' : pct <= 25 ? 'font-medium text-pos' : 'text-secondary')}>{pct.toFixed(0)}%</span>}
             </div>
             {r.price_bands.primary_position_zone ? (
@@ -291,7 +317,7 @@ export function ValuationPage() {
   ]
 
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto bg-canvas text-primary">
+    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas text-primary">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-4">
         {data && data.warnings.length > 0 && !warningsDismissed && (
           <section aria-label="告警" className="rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-warn">
@@ -310,7 +336,7 @@ export function ValuationPage() {
           </section>
         )}
 
-        <section aria-label="估值研究收件箱" className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface px-4 py-3">
+        <section aria-label="估值研究收件箱" className="tb-glass flex flex-col gap-2.5 rounded-xl px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
               <h1 className="text-heading font-semibold tracking-tight text-primary">估值事实台</h1>
@@ -323,9 +349,15 @@ export function ValuationPage() {
               )}
             </div>
             {data && (
-              <MethodNote label="口径" title={`估值事实台只读口径 · 规则 ${data.version}`}>
-                <p>按需关注优先级排序；无已发布研究档案时自动隐藏空白档案列；反向 DCF 折现率基于 US10Y（{fmtPct(data.risk_free, 2)}）CAPM 折算并限定 8%–12%。</p>
-              </MethodNote>
+              <MethodologyPopover
+                label="口径"
+                title={`估值事实台只读口径 · 规则 ${data.version}`}
+                items={[
+                  { label: '收件箱排序', detail: '按需关注优先级排序；无已发布研究档案时自动隐藏空白档案列。' },
+                  { label: '反向 DCF 折现率', detail: `基于 US10Y（${fmtPct(data.risk_free, 2)}）CAPM 折算并限定 8%–12%。` },
+                  { label: '缺失值诚实原则', detail: '负盈利、负净资产或样本不足 8 季一律显示 N/A 并断开留空，严禁补零或前值填充。' },
+                ]}
+              />
             )}
           </div>
 
@@ -390,7 +422,7 @@ export function ValuationPage() {
         {data && selected && (
           <section aria-label="单票估值详情" className="flex flex-col gap-3">
             <ValuationHeroCard row={selected} macroContext={data.macro_context} dossierView={selectedDossierView} onOpenQuickFact={() => openQuickFact(selected.symbol)} />
-            <MultipleHistoryChart symbol={selected.symbol} activeModel={selected.active_model} />
+            <MultipleHistoryChart symbol={selected.symbol} activeModel={selected.active_model} row={selected} />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Segmented<DetailTab> ariaLabel="单票估值详情子视图" value={activeDetailTab} options={detailTabOptions} onChange={(next) => patchParams({ drawer: next === 'dossier' && selectedSummary ? null : next, tab: null }, { replace: true })} />
               {selected.analyst_target_median != null && (

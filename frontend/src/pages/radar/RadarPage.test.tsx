@@ -55,11 +55,11 @@ const radarPayload = {
       current_episode_start: '2026-12-09',
       active_trading_days: 2,
       historical_impact: [
-        { horizon_days: 5, n_episodes: 18, median_return_pct: -1.4, excess_median_return_pp: -1.6, win_rate_pct: 33 },
-        { horizon_days: 21, n_episodes: 18, median_return_pct: -3.1, excess_median_return_pp: -4.2, win_rate_pct: 28 },
-        { horizon_days: 63, n_episodes: 15, median_return_pct: -5.8, excess_median_return_pp: -8.1, win_rate_pct: 27 },
-        { horizon_days: 126, n_episodes: 12, median_return_pct: 1.2, excess_median_return_pp: -2.4, win_rate_pct: 58 },
-        { horizon_days: 252, n_episodes: 10, median_return_pct: 7.4, excess_median_return_pp: -1.0, win_rate_pct: 70 },
+        { horizon_days: 5, n_episodes: 18, median_return_pct: -1.4, excess_median_return_pp: -1.6, median_runup_pct: 1.8, median_drawdown_pct: -3.2, win_rate_pct: 33 },
+        { horizon_days: 21, n_episodes: 18, median_return_pct: -3.1, excess_median_return_pp: -4.2, median_runup_pct: 3.5, median_drawdown_pct: -6.4, win_rate_pct: 28 },
+        { horizon_days: 63, n_episodes: 15, median_return_pct: -5.8, excess_median_return_pp: -8.1, median_runup_pct: 5.2, median_drawdown_pct: -11.5, win_rate_pct: 27 },
+        { horizon_days: 126, n_episodes: 12, median_return_pct: 1.2, excess_median_return_pp: -2.4, median_runup_pct: 9.8, median_drawdown_pct: -12.1, win_rate_pct: 58 },
+        { horizon_days: 252, n_episodes: 10, median_return_pct: 7.4, excess_median_return_pp: -1.0, median_runup_pct: 16.5, median_drawdown_pct: -13.0, win_rate_pct: 70 },
       ],
       recent_analogs: [{ start_date: '2020-03-16', return_63d_pct: 28.4 }],
     },
@@ -197,6 +197,43 @@ test('RadarPage renders 60s cockpit without 550KB momentum fetch, clean Chinese 
       if (url.pathname === '/api/strategies') return json(strategiesPayload)
       if (url.pathname === '/api/strategies/101/signal') return json(signalComplete)
       if (url.pathname === '/api/strategies/102/signal') return json(signalFailClosed)
+      if (url.pathname === '/api/strategies/101/tearsheet') {
+        return json({
+          strategy_id: 101,
+          key: 'spx_trend_sleeve',
+          version: 1,
+          scope: 'full_unsealed',
+          granularity: 'daily',
+          oos_start: '2022-12-01',
+          series: {
+            dates: ['2026-12-04', '2026-12-05', '2026-12-08', '2026-12-09', '2026-12-10'],
+            equity_a: [1.0, 1.01, 1.02, 1.015, 1.03],
+            equity_b: [1.0, 1.008, 1.018, 1.012, 1.026],
+            equity_bench_a: [1.0, 1.005, 1.01, 1.008, 1.015],
+            equity_bench_b: [1.0, 1.004, 1.009, 1.007, 1.014],
+            drawdown_b_pct: [0, -0.2, 0, -0.6, 0],
+            exposure: [0.5, 0.7, 0.7, 0.85, 0.85],
+          },
+          crisis_windows: [],
+        })
+      }
+      if (url.pathname === '/api/events/17/timeline') {
+        return json({
+          event_id: 17,
+          key: 'vix_term_stress',
+          target_symbol: 'SPX',
+          as_of: '2026-12-10',
+          price_series: [
+            { date: '2026-12-04', close: 5920, triggered: false, is_onset: false },
+            { date: '2026-12-08', close: 5860, triggered: true, is_onset: true },
+            { date: '2026-12-09', close: 5890, triggered: true, is_onset: false },
+            { date: '2026-12-10', close: 5950, triggered: true, is_onset: false },
+          ],
+          episodes: [],
+          episode_horizons_dev: [],
+          episode_horizons_oos: [],
+        })
+      }
       if (url.pathname === '/api/events/17/co-occurrence') {
         return json({
           event_id: 17, event_key: 'vix_term_stress', title: '波动期限压力', as_of: '2026-12-10', oos_redacted: true,
@@ -245,18 +282,32 @@ test('RadarPage renders 60s cockpit without 550KB momentum fetch, clean Chinese 
   const failCard = within(monitor).getByRole('article', { name: '策略暴露 fail_closed_sleeve' })
   expect(failCard).toHaveTextContent('数据缺失·暂停')
   expect(failCard).toHaveTextContent('数据滞后')
-  expect(failCard).toHaveTextContent('BAR_MISSING: QQQ 日线缺失')
-  expect(failCard.textContent ?? '').not.toContain('sleeve_exposure=null')
+  expect(failCard).toHaveTextContent('QQQ 日线缺失')
+  expect(failCard.textContent ?? '').not.toMatch(/Fail-Closed|sleeve_exposure=null|BAR_MISSING:|next_open|target_exposure\/1/)
 
-  // Tier 2 Right: RadarActiveEventsPanel compact 3-horizon bar + lazy expandable details
+  // ExposureArcGauge & 90-day Synced Signal Chart render inside SignalPulseChart
+  expect(within(completeCard).getByRole('img', { name: '标普趋势暴露袖子 目标仓位暴露' })).toBeInTheDocument()
+  expect(await within(completeCard).findByTestId('signal-pulse-top-spx_trend_sleeve')).toBeInTheDocument()
+  expect(within(completeCard).getByTestId('signal-pulse-exp-spx_trend_sleeve')).toBeInTheDocument()
+
+  // Tier 2 Right: EventSignalConeChart (1Y target chart + 5-horizon Forward Return Cone SVG) + Modal CoOccurrence
   const eventsPanel = screen.getByRole('region', { name: '生效事件雷达' })
   const evCard = within(eventsPanel).getByRole('article', { name: '事件 vix_term_stress' })
   expect(evCard).toHaveTextContent('今日已触发')
   expect(evCard).toHaveTextContent('63日 · 15轮')
+  const coneSvg = within(evCard).getByRole('img', { name: /前瞻收益锥/ })
+  expect(coneSvg.querySelector('[data-role="event-median-curve"]')).not.toBeNull()
+  expect(coneSvg.querySelector('[data-role="unconditional-baseline"]')).not.toBeNull()
+  expect(coneSvg.querySelector('[data-role="runup-cone"]')).not.toBeNull()
+  expect(coneSvg.querySelector('[data-role="drawdown-cone"]')).not.toBeNull()
   expect(within(evCard).queryByText('历史类比：')).toBeNull()
   await user.click(within(evCard).getByRole('button', { name: /展开 5 窗口统计/ }))
   expect(within(evCard).getByText('历史类比：')).toBeInTheDocument()
-  expect(await within(evCard).findByRole('region', { name: '历史四柱共现矩阵' })).toBeInTheDocument()
+  await user.click(within(evCard).getByRole('button', { name: /查看历史四柱共现矩阵/ }))
+  const coOccDialog = await screen.findByRole('dialog', { name: /历史四柱共现矩阵/ })
+  expect(await within(coOccDialog).findByRole('region', { name: '历史四柱共现矩阵' })).toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog', { name: /历史四柱共现矩阵/ })).toBeNull()
 
   // Tier 3: ResearchBacklogDisclosure is collapsed by default and preserves zero OOS leakage
   const backlog = screen.getByRole('region', { name: '研究候补池' })
@@ -276,6 +327,7 @@ test('Obsidian Dark font-floor guard: zero <12px Tailwind classes, SVG fontSize 
       '../breadth/**/*.{ts,tsx}',
       '../volatility/**/*.{ts,tsx}',
       '../sectors/**/*.{ts,tsx}',
+      '../valuation/**/*.{ts,tsx}',
       './**/*.{ts,tsx}',
       '!**/*.test.{ts,tsx}',
       '!**/*.spec.{ts,tsx}',
@@ -302,4 +354,52 @@ test('Obsidian Dark font-floor guard: zero <12px Tailwind classes, SVG fontSize 
     }
   }
   expect(violations).toEqual([])
+})
+
+test('v6.1 War-Room empty-state Radar shows 4-pillar risk proximity & human-readable Watch-Pool visual with zero snake_case keys', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/events/radar') {
+        return json({
+          ...radarPayload,
+          published_active: [],
+          published_all: [],
+        })
+      }
+      if (url.pathname === '/api/strategies') {
+        return json({
+          ...strategiesPayload,
+          items: strategiesPayload.items.map((s) => ({ ...s, status: 'backtested' as const })),
+        })
+      }
+      if (url.pathname === '/api/status') {
+        return json({ generation: 1, as_of: '2026-12-10', generated_at: '2026-12-10T18:00:00Z', cache_entries: 1, cache_bytes: 1000, freshness: { expected_session: '2026-12-10', groups: [], stale: [] } })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const prox = await screen.findByLabelText('四柱风险接近度与策略管线')
+  expect(prox).toHaveTextContent('已晋升 0 · 研究队列 2')
+  expect(prox).toHaveTextContent('趋势 & 广度')
+  expect(prox).toHaveTextContent('利率 & 套息')
+
+  const watchVisual = screen.getByLabelText('宏观事件观察池雷达')
+  expect(watchVisual).toHaveTextContent('高收益利差走阔候选')
+  expect(watchVisual).toHaveTextContent('美债利率脉冲观察')
+  // Empty-state watch-pool radar cards show clean Chinese titles, NOT raw snake_case keys
+  expect(watchVisual.textContent ?? '').not.toContain('hy_oas_spike')
+  expect(watchVisual.textContent ?? '').not.toContain('rates_shock')
 })

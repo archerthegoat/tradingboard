@@ -8,10 +8,10 @@ import {
   macroChartsQuery,
   macroVolDrilldownQuery,
 } from '@/api/queries'
-import { type ChartPriceLine, type ChartSeriesConfig, LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
 import type { ShadedZone } from '@/components/charts/chartPrimitives'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
-import { ChartCard, MethodNote, Section, Segmented, SortHeader, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
+import { type ChartPriceLine, type ChartSeriesConfig, LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
+import { ChartCard, MethodologyPopover, Section, Segmented, SortHeader, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { changeColor, percent, price } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -39,7 +39,7 @@ const REGIME_META: Record<CrossAssetVolRegime, { label: string; shortLabel: stri
   normal_vol: { label: '常态 (P25–P75)', shortLabel: '常态', tone: 'pos', rank: 2 },
   high_vol: { label: '高波 (P75–P90)', shortLabel: '高波', tone: 'warn', rank: 3 },
   crisis: { label: '危机 (≥P90)', shortLabel: '危机', tone: 'neg', rank: 4 },
-  unknown: { label: '未知', shortLabel: '未知', tone: 'neutral', rank: 0 },
+  unknown: { label: '数据不足', shortLabel: '数据不足', tone: 'neutral', rank: 0 },
 }
 
 type ColDef = { id: string; label: string; sortKey?: SortKey; extra?: boolean; title?: string; render: (r: CrossAssetRowModel) => React.ReactNode }
@@ -106,7 +106,7 @@ export function CrossAssetScoreboard() {
     const ewma = zipPoints(d.dates, d.ewma_vol_pct)
     const rv21 = zipPoints(d.dates, d.rv21_vol_pct)
     return [
-      ...(ewma.length > 0 ? [{ id: 'ewma', label: 'EWMA', kind: 'line' as const, color: CHART_COLORS.info, lineWidth: 2 as const, data: ewma, formatValue: (v: number) => `${v.toFixed(1)}%` }] : []),
+      ...(ewma.length > 0 ? [{ id: 'ewma', label: 'EWMA', kind: 'line' as const, color: CHART_COLORS.info, glow: true, lineWidth: 2 as const, data: ewma, formatValue: (v: number) => `${v.toFixed(1)}%` }] : []),
       ...(rv21.length > 0 ? [{ id: 'rv21', label: '21d 实现波动', kind: 'line' as const, color: CHART_COLORS.benchB, lineStyle: 'dashed' as const, lineWidth: 1 as const, data: rv21, formatValue: (v: number) => `${v.toFixed(1)}%` }] : []),
     ]
   }, [drillQuery.data])
@@ -130,12 +130,20 @@ export function CrossAssetScoreboard() {
     [drillQuery.data?.regime_zones],
   )
 
-  if (macroQuery.isPending) return <section aria-label="36 ETF 跨资产记分牌" className="rounded-lg border border-border bg-surface p-4 text-table text-secondary">正在加载 36 ETF × 7 类跨资产记分牌…</section>
+  if (macroQuery.isPending) {
+    return (
+      <section aria-label="跨资产 ETF 记分牌" className="tb-glass rounded-xl p-4 text-table text-secondary">
+        正在加载跨资产动量与因果波动记分牌…
+      </section>
+    )
+  }
   if (macroQuery.isError || !macroQuery.data || rows.length === 0) {
     return (
-      <section aria-label="36 ETF 跨资产记分牌" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-surface px-4 py-3 text-table text-secondary">
-        <span className="inline-flex items-center gap-2"><Activity className="h-4 w-4 text-muted" aria-hidden="true" /><span>{macroQuery.isError ? macroQuery.error.message : '36 ETF 跨资产序列暂未就绪，请切换查看期权 IV 或相关性矩阵。'}</span></span>
-        <span className="font-mono text-xs text-muted">GET /api/screens/macro-charts</span>
+      <section aria-label="跨资产 ETF 记分牌" className="tb-glass flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3 text-table text-secondary">
+        <span className="inline-flex items-center gap-2">
+          <Activity className="h-4 w-4 text-muted" aria-hidden="true" />
+          <span>{macroQuery.isError ? macroQuery.error.message : '跨资产 ETF 序列暂未就绪，请切换查看期权 IV 或相关性矩阵。'}</span>
+        </span>
       </section>
     )
   }
@@ -145,18 +153,29 @@ export function CrossAssetScoreboard() {
 
   return (
     <Section
-      ariaLabel="36 ETF 跨资产记分牌"
-      title="36 ETF × 7 类跨资产动量与因果波动记分牌"
-      subtitle={`共 ${rows.length} 只 · 截至 ${macroQuery.data.as_of ?? '—'}`}
+      ariaLabel="跨资产 ETF 记分牌"
+      title={`跨资产动量与因果波动记分牌（共 ${rows.length} 只跨资产 ETF）`}
+      subtitle={`截至 ${macroQuery.data.as_of ?? '—'}`}
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <ToggleChip active={showAllCols} onClick={() => setShowAllCols((v) => !v)}>{showAllCols ? '精简 8 列' : '展开全部 12 列'}</ToggleChip>
-          <MethodNote label="记分牌口径" title="36 ETF 跨资产记分牌与 252d 因果波动下钻">
-            <p>点击任意行切换上方因果波动率下钻图，点击代码徽章打开标的速览。TSMOM(126) 为近 126 交易日累计涨跌幅；EWMA、21d 实现波动与 GARCH(1,1) 严格因果递推。</p>
-          </MethodNote>
+          <MethodologyPopover
+            label="口径"
+            title="跨资产记分牌与因果波动口径"
+            items={[
+              {
+                label: '下钻与速览',
+                detail: '点击任意行切换上方 252 日因果波动率下钻图，点击代码徽章打开标的速览抽屉。',
+              },
+              {
+                label: '因果动量与波动',
+                detail: 'TSMOM(126) 为近 126 个交易日累计涨跌幅；EWMA、21d 实现波动与 GARCH(1,1) 严格按历史点时递推。',
+              },
+            ]}
+          />
         </div>
       }
-      surface
+      glass
     >
       <div role="group" aria-label="资产类别筛选" className="flex flex-wrap items-center gap-1.5">
         {CLASS_KEYS.map((key) => {
@@ -183,9 +202,15 @@ export function CrossAssetScoreboard() {
 
       <div role="region" aria-label="跨资产因果波动率下钻图">
         <ChartCard
+          glass
           title={
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => openQuickFact(activeSymbol)} title={`打开 ${activeSymbol} 标的速览`} className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/14 px-2 py-0.5 font-mono text-xs font-semibold text-info hover:bg-sky-500/24">
+              <button
+                type="button"
+                onClick={() => openQuickFact(activeSymbol)}
+                title={`打开 ${activeSymbol} 标的速览`}
+                className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/14 px-2 py-0.5 font-mono text-xs font-semibold text-info hover:bg-sky-500/24"
+              >
                 <span>{activeSymbol}</span>
                 <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -198,7 +223,7 @@ export function CrossAssetScoreboard() {
               )}
             </div>
           }
-          subtitle={activeRow ? `EWMA ${fmtPct(activeRow.ewma_vol)} · GARCH ${fmtPct(activeRow.garch_vol)} · Ann ${fmtPct(activeRow.ann_vol)}` : undefined}
+          subtitle={activeRow ? `EWMA ${fmtPct(activeRow.ewma_vol)} · GARCH ${fmtPct(activeRow.garch_vol)} · 年化 ${fmtPct(activeRow.ann_vol)}` : undefined}
           actions={<Segmented ariaLabel="波动下钻窗口" value={volWindow} options={DRILL_WINDOWS} onChange={setVolWindow} size="xs" />}
         >
           <LightweightChartWrapper
@@ -213,7 +238,7 @@ export function CrossAssetScoreboard() {
         </ChartCard>
       </div>
 
-      <div className="overflow-x-auto rounded-md border border-border">
+      <div className="overflow-x-auto rounded-md border border-border bg-canvas/70">
         <table className="w-full border-collapse text-table tabular-nums">
           <thead className="sticky top-0 z-10 bg-surface text-xs text-secondary">
             <tr className="border-b border-border">

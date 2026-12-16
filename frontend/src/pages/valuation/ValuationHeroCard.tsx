@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowUpRight, CheckCircle2, HelpCircle, Sparkles } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, CheckCircle2, HelpCircle, ShieldCheck, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import type { DossierSummaryItem, DossierViewResponse, ValuationFactsRow, ValuationMacroContextModel } from '@/api/queries'
@@ -20,6 +20,15 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 const RISK_TONE: Record<ValuationMacroContextModel['risk_level'], StatusBadgeTone> = { normal: 'pos', alert: 'warn', high: 'neg', unknown: 'neutral' }
 const QUAD_TONE: Record<string, StatusBadgeTone> = { 领先: 'pos', 改善: 'info', 转弱: 'warn', 落后: 'neg' }
 
+function formatSectorIndustry(sector: string | null | undefined, industry: string | null | undefined): string {
+  const s = sector?.trim() || ''
+  const i = industry?.trim() || ''
+  if (!s && !i) return '未分类'
+  if (!i || i === '—' || s.toLowerCase() === i.toLowerCase()) return s || i
+  if (!s) return i
+  return `${s} · ${i}`
+}
+
 /** Compact Bear-Base-Bull visual gauge for Inbox & Archive tables (hard 12px floor). */
 export function TargetRangeMiniGauge({ summary }: { summary: DossierSummaryItem | undefined }) {
   if (!summary) return <span className="text-xs text-muted">—</span>
@@ -39,7 +48,10 @@ export function TargetRangeMiniGauge({ summary }: { summary: DossierSummaryItem 
         <div className="absolute left-0 h-2.5 w-[2px] bg-slate-500" />
         <div className="absolute right-0 h-2.5 w-[2px] bg-slate-500" />
         <div className="absolute h-3 w-[2px] -translate-x-1/2 bg-info" style={{ left: `${basePct}%` }} />
-        <div className={cn('absolute h-2.5 w-2.5 -translate-x-1/2 rounded-full border border-canvas shadow', dotCls)} style={{ left: `${clamp(pos, 0, 100)}%` }} />
+        <div
+          className={cn('absolute h-2.5 w-2.5 -translate-x-1/2 rounded-full border border-canvas shadow-[0_0_8px_rgba(56,189,248,0.45)]', dotCls)}
+          style={{ left: `${clamp(pos, 0, 100)}%` }}
+        />
       </div>
       {pos > 100 && <span className="text-xs font-semibold text-neg" aria-label="高于 Bull">▶</span>}
     </div>
@@ -72,7 +84,8 @@ function PriceTrackBar({
       {midPct != null && <div className={cn('absolute h-4 w-[2px] -translate-x-1/2', midCls)} style={{ left: `${midPct}%` }} title={midTitle} />}
       {pricePct != null && (
         <div
-          className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-canvas bg-primary shadow"
+          data-current-price-marker="true"
+          className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-canvas bg-primary ring-2 ring-sky-400/35 shadow-[0_0_12px_rgba(56,189,248,0.65)]"
           style={{ left: `${pricePct}%` }}
           title={priceTitle}
         />
@@ -102,6 +115,8 @@ export function ValuationHeroCard({
   const bear = dossierView?.live.targets.bear
   const base = dossierView?.live.targets.base
   const bull = dossierView?.live.targets.bull
+  const groundingHash = dossierView?.dossier.tb_data_hash?.trim() || null
+  const sectorMeta = formatSectorIndustry(row.sector, row.industry)
 
   const has5y = row.price != null && pb.primary_p20_price != null && pb.primary_median_price != null && pb.primary_p80_price != null && pb.primary_p80_price > pb.primary_p20_price
   const hasThesis = dossierView != null && bear?.target_price != null && bull?.target_price != null && bull.target_price > bear.target_price
@@ -132,7 +147,7 @@ export function ValuationHeroCard({
   const expandedCheck = checks.find((c) => c.key === activeCheckKey) ?? null
 
   return (
-    <section aria-label="估值总览与双轨价格标尺" className="flex flex-col gap-3.5 rounded-lg border border-border bg-surface p-4">
+    <section aria-label="估值总览与双轨价格标尺" className="tb-glass flex flex-col gap-3.5 rounded-xl p-4">
       <div className="flex flex-col gap-2.5 border-b border-border pb-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
@@ -141,9 +156,18 @@ export function ValuationHeroCard({
               <span className="text-body font-medium text-secondary">{row.name ?? '—'}</span>
               <span className={cn('rounded border px-2 py-0.5 text-xs font-medium', MODEL_BADGE[row.active_model])}>{row.model_label}</span>
               {row.facts_source && <StatusBadge tone="neutral">{row.facts_source}</StatusBadge>}
+              {groundingHash && (
+                <StatusBadge
+                  tone="pos"
+                  title={`研究档案已通过 dossier/1 事实指纹锚定（tb_data_hash: ${groundingHash}），支持 CLI tb valuation dossier verify-grounding 校验`}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span data-grounding-seal="verified">事实已锚定 · #{groundingHash.slice(0, 8)}</span>
+                </StatusBadge>
+              )}
             </div>
             <p className="text-xs text-muted tabular-nums">
-              {row.sector ?? '未分类'} · {row.industry ?? '—'} · 市值 {fmtBillions(row.market_cap)} · EV {fmtBillions(row.enterprise_value)} · 财报截至 {row.data_date ?? '—'}
+              {sectorMeta} · 市值 {fmtBillions(row.market_cap)} · EV {fmtBillions(row.enterprise_value)} · 财报截至 {row.data_date ?? '—'}
             </p>
           </div>
 

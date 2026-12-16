@@ -6,8 +6,12 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { SectorDetail, SectorRow, SectorStretch, SectorsScreen } from '@/api/queries'
 import App from '@/App'
 
+const lwcPropsSpy = vi.fn()
 vi.mock('@/components/charts/LightweightChartWrapper', () => ({
-  LightweightChartWrapper: ({ testId }: { testId?: string }) => <div data-testid={testId ?? 'lwc-chart'} />,
+  LightweightChartWrapper: (props: { testId?: string; series?: unknown[] }) => {
+    lwcPropsSpy(props)
+    return <div data-testid={props.testId ?? 'lwc-chart'} />
+  },
 }))
 
 function makeStretch(overrides: Partial<SectorStretch> = {}): SectorStretch {
@@ -563,7 +567,7 @@ test('In-place 伸展分位 mode renders neutral descriptive ranks, honest N/A, 
   await userEvent.click(within(ranking).getByRole('button', { name: '伸展分位' }))
 
   const card = await screen.findByRole('region', { name: '伸展与波动分位卡' })
-  expect(card).toHaveTextContent('descriptive_only')
+  expect(card).not.toHaveTextContent('descriptive_only')
   expect(card).not.toHaveTextContent(/Fragility|崩盘|预警|卖出|逃顶/i)
 
   // Default order preserves group order (XLK then XLP), never pre-sorted by stretch
@@ -925,18 +929,18 @@ test('TB-S4: SectorDrawer renders summary bar, tier/anchor/event/low-conf badges
       .slice(1)
       .map((r) => r.querySelector('td span.font-medium')?.textContent)
 
-  // Switch to `回调选股`: phase-aware resilience order puts Held+ (ORCL) -> normal w/ RR (MIDY) -> broke_after_trough (SPECX) -> non-US
+  // Switch to `回调选股`: phase-aware resilience order puts 强势坚守 (ORCL) -> normal w/ RR (MIDY) -> broke_after_trough (SPECX) -> non-US
   const viewSwitch = within(drawer).getByRole('group', { name: '成分视图' })
   await userEvent.click(within(viewSwitch).getByRole('button', { name: '回调选股' }))
   expect(holdingOrder()).toEqual(['ORCL', 'MIDY', 'SPECX', 'FOREIGN.T'])
-  expect(within(drawer).getByText('Held+')).toBeInTheDocument()
+  expect(within(drawer).getByText('强势坚守')).toBeInTheDocument()
   expect(within(drawer).getByText('2.15×')).toBeInTheDocument()
   expect(within(drawer).getByText('收复 11-05')).toBeInTheDocument()
 
-  // Click d_atr header twice: desc (ORCL > MIDY > SPECX) then asc (SPECX < MIDY < ORCL), non-US always last
-  await userEvent.click(within(drawer).getByRole('button', { name: /^d_atr/ }))
+  // Click 距高点(ATR) header twice: desc (ORCL > MIDY > SPECX) then asc (SPECX < MIDY < ORCL), non-US always last
+  await userEvent.click(within(drawer).getByRole('button', { name: /^距高点\(ATR\)/ }))
   expect(holdingOrder()).toEqual(['ORCL', 'MIDY', 'SPECX', 'FOREIGN.T'])
-  await userEvent.click(within(drawer).getByRole('button', { name: /^d_atr/ }))
+  await userEvent.click(within(drawer).getByRole('button', { name: /^距高点\(ATR\)/ }))
   expect(holdingOrder()).toEqual(['SPECX', 'MIDY', 'ORCL', 'FOREIGN.T'])
 
   // Streamlined 2-view drawer (默认强弱 | 回调选股; redundant 资金与体量 tab cut)
@@ -1250,4 +1254,94 @@ test('B7: SectorsPage ranking RRG column reflects active trail period (日线 vs
   await userEvent.click(screen.getByRole('button', { name: '周线' }))
   expect(within(ranking).getByRole('columnheader', { name: 'RRG (周线)' })).toBeInTheDocument()
   expect(within(ranking).getByRole('row', { name: /SMH/ })).toHaveTextContent('领先')
+})
+
+test('v6.1 regressions: SectorDrawer wraps Candle + Ratio in SyncedPaneGroup with aligned X-axis dates, and SectorMomentumScatter separates overlapping labels', async () => {
+  lwcPropsSpy.mockClear()
+  const mismatchedDetail: SectorDetail = {
+    ...makeDetail('SMH', '半导体'),
+    // Deliberately different candle/ratio lengths to verify aligned X-axis bounds inside SyncedPaneGroup
+    candles: [
+      { time: '2026-11-02', open: 200, high: 205, low: 198, close: 204 },
+      { time: '2026-11-03', open: 204, high: 208, low: 202, close: 206 },
+      { time: '2026-11-04', open: 206, high: 210, low: 204, close: 209 },
+      { time: '2026-11-05', open: 209, high: 212, low: 207, close: 211 },
+      { time: '2026-11-06', open: 211, high: 215, low: 210, close: 214 },
+    ],
+    ma_short: [
+      { time: '2026-11-04', value: 201 },
+      { time: '2026-11-05', value: 202 },
+      { time: '2026-11-06', value: 203 },
+    ],
+    ma_long: [
+      { time: '2026-11-04', value: 197 },
+      { time: '2026-11-05', value: 198 },
+      { time: '2026-11-06', value: 199 },
+    ],
+    ratio: [
+      { time: '2026-11-04', value: 0.351 },
+      { time: '2026-11-05', value: 0.354 },
+      { time: '2026-11-06', value: 0.358 },
+    ],
+  }
+  const overlappingSectors: SectorsScreen = {
+    ...sectors,
+    groups: [
+      {
+        key: 'xl',
+        title: '标准 11 板块',
+        computed: 2,
+        rows: [
+          row('XLK', '科技', 6.5, { rel_1w: 2.1, rel_3m: 12.0, quadrant: '领先' }),
+          row('XLY', '可选消费', 6.5, { rel_1w: 2.1, rel_3m: 12.0, quadrant: '领先' }),
+        ],
+      },
+      ...sectors.groups.filter((g) => g.key !== 'xl'),
+    ],
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(overlappingSectors)
+      if (url.pathname === '/api/screens/sector') return json(mismatchedDetail)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/volatility') return json(volatilityFlowPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors?group=xl')
+  // 2D Momentum Scatter anti-collision: identical (x, y) bubbles must NOT share identical label coordinates
+  await screen.findByRole('region', { name: '强弱排名' })
+  await userEvent.click(screen.getByRole('button', { name: '1M vs 3M 动量散点' }))
+  const scatterSvg = await screen.findByRole('img', { name: '板块 1M vs 3M 动量象限散点图' })
+  const texts = Array.from(scatterSvg.querySelectorAll('text')).filter(
+    (t) => t.textContent?.includes('XLK') || t.textContent?.includes('XLY'),
+  )
+  expect(texts).toHaveLength(2)
+  const coords = texts.map((t) => `${t.getAttribute('x')},${t.getAttribute('y')}`)
+  expect(new Set(coords).size).toBe(2)
+
+  // Open SMH drawer -> SyncedPaneGroup wraps Candle + Ratio with aligned trailing date window!
+  await userEvent.click(screen.getByRole('button', { name: '核心赛道' }))
+  const ranking = screen.getByRole('region', { name: '强弱排名' })
+  await userEvent.click(within(ranking).getByRole('row', { name: /SMH/ }))
+  const drawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
+  expect(await within(drawer).findByTestId('sector-chart')).toBeInTheDocument()
+  expect(within(drawer).getByTestId('line-chart')).toBeInTheDocument()
+
+  const candleCall = lwcPropsSpy.mock.calls.find(
+    (c) => (c[0] as { testId?: string }).testId === 'sector-chart',
+  )?.[0] as { paneTitle?: string; series?: { candles?: { time: string }[] }[] } | undefined
+  const ratioCall = lwcPropsSpy.mock.calls.find(
+    (c) => (c[0] as { testId?: string }).testId === 'line-chart',
+  )?.[0] as { paneTitle?: string; series?: { data?: { time: string }[] }[] } | undefined
+  expect(candleCall?.paneTitle).toBe('SMH 日线走势')
+  expect(ratioCall?.paneTitle).toBe('相对 SPY 比值 (SMH ÷ SPY)')
+  const candleDates = candleCall?.series?.[0]?.candles?.map((p) => p.time) ?? []
+  const ratioDates = ratioCall?.series?.[0]?.data?.map((p) => p.time) ?? []
+  expect(candleDates).toHaveLength(5)
+  expect(ratioDates).toEqual(candleDates)
 })

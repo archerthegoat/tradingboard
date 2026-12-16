@@ -17,7 +17,16 @@ import {
   statusQuery,
   volatilityQuery,
 } from '@/api/queries'
-import { Disclosure, MethodNote, PageSkeleton, Section, Segmented, StaleMark, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
+import {
+  Disclosure,
+  MethodologyPopover,
+  PageSkeleton,
+  Section,
+  Segmented,
+  StaleMark,
+  StatusBadge,
+  type StatusBadgeTone,
+} from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { delta, percent, reading, riskColor } from '@/lib/format'
 import { type StaleStatus, resolveStaleStatus } from '@/lib/stale'
@@ -27,7 +36,7 @@ import { CoOccurrenceMatrixCard } from './CoOccurrenceMatrixCard'
 import { CrossAssetScoreboard } from './CrossAssetScoreboard'
 import { FourPillarRadar } from './FourPillarRadar'
 import { MacroChartsTab } from './MacroChartsTab'
-import { fmtSignedPct, fmtSignedPp, FUNDING_STATE_STYLE, STATE_TONE } from './marketFormat'
+import { fmtSignedPct, fmtSignedPp, FUNDING_STATE_STYLE, sanitizeRegimeLabel, STATE_TONE } from './marketFormat'
 import { DivergingBar } from './marketUi'
 
 const loadBreadth = () => import('@/pages/breadth/BreadthPage')
@@ -45,13 +54,20 @@ type CrossAssetSub = 'scoreboard' | 'iv' | 'pca'
 type BreadthSub = 'sectors' | 'breadth'
 
 const TABS: readonly { key: MarketTab; label: string; ariaLabel?: string }[] = [
-  { key: 'overview', label: '概览 & 双平面雷达' },
+  { key: 'overview', label: '概览 & 四柱雷达' },
   { key: 'macro', label: '宏观与流动性图表' },
-  { key: 'cross_asset', label: '36 ETF 跨资产 & 波动', ariaLabel: '波动与跨资产' },
+  { key: 'cross_asset', label: '跨资产 ETF & 波动', ariaLabel: '波动与跨资产' },
   { key: 'breadth_sectors', label: '广度 & 板块轮动' },
 ]
-const CROSS_SUB_OPTS = [{ value: 'scoreboard', label: '36 ETF 记分板' }, { value: 'iv', label: '波动与信用 IV' }, { value: 'pca', label: '跨资产相关性 & PCA' }] as const
-const BREADTH_SUB_OPTS = [{ value: 'sectors', label: '板块轮动' }, { value: 'breadth', label: '市场广度' }] as const
+const CROSS_SUB_OPTS = [
+  { value: 'scoreboard', label: '跨资产记分板' },
+  { value: 'iv', label: '波动与信用 IV' },
+  { value: 'pca', label: '跨资产相关性 & PCA' },
+] as const
+const BREADTH_SUB_OPTS = [
+  { value: 'sectors', label: '板块轮动' },
+  { value: 'breadth', label: '市场广度' },
+] as const
 
 const ANCHOR_KEYS = new Set(['VIX', 'VIX_RATIO', 'MOVE', 'HY_OAS', 'HYG_IEF', 'US10Y', 'REAL10Y', 'CURVE_2Y', 'DXY', 'USDJPY', 'GOLD'])
 const CARD_QUICK: Record<string, string> = { SPX: 'SPY', SPY: 'SPY', NDX: 'QQQ', QQQ: 'QQQ', IWM: 'IWM', RSP: 'RSP', HYG_IEF: 'HYG', GOLD: 'GLD', US10Y: 'TLT' }
@@ -144,11 +160,11 @@ export function MarketPage() {
   const bTag = breadthTag(breadth.data)
 
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto bg-canvas">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-4 p-4">
+    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-5 p-4">
         {data?.summary?.conclusion && <RegimeHeadlineStrip data={data} breadth={breadth.data} prompts={prompts} />}
 
-        <div className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center justify-between gap-2 border-y border-border bg-canvas/95 px-4 py-2 backdrop-blur-xs">
+        <div className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center justify-between gap-2 border-y border-border bg-canvas/90 px-4 py-2 backdrop-blur-md">
           <div role="tablist" aria-label="市场工作台视角" className="inline-flex flex-wrap items-center gap-1 rounded-md border border-border bg-surface p-0.5">
             {TABS.map((tab) => {
               const active = tab.key === activeTab
@@ -161,10 +177,17 @@ export function MarketPage() {
                   aria-selected={active}
                   onMouseEnter={() => warmTab(tab.key)}
                   onClick={() => activeTab !== tab.key && navigate(tab.key === 'overview' ? '/market' : `/market?tab=${tab.key}`)}
-                  className={cn('inline-flex h-8 items-center gap-2 rounded px-3 text-table transition-colors', active ? 'bg-hover font-medium text-primary ring-1 ring-border-strong' : 'text-secondary hover:text-primary')}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-2 rounded px-3 text-table transition-colors',
+                    active ? 'bg-hover font-medium text-primary ring-1 ring-border-strong' : 'text-secondary hover:text-primary',
+                  )}
                 >
                   <span>{tab.label}</span>
-                  {tab.key === 'breadth_sectors' && bTag && <span className="rounded border border-border bg-elevated px-1.5 font-mono text-xs font-normal text-secondary tabular-nums">{bTag}</span>}
+                  {tab.key === 'breadth_sectors' && bTag && (
+                    <span className="rounded border border-border bg-elevated px-1.5 font-mono text-xs font-normal text-secondary tabular-nums">
+                      {bTag}
+                    </span>
+                  )}
                 </button>
               )
             })}
@@ -176,26 +199,40 @@ export function MarketPage() {
             <FourPillarRadar
               fourPillars={data.four_pillars}
               slowCycleFootnote={data.slow_cycle_footnote}
-              fallback={{ channels: data.summary.channels, trendBenchmarks: data.trend_benchmarks ?? [], breadth: breadth.data, breadthError: breadth.isError, plumbing: data.plumbing, cardByKey, cardByLabel, staleByCardKey }}
+              fallback={{
+                channels: data.summary.channels,
+                trendBenchmarks: data.trend_benchmarks ?? [],
+                breadth: breadth.data,
+                breadthError: breadth.isError,
+                plumbing: data.plumbing,
+                cardByKey,
+                cardByLabel,
+                staleByCardKey,
+              }}
             />
 
-            <div className={cn('grid items-start gap-4', prompts.length > 0 && 'lg:grid-cols-12')}>
+            <div className={cn('grid items-start gap-5', prompts.length > 0 && 'lg:grid-cols-12')}>
               <SectorStrip sectors={data.sectors} sectorsScreen={sectors.data} className={prompts.length > 0 ? 'lg:col-span-7' : undefined} />
               {prompts.length > 0 && <MacroEventPrompts prompts={prompts} className="lg:col-span-5" />}
             </div>
 
             {totalReadings > 0 && (
-              <Disclosure ariaLabel="核心宏观读数明细" label="核心风险与利率锚明细" summary={`共 ${totalReadings} 项指数、波动、信用与利率读数 · 点击行查看说明`} badge={<StatusBadge tone="neutral">{totalReadings} 项</StatusBadge>}>
+              <Disclosure
+                ariaLabel="核心宏观读数明细"
+                label="核心风险与利率锚明细"
+                summary={`共 ${totalReadings} 项指数、波动、信用与利率读数 · 点击行查看说明`}
+                badge={<StatusBadge tone="neutral">{totalReadings} 项</StatusBadge>}
+              >
                 <CoreReadingsTable equityTitle={equityGroup?.title ?? '股票与广度'} equityCards={equityGroup?.cards ?? []} anchorCards={anchorCards} staleByCardKey={staleByCardKey} />
               </Disclosure>
             )}
 
-            <section aria-label="历史四柱共现折叠栏" className="rounded-lg border border-border bg-surface">
+            <section aria-label="历史四柱共现折叠栏" className="rounded-xl border border-border bg-surface">
               <button
                 type="button"
                 aria-expanded={coOccOpen}
                 onClick={() => setCoOccOpen((v) => !v)}
-                className="flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-table transition-colors hover:bg-hover/60"
+                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-hover/60"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   {coOccOpen ? <ChevronDown className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />}
@@ -228,7 +265,7 @@ export function MarketPage() {
                   setSearchParams(p, { replace: true })
                 }}
               />
-              <span className="text-xs text-muted">单屏聚焦视图 · 切换子标签查看记分板、期权 IV 或相关性矩阵</span>
+              <span className="text-xs text-muted">切换子视图查看跨资产记分板、期权 IV 或相关性矩阵</span>
             </div>
             {crossSub === 'scoreboard' && <CrossAssetScoreboard />}
             {crossSub === 'iv' && <Suspense fallback={<PageSkeleton />}><VolatilityPage embedded /></Suspense>}
@@ -272,6 +309,7 @@ export function MarketPage() {
 
 function RegimeHeadlineStrip({ data, breadth, prompts }: { data: MarketScreenWithPillars; breadth: BreadthScreen | undefined; prompts: EventPrompt[] }) {
   const { conclusion, changes, previous_conclusion: prevConc, previous_date: prevDate, episode_stats_21: ep21, episode_stats_63: ep63 } = data.summary
+  const cleanName = sanitizeRegimeLabel(conclusion.name) ?? conclusion.name
   const levelStyle = PILLAR_STATE_STYLE[conclusion.level] ?? PILLAR_STATE_STYLE.unknown
   const changed = prevConc != null && prevConc !== conclusion.name
   const triggered = prompts.filter((p) => p.status === 'triggered').length
@@ -280,10 +318,10 @@ function RegimeHeadlineStrip({ data, breadth, prompts }: { data: MarketScreenWit
   const dur = conclusion.since ? (conclusion.duration_days != null ? `第 ${conclusion.duration_days} 日（自 ${conclusion.since}）` : `自 ${conclusion.since}`) : null
 
   return (
-    <section aria-label="今日" className="flex flex-col gap-2 rounded-lg border border-border bg-surface px-4 py-3">
+    <section aria-label="今日" className="tb-glass flex flex-col gap-2 rounded-xl px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
-          <h1 className={cn('text-xl font-semibold tracking-tight', levelStyle.text)}>{conclusion.name}</h1>
+          <h1 className={cn('text-xl font-semibold tracking-tight', levelStyle.text)}>{cleanName}</h1>
           <StatusBadge tone={STATE_TONE[conclusion.level]}>{levelStyle.label}</StatusBadge>
           {dur && <span className="font-mono text-xs text-muted">{dur}</span>}
           {conclusion.note && <span className="text-table text-secondary">— {conclusion.note}</span>}
@@ -293,10 +331,21 @@ function RegimeHeadlineStrip({ data, breadth, prompts }: { data: MarketScreenWit
             <Link
               to="/market?tab=macro#plumbing"
               title={`SOFR−IORB 5d ${plumbing.sofr_iorb_5d_median_bp != null ? `${plumbing.sofr_iorb_5d_median_bp.toFixed(1)}bp` : '—'} · 准备金 ${plumbing.reserves_tn != null ? `$${plumbing.reserves_tn.toFixed(2)}T` : '—'}`}
-              className="inline-flex items-center gap-1.5 rounded border border-border bg-canvas px-2 py-0.5 text-secondary hover:border-border-strong hover:bg-hover hover:text-primary"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-canvas/85 px-2.5 py-1 text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary"
             >
-              <span>Funding</span>
-              <span className={cn('font-medium', fundingMeta.tone === 'pos' ? 'text-pos' : fundingMeta.tone === 'warn' ? 'text-warn' : fundingMeta.tone === 'neg' ? 'text-neg' : 'text-muted')}>
+              <span>资金面</span>
+              <span
+                className={cn(
+                  'font-medium',
+                  fundingMeta.tone === 'pos'
+                    ? 'text-pos'
+                    : fundingMeta.tone === 'warn'
+                      ? 'text-warn'
+                      : fundingMeta.tone === 'neg'
+                        ? 'text-neg'
+                        : 'text-muted',
+                )}
+              >
                 {fundingMeta.shortLabel}
               </span>
             </Link>
@@ -304,8 +353,10 @@ function RegimeHeadlineStrip({ data, breadth, prompts }: { data: MarketScreenWit
           <Link
             to="/radar"
             className={cn(
-              'inline-flex items-center gap-1 rounded border px-2 py-0.5 font-medium transition-colors',
-              triggered > 0 ? 'border-sky-500/35 bg-sky-500/14 text-info hover:bg-sky-500/22' : 'border-border bg-canvas text-secondary hover:bg-hover hover:text-primary',
+              'inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-medium transition-colors',
+              triggered > 0
+                ? 'border-sky-500/35 bg-sky-500/14 text-info hover:bg-sky-500/22'
+                : 'border-border bg-canvas/85 text-secondary hover:bg-hover hover:text-primary',
             )}
           >
             {prompts.length === 0 ? '宏观事件：无挂出规则' : `宏观事件：${triggered}/${prompts.length} 已触发`}
@@ -324,13 +375,33 @@ function RegimeHeadlineStrip({ data, breadth, prompts }: { data: MarketScreenWit
               ? `历史参照（63日）：${ep63.episodes} 轮独立样本，相对基准中位超额 ${fmtSignedPp(ep63.excess_median_return_pp)}（${EP_STATUS[ep63.status]}）`
               : '历史参照（63日）：独立样本不足'}
           </span>
-          <MethodNote label="口径" title="市场客观状态与独立轮次历史口径">
-            <div className="space-y-1.5">
-              <p>截至 {data.as_of ?? '—'} · 风险规则 {data.risk_version}。本栏仅输出客观事实状态，不含仓位或操作指令。</p>
-              {ep21 && ep21.episodes > 0 && <p>21 日：{ep21.episodes} 轮，中位 {ep21.median_return_pct?.toFixed(1)}%（超额 {fmtSignedPp(ep21.excess_median_return_pp)}），同向 {ep21.same_sign_rate_pct?.toFixed(0)}%。</p>}
-              {ep63 && ep63.episodes > 0 && <p>63 日：{ep63.episodes} 轮，中位 {ep63.median_return_pct?.toFixed(1)}%（超额 {fmtSignedPp(ep63.excess_median_return_pp)}），同向 {ep63.same_sign_rate_pct?.toFixed(0)}%。</p>}
-            </div>
-          </MethodNote>
+          <MethodologyPopover
+            label="口径"
+            title="市场客观状态与独立轮次历史口径"
+            align="start"
+            items={[
+              {
+                label: '纯事实状态口径',
+                detail: `截至 ${data.as_of ?? '—'} · 风险规则 ${data.risk_version}。本栏仅输出客观事实状态，不含仓位或操作指令。`,
+              },
+              ...(ep21 && ep21.episodes > 0
+                ? [
+                    {
+                      label: '21 日历史参照',
+                      detail: `${ep21.episodes} 轮独立样本，中位 ${ep21.median_return_pct?.toFixed(1)}%（超额 ${fmtSignedPp(ep21.excess_median_return_pp)}），同向 ${ep21.same_sign_rate_pct?.toFixed(0)}%。`,
+                    },
+                  ]
+                : []),
+              ...(ep63 && ep63.episodes > 0
+                ? [
+                    {
+                      label: '63 日历史参照',
+                      detail: `${ep63.episodes} 轮独立样本，中位 ${ep63.median_return_pct?.toFixed(1)}%（超额 ${fmtSignedPp(ep63.excess_median_return_pp)}），同向 ${ep63.same_sign_rate_pct?.toFixed(0)}%。`,
+                    },
+                  ]
+                : []),
+            ]}
+          />
         </div>
 
         <div aria-label="与上一交易日相比" className="text-muted">
@@ -339,10 +410,15 @@ function RegimeHeadlineStrip({ data, breadth, prompts }: { data: MarketScreenWit
           ) : (
             <div className="flex flex-wrap justify-end gap-x-3 gap-y-0.5">
               <span>较 {prevDate ?? '上一日'}：</span>
-              {changed && <span>结论：{prevConc} → <span className="text-primary">{conclusion.name}</span></span>}
+              {changed && (
+                <span>
+                  结论：{prevConc} → <span className="text-primary">{cleanName}</span>
+                </span>
+              )}
               {changes.map((c) => (
                 <span key={c.label}>
-                  {c.label}：<span className={PILLAR_STATE_STYLE[c.before].text}>{PILLAR_STATE_STYLE[c.before].label}</span> → <span className={PILLAR_STATE_STYLE[c.after].text}>{PILLAR_STATE_STYLE[c.after].label}</span>
+                  {c.label}：<span className={PILLAR_STATE_STYLE[c.before].text}>{PILLAR_STATE_STYLE[c.before].label}</span> →{' '}
+                  <span className={PILLAR_STATE_STYLE[c.after].text}>{PILLAR_STATE_STYLE[c.after].label}</span>
                 </span>
               ))}
             </div>
@@ -353,7 +429,12 @@ function RegimeHeadlineStrip({ data, breadth, prompts }: { data: MarketScreenWit
   )
 }
 
-function CoreReadingsTable({ equityTitle, equityCards, anchorCards, staleByCardKey }: {
+function CoreReadingsTable({
+  equityTitle,
+  equityCards,
+  anchorCards,
+  staleByCardKey,
+}: {
   equityTitle: string
   equityCards: MarketCard[]
   anchorCards: MarketCard[]
@@ -363,7 +444,7 @@ function CoreReadingsTable({ equityTitle, equityCards, anchorCards, staleByCardK
   const [openKey, setOpenKey] = useState<string | null>(null)
   const groups = [
     { title: equityTitle, to: '/market?tab=breadth_sectors', cta: '完整广度与等权背离 →', cards: equityCards },
-    { title: '核心风险、信用与利率锚', to: '/market?tab=cross_asset', cta: '完整 36 ETF 记分牌与 IV →', cards: anchorCards },
+    { title: '核心风险、信用与利率锚', to: '/market?tab=cross_asset', cta: '完整跨资产记分牌与 IV →', cards: anchorCards },
   ].filter((g) => g.cards.length > 0)
 
   return (
@@ -446,13 +527,13 @@ function CoreReadingsTable({ equityTitle, equityCards, anchorCards, staleByCardK
 
 function MacroEventPrompts({ prompts, className }: { prompts: EventPrompt[]; className?: string }) {
   return (
-    <Section ariaLabel="宏观事件提示" title="宏观事件提示" subtitle="已通过 63 日硬门槛挂出" actions={<Link to="/radar" className="text-xs font-medium text-info hover:underline">实战雷达 →</Link>} surface className={className}>
+    <Section ariaLabel="宏观事件提示" title="宏观事件提示" subtitle="已通过 63 日硬门槛挂出" actions={<Link to="/radar" className="text-xs font-medium text-info hover:underline">实战雷达 →</Link>} glass className={className}>
       <ul className="flex flex-col gap-2">
         {prompts.map((p) => {
           const st = PROMPT_TONE[p.status]
           return (
             <li key={`${p.key}-v${p.version}`}>
-              <Link to={`/quant?tab=events&key=${encodeURIComponent(p.key)}`} className="flex flex-col gap-1.5 rounded-md border border-border bg-canvas px-3 py-2.5 text-table transition-colors hover:border-border-strong hover:bg-hover/60">
+              <Link to={`/quant?tab=events&key=${encodeURIComponent(p.key)}`} className="flex flex-col gap-1.5 rounded-md border border-border bg-canvas/85 px-3 py-2.5 text-table transition-colors hover:border-border-strong hover:bg-hover/60">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
@@ -509,7 +590,7 @@ function SectorStrip({ sectors, sectorsScreen, className }: { sectors: MarketScr
           <Link to={`/market?tab=sectors&group=${effGroup}`} className="ml-1 text-xs font-medium text-info hover:underline">完整 RRG →</Link>
         </div>
       }
-      surface
+      glass
       className={className}
     >
       <div className={cn('grid gap-x-6 gap-y-1', !className && 'md:grid-cols-2')}>

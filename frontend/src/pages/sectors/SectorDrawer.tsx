@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { type Period, type SectorDetail, sectorQuery } from '@/api/queries'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
-import { type ChartSeriesConfig, LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
+import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
 import { Inspector, Segmented, SortHeader, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { percent, ratio } from '@/lib/format'
@@ -20,17 +20,28 @@ type HoldingSortKey = 'default' | 'symbol' | 'weight' | 'rel_1w' | 'rel_1m' | 'r
 const TREND_ORDER: Record<string, number> = { 上升: 3, 震荡: 2, 下降: 1 }
 const MA_RANK: Record<string, number> = { never_broke: 3, reclaimed: 2, below: 1 }
 const STATUS_META: Record<string, { label: string; tone: StatusBadgeTone; rank: number }> = {
-  held_plus: { label: 'Held+', tone: 'pos', rank: 4 }, held: { label: 'Held', tone: 'info', rank: 3 },
-  normal: { label: '正常', tone: 'neutral', rank: 2 }, broke_after_trough: { label: '补跌', tone: 'neg', rank: 1 }, inactive: { label: '—', tone: 'neutral', rank: 0 },
+  held_plus: { label: '强势坚守', tone: 'pos', rank: 4 },
+  held: { label: '坚守', tone: 'info', rank: 3 },
+  normal: { label: '正常', tone: 'neutral', rank: 2 },
+  broke_after_trough: { label: '补跌', tone: 'neg', rank: 1 },
+  inactive: { label: '—', tone: 'neutral', rank: 0 },
 }
 
 const STRENGTH_HEADERS: readonly { key: HoldingSortKey; label: string; align?: 'left' | 'right' }[] = [
-  { key: 'weight', label: '权重' }, { key: 'rel_1w', label: '1周' }, { key: 'rel_1m', label: '1月' },
-  { key: 'rel_vs_sector_1m', label: '相对板块' }, { key: 'trend', label: '趋势', align: 'left' }, { key: 'rvol_1d', label: '量比' },
+  { key: 'weight', label: '权重' },
+  { key: 'rel_1w', label: '1周' },
+  { key: 'rel_1m', label: '1月' },
+  { key: 'rel_vs_sector_1m', label: '相对板块' },
+  { key: 'trend', label: '趋势', align: 'left' },
+  { key: 'rvol_1d', label: '量比' },
 ]
 const PULLBACK_HEADERS: readonly { key: HoldingSortKey; label: string; align?: 'left' | 'right' }[] = [
-  { key: 'resilience_status', label: '状态', align: 'left' }, { key: 'd_atr', label: 'd_atr' }, { key: 's50', label: 's50' },
-  { key: 'rr', label: 'RR' }, { key: 'ema20', label: 'EMA20', align: 'left' }, { key: 'sma50', label: 'SMA50', align: 'left' },
+  { key: 'resilience_status', label: '抗跌状态', align: 'left' },
+  { key: 'd_atr', label: '距高点(ATR)' },
+  { key: 's50', label: '50日线位置' },
+  { key: 'rr', label: '反弹比' },
+  { key: 'ema20', label: 'EMA20', align: 'left' },
+  { key: 'sma50', label: 'SMA50', align: 'left' },
 ]
 
 function fmtMa(state: string | null | undefined, date: string | null | undefined): { text: string; cls: string } {
@@ -64,25 +75,84 @@ function numericVal(h: HoldingRow, k: HoldingSortKey): number | null {
   return null
 }
 
-export function SectorDrawer({ symbol, period, onPeriodChange, variant = 'docked', onClose }: { symbol: string; period: Period; onPeriodChange: (next: Period) => void; variant?: 'docked' | 'overlay'; onClose: () => void }) {
+/**
+ * Aligns SectorDrawer Candle & `Sector ÷ SPY` Ratio series onto the exact same trailing
+ * calendar bounds so both panes in `SyncedPaneGroup` share identical X-axes & crosshair sync.
+ */
+function buildAlignedDrawerPanes(d: SectorDetail, symbol: string, period: Period): SyncedGroupPane[] {
+  const tail = period === 'week' ? 160 : 260
+  const candles = d.candles.slice(-tail)
+  const startDate = candles[0]?.time ?? null
+  const endDate = candles[candles.length - 1]?.time ?? null
+
+  const clipLine = (pts: readonly { time: string; value: number }[]) =>
+    startDate && endDate ? pts.filter((p) => p.time >= startDate && p.time <= endDate) : pts.slice(-tail)
+
+  const ratioMap = new Map(d.ratio.map((p) => [p.time, p.value]))
+  const alignedRatio =
+    candles.length > 0
+      ? candles.map((c) => {
+          const v = ratioMap.get(c.time)
+          return v != null && Number.isFinite(v) ? { time: c.time, value: v } : { time: c.time }
+        })
+      : d.ratio.slice(-tail)
+
+  return [
+    {
+      id: 'sector-candles',
+      title: `${d.symbol} ${period === 'week' ? '周线' : '日线'}走势`,
+      height: 228,
+      testId: 'sector-chart',
+      emptyMessage: '暂无 K 线历史序列',
+      series: [
+        { id: 'candles', label: d.symbol, kind: 'candlestick', data: [], candles, formatValue: (v) => v.toFixed(2) },
+        { id: 'ma-short', label: d.ma_labels[0] ?? 'MA 短', kind: 'line', color: CHART_COLORS.warn, lineWidth: 1, data: clipLine(d.ma_short), formatValue: (v) => v.toFixed(2) },
+        { id: 'ma-long', label: d.ma_labels[1] ?? 'MA 长', kind: 'line', color: CHART_COLORS.info, lineWidth: 1, data: clipLine(d.ma_long), formatValue: (v) => v.toFixed(2) },
+      ],
+    },
+    {
+      id: 'sector-ratio',
+      title: `相对 SPY 比值 (${symbol} ÷ SPY)`,
+      height: 112,
+      testId: 'line-chart',
+      emptyMessage: '暂无相对强弱比值序列',
+      series: [
+        {
+          id: 'ratio',
+          label: `${symbol} ÷ SPY`,
+          kind: 'area',
+          glow: true,
+          color: CHART_COLORS.info,
+          topColor: 'rgba(56, 189, 248, 0.20)',
+          bottomColor: 'rgba(56, 189, 248, 0.01)',
+          lineWidth: 2,
+          data: alignedRatio,
+          formatValue: (v) => v.toFixed(3),
+        },
+      ],
+    },
+  ]
+}
+
+export function SectorDrawer({
+  symbol,
+  period,
+  onPeriodChange,
+  variant = 'docked',
+  onClose,
+}: {
+  symbol: string
+  period: Period
+  onPeriodChange: (next: Period) => void
+  variant?: 'docked' | 'overlay'
+  onClose: () => void
+}) {
   const query = useQuery(sectorQuery(symbol, period))
   const { openQuickFact } = useQuickFact()
 
-  const candleSeries = useMemo<ChartSeriesConfig[]>(() => {
-    const d = query.data
-    if (!d) return []
-    return [
-      { id: 'candles', label: d.symbol, kind: 'candlestick', data: [], candles: d.candles, formatValue: (v) => v.toFixed(2) },
-      { id: 'ma-short', label: d.ma_labels[0] ?? 'MA 短', kind: 'line', color: CHART_COLORS.warn, lineWidth: 1, data: d.ma_short, formatValue: (v) => v.toFixed(2) },
-      { id: 'ma-long', label: d.ma_labels[1] ?? 'MA 长', kind: 'line', color: CHART_COLORS.info, lineWidth: 1, data: d.ma_long, formatValue: (v) => v.toFixed(2) },
-      { id: 'volume', label: '成交量', kind: 'histogram', color: 'rgba(148, 163, 184, 0.28)', priceScaleId: 'volume', data: d.volume, hideInLegend: true },
-      { id: 'volume-ma20', label: '20期均量', kind: 'line', color: CHART_COLORS.benchB, lineWidth: 1, priceScaleId: 'volume', data: d.volume_ma20, hideInLegend: true },
-    ]
-  }, [query.data])
-
-  const ratioSeries = useMemo<ChartSeriesConfig[]>(
-    () => (query.data ? [{ id: 'ratio', label: `${symbol} ÷ SPY`, kind: 'line', color: CHART_COLORS.info, data: query.data.ratio, formatValue: (v) => v.toFixed(3) }] : []),
-    [query.data, symbol],
+  const panes = useMemo<SyncedGroupPane[]>(
+    () => (query.data ? buildAlignedDrawerPanes(query.data, symbol, period) : []),
+    [period, query.data, symbol],
   )
 
   return (
@@ -94,10 +164,22 @@ export function SectorDrawer({ symbol, period, onPeriodChange, variant = 'docked
       onClose={onClose}
       actions={
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => openQuickFact(symbol)} title={`打开 ${symbol} 标的速览`} className="inline-flex h-7 items-center gap-1 rounded border border-border-strong bg-canvas px-2 text-xs text-info hover:bg-hover">
-            <span>速览</span><ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => openQuickFact(symbol)}
+            title={`打开 ${symbol} 标的速览`}
+            className="inline-flex h-7 items-center gap-1 rounded border border-border-strong bg-canvas px-2 text-xs text-info hover:bg-hover"
+          >
+            <span>速览</span>
+            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
-          <Segmented ariaLabel="K线周期" value={period} options={[{ value: 'day', label: '日线' }, { value: 'week', label: '周线' }]} onChange={onPeriodChange} size="xs" />
+          <Segmented
+            ariaLabel="K线周期"
+            value={period}
+            options={[{ value: 'day', label: '日线' }, { value: 'week', label: '周线' }]}
+            onChange={onPeriodChange}
+            size="xs"
+          />
         </div>
       }
       className={variant === 'docked' ? 'max-h-[calc(100vh-116px)]' : undefined}
@@ -106,8 +188,9 @@ export function SectorDrawer({ symbol, period, onPeriodChange, variant = 'docked
       {query.isError && <p className="py-4 text-table text-neg">{query.error.message}</p>}
       {query.data && (
         <div className="flex flex-col gap-4">
-          <LightweightChartWrapper series={candleSeries} height={232} scaleMargins={{ top: 0.05, bottom: 0.28 }} priceScaleMargins={{ volume: { top: 0.76, bottom: 0 } }} visibleLogicalTail={period === 'week' ? 160 : 260} testId="sector-chart" />
-          <LightweightChartWrapper series={ratioSeries} height={96} paneTitle="相对 SPY 的比值" interactive={false} testId="line-chart" />
+          <div data-testid="sector-synced-charts">
+            <SyncedPaneGroup panes={panes} layout="stacked" showZones={false} />
+          </div>
           <Holdings key={query.data.symbol} data={query.data} />
         </div>
       )}
@@ -123,7 +206,8 @@ function Holdings({ data }: { data: SectorDetail }) {
 
   const pw = data.pullback_window
   const specCount = data.holdings.filter((h) => h.tier === 'speculative').length
-  const toggleSort = (key: HoldingSortKey) => setSort((p) => (p.key === key ? { key, dir: p.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: key === 'symbol' ? 'asc' : 'desc' }))
+  const toggleSort = (key: HoldingSortKey) =>
+    setSort((p) => (p.key === key ? { key, dir: p.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: key === 'symbol' ? 'asc' : 'desc' }))
 
   const sortedRows = useMemo(() => {
     const list = hideSpec ? data.holdings.filter((h) => h.tier !== 'speculative') : [...data.holdings]
@@ -149,9 +233,11 @@ function Holdings({ data }: { data: SectorDetail }) {
   }, [data.holdings, hideSpec, pw?.phase, sort.dir, sort.key, view])
 
   const modeTitle =
-    data.holdings_mode === 'custom_basket' ? `自定义篮子成分（${data.holdings.length} 只${data.weighting_mode === 'capped_cw' ? ' · Capped-CW' : ' · 等权回退'}）`
-    : data.holdings_mode === 'curated_proxy' ? `标普 500 代理成分（${data.holdings.length} 只）`
-    : `前 ${data.holdings.length} 大持仓`
+    data.holdings_mode === 'custom_basket'
+      ? `自定义篮子成分（${data.holdings.length} 只${data.weighting_mode === 'capped_cw' ? ' · Capped-CW' : ' · 等权回退'}）`
+      : data.holdings_mode === 'curated_proxy'
+        ? `标普 500 代理成分（${data.holdings.length} 只）`
+        : `前 ${data.holdings.length} 大持仓`
   const headers = view === 'strength' ? STRENGTH_HEADERS : PULLBACK_HEADERS
 
   return (
@@ -174,7 +260,13 @@ function Holdings({ data }: { data: SectorDetail }) {
         <h3 className="font-medium text-secondary">{modeTitle}{data.holdings_as_of ? ` · ${data.holdings_as_of}` : ''}</h3>
         {data.holdings.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <Segmented ariaLabel="成分视图" value={view} options={[{ value: 'strength', label: '默认强弱' }, { value: 'pullback', label: '回调选股' }]} onChange={(n) => { setView(n); setSort({ key: 'default', dir: 'desc' }) }} size="xs" />
+            <Segmented
+              ariaLabel="成分视图"
+              value={view}
+              options={[{ value: 'strength', label: '默认强弱' }, { value: 'pullback', label: '回调选股' }]}
+              onChange={(n) => { setView(n); setSort({ key: 'default', dir: 'desc' }) }}
+              size="xs"
+            />
             <ToggleChip active={hideSpec} onClick={() => setHideSpec((v) => !v)} tone="warn">
               <span>隐藏 🔥 情绪股</span>{specCount > 0 && <span className="tabular-nums">({specCount})</span>}
             </ToggleChip>
