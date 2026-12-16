@@ -1,0 +1,11 @@
+[Unit]
+Description=Run TradingBoard External 7x24 Loop (b) Research Qualification every 6 hours
+
+[Timer]
+OnCalendar=00/6:00:00
+RandomizedDelaySec=120
+Persistent=true
+Unit=tb-research-loop.service
+
+[Install]
+WantedBy=timers.target

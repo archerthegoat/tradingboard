@@ -342,10 +342,28 @@ COMMAND_LIST: tuple[CommandContract, ...] = (
 
 COMMANDS: dict[str, CommandContract] = {c.command: c for c in COMMAND_LIST}
 
+# Additive experimental v6 CLI contracts registered for `tb schema <cmd>` and envelope
+# resolution while preserving the locked 73-command `COMMAND_LIST` golden catalog.
+EXTENDED_COMMAND_LIST: tuple[CommandContract, ...] = (
+    _c(
+        "events qualify",
+        "两阶段事件 Dev 预筛与预算受限资格核验（仅 TB_AGENT_TOKEN，零 OOS 访问，实验契约）",
+        aliases=("events qualify", "event qualify"),
+        env="1.1",
+    ),
+    _c(
+        "strategies qualify",
+        "两阶段策略 Dev 预筛与预算受限 D2+MC 资格核验（仅 TB_AGENT_TOKEN，零 OOS 访问，实验契约）",
+        aliases=("strategies qualify", "strategy qualify"),
+        env="1.1",
+    ),
+)
+EXTENDED_COMMANDS: dict[str, CommandContract] = {c.command: c for c in EXTENDED_COMMAND_LIST}
+
 
 def _build_alias_index() -> dict[str, CommandContract]:
     index: dict[str, CommandContract] = {}
-    for contract in COMMAND_LIST:
+    for contract in (*COMMAND_LIST, *EXTENDED_COMMAND_LIST):
         keys = (
             contract.command,
             contract.schema_version,
@@ -362,10 +380,12 @@ _ALIAS_INDEX: dict[str, CommandContract] = _build_alias_index()
 
 def get_contract(command: str) -> CommandContract:
     """Return the registered contract for an exact canonical command name."""
-    if command not in COMMANDS:
-        raise ValueError(f"未注册的 CLI 命令契约：{command!r}")
-    else:
+    if command in COMMANDS:
         return COMMANDS[command]
+    elif command in EXTENDED_COMMANDS:
+        return EXTENDED_COMMANDS[command]
+    else:
+        raise ValueError(f"未注册的 CLI 命令契约：{command!r}")
 
 
 def resolve_command(tokens: Sequence[str]) -> CommandContract:
@@ -1154,7 +1174,8 @@ _EXPLICIT_ENRICHERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
 }
 
 _ENRICHERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
-    c.command: _EXPLICIT_ENRICHERS.get(c.command, _enrich_passthrough) for c in COMMAND_LIST
+    c.command: _EXPLICIT_ENRICHERS.get(c.command, _enrich_passthrough)
+    for c in (*COMMAND_LIST, *EXTENDED_COMMAND_LIST)
 }
 
 

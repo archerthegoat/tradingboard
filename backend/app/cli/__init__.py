@@ -479,6 +479,7 @@ _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
         "events unpublish",
         "events archive",
         "events trials",
+        "events qualify",
         "strategies list",
         "strategies get",
         "strategies create",
@@ -492,6 +493,7 @@ _API_SUPPORTED_COMMANDS: frozenset[str] = frozenset(
         "strategies archive",
         "strategies signal",
         "strategies trials",
+        "strategies qualify",
     }
 )
 
@@ -676,7 +678,7 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
         assert cmd_label is not None
         conn_ops: sqlite3.Connection | None = None
         if not runtime.use_api():
-            needs_rw = ops_cmd.command_needs_write(cmd_label, runtime)
+            needs_rw = ops_cmd.command_needs_write(cmd_label, runtime, args=args)
             conn_ops = _open_rw(runtime.db_path) if needs_rw else _open(runtime.db_path)
         else:
             pass
@@ -735,8 +737,18 @@ def _run(args: argparse.Namespace, runtime: CliRuntime, now: datetime) -> tuple[
             "strategies promote-check",
             "strategies promote",
         }
+        _agent_only_ops = {
+            "events qualify",
+            "strategies qualify",
+        }
+        if cmd_label in _agent_only_ops:
+            eff_actor_type = "agent"
+        else:
+            eff_actor_type = runtime.resolve_effective_actor(
+                privileged=cmd_label in _privileged_ops
+            )
         eff_actor_dict = {
-            "type": runtime.resolve_effective_actor(privileged=cmd_label in _privileged_ops),
+            "type": eff_actor_type,
             "id": runtime.actor.id,
         }
         if cmd_label in _experimental_ops_schemas:
