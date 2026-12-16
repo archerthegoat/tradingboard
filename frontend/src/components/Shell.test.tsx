@@ -565,15 +565,22 @@ test('Tier-2 FreshnessIndicator shows only late groups neutrally, opens ledger p
   renderShell('/sectors')
   const trigger = await screen.findByRole('button', { name: '数据新鲜度账本' })
   await waitFor(() => {
-    expect(trigger).toHaveTextContent('日线 39/40')
-    expect(trigger).toHaveTextContent('宏观 10/12')
+    expect(trigger).toHaveTextContent('收盘 11-06')
+    expect(trigger).toHaveTextContent('2 组滞后')
   })
-  // Normal groups must NOT clutter the header, and no red/green/amber colors are used.
+  // Compact single badge never overflows with inline group fractions, normal groups stay out, and no red/green/amber colors are used.
+  expect(trigger).not.toHaveTextContent('日线 39/40')
+  expect(trigger).not.toHaveTextContent('宏观 10/12')
   expect(trigger).not.toHaveTextContent('全部最新')
   expect(trigger).not.toHaveTextContent('期权IV')
   expect(trigger.innerHTML).not.toMatch(/text-(emerald|red|amber)-/)
 
   await userEvent.click(trigger)
+  const dialog = await screen.findByRole('dialog', { name: '数据新鲜度账本' })
+  expect(dialog).toHaveTextContent('日线 39/40')
+  expect(dialog).toHaveTextContent('宏观 10/12')
+  expect(dialog).toHaveTextContent('快照 #15')
+  expect(dialog).not.toHaveTextContent('世代 #')
   const ledger = await screen.findByRole('table', { name: '异常数据集列表' })
   expect(ledger).toHaveTextContent('HY_OAS')
   expect(ledger).toHaveTextContent('10日 / 2日')
@@ -581,7 +588,7 @@ test('Tier-2 FreshnessIndicator shows only late groups neutrally, opens ledger p
   expect(ledger).toHaveTextContent('SNDK')
   expect(ledger).toHaveTextContent('隔离')
   expect(screen.queryByRole('button', { name: '立即补拉' })).toBeNull()
-  expect(screen.getByRole('dialog', { name: '数据新鲜度账本' })).toHaveTextContent('CLI: tb data status')
+  expect(dialog).toHaveTextContent('CLI: tb data status')
 
   await userEvent.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('table', { name: '异常数据集列表' })).toBeNull())
@@ -713,11 +720,15 @@ test('FreshnessIndicator lazily loads /api/status/stale only when popover opens 
     </QueryClientProvider>,
   )
   const trigger = await screen.findByRole('button', { name: '数据新鲜度账本' })
-  await waitFor(() => expect(trigger).toHaveTextContent('日线 10/35'))
+  await waitFor(() => {
+    expect(trigger).toHaveTextContent('收盘 11-06')
+    expect(trigger).toHaveTextContent('1 组滞后')
+  })
   // Before opening the popover, `/api/status/stale` must NOT be fetched.
   expect(staleEndpointCalls).toBe(0)
 
   await userEvent.click(trigger)
+  expect(await screen.findByRole('dialog', { name: '数据新鲜度账本' })).toHaveTextContent('日线 10/35')
   const ledger = await screen.findByRole('table', { name: '异常数据集列表' })
   await waitFor(() => {
     expect(staleEndpointCalls).toBe(1)

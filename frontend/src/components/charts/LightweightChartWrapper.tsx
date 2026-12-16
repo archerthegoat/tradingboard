@@ -10,6 +10,7 @@ import {
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   LineSeries,
+  type LineType,
   type LineWidth,
   type MouseEventParams,
   type SeriesMarker,
@@ -19,6 +20,10 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import {
+  type BeaconMarker,
+  BeaconMarkersPrimitive,
+  type HorizontalThreshold,
+  HorizontalThresholdPrimitive,
   type ShadedZone,
   ShadedZonesPrimitive,
   type VerticalMarkerLine,
@@ -31,6 +36,8 @@ import {
   LWC_LINE_DASHED,
   LWC_LINE_DOTTED,
   LWC_LINE_SOLID,
+  LWC_LINE_TYPE_SIMPLE,
+  LWC_LINE_TYPE_STEPS,
   LWC_PRICE_SCALE_LOG,
   LWC_PRICE_SCALE_NORMAL,
   RIGHT_PRICE_SCALE_MIN_WIDTH,
@@ -61,6 +68,8 @@ export type ChartSeriesConfig = {
   bottomColor?: string
   baseValue?: number
   lineStyle?: 'solid' | 'dashed' | 'dotted'
+  lineType?: 'simple' | 'step'
+  glow?: boolean
   lineWidth?: LineWidth
   priceScaleId?: 'right' | 'left' | string
   data: ChartPoint[]
@@ -90,19 +99,29 @@ function resolveLineStyle(style?: 'solid' | 'dashed' | 'dotted'): number {
   return LWC_LINE_SOLID
 }
 
+function resolveLineType(lineType?: 'simple' | 'step'): LineType {
+  return (lineType === 'step' ? LWC_LINE_TYPE_STEPS : LWC_LINE_TYPE_SIMPLE) as LineType
+}
+
 /**
  * Unified Obsidian Dark `lightweight-charts@^5.2.1` React engine.
  * - Mounts chart ONCE per structural signature and updates series in-place via `setData()`.
  * - Renders legend & live crosshair value readout in an EXTERNAL non-occluding header bar ABOVE the canvas.
- * - Supports ShadedZones, VerticalMarkerLines, priceLines, log/linear toggle, custom overlay price scales
- *   (e.g. volume), trailing visible window (`visibleLogicalTail`), and double-click zoom reset.
+ * - Supports ShadedZones, VerticalMarkerLines, BeaconMarkers, HorizontalThresholds, priceLines,
+ *   stepped lines, luminous hero series, log/linear toggle, custom overlay price scales, and double-click zoom reset.
  */
 export function LightweightChartWrapper({
   series,
   height = 240,
-  priceScaleMode = 'normal',
+  priceScaleMode,
+  scaleMode,
+  defaultScaleMode,
+  showScaleToggle = false,
+  onScaleModeChange,
   zones,
   verticalLines,
+  beacons,
+  thresholds,
   priceLines,
   markers,
   interactive = true,
@@ -125,8 +144,14 @@ export function LightweightChartWrapper({
   series: readonly ChartSeriesConfig[]
   height?: number
   priceScaleMode?: 'normal' | 'log'
+  scaleMode?: 'normal' | 'logarithmic'
+  defaultScaleMode?: 'normal' | 'logarithmic'
+  showScaleToggle?: boolean
+  onScaleModeChange?: (next: 'normal' | 'logarithmic') => void
   zones?: readonly ShadedZone[]
   verticalLines?: readonly VerticalMarkerLine[]
+  beacons?: readonly BeaconMarker[]
+  thresholds?: readonly HorizontalThreshold[]
   priceLines?: readonly ChartPriceLine[]
   markers?: readonly SeriesMarker<Time>[]
   interactive?: boolean
@@ -153,6 +178,8 @@ export function LightweightChartWrapper({
   const leadByTimeRef = useRef<Map<string, number>>(new Map())
   const zonesPrimitiveRef = useRef<ShadedZonesPrimitive | null>(null)
   const markersLinePrimitiveRef = useRef<VerticalMarkerLinePrimitive | null>(null)
+  const beaconsPrimitiveRef = useRef<BeaconMarkersPrimitive | null>(null)
+  const thresholdsPrimitiveRef = useRef<HorizontalThresholdPrimitive | null>(null)
   const seriesMarkersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
   const priceLineHandlesRef = useRef<IPriceLine[]>([])
   const updatingDataRef = useRef(false)
@@ -163,6 +190,23 @@ export function LightweightChartWrapper({
   onChartReadyRef.current = onChartReady
 
   const [localHoverTime, setLocalHoverTime] = useState<string | null>(null)
+  const [localScaleMode, setLocalScaleMode] = useState<'normal' | 'logarithmic'>(
+    scaleMode ?? defaultScaleMode ?? (priceScaleMode === 'log' ? 'logarithmic' : 'normal'),
+  )
+
+  const resolvedScaleMode: 'normal' | 'logarithmic' =
+    scaleMode !== undefined
+      ? scaleMode
+      : priceScaleMode !== undefined
+        ? priceScaleMode === 'log'
+          ? 'logarithmic'
+          : 'normal'
+        : localScaleMode
+
+  const handleScaleToggle = (next: 'normal' | 'logarithmic') => {
+    setLocalScaleMode(next)
+    onScaleModeChange?.(next)
+  }
 
   const hasData = useMemo(
     () =>
@@ -179,7 +223,7 @@ export function LightweightChartWrapper({
   const structureKey = useMemo(() => {
     if (!hasData) return 'empty'
     return `${usesLeftAxis ? 'L' : 'R'}|${interactive ? 'I' : 'S'}|${showTimeAxis ? 'T' : 'N'}|${series
-      .map((s) => `${s.id}:${s.kind}:${s.priceScaleId ?? 'right'}`)
+      .map((s) => `${s.id}:${s.kind}:${s.priceScaleId ?? 'right'}:${s.lineType ?? 'simple'}:${s.glow ? '1' : '0'}`)
       .join(',')}`
   }, [hasData, interactive, series, showTimeAxis, usesLeftAxis])
 
@@ -257,10 +301,11 @@ export function LightweightChartWrapper({
       if (s.kind === 'area') {
         api = chart.addSeries(AreaSeries, {
           lineColor: color,
-          topColor: s.topColor ?? `${color}38`,
+          topColor: s.topColor ?? (s.glow ? `${color}48` : `${color}38`),
           bottomColor: s.bottomColor ?? `${color}04`,
-          lineWidth: s.lineWidth ?? 2,
+          lineWidth: s.lineWidth ?? (s.glow ? 3 : 2),
           lineStyle: resolveLineStyle(s.lineStyle),
+          lineType: resolveLineType(s.lineType),
           priceScaleId,
           priceLineVisible: false,
           lastValueVisible: false,
@@ -274,7 +319,8 @@ export function LightweightChartWrapper({
           bottomLineColor: CHART_COLORS.neg,
           bottomFillColor1: 'rgba(251, 113, 133, 0.02)',
           bottomFillColor2: 'rgba(251, 113, 133, 0.24)',
-          lineWidth: s.lineWidth ?? 2,
+          lineWidth: s.lineWidth ?? (s.glow ? 3 : 2),
+          lineType: resolveLineType(s.lineType),
           priceScaleId,
           priceLineVisible: false,
           lastValueVisible: false,
@@ -298,8 +344,9 @@ export function LightweightChartWrapper({
       } else {
         api = chart.addSeries(LineSeries, {
           color,
-          lineWidth: s.lineWidth ?? 2,
+          lineWidth: s.lineWidth ?? (s.glow ? 3 : 2),
           lineStyle: resolveLineStyle(s.lineStyle),
+          lineType: resolveLineType(s.lineType),
           priceScaleId,
           priceLineVisible: false,
           lastValueVisible: false,
@@ -322,11 +369,17 @@ export function LightweightChartWrapper({
 
     let zonesPrim: ShadedZonesPrimitive | null = null
     let linesPrim: VerticalMarkerLinePrimitive | null = null
+    let beaconsPrim: BeaconMarkersPrimitive | null = null
+    let thresholdsPrim: HorizontalThresholdPrimitive | null = null
     if (leadApi && typeof leadApi.attachPrimitive === 'function') {
       zonesPrim = new ShadedZonesPrimitive([], [])
       linesPrim = new VerticalMarkerLinePrimitive([], [])
+      beaconsPrim = new BeaconMarkersPrimitive([], [])
+      thresholdsPrim = new HorizontalThresholdPrimitive([])
       leadApi.attachPrimitive(zonesPrim)
       leadApi.attachPrimitive(linesPrim)
+      leadApi.attachPrimitive(beaconsPrim)
+      leadApi.attachPrimitive(thresholdsPrim)
     }
 
     let markersPlugin: ISeriesMarkersPluginApi<Time> | null = null
@@ -350,6 +403,8 @@ export function LightweightChartWrapper({
     leadSeriesRef.current = leadApi
     zonesPrimitiveRef.current = zonesPrim
     markersLinePrimitiveRef.current = linesPrim
+    beaconsPrimitiveRef.current = beaconsPrim
+    thresholdsPrimitiveRef.current = thresholdsPrim
     seriesMarkersPluginRef.current = markersPlugin
 
     onChartReadyRef.current?.({
@@ -365,6 +420,8 @@ export function LightweightChartWrapper({
       seriesMarkersPluginRef.current = null
       zonesPrimitiveRef.current = null
       markersLinePrimitiveRef.current = null
+      beaconsPrimitiveRef.current = null
+      thresholdsPrimitiveRef.current = null
       leadSeriesRef.current = null
       seriesApisRef.current = new Map()
       chartRef.current = null
@@ -435,12 +492,12 @@ export function LightweightChartWrapper({
     if (!chart) return
     try {
       chart.priceScale?.('right')?.applyOptions?.({
-        mode: priceScaleMode === 'log' ? LWC_PRICE_SCALE_LOG : LWC_PRICE_SCALE_NORMAL,
+        mode: resolvedScaleMode === 'logarithmic' ? LWC_PRICE_SCALE_LOG : LWC_PRICE_SCALE_NORMAL,
       })
     } catch {
       // Safe no-op under partial mocks.
     }
-  }, [priceScaleMode, structureKey])
+  }, [resolvedScaleMode, structureKey])
 
   useEffect(() => {
     zonesPrimitiveRef.current?.setZones(zones ? [...zones] : [], allDates)
@@ -449,6 +506,14 @@ export function LightweightChartWrapper({
   useEffect(() => {
     markersLinePrimitiveRef.current?.setMarkers(verticalLines ? [...verticalLines] : [], allDates)
   }, [verticalLines, allDates, structureKey])
+
+  useEffect(() => {
+    beaconsPrimitiveRef.current?.setBeacons(beacons ? [...beacons] : [], allDates)
+  }, [beacons, allDates, structureKey])
+
+  useEffect(() => {
+    thresholdsPrimitiveRef.current?.setThresholds(thresholds ? [...thresholds] : [])
+  }, [thresholds, structureKey])
 
   useEffect(() => {
     seriesMarkersPluginRef.current?.setMarkers(markers ? [...markers] : [])
@@ -483,7 +548,9 @@ export function LightweightChartWrapper({
   const activeTime = externalCrosshairTime !== undefined ? externalCrosshairTime : localHoverTime
   const visibleLegendSeries = useMemo(() => series.filter((s) => !s.hideInLegend), [series])
   const displayDate = activeTime ?? allDates[allDates.length - 1] ?? null
-  const showHeader = Boolean((showHudLegend && (paneTitle || visibleLegendSeries.length > 0)) || headerRight)
+  const showHeader = Boolean(
+    (showHudLegend && (paneTitle || visibleLegendSeries.length > 0)) || headerRight || showScaleToggle,
+  )
 
   if (!hasData) {
     return (
@@ -533,7 +600,10 @@ export function LightweightChartWrapper({
                     <span
                       aria-hidden="true"
                       className="inline-block h-2 w-2 rounded-full"
-                      style={{ backgroundColor: color }}
+                      style={{
+                        backgroundColor: color,
+                        ...(s.glow ? { boxShadow: `0 0 8px ${color}` } : {}),
+                      }}
                     />
                     <span className="text-secondary">{s.label}</span>
                     <span className="font-mono font-medium text-primary">{formatted}</span>
@@ -541,7 +611,43 @@ export function LightweightChartWrapper({
                 )
               })}
           </div>
-          {headerRight && <div className="flex shrink-0 items-center gap-2">{headerRight}</div>}
+          {(headerRight || showScaleToggle) && (
+            <div className="flex shrink-0 items-center gap-2">
+              {showScaleToggle && (
+                <div
+                  role="group"
+                  aria-label="价格坐标尺度"
+                  className="inline-flex items-center gap-0.5 rounded-md border border-border bg-canvas p-0.5"
+                >
+                  {(
+                    [
+                      { value: 'normal', label: 'Linear' },
+                      { value: 'logarithmic', label: 'Log' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = resolvedScaleMode === opt.value
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => handleScaleToggle(opt.value)}
+                        className={cn(
+                          'rounded px-2 py-0.5 text-xs transition-colors',
+                          active
+                            ? 'bg-hover font-medium text-primary ring-1 ring-border-strong'
+                            : 'text-secondary hover:text-primary',
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {headerRight}
+            </div>
+          )}
         </div>
       )}
       <div ref={containerRef} data-testid={testId} style={{ height }} className="w-full bg-canvas" />

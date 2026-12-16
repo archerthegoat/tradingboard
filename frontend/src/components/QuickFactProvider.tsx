@@ -1,16 +1,9 @@
-import { createContext, lazy, type ReactNode, Suspense, useCallback, useContext, useMemo, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useCallback, useMemo, useState } from 'react'
+import { QuickFactContext, type QuickFactContextValue } from './quickFactStore'
 
 const QuickFactDrawer = lazy(() =>
   import('./QuickFactDrawer').then((m) => ({ default: m.QuickFactDrawer })),
 )
-
-export type QuickFactContextValue = {
-  symbol: string | null
-  openQuickFact: (symbol: string) => void
-  closeQuickFact: () => void
-}
-
-const QuickFactContext = createContext<QuickFactContextValue | null>(null)
 
 /**
  * App-level QuickFact context lazily mounting QuickFactDrawer only when opened.
@@ -51,18 +44,4 @@ export function QuickFactProvider({
           )}
     </QuickFactContext.Provider>
   )
-}
-
-/**
- * Hook for opening the global QuickFactDrawer from any ticker badge across workbenches.
- * Safe outside QuickFactProvider (no-op handlers in isolated unit tests).
- */
-export function useQuickFact(): QuickFactContextValue {
-  const ctx = useContext(QuickFactContext)
-  if (ctx) return ctx
-  return {
-    symbol: null,
-    openQuickFact: () => {},
-    closeQuickFact: () => {},
-  }
 }

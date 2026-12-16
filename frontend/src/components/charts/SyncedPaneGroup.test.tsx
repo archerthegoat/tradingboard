@@ -1,9 +1,12 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
+import type { IChartApi, ISeriesApi, SeriesAttachedParameter, SeriesType, Time } from 'lightweight-charts'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { EventTimelineResponse } from '@/api/queries'
 import { filterPointsByRange } from '@/lib/chartRange'
 import { EventTimelineChart } from '@/pages/quant/EventTimelineChart'
-import { getDarkChartOptions } from './chartTheme'
+import { BeaconMarkersPrimitive, HorizontalThresholdPrimitive } from './chartPrimitives'
+import { CHART_COLORS, getDarkChartOptions, LWC_LINE_TYPE_STEPS, LWC_PRICE_SCALE_LOG } from './chartTheme'
+import { LightweightChartWrapper } from './LightweightChartWrapper'
 import { type SyncedGroupPane, SyncedPaneGroup } from './SyncedPaneGroup'
 
 type TimeRange = { from: string; to: string }
@@ -11,6 +14,9 @@ type TimeRangeCb = (range: TimeRange | null) => void
 
 interface MockChartInstance {
   options: Record<string, unknown>
+  addSeriesCalls: { seriesType: unknown; options: Record<string, unknown> }[]
+  attachedPrimitives: unknown[]
+  priceScaleApplyOptions: ReturnType<typeof vi.fn>
   setDataCalls: unknown[][]
   fitContent: ReturnType<typeof vi.fn>
   setVisibleRange: ReturnType<typeof vi.fn>
@@ -39,6 +45,9 @@ vi.mock('lightweight-charts', () => ({
   createChart: vi.fn((_el: HTMLElement, options: Record<string, unknown>) => {
     const timeRangeCallbacks: TimeRangeCb[] = []
     const crosshairCallbacks: ((param: { time?: string }) => void)[] = []
+    const addSeriesCalls: { seriesType: unknown; options: Record<string, unknown> }[] = []
+    const attachedPrimitives: unknown[] = []
+    const priceScaleApplyOptions = vi.fn()
     const setDataCalls: unknown[][] = []
     const fitContent = vi.fn()
     const setVisibleRange = vi.fn()
@@ -51,6 +60,9 @@ vi.mock('lightweight-charts', () => ({
 
     const inst: MockChartInstance = {
       options,
+      addSeriesCalls,
+      attachedPrimitives,
+      priceScaleApplyOptions,
       setDataCalls,
       fitContent,
       setVisibleRange,
@@ -66,15 +78,20 @@ vi.mock('lightweight-charts', () => ({
     mockInstances.push(inst)
 
     return {
-      addSeries: vi.fn(() => ({
-        setData: vi.fn((pts: unknown[]) => {
-          setDataCalls.push(pts)
-        }),
-        attachPrimitive: vi.fn(),
-        createPriceLine: vi.fn(() => ({})),
-        removePriceLine: vi.fn(),
-      })),
-      priceScale: vi.fn(() => ({ applyOptions: vi.fn() })),
+      addSeries: vi.fn((seriesType: unknown, seriesOptions: Record<string, unknown>) => {
+        addSeriesCalls.push({ seriesType, options: seriesOptions })
+        return {
+          setData: vi.fn((pts: unknown[]) => {
+            setDataCalls.push(pts)
+          }),
+          attachPrimitive: vi.fn((prim: unknown) => {
+            attachedPrimitives.push(prim)
+          }),
+          createPriceLine: vi.fn(() => ({})),
+          removePriceLine: vi.fn(),
+        }
+      }),
+      priceScale: vi.fn(() => ({ applyOptions: priceScaleApplyOptions })),
       subscribeCrosshairMove: vi.fn((cb: (param: { time?: string }) => void) => {
         crosshairCallbacks.push(cb)
       }),
@@ -311,5 +328,179 @@ describe('B1 & B2: SyncedPaneGroup TimeRange sync, whitespace alignment, and min
     expect(mockInstances).toHaveLength(1)
     expect(mockInstances[0]!.options.timeScale).toMatchObject({ minBarSpacing: 0.05 })
     expect(mockInstances[0]!.fitContent).toHaveBeenCalled()
+  })
+
+  test('v6.1 War-Room LightweightChartWrapper supports step lines, glow, null whitespace gaps, beacons, thresholds, and Log/Linear toggle', () => {
+    const onScaleChange = vi.fn()
+    render(
+      <LightweightChartWrapper
+        paneTitle="标的与止损"
+        showScaleToggle
+        onScaleModeChange={onScaleChange}
+        series={[
+          {
+            id: 'px',
+            label: '收盘价',
+            kind: 'area',
+            color: CHART_COLORS.info,
+            glow: true,
+            data: [
+              { time: '2026-04-01', value: 100 },
+              { time: '2026-04-02', value: null },
+              { time: '2026-04-03', value: 108 },
+            ],
+          },
+          {
+            id: 'atr-stop',
+            label: 'ATR 止损',
+            kind: 'line',
+            color: CHART_COLORS.neg,
+            lineStyle: 'dashed',
+            lineType: 'step',
+            data: [
+              { time: '2026-04-01', value: 94 },
+              { time: '2026-04-02', value: null },
+              { time: '2026-04-03', value: 96 },
+            ],
+          },
+        ]}
+        beacons={[
+          {
+            time: '2026-04-03' as Time,
+            value: 108,
+            color: CHART_COLORS.pos,
+            glowColor: CHART_COLORS.glowPos,
+            label: '开仓',
+            pulse: true,
+          },
+        ]}
+        thresholds={[
+          {
+            price: 90,
+            color: CHART_COLORS.neg,
+            glowColor: CHART_COLORS.glowNeg,
+            label: '止损红线',
+            shadeBelow: true,
+          },
+        ]}
+      />,
+    )
+
+    expect(mockInstances).toHaveLength(1)
+    const inst = mockInstances[0]!
+    expect(inst.addSeriesCalls[0]!.options).toMatchObject({ lineWidth: 3 })
+    expect(inst.addSeriesCalls[1]!.options).toMatchObject({ lineType: LWC_LINE_TYPE_STEPS })
+
+    // Null entries MUST emit `{ time }` whitespace points instead of bridging across gaps.
+    expect(inst.setDataCalls[0]).toEqual([
+      { time: '2026-04-01', value: 100 },
+      { time: '2026-04-02' },
+      { time: '2026-04-03', value: 108 },
+    ])
+    expect(inst.setDataCalls[1]).toEqual([
+      { time: '2026-04-01', value: 94 },
+      { time: '2026-04-02' },
+      { time: '2026-04-03', value: 96 },
+    ])
+
+    // Both BeaconMarkersPrimitive and HorizontalThresholdPrimitive attach cleanly to lead series.
+    expect(inst.attachedPrimitives.some((p) => p instanceof BeaconMarkersPrimitive)).toBe(true)
+    expect(inst.attachedPrimitives.some((p) => p instanceof HorizontalThresholdPrimitive)).toBe(true)
+
+    // Built-in Log/Linear toggle switches right price scale to logarithmic mode.
+    const logBtn = screen.getByRole('button', { name: 'Log' })
+    fireEvent.click(logBtn)
+    expect(onScaleChange).toHaveBeenCalledWith('logarithmic')
+    expect(inst.priceScaleApplyOptions).toHaveBeenCalledWith({ mode: LWC_PRICE_SCALE_LOG })
+  })
+
+  test('v6.1 SyncedPaneGroup grid customBody renders inside card frame without mounting LWC while keeping sibling panes synced', () => {
+    const panes: SyncedGroupPane[] = [
+      {
+        id: 'macro-spx',
+        title: 'SPX 周期',
+        height: 240,
+        series: [
+          {
+            id: 'spx',
+            label: 'SPX',
+            kind: 'line',
+            data: [
+              { time: '2026-04-01', value: 5800 },
+              { time: '2026-04-02', value: 5850 },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'macro-curve',
+        title: '收益率曲线形态',
+        height: 240,
+        series: [],
+        customBody: <div data-testid="custom-term-curve">3M-30Y 曲线</div>,
+      },
+      {
+        id: 'macro-hy',
+        title: 'HY 信用利差',
+        height: 240,
+        series: [
+          {
+            id: 'hy',
+            label: 'HY_OAS',
+            kind: 'line',
+            data: [
+              { time: '2026-04-01', value: 3.4 },
+              { time: '2026-04-02', value: 3.2 },
+            ],
+          },
+        ],
+      },
+    ]
+
+    render(<SyncedPaneGroup panes={panes} layout="grid" />)
+    expect(screen.getByTestId('custom-term-curve')).toHaveTextContent('3M-30Y 曲线')
+    // Only the 2 LWC panes mount charts; customBody pane skips LWC canvas cleanly.
+    expect(mockInstances).toHaveLength(2)
+
+    // Crosshair on Pane 0 syncs cleanly onto Pane 2 across the customBody neighbor.
+    mockInstances[0]!.crosshairCallbacks[0]?.({ time: '2026-04-02' })
+    expect(mockInstances[1]!.setCrosshairPosition).toHaveBeenCalledWith(3.2, '2026-04-02', expect.anything())
+  })
+
+  test('v6.1 BeaconMarkersPrimitive & HorizontalThresholdPrimitive resolve valid coordinates and skip non-finite inputs', () => {
+    const mockChart = {
+      timeScale: () => ({
+        timeToCoordinate: (t: Time) => (t === ('2026-04-03' as Time) ? 140 : null),
+      }),
+    } as unknown as IChartApi
+    const mockSeries = {
+      priceToCoordinate: (v: number) => 200 - v,
+    } as unknown as ISeriesApi<SeriesType>
+
+    const beaconPrim = new BeaconMarkersPrimitive(
+      [
+        { time: '2026-04-02' as Time, value: 105, color: CHART_COLORS.pos, glowColor: CHART_COLORS.glowPos, label: '触发' },
+        { time: '2026-04-03' as Time, value: Number.NaN, color: CHART_COLORS.neg, glowColor: CHART_COLORS.glowNeg },
+      ],
+      ['2026-04-01', '2026-04-03'],
+    )
+    const attachParam = {
+      chart: mockChart,
+      series: mockSeries,
+      requestUpdate: vi.fn(),
+    } as unknown as SeriesAttachedParameter<Time>
+    beaconPrim.attached(attachParam)
+    const resolvedBeacons = beaconPrim.resolveBeacons()
+    expect(resolvedBeacons).toHaveLength(1)
+    expect(resolvedBeacons[0]).toMatchObject({ x: 140, y: 95, label: '触发' })
+
+    const thresholdPrim = new HorizontalThresholdPrimitive([
+      { price: -20, color: CHART_COLORS.neg, glowColor: CHART_COLORS.glowNeg, label: '红线 -20%', shadeBelow: true },
+      { price: Number.POSITIVE_INFINITY, color: CHART_COLORS.neg, glowColor: CHART_COLORS.glowNeg, label: 'bad' },
+    ])
+    thresholdPrim.attached(attachParam)
+    const resolvedThresholds = thresholdPrim.resolveLines()
+    expect(resolvedThresholds).toHaveLength(1)
+    expect(resolvedThresholds[0]).toMatchObject({ y: 220, label: '红线 -20%', shadeBelow: true })
   })
 })

@@ -36,6 +36,7 @@ export function FreshnessIndicator() {
       : undefined
   const expectedSession = freshness?.expected_session ?? status.data?.as_of ?? null
   const sessionLabel = formatSessionLabel(expectedSession)
+  const shortSession = formatShortDate(expectedSession) ?? expectedSession ?? '—'
   const generatedTime = formatGeneratedTime(status.data?.generated_at)
   const groups = freshness?.groups ?? []
   const previewStaleItems = freshness?.stale ?? []
@@ -58,7 +59,8 @@ export function FreshnessIndicator() {
       <Popover.Trigger
         type="button"
         aria-label="数据新鲜度账本"
-        className="inline-flex h-8 min-w-0 max-w-[300px] items-center gap-1.5 truncate rounded-md px-2.5 text-xs text-secondary tabular-nums transition-colors hover:bg-hover hover:text-primary"
+        title={sessionLabel ? `收盘 ${sessionLabel}` : undefined}
+        className="inline-flex h-8 min-w-0 max-w-[300px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs text-secondary tabular-nums transition-colors hover:bg-hover hover:text-primary"
       >
         {status.isError ? (
           <>
@@ -74,27 +76,20 @@ export function FreshnessIndicator() {
                 lateGroups.length === 0 ? 'bg-slate-400' : 'border border-dashed border-slate-400 bg-transparent',
               )}
             />
-            <span className="shrink-0">收盘 {sessionLabel ?? expectedSession ?? '—'}</span>
+            <span className="shrink-0">收盘 {shortSession}</span>
             <span aria-hidden="true" className="text-muted">
-              ·
+              {' · '}
             </span>
             {lateGroups.length === 0 ? (
               <span className="shrink-0 text-primary">{groups.length > 0 ? '全部最新' : '已同步'}</span>
             ) : (
-              <span className="inline-flex min-w-0 items-center gap-2 truncate font-medium text-primary">
-                {lateGroups.slice(0, 3).map((g) => (
-                  <span key={g.key} className="inline-flex shrink-0 items-center gap-1">
-                    <span>
-                      {g.label} {g.fresh}/{g.total}
-                    </span>
-                    {quarantinedGroups.has(g.key) ? (
-                      <Ban className="h-3 w-3 shrink-0 text-muted" aria-hidden="true" />
-                    ) : (
-                      <Clock className="h-3 w-3 shrink-0 text-muted" aria-hidden="true" />
-                    )}
-                  </span>
-                ))}
-                {lateGroups.length > 3 && <span className="shrink-0">+{lateGroups.length - 3}组</span>}
+              <span className="inline-flex shrink-0 items-center gap-1 font-medium text-primary">
+                <span>{lateGroups.length} 组滞后</span>
+                {quarantinedGroups.size > 0 ? (
+                  <Ban className="h-3 w-3 shrink-0 text-muted" aria-hidden="true" />
+                ) : (
+                  <Clock className="h-3 w-3 shrink-0 text-muted" aria-hidden="true" />
+                )}
               </span>
             )}
           </>
@@ -106,14 +101,14 @@ export function FreshnessIndicator() {
         <Popover.Positioner side="bottom" align="end" sideOffset={8} className="z-40">
           <Popover.Popup
             aria-label="数据新鲜度账本"
-            className="w-[580px] max-w-[92vw] rounded-lg border border-border-strong bg-elevated p-4 text-xs text-primary shadow-2xl"
+            className="tb-glass w-[580px] max-w-[92vw] rounded-xl p-4 text-xs text-primary"
           >
             <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
               <div className="space-y-0.5">
                 <p className="text-table font-semibold text-primary">数据新鲜度账本</p>
                 <p className="text-xs text-secondary tabular-nums">
                   {status.data
-                    ? `期望收盘 ${expectedSession ?? '—'}${generatedTime ? ` · ${generatedTime} 生成` : ''} · 世代 #${status.data.generation}`
+                    ? `期望收盘 ${expectedSession ?? '—'}${generatedTime ? ` · ${generatedTime} 生成` : ''} · 快照 #${status.data.generation}`
                     : status.isError
                       ? '无法连接 /api/status'
                       : '读取中…'}
@@ -138,9 +133,8 @@ export function FreshnessIndicator() {
                           : 'border-border bg-surface text-secondary',
                       )}
                     >
-                      <span>{g.label}</span>
                       <span>
-                        {g.fresh}/{g.total}
+                        {g.label} {g.fresh}/{g.total}
                       </span>
                       {isLate ? (
                         quarantinedGroups.has(g.key) ? (
@@ -220,7 +214,7 @@ export function FreshnessIndicator() {
             )}
 
             <div className="mt-3 space-y-1 border-t border-border pt-2.5 text-xs text-muted">
-              <p>每 5 分钟只读检查本地 /api/status 世代与账本，后台定时刷新后自动同步缓存。</p>
+              <p>每 5 分钟只读检查本地 /api/status 快照与账本，后台定时刷新后自动同步缓存。</p>
               <p className="font-mono">CLI: tb data status · 补拉与运维由 Agent / CLI 执行</p>
             </div>
           </Popover.Popup>

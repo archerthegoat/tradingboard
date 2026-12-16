@@ -3,9 +3,11 @@ import type {
   IChartApi,
   IPrimitivePaneRenderer,
   IPrimitivePaneView,
+  ISeriesApi,
   ISeriesPrimitive,
   PrimitivePaneViewZOrder,
   SeriesAttachedParameter,
+  SeriesType,
   Time,
 } from 'lightweight-charts'
 import { CHART_COLORS } from './chartTheme'
@@ -308,6 +310,342 @@ export class VerticalMarkerLinePrimitive implements ISeriesPrimitive<Time> {
         dash: m.dash ?? [4, 3],
         labelBg: m.labelBg ?? CHART_COLORS.elevated,
         labelTextColor: m.labelTextColor ?? m.color,
+      })
+    }
+    return out
+  }
+}
+
+export type BeaconMarker = {
+  key?: string
+  time: Time
+  value: number
+  color: string
+  glowColor: string
+  label?: string
+  pulse?: boolean
+}
+
+export type HorizontalThreshold = {
+  key?: string
+  price: number
+  color: string
+  glowColor: string
+  label: string
+  shadeBelow?: boolean
+  dash?: number[]
+}
+
+function hexWithAlpha(color: string, alpha: number): string {
+  const trimmed = color.trim()
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+    const r = Number.parseInt(trimmed.slice(1, 3), 16)
+    const g = Number.parseInt(trimmed.slice(3, 5), 16)
+    const b = Number.parseInt(trimmed.slice(5, 7), 16)
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`
+  }
+  return color
+}
+
+type ResolvedBeacon = {
+  x: number
+  y: number
+  color: string
+  glowColor: string
+  label?: string
+  pulse: boolean
+}
+
+class BeaconMarkersRenderer implements IPrimitivePaneRenderer {
+  private readonly beacons: ResolvedBeacon[]
+
+  constructor(beacons: ResolvedBeacon[]) {
+    this.beacons = beacons
+  }
+
+  draw(target: CanvasRenderingTarget2D): void {
+    if (this.beacons.length === 0) return
+    target.useMediaCoordinateSpace(({ context, mediaSize }) => {
+      context.save()
+      for (const b of this.beacons) {
+        if (b.x < -12 || b.x > mediaSize.width + 12) continue
+        if (b.y < -16 || b.y > mediaSize.height + 16) continue
+        const px = Math.round(b.x) + 0.5
+
+        // Vertical luminous hairline beam descending from (x, y) to bottom of plot.
+        const beamGrad = context.createLinearGradient(0, b.y, 0, mediaSize.height)
+        beamGrad.addColorStop(0, hexWithAlpha(b.color, 0.45))
+        beamGrad.addColorStop(1, 'rgba(0, 0, 0, 0)')
+        context.beginPath()
+        context.strokeStyle = beamGrad
+        context.lineWidth = 1.5
+        context.moveTo(px, b.y)
+        context.lineTo(px, mediaSize.height)
+        context.stroke()
+
+        // Soft luminous outer halo around beacon dot.
+        context.save()
+        context.beginPath()
+        context.shadowBlur = b.pulse ? 14 : 10
+        context.shadowColor = b.glowColor
+        context.fillStyle = hexWithAlpha(b.color, b.pulse ? 0.34 : 0.24)
+        context.arc(b.x, b.y, b.pulse ? 10.5 : 9, 0, Math.PI * 2)
+        context.fill()
+        if (b.pulse) {
+          context.beginPath()
+          context.strokeStyle = hexWithAlpha(b.color, 0.55)
+          context.lineWidth = 1.25
+          context.arc(b.x, b.y, 12.5, 0, Math.PI * 2)
+          context.stroke()
+        }
+        context.restore()
+
+        // Crisp inner core dot with dark obsidian cutout ring.
+        context.beginPath()
+        context.fillStyle = b.color
+        context.strokeStyle = CHART_COLORS.canvas
+        context.lineWidth = 1.5
+        context.arc(b.x, b.y, 3.5, 0, Math.PI * 2)
+        context.fill()
+        context.stroke()
+
+        // Optional 12px mono pill anchored cleanly above the beacon.
+        if (b.label) {
+          context.font = "600 12px 'SF Mono', ui-monospace, Menlo, monospace"
+          const textW = context.measureText(b.label).width
+          const pillW = textW + 12
+          const pillH = 20
+          const pillX = Math.min(Math.max(4, b.x - pillW / 2), Math.max(4, mediaSize.width - pillW - 4))
+          const pillY = b.y - pillH - 12 >= 4 ? b.y - pillH - 12 : Math.min(mediaSize.height - pillH - 4, b.y + 12)
+
+          context.fillStyle = 'rgba(31, 38, 48, 0.92)'
+          context.strokeStyle = hexWithAlpha(b.color, 0.85)
+          context.lineWidth = 1
+          context.beginPath()
+          context.roundRect(pillX, pillY, pillW, pillH, 4)
+          context.fill()
+          context.stroke()
+
+          context.fillStyle = b.color
+          context.textBaseline = 'middle'
+          context.textAlign = 'left'
+          context.fillText(b.label, pillX + 6, pillY + pillH / 2 + 0.5)
+        }
+      }
+      context.restore()
+    })
+  }
+}
+
+/**
+ * Reusable lightweight-charts v5 canvas primitive drawing luminous trigger/event beacons:
+ * vertical gradient light beam + halo glow + crisp core dot + optional 12px mono pill.
+ */
+export class BeaconMarkersPrimitive implements ISeriesPrimitive<Time> {
+  private chart: IChartApi | null = null
+  private series: ISeriesApi<SeriesType> | null = null
+  private requestUpdateFn: (() => void) | null = null
+  private beacons: BeaconMarker[]
+  private dates: readonly string[]
+  private readonly views: readonly IPrimitivePaneView[]
+
+  constructor(beacons: BeaconMarker[], dates: readonly string[] = []) {
+    this.beacons = beacons
+    this.dates = dates
+    this.views = [
+      {
+        zOrder: (): PrimitivePaneViewZOrder => 'top',
+        renderer: () => {
+          const pts = this.resolveBeacons()
+          return pts.length > 0 ? new BeaconMarkersRenderer(pts) : null
+        },
+      },
+    ]
+  }
+
+  attached(param: SeriesAttachedParameter<Time>): void {
+    this.chart = param.chart as IChartApi
+    this.series = param.series as ISeriesApi<SeriesType>
+    this.requestUpdateFn = param.requestUpdate
+  }
+
+  detached(): void {
+    this.chart = null
+    this.series = null
+    this.requestUpdateFn = null
+  }
+
+  updateAllViews(): void {}
+
+  paneViews(): readonly IPrimitivePaneView[] {
+    return this.views
+  }
+
+  setBeacons(beacons: BeaconMarker[], dates?: readonly string[]): void {
+    this.beacons = beacons
+    if (dates) this.dates = dates
+    this.requestUpdateFn?.()
+  }
+
+  resolveBeacons(): ResolvedBeacon[] {
+    if (!this.chart || !this.series || this.beacons.length === 0) return []
+    const ts = this.chart.timeScale()
+    const out: ResolvedBeacon[] = []
+    for (const b of this.beacons) {
+      if (!Number.isFinite(b.value)) continue
+      let targetTime: Time = b.time
+      if (this.dates.length > 0 && typeof b.time === 'string') {
+        const snapped = snapDate(this.dates, b.time, 'onOrAfter')
+        if (!snapped) continue
+        targetTime = snapped as Time
+      }
+      const x = ts.timeToCoordinate(targetTime)
+      const y = this.series.priceToCoordinate(b.value)
+      if (x == null || y == null) continue
+      out.push({
+        x,
+        y,
+        color: b.color,
+        glowColor: b.glowColor,
+        label: b.label,
+        pulse: Boolean(b.pulse),
+      })
+    }
+    return out
+  }
+}
+
+type ResolvedHorizontalThreshold = {
+  y: number
+  color: string
+  glowColor: string
+  label: string
+  shadeBelow: boolean
+  dash: number[]
+}
+
+class HorizontalThresholdRenderer implements IPrimitivePaneRenderer {
+  private readonly thresholds: ResolvedHorizontalThreshold[]
+
+  constructor(thresholds: ResolvedHorizontalThreshold[]) {
+    this.thresholds = thresholds
+  }
+
+  draw(target: CanvasRenderingTarget2D): void {
+    if (this.thresholds.length === 0) return
+    target.useMediaCoordinateSpace(({ context, mediaSize }) => {
+      context.save()
+      for (const th of this.thresholds) {
+        if (th.y < -20 || th.y > mediaSize.height + 20) continue
+        const py = Math.round(th.y) + 0.5
+
+        // Optional translucent danger fill below the redline.
+        if (th.shadeBelow && py < mediaSize.height) {
+          const fillTop = Math.max(0, py)
+          context.fillStyle = 'rgba(244, 63, 94, 0.07)'
+          context.fillRect(0, fillTop, mediaSize.width, Math.max(0, mediaSize.height - fillTop))
+        }
+
+        // Full-width luminous dashed threshold line.
+        context.save()
+        context.beginPath()
+        context.strokeStyle = th.color
+        context.lineWidth = 1.8
+        context.setLineDash(th.dash)
+        context.shadowBlur = 8
+        context.shadowColor = th.glowColor
+        context.moveTo(0, py)
+        context.lineTo(mediaSize.width, py)
+        context.stroke()
+        context.restore()
+
+        // Crisp 12px pill tag pinned inside left edge.
+        if (th.label) {
+          context.font = "600 12px 'SF Mono', ui-monospace, Menlo, monospace"
+          const textW = context.measureText(th.label).width
+          const pillW = textW + 12
+          const pillH = 20
+          const pillX = 8
+          const pillY = py - pillH - 4 >= 4 ? py - pillH - 4 : Math.min(mediaSize.height - pillH - 4, py + 4)
+
+          context.fillStyle = 'rgba(13, 17, 23, 0.88)'
+          context.strokeStyle = hexWithAlpha(th.color, 0.85)
+          context.lineWidth = 1
+          context.beginPath()
+          context.roundRect(pillX, pillY, pillW, pillH, 4)
+          context.fill()
+          context.stroke()
+
+          context.fillStyle = th.color
+          context.textBaseline = 'middle'
+          context.textAlign = 'left'
+          context.fillText(th.label, pillX + 6, pillY + pillH / 2 + 0.5)
+        }
+      }
+      context.restore()
+    })
+  }
+}
+
+/**
+ * Reusable lightweight-charts v5 canvas primitive drawing luminous dashed horizontal
+ * risk thresholds (e.g. `max_tolerable_dd_pct` redline) with optional danger-zone shading
+ * below and a crisp 12px left-pinned pill tag.
+ */
+export class HorizontalThresholdPrimitive implements ISeriesPrimitive<Time> {
+  private series: ISeriesApi<SeriesType> | null = null
+  private requestUpdateFn: (() => void) | null = null
+  private thresholds: HorizontalThreshold[]
+  private readonly views: readonly IPrimitivePaneView[]
+
+  constructor(thresholds: HorizontalThreshold[]) {
+    this.thresholds = thresholds
+    this.views = [
+      {
+        zOrder: (): PrimitivePaneViewZOrder => 'top',
+        renderer: () => {
+          const lines = this.resolveLines()
+          return lines.length > 0 ? new HorizontalThresholdRenderer(lines) : null
+        },
+      },
+    ]
+  }
+
+  attached(param: SeriesAttachedParameter<Time>): void {
+    this.series = param.series as ISeriesApi<SeriesType>
+    this.requestUpdateFn = param.requestUpdate
+  }
+
+  detached(): void {
+    this.series = null
+    this.requestUpdateFn = null
+  }
+
+  updateAllViews(): void {}
+
+  paneViews(): readonly IPrimitivePaneView[] {
+    return this.views
+  }
+
+  setThresholds(thresholds: HorizontalThreshold[]): void {
+    this.thresholds = thresholds
+    this.requestUpdateFn?.()
+  }
+
+  resolveLines(): ResolvedHorizontalThreshold[] {
+    if (!this.series || this.thresholds.length === 0) return []
+    const out: ResolvedHorizontalThreshold[] = []
+    for (const th of this.thresholds) {
+      if (!Number.isFinite(th.price)) continue
+      const y = this.series.priceToCoordinate(th.price)
+      if (y == null) continue
+      out.push({
+        y,
+        color: th.color,
+        glowColor: th.glowColor,
+        label: th.label,
+        shadeBelow: Boolean(th.shadeBelow),
+        dash: th.dash ?? [6, 4],
       })
     }
     return out

@@ -26,7 +26,18 @@ const fmtMult = (v: number | null | undefined, metric?: string) => {
   return `${v.toFixed(lower.includes('pb') || lower.includes('ps') || lower.includes('ev') ? 2 : 1)}x`
 }
 
-const BAND_LABEL: Record<string, string> = { pb: 'PB', ps: 'PS', ev_sales: 'EV/Sales', normalized_pe: 'Norm PE' }
+const BAND_LABEL: Record<string, string> = {
+  pe: 'PE',
+  pb: 'PB',
+  ps: 'PS',
+  ev_sales: 'EV/Sales',
+  normalized_pe: 'Norm PE',
+}
+
+function formatBandMetric(metric: string): string {
+  const key = metric.trim().toLowerCase()
+  return BAND_LABEL[key] ?? metric.toUpperCase()
+}
 const KIND_META: Record<string, { label: string; tone: StatusBadgeTone }> = {
   etf: { label: 'ETF', tone: 'info' },
   basket: { label: 'Basket', tone: 'neutral' },
@@ -241,7 +252,7 @@ export function QuickFactDrawer({
           )}
         </header>
 
-        <div className="min-h-0 flex-1 divide-y divide-border overflow-y-auto px-5 text-table">
+        <div className="min-h-0 flex-1 divide-y divide-border overflow-y-auto px-5 pb-8 text-table">
           {q.isPending && !fact ? (
             <div role="status" aria-busy="true" className="space-y-3 py-4">
               <div className="h-16 animate-pulse rounded-md bg-surface" />
@@ -362,7 +373,9 @@ export function QuickFactDrawer({
                 <section aria-label="5Y 历史估值分位带" className="py-4 tabular-nums">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <h3 className="text-table font-semibold text-primary">5Y 历史估值分位带（{valBand.metric}）</h3>
+                      <h3 className="text-table font-semibold text-primary">
+                        5Y 历史估值分位带（{formatBandMetric(valBand.metric)}）
+                      </h3>
                       {isCached && <StatusBadge tone="warn">缓存预览</StatusBadge>}
                     </div>
                     <div className="flex items-center gap-2 text-xs">
@@ -398,7 +411,11 @@ export function QuickFactDrawer({
                         />
                         <div className="absolute h-3.5 w-[2px] -translate-x-1/2 bg-sky-400" style={{ left: `${bandGeom.p50Pct}%` }} />
                         {bandGeom.currPct != null && (
-                          <div className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-surface bg-primary shadow" style={{ left: `${bandGeom.currPct}%` }} />
+                          <div
+                            data-testid="quick-fact-current-dot"
+                            className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-sky-300 bg-primary ring-4 ring-sky-400/25 shadow-[0_0_12px_rgba(56,189,248,0.85)]"
+                            style={{ left: `${bandGeom.currPct}%` }}
+                          />
                         )}
                       </div>
                     </div>
@@ -466,15 +483,26 @@ export function QuickFactDrawer({
           )}
         </div>
 
-        <footer className="flex items-center justify-between gap-3 border-t border-border bg-surface px-5 py-3">
-          <Link
-            to={`/valuation?symbols=${encodeURIComponent(symbol)}&symbol=${encodeURIComponent(symbol)}`}
-            onClick={onClose}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-sky-500 px-3.5 text-table font-medium text-canvas transition-colors hover:bg-sky-400"
-          >
-            <span>打开完整估值事实</span>
-            <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
+        <footer className="flex items-center justify-between gap-3 border-t border-border bg-surface/90 px-5 py-3 backdrop-blur-md">
+          {isStockLike ? (
+            <Link
+              to={`/valuation?symbols=${encodeURIComponent(symbol)}&symbol=${encodeURIComponent(symbol)}`}
+              onClick={onClose}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-sky-500 px-3.5 text-table font-medium text-canvas transition-colors hover:bg-sky-400"
+            >
+              <span>打开完整估值事实</span>
+              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          ) : (
+            <Link
+              to="/market?tab=cross_asset"
+              onClick={onClose}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-sky-500 px-3.5 text-table font-medium text-canvas transition-colors hover:bg-sky-400"
+            >
+              <span>在跨资产记分牌查看</span>
+              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          )}
           <button
             type="button"
             onClick={onClose}

@@ -4,7 +4,7 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { Segmented, type SegmentedOption } from '@/components/Primitives'
 import { type ChartRange, filterPointsByRange } from '@/lib/chartRange'
 import { cn } from '@/lib/utils'
-import type { ShadedZone, VerticalMarkerLine } from './chartPrimitives'
+import type { BeaconMarker, HorizontalThreshold, ShadedZone, VerticalMarkerLine } from './chartPrimitives'
 import {
   type ChartPriceLine,
   type ChartReadyHandle,
@@ -18,11 +18,17 @@ export type SyncedGroupPane = {
   subtitle?: string
   height: number
   priceScaleMode?: 'normal' | 'log'
+  scaleMode?: 'normal' | 'logarithmic'
+  showScaleToggle?: boolean
   series: readonly ChartSeriesConfig[]
   zones?: readonly ShadedZone[]
   verticalLines?: readonly VerticalMarkerLine[]
+  beacons?: readonly BeaconMarker[]
+  thresholds?: readonly HorizontalThreshold[]
   priceLines?: readonly ChartPriceLine[]
   markers?: readonly SeriesMarker<Time>[]
+  /** Optional custom non-LWC body (e.g. TermCurveSvg inside a 2×2 synced grid) rendered inside the same card frame. */
+  customBody?: ReactNode
   emptyMessage?: string
   testId?: string
   headerRight?: ReactNode
@@ -233,14 +239,43 @@ export function SyncedPaneGroup({
       <div className={cn(layout === 'grid' ? 'grid gap-3 lg:grid-cols-2' : 'flex flex-col gap-2')}>
         {rangedPanes.map((pane, idx) => {
           const isBottom = layout === 'grid' || idx === rangedPanes.length - 1
+          const paneTestId = pane.testId ?? `synced-pane-${pane.id}`
+          if (pane.customBody !== undefined) {
+            return (
+              <figure key={pane.id} className="flex flex-col gap-1">
+                <div
+                  data-testid={paneTestId}
+                  className="w-full overflow-hidden rounded-md border border-border bg-surface"
+                >
+                  {(pane.title || pane.headerRight) && (
+                    <div
+                      data-testid={`${paneTestId}-hud`}
+                      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 text-xs tabular-nums"
+                    >
+                      {pane.title && <span className="font-medium text-primary">{pane.title}</span>}
+                      {pane.headerRight && <div className="flex shrink-0 items-center gap-2">{pane.headerRight}</div>}
+                    </div>
+                  )}
+                  <div style={{ minHeight: pane.height }} className="w-full bg-canvas">
+                    {pane.customBody}
+                  </div>
+                </div>
+                {pane.subtitle && <p className="px-1 text-xs text-muted">{pane.subtitle}</p>}
+              </figure>
+            )
+          }
           return (
             <figure key={pane.id} className="flex flex-col gap-1">
               <LightweightChartWrapper
                 series={pane.series}
                 height={pane.height}
-                priceScaleMode={pane.priceScaleMode ?? (idx === 0 ? priceScaleMode : 'normal')}
+                priceScaleMode={pane.scaleMode ? undefined : (pane.priceScaleMode ?? (idx === 0 ? priceScaleMode : 'normal'))}
+                scaleMode={pane.scaleMode}
+                showScaleToggle={pane.showScaleToggle}
                 zones={showZones ? pane.zones : undefined}
                 verticalLines={pane.verticalLines}
+                beacons={pane.beacons}
+                thresholds={pane.thresholds}
                 priceLines={pane.priceLines}
                 markers={pane.markers}
                 interactive={interactive}
@@ -251,7 +286,7 @@ export function SyncedPaneGroup({
                 onCrosshairTimeChange={(t) => handleCrosshairFromPane(pane.id, t)}
                 onChartReady={(h) => handleChartReady(pane.id, h)}
                 emptyMessage={pane.emptyMessage}
-                testId={pane.testId ?? `synced-pane-${pane.id}`}
+                testId={paneTestId}
               />
               {pane.subtitle && <p className="px-1 text-xs text-muted">{pane.subtitle}</p>}
             </figure>
