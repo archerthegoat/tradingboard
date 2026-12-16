@@ -18,6 +18,7 @@ import { useQuickFact } from '@/components/QuickFactContext'
 import { changeColor, percent, price } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { cashRunwayHeadline, fmtBillions, fmtMult, fmtPct, fmtSignedPct, medianOf, METHOD_LABELS, normalizeFundamentalsHint, zoneBadgeTone } from './helpers'
+import { QuarterlyQualityBars } from './QuarterlyQualityBars'
 
 type TileDef = { label: string; value: string; note?: string; badge?: string; tone?: 'pos' | 'neg' }
 const WACC_ROWS = [8.0, 10.0, 12.0] as const
@@ -231,11 +232,12 @@ export function ValuationFactsTab({ row }: { row: ValuationFactsRow }) {
       {row.peak_low_pe_trap && row.peak_low_pe_trap_reason && (
         <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/12 px-4 py-2.5 text-table font-medium text-neg">{row.peak_low_pe_trap_reason}</div>
       )}
-      <Section surface title={`客观财务视角 · ${row.model_label}`} subtitle={`${row.model_reason}${row.adr_note ? ` · ${row.adr_note}` : ''}`}>
+      <Section glass title={`客观财务视角 · ${row.model_label}`} subtitle={`${row.model_reason}${row.adr_note ? ` · ${row.adr_note}` : ''}`}>
         <TileGrid tiles={buildModelTiles(row)} />
       </Section>
-      <Section surface title="近 4 季财务质检" subtitle={`毛利率趋势：${row.quality_4q.gross_margin_trend ?? '—'} · TTM CFO/净利：${fmtMult(row.quality_4q.ttm_cfo_to_net_income, 2)}`}>
+      <Section glass title="近 4 季财务质检" subtitle={`毛利率趋势：${row.quality_4q.gross_margin_trend ?? '—'} · TTM CFO/净利：${fmtMult(row.quality_4q.ttm_cfo_to_net_income, 2)}`}>
         {row.quality_4q.notes.length > 0 && <ul className="flex flex-col gap-0.5 text-xs text-warn">{row.quality_4q.notes.map((n) => <li key={n}>• {n}</li>)}</ul>}
+        <QuarterlyQualityBars quarters={row.quality_4q.quarters} />
         <DataTable ariaLabel="近 4 季财务质检表" columns={quarterCols} rows={row.quality_4q.quarters} getRowKey={(q) => q.date} stickyHeader={false} emptyMessage="暂无季度 SEC EDGAR 明细（待后台或 Agent 执行 CLI: tb data sync-fundamentals 同步）" />
       </Section>
       <Disclosure ariaLabel="反向 DCF 敏感性区间" label="反向 DCF 敏感性区间（3×3 热力矩阵）" summary={rdcfSummary}>
@@ -328,7 +330,7 @@ function AutoPeersView({ row, peers, sectorEtf, onInspectPeer }: { row: Valuatio
   const evsMed = useMemo(() => medianOf(peers.map((p) => p.ev_sales).filter((v): v is number => v != null)), [peers])
 
   return (
-    <Section surface ariaLabel="同业对标" title={`自动同业对标 · ${row.symbol}`} subtitle={`自动 GICS / 板块同业${sectorEtf ? ` · ${sectorEtf}` : ''}（${peers.length} 只）`}
+    <Section glass ariaLabel="同业对标" title={`自动同业对标 · ${row.symbol}`} subtitle={`自动 GICS / 板块同业${sectorEtf ? ` · ${sectorEtf}` : ''}（${peers.length} 只）`}
       actions={(peMed != null || evsMed != null) && <StatusBadge tone="neutral">同业中位 {peMed != null ? `PE ${fmtMult(peMed, 1)}` : ''}{peMed != null && evsMed != null ? ' · ' : ''}{evsMed != null ? `EV/S ${fmtMult(evsMed, 2)}` : ''}</StatusBadge>}
     >
       <div className="overflow-x-auto">
@@ -428,7 +430,7 @@ export function ValuationPeersTab({ row, view, isLoading = false, onInspectPeer 
 
   return (
     <Section
-      surface
+      glass
       ariaLabel="同业对标"
       title={`同业对标矩阵 · 口径 ${METHOD_LABELS[basis]}`}
       subtitle={`${liveCount} 只 TB 实时 · ${view.live.peers.length - liveCount} 只档案快照 · 截至 ${view.live.as_of ?? row.as_of ?? '—'}`}

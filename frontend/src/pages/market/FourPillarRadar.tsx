@@ -14,18 +14,27 @@ import {
   type SlowCycleFootnoteModel,
   type TrendBenchmark,
 } from '@/api/queries'
-import { KpiMetric, MethodNote, Section, StatusBadge } from '@/components/Primitives'
+import { AmbientSparklineSvg } from '@/components/charts/AmbientSparklineSvg'
+import { CHART_COLORS } from '@/components/charts/chartTheme'
+import { KpiMetric, MethodologyPopover, Section, StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { percent, reading } from '@/lib/format'
 import type { StaleStatus } from '@/lib/stale'
 import { cn } from '@/lib/utils'
-import { isNum, STATE_TONE } from './marketFormat'
+import { isNum, sanitizeRegimeLabel, STATE_TONE } from './marketFormat'
 
 const PILLAR_DEST: Record<FourPillarKey, { to: string; cta: string }> = {
   trend_breadth: { to: '/market?tab=breadth_sectors', cta: '广度 & 板块' },
   vol_tail: { to: '/market?tab=cross_asset&sub=iv', cta: 'IV & 波动' },
   credit_funding: { to: '/market?tab=macro#plumbing', cta: '信用 & 管道' },
   rates_carry: { to: '/market?tab=macro', cta: '宏观图表' },
+}
+
+const PILLAR_SPARK_SPEC: Record<FourPillarKey, { keys: readonly string[]; label: string; unit: string }> = {
+  trend_breadth: { keys: ['SPX', 'SPY'], label: 'SPX 60日走势', unit: '' },
+  vol_tail: { keys: ['VIX'], label: 'VIX 60日走势', unit: '' },
+  credit_funding: { keys: ['HY_OAS', 'HYG_IEF'], label: 'HY_OAS 60日走势', unit: '%' },
+  rates_carry: { keys: ['US10Y', 'REAL10Y'], label: 'US10Y 60日走势', unit: '%' },
 }
 
 const QUICK_TICKERS = new Set(['SPY', 'QQQ', 'IWM', 'RSP', 'HYG', 'IEF', 'TLT', 'GLD', 'USO', 'UUP'])
@@ -39,7 +48,9 @@ function quickTicker(key: string): string | null {
 }
 
 function fmtMetric(m: PillarMetricModel): string {
-  if (m.detail?.trim() && (m.value == null || m.key.includes('VS_MA200') || m.key === 'ABOVE_MA50' || m.key === 'RSP_SPY')) return m.detail
+  if (m.detail?.trim() && m.detail.trim() !== '—' && (m.value == null || m.key.includes('VS_MA200') || m.key === 'ABOVE_MA50' || m.key === 'RSP_SPY')) {
+    return m.detail
+  }
   if (!isNum(m.value)) return '—'
   const u = m.unit.trim()
   if (u === '%') return `${m.value.toFixed(Math.abs(m.value) >= 10 ? 1 : 2)}%`
@@ -49,6 +60,58 @@ function fmtMetric(m: PillarMetricModel): string {
   const digits = Math.abs(m.value) >= 1000 ? 0 : Math.abs(m.value) >= 10 ? 2 : 3
   const base = m.value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
   return u ? `${base} ${u}` : base
+}
+
+function sparkColorForPillar(state: PillarState): string {
+  if (state === 'high') return CHART_COLORS.neg
+  if (state === 'alert') return CHART_COLORS.warn
+  if (state === 'normal') return CHART_COLORS.info
+  return CHART_COLORS.benchB
+}
+
+/**
+ * Hydrates missing SP500 > 50DMA / > 200DMA readings on `trend_breadth` from live `breadthQuery`
+ * whenever the 95% coverage gate passes (never fabricates values when gate_passed is false).
+ */
+function hydratePillarBreadthMetrics(
+  pillar: FourPillarItemModel,
+  breadth: BreadthScreen | undefined,
+  breadthError: boolean,
+): FourPillarItemModel {
+  if (pillar.key !== 'trend_breadth' || breadthError || !breadth?.internal.coverage.gate_passed) {
+    return pillar
+  }
+  const it = breadth.internal
+  const hydrated = pillar.metrics.map((m) => {
+    const hasVal = isNum(m.value)
+    const hasDetail = Boolean(m.detail?.trim() && m.detail.trim() !== '—')
+    if (hasVal || hasDetail) return m
+
+    const tag = `${m.key} ${m.label}`.toUpperCase()
+    const isSp500Breadth = tag.includes('SP500') || tag.includes('ABOVE_MA') || tag.includes('BREADTH')
+    if (!isSp500Breadth) return m
+
+    const wants50 = tag.includes('50DMA') || tag.includes('50MA') || tag.includes('MA50')
+    const wants200 = tag.includes('200DMA') || tag.includes('200MA') || tag.includes('MA200')
+
+    if (wants50 && wants200 && (isNum(it.above_ma50_pct) || isNum(it.above_ma200_pct))) {
+      return {
+        ...m,
+        value: it.above_ma50_pct,
+        unit: '%',
+        as_of: m.as_of ?? it.as_of,
+        detail: `50MA ${it.above_ma50_pct != null ? `${it.above_ma50_pct.toFixed(1)}%` : '—'} · 200MA ${it.above_ma200_pct != null ? `${it.above_ma200_pct.toFixed(1)}%` : '—'}`,
+      }
+    }
+    if (wants50 && !wants200 && isNum(it.above_ma50_pct)) {
+      return { ...m, value: it.above_ma50_pct, unit: '%', as_of: m.as_of ?? it.as_of }
+    }
+    if (wants200 && !wants50 && isNum(it.above_ma200_pct)) {
+      return { ...m, value: it.above_ma200_pct, unit: '%', as_of: m.as_of ?? it.as_of }
+    }
+    return m
+  })
+  return { ...pillar, metrics: hydrated }
 }
 
 export type FourPillarFallbackContext = {
@@ -81,9 +144,25 @@ function deriveFallbackPillars(ctx: FourPillarFallbackContext): FourPillarItemMo
     }))
   if (!ctx.breadthError && ctx.breadth?.internal.coverage.gate_passed) {
     const it = ctx.breadth.internal
-    trendMetrics.push({ key: 'ABOVE_MA50', label: 'SP500 > 50MA / 200MA', value: it.above_ma50_pct, unit: '%', as_of: it.as_of, detail: `50MA ${it.above_ma50_pct?.toFixed(1) ?? '—'}% · 200MA ${it.above_ma200_pct?.toFixed(1) ?? '—'}%` })
+    trendMetrics.push({
+      key: 'ABOVE_MA50',
+      label: 'SP500 > 50MA / 200MA',
+      value: it.above_ma50_pct,
+      unit: '%',
+      as_of: it.as_of,
+      detail: `50MA ${it.above_ma50_pct?.toFixed(1) ?? '—'}% · 200MA ${it.above_ma200_pct?.toFixed(1) ?? '—'}%`,
+    })
     const rsp = ctx.breadth.divergence_ratios.find((r) => r.key === 'RSP_SPY')
-    if (rsp?.above_ma50 != null) trendMetrics.push({ key: 'RSP_SPY', label: 'RSP ÷ SPY', value: rsp.value, unit: '', as_of: rsp.as_of, detail: rsp.above_ma50 ? '50日线上' : '50日线下' })
+    if (rsp?.above_ma50 != null) {
+      trendMetrics.push({
+        key: 'RSP_SPY',
+        label: 'RSP ÷ SPY',
+        value: rsp.value,
+        unit: '',
+        as_of: rsp.as_of,
+        detail: rsp.above_ma50 ? '50日线上' : '50日线下',
+      })
+    }
   } else {
     const spx = ctx.cardByKey.get('SPX')
     if (spx) trendMetrics.push({ key: 'SPX', label: spx.label, value: spx.value, unit: spx.unit, as_of: spx.as_of, detail: reading(spx.value, spx.unit) })
@@ -119,34 +198,62 @@ export function FourPillarRadar({
   fallback?: FourPillarFallbackContext
 }) {
   const { openQuickFact } = useQuickFact()
-  const pillars = fourPillars?.pillars?.length ? fourPillars.pillars : fallback ? deriveFallbackPillars(fallback) : []
+  const rawPillars = fourPillars?.pillars?.length ? fourPillars.pillars : fallback ? deriveFallbackPillars(fallback) : []
+  const pillars = rawPillars.map((p) =>
+    hydratePillarBreadthMetrics(p, fallback?.breadth, Boolean(fallback?.breadthError)),
+  )
   if (pillars.length === 0) return null
-  const provenance = fourPillars?.provenance ?? 'descriptive_telemetry'
+
+  const cleanRegimeLabel = sanitizeRegimeLabel(fourPillars?.regime_label)
+
+  const resolveSparkline = (pillarKey: FourPillarKey): { values: readonly number[]; label: string; unit: string } | null => {
+    const spec = PILLAR_SPARK_SPEC[pillarKey]
+    const cards = fallback?.cardByKey
+    if (!spec || !cards) return null
+    for (const k of spec.keys) {
+      const sp = cards.get(k)?.sparkline
+      if (sp && sp.length >= 2) {
+        return { values: sp.slice(-63), label: spec.label, unit: cards.get(k)?.unit ?? spec.unit }
+      }
+    }
+    return null
+  }
 
   return (
     <Section
       ariaLabel="四柱双平面雷达"
       title="四柱宏观雷达"
       subtitle={
-        <span className="inline-flex flex-wrap items-center gap-2">
-          <span>纯描述性遥测</span>
-          <span className="sr-only">({provenance})</span>
-          {fourPillars?.regime_label && <StatusBadge tone={STATE_TONE[fourPillars.overall_state]}>{fourPillars.regime_label}</StatusBadge>}
-        </span>
+        cleanRegimeLabel ? (
+          <StatusBadge tone={STATE_TONE[fourPillars!.overall_state]}>{cleanRegimeLabel}</StatusBadge>
+        ) : undefined
       }
       actions={
         <div className="flex items-center gap-2 text-xs text-muted tabular-nums">
           {fourPillars?.as_of && <span className="font-mono">截至 {fourPillars.as_of}</span>}
-          <MethodNote label="四柱口径" title="双平面四柱正交宏观遥测口径">
-            <p>
-              <strong>纯描述性遥测（{provenance}）</strong>：四柱正交监测趋势广度、波动尾部、信用资金与利率套息，不含黑箱打分或买卖指令。第 4 柱独立跟踪 <code>US10Y</code>、<code>REAL10Y</code>、<code>ΔREAL10Y_63d</code>、<code>MOVE</code> 与 <code>USDJPY</code>；慢周期 CAPE / SPX ERP 仅作非择时背景。
-            </p>
-          </MethodNote>
+          <MethodologyPopover
+            label="口径"
+            title="四柱宏观遥测与慢周期背景口径"
+            items={[
+              {
+                label: '客观描述性遥测',
+                detail: '四柱正交监测趋势广度、波动尾部、信用资金与利率套息，不含黑箱打分或买卖操作指令。',
+              },
+              {
+                label: '利率与套息第四柱',
+                detail: '独立跟踪 US10Y、REAL10Y、ΔREAL10Y_63d、MOVE 与 USDJPY，避免利率冲击被股指掩盖。',
+              },
+              {
+                label: '慢周期背景（非择时）',
+                detail: slowCycleFootnote?.disclaimer ?? 'CAPE 与标普股权风险溢价（ERP）仅作长周期估值背景，严格非择时信号。',
+              },
+            ]}
+          />
         </div>
       }
       divided={false}
     >
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {pillars.map((pillar) => {
           const st = PILLAR_STATE_STYLE[pillar.state] ?? PILLAR_STATE_STYLE.unknown
           const dest = PILLAR_DEST[pillar.key]
@@ -154,12 +261,24 @@ export function FourPillarRadar({
           const [lead, ...rest] = pillar.metrics
           const leadStale = lead ? Boolean(fallback?.staleByCardKey.get(lead.key)?.stale) : false
           const leadQuick = lead ? quickTicker(lead.key) : null
+          const spark = resolveSparkline(pillar.key)
+          const sparkColor = sparkColorForPillar(pillar.state)
+
           return (
-            <article key={pillar.key} aria-label={`${pillar.title}雷达卡`} data-pillar={pillar.key} className="flex flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:border-border-strong">
+            <article
+              key={pillar.key}
+              aria-label={`${pillar.title}雷达卡`}
+              data-pillar={pillar.key}
+              className="tb-glass flex flex-col overflow-hidden rounded-xl transition-colors hover:border-border-strong"
+            >
               <div className={cn('h-0.5 w-full shrink-0', st.bar)} aria-hidden="true" />
               <div className="flex flex-1 flex-col gap-3 p-4">
                 <div className="flex items-center justify-between gap-2">
-                  <Link to={dest.to} title={dest.cta} className="inline-flex min-w-0 items-center gap-1 text-table font-semibold text-primary hover:text-info">
+                  <Link
+                    to={dest.to}
+                    title={dest.cta}
+                    className="inline-flex min-w-0 items-center gap-1 text-table font-semibold text-primary hover:text-info"
+                  >
                     <span className="truncate">{pillar.title}</span>
                     <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
                   </Link>
@@ -176,14 +295,22 @@ export function FourPillarRadar({
                     </StatusBadge>
                   </div>
                 </div>
+
                 {lead ? (
                   <KpiMetric
                     label={
                       leadQuick ? (
-                        <button type="button" onClick={() => openQuickFact(leadQuick)} title={`打开 ${leadQuick} 标的速览`} className="text-left text-secondary hover:text-info hover:underline">
+                        <button
+                          type="button"
+                          onClick={() => openQuickFact(leadQuick)}
+                          title={`打开 ${leadQuick} 标的速览`}
+                          className="text-left text-secondary hover:text-info hover:underline"
+                        >
                           {lead.label}
                         </button>
-                      ) : lead.label
+                      ) : (
+                        lead.label
+                      )
                     }
                     value={fmtMetric(lead)}
                     valueClassName={leadStale ? 'text-muted' : lead.state ? PILLAR_STATE_STYLE[lead.state].text : 'text-primary'}
@@ -191,6 +318,25 @@ export function FourPillarRadar({
                 ) : (
                   <p className="text-table text-muted">暂无该支柱细分读数</p>
                 )}
+
+                {spark && (
+                  <div className="-mx-1 my-0.5" data-testid={`pillar-sparkline-${pillar.key}`}>
+                    <AmbientSparklineSvg
+                      values={spark.values}
+                      color={sparkColor}
+                      height={48}
+                      ariaLabel={spark.label}
+                      formatValue={(v) =>
+                        spark.unit === '%'
+                          ? `${v.toFixed(2)}%`
+                          : Math.abs(v) >= 1000
+                            ? v.toLocaleString('en-US', { maximumFractionDigits: 1 })
+                            : v.toFixed(2)
+                      }
+                    />
+                  </div>
+                )}
+
                 {rest.length > 0 && (
                   <dl className="flex flex-col gap-1.5 border-t border-border pt-2.5 text-table tabular-nums">
                     {rest.map((m) => {
@@ -202,14 +348,22 @@ export function FourPillarRadar({
                           <dt className="flex min-w-0 items-center gap-1.5 text-secondary">
                             {ms && <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', ms.dot)} aria-hidden="true" />}
                             {qt ? (
-                              <button type="button" onClick={() => openQuickFact(qt)} title={`打开 ${qt} 标的速览`} className="truncate text-left hover:text-info hover:underline">
+                              <button
+                                type="button"
+                                onClick={() => openQuickFact(qt)}
+                                title={`打开 ${qt} 标的速览`}
+                                className="truncate text-left hover:text-info hover:underline"
+                              >
                                 {m.label}
                               </button>
                             ) : (
                               <span className="truncate">{m.label}</span>
                             )}
                           </dt>
-                          <dd className={cn('shrink-0 font-mono font-medium', isStale ? 'text-muted' : ms ? ms.text : 'text-primary')} title={m.as_of ? `截至 ${m.as_of}` : undefined}>
+                          <dd
+                            className={cn('shrink-0 font-mono font-medium', isStale ? 'text-muted' : ms ? ms.text : 'text-primary')}
+                            title={m.as_of ? `截至 ${m.as_of}` : undefined}
+                          >
                             {fmtMetric(m)}
                           </dd>
                         </div>
@@ -224,17 +378,30 @@ export function FourPillarRadar({
       </div>
 
       {slowCycleFootnote && (
-        <section aria-label="慢周期估值注脚" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-md border border-dashed border-border bg-surface px-3.5 py-2 text-xs text-secondary tabular-nums">
+        <section
+          aria-label="慢周期估值注脚"
+          title={slowCycleFootnote.disclaimer}
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-border bg-surface/75 px-3.5 py-2 text-xs text-secondary tabular-nums"
+        >
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <StatusBadge tone="neutral">慢周期注脚 · 非择时</StatusBadge>
             <span>
-              CAPE <strong className="font-mono font-medium text-primary">{slowCycleFootnote.cape != null ? `${slowCycleFootnote.cape.toFixed(1)}×` : '—'}</strong>
-              {slowCycleFootnote.cape_percentile != null && <span className="ml-1 text-muted">（分位 {slowCycleFootnote.cape_percentile.toFixed(0)}%）</span>}
+              CAPE{' '}
+              <strong className="font-mono font-medium text-primary">
+                {slowCycleFootnote.cape != null ? `${slowCycleFootnote.cape.toFixed(1)}×` : '—'}
+              </strong>
+              {slowCycleFootnote.cape_percentile != null && (
+                <span className="ml-1 text-muted">（分位 {slowCycleFootnote.cape_percentile.toFixed(0)}%）</span>
+              )}
             </span>
-            <span className="text-border-strong">|</span>
-            <span>SPX ERP <strong className="font-mono font-medium text-primary">{slowCycleFootnote.spx_erp_pct != null ? `${slowCycleFootnote.spx_erp_pct.toFixed(2)}%` : '—'}</strong></span>
+            <span className="text-border-strong">·</span>
+            <span>
+              SPX ERP{' '}
+              <strong className="font-mono font-medium text-primary">
+                {slowCycleFootnote.spx_erp_pct != null ? `${slowCycleFootnote.spx_erp_pct.toFixed(2)}%` : '—'}
+              </strong>
+            </span>
           </div>
-          <span className="text-muted">{slowCycleFootnote.disclaimer}</span>
+          <span className="text-muted">长周期估值背景（非择时）</span>
         </section>
       )}
     </Section>

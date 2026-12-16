@@ -1,8 +1,9 @@
 import { ArrowUpRight } from 'lucide-react'
-import { memo, useMemo, useState } from 'react'
+import { memo, useId, useMemo, useState } from 'react'
 import type { SectorRow } from '@/api/queries'
-import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
+import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
+import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { percent, ratio } from '@/lib/format'
 import { isNum } from '@/pages/market/marketFormat'
@@ -18,9 +19,98 @@ const QUADRANTS = [
 
 const radiusOf = (rvol: number | null | undefined) => (isNum(rvol) ? 5 + ((Math.max(0.6, Math.min(2.5, rvol)) - 0.6) / 1.9) * 8 : 6)
 
+type Rect = { x1: number; y1: number; x2: number; y2: number }
+type LabelPlacement = { x: number; y: number; anchor: 'start' | 'middle' | 'end'; nudged: boolean }
+
+function estimateLabelWidth(text: string): number {
+  let w = 0
+  for (const ch of text) w += ch.charCodeAt(0) > 255 ? 12.5 : 7.6
+  return Math.max(24, w + 4)
+}
+
+function rectsOverlap(a: Rect, b: Rect): boolean {
+  return !(a.x2 <= b.x1 || a.x1 >= b.x2 || a.y2 <= b.y1 || a.y1 >= b.y2)
+}
+
+function placeScatterLabels(
+  items: readonly { symbol: string; label: string; px: number; py: number; r: number }[],
+  bounds: Rect,
+): Map<string, LabelPlacement> {
+  const placed: Rect[] = []
+  const out = new Map<string, LabelPlacement>()
+  const labelH = 14
+  const pad = 2
+
+  for (const pt of items) {
+    const w = estimateLabelWidth(pt.label)
+    const gap = pt.r + 5
+    const candidates: Array<{ x: number; y: number; anchor: 'start' | 'middle' | 'end'; nudged: boolean }> = [
+      { x: pt.px, y: pt.py - gap, anchor: 'middle', nudged: false },
+      { x: pt.px, y: pt.py + gap + 11, anchor: 'middle', nudged: true },
+      { x: pt.px + gap + 2, y: pt.py + 4, anchor: 'start', nudged: true },
+      { x: pt.px - gap - 2, y: pt.py + 4, anchor: 'end', nudged: true },
+      { x: pt.px + gap, y: pt.py - gap, anchor: 'start', nudged: true },
+      { x: pt.px - gap, y: pt.py - gap, anchor: 'end', nudged: true },
+      { x: pt.px + gap, y: pt.py + gap + 11, anchor: 'start', nudged: true },
+      { x: pt.px - gap, y: pt.py + gap + 11, anchor: 'end', nudged: true },
+      { x: pt.px, y: pt.py - gap - 15, anchor: 'middle', nudged: true },
+      { x: pt.px, y: pt.py + gap + 25, anchor: 'middle', nudged: true },
+    ]
+
+    const toRect = (c: { x: number; y: number; anchor: 'start' | 'middle' | 'end' }): Rect => {
+      const left = c.anchor === 'start' ? c.x : c.anchor === 'end' ? c.x - w : c.x - w / 2
+      return { x1: left - pad, y1: c.y - labelH + 2 - pad, x2: left + w + pad, y2: c.y + 2 + pad }
+    }
+
+    let best = candidates[0]!
+    let bestScore = Infinity
+    for (const cand of candidates) {
+      const rect = toRect(cand)
+      const clipped =
+        rect.x1 < bounds.x1 || rect.x2 > bounds.x2 || rect.y1 < bounds.y1 || rect.y2 > bounds.y2
+      let hits = 0
+      for (const prev of placed) {
+        if (rectsOverlap(rect, prev)) hits += 1
+      }
+      const score = hits * 100 + (clipped ? 25 : 0) + (cand.nudged ? 1 : 0)
+      if (score < bestScore) {
+        bestScore = score
+        best = cand
+        if (score === 0) break
+      }
+    }
+
+    // Clamp cleanly inside plot frame
+    const clampedX =
+      best.anchor === 'start'
+        ? Math.min(bounds.x2 - w, Math.max(bounds.x1, best.x))
+        : best.anchor === 'end'
+          ? Math.max(bounds.x1 + w, Math.min(bounds.x2, best.x))
+          : Math.min(bounds.x2 - w / 2, Math.max(bounds.x1 + w / 2, best.x))
+    const clampedY = Math.min(bounds.y2 - 2, Math.max(bounds.y1 + labelH, best.y))
+
+    const finalPlacement: LabelPlacement = { ...best, x: clampedX, y: clampedY }
+    placed.push(toRect(finalPlacement))
+    out.set(pt.symbol, finalPlacement)
+  }
+
+  return out
+}
+
 export const SectorMomentumScatter = memo(function SectorMomentumScatter({
-  rows, hovered, selected, onHover, onSelect,
-}: { rows: readonly SectorRow[]; hovered?: string | null; selected?: string | null; onHover?: (s: string | null) => void; onSelect: (s: string) => void }) {
+  rows,
+  hovered,
+  selected,
+  onHover,
+  onSelect,
+}: {
+  rows: readonly SectorRow[]
+  hovered?: string | null
+  selected?: string | null
+  onHover?: (s: string | null) => void
+  onSelect: (s: string) => void
+}) {
+  const uid = useId().replace(/:/g, '')
   const { openQuickFact } = useQuickFact()
   const [tooltip, setTooltip] = useState<SvgTooltipState | null>(null)
 
@@ -29,8 +119,13 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
       rows
         .filter((r) => isNum(r.rel_3m) && isNum(r.rel_1m))
         .map((row) => ({
-          row, symbol: row.symbol, label: basketShortName(row.symbol) ?? row.symbol,
-          x: row.rel_3m!, y: row.rel_1m!, rvol: row.rvol_5d ?? null, r: radiusOf(row.rvol_5d),
+          row,
+          symbol: row.symbol,
+          label: basketShortName(row.symbol) ?? row.symbol,
+          x: row.rel_3m!,
+          y: row.rel_1m!,
+          rvol: row.rvol_5d ?? null,
+          r: radiusOf(row.rvol_5d),
           color: (row.quadrant && Q_COLOR[row.quadrant]) || CHART_COLORS.benchB,
         })),
     [rows],
@@ -40,7 +135,11 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
   const active = (focusSym ? points.find((p) => p.symbol === focusSym) : points[0]) ?? null
 
   if (points.length === 0) {
-    return <div className="flex h-[340px] items-center justify-center rounded-md border border-dashed border-border bg-canvas text-xs text-muted">当前分组缺少 1M / 3M 相对强弱序列，暂无法绘制动量象限散点图</div>
+    return (
+      <div className="flex h-[340px] items-center justify-center rounded-md border border-dashed border-border bg-canvas text-xs text-muted">
+        当前分组缺少 1M / 3M 相对强弱序列，暂无法绘制动量象限散点图
+      </div>
+    )
   }
 
   const maxX = Math.max(5, ...points.map((p) => Math.abs(p.x))) * 1.18
@@ -57,10 +156,13 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
               <span className="font-mono text-muted">3M {percent(active.x)} · 1M {percent(active.y)} · 量比5d {ratio(active.rvol)}</span>
             </div>
             <button type="button" onClick={() => openQuickFact(active.symbol)} className="inline-flex items-center gap-1 rounded border border-border-strong bg-surface px-2 py-0.5 text-xs text-info hover:bg-hover">
-              <span>标的速览</span><ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>标的速览</span>
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </>
-        ) : <span className="text-muted">悬停气泡查看 1M / 3M 相对强弱与量比</span>}
+        ) : (
+          <span className="text-muted">悬停气泡查看 1M / 3M 相对强弱与量比</span>
+        )}
       </div>
 
       <div className="rounded-md border border-border bg-canvas p-1.5">
@@ -72,28 +174,48 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
             const [cx0, cy0, halfW, halfH] = [padL + plotW / 2, padT + plotH / 2, plotW / 2, plotH / 2]
             const toX = (v: number) => cx0 + (v / maxX) * halfW
             const toY = (v: number) => cy0 - (v / maxY) * halfH
+
+            const mapped = points.map((pt) => ({ ...pt, px: toX(pt.x), py: toY(pt.y) }))
+            const labelMap = placeScatterLabels(mapped, {
+              x1: padL + 4,
+              y1: padT + 20,
+              x2: padL + plotW - 4,
+              y2: padT + plotH - 18,
+            })
+
             return (
               <>
+                <WarRoomSvgDefs prefix={uid} />
                 <rect x={padL} y={padT} width={plotW} height={plotH} fill={CHART_COLORS.canvas} stroke={CHART_COLORS.border} strokeWidth="1" />
                 {QUADRANTS.map((q) => (
                   <g key={q.key}>
                     <rect x={padL + q.xSide * halfW} y={padT + q.ySide * halfH} width={halfW} height={halfH} fill={q.fill} />
-                    <text x={q.xSide ? padL + plotW - 8 : padL + 8} y={q.ySide ? padT + plotH - 8 : padT + 16} textAnchor={q.xSide ? 'end' : 'start'} fontSize="12" fontWeight="600" fill={q.text}>{q.label}</text>
+                    <text x={q.xSide ? padL + plotW - 8 : padL + 8} y={q.ySide ? padT + plotH - 8 : padT + 16} textAnchor={q.xSide ? 'end' : 'start'} fontSize="12" fontWeight="600" fill={q.text}>
+                      {q.label}
+                    </text>
                   </g>
                 ))}
                 <line x1={cx0} x2={cx0} y1={padT} y2={padT + plotH} stroke={CHART_COLORS.gridStrong} strokeWidth="1" />
                 <line x1={padL} x2={padL + plotW} y1={cy0} y2={cy0} stroke={CHART_COLORS.gridStrong} strokeWidth="1" />
                 {[-maxX * 0.6, 0, maxX * 0.6].map((t) => (
-                  <text key={`x-${t.toFixed(1)}`} x={toX(t)} y={padT + plotH + 16} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>{t === 0 ? '0%' : `${t > 0 ? '+' : ''}${t.toFixed(0)}%`}</text>
+                  <text key={`x-${t.toFixed(1)}`} x={toX(t)} y={padT + plotH + 16} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
+                    {t === 0 ? '0%' : `${t > 0 ? '+' : ''}${t.toFixed(0)}%`}
+                  </text>
                 ))}
                 {[-maxY * 0.6, 0, maxY * 0.6].map((t) => (
-                  <text key={`y-${t.toFixed(1)}`} x={padL - 8} y={toY(t) + 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>{t === 0 ? '0%' : `${t > 0 ? '+' : ''}${t.toFixed(0)}%`}</text>
+                  <text key={`y-${t.toFixed(1)}`} x={padL - 8} y={toY(t) + 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
+                    {t === 0 ? '0%' : `${t > 0 ? '+' : ''}${t.toFixed(0)}%`}
+                  </text>
                 ))}
-                <text x={padL + plotW} y={height - 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>3M 相对强弱 (pp) →</text>
-                <text x={padL} y={padT - 10} fontSize="12" fill={CHART_COLORS.axisText}>↑ 1M 相对强弱 (pp) · 气泡 = 5d 量比</text>
-                {points.map((pt) => {
-                  const [px, py] = [toX(pt.x), toY(pt.y)]
+                <text x={padL + plotW} y={height - 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
+                  3M 相对强弱 (pp) →
+                </text>
+                <text x={padL} y={padT - 10} fontSize="12" fill={CHART_COLORS.axisText}>
+                  ↑ 1M 相对强弱 (pp) · 气泡 = 5d 量比
+                </text>
+                {mapped.map((pt) => {
                   const isActive = focusSym === pt.symbol
+                  const placed = labelMap.get(pt.symbol) ?? { x: pt.px, y: pt.py - pt.r - 5, anchor: 'middle' as const, nudged: false }
                   return (
                     <g
                       key={pt.symbol}
@@ -103,21 +225,57 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
                       onMouseEnter={() => {
                         onHover?.(pt.symbol)
                         setTooltip({
-                          x: px, y: py,
+                          x: pt.px,
+                          y: pt.py,
                           content: (
                             <div className="space-y-0.5 font-mono">
-                              <div className="font-semibold text-primary">{pt.symbol} <span className="font-sans font-normal text-secondary">{pt.row.label}</span></div>
+                              <div className="font-semibold text-primary">
+                                {pt.symbol} <span className="font-sans font-normal text-secondary">{pt.row.label}</span>
+                              </div>
                               <div>3M {percent(pt.x)} · 1M {percent(pt.y)}</div>
                               <div className="text-muted">量比5d {ratio(pt.rvol)}</div>
                             </div>
                           ),
                         })
                       }}
-                      onMouseLeave={() => { onHover?.(null); setTooltip(null) }}
+                      onMouseLeave={() => {
+                        onHover?.(null)
+                        setTooltip(null)
+                      }}
                       onClick={(e) => (e.shiftKey ? openQuickFact(pt.symbol) : onSelect(pt.symbol))}
                     >
-                      <circle cx={px} cy={py} r={isActive ? pt.r + 1.5 : pt.r} fill={pt.color} fillOpacity={isActive ? 0.92 : 0.68} stroke={isActive ? '#E6EDF3' : pt.color} strokeWidth={isActive ? 1.5 : 1} />
-                      <text x={px} y={py - pt.r - 4} textAnchor="middle" fontSize="12" fontWeight={isActive ? '700' : '500'} fill={isActive ? CHART_COLORS.primaryText : pt.color}>{pt.label}</text>
+                      {placed.nudged && Math.hypot(placed.x - pt.px, placed.y - pt.py) > pt.r + 14 && (
+                        <line
+                          x1={pt.px}
+                          y1={pt.py}
+                          x2={placed.x}
+                          y2={placed.y - 4}
+                          stroke={CHART_COLORS.borderStrong}
+                          strokeWidth="1"
+                          strokeDasharray="2 2"
+                        />
+                      )}
+                      <circle
+                        cx={pt.px}
+                        cy={pt.py}
+                        r={isActive ? pt.r + 1.5 : pt.r}
+                        fill={pt.color}
+                        fillOpacity={isActive ? 0.92 : 0.7}
+                        stroke={isActive ? '#E6EDF3' : pt.color}
+                        strokeWidth={isActive ? 1.5 : 1}
+                        filter={isActive ? `url(#${uid}-glow-cyan)` : undefined}
+                      />
+                      <text
+                        data-scatter-label={pt.symbol}
+                        x={placed.x}
+                        y={placed.y}
+                        textAnchor={placed.anchor}
+                        fontSize="12"
+                        fontWeight={isActive ? '700' : '500'}
+                        fill={isActive ? CHART_COLORS.primaryText : pt.color}
+                      >
+                        {pt.label}
+                      </text>
                     </g>
                   )
                 })}

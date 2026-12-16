@@ -1162,8 +1162,15 @@ test('Wave 2A: inline 5Y multiple band chart renders directly on detail page wit
   expect(within(bandSection).getByText(/拆股对齐 10:1/)).toBeInTheDocument()
   expect(within(bandSection).getByText(/12 日因负净利润 \/ 零盈利记为 N\/A/)).toBeInTheDocument()
 
+  // Physically splits contiguous valid runs across the 2025-06-02 N/A gap into separate non-bridging LineSeries
+  // while preserving `{ time }` whitespace points on every segment so LWC v5 never draws a bridge line across N/A!
   expect(chartSetDataSpy).toHaveBeenCalledWith([
     { time: '2024-06-03', value: 20.5 },
+    { time: '2025-06-02' },
+    { time: '2026-11-30' },
+  ])
+  expect(chartSetDataSpy).toHaveBeenCalledWith([
+    { time: '2024-06-03' },
     { time: '2025-06-02' },
     { time: '2026-11-30', value: 21.8 },
   ])
@@ -2057,4 +2064,112 @@ test('Wave C4: skips guaranteed-404 dossier fetch for undossiered symbols, prese
   await userEvent.click(within(detail).getByRole('button', { name: /^研究档案/ }))
   expect(await within(detail).findByText(/NVDA 尚无已发布研究档案/)).toBeInTheDocument()
   expect(requests.some((r) => r.url.pathname === '/api/valuation/dossiers/NVDA')).toBe(false)
+})
+
+test('v6.1 War-Room /valuation regressions: Hero luminous dot + deduped sector + grounding seal, Valuation River toggle, 4Q SVG trend bars, clean Chinese Dossier IDs, Inbox percentile bar & Esc ad-hoc clear', async () => {
+  const dedupRow = makeRow('STOCK_GROWTH', {
+    sector: 'Semiconductors',
+    industry: 'Semiconductors',
+  })
+  const groundedView = makeDossierView('STOCK_GROWTH')
+  groundedView.dossier.tb_data_hash = 'a1b2c3d4e5f67890'
+  groundedView.dossier.thesis.pillars = [
+    { id: 'p1_cloud_scale', title: '算力云规模扩张', detail: '数据中心 GPU 需求高增。', evidence: ['ev_sec_10q'] },
+  ]
+  groundedView.dossier.evidence = [
+    {
+      id: 'ev_sec_10q',
+      title: '10-Q Q3 FY2026',
+      publisher: 'SEC EDGAR',
+      kind: 'filing',
+      as_of: '2026-10-31',
+      url: 'https://www.sec.gov/example-10q',
+    },
+  ]
+  groundedView.dossier.triggers = [
+    {
+      id: 'tr_pe_deep_value',
+      label: 'PE 落入历史深折价区',
+      effect: 'rerate_up',
+      check: { kind: 'metric', metric: 'pe_percentile_5y', op: 'le', value: 20 },
+      review_note: '复核盈利周期拐点',
+    },
+  ]
+  groundedView.live.triggers = [
+    {
+      id: 'tr_pe_deep_value',
+      label: 'PE 落入历史深折价区',
+      effect: 'rerate_up',
+      kind: 'metric',
+      state: 'armed',
+      observed: 42.0,
+      observed_as_of: '2026-11-30',
+      review_note: '复核盈利周期拐点',
+    },
+  ]
+
+  const historyWithPrices = {
+    ...makeHistoryPayload('STOCK_GROWTH'),
+    prices: [110.0, 115.0, 120.0],
+  }
+
+  stub(
+    { ...screenPayload, rows: [dedupRow, cycleTrapRow] },
+    {
+      dossiers: {
+        dossier_version: 'v1.0',
+        as_of: '2026-11-30',
+        items: [makeDossierSummary('STOCK_GROWTH')],
+      },
+      dossierViews: { STOCK_GROWTH: groundedView },
+      histories: { STOCK_GROWTH: historyWithPrices },
+    },
+  )
+
+  // 1. Inbox shows visual 5Y percentile bar inside 5Y 历史估值带 column
+  renderAt('/valuation')
+  const inbox = await screen.findByRole('region', { name: '观察池研究收件箱' })
+  expect(inbox.querySelector('[data-percentile-bar="true"]')).not.toBeNull()
+
+  // 2. Open STOCK_GROWTH -> Hero shows luminous marker, deduplicated sector (NOT "Semiconductors · Semiconductors"), and tb_data_hash grounding seal!
+  await userEvent.click(within(inbox).getByRole('row', { name: /STOCK_GROWTH/ }))
+  const detail = await screen.findByRole('region', { name: '单票估值详情' })
+  const hero = within(detail).getByRole('region', { name: '估值总览与双轨价格标尺' })
+  expect(hero.querySelector('[data-current-price-marker="true"]')).not.toBeNull()
+  expect(hero).toHaveTextContent('Semiconductors · 市值')
+  expect(hero).not.toHaveTextContent('Semiconductors · Semiconductors')
+  expect(hero).toHaveTextContent('事实已锚定 · #a1b2c3d4')
+
+  // 3. Valuation River toggle switches cleanly from 倍数走势 to 估值河流
+  const chartSection = within(detail).getByRole('region', { name: '5 年历史估值倍数带' })
+  await userEvent.click(within(chartSection).getByRole('button', { name: '估值河流' }))
+  expect(chartSection).toHaveTextContent('5 年估值河流与分位价带')
+  expect(chartSection).toHaveTextContent('收盘价')
+  expect(chartSection).toHaveTextContent('P20')
+  expect(chartSection).toHaveTextContent('P80')
+
+  // 4. Dossier tab purges raw internal IDs from primary badges & keeps them inside collapsed audit disclosure
+  const dossierRegion = within(detail).getByRole('region', { name: '研究档案' })
+  expect(dossierRegion).toHaveTextContent('论点 1 · 算力云规模扩张')
+  expect(dossierRegion).toHaveTextContent('SEC EDGAR · 证据 #1')
+  expect(dossierRegion).toHaveTextContent('监测条件：PE 5Y 分位 ≤ 20')
+  expect(dossierRegion.textContent ?? '').not.toMatch(/p1_cloud_scale|ev_sec_10q|tr_pe_deep_value|pe_percentile_5y/)
+  await userEvent.click(within(dossierRegion).getByRole('button', { name: /档案指纹与内部标识/ }))
+  expect(dossierRegion).toHaveTextContent('a1b2c3d4e5f67890')
+
+  // 5. Facts tab renders compact inline 4Q Financial Trend SVG Bars directly above the 4Q quality table!
+  await userEvent.click(within(detail).getByRole('button', { name: '客观财务与 DCF' }))
+  const factsRegion = within(detail).getByRole('region', { name: '客观财务与 DCF' })
+  const barsWidget = within(factsRegion).getByTestId('quarterly-quality-bars')
+  expect(within(barsWidget).getByRole('img', { name: '近四季营收与毛利率趋势图' })).toBeInTheDocument()
+  expect(barsWidget).toHaveTextContent('毛利率 (右轴)')
+})
+
+test('v6.1 regression: pressing Esc from ad-hoc /valuation?symbols=X&symbol=X clears temporary single-symbol filter cleanly', async () => {
+  stub({ ...screenPayload, rows: [makeRow('STOCK_GROWTH'), cycleTrapRow] })
+  renderAt('/valuation?symbols=STOCK_GROWTH&symbol=STOCK_GROWTH')
+  await screen.findByRole('region', { name: '单票估值详情' })
+  await userEvent.keyboard('{Escape}')
+  await screen.findByRole('region', { name: '观察池研究收件箱' })
+  expect(screen.getByTestId('location')).toHaveTextContent(/^\/valuation$/)
 })

@@ -233,6 +233,11 @@ test('breadth page shows >=95% passing coverage gate, neutral survivor note, syn
   expect(ratioSection).toHaveTextContent('半导体 ÷ 标普500（SOXX ÷ SPY）')
   expect(ratioSection).toHaveTextContent('0.1841')
   expect(ratioSection).toHaveTextContent('在 50 日线下')
+  // StructureRatio.sparkline[] activates luminous AmbientSparklineSvg inside structure ratio rows!
+  expect(within(ratioSection).getByTestId('ratio-sparkline-RSP_SPY')).toBeInTheDocument()
+  expect(within(ratioSection).getByTestId('ratio-sparkline-SOXX_SPY')).toBeInTheDocument()
+  expect(within(ratioSection).getByRole('img', { name: /RSP ÷ SPY.*近期走势/ })).toBeInTheDocument()
+  expect(within(ratioSection).getByRole('img', { name: /SOXX ÷ SPY.*近期走势/ })).toBeInTheDocument()
 
   // MethodNote popover reveals full methodology & survivor bias text.
   await userEvent.click(within(header).getByRole('button', { name: '市场广度与覆盖率口径' }))

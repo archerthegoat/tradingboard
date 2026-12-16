@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ExternalLink } from 'lucide-react'
+import { ExternalLink, ShieldCheck } from 'lucide-react'
 import { type DossierViewResponse, type LiveTriggerEvalModel, dossierVersionQuery, dossierVersionsQuery } from '@/api/queries'
 import { Disclosure, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { changeColor, price } from '@/lib/format'
@@ -25,10 +25,56 @@ const SKEW_META: Record<'up' | 'down' | 'binary', { label: string; tone: StatusB
   binary: { label: '双向事件', tone: 'warn' },
 }
 const OP_LABEL: Record<string, string> = { gt: '>', ge: '≥', lt: '<', le: '≤', eq: '=', ne: '≠' }
+
+const TRIGGER_METRIC_LABELS: Record<string, string> = {
+  pe_percentile_5y: 'PE 5Y 分位',
+  pb_percentile_5y: 'PB 5Y 分位',
+  ps_percentile_5y: 'PS 5Y 分位',
+  ttm_pe: 'TTM PE',
+  forward_pe_fy1: '前瞻 PE (FY1)',
+  forward_pe_fy2: '前瞻 PE (FY2)',
+  pb_now: '现值 PB',
+  ps_now: '现值 PS',
+  ev_sales_ttm: 'EV/TTM 营收',
+  ev_ntm_sales: 'EV/NTM 营收',
+  ev_ebitda_ttm: 'EV/EBITDA',
+  gross_margin_ttm_pct: 'TTM 毛利率 (%)',
+  gross_margin_5y_pct: '毛利率 5Y 分位 (%)',
+  revenue_yoy_pct: '营收同比 (%)',
+  fcf_margin_pct: 'FCF 利润率 (%)',
+  fcf_yield_pct: 'FCF 收益率 (%)',
+  rule_of_40: 'Rule of 40',
+  eps_rev_90d_direction: '90日 EPS 修正方向',
+  sbc_to_mcap_pct: 'SBC/市值 (%)',
+  cash_runway_months: '现金跑道 (月)',
+  cfo_to_net_income: 'CFO/净利润',
+  ttm_cfo_to_net_income: 'TTM CFO/净利润',
+}
+
+const EVIDENCE_KIND_LABELS: Record<string, string> = {
+  filing: '监管申报',
+  transcript: '业绩会纪要',
+  earnings: '财报发布',
+  presentation: '投资者路演',
+  research: '研报资料',
+  news: '公告新闻',
+  data: '官方数据',
+}
+
+function formatMetricLabel(metricKey: string): string {
+  const mapped = TRIGGER_METRIC_LABELS[metricKey]
+  if (mapped) return mapped
+  return metricKey
+    .split('_')
+    .filter(Boolean)
+    .map((part) => (part.length <= 3 ? part.toUpperCase() : part[0]!.toUpperCase() + part.slice(1)))
+    .join(' ')
+}
+
 const fmtObs = (v: number | string | null): string =>
   v == null ? '数据缺失' : typeof v === 'number' ? (Number.isFinite(v) ? v.toFixed(2) : '数据缺失') : v
 
-/** Read-only Agent Dossier tab: core thesis + fired-first triggers upfront, diff & version timeline in disclosures. */
+/** Read-only Agent Dossier tab: core thesis + fired-first triggers upfront, raw internal IDs isolated in audit metadata. */
 export function ValuationDossierTab({
   symbol,
   view,
@@ -44,11 +90,11 @@ export function ValuationDossierTab({
   const versionsQuery = useQuery({ ...dossierVersionsQuery(symbol), enabled: view != null })
   const prevVersionQuery = useQuery({ ...dossierVersionQuery(symbol, prevVersion ?? 1), enabled: view != null && prevVersion != null })
 
-  if (isLoading) return <section aria-label="研究档案" className="rounded-lg border border-border bg-surface p-5 text-table text-muted">正在读取 {symbol} 研究档案…</section>
+  if (isLoading) return <section aria-label="研究档案" className="tb-glass rounded-xl p-5 text-table text-muted">正在读取 {symbol} 研究档案…</section>
   if (error) return <section aria-label="研究档案" role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/12 p-4 text-table text-neg">{error instanceof Error ? error.message : `读取 ${symbol} 研究档案失败`}</section>
   if (!view) {
     return (
-      <section aria-label="研究档案" className="rounded-lg border border-dashed border-border bg-surface px-4 py-4 text-table text-secondary">
+      <section aria-label="研究档案" className="rounded-xl border border-dashed border-border bg-surface/80 px-4 py-4 text-table text-secondary">
         {symbol} 尚无已发布研究档案 — 上方 5Y 历史估值分位带、客观排雷与历史倍数曲线已自动覆盖全部事实数据。
       </section>
     )
@@ -56,6 +102,8 @@ export function ValuationDossierTab({
 
   const { dossier, live } = view
   const triggerSpecById = new Map(dossier.triggers.map((t) => [t.id, t]))
+  const evidenceById = new Map(dossier.evidence.map((ev, idx) => [ev.id, { ev, index: idx + 1 }]))
+  const groundingHash = dossier.tb_data_hash?.trim() || null
   const primaryPillars = dossier.thesis.pillars.slice(0, 3)
   const extraPillars = dossier.thesis.pillars.slice(3)
   const orderedTriggers = [...live.triggers].sort((a, b) => TRIGGER_RANK[a.state] - TRIGGER_RANK[b.state])
@@ -74,6 +122,16 @@ export function ValuationDossierTab({
       ]
     : []
 
+  const resolveEvidenceLabel = (eid: string): { label: string; title: string } => {
+    const found = evidenceById.get(eid)
+    if (!found) return { label: '关联证据', title: eid }
+    const pub = found.ev.publisher?.trim()
+    return {
+      label: pub ? `${pub} · 证据 #${found.index}` : `证据 #${found.index}`,
+      title: `${found.ev.title} (${found.ev.as_of})`,
+    }
+  }
+
   return (
     <section aria-label="研究档案" className="flex flex-col gap-3">
       {live.warnings.length > 0 && (
@@ -84,22 +142,41 @@ export function ValuationDossierTab({
       )}
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+        <div className="tb-glass flex flex-col gap-3 rounded-xl p-4">
           <div className="border-b border-border pb-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-body font-semibold text-primary">{dossier.title}</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-body font-semibold text-primary">{dossier.title}</h3>
+                {groundingHash && (
+                  <StatusBadge tone="pos" title={`tb_data_hash: ${groundingHash}`}>
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>事实锚定</span>
+                  </StatusBadge>
+                )}
+              </div>
               <span className="text-xs text-muted tabular-nums">v{dossier.version} · 来源 {dossier.source_label}</span>
             </div>
             <p className="mt-1.5 text-table leading-relaxed text-secondary">{dossier.thesis.summary}</p>
           </div>
           <div className="flex flex-col gap-2">
             <div className="text-xs font-medium text-muted">核心论点（{primaryPillars.length}/{dossier.thesis.pillars.length}）</div>
-            {primaryPillars.map((p) => (
-              <div key={p.id} className="rounded-md border border-border bg-canvas p-3">
+            {primaryPillars.map((p, idx) => (
+              <div key={p.id} data-pillar-id={p.id} className="rounded-md border border-border bg-canvas/80 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="text-table font-semibold text-primary">{p.id} · {p.title}</span>
+                  <span className="text-table font-semibold text-primary">
+                    论点 {idx + 1} · {p.title}
+                  </span>
                   {p.evidence && p.evidence.length > 0 && (
-                    <span className="flex flex-wrap gap-1">{p.evidence.map((eid) => <StatusBadge key={eid} tone="neutral">{eid}</StatusBadge>)}</span>
+                    <span className="flex flex-wrap gap-1">
+                      {p.evidence.map((eid) => {
+                        const resolved = resolveEvidenceLabel(eid)
+                        return (
+                          <StatusBadge key={eid} tone="neutral" title={resolved.title}>
+                            {resolved.label}
+                          </StatusBadge>
+                        )
+                      })}
+                    </span>
                   )}
                 </div>
                 <p className="mt-1 text-table leading-relaxed text-secondary">{p.detail}</p>
@@ -108,9 +185,11 @@ export function ValuationDossierTab({
             {extraPillars.length > 0 && (
               <Disclosure ariaLabel="其余论点支柱" label={`其余 ${extraPillars.length} 条论点支柱`} summary={extraPillars.map((p) => p.title).join(' · ')}>
                 <div className="flex flex-col gap-2 p-3">
-                  {extraPillars.map((p) => (
-                    <div key={p.id} className="rounded border border-border bg-canvas p-2.5">
-                      <div className="text-table font-semibold text-primary">{p.id} · {p.title}</div>
+                  {extraPillars.map((p, idx) => (
+                    <div key={p.id} data-pillar-id={p.id} className="rounded border border-border bg-canvas p-2.5">
+                      <div className="text-table font-semibold text-primary">
+                        论点 {primaryPillars.length + idx + 1} · {p.title}
+                      </div>
                       <p className="mt-1 text-table text-secondary">{p.detail}</p>
                     </div>
                   ))}
@@ -119,7 +198,7 @@ export function ValuationDossierTab({
             )}
           </div>
           <div className="rounded-md border border-sky-500/30 bg-sky-500/10 p-3">
-            <div className="text-xs font-semibold text-info">差异认知（Variant Perception）</div>
+            <div className="text-xs font-semibold text-info">差异认知（核心预期差）</div>
             <p className="mt-1 text-table leading-relaxed text-primary">{dossier.thesis.variant_perception}</p>
             {live.consensus_gap && (
               <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-info tabular-nums">
@@ -132,7 +211,7 @@ export function ValuationDossierTab({
           </div>
         </div>
 
-        <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface p-4">
+        <div className="tb-glass flex flex-col gap-2.5 rounded-xl p-4">
           <div className="flex items-center justify-between border-b border-border pb-2.5">
             <h3 className="text-body font-semibold text-primary">重定价 / 失效触发器 ({orderedTriggers.length})</h3>
             <span className="font-mono text-xs text-muted tabular-nums">截至 {live.as_of ?? '—'}</span>
@@ -148,14 +227,13 @@ export function ValuationDossierTab({
                 data-trigger-state={tr.state}
                 className={cn(
                   'rounded-md border p-3',
-                  tr.state === 'fired' && tr.effect === 'invalidate' ? 'border-rose-500/40 bg-rose-500/14' : tr.state === 'fired' ? 'border-rose-500/30 bg-rose-500/8' : tr.state === 'review_due' ? 'border-amber-500/30 bg-amber-500/8' : 'border-border bg-canvas',
+                  tr.state === 'fired' && tr.effect === 'invalidate' ? 'border-rose-500/40 bg-rose-500/14' : tr.state === 'fired' ? 'border-rose-500/30 bg-rose-500/8' : tr.state === 'review_due' ? 'border-amber-500/30 bg-amber-500/8' : 'border-border bg-canvas/80',
                 )}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <StatusBadge tone={st.tone}><span aria-hidden="true">{st.icon}</span><span>{st.label}</span></StatusBadge>
                     <StatusBadge tone={eff.tone}>{eff.label}</StatusBadge>
-                    <span className="font-mono text-xs text-muted">{tr.id}</span>
                   </div>
                   <span className="font-mono text-xs text-secondary tabular-nums">
                     {tr.kind === 'metric' ? `现值 ${fmtObs(tr.observed)}${tr.observed_as_of ? ` @${tr.observed_as_of}` : ''}` : spec?.check.kind === 'manual' ? `复核日 ${spec.check.check_by}` : '人工复核'}
@@ -163,7 +241,10 @@ export function ValuationDossierTab({
                 </div>
                 <div className="mt-1.5 text-table font-medium text-primary">{tr.label}</div>
                 {spec?.check.kind === 'metric' && (
-                  <div className="mt-0.5 font-mono text-xs text-muted">规则：{spec.check.metric} {OP_LABEL[spec.check.op] ?? spec.check.op} {String(spec.check.value)}</div>
+                  <div className="mt-0.5 text-xs text-muted tabular-nums" title={`内部指标键：${spec.check.metric}`}>
+                    监测条件：{formatMetricLabel(spec.check.metric)} {OP_LABEL[spec.check.op] ?? spec.check.op}{' '}
+                    <span className="font-mono text-secondary">{String(spec.check.value)}</span>
+                  </div>
                 )}
                 <div className="mt-0.5 text-xs text-secondary">复核动作：{tr.review_note}</div>
               </div>
@@ -215,15 +296,15 @@ export function ValuationDossierTab({
           </div>
           {dossier.evidence.length > 0 && (
             <ul className="flex flex-col gap-1.5">
-              {dossier.evidence.map((ev) => (
+              {dossier.evidence.map((ev, idx) => (
                 <li key={ev.id} className="flex flex-wrap items-center gap-2 text-xs text-secondary">
-                  <StatusBadge tone="neutral">{ev.id}</StatusBadge>
+                  <StatusBadge tone="neutral">证据 #{idx + 1}</StatusBadge>
                   {isSafeHttpsUrl(ev.url) ? (
                     <a href={ev.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-info hover:underline">
                       <span>{ev.title}</span><ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     </a>
                   ) : <span className="font-medium text-primary">{ev.title}</span>}
-                  <span className="text-muted">({ev.publisher} · {ev.kind} · {ev.as_of})</span>
+                  <span className="text-muted">({ev.publisher} · {EVIDENCE_KIND_LABELS[ev.kind] ?? ev.kind} · {ev.as_of})</span>
                 </li>
               ))}
             </ul>
@@ -309,6 +390,29 @@ export function ValuationDossierTab({
           </div>
         </Disclosure>
       )}
+
+      <Disclosure
+        ariaLabel="档案指纹与审计元数据"
+        label="档案指纹与内部标识（审计元数据）"
+        summary={groundingHash ? `tb_data_hash #${groundingHash.slice(0, 8)} · SHA ${dossier.content_sha256.slice(0, 8)}` : `SHA ${dossier.content_sha256.slice(0, 8)}`}
+      >
+        <div className="flex flex-col gap-2 p-3.5 font-mono text-xs text-muted tabular-nums">
+          <div>content_sha256: <span className="text-secondary">{dossier.content_sha256}</span></div>
+          {groundingHash && <div>tb_data_hash: <span className="text-pos">{groundingHash}</span></div>}
+          <div>
+            pillars: <span className="text-secondary">{dossier.thesis.pillars.map((p) => p.id).join(', ') || '—'}</span>
+          </div>
+          <div>
+            triggers:{' '}
+            <span className="text-secondary">
+              {dossier.triggers.map((t) => (t.check.kind === 'metric' ? `${t.id}(${t.check.metric})` : t.id)).join(', ') || '—'}
+            </span>
+          </div>
+          <div>
+            evidence: <span className="text-secondary">{dossier.evidence.map((e) => e.id).join(', ') || '—'}</span>
+          </div>
+        </div>
+      </Disclosure>
     </section>
   )
 }

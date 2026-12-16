@@ -15,7 +15,16 @@ import {
   type Trail,
   volatilityQuery,
 } from '@/api/queries'
-import { DataTable, type DataTableColumn, Disclosure, MethodNote, PageSkeleton, Segmented, SortHeader, StatusBadge } from '@/components/Primitives'
+import {
+  DataTable,
+  type DataTableColumn,
+  Disclosure,
+  MethodologyPopover,
+  PageSkeleton,
+  Segmented,
+  SortHeader,
+  StatusBadge,
+} from '@/components/Primitives'
 import { RrgChart, type RrgScale } from '@/components/RrgChart'
 import { changeColor, money, percent, ratio } from '@/lib/format'
 import { ESC_PRIORITY, useEscHandler } from '@/lib/hotkeysStore'
@@ -40,10 +49,17 @@ type ClusterFilter = (typeof CLUSTER_KEYS)[number]
 type RightViewMode = 'rrg' | 'scatter' | 'detail'
 type TrailPrefs = { periodByGroup: Record<GroupKey, 'day' | 'week'>; weeks: number; days: number; scale?: RrgScale }
 
-const TABS = [{ value: 'themes', label: '核心赛道' }, { value: 'xl', label: '标准 11' }, { value: 'styles', label: '风格' }] as const
+const TABS = [
+  { value: 'themes', label: '核心赛道' },
+  { value: 'xl', label: '标准 11' },
+  { value: 'styles', label: '风格' },
+] as const
 const CLUSTER_PILLS: readonly { value: ClusterFilter; label: string }[] = [
-  { value: 'all', label: '全部' }, { value: 'ai_infra', label: 'AI底座' }, { value: 'software_frontier', label: '软件前沿' },
-  { value: 'consumer_defense', label: '消费防御' }, { value: 'cyclical_bio', label: '周期国防' },
+  { value: 'all', label: '全部' },
+  { value: 'ai_infra', label: 'AI底座' },
+  { value: 'software_frontier', label: '软件前沿' },
+  { value: 'consumer_defense', label: '消费防御' },
+  { value: 'cyclical_bio', label: '周期国防' },
 ]
 const DEFAULT_TRAIL: TrailPrefs = { periodByGroup: { xl: 'week', themes: 'day', styles: 'day' }, weeks: 2, days: 3, scale: 'balanced' }
 
@@ -164,17 +180,26 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   useEffect(() => {
     const d = new URLSearchParams(searchParams)
     d.delete('etf')
-    if (effectiveGroup === 'themes') { if (searchParams.get('group') !== 'themes') d.delete('group') } else d.set('group', effectiveGroup)
-    if (effectiveCluster === 'all') d.delete('cluster'); else d.set('cluster', effectiveCluster)
-    if (!selected) d.delete('symbol'); else d.set('symbol', selected)
-    if (sort === 'rel_1w') d.delete('sort'); else d.set('sort', sort)
+    if (effectiveGroup === 'themes') {
+      if (searchParams.get('group') !== 'themes') d.delete('group')
+    } else d.set('group', effectiveGroup)
+    if (effectiveCluster === 'all') d.delete('cluster')
+    else d.set('cluster', effectiveCluster)
+    if (!selected) d.delete('symbol')
+    else d.set('symbol', selected)
+    if (sort === 'rel_1w') d.delete('sort')
+    else d.set('sort', sort)
     if (d.toString() !== searchParams.toString()) setSearchParams(d, { replace: true })
   }, [effectiveCluster, effectiveGroup, searchParams, selected, setSearchParams, sort])
 
-  const selectSymbol = useCallback((sym: string | null) => {
-    patchParams({ symbol: sym })
-    if (sym) setOverride(null); else setHovered(null)
-  }, [patchParams])
+  const selectSymbol = useCallback(
+    (sym: string | null) => {
+      patchParams({ symbol: sym })
+      if (sym) setOverride(null)
+      else setHovered(null)
+    },
+    [patchParams],
+  )
 
   useEscHandler(ESC_PRIORITY.INSPECTOR, isDesktop && Boolean(selected) && rightTab !== 'detail', () => selectSymbol(null))
 
@@ -200,20 +225,28 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   useEffect(() => { if (selected && rowKeys.includes(selected)) scrollRow(selected) }, [rowKeys, scrollRow, selected])
 
   if (query.isPending) return <PageSkeleton variant="sectors" />
-  if (query.isError || !data) return <section aria-label="板块读取异常" className="rounded-lg border border-dashed border-border bg-surface p-4 text-table text-neg">{query.error?.message ?? '板块页读取失败'}</section>
+  if (query.isError || !data) {
+    return (
+      <section aria-label="板块读取异常" className="rounded-lg border border-dashed border-border bg-surface p-4 text-table text-neg">
+        {query.error?.message ?? '板块页读取失败'}
+      </section>
+    )
+  }
 
   const period = trailPrefs.periodByGroup[effectiveGroup] ?? (effectiveGroup === 'xl' ? 'week' : 'day')
   const length = period === 'week' ? trailPrefs.weeks : trailPrefs.days
   const rrgScale: RrgScale = trailPrefs.scale === 'linear' ? 'linear' : 'balanced'
   const visibleSet = new Set(rowKeys)
-  const trails = data.trails.filter((t) => t.group === effectiveGroup && t.period === period && (effectiveGroup !== 'themes' || effectiveCluster === 'all' || visibleSet.has(t.symbol)))
+  const trails = data.trails.filter(
+    (t) => t.group === effectiveGroup && t.period === period && (effectiveGroup !== 'themes' || effectiveCluster === 'all' || visibleSet.has(t.symbol)),
+  )
   const trailBySym = new Map<string, Trail>(trails.map((t) => [t.symbol.toUpperCase(), t]))
   const pw = data.pullback_window
   const Heading = embedded ? 'h2' : 'h1'
 
   const content = (
     <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1440px] p-4')}>
-      <section aria-label="顶部" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-4 py-2.5">
+      <section aria-label="顶部" className="tb-glass flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-3">
           <Heading className="text-heading font-semibold text-primary">板块轮动</Heading>
           <Segmented
@@ -236,9 +269,24 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
             </StatusBadge>
           )}
         </div>
-        <MethodNote label="口径" title="板块强弱、伸展分位与 RRG 规则">
-          <p>截至 {data.as_of ?? '—'} · RRG {data.rrg_version} · 篮子 {data.basket_version} · 伸展 {data.stretch_version ?? 'stretch-v1'}。相对强弱 = 区间涨跌幅 − SPY 涨跌幅；伸展分位为纯描述性历史扩展分位（{data.evidence_status ?? 'descriptive_only'}），非预测信号；大单净额为盘中大单代理，不代表一级市场官方申赎净流入。</p>
-        </MethodNote>
+        <MethodologyPopover
+          label="口径"
+          title="板块强弱、伸展分位与 RRG 口径"
+          items={[
+            {
+              label: '相对强弱与 RRG',
+              detail: `截至 ${data.as_of ?? '—'} · RRG ${data.rrg_version} · 篮子 ${data.basket_version}。相对强弱 = 区间涨跌幅 − SPY 涨跌幅。`,
+            },
+            {
+              label: '伸展分位（客观描述）',
+              detail: `伸展规则 ${data.stretch_version ?? 'stretch-v1'} 为客观历史扩展分位，仅描述当前偏离状态，不构成反转预测或交易信号。`,
+            },
+            {
+              label: '大单流向代理边界',
+              detail: '盘中大单净额仅作流动性活跃度代理，不代表 ETF 一级市场官方申赎净流入。',
+            },
+          ]}
+        />
       </section>
 
       <div className="grid items-start gap-4 xl:grid-cols-2">
@@ -294,11 +342,11 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
           {isDesktop && selected && rightTab === 'detail' ? (
             <SectorDrawer symbol={selected} period={detailPeriod} onPeriodChange={setDetailPeriod} variant="docked" onClose={() => selectSymbol(null)} />
           ) : rightTab === 'scatter' ? (
-            <section aria-label="板块动量散点" className="rounded-lg border border-border bg-surface p-3.5">
+            <section aria-label="板块动量散点" className="tb-glass rounded-xl p-3.5">
               <SectorMomentumScatter rows={activeGroup?.rows ?? []} hovered={hovered} selected={selected} onHover={setHovered} onSelect={selectSymbol} />
             </section>
           ) : (
-            <section aria-label="RRG 轮动" className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5">
+            <section aria-label="RRG 轮动" className="tb-glass flex flex-col gap-3 rounded-xl p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
                   <Segmented ariaLabel="四象限周期" value={period} options={[{ value: 'day', label: '日线' }, { value: 'week', label: '周线' }]} onChange={(n) => setTrailPrefs((p) => ({ ...p, periodByGroup: { ...p.periodByGroup, [effectiveGroup]: n } }))} size="xs" />
@@ -321,7 +369,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   )
 
   const overlay = !isDesktop && selected ? <SectorDrawer symbol={selected} period={detailPeriod} onPeriodChange={setDetailPeriod} variant="overlay" onClose={() => selectSymbol(null)} /> : null
-  return embedded ? <>{content}{overlay}</> : <main className="min-h-0 flex-1 overflow-y-auto bg-canvas">{content}{overlay}</main>
+  return embedded ? <>{content}{overlay}</> : <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas">{content}{overlay}</main>
 }
 
 function RankingTable(p: {
@@ -342,18 +390,17 @@ function RankingTable(p: {
   ]
 
   return (
-    <section aria-label={p.tableMode === 'stretch' ? '伸展与波动分位卡' : '强弱排名'} className="overflow-hidden rounded-lg border border-border bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-canvas px-3 py-2">
+    <section aria-label={p.tableMode === 'stretch' ? '伸展与波动分位卡' : '强弱排名'} className="tb-glass overflow-hidden rounded-xl">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-canvas/75 px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
           <Segmented ariaLabel="板块表格视角" value={p.tableMode} options={[{ value: 'strength', label: '强弱' }, { value: 'stretch', label: '伸展分位' }]} onChange={p.onTableModeChange} size="xs" />
           {p.tableMode === 'strength' && p.effectiveGroup === 'themes' && (
             <Segmented<'cw' | 'median' | 'other'> ariaLabel="排序口径" value={rankMode} options={[{ value: 'cw', label: 'Capped-CW' }, { value: 'median', label: 'Median' }]} onChange={(n) => p.onSort(n === 'median' ? 'median_1w' : 'rel_1w')} size="xs" />
           )}
-          {p.tableMode === 'stretch' && (
-            <>
-              <StatusBadge tone="neutral">纯描述性 · {p.data.evidence_status ?? 'descriptive_only'}</StatusBadge>
-              {p.stretchSort && <button type="button" onClick={p.onResetStretchSort} className="rounded border border-border-strong bg-surface px-2 py-0.5 text-xs text-primary hover:bg-hover">恢复默认排序</button>}
-            </>
+          {p.tableMode === 'stretch' && p.stretchSort && (
+            <button type="button" onClick={p.onResetStretchSort} className="rounded border border-border-strong bg-surface px-2 py-0.5 text-xs text-primary hover:bg-hover">
+              恢复默认排序
+            </button>
           )}
         </div>
         {p.effectiveGroup === 'themes' && (
@@ -364,7 +411,10 @@ function RankingTable(p: {
                 type="button"
                 aria-pressed={p.cluster === pill.value}
                 onClick={() => p.onClusterChange(pill.value)}
-                className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs whitespace-nowrap transition-colors', p.cluster === pill.value ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200' : 'border-border bg-surface text-secondary hover:text-primary')}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs whitespace-nowrap transition-colors',
+                  p.cluster === pill.value ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200' : 'border-border bg-surface text-secondary hover:text-primary',
+                )}
               >
                 <span>{pill.label}</span>
                 {p.clusterCounts[pill.value] > 0 && <span className="font-mono tabular-nums opacity-75">{p.clusterCounts[pill.value]}</span>}

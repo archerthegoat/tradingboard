@@ -13,10 +13,17 @@ export const FUNDING_STATE_STYLE: Record<
   PlumbingPanelData['summary']['funding_state'],
   { label: string; shortLabel: string; tone: StatusBadgeTone; dot: string }
 > = {
-  ample: { label: '充裕（ample）', shortLabel: '充裕', tone: 'pos', dot: 'bg-emerald-400' },
-  tightening: { label: '边际收紧（tightening）', shortLabel: '边际收紧', tone: 'warn', dot: 'bg-amber-400' },
-  stressed: { label: '承压（stressed）', shortLabel: '承压', tone: 'neg', dot: 'bg-rose-400' },
-  unknown: { label: '数据不足（unknown）', shortLabel: '数据不足', tone: 'neutral', dot: 'bg-slate-500' },
+  ample: { label: '资金充裕', shortLabel: '充裕', tone: 'pos', dot: 'bg-emerald-400' },
+  tightening: { label: '边际收紧', shortLabel: '边际收紧', tone: 'warn', dot: 'bg-amber-400' },
+  stressed: { label: '融资承压', shortLabel: '承压', tone: 'neg', dot: 'bg-rose-400' },
+  unknown: { label: '数据不足', shortLabel: '数据不足', tone: 'neutral', dot: 'bg-slate-500' },
+}
+
+/** Strips raw backend enum prefixes like `elevated:波动/偏度警戒` -> `波动/偏度警戒`. */
+export function sanitizeRegimeLabel(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const cleaned = raw.replace(/^[a-z0-9_]+\s*[:：]\s*/i, '').trim()
+  return cleaned || raw.trim()
 }
 
 export function isNum(v: number | null | undefined): v is number {

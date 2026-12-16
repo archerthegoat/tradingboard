@@ -1,28 +1,49 @@
 import { useQuery } from '@tanstack/react-query'
 import { Activity, Layers } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { type CrossAssetLedoitWolfSummary, type CrossAssetPcaSummary, type CrossAssetVolSeriesItem, crossAssetProfileQuery, type VolRegimeLabel } from '@/api/queries'
-import { ResponsiveSvgChart } from '@/components/charts/ResponsiveSvgChart'
+import { useId, useMemo, useState } from 'react'
+import {
+  type CrossAssetLedoitWolfSummary,
+  type CrossAssetPcaSummary,
+  type CrossAssetVolSeriesItem,
+  crossAssetProfileQuery,
+  type VolRegimeLabel,
+} from '@/api/queries'
 import { CHART_COLORS, darkCorrCellStyle } from '@/components/charts/chartTheme'
-import { KpiMetric, MethodNote, Section, Segmented, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
+import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
+import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
+import { KpiMetric, MethodologyPopover, Section, Segmented, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import { fmtFixed, fmtPct, isNum } from '@/pages/market/marketFormat'
 import { ToggleChip } from '@/pages/market/marketUi'
 
 type WindowChoice = '126' | '252' | '504'
-const WINDOW_OPTIONS = [{ value: '126', label: '126日' }, { value: '252', label: '252日' }, { value: '504', label: '504日' }] as const
+const WINDOW_OPTIONS = [
+  { value: '126', label: '126日' },
+  { value: '252', label: '252日' },
+  { value: '504', label: '504日' },
+] as const
 const CORE_12 = new Set(['SPY', 'QQQ', 'IWM', 'TLT', 'IEF', 'HYG', 'LQD', 'GLD', 'USO', 'UUP', 'EFA', 'EEM'])
 const CLASS_LABELS: Record<string, string> = {
-  us_equities: '美股宽基', sectors: '美股板块', treasuries: '美债利率', credit: '信用利差',
-  gold_metals: '黄金贵金属', commodities_fx: '大宗与外汇', intl_equities: '国际权益',
+  us_equities: '美股宽基',
+  sectors: '美股板块',
+  treasuries: '美债利率',
+  credit: '信用利差',
+  gold_metals: '黄金贵金属',
+  commodities_fx: '大宗与外汇',
+  intl_equities: '国际权益',
 }
 const REGIME_BADGE: Record<VolRegimeLabel, { shortLabel: string; tone: StatusBadgeTone }> = {
   low_vol: { shortLabel: '低波', tone: 'info' },
   normal_vol: { shortLabel: '常态', tone: 'pos' },
   high_vol: { shortLabel: '高波', tone: 'warn' },
   crisis: { shortLabel: '危机', tone: 'neg' },
-  unknown: { shortLabel: '未知', tone: 'neutral' },
+  unknown: { shortLabel: '数据不足', tone: 'neutral' },
+}
+const RETURN_BASIS_ZH: Record<string, string> = {
+  total_return: '含息总回报口径',
+  price_return_only: '价格收益口径（不含分红）',
+  log_return: '对数收益口径',
 }
 const labelClass = (k: string | undefined) => (k ? (CLASS_LABELS[k] ?? k) : '—')
 const fmtProb = (v: number | null | undefined) => (isNum(v) ? `${(Math.max(0, Math.min(1, v)) * 100).toFixed(1)}%` : '—')
@@ -34,61 +55,96 @@ export function CrossAssetPcaPanel() {
   const data = query.data
   const hasAny = Boolean(data && (data.pca != null || data.ledoit_wolf != null || (data.vol_series?.length ?? 0) > 0))
 
-  if (query.isPending) return <div role="status" aria-busy="true" aria-label="跨资产 PCA 加载中" className="rounded-lg border border-border bg-surface p-4 text-table text-secondary">正在加载跨资产 PCA、Ledoit-Wolf 相关性与因果波动率…</div>
+  if (query.isPending) {
+    return (
+      <div role="status" aria-busy="true" aria-label="跨资产 PCA 加载中" className="tb-glass rounded-xl p-4 text-table text-secondary">
+        正在加载跨资产 PCA、Ledoit-Wolf 相关性与因果波动率…
+      </div>
+    )
+  }
   if (query.isError || !hasAny || !data) {
     return (
-      <section aria-label="跨资产 PCA 与因果波动率" className="flex flex-col gap-2.5 rounded-lg border border-dashed border-border bg-surface p-4 text-table">
+      <section aria-label="跨资产 PCA 与因果波动率" className="tb-glass flex flex-col gap-2.5 rounded-xl p-4 text-table">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-2 font-semibold text-primary"><Layers className="h-4 w-4 text-muted" aria-hidden="true" />跨资产 PCA、Ledoit-Wolf 相关性与因果波动率</span>
+          <span className="inline-flex items-center gap-2 font-semibold text-primary">
+            <Layers className="h-4 w-4 text-muted" aria-hidden="true" />
+            <span>跨资产 PCA、Ledoit-Wolf 相关性与因果波动率</span>
+          </span>
           <Segmented ariaLabel="跨资产回看窗口" value={windowChoice} options={WINDOW_OPTIONS} onChange={setWindowChoice} size="xs" />
         </div>
-        <p className="text-secondary">暂无跨资产量化画像数据（端点未就绪或跨资产 ETF 历史窗口不足）。</p>
-        <p className="font-mono text-xs text-muted">只读看板 · 运行 CLI: tb math cross-asset --window {windowNum}</p>
+        <p className="text-secondary">
+          暂无跨资产量化画像数据（运行 CLI <code className="font-mono text-primary">tb math cross-asset --window {windowNum}</code> 后即可查看）。
+        </p>
       </section>
     )
   }
 
   const { pca, ledoit_wolf: lw } = data
   const absFill = isNum(pca?.absorption_ratio) ? Math.max(0, Math.min(100, pca.absorption_ratio * 100)) : 0
+  const returnBasisLabel = data.return_basis ? (RETURN_BASIS_ZH[data.return_basis] ?? '标准收益口径') : '标准收益口径'
 
   return (
     <Section
       ariaLabel="跨资产 PCA 与因果波动率"
       title="跨资产 PCA、Ledoit-Wolf 相关性与因果波动率"
-      subtitle={`窗口 ${data.window}日 · ${data.symbols.length} 资产 · 截至 ${data.as_of ?? '—'}${data.return_basis ? ` · ${data.return_basis}` : ''}`}
+      subtitle={`窗口 ${data.window}日 · 共 ${data.symbols.length} 只跨资产 ETF · 截至 ${data.as_of ?? '—'}`}
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          <MethodNote label="口径" title="跨资产协方差收缩、PCA 谱分解与因果波动率口径">
-            <p>有效独立赌注 (N_eff) 基于特征值 Shannon 熵与参与率倒数；Kritzman 吸收率衡量前 ceil(N/5) 主成分方差集中度；Ledoit-Wolf 收缩压低条件数 κ；EWMA / GARCH(1,1) 严格因果递推。</p>
-          </MethodNote>
+          <MethodologyPopover
+            label="口径"
+            title="跨资产协方差收缩、PCA 谱分解与因果波动率口径"
+            items={[
+              {
+                label: '收益计算口径',
+                detail: returnBasisLabel,
+              },
+              {
+                label: 'PCA 与 Kritzman 吸收率',
+                detail: '有效独立赌注 (N_eff) 基于特征值 Shannon 熵与参与率倒数；Kritzman 吸收率衡量前 ceil(N/5) 主成分方差集中度。',
+              },
+              {
+                label: 'Ledoit-Wolf 与因果波动',
+                detail: 'Ledoit-Wolf 收缩压低样本协方差条件数 κ；EWMA / GARCH(1,1) 严格因果递推（≤ t-1）。',
+              },
+            ]}
+          />
           <Segmented ariaLabel="跨资产回看窗口" value={windowChoice} options={WINDOW_OPTIONS} onChange={setWindowChoice} size="xs" />
         </div>
       }
-      surface
+      glass
     >
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <article aria-label="有效独立赌注" className="rounded-md border border-border bg-canvas p-3.5">
+        <article aria-label="有效独立赌注" className="rounded-lg border border-border bg-canvas/85 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-secondary">有效独立赌注 (N_eff)</span>
             {isNum(pca?.n_signal_components) && <StatusBadge tone="info">MP 信号 {pca.n_signal_components}</StatusBadge>}
           </div>
-          <KpiMetric label="" value={fmtFixed(pca?.n_eff_shannon, 2)} delta={<span className="text-xs text-muted">/ {isNum(pca?.n_assets) ? `${pca.n_assets} 资产` : '—'}</span>} meta={`参与率 PR = ${fmtFixed(pca?.n_eff_pr, 2)}`} />
+          <KpiMetric
+            label=""
+            value={fmtFixed(pca?.n_eff_shannon, 2)}
+            delta={<span className="text-xs text-muted">/ {isNum(pca?.n_assets) ? `${pca.n_assets} 资产` : '—'}</span>}
+            meta={`参与率 PR = ${fmtFixed(pca?.n_eff_pr, 2)}`}
+          />
         </article>
-        <article aria-label="PC1 方差占比" className="rounded-md border border-border bg-canvas p-3.5">
+        <article aria-label="PC1 方差占比" className="rounded-lg border border-border bg-canvas/85 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-secondary">PC1 方差占比</span>
             {isNum(pca?.pc1_explained_pct) && pca.pc1_explained_pct >= 65 && <StatusBadge tone="warn">主因子聚焦</StatusBadge>}
           </div>
           <KpiMetric label="" value={fmtPct(pca?.pc1_explained_pct)} meta={`前 3 主成分累计 ${fmtPct(pca?.top3_explained_pct)}`} />
         </article>
-        <article aria-label="Kritzman 吸收率" className="rounded-md border border-border bg-canvas p-3.5">
+        <article aria-label="Kritzman 吸收率" className="rounded-lg border border-border bg-canvas/85 p-3.5">
           <KpiMetric label="Kritzman 吸收率 (AR)" value={fmtProb(pca?.absorption_ratio)} />
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-elevated">
             <div className={cn('h-full rounded-full', absFill >= 80 ? 'bg-amber-400' : 'bg-sky-400')} style={{ width: `${absFill}%` }} />
           </div>
         </article>
-        <article aria-label="Ledoit-Wolf 收缩与条件数" className="rounded-md border border-border bg-canvas p-3.5">
-          <KpiMetric label="Ledoit-Wolf 收缩 δ 与条件数 κ" value={`δ = ${fmtFixed(lw?.shrinkage_delta, 3)}`} meta={`条件数 κ：${fmtFixed(lw?.cond_sample, 1)} → ${fmtFixed(lw?.cond_shrunk, 1)}`} />
+        <article aria-label="Ledoit-Wolf 收缩与条件数" className="rounded-lg border border-border bg-canvas/85 p-3.5">
+          <KpiMetric
+            label="Ledoit-Wolf 收缩 δ 与条件数 κ"
+            value={`δ = ${fmtFixed(lw?.shrinkage_delta, 3)}`}
+            meta={`条件数 κ：${fmtFixed(lw?.cond_sample, 1)} → ${fmtFixed(lw?.cond_shrunk, 1)}`}
+          />
         </article>
       </div>
 
@@ -101,13 +157,17 @@ export function CrossAssetPcaPanel() {
             <Activity className="h-4 w-4 text-info" aria-hidden="true" />
             <span>跨资产因果 EWMA / GARCH(1,1) 波动率与波动损耗 (0.5σ²)</span>
           </h4>
-          <span className="text-muted">实线 EWMA · 虚线 21日实现波动（严格因果 ≤ t-1）</span>
+          <span className="text-muted">实线 EWMA · 虚线 21日实现波动（悬停查看日期与数值）</span>
         </div>
         {data.vol_series.length === 0 ? (
-          <p className="rounded-md border border-dashed border-border bg-canvas px-4 py-4 text-center text-xs text-muted">暂无跨资产基准波动率序列。</p>
+          <p className="rounded-md border border-dashed border-border bg-canvas px-4 py-4 text-center text-xs text-muted">
+            暂无跨资产基准波动率序列。
+          </p>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {data.vol_series.map((item) => <VolBenchmarkCard key={item.symbol} item={item} assetClass={data.asset_classes[item.symbol]} />)}
+            {data.vol_series.map((item) => (
+              <VolBenchmarkCard key={item.symbol} item={item} assetClass={data.asset_classes[item.symbol]} />
+            ))}
           </div>
         )}
       </div>
@@ -134,7 +194,13 @@ function PcaSpectrumBand({ pca, assetClasses }: { pca: CrossAssetPcaSummary | nu
     for (const item of pca?.top_loadings ?? []) {
       const comp = item.component ?? item.component_index
       if (!isNum(comp)) continue
-      map.set(comp, Object.entries(item.loadings ?? {}).filter(([, val]) => isNum(val)).map(([symbol, value]) => ({ symbol, value })).sort((a, b) => Math.abs(b.value) - Math.abs(a.value)))
+      map.set(
+        comp,
+        Object.entries(item.loadings ?? {})
+          .filter(([, val]) => isNum(val))
+          .map(([symbol, value]) => ({ symbol, value }))
+          .sort((a, b) => Math.abs(b.value) - Math.abs(a.value)),
+      )
     }
     return map
   }, [pca?.top_loadings])
@@ -157,7 +223,7 @@ function PcaSpectrumBand({ pca, assetClasses }: { pca: CrossAssetPcaSummary | nu
 
   return (
     <div className="grid items-stretch gap-3 lg:grid-cols-12">
-      <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-border bg-canvas p-3.5 lg:col-span-7">
+      <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-border bg-canvas/85 p-3.5 lg:col-span-7">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <h4 className="text-table font-semibold text-primary">PCA 碎石图与累计解释方差</h4>
           <div className="flex items-center gap-3 text-secondary">
@@ -220,7 +286,7 @@ function PcaSpectrumBand({ pca, assetClasses }: { pca: CrossAssetPcaSummary | nu
         ) : <div className="flex h-52 items-center justify-center text-xs text-muted">有效资产不足，暂无法绘制 PCA 碎石图</div>}
       </div>
 
-      <div role="region" aria-label="主成分载荷拆解" className="flex flex-col gap-2.5 rounded-lg border border-border bg-canvas p-3.5 lg:col-span-5">
+      <div role="region" aria-label="主成分载荷拆解" className="flex flex-col gap-2.5 rounded-lg border border-border bg-canvas/85 p-3.5 lg:col-span-5">
         <div className="flex items-center justify-between gap-2 text-xs">
           <h4 className="text-table font-semibold text-primary">PC1 / PC2 / PC3 主载荷拆解</h4>
           <span className="text-muted">蓝正载荷 · 琥珀负载荷</span>
@@ -291,7 +357,7 @@ function LedoitWolfHeatmapCard({ ledoitWolf, assetClasses }: { ledoitWolf: Cross
   const activePair = hasMatrix ? { a: symbols[validHover?.row ?? 0]!, b: symbols[validHover?.col ?? 1]!, rho: matrix[validHover?.row ?? 0]?.[validHover?.col ?? 1] } : null
 
   return (
-    <div role="region" aria-label="Ledoit-Wolf 收缩相关系数矩阵" className="flex flex-col gap-2.5 rounded-lg border border-border bg-canvas p-3.5">
+    <div role="region" aria-label="Ledoit-Wolf 收缩相关系数矩阵" className="flex flex-col gap-2.5 rounded-lg border border-border bg-canvas/85 p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <h4 className="text-table font-semibold text-primary">Ledoit-Wolf 收缩相关性热力矩阵</h4>
@@ -363,16 +429,22 @@ function LedoitWolfHeatmapCard({ ledoitWolf, assetClasses }: { ledoitWolf: Cross
 }
 
 function VolBenchmarkCard({ item, assetClass }: { item: CrossAssetVolSeriesItem; assetClass?: string }) {
+  const uid = useId().replace(/:/g, '')
   const { openQuickFact } = useQuickFact()
+  const [tooltip, setTooltip] = useState<SvgTooltipState | null>(null)
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
+
   const regime = REGIME_BADGE[item.regime_label] ?? REGIME_BADGE.unknown
   const valid = item.recent_points.filter((p) => isNum(p.ewma_vol_pct) || isNum(p.realized_21d_pct))
   const allVals = valid.flatMap((p) => [p.ewma_vol_pct, p.realized_21d_pct]).filter(isNum)
   const minVal = allVals.length ? Math.min(...allVals) : 0
   const maxVal = allVals.length ? Math.max(...allVals) : 10
   const span = Math.max(1, maxVal - minVal)
+  const firstDate = valid[0]?.date?.slice(5, 10) ?? ''
+  const lastDate = valid[valid.length - 1]?.date?.slice(5, 10) ?? ''
 
   return (
-    <article aria-label={`${item.symbol} 因果波动率`} className="flex flex-col justify-between gap-2.5 rounded-lg border border-border bg-canvas p-3 tabular-nums">
+    <article aria-label={`${item.symbol} 因果波动率`} className="tb-glass flex flex-col justify-between gap-2.5 rounded-xl p-3.5 tabular-nums">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => openQuickFact(item.symbol)} title={`打开 ${item.symbol} 标的速览`} className="font-mono text-table font-semibold text-primary hover:text-info hover:underline">{item.symbol}</button>
@@ -387,10 +459,10 @@ function VolBenchmarkCard({ item, assetClass }: { item: CrossAssetVolSeriesItem;
         <div><dt className="text-muted">波动损耗 (0.5σ²)</dt><dd className="font-mono text-warn">{fmtPct(item.vol_drag_pct, 2)}</dd></div>
       </dl>
       {valid.length >= 2 ? (
-        <div className="rounded border border-border bg-surface px-1 py-1">
-          <ResponsiveSvgChart height={124} defaultWidth={260} minWidth={160} ariaLabel={`${item.symbol} 近期 EWMA 与 21日实现波动走势`}>
+        <div className="rounded-md border border-border bg-canvas/85 px-1 py-1">
+          <ResponsiveSvgChart height={134} defaultWidth={260} minWidth={160} ariaLabel={`${item.symbol} 近期 EWMA 与 21日实现波动走势`} tooltip={tooltip}>
             {({ width, height }) => {
-              const [padL, padR, padT, padB] = [42, 10, 14, 14]
+              const [padL, padR, padT, padB] = [42, 10, 14, 24]
               const plotW = Math.max(40, width - padL - padR)
               const plotH = Math.max(30, height - padT - padB)
               const toX = (i: number) => padL + (plotW / (valid.length - 1)) * i
@@ -399,8 +471,11 @@ function VolBenchmarkCard({ item, assetClass }: { item: CrossAssetVolSeriesItem;
                 valid.map((p, i) => { const v = fn(p); return isNum(v) ? `${toX(i).toFixed(1)},${toY(v).toFixed(1)}` : null }).filter(Boolean)
               const rv = poly((p) => p.realized_21d_pct)
               const ewma = poly((p) => p.ewma_vol_pct)
+              const activePt = hoverIdx != null ? valid[hoverIdx] : null
+              const activeX = hoverIdx != null ? toX(hoverIdx) : null
               return (
                 <>
+                  <WarRoomSvgDefs prefix={uid} />
                   {[0, 0.5, 1].map((t) => {
                     const y = padT + t * plotH
                     return (
@@ -410,14 +485,57 @@ function VolBenchmarkCard({ item, assetClass }: { item: CrossAssetVolSeriesItem;
                       </g>
                     )
                   })}
+                  {firstDate && <text x={padL} y={height - 5} textAnchor="start" fontSize="12" fill={CHART_COLORS.axisText}>{firstDate}</text>}
+                  {lastDate && <text x={width - padR} y={height - 5} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>{lastDate}</text>}
                   {rv.length >= 2 && <polyline points={rv.join(' ')} fill="none" stroke="#94A3B8" strokeWidth="1.4" strokeDasharray="3 2" />}
-                  {ewma.length >= 2 && <polyline points={ewma.join(' ')} fill="none" stroke={CHART_COLORS.info} strokeWidth="2" />}
+                  {ewma.length >= 2 && <polyline points={ewma.join(' ')} fill="none" stroke={CHART_COLORS.info} strokeWidth="2" filter={`url(#${uid}-glow-cyan)`} />}
+                  {activePt && activeX != null && (
+                    <>
+                      <line x1={activeX} x2={activeX} y1={padT} y2={padT + plotH} stroke={CHART_COLORS.crosshair} strokeDasharray="2 2" />
+                      {isNum(activePt.ewma_vol_pct) && <circle cx={activeX} cy={toY(activePt.ewma_vol_pct)} r="3.5" fill={CHART_COLORS.info} stroke={CHART_COLORS.canvas} strokeWidth="1.2" />}
+                    </>
+                  )}
+                  <rect
+                    x={padL}
+                    y={padT}
+                    width={plotW}
+                    height={plotH}
+                    fill="transparent"
+                    className="cursor-crosshair"
+                    onMouseMove={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)))
+                      const idx = Math.round(ratio * (valid.length - 1))
+                      const pt = valid[idx]
+                      if (!pt) return
+                      setHoverIdx(idx)
+                      setTooltip({
+                        x: toX(idx),
+                        y: isNum(pt.ewma_vol_pct) ? toY(pt.ewma_vol_pct) : padT + plotH / 2,
+                        content: (
+                          <div className="space-y-0.5 font-mono">
+                            <div className="font-semibold text-primary">{pt.date}</div>
+                            <div className="text-info">EWMA：{fmtPct(pt.ewma_vol_pct)}</div>
+                            <div className="text-secondary">21d 实现：{fmtPct(pt.realized_21d_pct)}</div>
+                          </div>
+                        ),
+                      })
+                    }}
+                    onMouseLeave={() => {
+                      setHoverIdx(null)
+                      setTooltip(null)
+                    }}
+                  />
                 </>
               )
             }}
           </ResponsiveSvgChart>
         </div>
-      ) : <div className="flex h-[124px] items-center justify-center rounded border border-dashed border-border bg-surface text-xs text-muted">暂无近期波动轨迹</div>}
+      ) : (
+        <div className="flex h-[134px] items-center justify-center rounded border border-dashed border-border bg-canvas/70 text-xs text-muted">
+          暂无近期波动轨迹
+        </div>
+      )}
     </article>
   )
 }

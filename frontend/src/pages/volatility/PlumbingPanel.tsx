@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { PlumbingPanel as PlumbingPanelData, PlumbingSeries } from '@/api/queries'
 import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
-import { MethodNote, StatusBadge } from '@/components/Primitives'
+import { MethodologyPopover, StatusBadge } from '@/components/Primitives'
 import type { ChartRange } from '@/lib/chartRange'
 import { cn } from '@/lib/utils'
 import { FUNDING_STATE_STYLE, isNum } from '@/pages/market/marketFormat'
@@ -24,7 +24,15 @@ function fmtPctMeta(s: PlumbingSeries | undefined): string {
   return `扩展分位 ${s.expanding_percentile.toFixed(0)}%${s.history_start_observed ? `（自 ${s.history_start_observed.slice(0, 4)}）` : ''}`
 }
 
-export function PlumbingPanel({ data, range, embeddedInDisclosure = false }: { data: PlumbingPanelData; range: ChartRange; embeddedInDisclosure?: boolean }) {
+export function PlumbingPanel({
+  data,
+  range,
+  embeddedInDisclosure = false,
+}: {
+  data: PlumbingPanelData
+  range: ChartRange
+  embeddedInDisclosure?: boolean
+}) {
   const { summary, leverage_legend: legend } = data
   const st = FUNDING_STATE_STYLE[summary.funding_state]
   const byKey = useMemo(() => new Map<string, PlumbingSeries>(data.series.map((s) => [s.key, s])), [data.series])
@@ -40,7 +48,13 @@ export function PlumbingPanel({ data, range, embeddedInDisclosure = false }: { d
         emptyMessage: '暂无 SOFR / IORB / IOER 历史序列',
         series: [
           { id: 'sofr-iorb', label: 'SOFR−IORB (bp)', kind: 'line', data: pts('SOFR_IORB_BP'), formatValue: (v) => `${v.toFixed(1)} bp` },
-          { id: 'sofr-iorb-5d', label: '5日中位 (bp)', kind: 'line', data: (data.sofr_iorb_5d_median_history ?? []).map((p) => ({ time: p.date, value: p.value })), formatValue: (v) => `${v.toFixed(1)} bp` },
+          {
+            id: 'sofr-iorb-5d',
+            label: '5日中位 (bp)',
+            kind: 'line',
+            data: (data.sofr_iorb_5d_median_history ?? []).map((p) => ({ time: p.date, value: p.value })),
+            formatValue: (v) => `${v.toFixed(1)} bp`,
+          },
         ],
       },
       {
@@ -62,35 +76,88 @@ export function PlumbingPanel({ data, range, embeddedInDisclosure = false }: { d
   const res = byKey.get('WRESBAL')
   const baa = byKey.get('BAA10Y')
   const lev = byKey.get('NFCILEVERAGE')
-  const periodEnd = summary.is_period_end_window ? (PERIOD_END_LABELS[summary.period_end_reason ?? ''] ?? '期末/税日窗口') : null
+  const periodEnd = summary.is_period_end_window
+    ? (PERIOD_END_LABELS[summary.period_end_reason ?? ''] ?? '期末/税日窗口')
+    : null
   const missing = summary.missing_inputs ?? []
   const stale = summary.stale_inputs ?? []
 
   const kpis = [
-    { aria: 'SOFR − IORB 利差', label: 'SOFR − IORB (5d)', tag: summary.admin_rate_source ?? 'IORB', val: fmtOpt(summary.sofr_iorb_5d_median_bp, 1, ' bp', true), sub: `单日 ${fmtOpt(summary.sofr_iorb_bp, 1, ' bp', true)} · ${fmtPctMeta(spread)}`, date: `观测 ${spread?.obs_date ?? '—'} (T+1)` },
-    { aria: 'SRF 动用', label: 'SRF 动用', tag: 'RPONTSYD', val: summary.srf_takeup_bn == null ? '—' : `$${summary.srf_takeup_bn.toFixed(3)}B`, sub: `近 252 日动用 ${data.srf_takeup_days_252 ?? '—'} 天`, date: `观测 ${srf?.obs_date ?? '—'} (T+1)` },
-    { aria: 'ON RRP 缓冲', label: 'ON RRP 缓冲', tag: 'RRPONTSYD', val: summary.rrp_buffer_bn == null ? '—' : `$${summary.rrp_buffer_bn.toFixed(2)}B`, sub: `1M ${fmtOpt(rrp?.change_1m, 1, 'B', true)} · ${fmtPctMeta(rrp)}`, date: `观测 ${rrp?.obs_date ?? '—'} (T+1)` },
-    { aria: '银行准备金', label: '银行准备金 (周均)', tag: 'WRESBAL', val: summary.reserves_tn == null ? '—' : `$${summary.reserves_tn.toFixed(3)}T`, sub: `13周 ${fmtOpt(data.reserves_13w_change_tn, 3, 'T', true)} · 4周 ${fmtOpt(data.reserves_4w_change_tn, 3, 'T', true)}`, date: `观测 ${res?.obs_date ?? '—'} (H.4.1)` },
-    { aria: 'BAA10Y 投资级利差', label: 'BAA10Y 信用利差', tag: '可回测', val: fmtOpt(summary.baa10y_pct, 2, '%'), sub: `1M ${fmtOpt(baa?.change_1m, 2, 'pp', true)} · ${fmtPctMeta(baa)}`, date: `观测 ${baa?.obs_date ?? '—'} (T+1)` },
+    {
+      aria: 'SOFR − IORB 利差',
+      label: 'SOFR − IORB (5d)',
+      tag: summary.admin_rate_source ?? 'IORB',
+      val: fmtOpt(summary.sofr_iorb_5d_median_bp, 1, ' bp', true),
+      sub: `单日 ${fmtOpt(summary.sofr_iorb_bp, 1, ' bp', true)} · ${fmtPctMeta(spread)}`,
+      date: `观测 ${spread?.obs_date ?? '—'} (T+1)`,
+    },
+    {
+      aria: 'SRF 动用',
+      label: 'SRF 动用',
+      tag: 'RPONTSYD',
+      val: summary.srf_takeup_bn == null ? '—' : `$${summary.srf_takeup_bn.toFixed(3)}B`,
+      sub: `近 252 日动用 ${data.srf_takeup_days_252 ?? '—'} 天`,
+      date: `观测 ${srf?.obs_date ?? '—'} (T+1)`,
+    },
+    {
+      aria: 'ON RRP 缓冲',
+      label: 'ON RRP 缓冲',
+      tag: 'RRPONTSYD',
+      val: summary.rrp_buffer_bn == null ? '—' : `$${summary.rrp_buffer_bn.toFixed(2)}B`,
+      sub: `1M ${fmtOpt(rrp?.change_1m, 1, 'B', true)} · ${fmtPctMeta(rrp)}`,
+      date: `观测 ${rrp?.obs_date ?? '—'} (T+1)`,
+    },
+    {
+      aria: '银行准备金',
+      label: '银行准备金 (周均)',
+      tag: 'WRESBAL',
+      val: summary.reserves_tn == null ? '—' : `$${summary.reserves_tn.toFixed(3)}T`,
+      sub: `13周 ${fmtOpt(data.reserves_13w_change_tn, 3, 'T', true)} · 4周 ${fmtOpt(data.reserves_4w_change_tn, 3, 'T', true)}`,
+      date: `观测 ${res?.obs_date ?? '—'} (H.4.1)`,
+    },
+    {
+      aria: 'BAA10Y 投资级利差',
+      label: 'BAA10Y 信用利差',
+      tag: '可回测',
+      val: fmtOpt(summary.baa10y_pct, 2, '%'),
+      sub: `1M ${fmtOpt(baa?.change_1m, 2, 'pp', true)} · ${fmtPctMeta(baa)}`,
+      date: `观测 ${baa?.obs_date ?? '—'} (T+1)`,
+    },
   ]
 
   return (
-    <section id={embeddedInDisclosure ? undefined : 'plumbing'} aria-label="Funding, Credit & Leverage Context" className={cn('flex flex-col gap-3', !embeddedInDisclosure && 'rounded-lg border border-border bg-surface p-4')}>
+    <section
+      id={embeddedInDisclosure ? undefined : 'plumbing'}
+      aria-label="流动性与融资环境"
+      className={cn('flex flex-col gap-3', !embeddedInDisclosure && 'tb-glass rounded-xl p-4')}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-table font-semibold text-primary">Funding, Credit &amp; Leverage Context</h3>
+          <h3 className="text-table font-semibold text-primary">流动性与融资环境</h3>
           <StatusBadge tone={st.tone}>
             <span className={cn('h-1.5 w-1.5 rounded-full', st.dot)} aria-hidden="true" />
             <span>{st.label}</span>
           </StatusBadge>
           {periodEnd && <StatusBadge tone="warn">{periodEnd}（排除单日 SRF 毛刺）</StatusBadge>}
-          <span className="text-secondary">纯描述性管道水位 · 非择时或交易信号（{data.predictive_validity}）</span>
+          <span className="text-secondary">仅作宏观流动性环境观测，非择时或交易信号</span>
         </div>
         <div className="flex items-center gap-2 text-muted tabular-nums">
-          <span className="font-mono">{data.methodology_version} · 截至 {data.as_of ?? '—'}</span>
-          <MethodNote label="管道口径" title="宏观资金管道、因果滞后与分档口径">
-            <p><strong>机械分档</strong>：ample（5日中位 ≤ 0bp 且非期末 SRF = 0）；tightening（0 &lt; 5日中位 ≤ 5bp 或 ON RRP &lt; $50B 且准备金 13 周下行）；stressed（5日中位 &gt; 5bp 或非期末 SRF &gt; $0.5B）；缺数/过期一律 unknown。严禁构造 WALCL − TGA − RRP 净流动性综合指数。</p>
-          </MethodNote>
+          <span className="font-mono">截至 {data.as_of ?? '—'}</span>
+          <MethodologyPopover
+            label="口径"
+            title="流动性管道分档与因果滞后口径"
+            items={[
+              {
+                label: '机械分档标准',
+                detail:
+                  '资金充裕（5日中位 ≤ 0bp 且非期末 SRF = 0）；边际收紧（0 < 5日中位 ≤ 5bp 或 ON RRP < $50B 且准备金 13 周下行）；融资承压（5日中位 > 5bp 或非期末 SRF > $0.5B）；缺数或滞后显示数据不足。',
+              },
+              {
+                label: '非预测性边界',
+                detail: `${data.predictive_validity ? `${data.predictive_validity} · ` : ''}管道水位仅作客观描述性观测（规则 ${data.methodology_version}），严禁加减构造 WALCL − TGA − RRP 合成净流动性指数。`,
+              },
+            ]}
+          />
         </div>
       </div>
 
@@ -114,7 +181,16 @@ export function PlumbingPanel({ data, range, embeddedInDisclosure = false }: { d
           <div className="flex items-baseline gap-2 font-mono text-lg font-semibold">
             <span className="text-primary" title="ANFCI">{fmtOpt(summary.anfci, 2, '', true)}</span>
             <span className="text-muted">/</span>
-            <span className={legend.sign_state === 'tight_stress' ? 'text-neg' : legend.sign_state === 'loose_expansion' ? 'text-pos' : 'text-primary'} title="NFCILEVERAGE">
+            <span
+              className={
+                legend.sign_state === 'tight_stress'
+                  ? 'text-neg'
+                  : legend.sign_state === 'loose_expansion'
+                    ? 'text-pos'
+                    : 'text-primary'
+              }
+              title="NFCILEVERAGE"
+            >
               {fmtOpt(summary.nfci_leverage, 2, '', true)}
             </span>
           </div>
@@ -125,7 +201,7 @@ export function PlumbingPanel({ data, range, embeddedInDisclosure = false }: { d
 
       <section aria-label="NFCILEVERAGE 符号图例" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border bg-canvas px-3 py-2 text-xs text-secondary">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="font-medium text-primary">NFCILEVERAGE 符号契约：</span>
+          <span className="font-medium text-primary">NFCILEVERAGE 符号说明：</span>
           <span className="text-neg">{legend.positive_meaning}</span>
           <span className="text-pos">{legend.negative_meaning}</span>
         </div>

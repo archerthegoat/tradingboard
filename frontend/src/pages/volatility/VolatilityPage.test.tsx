@@ -311,7 +311,7 @@ test('volatility page renders 3-curve IV term structure, inline ratios, desatura
 
   // Focused Volatility IV view renders ONLY its 2 synced IV history charts (zero vertically stacked Plumbing/PCA sprawl).
   expect(screen.getAllByTestId('line-chart')).toHaveLength(2)
-  expect(screen.queryByRole('region', { name: 'Funding, Credit & Leverage Context' })).toBeNull()
+  expect(screen.queryByRole('region', { name: '流动性与融资环境' })).toBeNull()
 
   const gex = screen.getByRole('region', { name: 'SPX GEX 扩展槽' })
   expect(gex).toHaveTextContent('暂未接入 · 预留扩展槽')
@@ -377,10 +377,11 @@ test('PlumbingPanel inside /market?tab=macro#plumbing renders 6 KPIs, NFCILEVERA
     </QueryClientProvider>,
   )
 
-  const plumbing = await screen.findByRole('region', { name: 'Funding, Credit & Leverage Context' })
-  expect(plumbing).toHaveTextContent('充裕（ample）')
-  expect(plumbing).toHaveTextContent('纯描述性管道水位')
-  expect(plumbing).toHaveTextContent('NO-GO')
+  const plumbing = await screen.findByRole('region', { name: '流动性与融资环境' })
+  expect(plumbing).toHaveTextContent('充裕')
+  expect(plumbing).not.toHaveTextContent(/Funding, Credit & Leverage Context|（ample）/)
+  await userEvent.click(within(plumbing).getByRole('button', { name: '流动性管道分档与因果滞后口径' }))
+  expect(await screen.findByText(/NO-GO/)).toBeInTheDocument()
   expect(within(plumbing).getByRole('article', { name: 'SOFR − IORB 利差' })).toHaveTextContent('-1.5 bp')
   expect(within(plumbing).getByRole('article', { name: 'SRF 动用' })).toHaveTextContent('$0.000B')
   expect(within(plumbing).getByRole('article', { name: 'ON RRP 缓冲' })).toHaveTextContent('$85.50B')
@@ -516,8 +517,8 @@ test('C2: cross_asset tab renders 36-ETF 7-class filterable/sortable scoreboard,
     </QueryClientProvider>,
   )
 
-  await screen.findByText('36 ETF × 7 类跨资产动量与因果波动记分牌')
-  const board = screen.getByRole('region', { name: '36 ETF 跨资产记分牌' })
+  await screen.findByText('跨资产动量与因果波动记分牌（共 3 只跨资产 ETF）')
+  const board = screen.getByRole('region', { name: '跨资产 ETF 记分牌' })
   // Default slim 8-column scoreboard (no horizontal sprawl), expandable to all 12 columns on demand.
   const scoreboardHeaders = within(board)
     .getAllByRole('columnheader')
