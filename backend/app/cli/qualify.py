@@ -1381,452 +1381,473 @@ def run_events_qualify(
     dev_end: str | None = None
     existing_event_id: int | None = None
     temp_created_event_id: int | None = None
+    keep_temp_api_draft = False
     existing_event_obj: dict[str, Any] | None = None
-
-    if use_api:
-        client = _agent_api_client(runtime, api_client)
-        db_gen: int | None = None
-        if as_of_cutoff is not None:
-            warnings.append("HTTP API 模式事件预筛按服务端完整 Dev 区间执行（忽略 --as-of）")
-        else:
-            pass
-        try:
-            validated_local = ev.validate_spec(
-                parsed_spec,
-                available_series=series_keys,
-                eligible_series=series_keys,
-                available_states=state_keys,
-                known_event_keys=frozenset(),
-                allowed_targets=EVENT_TARGET_SYMBOLS,
-            )
-            spec_hash = ev.compute_spec_hash(validated_local, referenced_events={}).lower()
-        except ValueError as exc:
-            raise validation_error(str(exc), code="invalid_event_spec") from exc
-
-        found = _find_existing_event_api(client, spec_hash=spec_hash, event_key=parsed_spec.key)
-        if found is not None:
-            existing_event_id = int(found["id"])
-            bt_resp = dict(client.request_json("POST", f"/api/events/{existing_event_id}/backtest"))
-            existing_event_obj = dict(bt_resp.get("event") or found)
-            rep_dict = dict(bt_resp.get("report") or {})
-        elif runtime.dry_run:
-            warnings.append("dry-run 模式在 --api 下不对未入库事件创建远端草稿；仅完成本地规格校验")
-            dry_data = {
-                "stage": "prefilter_rejected",
-                "commit_requested": bool(args.commit),
-                "ledger_touched": False,
-                "promote_ready": False,
-                "oos_accessed": False,
-                "spec_hash": spec_hash,
-                "event_id": None,
-                "event_key": parsed_spec.key,
-                "event_created": False,
-                "hypothesis_family": family,
-                "events_version": ev.EVENTS_VERSION,
-                "dev_start": None,
-                "dev_end": None,
-                "oos_start": ev.FINAL_OOS_START,
-                "prefilter": {
-                    "passed": False,
-                    "thresholds": {
-                        "min_episodes": int(args.min_episodes),
-                        "min_excess_pp": float(args.min_excess_pp),
-                    },
-                    "observed": {
-                        "n_episodes_dev": 0,
-                        "stat_obs_pp": None,
-                        "median_excess_pp": None,
-                        "same_sign_count": 0,
-                        "gate_passed": None,
-                    },
-                    "failed_reasons": ["dry-run --api 模式跳过远端草稿创建与回测"],
-                },
-                "budget": {
-                    "max_daily_trials": args.max_daily_trials,
-                    "budget_file": str(args.budget_file) if args.budget_file is not None else None,
-                    "utc_date": utc_date,
-                    "trials_used_before": 0,
-                    "trials_used_after": 0,
-                    "blocked": False,
-                },
-                "stage2": None,
-                "failing_gates": [
-                    {
-                        "code": "dry_run_skipped",
-                        "reason": "dry-run --api 模式未创建远端事件草稿，无法执行回测",
-                    }
-                ],
-                "oos_peek_count": 0,
-                "human_next_command": None,
-            }
-            return None, dry_data, warnings, None, False
-        else:
-            # Create draft -> Dev-only descriptive backtest (ZERO event_trials rows!).
-            # If rejected or non-commit, soft-archive the temporary draft to keep list clean.
-            created_ev = dict(
-                client.request_json("POST", "/api/events", json_body=create_req.model_dump())
-            )
-            temp_created_event_id = int(created_ev["id"])
-            bt_resp = dict(
-                client.request_json("POST", f"/api/events/{temp_created_event_id}/backtest")
-            )
-            existing_event_obj = dict(bt_resp.get("event") or created_ev)
-            rep_dict = dict(bt_resp.get("report") or {})
-            if isinstance(existing_event_obj.get("spec_hash"), str):
-                spec_hash = str(existing_event_obj["spec_hash"]).lower()
-            else:
-                pass
-
-        v2_dict = dict(rep_dict.get("protocol_v2") or {})
-        gate_dict = rep_dict.get("gate") if isinstance(rep_dict.get("gate"), Mapping) else None
-        dev_range = v2_dict.get("dev_range")
-        if isinstance(dev_range, Mapping):
-            dev_start = dev_range.get("start")
-            dev_end = dev_range.get("end")
-        else:
-            pass
-    else:
-        assert conn is not None
-        client = None
-        refs, _, _ = events_screen._latest_specs_and_versions(conn)
-        known_keys = frozenset(refs.keys())
-        try:
-            validated_spec = ev.validate_spec(
-                parsed_spec,
-                available_series=series_keys,
-                eligible_series=series_keys,
-                available_states=state_keys,
-                known_event_keys=known_keys,
-                allowed_targets=EVENT_TARGET_SYMBOLS,
-            )
-        except ValueError as exc:
-            raise validation_error(str(exc), code="invalid_event_spec") from exc
-
-        spec_hash = ev.compute_spec_hash(validated_spec, referenced_events=refs).lower()
-        needed = events_screen._collect_needed_readings(validated_spec, refs)
-        inputs = events_screen.load_event_inputs(
-            conn,
-            needed_readings=needed,
-            target_symbol=validated_spec.target_symbol,
-        )
-        dev_last_day = (date.fromisoformat(ev.FINAL_OOS_START) - timedelta(days=1)).isoformat()
-        backtest_cutoff = dev_last_day if as_of_cutoff is None else min(as_of_cutoff, dev_last_day)
-        target_bench = inputs.benchmark_for(validated_spec.target_symbol)
-        rep = ev.backtest_event(
-            validated_spec,
-            benchmark_prices=target_bench,
-            series=inputs.series,
-            states=inputs.states,
-            cadences=inputs.cadences,
-            avail_rules=inputs.avail_rules,
-            eligible_series=series_keys,
-            state_members=inputs.state_members,
-            referenced_events=refs,
-            as_of=backtest_cutoff,
-        )
-        v2_rep = ev.validate_event_v2(
-            validated_spec,
-            benchmark_prices=target_bench,
-            series=inputs.series,
-            states=inputs.states,
-            cadences=inputs.cadences,
-            avail_rules=inputs.avail_rules,
-            eligible_series=series_keys,
-            state_members=inputs.state_members,
-            referenced_events=refs,
-            mode="descriptive",
-            oos_start=ev.FINAL_OOS_START,
-            as_of=backtest_cutoff,
-        )
-        v2_dict = ev.validation_v2_to_dict(v2_rep)
-        gate_dict = ev.report_to_dict(rep).get("gate")
-        dev_range = v2_dict.get("dev_range")
-        if isinstance(dev_range, Mapping):
-            dev_start = dev_range.get("start")
-            dev_end = dev_range.get("end")
-        else:
-            pass
-        db_gen = store.read_generation(conn)
-
-    prefilter = _eval_event_prefilter(
-        v2_dict,
-        gate_dict,
-        min_episodes=int(args.min_episodes),
-        min_excess_pp=float(args.min_excess_pp),
-    )
+    client: ApiClient | None = None
 
     def _cleanup_temp_api_draft() -> None:
-        if use_api and temp_created_event_id is not None and client is not None:
+        nonlocal temp_created_event_id
+        if (
+            use_api
+            and not keep_temp_api_draft
+            and temp_created_event_id is not None
+            and client is not None
+        ):
+            draft_id = temp_created_event_id
+            temp_created_event_id = None
             with contextlib.suppress(CliError):
-                client.request_json("POST", f"/api/events/{temp_created_event_id}/archive")
+                client.request_json("POST", f"/api/events/{draft_id}/archive")
         else:
             pass
 
-    base_data: dict[str, Any] = {
-        "stage": "prefilter_passed" if prefilter["passed"] else "prefilter_rejected",
-        "commit_requested": bool(args.commit),
-        "ledger_touched": False,
-        "promote_ready": False,
-        "oos_accessed": False,
-        "spec_hash": spec_hash,
-        "event_id": existing_event_id,
-        "event_key": parsed_spec.key,
-        "event_created": False,
-        "hypothesis_family": family,
-        "events_version": ev.EVENTS_VERSION,
-        "dev_start": dev_start,
-        "dev_end": dev_end,
-        "oos_start": ev.FINAL_OOS_START,
-        "prefilter": prefilter,
-        "budget": {
-            "max_daily_trials": args.max_daily_trials,
-            "budget_file": str(args.budget_file) if args.budget_file is not None else None,
-            "utc_date": utc_date,
-            "trials_used_before": 0,
-            "trials_used_after": 0,
-            "blocked": False,
-        },
-        "stage2": None,
-        "failing_gates": [],
-        "oos_peek_count": 0,
-        "human_next_command": None,
-    }
-
-    if not prefilter["passed"]:
-        _cleanup_temp_api_draft()
-        base_data["failing_gates"] = [
-            {"code": "prefilter_rejected", "reason": r} for r in prefilter["failed_reasons"]
-        ]
-        return dev_end, base_data, warnings, db_gen, False
-    else:
-        pass
-
-    if not bool(args.commit):
-        _cleanup_temp_api_draft()
-        return dev_end, base_data, warnings, db_gen, False
-    else:
-        pass
-
-    if runtime.dry_run:
-        _cleanup_temp_api_draft()
-        warnings.append("dry-run 模式跳过 Stage 2 写库（未创建事件、未写入 event_trials）")
-        return dev_end, base_data, warnings, db_gen, False
-    else:
-        pass
-
-    # ------------------------------------------------------------------
-    # Stage 2: Budget-Capped Idempotent Event Explore (Agent-Only, Dev-Only)
-    # ------------------------------------------------------------------
-    if not use_api:
-        assert conn is not None
-        refs_s2, _, _ = events_screen._latest_specs_and_versions(conn)
-        found_row = _find_existing_event_db(
-            conn,
-            spec_hash=spec_hash,
-            refs=refs_s2,
-            series_keys=series_keys,
-            state_keys=state_keys,
-        )
-        if found_row is not None:
-            existing_event_id = int(found_row["id"])
-            existing_event_obj = events_screen.get_event_endpoint(
-                existing_event_id, conn
-            ).model_dump()
-        else:
-            pass
-    else:
-        pass
-
-    existing_trial = (
-        existing_event_obj.get("latest_trial") if isinstance(existing_event_obj, dict) else None
-    )
-    can_reuse_explore = (
-        not bool(args.force_explore)
-        and isinstance(existing_trial, dict)
-        and existing_trial.get("mode") == "explore"
-        and str(existing_trial.get("events_version") or "") == ev.EVENTS_VERSION
-        and str(existing_trial.get("hypothesis_family") or "") == family
-    )
-
-    file_used = _read_budget_file_count(args.budget_file, utc_date, "events_trials")
-    if args.max_daily_trials is not None:
+    try:
         if use_api:
-            assert client is not None
-            ledger_used = _count_ledger_trials_today_api(client, "/api/events/trials", utc_date)
+            client = _agent_api_client(runtime, api_client)
+            db_gen: int | None = None
+            if as_of_cutoff is not None:
+                warnings.append("HTTP API 模式事件预筛按服务端完整 Dev 区间执行（忽略 --as-of）")
+            else:
+                pass
+            try:
+                validated_local = ev.validate_spec(
+                    parsed_spec,
+                    available_series=series_keys,
+                    eligible_series=series_keys,
+                    available_states=state_keys,
+                    known_event_keys=frozenset(),
+                    allowed_targets=EVENT_TARGET_SYMBOLS,
+                )
+                spec_hash = ev.compute_spec_hash(validated_local, referenced_events={}).lower()
+            except ValueError as exc:
+                raise validation_error(str(exc), code="invalid_event_spec") from exc
+
+            found = _find_existing_event_api(client, spec_hash=spec_hash, event_key=parsed_spec.key)
+            if found is not None:
+                existing_event_id = int(found["id"])
+                bt_resp = dict(
+                    client.request_json("POST", f"/api/events/{existing_event_id}/backtest")
+                )
+                existing_event_obj = dict(bt_resp.get("event") or found)
+                rep_dict = dict(bt_resp.get("report") or {})
+            elif runtime.dry_run:
+                warnings.append(
+                    "dry-run 模式在 --api 下不对未入库事件创建远端草稿；仅完成本地规格校验"
+                )
+                dry_data = {
+                    "stage": "prefilter_rejected",
+                    "commit_requested": bool(args.commit),
+                    "ledger_touched": False,
+                    "promote_ready": False,
+                    "oos_accessed": False,
+                    "spec_hash": spec_hash,
+                    "event_id": None,
+                    "event_key": parsed_spec.key,
+                    "event_created": False,
+                    "hypothesis_family": family,
+                    "events_version": ev.EVENTS_VERSION,
+                    "dev_start": None,
+                    "dev_end": None,
+                    "oos_start": ev.FINAL_OOS_START,
+                    "prefilter": {
+                        "passed": False,
+                        "thresholds": {
+                            "min_episodes": int(args.min_episodes),
+                            "min_excess_pp": float(args.min_excess_pp),
+                        },
+                        "observed": {
+                            "n_episodes_dev": 0,
+                            "stat_obs_pp": None,
+                            "median_excess_pp": None,
+                            "same_sign_count": 0,
+                            "gate_passed": None,
+                        },
+                        "failed_reasons": ["dry-run --api 模式跳过远端草稿创建与回测"],
+                    },
+                    "budget": {
+                        "max_daily_trials": args.max_daily_trials,
+                        "budget_file": (
+                            str(args.budget_file) if args.budget_file is not None else None
+                        ),
+                        "utc_date": utc_date,
+                        "trials_used_before": 0,
+                        "trials_used_after": 0,
+                        "blocked": False,
+                    },
+                    "stage2": None,
+                    "failing_gates": [
+                        {
+                            "code": "dry_run_skipped",
+                            "reason": "dry-run --api 模式未创建远端事件草稿，无法执行回测",
+                        }
+                    ],
+                    "oos_peek_count": 0,
+                    "human_next_command": None,
+                }
+                return None, dry_data, warnings, None, False
+            else:
+                # Create draft -> Dev-only descriptive backtest (ZERO event_trials rows!).
+                # If rejected, non-commit, or an HTTP error occurs before Stage 2 commits,
+                # the enclosing `finally` soft-archives the temporary draft cleanly.
+                created_ev = dict(
+                    client.request_json("POST", "/api/events", json_body=create_req.model_dump())
+                )
+                temp_created_event_id = int(created_ev["id"])
+                bt_resp = dict(
+                    client.request_json("POST", f"/api/events/{temp_created_event_id}/backtest")
+                )
+                existing_event_obj = dict(bt_resp.get("event") or created_ev)
+                rep_dict = dict(bt_resp.get("report") or {})
+                if isinstance(existing_event_obj.get("spec_hash"), str):
+                    spec_hash = str(existing_event_obj["spec_hash"]).lower()
+                else:
+                    pass
+
+            v2_dict = dict(rep_dict.get("protocol_v2") or {})
+            gate_dict = rep_dict.get("gate") if isinstance(rep_dict.get("gate"), Mapping) else None
+            dev_range = v2_dict.get("dev_range")
+            if isinstance(dev_range, Mapping):
+                dev_start = dev_range.get("start")
+                dev_end = dev_range.get("end")
+            else:
+                pass
         else:
             assert conn is not None
-            ledger_used = _count_ledger_trials_today_db(conn, "event_trials", utc_date)
-        used_before = max(file_used, ledger_used)
-    else:
-        used_before = file_used
-
-    base_data["budget"]["trials_used_before"] = used_before
-    base_data["budget"]["trials_used_after"] = used_before
-
-    if (
-        not can_reuse_explore
-        and args.max_daily_trials is not None
-        and used_before >= int(args.max_daily_trials)
-    ):
-        _cleanup_temp_api_draft()
-        base_data["stage"] = "budget_exhausted"
-        base_data["budget"]["blocked"] = True
-        base_data["failing_gates"] = [
-            {
-                "code": "daily_trial_budget_reached",
-                "reason": (
-                    f"UTC {utc_date} 事件试验预算已耗尽（{used_before}/{args.max_daily_trials}），"
-                    "已阻断写入 event_trials 以保护 FDR"
-                ),
-            }
-        ]
-        warnings.append("DAILY_TRIAL_BUDGET_REACHED: 已跳过 Stage 2 账本写入")
-        return dev_end, base_data, warnings, db_gen, False
-    else:
-        pass
-
-    # Step 2.1: Ensure event exists.
-    if existing_event_id is not None:
-        event_id = existing_event_id
-        event_created = False
-    elif temp_created_event_id is not None:
-        event_id = temp_created_event_id
-        event_created = True
-    else:
-        assert conn is not None
-        try:
-            created_ev_model = events_screen.create_event_endpoint(create_req, conn, now)
-        except HTTPException as exc:
-            raise from_http_status(exc.status_code, str(exc.detail)) from exc
-        event_id = int(created_ev_model.id)
-        event_created = True
-
-    base_data["event_id"] = event_id
-    base_data["event_created"] = event_created
-
-    # Step 2.2: Run or reuse Dev `explore` (strictly mode="explore", actor="agent", ZERO OOS!).
-    ledger_touched = False
-    explore_replayed = False
-    if can_reuse_explore and isinstance(existing_trial, dict):
-        trial_obj = dict(existing_trial)
-        explore_replayed = True
-    else:
-        trial_req = _parse_pydantic(
-            events_screen.EventTrialCreateRequest,
-            {
-                "hypothesis_family": family,
-                "event_id": event_id,
-                "mode": "explore",
-                "actor": "agent",
-                "actor_id": runtime.actor.id,
-            },
-        )
-        if use_api:
-            assert client is not None
-            trial_resp = dict(
-                client.request_json(
-                    "POST",
-                    "/api/events/trials",
-                    json_body=trial_req.model_dump(exclude_none=True),
+            client = None
+            refs, _, _ = events_screen._latest_specs_and_versions(conn)
+            known_keys = frozenset(refs.keys())
+            try:
+                validated_spec = ev.validate_spec(
+                    parsed_spec,
+                    available_series=series_keys,
+                    eligible_series=series_keys,
+                    available_states=state_keys,
+                    known_event_keys=known_keys,
+                    allowed_targets=EVENT_TARGET_SYMBOLS,
                 )
+            except ValueError as exc:
+                raise validation_error(str(exc), code="invalid_event_spec") from exc
+
+            spec_hash = ev.compute_spec_hash(validated_spec, referenced_events=refs).lower()
+            needed = events_screen._collect_needed_readings(validated_spec, refs)
+            inputs = events_screen.load_event_inputs(
+                conn,
+                needed_readings=needed,
+                target_symbol=validated_spec.target_symbol,
             )
+            dev_last_day = (date.fromisoformat(ev.FINAL_OOS_START) - timedelta(days=1)).isoformat()
+            backtest_cutoff = (
+                dev_last_day if as_of_cutoff is None else min(as_of_cutoff, dev_last_day)
+            )
+            target_bench = inputs.benchmark_for(validated_spec.target_symbol)
+            rep = ev.backtest_event(
+                validated_spec,
+                benchmark_prices=target_bench,
+                series=inputs.series,
+                states=inputs.states,
+                cadences=inputs.cadences,
+                avail_rules=inputs.avail_rules,
+                eligible_series=series_keys,
+                state_members=inputs.state_members,
+                referenced_events=refs,
+                as_of=backtest_cutoff,
+            )
+            v2_rep = ev.validate_event_v2(
+                validated_spec,
+                benchmark_prices=target_bench,
+                series=inputs.series,
+                states=inputs.states,
+                cadences=inputs.cadences,
+                avail_rules=inputs.avail_rules,
+                eligible_series=series_keys,
+                state_members=inputs.state_members,
+                referenced_events=refs,
+                mode="descriptive",
+                oos_start=ev.FINAL_OOS_START,
+                as_of=backtest_cutoff,
+            )
+            v2_dict = ev.validation_v2_to_dict(v2_rep)
+            gate_dict = ev.report_to_dict(rep).get("gate")
+            dev_range = v2_dict.get("dev_range")
+            if isinstance(dev_range, Mapping):
+                dev_start = dev_range.get("start")
+                dev_end = dev_range.get("end")
+            else:
+                pass
+            db_gen = store.read_generation(conn)
+
+        prefilter = _eval_event_prefilter(
+            v2_dict,
+            gate_dict,
+            min_episodes=int(args.min_episodes),
+            min_excess_pp=float(args.min_excess_pp),
+        )
+
+        base_data: dict[str, Any] = {
+            "stage": "prefilter_passed" if prefilter["passed"] else "prefilter_rejected",
+            "commit_requested": bool(args.commit),
+            "ledger_touched": False,
+            "promote_ready": False,
+            "oos_accessed": False,
+            "spec_hash": spec_hash,
+            "event_id": existing_event_id,
+            "event_key": parsed_spec.key,
+            "event_created": False,
+            "hypothesis_family": family,
+            "events_version": ev.EVENTS_VERSION,
+            "dev_start": dev_start,
+            "dev_end": dev_end,
+            "oos_start": ev.FINAL_OOS_START,
+            "prefilter": prefilter,
+            "budget": {
+                "max_daily_trials": args.max_daily_trials,
+                "budget_file": str(args.budget_file) if args.budget_file is not None else None,
+                "utc_date": utc_date,
+                "trials_used_before": 0,
+                "trials_used_after": 0,
+                "blocked": False,
+            },
+            "stage2": None,
+            "failing_gates": [],
+            "oos_peek_count": 0,
+            "human_next_command": None,
+        }
+
+        if not prefilter["passed"]:
+            base_data["failing_gates"] = [
+                {"code": "prefilter_rejected", "reason": r} for r in prefilter["failed_reasons"]
+            ]
+            return dev_end, base_data, warnings, db_gen, False
+        else:
+            pass
+
+        if not bool(args.commit):
+            return dev_end, base_data, warnings, db_gen, False
+        else:
+            pass
+
+        if runtime.dry_run:
+            warnings.append("dry-run 模式跳过 Stage 2 写库（未创建事件、未写入 event_trials）")
+            return dev_end, base_data, warnings, db_gen, False
+        else:
+            pass
+
+        # ------------------------------------------------------------------
+        # Stage 2: Budget-Capped Idempotent Event Explore (Agent-Only, Dev-Only)
+        # ------------------------------------------------------------------
+        if not use_api:
+            assert conn is not None
+            refs_s2, _, _ = events_screen._latest_specs_and_versions(conn)
+            found_row = _find_existing_event_db(
+                conn,
+                spec_hash=spec_hash,
+                refs=refs_s2,
+                series_keys=series_keys,
+                state_keys=state_keys,
+            )
+            if found_row is not None:
+                existing_event_id = int(found_row["id"])
+                existing_event_obj = events_screen.get_event_endpoint(
+                    existing_event_id, conn
+                ).model_dump()
+            else:
+                pass
+        else:
+            pass
+
+        existing_trial = (
+            existing_event_obj.get("latest_trial") if isinstance(existing_event_obj, dict) else None
+        )
+        can_reuse_explore = (
+            not bool(args.force_explore)
+            and isinstance(existing_trial, dict)
+            and existing_trial.get("mode") == "explore"
+            and str(existing_trial.get("events_version") or "") == ev.EVENTS_VERSION
+            and str(existing_trial.get("hypothesis_family") or "") == family
+        )
+
+        file_used = _read_budget_file_count(args.budget_file, utc_date, "events_trials")
+        if args.max_daily_trials is not None:
+            if use_api:
+                assert client is not None
+                ledger_used = _count_ledger_trials_today_api(client, "/api/events/trials", utc_date)
+            else:
+                assert conn is not None
+                ledger_used = _count_ledger_trials_today_db(conn, "event_trials", utc_date)
+            used_before = max(file_used, ledger_used)
+        else:
+            used_before = file_used
+
+        base_data["budget"]["trials_used_before"] = used_before
+        base_data["budget"]["trials_used_after"] = used_before
+
+        if (
+            not can_reuse_explore
+            and args.max_daily_trials is not None
+            and used_before >= int(args.max_daily_trials)
+        ):
+            base_data["stage"] = "budget_exhausted"
+            base_data["budget"]["blocked"] = True
+            base_data["failing_gates"] = [
+                {
+                    "code": "daily_trial_budget_reached",
+                    "reason": (
+                        f"UTC {utc_date} 事件试验预算已耗尽"
+                        f"（{used_before}/{args.max_daily_trials}），"
+                        "已阻断写入 event_trials 以保护 FDR"
+                    ),
+                }
+            ]
+            warnings.append("DAILY_TRIAL_BUDGET_REACHED: 已跳过 Stage 2 账本写入")
+            return dev_end, base_data, warnings, db_gen, False
+        else:
+            pass
+
+        # Step 2.1: Ensure event exists.
+        if existing_event_id is not None:
+            event_id = existing_event_id
+            event_created = False
+        elif temp_created_event_id is not None:
+            event_id = temp_created_event_id
+            event_created = True
         else:
             assert conn is not None
             try:
-                trial_resp = events_screen.run_event_trial_endpoint(
-                    trial_req, conn, now, _agent_local_request(runtime)
-                ).model_dump()
+                created_ev_model = events_screen.create_event_endpoint(create_req, conn, now)
             except HTTPException as exc:
                 raise from_http_status(exc.status_code, str(exc.detail)) from exc
-        trial_obj = dict(trial_resp.get("trial") or {})
-        ledger_touched = True
-        _write_budget_file_increment(args.budget_file, utc_date, "events_trials")
-        base_data["budget"]["trials_used_after"] = used_before + 1
+            event_id = int(created_ev_model.id)
+            event_created = True
 
-    base_data["ledger_touched"] = ledger_touched
+        base_data["event_id"] = event_id
+        base_data["event_created"] = event_created
 
-    # Step 2.3: Refresh authoritative EventRecordModel for promote_eligible verdict.
-    if use_api:
-        assert client is not None
-        refreshed = dict(client.get_json(f"/api/events/{event_id}"))
-    else:
-        assert conn is not None
-        refreshed = events_screen.get_event_endpoint(event_id, conn).model_dump()
-        db_gen = store.read_generation(conn)
+        # Step 2.2: Run or reuse Dev `explore` (strictly mode="explore", actor="agent", ZERO OOS!).
+        ledger_touched = False
+        explore_replayed = False
+        if can_reuse_explore and isinstance(existing_trial, dict):
+            trial_obj = dict(existing_trial)
+            explore_replayed = True
+            keep_temp_api_draft = True
+        else:
+            trial_req = _parse_pydantic(
+                events_screen.EventTrialCreateRequest,
+                {
+                    "hypothesis_family": family,
+                    "event_id": event_id,
+                    "mode": "explore",
+                    "actor": "agent",
+                    "actor_id": runtime.actor.id,
+                },
+            )
+            if use_api:
+                assert client is not None
+                trial_resp = dict(
+                    client.request_json(
+                        "POST",
+                        "/api/events/trials",
+                        json_body=trial_req.model_dump(exclude_none=True),
+                    )
+                )
+            else:
+                assert conn is not None
+                try:
+                    trial_resp = events_screen.run_event_trial_endpoint(
+                        trial_req, conn, now, _agent_local_request(runtime)
+                    ).model_dump()
+                except HTTPException as exc:
+                    raise from_http_status(exc.status_code, str(exc.detail)) from exc
+            keep_temp_api_draft = True
+            trial_obj = dict(trial_resp.get("trial") or {})
+            ledger_touched = True
+            _write_budget_file_increment(args.budget_file, utc_date, "events_trials")
+            base_data["budget"]["trials_used_after"] = used_before + 1
 
-    dev_pass = trial_obj.get("dev_pass")
-    fdr_pass = refreshed.get("live_fdr_passed")
-    fdr_q = _finite_float(refreshed.get("live_fdr_q"))
-    p_value = _finite_float(trial_obj.get("p_value"))
-    oos_peeks = int(refreshed.get("oos_peek_count") or 0)
-    promote_eligible = bool(refreshed.get("promote_eligible", False))
-    promote_block_reason = refreshed.get("promote_block_reason")
+        base_data["ledger_touched"] = ledger_touched
 
-    failing_gates: list[dict[str, str]] = []
-    seen_codes: set[str] = set()
+        # Step 2.3: Refresh authoritative EventRecordModel for promote_eligible verdict.
+        if use_api:
+            assert client is not None
+            refreshed = dict(client.get_json(f"/api/events/{event_id}"))
+        else:
+            assert conn is not None
+            refreshed = events_screen.get_event_endpoint(event_id, conn).model_dump()
+            db_gen = store.read_generation(conn)
 
-    def _add_ev_gate(code: str, reason: str) -> None:
-        if code not in seen_codes:
-            seen_codes.add(code)
-            failing_gates.append({"code": code, "reason": reason})
+        dev_pass = trial_obj.get("dev_pass")
+        fdr_pass = refreshed.get("live_fdr_passed")
+        fdr_q = _finite_float(refreshed.get("live_fdr_q"))
+        p_value = _finite_float(trial_obj.get("p_value"))
+        oos_peeks = int(refreshed.get("oos_peek_count") or 0)
+        promote_eligible = bool(refreshed.get("promote_eligible", False))
+        promote_block_reason = refreshed.get("promote_block_reason")
+
+        failing_gates: list[dict[str, str]] = []
+        seen_codes: set[str] = set()
+
+        def _add_ev_gate(code: str, reason: str) -> None:
+            if code not in seen_codes:
+                seen_codes.add(code)
+                failing_gates.append({"code": code, "reason": reason})
+            else:
+                pass
+
+        if dev_pass is not True:
+            rep_map = trial_obj.get("report")
+            raw_fails = rep_map.get("failure_reasons") if isinstance(rep_map, Mapping) else None
+            detail = (
+                "；".join(str(x) for x in raw_fails[:3])
+                if isinstance(raw_fails, list) and raw_fails
+                else f"explore verdict={trial_obj.get('verdict')}"
+            )
+            _add_ev_gate("dev_trial_failed", f"事件 Dev 探索检验未通过：{detail}")
         else:
             pass
 
-    if dev_pass is not True:
-        rep_map = trial_obj.get("report")
-        raw_fails = rep_map.get("failure_reasons") if isinstance(rep_map, Mapping) else None
-        detail = (
-            "；".join(str(x) for x in raw_fails[:3])
-            if isinstance(raw_fails, list) and raw_fails
-            else f"explore verdict={trial_obj.get('verdict')}"
+        if fdr_pass is False:
+            _add_ev_gate("fdr_not_passed", f"事件族 Simes+BH FDR 未通过（q={fdr_q}）")
+        else:
+            pass
+
+        if not promote_eligible:
+            _add_ev_gate(
+                "promote_not_eligible",
+                str(promote_block_reason or "服务端 promote_eligible=false"),
+            )
+        else:
+            pass
+
+        promote_ready = promote_eligible and len(failing_gates) == 0
+        human_cmd = (
+            _build_event_human_command(
+                family,
+                event_id,
+                oos_peek_count=oos_peeks,
+                runtime=runtime,
+            )
+            if promote_ready
+            else None
         )
-        _add_ev_gate("dev_trial_failed", f"事件 Dev 探索检验未通过：{detail}")
-    else:
-        pass
 
-    if fdr_pass is False:
-        _add_ev_gate("fdr_not_passed", f"事件族 Simes+BH FDR 未通过（q={fdr_q}）")
-    else:
-        pass
-
-    if not promote_eligible:
-        _add_ev_gate(
-            "promote_not_eligible",
-            str(promote_block_reason or "服务端 promote_eligible=false"),
-        )
-    else:
-        pass
-
-    promote_ready = promote_eligible and len(failing_gates) == 0
-    human_cmd = (
-        _build_event_human_command(
-            family,
-            event_id,
-            oos_peek_count=oos_peeks,
-            runtime=runtime,
-        )
-        if promote_ready
-        else None
-    )
-
-    base_data["stage"] = "qualified" if promote_ready else "qualification_failed"
-    base_data["promote_ready"] = promote_ready
-    base_data["oos_peek_count"] = oos_peeks
-    base_data["failing_gates"] = failing_gates
-    base_data["human_next_command"] = human_cmd
-    base_data["stage2"] = {
-        "executed": True,
-        "explore_replayed": explore_replayed,
-        "trial_id": trial_obj.get("id"),
-        "trial_verdict": trial_obj.get("verdict"),
-        "dev_pass": dev_pass,
-        "fdr_pass": fdr_pass,
-        "fdr_q": fdr_q,
-        "p_value": p_value,
-        "n_episodes_dev": trial_obj.get("n_episodes_dev"),
-        "stat_obs_pp": _finite_float(trial_obj.get("stat_obs")),
-    }
-    return dev_end, base_data, warnings, db_gen, explore_replayed
+        base_data["stage"] = "qualified" if promote_ready else "qualification_failed"
+        base_data["promote_ready"] = promote_ready
+        base_data["oos_peek_count"] = oos_peeks
+        base_data["failing_gates"] = failing_gates
+        base_data["human_next_command"] = human_cmd
+        base_data["stage2"] = {
+            "executed": True,
+            "explore_replayed": explore_replayed,
+            "trial_id": trial_obj.get("id"),
+            "trial_verdict": trial_obj.get("verdict"),
+            "dev_pass": dev_pass,
+            "fdr_pass": fdr_pass,
+            "fdr_q": fdr_q,
+            "p_value": p_value,
+            "n_episodes_dev": trial_obj.get("n_episodes_dev"),
+            "stat_obs_pp": _finite_float(trial_obj.get("stat_obs")),
+        }
+        return dev_end, base_data, warnings, db_gen, explore_replayed
+    finally:
+        _cleanup_temp_api_draft()
 
 
 # ---------------------------------------------------------------------------
