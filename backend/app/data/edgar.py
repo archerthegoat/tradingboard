@@ -18,6 +18,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.domain.edgar_facts import (
+    COVER_PAGE_SHARES_CONCEPT,
     CURATED_CONCEPTS,
     DEI_CONCEPTS,
     IFRS_20F_FORMS,
@@ -29,8 +30,46 @@ TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 DATA_BASE_URL = "https://data.sec.gov"
 DEFAULT_RATE_PER_SEC = 8.0
 ALLOWED_UNITS = frozenset({"USD", "shares", "USD/shares"})
+ALL_SEC_FORMS: frozenset[str] = SEC_FORMS | IFRS_20F_FORMS
+COMMON_SHARES_FALLBACK_CONCEPT = "CommonStockSharesOutstanding"
 NON_SEC_CIK = "NON_SEC"
 NOT_APPLICABLE_FORM = "NOT_APPLICABLE"
+
+# Ordered (priority-descending) `ifrs-full` tag -> canonical concept mapping (USD/shares only).
+# Lower priority index wins if a filing reports multiple aliases on the same period & accession.
+IFRS_CONCEPT_PRIORITY: tuple[tuple[str, str], ...] = (
+    ("RevenueFromContractsWithCustomers", "RevenueFromContractWithCustomerExcludingAssessedTax"),
+    ("Revenue", "Revenues"),
+    ("CostOfSales", "CostOfRevenue"),
+    ("GrossProfit", "GrossProfit"),
+    ("ProfitLossFromOperatingActivities", "OperatingIncomeLoss"),
+    ("ProfitLossAttributableToOwnersOfParent", "NetIncomeLoss"),
+    ("ProfitLoss", "ProfitLoss"),
+    ("CashFlowsFromUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivities"),
+    (
+        "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+        "PaymentsToAcquirePropertyPlantAndEquipment",
+    ),
+    (
+        "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+        "PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets",
+    ),
+    ("EquityAttributableToOwnersOfParent", "StockholdersEquity"),
+    ("Equity", "StockholdersEquity"),
+    ("CashAndCashEquivalents", "CashAndCashEquivalentsAtCarryingValue"),
+    ("TradeAndOtherCurrentReceivables", "AccountsReceivableNetCurrent"),
+    ("NoncurrentBorrowings", "LongTermDebtNoncurrent"),
+    ("CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings", "DebtCurrent"),
+    ("AdjustedWeightedAverageShares", "WeightedAverageNumberOfDilutedSharesOutstanding"),
+    ("WeightedAverageShares", "WeightedAverageNumberOfSharesOutstandingBasic"),
+    ("NumberOfSharesOutstanding", COVER_PAGE_SHARES_CONCEPT),
+    ("NumberOfSharesIssued", COVER_PAGE_SHARES_CONCEPT),
+    ("DilutedEarningsLossPerShare", "EarningsPerShareDiluted"),
+    ("BasicEarningsLossPerShare", "EarningsPerShareBasic"),
+)
+IFRS_TO_CANONICAL: dict[str, tuple[int, str]] = {
+    tag: (idx, canon) for idx, (tag, canon) in enumerate(IFRS_CONCEPT_PRIORITY)
+}
 
 
 class SecConfigError(RuntimeError):
@@ -262,7 +301,7 @@ def parse_submissions(payload: object, *, fallback_cik: str | None = None) -> Su
             sic=sic,
             sic_description=sic_desc,
             latest_form=latest_foreign[2] if latest_foreign is not None else None,
-            latest_accn=None,
+            latest_accn=latest_foreign[1] if latest_foreign is not None else None,
             latest_filed=latest_foreign[0] if latest_foreign is not None else None,
             is_ifrs_20f=latest_foreign is not None,
         )
@@ -282,27 +321,97 @@ def fetch_submissions(
     return parse_submissions(response.json(), fallback_cik=cik10)
 
 
-def parse_company_facts(
-    symbol: str,
-    cik: str,
-    payload: object,
-    *,
-    concepts: frozenset[str] = CURATED_CONCEPTS,
-) -> list[FinancialFact]:
-    """Parse SEC `/api/xbrl/companyfacts/CIK{cik10}.json` into curated `FinancialFact` rows."""
-    if not isinstance(payload, dict):
-        raise ValueError("SEC companyfacts returned non-object JSON")
+def _parse_instant_share_buckets(
+    node: object,
+) -> dict[tuple[str, str], tuple[float, str, str]]:
+    """Parse instant `shares` rows grouped by `(end_date, accn)`, dropping multi-class buckets."""
+    if not isinstance(node, dict):
+        return {}
     else:
         pass
-    cik10 = format_cik(cik)
-    facts_root = payload.get("facts") if isinstance(payload.get("facts"), dict) else {}
-    us_gaap = facts_root.get("us-gaap") if isinstance(facts_root.get("us-gaap"), dict) else {}
-    dei = facts_root.get("dei") if isinstance(facts_root.get("dei"), dict) else {}
-    out: list[FinancialFact] = []
-    sym_upper = symbol.strip().upper()
+    units = node.get("units") if isinstance(node.get("units"), dict) else {}
+    rows = units.get("shares")
+    if not isinstance(rows, list):
+        return {}
+    else:
+        pass
+    buckets: dict[tuple[str, str], list[tuple[float, str, str]]] = {}
+    for entry in rows:
+        if not isinstance(entry, dict):
+            continue
+        else:
+            pass
+        form = str(entry.get("form") or "").strip().upper()
+        if form not in ALL_SEC_FORMS:
+            continue
+        else:
+            pass
+        raw_val = entry.get("val")
+        if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
+            continue
+        else:
+            pass
+        val = float(raw_val)
+        if not math.isfinite(val):
+            continue
+        else:
+            pass
+        end_raw = str(entry.get("end") or "").strip()[:10]
+        filed_raw = str(entry.get("filed") or "").strip()[:10]
+        accn_raw = str(entry.get("accn") or "").strip()
+        if len(end_raw) != 10 or len(filed_raw) != 10 or not accn_raw or end_raw > filed_raw:
+            continue
+        else:
+            pass
+        buckets.setdefault((end_raw, accn_raw), []).append((val, form, filed_raw))
 
-    for concept, node in us_gaap.items():
-        if concept not in concepts or not isinstance(node, dict):
+    clean: dict[tuple[str, str], tuple[float, str, str]] = {}
+    for bucket_key, bucket_entries in buckets.items():
+        distinct_vals = {v for v, _, _ in bucket_entries}
+        if len(distinct_vals) != 1:
+            continue
+        else:
+            pass
+        only_val = next(iter(distinct_vals))
+        if only_val <= 0.0:
+            continue
+        else:
+            pass
+        _, best_form, best_filed = max(bucket_entries, key=lambda item: (item[2], item[1]))
+        clean[bucket_key] = (only_val, best_form, best_filed)
+    return clean
+
+
+def _extract_taxonomy_facts(
+    sym_upper: str,
+    cik10: str,
+    taxonomy: str,
+    section: dict[str, object],
+    *,
+    concepts: frozenset[str],
+    alias_map: dict[str, tuple[int, str]] | None = None,
+) -> list[FinancialFact]:
+    """Parse `us-gaap` or `ifrs-full` facts across `10-K/10-Q/20-F/40-F` (USD/shares only)."""
+    out: list[FinancialFact] = []
+    best_by_pk: dict[tuple[str, str, str, str, str], tuple[int, FinancialFact]] = {}
+    direct_prio = (len(alias_map) + 1) if alias_map is not None else 0
+
+    for raw_tag, node in section.items():
+        if not isinstance(node, dict):
+            continue
+        else:
+            pass
+        if alias_map is not None:
+            mapped = alias_map.get(raw_tag)
+            if mapped is not None:
+                prio, canon_concept = mapped
+            elif raw_tag in concepts:
+                prio, canon_concept = direct_prio, raw_tag
+            else:
+                continue
+        else:
+            prio, canon_concept = 0, raw_tag
+        if canon_concept not in concepts:
             continue
         else:
             pass
@@ -318,7 +427,7 @@ def parse_company_facts(
                 else:
                     pass
                 form = str(entry.get("form") or "").strip().upper()
-                if form not in SEC_FORMS:
+                if form not in ALL_SEC_FORMS:
                     continue
                 else:
                     pass
@@ -340,81 +449,96 @@ def parse_company_facts(
                     continue
                 else:
                     pass
-                out.append(
-                    FinancialFact(
-                        symbol=sym_upper,
-                        cik=cik10,
-                        taxonomy="us-gaap",
-                        concept=concept,
-                        start_date=start_raw if len(start_raw) == 10 else "",
-                        end_date=end_raw,
-                        value=val,
-                        unit=unit,
-                        form=form,
-                        accn=accn_raw,
-                        filed=filed_raw,
-                    )
+                start_norm = start_raw if len(start_raw) == 10 else ""
+                fact = FinancialFact(
+                    symbol=sym_upper,
+                    cik=cik10,
+                    taxonomy=taxonomy,
+                    concept=canon_concept,
+                    start_date=start_norm,
+                    end_date=end_raw,
+                    value=val,
+                    unit=unit,
+                    form=form,
+                    accn=accn_raw,
+                    filed=filed_raw,
                 )
+                if alias_map is None:
+                    out.append(fact)
+                else:
+                    pk = (canon_concept, start_norm, end_raw, unit, accn_raw)
+                    prev = best_by_pk.get(pk)
+                    if (
+                        prev is None
+                        or prio < prev[0]
+                        or (prio == prev[0] and fact.filed > prev[1].filed)
+                    ):
+                        best_by_pk[pk] = (prio, fact)
+                    else:
+                        pass
+    if alias_map is None:
+        return out
+    else:
+        return [item[1] for item in best_by_pk.values()]
+
+
+def parse_company_facts(
+    symbol: str,
+    cik: str,
+    payload: object,
+    *,
+    concepts: frozenset[str] = CURATED_CONCEPTS,
+) -> list[FinancialFact]:
+    """Parse SEC `/api/xbrl/companyfacts/CIK{cik10}.json` into curated `FinancialFact` rows.
+
+    Supports US-GAAP `10-K/10-Q/20-F/40-F`, `ifrs-full` USD/shares `20-F/40-F`, `dei` cover-page
+    shares (fail-closed on multi-class buckets), and `us-gaap:CommonStockSharesOutstanding`
+    fallback for multi-class issuers when DEI cover-page shares are unavailable.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("SEC companyfacts returned non-object JSON")
+    else:
+        pass
+    cik10 = format_cik(cik)
+    facts_root = payload.get("facts") if isinstance(payload.get("facts"), dict) else {}
+    us_gaap = facts_root.get("us-gaap") if isinstance(facts_root.get("us-gaap"), dict) else {}
+    ifrs_full = facts_root.get("ifrs-full") if isinstance(facts_root.get("ifrs-full"), dict) else {}
+    dei = facts_root.get("dei") if isinstance(facts_root.get("dei"), dict) else {}
+    sym_upper = symbol.strip().upper()
+
+    out: list[FinancialFact] = _extract_taxonomy_facts(
+        sym_upper, cik10, "us-gaap", us_gaap, concepts=concepts
+    )
+    if ifrs_full:
+        out.extend(
+            _extract_taxonomy_facts(
+                sym_upper,
+                cik10,
+                "ifrs-full",
+                ifrs_full,
+                concepts=concepts,
+                alias_map=IFRS_TO_CANONICAL,
+            )
+        )
+    else:
+        pass
 
     # Parse curated `dei` instant cover-page concepts (e.g. `EntityCommonStockSharesOutstanding`).
-    # Group by `(concept, end_date, accn)` BEFORE returning so multi-class filings with >1 distinct
-    # share-class value on the same cover page are dropped fail-closed instead of collapsing onto a
-    # single SQLite PK row (`symbol, taxonomy, concept, start_date, end_date, unit, accn`).
+    # Multi-class filings with >1 distinct value on the same `(end_date, accn)` drop fail-closed.
     dei_wanted = concepts & DEI_CONCEPTS
+    dei_cover_accns: set[str] = set()
     for concept, node in dei.items():
-        if concept not in dei_wanted or not isinstance(node, dict):
+        if concept not in dei_wanted:
             continue
         else:
             pass
-        units = node.get("units") if isinstance(node.get("units"), dict) else {}
-        rows = units.get("shares")
-        if not isinstance(rows, list):
-            continue
-        else:
-            pass
-        buckets: dict[tuple[str, str], list[tuple[float, str, str]]] = {}
-        for entry in rows:
-            if not isinstance(entry, dict):
-                continue
+        for (end_raw, accn_raw), (only_val, best_form, best_filed) in _parse_instant_share_buckets(
+            node
+        ).items():
+            if concept == COVER_PAGE_SHARES_CONCEPT:
+                dei_cover_accns.add(accn_raw)
             else:
                 pass
-            form = str(entry.get("form") or "").strip().upper()
-            if form not in SEC_FORMS:
-                continue
-            else:
-                pass
-            raw_val = entry.get("val")
-            if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
-                continue
-            else:
-                pass
-            val = float(raw_val)
-            if not math.isfinite(val):
-                continue
-            else:
-                pass
-            end_raw = str(entry.get("end") or "").strip()[:10]
-            filed_raw = str(entry.get("filed") or "").strip()[:10]
-            accn_raw = str(entry.get("accn") or "").strip()
-            if len(end_raw) != 10 or len(filed_raw) != 10 or not accn_raw or end_raw > filed_raw:
-                continue
-            else:
-                pass
-            buckets.setdefault((end_raw, accn_raw), []).append((val, form, filed_raw))
-
-        for (end_raw, accn_raw), bucket_entries in buckets.items():
-            distinct_vals = {v for v, _, _ in bucket_entries}
-            if len(distinct_vals) != 1:
-                continue
-            else:
-                pass
-            only_val = next(iter(distinct_vals))
-            if only_val <= 0.0:
-                continue
-            else:
-                pass
-            # Keep latest `(filed, form)` metadata when identical values duplicate.
-            _, best_form, best_filed = max(bucket_entries, key=lambda item: (item[2], item[1]))
             out.append(
                 FinancialFact(
                     symbol=sym_upper,
@@ -430,6 +554,50 @@ def parse_company_facts(
                     filed=best_filed,
                 )
             )
+
+    # Multi-class issuer fallback (e.g. V, KKR, STZ): ingest unambiguous consolidated
+    # `us-gaap:CommonStockSharesOutstanding` and expose as `us-gaap` cover-share fallback
+    # strictly for accessions where `dei:EntityCommonStockSharesOutstanding` was absent/dropped.
+    if (
+        COMMON_SHARES_FALLBACK_CONCEPT in concepts or COVER_PAGE_SHARES_CONCEPT in concepts
+    ) and COMMON_SHARES_FALLBACK_CONCEPT in us_gaap:
+        common_buckets = _parse_instant_share_buckets(us_gaap.get(COMMON_SHARES_FALLBACK_CONCEPT))
+        for (end_raw, accn_raw), (only_val, best_form, best_filed) in common_buckets.items():
+            out.append(
+                FinancialFact(
+                    symbol=sym_upper,
+                    cik=cik10,
+                    taxonomy="us-gaap",
+                    concept=COMMON_SHARES_FALLBACK_CONCEPT,
+                    start_date="",
+                    end_date=end_raw,
+                    value=only_val,
+                    unit="shares",
+                    form=best_form,
+                    accn=accn_raw,
+                    filed=best_filed,
+                )
+            )
+            if COVER_PAGE_SHARES_CONCEPT in concepts and accn_raw not in dei_cover_accns:
+                out.append(
+                    FinancialFact(
+                        symbol=sym_upper,
+                        cik=cik10,
+                        taxonomy="us-gaap",
+                        concept=COVER_PAGE_SHARES_CONCEPT,
+                        start_date="",
+                        end_date=end_raw,
+                        value=only_val,
+                        unit="shares",
+                        form=best_form,
+                        accn=accn_raw,
+                        filed=best_filed,
+                    )
+                )
+            else:
+                pass
+    else:
+        pass
     return out
 
 

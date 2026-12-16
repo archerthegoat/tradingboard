@@ -168,7 +168,7 @@ def test_yahoo_rate_limiter_pacing_and_429_circuit_breaker():
     assert limiter.acquire() == pytest.approx(1.30)
     assert waits == [pytest.approx(0.65), pytest.approx(1.30)]
 
-    # 429/999 backoff (30, 60, 120) and circuit breaker tripping on 5th consecutive 429.
+    # 429/999 backoff (5, 15, 30) and circuit breaker tripping on 5th consecutive 429.
     calls = 0
     backoff_sleeps: list[float] = []
 
@@ -180,7 +180,7 @@ def test_yahoo_rate_limiter_pacing_and_429_circuit_breaker():
     http = httpx.Client(base_url="https://yahoo.test", transport=httpx.MockTransport(handler_429))
     breaker = yahoo.YahooCircuitBreaker(max_consecutive=5)
 
-    # First symbol burns 4 attempts (3 backoffs: 30, 60, 120), raising after retry exhaustion.
+    # First symbol burns 4 attempts (3 backoffs: 5, 15, 30), raising after retry exhaustion.
     with pytest.raises(yahoo.YahooRateLimitError):
         yahoo.fetch_daily_with_splits(
             http,
@@ -192,7 +192,7 @@ def test_yahoo_rate_limiter_pacing_and_429_circuit_breaker():
             sleeper=backoff_sleeps.append,
         )
     assert calls == 4
-    assert backoff_sleeps == [30.0, 60.0, 120.0]
+    assert backoff_sleeps == [5.0, 15.0, 30.0]
     assert breaker.consecutive_rate_limits == 4
     assert breaker.is_open is False
 
@@ -209,7 +209,7 @@ def test_yahoo_rate_limiter_pacing_and_429_circuit_breaker():
         )
     assert calls == 5
     assert breaker.is_open is True
-    assert backoff_sleeps == [30.0, 60.0, 120.0]
+    assert backoff_sleeps == [5.0, 15.0, 30.0]
 
     # Third symbol is short-circuited before any HTTP request hits the transport.
     with pytest.raises(yahoo.YahooRateLimitError):
@@ -757,9 +757,11 @@ def test_zero_fmp_calls_with_default_env_and_sla_exit_codes(tmp_path, monkeypatc
 
 def test_catchup_idempotency_and_systemd_catchup_job_and_timer(conn, tmp_path, monkeypatch):
     ensure_fixed(conn, NOW)
-    # Seed all core bars, macro bars, FRED, CBOE, and CFTC at fresh dates.
+    # Seed all core bars, macro bars, cross-asset dividends, FRED, CBOE, and CFTC at fresh dates.
     for sym in [*freshness.CORE_BAR_SYMBOLS, *freshness.MACRO_BAR_LIST]:
         _seed(conn, sym, "etf", [("2010-01-04", 50.0), ("2026-11-05", 100.0)], source="yahoo")
+    for sym in freshness.CROSS_ASSET_DIVIDEND_SYMBOLS:
+        store.replace_dividends(conn, sym, "2010-01-04", "2026-11-05", [], "yahoo", NOW.isoformat())
     for k in fred.SERIES:
         store.upsert_series(conn, k, [("2026-11-05", 4.2)], "fred", NOW.isoformat())
     for k in cboe.SERIES:
@@ -914,6 +916,8 @@ def test_catchup_refreshes_lagging_cboe_iv_and_daily_fred_not_weekly_nfci(conn):
     ensure_fixed(conn, NOW)
     for sym in [*freshness.CORE_BAR_SYMBOLS, *freshness.MACRO_BAR_LIST]:
         _seed(conn, sym, "etf", [("2010-01-04", 50.0), ("2026-11-05", 100.0)], source="yahoo")
+    for sym in freshness.CROSS_ASSET_DIVIDEND_SYMBOLS:
+        store.replace_dividends(conn, sym, "2010-01-04", "2026-11-05", [], "yahoo", NOW.isoformat())
     for k in fred.SERIES:
         day = "2026-10-30" if k in freshness.FRED_WEEKLY_KEYS else "2026-11-04"
         store.upsert_series(conn, k, [(day, 4.2)], "fred", NOW.isoformat())

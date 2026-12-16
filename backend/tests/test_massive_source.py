@@ -1940,6 +1940,8 @@ def test_catchup_cnbc_gating_yahoo_vs_massive_and_edge_branches(monkeypatch, tmp
             kind="future" if sym == "WTI" else "etf",
             source=src,
         )
+    for sym in freshness.CROSS_ASSET_DIVIDEND_SYMBOLS:
+        store.replace_dividends(conn, sym, "2010-01-04", "2026-12-01", [], "massive", "t")
     for k in fred.SERIES:
         day = (
             "2026-11-27"

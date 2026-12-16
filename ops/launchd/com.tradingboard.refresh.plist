@@ -9,7 +9,7 @@
     <array>
         <string>/bin/bash</string>
         <string>-c</string>
-        <string>cd "__REPO__" &amp;&amp; mkdir -p data/logs &amp;&amp; { rc=0; make refresh || rc=$?; make refresh-spx SOURCE=yahoo || rc=$?; uv run --project backend tb warm --base http://127.0.0.1:4200 || true; exit "$rc"; } &gt;&gt; data/logs/refresh.log 2&gt;&amp;1</string>
+        <string>cd "__REPO__" &amp;&amp; TB_REPO_ROOT="$PWD" TB_REFRESH_MODE=eod /bin/bash ops/systemd/refresh-job.sh</string>
     </array>
     <key>EnvironmentVariables</key>
     <dict>

@@ -33,7 +33,7 @@ USER_AGENT = (
 DEFAULT_RATE_PER_SEC = 1.5
 DEFAULT_JITTER_FRACTION = 0.30
 RATE_LIMIT_STATUSES = frozenset({429, 999})
-BACKOFF_SECONDS = (30.0, 60.0, 120.0)
+BACKOFF_SECONDS = (5.0, 15.0, 30.0)
 MAX_CONSECUTIVE_429 = 5
 
 # Pinned Yahoo ticker mapping for indices, rates, front-month commodity futures, and FX.
@@ -194,6 +194,10 @@ class YahooCircuitBreaker:
         with self._lock:
             self._consecutive = 0
 
+    def reset(self) -> None:
+        """Reset consecutive rate-limit counter back to zero."""
+        self.record_success()
+
     def record_rate_limit(self) -> bool:
         """Increment consecutive 429/999 counter; return True once breaker is open."""
         with self._lock:
@@ -202,6 +206,12 @@ class YahooCircuitBreaker:
 
 
 RATE_LIMITER = YahooRateLimiter()
+SHARED_BREAKER = YahooCircuitBreaker()
+
+
+def new_circuit_breaker(max_consecutive: int = MAX_CONSECUTIVE_429) -> YahooCircuitBreaker:
+    """Create a clean run-scoped `YahooCircuitBreaker` shared across pipeline stages."""
+    return YahooCircuitBreaker(max_consecutive=max_consecutive)
 
 
 def _resolve_tz(name: object) -> ZoneInfo:

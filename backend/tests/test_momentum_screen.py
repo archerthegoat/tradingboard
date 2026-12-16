@@ -582,8 +582,8 @@ def test_launchd_refresh_plist_runs_daily_refresh_and_yahoo_spx():
         data = plistlib.load(fh)
     assert data["Label"] == "com.tradingboard.refresh"
     cmd = data["ProgramArguments"][-1]
-    assert "make refresh" in cmd
-    assert "make refresh-spx SOURCE=yahoo" in cmd
+    assert "__REPO__" in cmd
+    assert "ops/systemd/refresh-job.sh" in cmd
     assert data["EnvironmentVariables"]["LONGBRIDGE_REGION"] == "global"
 
 
