@@ -123,7 +123,7 @@ export function UnifiedLedgerPanel({
         actor: t.actor_id ? `${t.actor} (${t.actor_id})` : t.actor,
         family: t.hypothesis_family,
         verdict: t.verdict,
-        verdictLabel: t.verdict,
+        verdictLabel: vm.label,
         verdictTone: vm.tone,
         metricText: `${t.n_episodes_dev ?? '—'}轮 · ${fmtSignedPp(t.stat_obs)}`,
         pValue: t.p_value ?? null,
@@ -251,10 +251,10 @@ export function UnifiedLedgerPanel({
   return (
     <section aria-label="不可篡改账本" className="flex flex-col gap-3 text-xs">
       {/* Single Dual-Chain Integrity Bar + Scope & View Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border bg-surface p-3.5">
+      <div className="tb-glass flex flex-wrap items-center justify-between gap-2.5 rounded-xl p-3.5">
         <div className="flex flex-wrap items-center gap-2">
-          {renderChainPill('event_trials', '事件账本哈希链状态', evQ, eventTrials.length)}
-          {renderChainPill('strategy_trials', '策略账本哈希链状态', stQ, strategyTrials.length)}
+          {renderChainPill('事件审计链', '事件账本哈希链状态', evQ, eventTrials.length)}
+          {renderChainPill('策略审计链', '策略账本哈希链状态', stQ, strategyTrials.length)}
         </div>
         <Segmented ariaLabel="账本范围筛选" value={scope} options={scopeOptions} onChange={setScope} size="xs" />
       </div>
@@ -274,13 +274,13 @@ export function UnifiedLedgerPanel({
       {/* Tampered Hash Chain Alerts */}
       {evQ.data && !evQ.data.chain_valid && (
         <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-xs text-rose-200">
-          <p className="font-semibold">检测到 event_trials 哈希链异常，已阻断写入与挂出：</p>
+          <p className="font-semibold">检测到事件审计链哈希异常，已阻断写入与挂出：</p>
           <ul className="mt-1 list-disc pl-5">{evQ.data.chain_errors.map((e) => <li key={e}>{e}</li>)}</ul>
         </div>
       )}
       {stQ.data && !stQ.data.chain_valid && (
         <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-xs text-rose-200">
-          <p className="font-semibold">检测到 strategy_trials 哈希链异常，已阻断写入与晋升：</p>
+          <p className="font-semibold">检测到策略审计链哈希异常，已阻断写入与晋升：</p>
           <ul className="mt-1 list-disc pl-5">{stQ.data.chain_errors.map((e) => <li key={e}>{e}</li>)}</ul>
         </div>
       )}
@@ -296,14 +296,14 @@ export function UnifiedLedgerPanel({
             className={cn('inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs tabular-nums', showFailed ? 'border-sky-400/50 bg-sky-500/15 text-info' : 'border-border bg-elevated text-secondary hover:text-primary')}
           >
             <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{showFailed ? '折叠 fail_dev / fail_fdr 归档' : `展开失败归档（${view === 'families' ? `${failedFamilyCount} 族` : `${failedTrialCount} 条`}）`}</span>
+            <span>{showFailed ? '收起未达标归档' : `展开失败归档（${view === 'families' ? `${failedFamilyCount} 族` : `${failedTrialCount} 条`}）`}</span>
           </button>
         )}
       </div>
 
       {/* View 1: Hypothesis Family FDR Summary with Expandable Member Rows */}
       {view === 'families' && (
-        <section aria-label="假设族 FDR 汇总" className="overflow-hidden rounded-lg border border-border bg-surface">
+        <section aria-label="假设族 FDR 汇总" className="tb-glass overflow-hidden rounded-xl">
           {visibleFamilies.length === 0 ? (
             <p className="p-6 text-center text-secondary">
               {scopedFamilies.length === 0 ? '尚无假设族记录。' : `当前 ${failedFamilyCount} 个假设族未通过 FDR（已默认折叠，M 分母完整保留）。`}
@@ -390,10 +390,10 @@ export function UnifiedLedgerPanel({
 
       {/* View 2: Immutable Hash-Chain Stream (8-col table with full expandable rejection reasons) */}
       {view === 'stream' && (
-        <section aria-label="哈希链流水" className="overflow-hidden rounded-lg border border-border bg-surface">
+        <section aria-label="哈希链流水" className="tb-glass overflow-hidden rounded-xl">
           {visibleTrials.length === 0 ? (
             <p className="p-6 text-center text-secondary">
-              {scopedTrials.length === 0 ? '尚无不可篡改账本流水记录。' : `全部 ${failedTrialCount} 条流水均为 fail_dev / fail_fdr 已折叠（底层哈希链与 M 分母完整保留）。`}
+              {scopedTrials.length === 0 ? '尚无不可篡改账本流水记录。' : `全部 ${failedTrialCount} 条流水均为未达标归档已折叠（底层哈希链与 M 分母完整保留）。`}
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -452,7 +452,7 @@ export function UnifiedLedgerPanel({
                             <td colSpan={8} className="px-5 py-2.5 text-xs">
                               <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-secondary">
                                 <span>窥探 {t.peeksText}</span>
-                                <span>完整 row_hash: {t.rowHash}</span>
+                                <span>链校验码：{t.rowHash}</span>
                               </div>
                               {t.reasons.length > 0 && <p className="mt-1.5 text-neg">完整驳回原因：{t.reasons.join('；')}</p>}
                             </td>

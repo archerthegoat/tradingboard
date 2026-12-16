@@ -1,4 +1,13 @@
-import type { KnownVolRegimeLabel, QuantSplitMode, SimulationEngineId, VolRegimeLabel } from '@/api/queries'
+import type {
+  KnownVolRegimeLabel,
+  QuantileStats,
+  QuantSplitMode,
+  SimulationEngineId,
+  SimulationHistogram,
+  SimulationReport,
+  SimulationRunItem,
+  VolRegimeLabel,
+} from '@/api/queries'
 
 export function isFiniteNum(value: number | null | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value)
@@ -44,6 +53,48 @@ export function fmtEquityMultiple(value: number | null | undefined, digits = 2):
   return isFiniteNum(value) ? `${value.toFixed(digits)}×` : '—'
 }
 
+export function fmtHorizonWindow(sessions: number | null | undefined): string {
+  if (!isFiniteNum(sessions) || sessions <= 0) return '参数邻域'
+  if (sessions % 252 === 0) return `${sessions / 252}年窗口`
+  if (sessions >= 245 && sessions <= 258) return '1年窗口'
+  return `${Math.round(sessions)}日窗口`
+}
+
+export function fmtFillConvention(raw: string | null | undefined): string {
+  if (raw === 'next_open') return '次日开盘'
+  if (raw === 'next_close') return '次日收盘'
+  if (raw === 'same_close') return '当日收盘'
+  return raw?.trim() || '次日开盘'
+}
+
+export function fmtCashYield(raw: string | null | undefined): string {
+  if (!raw || raw === 'none') return '无现金息'
+  if (raw === 'US3M') return '美债短息'
+  return raw
+}
+
+export function fmtRebalanceCadence(raw: string | null | undefined): string {
+  if (!raw || raw === 'daily') return '日频'
+  if (raw === 'weekly') return '周频'
+  if (raw === 'monthly') return '月频'
+  return raw
+}
+
+const SCENARIO_LABELS: Record<string, string> = {
+  pr_stationary_auto: '平稳块自助',
+  pr_auto: '平稳块自助',
+  cbb_block21: '循环块 (21日)',
+  crisis_2x_overweight: '2× 危机加权',
+  student_t_df5: '厚尾 t(5) 压力',
+  joint_param_perturbation: '联合参数 ±20%',
+  timing_friction_jitter: '延迟与摩擦抖动',
+  timing_jitter_default: '时滞与滑点抖动',
+}
+
+export function formatScenarioLabel(scenarioId: string): string {
+  return SCENARIO_LABELS[scenarioId] ?? scenarioId
+}
+
 export const VOL_REGIME_ORDER: readonly KnownVolRegimeLabel[] = ['low_vol', 'normal_vol', 'high_vol', 'crisis'] as const
 
 export const VOL_REGIME_META: Record<
@@ -86,33 +137,155 @@ export function formatAssetClassLabel(key: string): string {
   return ASSET_CLASS_LABELS[key] ?? key
 }
 
-export const SPLIT_MODE_META: Record<QuantSplitMode, { label: string; chip: string }> = {
-  dev_only: { label: 'Dev 截断样本（OOS 封存）', chip: 'border-sky-500/28 bg-sky-500/14 text-info' },
-  full_unsealed: { label: '全样本（OOS 已揭封）', chip: 'border-emerald-500/25 bg-emerald-500/12 text-pos' },
+export const SPLIT_MODE_META: Record<QuantSplitMode, { label: string; shortLabel: string; chip: string }> = {
+  dev_only: { label: 'Dev 截断样本（OOS 封存）', shortLabel: '样本内', chip: 'border-sky-500/28 bg-sky-500/14 text-info' },
+  full_unsealed: { label: '全样本（OOS 已揭封）', shortLabel: '全样本', chip: 'border-emerald-500/25 bg-emerald-500/12 text-pos' },
 }
 
 export type McEngineGroupKey = 'block_bootstrap' | 'timing_jitter' | 'regime_stress' | 'garch_fhs'
 
 export const MC_ENGINE_GROUPS: ReadonlyArray<{ key: McEngineGroupKey; label: string }> = [
-  { key: 'block_bootstrap', label: 'Block Bootstrap' },
-  { key: 'timing_jitter', label: 'Timing & Param Jitter' },
-  { key: 'regime_stress', label: 'Vol-Regime Stress' },
-  { key: 'garch_fhs', label: 'GARCH-FHS' },
+  { key: 'block_bootstrap', label: '稳态块自助法' },
+  { key: 'timing_jitter', label: '时滞与摩擦扰动' },
+  { key: 'regime_stress', label: '2× 危机状态压力' },
+  { key: 'garch_fhs', label: 'GARCH 尾部压力' },
 ]
 
 export const MC_ENGINE_META: Record<
   SimulationEngineId,
   { groupKey: McEngineGroupKey; label: string; shortLabel: string; description: string }
 > = {
-  block_bootstrap: { groupKey: 'block_bootstrap', label: 'Block Bootstrap', shortLabel: 'Block Bootstrap', description: '配对 Politis–Romano 平稳块自助抽样（保留收益自相关与跨资产同步性）' },
-  stationary_block_bootstrap: { groupKey: 'block_bootstrap', label: 'Block Bootstrap', shortLabel: 'Block Bootstrap', description: '配对 Politis–Romano 平稳块自助抽样（保留收益自相关与跨资产同步性）' },
-  cbb: { groupKey: 'block_bootstrap', label: 'Block Bootstrap (CBB)', shortLabel: 'Block Bootstrap (CBB)', description: '固定块长循环块自助抽样（Circular Block Bootstrap）' },
-  circular_block_bootstrap: { groupKey: 'block_bootstrap', label: 'Block Bootstrap (CBB)', shortLabel: 'Block Bootstrap (CBB)', description: '固定块长循环块自助抽样（Circular Block Bootstrap）' },
-  timing_jitter: { groupKey: 'timing_jitter', label: 'Timing & Param Jitter', shortLabel: 'Timing & Param Jitter', description: '因果非负执行延迟与摩擦冲击（检验调仓时点与费用脆弱性）' },
-  joint_param: { groupKey: 'timing_jitter', label: 'Joint Param Perturbation (LHS)', shortLabel: 'Joint Param LHS', description: '分层拉丁超立方多参数联合扰动（检验参数高原稳健性与最弱邻域留存率）' },
-  timing_friction_jitter: { groupKey: 'timing_jitter', label: 'Timing & Param Jitter', shortLabel: 'Timing & Param Jitter', description: '因果非负执行延迟与摩擦冲击（检验调仓时点与费用脆弱性）' },
-  regime_stress: { groupKey: 'regime_stress', label: 'Vol-Regime Stress', shortLabel: 'Vol-Regime Stress', description: '因果波动率分期马尔可夫块压力测试（含危机加权与高波突袭情境）' },
-  regime_markov_stress: { groupKey: 'regime_stress', label: 'Vol-Regime Stress', shortLabel: 'Vol-Regime Stress', description: '因果波动率分期马尔可夫块压力测试（含危机加权与高波突袭情境）' },
-  garch_fhs: { groupKey: 'garch_fhs', label: 'GARCH-FHS', shortLabel: 'GARCH-FHS', description: 'Dev 拟合 GARCH(1,1) 过滤历史模拟与厚尾压力测试' },
-  garch_fhs_stress: { groupKey: 'garch_fhs', label: 'GARCH-FHS', shortLabel: 'GARCH-FHS', description: 'Dev 拟合 GARCH(1,1) 过滤历史模拟与厚尾压力测试' },
+  block_bootstrap: { groupKey: 'block_bootstrap', label: '稳态块自助法', shortLabel: '稳态块自助', description: '配对平稳块自助抽样，保留收益自相关与跨资产同步性' },
+  stationary_block_bootstrap: { groupKey: 'block_bootstrap', label: '稳态块自助法', shortLabel: '稳态块自助', description: '配对平稳块自助抽样，保留收益自相关与跨资产同步性' },
+  cbb: { groupKey: 'block_bootstrap', label: '循环块自助法 (CBB)', shortLabel: '循环块自助', description: '固定块长循环块自助抽样对照验证' },
+  circular_block_bootstrap: { groupKey: 'block_bootstrap', label: '循环块自助法 (CBB)', shortLabel: '循环块自助', description: '固定块长循环块自助抽样对照验证' },
+  timing_jitter: { groupKey: 'timing_jitter', label: '时滞与摩擦扰动', shortLabel: '时滞摩擦', description: '因果非负执行延迟与摩擦冲击，检验调仓时点与费用脆弱性' },
+  joint_param: { groupKey: 'timing_jitter', label: '联合参数扰动 (LHS)', shortLabel: '联合参数 LHS', description: '分层拉丁超立方多参数联合扰动，检验参数高原与最弱邻域留存率' },
+  timing_friction_jitter: { groupKey: 'timing_jitter', label: '时滞与摩擦扰动', shortLabel: '时滞摩擦', description: '因果非负执行延迟与摩擦冲击，检验调仓时点与费用脆弱性' },
+  regime_stress: { groupKey: 'regime_stress', label: '2× 危机状态压力', shortLabel: '危机压力', description: '因果波动率分期马尔可夫块压力测试，强化高波与危机状态切换' },
+  regime_markov_stress: { groupKey: 'regime_stress', label: '2× 危机状态压力', shortLabel: '危机压力', description: '因果波动率分期马尔可夫块压力测试，强化高波与危机状态切换' },
+  garch_fhs: { groupKey: 'garch_fhs', label: 'GARCH 尾部压力', shortLabel: 'GARCH 尾部', description: '样本内拟合 GARCH(1,1) 过滤历史模拟与厚尾压力测试' },
+  garch_fhs_stress: { groupKey: 'garch_fhs', label: 'GARCH 尾部压力', shortLabel: 'GARCH 尾部', description: '样本内拟合 GARCH(1,1) 过滤历史模拟与厚尾压力测试' },
+}
+
+export type ExtendedSimulationReport = SimulationReport & {
+  sample_paths?: ReadonlyArray<ReadonlyArray<number>> | null
+  sample_dd_paths?: ReadonlyArray<ReadonlyArray<number>> | null
+  terminal_tuw_hist?: SimulationHistogram | null
+}
+
+export type ExtendedSimulationRunItem = SimulationRunItem & {
+  terminal_tuw_hist?: SimulationHistogram | null
+  report: ExtendedSimulationReport
+}
+
+/** Extracts up to 20 clean finite spaghetti trajectory paths from an optional backend report payload. */
+export function extractSamplePaths(
+  report: SimulationReport | null | undefined,
+  mode: 'equity' | 'drawdown',
+): number[][] {
+  if (!report) return []
+  const ext = report as ExtendedSimulationReport
+  const raw = mode === 'equity' ? ext.sample_paths : ext.sample_dd_paths
+  if (!Array.isArray(raw) || raw.length === 0) return []
+  const out: number[][] = []
+  for (const row of raw) {
+    if (out.length >= 20) break
+    if (!Array.isArray(row) || row.length < 2) continue
+    const clean: number[] = []
+    let valid = true
+    for (const v of row) {
+      if (typeof v !== 'number' || !Number.isFinite(v)) {
+        valid = false
+        break
+      }
+      clean.push(mode === 'drawdown' ? Math.min(100, Math.abs(v)) : v)
+    }
+    if (valid && clean.length >= 2) out.push(clean)
+  }
+  return out
+}
+
+function isValidHistogram(hist: unknown): hist is SimulationHistogram {
+  if (!hist || typeof hist !== 'object') return false
+  const h = hist as Partial<SimulationHistogram>
+  return (
+    Array.isArray(h.bin_edges) &&
+    Array.isArray(h.counts) &&
+    h.counts.length > 0 &&
+    h.bin_edges.length === h.counts.length + 1
+  )
+}
+
+/** Reads optional `terminal_tuw_hist` from either the run wrapper or nested report. */
+export function extractTuwHistogram(run: SimulationRunItem | null | undefined): SimulationHistogram | null {
+  if (!run) return null
+  const ext = run as ExtendedSimulationRunItem
+  if (isValidHistogram(ext.terminal_tuw_hist)) return ext.terminal_tuw_hist
+  if (isValidHistogram(ext.report?.terminal_tuw_hist)) return ext.report.terminal_tuw_hist
+  return null
+}
+
+/** Synthesizes a smooth quantile-derived histogram fallback when older saved runs lack empirical bins. */
+export function synthesizeQuantileHistogram(
+  stats: QuantileStats | null | undefined,
+  nPaths: number,
+  options?: { lowerClip?: number; upperClip?: number; nBins?: number; absValues?: boolean },
+): SimulationHistogram | null {
+  if (!stats) return null
+  const abs = options?.absValues ?? false
+  const norm = (v: number | null | undefined) => (isFiniteNum(v) ? (abs ? Math.abs(v) : v) : null)
+  const p05 = norm(stats.p05)
+  const p25 = norm(stats.p25)
+  const p50 = norm(stats.p50)
+  const p75 = norm(stats.p75)
+  const p95 = norm(stats.p95)
+  const p99 = norm(stats.p99)
+  if (p05 == null || p50 == null || p95 == null) return null
+
+  const rawKnots: Array<{ x: number; p: number }> = [
+    { x: p05, p: 0.05 },
+    ...(p25 != null ? [{ x: p25, p: 0.25 }] : []),
+    { x: p50, p: 0.5 },
+    ...(p75 != null ? [{ x: p75, p: 0.75 }] : []),
+    { x: p95, p: 0.95 },
+    ...(p99 != null && p99 >= p95 ? [{ x: p99, p: 0.99 }] : []),
+  ].sort((a, b) => a.x - b.x)
+
+  const span = Math.max(1e-3, rawKnots[rawKnots.length - 1]!.x - rawKnots[0]!.x)
+  let lo = rawKnots[0]!.x - span * 0.12
+  let hi = rawKnots[rawKnots.length - 1]!.x + span * 0.12
+  if (options?.lowerClip != null) lo = Math.max(options.lowerClip, lo)
+  if (options?.upperClip != null) hi = Math.min(options.upperClip, hi)
+  if (hi <= lo + 1e-6) return null
+
+  const knots: Array<{ x: number; p: number }> = [
+    { x: lo, p: 0 },
+    ...rawKnots.filter((k) => k.x > lo && k.x < hi),
+    { x: hi, p: 1 },
+  ]
+  const evalCdf = (x: number): number => {
+    if (x <= knots[0]!.x) return 0
+    if (x >= knots[knots.length - 1]!.x) return 1
+    for (let i = 0; i < knots.length - 1; i += 1) {
+      const a = knots[i]!
+      const b = knots[i + 1]!
+      if (x >= a.x && x <= b.x) {
+        return b.x - a.x <= 1e-9 ? b.p : a.p + ((x - a.x) / (b.x - a.x)) * (b.p - a.p)
+      }
+    }
+    return 1
+  }
+
+  const nBins = options?.nBins ?? 14
+  const step = (hi - lo) / nBins
+  const bin_edges: number[] = []
+  const counts: number[] = []
+  const scale = isFiniteNum(nPaths) && nPaths > 0 ? nPaths : 1000
+  for (let i = 0; i <= nBins; i += 1) bin_edges.push(lo + i * step)
+  for (let i = 0; i < nBins; i += 1) {
+    const mass = Math.max(0, evalCdf(bin_edges[i + 1]!) - evalCdf(bin_edges[i]!))
+    counts.push(Math.round(mass * scale))
+  }
+  return counts.some((c) => c > 0) ? { bin_edges, counts } : null
 }

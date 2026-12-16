@@ -1,19 +1,12 @@
-import {
-  AreaSeries,
-  createChart,
-  createSeriesMarkers,
-  HistogramSeries,
-  type IChartApi,
-  type ISeriesApi,
-  type ISeriesMarkersPluginApi,
-  type SeriesMarker,
-  type Time,
-} from 'lightweight-charts'
+import type { Time } from 'lightweight-charts'
 import { Lock, TrendingDown, TrendingUp } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { EventEpisodeRecord, EventTimelinePoint, EventTimelineResponse } from '@/api/queries'
-import { CHART_COLORS, getDarkChartOptions } from '@/components/charts/chartTheme'
+import type { BeaconMarker, ShadedZone, VerticalMarkerLine } from '@/components/charts/chartPrimitives'
+import { CHART_COLORS } from '@/components/charts/chartTheme'
+import { type ChartReadyHandle, type ChartSeriesConfig, LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
 import { Segmented, type SegmentedOption, StatusBadge } from '@/components/Primitives'
+import { useQuickFact } from '@/components/QuickFactContext'
 import { fmtSignedPp } from './quantHelpers'
 
 const EMPTY_POINTS: EventTimelinePoint[] = []
@@ -25,6 +18,14 @@ const ZOOM_OPTIONS: readonly SegmentedOption<ZoomRange>[] = [
   { value: '10y', label: '近 10 年' },
   { value: '5y', label: '近 5 年' },
 ]
+
+function spanYearsOf(points: readonly EventTimelinePoint[]): number {
+  if (points.length < 2) return 0
+  const first = Date.parse(points[0]!.date)
+  const last = Date.parse(points[points.length - 1]!.date)
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last <= first) return 0
+  return (last - first) / (365.25 * 86_400_000)
+}
 
 export function EventTimelineChart({
   timeline,
@@ -43,133 +44,192 @@ export function EventTimelineChart({
   focusedEpisode?: number | null
   onClearFocus?: () => void
 }) {
-  const containerRef = useRef<HTMLDivElement | null>(null)
-  const chartRef = useRef<IChartApi | null>(null)
-  const areaRef = useRef<ISeriesApi<'Area'> | null>(null)
-  const barsRef = useRef<ISeriesApi<'Histogram'> | null>(null)
-  const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
+  const { openQuickFact } = useQuickFact()
+  const handleRef = useRef<ChartReadyHandle | null>(null)
   const [zoom, setZoom] = useState<ZoomRange>('all')
+  const [userScaleOverride, setUserScaleOverride] = useState<'normal' | 'logarithmic' | null>(null)
 
   const points = timeline?.price_series ?? EMPTY_POINTS
   const episodes = timeline?.episodes ?? EMPTY_EPISODES
-  const hasCanvas = !isPending && !isError && Boolean(timeline) && points.length > 0
+
+  const defaultScaleMode: 'normal' | 'logarithmic' = useMemo(() => {
+    const years = spanYearsOf(points)
+    return years > 10 || points.length > 252 * 10 ? 'logarithmic' : 'normal'
+  }, [points])
+
+  const scaleMode = userScaleOverride ?? defaultScaleMode
 
   const dateToIndex = useMemo(() => new Map(points.map((pt, i) => [pt.date, i])), [points])
   const episodeByDate = useMemo(() => new Map(episodes.map((ep) => [ep.start_date, ep])), [episodes])
-  const oosIdx = useMemo(() => {
-    if (!timeline || timeline.oos_truncated || points.length === 0) return null
-    const i = points.findIndex((pt) => pt.date >= timeline.oos_start)
-    return i >= 0 ? i : null
+
+  const series = useMemo<ChartSeriesConfig[]>(() => {
+    if (!timeline || points.length === 0) return []
+    return [
+      {
+        id: 'event-target-close',
+        label: `${timeline.target_symbol} 收盘价`,
+        kind: 'area',
+        color: CHART_COLORS.info,
+        topColor: 'rgba(56, 189, 248, 0.24)',
+        bottomColor: 'rgba(56, 189, 248, 0.00)',
+        glow: true,
+        lineWidth: 2,
+        data: points.map((pt) => ({ time: pt.date, value: pt.close })),
+        formatValue: (v) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+      },
+    ]
   }, [points, timeline])
 
-  // Mount LWC canvas once per ready lifecycle with minBarSpacing 0.05
-  useEffect(() => {
-    if (!hasCanvas) return
-    const el = containerRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    let chart: IChartApi
-    try {
-      chart = createChart(
-        el,
-        getDarkChartOptions({
-          rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.14, bottom: 0.14 } },
-          timeScale: { borderVisible: false, rightOffset: 8, minBarSpacing: 0.05 },
-        }),
-      )
-    } catch {
-      return
-    }
-    const area = chart.addSeries(AreaSeries, {
-      lineColor: CHART_COLORS.info,
-      topColor: 'rgba(56, 189, 248, 0.22)',
-      bottomColor: 'rgba(56, 189, 248, 0.00)',
-      lineWidth: 2,
-      priceLineVisible: false,
-      lastValueVisible: true,
-    })
-    const bars = chart.addSeries(HistogramSeries, { priceScaleId: 'trigger-band', priceLineVisible: false, lastValueVisible: false, base: 0 })
-    chart.priceScale('trigger-band').applyOptions({ scaleMargins: { top: 0.88, bottom: 0 }, visible: false })
-    chartRef.current = chart
-    areaRef.current = area
-    barsRef.current = bars
-    markersRef.current = createSeriesMarkers(area, [])
-    return () => {
-      markersRef.current = null
-      barsRef.current = null
-      areaRef.current = null
-      chartRef.current = null
-      chart.remove()
-    }
-  }, [hasCanvas])
-
-  useEffect(() => {
-    const area = areaRef.current
-    const bars = barsRef.current
-    if (!area || !bars || !timeline || points.length === 0) return
-    area.setData(points.map((pt) => ({ time: pt.date as Time, value: pt.close })))
-    bars.setData(
-      points.filter((pt) => pt.triggered).map((pt) => ({
-        time: pt.date as Time,
-        value: 1,
-        color: !timeline.oos_truncated && pt.date >= timeline.oos_start ? 'rgba(52, 211, 153, 0.42)' : 'rgba(56, 189, 248, 0.30)',
-      })),
-    )
-  }, [hasCanvas, points, timeline])
-
-  useEffect(() => {
-    const plugin = markersRef.current
-    if (!plugin || !timeline || points.length === 0) return
-    const showIdx = episodes.length <= 24
+  // Contiguous triggered date ribbons rendered cleanly behind the price curve
+  const zones = useMemo<ShadedZone[]>(() => {
+    if (!timeline || points.length === 0) return []
     const isRisk = timeline.direction === 'worse'
-    const markers: SeriesMarker<Time>[] = []
-    if (oosIdx != null && points[oosIdx]?.date) {
-      markers.push({ time: points[oosIdx]!.date as Time, position: 'aboveBar', color: CHART_COLORS.warn, shape: 'square', text: 'OOS', size: 0.8 })
+    const out: ShadedZone[] = []
+    let runStart: string | null = null
+    let runIsOos = false
+    let runPrevDate: string | null = null
+
+    const flush = () => {
+      if (!runStart || !runPrevDate) return
+      out.push({
+        key: `trig-${runStart}`,
+        start: runStart as Time,
+        end: runPrevDate as Time,
+        fill: runIsOos
+          ? isRisk
+            ? 'rgba(251, 113, 133, 0.18)'
+            : 'rgba(52, 211, 153, 0.18)'
+          : isRisk
+            ? 'rgba(251, 191, 36, 0.14)'
+            : 'rgba(56, 189, 248, 0.14)',
+      })
+      runStart = null
+      runPrevDate = null
     }
+
+    for (const pt of points) {
+      const ptOos = !timeline.oos_truncated && pt.date >= timeline.oos_start
+      if (pt.triggered) {
+        if (runStart == null) {
+          runStart = pt.date
+          runIsOos = ptOos
+        } else if (ptOos !== runIsOos) {
+          flush()
+          runStart = pt.date
+          runIsOos = ptOos
+        }
+        runPrevDate = pt.date
+      } else {
+        flush()
+      }
+    }
+    flush()
+    return out
+  }, [points, timeline])
+
+  const verticalLines = useMemo<VerticalMarkerLine[]>(() => {
+    if (!timeline || timeline.oos_truncated || points.length === 0) return []
+    const lastDate = points[points.length - 1]?.date
+    if (!lastDate || lastDate < timeline.oos_start) return []
+    return [
+      {
+        key: 'event-oos-seal',
+        time: timeline.oos_start as Time,
+        color: CHART_COLORS.oosSeal,
+        label: `OOS ≥ ${timeline.oos_start}`,
+        dash: [4, 3],
+      },
+    ]
+  }, [points, timeline])
+
+  // Glowing luminous beacons on every independent episode onset
+  const beacons = useMemo<BeaconMarker[]>(() => {
+    if (!timeline || points.length === 0) return []
+    const isRisk = timeline.direction === 'worse'
+    const showAllLabels = episodes.length <= 16
+    const out: BeaconMarker[] = []
     for (const pt of points) {
       if (!pt.episode_start) continue
       const ep = episodeByDate.get(pt.date)
       const isOos = ep?.split === 'oos'
       const isFocused = ep != null && focusedEpisode === ep.episode_index
-      markers.push({
+      const color = isFocused
+        ? '#F8FAFC'
+        : isOos
+          ? isRisk
+            ? CHART_COLORS.neg
+            : CHART_COLORS.pos
+          : isRisk
+            ? CHART_COLORS.warn
+            : CHART_COLORS.info
+      const glowColor = isFocused
+        ? CHART_COLORS.glowWhite
+        : isOos
+          ? isRisk
+            ? CHART_COLORS.glowNeg
+            : CHART_COLORS.glowPos
+          : isRisk
+            ? CHART_COLORS.glowWarn
+            : CHART_COLORS.glowCyan
+      out.push({
+        key: `ep-${pt.date}`,
         time: pt.date as Time,
-        position: isRisk ? 'aboveBar' : 'belowBar',
-        color: isFocused ? '#F8FAFC' : isOos ? (isRisk ? CHART_COLORS.neg : CHART_COLORS.pos) : isRisk ? CHART_COLORS.warn : CHART_COLORS.info,
-        shape: isRisk ? 'arrowDown' : 'arrowUp',
-        text: isFocused ? `#${ep.episode_index}` : showIdx && ep ? `#${ep.episode_index}` : '',
-        size: isFocused ? 1.4 : 1,
+        value: pt.close,
+        color,
+        glowColor,
+        label: isFocused ? `#${ep.episode_index}` : showAllLabels && ep ? `#${ep.episode_index}` : undefined,
+        pulse: isFocused,
       })
     }
-    markers.sort((a, b) => String(a.time).localeCompare(String(b.time)))
-    plugin.setMarkers(markers)
-  }, [episodeByDate, episodes.length, focusedEpisode, hasCanvas, oosIdx, points, timeline])
+    return out
+  }, [episodeByDate, episodes.length, focusedEpisode, points, timeline])
 
-  useEffect(() => {
-    const chart = chartRef.current
-    if (!chart || points.length === 0) return
-    if (focusedEpisode != null) {
-      const ep = episodes.find((e) => e.episode_index === focusedEpisode)
-      const idx = ep ? dateToIndex.get(ep.start_date) : undefined
-      if (idx != null) {
-        chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, idx - 65), to: Math.min(points.length + 5, idx + 105) })
+  const applyRange = useCallback(
+    (handle: ChartReadyHandle | null) => {
+      if (!handle || points.length === 0) return
+      const ts = handle.chart.timeScale?.()
+      if (!ts) return
+      if (focusedEpisode != null) {
+        const ep = episodes.find((e) => e.episode_index === focusedEpisode)
+        const idx = ep ? dateToIndex.get(ep.start_date) : undefined
+        if (idx != null) {
+          ts.setVisibleLogicalRange?.({ from: Math.max(0, idx - 65), to: Math.min(points.length + 5, idx + 105) })
+          return
+        }
+      }
+      if (zoom === 'all') {
+        ts.fitContent?.()
         return
       }
-    }
-    if (zoom === 'all') { chart.timeScale().fitContent(); return }
-    const lookback = zoom === '5y' ? 252 * 5 : 252 * 10
-    chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, points.length - lookback), to: points.length + 4 })
-  }, [dateToIndex, episodes, focusedEpisode, hasCanvas, points.length, zoom])
+      const lookback = zoom === '5y' ? 252 * 5 : 252 * 10
+      ts.setVisibleLogicalRange?.({ from: Math.max(0, points.length - lookback), to: points.length + 4 })
+    },
+    [dateToIndex, episodes, focusedEpisode, points.length, zoom],
+  )
+
+  useEffect(() => {
+    applyRange(handleRef.current)
+  }, [applyRange])
+
+  const handleChartReady = useCallback(
+    (h: ChartReadyHandle | null) => {
+      handleRef.current = h
+      if (h) applyRange(h)
+    },
+    [applyRange],
+  )
 
   if (isPending) {
     return (
-      <section aria-label="目标标的历史触发时间轴" className="rounded-lg border border-border bg-surface p-4 text-xs">
-        <div className="h-[280px] animate-pulse rounded bg-elevated" />
+      <section aria-label="目标标的历史触发时间轴" className="tb-glass rounded-xl p-4 text-xs">
+        <div className="h-[300px] animate-pulse rounded bg-elevated" />
       </section>
     )
   }
 
   if (isError || !timeline) {
     return (
-      <section aria-label="目标标的历史触发时间轴" className="rounded-lg border border-dashed border-border-strong bg-surface p-4 text-xs text-secondary">
+      <section aria-label="目标标的历史触发时间轴" className="tb-glass rounded-xl border-dashed p-4 text-xs text-secondary">
         历史触发标点图暂不可用{errorMessage ? `：${errorMessage}` : '。'}
       </section>
     )
@@ -179,41 +239,59 @@ export function EventTimelineChart({
   const oosCount = episodes.filter((e) => e.split === 'oos').length
 
   return (
-    <section aria-label="目标标的历史触发时间轴" className="flex flex-col gap-2.5 overflow-hidden rounded-lg border border-border bg-surface p-4 text-xs">
+    <section
+      aria-label="目标标的历史触发时间轴"
+      data-scale-mode={scaleMode}
+      className="tb-glass flex flex-col gap-3 overflow-hidden rounded-xl p-4 text-xs"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-semibold text-primary">
             {timeline.direction === 'worse' ? <TrendingDown className="h-4 w-4 text-warn" /> : <TrendingUp className="h-4 w-4 text-pos" />}
             <span>目标标的 {timeline.target_symbol} 历史触发标点图</span>
           </h3>
-          <StatusBadge tone="neutral">{timeline.target_symbol}</StatusBadge>
+          <button
+            type="button"
+            onClick={() => openQuickFact(timeline.target_symbol)}
+            aria-label={`查看标的速览 ${timeline.target_symbol}`}
+            className="rounded border border-border-strong bg-elevated px-2 py-0.5 font-mono text-xs font-semibold text-info transition-colors hover:border-info hover:bg-hover"
+          >
+            {timeline.target_symbol}
+          </button>
           <span className="text-xs text-secondary tabular-nums">
-            评估 {timeline.evaluated_days.toLocaleString()} 日 · 触发 {timeline.triggered_days.toLocaleString()} 日 · Dev {devCount} 轮{oosCount > 0 ? ` / OOS ${oosCount} 轮` : ''}
+            评估 {timeline.evaluated_days.toLocaleString()} 日 · 触发 {timeline.triggered_days.toLocaleString()} 日 · Dev {devCount} 轮
+            {oosCount > 0 ? ` / OOS ${oosCount} 轮` : ''}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {isFetching && !isPending && <StatusBadge tone="neutral">更新中…</StatusBadge>}
           {focusedEpisode != null && onClearFocus && (
-            <button type="button" onClick={onClearFocus} className="rounded border border-border bg-elevated px-2 py-0.5 text-xs text-secondary hover:text-primary">
+            <button
+              type="button"
+              onClick={onClearFocus}
+              className="rounded border border-border bg-elevated px-2 py-0.5 text-xs text-secondary hover:text-primary"
+            >
               取消定位 #{focusedEpisode}
             </button>
           )}
-          <Segmented ariaLabel="时间轴缩放区间" value={zoom} options={ZOOM_OPTIONS} onChange={(next) => { onClearFocus?.(); setZoom(next) }} size="xs" />
+          <Segmented
+            ariaLabel="时间轴缩放区间"
+            value={zoom}
+            options={ZOOM_OPTIONS}
+            onChange={(next) => {
+              onClearFocus?.()
+              setZoom(next)
+            }}
+            size="xs"
+          />
         </div>
       </div>
 
-      {/* External non-occluding legend above canvas */}
-      <div className="flex flex-wrap items-center gap-4 text-xs text-secondary">
-        <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-3.5 bg-sky-400" />{timeline.target_symbol} 收盘价</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-xs bg-sky-400/50" />Dev 触发区间</span>
-        {!timeline.oos_truncated && <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-xs bg-emerald-400/60" />OOS 触发区间 (≥ {timeline.oos_start})</span>}
-      </div>
-
       {timeline.oos_truncated && (
-        <div className="flex flex-col gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-warn">
+        <div className="flex flex-col gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-warn">
           <div className="flex items-center gap-1.5">
             <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>封存 OOS（≥ {timeline.oos_start}）已严格截断：尚未通过 Protocol v2 晋升检验，仅展示 Dev 样本内走势与触发标点。</span>
+            <span>封存 OOS（≥ {timeline.oos_start}）已严格截断：尚未通过晋升检验，仅展示样本内走势与触发标点。</span>
           </div>
           {timeline.oos_snapshot && (
             <div className="flex flex-wrap items-center gap-3 border-t border-amber-500/25 pt-1 font-mono text-xs tabular-nums">
@@ -226,7 +304,20 @@ export function EventTimelineChart({
         </div>
       )}
 
-      <div ref={containerRef} className="h-[280px] w-full overflow-hidden rounded-md border border-border bg-canvas" />
+      <LightweightChartWrapper
+        key={`ev-tl-${timeline.event_id}`}
+        series={series}
+        height={296}
+        scaleMode={scaleMode}
+        showScaleToggle
+        onScaleModeChange={setUserScaleOverride}
+        zones={zones}
+        verticalLines={verticalLines}
+        beacons={beacons}
+        onChartReady={handleChartReady}
+        emptyMessage="当前事件暂无历史价格与触发序列"
+        testId="event-timeline-lwc"
+      />
     </section>
   )
 }
