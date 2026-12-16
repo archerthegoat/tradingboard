@@ -697,6 +697,53 @@ def test_strategies_and_events_qualify_api_transport_parity(tmp_path: Path, monk
             assert _count_rows(db_path, "event_trials") == 1
             assert len(observed_headers) >= 6
             assert all(h.get("X-TB-Actor") == "agent" for h in observed_headers)
+
+            # 4. Stage 1 `/backtest` HTTP error MUST soft-archive the temp draft (`try...finally`).
+            err_event = _write_json(
+                tmp_path / "api_event_bt_err.json",
+                _sample_event_spec(key="api_vix_bt_err", threshold=28.0),
+            )
+            fail_backtest = True
+
+            def _failing_backtest_spy(method: str, url: str, **kwargs):
+                hdrs = dict(kwargs.get("headers") or {})
+                assert "X-TB-Human-Token" not in hdrs
+                if fail_backtest and method == "POST" and str(url).endswith("/backtest"):
+                    import httpx
+
+                    return httpx.Response(
+                        500,
+                        json={"detail": "injected Stage 1 backtest failure"},
+                        request=httpx.Request(method, f"http://testserver{url}"),
+                    )
+                else:
+                    return orig_request(method, url, **kwargs)
+
+            monkeypatch.setattr(http_client, "request", _failing_backtest_spy)
+            rc_err = cli_main(
+                [
+                    "events",
+                    "qualify",
+                    "--spec",
+                    str(err_event),
+                    "--api",
+                    "http://testserver",
+                ],
+                now=NOW,
+            )
+            out_err, err_err = capsys.readouterr()
+            assert rc_err != 0
+            assert out_err == ""
+            assert "injected Stage 1 backtest failure" in err_err
+            assert _count_rows(db_path, "event_trials") == 1
+            conn_chk = connect(db_path, readonly=True)
+            try:
+                rows_err = conn_chk.execute(
+                    "SELECT status FROM events WHERE key = ?", ("api_vix_bt_err",)
+                ).fetchall()
+                assert [str(r["status"]) for r in rows_err] == ["archived"]
+            finally:
+                conn_chk.close()
     finally:
         app.dependency_overrides.clear()
         memo.clear()
@@ -1014,6 +1061,8 @@ def test_systemd_units_benchmarks_bare_if_privacy_and_openapi(capsys):
         "__WORKSPACE__",
         "__STATE_DIR__",
         "__TB_API_URL__",
+        "__PATH__",
+        "Environment=PATH=__PATH__",
         "MemoryMax=2G",
         "NoNewPrivileges=true",
         "ProtectSystem=strict",

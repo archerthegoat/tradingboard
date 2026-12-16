@@ -1,4 +1,4 @@
-# Template: render placeholders __USER__, __WORKSPACE__, __STATE_DIR__, and __TB_API_URL__
+# Template: render placeholders __USER__, __WORKSPACE__, __STATE_DIR__, __TB_API_URL__, and __PATH__
 # before installing into /etc/systemd/system/tb-research-loop.service.
 # Security & statistical-rigor contract:
 # - Run inside an external isolated research workspace (__WORKSPACE__) under a dedicated
@@ -16,6 +16,7 @@ Wants=network-online.target
 Type=oneshot
 User=__USER__
 WorkingDirectory=__WORKSPACE__
+Environment=PATH=__PATH__
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
 Environment=MKL_NUM_THREADS=1
