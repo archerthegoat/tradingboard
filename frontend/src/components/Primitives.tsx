@@ -80,6 +80,7 @@ export function Section({
   actions,
   ariaLabel,
   surface = false,
+  glass = false,
   divided = true,
   children,
   className,
@@ -89,6 +90,7 @@ export function Section({
   actions?: ReactNode
   ariaLabel?: string
   surface?: boolean
+  glass?: boolean
   divided?: boolean
   children: ReactNode
   className?: string
@@ -98,11 +100,13 @@ export function Section({
       aria-label={ariaLabel}
       className={cn(
         'flex flex-col gap-3',
-        surface
-          ? 'rounded-lg border border-border bg-surface p-4'
-          : divided
-            ? 'border-b border-border pb-4 last:border-b-0 last:pb-0'
-            : '',
+        glass
+          ? 'tb-glass rounded-xl p-5'
+          : surface
+            ? 'rounded-lg border border-border bg-surface p-4'
+            : divided
+              ? 'border-b border-border pb-4 last:border-b-0 last:pb-0'
+              : '',
         className,
       )}
     >
@@ -164,6 +168,7 @@ export function ChartCard({
   actions,
   footnote,
   ariaLabel,
+  glass = false,
   className,
   children,
 }: {
@@ -174,13 +179,18 @@ export function ChartCard({
   actions?: ReactNode
   footnote?: ReactNode
   ariaLabel?: string
+  glass?: boolean
   className?: string
   children: ReactNode
 }) {
   return (
     <figure
       aria-label={ariaLabel}
-      className={cn('overflow-hidden rounded-lg border border-border bg-surface', className)}
+      className={cn(
+        'overflow-hidden',
+        glass ? 'tb-glass rounded-xl' : 'rounded-lg border border-border bg-surface',
+        className,
+      )}
     >
       {(title || subtitle || date || (legend && legend.length > 0) || actions) && (
         <figcaption className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2.5 text-xs tabular-nums">
@@ -199,7 +209,7 @@ export function ChartCard({
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </figcaption>
       )}
-      <div className="bg-canvas">{children}</div>
+      <div className={glass ? 'bg-canvas/75' : 'bg-canvas'}>{children}</div>
       {footnote && <p className="border-t border-border px-3.5 py-2 text-xs text-muted">{footnote}</p>}
     </figure>
   )
@@ -529,9 +539,90 @@ export function MethodNote({
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="start" sideOffset={6} className="z-40">
-          <Popover.Popup className="max-w-md rounded-lg border border-border-strong bg-elevated p-3.5 text-xs leading-relaxed text-secondary shadow-2xl">
+          <Popover.Popup className="tb-glass max-w-md rounded-xl p-3.5 text-xs leading-relaxed text-secondary">
             {title && <p className="mb-1.5 text-table font-semibold text-primary">{title}</p>}
             {children}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+export type MethodologyItem = {
+  label: string
+  detail: ReactNode
+}
+
+/**
+ * Sleek War-Room `ⓘ 口径` popover that moves PRD methodology caveats and disclaimers
+ * off the primary chart canvas while keeping 100% disclosure compliance one click away.
+ */
+export function MethodologyPopover({
+  label = '口径',
+  title = '口径与边界说明',
+  items,
+  align = 'end',
+  children,
+  className,
+}: {
+  label?: string
+  title?: string
+  items?: readonly MethodologyItem[]
+  align?: 'start' | 'end'
+  children?: ReactNode
+  className?: string
+}) {
+  const [open, setOpen] = useState(false)
+  useEscHandler(ESC_PRIORITY.POPOVER, open, () => setOpen(false))
+
+  return (
+    <Popover.Root
+      open={open}
+      onOpenChange={(next, details) => {
+        if (!next && details?.reason === 'escape-key') return
+        setOpen(next)
+      }}
+    >
+      <Popover.Trigger
+        type="button"
+        aria-label={title}
+        className={cn(
+          'inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface/80 px-2.5 text-xs text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary',
+          className,
+        )}
+      >
+        <Info className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+        <span>{label}</span>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align={align} sideOffset={8} className="z-40">
+          <Popover.Popup
+            aria-label={title}
+            className="tb-glass w-[380px] max-w-[90vw] rounded-xl p-4 text-xs leading-relaxed text-secondary"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2 border-b border-border pb-2">
+              <p className="text-table font-semibold text-primary">{title}</p>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label="关闭口径说明"
+                className="inline-flex h-6 w-6 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-primary"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            {items && items.length > 0 && (
+              <dl className="space-y-2">
+                {items.map((item) => (
+                  <div key={item.label} className="space-y-0.5">
+                    <dt className="font-medium text-primary">{item.label}</dt>
+                    <dd className="text-xs leading-relaxed text-secondary">{item.detail}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {children && <div className={cn(items && items.length > 0 && 'mt-2.5 border-t border-border pt-2.5')}>{children}</div>}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

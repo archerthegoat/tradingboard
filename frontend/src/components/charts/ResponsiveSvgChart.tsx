@@ -115,36 +115,3 @@ export function SvgChartAxes({ x1, x2, yTicks, xTicks, axisY }: SvgGridAxisProps
     </g>
   )
 }
-
-/** Standardized SVG chart card shell with external title/legend bar above the SVG canvas. */
-export function SvgChartFrame({
-  title,
-  legend,
-  actions,
-  footnote,
-  className,
-  children,
-}: {
-  title?: ReactNode
-  legend?: ReactNode
-  actions?: ReactNode
-  footnote?: ReactNode
-  className?: string
-  children: ReactNode
-}) {
-  return (
-    <figure className={cn('overflow-hidden rounded-md border border-border bg-surface', className)}>
-      {(title || legend || actions) && (
-        <figcaption className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 text-xs">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            {title && <span className="font-medium text-primary">{title}</span>}
-            {legend}
-          </div>
-          {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
-        </figcaption>
-      )}
-      <div className="bg-canvas p-2">{children}</div>
-      {footnote && <p className="border-t border-border px-3 py-1.5 text-xs text-muted">{footnote}</p>}
-    </figure>
-  )
-}

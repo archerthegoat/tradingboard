@@ -44,6 +44,14 @@ export const CHART_COLORS = {
   warn: '#FBBF24',
   info: '#38BDF8',
   strat: '#60A5FA',
+
+  /* War-Room luminous glow tokens (hero curves, beacons, breached redlines only) */
+  glowCyan: 'rgba(56, 189, 248, 0.55)',
+  glowInfo: 'rgba(56, 189, 248, 0.55)',
+  glowPos: 'rgba(52, 211, 153, 0.55)',
+  glowNeg: 'rgba(244, 63, 94, 0.65)',
+  glowWarn: 'rgba(251, 191, 36, 0.55)',
+  glowWhite: 'rgba(230, 237, 243, 0.55)',
 } as const
 
 /** Colorblind-safe 8-color chart palette with distinct hues. */
@@ -79,6 +87,8 @@ export const LWC_CROSSHAIR_NORMAL = 0
 export const LWC_LINE_SOLID = 0
 export const LWC_LINE_DOTTED = 1
 export const LWC_LINE_DASHED = 2
+export const LWC_LINE_TYPE_SIMPLE = 0
+export const LWC_LINE_TYPE_STEPS = 1
 export const LWC_PRICE_SCALE_NORMAL = 0
 export const LWC_PRICE_SCALE_LOG = 1
 

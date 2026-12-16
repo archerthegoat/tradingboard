@@ -168,8 +168,8 @@ function AppShell() {
   })
 
   return (
-    <div className="flex h-screen flex-col bg-canvas text-primary">
-      <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface px-4">
+    <div className="flex h-screen flex-col bg-canvas tb-warroom-bg text-primary">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface/85 px-4 backdrop-blur-md shadow-[0_1px_0_rgba(255,255,255,0.04)]">
         <div className="flex shrink-0 items-center gap-4">
           <div className="flex shrink-0 items-center gap-2">
             <span className="text-base font-semibold tracking-tight text-primary">tradingboard</span>

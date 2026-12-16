@@ -230,3 +230,61 @@ test('Wave 2A: RrgChart enforces >=12px SVG typography, 12 distinct non-duplicat
   fireEvent.mouseLeave(g1)
   expect(screen.queryByRole('tooltip')).toBeNull()
 })
+
+test('v6.1 War-Room RrgChart places axis ticks on outer frame, maps English quadrant names to Chinese in tooltip, and renders comet-head halos', () => {
+  const englishQuadrantTrails: Trail[] = [
+    {
+      symbol: 'XLK',
+      label: '科技',
+      group: 'xl',
+      quadrant: 'leading' as unknown as Trail['quadrant'],
+      period: 'day',
+      points: [
+        { date: '2026-12-07', ratio: 101.2, momentum: 100.8 },
+        { date: '2026-12-08', ratio: 102.4, momentum: 101.5 },
+      ],
+    },
+    {
+      symbol: 'XLE',
+      label: '能源',
+      group: 'xl',
+      quadrant: 'lagging' as unknown as Trail['quadrant'],
+      period: 'day',
+      points: [
+        { date: '2026-12-07', ratio: 98.1, momentum: 99.1 },
+        { date: '2026-12-08', ratio: 97.6, momentum: 98.5 },
+      ],
+    },
+  ]
+
+  render(<RrgChart trails={englishQuadrantTrails} count={2} scale="balanced" onSelect={vi.fn()} />)
+  const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
+
+  // Outer-frame ticks live along bottom (y > 400) and left (x < 38), keeping center (220, 220) unobstructed.
+  const tickGroup = svg.querySelector('g[data-role="outer-axis-ticks"]')
+  expect(tickGroup).not.toBeNull()
+  const tickTexts = Array.from(tickGroup!.querySelectorAll('text'))
+  expect(tickTexts.length).toBeGreaterThanOrEqual(2)
+  for (const el of tickTexts) {
+    const tx = Number(el.getAttribute('x'))
+    const ty = Number(el.getAttribute('y'))
+    const isOuterLeft = tx < 38
+    const isOuterBottom = ty > 400
+    expect(isOuterLeft || isOuterBottom).toBe(true)
+  }
+
+  // Subtle luminous halo renders behind every comet head.
+  expect(svg.querySelectorAll('circle[data-role="head-halo"]')).toHaveLength(2)
+
+  // English quadrant identifiers render as Chinese quadrant names inside the floating tooltip.
+  const xlk = svg.querySelector('g[data-symbol="XLK"]')!
+  fireEvent.mouseEnter(xlk)
+  expect(screen.getByRole('tooltip')).toHaveTextContent('领先')
+  expect(screen.getByRole('tooltip')).not.toHaveTextContent('leading')
+  fireEvent.mouseLeave(xlk)
+
+  const xle = svg.querySelector('g[data-symbol="XLE"]')!
+  fireEvent.mouseEnter(xle)
+  expect(screen.getByRole('tooltip')).toHaveTextContent('落后')
+  expect(screen.getByRole('tooltip')).not.toHaveTextContent('lagging')
+})

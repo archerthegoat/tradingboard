@@ -242,6 +242,10 @@ test('QuickFactDrawer renders clean ETF non-SEC notice and handles 404 gracefull
   await waitFor(() => expect(etfDrawer).toHaveTextContent('iShares 20+ Year Treasury Bond ETF'))
   expect(etfDrawer).toHaveTextContent('ETF')
   expect(etfDrawer).toHaveTextContent(/ETF \/ 指数篮子无 SEC 单体财报排雷项/)
+  // Non-stock ETFs route primary CTA to Cross-Asset Scoreboard instead of empty /valuation.
+  const etfCta = within(etfDrawer).getByRole('link', { name: /在跨资产记分牌查看/ })
+  expect(etfCta).toHaveAttribute('href', '/market?tab=cross_asset')
+  expect(within(etfDrawer).queryByRole('link', { name: /打开完整估值事实/ })).toBeNull()
   expect(within(etfDrawer).queryByRole('alert')).toBeNull()
   unmount()
 
@@ -250,6 +254,43 @@ test('QuickFactDrawer renders clean ETF non-SEC notice and handles 404 gracefull
   const missDrawer = await screen.findByRole('complementary', { name: '标的速览 MISSING_SYM' })
   await waitFor(() => expect(missDrawer).toHaveTextContent('暂无 MISSING_SYM 速览快照'))
   expect(within(missDrawer).queryByRole('alert')).toBeNull()
+})
+
+test('QuickFactDrawer renders luminous current-price dot, uppercases lowercase valuation metric (pe/ps/pb), and adds bottom scroll padding', async () => {
+  const lowerMetricFact: QuickFactResponse = {
+    ...NVDA_QUICK_FACT,
+    valuation_band: {
+      metric: 'ps',
+      current: 14.2,
+      p20: 9.5,
+      p50: 13.0,
+      p80: 18.5,
+      band_pct: 61.0,
+    },
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/quick-fact/NVDA') return json(lowerMetricFact)
+      return json({ detail: 'not found' }, 404)
+    }),
+  )
+
+  const user = userEvent.setup()
+  renderHarness('NVDA')
+  await user.click(screen.getByRole('button', { name: '打开 NVDA' }))
+  const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
+  await waitFor(() => expect(drawer).toHaveTextContent('5Y 历史估值分位带（PS）'))
+
+  const dot = within(drawer).getByTestId('quick-fact-current-dot')
+  expect(dot.className).toContain('bg-primary')
+  expect(dot.className).toContain('border-sky-300')
+  expect(dot.className).toContain('ring-sky-400/25')
+
+  const scrollBody = drawer.querySelector('.overflow-y-auto')
+  expect(scrollBody?.className).toContain('pb-8')
 })
 
 test('RadarPage renders lean 60s Obsidian Dark cockpit without 550KB momentum fetch, shows 4-pillar verdict strip, and opens QuickFactDrawer from active event target', async () => {

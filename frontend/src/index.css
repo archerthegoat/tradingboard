@@ -32,6 +32,7 @@
   --color-ring: var(--tb-ring);
 
   /* 3-Tier Exposed Ink Hierarchy (text-primary / text-secondary / text-muted) */
+  --color-primary: var(--tb-text-primary);          /* #E6EDF3 — also emits bg-primary / border-primary */
   --text-color-primary: var(--tb-text-primary);     /* #E6EDF3 (~13.5:1 on surface) */
   --text-color-secondary: var(--tb-text-secondary); /* #A8B5C8 (~7.8:1 on surface) */
   --text-color-muted: var(--tb-text-muted);         /* #8B99AE (~5.7:1 on surface, AA on hover) */
@@ -94,6 +95,42 @@
   --tb-info: #38BDF8;
   --tb-strat: #60A5FA;
   --tb-bench: #94A3B8;
+
+  /* Luminous War-Room Glow Tokens */
+  --color-glow-info: rgba(56, 189, 248, 0.55);
+  --color-glow-pos: rgba(52, 211, 153, 0.55);
+  --color-glow-neg: rgba(244, 63, 94, 0.65);
+  --color-glow-warn: rgba(251, 191, 36, 0.55);
+}
+
+@keyframes tb-redline-pulse {
+  0%,
+  100% {
+    opacity: 0.68;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@layer components {
+  .tb-warroom-bg {
+    background-image: radial-gradient(ellipse 80% 42% at 50% -10%, rgba(56, 189, 248, 0.065), transparent 72%);
+  }
+
+  .tb-glass {
+    background-color: rgba(22, 27, 34, 0.85);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    box-shadow:
+      0 8px 32px rgba(0, 0, 0, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+
+  .tb-pulse-redline {
+    animation: tb-redline-pulse 2.2s ease-in-out infinite;
+  }
 }
 
 @layer base {
