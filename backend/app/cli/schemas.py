@@ -1249,6 +1249,74 @@ _NODES: dict[str, Any] = {
         "envelope_version:^envelope_version compatibility_policy:O "
         "commands:[^commands_item] enum_registries:^enum_registries"
     ),
+    "qualify_stage": {
+        "type": "string",
+        "enum": [
+            "prefilter_rejected",
+            "prefilter_passed",
+            "budget_exhausted",
+            "qualified",
+            "qualification_failed",
+        ],
+    },
+    "qualify_budget": _o(
+        "max_daily_trials:i? budget_file:s? utc_date:s "
+        "trials_used_before:i trials_used_after:i blocked:b"
+    ),
+    "qualify_failing_gate": _o("code:s reason:s"),
+    "strategies_qualify_prefilter_thr": _o("min_sharpe:n max_dd_pct:n min_active_ratio:n"),
+    "strategies_qualify_prefilter_obs": _o(
+        "dev_sharpe_b:n? dev_max_dd_pct:n? dev_active_ratio:n? "
+        "dev_cagr_b_pct:n? dev_annualized_turnover:n? breakeven_pass:b?"
+    ),
+    "strategies_qualify_prefilter": _o(
+        "passed:b thresholds:^strategies_qualify_prefilter_thr "
+        "observed:^strategies_qualify_prefilter_obs failed_reasons:[s]"
+    ),
+    "strategies_qualify_mc_item": _o(
+        "ok:b id:i? engine:s? scenario_id:s? mdd_p95_pct:n? es_95_pct:n? "
+        "ruin_prob_pct:n? idempotent_replay:b passed_dd_limit:b error:s?",
+        opt="error",
+    ),
+    "strategies_qualify_stage2": _o(
+        "executed:b explore_replayed:b trial_id:i? trial_verdict:s? "
+        "dev_pass:b? fdr_pass:b? fdr_q:n? p_family:n? min_trl_passed:b? "
+        "min_trl_sessions:n? regime_collapse_detected:b? worst_vol_regime_key:s? "
+        "worst_vol_regime_active_cagr_pp:n? math_metrics:o? regime_matrix:o? "
+        "max_tolerable_dd_pct:n mc_runs:m:^strategies_qualify_mc_item "
+        "worst_mc_engine:s? worst_mc_mdd_p95_pct:n? mc_dd_limit_passed:b?",
+        nullable=True,
+    ),
+    "strategies_qualify": _o(
+        "stage:^qualify_stage commit_requested:b ledger_touched:b promote_ready:b "
+        "oos_accessed:b spec_hash:s strategy_id:i? strategy_key:s? strategy_created:b "
+        "hypothesis_family:s? engine_version:s protocol_version:s dev_start:s? "
+        "dev_end:s? oos_start:s n_sessions_dev:i prefilter:^strategies_qualify_prefilter "
+        "budget:^qualify_budget stage2:^strategies_qualify_stage2 "
+        "failing_gates:[^qualify_failing_gate] lineage_peeks_used:i human_next_command:s?"
+    ),
+    "events_qualify_prefilter_thr": _o("min_episodes:i min_excess_pp:n"),
+    "events_qualify_prefilter_obs": _o(
+        "n_episodes_dev:i stat_obs_pp:n? median_excess_pp:n? same_sign_count:i gate_passed:b?"
+    ),
+    "events_qualify_prefilter": _o(
+        "passed:b thresholds:^events_qualify_prefilter_thr "
+        "observed:^events_qualify_prefilter_obs failed_reasons:[s]"
+    ),
+    "events_qualify_stage2": _o(
+        "executed:b explore_replayed:b trial_id:i? trial_verdict:s? "
+        "dev_pass:b? fdr_pass:b? fdr_q:n? p_value:n? "
+        "n_episodes_dev:i? stat_obs_pp:n?",
+        nullable=True,
+    ),
+    "events_qualify": _o(
+        "stage:^qualify_stage commit_requested:b ledger_touched:b promote_ready:b "
+        "oos_accessed:b spec_hash:s event_id:i? event_key:s event_created:b "
+        "hypothesis_family:s events_version:s dev_start:s? dev_end:s? oos_start:s "
+        "prefilter:^events_qualify_prefilter budget:^qualify_budget "
+        "stage2:^events_qualify_stage2 failing_gates:[^qualify_failing_gate] "
+        "oos_peek_count:i human_next_command:s?"
+    ),
 }
 
 _COMMAND_NODE: dict[str, str] = {
@@ -1287,7 +1355,9 @@ _COMMAND_NODE: dict[str, str] = {
     "watchlist list": "watchlist_list",
     "events catalog": "events_catalog",
     "events list": "events_list",
+    "events qualify": "events_qualify",
     "strategies list": "strategies_list",
+    "strategies qualify": "strategies_qualify",
     "schema": "schema",
 }
 
