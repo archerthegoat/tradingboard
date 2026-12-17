@@ -5,8 +5,6 @@ import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/Re
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
 import { formatRrgLabel } from '@/pages/sectors/sectorDisplay'
 
-export type RrgScale = 'balanced' | 'linear'
-
 const PAD = 38
 const LABEL_MIN_GAP_Y = 14
 const LABEL_HEIGHT = 13
@@ -293,7 +291,6 @@ function layoutHeadLabels2D(
 type Props = {
   trails: Trail[]
   count: number
-  scale?: RrgScale
   onSelect: (symbol: string) => void
   hovered?: string | null
   selected?: string | null
@@ -303,7 +300,6 @@ type Props = {
 export const RrgChart = memo(function RrgChart({
   trails,
   count,
-  scale = 'balanced',
   onSelect,
   hovered,
   selected,
@@ -328,7 +324,7 @@ export const RrgChart = memo(function RrgChart({
       height={(w) => Math.max(320, Math.min(w, 480))}
       ariaLabel="RRG 轮动图"
       className="mx-auto max-w-[480px]"
-      svgProps={{ 'data-scale': scale }}
+      svgProps={{ 'data-scale': 'balanced' }}
       tooltip={tooltip}
     >
       {({ width, height }) => {
@@ -341,22 +337,13 @@ export const RrgChart = memo(function RrgChart({
         const plotRight = centerX + half
         const plotBottom = centerY + half
 
-        let mapDx: (delta: number) => number
-        let mapDy: (delta: number) => number
-
-        if (scale === 'linear') {
-          const spanX = Math.max(1, absDx.at(-1) ?? 1) * 1.15
-          const spanY = Math.max(0.5, absDy.at(-1) ?? 0.5) * 1.15
-          mapDx = (d) => (d / spanX) * half
-          mapDy = (d) => (d / spanY) * half
-        } else {
-          const kneeX = Math.max(1.0, percentile(absDx, 0.75, 1.0) * 0.5)
-          const kneeY = Math.max(0.25, percentile(absDy, 0.75, 0.5) * 0.5)
-          const maxUX = Math.max(Math.asinh(1 / kneeX), ...absDx.map((d) => Math.asinh(d / kneeX))) * 1.15
-          const maxUY = Math.max(Math.asinh(0.5 / kneeY), ...absDy.map((d) => Math.asinh(d / kneeY))) * 1.15
-          mapDx = (d) => (Math.asinh(d / kneeX) / maxUX) * half
-          mapDy = (d) => (Math.asinh(d / kneeY) / maxUY) * half
-        }
+        // Locked permanently to balanced (asinh) coordinate mode so dense inner clusters stay readable alongside outliers.
+        const kneeX = Math.max(1.0, percentile(absDx, 0.75, 1.0) * 0.5)
+        const kneeY = Math.max(0.25, percentile(absDy, 0.75, 0.5) * 0.5)
+        const maxUX = Math.max(Math.asinh(1 / kneeX), ...absDx.map((d) => Math.asinh(d / kneeX))) * 1.15
+        const maxUY = Math.max(Math.asinh(0.5 / kneeY), ...absDy.map((d) => Math.asinh(d / kneeY))) * 1.15
+        const mapDx = (d: number) => (Math.asinh(d / kneeX) / maxUX) * half
+        const mapDy = (d: number) => (Math.asinh(d / kneeY) / maxUY) * half
 
         const x = (v: number) => centerX + mapDx(v - 100)
         const y = (v: number) => centerY - mapDy(v - 100)

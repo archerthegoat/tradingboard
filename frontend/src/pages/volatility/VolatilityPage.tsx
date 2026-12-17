@@ -1,15 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { Fragment, useMemo, useState } from 'react'
 import { type CreditLiquidityCard, type IvPoint, type StatusResponse, type VolatilityScreen, statusQuery, volatilityQuery } from '@/api/queries'
+import type { ShadedZone } from '@/components/charts/chartPrimitives'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
-import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
+import { type ChartSeriesConfig, LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
 import { ChartCard, DataTable, type DataTableColumn, Disclosure, MethodologyPopover, PageSkeleton, Segmented, StaleMark, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
-import { CHART_RANGE_OPTIONS, CHART_RANGE_STORAGE_KEY, type ChartRange } from '@/lib/chartRange'
+import { CHART_RANGE_OPTIONS, CHART_RANGE_STORAGE_KEY, type ChartRange, filterPointsByRange } from '@/lib/chartRange'
 import { delta, reading } from '@/lib/format'
 import { formatShortDate, resolveStaleStatus } from '@/lib/stale'
 import { useLocalStorageState } from '@/lib/urlState'
 import { cn } from '@/lib/utils'
-import { fmtFixed, isNum } from '@/pages/market/marketFormat'
+import { fmtFixed, isNum, type VolatilityScreenV7, type VrpSeriesPoint } from '@/pages/market/marketFormat'
 import { TermCurveSvg } from '@/pages/market/marketUi'
 
 const REGIME_STYLE: Record<VolatilityScreen['iv_curve']['regime'], { label: string; tone: StatusBadgeTone; stroke: string }> = {
@@ -33,48 +34,157 @@ const IV_NODE_COLS: readonly DataTableColumn<IvPoint>[] = [
   { id: 'asof', header: '截至', numeric: true, render: (p) => <span className="text-muted">{p.as_of ?? '—'}</span> },
 ]
 
+function buildVrpZones(points: readonly (VrpSeriesPoint & { time: string })[]): ShadedZone[] {
+  const zones: ShadedZone[] = []
+  let activeKind: 'inverted' | 'elevated' | null = null
+  let startIdx = -1
+
+  const flush = (endIdx: number) => {
+    if (!activeKind || startIdx < 0 || endIdx < startIdx) return
+    const startPt = points[startIdx]
+    const endPt = points[endIdx === startIdx && endIdx + 1 < points.length ? endIdx + 1 : endIdx]
+    if (!startPt || !endPt) return
+    zones.push({
+      key: `vrp-${activeKind}-${startPt.time}`,
+      start: startPt.time,
+      end: endPt.time,
+      fill: activeKind === 'inverted' ? 'rgba(244, 63, 94, 0.14)' : 'rgba(245, 158, 11, 0.09)',
+      label: activeKind === 'inverted' ? 'VRP 倒挂' : '恐慌溢价高位',
+      labelColor: activeKind === 'inverted' ? 'rgba(251, 113, 133, 0.90)' : 'rgba(251, 191, 36, 0.85)',
+    })
+  }
+
+  for (let i = 0; i < points.length; i += 1) {
+    const vrp = points[i]?.vrp
+    const kind: 'inverted' | 'elevated' | null = isNum(vrp) ? (vrp < 0 ? 'inverted' : vrp >= 8 ? 'elevated' : null) : null
+    if (kind !== activeKind) {
+      flush(i - 1)
+      activeKind = kind
+      startIdx = kind ? i : -1
+    }
+  }
+  flush(points.length - 1)
+  return zones
+}
+
 export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}) {
   const query = useQuery(volatilityQuery)
   const status = useQuery(statusQuery)
-  const [range, setRange] = useLocalStorageState<ChartRange>(CHART_RANGE_STORAGE_KEY, '6M')
-  const data = query.data
+  const [rawRange, setRange] = useLocalStorageState<ChartRange>(CHART_RANGE_STORAGE_KEY, '6M')
+  const range: ChartRange = rawRange === '3M' || rawRange === '6M' || rawRange === '1Y' ? rawRange : '6M'
+  const data = query.data as VolatilityScreenV7 | undefined
 
-  const historyPanes = useMemo<SyncedGroupPane[]>(() => {
-    if (!data) return []
-    const byKey = Object.fromEntries(data.iv_curve.history.map((s) => [s.key, s]))
-    return [
-      {
-        id: 'vol-vix',
-        title: 'VIX / VIX3M / VXN 历史走势',
-        height: 204,
-        emptyMessage: '暂无 CBOE 历史序列',
-        series: ['VIX', 'VIX3M', 'VXN'].map((k, idx) => ({
-          id: k.toLowerCase(),
-          label: k,
-          kind: 'line' as const,
-          glow: idx === 0,
-          data: (byKey[k]?.points ?? []).map((p) => ({ time: p.date, value: p.value })),
+  const { heroSeries, heroZones, hasVrpSeries, latestVrp, vrpAvg } = useMemo(() => {
+    if (!data) {
+      return { heroSeries: [] as ChartSeriesConfig[], heroZones: [] as ShadedZone[], hasVrpSeries: false, latestVrp: null as number | null, vrpAvg: null as number | null }
+    }
+    const rawVrp = (data.vrp_series ?? [])
+      .filter((p) => Boolean(p.date) && (isNum(p.vix) || isNum(p.rv20) || isNum(p.vrp)))
+      .map((p) => ({ ...p, time: p.date }))
+
+    if (rawVrp.length > 0) {
+      const sliced = filterPointsByRange(rawVrp, range)
+      const vrpValues = sliced.map((p) => p.vrp).filter(isNum)
+      const latest = vrpValues.length > 0 ? vrpValues[vrpValues.length - 1]! : null
+      const avg = vrpValues.length > 0 ? vrpValues.reduce((s, v) => s + v, 0) / vrpValues.length : null
+
+      const series: ChartSeriesConfig[] = [
+        {
+          id: 'vix',
+          label: 'VIX (30日隐含)',
+          kind: 'line',
+          color: CHART_COLORS.warn,
+          glow: true,
+          lineWidth: 2,
+          priceScaleId: 'right',
+          data: sliced.map((p) => (isNum(p.vix) ? { time: p.time, value: p.vix } : { time: p.time })),
           formatValue: (v) => v.toFixed(2),
-        })),
-      },
-      {
-        id: 'vol-skew',
-        title: 'CBOE SKEW 历史走势',
-        height: 164,
-        emptyMessage: '暂无 SKEW 历史序列',
-        series: [
-          {
-            id: 'skew',
-            label: 'SKEW',
-            kind: 'line' as const,
-            glow: true,
-            data: (byKey.SKEW?.points ?? []).map((p) => ({ time: p.date, value: p.value })),
-            formatValue: (v) => v.toFixed(1),
-          },
-        ],
-      },
+        },
+        {
+          id: 'rv20',
+          label: 'RV20 (20日已实现)',
+          kind: 'line',
+          color: CHART_COLORS.info,
+          lineWidth: 2,
+          priceScaleId: 'right',
+          data: sliced.map((p) => (isNum(p.rv20) ? { time: p.time, value: p.rv20 } : { time: p.time })),
+          formatValue: (v) => v.toFixed(2),
+        },
+        {
+          id: 'vrp',
+          label: 'VRP 溢价 (VIX−RV20)',
+          kind: 'histogram',
+          color: CHART_COLORS.pos,
+          priceScaleId: 'vrp',
+          data: sliced.map((p) =>
+            isNum(p.vrp)
+              ? {
+                  time: p.time,
+                  value: p.vrp,
+                  color: p.vrp >= 0 ? 'rgba(52, 211, 153, 0.50)' : 'rgba(251, 113, 133, 0.62)',
+                }
+              : { time: p.time },
+          ),
+          formatValue: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)}pt`,
+        },
+      ]
+      return {
+        heroSeries: series,
+        heroZones: buildVrpZones(sliced),
+        hasVrpSeries: true,
+        latestVrp: latest,
+        vrpAvg: avg,
+      }
+    }
+
+    // Fallback when backend payload has not yet attached vrp_series: plot CBOE VIX / VIX3M cleanly.
+    const byHist = Object.fromEntries(data.iv_curve.history.map((s) => [s.key, s]))
+    const vixPts = filterPointsByRange(
+      (byHist.VIX?.points ?? []).map((p) => ({ time: p.date, value: p.value })),
+      range,
+    )
+    const vix3mPts = filterPointsByRange(
+      (byHist.VIX3M?.points ?? []).map((p) => ({ time: p.date, value: p.value })),
+      range,
+    )
+    const fallbackSeries: ChartSeriesConfig[] = [
+      ...(vixPts.length > 0
+        ? [
+            {
+              id: 'vix',
+              label: 'VIX (30日隐含)',
+              kind: 'line' as const,
+              color: CHART_COLORS.warn,
+              glow: true,
+              lineWidth: 2 as const,
+              data: vixPts,
+              formatValue: (v: number) => v.toFixed(2),
+            },
+          ]
+        : []),
+      ...(vix3mPts.length > 0
+        ? [
+            {
+              id: 'vix3m',
+              label: 'VIX3M (3个月)',
+              kind: 'line' as const,
+              color: CHART_COLORS.info,
+              lineStyle: 'dashed' as const,
+              lineWidth: 1 as const,
+              data: vix3mPts,
+              formatValue: (v: number) => v.toFixed(2),
+            },
+          ]
+        : []),
     ]
-  }, [data])
+    return {
+      heroSeries: fallbackSeries,
+      heroZones: [] as ShadedZone[],
+      hasVrpSeries: false,
+      latestVrp: null as number | null,
+      vrpAvg: null as number | null,
+    }
+  }, [data, range])
 
   if (query.isPending) return <PageSkeleton />
   if (query.isError) return <p className="p-6 text-body text-neg">{query.error.message}</p>
@@ -89,18 +199,48 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
   const hasW1 = w1Vals.filter(isNum).length >= 2
   const hasM1 = m1Vals.filter(isNum).length >= 2
 
+  const impliedDailyMove = isNum(data.implied_daily_move_pct)
+    ? data.implied_daily_move_pct
+    : isNum(byKey.VIX?.value)
+      ? Math.round((byKey.VIX.value / 16) * 100) / 100
+      : null
+
   const content = (
     <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1440px] p-4')}>
       <section aria-label="波动顶部" className="tb-glass flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
           <Heading className="text-heading font-semibold tracking-tight text-primary">波动、信用与期权 IV 曲线</Heading>
           <StatusBadge tone={style.tone}>{style.label}</StatusBadge>
+          {impliedDailyMove != null && (
+            <StatusBadge
+              tone="info"
+              title="Rule of 16：VIX ÷ 16 估算标普 500 单日 1σ 隐含振幅"
+            >
+              <span aria-label="日均隐含振幅">日均隐含振幅 ±{impliedDailyMove.toFixed(2)}%</span>
+            </StatusBadge>
+          )}
+          {latestVrp != null && (
+            <StatusBadge
+              tone={latestVrp < 0 ? 'neg' : latestVrp >= 8 ? 'warn' : 'pos'}
+              title="VRP = VIX − RV20；正值代表隐含波动高于已实现波动（恐慌溢价），负值代表实际波动倒挂"
+            >
+              VRP {latestVrp > 0 ? '+' : ''}{latestVrp.toFixed(1)}pt
+            </StatusBadge>
+          )}
           <span className="text-secondary">{data.iv_curve.regime_note}</span>
           <MethodologyPopover
             label="口径"
-            title="波动与信用口径"
+            title="VRP 恐慌溢价、日均隐含振幅与期限结构口径"
             align="start"
             items={[
+              {
+                label: 'VRP 恐慌溢价',
+                detail: 'VRP = VIX（30日隐含波动）− RV20（20日年化已实现波动）。绿柱为正溢价，红柱与玫瑰阴影为实际波动反超隐含波动的倒挂区。',
+              },
+              {
+                label: '日均隐含振幅 (±VIX/16%)',
+                detail: '按年化 256 交易日平方根（√256 = 16）换算单日 1σ 隐含波动幅度，仅作客观风险尺度参照。',
+              },
               {
                 label: 'CBOE 期限结构',
                 detail: `规则 ${data.volatility_version} · 截至 ${data.as_of ?? '—'}。期限曲线 1 周前 / 1 月前对比由 CBOE 节点差值口径反推。`,
@@ -118,8 +258,33 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
         </div>
       </section>
 
+      <section aria-label="VRP 恐慌溢价主图" className="tb-glass rounded-xl p-3.5">
+        <LightweightChartWrapper
+          series={heroSeries}
+          height={292}
+          zones={heroZones}
+          scaleMargins={hasVrpSeries ? { top: 0.08, bottom: 0.30 } : undefined}
+          priceScaleMargins={hasVrpSeries ? { vrp: { top: 0.74, bottom: 0 } } : undefined}
+          paneTitle="VIX vs 20 日已实现波动率 (VRP 恐慌溢价)"
+          headerRight={
+            <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+              {vrpAvg != null && (
+                <span className="font-mono text-secondary">
+                  {range} 均值 {vrpAvg > 0 ? '+' : ''}{vrpAvg.toFixed(1)}pt
+                </span>
+              )}
+              {!hasVrpSeries && heroSeries.length > 0 && (
+                <span className="text-muted">当前回退展示 CBOE VIX 历史</span>
+              )}
+            </div>
+          }
+          emptyMessage="暂无 VRP / CBOE 历史序列"
+          testId="vrp-hero-chart"
+        />
+      </section>
+
       <div className="grid items-start gap-4 lg:grid-cols-12">
-        <section id="iv" aria-label="期权 IV 期限曲线" className="flex flex-col gap-3 lg:col-span-6">
+        <section id="iv" aria-label="期权 IV 期限曲线" className="flex flex-col gap-3 lg:col-span-7">
           <ChartCard
             glass
             title="CBOE VIX 期限结构（VIX9D → VIX6M）"
@@ -132,7 +297,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
             {todayVals.filter(isNum).length >= 2 ? (
               <TermCurveSvg
                 xLabels={TERM_NODES}
-                height={236}
+                height={232}
                 ariaLabel="CBOE IV 期限结构图"
                 curves={[
                   ...(hasM1 ? [{ id: '1m', label: '1月前', values: m1Vals, color: '#4B586E', dashed: '2 3' }] : []),
@@ -144,27 +309,34 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
               <p className="flex h-56 items-center justify-center text-xs text-muted">CBOE 期限节点数据不足</p>
             )}
           </ChartCard>
+        </section>
 
-          <div aria-label="期限比值判定" role="region" className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+        <div className="flex flex-col gap-3 lg:col-span-5">
+          <div aria-label="期限比值判定" role="region" className="flex flex-col gap-2 text-xs tabular-nums">
             {data.iv_curve.ratios.map((r) => (
               <article
                 key={r.key}
                 aria-label={r.label}
                 title={`利差 ${fmtFixed(r.spread, 2, true)} · 1Y分位 ${pct0(r.pct_1y)} · 5Y分位 ${pct0(r.pct_5y)} · 截至 ${r.as_of ?? '—'}`}
-                className="tb-glass inline-flex items-center gap-2 rounded-lg px-3 py-1.5"
+                className="tb-glass flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5"
               >
-                <span className="text-secondary">{r.label}</span>
-                <span className="font-mono text-table font-semibold text-primary">{fmtFixed(r.ratio, 4)}</span>
-                <StatusBadge tone={r.inverted == null ? 'neutral' : r.inverted ? 'neg' : 'pos'}>
-                  {r.inverted == null ? '数据不足' : r.inverted ? '倒挂 (>1)' : '正向 (≤1)'}
-                </StatusBadge>
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-secondary">{r.label}</span>
+                  <span className="font-mono text-table font-semibold text-primary">{fmtFixed(r.ratio, 4)}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-muted">1Y {pct0(r.pct_1y)}</span>
+                  <StatusBadge tone={r.inverted == null ? 'neutral' : r.inverted ? 'neg' : 'pos'}>
+                    {r.inverted == null ? '数据不足' : r.inverted ? '倒挂 (>1)' : '正向 (≤1)'}
+                  </StatusBadge>
+                </div>
               </article>
             ))}
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {([['VXN · 纳指100', byKey.VXN], ['SKEW · 尾部左偏', byKey.SKEW]] as const).map(([title, pt]) => (
-              <article key={title} aria-label={pt?.key ?? title} className="tb-glass flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-xs tabular-nums">
+              <article key={title} aria-label={pt?.key ?? title} className="tb-glass flex items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-xs tabular-nums">
                 <div>
                   <div className="text-secondary">{title}</div>
                   <div className="mt-0.5 flex items-baseline gap-2">
@@ -179,19 +351,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
               </article>
             ))}
           </div>
-
-          <section aria-label="SPX GEX 扩展槽" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-surface/80 px-3.5 py-2 text-xs text-secondary">
-            <div className="flex items-center gap-2">
-              <span className="font-medium text-primary">SPX GEX</span>
-              <StatusBadge tone="neutral">{data.gex.available ? '已接入' : '暂未接入 · 预留扩展槽'}</StatusBadge>
-            </div>
-            <span className="text-muted" title={data.gex.note}>{data.gex.note}</span>
-          </section>
-        </section>
-
-        <section aria-label="IV 历史走势" className="tb-glass rounded-xl p-3 lg:col-span-6">
-          <SyncedPaneGroup panes={historyPanes} range={range} layout="stacked" />
-        </section>
+        </div>
       </div>
 
       <Disclosure ariaLabel="CBOE IV 节点明细" label="CBOE IV 节点明细" summary={data.iv_curve.points.map((p) => `${p.key} ${p.value == null ? '—' : p.value.toFixed(1)}`).join(' · ') || '无节点数据'} badge={<StatusBadge tone="neutral">{data.iv_curve.points.length} 节点</StatusBadge>}>
