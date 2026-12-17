@@ -97,7 +97,7 @@ export function ResearchInboxPanel({
                   <span className="font-mono font-medium text-primary">{d.utc_date.slice(5)}</span>
                   <StatusBadge tone={dayStatusTone(d.status)}>{d.run_count} 轮</StatusBadge>
                 </div>
-                <span className="truncate text-secondary">{countSummary || d.status}</span>
+                <span className="truncate text-secondary">{countSummary || d.status || '—'}</span>
               </div>
             )
           })}

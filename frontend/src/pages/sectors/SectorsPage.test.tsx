@@ -3,9 +3,8 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { SectorDetail, SectorStretch, SectorsScreen } from '@/api/queries'
+import type { SectorDetail, SectorRow, SectorStretch, SectorsScreen } from '@/api/queries'
 import App from '@/App'
-import type { SectorRowV7 } from './SectorMomentumScatter'
 
 const lwcPropsSpy = vi.fn()
 vi.mock('@/components/charts/LightweightChartWrapper', () => ({
@@ -45,7 +44,7 @@ function makeStretch(overrides: Partial<SectorStretch> = {}): SectorStretch {
   }
 }
 
-function row(symbol: string, label: string, rel_1m: number | null, overrides: Partial<SectorRowV7> = {}): SectorRowV7 {
+function row(symbol: string, label: string, rel_1m: number | null, overrides: Partial<SectorRow> = {}): SectorRow {
   return {
     symbol,
     label,

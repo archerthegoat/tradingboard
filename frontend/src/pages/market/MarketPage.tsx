@@ -36,7 +36,7 @@ import { CoOccurrenceMatrixCard } from './CoOccurrenceMatrixCard'
 import { CrossAssetScoreboard } from './CrossAssetScoreboard'
 import { FourPillarRadar } from './FourPillarRadar'
 import { MacroChartsTab } from './MacroChartsTab'
-import { fmtSignedPct, fmtSignedPp, FUNDING_STATE_STYLE, type MarketScreenV7, sanitizeRegimeLabel, STATE_TONE } from './marketFormat'
+import { fmtSignedPct, fmtSignedPp, FUNDING_STATE_STYLE, sanitizeRegimeLabel, STATE_TONE } from './marketFormat'
 import { DivergingBar } from './marketUi'
 import { SpyQqqStructureCard } from './SpyQqqStructureCard'
 
@@ -117,7 +117,7 @@ export function MarketPage() {
   const status = useQuery(statusQuery)
   const eventsRadar = useQuery({ ...eventsRadarQuery, retry: false, enabled: activeTab === 'overview' && coOccOpen })
 
-  const data = query.data as MarketScreenV7 | undefined
+  const data = query.data
   const staleByCardKey = useMemo(() => {
     const map = new Map<string, StaleStatus>()
     for (const g of data?.groups ?? []) {

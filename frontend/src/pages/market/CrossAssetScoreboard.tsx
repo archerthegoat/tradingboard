@@ -2,7 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { Activity, ArrowUpRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
+  type CoreAnchorModel,
   type CrossAssetClassKey,
+  type CrossAssetRowModel,
   macroChartsQuery,
   volatilityQuery,
 } from '@/api/queries'
@@ -19,14 +21,7 @@ import {
 import { useQuickFact } from '@/components/QuickFactContext'
 import { changeColor, percent, price } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import {
-  type CoreAnchorModel,
-  type CrossAssetRowV7,
-  fmtPct,
-  isNum,
-  type MacroChartsResponseV7,
-  type VolatilityScreenV7,
-} from './marketFormat'
+import { fmtPct, isNum } from './marketFormat'
 
 type AssetClassFilter = 'all' | CrossAssetClassKey
 type SortKey = 'ret_1w' | 'ret_1m' | 'ret_3m' | 'tsmom_126' | 'ret_1y' | 'rv20' | 'max_dd_1y'
@@ -79,9 +74,7 @@ const CLASS_KEYS: readonly AssetClassFilter[] = [
   'international',
 ]
 
-function rowRv20(row: CrossAssetRowV7): number | null {
-  if (isNum(row.rv20_pct)) return row.rv20_pct
-  if (isNum(row.rv20_vol)) return row.rv20_vol
+function rowRv20(row: CrossAssetRowModel): number | null {
   return isNum(row.ann_vol) ? row.ann_vol : null
 }
 
@@ -134,7 +127,7 @@ type ColDef = {
   label: string
   sortKey?: SortKey
   title?: string
-  render: (r: CrossAssetRowV7) => React.ReactNode
+  render: (r: CrossAssetRowModel) => React.ReactNode
 }
 
 const DETAIL_COLS: readonly ColDef[] = [
@@ -174,20 +167,15 @@ export function CrossAssetScoreboard() {
   const [sortKey, setSortKey] = useState<SortKey>('ret_1m')
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc')
 
-  const volData = volQuery.data as VolatilityScreenV7 | undefined
-  const macroData = macroQuery.data as MacroChartsResponseV7 | undefined
-  const rows = useMemo<CrossAssetRowV7[]>(
-    () => (macroData?.cross_asset_36 ?? []) as CrossAssetRowV7[],
+  const volData = volQuery.data
+  const macroData = macroQuery.data
+  const rows = useMemo<CrossAssetRowModel[]>(
+    () => macroData?.cross_asset_36 ?? [],
     [macroData?.cross_asset_36],
   )
 
   const coreAnchors = useMemo<CoreAnchorModel[]>(() => {
-    const provided = volData?.core_anchors?.length
-      ? volData.core_anchors
-      : macroData?.core_anchors?.length
-        ? macroData.core_anchors
-        : null
-    if (provided && provided.length > 0) return provided
+    if (volData?.core_anchors?.length) return volData.core_anchors
 
     // Graceful deterministic fallback from cross_asset_36 before backend v7.0 merges.
     const rowBySym = new Map(rows.map((r) => [r.symbol.toUpperCase(), r]))
@@ -294,7 +282,7 @@ export function CrossAssetScoreboard() {
     )
   }
 
-  const backendVerdict = volData?.rotation_verdict?.trim() || macroData?.rotation_verdict?.trim() || null
+  const backendVerdict = volData?.rotation_verdict?.trim() || null
   const fallbackVerdict = deriveRotationVerdict(coreAnchors)
   const verdictHeadline = backendVerdict ?? fallbackVerdict.headline
   const verdictTone = fallbackVerdict.tone

@@ -14,7 +14,7 @@ import type {
 import App from '@/App'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { FourPillarRadar } from './FourPillarRadar'
-import type { MarketScreenV7 } from './marketFormat'
+import { buildBreadthExtremeZones } from './marketFormat'
 
 const FORBIDDEN_WORDING_RE = /买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i
 
@@ -1228,7 +1228,7 @@ test('v7.0 SpyQqqStructureCard switches SPY/QQQ, displays 20/50/200DMA + 52W lev
     configurable: true,
   })
 
-  const withStructure: MarketScreenV7 = {
+  const withStructure: MarketScreenWithPillars = {
     ...market,
     spy_qqq_structure: {
       spy: {
@@ -1268,8 +1268,8 @@ test('v7.0 SpyQqqStructureCard switches SPY/QQQ, displays 20/50/200DMA + 52W lev
         },
       },
       breadth_extreme_spans: [
-        { start: '2026-11-03', end: '2026-11-04', kind: 'overbought' },
-        { start: '2026-11-04', end: '2026-11-05', kind: 'oversold' },
+        { start: '2026-11-03', end: '2026-11-04', kind: 'overbought_gt80', label: '广度过热 (>80%)', peak_pct: 84.5 },
+        { start: '2026-11-04', end: '2026-11-05', kind: 'oversold_lt20', label: '广度超卖 (<20%)', peak_pct: 16.2 },
       ],
     },
   }
@@ -1318,4 +1318,12 @@ test('v7.0 SpyQqqStructureCard switches SPY/QQQ, displays 20/50/200DMA + 52W lev
   expect(writeText).toHaveBeenCalledWith(expect.stringContaining('200DMA 502.20'))
   expect(within(card).getByText('已复制')).toBeInTheDocument()
   expect(screen.getByRole('main').textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+
+  // Verify schema-aligned `overbought_gt80` -> rose shading vs `oversold_lt20` -> teal shading
+  const mappedZones = buildBreadthExtremeZones(withStructure.spy_qqq_structure?.breadth_extreme_spans)
+  expect(mappedZones).toHaveLength(2)
+  expect(mappedZones[0]?.fill).toContain('244, 63, 94')
+  expect(mappedZones[0]?.label).toBe('广度过热 (>80%)')
+  expect(mappedZones[1]?.fill).toContain('45, 212, 191')
+  expect(mappedZones[1]?.label).toBe('广度超卖 (<20%)')
 })

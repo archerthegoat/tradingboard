@@ -31,15 +31,6 @@ import { useLocalStorageState } from '@/lib/urlState'
 import { cn } from '@/lib/utils'
 import { fmtPct, isNum } from '@/pages/market/marketFormat'
 
-type BreadthHistoryPointV7 = BreadthHistoryPoint & {
-  spx_close?: number | null
-}
-
-type BreadthScreenV7 = Omit<BreadthScreen, 'history'> & {
-  history: BreadthHistoryPointV7[]
-  top_divergence_dates?: string[] | null
-}
-
 type UnifiedRatioRow = StructureRatio & { categoryLabel: string }
 
 const QUICK_RATIO_TICKERS = new Set(['RSP', 'IWM', 'QQQ', 'SOXX', 'SMH', 'XLY', 'XLP', 'XLU', 'HYG', 'IEF', 'TLT', 'SPY', 'GLD', 'CPER', 'XHB', 'XLK'])
@@ -58,7 +49,7 @@ function parseRatioPoles(row: StructureRatio): { left: string; right: string; qu
   return { left: '低位 0%', right: '高位 100%', quickSym: null }
 }
 
-function buildExtremeBreadthZones(points: readonly BreadthHistoryPointV7[]): ShadedZone[] {
+function buildExtremeBreadthZones(points: readonly BreadthHistoryPoint[]): ShadedZone[] {
   const zones: ShadedZone[] = []
   let activeKind: 'overbought' | 'oversold' | null = null
   let startIdx = -1
@@ -101,13 +92,13 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   const query = useQuery(breadthQuery)
   const [rawRange, setRange] = useLocalStorageState<ChartRange>(CHART_RANGE_STORAGE_KEY, '6M')
   const range: ChartRange = rawRange === '3M' || rawRange === '6M' || rawRange === '1Y' ? rawRange : '1Y'
-  const data = query.data as BreadthScreenV7 | undefined
+  const data = query.data
 
   const { panes, divergenceCount } = useMemo<{ panes: SyncedGroupPane[]; divergenceCount: number }>(() => {
     if (!data) return { panes: [], divergenceCount: 0 }
     const gated = data.history.filter((p) => p.gate_passed)
     const hasSpx = gated.some((p) => isNum(p.spx_close))
-    const mapSeries = (get: (p: BreadthHistoryPointV7) => number | null | undefined) =>
+    const mapSeries = (get: (p: BreadthHistoryPoint) => number | null | undefined) =>
       gated.some((p) => isNum(get(p)))
         ? gated.map((p) => {
             const v = get(p)
@@ -381,7 +372,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   return embedded ? content : <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas">{content}</main>
 }
 
-function ConcentricBreadthGaugePanel({ data }: { data: BreadthScreenV7 }) {
+function ConcentricBreadthGaugePanel({ data }: { data: BreadthScreen }) {
   const uid = useId().replace(/:/g, '')
   const it = data.internal
   const gated = it.coverage.gate_passed

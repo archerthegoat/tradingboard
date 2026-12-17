@@ -5,13 +5,14 @@ import {
   type CrossAssetLedoitWolfSummary,
   type CrossAssetPcaSummary,
   crossAssetProfileQuery,
+  type PcaVerdictModel,
 } from '@/api/queries'
 import { CHART_COLORS, darkCorrCellStyle } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart } from '@/components/charts/ResponsiveSvgChart'
 import { KpiMetric, MethodologyPopover, Section, Segmented, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
-import { type CrossAssetProfileV7, fmtFixed, fmtPct, isNum, type PcaVerdictModel } from '@/pages/market/marketFormat'
+import { fmtFixed, fmtPct, isNum } from '@/pages/market/marketFormat'
 import { ToggleChip } from '@/pages/market/marketUi'
 
 type WindowChoice = '126' | '252' | '504'
@@ -124,7 +125,7 @@ function resolvePcaVerdict(
   }
 }
 
-function hedgeBadgeTone(corr: number | null): StatusBadgeTone {
+function hedgeBadgeTone(corr: number | null | undefined): StatusBadgeTone {
   if (!isNum(corr)) return 'neutral'
   if (corr <= -0.2) return 'pos'
   if (corr >= 0.2) return 'neg'
@@ -135,7 +136,7 @@ export function CrossAssetPcaPanel() {
   const [windowChoice, setWindowChoice] = useState<WindowChoice>('252')
   const windowNum = Number(windowChoice)
   const query = useQuery(crossAssetProfileQuery(windowNum))
-  const data = query.data as CrossAssetProfileV7 | null | undefined
+  const data = query.data
   const hasAny = Boolean(data && (data.pca != null || data.ledoit_wolf != null))
 
   if (query.isPending) {

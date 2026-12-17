@@ -8,6 +8,7 @@ import {
   marketQuery,
   type Period,
   sectorQuery,
+  type SectorRow,
   sectorsQuery,
   volatilityQuery,
 } from '@/api/queries'
@@ -29,7 +30,7 @@ import { useRowCursor } from '@/lib/useRowCursor'
 import { cn } from '@/lib/utils'
 import { fmtPct, isNum } from '@/pages/market/marketFormat'
 import { SectorDrawer } from './SectorDrawer'
-import { SectorMomentumScatter, type SectorRowV7 } from './SectorMomentumScatter'
+import { SectorMomentumScatter } from './SectorMomentumScatter'
 import { basketShortName, formatBasketTooltip } from './sectorDisplay'
 import { strength } from './sectorStyles'
 
@@ -207,7 +208,7 @@ export function SectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const activeGroup = useMemo(() => {
     const found = data?.groups.find((g) => g.key === effectiveGroup)
     if (!found) return null
-    const rawRows = found.rows as SectorRowV7[]
+    const rawRows = found.rows
     const base = effectiveGroup === 'themes' && effectiveCluster !== 'all'
       ? rawRows.filter((r) => r.cluster === effectiveCluster)
       : rawRows
@@ -415,7 +416,7 @@ function RankingTable(p: {
   cluster: ClusterFilter
   clusterCounts: Record<ClusterFilter, number>
   onClusterChange: (c: ClusterFilter) => void
-  rows: SectorRowV7[]
+  rows: SectorRow[]
   flowsConnected: boolean
   sort: SortKey
   onSort: (k: SortKey) => void

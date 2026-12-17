@@ -60,28 +60,6 @@ function unwrapOptional<T>(res: { data?: T; error?: unknown; response: Response 
   return res.data ?? null
 }
 
-async function fetchOptionalGet<T>(path: string, fallback: string, signal?: AbortSignal): Promise<T | null> {
-  const origin =
-    typeof globalThis.location?.origin === 'string' && globalThis.location.origin !== 'null'
-      ? globalThis.location.origin
-      : 'http://localhost'
-  const request = new Request(new URL(path, origin).toString(), {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    signal,
-  })
-  const response = await globalThis.fetch(request)
-  if (response.status === 404 || response.status === 405 || response.status === 501) return null
-  let payload: unknown = undefined
-  try {
-    payload = await response.json()
-  } catch {
-    payload = undefined
-  }
-  if (!response.ok) throw new ApiError(detail(payload, fallback))
-  return (payload as T | undefined) ?? null
-}
-
 // ---------------------------------------------------------------------------
 // OpenAPI Schema Type Aliases
 // ---------------------------------------------------------------------------
@@ -106,6 +84,10 @@ export type PillarMetricModel = S<'PillarMetricModel'>
 export type FourPillarItemModel = S<'FourPillarItemModel'>
 export type FourPillarsRadarModel = S<'FourPillarsRadarModel'>
 export type SlowCycleFootnoteModel = S<'SlowCycleFootnoteModel'>
+export type IndexStructureKeyLevelsModel = S<'IndexStructureKeyLevelsModel'>
+export type IndexStructureSeriesModel = S<'IndexStructureSeriesModel'>
+export type BreadthExtremeSpanModel = S<'BreadthExtremeSpanModel'>
+export type SpyQqqStructureModel = S<'SpyQqqStructureModel'>
 
 export const PILLAR_STATE_STYLE: Record<PillarState, { label: string; bar: string; chip: string; dot: string; text: string }> = {
   normal: { label: '正常', bar: 'bg-emerald-400', chip: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300', dot: 'bg-emerald-400', text: 'text-pos' },
@@ -147,6 +129,10 @@ export type IndexSnapshot = S<'IndexSnapshotModel'>
 export type StructureRatio = S<'StructureRatioModel'>
 
 export type VolatilityScreen = S<'VolatilityScreen'>
+export type VrpPointModel = S<'VrpPointModel'>
+export type CoreAnchorModel = S<'CoreAnchorModel'>
+export type CoreAnchorRvPointModel = S<'CoreAnchorRvPointModel'>
+export type PcaVerdictModel = S<'PcaVerdictModel'>
 export type IvPoint = S<'IvPointModel'>
 export type TermRatio = S<'TermRatioModel'>
 export type CurveHistorySeries = S<'CurveHistorySeries'>
@@ -224,6 +210,10 @@ export type SignalTracePointModel = S<'SignalTracePointModel'>
 export type SignalTraceModel = S<'SignalTraceModel'>
 export type RadarPromotedStrategyItemModel = S<'RadarPromotedStrategyItemModel'>
 export type RadarBacklogCountsModel = S<'RadarBacklogCountsModel'>
+export type RadarWarningBannerModel = S<'RadarWarningBannerModel'>
+export type RadarDailyVerdictModel = S<'RadarDailyVerdictModel'>
+export type RadarDevWatchlistItemModel = S<'RadarDevWatchlistItemModel'>
+export type RadarWatchlistAlertModel = S<'RadarWatchlistAlertModel'>
 export type RadarScreenResponse = S<'RadarScreenResponse'>
 
 export type SearchIndexStockModel = S<'SearchIndexStockModel'>
@@ -333,146 +323,27 @@ export type StatusResponse = S<'StatusResponse'>
 export type StatusStaleResponse = S<'StatusStaleResponse'>
 
 // ---------------------------------------------------------------------------
-// v7.0 Additive Read-Only Types (Combiner, Research Inbox, News, Triggers)
+// v7.0 OpenAPI Schema Types (Combiner, Research Inbox, News, Triggers)
 // ---------------------------------------------------------------------------
 
-export type StrategyCombineWeighting = 'equal_weight' | 'inverse_vol' | 'erc'
-export type StrategyCombineRebalance = 'monthly' | 'weekly' | 'daily'
+export type StrategyCombineResponse = S<'StrategyCombineResponse'>
+export type StrategyCombineWeighting = StrategyCombineResponse['weighting']
+export type StrategyCombineRebalance = StrategyCombineResponse['rebalance']
+export type CombineStrategyIdentity = S<'CombineStrategyIdentityModel'>
+export type CombinePortfolioMetrics = S<'CombinePortfolioMetricsModel'>
+export type CombineCorrelationMatrix = S<'CombineCorrelationMatrixModel'>
+export type CombineDiversificationSummary = S<'CombineDiversificationModel'>
 
-export type CombineStrategyIdentity = {
-  strategy_id: number
-  key: string
-  name: string
-}
+export type ResearchInboxDaySummary = S<'ResearchInboxDayModel'>
+export type ResearchInboxCardMetrics = S<'ResearchInboxCardMetricsModel'>
+export type ResearchInboxPromoteCard = S<'ResearchInboxCardModel'>
+export type ResearchInboxResponse = S<'ResearchInboxResponse'>
 
-export type CombinePortfolioMetrics = {
-  cagr_pct: number | null
-  ann_vol_pct: number | null
-  hac_sharpe: number | null
-  max_dd_pct: number
-  tuw_max_sessions: number
-  avg_exposure_pct: number
-}
-
-export type CombineCorrelationMatrix = {
-  keys: string[]
-  strategy_ids?: number[]
-  n_obs?: number
-  shrinkage_delta?: number | null
-  lw_shrunk: number[][] | null
-  raw_pearson: Array<Array<number | null>>
-}
-
-export type CombineDiversificationSummary = {
-  n_strategies: number
-  n_eff: number | null
-  n_eff_ratio: number | null
-  n_eff_pr?: number | null
-  diversification_ratio: number | null
-}
-
-export type StrategyCombineResponse = {
-  version?: string
-  split: QuantSplitMode
-  all_promoted_verified: boolean
-  weighting: StrategyCombineWeighting
-  rebalance: StrategyCombineRebalance
-  cov_window?: number
-  n_common_sessions: number
-  common_start?: string
-  common_end?: string
-  strategies: CombineStrategyIdentity[]
-  dates: string[]
-  combined_returns?: number[]
-  combined_exposures?: number[]
-  weights_history?: number[][]
-  combined_equity: number[]
-  combined_drawdown_pct: number[]
-  individual_equities: Record<string, number[]>
-  individual_drawdowns_pct: Record<string, number[]>
-  combined_metrics: CombinePortfolioMetrics
-  individual_metrics: Record<string, CombinePortfolioMetrics>
-  delta_vs_best_single_dd_pp: number
-  delta_vs_avg_sharpe: number | null
-  latest_weights: Record<string, number>
-  risk_contributions_pct: Record<string, number>
-  correlation_matrix: CombineCorrelationMatrix
-  diversification: CombineDiversificationSummary
-  combined_target_exposure: number
-  combined_symbol_weights: Record<string, number>
-  cash_weight: number
-}
-
-export type ResearchInboxDaySummary = {
-  utc_date: string
-  status: string | null
-  generated_at?: string | null
-  run_count: number
-  oos_accessed?: boolean
-  budget: Record<string, unknown>
-  counts: Record<string, unknown>
-}
-
-export type ResearchInboxCardMetrics = {
-  dev_sharpe_b?: number | null
-  dev_max_dd_pct?: number | null
-  fdr_q?: number | null
-  worst_mc_mdd_p95_pct?: number | null
-  min_trl_passed?: boolean | null
-}
-
-export type ResearchInboxPromoteCard = {
-  utc_date: string
-  kind: string
-  name: string
-  spec_hash?: string
-  strategy_id: number | null
-  event_id: number | null
-  hypothesis_family: string | null
-  oos_accessed?: boolean
-  metrics: ResearchInboxCardMetrics
-  critic: unknown
-  human_next_command: string | null
-}
-
-export type ResearchInboxResponse = {
-  configured: boolean
-  as_of?: string | null
-  days_requested?: number
-  oos_accessed?: boolean
-  days: ResearchInboxDaySummary[]
-  promote_ready_cards: ResearchInboxPromoteCard[]
-}
-
-export type NewsScope = 'macro' | 'sector' | 'ticker'
-export type NewsPillar = 'trend' | 'vol' | 'credit' | 'rates' | 'cross'
-export type NewsCatalystType = 'macro' | 'policy' | 'earnings' | 'guidance' | 'sector' | 'geopolitics' | 'risk'
-
-export type NewsBriefItem = {
-  id: number
-  dedup_hash: string
-  scope: NewsScope
-  symbol: string | null
-  pillar: NewsPillar | null
-  catalyst_type: NewsCatalystType
-  sentiment: -1 | 0 | 1 | number
-  importance: number
-  title: string
-  summary: string
-  tags: string[]
-  source_name: string
-  source_url: string | null
-  published_at: string
-  ingested_at: string
-  expires_at: string
-}
-
-export type NewsBriefListResponse = {
-  schema_version: string
-  as_of: string | null
-  count: number
-  items: NewsBriefItem[]
-}
+export type NewsBriefItem = S<'NewsBriefItem'>
+export type NewsBriefListResponse = S<'NewsBriefListResponse'>
+export type NewsScope = NewsBriefItem['scope']
+export type NewsPillar = NonNullable<NewsBriefItem['pillar']>
+export type NewsCatalystType = NewsBriefItem['catalyst_type']
 
 export type NewsBriefsQueryParams = {
   scope?: NewsScope
@@ -484,24 +355,11 @@ export type NewsBriefsQueryParams = {
   limit?: number
 }
 
-export type WatchlistTriggerMetric = 'price' | 'pe_pct_5y' | 'ev_sales' | 'pb_now' | 'eps_rev_90d' | 'days_to_earnings'
-export type WatchlistTriggerOp = 'lt' | 'le' | 'gt' | 'ge'
-
-export type WatchlistTriggerItem = {
-  id: number
-  symbol: string
-  metric: WatchlistTriggerMetric
-  op: WatchlistTriggerOp
-  value: number
-  note: string
-  active: boolean
-  created_at: string
-  updated_at: string
-}
-
-export type WatchlistTriggerListResponse = {
-  items: WatchlistTriggerItem[]
-}
+export type EvaluatedWatchlistTriggerModel = S<'EvaluatedWatchlistTriggerModel'>
+export type WatchlistTriggerItem = S<'WatchlistTriggerItem'>
+export type WatchlistTriggerListResponse = S<'WatchlistTriggerListResponse'>
+export type WatchlistTriggerMetric = WatchlistTriggerItem['metric']
+export type WatchlistTriggerOp = WatchlistTriggerItem['op']
 
 export type WatchlistTriggersQueryParams = {
   symbol?: string
@@ -892,15 +750,16 @@ export const strategyCombineQuery = (
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     placeholderData: keepPreviousData,
-    queryFn: async ({ signal }): Promise<StrategyCombineResponse | null> => {
-      if (normalizedIds.length < 2) return null
-      const search = new URLSearchParams({ ids: idsParam, weighting, rebalance })
-      return fetchOptionalGet<StrategyCombineResponse>(
-        `/api/strategies/combine?${search.toString()}`,
-        '多策略组合回测计算读取失败',
-        signal,
-      )
-    },
+    queryFn: async ({ signal }): Promise<StrategyCombineResponse | null> =>
+      normalizedIds.length >= 2
+        ? unwrapOptional(
+            await api.GET('/api/strategies/combine', {
+              params: { query: { ids: idsParam, weighting, rebalance } },
+              signal,
+            }),
+            '多策略组合回测计算读取失败',
+          )
+        : null,
   })
 }
 
@@ -912,14 +771,14 @@ export const researchInboxQuery = (days = 7) => {
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     placeholderData: keepPreviousData,
-    queryFn: async ({ signal }): Promise<ResearchInboxResponse | null> => {
-      const search = new URLSearchParams({ days: String(clampedDays) })
-      return fetchOptionalGet<ResearchInboxResponse>(
-        `/api/screens/research-inbox?${search.toString()}`,
+    queryFn: async ({ signal }): Promise<ResearchInboxResponse | null> =>
+      unwrapOptional(
+        await api.GET('/api/screens/research-inbox', {
+          params: { query: { days: clampedDays } },
+          signal,
+        }),
         '夜间研究收件箱读取失败',
-        signal,
-      )
-    },
+      ),
   })
 }
 
@@ -941,21 +800,23 @@ export const newsBriefsQuery = (params: NewsBriefsQueryParams = {}) => {
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     placeholderData: keepPreviousData,
-    queryFn: async ({ signal }): Promise<NewsBriefListResponse | null> => {
-      const search = new URLSearchParams()
-      if (scope) search.set('scope', scope)
-      if (symbol) search.set('symbol', symbol)
-      if (pillar) search.set('pillar', pillar)
-      if (minImportance !== undefined) search.set('min_importance', String(minImportance))
-      if (hours !== undefined) search.set('hours', String(hours))
-      if (limit !== undefined) search.set('limit', String(limit))
-      const qs = search.toString()
-      return fetchOptionalGet<NewsBriefListResponse>(
-        qs ? `/api/news/briefs?${qs}` : '/api/news/briefs',
+    queryFn: async ({ signal }): Promise<NewsBriefListResponse | null> =>
+      unwrapOptional(
+        await api.GET('/api/news/briefs', {
+          params: {
+            query: {
+              ...(scope ? { scope } : {}),
+              ...(symbol ? { symbol } : {}),
+              ...(pillar ? { pillar } : {}),
+              ...(minImportance !== undefined ? { min_importance: minImportance } : {}),
+              ...(hours !== undefined ? { hours } : {}),
+              ...(limit !== undefined ? { limit } : {}),
+            },
+          },
+          signal,
+        }),
         '外部新闻简报读取失败',
-        signal,
-      )
-    },
+      ),
   })
 }
 
@@ -967,17 +828,19 @@ export const watchlistTriggersQuery = (params: WatchlistTriggersQueryParams = {}
     staleTime: Infinity,
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<WatchlistTriggerListResponse | null> => {
-      const search = new URLSearchParams()
-      if (symbol) search.set('symbol', symbol)
-      if (!activeOnly) search.set('active_only', 'false')
-      const qs = search.toString()
-      return fetchOptionalGet<WatchlistTriggerListResponse>(
-        qs ? `/api/watchlist/triggers?${qs}` : '/api/watchlist/triggers',
+    queryFn: async ({ signal }): Promise<WatchlistTriggerListResponse | null> =>
+      unwrapOptional(
+        await api.GET('/api/watchlist/triggers', {
+          params: {
+            query: {
+              ...(symbol ? { symbol } : {}),
+              ...(!activeOnly ? { active_only: false } : {}),
+            },
+          },
+          signal,
+        }),
         '观察池触发器读取失败',
-        signal,
-      )
-    },
+      ),
   })
 }
 

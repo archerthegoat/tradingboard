@@ -1,5 +1,6 @@
 import { Check, Copy, ExternalLink } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { IndexStructureSeriesModel, SpyQqqStructureModel } from '@/api/queries'
 import type { ShadedZone } from '@/components/charts/chartPrimitives'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import {
@@ -10,22 +11,17 @@ import {
 import { MethodologyPopover, Section, Segmented, StatusBadge } from '@/components/Primitives'
 import { changeColor, percent, price } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import {
-  type IndexStructure,
-  isNum,
-  type SpyQqqStructurePayload,
-  zipPoints,
-} from './marketFormat'
+import { buildBreadthExtremeZones, isNum, zipPoints } from './marketFormat'
 
 type IndexChoice = 'SPY' | 'QQQ'
 
-function pctDistance(close: number | null, ref: number | null): number | null {
+function pctDistance(close: number | null | undefined, ref: number | null | undefined): number | null {
   if (!isNum(close) || !isNum(ref) || ref === 0) return null
   return ((close - ref) / ref) * 100
 }
 
-function formatKeyLevelsCopyText(struct: IndexStructure): string {
-  const kl = struct.key_levels
+function formatKeyLevelsCopyText(struct: IndexStructureSeriesModel): string {
+  const kl = struct.key_levels ?? {}
   const parts = [
     `${struct.symbol}${struct.as_of ? ` (${struct.as_of})` : ''}`,
     `现价 ${price(kl.close)}`,
@@ -41,10 +37,10 @@ function formatKeyLevelsCopyText(struct: IndexStructure): string {
 export function SpyQqqStructureCard({
   structure,
 }: {
-  structure: SpyQqqStructurePayload | null | undefined
+  structure: SpyQqqStructureModel | null | undefined
 }) {
-  const hasSpy = Boolean(structure?.spy && structure.spy.dates.length > 0)
-  const hasQqq = Boolean(structure?.qqq && structure.qqq.dates.length > 0)
+  const hasSpy = Boolean(structure?.spy && (structure.spy.dates?.length ?? 0) > 0)
+  const hasQqq = Boolean(structure?.qqq && (structure.qqq.dates?.length ?? 0) > 0)
   const [choice, setChoice] = useState<IndexChoice>('SPY')
   const [copied, setCopied] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -58,16 +54,17 @@ export function SpyQqqStructureCard({
 
   const activeChoice: IndexChoice =
     choice === 'QQQ' && hasQqq ? 'QQQ' : hasSpy ? 'SPY' : 'QQQ'
-  const active: IndexStructure | null =
+  const active: IndexStructureSeriesModel | null =
     activeChoice === 'QQQ' ? (structure?.qqq ?? null) : (structure?.spy ?? null)
 
   const series = useMemo<ChartSeriesConfig[]>(() => {
     if (!active) return []
     const fmt = (v: number) => v.toFixed(2)
-    const closePts = zipPoints(active.dates, active.closes)
-    const sma20Pts = zipPoints(active.dates, active.sma20)
-    const sma50Pts = zipPoints(active.dates, active.sma50)
-    const sma200Pts = zipPoints(active.dates, active.sma200)
+    const dates = active.dates ?? []
+    const closePts = zipPoints(dates, active.closes ?? [])
+    const sma20Pts = zipPoints(dates, active.sma20 ?? [])
+    const sma50Pts = zipPoints(dates, active.sma50 ?? [])
+    const sma200Pts = zipPoints(dates, active.sma200 ?? [])
     return [
       ...(closePts.length > 0
         ? [
@@ -127,36 +124,28 @@ export function SpyQqqStructureCard({
     ]
   }, [active])
 
-  const zones = useMemo<ShadedZone[]>(() => {
-    const spans = structure?.breadth_extreme_spans ?? []
-    return spans
-      .filter((s) => Boolean(s.start) && Boolean(s.end))
-      .map((s) => ({
-        key: `bext-${s.kind}-${s.start}`,
-        start: s.start,
-        end: s.end,
-        fill: s.kind === 'overbought' ? 'rgba(244, 63, 94, 0.14)' : 'rgba(45, 212, 191, 0.14)',
-        label: s.kind === 'overbought' ? '广度>80% 过热' : '广度<20% 抄底区',
-        labelColor: s.kind === 'overbought' ? 'rgba(251, 113, 133, 0.90)' : 'rgba(45, 212, 191, 0.92)',
-      }))
-  }, [structure?.breadth_extreme_spans])
+  const zones = useMemo<ShadedZone[]>(
+    () => buildBreadthExtremeZones(structure?.breadth_extreme_spans),
+    [structure?.breadth_extreme_spans],
+  )
 
   const priceLines = useMemo<ChartPriceLine[]>(() => {
-    if (!active) return []
+    const kl = active?.key_levels
+    if (!kl) return []
     const lines: ChartPriceLine[] = []
-    if (isNum(active.key_levels.high_52w)) {
+    if (isNum(kl.high_52w)) {
       lines.push({
-        price: active.key_levels.high_52w,
+        price: kl.high_52w,
         color: CHART_COLORS.pos,
-        title: `52W高 ${active.key_levels.high_52w.toFixed(2)}`,
+        title: `52W高 ${kl.high_52w.toFixed(2)}`,
         lineStyle: 'dotted',
       })
     }
-    if (isNum(active.key_levels.low_52w)) {
+    if (isNum(kl.low_52w)) {
       lines.push({
-        price: active.key_levels.low_52w,
+        price: kl.low_52w,
         color: CHART_COLORS.neg,
-        title: `52W低 ${active.key_levels.low_52w.toFixed(2)}`,
+        title: `52W低 ${kl.low_52w.toFixed(2)}`,
         lineStyle: 'dotted',
       })
     }
@@ -165,7 +154,7 @@ export function SpyQqqStructureCard({
 
   if (!active || (!hasSpy && !hasQqq)) return null
 
-  const kl = active.key_levels
+  const kl = active.key_levels ?? {}
   const switcherOptions = [
     ...(hasSpy ? [{ value: 'SPY' as const, label: 'SPY' }] : []),
     ...(hasQqq ? [{ value: 'QQQ' as const, label: 'QQQ' }] : []),

@@ -1,105 +1,7 @@
-import type {
-  CrossAssetProfileResponse,
-  CrossAssetRowModel,
-  MacroChartsResponse,
-  MarketScreenWithPillars,
-  PillarState,
-  PlumbingPanel as PlumbingPanelData,
-  VolatilityScreen,
-} from '@/api/queries'
+import type { BreadthExtremeSpanModel, PillarState, PlumbingPanel as PlumbingPanelData } from '@/api/queries'
+import type { ShadedZone } from '@/components/charts/chartPrimitives'
 import type { ChartPoint } from '@/components/charts/LightweightChartWrapper'
 import type { StatusBadgeTone } from '@/components/Primitives'
-
-/** Defensive v7.0 additive field contracts (compiles cleanly before schema.d.ts merges). */
-export type VrpSeriesPoint = {
-  date: string
-  vix: number | null
-  rv20: number | null
-  vrp: number | null
-}
-
-export type CoreAnchorRv20Point = {
-  date: string
-  rv20_pct: number
-}
-
-export type CoreAnchorModel = {
-  symbol: string
-  label: string
-  asset_class: string
-  as_of: string | null
-  price: number | null
-  ret_1m_pct: number | null
-  ret_6m_pct: number | null
-  max_dd_1y_pct: number | null
-  rv20_pct: number | null
-  rv20_series?: CoreAnchorRv20Point[] | null
-}
-
-export type VolatilityScreenV7 = VolatilityScreen & {
-  vrp_series?: VrpSeriesPoint[] | null
-  implied_daily_move_pct?: number | null
-  core_anchors?: CoreAnchorModel[] | null
-  rotation_verdict?: string | null
-}
-
-export type CrossAssetRowV7 = CrossAssetRowModel & {
-  rv20_vol?: number | null
-  rv20_pct?: number | null
-}
-
-export type MacroChartsResponseV7 = MacroChartsResponse & {
-  core_anchors?: CoreAnchorModel[] | null
-  rotation_verdict?: string | null
-}
-
-export type PcaVerdictModel = {
-  verdict_level: 'red' | 'amber' | 'green'
-  verdict_headline: string
-  spy_tlt_corr: number | null
-  spy_tlt_hedge_label: string | null
-}
-
-export type CrossAssetProfileV7 = CrossAssetProfileResponse & {
-  pca_verdict?: PcaVerdictModel | null
-}
-
-export type IndexKeyLevels = {
-  close: number | null
-  sma20: number | null
-  sma50: number | null
-  sma200: number | null
-  high_52w: number | null
-  low_52w: number | null
-}
-
-export type IndexStructure = {
-  symbol: string
-  label: string
-  as_of: string | null
-  dates: string[]
-  closes: number[]
-  sma20: Array<number | null>
-  sma50: Array<number | null>
-  sma200: Array<number | null>
-  key_levels: IndexKeyLevels
-}
-
-export type BreadthExtremeSpan = {
-  start: string
-  end: string
-  kind: 'overbought' | 'oversold'
-}
-
-export type SpyQqqStructurePayload = {
-  spy?: IndexStructure | null
-  qqq?: IndexStructure | null
-  breadth_extreme_spans?: BreadthExtremeSpan[] | null
-}
-
-export type MarketScreenV7 = MarketScreenWithPillars & {
-  spy_qqq_structure?: SpyQqqStructurePayload | null
-}
 
 export const STATE_TONE: Record<PillarState, StatusBadgeTone> = {
   normal: 'pos',
@@ -153,4 +55,22 @@ export function zipPoints(dates: readonly string[], values: readonly (number | n
     if (t && isNum(v)) out.push({ time: t, value: v })
   }
   return out
+}
+
+export function buildBreadthExtremeZones(
+  spans: readonly BreadthExtremeSpanModel[] | null | undefined,
+): ShadedZone[] {
+  return (spans ?? [])
+    .filter((s) => Boolean(s.start) && Boolean(s.end))
+    .map((s) => {
+      const isOverbought = s.kind === 'overbought_gt80'
+      return {
+        key: `bext-${s.kind}-${s.start}`,
+        start: s.start,
+        end: s.end,
+        fill: isOverbought ? 'rgba(244, 63, 94, 0.14)' : 'rgba(45, 212, 191, 0.14)',
+        label: s.label?.trim() || (isOverbought ? '广度>80% 过热' : '广度<20% 抄底区'),
+        labelColor: isOverbought ? 'rgba(251, 113, 133, 0.90)' : 'rgba(45, 212, 191, 0.92)',
+      }
+    })
 }
