@@ -435,6 +435,48 @@ def _bars_are_fresh(bars_le: Sequence[Bar], as_of: str | None, max_bar_lag_days:
         return 0 <= (target_dt - latest_dt).days <= max_bar_lag_days
 
 
+def _compute_mcap20d_from_sliced(
+    seg_all: Sequence[Bar],
+    adj_shares: float | None,
+    *,
+    as_of: str | None = None,
+    adr_ratio: float = 1.0,
+    window: int = DEFAULT_MCAP_WINDOW,
+    max_bar_lag_days: int = DEFAULT_MAX_BAR_LAG_DAYS,
+    bars_already_fresh: bool = False,
+) -> float | None:
+    if window < 1:
+        raise ValueError("window must be >= 1")
+    else:
+        pass
+    shares_ok = _finite_pos(adj_shares)
+    ratio_ok = _finite_pos(adr_ratio)
+    if shares_ok is None or ratio_ok is None:
+        return None
+    else:
+        pass
+    if len(seg_all) < window or (
+        not bars_already_fresh and not _bars_are_fresh(seg_all, as_of, max_bar_lag_days)
+    ):
+        return None
+    else:
+        pass
+    recent = seg_all[-window:]
+    closes: list[float] = []
+    for bar in recent:
+        c = _finite_pos(bar.close)
+        if c is None:
+            return None
+        else:
+            closes.append(c)
+    avg_close = math.fsum(closes) / window
+    mcap = avg_close * (shares_ok / ratio_ok)
+    if math.isfinite(mcap) and mcap > 0.0:
+        return mcap
+    else:
+        return None
+
+
 def compute_mcap20d(
     bars: Sequence[Bar],
     adj_shares: float | None,
@@ -460,40 +502,31 @@ def compute_mcap20d(
     else:
         pass
     seg_all = _slice_bars_le(bars, as_of)
-    if len(seg_all) < window or not _bars_are_fresh(seg_all, as_of, max_bar_lag_days):
-        return None
-    else:
-        pass
-    recent = seg_all[-window:]
-    closes: list[float] = []
-    for bar in recent:
-        c = _finite_pos(bar.close)
-        if c is None:
-            return None
-        else:
-            closes.append(c)
-    avg_close = math.fsum(closes) / window
-    mcap = avg_close * (shares_ok / ratio_ok)
-    if math.isfinite(mcap) and mcap > 0.0:
-        return mcap
-    else:
-        return None
+    return _compute_mcap20d_from_sliced(
+        seg_all,
+        shares_ok,
+        as_of=as_of,
+        adr_ratio=ratio_ok,
+        window=window,
+        max_bar_lag_days=max_bar_lag_days,
+    )
 
 
-def compute_adv20(
-    bars: Sequence[Bar],
+def _compute_adv20_from_sliced(
+    seg_all: Sequence[Bar],
     *,
     as_of: str | None = None,
     window: int = DEFAULT_ADV_WINDOW,
     max_bar_lag_days: int = DEFAULT_MAX_BAR_LAG_DAYS,
+    bars_already_fresh: bool = False,
 ) -> float | None:
-    """Trailing `window`-session mean dollar volume `mean(close * volume)` in USD/day."""
     if window < 1:
         raise ValueError("window must be >= 1")
     else:
         pass
-    seg_all = _slice_bars_le(bars, as_of)
-    if len(seg_all) < window or not _bars_are_fresh(seg_all, as_of, max_bar_lag_days):
+    if len(seg_all) < window or (
+        not bars_already_fresh and not _bars_are_fresh(seg_all, as_of, max_bar_lag_days)
+    ):
         return None
     else:
         pass
@@ -515,6 +548,27 @@ def compute_adv20(
         return adv
     else:
         return None
+
+
+def compute_adv20(
+    bars: Sequence[Bar],
+    *,
+    as_of: str | None = None,
+    window: int = DEFAULT_ADV_WINDOW,
+    max_bar_lag_days: int = DEFAULT_MAX_BAR_LAG_DAYS,
+) -> float | None:
+    """Trailing `window`-session mean dollar volume `mean(close * volume)` in USD/day."""
+    if window < 1:
+        raise ValueError("window must be >= 1")
+    else:
+        pass
+    seg_all = _slice_bars_le(bars, as_of)
+    return _compute_adv20_from_sliced(
+        seg_all,
+        as_of=as_of,
+        window=window,
+        max_bar_lag_days=max_bar_lag_days,
+    )
 
 
 def _extract_20f_fy_metrics(
@@ -620,11 +674,12 @@ def extract_constituent_metrics(
     bars_le = _slice_bars_le(bars, cutoff)
     bars_fresh = _bars_are_fresh(bars_le, cutoff, params.max_bar_lag_days)
     adv20 = (
-        compute_adv20(
+        _compute_adv20_from_sliced(
             bars_le,
             as_of=cutoff,
             window=params.adv_window,
             max_bar_lag_days=params.max_bar_lag_days,
+            bars_already_fresh=True,
         )
         if bars_fresh
         else None
@@ -664,6 +719,8 @@ def extract_constituent_metrics(
             share_basis=basis,
             include_balance=False,
             include_op_da=True,
+            include_cost_gp=False,
+            include_da=False,
         )
         inc_q = bundle.fundamentals.get("income_quarter") or ()
         cf_q = bundle.fundamentals.get("cashflow_quarter") or ()
@@ -767,13 +824,14 @@ def extract_constituent_metrics(
     # Compute 20-day mean market cap; for ADR explicit shares apply `adr_ratio`.
     eff_ratio = adr_ratio if shares_source == "explicit" else 1.0
     mcap20d = (
-        compute_mcap20d(
+        _compute_mcap20d_from_sliced(
             bars_le,
             adj_shares,
             as_of=cutoff,
             adr_ratio=eff_ratio,
             window=params.mcap_window,
             max_bar_lag_days=params.max_bar_lag_days,
+            bars_already_fresh=True,
         )
         if bars_fresh
         else None
@@ -790,13 +848,14 @@ def extract_constituent_metrics(
         )
         if pit.market_cap is not None and bars_le[-1].close > 0.0:
             implied_shares = pit.market_cap / bars_le[-1].close
-            mcap20d = compute_mcap20d(
+            mcap20d = _compute_mcap20d_from_sliced(
                 bars_le,
                 implied_shares,
                 as_of=cutoff,
                 adr_ratio=1.0,
                 window=params.mcap_window,
                 max_bar_lag_days=params.max_bar_lag_days,
+                bars_already_fresh=True,
             )
             if mcap20d is not None:
                 if pit.mcap_source == "fmp_quarter":

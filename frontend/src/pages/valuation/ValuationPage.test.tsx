@@ -2140,13 +2140,22 @@ test('v6.1 War-Room /valuation regressions: Hero luminous dot + deduped sector +
   expect(hero).not.toHaveTextContent('Semiconductors · Semiconductors')
   expect(hero).toHaveTextContent('事实已锚定 · #a1b2c3d4')
 
-  // 3. Valuation River toggle switches cleanly from 倍数走势 to 估值河流
+  // 3. Valuation River toggle switches cleanly from 倍数走势 to 估值河流 using true backend `prices[]` dynamic bands!
+  chartSetDataSpy.mockClear()
   const chartSection = within(detail).getByRole('region', { name: '5 年历史估值倍数带' })
   await userEvent.click(within(chartSection).getByRole('button', { name: '估值河流' }))
   expect(chartSection).toHaveTextContent('5 年估值河流与分位价带')
   expect(chartSection).toHaveTextContent('收盘价')
   expect(chartSection).toHaveTextContent('P20')
+  expect(chartSection).toHaveTextContent('P50')
   expect(chartSection).toHaveTextContent('P80')
+  // True historical price curve (`[110, 115, 120]`) + dynamic P20/P50/P80 curves rendered into LWC
+  expect(chartSetDataSpy).toHaveBeenCalledWith([
+    { time: '2024-06-03', value: 110 },
+    { time: '2025-06-02', value: 115 },
+    { time: '2026-11-30', value: 120 },
+  ])
+  expect(chartSetDataSpy.mock.calls.length).toBeGreaterThanOrEqual(4)
 
   // 4. Dossier tab purges raw internal IDs from primary badges & keeps them inside collapsed audit disclosure
   const dossierRegion = within(detail).getByRole('region', { name: '研究档案' })

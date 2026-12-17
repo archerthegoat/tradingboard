@@ -125,6 +125,8 @@ export type QuantileFanChartProps = {
   equityPoints?: readonly EquityFanPoint[]
   drawdownPoints?: readonly DrawdownFanPoint[]
   samplePaths?: ReadonlyArray<ReadonlyArray<number>> | null
+  samplePathSteps?: readonly number[] | null
+  samplePathTags?: readonly string[] | null
   es95Value?: number | null
   realizedSeries?: ReadonlyArray<number | null> | null
   backendHist?: SimulationHistogram | null
@@ -137,7 +139,7 @@ export type QuantileFanChartProps = {
 
 /**
  * Luminous War-Room Equity & Drawdown Quantile Fan Chart:
- * - Up to 20 translucent spaghetti simulation trajectories (`samplePaths`) under glowing gradient cones
+ * - Up to 20 translucent spaghetti simulation trajectories (`samplePaths`) aligned to `samplePathSteps` & `samplePathTags`
  * - Guaranteed >= 8% top-edge Y-domain headroom so observed historical paths NEVER clip
  * - Pulsing glowing `max_tolerable_dd_pct` redline with translucent danger fill below
  * - Synchronized crosshair scrubbing & aligned terminal density side histogram
@@ -147,6 +149,8 @@ export function QuantileFanChart({
   equityPoints,
   drawdownPoints,
   samplePaths,
+  samplePathSteps,
+  samplePathTags,
   es95Value,
   realizedSeries,
   backendHist,
@@ -209,19 +213,32 @@ export function QuantileFanChart({
     [mode, points.length, realizedSeries, xMax, xMin],
   )
 
-  // Clean up to 20 stratified spaghetti simulation trajectories
+  // Clean up to 20 stratified spaghetti simulation trajectories preserving backend tag alignment
   const cleanSpaghetti = useMemo(() => {
     if (!samplePaths || samplePaths.length === 0 || points.length < 2) return []
-    const valid: number[][] = []
-    for (const row of samplePaths) {
+    const valid: Array<{ vals: number[]; tag: string | null }> = []
+    for (let idx = 0; idx < samplePaths.length; idx += 1) {
       if (valid.length >= 20) break
+      const row = samplePaths[idx]
       if (!Array.isArray(row) || row.length < 2) continue
       const mapped = row.map((v) => (mode === 'drawdown' ? Math.min(100, Math.abs(v)) : v))
-      if (mapped.every((v) => Number.isFinite(v))) valid.push(mapped)
+      if (mapped.every((v) => Number.isFinite(v))) {
+        const rawTag = samplePathTags?.[idx]
+        valid.push({ vals: mapped, tag: typeof rawTag === 'string' && rawTag ? rawTag : null })
+      }
     }
-    // Sort by terminal value so bottom-2 / top-2 tail paths can be highlighted cleanly
-    return valid.sort((a, b) => (a[a.length - 1] ?? 0) - (b[b.length - 1] ?? 0))
-  }, [mode, points.length, samplePaths])
+    const hasExplicitTags = valid.some((item) => item.tag != null)
+    if (hasExplicitTags) return valid
+    // Fallback when older payloads omit tags: sort by terminal value for tail highlighting
+    return valid.sort((a, b) => (a.vals[a.vals.length - 1] ?? 0) - (b.vals[b.vals.length - 1] ?? 0))
+  }, [mode, points.length, samplePathTags, samplePaths])
+
+  const validSampleSteps = useMemo(() => {
+    if (!samplePathSteps || samplePathSteps.length < 2) return null
+    return samplePathSteps.every((s) => typeof s === 'number' && Number.isFinite(s) && s >= 0)
+      ? samplePathSteps
+      : null
+  }, [samplePathSteps])
 
   if (points.length < 2) {
     return (
@@ -239,7 +256,7 @@ export function QuantileFanChart({
       : Math.min(100, Math.abs(es95Value))
     : null
 
-  const spaghettiVals = cleanSpaghetti.flat()
+  const spaghettiVals = cleanSpaghetti.flatMap((item) => item.vals)
   const observedMax = realized.length > 0 ? Math.max(...realized.map((r) => r.val)) : null
 
   let yMin = 0
@@ -421,6 +438,9 @@ export function QuantileFanChart({
             arr.map((p) => `${toX(p.step_session).toFixed(1)},${toY(fn(p)).toFixed(1)}`).join(' ')
 
           const pathPolyline = (vals: readonly number[]) => {
+            if (validSampleSteps && validSampleSteps.length === vals.length) {
+              return vals.map((v, i) => `${toX(validSampleSteps[i]!).toFixed(1)},${toY(v).toFixed(1)}`).join(' ')
+            }
             if (vals.length === points.length) {
               return vals.map((v, i) => `${toX(points[i]!.step_session).toFixed(1)},${toY(v).toFixed(1)}`).join(' ')
             }
@@ -484,19 +504,36 @@ export function QuantileFanChart({
               {/* 2. Up to 20 Translucent Spaghetti Trajectory Paths (gracefully omitted if unavailable) */}
               {cleanSpaghetti.length > 0 && (
                 <g data-spaghetti-group={mode}>
-                  {cleanSpaghetti.map((vals, i) => {
-                    const isBottomTail = mode === 'equity' ? i < 2 : i >= cleanSpaghetti.length - 2
-                    const isTopTail = mode === 'equity' ? i >= cleanSpaghetti.length - 2 : false
-                    const stroke = isBottomTail ? '#FB7185' : isTopTail ? '#34D399' : mode === 'equity' ? '#7DD3FC' : '#FDA4AF'
-                    const opacity = isBottomTail ? 0.24 : isTopTail ? 0.22 : 0.15
+                  {cleanSpaghetti.map((item, i) => {
+                    const { vals, tag } = item
+                    const isBottomTail =
+                      tag != null
+                        ? tag === 'worst_mdd' || tag === 'p05'
+                        : mode === 'equity'
+                          ? i < 2
+                          : i >= cleanSpaghetti.length - 2
+                    const isTopTail =
+                      tag != null ? mode === 'equity' && tag === 'p95' : mode === 'equity' && i >= cleanSpaghetti.length - 2
+                    const isTuwExtreme = tag === 'longest_tuw'
+                    const stroke = isBottomTail
+                      ? '#FB7185'
+                      : isTuwExtreme
+                        ? '#FBBF24'
+                        : isTopTail
+                          ? '#34D399'
+                          : mode === 'equity'
+                            ? '#7DD3FC'
+                            : '#FDA4AF'
+                    const opacity = isBottomTail || isTuwExtreme ? 0.28 : isTopTail ? 0.24 : 0.15
                     return (
                       <polyline
-                        key={`sp-${i}`}
+                        key={`sp-${tag ?? i}`}
                         data-spaghetti="true"
+                        data-path-tag={tag ?? undefined}
                         points={pathPolyline(vals)}
                         fill="none"
                         stroke={stroke}
-                        strokeWidth="1.05"
+                        strokeWidth={isBottomTail || isTuwExtreme ? '1.25' : '1.05'}
                         strokeOpacity={opacity}
                       />
                     )

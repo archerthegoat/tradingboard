@@ -22,6 +22,8 @@ import { fmtExposurePct, fmtFixed } from './quantHelpers'
 import { QuantileFanChart } from './QuantileFanChart'
 import {
   extractSamplePaths,
+  extractSamplePathSteps,
+  extractSamplePathTags,
   extractTuwHistogram,
   fmtCashYield,
   fmtDrawdownMag,
@@ -483,6 +485,8 @@ export function MonteCarloPanel({
 
   const eqSpaghetti = extractSamplePaths(report, 'equity')
   const ddSpaghetti = extractSamplePaths(report, 'drawdown')
+  const samplePathSteps = extractSamplePathSteps(report)
+  const samplePathTags = extractSamplePathTags(report)
 
   const cagrBackendHist = activeRun.terminal_cagr_hist ?? report.terminal_cagr_hist ?? null
   const cagrHist = cagrBackendHist ?? synthesizeQuantileHistogram(report.cagr_pct, activeRun.n_paths)
@@ -629,6 +633,8 @@ export function MonteCarloPanel({
               mode="equity"
               equityPoints={report.equity_fan ?? []}
               samplePaths={eqSpaghetti}
+              samplePathSteps={samplePathSteps}
+              samplePathTags={samplePathTags}
               es95Value={report.es_95_terminal_return_pct}
               realizedSeries={dailySeries?.equity_b}
               backendHist={cagrBackendHist}
@@ -641,6 +647,8 @@ export function MonteCarloPanel({
               mode="drawdown"
               drawdownPoints={report.drawdown_fan ?? []}
               samplePaths={ddSpaghetti}
+              samplePathSteps={samplePathSteps}
+              samplePathTags={samplePathTags}
               es95Value={report.es_95_max_drawdown_pct}
               realizedSeries={dailySeries?.underwater_dd_b}
               backendHist={mddBackendHist}

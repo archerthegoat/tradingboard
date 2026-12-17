@@ -396,9 +396,7 @@ def _assert_isolated_base_url(raw_url: str, *, expected_url: str | None = None) 
     return text
 
 
-GLOBAL_FLAG_NO_VALUE: frozenset[str] = frozenset(
-    {"--json", "--compact", "--dry-run", "--help"}
-)
+GLOBAL_FLAG_NO_VALUE: frozenset[str] = frozenset({"--json", "--compact", "--dry-run", "--help"})
 GLOBAL_FLAG_WITH_VALUE: frozenset[str] = frozenset(
     {"--format", "--db", "--api", "--write-token-env", "--actor", "--actor-id"}
 )
@@ -510,11 +508,7 @@ def _prepare_cli_args(
     else:
         pass
     uses_isolated_db = (
-        not has_db_flag
-        and not has_api
-        and not is_legacy_check
-        and not is_warm
-        and not is_schema
+        not has_db_flag and not has_api and not is_legacy_check and not is_warm and not is_schema
     )
     if uses_isolated_db:
         tb_args = [*tb_args, "--db", str(db_path)]
@@ -1639,6 +1633,8 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             ("/api/screens/sectors", "api-sectors"),
             ("/api/screens/momentum", "api-momentum"),
             ("/api/screens/valuation", "api-valuation"),
+            ("/api/screens/radar", "api-radar"),
+            ("/api/screens/search-index", "api-search-index"),
             ("/api/valuation/dossiers", "api-valuation-dossiers"),
             ("/api/events", "api-events"),
             ("/api/events/radar", "api-events-radar"),
@@ -1695,6 +1691,30 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                     failures.append("GET /api/screens/valuation returned empty rows")
                 else:
                     pass
+            elif api_path == "/api/screens/radar":
+                if (
+                    payload.get("schema_version") != "tb.radar/1"
+                    or not isinstance(payload.get("market_summary"), dict)
+                    or not isinstance(payload.get("backlog_counts"), dict)
+                    or not isinstance(payload.get("promoted_strategies"), list)
+                    or not isinstance(payload.get("active_events"), list)
+                ):
+                    failures.append("GET /api/screens/radar invalid tb.radar/1 response")
+                else:
+                    pass
+            elif api_path == "/api/screens/search-index":
+                if (
+                    payload.get("schema_version") != "tb.search_index/1"
+                    or not isinstance(payload.get("stocks"), list)
+                    or not isinstance(payload.get("etfs"), list)
+                    or not isinstance(payload.get("strategies"), list)
+                    or not isinstance(payload.get("events"), list)
+                ):
+                    failures.append(
+                        "GET /api/screens/search-index invalid tb.search_index/1 response"
+                    )
+                else:
+                    pass
             elif api_path == "/api/valuation/dossiers":
                 if payload.get("dossier_version") != "v1.0" or not isinstance(
                     payload.get("items"), list
@@ -1739,7 +1759,12 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                 if (
                     payload.get("engine_version") != "strategy-v1.0"
                     or payload.get("protocol_version")
-                    not in ("strategy-proto-v1.0", "strategy-proto-v1.1", "strategy-proto-v1.2")
+                    not in (
+                        "strategy-proto-v1.0",
+                        "strategy-proto-v1.1",
+                        "strategy-proto-v1.2",
+                        "strategy-proto-v1.3",
+                    )
                     or payload.get("chain_valid") is not True
                     or not isinstance(payload.get("items"), list)
                     or len(payload.get("items", [])) < 1
@@ -1751,7 +1776,12 @@ def cmd_smoke(args: argparse.Namespace) -> int:
                 if (
                     payload.get("engine_version") != "strategy-v1.0"
                     or payload.get("protocol_version")
-                    not in ("strategy-proto-v1.0", "strategy-proto-v1.1", "strategy-proto-v1.2")
+                    not in (
+                        "strategy-proto-v1.0",
+                        "strategy-proto-v1.1",
+                        "strategy-proto-v1.2",
+                        "strategy-proto-v1.3",
+                    )
                     or payload.get("chain_valid") is not True
                     or not isinstance(payload.get("trials"), list)
                 ):

@@ -171,12 +171,33 @@ export const MC_ENGINE_META: Record<
 export type ExtendedSimulationReport = SimulationReport & {
   sample_paths?: ReadonlyArray<ReadonlyArray<number>> | null
   sample_dd_paths?: ReadonlyArray<ReadonlyArray<number>> | null
+  sample_path_steps?: ReadonlyArray<number> | null
+  sample_path_tags?: ReadonlyArray<string> | null
   terminal_tuw_hist?: SimulationHistogram | null
 }
 
 export type ExtendedSimulationRunItem = SimulationRunItem & {
   terminal_tuw_hist?: SimulationHistogram | null
   report: ExtendedSimulationReport
+}
+
+/** Extracts clean finite session step indices aligned with `sample_paths` / `sample_dd_paths`. */
+export function extractSamplePathSteps(report: SimulationReport | null | undefined): number[] {
+  const raw = report?.sample_path_steps
+  if (!Array.isArray(raw) || raw.length < 2) return []
+  const out: number[] = []
+  for (const v of raw) {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return []
+    out.push(v)
+  }
+  return out
+}
+
+/** Extracts optional stratified tags (`p05`, `p50`, `p95`, `worst_mdd`, `longest_tuw`, `qXX`). */
+export function extractSamplePathTags(report: SimulationReport | null | undefined): string[] {
+  const raw = report?.sample_path_tags
+  if (!Array.isArray(raw) || raw.length === 0) return []
+  return raw.slice(0, 20).map((t) => (typeof t === 'string' ? t : ''))
 }
 
 /** Extracts up to 20 clean finite spaghetti trajectory paths from an optional backend report payload. */

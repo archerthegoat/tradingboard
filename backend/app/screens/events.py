@@ -94,6 +94,7 @@ from app.screens._events_models import (
     WatchPoolRadarItem,
 )
 from app.screens._events_routes import (
+    _would_auto_unpublish_published_event,
     archive_event_endpoint,
     backtest_event_endpoint,
     create_event_endpoint,

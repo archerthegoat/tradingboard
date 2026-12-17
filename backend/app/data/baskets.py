@@ -233,6 +233,8 @@ def basket_bars(
 def build_screen_baskets(
     conn: sqlite3.Connection,
     as_of: str | None = None,
+    *,
+    preloaded_facts: Mapping[str, Sequence[ef.FinancialFact]] | None = None,
 ) -> tuple[dict[str, list[Bar]], dict[str, list[Bar]], dict[str, BuiltBasket]]:
     """Load daily bars for all sector-group instruments and synthesize custom baskets.
 
@@ -247,15 +249,33 @@ def build_screen_baskets(
     basket_member_syms = sorted(
         {name for sym in symbols if sym in BASKET_MEMBERS for name in BASKET_MEMBERS[sym]}
     )
-    facts_map = (
-        store.list_financial_facts_for_symbols(
+    if not basket_member_syms:
+        facts_map: dict[str, list[ef.FinancialFact]] = {}
+    elif preloaded_facts is not None:
+        share_concepts = domain_baskets.PIT_MCAP_SHARE_CONCEPTS
+        facts_map = {}
+        missing_members: list[str] = []
+        for sym in basket_member_syms:
+            if sym in preloaded_facts:
+                facts_map[sym] = [f for f in preloaded_facts[sym] if f.concept in share_concepts]
+            else:
+                missing_members.append(sym)
+        if missing_members:
+            facts_map.update(
+                store.list_financial_facts_for_symbols(
+                    conn,
+                    missing_members,
+                    concepts=share_concepts,
+                )
+            )
+        else:
+            pass
+    else:
+        facts_map = store.list_financial_facts_for_symbols(
             conn,
             basket_member_syms,
             concepts=domain_baskets.PIT_MCAP_SHARE_CONCEPTS,
         )
-        if basket_member_syms
-        else {}
-    )
 
     out: dict[str, list[Bar]] = {}
     built_map: dict[str, BuiltBasket] = {}

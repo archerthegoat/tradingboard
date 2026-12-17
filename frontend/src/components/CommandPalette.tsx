@@ -1,5 +1,5 @@
 import { Dialog } from '@base-ui/react/dialog'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Search, Sparkles, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -8,6 +8,7 @@ import {
   crossAssetProfileQuery,
   type MomentumScreen,
   momentumQuery,
+  searchIndexQuery,
   type SectorsScreen,
   sectorsQuery,
   type ValuationScreen,
@@ -19,7 +20,7 @@ import { useQuickFact } from './QuickFactContext'
 
 type PaletteEntry = {
   id: string
-  kind: 'page' | 'sector' | 'stock' | 'etf'
+  kind: 'page' | 'sector' | 'stock' | 'etf' | 'strategy' | 'event'
   code: string
   label: string
   subtitle: string
@@ -124,11 +125,21 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
-  const [loadingSources, setLoadingSources] = useState(false)
+  const [loadingLegacy, setLoadingLegacy] = useState(false)
   const [, setTick] = useState(0)
+
+  // Compact 1-trip `/api/screens/search-index` (~8–15 KB gz); only falls back to 4 heavy screens if unavailable (404).
+  const indexQuery = useQuery(searchIndexQuery)
+  const searchIndex = indexQuery.data ?? null
+  const useLegacyFallback = indexQuery.isError || (indexQuery.isSuccess && searchIndex === null)
 
   useEffect(() => {
     const timer = window.setTimeout(() => inputRef.current?.focus(), 0)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
+    if (!useLegacyFallback) return
     const crossAssetOpts = crossAssetProfileQuery(252)
     const missing: Promise<unknown>[] = []
     if (!queryClient.getQueryData(sectorsQuery.queryKey)) {
@@ -147,33 +158,99 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     if (missing.length > 0) {
       let active = true
       const markLoading = window.setTimeout(() => {
-        if (active) setLoadingSources(true)
+        if (active) setLoadingLegacy(true)
       }, 0)
       void Promise.all(missing).finally(() => {
         window.clearTimeout(markLoading)
         if (!active) return
-        setLoadingSources(false)
+        setLoadingLegacy(false)
         setTick((n) => n + 1)
       })
       return () => {
         active = false
         window.clearTimeout(markLoading)
-        window.clearTimeout(timer)
       }
     }
-    return () => window.clearTimeout(timer)
-  }, [queryClient])
+  }, [queryClient, useLegacyFallback])
 
-  const sectorsData = queryClient.getQueryData<SectorsScreen>(sectorsQuery.queryKey)
-  const momentumData = queryClient.getQueryData<MomentumScreen>(momentumQuery.queryKey)
-  const valuationData = queryClient.getQueryData<ValuationScreen>(valuationQuery().queryKey)
-  const crossAssetData = queryClient.getQueryData<CrossAssetProfileResponse | null>(
-    crossAssetProfileQuery(252).queryKey,
-  )
+  const loadingSources = indexQuery.isPending || loadingLegacy
+
+  const sectorsData = useLegacyFallback ? queryClient.getQueryData<SectorsScreen>(sectorsQuery.queryKey) : undefined
+  const momentumData = useLegacyFallback ? queryClient.getQueryData<MomentumScreen>(momentumQuery.queryKey) : undefined
+  const valuationData = useLegacyFallback ? queryClient.getQueryData<ValuationScreen>(valuationQuery().queryKey) : undefined
+  const crossAssetData = useLegacyFallback
+    ? queryClient.getQueryData<CrossAssetProfileResponse | null>(crossAssetProfileQuery(252).queryKey)
+    : undefined
 
   const allEntries = useMemo<PaletteEntry[]>(() => {
     const out: PaletteEntry[] = [...PAGES]
     const seen = new Set<string>()
+
+    if (searchIndex) {
+      for (const etf of searchIndex.etfs ?? []) {
+        const sym = etf.symbol.toUpperCase()
+        if (seen.has(sym)) continue
+        seen.add(sym)
+        const isSectorGroup = etf.group === 'xl' || etf.group === 'themes' || etf.group === 'styles'
+        out.push({
+          id: isSectorGroup ? `sector:${etf.group}:${sym}` : `etf:${sym}`,
+          kind: isSectorGroup ? 'sector' : 'etf',
+          code: sym,
+          label: etf.name,
+          subtitle: etf.category,
+          badges: [isSectorGroup ? '板块' : '跨资产 ETF'],
+          defaultTo: isSectorGroup
+            ? `/market?tab=breadth_sectors&group=${encodeURIComponent(etf.group ?? 'xl')}&symbol=${encodeURIComponent(sym)}`
+            : `/valuation?symbols=${encodeURIComponent(sym)}&symbol=${encodeURIComponent(sym)}`,
+          quickFactSymbol: sym,
+        })
+      }
+
+      for (const stock of searchIndex.stocks ?? []) {
+        const sym = stock.symbol.toUpperCase()
+        if (seen.has(sym)) continue
+        seen.add(sym)
+        const subParts = [stock.sector, stock.industry].filter((x): x is string => Boolean(x && x.trim()))
+        out.push({
+          id: `stock:${sym}`,
+          kind: 'stock',
+          code: sym,
+          label: stock.name,
+          subtitle: subParts.join(' · ') || (stock.in_watchlist ? '自选观察池' : '美股'),
+          badges: stock.in_watchlist ? ['自选'] : [],
+          defaultTo: stock.in_watchlist
+            ? `/valuation?symbol=${encodeURIComponent(sym)}`
+            : `/valuation?symbols=${encodeURIComponent(sym)}&symbol=${encodeURIComponent(sym)}`,
+          quickFactSymbol: sym,
+        })
+      }
+
+      for (const strat of searchIndex.strategies ?? []) {
+        out.push({
+          id: `strategy:${strat.id}`,
+          kind: 'strategy',
+          code: strat.key,
+          label: strat.title,
+          subtitle: `策略 v${strat.version}`,
+          badges: [strat.status === 'promoted' ? '已晋升策略' : '研究策略'],
+          defaultTo: `/quant?tab=strategies&skey=${encodeURIComponent(strat.key)}&sv=${strat.version}`,
+        })
+      }
+
+      for (const ev of searchIndex.events ?? []) {
+        out.push({
+          id: `event:${ev.id}`,
+          kind: 'event',
+          code: ev.key,
+          label: ev.name,
+          subtitle: ev.target_symbol ? `事件 · ${ev.target_symbol}` : '宏观事件',
+          badges: [ev.status === 'published' ? '已挂出事件' : '研究事件'],
+          defaultTo: `/quant?tab=events&key=${encodeURIComponent(ev.key)}&v=${ev.version}`,
+        })
+      }
+
+      return out
+    }
 
     if (sectorsData) {
       for (const group of sectorsData.groups) {
@@ -243,7 +320,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     }
 
     return out
-  }, [crossAssetData, momentumData, sectorsData, valuationData])
+  }, [crossAssetData, momentumData, searchIndex, sectorsData, valuationData])
 
   const filtered = useMemo(() => rankEntries(allEntries, query), [allEntries, query])
   const clampedActiveIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1)
@@ -260,8 +337,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     openQuickFact(entry.quickFactSymbol)
   }
 
-  const stockCount = momentumData?.candidates?.length ?? 0
-  const etfCount = crossAssetData?.symbols?.length ?? 0
+  const stockCount = searchIndex ? (searchIndex.stocks?.length ?? 0) : (momentumData?.candidates?.length ?? 0)
+  const etfCount = searchIndex ? (searchIndex.etfs?.length ?? 0) : (crossAssetData?.symbols?.length ?? 0)
+  const strategyCount = searchIndex?.strategies?.length ?? 0
+  const eventCount = searchIndex?.events?.length ?? 0
 
   return (
     <Dialog.Portal>
@@ -297,7 +376,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                 else commit(active)
               }
             }}
-            placeholder="跳转页面、跨资产 ETF（如 TLT / GLD / SMH）或全市场个股（如 NVDA）…"
+            placeholder="跳转页面、跨资产 ETF、全市场个股、策略或事件…"
             aria-label="命令搜索"
             className="w-full bg-transparent text-sm text-primary outline-none placeholder:text-muted"
           />
@@ -312,7 +391,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         </div>
         {loadingSources && (
           <p className="border-b border-border bg-canvas px-3.5 py-1.5 text-xs text-muted">
-            全市场动量、跨资产 ETF 与估值索引加载中…
+            全局搜索索引加载中…
           </p>
         )}
         <ul role="listbox" aria-label="搜索结果" className="max-h-80 overflow-y-auto py-1 text-table">
@@ -373,6 +452,8 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             Enter 直达 · Shift+Enter /「快速体检」标的速览
             {stockCount > 0 ? ` · 已索引 ${stockCount} 股` : ''}
             {etfCount > 0 ? ` · ${etfCount} ETF` : ''}
+            {strategyCount > 0 ? ` · ${strategyCount} 策略` : ''}
+            {eventCount > 0 ? ` · ${eventCount} 事件` : ''}
           </span>
           <span>Esc 关闭</span>
         </footer>

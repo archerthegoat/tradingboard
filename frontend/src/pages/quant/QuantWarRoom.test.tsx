@@ -454,19 +454,19 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
               { step_session: 0, p50: 0, p75: 0, p95: 0, p99: 0 },
               { step_session: 252, p50: 16, p75: 21, p95: 28, p99: 35 },
             ],
-            // Additive v6.1 backend payload fields:
-            ...({
-              sample_paths: [
-                [1.0, 1.08],
-                [1.0, 0.96],
-                [1.0, 1.15],
-              ],
-              sample_dd_paths: [
-                [0, 12],
-                [0, 24],
-              ],
-              terminal_tuw_hist: tuwHist,
-            } as Record<string, unknown>),
+            // Additive v6.1 Track C backend payload fields (natively typed on SimulationReport):
+            sample_paths: [
+              [1.0, 1.08],
+              [1.0, 0.96],
+              [1.0, 1.15],
+            ],
+            sample_dd_paths: [
+              [0, 12],
+              [0, 24],
+            ],
+            sample_path_steps: [0, 252],
+            sample_path_tags: ['worst_mdd', 'p05', 'p95'],
+            terminal_tuw_hist: tuwHist,
           },
         },
       ],
@@ -528,11 +528,15 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     const sigPanel = await screen.findByRole('region', { name: '实时只读信号契约预览' })
     await waitFor(() => expect(sigPanel).toHaveTextContent('数据齐备'))
 
-    // Dual fans with spaghetti paths + backend TUW histogram rendered
+    // Dual fans with spaghetti paths + Track C sample_path_steps / sample_path_tags + backend TUW histogram rendered
     const eqSvg = within(mcPanel).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
     const ddSvg = within(mcPanel).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
     expect(eqSvg.querySelectorAll('[data-spaghetti="true"]')).toHaveLength(3)
+    expect(eqSvg.querySelector('[data-path-tag="worst_mdd"]')).not.toBeNull()
+    expect(eqSvg.querySelector('[data-path-tag="p05"]')).not.toBeNull()
+    expect(eqSvg.querySelector('[data-path-tag="p95"]')).not.toBeNull()
     expect(ddSvg.querySelectorAll('[data-spaghetti="true"]')).toHaveLength(2)
+    expect(ddSvg.querySelector('[data-path-tag="worst_mdd"]')).not.toBeNull()
     const tuwCard = within(mcPanel).getByRole('img', { name: '水下回撤时长分布直方图' }).closest('article')
     expect(tuwCard).toHaveAttribute('data-hist-source', 'backend')
 

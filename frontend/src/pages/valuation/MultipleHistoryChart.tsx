@@ -44,10 +44,6 @@ const METRIC_DENOM_HINT: Record<MultipleMetricKey, string> = {
   ev_sales: '负 EV（净现金大于市值）或非正营收',
 }
 
-type HistoryWithOptionalPrices = ValuationMultipleHistoryResponse & {
-  prices?: readonly (number | null)[] | null
-}
-
 function summarizeNaReasons(series: MultipleBandSeriesModel): string[] {
   const r = series.stats.na_reasons
   const parts: string[] = []
@@ -187,7 +183,7 @@ function computeRiverModel({
   selectedMetric,
   row,
 }: {
-  data: HistoryWithOptionalPrices | undefined
+  data: ValuationMultipleHistoryResponse | undefined
   activeSeries: MultipleBandSeriesModel | null
   selectedMetric: MultipleMetricKey
   row: ValuationFactsRow | undefined
@@ -291,7 +287,7 @@ export function MultipleHistoryChart({
   }
 
   const historyQuery = useQuery(valuationHistoryQuery(symbol))
-  const data = historyQuery.data as HistoryWithOptionalPrices | undefined
+  const data = historyQuery.data
   const activeSeries = data ? data[selectedMetric] : null
   const digits = METRIC_DIGITS[selectedMetric]
   const st = activeSeries?.stats ?? null

@@ -229,13 +229,14 @@ export function RadarActiveEventsPanel({
         <div className="flex flex-col gap-4">
           {displayed.map((item, idx) => {
             const tlQ = timelineQueries[idx]
-            const trace = eventTraces?.[item.event_id] ?? tlQ?.data?.price_series
+            const bffTrace = eventTraces?.[item.event_id]
+            const trace = bffTrace ?? tlQ?.data?.price_series
             return (
               <EventSignalConeChart
                 key={`${item.key}-v${item.version}`}
                 item={item}
                 priceTrace={trace}
-                tracePending={Boolean(tlQ?.isPending)}
+                tracePending={!bffTrace && Boolean(tlQ?.isPending)}
                 onSelectEvent={onSelectEvent}
                 onOpenCoOccurrence={setCoOccEvent}
                 onPrefetchEvent={onPrefetchEvent}

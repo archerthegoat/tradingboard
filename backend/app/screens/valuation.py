@@ -134,6 +134,7 @@ class ValuationMultipleHistoryResponse(BaseModel):
     adr_note: str | None
     window_years: int
     dates: list[str]
+    prices: list[float | None] = Field(default_factory=list)
     pe: MultipleBandSeriesModel
     pb: MultipleBandSeriesModel
     ps: MultipleBandSeriesModel
@@ -989,6 +990,12 @@ def read_valuation_multiple_history(
             lims.append(note)
         else:
             pass
+    close_by_date: dict[str, float] = {
+        b.date[:10]: round(float(b.close), 4)
+        for b in bars
+        if math.isfinite(b.close) and b.close > 0.0
+    }
+    aligned_prices: list[float | None] = [close_by_date.get(d[:10]) for d in res.dates]
     return ValuationMultipleHistoryResponse(
         version=res.version,
         symbol=res.symbol,
@@ -1000,6 +1007,7 @@ def read_valuation_multiple_history(
         adr_note=res.adr_note,
         window_years=res.window_years,
         dates=list(res.dates),
+        prices=aligned_prices,
         pe=_series_to_model(res.pe),
         pb=_series_to_model(res.pb),
         ps=_series_to_model(res.ps),
@@ -1027,23 +1035,14 @@ def read_valuation_multiple_history(
     )
 
 
-def read_valuation_facts(
+def _build_valuation_facts_uncached(
     conn: sqlite3.Connection,
     now: datetime,
     *,
     symbols: list[str] | None = None,
-    model_overrides: dict[str, v.BusinessModel] | None = None,
-    as_of: str | None = None,
+    overrides: dict[str, v.BusinessModel],
+    cutoff: str | None,
 ) -> ValuationScreen:
-    """Strictly read-only objective valuation facts for watchlist or explicit symbol list."""
-    cutoff = _validate_iso_day(as_of)
-    overrides = dict(model_overrides or {})
-    for sym, mod in overrides.items():
-        if mod not in v.VALID_BUSINESS_MODELS:
-            raise ValueError(f"无效模型 {mod!r}（标的 {sym}）")
-        else:
-            pass
-
     target_symbols = symbols if symbols is not None else store.watchlist_stocks(conn)
     names = {r["symbol"]: r["name"] for r in store.watchlist_rows(conn)}
     risk_free = _risk_free_as_of(conn, cutoff)
@@ -1200,6 +1199,37 @@ def read_valuation_facts(
         else None,
         warnings=warnings,
         rows=rows,
+    )
+
+
+def read_valuation_facts(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    symbols: list[str] | None = None,
+    model_overrides: dict[str, v.BusinessModel] | None = None,
+    as_of: str | None = None,
+) -> ValuationScreen:
+    """Strictly read-only objective valuation facts (memo-cached, invalidated by `memo.clear()`)."""
+    cutoff = _validate_iso_day(as_of)
+    overrides = dict(model_overrides or {})
+    for sym, mod in overrides.items():
+        if mod not in v.VALID_BUSINESS_MODELS:
+            raise ValueError(f"无效模型 {mod!r}（标的 {sym}）")
+        else:
+            pass
+    canon_syms = ",".join(symbols) if symbols is not None else "*"
+    canon_ov = ",".join(f"{k}={overrides[k]}" for k in sorted(overrides))
+    cacheable = symbols is None or len(symbols) <= MAX_CACHED_VALUATION_SYMBOLS
+    cache_key = f"valuation:facts:s={canon_syms}:o={canon_ov}:a={cutoff or ''}"
+    return memo.remember(
+        conn,
+        cache_key,
+        lambda: _build_valuation_facts_uncached(
+            conn, now, symbols=symbols, overrides=overrides, cutoff=cutoff
+        ),
+        session_day=memo.ny_session_day(now),
+        cacheable=cacheable,
     )
 
 

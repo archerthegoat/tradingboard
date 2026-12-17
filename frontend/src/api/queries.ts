@@ -192,6 +192,23 @@ export type ConfluenceReportModel = S<'ConfluenceReportModel'>
 export type ConfluenceLivePolarityModel = S<'ConfluenceLivePolarityModel'>
 export type ConfluenceHorizonStatsModel = S<'ConfluenceHorizonStatsModel'>
 
+export type RadarPillarItemModel = S<'RadarPillarItemModel'>
+export type RadarMarketAnchorModel = S<'RadarMarketAnchorModel'>
+export type RadarMarketSummaryModel = S<'RadarMarketSummaryModel'>
+export type RadarEventPriceSeriesModel = S<'RadarEventPriceSeriesModel'>
+export type RadarActiveEventItemModel = S<'RadarActiveEventItemModel'>
+export type SignalTracePointModel = S<'SignalTracePointModel'>
+export type SignalTraceModel = S<'SignalTraceModel'>
+export type RadarPromotedStrategyItemModel = S<'RadarPromotedStrategyItemModel'>
+export type RadarBacklogCountsModel = S<'RadarBacklogCountsModel'>
+export type RadarScreenResponse = S<'RadarScreenResponse'>
+
+export type SearchIndexStockModel = S<'SearchIndexStockModel'>
+export type SearchIndexEtfModel = S<'SearchIndexEtfModel'>
+export type SearchIndexStrategyModel = S<'SearchIndexStrategyModel'>
+export type SearchIndexEventModel = S<'SearchIndexEventModel'>
+export type SearchIndexResponse = S<'SearchIndexResponse'>
+
 export type StrategyListResponse = S<'StrategyListResponse'>
 export type StrategyRecordModel = S<'StrategyRecordModel'>
 export type StrategyTrialModel = S<'StrategyTrialModel'>
@@ -285,6 +302,7 @@ export type SimulationRunItem = {
   horizon_sessions: number
   terminal_cagr_hist?: SimulationHistogram | null
   terminal_mdd_hist?: SimulationHistogram | null
+  terminal_tuw_hist?: SimulationHistogram | null
   report: SimulationReport
 }
 export type SimulationsListResponse = { schema_version: string; items: SimulationRunItem[] }
@@ -355,6 +373,24 @@ export const eventsRadarQuery = queryOptions({
   gcTime: Infinity,
   queryFn: async ({ signal }): Promise<EventsRadarResponse> =>
     unwrap(await api.GET('/api/events/radar', { signal }), '生效事件雷达读取失败'),
+})
+
+export const radarScreenQuery = queryOptions({
+  queryKey: ['radar-screen'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  retry: false,
+  queryFn: async ({ signal }): Promise<RadarScreenResponse | null> =>
+    unwrapOptional(await api.GET('/api/screens/radar', { signal }), '实战雷达聚合数据读取失败'),
+})
+
+export const searchIndexQuery = queryOptions({
+  queryKey: ['search-index'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  retry: false,
+  queryFn: async ({ signal }): Promise<SearchIndexResponse | null> =>
+    unwrapOptional(await api.GET('/api/screens/search-index', { signal }), '全局搜索索引读取失败'),
 })
 
 export const strategiesQuery = queryOptions({

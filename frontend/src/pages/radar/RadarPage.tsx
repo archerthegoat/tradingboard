@@ -3,15 +3,19 @@ import { ArrowRight, Radio } from 'lucide-react'
 import { useCallback, useMemo } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
+  type EventTimelinePoint,
   type FourPillarItemModel,
   type MarketCard,
   type MarketScreenWithPillars,
   PILLAR_STATE_STYLE,
   type PillarRiskState,
+  type RadarScreenResponse,
   type StrategyRecordModel,
+  type TargetExposureSignalResponse,
   eventsRadarQuery,
   eventTimelineQuery,
   marketQuery,
+  radarScreenQuery,
   strategiesQuery,
 } from '@/api/queries'
 import { AmbientSparklineSvg } from '@/components/charts/AmbientSparklineSvg'
@@ -21,6 +25,7 @@ import { cn } from '@/lib/utils'
 import { FUNDING_STATE_STYLE, STATE_TONE } from '@/pages/market/marketFormat'
 import { PromotedStrategiesMonitor, type RadarPillarSummary } from './PromotedStrategiesMonitor'
 import { RadarActiveEventsPanel, ResearchBacklogDisclosure } from './RadarActiveEventsPanel'
+import type { RecentSignalTrace } from './SignalPulseChart'
 
 const EMPTY_STRATEGIES: StrategyRecordModel[] = []
 const NAV_LINKS = [
@@ -99,14 +104,39 @@ function extractVerdict(market: MarketScreenWithPillars | undefined): {
   }
 }
 
+function extractVerdictFromBff(bff: RadarScreenResponse): {
+  regimeLabel: string | null
+  overallState: PillarRiskState
+  pillars: (RadarPillarSummary & { sparkline: readonly number[] })[]
+} | null {
+  const ms = bff.market_summary
+  const pillars = (ms.pillars ?? []).map((p) => ({
+    key: p.key,
+    title: p.title,
+    state: p.state,
+    stateLabel: p.state_label || PILLAR_STATE_STYLE[p.state].label,
+    sparkline: p.sparkline ?? [],
+  }))
+  if (pillars.length === 0 && !ms.regime_label) return null
+  return {
+    regimeLabel: sanitizeRegimeLabel(ms.regime_label),
+    overallState: ms.overall_state,
+    pillars,
+  }
+}
+
 export function RadarPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
 
-  // Lean 3-query morning cockpit (eliminates 550 KB momentumQuery and duplicate valuation/dossiers fetches).
-  const radarQuery = useQuery(eventsRadarQuery)
-  const stratQuery = useQuery(strategiesQuery)
-  const marketDataQuery = useQuery({ ...marketQuery, retry: false })
+  // 1-trip War-Room BFF (`/api/screens/radar`); only falls back to 3 legacy endpoints when unavailable (e.g. 404).
+  const bffQuery = useQuery(radarScreenQuery)
+  const bff = bffQuery.data ?? null
+  const useLegacyFallback = bffQuery.isError || (bffQuery.isSuccess && bff === null)
+
+  const radarQuery = useQuery({ ...eventsRadarQuery, enabled: useLegacyFallback })
+  const stratQuery = useQuery({ ...strategiesQuery, enabled: useLegacyFallback })
+  const marketDataQuery = useQuery({ ...marketQuery, retry: false, enabled: useLegacyFallback })
 
   const prefetchTimeline = useCallback(
     (id: number) => {
@@ -115,7 +145,27 @@ export function RadarPage() {
     [qc],
   )
 
-  const { promotedStrategies, candidateCount } = useMemo(() => {
+  const { promotedStrategies, candidateCount, signalsById, recentSignalTraces } = useMemo(() => {
+    if (bff) {
+      const items = [...(bff.promoted_strategies ?? [])].sort((a, b) => a.strategy.key.localeCompare(b.strategy.key))
+      const sigMap: Record<number, TargetExposureSignalResponse> = {}
+      const traceMap: Record<number, RecentSignalTrace> = {}
+      for (const item of items) {
+        sigMap[item.strategy.id] = item.signal
+        if (item.recent_signal_trace && (item.recent_signal_trace.points?.length ?? 0) >= 2) {
+          traceMap[item.strategy.id] = {
+            primary_symbol: item.recent_signal_trace.primary_symbol,
+            points: item.recent_signal_trace.points ?? [],
+          }
+        }
+      }
+      return {
+        promotedStrategies: items.map((item) => item.strategy),
+        candidateCount: bff.backlog_counts.dev_strategies,
+        signalsById: sigMap,
+        recentSignalTraces: traceMap,
+      }
+    }
     const allItems = stratQuery.data?.items ?? EMPTY_STRATEGIES
     const byKey = new Map<string, StrategyRecordModel>()
     let nonPromoted = 0
@@ -130,14 +180,54 @@ export function RadarPage() {
     return {
       promotedStrategies: Array.from(byKey.values()).sort((a, b) => a.key.localeCompare(b.key)),
       candidateCount: nonPromoted,
+      signalsById: undefined,
+      recentSignalTraces: undefined,
     }
-  }, [stratQuery.data?.items])
+  }, [bff, stratQuery.data?.items])
+
+  const eventTraces = useMemo<Record<number, readonly EventTimelinePoint[]> | undefined>(() => {
+    if (!bff) return undefined
+    const map: Record<number, readonly EventTimelinePoint[]> = {}
+    for (const item of bff.active_events ?? []) {
+      const evId = item.event.event_id
+      if (item.price_trace && item.price_trace.length > 0) {
+        map[evId] = item.price_trace
+      } else if (item.price_series.dates && item.price_series.closes) {
+        const trigSet = new Set(item.trigger_dates ?? [])
+        const epSet = new Set(item.episode_start_dates ?? [])
+        map[evId] = item.price_series.dates.map((d, idx) => ({
+          date: d,
+          close: item.price_series.closes?.[idx] ?? 0,
+          triggered: trigSet.has(d),
+          episode_start: epSet.has(d),
+        }))
+      }
+    }
+    return map
+  }, [bff])
 
   const market = marketDataQuery.data as MarketScreenWithPillars | undefined
-  const verdict = useMemo(() => extractVerdict(market), [market])
-  const funding = FUNDING_STATE_STYLE[market?.plumbing?.funding_state ?? 'unknown']
-  const activeCount = radarQuery.data?.published_active?.length ?? 0
-  const allCount = radarQuery.data?.published_all?.length ?? 0
+  const verdict = useMemo(
+    () => (bff ? extractVerdictFromBff(bff) : extractVerdict(market)),
+    [bff, market],
+  )
+  const rawFundingKey = bff ? bff.market_summary.funding_state : (market?.plumbing?.funding_state ?? 'unknown')
+  const fundingKey: keyof typeof FUNDING_STATE_STYLE =
+    rawFundingKey in FUNDING_STATE_STYLE ? (rawFundingKey as keyof typeof FUNDING_STATE_STYLE) : 'unknown'
+  const showFundingBadge = Boolean(bff ? rawFundingKey && rawFundingKey !== 'unknown' : market?.plumbing)
+  const funding = FUNDING_STATE_STYLE[fundingKey]
+  const radarData = bff ? bff.events_radar : radarQuery.data
+  const asOf = bff?.as_of ?? radarData?.as_of ?? null
+  const activeCount = radarData?.published_active?.length ?? 0
+  const allCount = radarData?.published_all?.length ?? 0
+  const radarPending = useLegacyFallback ? radarQuery.isPending : bffQuery.isPending
+  const stratPending = useLegacyFallback ? stratQuery.isPending : bffQuery.isPending
+  const stratError = useLegacyFallback ? stratQuery.isError : false
+  const stratErrorMessage =
+    useLegacyFallback && stratQuery.error instanceof Error ? stratQuery.error.message : undefined
+  const chainValid = bff ? bff.chain_valid : stratQuery.data?.chain_valid
+  const chainErrors = bff ? bff.chain_errors : stratQuery.data?.chain_errors
+  const topError = useLegacyFallback && radarQuery.isError ? radarQuery.error.message : null
 
   return (
     <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas text-primary">
@@ -155,7 +245,7 @@ export function RadarPage() {
             {verdict?.regimeLabel && (
               <StatusBadge tone={STATE_TONE[verdict.overallState]}>{verdict.regimeLabel}</StatusBadge>
             )}
-            {market?.plumbing && <StatusBadge tone={funding.tone}>资金{funding.shortLabel}</StatusBadge>}
+            {showFundingBadge && <StatusBadge tone={funding.tone}>资金{funding.shortLabel}</StatusBadge>}
 
             {verdict && verdict.pillars.length > 0 && (
               <div
@@ -201,8 +291,8 @@ export function RadarPage() {
                 {activeCount}/{allCount}
               </strong>
             </span>
-            {radarQuery.data?.as_of && (
-              <span className="font-mono text-muted">截至 {radarQuery.data.as_of}</span>
+            {asOf && (
+              <span className="font-mono text-muted">截至 {asOf}</span>
             )}
             <MethodologyPopover
               label="口径"
@@ -235,9 +325,9 @@ export function RadarPage() {
           </div>
         </section>
 
-        {radarQuery.isError && (
+        {topError && (
           <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/12 px-4 py-3 text-table text-neg">
-            实战雷达数据读取失败：{radarQuery.error.message}
+            实战雷达数据读取失败：{topError}
           </div>
         )}
 
@@ -248,11 +338,13 @@ export function RadarPage() {
               promotedStrategies={promotedStrategies}
               candidateCount={candidateCount}
               pillars={verdict?.pillars ?? []}
-              isPending={stratQuery.isPending}
-              isError={stratQuery.isError}
-              errorMessage={stratQuery.error instanceof Error ? stratQuery.error.message : undefined}
-              chainValid={stratQuery.data?.chain_valid}
-              chainErrors={stratQuery.data?.chain_errors}
+              signalsById={signalsById}
+              recentSignalTraces={recentSignalTraces}
+              isPending={stratPending}
+              isError={stratError}
+              errorMessage={stratErrorMessage}
+              chainValid={chainValid}
+              chainErrors={chainErrors}
               onInspectStrategy={(k, v) =>
                 navigate(`/quant?tab=strategies&skey=${encodeURIComponent(k)}&sv=${v}&stab=signal`)
               }
@@ -261,8 +353,9 @@ export function RadarPage() {
           </div>
           <div className="xl:col-span-6">
             <RadarActiveEventsPanel
-              radar={radarQuery.data}
-              isPending={radarQuery.isPending}
+              radar={radarData}
+              eventTraces={eventTraces}
+              isPending={radarPending}
               onSelectEvent={(k, v) => navigate(`/quant?tab=events&key=${encodeURIComponent(k)}&v=${v}`)}
               onPrefetchEvent={prefetchTimeline}
               onOpenQuantEvents={() => navigate('/quant?tab=events')}
@@ -272,9 +365,9 @@ export function RadarPage() {
 
         {/* Tier 3: Collapsed OOS-Safe Research Backlog */}
         <ResearchBacklogDisclosure
-          waitingOosPool={radarQuery.data?.waiting_oos_pool ?? []}
-          watchPool={radarQuery.data?.watch_pool ?? []}
-          oosStart={radarQuery.data?.oos_start ?? '2022-12-01'}
+          waitingOosPool={radarData?.waiting_oos_pool ?? []}
+          watchPool={radarData?.watch_pool ?? []}
+          oosStart={radarData?.oos_start ?? bff?.oos_start ?? '2022-12-01'}
           onSelectEvent={(k, v) => navigate(`/quant?tab=events&key=${encodeURIComponent(k)}&v=${v}`)}
           onReviewEvent={(k) => navigate(`/quant?tab=events&sub=review&key=${encodeURIComponent(k)}`)}
         />

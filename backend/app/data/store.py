@@ -924,11 +924,12 @@ def list_financial_facts_for_symbols(
 ) -> dict[str, list[FinancialFact]]:
     """Batch read-only loader of SEC EDGAR `financial_facts` for `symbols` (full split basis).
 
-    Uses a plain tuple cursor with a single-statement `JOIN financial_concepts` (WAL snapshot
-    atomic — zero `KeyError` under concurrent writers) and pushes `concept_id` directly into the
-    `WITHOUT ROWID` clustered primary key.
+    Resolves `financial_concepts` into an in-memory `concept_id -> (taxonomy, concept)` map once
+    upfront, then executes a single indexed `WITHOUT ROWID` primary-key range scan over
+    `(symbol, concept_id, ...)` via `json_each` with zero per-row joins or chunk loops.
     """
-    if not symbols:
+    unique_syms = list(dict.fromkeys(symbols))
+    if not unique_syms:
         return {}
     else:
         pass
@@ -946,53 +947,80 @@ def list_financial_facts_for_symbols(
     cur = conn.cursor()
     cur.row_factory = None
     try:
-        n_concepts = len(concept_list) if concept_list is not None else 0
-        chunk_size = max(1, min(90, 900 - n_concepts))
-        c_ph = ",".join("?" for _ in concept_list) if concept_list is not None else ""
-        concept_clause = (
-            " AND f.concept_id IN ("
-            f"SELECT concept_id FROM financial_concepts WHERE concept IN ({c_ph})"
-            ")"
-            if concept_list is not None
-            else ""
-        )
-        for idx in range(0, len(symbols), chunk_size):
-            chunk = symbols[idx : idx + chunk_size]
-            placeholders = ",".join("?" for _ in chunk)
-            params: list[object] = (
-                [*chunk, *concept_list] if concept_list is not None else list(chunk)
-            )
-            try:
-                rows = cur.execute(
-                    "SELECT f.symbol, f.cik, c.taxonomy, c.concept, f.start_date, f.end_date, "
-                    "f.value, f.unit, f.form, f.accn, f.filed "
-                    "FROM financial_facts AS f "
-                    "JOIN financial_concepts AS c ON c.concept_id = f.concept_id "
-                    f"WHERE f.symbol IN ({placeholders}){concept_clause}",
-                    params,
+        try:
+            if concept_list is not None:
+                c_ph = ",".join("?" for _ in concept_list)
+                concept_rows = cur.execute(
+                    "SELECT concept_id, taxonomy, concept FROM financial_concepts "
+                    f"WHERE concept IN ({c_ph})",
+                    concept_list,
                 ).fetchall()
-            except sqlite3.OperationalError:
-                return out
-            for r in rows:
-                sym = r[0]
-                fact = FinancialFact(
-                    sym,
-                    r[1],
-                    r[2],
-                    r[3],
-                    r[4],
-                    r[5],
-                    float(r[6]),
-                    r[7],
-                    r[8],
-                    r[9],
-                    r[10],
-                )
-                bucket = out.get(sym)
-                if bucket is None:
-                    out[sym] = [fact]
-                else:
-                    bucket.append(fact)
+            else:
+                concept_rows = cur.execute(
+                    "SELECT concept_id, taxonomy, concept FROM financial_concepts"
+                ).fetchall()
+        except sqlite3.OperationalError:
+            return out
+
+        concept_map: dict[int, tuple[str, str]] = {
+            int(r[0]): (str(r[1]), str(r[2])) for r in concept_rows
+        }
+        if concept_list is not None and not concept_map:
+            return out
+        else:
+            pass
+
+        sym_json = json.dumps(unique_syms)
+        if concept_list is not None:
+            cids = sorted(concept_map)
+            cid_ph = ",".join("?" for _ in cids)
+            sql = (
+                "SELECT symbol, cik, concept_id, start_date, end_date, "
+                "value, unit, form, accn, filed "
+                "FROM financial_facts "
+                "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?)) "
+                f"AND concept_id IN ({cid_ph})"
+            )
+            params: list[object] = [sym_json, *cids]
+        else:
+            sql = (
+                "SELECT symbol, cik, concept_id, start_date, end_date, "
+                "value, unit, form, accn, filed "
+                "FROM financial_facts "
+                "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?))"
+            )
+            params = [sym_json]
+
+        try:
+            rows = cur.execute(sql, params).fetchall()
+        except sqlite3.OperationalError:
+            return out
+
+        for r in rows:
+            meta = concept_map.get(r[2])
+            if meta is None:
+                continue
+            else:
+                pass
+            sym = r[0]
+            fact = FinancialFact(
+                sym,
+                r[1],
+                meta[0],
+                meta[1],
+                r[3],
+                r[4],
+                float(r[5]),
+                r[6],
+                r[7],
+                r[8],
+                r[9],
+            )
+            bucket = out.get(sym)
+            if bucket is None:
+                out[sym] = [fact]
+            else:
+                bucket.append(fact)
     finally:
         cur.close()
     return out
