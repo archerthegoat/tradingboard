@@ -232,6 +232,93 @@ function MultiEngineStressStrip({
   )
 }
 
+const MIN_PIN_LABEL_GAP_PX = 32
+const PIN_ROW_BASE_Y = 13
+const PIN_ROW_STEP_Y = 15
+
+function estimatePinLabelWidth(label: string): number {
+  let width = 0
+  for (const ch of label) {
+    width += ch.charCodeAt(0) > 0x7f ? 12 : 7.5
+  }
+  return Math.max(18, Math.ceil(width))
+}
+
+type HistogramPinInput = {
+  label: string
+  value: number
+  color: string
+}
+
+type PlacedHistogramPin = HistogramPinInput & {
+  px: number
+  labelX: number
+  labelY: number
+  row: number
+  halfW: number
+}
+
+/**
+ * Deterministic anti-collision layout for histogram marker labels.
+ * Sorts visible pins by x, clamps labels inside chart horizontal bounds,
+ * and staggers adjacent colliding labels (<32px or overlapping bounds) into clean rows
+ * with expanded top padding so labels never overlap or clip.
+ */
+function layoutHistogramPinLabels(
+  pins: ReadonlyArray<HistogramPinInput>,
+  bounds: { minX: number; maxX: number; width: number; padL: number; padR: number; toX: (v: number) => number },
+): { placed: PlacedHistogramPin[]; padT: number } {
+  const { minX, maxX, width, padL, padR, toX } = bounds
+  const visible = pins
+    .map((p, origIdx) => ({ ...p, origIdx }))
+    .filter((p) => p.value >= minX && p.value <= maxX)
+    .map((p) => {
+      const px = toX(p.value)
+      const halfW = estimatePinLabelWidth(p.label) / 2
+      const minLabelX = padL + halfW
+      const maxLabelX = Math.max(minLabelX, width - padR - halfW)
+      const labelX = Math.min(maxLabelX, Math.max(minLabelX, px))
+      return { ...p, px, halfW, labelX }
+    })
+    .sort((a, b) => a.px - b.px || a.origIdx - b.origIdx)
+
+  const rows: Array<Array<{ labelX: number; halfW: number }>> = []
+  const placed: PlacedHistogramPin[] = []
+
+  for (const item of visible) {
+    let assignedRow = -1
+    for (let r = 0; r < rows.length; r += 1) {
+      const collides = rows[r]!.some((other) => {
+        const minDist = Math.max(MIN_PIN_LABEL_GAP_PX, other.halfW + item.halfW + 8)
+        return Math.abs(item.labelX - other.labelX) < minDist
+      })
+      if (!collides) {
+        assignedRow = r
+        break
+      }
+    }
+    if (assignedRow === -1) {
+      assignedRow = rows.length
+      rows.push([])
+    }
+    rows[assignedRow]!.push({ labelX: item.labelX, halfW: item.halfW })
+    placed.push({
+      label: item.label,
+      value: item.value,
+      color: item.color,
+      px: item.px,
+      labelX: Number(item.labelX.toFixed(1)),
+      labelY: PIN_ROW_BASE_Y + assignedRow * PIN_ROW_STEP_Y,
+      row: assignedRow,
+      halfW: item.halfW,
+    })
+  }
+
+  const rowCount = Math.max(1, rows.length)
+  const padT = rowCount === 1 ? 22 : PIN_ROW_BASE_Y + (rowCount - 1) * PIN_ROW_STEP_Y + 9
+  return { placed, padT }
+}
+
 function DistributionHistogramCard({
   title,
   ariaLabel,
@@ -288,22 +375,29 @@ function DistributionHistogramCard({
         <StatusBadge tone={cornerTone}>{cornerKpi}</StatusBadge>
       </header>
       {bins.length === 0 ? (
-        <div className="flex h-[142px] items-center justify-center rounded border border-dashed border-border text-xs text-muted">
+        <div className="flex h-[154px] items-center justify-center rounded border border-dashed border-border text-xs text-muted">
           暂无该项终端分布
         </div>
       ) : (
-        <ResponsiveSvgChart height={142} defaultWidth={320} ariaLabel={ariaLabel} tooltip={tip}>
+        <ResponsiveSvgChart height={154} defaultWidth={320} ariaLabel={ariaLabel} tooltip={tip}>
           {({ width, height }) => {
             const padL = 12
             const padR = 12
-            const padT = 22
             const padB = 24
             const plotW = Math.max(80, width - padL - padR)
-            const plotH = Math.max(48, height - padT - padB)
             const minX = Math.min(...bins.map((b) => b.lo), ...(redlineVal != null ? [redlineVal] : []))
             const maxX = Math.max(...bins.map((b) => b.hi), ...(redlineVal != null ? [redlineVal * 1.05] : []))
             const maxC = Math.max(1, ...bins.map((b) => b.count))
             const toX = (v: number) => padL + ((v - minX) / Math.max(1e-6, maxX - minX)) * plotW
+            const { placed: placedPins, padT } = layoutHistogramPinLabels(pins, {
+              minX,
+              maxX,
+              width,
+              padL,
+              padR,
+              toX,
+            })
+            const plotH = Math.max(48, height - padT - padB)
             const toY = (c: number) => padT + (1 - c / maxC) * plotH
             const axisTicks = [minX, (minX + maxX) / 2, maxX]
 
@@ -353,18 +447,21 @@ function DistributionHistogramCard({
                   )
                 })}
 
-                {pins.map((p) => {
-                  if (p.value < minX || p.value > maxX) return null
-                  const px = toX(p.value)
-                  return (
-                    <g key={p.label}>
-                      <line x1={px} x2={px} y1={padT} y2={padT + plotH} stroke={p.color} strokeWidth="1.4" strokeDasharray="3 2" />
-                      <text x={Math.min(width - padR - 14, Math.max(padL + 14, px))} y={14} textAnchor="middle" fontSize="12" fontFamily="ui-monospace, monospace" fill={p.color}>
-                        {p.label}
-                      </text>
-                    </g>
-                  )
-                })}
+                {placedPins.map((p) => (
+                  <g key={p.label} data-pin-label={p.label} data-pin-row={String(p.row)}>
+                    <line x1={p.px} x2={p.px} y1={padT} y2={padT + plotH} stroke={p.color} strokeWidth="1.4" strokeDasharray="3 2" />
+                    <text
+                      x={p.labelX}
+                      y={p.labelY}
+                      textAnchor="middle"
+                      fontSize="12"
+                      fontFamily="ui-monospace, monospace"
+                      fill={p.color}
+                    >
+                      {p.label}
+                    </text>
+                  </g>
+                ))}
 
                 {redlineVal != null && redlineVal >= minX && redlineVal <= maxX && (
                   <g data-hist-redline="true" className={redlineBreached ? 'tb-pulse-redline' : undefined}>
