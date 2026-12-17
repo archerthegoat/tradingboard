@@ -60,6 +60,7 @@ HOT_FILE_LOCK_PATHS: frozenset[str] = frozenset(
     {
         "backend/app/db.py",
         "backend/app/schema.sql",
+        "backend/app/schema_latest.sql",
         "backend/app/main.py",
         "backend/app/data/store.py",
         "backend/app/cli/__init__.py",
