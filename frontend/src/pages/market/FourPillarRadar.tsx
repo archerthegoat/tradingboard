@@ -47,9 +47,43 @@ function quickTicker(key: string): string | null {
   return k === 'RSP_SPY' ? 'RSP' : k === 'HYG_IEF' ? 'HYG' : null
 }
 
+const KNOWN_STATE_PREFIX_RE =
+  /^(?:elevated(?:_skew)?|calm|normal|stress(?:ed)?|warning|crisis|alert|high(?:_vol)?|low|inverted_tail|unknown|unavailable|missing|ample|tightening)\s*[:：]\s*/i
+const LOWER_CODE_PREFIX_RE = /^[a-z][a-z0-9_-]*\s*[:：]\s*/
+
+const RAW_STATUS_TEXT_MAP: Record<string, string> = {
+  unknown: '暂无数据',
+  unavailable: '暂无数据',
+  missing: '暂无数据',
+  ample: '充裕',
+  tightening: '边际收紧',
+  stressed: '融资承压',
+}
+
+function sanitizeMetricDetail(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed === '—') return trimmed
+  const stripped = trimmed
+    .replace(KNOWN_STATE_PREFIX_RE, '')
+    .replace(LOWER_CODE_PREFIX_RE, '')
+    .trim()
+  if (!stripped) return '暂无数据'
+  const mapped = RAW_STATUS_TEXT_MAP[stripped.toLowerCase()]
+  return mapped ?? stripped
+}
+
 function fmtMetric(m: PillarMetricModel): string {
-  if (m.detail?.trim() && m.detail.trim() !== '—' && (m.value == null || m.key.includes('VS_MA200') || m.key === 'ABOVE_MA50' || m.key === 'RSP_SPY')) {
-    return m.detail
+  if (
+    m.detail?.trim() &&
+    m.detail.trim() !== '—' &&
+    (m.value == null ||
+      m.key.includes('VS_MA200') ||
+      m.key === 'ABOVE_MA50' ||
+      m.key === 'RSP_SPY' ||
+      m.key === 'TAIL_RISK_STATE' ||
+      m.key === 'FUNDING_STATE')
+  ) {
+    return sanitizeMetricDetail(m.detail)
   }
   if (!isNum(m.value)) return '—'
   const u = m.unit.trim()

@@ -12,6 +12,8 @@ import type {
   StatusResponse,
 } from '@/api/queries'
 import App from '@/App'
+import { QuickFactProvider } from '@/components/QuickFactContext'
+import { FourPillarRadar } from './FourPillarRadar'
 
 const FORBIDDEN_WORDING_RE = /买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i
 
@@ -1024,7 +1026,18 @@ test('v6.1 regressions: CoOccurrenceMatrixCard emits zero 404 requests with empt
     state: 'alert' as const,
     state_label: '警戒',
     summary: 'VIX 抬升',
-    metrics: [{ key: 'VIX', label: 'VIX', value: 24.5, unit: '', as_of: '2026-11-05', state: 'alert' as const }],
+    metrics: [
+      { key: 'VIX', label: 'VIX', value: 24.5, unit: '', as_of: '2026-11-05', state: 'alert' as const },
+      {
+        key: 'TAIL_RISK_STATE',
+        label: '尾部状态',
+        value: null,
+        unit: '',
+        as_of: '2026-11-05',
+        state: 'alert' as const,
+        detail: 'elevated:波动/偏度警戒',
+      },
+    ],
   }
   const missingCreditPillar = {
     key: 'credit_funding' as const,
@@ -1032,7 +1045,18 @@ test('v6.1 regressions: CoOccurrenceMatrixCard emits zero 404 requests with empt
     state: 'normal' as const,
     state_label: '正常',
     summary: '利差正常',
-    metrics: [{ key: 'HY_OAS', label: 'HY OAS', value: 3.1, unit: '%', as_of: '2026-11-05', state: 'normal' as const }],
+    metrics: [
+      { key: 'HY_OAS', label: 'HY OAS', value: 3.1, unit: '%', as_of: '2026-11-05', state: 'normal' as const },
+      {
+        key: 'FUNDING_STATE',
+        label: '隔夜融资状态',
+        value: null,
+        unit: '',
+        as_of: '2026-11-05',
+        state: 'unknown' as const,
+        detail: 'unknown',
+      },
+    ],
   }
   const missingRatesPillar = {
     key: 'rates_carry' as const,
@@ -1088,9 +1112,19 @@ test('v6.1 regressions: CoOccurrenceMatrixCard emits zero 404 requests with empt
 
   renderAt('/market')
   const radar = await screen.findByRole('region', { name: '四柱双平面雷达' })
-  // Sanitizes raw `elevated:` prefix cleanly
+  // Sanitizes raw `elevated:` prefix on both regime badge and Pillar 2 尾部状态 metric cleanly
   expect(radar).toHaveTextContent('波动/偏度警戒')
   expect(radar).not.toHaveTextContent('elevated:')
+  const volCard = within(radar).getByRole('article', { name: '波动 & 尾部雷达卡' })
+  expect(volCard).toHaveTextContent('尾部状态')
+  expect(volCard).toHaveTextContent('波动/偏度警戒')
+  expect(volCard).not.toHaveTextContent('elevated:')
+
+  // Maps raw English `unknown` funding status on Pillar 3 隔夜融资状态 to Chinese 暂无数据
+  const creditCard = within(radar).getByRole('article', { name: '信用 & 资金雷达卡' })
+  expect(creditCard).toHaveTextContent('隔夜融资状态')
+  expect(creditCard).toHaveTextContent('暂无数据')
+  expect(creditCard).not.toHaveTextContent(/\bunknown\b/i)
 
   // Hydrates missing SP500 > 50DMA / > 200DMA from live breadthQuery (61.5% / 59.2%)
   const trendCard = within(radar).getByRole('article', { name: '趋势 & 广度雷达卡' })
@@ -1103,4 +1137,73 @@ test('v6.1 regressions: CoOccurrenceMatrixCard emits zero 404 requests with empt
   const coOcc = await screen.findByRole('region', { name: '历史四柱共现矩阵' })
   expect(coOcc).toHaveTextContent('当前暂无可对照的已发布事件')
   expect(coOccUrls).toEqual([])
+})
+
+test('FourPillarRadar strips all raw tail-state prefixes and maps missing/raw funding statuses cleanly', () => {
+  const mkPillar = (
+    key: 'trend_breadth' | 'vol_tail' | 'credit_funding' | 'rates_carry',
+    title: string,
+    metrics: NonNullable<MarketScreenWithPillars['four_pillars']>['vol_tail']['metrics'],
+  ) => ({
+    key,
+    title,
+    state: 'alert' as const,
+    state_label: '警戒',
+    summary: '',
+    metrics,
+  })
+  const vol = mkPillar('vol_tail', '波动 & 尾部', [
+    { key: 'TAIL_1', label: '尾部1', value: null, unit: '', as_of: '2026-11-05', detail: 'calm:尾部波动平稳' },
+    { key: 'TAIL_2', label: '尾部2', value: null, unit: '', as_of: '2026-11-05', detail: 'normal:正常' },
+    { key: 'TAIL_3', label: '尾部3', value: null, unit: '', as_of: '2026-11-05', detail: 'stress:波动承压' },
+    { key: 'TAIL_4', label: '尾部4', value: null, unit: '', as_of: '2026-11-05', detail: 'warning:警戒状态' },
+    { key: 'TAIL_5', label: '尾部5', value: null, unit: '', as_of: '2026-11-05', detail: 'crisis:极端危机' },
+    { key: 'TAIL_6', label: '尾部6', value: null, unit: '', as_of: '2026-11-05', detail: 'inverted_tail:期限倒挂' },
+  ])
+  const credit = mkPillar('credit_funding', '信用 & 资金', [
+    { key: 'FUND_1', label: '融资1', value: null, unit: '', as_of: '2026-11-05', detail: 'unknown' },
+    { key: 'FUND_2', label: '融资2', value: null, unit: '', as_of: '2026-11-05', detail: 'unavailable' },
+    { key: 'FUND_3', label: '融资3', value: null, unit: '', as_of: '2026-11-05', detail: 'missing' },
+    { key: 'FUND_4', label: '融资4', value: null, unit: '', as_of: '2026-11-05', detail: 'ample' },
+    { key: 'FUND_5', label: '融资5', value: null, unit: '', as_of: '2026-11-05', detail: 'tightening' },
+    { key: 'FUND_6', label: '融资6', value: null, unit: '', as_of: '2026-11-05', detail: 'stressed' },
+  ])
+  const emptyTrend = mkPillar('trend_breadth', '趋势 & 广度', [])
+  const emptyRates = mkPillar('rates_carry', '利率 & 套息', [])
+
+  render(
+    <MemoryRouter>
+      <QuickFactProvider>
+        <FourPillarRadar
+          fourPillars={{
+            provenance: 'descriptive_telemetry',
+            as_of: '2026-11-05',
+            overall_state: 'alert',
+            regime_label: 'stress:波动与融资偏紧',
+            trend_breadth: emptyTrend,
+            vol_tail: vol,
+            credit_funding: credit,
+            rates_carry: emptyRates,
+            pillars: [emptyTrend, vol, credit, emptyRates],
+          }}
+        />
+      </QuickFactProvider>
+    </MemoryRouter>,
+  )
+
+  const radar = screen.getByRole('region', { name: '四柱双平面雷达' })
+  expect(radar).toHaveTextContent('波动与融资偏紧')
+  expect(radar).not.toHaveTextContent(/(?:calm|normal|stress|warning|crisis|inverted_tail|elevated):/i)
+  expect(radar).not.toHaveTextContent(/\b(?:unknown|unavailable|missing|ample|tightening|stressed)\b/i)
+
+  const volCard = within(radar).getByRole('article', { name: '波动 & 尾部雷达卡' })
+  for (const cleanLabel of ['尾部波动平稳', '正常', '波动承压', '警戒状态', '极端危机', '期限倒挂']) {
+    expect(volCard).toHaveTextContent(cleanLabel)
+  }
+
+  const creditCard = within(radar).getByRole('article', { name: '信用 & 资金雷达卡' })
+  expect(within(creditCard).getAllByText('暂无数据')).toHaveLength(3)
+  expect(creditCard).toHaveTextContent('充裕')
+  expect(creditCard).toHaveTextContent('边际收紧')
+  expect(creditCard).toHaveTextContent('融资承压')
 })

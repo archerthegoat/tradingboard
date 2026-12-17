@@ -138,10 +138,10 @@
     @apply border-border outline-ring/50;
   }
   html {
-    @apply font-sans antialiased bg-canvas text-primary text-body;
+    @apply font-sans antialiased bg-canvas text-primary;
   }
   body {
-    @apply bg-canvas text-primary selection:bg-sky-500/25 selection:text-sky-100;
+    @apply bg-canvas text-primary text-body selection:bg-sky-500/25 selection:text-sky-100;
   }
   .tabular-nums {
     font-variant-numeric: tabular-nums;

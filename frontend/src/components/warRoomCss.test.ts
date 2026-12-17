@@ -44,4 +44,60 @@ describe('v6.1 War-Room CSS token & Tailwind compilation invariants', () => {
     expect(output).toContain('.tb-glass')
     expect(output).toContain('.tb-pulse-redline')
   })
+
+  test('root html preserves 16px default font-size while body carries text-body so text-xs computes to a true >=12px floor', async () => {
+    const css = readFileSync(INDEX_CSS_PATH, 'utf8')
+    const baseLayerMatch = css.match(/@layer\s+base\s*\{([\s\S]*)\}\s*$/)
+    expect(baseLayerMatch).not.toBeNull()
+    const baseLayer = baseLayerMatch![1]!
+
+    const htmlBlockMatch = baseLayer.match(/\bhtml\s*\{([^}]*)\}/)
+    const bodyBlockMatch = baseLayer.match(/\bbody\s*\{([^}]*)\}/)
+    expect(htmlBlockMatch).not.toBeNull()
+    expect(bodyBlockMatch).not.toBeNull()
+
+    const htmlBlock = htmlBlockMatch![1]!
+    const bodyBlock = bodyBlockMatch![1]!
+
+    // html MUST NOT shrink root 1rem via text-body / smaller text utility or sub-16px font-size
+    expect(htmlBlock).not.toMatch(/\btext-(?:body|table|caption|sm|xs)\b/)
+    expect(htmlBlock).not.toMatch(/font-size\s*:/i)
+    // body carries text-body (0.875rem = 14px at 16px root)
+    expect(bodyBlock).toMatch(/\btext-body\b/)
+
+    // Verify Tailwind v4 compiled output emits no root html font-size shrink and attaches var(--text-body) on body
+    const compiled = await compile(css, {
+      loadStylesheet: async (id) => {
+        if (id === 'tailwindcss') {
+          return {
+            path: TAILWIND_CSS_PATH,
+            base: dirname(TAILWIND_CSS_PATH),
+            content: readFileSync(TAILWIND_CSS_PATH, 'utf8'),
+          }
+        }
+        throw new Error(`Unexpected stylesheet import: ${id}`)
+      },
+    })
+    const output = compiled.build(['text-xs', 'text-table', 'text-body', 'text-heading', 'text-kpi'])
+
+    const compiledHtmlBlocks = [...output.matchAll(/(?:^|[\s}])html\s*\{([^}]*)\}/g)].map((m) => m[1]!)
+    expect(compiledHtmlBlocks.length).toBeGreaterThan(0)
+    for (const block of compiledHtmlBlocks) {
+      const fontSizeMatch = block.match(/font-size\s*:\s*([^;]+)/i)
+      if (fontSizeMatch) {
+        const val = fontSizeMatch[1]!.trim()
+        expect(val).not.toMatch(/--text-(?:body|table|caption|sm|xs)/)
+        const pxMatch = val.match(/^(\d+(?:\.\d+)?)px$/i)
+        if (pxMatch) expect(Number(pxMatch[1])).toBeGreaterThanOrEqual(16)
+        const remMatch = val.match(/^(\d+(?:\.\d+)?)rem$/i)
+        if (remMatch) expect(Number(remMatch[1])).toBeGreaterThanOrEqual(1)
+        const pctMatch = val.match(/^(\d+(?:\.\d+)?)%$/i)
+        if (pctMatch) expect(Number(pctMatch[1])).toBeGreaterThanOrEqual(100)
+      }
+    }
+
+    const compiledBodyBlocks = [...output.matchAll(/(?:^|[\s}])body\s*\{([^}]*)\}/g)].map((m) => m[1]!)
+    expect(compiledBodyBlocks.some((b) => /font-size\s*:\s*(?:var\(--text-body\)|0\.875rem)/.test(b))).toBe(true)
+    expect(output).toMatch(/--text-xs\s*:\s*0\.75rem/)
+  })
 })

@@ -901,4 +901,128 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     const scatter = await screen.findByRole('region', { name: '触发轮次 MFE 与 MAE 散点分布' })
     expect(scatter.querySelectorAll('[data-episode-dot]')).toHaveLength(2)
   })
+
+  test('DistributionHistogramCard anti-collision layout assigns distinct non-overlapping SVG coordinates to close pin labels (0% & P50, P95 & 1Y)', async () => {
+    const closeMarkersSim: SimulationsListResponse = {
+      schema_version: 'tb.simulations/1',
+      items: [
+        {
+          id: 601,
+          created_at: '2026-12-12T00:00:00Z',
+          engine: 'block_bootstrap',
+          scenario_id: 'pr_stationary_auto',
+          strategy_id: 1,
+          event_id: null,
+          spec_hash: '32b151b7e4f9',
+          split: 'dev_only',
+          n_paths: 5000,
+          horizon_sessions: 252,
+          report: {
+            mc_version: 'mc-v1.2',
+            mc_seed: 'cafebabe12345678',
+            mean_block_length: 20,
+            assumptions_note: '平稳块自助。',
+            terminal_return_pct: { p05: -15, p25: -4, p50: 0.8, p75: 8, p95: 20, mean: 1.0 },
+            // CAGR P50 (0.8%) sits right next to 0% reference marker
+            cagr_pct: { p05: -15, p25: -4, p50: 0.8, p75: 8, p95: 20, mean: 1.0 },
+            active_cagr_pp: { p05: -2, p25: 0, p50: 1.2, p75: 2.5, p95: 4.5, mean: 1.2 },
+            // MaxDD P50 (18%) and P95 (20%) are also close to each other
+            max_drawdown_pct: { p05: 5, p25: 12, p50: 18, p75: 19, p95: 20, p99: 28, mean: 16 },
+            // TUW P95 (256d) sits right next to 1Y (252d) reference marker
+            time_under_water_sessions: { p05: 20, p25: 60, p50: 110, p75: 190, p95: 256, mean: 125 },
+            sharpe_ann: { p05: -0.2, p25: 0.1, p50: 0.3, p75: 0.6, p95: 1.1, mean: 0.3 },
+            prob_loss: 0.45,
+            prob_underperform_bench_b: 0.35,
+            prob_dd_exceeds: { '15': 0.6, '20': 0.1, '30': 0.02 },
+            prob_tuw_exceeds_1y: 0.08,
+            prob_tuw_exceeds_2y: 0.0,
+            prob_ruin_or_stopout: 0.01,
+            es_95_terminal_return_pct: -18.0,
+            es_95_max_drawdown_pct: 23.0,
+            observed_path_percentile_rank: 52.0,
+            equity_fan: [
+              { step_session: 0, p05: 1.0, p25: 1.0, p50: 1.0, p75: 1.0, p95: 1.0, bench_b_p50: 1.0 },
+              { step_session: 252, p05: 0.85, p25: 0.96, p50: 1.008, p75: 1.08, p95: 1.2, bench_b_p50: 1.05 },
+            ],
+            drawdown_fan: [
+              { step_session: 0, p50: 0, p75: 0, p95: 0, p99: 0 },
+              { step_session: 252, p50: 18, p75: 19, p95: 20, p99: 28 },
+            ],
+            terminal_cagr_hist: { bin_edges: [-20, -10, 0, 10, 20, 30], counts: [400, 1100, 1600, 1200, 700] },
+            terminal_mdd_hist: { bin_edges: [0, 10, 20, 30, 40], counts: [800, 2200, 1500, 500] },
+            terminal_tuw_hist: { bin_edges: [0, 90, 180, 270, 360], counts: [1200, 1800, 1400, 600] },
+          },
+        },
+      ],
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/simulations') return jsonResponse(closeMarkersSim)
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    renderWrapped(<MonteCarloPanel strategyId={1} strategyKey="spx_guard" version={1} maxTolerableDdPct={25} />)
+    const mcPanel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
+
+    const readPins = (svgName: string) => {
+      const svg = within(mcPanel).getByRole('img', { name: svgName })
+      return Array.from(svg.querySelectorAll('g[data-pin-label]')).map((g) => {
+        const text = g.querySelector('text')!
+        const line = g.querySelector('line')!
+        return {
+          label: g.getAttribute('data-pin-label')!,
+          row: Number(g.getAttribute('data-pin-row')),
+          x: Number(text.getAttribute('x')),
+          y: Number(text.getAttribute('y')),
+          lineTopY: Number(line.getAttribute('y1')),
+        }
+      })
+    }
+
+    const assertNoOverlap = (pins: ReturnType<typeof readPins>) => {
+      for (const p of pins) {
+        expect(p.x).toBeGreaterThanOrEqual(12)
+        expect(p.x).toBeLessThanOrEqual(308)
+        expect(p.y).toBeGreaterThanOrEqual(12)
+        expect(p.y).toBeLessThan(p.lineTopY)
+      }
+      for (let i = 0; i < pins.length; i += 1) {
+        for (let j = i + 1; j < pins.length; j += 1) {
+          const a = pins[i]!
+          const b = pins[j]!
+          const separatedHorizontally = Math.abs(a.x - b.x) >= 30
+          const separatedVertically = Math.abs(a.y - b.y) >= 14
+          expect(separatedHorizontally || separatedVertically).toBe(true)
+        }
+      }
+    }
+
+    // 1. CAGR: 0% and P50 (0.8%) are <5px apart horizontally -> must stagger vertically without overlap
+    const cagrPins = readPins('期末年化收益分布直方图')
+    expect(cagrPins.map((p) => p.label)).toEqual(['0%', 'P50'])
+    expect(Math.abs(cagrPins[0]!.x - cagrPins[1]!.x)).toBeLessThan(15)
+    expect(Math.abs(cagrPins[0]!.y - cagrPins[1]!.y)).toBeGreaterThanOrEqual(14)
+    expect(cagrPins[0]!.row).not.toBe(cagrPins[1]!.row)
+    assertNoOverlap(cagrPins)
+
+    // 2. MaxDD: P50 (18%) and P95 (20%) are close -> must stagger vertically without overlap
+    const mddPins = readPins('最大回撤分布直方图')
+    expect(mddPins.map((p) => p.label)).toEqual(['P50', 'P95'])
+    expect(Math.abs(mddPins[0]!.y - mddPins[1]!.y)).toBeGreaterThanOrEqual(14)
+    assertNoOverlap(mddPins)
+
+    // 3. TUW: P50 (110d) stays on row 0, while 1Y (252d) and P95 (256d) receive distinct non-overlapping rows
+    const tuwPins = readPins('水下回撤时长分布直方图')
+    expect(tuwPins.map((p) => p.label)).toEqual(['P50', '1Y', 'P95'])
+    const pin1Y = tuwPins.find((p) => p.label === '1Y')!
+    const pinP95 = tuwPins.find((p) => p.label === 'P95')!
+    expect(Math.abs(pin1Y.x - pinP95.x)).toBeLessThan(15)
+    expect(Math.abs(pin1Y.y - pinP95.y)).toBeGreaterThanOrEqual(14)
+    expect(pin1Y.row).not.toBe(pinP95.row)
+    assertNoOverlap(tuwPins)
+  })
 })
