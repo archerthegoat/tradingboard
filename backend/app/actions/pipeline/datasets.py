@@ -1509,6 +1509,7 @@ def _eligible_flow_symbol(raw: str) -> str | None:
         or cleaned in BASKET_MEMBERS
         or cleaned in longbridge.INDEX_SYMBOL
         or cleaned in longbridge.NO_DAILY
+        or cleaned in massive.NON_US_EXPLICIT_SYMBOLS
         or not longbridge.US_SYMBOL.match(cleaned)
     ):
         return None
@@ -1520,6 +1521,7 @@ def _eligible_flow_symbol(raw: str) -> str | None:
         or canon in BASKET_MEMBERS
         or canon in longbridge.INDEX_SYMBOL
         or canon in longbridge.NO_DAILY
+        or canon in massive.NON_US_EXPLICIT_SYMBOLS
     ):
         return None
     else:
@@ -1532,13 +1534,18 @@ def daily_flow_plan(
     max_symbols: int = DAILY_FLOW_MAX,
     ssga_top_n: int = SSGA_FLOW_TOP_N,
 ) -> tuple[list[str], frozenset[str]]:
-    """Tiered daily Longbridge flow plan returning `(ordered_symbols, non_blocking_tail_set)`."""
+    """Tiered daily Longbridge flow plan returning `(ordered_symbols, non_blocking_tail_set)`.
+
+    Core tier (never truncated by `max_symbols`) includes `CORE_INDEX_FLOW_ETFS`, `SECTOR_ETFS`,
+    active watchlist instruments, and all custom sector basket members (`BASKET_MEMBERS`).
+    """
     ordered: list[str] = []
     seen: set[str] = set()
     active = [
         row["symbol"] for row in store.watchlist_rows(conn) if row["kind"] in {"stock", "etf"}
     ]
-    for raw in [*CORE_INDEX_FLOW_ETFS, *SECTOR_ETFS, *active]:
+    basket_member_symbols = [member for members in BASKET_MEMBERS.values() for member in members]
+    for raw in [*CORE_INDEX_FLOW_ETFS, *SECTOR_ETFS, *active, *basket_member_symbols]:
         canon = _eligible_flow_symbol(raw)
         if canon is not None and canon not in seen:
             seen.add(canon)
@@ -1547,8 +1554,6 @@ def daily_flow_plan(
             pass
 
     tail_candidates: list[str] = []
-    for members in BASKET_MEMBERS.values():
-        tail_candidates.extend(members)
     for members in INDUSTRY_PROXY_MEMBERS.values():
         tail_candidates.extend(members)
     if ssga_top_n > 0:

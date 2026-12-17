@@ -50,6 +50,8 @@ PATH_OPTIONS: frozenset[str] = frozenset(
         "--file",
         "--symbols-file",
         "--budget-file",
+        "--plan",
+        "--portfolio",
     }
 )
 DIGESTED_PATH_OPTIONS: frozenset[str] = frozenset(
@@ -166,9 +168,13 @@ KNOWN_FULL_FLAGS: frozenset[str] = frozenset(
         "--panel",
         "--per-sector-cap",
         "--period",
+        "--persist-snapshots",
         "--pick-count",
         "--pick-top-pool",
+        "--plan",
+        "--portfolio",
         "--protocol-version",
+        "--prune",
         "--purge",
         "--require-positive-net-income",
         "--require-positive-ocf",

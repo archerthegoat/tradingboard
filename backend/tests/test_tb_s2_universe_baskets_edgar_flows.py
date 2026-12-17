@@ -739,8 +739,10 @@ def test_daily_flow_plan_tiers_canonical_dedup_cap_and_non_blocking_tail(tmp_pat
         for basket_key in BASKET_MEMBERS:
             assert basket_key not in ordered
         assert "EXAA" not in ordered and "EXBB" not in ordered
-        # Basket members, industry proxies, and SSGA top-10 US holdings appear in tail.
-        assert "IONQ" in tail and "RKLB" in tail
+        # Custom sector basket members are promoted into Core tier (never truncated into tail);
+        # industry proxies and SSGA top-10 US holdings remain in non-blocking tail.
+        assert "IONQ" in ordered and "IONQ" not in tail
+        assert "RKLB" in ordered and "RKLB" not in tail
         assert "TPOA" in tail and "TPOH" in tail
 
         # Hard cap truncates ONLY from tail, never truncating Core tier.

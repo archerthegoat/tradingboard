@@ -3473,7 +3473,11 @@ def run_simulation_endpoint(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/api/simulations", operation_id="listSimulations")
+@router.get(
+    "/api/simulations",
+    operation_id="listSimulations",
+    response_model=SimulationsListResponse,
+)
 def list_simulations_endpoint(
     conn: ReadConn,
     strategy_id: Annotated[int | None, Query()] = None,
@@ -3481,73 +3485,114 @@ def list_simulations_endpoint(
     spec_hash: Annotated[str | None, Query()] = None,
     engine: Annotated[SimEngineApi | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 20,
-) -> SimulationsListResponse:
-    """List persisted Monte Carlo simulation snapshots (newest first)."""
-    if engine in ("joint_param", "timing_jitter"):
-        rows = store.list_simulation_runs(
-            conn,
-            strategy_id=strategy_id,
-            event_id=event_id,
-            spec_hash=spec_hash,
-            engine="timing_jitter",
-            limit=min(500, max(limit * 5, 100)),
-        )
-        items = [_simulation_row_to_item(r) for r in rows]
-        filtered = [it for it in items if it.engine == engine][:limit]
-        return SimulationsListResponse(items=filtered)
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    """List persisted Monte Carlo simulation snapshots (newest first, memo-cached)."""
+    cache_key = (
+        f"simulations:list:sid={strategy_id}:eid={event_id}:sh={spec_hash or ''}:"
+        f"eng={engine or ''}:lim={limit}"
+    )
+
+    def _build() -> SimulationsListResponse:
+        if engine in ("joint_param", "timing_jitter"):
+            rows = store.list_simulation_runs(
+                conn,
+                strategy_id=strategy_id,
+                event_id=event_id,
+                spec_hash=spec_hash,
+                engine="timing_jitter",
+                limit=min(500, max(limit * 5, 100)),
+            )
+            items = [_simulation_row_to_item(r) for r in rows]
+            filtered = [it for it in items if it.engine == engine][:limit]
+            return SimulationsListResponse(items=filtered)
+        else:
+            rows = store.list_simulation_runs(
+                conn,
+                strategy_id=strategy_id,
+                event_id=event_id,
+                spec_hash=spec_hash,
+                engine=engine,
+                limit=limit,
+            )
+            return SimulationsListResponse(items=[_simulation_row_to_item(r) for r in rows])
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
     else:
-        rows = store.list_simulation_runs(
-            conn,
-            strategy_id=strategy_id,
-            event_id=event_id,
-            spec_hash=spec_hash,
-            engine=engine,
-            limit=limit,
-        )
-        return SimulationsListResponse(items=[_simulation_row_to_item(r) for r in rows])
+        return memo.remember(conn, cache_key, _build)
 
 
-@router.get("/api/simulations/compare", operation_id="compareSimulations")
+@router.get(
+    "/api/simulations/compare",
+    operation_id="compareSimulations",
+    response_model=SimulationCompareResponse,
+)
 def compare_simulations_endpoint(
     conn: ReadConn,
     a: Annotated[int, Query(ge=1)],
     b: Annotated[int, Query(ge=1)],
-) -> SimulationCompareResponse:
-    """Compare two persisted simulation runs (`deltas_b_minus_a` across key risk quantiles)."""
-    row_a = store.get_simulation_run(conn, a)
-    if row_a is None:
-        raise HTTPException(status_code=404, detail=f"模拟快照 #{a} 不存在")
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    """Compare two persisted simulation runs (`deltas_b_minus_a`, memo-cached)."""
+    cache_key = f"simulations:compare:a={a}:b={b}"
+
+    def _build() -> SimulationCompareResponse:
+        row_a = store.get_simulation_run(conn, a)
+        if row_a is None:
+            raise HTTPException(status_code=404, detail=f"模拟快照 #{a} 不存在")
+        else:
+            pass
+        row_b = store.get_simulation_run(conn, b)
+        if row_b is None:
+            raise HTTPException(status_code=404, detail=f"模拟快照 #{b} 不存在")
+        else:
+            pass
+        item_a = _simulation_row_to_item(row_a)
+        item_b = _simulation_row_to_item(row_b)
+        ra = item_a.report
+        rb = item_b.report
+        deltas = {
+            "cagr_p50_pp": _compare_metric(ra, rb, "cagr_pct", "p50"),
+            "active_cagr_p50_pp": _compare_metric(ra, rb, "active_cagr_pp", "p50"),
+            "max_drawdown_p50_pp": _compare_metric(ra, rb, "max_drawdown_pct", "p50"),
+            "max_drawdown_p95_pp": _compare_metric(ra, rb, "max_drawdown_pct", "p95"),
+            "es_95_max_drawdown_pp": _compare_metric(ra, rb, "es_95_max_drawdown_pct"),
+            "tuw_p95_sessions": _compare_metric(ra, rb, "time_under_water_sessions", "p95"),
+            "sharpe_p50": _compare_metric(ra, rb, "sharpe_ann", "p50"),
+            "prob_loss": _compare_metric(ra, rb, "prob_loss"),
+            "prob_underperform_bench_b": _compare_metric(ra, rb, "prob_underperform_bench_b"),
+            "prob_ruin_or_stopout": _compare_metric(ra, rb, "prob_ruin_or_stopout"),
+        }
+        return SimulationCompareResponse(run_a=item_a, run_b=item_b, deltas_b_minus_a=deltas)
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
     else:
-        pass
-    row_b = store.get_simulation_run(conn, b)
-    if row_b is None:
-        raise HTTPException(status_code=404, detail=f"模拟快照 #{b} 不存在")
-    else:
-        pass
-    item_a = _simulation_row_to_item(row_a)
-    item_b = _simulation_row_to_item(row_b)
-    ra = item_a.report
-    rb = item_b.report
-    deltas = {
-        "cagr_p50_pp": _compare_metric(ra, rb, "cagr_pct", "p50"),
-        "active_cagr_p50_pp": _compare_metric(ra, rb, "active_cagr_pp", "p50"),
-        "max_drawdown_p50_pp": _compare_metric(ra, rb, "max_drawdown_pct", "p50"),
-        "max_drawdown_p95_pp": _compare_metric(ra, rb, "max_drawdown_pct", "p95"),
-        "es_95_max_drawdown_pp": _compare_metric(ra, rb, "es_95_max_drawdown_pct"),
-        "tuw_p95_sessions": _compare_metric(ra, rb, "time_under_water_sessions", "p95"),
-        "sharpe_p50": _compare_metric(ra, rb, "sharpe_ann", "p50"),
-        "prob_loss": _compare_metric(ra, rb, "prob_loss"),
-        "prob_underperform_bench_b": _compare_metric(ra, rb, "prob_underperform_bench_b"),
-        "prob_ruin_or_stopout": _compare_metric(ra, rb, "prob_ruin_or_stopout"),
-    }
-    return SimulationCompareResponse(run_a=item_a, run_b=item_b, deltas_b_minus_a=deltas)
+        return memo.remember(conn, cache_key, _build)
 
 
-@router.get("/api/simulations/{run_id}", operation_id="getSimulation")
-def get_simulation_endpoint(run_id: int, conn: ReadConn) -> SimulationRunItem:
-    """Fetch a single persisted Monte Carlo simulation snapshot by ID."""
-    row = store.get_simulation_run(conn, run_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"模拟快照 #{run_id} 不存在")
+@router.get(
+    "/api/simulations/{run_id}",
+    operation_id="getSimulation",
+    response_model=SimulationRunItem,
+)
+def get_simulation_endpoint(
+    run_id: int,
+    conn: ReadConn,
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    """Fetch a single persisted Monte Carlo simulation snapshot by ID (memo-cached)."""
+    cache_key = f"simulations:get:{run_id}"
+
+    def _build() -> SimulationRunItem:
+        row = store.get_simulation_run(conn, run_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"模拟快照 #{run_id} 不存在")
+        else:
+            return _simulation_row_to_item(row)
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
     else:
-        return _simulation_row_to_item(row)
+        return memo.remember(conn, cache_key, _build)
