@@ -45,6 +45,7 @@ tiers:
     - backend/app/screens/valuation.py
     - backend/app/screens/dossier.py
     - backend/app/screens/radar.py
+    - backend/app/screens/news.py
     - backend/app/screens/strategies.py
     - backend/app/screens/_strategies_*.py
     - backend/app/screens/events.py
@@ -57,7 +58,9 @@ tiers:
     - backend/app/cli/transport.py
     - ops/launchd/**
     - ops/systemd/**
+    - sidecar/**
     - scripts/deploy-linux.sh
+    - scripts/sync_private_bridge.py
     - .env.example
     - .gitignore
   T2:
