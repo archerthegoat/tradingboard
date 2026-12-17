@@ -1,19 +1,42 @@
-"""Watchlist writes. The index list is fixed in code; the watch list is editable."""
+"""Watchlist writes, TradingView `plan+portfolio` sync, and alert triggers.
 
+The index list is fixed in code; `portfolio`, `plan`, and legacy `watch` lists are editable
+with strict zero-holding/zero-cost-basis guards (`extra='forbid'` & position-word lint).
+"""
+
+from __future__ import annotations
+
+import math
 import re
 import sqlite3
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, field_validator
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.data import store
-from app.deps import Conn, Now, require_write_token
+from app.deps import Conn, Now, ReadConn, require_write_token
+from app.domain.dossier import (
+    FORBIDDEN_POSITION_WORDS_ZH,
+    FORBIDDEN_TEXT_REGEXES_EN,
+    FORBIDDEN_TEXT_WORDS_ZH,
+    LOCAL_PATH_RE,
+)
 from app.screens import memo
 from app.universe import INDEX, INITIAL_WATCH, NON_STOCK_UNIVERSE, TRACKED
 
 SYMBOL = re.compile(r"^[A-Z][A-Z0-9._\-]{0,23}$")
+
+TriggerMetric = Literal[
+    "price",
+    "pe_pct_5y",
+    "ev_sales",
+    "pb_now",
+    "eps_rev_90d",
+    "days_to_earnings",
+]
+TriggerOp = Literal["lt", "le", "gt", "ge"]
 
 router = APIRouter()
 
@@ -60,6 +83,140 @@ class AddResult(BaseModel):
     has_bars: bool
 
 
+class SyncWatchlistRequest(BaseModel):
+    """Strict payload for `PUT /api/watchlist/sync` (rejects holding/shares/cost fields)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plan: list[str] = Field(default_factory=list)
+    portfolio: list[str] = Field(default_factory=list)
+    prune: bool = False
+
+    @field_validator("plan", "portfolio")
+    @classmethod
+    def normalize_symbol_list(cls, items: list[str]) -> list[str]:
+        out: list[str] = []
+        seen: set[str] = set()
+        for raw in items:
+            sym = raw.strip().upper()
+            if not sym:
+                continue
+            else:
+                pass
+            if not SYMBOL.match(sym):
+                raise ValueError(f"代码格式不正确：{raw!r}")
+            else:
+                pass
+            if sym not in seen:
+                seen.add(sym)
+                out.append(sym)
+            else:
+                pass
+        return out
+
+
+class SyncWatchlistResponse(BaseModel):
+    plan: list[str]
+    portfolio: list[str]
+    added: list[str]
+    moved: list[str]
+    pruned: list[str]
+    generation: int
+
+
+def _lint_trigger_note(raw: str) -> str:
+    cleaned = " ".join(raw.replace("\x00", "").split())
+    if len(cleaned) > 300:
+        raise ValueError("触发器备注长度不能超过 300 字符")
+    else:
+        pass
+    if LOCAL_PATH_RE.search(cleaned) is not None:
+        raise ValueError("触发器备注禁止包含本机绝对路径或 .local/ 路径")
+    else:
+        pass
+    for word in FORBIDDEN_POSITION_WORDS_ZH:
+        if word in cleaned:
+            raise ValueError(f"触发器备注禁止包含个人持仓/指令词：{word!r}")
+        else:
+            pass
+    for word in FORBIDDEN_TEXT_WORDS_ZH:
+        if word in cleaned:
+            raise ValueError(f"触发器备注禁止包含指令/持仓敏感词：{word!r}")
+        else:
+            pass
+    for label, pattern in FORBIDDEN_TEXT_REGEXES_EN:
+        if pattern.search(cleaned) is not None:
+            raise ValueError(f"触发器备注禁止包含敏感词：{label!r}")
+        else:
+            pass
+    return cleaned
+
+
+class CreateTriggerRequest(BaseModel):
+    """Strict payload for `POST /api/watchlist/triggers`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str
+    metric: TriggerMetric
+    op: TriggerOp
+    value: float
+    note: str = ""
+
+    @field_validator("symbol")
+    @classmethod
+    def normalize_symbol(cls, value: str) -> str:
+        sym = value.strip().upper()
+        if not SYMBOL.match(sym):
+            raise ValueError("代码格式不正确")
+        else:
+            return sym
+
+    @field_validator("value")
+    @classmethod
+    def validate_finite_value(cls, value: float) -> float:
+        fval = float(value)
+        if not math.isfinite(fval):
+            raise ValueError("触发阈值必须为有限数值")
+        else:
+            return fval
+
+    @field_validator("note")
+    @classmethod
+    def validate_note(cls, value: str) -> str:
+        return _lint_trigger_note(value)
+
+
+class WatchlistTriggerItem(BaseModel):
+    id: int
+    symbol: str
+    metric: TriggerMetric
+    op: TriggerOp
+    value: float
+    note: str
+    active: bool
+    created_at: str
+    updated_at: str
+
+
+class WatchlistTriggerListResponse(BaseModel):
+    items: list[WatchlistTriggerItem]
+
+
+def _trigger_row_to_item(row: sqlite3.Row) -> WatchlistTriggerItem:
+    return WatchlistTriggerItem(
+        id=int(row["id"]),
+        symbol=str(row["symbol"]),
+        metric=row["metric"],
+        op=row["op"],
+        value=float(row["value"]),
+        note=str(row["note"]),
+        active=bool(row["active"]),
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
 def ensure_fixed(conn: sqlite3.Connection, now: datetime) -> None:
     """Register the index list and the tracked dashboard/sector instruments."""
     added_at = now.isoformat(timespec="seconds")
@@ -86,6 +243,17 @@ def seed_initial(conn: sqlite3.Connection, now: datetime) -> None:
 def tracked_symbols(conn: sqlite3.Connection) -> list[str]:
     listed = [r["symbol"] for r in store.watchlist_rows(conn)]
     return listed + [s for s, _, _ in TRACKED if s not in listed]
+
+
+def resolve_sync_precedence(
+    plan: list[str],
+    portfolio: list[str],
+) -> tuple[list[str], list[str]]:
+    """Enforce `portfolio > plan` precedence with deduplicated deterministic order."""
+    port_clean = list(dict.fromkeys(portfolio))
+    port_set = set(port_clean)
+    plan_clean = [sym for sym in dict.fromkeys(plan) if sym not in port_set]
+    return plan_clean, port_clean
 
 
 @router.post(
@@ -141,6 +309,144 @@ def add(body: AddRequest, conn: Conn, now: Now) -> AddResult:
     memo.invalidate(conn, "status")
     memo.invalidate(conn, "search_index")
     return AddResult(symbol=body.symbol, has_bars=store.has_bars(conn, body.symbol))
+
+
+@router.put(
+    "/api/watchlist/sync",
+    operation_id="syncWatchlist",
+    response_model=SyncWatchlistResponse,
+    dependencies=[Depends(require_write_token)],
+)
+def sync_watchlist(body: SyncWatchlistRequest, conn: Conn, now: Now) -> SyncWatchlistResponse:
+    """Sync TradingView `portfolio` and `plan` symbol lists with `portfolio > plan` precedence."""
+    plan_clean, port_clean = resolve_sync_precedence(body.plan, body.portfolio)
+    added_at = now.isoformat(timespec="seconds")
+
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    else:
+        pass
+    try:
+        added, moved, pruned = store.sync_watchlist_lists(
+            conn,
+            plan_symbols=plan_clean,
+            portfolio_symbols=port_clean,
+            prune=body.prune,
+            added_at=added_at,
+        )
+        gen = store.bump_generation(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+    memo.invalidate(conn, None)
+    return SyncWatchlistResponse(
+        plan=plan_clean,
+        portfolio=port_clean,
+        added=added,
+        moved=moved,
+        pruned=pruned,
+        generation=gen,
+    )
+
+
+@router.get(
+    "/api/watchlist/triggers",
+    operation_id="listWatchlistTriggers",
+    response_model=WatchlistTriggerListResponse,
+)
+def list_triggers(
+    conn: ReadConn,
+    symbol: str | None = None,
+    active_only: bool = True,
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    """List persisted watchlist triggers (filterable by `symbol` and `active_only`)."""
+    sym_norm = symbol.strip().upper() if symbol and symbol.strip() else ""
+    cache_key = f"watchlist:triggers:sym={sym_norm}:act={int(active_only)}"
+
+    def _build() -> WatchlistTriggerListResponse:
+        rows = store.list_watchlist_triggers(
+            conn,
+            symbol=sym_norm or None,
+            active_only=active_only,
+        )
+        return WatchlistTriggerListResponse(items=[_trigger_row_to_item(r) for r in rows])
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
+    else:
+        return memo.remember(conn, cache_key, _build)
+
+
+@router.post(
+    "/api/watchlist/triggers",
+    operation_id="createWatchlistTrigger",
+    response_model=WatchlistTriggerItem,
+    status_code=201,
+    dependencies=[Depends(require_write_token)],
+)
+def create_trigger(body: CreateTriggerRequest, conn: Conn, now: Now) -> WatchlistTriggerItem:
+    """Create a watchlist alert trigger (token-gated, privacy-linted)."""
+    created_at = now.isoformat(timespec="seconds")
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    else:
+        pass
+    try:
+        row = store.create_watchlist_trigger(
+            conn,
+            symbol=body.symbol,
+            metric=body.metric,
+            op=body.op,
+            value=body.value,
+            note=body.note,
+            created_at=created_at,
+        )
+        store.bump_generation(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    memo.invalidate(conn, "watchlist")
+    memo.invalidate(conn, "valuation")
+    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "status")
+    return _trigger_row_to_item(row)
+
+
+@router.delete(
+    "/api/watchlist/triggers/{trigger_id}",
+    operation_id="deleteWatchlistTrigger",
+    status_code=204,
+    dependencies=[Depends(require_write_token)],
+)
+def delete_trigger(trigger_id: int, conn: Conn) -> Response:
+    """Delete a watchlist alert trigger by ID (token-gated)."""
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    else:
+        pass
+    try:
+        deleted = store.delete_watchlist_trigger(conn, trigger_id)
+        if not deleted:
+            conn.rollback()
+            raise HTTPException(404, f"触发器 #{trigger_id} 不存在")
+        else:
+            pass
+        store.bump_generation(conn)
+        conn.commit()
+    except HTTPException:
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    memo.invalidate(conn, "watchlist")
+    memo.invalidate(conn, "valuation")
+    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "status")
+    return Response(status_code=204)
 
 
 @router.patch(

@@ -371,6 +371,16 @@ EXTENDED_COMMAND_LIST: tuple[CommandContract, ...] = (
         aliases=("strategies qualify", "strategy qualify"),
         env="1.1",
     ),
+    _c(
+        "watchlist sync-tv",
+        (
+            "从 TradingView TXT/CSV 导出同步 plan 与 portfolio 观察池"
+            "（portfolio 优先级高于 plan，实验契约）"
+        ),
+        sv="tb.watchlist.sync_tv/1",
+        aliases=("watchlist sync-tv", "sync-tv"),
+        env="1.1",
+    ),
 )
 EXTENDED_COMMANDS: dict[str, CommandContract] = {c.command: c for c in EXTENDED_COMMAND_LIST}
 

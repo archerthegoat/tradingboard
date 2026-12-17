@@ -1231,6 +1231,11 @@ _NODES: dict[str, Any] = {
     "simulate_list": _o("schema_version:s items:[o]", add={}),
     "simulate_compare": _o("schema_version:s run_a:o run_b:o deltas_b_minus_a:m:n?", add={}),
     "watchlist_list": _o("lists:[o]", opt="lists", add={}),
+    "watchlist_sync_tv": _o(
+        "plan:[s] portfolio:[s] added:[s] moved:[s] pruned:[s] generation:i? prune:b dry_run:b",
+        opt="generation prune dry_run",
+        add={},
+    ),
     "events_catalog": _o("events_version:s catalog:[o] allowed_targets:[s]", add={}),
     "events_list": _o("events_version:s catalog:[o] events:[o]", add={}),
     "strategies_list": _o(
@@ -1393,6 +1398,7 @@ _COMMAND_NODE: dict[str, str] = {
     "simulate get": "simulate_run",
     "simulate compare": "simulate_compare",
     "watchlist list": "watchlist_list",
+    "watchlist sync-tv": "watchlist_sync_tv",
     "events catalog": "events_catalog",
     "events list": "events_list",
     "events qualify": "events_qualify",
