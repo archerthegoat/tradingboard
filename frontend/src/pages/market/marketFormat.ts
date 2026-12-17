@@ -27,6 +27,14 @@ export function sanitizeRegimeLabel(raw: string | null | undefined): string | nu
   return cleaned || raw.trim()
 }
 
+/** Derives semantic badge tone from backend `rotation_verdict` summary copy. */
+export function deriveVerdictToneFromText(verdict: string): 'pos' | 'neg' | 'neutral' {
+  if (/risk[\s-]*on\s*\/\s*off/i.test(verdict)) return 'neutral'
+  if (/risk[\s-]*off|防守|防御|避险|承压|偏弱/i.test(verdict)) return 'neg'
+  if (/risk[\s-]*on|进攻|偏强|风险偏好.*扩张|权益资产占优/i.test(verdict)) return 'pos'
+  return 'neutral'
+}
+
 export function isNum(v: number | null | undefined): v is number {
   return typeof v === 'number' && Number.isFinite(v)
 }

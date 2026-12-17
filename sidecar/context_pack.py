@@ -167,13 +167,21 @@ def _validate_tb_base_url(raw_url: str) -> str:
 
 
 def _validate_readonly_path(path: str) -> str:
-    if not path.startswith("/api/"):
+    decoded = path
+    for _ in range(3):
+        next_decoded = urllib.parse.unquote(decoded)
+        if next_decoded == decoded:
+            break
+        else:
+            decoded = next_decoded
+    if not path.startswith("/api/") or not decoded.startswith("/api/"):
         raise SidecarIsolationError(f"Sidecar read client only allows /api/* paths (got {path!r})")
     else:
         pass
-    lowered = path.lower()
+    raw_lower = path.lower()
+    decoded_lower = decoded.lower()
     for bad in _FORBIDDEN_PATH_TOKENS:
-        if bad in lowered:
+        if bad in raw_lower or bad in decoded_lower:
             raise SidecarIsolationError(
                 f"Sidecar read client blocked privileged/OOS path {path!r} (matched {bad!r})"
             )

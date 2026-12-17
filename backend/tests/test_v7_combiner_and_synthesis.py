@@ -581,6 +581,8 @@ def test_radar_synthesis_all_four_posture_regimes() -> None:
     assert res_off.posture_label == "进攻偏积极"
     assert res_off.warning_banner is None
     assert 2 <= len(res_off.drivers) <= 4
+    assert any("近 72h 宏观催化" in d for d in res_off.drivers)
+    assert not any("近 48h" in d for d in res_off.drivers)
     assert res_off.exposure_delta_pp == pytest.approx(4.5)
     _assert_zero_forbidden_words(res_off)
 
@@ -743,6 +745,8 @@ def test_radar_synthesis_bottom_fishing_mixed_banners_and_driver_cap() -> None:
     assert res_mix.macro_catalyst_count == 1
     assert 2 <= len(res_mix.drivers) <= 4
     assert any("观察池触发 3 项" in d for d in res_mix.drivers)
+    assert any("近 72h 宏观催化" in d for d in res_mix.drivers)
+    assert not any("近 48h" in d for d in res_mix.drivers)
     _assert_zero_forbidden_words(res_mix)
 
 

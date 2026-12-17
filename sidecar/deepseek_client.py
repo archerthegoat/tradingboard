@@ -60,13 +60,13 @@ def resolve_deepseek_api_key(environ: dict[str, str] | None = None) -> str | Non
     if key_file_raw:
         key_path = Path(key_file_raw)
         if not key_path.is_file():
-            raise DeepSeekConfigError(f"DEEPSEEK_KEY_FILE does not exist: {key_file_raw}")
+            raise DeepSeekConfigError("DEEPSEEK_KEY_FILE does not exist")
         else:
             pass
         try:
             lines = key_path.read_text(encoding="utf-8").splitlines()
         except OSError as exc:
-            raise DeepSeekConfigError(f"Unable to read DEEPSEEK_KEY_FILE: {exc}") from exc
+            raise DeepSeekConfigError("Unable to read DEEPSEEK_KEY_FILE") from exc
         for line in lines:
             stripped = line.strip()
             if stripped and not stripped.startswith("#"):
@@ -98,9 +98,7 @@ def _validate_api_base(raw_base: str) -> str:
     ):
         return cleaned
     else:
-        raise DeepSeekConfigError(
-            f"Unsafe DEEPSEEK_API_BASE {raw_base!r}: requires https:// or loopback http://"
-        )
+        raise DeepSeekConfigError("Unsafe DEEPSEEK_API_BASE: requires https:// or loopback http://")
 
 
 def load_deepseek_config(environ: dict[str, str] | None = None) -> DeepSeekConfig:

@@ -874,7 +874,7 @@ export interface paths {
         put?: never;
         /**
          * Ingest News Metrics
-         * @description Write daily point-in-time `NEWS_*` counters into `series_points` (blocks >3d backfill).
+         * @description Write daily point-in-time `NEWS_*` counters into `series_points` (blocks >2d backfill).
          */
         post: operations["ingestNewsMetrics"];
         delete?: never;

@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import type { CrossAssetProfileResponse, StatusResponse, VolatilityScreen } from '@/api/queries'
 import App from '@/App'
 import type { SyncedGroupPane } from '@/components/charts/SyncedPaneGroup'
+import { deriveVerdictToneFromText } from '@/pages/market/marketFormat'
 
 vi.mock('@/components/charts/SyncedPaneGroup', () => ({
   SyncedPaneGroup: ({ panes, range }: { panes: SyncedGroupPane[]; range?: string }) => (
@@ -717,4 +718,53 @@ test('v7.0 CrossAssetPcaPanel renders top verdict banner + SPY↔TLT hedge check
   await userEvent.click(within(panel).getByRole('button', { name: '跨资产 PCA 谱分解与 Ledoit-Wolf 收缩口径' }))
   expect(await screen.findByText(/δ = 0\.184/)).toBeInTheDocument()
   expect(screen.getByText(/38\.4 → 7\.2/)).toBeInTheDocument()
+})
+
+test('CrossAssetScoreboard derives verdictTone from backend rotation_verdict instead of fallbackVerdict.tone', async () => {
+  expect(deriveVerdictToneFromText('Risk-On 主导：美股成长领涨')).toBe('pos')
+  expect(deriveVerdictToneFromText('跨资产风险偏好温和扩张：近 1M 领涨 SPY（+3.0%），权益资产占优。')).toBe('pos')
+  expect(deriveVerdictToneFromText('进攻态势偏强')).toBe('pos')
+  expect(deriveVerdictToneFromText('Risk-Off 防守占优')).toBe('neg')
+  expect(deriveVerdictToneFromText('跨资产股债同步承压：近 1M 领涨 GLD（+1.0%），久期缓冲效力走弱。')).toBe('neg')
+  expect(deriveVerdictToneFromText('跨资产呈避险防御轮动：防御资产相对占优。')).toBe('neg')
+  expect(deriveVerdictToneFromText('跨资产呈结构分化轮动：近 1M 领涨 GLD，领跌 UUP。')).toBe('neutral')
+  expect(deriveVerdictToneFromText('跨资产温和分化：暂未出现单边 Risk-On/Off 共振')).toBe('neutral')
+
+  const riskOffVolScreen: VolatilityScreen = {
+    ...volScreen,
+    // Backend verdict is Risk-Off/承压 even though core_anchors fixture has SPY +3.4% (bullish fallback).
+    rotation_verdict: '跨资产股债同步承压：近 1M 领涨 GLD（+6.8%），领跌 TLT（-2.1%），久期缓冲效力走弱。',
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const request = input instanceof Request ? input : new Request(input)
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/volatility') {
+        return new Response(JSON.stringify(riskOffVolScreen), { headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/screens/macro-charts') {
+        return new Response(JSON.stringify({ as_of: '2026-11-27', cross_asset_36: [] }), {
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (url.pathname === '/api/status') {
+        return new Response(JSON.stringify(statusPayload), { headers: { 'content-type': 'application/json' } })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/market?tab=cross_asset']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const verdictBanner = await screen.findByRole('status', { name: '跨资产轮动判词' })
+  expect(verdictBanner).toHaveTextContent('Risk-Off')
+  expect(verdictBanner).toHaveTextContent('跨资产股债同步承压')
 })

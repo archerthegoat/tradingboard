@@ -79,18 +79,49 @@ const MODE_OPTIONS = [
   { value: 'deep', label: '深度推理 (deep)' },
 ] as const
 
+type SidecarFetchResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; status: number; detail: string; nonJson?: boolean }
+
+type SidecarHealthProbeResult =
+  | { ok: true; data: SidecarHealthResponse; base: string }
+  | { ok: false; status: number; detail: string; base: string; nonJson?: boolean }
+
 function buildOrigin(): string {
   return typeof globalThis.location?.origin === 'string' && globalThis.location.origin !== 'null'
     ? globalThis.location.origin
     : 'http://localhost'
 }
 
+function getConfiguredSidecarBase(): string | null {
+  const raw = (import.meta.env as Record<string, unknown>).VITE_SIDECAR_URL
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim().replace(/\/+$/, '')
+  return trimmed.length > 0 ? trimmed : null
+}
+
+function getLoopbackFallbackBase(): string | null {
+  const loc = globalThis.location
+  if (!loc) return null
+  const host = loc.hostname
+  if ((host === '127.0.0.1' || host === 'localhost') && loc.port !== '4201') {
+    return `http://${host}:4201`
+  }
+  return null
+}
+
+function buildSidecarUrl(base: string, path: string): string {
+  return base ? `${base}${path}` : path
+}
+
 async function fetchSidecarJson<T>(
   path: string,
   signal?: AbortSignal,
-): Promise<{ ok: true; data: T } | { ok: false; status: number; detail: string }> {
+  base = '',
+): Promise<SidecarFetchResult<T>> {
   try {
-    const req = new Request(new URL(path, buildOrigin()).toString(), {
+    const target = buildSidecarUrl(base, path)
+    const req = new Request(new URL(target, buildOrigin()).toString(), {
       method: 'GET',
       headers: { Accept: 'application/json' },
       signal,
@@ -110,12 +141,33 @@ async function fetchSidecarJson<T>(
       return { ok: false, status: res.status, detail: msg }
     }
     if (body == null || typeof body !== 'object') {
-      return { ok: false, status: res.status, detail: '响应格式异常' }
+      return { ok: false, status: res.status, detail: '响应格式异常', nonJson: true }
     }
     return { ok: true, data: body as T }
   } catch {
     return { ok: false, status: 0, detail: '无法连接 Sidecar 服务' }
   }
+}
+
+async function probeSidecarHealth(signal?: AbortSignal): Promise<SidecarHealthProbeResult> {
+  const configuredBase = getConfiguredSidecarBase()
+  if (configuredBase !== null) {
+    const res = await fetchSidecarJson<SidecarHealthResponse>('/ai/health', signal, configuredBase)
+    return { ...res, base: configuredBase }
+  }
+
+  const sameOrigin = await fetchSidecarJson<SidecarHealthResponse>('/ai/health', signal, '')
+  if (sameOrigin.ok) {
+    return { ...sameOrigin, base: '' }
+  }
+
+  const fallbackBase = getLoopbackFallbackBase()
+  if (fallbackBase && (sameOrigin.status === 404 || sameOrigin.nonJson)) {
+    const fallback = await fetchSidecarJson<SidecarHealthResponse>('/ai/health', signal, fallbackBase)
+    return { ...fallback, base: fallbackBase }
+  }
+
+  return { ...sameOrigin, base: '' }
 }
 
 function cleanSymbolParam(raw: string | null | undefined): string | null {
@@ -350,10 +402,13 @@ function AiSynthesisDrawerPanel({ onClose }: { onClose: () => void }) {
     staleTime: 0,
     gcTime: 0,
     retry: false,
-    queryFn: ({ signal }) => fetchSidecarJson<SidecarHealthResponse>('/ai/health', signal),
+    queryFn: ({ signal }) => probeSidecarHealth(signal),
   })
 
   const health = healthQuery.data?.ok ? healthQuery.data.data : null
+  const sidecarBase = healthQuery.data?.ok
+    ? healthQuery.data.base
+    : (getConfiguredSidecarBase() ?? '')
   const healthState: 'loading' | 'online' | 'offline' =
     healthQuery.isPending || (healthQuery.isFetching && !healthQuery.data)
       ? 'loading'
@@ -366,7 +421,7 @@ function AiSynthesisDrawerPanel({ onClose }: { onClose: () => void }) {
   )
 
   const briefQuery = useQuery({
-    queryKey: ['ai-morning-brief', briefRefreshNonce],
+    queryKey: ['ai-morning-brief', sidecarBase, briefRefreshNonce],
     enabled: canFetchBrief,
     staleTime: 60_000,
     gcTime: 300_000,
@@ -375,6 +430,7 @@ function AiSynthesisDrawerPanel({ onClose }: { onClose: () => void }) {
       fetchSidecarJson<SidecarMorningBriefResponse>(
         briefRefreshNonce > 0 ? '/ai/morning-brief?refresh=1' : '/ai/morning-brief',
         signal,
+        sidecarBase,
       ),
   })
 
@@ -433,7 +489,7 @@ function AiSynthesisDrawerPanel({ onClose }: { onClose: () => void }) {
       if (context.symbol) params.set('symbol', context.symbol)
       if (context.strategyId) params.set('strategy_id', context.strategyId)
 
-      const url = `/ai/synthesize?${params.toString()}`
+      const url = buildSidecarUrl(sidecarBase, `/ai/synthesize?${params.toString()}`)
       setStreaming(true)
 
       let finished = false
@@ -504,7 +560,7 @@ function AiSynthesisDrawerPanel({ onClose }: { onClose: () => void }) {
         setStreamError('流式连接中断或 Sidecar 服务不可用，请确认后重试。')
       }
     },
-    [context.page, context.strategyId, context.symbol, healthState, mode, stopStream],
+    [context.page, context.strategyId, context.symbol, healthState, mode, sidecarBase, stopStream],
   )
 
   const handleSubmit = (e: FormEvent) => {

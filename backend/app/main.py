@@ -107,13 +107,13 @@ class ImmutableStaticFiles(StaticFiles):
 
 
 def mount_frontend(app: FastAPI, dist: Path) -> None:
-    """Serve the built frontend; unknown non-API paths return index.html for client routing."""
+    """Serve the built frontend; unknown non-API/AI paths return index.html for client routing."""
     root = dist.resolve()
     app.mount("/assets", ImmutableStaticFiles(directory=root / "assets"), name="assets")
 
     @app.get("/{path:path}", include_in_schema=False)
     def frontend(path: str) -> FileResponse:
-        if path.startswith("api/"):
+        if path.startswith(("api/", "ai/")) or path in ("api", "ai"):
             raise HTTPException(404)
         else:
             pass
