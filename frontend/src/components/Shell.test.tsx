@@ -13,6 +13,8 @@ import {
   macroVolDrilldownQuery,
   type MomentumScreen,
   quickFactQuery,
+  radarScreenQuery,
+  searchIndexQuery,
   type SectorDetail,
   type SectorsScreen,
   sectorQuery,
@@ -24,14 +26,6 @@ import {
   valuationHistoryQuery,
 } from '@/api/queries'
 import App from '@/App'
-import {
-  WARM_CACHE_KEY,
-  WARM_CACHE_SCHEMA,
-  attachWarmCachePersistence,
-  hydrateWarmCache,
-  markWarmCacheVerified,
-  resetWarmCacheState,
-} from '@/lib/warmCache'
 
 vi.mock('@/components/charts/LightweightChartWrapper', () => ({
   LightweightChartWrapper: ({ testId }: { testId?: string }) => <div data-testid={testId ?? 'lwc-chart'} />,
@@ -362,7 +356,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  resetWarmCacheState()
   window.localStorage.clear()
 })
 
@@ -748,61 +741,110 @@ test('FreshnessIndicator lazily loads /api/status/stale only when popover opens 
   })
 })
 
-test('warmCache hydrates stored screen snapshot, verifies generation mismatch, and avoids poisoning storage', async () => {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  // Stale schema v1 payloads from older releases must be evicted on boot.
-  window.localStorage.setItem(
-    WARM_CACHE_KEY,
-    JSON.stringify({
-      schema: 1,
-      generation: 10,
-      savedAt: Date.now(),
-      entries: { sectors: sectorsPayload },
+test('v6.1 search-index BFF: ⌘K uses 1-trip /api/screens/search-index for stocks, ETFs, strategies & events without fetching 4 heavy screens', async () => {
+  const fetchedPaths: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      fetchedPaths.push(url.pathname)
+      if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
+      if (url.pathname === '/api/screens/search-index') {
+        return json({
+          schema_version: 'tb.search_index/1',
+          as_of: '2026-11-06',
+          stocks: [
+            { symbol: 'NVDA', name: 'NVIDIA Corp.', sector: '科技', industry: '半导体', in_watchlist: true },
+            { symbol: 'MSFT', name: 'Microsoft Corp.', sector: '科技', industry: '软件', in_watchlist: false },
+          ],
+          etfs: [
+            { symbol: 'SMH', name: '半导体', category: '科技细分主题', group: 'themes' },
+            { symbol: 'TLT', name: '20+ Year Treasury ETF', category: '美债利率', group: null },
+          ],
+          strategies: [
+            { id: 12, key: 'spx_trend_v3', version: 2, title: '标普趋势防守', status: 'promoted' },
+          ],
+          events: [
+            { id: 5, key: 'hy_oas_spike', version: 1, name: '高收益债利差急扩', status: 'published', target_symbol: 'SPX' },
+          ],
+        })
+      }
+      if (url.pathname === '/api/screens/quick-fact/TLT') {
+        return json({
+          symbol: 'TLT',
+          name: '20+ Year Treasury ETF',
+          kind: 'etf',
+          as_of: '2026-11-06',
+          price: 91.2,
+          ret_1d_pct: 0.32,
+          ret_1m_pct: -1.4,
+          ret_3m_pct: -3.2,
+          sector_etf: null,
+          technicals: { ema20: 91.8, ma50: 93.0, ma200: 94.5, atr14_pct: 1.1, dd_52w_pct: -8.2, vs_ema20_pct: -0.65 },
+          checkup_chips: [],
+          auto_peers: [],
+        })
+      }
+      if (url.pathname === '/api/status') {
+        return json({
+          generation: 7,
+          as_of: '2026-11-06',
+          generated_at: '2026-11-07T07:06:12+08:00',
+          cache_entries: 6,
+          cache_bytes: 120_000,
+          freshness: { expected_session: '2026-11-06', groups: [], stale: [] },
+        })
+      }
+      return new Response('{}', { status: 404 })
     }),
   )
-  expect(hydrateWarmCache(qc, window.localStorage)).toBeNull()
-  expect(window.localStorage.getItem(WARM_CACHE_KEY)).toBeNull()
 
-  window.localStorage.setItem(
-    WARM_CACHE_KEY,
-    JSON.stringify({
-      schema: WARM_CACHE_SCHEMA,
-      generation: 10,
-      savedAt: Date.now(),
-      entries: { sectors: sectorsPayload },
-    }),
-  )
+  renderShell('/sectors')
+  await screen.findByRole('region', { name: '强弱排名' })
+  // Before opening ⌘K, search-index must not be prefetched on boot.
+  expect(fetchedPaths).not.toContain('/api/screens/search-index')
 
-  const restoredGen = hydrateWarmCache(qc, window.localStorage)
-  expect(restoredGen).toBe(10)
-  expect(qc.getQueryData(['sectors'])).toEqual(sectorsPayload)
+  await userEvent.keyboard('{Control>}k{/Control}')
+  const input = await screen.findByLabelText('命令搜索')
+  await waitFor(() => expect(fetchedPaths).toContain('/api/screens/search-index'))
 
-  // Generation match returns false (no invalidation needed).
-  expect(markWarmCacheVerified(10)).toBe(false)
+  // Footer reports indexed stocks, ETFs, strategies, and events from 1 compact payload.
+  const dialog = screen.getByRole('dialog', { name: '命令面板' })
+  expect(within(dialog).getByText(/已索引 2 股/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/2 ETF/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/1 策略/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/1 事件/)).toBeInTheDocument()
 
-  // Re-hydrate from old generation 10 and simulate server advancing to generation 11.
-  resetWarmCacheState()
-  hydrateWarmCache(qc, window.localStorage)
-  const detach = attachWarmCachePersistence(qc, window.localStorage, 0)
-  expect(markWarmCacheVerified(11)).toBe(true)
-  // Subsequent status polls at generation 11 (or StrictMode double-effect) must NOT re-fire mismatch.
-  expect(markWarmCacheVerified(11)).toBe(false)
-  await qc.invalidateQueries({ queryKey: ['sectors'] })
-  qc.setQueryData(['status'], { generation: 11 })
-  await new Promise((r) => setTimeout(r, 20))
-  // Invalidated gen-10 sectors payload must NOT be rewritten under gen 11!
-  const storedAfterMismatch = JSON.parse(window.localStorage.getItem(WARM_CACHE_KEY) ?? '{}')
-  expect(storedAfterMismatch.generation).toBe(10)
-  detach()
+  // Search stock NVDA -> shows 自选 badge & sector/industry subtitle.
+  await userEvent.type(input, 'NVDA')
+  expect(await within(dialog).findByText('NVIDIA Corp.')).toBeInTheDocument()
+  expect(within(dialog).getByText('科技 · 半导体')).toBeInTheDocument()
+  expect(within(dialog).getByText('自选')).toBeInTheDocument()
 
-  // Malformed array entry payload must be ignored and cleaned up from localStorage.
-  resetWarmCacheState()
-  window.localStorage.setItem(
-    WARM_CACHE_KEY,
-    JSON.stringify({ schema: WARM_CACHE_SCHEMA, generation: 12, savedAt: Date.now(), entries: { market: [] } }),
-  )
-  expect(hydrateWarmCache(qc, window.localStorage)).toBeNull()
-  expect(window.localStorage.getItem(WARM_CACHE_KEY)).toBeNull()
+  // Search promoted strategy -> shows 已晋升策略 badge & navigates cleanly to /quant?tab=strategies.
+  await userEvent.clear(input)
+  await userEvent.type(input, 'spx_trend_v3')
+  expect(await within(dialog).findByText('标普趋势防守')).toBeInTheDocument()
+  expect(within(dialog).getByText('已晋升策略')).toBeInTheDocument()
+
+  // Search published event -> shows 已挂出事件 badge.
+  await userEvent.clear(input)
+  await userEvent.type(input, 'hy_oas_spike')
+  expect(await within(dialog).findByText('高收益债利差急扩')).toBeInTheDocument()
+  expect(within(dialog).getByText('已挂出事件')).toBeInTheDocument()
+
+  // Search ETF TLT -> QuickFact works in-place and heavy legacy endpoints were NEVER fetched!
+  await userEvent.clear(input)
+  await userEvent.type(input, 'TLT')
+  const quickBtn = await within(dialog).findByRole('button', { name: '快速体检 TLT' })
+  await userEvent.click(quickBtn)
+  const tltDrawer = await screen.findByRole('complementary', { name: '标的速览 TLT' })
+  await waitFor(() => expect(tltDrawer).toHaveTextContent('20+ Year Treasury ETF'))
+
+  expect(fetchedPaths).not.toContain('/api/screens/momentum')
+  expect(fetchedPaths).not.toContain('/api/screens/valuation')
+  expect(fetchedPaths).not.toContain('/api/math/cross-asset-profile')
 })
 
 test('Wave C3: ⌘K indexes 36 cross-asset ETFs & full stock universe and opens QuickFactDrawer via 快速体检 or Shift+Enter without leaving page', async () => {
@@ -965,19 +1007,11 @@ test('Cache hygiene + B4 + B8: no boot prefetch storm, generation sync invalidat
     expect(qOpt.gcTime).toBeLessThanOrEqual(PARAMETERIZED_GC_TIME_MS)
   }
 
-  // Verify warmCache hydrates canonical ['valuation', ''] key (not stale 3-tuple)
-  window.localStorage.setItem(
-    WARM_CACHE_KEY,
-    JSON.stringify({
-      schema: WARM_CACHE_SCHEMA,
-      generation: 30,
-      savedAt: Date.now(),
-      entries: { valuation: valuationPayload },
-    }),
-  )
-  expect(hydrateWarmCache(qc, window.localStorage)).toBe(30)
-  expect(qc.getQueryData(['valuation', ''])).toEqual(valuationPayload)
-  resetWarmCacheState()
+  // Seed v6.1 BFF roots so we verify generation bump invalidates radar-screen & search-index too
+  qc.setQueryData(radarScreenQuery.queryKey, null)
+  qc.setQueryData(searchIndexQuery.queryKey, null)
+  expect(qc.getQueryState(radarScreenQuery.queryKey)?.isInvalidated).toBe(false)
+  expect(qc.getQueryState(searchIndexQuery.queryKey)?.isInvalidated).toBe(false)
 
   render(
     <QueryClientProvider client={qc}>
@@ -1011,6 +1045,8 @@ test('Cache hygiene + B4 + B8: no boot prefetch storm, generation sync invalidat
       expect(qc.getQueryState(['macro-vol-drilldown', 'SPY', 252])?.isInvalidated).toBe(true)
       expect(qc.getQueryState(['event-co-occurrence', 17])?.isInvalidated).toBe(true)
       expect(qc.getQueryState(['quick-fact', 'NVDA'])?.isInvalidated).toBe(true)
+      expect(qc.getQueryState(radarScreenQuery.queryKey)?.isInvalidated).toBe(true)
+      expect(qc.getQueryState(searchIndexQuery.queryKey)?.isInvalidated).toBe(true)
     },
     { timeout: 1500 },
   )

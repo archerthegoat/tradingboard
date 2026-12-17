@@ -403,3 +403,116 @@ test('v6.1 War-Room empty-state Radar shows 4-pillar risk proximity & human-read
   expect(watchVisual.textContent ?? '').not.toContain('hy_oas_spike')
   expect(watchVisual.textContent ?? '').not.toContain('rates_shock')
 })
+
+test('v6.1 1-trip /api/screens/radar BFF renders 4-pillar sparklines, 90d signal trace & active event trace with ZERO legacy endpoints', async () => {
+  const fetchedPaths: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      fetchedPaths.push(url.pathname)
+      if (url.pathname === '/api/screens/radar') {
+        return json({
+          schema_version: 'tb.radar/1',
+          as_of: '2026-12-10',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          market_summary: {
+            as_of: '2026-12-10',
+            overall_state: 'normal',
+            regime_label: '常态扩张',
+            funding_state: 'ample',
+            pillars: [
+              { key: 'trend_breadth', title: '趋势 & 广度', state: 'normal', state_label: '正常', summary: '', sparkline: [5800, 5850, 5910, 5950] },
+              { key: 'vol_tail', title: '波动 & 尾部', state: 'normal', state_label: '正常', summary: '', sparkline: [16.2, 15.8, 15.1, 14.9] },
+              { key: 'credit_funding', title: '信用 & 资金', state: 'alert', state_label: '警戒', summary: '', sparkline: [3.2, 3.4, 3.6, 3.8] },
+              { key: 'rates_carry', title: '利率 & 套息', state: 'normal', state_label: '正常', summary: '', sparkline: [4.1, 4.15, 4.18, 4.2] },
+            ],
+            anchors: [
+              { key: 'SPX', label: '标普 500', value: 5950, unit: '', change_1d: 0.4, change_1w: 1.2, state: 'normal', as_of: '2026-12-10', sparkline: [5800, 5850, 5910, 5950] },
+            ],
+          },
+          active_events: [
+            {
+              event: radarPayload.published_active[0],
+              price_series: {
+                dates: ['2026-12-04', '2026-12-08', '2026-12-09', '2026-12-10'],
+                closes: [5920, 5860, 5890, 5950],
+              },
+              trigger_dates: ['2026-12-08', '2026-12-09', '2026-12-10'],
+              episode_start_dates: ['2026-12-08'],
+              price_trace: [
+                { date: '2026-12-04', close: 5920, triggered: false, episode_start: false },
+                { date: '2026-12-08', close: 5860, triggered: true, episode_start: true },
+                { date: '2026-12-09', close: 5890, triggered: true, episode_start: false },
+                { date: '2026-12-10', close: 5950, triggered: true, episode_start: false },
+              ],
+            },
+          ],
+          promoted_strategies: [
+            {
+              strategy: strategiesPayload.items[0],
+              signal: signalComplete,
+              recent_signal_trace: {
+                primary_symbol: 'SPY',
+                points: [
+                  { date: '2026-12-04', close: 590.0, stop_level_raw: 560.0, exposure: 0.0, equity_rel: 1.0, event: null },
+                  { date: '2026-12-08', close: 594.0, stop_level_raw: 561.0, exposure: 0.7, equity_rel: 1.008, event: 'entry' },
+                  { date: '2026-12-09', close: 598.0, stop_level_raw: 562.0, exposure: 0.85, equity_rel: 1.015, event: null },
+                  { date: '2026-12-10', close: 602.0, stop_level_raw: 562.4, exposure: 0.85, equity_rel: 1.022, event: null },
+                ],
+              },
+            },
+          ],
+          backlog_counts: {
+            dev_strategies: 4,
+            published_events: 1,
+            promoted_strategies: 1,
+            unreviewed_dev_ready: 2,
+          },
+          events_radar: radarPayload,
+        })
+      }
+      if (url.pathname === '/api/status') {
+        return json({ generation: 2, as_of: '2026-12-10', generated_at: '2026-12-10T18:00:00Z', cache_entries: 2, cache_bytes: 2000, freshness: { expected_session: '2026-12-10', groups: [], stale: [] } })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  await screen.findByRole('region', { name: '四支柱宏观状态条' })
+  const verdict = screen.getByRole('region', { name: '实战雷达概览' })
+  expect(verdict).toHaveTextContent('常态扩张')
+  expect(verdict).toHaveTextContent('资金充裕')
+  expect(verdict).toHaveTextContent('已晋升策略 1')
+  expect(verdict).toHaveTextContent('生效事件 1/1')
+
+  const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
+  const completeCard = await within(monitor).findByRole('article', { name: '策略暴露 spx_trend_sleeve' })
+  expect(completeCard).toHaveTextContent('85.0%')
+  expect(completeCard).toHaveTextContent('562.40')
+  expect(await within(completeCard).findByTestId('signal-pulse-top-spx_trend_sleeve')).toBeInTheDocument()
+  expect(within(completeCard).getByTestId('signal-pulse-exp-spx_trend_sleeve')).toBeInTheDocument()
+
+  const eventsPanel = screen.getByRole('region', { name: '生效事件雷达' })
+  expect(within(eventsPanel).getByRole('article', { name: '事件 vix_term_stress' })).toHaveTextContent('今日已触发')
+
+  // Strictly 1-trip BFF: ZERO legacy screen, per-strategy signal/tearsheet, or per-event timeline fetches!
+  expect(fetchedPaths).toContain('/api/screens/radar')
+  expect(fetchedPaths).not.toContain('/api/screens/market')
+  expect(fetchedPaths).not.toContain('/api/events/radar')
+  expect(fetchedPaths).not.toContain('/api/strategies')
+  expect(fetchedPaths).not.toContain('/api/strategies/101/signal')
+  expect(fetchedPaths).not.toContain('/api/strategies/101/tearsheet')
+  expect(fetchedPaths).not.toContain('/api/events/17/timeline')
+})

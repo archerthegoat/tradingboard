@@ -6,7 +6,7 @@
 
 | 层 | 选择 |
 | --- | --- |
-| 后端 | Python 3.12（uv 管理）、FastAPI、Pydantic v2、标准库 `sqlite3`、httpx、PyPI `numpy>=2.2` + `scipy>=1.15`（数值量化、协方差/PCA、因果 GARCH、蒙特卡洛、非账本横截面向量化与 v6.0 独立门控的 `strategy-proto-v1.3` 50× 向量化验证引擎；既有 `v1.0`/`v1.1`/`v1.2` 账本耦合纯 stdlib 模块维持冻结以保 SHA-256 哈希链逐字节连续；systemd 与 CI 统一单线程 BLAS `OPENBLAS/OMP/MKL_NUM_THREADS=1`） |
+| 后端 | Python 3.12（uv 管理）、FastAPI、Pydantic v2、标准库 `sqlite3`、httpx、PyPI `numpy>=2.2` + `scipy>=1.15`（数值量化、协方差/PCA、因果 GARCH、向量化蒙特卡洛含代表路径与 TUW 直方图、非账本横截面向量化与 v6.1 持久化入账的 `strategy-proto-v1.3` 50× 向量化验证引擎；既有 `v1.0`/`v1.1`/`v1.2` 账本耦合纯 stdlib 模块维持冻结以保 SHA-256 哈希链逐字节连续；systemd 与 CI 统一单线程 BLAS `OPENBLAS/OMP/MKL_NUM_THREADS=1`） |
 | AI / Agent 分层 | 后端永不无人值守调用 LLM、不内置聊天；所有研究与判断由物理隔离的外部 Agent 工作区经由 AI-Native `tb` CLI / HTTP JSON API 控制面驱动 |
 | 外部数据 | 零付费 FMP 公开管道：Massive、Yahoo v8（含 `events=div,split` 分红事实）、FRED、CBOE、CFTC、SEC EDGAR（含 `40-F`）、长桥命令行 `longbridge`（OAuth 登录由其本机保存），详见 [data](modules/data.md) |
 | 定时任务 | 生产为 Linux `systemd` 定时器（`2 vCPU / 8 GB RAM` 轻量云主机），本机兼容 macOS `launchd` |
@@ -23,9 +23,9 @@ backend/
   app/
     domain/      纯计算，严格零 I/O、零 adjclose、零全局 RNG、BARE_IF_LIMIT=0：冻结纯 stdlib 账本模块（v1.0–v1.2）+ numpy/scipy 数值量化（quant_math）、波动周期稳定性（regime_stability）、蒙特卡洛（monte_carlo）、横截面向量化与 strategy-proto-v1.3 向量化验证路径
     data/        外部公开数据源适配器与全部 SQL（store.py）
-    screens/     读视图与事件/策略/档案/模拟接口，返回模型与路由按职责维护
-    actions/     受控写操作（观察池、数据刷新等，统一受双密钥鉴权约束）
-    cli/         AI-Native 控制面 CLI `tb`（亦可 `python -m app.cli`）：支持 `--db`/`--api` 双通道、结构化 JSON/错误信封、10 语义退出码与两阶段 `qualify` 管道，见 modules/cli.md
+    screens/     读视图与事件/策略/档案/模拟/聚合 BFF（含 `radar.py` 提供 `/api/screens/radar` 与 `/api/screens/search-index`）
+    actions/     受控写操作（观察池、`actions/pipeline/` 统一数据刷新管道等，统一受双密钥鉴权约束）
+    cli/         AI-Native 惰性派发控制面 CLI `tb`（亦可 `python -m app.cli`）：支持 `--db`/`--api` 双通道、结构化 JSON/错误信封、10 语义退出码与两阶段 `qualify`（含 `--audit-screening` / `--batch`），见 modules/cli.md
     db.py        连接、线程局部只读连接池、schema.sql 一步建库与存量 MIGRATIONS
     deps.py      请求依赖：连接池、双密钥鉴权（TB_AGENT_TOKEN / TB_HUMAN_TOKEN）、当前时间
     universe.py  代码中固定的公开基准与 36-ETF/板块名单分区
@@ -61,7 +61,7 @@ openapi.json     由后端导出，提交入库，用于漂移检查
 1. 后端每个路由声明 Pydantic 返回模型和 `operation_id`。
 2. `make api`：导出 `openapi.json`，再用 `openapi-typescript` 生成 `frontend/src/api/schema.d.ts`。
 3. 前端为 100% 纯只读可视化终端（`0 useMutation`），全部只读接口统一经 `openapi-fetch` + `api/queries.ts` 调用，类型全部来自生成文件；所有写操作统一由外部 Agent 或终端经 `tb` CLI / HTTP API 执行。
-4. `make check` 重新生成一份契约与工作区比对，不一致即失败；后端单测与 CI 统一采用 `pytest-xdist --dist worksteal` 并行执行 + 串行 `perf_gate`。
+4. `make check` 重新生成一份契约与工作区比对，不一致即失败；后端单测与 CI 统一采用 `pytest-xdist --dist loadscope` 并行执行 + 串行 `perf_gate`。
 
 ## 接口约定
 
@@ -72,8 +72,8 @@ openapi.json     由后端导出，提交入库，用于漂移检查
 
 ## 共享数据与存储优化
 
-- **公共行情与事实表**：`instruments`、`daily_bars`（`WITHOUT ROWID` 紧致聚簇）、`series_points`、`dividends` + `dividend_coverage`、`financial_facts`（Migration #25 起采用 `WITHOUT ROWID` + `financial_concepts(concept_id)` 整型归约，消除重复文本主索引并使单库体积缩减 ~45%）、`edgar_submissions`、`etf_holdings`、`flow_snapshots`、`cot_snapshots`、`dataset_freshness` 归 [data](modules/data.md) 模块所有，其余模块只读。周线、均线、广度与指标按需计算并经按 Key 细粒度 `memo` 缓存，不另存冗余副本。
-- **验证账本与估值档案表**：`events` / `event_trials`、`strategies` / `strategy_trials`（均含 4 触发器不可篡改 SHA-256 哈希链）、`simulation_runs`、`valuation_dossiers`（`dossier/1` 按版本只增不改，经零 LLM `verify-grounding` 强校验）均存于本地 gitignored 运行库 `data/tradingboard.sqlite`。个人持仓、券商快照与交易计划严格留在物理隔离的外部私有工作区，绝不进入本仓或本库。
+- **公共行情与事实表**：`instruments`、`daily_bars`（`WITHOUT ROWID` 紧致聚簇）、`splits`（Migration #26 显式拆股记录）、`series_points`、`dividends` + `dividend_coverage`、`financial_facts`（Migration #25 起采用 `WITHOUT ROWID` + `financial_concepts(concept_id)` 整型归约，板块冷启动走单次主键批量扫描）、`edgar_submissions`、`etf_holdings`、`flow_snapshots`、`cot_snapshots`、`dataset_freshness` 归 [data](modules/data.md) 模块所有，其余模块只读。周线、均线、广度与指标按需计算并经按 Key 细粒度 `memo` 缓存（覆盖 `screen_radar`、`search_index`、`valuation:facts` 等），不另存冗余副本。
+- **验证账本与估值档案表**：`events` / `event_trials`、`strategies` / `strategy_trials`（均含 4 触发器不可篡改 SHA-256 哈希链，Migration #26 正式支持 `strategy-proto-v1.3` 持久化）、`screening_audit`（Migration #26 Stage-1 预筛审计追踪）、`simulation_runs`、`valuation_dossiers`（`dossier/1` 按版本只增不改，经零 LLM `verify-grounding` 强校验）均存于本地 gitignored 运行库 `data/tradingboard.sqlite`。个人持仓、券商快照与交易计划严格留在物理隔离的外部私有工作区，绝不进入本仓或本库。
 - **连接池与迁移**：表结构演进写入 `db.py` `MIGRATIONS` 并按 `PRAGMA user_version` 依次升级；全新与测试数据库直接由 `schema.sql` 一步初始化至最新 `user_version`。读路径通过按路径索引的**线程局部只读 SQLite 连接池**（`query_only=ON`、`mmap_size=1 GiB`、`synchronous=NORMAL`、定时 `PRAGMA optimize`）复用页缓存，避免逐请求重建连接开销；写路径使用独立事务连接（`check_same_thread=False`）。
 
 ## 运行与可迁移性

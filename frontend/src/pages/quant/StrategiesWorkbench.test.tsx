@@ -1265,13 +1265,17 @@ test('v4 unified /radar displays Promoted Active Strategies live target_exposure
   expect(healthyCard).toHaveTextContent('548.25')
   expect(healthyCard.textContent ?? '').not.toMatch(/complete=true|actionable=true|target_exposure\/1|PRAGMA/)
 
-  // Fail-closed promoted strategy card shows prominent Chinese fail-closed alert & missing_reasons (never carries forward prior exposure)
+  // Incomplete-data promoted strategy card shows crisp Chinese pause alert & localized reason badge (zero raw Fail-Closed / code jargon; never carries forward prior exposure)
   const failCard = await within(monitor).findByRole('article', { name: '策略暴露 qqq_dip_sleeve' })
   await waitFor(() => expect(failCard).toHaveTextContent('数据缺失·暂停'))
-  expect(within(failCard).getByRole('alert')).toHaveTextContent('Fail-Closed')
+  const pauseAlert = within(failCard).getByRole('alert')
+  expect(pauseAlert).toHaveTextContent('数据未齐 · 暂停输出目标仓位（严禁沿用前值）')
+  expect(pauseAlert).toHaveTextContent('缺少覆盖全区间的分红核验')
   expect(failCard).toHaveTextContent('严禁沿用前值')
-  expect(failCard).toHaveTextContent('missing_dividend_coverage')
-  expect(failCard.textContent ?? '').not.toMatch(/complete=false|sleeve_exposure=null|PRAGMA/)
+  expect(failCard).toHaveTextContent('数据未齐 · 暂停')
+  expect(failCard.textContent ?? '').not.toMatch(
+    /Fail-Closed|missing_dividend_coverage|complete=false|sleeve_exposure=null|PRAGMA/,
+  )
 
   // Clicking "详情与历史回放" deep-links straight to /quant?tab=strategies&skey=...&sv=1&stab=signal
   await user.click(within(healthyCard).getByRole('button', { name: /详情与历史回放/ }))
@@ -1477,12 +1481,14 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
   await userEvent.click(within(specCard).getByRole('button', { name: /策略规则摘要与技术审计/ }))
   expect(specCard).toHaveTextContent('"schema_version": "strategy/2"')
 
-  // /radar renders crisp 1-line empty promoted strategies card with link to /quant?tab=strategies
+  // /radar renders War-Room empty promoted strategies card (4-pillar risk proximity + queue count, zero raw Dev/OOS jargon) with link to /quant?tab=strategies
   const user = userEvent.setup()
   await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '实战雷达' }))
   const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' }, { timeout: 5000 })
-  expect(monitor).toHaveTextContent('当前暂无已晋升策略 · 全部策略处于 Dev 探索阶段，OOS 仍处于封存状态')
-  expect(monitor).not.toHaveTextContent('PRAGMA query_only = ON')
+  expect(monitor).toHaveTextContent('四柱风险接近度与策略检验进度')
+  expect(monitor).toHaveTextContent('已晋升 0 · 研究队列 2')
+  expect(monitor).toHaveTextContent('仅通过样本内稳健性、压力测试与样本外验收的策略会展示实时仓位信号')
+  expect(monitor.textContent ?? '').not.toMatch(/PRAGMA query_only = ON|Fail-Closed/)
   const link = within(monitor).getByRole('link', { name: /查看策略验证/ })
   expect(link).toHaveAttribute('href', '/quant?tab=strategies')
 })

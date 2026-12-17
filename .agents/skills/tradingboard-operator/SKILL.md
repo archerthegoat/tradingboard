@@ -1,23 +1,25 @@
 ---
 name: tradingboard-operator
 description: >-
-  Authoritative v6.0 AI-Native operator contract for consuming and operating a local
+  Authoritative v6.1 AI-Native operator contract for consuming and operating a local
   TradingBoard instance from an external trading assistant workspace. Covers
   dual-token physical isolation (`TB_AGENT_TOKEN` vs `TB_HUMAN_TOKEN`), fail-closed
-  `TB_OOS_PEEK_POLICY=human_only`, health & ledger integrity checks, quarantine
-  self-heal, mandatory zero-LLM `dossier/1` grounding verification
-  (`tb valuation dossier verify-grounding`), quantitative math (`tb math`),
-  deterministic Monte Carlo (`tb simulate`), `strategy-proto-v1.3` vectorized Dev
-  validation, single-command two-stage FDR-protected qualification
-  (`tb strategies qualify` / `tb events qualify`), hard Dev risk gates (`MinTRL`,
-  `regime_stability`, P95 worst-case MaxDD), `examples/strategies/` Dev benchmarks,
-  external 7x24 Loop (b) orchestration with Daily Human OOS Review Inbox, the
-  3-role external multi-agent protocol, and the 10-code semantic exit-code playbook.
+  `TB_OOS_PEEK_POLICY=human_only` (rejecting deprecated `TB_WRITE_TOKEN` on privileged
+  routes), consolidated BFFs (`GET /api/screens/{radar,search-index}`), health & ledger
+  integrity checks, quarantine self-heal (including macro series), mandatory zero-LLM
+  `dossier/1` grounding verification (`tb valuation dossier verify-grounding`),
+  quantitative math (`tb math`), deterministic Monte Carlo (`tb simulate`),
+  `strategy-proto-v1.3` persisted vectorized validation & `screening_audit`,
+  single-command two-stage FDR-protected qualification (`tb strategies qualify` /
+  `tb events qualify` incl. `--audit-screening` & `--batch`), hard Dev risk gates
+  (`MinTRL`, `regime_stability`, P95 worst-case MaxDD), `examples/strategies/` Dev
+  benchmarks, hardened 7x24 Loop (b) orchestration with Daily Human OOS Review Inbox,
+  the 3-role external multi-agent protocol, and the 10-code semantic exit-code playbook.
 ---
 
-# TradingBoard Operator v6.0（Authoritative AI-Native Control Plane Contract）
+# TradingBoard Operator v6.1（Authoritative AI-Native Control Plane Contract）
 
-This skill defines the authoritative v6.0 contract between any external AI trading
+This skill defines the authoritative v6.1 contract between any external AI trading
 assistant workspace and a local `tradingboard` installation.
 
 **Strict Open-Source & Physical Separation Boundary**:
@@ -45,7 +47,7 @@ Configure the caller environment before running `tb` (from
 | `TRADINGBOARD_API_URL` | HTTP JSON API base URL (alternative to `--api`) | Unset (`--db` and `--api` are mutually exclusive) |
 | `TB_AGENT_TOKEN` | Standard agent write key (`X-TB-Agent-Token`) | Authorized for read, data refresh/sync, watchlist, `explore`, `qualify`, `math`, `simulate(dev_only)`, `dossier` (`verify-grounding` / `put` / `archive`), `unpublish`, `archive`. **Permanently rejected (`403` / exit `14`) on `promote-check`, `publish`, and `promote`.** |
 | `TB_HUMAN_TOKEN` | Exclusive human-privileged key (`X-TB-Human-Token`) | Required for OOS unseal (`events promote-check`, `strategies promote-check`), event radar `publish`, and strategy `promote`. Must **never** equal `TB_AGENT_TOKEN`. |
-| `TB_WRITE_TOKEN` | Deprecated legacy shared token (`X-TB-Write-Token`) | Legacy fallback only when neither dual token is configured (emits deprecation warning). Migrate to `TB_AGENT_TOKEN` + `TB_HUMAN_TOKEN`. Never pass secrets in CLI argv; override env var name with `--write-token-env <VAR>`. |
+| `TB_WRITE_TOKEN` | Deprecated legacy shared token (`X-TB-Write-Token`) | Legacy fallback only for standard agent routes when neither dual token is configured (emits deprecation warning); **hard-rejected on privileged OOS/publish/promote routes under `TB_OOS_PEEK_POLICY=human_only`**. Migrate to `TB_AGENT_TOKEN` + `TB_HUMAN_TOKEN`. Never pass secrets in CLI argv; override env var name with `--write-token-env <VAR>`. |
 | `TB_OOS_PEEK_POLICY` | OOS unseal & publish policy (`human_only` \| `confirm`) | **`human_only` (fail-closed default)**. Under `human_only`, both HTTP and local `--db` CLI require a valid `TB_HUMAN_TOKEN` and **never** trust a bare `--actor human` flag. |
 | `TB_ACTOR` | Actor role recorded in envelopes, ledgers & simulations (`agent` \| `human`) | **`agent` (fail-closed default)**; override with `--actor` (cannot elevate `TB_AGENT_TOKEN`). |
 | `TB_ACTOR_ID` | Optional stable agent/session identifier | Unset (override via `--actor-id`) |
@@ -130,7 +132,7 @@ under `POST /api/data/*`, authorized by `TB_AGENT_TOKEN`):
 ```bash
 tb data refresh --dry-run                           # Core tracked bars, macro, IV, holdings
 tb data catchup --source auto                       # Idempotent catch-up for stale SLA datasets
-tb data unquarantine --all --heal --dry-run         # Preview quarantine release + authoritative re-fetch
+tb data unquarantine --all --heal --dry-run         # Preview quarantine release + bar/macro series self-heal
 tb data sync-symbols NVDA AVGO --scopes bars,edgar
 tb data sync-spx --max-symbols 50                   # S&P 500 constituents & custom tech baskets
 tb data sync-weekly                                 # COT, free SSGA ETF holdings, EDGAR, Shiller, dividends
@@ -139,7 +141,11 @@ tb data sync-dividends --symbols SPY,QQQ,TLT,IEF    # Dividend-paying tracked ET
 tb data sync-flows --workers 2                      # Intraday block/active flow proxy snapshots
 ```
 
-### 3.2 Read-Only Market Snapshots & Sector Drill-Down
+### 3.2 Read-Only Market Snapshots, Consolidated BFFs & Sector Drill-Down
+
+Consolidated read-only HTTP BFFs for low-latency cockpit and index reads (0-peek OOS-safe, `memo`-cached):
+- `GET /api/screens/radar` (`tb.radar/1`): 1-trip War-Room snapshot combining 4-pillar macro summary + anchor sparklines, active published events + 1Y target price series, strictly `promoted_verified` strategies with `target_exposure/1` signal + 90-day `recent_signal_trace`, and backlog counts.
+- `GET /api/screens/search-index` (`tb.search_index/1`): Compact (~8–15 KB gz) index of `stocks`, `etfs`, `strategies`, and `events`.
 
 ```bash
 # Dual-transport (--db or --api, zero write token required) snapshots
@@ -320,10 +326,16 @@ uv run --project backend python examples/strategies/run_dev_benchmarks.py \
 
 ### 6.2 Hard Dev Risk Gate (`D2`) & `strategy-proto-v1.3` Vectorized Acceleration
 
-- **`strategy-proto-v1.3` (v6.0)**: Vectorized NumPy primitives, batched matched
-  nulls, fast Stage-A plateau, and Ledoit-Wolf shrinkage accelerate Dev validation
-  by 7×–285× while preserving frozen `strategy-proto-v1.0..v1.2` stdlib hash
+- **`strategy-proto-v1.3` (v6.1 · Migration #26)**: Vectorized NumPy primitives,
+  batched matched nulls, fast Stage-A plateau, and Ledoit-Wolf shrinkage accelerate
+  Dev validation by 7×–285× and are now persisted cleanly in `strategy_trials`
+  alongside `screening_audit` (Stage-1 audit log) and `splits` (explicit split
+  records), while preserving frozen `strategy-proto-v1.0..v1.2` stdlib hash
   continuity on the immutable trial ledger.
+- **0-Peek OOS Oracle Closure**: Non-promoted strategies and events remain physically
+  clamped to `< FINAL_OOS_START` across `backtest`, `tearsheet`, `compare`, `math`,
+  `simulate`, `/api/screens/radar`, and event timelines; unverified promoted rows emit
+  zero OOS traces.
 - **Hard Dev Risk Gate before OOS unseal**: Before `strategies promote-check`
   will unseal OOS (any blocked strategy returns HTTP `409` / exit `12` and spends
   **0 OOS peeks**), the `spec_hash` MUST pass all 4 Dev risk checks:
@@ -345,10 +357,13 @@ manually chaining 7 separate CLI calls. It enforces **strictly `TB_AGENT_TOKEN` 
 `actor=agent`** and **ZERO OOS access (`oos_accessed=false`)** while protecting
 Simes+BH FDR `M` via two stages:
 
-- **Stage 1 (Zero-Ledger Pre-Filter)**: Default mode (without `--commit`) runs a
-  fast Dev-only descriptive backtest against configurable thresholds. Weak
-  candidates exit `0` with `stage="prefilter_rejected"` and `ledger_touched=false`
-  (ZERO rows written to `strategy_trials` or `event_trials`).
+- **Stage 1 (Zero-Ledger Pre-Filter & Optional Audit)**: Default mode (without
+  `--commit`) runs a fast Dev-only descriptive backtest against configurable
+  thresholds. Weak candidates exit `0` with `stage="prefilter_rejected"` and
+  `ledger_touched=false` (ZERO rows written to `strategy_trials` or `event_trials`).
+  Pass `--audit-screening` to record Stage-1 pass/reject telemetry into
+  `screening_audit` (without touching FDR $M$), or `--batch <dir_or_json>` to
+  screen multiple candidates in one command.
 - **Stage 2 (`--commit`, Budget-Capped D2 Qualification)**: Only runs if Stage 1
   passes AND optional UTC daily cap (`--max-daily-trials` / `--budget-file`) is
   not exceeded (otherwise returns `stage="budget_exhausted"`, `ledger_touched=false`):

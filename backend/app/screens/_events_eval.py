@@ -1205,6 +1205,8 @@ def _invalidate_event_caches(conn: sqlite3.Connection) -> None:
     memo.invalidate(conn, "event-co-occurrence")
     memo.invalidate(conn, "events-radar")
     memo.invalidate(conn, "events")
+    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "search_index")
 
 
 def _events_db_watermark(conn: sqlite3.Connection) -> tuple[int, str, str, str, int]:

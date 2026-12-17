@@ -934,6 +934,8 @@ def facts_to_valuation_from_resolved(
     include_cashflow: bool = True,
     include_balance: bool = True,
     include_op_da: bool = True,
+    include_cost_gp: bool = True,
+    include_da: bool = True,
     latest_balance_only: bool = False,
     iso_cache: dict[str, date | None] | None = None,
     dur_cache: dict[tuple[str, str], tuple[date, date] | None] | None = None,
@@ -1004,12 +1006,17 @@ def facts_to_valuation_from_resolved(
                     else:
                         pass
 
-        cost_raw = _select_duration_series(
-            by_concept_unit, first_filed_map, COST_OF_REVENUE_CONCEPTS, "USD", ic, dc
-        )
-        gp_raw = _select_duration_series(
-            by_concept_unit, first_filed_map, GROSS_PROFIT_CONCEPTS, "USD", ic, dc
-        )
+        if include_cost_gp:
+            cost_raw = _select_duration_series(
+                by_concept_unit, first_filed_map, COST_OF_REVENUE_CONCEPTS, "USD", ic, dc
+            )
+            gp_raw = _select_duration_series(
+                by_concept_unit, first_filed_map, GROSS_PROFIT_CONCEPTS, "USD", ic, dc
+            )
+            cost_q, _ = _build_quarterly_flow(cost_raw)
+            gp_q, _ = _build_quarterly_flow(gp_raw)
+        else:
+            pass
         ni_raw = _select_duration_series(
             by_concept_unit, first_filed_map, NET_INCOME_CONCEPTS, "USD", ic, dc
         )
@@ -1021,18 +1028,19 @@ def facts_to_valuation_from_resolved(
         )
 
         rev_q, rev_labels = _build_quarterly_flow(rev_raw)
-        cost_q, _ = _build_quarterly_flow(cost_raw)
-        gp_q, _ = _build_quarterly_flow(gp_raw)
         ni_q, ni_labels = _build_quarterly_flow(ni_raw)
         if include_op_da:
             opinc_raw = _select_duration_series(
                 by_concept_unit, first_filed_map, OPERATING_INCOME_CONCEPTS, "USD", ic, dc
             )
-            da_raw = _select_duration_series(
-                by_concept_unit, first_filed_map, DA_CONCEPTS, "USD", ic, dc
-            )
             opinc_q, _ = _build_quarterly_flow(opinc_raw)
-            da_q, _ = _build_quarterly_flow(da_raw)
+            if include_da:
+                da_raw = _select_duration_series(
+                    by_concept_unit, first_filed_map, DA_CONCEPTS, "USD", ic, dc
+                )
+                da_q, _ = _build_quarterly_flow(da_raw)
+            else:
+                pass
         else:
             pass
 
@@ -1450,6 +1458,8 @@ def facts_to_valuation_fundamentals(
     include_cashflow: bool = True,
     include_balance: bool = True,
     include_op_da: bool = True,
+    include_cost_gp: bool = True,
+    include_da: bool = True,
 ) -> EdgarValuationBundle:
     """Convert normalized SEC `financial_facts` rows into `domain/valuation.py` inputs."""
     basis = share_basis if share_basis is not None else infer_share_basis(facts)
@@ -1467,6 +1477,8 @@ def facts_to_valuation_fundamentals(
         include_cashflow=include_cashflow,
         include_balance=include_balance,
         include_op_da=include_op_da,
+        include_cost_gp=include_cost_gp,
+        include_da=include_da,
     )
 
 

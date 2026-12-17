@@ -139,6 +139,7 @@ def add(body: AddRequest, conn: Conn, now: Now) -> AddResult:
     memo.invalidate(conn, "valuation")
     memo.invalidate(conn, "watchlist")
     memo.invalidate(conn, "status")
+    memo.invalidate(conn, "search_index")
     return AddResult(symbol=body.symbol, has_bars=store.has_bars(conn, body.symbol))
 
 
@@ -162,6 +163,7 @@ def update(symbol: str, body: UpdateRequest, conn: Conn) -> Response:
     memo.invalidate(conn, "valuation")
     memo.invalidate(conn, "watchlist")
     memo.invalidate(conn, "status")
+    memo.invalidate(conn, "search_index")
     return Response(status_code=204)
 
 
@@ -188,4 +190,5 @@ def remove(symbol: str, conn: Conn) -> Response:
     memo.invalidate(conn, "valuation")
     memo.invalidate(conn, "watchlist")
     memo.invalidate(conn, "status")
+    memo.invalidate(conn, "search_index")
     return Response(status_code=204)

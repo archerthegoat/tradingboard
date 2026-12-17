@@ -166,8 +166,13 @@ export interface SimulationReport {
   observed_path_percentile_rank: number | null
   equity_fan: EquityFanPoint[]
   drawdown_fan: DrawdownFanPoint[]
+  sample_paths?: number[][] | null
+  sample_dd_paths?: number[][] | null
+  sample_path_steps?: number[] | null
+  sample_path_tags?: string[] | null
   terminal_cagr_hist?: SimulationHistogram | null
   terminal_mdd_hist?: SimulationHistogram | null
+  terminal_tuw_hist?: SimulationHistogram | null
   n_params?: number | null
   n_draws?: number | null
   n_valid_draws?: number | null

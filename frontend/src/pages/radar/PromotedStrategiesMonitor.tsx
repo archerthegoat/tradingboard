@@ -5,6 +5,7 @@ import {
   PILLAR_STATE_STYLE,
   type PillarRiskState,
   type StrategyRecordModel,
+  type TargetExposureSignalResponse,
   strategySignalQuery,
   strategyTearsheetQuery,
 } from '@/api/queries'
@@ -30,6 +31,7 @@ export function PromotedStrategiesMonitor({
   promotedStrategies,
   candidateCount = 0,
   pillars = [],
+  signalsById,
   recentSignalTraces,
   isPending,
   isError,
@@ -42,6 +44,7 @@ export function PromotedStrategiesMonitor({
   promotedStrategies: StrategyRecordModel[]
   candidateCount?: number
   pillars?: readonly RadarPillarSummary[]
+  signalsById?: Record<number, TargetExposureSignalResponse>
   recentSignalTraces?: Record<number, RecentSignalTrace>
   isPending: boolean
   isError: boolean
@@ -52,7 +55,10 @@ export function PromotedStrategiesMonitor({
   onOpenStrategiesLab: () => void
 }) {
   const signalQueries = useQueries({
-    queries: promotedStrategies.map((s) => ({ ...strategySignalQuery(s.id), enabled: s.id > 0 })),
+    queries: promotedStrategies.map((s) => ({
+      ...strategySignalQuery(s.id),
+      enabled: s.id > 0 && !signalsById?.[s.id],
+    })),
   })
 
   const tearsheetQueries = useQueries({
@@ -155,16 +161,18 @@ export function PromotedStrategiesMonitor({
           {promotedStrategies.map((strategy, idx) => {
             const sigQ = signalQueries[idx]
             const tsQ = tearsheetQueries[idx]
+            const bffSignal = signalsById?.[strategy.id]
+            const bffTrace = recentSignalTraces?.[strategy.id] ?? null
             return (
               <SignalPulseChart
                 key={`${strategy.key}-v${strategy.version}`}
                 strategy={strategy}
-                signal={sigQ?.data}
-                signalPending={Boolean(sigQ?.isPending)}
-                signalError={sigQ?.isError ? (sigQ.error instanceof Error ? sigQ.error.message : '未知错误') : null}
-                tearsheet={tsQ?.data ?? null}
-                tearsheetPending={Boolean(tsQ?.isPending)}
-                recentSignalTrace={recentSignalTraces?.[strategy.id] ?? null}
+                signal={bffSignal ?? sigQ?.data}
+                signalPending={!bffSignal && Boolean(sigQ?.isPending)}
+                signalError={!bffSignal && sigQ?.isError ? (sigQ.error instanceof Error ? sigQ.error.message : '未知错误') : null}
+                tearsheet={bffTrace ? null : (tsQ?.data ?? null)}
+                tearsheetPending={!bffTrace && Boolean(tsQ?.isPending)}
+                recentSignalTrace={bffTrace}
                 onInspectStrategy={onInspectStrategy}
               />
             )

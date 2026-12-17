@@ -29,7 +29,7 @@ check:
 	$(MAKE) --no-print-directory check-workflows
 	$(BACKEND) ruff check .
 	$(BACKEND) ruff format --check .
-	$(BACKEND) pytest -n auto --dist worksteal -m "not slow" -k "not perf_gate" -q
+	$(BACKEND) pytest -n auto --dist loadscope -m "not slow" -k "not perf_gate" -q
 	$(BACKEND) pytest -m "not slow" -k "perf_gate" -q
 	$(MAKE) --no-print-directory check-api
 	$(FRONTEND) typecheck
@@ -140,6 +140,12 @@ systemd-render:
 	@sed -e "s#__REPO__#$(CURDIR)#g" -e "s#__USER__#$(SYSTEMD_USER)#g" -e "s#__PATH__#$(SYSTEMD_PATH)#g" \
 		ops/systemd/tradingboard-refresh.service.tmpl > $(SYSTEMD_OUT)/tradingboard-refresh.service
 	@cp ops/systemd/tradingboard-refresh.timer $(SYSTEMD_OUT)/tradingboard-refresh.timer
+	@sed -e "s#__REPO__#$(CURDIR)#g" -e "s#__USER__#$(SYSTEMD_USER)#g" -e "s#__PATH__#$(SYSTEMD_PATH)#g" \
+		ops/systemd/tradingboard-refresh-catchup.service.tmpl > $(SYSTEMD_OUT)/tradingboard-refresh-catchup.service
+	@cp ops/systemd/tradingboard-refresh-catchup.timer $(SYSTEMD_OUT)/tradingboard-refresh-catchup.timer
+	@sed -e "s#__REPO__#$(CURDIR)#g" -e "s#__USER__#$(SYSTEMD_USER)#g" -e "s#__PATH__#$(SYSTEMD_PATH)#g" \
+		ops/systemd/tradingboard-refresh-weekly.service.tmpl > $(SYSTEMD_OUT)/tradingboard-refresh-weekly.service
+	@cp ops/systemd/tradingboard-refresh-weekly.timer $(SYSTEMD_OUT)/tradingboard-refresh-weekly.timer
 	@echo "rendered systemd units to $(SYSTEMD_OUT)/"
 
 systemd-install: systemd-render
@@ -148,8 +154,12 @@ systemd-install: systemd-render
 	sudo install -m 0644 $(SYSTEMD_OUT)/tradingboard-server.service $(SYSTEMD_DIR)/tradingboard-server.service
 	sudo install -m 0644 $(SYSTEMD_OUT)/tradingboard-refresh.service $(SYSTEMD_DIR)/tradingboard-refresh.service
 	sudo install -m 0644 $(SYSTEMD_OUT)/tradingboard-refresh.timer $(SYSTEMD_DIR)/tradingboard-refresh.timer
+	sudo install -m 0644 $(SYSTEMD_OUT)/tradingboard-refresh-catchup.service $(SYSTEMD_DIR)/tradingboard-refresh-catchup.service
+	sudo install -m 0644 $(SYSTEMD_OUT)/tradingboard-refresh-catchup.timer $(SYSTEMD_DIR)/tradingboard-refresh-catchup.timer
+	sudo install -m 0644 $(SYSTEMD_OUT)/tradingboard-refresh-weekly.service $(SYSTEMD_DIR)/tradingboard-refresh-weekly.service
+	sudo install -m 0644 $(SYSTEMD_OUT)/tradingboard-refresh-weekly.timer $(SYSTEMD_DIR)/tradingboard-refresh-weekly.timer
 	sudo systemctl daemon-reload
-	sudo systemctl enable --now tradingboard-server.service tradingboard-refresh.timer
+	sudo systemctl enable --now tradingboard-server.service tradingboard-refresh.timer tradingboard-refresh-catchup.timer tradingboard-refresh-weekly.timer
 	@echo "installed systemd units; logs in data/logs/{server,refresh}.log"
 
 systemd-restart:
@@ -157,8 +167,8 @@ systemd-restart:
 	sudo systemctl restart tradingboard-server.service
 
 systemd-uninstall:
-	-sudo systemctl disable --now tradingboard-server.service tradingboard-refresh.timer
-	sudo rm -f $(SYSTEMD_DIR)/tradingboard-server.service $(SYSTEMD_DIR)/tradingboard-refresh.service $(SYSTEMD_DIR)/tradingboard-refresh.timer
+	-sudo systemctl disable --now tradingboard-server.service tradingboard-refresh.timer tradingboard-refresh-catchup.timer tradingboard-refresh-weekly.timer
+	sudo rm -f $(SYSTEMD_DIR)/tradingboard-server.service $(SYSTEMD_DIR)/tradingboard-refresh.service $(SYSTEMD_DIR)/tradingboard-refresh.timer $(SYSTEMD_DIR)/tradingboard-refresh-catchup.service $(SYSTEMD_DIR)/tradingboard-refresh-catchup.timer $(SYSTEMD_DIR)/tradingboard-refresh-weekly.service $(SYSTEMD_DIR)/tradingboard-refresh-weekly.timer
 	sudo systemctl daemon-reload
 
 # Deploy latest origin/main to a remote Linux host via its guarded scripts/deploy-linux.sh.

@@ -26,6 +26,8 @@ WARM_ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("momentum", "/api/screens/momentum?sector_scope=all&only_pullback=false&top_n=0"),
     ("momentum_default", "/api/screens/momentum"),
     ("valuation", "/api/screens/valuation"),
+    ("radar", "/api/screens/radar"),
+    ("search_index", "/api/screens/search-index"),
     ("events_radar", "/api/events/radar"),
     ("events", "/api/events"),
     ("events_trials", "/api/events/trials?limit=500"),

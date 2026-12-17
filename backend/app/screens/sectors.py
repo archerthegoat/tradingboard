@@ -353,18 +353,30 @@ def _load_bars_for_symbols(
     return out
 
 
+def _tier_universe_symbols() -> list[str]:
+    spx_syms = _spx_members()
+    basket_syms = [m for members in BASKET_MEMBERS.values() for m in members]
+    proxy_syms = [m for members in INDUSTRY_PROXY_MEMBERS.values() for m in members]
+    return list(dict.fromkeys([*spx_syms, *basket_syms, *proxy_syms]))
+
+
 def _load_tier_inputs(
     conn: sqlite3.Connection,
     symbols: Sequence[str],
+    *,
+    preloaded_facts: Mapping[str, list[ef.FinancialFact]] | None = None,
 ) -> dict[str, screener.SymbolFundamentalInputs]:
     unique = list(dict.fromkeys(symbols))
     if not unique:
         return {}
     else:
         pass
-    facts_by_sym = store.list_financial_facts_for_symbols(
-        conn, unique, concepts=ef.TIER_PIT_CONCEPTS
-    )
+    if preloaded_facts is not None:
+        facts_by_sym: dict[str, list[ef.FinancialFact]] = dict(preloaded_facts)
+    else:
+        facts_by_sym = store.list_financial_facts_for_symbols(
+            conn, unique, concepts=ef.TIER_PIT_CONCEPTS
+        )
     subs_by_sym = store.list_edgar_submissions(conn, unique)
     legacy_by_sym = store.list_fundamentals_for_symbols(conn, unique)
     snaps_by_sym = store.list_valuation_snapshots_for_symbols(conn, unique)
@@ -433,6 +445,7 @@ def _build_tier_universe_snapshot(
     *,
     cut_as_of: str | None,
     preloaded_bars: Mapping[str, list[Bar]] | None = None,
+    preloaded_facts: Mapping[str, list[ef.FinancialFact]] | None = None,
 ) -> _TierUniverseSnapshot:
     spx_syms = _spx_members()
     if eff_as_of is None:
@@ -445,9 +458,7 @@ def _build_tier_universe_snapshot(
     else:
         pass
 
-    basket_syms = [m for members in BASKET_MEMBERS.values() for m in members]
-    proxy_syms = [m for members in INDUSTRY_PROXY_MEMBERS.values() for m in members]
-    universe_syms = list(dict.fromkeys([*spx_syms, *basket_syms, *proxy_syms]))
+    universe_syms = _tier_universe_symbols()
     bars_by_sym = _load_bars_for_symbols(
         conn,
         universe_syms,
@@ -456,7 +467,7 @@ def _build_tier_universe_snapshot(
         preloaded=preloaded_bars,
     )
     active_syms = [sym for sym in universe_syms if bars_by_sym.get(sym)]
-    inputs_by_sym = _load_tier_inputs(conn, active_syms)
+    inputs_by_sym = _load_tier_inputs(conn, active_syms, preloaded_facts=preloaded_facts)
 
     metrics_by_sym: dict[str, constituent_tier.ConstituentMetrics] = {}
     for sym in active_syms:
@@ -490,23 +501,61 @@ def _clear_tier_cache() -> None:
         _TIER_CACHE.clear()
 
 
+def _tier_cache_has_hit(
+    conn: sqlite3.Connection,
+    eff_as_of: str | None,
+    *,
+    cut_as_of: str | None,
+) -> bool:
+    if eff_as_of is None:
+        return False
+    else:
+        pass
+    db_path = memo._db_file(conn)
+    if not db_path:
+        return False
+    else:
+        pass
+    spx_sig = hashlib.sha256(",".join(_spx_members()).encode("utf-8")).hexdigest()[:12]
+    cache_key = (
+        db_path,
+        constituent_tier.TIER_VERSION,
+        cut_as_of or "live",
+        eff_as_of,
+        spx_sig,
+    )
+    stamp = memo._stamp(conn, db_path)
+    with _TIER_CACHE_LOCK:
+        hit = _TIER_CACHE.get(cache_key)
+        return hit is not None and hit[0] == stamp
+
+
 def _tier_universe_snapshot(
     conn: sqlite3.Connection,
     eff_as_of: str | None,
     *,
     cut_as_of: str | None,
     preloaded_bars: Mapping[str, list[Bar]] | None = None,
+    preloaded_facts: Mapping[str, list[ef.FinancialFact]] | None = None,
 ) -> _TierUniverseSnapshot:
     if eff_as_of is None:
         return _build_tier_universe_snapshot(
-            conn, None, cut_as_of=cut_as_of, preloaded_bars=preloaded_bars
+            conn,
+            None,
+            cut_as_of=cut_as_of,
+            preloaded_bars=preloaded_bars,
+            preloaded_facts=preloaded_facts,
         )
     else:
         pass
     db_path = memo._db_file(conn)
     if not db_path:
         return _build_tier_universe_snapshot(
-            conn, eff_as_of, cut_as_of=cut_as_of, preloaded_bars=preloaded_bars
+            conn,
+            eff_as_of,
+            cut_as_of=cut_as_of,
+            preloaded_bars=preloaded_bars,
+            preloaded_facts=preloaded_facts,
         )
     else:
         pass
@@ -527,7 +576,11 @@ def _tier_universe_snapshot(
         else:
             pass
     built = _build_tier_universe_snapshot(
-        conn, eff_as_of, cut_as_of=cut_as_of, preloaded_bars=preloaded_bars
+        conn,
+        eff_as_of,
+        cut_as_of=cut_as_of,
+        preloaded_bars=preloaded_bars,
+        preloaded_facts=preloaded_facts,
     )
     with _TIER_CACHE_LOCK:
         _TIER_CACHE[cache_key] = (stamp, built)
@@ -1351,12 +1404,15 @@ def _is_materialized_basket_fresh(
 
 def _load_screen_baskets_live(
     conn: sqlite3.Connection,
+    *,
+    preload_tier_facts: bool = False,
 ) -> tuple[
     dict[str, list[Bar]],
     dict[str, list[Bar]],
     dict[str, BuiltBasket],
     list[Bar],
     dict[str, str],
+    dict[str, list[ef.FinancialFact]] | None,
 ]:
     """Fast live-mode (`as_of=None`) loader reading fresh materialized baskets directly.
 
@@ -1412,12 +1468,16 @@ def _load_screen_baskets_live(
             (m_json,),
         ):
             facts_synced[str(sym)] = str(synced_at or "")
-        for (sym,) in conn.execute(
-            "SELECT DISTINCT symbol FROM financial_facts "
-            "WHERE symbol IN (SELECT DISTINCT value FROM json_each(?))",
-            (m_json,),
-        ):
-            symbols_with_facts.add(str(sym))
+        if any(src == baskets.BASKET_EW_SOURCE for src, _ in basket_meta.values()):
+            for (sym,) in conn.execute(
+                "SELECT s.value "
+                "FROM (SELECT DISTINCT value FROM json_each(?)) AS s "
+                "WHERE EXISTS (SELECT 1 FROM financial_facts f WHERE f.symbol = s.value)",
+                (m_json,),
+            ):
+                symbols_with_facts.add(str(sym))
+        else:
+            pass
     else:
         pass
     facts_sym_frozen = frozenset(symbols_with_facts)
@@ -1453,16 +1513,33 @@ def _load_screen_baskets_live(
             stale_baskets.append(sym)
 
     # 3) Fallback synthesis ONLY for unmaterialized/stale baskets (0 baskets in live prod).
+    # When `_TIER_CACHE` is cold, consolidate basket + tier `financial_facts` into ONE batch scan.
     member_bars: dict[str, list[Bar]] = {}
+    shared_tier_facts: dict[str, list[ef.FinancialFact]] | None = None
     if stale_baskets:
         stale_members = sorted({m for sym in stale_baskets for m in BASKET_MEMBERS[sym]})
         full_stale_bars = _batch_get_bars(conn, stale_members)
         member_bars.update(full_stale_bars)
-        facts_map = store.list_financial_facts_for_symbols(
-            conn,
-            stale_members,
-            concepts=domain_baskets.PIT_MCAP_SHARE_CONCEPTS,
-        )
+        spy_rows = preloaded_rows.get("SPY", [])
+        eff_live_as_of = spy_rows[-1].date if spy_rows else None
+        if preload_tier_facts and not _tier_cache_has_hit(conn, eff_live_as_of, cut_as_of=None):
+            tier_syms = _tier_universe_symbols()
+            shared_tier_facts = store.list_financial_facts_for_symbols(
+                conn,
+                tier_syms,
+                concepts=ef.TIER_PIT_CONCEPTS,
+            )
+            share_concepts = domain_baskets.PIT_MCAP_SHARE_CONCEPTS
+            facts_map = {
+                m: [f for f in shared_tier_facts.get(m, ()) if f.concept in share_concepts]
+                for m in stale_members
+            }
+        else:
+            facts_map = store.list_financial_facts_for_symbols(
+                conn,
+                stale_members,
+                concepts=domain_baskets.PIT_MCAP_SHARE_CONCEPTS,
+            )
         for sym in stale_baskets:
             built = baskets.build_basket_series(
                 sym, BASKET_MEMBERS[sym], full_stale_bars, facts_map, as_of=None
@@ -1479,16 +1556,21 @@ def _load_screen_baskets_live(
     else:
         pass
 
-    return out_bars, member_bars, built_map, spx_bars, member_first_dates
+    return out_bars, member_bars, built_map, spx_bars, member_first_dates, shared_tier_facts
 
 
 def _build_sectors_screen(
     conn: sqlite3.Connection, now: datetime, as_of: str | None = None
 ) -> SectorsScreen:
     if as_of is None:
-        bars, member_bars, built_baskets, spx_bars, member_first_dates = _load_screen_baskets_live(
-            conn
-        )
+        (
+            bars,
+            member_bars,
+            built_baskets,
+            spx_bars,
+            member_first_dates,
+            shared_tier_facts,
+        ) = _load_screen_baskets_live(conn, preload_tier_facts=True)
         return _sectors_screen(
             conn,
             now,
@@ -1498,10 +1580,26 @@ def _build_sectors_screen(
             as_of=None,
             spx_bars_preloaded=spx_bars,
             member_first_dates=member_first_dates,
+            preloaded_facts=shared_tier_facts,
         )
     else:
-        bars, member_bars, built_baskets = baskets.build_screen_baskets(conn, as_of=as_of)
-        return _sectors_screen(conn, now, bars, member_bars, built_baskets, as_of=as_of)
+        shared_tier_facts = store.list_financial_facts_for_symbols(
+            conn,
+            _tier_universe_symbols(),
+            concepts=ef.TIER_PIT_CONCEPTS,
+        )
+        bars, member_bars, built_baskets = baskets.build_screen_baskets(
+            conn, as_of=as_of, preloaded_facts=shared_tier_facts
+        )
+        return _sectors_screen(
+            conn,
+            now,
+            bars,
+            member_bars,
+            built_baskets,
+            as_of=as_of,
+            preloaded_facts=shared_tier_facts,
+        )
 
 
 def _sectors_cache_key(as_of: str | None) -> str:
@@ -1559,7 +1657,7 @@ def read_xl_theme_strengths(
 
     def _build() -> dict[str, dict[str, object]]:
         if as_of is None:
-            bars, _, _, _, _ = _load_screen_baskets_live(conn)
+            bars, _, _, _, _, _ = _load_screen_baskets_live(conn)
         else:
             bars, _, _ = baskets.build_screen_baskets(conn, as_of=as_of)
         spy_bars = bars["SPY"]
@@ -1614,6 +1712,7 @@ def _sectors_screen(
     as_of: str | None = None,
     spx_bars_preloaded: list[Bar] | None = None,
     member_first_dates: Mapping[str, str] | None = None,
+    preloaded_facts: Mapping[str, list[ef.FinancialFact]] | None = None,
 ) -> SectorsScreen:
     built_map = built_baskets if built_baskets is not None else {}
     closes = {s: _closes(b) for s, b in bars.items()}
@@ -1644,6 +1743,7 @@ def _sectors_screen(
         eff_as_of,
         cut_as_of=as_of,
         preloaded_bars=member_bars,
+        preloaded_facts=preloaded_facts,
     )
     diag_bars_pool: dict[str, list[Bar]] = dict(tier_snapshot.bars_by_symbol)
     diag_bars_pool.update(member_bars)

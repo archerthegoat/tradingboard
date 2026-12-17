@@ -759,6 +759,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screens/radar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Radar Screen
+         * @description 1-trip War-Room morning cockpit BFF (strictly read-only, 0-peek OOS-safe, cached).
+         */
+        get: operations["getRadarScreen"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/screens/search-index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Search Index
+         * @description Compact `Cmd+K` search index covering stocks, ETFs, strategies, and events (cached).
+         */
+        get: operations["getSearchIndex"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ledger/verify": {
         parameters: {
             query?: never;
@@ -4836,6 +4876,47 @@ export interface components {
             /** Band Pct */
             band_pct?: number | null;
         };
+        /** RadarActiveEventItemModel */
+        RadarActiveEventItemModel: {
+            event: components["schemas"]["PublishedRadarEventItem"];
+            price_series: components["schemas"]["RadarEventPriceSeriesModel"];
+            /** Trigger Dates */
+            trigger_dates?: string[];
+            /** Episode Start Dates */
+            episode_start_dates?: string[];
+            /** Price Trace */
+            price_trace?: components["schemas"]["EventTimelinePoint"][];
+        };
+        /** RadarBacklogCountsModel */
+        RadarBacklogCountsModel: {
+            /**
+             * Dev Strategies
+             * @default 0
+             */
+            dev_strategies: number;
+            /**
+             * Published Events
+             * @default 0
+             */
+            published_events: number;
+            /**
+             * Promoted Strategies
+             * @default 0
+             */
+            promoted_strategies: number;
+            /**
+             * Unreviewed Dev Ready
+             * @default 0
+             */
+            unreviewed_dev_ready: number;
+        };
+        /** RadarEventPriceSeriesModel */
+        RadarEventPriceSeriesModel: {
+            /** Dates */
+            dates?: string[];
+            /** Closes */
+            closes?: number[];
+        };
         /** RadarHistoricalAnalog */
         RadarHistoricalAnalog: {
             /** Start Date */
@@ -4892,6 +4973,109 @@ export interface components {
             payoff_ratio?: number | null;
             /** Profit Factor */
             profit_factor?: number | null;
+        };
+        /** RadarMarketAnchorModel */
+        RadarMarketAnchorModel: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Value */
+            value?: number | null;
+            /**
+             * Unit
+             * @default
+             */
+            unit: string;
+            /** Change 1D */
+            change_1d?: number | null;
+            /** Change 1W */
+            change_1w?: number | null;
+            /** State */
+            state?: ("normal" | "alert" | "high" | "unknown") | null;
+            /** As Of */
+            as_of?: string | null;
+            /** Sparkline */
+            sparkline?: number[];
+        };
+        /** RadarMarketSummaryModel */
+        RadarMarketSummaryModel: {
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Overall State
+             * @default unknown
+             * @enum {string}
+             */
+            overall_state: "normal" | "alert" | "high" | "unknown";
+            /** Regime Label */
+            regime_label?: string | null;
+            /**
+             * Funding State
+             * @default unknown
+             */
+            funding_state: string;
+            /** Pillars */
+            pillars?: components["schemas"]["RadarPillarItemModel"][];
+            /** Anchors */
+            anchors?: components["schemas"]["RadarMarketAnchorModel"][];
+        };
+        /** RadarPillarItemModel */
+        RadarPillarItemModel: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "normal" | "alert" | "high" | "unknown";
+            /** State Label */
+            state_label: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /** Sparkline */
+            sparkline?: number[];
+        };
+        /** RadarPromotedStrategyItemModel */
+        RadarPromotedStrategyItemModel: {
+            strategy: components["schemas"]["StrategyRecordModel"];
+            signal: components["schemas"]["TargetExposureSignalResponse"];
+            recent_signal_trace?: components["schemas"]["SignalTraceModel"] | null;
+        };
+        /** RadarScreenResponse */
+        RadarScreenResponse: {
+            /**
+             * Schema Version
+             * @default tb.radar/1
+             * @constant
+             */
+            schema_version: "tb.radar/1";
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Oos Start
+             * @default 2022-12-01
+             */
+            oos_start: string;
+            /**
+             * Chain Valid
+             * @default true
+             */
+            chain_valid: boolean;
+            /** Chain Errors */
+            chain_errors?: string[];
+            market_summary: components["schemas"]["RadarMarketSummaryModel"];
+            /** Active Events */
+            active_events?: components["schemas"]["RadarActiveEventItemModel"][];
+            /** Promoted Strategies */
+            promoted_strategies?: components["schemas"]["RadarPromotedStrategyItemModel"][];
+            backlog_counts: components["schemas"]["RadarBacklogCountsModel"];
+            events_radar: components["schemas"]["EventsRadarResponse"];
         };
         /** ReferenceStopModel */
         ReferenceStopModel: {
@@ -5183,6 +5367,80 @@ export interface components {
             narrative: string;
             /** Declared Target */
             declared_target?: number | null;
+        };
+        /** SearchIndexEtfModel */
+        SearchIndexEtfModel: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Category */
+            category: string;
+            /** Group */
+            group?: string | null;
+        };
+        /** SearchIndexEventModel */
+        SearchIndexEventModel: {
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /** Version */
+            version: number;
+            /** Name */
+            name: string;
+            /** Status */
+            status: string;
+            /** Target Symbol */
+            target_symbol?: string | null;
+        };
+        /** SearchIndexResponse */
+        SearchIndexResponse: {
+            /**
+             * Schema Version
+             * @default tb.search_index/1
+             * @constant
+             */
+            schema_version: "tb.search_index/1";
+            /** As Of */
+            as_of?: string | null;
+            /** Stocks */
+            stocks?: components["schemas"]["SearchIndexStockModel"][];
+            /** Etfs */
+            etfs?: components["schemas"]["SearchIndexEtfModel"][];
+            /** Strategies */
+            strategies?: components["schemas"]["SearchIndexStrategyModel"][];
+            /** Events */
+            events?: components["schemas"]["SearchIndexEventModel"][];
+        };
+        /** SearchIndexStockModel */
+        SearchIndexStockModel: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector?: string | null;
+            /** Industry */
+            industry?: string | null;
+            /**
+             * In Watchlist
+             * @default false
+             */
+            in_watchlist: boolean;
+        };
+        /** SearchIndexStrategyModel */
+        SearchIndexStrategyModel: {
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /** Version */
+            version: number;
+            /** Title */
+            title: string;
+            /** Status */
+            status: string;
         };
         /** SectorCell */
         SectorCell: {
@@ -5521,6 +5779,28 @@ export interface components {
             /** Conflict Cutoff Filed */
             conflict_cutoff_filed?: string | null;
         };
+        /** SignalTraceModel */
+        SignalTraceModel: {
+            /** Primary Symbol */
+            primary_symbol: string;
+            /** Points */
+            points?: components["schemas"]["SignalTracePointModel"][];
+        };
+        /** SignalTracePointModel */
+        SignalTracePointModel: {
+            /** Date */
+            date: string;
+            /** Close */
+            close: number;
+            /** Stop Level Raw */
+            stop_level_raw?: number | null;
+            /** Exposure */
+            exposure: number;
+            /** Equity Rel */
+            equity_rel?: number | null;
+            /** Event */
+            event?: ("entry" | "exit" | "stop_atr" | "stop_dd") | null;
+        };
         /** SimulationCompareResponse */
         SimulationCompareResponse: {
             /**
@@ -5598,6 +5878,7 @@ export interface components {
             idempotent_replay: boolean;
             terminal_cagr_hist?: components["schemas"]["SimulationHistogramModel"] | null;
             terminal_mdd_hist?: components["schemas"]["SimulationHistogramModel"] | null;
+            terminal_tuw_hist?: components["schemas"]["SimulationHistogramModel"] | null;
             /** Report */
             report: {
                 [key: string]: unknown;
@@ -7196,6 +7477,8 @@ export interface components {
             window_years: number;
             /** Dates */
             dates: string[];
+            /** Prices */
+            prices?: (number | null)[];
             pe: components["schemas"]["MultipleBandSeriesModel"];
             pb: components["schemas"]["MultipleBandSeriesModel"];
             ps: components["schemas"]["MultipleBandSeriesModel"];
@@ -8992,6 +9275,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getRadarScreen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RadarScreenResponse"];
+                };
+            };
+        };
+    };
+    getSearchIndex: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchIndexResponse"];
                 };
             };
         };

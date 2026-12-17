@@ -52,10 +52,12 @@ def clear_strategy_dev_cache() -> None:
 
 
 def _invalidate_strategy_caches(conn: sqlite3.Connection) -> None:
-    """Drop cached strategy list/item views (and cross-table event peek views) after writes."""
+    """Drop cached strategy list/item views (and cross-table event/radar views) after writes."""
     memo.invalidate(conn, "strategies")
     memo.invalidate(conn, "strategy")
     memo.invalidate(conn, "events")
+    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "search_index")
     clear_strategy_dev_cache()
 
 

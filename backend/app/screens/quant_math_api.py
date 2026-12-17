@@ -363,6 +363,7 @@ class SimulationRunItem(BaseModel):
     idempotent_replay: bool = False
     terminal_cagr_hist: SimulationHistogramModel | None = None
     terminal_mdd_hist: SimulationHistogramModel | None = None
+    terminal_tuw_hist: SimulationHistogramModel | None = None
     report: dict[str, Any]
 
 
@@ -2266,6 +2267,10 @@ def _simulation_row_to_item(
         resolved_engine = row["engine"]
     n_paths_val = int(row["n_paths"])
     cagr_hist, mdd_hist = _attach_report_histograms(report_dict, n_paths_val)
+    raw_tuw_hist = report_dict.get("terminal_tuw_hist")
+    tuw_hist = (
+        SimulationHistogramModel(**raw_tuw_hist) if isinstance(raw_tuw_hist, Mapping) else None
+    )
     return SimulationRunItem(
         id=int(row["id"]),
         created_at=str(row["created_at"]),
@@ -2287,6 +2292,7 @@ def _simulation_row_to_item(
         idempotent_replay=idempotent_replay,
         terminal_cagr_hist=cagr_hist,
         terminal_mdd_hist=mdd_hist,
+        terminal_tuw_hist=tuw_hist,
         report=report_dict,
     )
 
@@ -2533,6 +2539,10 @@ def execute_simulation(
         }
 
     cagr_hist, mdd_hist = _attach_report_histograms(report_dict, n_paths_val)
+    raw_tuw_hist = report_dict.get("terminal_tuw_hist")
+    tuw_hist = (
+        SimulationHistogramModel(**raw_tuw_hist) if isinstance(raw_tuw_hist, Mapping) else None
+    )
     config_hash = hashlib.sha256(verify_core.canonical_json(config_payload).encode()).hexdigest()
     now_iso = now.astimezone(UTC).isoformat(timespec="seconds")
     clean_actor_id = req.actor_id.strip() if req.actor_id and req.actor_id.strip() else None
@@ -2559,6 +2569,7 @@ def execute_simulation(
             idempotent_replay=False,
             terminal_cagr_hist=cagr_hist,
             terminal_mdd_hist=mdd_hist,
+            terminal_tuw_hist=tuw_hist,
             report=report_dict,
         )
     else:
