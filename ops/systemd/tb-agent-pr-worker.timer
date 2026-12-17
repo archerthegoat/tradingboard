@@ -1,8 +1,8 @@
 [Unit]
-Description=Run TradingBoard Mode B Draft PR Worker every 30 minutes
+Description=Run TradingBoard Mode B Draft PR Worker in off-peak overnight window
 
 [Timer]
-OnCalendar=*:0/30
+OnCalendar=*-*-* 03:30,04:30:00 Asia/Shanghai
 RandomizedDelaySec=60
 Persistent=true
 Unit=tb-agent-pr-worker.service

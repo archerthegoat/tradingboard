@@ -1,0 +1,47 @@
+# Template: render placeholders __USER__, __REPO__, __STATE_DIR__, and __PATH__ before installing
+# into /etc/systemd/system/tb-ai-sidecar.service.
+# Security & physical isolation contract:
+# - Loopback-only (127.0.0.1:4201) FastAPI ASGI sidecar exposing strictly GET-only `/ai/*` routes.
+# - Holds ONLY TB_AGENT_TOKEN + DEEPSEEK_API_KEY (or DEEPSEEK_KEY_FILE) + optional read-only
+#   percentage-only TB_PRIVATE_HOLDINGS_FILE + optional read-only TB_RESEARCH_INBOX_DIR inside
+#   __STATE_DIR__/sidecar.env (chmod 600).
+# - NEVER place TB_HUMAN_TOKEN, TB_WRITE_TOKEN, GITHUB_TOKEN, or SQLite write paths in sidecar.env
+#   (the sidecar refuses to boot if any privileged token is detected).
+[Unit]
+Description=TradingBoard Isolated DeepSeek Sidecar AI Desk (loopback 127.0.0.1:4201)
+After=network-online.target tradingboard-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__REPO__
+Environment=PATH=__PATH__
+Environment=PYTHONPATH=__REPO__
+Environment=UV_PYTHON_PREFERENCE=managed
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=TB_ACTOR=agent
+Environment=TB_API_URL=http://127.0.0.1:4200
+EnvironmentFile=-__STATE_DIR__/sidecar.env
+ExecStart=/usr/bin/env uv run --project __REPO__/backend --no-sync uvicorn sidecar.server:app --host 127.0.0.1 --port 4201 --timeout-keep-alive 65
+Restart=always
+RestartSec=5
+Nice=5
+MemoryMax=512M
+TasksMax=64
+TimeoutStartSec=60
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=__STATE_DIR__
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
