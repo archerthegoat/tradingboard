@@ -325,7 +325,8 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     expect(readout).toHaveTextContent('-3.40%')
   })
 
-  test('GateFunnelCard evaluates all 8 institutional hard gates and renders pass/fail distance-to-pass funnel', () => {
+  test('GateFunnelCard evaluates all 8 institutional hard gates, starts collapsed as 1-line summary pill, and expands on click', async () => {
+    const user = userEvent.setup()
     const strat = makeSampleStrategy(2, 'spy_qqq_regime_sleeve', '双资产趋势策略')
     const rep = parseStrategyReport(strat.latest_report)
     const fdr: StrategyFamilyFdrSummaryModel = {
@@ -349,7 +350,9 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     renderWrapped(<StrategyGateFunnel strategy={strat} report={rep} familyFdr={fdr} />)
     const card = screen.getByRole('region', { name: '策略门控漏斗与双基准审计' })
     expect(card.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
-    expect(card).toHaveTextContent('8/8')
+    expect(within(card).getByTestId('gate-summary-pill')).toHaveTextContent('8/8 PASS')
+    expect(within(card).queryByText('1. 活跃度与暴露区间')).toBeNull()
+    await user.click(within(card).getByRole('button', { name: '展开或收起策略门控明细' }))
     expect(card).toHaveTextContent('1. 活跃度与暴露区间')
     expect(card).toHaveTextContent('8. 两级 FDR 家族校正')
   })
@@ -523,7 +526,8 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     expect(negCell).not.toHaveClass('text-pos')
   })
 
-  test('StrategyGateFunnel renders full-Dev MDD, Benchmark A/B comparison, negative Stage B CAGR styling, and Wave D2 risk gates (MinTRL, regime stability, MaxDD redline)', () => {
+  test('StrategyGateFunnel renders full-Dev MDD, Benchmark A/B comparison, negative Stage B CAGR styling, and expandable Wave D2 risk gates (MinTRL, regime stability, MaxDD redline)', async () => {
+    const user = userEvent.setup()
     const negStrat = makeSampleStrategy(9, 'neg_cagr_strat', '负收益对照组')
     const rawRep = negStrat.latest_report as Record<string, unknown>
     const rg = rawRep.reality_gap_dev as { compounded: Record<string, unknown> }
@@ -550,6 +554,8 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     expect(cell).not.toHaveClass('text-pos')
     expect(screen.getByText('-18.4%')).toBeInTheDocument()
     expect(screen.getByText('+11.25%')).toBeInTheDocument()
+    expect(screen.getByTestId('gate-summary-pill')).toHaveTextContent('11/11 PASS')
+    await user.click(screen.getByRole('button', { name: '展开或收起策略门控明细' }))
     expect(screen.getByText(/MinTRL/)).toBeInTheDocument()
     expect(screen.getByText(/波动分期稳定性/)).toBeInTheDocument()
     expect(screen.getByText(/个人回撤红线/)).toBeInTheDocument()

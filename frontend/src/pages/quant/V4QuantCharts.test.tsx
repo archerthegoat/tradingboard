@@ -468,15 +468,13 @@ describe('CrossAssetPcaPanel', () => {
     const panel = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
     expect(panel.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
 
-    // 4 Headline KPIs
+    // 3 Core Headline KPIs (v7.0 parity: Ledoit-Wolf δ/κ moved to MethodologyPopover, VolBenchmarkCards retired)
     expect(within(panel).getByRole('article', { name: '有效独立赌注' })).toHaveTextContent('3.12')
     expect(within(panel).getByRole('article', { name: '有效独立赌注' })).toHaveTextContent('参与率 PR = 2.63')
     expect(within(panel).getByRole('article', { name: '有效独立赌注' })).toHaveTextContent('MP 信号 2')
     expect(within(panel).getByRole('article', { name: 'PC1 方差占比' })).toHaveTextContent('54.2%')
     expect(within(panel).getByRole('article', { name: 'PC1 方差占比' })).toHaveTextContent('93.5%')
     expect(within(panel).getByRole('article', { name: 'Kritzman 吸收率' })).toHaveTextContent('79.0%')
-    expect(within(panel).getByRole('article', { name: 'Ledoit-Wolf 收缩与条件数' })).toHaveTextContent('δ = 0.184')
-    expect(within(panel).getByRole('article', { name: 'Ledoit-Wolf 收缩与条件数' })).toHaveTextContent('38.4 → 7.2')
 
     // PCA Scree interactive tooltip + paired PC1/PC2/PC3 Top Loadings breakdown
     const screeSvg = within(panel).getByRole('img', { name: 'PCA 碎石图与累计解释方差' })
@@ -497,18 +495,6 @@ describe('CrossAssetPcaPanel', () => {
     const spyTltBtn = within(corrRegion).getByRole('button', { name: /SPY 与 TLT 相关系数/ })
     await user.click(spyTltBtn)
     expect(screen.getByTestId('lw-corr-tooltip')).toHaveTextContent('SPY × TLT：ρ = -0.342')
-
-    // Causal EWMA / GARCH(1,1) Volatility & Vol-Drag cards + regime pills + mini sparklines
-    const spyCard = within(panel).getByRole('article', { name: 'SPY 因果波动率' })
-    expect(spyCard).toHaveTextContent('常态')
-    expect(spyCard).toHaveTextContent('16.4%')
-    expect(spyCard).toHaveTextContent('17.1%')
-    expect(spyCard).toHaveTextContent('1.22%')
-    expect(within(spyCard).getByRole('img', { name: /SPY 近期 EWMA/ })).toBeInTheDocument()
-
-    expect(within(panel).getByRole('article', { name: 'QQQ 因果波动率' })).toHaveTextContent('高波')
-    expect(within(panel).getByRole('article', { name: 'TLT 因果波动率' })).toHaveTextContent('低波')
-    expect(within(panel).getByRole('article', { name: 'GLD 因果波动率' })).toHaveTextContent('危机')
 
     // Pure read-only window switch
     await user.click(within(panel).getByRole('button', { name: '126日' }))
@@ -574,7 +560,6 @@ describe('CrossAssetPcaPanel', () => {
     expect(panel.textContent ?? '').not.toContain('NaN')
     expect(panel.textContent ?? '').not.toContain('Infinity')
     expect(panel.textContent ?? '').not.toContain('-—')
-    expect(panel).toHaveTextContent('暂无近期波动轨迹')
   })
 
   test('guards stale hoveredCell bounds when switching to a smaller symbol matrix without rendering undefined', async () => {
