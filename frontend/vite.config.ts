@@ -13,7 +13,7 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          minSize: 8000,
+          minSize: 20_000,
           groups: [
             {
               name: 'vendor',
@@ -24,6 +24,16 @@ export default defineConfig({
               name: 'charts',
               test: /node_modules\/(lightweight-charts|fancy-canvas)|src\/components\/charts\//,
               priority: 25,
+            },
+            {
+              name: 'market-views',
+              test: /src\/pages\/(market|breadth|volatility|sectors)\//,
+              priority: 18,
+            },
+            {
+              name: 'shell-overlays',
+              test: /src\/components\/(CommandPalette|QuickFactDrawer|AiSynthesisDrawer)/,
+              priority: 15,
             },
             {
               name: 'shared',
@@ -37,7 +47,10 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    proxy: { '/api': 'http://127.0.0.1:8000' },
+    proxy: {
+      '/api': 'http://127.0.0.1:8000',
+      '/ai': 'http://127.0.0.1:4201',
+    },
   },
   test: {
     environment: 'jsdom',

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -12,20 +12,30 @@ import {
   macroChartsQuery,
   macroVolDrilldownQuery,
   type MomentumScreen,
+  newsBriefsQuery,
   quickFactQuery,
   radarScreenQuery,
+  researchInboxQuery,
   searchIndexQuery,
   type SectorDetail,
   type SectorsScreen,
   sectorQuery,
   simulationsQuery,
   strategiesCompareQuery,
+  strategyCombineQuery,
   strategySignalQuery,
   strategyTearsheetQuery,
   type ValuationScreen,
   valuationHistoryQuery,
+  watchlistTriggersQuery,
 } from '@/api/queries'
 import App from '@/App'
+import {
+  attachQueryPersistence,
+  getHydratedGeneration,
+  hydrateQueryClient,
+  syncPersistedGeneration,
+} from '@/lib/queryPersist'
 
 vi.mock('@/components/charts/LightweightChartWrapper', () => ({
   LightweightChartWrapper: ({ testId }: { testId?: string }) => <div data-testid={testId ?? 'lwc-chart'} />,
@@ -1050,4 +1060,281 @@ test('Cache hygiene + B4 + B8: no boot prefetch storm, generation sync invalidat
     },
     { timeout: 1500 },
   )
+})
+
+function createMockIndexedDB(): { idb: IDBFactory; stores: Map<string, Map<string, unknown>> } {
+  const stores = new Map<string, Map<string, unknown>>()
+
+  const makeReq = <T,>(result: T) => {
+    const req: {
+      result: T
+      onsuccess: ((ev: Event) => void) | null
+      onerror: ((ev: Event) => void) | null
+      onupgradeneeded: ((ev: Event) => void) | null
+      onblocked: ((ev: Event) => void) | null
+    } = {
+      result,
+      onsuccess: null,
+      onerror: null,
+      onupgradeneeded: null,
+      onblocked: null,
+    }
+    return req
+  }
+
+  const idb = {
+    open: (_name: string) => {
+      const db = {
+        objectStoreNames: {
+          contains: (storeName: string) => stores.has(storeName),
+        },
+        createObjectStore: (storeName: string) => {
+          if (!stores.has(storeName)) stores.set(storeName, new Map())
+          return {} as IDBObjectStore
+        },
+        transaction: (names: string | string[]) => {
+          const nameList = Array.isArray(names) ? names : [names]
+          for (const n of nameList) {
+            if (!stores.has(n)) stores.set(n, new Map())
+          }
+          const tx = {
+            oncomplete: null as ((ev: Event) => void) | null,
+            onerror: null as ((ev: Event) => void) | null,
+            onabort: null as ((ev: Event) => void) | null,
+            objectStore: (storeName: string) => {
+              const map = stores.get(storeName) ?? new Map<string, unknown>()
+              stores.set(storeName, map)
+              return {
+                get: (key: string) => {
+                  const r = makeReq(map.get(key))
+                  queueMicrotask(() => r.onsuccess?.(new Event('success')))
+                  return r as unknown as IDBRequest
+                },
+                getAll: () => {
+                  const r = makeReq([...map.values()])
+                  queueMicrotask(() => r.onsuccess?.(new Event('success')))
+                  return r as unknown as IDBRequest
+                },
+                put: (val: { id?: string; hash?: string }) => {
+                  const k = val.id ?? val.hash ?? ''
+                  map.set(k, structuredClone(val))
+                  return makeReq(k) as unknown as IDBRequest
+                },
+                delete: (key: string) => {
+                  map.delete(key)
+                  return makeReq(undefined) as unknown as IDBRequest
+                },
+                clear: () => {
+                  map.clear()
+                  return makeReq(undefined) as unknown as IDBRequest
+                },
+              } as unknown as IDBObjectStore
+            },
+          }
+          queueMicrotask(() => {
+            queueMicrotask(() => tx.oncomplete?.(new Event('complete')))
+          })
+          return tx as unknown as IDBTransaction
+        },
+        close: () => undefined,
+      } as unknown as IDBDatabase
+
+      const openReq = makeReq(db)
+      queueMicrotask(() => {
+        if (!stores.has('meta') || !stores.has('queries')) {
+          openReq.onupgradeneeded?.(new Event('upgradeneeded'))
+        }
+        openReq.onsuccess?.(new Event('success'))
+      })
+      return openReq as unknown as IDBOpenDBRequest
+    },
+  } as unknown as IDBFactory
+
+  return { idb, stores }
+}
+
+test('v7.0: hovering 实战雷达 prefetches radarScreenQuery (not legacy events-radar), idle bootstrap warms all 10 core queries, and ⌘I opens AI drawer', async () => {
+  const fetchedUrls: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      fetchedUrls.push(`${url.pathname}${url.search}`)
+      if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
+      if (url.pathname === '/api/screens/radar') return json({ schema_version: 'tb.radar/1', as_of: '2026-11-06' })
+      if (url.pathname === '/api/screens/market') return json({ as_of: '2026-11-06', cards: [], pillars: null, positioning: { note: '', rows: [] } })
+      if (url.pathname === '/api/screens/macro-charts') return json({ range: 'MAX', as_of: '2026-11-06' })
+      if (url.pathname === '/api/screens/volatility') return json({ as_of: '2026-11-06', etf_flow_proxy: null })
+      if (url.pathname === '/api/screens/breadth') return json({ as_of: '2026-11-06', internal: { coverage: { gate_passed: true }, above_ma50_pct: 62 } })
+      if (url.pathname === '/api/screens/valuation') return json(valuationPayload)
+      if (url.pathname === '/api/screens/search-index') return json({ schema_version: 'tb.search_index/1', stocks: [], etfs: [], strategies: [], events: [] })
+      if (url.pathname === '/api/strategies') return json({ items: [] })
+      if (url.pathname === '/api/events') return json({ catalog: [], events: [] })
+      if (url.pathname === '/ai/health') return new Response('Offline', { status: 502 })
+      if (url.pathname === '/api/status') {
+        return json({
+          generation: 42,
+          as_of: '2026-11-06',
+          generated_at: '2026-11-07T07:06:12+08:00',
+          cache_entries: 6,
+          cache_bytes: 120_000,
+          freshness: { expected_session: '2026-11-06', groups: [], stale: [] },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderShell('/sectors')
+  await screen.findByRole('region', { name: '强弱排名' })
+
+  // Hovering 实战雷达 warms `/api/screens/radar` and NEVER calls legacy `/api/events/radar`.
+  await userEvent.hover(screen.getByRole('link', { name: '实战雷达' }))
+  await waitFor(() => expect(fetchedUrls).toContain('/api/screens/radar'))
+  expect(fetchedUrls).not.toContain('/api/events/radar')
+
+  // Header AI 研判 button & Ctrl+I open AI drawer cleanly; Esc closes it.
+  await userEvent.keyboard('{Control>}i{/Control}')
+  expect(await screen.findByRole('dialog', { name: 'DeepSeek AI 研判抽屉' })).toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog', { name: 'DeepSeek AI 研判抽屉' })).toBeNull()
+
+  // ShortcutSheet includes ⌘I entry.
+  await userEvent.keyboard('?')
+  expect(await screen.findByRole('dialog', { name: '键盘快捷键' })).toHaveTextContent('⌘I / Ctrl+I')
+  await userEvent.keyboard('{Escape}')
+
+  // Idle bootstrap with requestIdleCallback warms all 10 core workbench queries when enabled.
+  fetchedUrls.length = 0
+  let capturedIdleCb: (() => void) | null = null
+  vi.stubGlobal('requestIdleCallback', (cb: () => void) => {
+    capturedIdleCb = cb
+    return 1
+  })
+  vi.stubGlobal('cancelIdleCallback', vi.fn())
+
+  const idleQc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const { unmount } = render(
+    <QueryClientProvider client={idleQc}>
+      <MemoryRouter initialEntries={['/sectors']}>
+        <App enableIdleBootstrap />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  await waitFor(() => expect(capturedIdleCb).not.toBeNull())
+  act(() => {
+    capturedIdleCb?.()
+  })
+
+  await waitFor(() => {
+    expect(fetchedUrls).toContain('/api/screens/market')
+    expect(fetchedUrls).toContain('/api/screens/macro-charts?range=MAX')
+    expect(fetchedUrls).toContain('/api/screens/volatility')
+    expect(fetchedUrls).toContain('/api/screens/breadth')
+    expect(fetchedUrls).toContain('/api/screens/sectors')
+    expect(fetchedUrls).toContain('/api/screens/valuation')
+    expect(fetchedUrls).toContain('/api/screens/radar')
+    expect(fetchedUrls).toContain('/api/strategies?limit=200')
+    expect(fetchedUrls).toContain('/api/events')
+    expect(fetchedUrls).toContain('/api/screens/search-index')
+  })
+  unmount()
+})
+
+test('v7.0: queryPersist rehydrates cached queries keyed by generation, no-ops without indexedDB, and flushes on generation bump', async () => {
+  // 1. Graceful no-op when indexedDB is unavailable (jsdom / private browsing).
+  const noIdbClient = new QueryClient()
+  const noopRes = await hydrateQueryClient(noIdbClient, { indexedDB: null })
+  expect(noopRes).toEqual({ hydrated: false, generation: null, restoredCount: 0 })
+
+  // 2. Persist successful GET query under generation 10 and skip non-persistable roots.
+  const { idb, stores } = createMockIndexedDB()
+  const writerClient = new QueryClient()
+  const detach = attachQueryPersistence(writerClient, { indexedDB: idb })
+  await syncPersistedGeneration(writerClient, 10, { indexedDB: idb })
+
+  await writerClient.fetchQuery({
+    queryKey: ['market'],
+    queryFn: async () => ({ as_of: '2026-11-06', regime: 'calm' }),
+  })
+  await writerClient.fetchQuery({
+    queryKey: ['status'],
+    queryFn: async () => ({ generation: 10 }),
+  })
+  await writerClient.fetchQuery({
+    queryKey: ['ai-health'],
+    queryFn: async () => ({ status: 'ok' }),
+  })
+
+  // Wait for 120ms debounced IndexedDB write batch.
+  await waitFor(() => expect(stores.get('queries')?.size).toBe(1), { timeout: 1000 })
+  detach()
+
+  // 3. Fresh QueryClient rehydrates `['market']` immediately on boot and records hydrated generation 10.
+  const bootClient = new QueryClient()
+  const restored = await hydrateQueryClient(bootClient, { indexedDB: idb })
+  expect(restored).toEqual({ hydrated: true, generation: 10, restoredCount: 1 })
+  expect(getHydratedGeneration(bootClient)).toBe(10)
+  expect(bootClient.getQueryData(['market'])).toEqual({ as_of: '2026-11-06', regime: 'calm' })
+
+  // 4. Generation bump 10 -> 11 flushes stale IndexedDB records cleanly.
+  const syncRes = await syncPersistedGeneration(bootClient, 11, { indexedDB: idb })
+  expect(syncRes.flushed).toBe(true)
+  expect(stores.get('queries')?.size).toBe(0)
+  expect(stores.get('meta')?.get('state')).toMatchObject({ generation: 11 })
+})
+
+test('v7.0: quickFactQuery staleTime/placeholderData fix and new read-only GET query helpers hit exact endpoints', async () => {
+  const requests: Array<{ method: string; url: string }> = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const u = new URL(req.url)
+      requests.push({ method: req.method, url: `${u.pathname}${u.search}` })
+      if (u.pathname === '/api/strategies/combine') {
+        return json({ split: 'dev_only', all_promoted_verified: false, weighting: 'equal_weight', rebalance: 'monthly', n_common_sessions: 10, strategies: [], dates: [], combined_equity: [], combined_drawdown_pct: [], individual_equities: {}, individual_drawdowns_pct: {}, combined_metrics: { cagr_pct: 12, ann_vol_pct: 10, hac_sharpe: 1.2, max_dd_pct: -8, tuw_max_sessions: 20, avg_exposure_pct: 60 }, individual_metrics: {}, delta_vs_best_single_dd_pp: 1.5, delta_vs_avg_sharpe: 0.2, latest_weights: {}, risk_contributions_pct: {}, correlation_matrix: { keys: [], lw_shrunk: null, raw_pearson: [] }, diversification: { n_strategies: 2, n_eff: 1.7, n_eff_ratio: 0.85, diversification_ratio: 1.2 }, combined_target_exposure: 0.6, combined_symbol_weights: { SPY: 0.6 }, cash_weight: 0.4 })
+      }
+      if (u.pathname === '/api/screens/research-inbox') {
+        return json({ configured: true, days: [], promote_ready_cards: [] })
+      }
+      if (u.pathname === '/api/news/briefs') {
+        return json({ schema_version: 'tb.news.briefs/1', as_of: '2026-11-06T12:00:00Z', count: 0, items: [] })
+      }
+      if (u.pathname === '/api/watchlist/triggers') {
+        return json({ items: [] })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  const qf = quickFactQuery('nvda')
+  expect(qf.staleTime).toBe(Infinity)
+  expect(qf.placeholderData).toBeDefined()
+  expect(qf.gcTime).toBeLessThanOrEqual(PARAMETERIZED_GC_TIME_MS)
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  // <2 strategy IDs returns null without hitting network.
+  expect(await qc.fetchQuery(strategyCombineQuery([1], 'equal_weight', 'monthly'))).toBeNull()
+  expect(requests).toHaveLength(0)
+
+  const combined = await qc.fetchQuery(strategyCombineQuery([3, 1, 1], 'inverse_vol', 'weekly'))
+  expect(combined?.split).toBe('dev_only')
+  const inbox = await qc.fetchQuery(researchInboxQuery(7))
+  expect(inbox?.configured).toBe(true)
+  const briefs = await qc.fetchQuery(newsBriefsQuery({ scope: 'macro', minImportance: 2, hours: 72 }))
+  expect(briefs?.count).toBe(0)
+  const triggersAll = await qc.fetchQuery(watchlistTriggersQuery())
+  expect(triggersAll?.items).toEqual([])
+  const triggersNvda = await qc.fetchQuery(watchlistTriggersQuery({ symbol: 'nvda', activeOnly: false }))
+  expect(triggersNvda?.items).toEqual([])
+
+  expect(requests).toEqual([
+    { method: 'GET', url: '/api/strategies/combine?ids=1%2C3&weighting=inverse_vol&rebalance=weekly' },
+    { method: 'GET', url: '/api/screens/research-inbox?days=7' },
+    { method: 'GET', url: '/api/news/briefs?scope=macro&min_importance=2&hours=72' },
+    { method: 'GET', url: '/api/watchlist/triggers' },
+    { method: 'GET', url: '/api/watchlist/triggers?symbol=NVDA&active_only=false' },
+  ])
 })
