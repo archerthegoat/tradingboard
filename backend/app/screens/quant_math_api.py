@@ -200,6 +200,16 @@ class VolSeriesItemModel(BaseModel):
     recent_points: list[VolRecentPointModel]
 
 
+PcaVerdictLevel = Literal["red", "amber", "green"]
+
+
+class PcaVerdictModel(BaseModel):
+    verdict_level: PcaVerdictLevel
+    verdict_headline: str
+    spy_tlt_corr: float | None = None
+    spy_tlt_hedge_label: str
+
+
 class CrossAssetProfileResponse(BaseModel):
     schema_version: Literal["tb.math.cross_asset/1"] = "tb.math.cross_asset/1"
     as_of: str | None
@@ -208,6 +218,7 @@ class CrossAssetProfileResponse(BaseModel):
     symbols: list[str]
     asset_classes: dict[str, str]
     pca: dict[str, Any] | None
+    pca_verdict: PcaVerdictModel | None = None
     ledoit_wolf: LedoitWolfSummaryModel | None
     vol_series: list[VolSeriesItemModel]
 
@@ -722,8 +733,95 @@ def _align_symbol_return_panel(
     return ordered, kept_syms, mat, _combine_return_bases(bases)
 
 
-def _format_pca_dict(pca_res: qm.PcaProfileResult) -> dict[str, Any]:
-    """Serialize `PcaProfileResult` keeping domain keys plus `component` alias for UI parity."""
+def _compute_pca_verdict(
+    pca_res: qm.PcaProfileResult,
+    *,
+    corr_symbols: Sequence[str] = (),
+    corr_matrix: Sequence[Sequence[float]] | None = None,
+) -> PcaVerdictModel:
+    """Deterministic 1-line Chinese PCA concentration & SPY/TLT hedge verdict."""
+    spy_tlt_corr: float | None = None
+    if corr_matrix is not None and corr_symbols:
+        sym_list = [str(s).upper() for s in corr_symbols]
+        if "SPY" in sym_list and "TLT" in sym_list:
+            i = sym_list.index("SPY")
+            j = sym_list.index("TLT")
+            if i < len(corr_matrix) and j < len(corr_matrix[i]):
+                c_val = _finite(corr_matrix[i][j])
+                if c_val is not None:
+                    spy_tlt_corr = round(max(-1.0, min(1.0, c_val)), 3)
+                else:
+                    pass
+            else:
+                pass
+        else:
+            pass
+    else:
+        pass
+
+    if spy_tlt_corr is None:
+        hedge_label = "股债对冲样本缺失"
+    elif spy_tlt_corr <= -0.20:
+        hedge_label = f"股债负相关（{spy_tlt_corr:+.2f}，对冲有效）"
+    elif spy_tlt_corr < 0.20:
+        hedge_label = f"股债弱相关（{spy_tlt_corr:+.2f}，对冲中性）"
+    else:
+        hedge_label = f"股债正相关（{spy_tlt_corr:+.2f}，对冲失效）"
+
+    pc1 = _finite(pca_res.pc1_explained_pct)
+    n_eff = _finite(pca_res.n_eff_shannon)
+    if n_eff is None:
+        n_eff = _finite(pca_res.n_eff_pr)
+    else:
+        pass
+    ar = _finite(pca_res.absorption_ratio)
+    n_assets = int(pca_res.n_assets)
+    eff_ratio = (n_eff / float(n_assets)) if (n_eff is not None and n_assets > 0) else None
+
+    pc1_txt = f"{pc1:.1f}%" if pc1 is not None else "—"
+    neff_txt = f"{n_eff:.1f}/{n_assets}" if (n_eff is not None and n_assets > 0) else "—"
+
+    is_red = (
+        (pc1 is not None and pc1 >= 55.0)
+        or (ar is not None and ar >= 0.80)
+        or (n_eff is not None and n_assets >= 6 and n_eff <= 2.5)
+        or (pc1 is not None and pc1 >= 45.0 and spy_tlt_corr is not None and spy_tlt_corr >= 0.25)
+    )
+    is_amber = (
+        (pc1 is not None and pc1 >= 38.0)
+        or (ar is not None and ar >= 0.65)
+        or (spy_tlt_corr is not None and spy_tlt_corr >= 0.20)
+        or (eff_ratio is not None and eff_ratio < 0.30)
+    )
+
+    if is_red:
+        level: PcaVerdictLevel = "red"
+        headline = f"高宏观共振：PC1 解释 {pc1_txt} 方差，有效独立押注 {neff_txt}，{hedge_label}。"
+    elif is_amber:
+        level = "amber"
+        headline = (
+            f"相关性偏集中：PC1 解释 {pc1_txt} 方差，有效独立押注 {neff_txt}，{hedge_label}。"
+        )
+    else:
+        level = "green"
+        headline = (
+            f"跨资产分散度良好：PC1 解释 {pc1_txt} 方差，有效独立押注 {neff_txt}，{hedge_label}。"
+        )
+
+    return PcaVerdictModel(
+        verdict_level=level,
+        verdict_headline=headline,
+        spy_tlt_corr=spy_tlt_corr,
+        spy_tlt_hedge_label=hedge_label,
+    )
+
+
+def _format_pca_dict(
+    pca_res: qm.PcaProfileResult,
+    *,
+    verdict: PcaVerdictModel | None = None,
+) -> dict[str, Any]:
+    """Serialize `PcaProfileResult` keeping domain keys plus `component` alias & 1-line verdict."""
     raw = pca_res.to_dict()
     loadings_out: list[dict[str, Any]] = []
     for item in raw.get("top_loadings", []):
@@ -738,6 +836,13 @@ def _format_pca_dict(pca_res: qm.PcaProfileResult) -> dict[str, Any]:
         else:
             pass
     raw["top_loadings"] = loadings_out
+    if verdict is not None:
+        raw["verdict_level"] = verdict.verdict_level
+        raw["verdict_headline"] = verdict.verdict_headline
+        raw["spy_tlt_corr"] = verdict.spy_tlt_corr
+        raw["spy_tlt_hedge_label"] = verdict.spy_tlt_hedge_label
+    else:
+        pass
     return raw
 
 
@@ -878,6 +983,7 @@ def build_cross_asset_profile(
     asset_classes = {sym: CROSS_ASSET_CLASS_MAP.get(sym, "us_equities") for sym in kept_syms}
 
     pca_dict: dict[str, Any] | None = None
+    pca_verdict: PcaVerdictModel | None = None
     lw_model: LedoitWolfSummaryModel | None = None
     if len(kept_syms) >= 2 and ret_mat.shape[0] >= 20:
         lw_res = qm.compute_ledoit_wolf_cov(ret_mat, kept_syms, target="scaled_identity")
@@ -888,10 +994,6 @@ def build_cross_asset_profile(
             lw_target="scaled_identity",
             precomputed_lw=lw_res,
         )
-        if pca_res.valid:
-            pca_dict = _format_pca_dict(pca_res)
-        else:
-            pass
         lw_raw = lw_res.to_dict()
         if lw_res.valid and lw_raw.get("corr") is not None:
             lw_model = LedoitWolfSummaryModel(
@@ -901,6 +1003,15 @@ def build_cross_asset_profile(
                 symbols=list(lw_res.symbols),
                 corr_matrix=lw_raw["corr"],
             )
+        else:
+            pass
+        if pca_res.valid:
+            pca_verdict = _compute_pca_verdict(
+                pca_res,
+                corr_symbols=lw_model.symbols if lw_model is not None else kept_syms,
+                corr_matrix=lw_model.corr_matrix if lw_model is not None else None,
+            )
+            pca_dict = _format_pca_dict(pca_res, verdict=pca_verdict)
         else:
             pass
     else:
@@ -981,6 +1092,7 @@ def build_cross_asset_profile(
         symbols=kept_syms,
         asset_classes=asset_classes,
         pca=pca_dict,
+        pca_verdict=pca_verdict,
         ledoit_wolf=lw_model,
         vol_series=vol_items,
     )
@@ -3138,18 +3250,44 @@ def compute_math_pca_endpoint(
         window=body.window,
         insufficient_detail="有效标的或重叠交易日不足，无法计算 PCA",
     )
+    lw_post = (
+        qm.compute_ledoit_wolf_cov(mat_input, syms, target=body.target)
+        if body.use_ledoit_wolf
+        else None
+    )
     pca_res = qm.compute_pca_profile(
         mat_input,
         syms,
         use_ledoit_wolf=body.use_ledoit_wolf,
         lw_target=body.target,
         portfolio_weights=body.portfolio_weights,
+        precomputed_lw=lw_post,
     )
+    pca_verdict_post: PcaVerdictModel | None = None
+    if pca_res.valid:
+        corr_post = (
+            lw_post.to_dict().get("corr") if (lw_post is not None and lw_post.valid) else None
+        )
+        if corr_post is None and mat_input.shape[0] >= 2 and mat_input.shape[1] >= 2:
+            raw_c = np.corrcoef(mat_input, rowvar=False)
+            if np.all(np.isfinite(raw_c)):
+                corr_post = raw_c.tolist()
+            else:
+                pass
+        else:
+            pass
+        pca_verdict_post = _compute_pca_verdict(
+            pca_res,
+            corr_symbols=syms,
+            corr_matrix=corr_post,
+        )
+    else:
+        pass
     return {
         "schema_version": "tb.math.pca/1",
         "as_of": as_of_eff,
         "return_basis": ret_basis,
-        "pca": _format_pca_dict(pca_res),
+        "pca": _format_pca_dict(pca_res, verdict=pca_verdict_post),
     }
 
 

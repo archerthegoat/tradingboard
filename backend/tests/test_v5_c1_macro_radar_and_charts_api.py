@@ -525,8 +525,8 @@ def test_macro_charts_cross_asset_36_single_garch_memo_and_vol_drilldown(
         "commodities_fx",
         "international",
     }
-    # Single-window fast GARCH fit: AT MOST 1 call per ETF (never 48 rolling fits!)
-    assert garch_calls == 36
+    # v7.0 hot-path GARCH MLE tax killed: UI macro-charts uses zero SLSQP GARCH fits.
+    assert garch_calls == 0
     for row in ca36:
         assert row["price"] is not None and row["price"] > 0.0
         assert row["ret_1w"] is not None
@@ -536,24 +536,24 @@ def test_macro_charts_cross_asset_36_single_garch_memo_and_vol_drilldown(
         assert row["tsmom_126"] is not None
         assert row["ann_vol"] is not None and row["ann_vol"] > 0.0
         assert row["ewma_vol"] is not None and row["ewma_vol"] > 0.0
-        assert row["garch_vol"] is not None and row["garch_vol"] > 0.0
+        assert row["garch_vol"] is None
         assert row["max_dd_1y"] is not None and row["max_dd_1y"] <= 0.0
         assert row["vol_regime"] in {"low_vol", "normal_vol", "high_vol", "crisis", "unknown"}
 
-    # Warm ETag -> 304 Not Modified, 0 extra GARCH fits
+    # Warm ETag -> 304 Not Modified, 0 GARCH fits
     res_304 = client.get(
         "/api/screens/macro-charts",
         params={"range": "5Y"},
         headers={"If-None-Match": res_5y.headers["etag"]},
     )
     assert res_304.status_code == 304
-    assert garch_calls == 36
+    assert garch_calls == 0
 
-    # Switching range to 1Y reuses cached cross_asset_36 panel (0 extra GARCH fits!)
+    # Switching range to 1Y reuses cached cross_asset_36 panel (0 GARCH fits!)
     res_1y = client.get("/api/screens/macro-charts", params={"range": "1Y"})
     assert res_1y.status_code == 200
     assert len(res_1y.json()["cross_asset_36"]) == 36
-    assert garch_calls == 36
+    assert garch_calls == 0
 
     # Interactive Vol Drilldown: GET /api/screens/macro-charts/vol/{symbol}?window=252
     vol_res = client.get("/api/screens/macro-charts/vol/SPY", params={"window": 252})
@@ -563,9 +563,10 @@ def test_macro_charts_cross_asset_36_single_garch_memo_and_vol_drilldown(
     assert len(vol_body["dates"]) == 252
     assert len(vol_body["ewma_vol_pct"]) == 252
     assert len(vol_body["rv21_vol_pct"]) == 252
-    assert vol_body["garch_latest_pct"] is not None and vol_body["garch_latest_pct"] > 0.0
+    assert vol_body["garch_latest_pct"] is None
+    assert vol_body["ewma_vol_pct"][-1] is not None and vol_body["ewma_vol_pct"][-1] > 0.0
     assert len(vol_body["regime_zones"]) >= 1
-    assert garch_calls == 37  # exactly 1 single-window fit for SPY
+    assert garch_calls == 0
 
     vol_304 = client.get(
         "/api/screens/macro-charts/vol/SPY",
@@ -573,7 +574,7 @@ def test_macro_charts_cross_asset_36_single_garch_memo_and_vol_drilldown(
         headers={"If-None-Match": vol_res.headers["etag"]},
     )
     assert vol_304.status_code == 304
-    assert garch_calls == 37
+    assert garch_calls == 0
 
     # Invalid symbol -> 422; valid unseeded symbol -> 200 empty
     assert client.get("/api/screens/macro-charts/vol/bad!sym").status_code == 422

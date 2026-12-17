@@ -18,6 +18,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.domain import portfolio_combiner as pc
 from app.domain import strategy_spec as sp
 from app.domain import total_return as tr
 from app.domain import verify_core
@@ -569,6 +570,72 @@ class StrategyCompareResponse(BaseModel):
     dates: list[str]
     items: list[StrategyCompareItemModel]
     correlation_matrix: StrategyCompareCorrelationModel
+
+
+class CombineStrategyIdentityModel(BaseModel):
+    strategy_id: int
+    key: str
+    name: str
+
+
+class CombinePortfolioMetricsModel(BaseModel):
+    cagr_pct: float | None = None
+    ann_vol_pct: float | None = None
+    hac_sharpe: float | None = None
+    max_dd_pct: float
+    tuw_max_sessions: int
+    avg_exposure_pct: float
+
+
+class CombineCorrelationMatrixModel(BaseModel):
+    keys: list[str]
+    strategy_ids: list[int]
+    n_obs: int
+    shrinkage_delta: float | None = None
+    lw_shrunk: list[list[float]] | None = None
+    raw_pearson: list[list[float | None]]
+
+
+class CombineDiversificationModel(BaseModel):
+    n_strategies: int
+    n_eff: float | None = None
+    n_eff_ratio: float | None = None
+    n_eff_pr: float | None = None
+    diversification_ratio: float | None = None
+
+
+class StrategyCombineResponse(BaseModel):
+    schema_version: Literal["tb.strategies.combine/1"] = "tb.strategies.combine/1"
+    version: str
+    split: TearsheetSplit
+    oos_start: str = verify_core.FINAL_OOS_START
+    all_promoted_verified: bool
+    weighting: pc.WeightingMethod
+    rebalance: pc.RebalanceFreq
+    cov_window: int
+    n_common_sessions: int
+    common_start: str
+    common_end: str
+    strategies: list[CombineStrategyIdentityModel]
+    dates: list[str]
+    combined_returns: list[float]
+    combined_exposures: list[float]
+    weights_history: list[list[float]]
+    combined_equity: list[float]
+    combined_drawdown_pct: list[float]
+    individual_equities: dict[str, list[float]]
+    individual_drawdowns_pct: dict[str, list[float]]
+    combined_metrics: CombinePortfolioMetricsModel
+    individual_metrics: dict[str, CombinePortfolioMetricsModel]
+    delta_vs_best_single_dd_pp: float
+    delta_vs_avg_sharpe: float | None = None
+    latest_weights: dict[str, float]
+    risk_contributions_pct: dict[str, float]
+    correlation_matrix: CombineCorrelationMatrixModel
+    diversification: CombineDiversificationModel
+    combined_target_exposure: float
+    combined_symbol_weights: dict[str, float]
+    cash_weight: float
 
 
 def _spec_input_to_raw_dict(inp: StrategySpecInput) -> dict[str, Any]:

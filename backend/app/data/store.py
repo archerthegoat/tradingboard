@@ -6248,6 +6248,24 @@ def get_screen_snapshot(
         return None
 
 
+def list_screen_snapshots(
+    conn: sqlite3.Connection,
+    *,
+    generation: int,
+) -> list[sqlite3.Row]:
+    """Load all persisted pre-gzipped HTTP screen snapshots for `generation`."""
+    try:
+        return conn.execute(
+            "SELECT key, generation, session_day, etag, content_type, gzip_blob, updated_at "
+            "FROM screen_snapshots "
+            "WHERE generation = ? "
+            "ORDER BY updated_at DESC, key ASC",
+            (int(generation),),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+
+
 def upsert_screen_snapshot(
     conn: sqlite3.Connection,
     *,

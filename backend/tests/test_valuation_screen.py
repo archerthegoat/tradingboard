@@ -397,6 +397,7 @@ def test_generic_adr_fx_conversion_and_unexplained_scale_guard(client, db_path):
     store.upsert_bars(
         conn, "USDTWD", [Bar(d, 32.0, 32.0, 32.0, 32.0, None) for d in DAYS], "fmp", "t"
     )
+    store.bump_generation(conn)
     conn.commit()
     conn.close()
 

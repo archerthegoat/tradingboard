@@ -106,12 +106,26 @@ def _resolve_facts_inputs(args: argparse.Namespace) -> tuple[list[str] | None, d
     return symbols, overrides
 
 
+_VALUATION_CLI_ROW_EXCLUDE = {
+    "list_bucket",
+    "primary_multiple_rule",
+    "active_triggers",
+    "recent_briefs",
+}
+
+
+def _valuation_screen_to_cli_data(screen: ValuationScreen) -> dict[str, Any]:
+    data = screen.model_dump(exclude={"as_of", "warnings"})
+    data["rows"] = [r.model_dump(exclude=_VALUATION_CLI_ROW_EXCLUDE) for r in screen.rows]
+    return data
+
+
 def facts(conn: sqlite3.Connection, args: argparse.Namespace, now: datetime) -> Snapshot:
     symbols, overrides = _resolve_facts_inputs(args)
     screen = read_valuation_facts(
         conn, now, symbols=symbols, model_overrides=overrides, as_of=args.as_of
     )
-    data = screen.model_dump(exclude={"as_of", "warnings"})
+    data = _valuation_screen_to_cli_data(screen)
     return screen.as_of, data, list(screen.warnings)
 
 
@@ -140,7 +154,7 @@ def facts_api(
         params=params or None,
     )
     screen = ValuationScreen.model_validate(raw)
-    data = screen.model_dump(exclude={"as_of", "warnings"})
+    data = _valuation_screen_to_cli_data(screen)
     return screen.as_of, data, list(screen.warnings)
 
 

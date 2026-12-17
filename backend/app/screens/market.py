@@ -342,6 +342,41 @@ class MacroVolDrilldownResponse(BaseModel):
     regime_zones: list[VolRegimeZoneModel]
 
 
+class IndexStructureKeyLevelsModel(BaseModel):
+    close: float | None = None
+    sma20: float | None = None
+    sma50: float | None = None
+    sma200: float | None = None
+    high_52w: float | None = None
+    low_52w: float | None = None
+
+
+class IndexStructureSeriesModel(BaseModel):
+    symbol: Literal["SPY", "QQQ"]
+    label: str
+    as_of: str | None = None
+    dates: list[str] = Field(default_factory=list)
+    closes: list[float] = Field(default_factory=list)
+    sma20: list[float | None] = Field(default_factory=list)
+    sma50: list[float | None] = Field(default_factory=list)
+    sma200: list[float | None] = Field(default_factory=list)
+    key_levels: IndexStructureKeyLevelsModel = Field(default_factory=IndexStructureKeyLevelsModel)
+
+
+class BreadthExtremeSpanModel(BaseModel):
+    start: str
+    end: str
+    kind: Literal["overbought_gt80", "oversold_lt20"]
+    label: str
+    peak_pct: float
+
+
+class SpyQqqStructureModel(BaseModel):
+    spy: IndexStructureSeriesModel
+    qqq: IndexStructureSeriesModel
+    breadth_extreme_spans: list[BreadthExtremeSpanModel] = Field(default_factory=list)
+
+
 class MarketScreen(BaseModel):
     as_of: str | None
     risk_version: str
@@ -350,6 +385,7 @@ class MarketScreen(BaseModel):
     four_pillars: FourPillarsRadarModel | None = None
     slow_cycle_footnote: SlowCycleFootnoteModel | None = None
     trend_benchmarks: list[TrendBenchmark] = Field(default_factory=list)
+    spy_qqq_structure: SpyQqqStructureModel | None = None
     plumbing: PlumbingSummaryModel
     event_prompts: list[EventPrompt] = Field(default_factory=list)
     groups: list[Group]
@@ -1117,8 +1153,153 @@ def _build_slow_cycle_footnote(x: Loader, as_of: str | None) -> SlowCycleFootnot
     )
 
 
+def _rolling_sma_values(values: list[float], window: int) -> list[float | None]:
+    """Causal simple moving average aligned 1:1 with `values` (`None` before `window` bars)."""
+    out: list[float | None] = []
+    running = 0.0
+    for idx, val in enumerate(values):
+        running += val
+        if idx >= window:
+            running -= values[idx - window]
+        else:
+            pass
+        if idx >= window - 1:
+            out.append(round(running / float(window), 4))
+        else:
+            out.append(None)
+    return out
+
+
+def _build_index_structure_series(
+    symbol: Literal["SPY", "QQQ"],
+    label: str,
+    raw_series: Series,
+    as_of: str | None,
+) -> IndexStructureSeriesModel:
+    pts = [
+        (d[:10], float(v))
+        for d, v in volatility.truncate(raw_series, as_of)
+        if math.isfinite(v) and v > 0.0
+    ]
+    if not pts:
+        return IndexStructureSeriesModel(symbol=symbol, label=label)
+    else:
+        pass
+    all_dates = [d for d, _ in pts]
+    all_closes = [v for _, v in pts]
+    sma20_all = _rolling_sma_values(all_closes, 20)
+    sma50_all = _rolling_sma_values(all_closes, 50)
+    sma200_all = _rolling_sma_values(all_closes, 200)
+
+    tail_dates = all_dates[-YEAR:]
+    tail_closes = [round(v, 4) for v in all_closes[-YEAR:]]
+    tail_sma20 = sma20_all[-YEAR:]
+    tail_sma50 = sma50_all[-YEAR:]
+    tail_sma200 = sma200_all[-YEAR:]
+
+    levels = IndexStructureKeyLevelsModel(
+        close=tail_closes[-1] if tail_closes else None,
+        sma20=tail_sma20[-1] if tail_sma20 else None,
+        sma50=tail_sma50[-1] if tail_sma50 else None,
+        sma200=tail_sma200[-1] if tail_sma200 else None,
+        high_52w=max(tail_closes) if tail_closes else None,
+        low_52w=min(tail_closes) if tail_closes else None,
+    )
+    return IndexStructureSeriesModel(
+        symbol=symbol,
+        label=label,
+        as_of=tail_dates[-1] if tail_dates else None,
+        dates=tail_dates,
+        closes=tail_closes,
+        sma20=tail_sma20,
+        sma50=tail_sma50,
+        sma200=tail_sma200,
+        key_levels=levels,
+    )
+
+
+def _merge_breadth_extreme_spans(
+    history: list[breadth.BreadthHistoryPoint],
+) -> list[BreadthExtremeSpanModel]:
+    spans: list[BreadthExtremeSpanModel] = []
+    cur_kind: Literal["overbought_gt80", "oversold_lt20"] | None = None
+    cur_start = ""
+    cur_end = ""
+    cur_peak = 0.0
+
+    def _flush() -> None:
+        if cur_kind is None:
+            return
+        else:
+            pass
+        lbl = "广度过热 (>80%)" if cur_kind == "overbought_gt80" else "广度超卖 (<20%)"
+        spans.append(
+            BreadthExtremeSpanModel(
+                start=cur_start,
+                end=cur_end,
+                kind=cur_kind,
+                label=lbl,
+                peak_pct=round(cur_peak, 2),
+            )
+        )
+
+    for pt in history:
+        if not pt.gate_passed or pt.above_ma50_pct is None:
+            _flush()
+            cur_kind = None
+            continue
+        else:
+            pass
+        val = float(pt.above_ma50_pct)
+        if val > 80.0:
+            nxt_kind: Literal["overbought_gt80", "oversold_lt20"] | None = "overbought_gt80"
+        elif val < 20.0:
+            nxt_kind = "oversold_lt20"
+        else:
+            nxt_kind = None
+
+        if nxt_kind is None:
+            _flush()
+            cur_kind = None
+        elif nxt_kind != cur_kind:
+            _flush()
+            cur_kind = nxt_kind
+            cur_start = pt.date
+            cur_end = pt.date
+            cur_peak = val
+        else:
+            cur_end = pt.date
+            cur_peak = max(cur_peak, val) if nxt_kind == "overbought_gt80" else min(cur_peak, val)
+    _flush()
+    return spans
+
+
+def _build_spy_qqq_structure(
+    x: Loader,
+    as_of: str | None,
+    *,
+    spx_members: list[str],
+    spx_bars_map: dict[str, list],
+) -> SpyQqqStructureModel:
+    spy_struct = _build_index_structure_series("SPY", "标普500 ETF", x.bars("SPY"), as_of)
+    qqq_struct = _build_index_structure_series("QQQ", "纳指100 ETF", x.bars("QQQ"), as_of)
+    session_dates = spy_struct.dates
+    if session_dates and spx_members and spx_bars_map:
+        b_hist = breadth.compute_breadth_history(
+            spx_members, spx_bars_map, session_dates, limit=YEAR
+        )
+        extreme_spans = _merge_breadth_extreme_spans(b_hist)
+    else:
+        extreme_spans = []
+    return SpyQqqStructureModel(
+        spy=spy_struct,
+        qqq=qqq_struct,
+        breadth_extreme_spans=extreme_spans,
+    )
+
+
 def _market_cache_key() -> str:
-    return f"market:{risk.RISK_COPY_VERSION}:4p"
+    return f"market:{risk.RISK_COPY_VERSION}:4p:v7"
 
 
 def market_screen(conn: sqlite3.Connection) -> MarketScreen:
@@ -1161,9 +1342,8 @@ def _market_screen(conn: sqlite3.Connection) -> MarketScreen:
     x = Loader(conn)
     x.preload_bars(list(_MARKET_PRELOAD_SYMBOLS))
     spx_members = _spx_members()
-    spx_bars_map = (
-        store.recent_bars(conn, spx_members, limit=breadth.MA200_WINDOW) if spx_members else {}
-    )
+    spx_bar_limit = breadth.HISTORY_DAYS + breadth.MA50_WINDOW + 10
+    spx_bars_map = store.recent_bars(conn, spx_members, limit=spx_bar_limit) if spx_members else {}
     readings = [r for _, _, rs in GROUPS for r in rs]
     series = {r.key: r.load(x) for r in readings}
     histories = {r.key: risk.history(r.rule, series[r.key]) for r in readings if r.rule}
@@ -1252,6 +1432,12 @@ def _market_screen(conn: sqlite3.Connection) -> MarketScreen:
         ),
         slow_cycle_footnote=_build_slow_cycle_footnote(x, screen_as_of),
         trend_benchmarks=_trend_benchmarks(x, screen_as_of),
+        spy_qqq_structure=_build_spy_qqq_structure(
+            x,
+            screen_as_of,
+            spx_members=spx_members,
+            spx_bars_map=spx_bars_map,
+        ),
         plumbing=plumbing_summary,
         event_prompts=evaluate_published_prompts(conn, screen_as_of),
         groups=groups,
@@ -1313,16 +1499,9 @@ def _build_cross_asset_36(conn: sqlite3.Connection, as_of: str | None) -> list[C
         else:
             ewma_vol = None
 
-        # Single-window fast causal GARCH(1,1) MLE on trailing <= 756 returns (never rolling refit).
-        if len(r_tail) >= 60:
-            garch_fit = qm.fit_garch11_mle(r_tail, dist="normal")
-            garch_vol = (
-                _opt_round(garch_fit.next_day_vol_ann_pct, 2)
-                if garch_fit.valid and garch_fit.next_day_vol_ann_pct is not None
-                else None
-            )
-        else:
-            garch_vol = None
+        # Hot UI path: skip slow 3-start SLSQP GARCH(1,1) MLE (keep nullable field for compat;
+        # full GARCH MLE remains intact in `monte_carlo.py` garch_fhs and `tb math vol`).
+        garch_vol: float | None = None
 
         if len(r_tail) >= 42:
             eff_min = min(rs.DEFAULT_MIN_OBS, max(20, len(r_tail) // 4))
@@ -1519,16 +1698,8 @@ def _build_macro_vol_drilldown_uncached(
     ewma_full = qm.compute_causal_ewma_vol(rets, lam=0.94, seed_window=20)
     rv21_full = market.rolling_realized_vol_21d(rets, window=21)
 
-    r_garch = rets[-756:]
-    if len(r_garch) >= 60:
-        garch_fit = qm.fit_garch11_mle(r_garch, dist="normal")
-        garch_latest = (
-            _opt_round(garch_fit.next_day_vol_ann_pct, 2)
-            if garch_fit.valid and garch_fit.next_day_vol_ann_pct is not None
-            else None
-        )
-    else:
-        garch_latest = None
+    # Hot UI path: skip slow 3-start SLSQP GARCH(1,1) MLE (keep nullable field for compat).
+    garch_latest: float | None = None
 
     if len(rets) >= 42:
         eff_min = min(rs.DEFAULT_MIN_OBS, max(20, len(rets) // 4))

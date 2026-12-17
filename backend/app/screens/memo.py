@@ -68,6 +68,7 @@ _DRILLDOWN_PREFIXES: tuple[str, ...] = (
     "strategies:get:",
     "strategies:tearsheet:",
     "strategies:compare:",
+    "strategies:combine:",
     "events:get:",
     "event-timeline:",
     "simulations:",
@@ -288,6 +289,49 @@ def load_persisted_snapshot(
         pinned=is_pinned_key(key),
         has_value=False,
     )
+
+
+def preload_persisted_snapshots(conn: sqlite3.Connection) -> int:
+    """Bulk-load matching-generation SQLite `screen_snapshots` into in-process `memo` RAM cache."""
+    path = _db_file(conn)
+    if not path:
+        return 0
+    else:
+        pass
+    stamp = _stamp(conn, path)
+    if stamp[0] <= 0:
+        return 0
+    else:
+        pass
+    rows = store.list_screen_snapshots(conn, generation=stamp[0])
+    if not rows:
+        return 0
+    else:
+        pass
+    loaded = 0
+    for row in rows:
+        key = str(row["key"])
+        sess_day = str(row["session_day"] or "")
+        full_key = f"{key}|day={sess_day}" if sess_day else key
+        gz_bytes = bytes(row["gzip_blob"])
+        try:
+            raw_bytes = gzip.decompress(gz_bytes)
+        except (OSError, zlib.error, EOFError):
+            continue
+        entry = CacheEntry(
+            stamp=stamp,
+            value=_NO_VALUE,
+            json_bytes=raw_bytes,
+            etag=str(row["etag"]),
+            size_bytes=len(raw_bytes) + len(gz_bytes),
+            gzip_bytes=gz_bytes,
+            pinned=is_pinned_key(full_key),
+            has_value=False,
+        )
+        with _LOCK:
+            _put_locked((path, full_key), entry)
+        loaded += 1
+    return loaded
 
 
 def save_persisted_snapshot(

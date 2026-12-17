@@ -1,12 +1,13 @@
 """Volatility, credit/liquidity, CBOE IV term structure, and core ETF flow proxy screen."""
 
+import math
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.data import cboe, store
 from app.deps import ReadConn
@@ -26,11 +27,27 @@ from app.universe import (
 router = APIRouter()
 
 HISTORY_POINTS = 252
+RV20_WINDOW = 20
+ANCHOR_BAR_LIMIT = HISTORY_POINTS + RV20_WINDOW + 30
 FLOW_LOOKBACK_SESSIONS = 20
 FLOW_RECENT_DAYS_WINDOW = 5
 LABELS = {sym: label for sym, label, _ in TRACKED}
 Unit = Literal["", "%", "pp"]
 Cadence = Literal["daily", "weekly"]
+
+CORE_ANCHOR_SPEC: tuple[tuple[str, str, str], ...] = (
+    ("SPY", "标普500", "us_broad"),
+    ("QQQ", "纳指100", "us_broad"),
+    ("IWM", "罗素2000", "us_broad"),
+    ("EEM", "新兴市场", "international"),
+    ("TLT", "20年+美债", "rates"),
+    ("IEF", "7-10年美债", "rates"),
+    ("HYG", "高收益债", "credit"),
+    ("GLD", "黄金", "precious_metals"),
+    ("USO", "原油", "commodities_fx"),
+    ("DBC", "大宗商品", "commodities_fx"),
+    ("UUP", "美元指数ETF", "commodities_fx"),
+)
 
 GEX_UNAVAILABLE_NOTE = (
     "当前无稳定免费公开 SPX Gamma 敞口（GEX）数据源，按数据诚实原则暂不估算填充，仅预留扩展槽。"
@@ -127,6 +144,31 @@ class EtfFlowProxyPanel(BaseModel):
     rows: list[EtfFlowProxyRow]
 
 
+class VrpPointModel(BaseModel):
+    date: str
+    vix: float
+    rv20: float
+    vrp: float
+
+
+class CoreAnchorRvPointModel(BaseModel):
+    date: str
+    rv20_pct: float
+
+
+class CoreAnchorModel(BaseModel):
+    symbol: str
+    label: str
+    asset_class: str
+    as_of: str | None = None
+    price: float | None = None
+    ret_1m_pct: float | None = None
+    ret_6m_pct: float | None = None
+    max_dd_1y_pct: float | None = None
+    rv20_pct: float | None = None
+    rv20_series: list[CoreAnchorRvPointModel] = Field(default_factory=list)
+
+
 class VolatilityScreen(BaseModel):
     as_of: str | None
     volatility_version: str
@@ -135,6 +177,10 @@ class VolatilityScreen(BaseModel):
     credit_liquidity: list[CreditLiquidityCard]
     funding_credit_leverage: PlumbingPanelModel
     etf_flow_proxy: EtfFlowProxyPanel
+    vrp_series: list[VrpPointModel] = Field(default_factory=list)
+    implied_daily_move_pct: float | None = None
+    core_anchors: list[CoreAnchorModel] = Field(default_factory=list)
+    rotation_verdict: str | None = None
 
 
 class _Loader:
@@ -327,6 +373,152 @@ def _build_flow_panel(conn: sqlite3.Connection, spy_dates: list[str]) -> EtfFlow
     return EtfFlowProxyPanel(connected=connected, rows=rows)
 
 
+def _rolling_rv20_series(series: Series, *, limit: int = HISTORY_POINTS) -> list[tuple[str, float]]:
+    """Strictly causal 20-session log-return annualized realized volatility (`%`, ddof=1)."""
+    clean = [(d[:10], float(v)) for d, v in series if math.isfinite(v) and v > 0.0]
+    if len(clean) < RV20_WINDOW + 1:
+        return []
+    else:
+        pass
+    # Trim prefix cleanly so we compute only over the needed tail + 20-day warmup.
+    keep_len = limit + RV20_WINDOW + 1
+    if len(clean) > keep_len:
+        clean = clean[-keep_len:]
+    else:
+        pass
+    dates_ret: list[str] = []
+    log_rets: list[float] = []
+    for i in range(1, len(clean)):
+        lr = math.log(clean[i][1] / clean[i - 1][1])
+        if math.isfinite(lr):
+            dates_ret.append(clean[i][0])
+            log_rets.append(lr)
+        else:
+            pass
+    if len(log_rets) < RV20_WINDOW:
+        return []
+    else:
+        pass
+    ann_scale = math.sqrt(252.0) * 100.0
+    out: list[tuple[str, float]] = []
+    for idx in range(RV20_WINDOW - 1, len(log_rets)):
+        win = log_rets[idx - RV20_WINDOW + 1 : idx + 1]
+        mean = math.fsum(win) / float(RV20_WINDOW)
+        var = math.fsum((r - mean) * (r - mean) for r in win) / float(RV20_WINDOW - 1)
+        if math.isfinite(var) and var >= 0.0:
+            rv = math.sqrt(var) * ann_scale
+            if math.isfinite(rv):
+                out.append((dates_ret[idx], round(rv, 2)))
+            else:
+                pass
+        else:
+            pass
+    return out[-limit:]
+
+
+def _build_vrp_series(vix_series: Series, eq_series: Series) -> list[VrpPointModel]:
+    """Align VIX against 20d realized volatility (`vrp = vix - rv20`) over trailing 1Y."""
+    rv20_pts = _rolling_rv20_series(eq_series, limit=HISTORY_POINTS)
+    if not rv20_pts or not vix_series:
+        return []
+    else:
+        pass
+    vix_map: dict[str, float] = {
+        d[:10]: float(v) for d, v in vix_series if math.isfinite(v) and v > 0.0
+    }
+    out: list[VrpPointModel] = []
+    for day, rv_val in rv20_pts:
+        vix_val = vix_map.get(day)
+        if vix_val is None:
+            continue
+        else:
+            pass
+        vix_r = round(vix_val, 2)
+        rv_r = round(rv_val, 2)
+        out.append(VrpPointModel(date=day, vix=vix_r, rv20=rv_r, vrp=round(vix_r - rv_r, 2)))
+    return out[-HISTORY_POINTS:]
+
+
+def _rotation_verdict_from_anchors(anchors: list[CoreAnchorModel]) -> str | None:
+    """Deterministic 1-line Chinese cross-asset rotation summary (zero imperative words)."""
+    ranked = [a for a in anchors if a.ret_1m_pct is not None]
+    if len(ranked) < 2:
+        return None
+    else:
+        pass
+    ranked.sort(key=lambda a: (float(a.ret_1m_pct or 0.0), a.symbol))
+    worst = ranked[0]
+    best = ranked[-1]
+    by_sym = {a.symbol: a.ret_1m_pct for a in ranked}
+    eq_vals = [by_sym[s] for s in ("SPY", "QQQ", "IWM", "EEM") if by_sym.get(s) is not None]
+    eq_avg = math.fsum(float(v) for v in eq_vals) / len(eq_vals) if eq_vals else None
+    tlt_r = by_sym.get("TLT")
+    gld_r = by_sym.get("GLD")
+    hyg_r = by_sym.get("HYG")
+    uup_r = by_sym.get("UUP")
+    comm_vals = [by_sym[s] for s in ("USO", "DBC") if by_sym.get(s) is not None]
+    comm_max = max(float(v) for v in comm_vals) if comm_vals else None
+
+    b_txt = f"{best.symbol}（{float(best.ret_1m_pct or 0.0):+.1f}%）"
+    w_txt = f"{worst.symbol}（{float(worst.ret_1m_pct or 0.0):+.1f}%）"
+
+    if eq_avg is not None and eq_avg <= -1.5 and tlt_r is not None and tlt_r <= -1.5:
+        return f"跨资产股债同步承压：近 1M 领涨 {b_txt}，领跌 {w_txt}，久期缓冲效力走弱。"
+    elif (
+        eq_avg is not None
+        and eq_avg <= -1.5
+        and (
+            (tlt_r is not None and tlt_r >= 0.5)
+            or (gld_r is not None and gld_r >= 0.5)
+            or (uup_r is not None and uup_r >= 0.5)
+        )
+    ):
+        return f"跨资产呈避险防御轮动：近 1M 领涨 {b_txt}，领跌 {w_txt}，防御资产相对占优。"
+    elif eq_avg is not None and eq_avg >= 1.5 and (hyg_r is None or hyg_r >= 0.0):
+        return f"跨资产风险偏好温和扩张：近 1M 领涨 {b_txt}，领跌 {w_txt}，权益资产占优。"
+    elif comm_max is not None and comm_max >= 3.0 and best.symbol in ("USO", "DBC", "GLD"):
+        return f"跨资产由大宗商品领跑：近 1M 领涨 {b_txt}，领跌 {w_txt}，实物通胀敏感资产活跃。"
+    else:
+        return f"跨资产呈结构分化轮动：近 1M 领涨 {b_txt}，领跌 {w_txt}。"
+
+
+def _build_core_anchors(
+    conn: sqlite3.Connection,
+) -> tuple[list[CoreAnchorModel], str | None]:
+    syms = [sym for sym, _, _ in CORE_ANCHOR_SPEC]
+    bars_map = store.recent_bars(conn, syms, limit=ANCHOR_BAR_LIMIT)
+    anchors: list[CoreAnchorModel] = []
+    for sym, label, asset_class in CORE_ANCHOR_SPEC:
+        raw_bars = [b for b in bars_map.get(sym, ()) if math.isfinite(b.close) and b.close > 0.0]
+        if not raw_bars:
+            anchors.append(CoreAnchorModel(symbol=sym, label=label, asset_class=asset_class))
+            continue
+        else:
+            pass
+        series: Series = [(b.date, b.close) for b in raw_bars]
+        closes = [b.close for b in raw_bars]
+        r1m = market.change(series, 21, "pct")
+        r6m = market.change(series, 126, "pct")
+        mdd_1y = market.max_drawdown_pct(closes[-HISTORY_POINTS:])
+        rv_pts = _rolling_rv20_series(series, limit=HISTORY_POINTS)
+        rv_latest = rv_pts[-1][1] if rv_pts else None
+        anchors.append(
+            CoreAnchorModel(
+                symbol=sym,
+                label=label,
+                asset_class=asset_class,
+                as_of=raw_bars[-1].date,
+                price=round(closes[-1], 4),
+                ret_1m_pct=round(r1m, 2) if r1m is not None and math.isfinite(r1m) else None,
+                ret_6m_pct=round(r6m, 2) if r6m is not None and math.isfinite(r6m) else None,
+                max_dd_1y_pct=mdd_1y,
+                rv20_pct=rv_latest,
+                rv20_series=[CoreAnchorRvPointModel(date=d, rv20_pct=v) for d, v in rv_pts],
+            )
+        )
+    return anchors, _rotation_verdict_from_anchors(anchors)
+
+
 def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
     loader = _Loader(conn)
     iv_series_map: dict[str, Series] = {}
@@ -388,8 +580,23 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
     ]
 
     credit_cards = [_credit_card(spec, loader) for spec in CREDIT_LIQUIDITY_SPECS]
-    spy_dates = [d for d, _ in loader.bars("SPY")]
+    spy_series = loader.bars("SPY")
+    spy_dates = [d for d, _ in spy_series]
     flow_panel = _build_flow_panel(conn, spy_dates)
+
+    eq_for_vrp = spy_series if spy_series else loader.bars("SPX")
+    vrp_series = _build_vrp_series(iv_series_map.get("VIX", []), eq_for_vrp)
+    vix_point = next((p for p in iv_points if p.key == "VIX"), None)
+    if (
+        vix_point is not None
+        and vix_point.value is not None
+        and math.isfinite(vix_point.value)
+        and vix_point.value > 0.0
+    ):
+        implied_daily_move_pct: float | None = round(vix_point.value / 16.0, 2)
+    else:
+        implied_daily_move_pct = None
+    core_anchors, rotation_verdict = _build_core_anchors(conn)
 
     candidate_dates = [p.as_of for p in iv_points if p.as_of is not None]
     if spy_dates:
@@ -412,6 +619,10 @@ def _build_volatility_screen(conn: sqlite3.Connection) -> VolatilityScreen:
         credit_liquidity=credit_cards,
         funding_credit_leverage=load_plumbing_panel(conn, as_of),
         etf_flow_proxy=flow_panel,
+        vrp_series=vrp_series,
+        implied_daily_move_pct=implied_daily_move_pct,
+        core_anchors=core_anchors,
+        rotation_verdict=rotation_verdict,
     )
 
 

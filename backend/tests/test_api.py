@@ -156,9 +156,39 @@ def test_retired_legacy_v1_routes_are_absent_from_openapi(client):
         "/api/screens/valuation",
         "/api/screens/radar",
         "/api/screens/search-index",
+        "/api/screens/research-inbox",
         "/api/valuation/calc",
         "/api/events",
+        "/api/strategies/combine",
+        "/api/news/briefs",
+        "/api/news/metrics",
+        "/api/watchlist/sync",
+        "/api/watchlist/triggers",
     } <= paths
+
+
+def test_v7_readonly_news_triggers_and_research_inbox_smoke(client, monkeypatch):
+    monkeypatch.delenv("TB_RESEARCH_INBOX_DIR", raising=False)
+
+    briefs_res = client.get("/api/news/briefs")
+    assert briefs_res.status_code == 200
+    briefs_body = briefs_res.json()
+    assert briefs_body["schema_version"] == "tb.news.briefs/1"
+    assert isinstance(briefs_body["items"], list)
+    assert briefs_body["count"] == len(briefs_body["items"])
+
+    triggers_res = client.get("/api/watchlist/triggers")
+    assert triggers_res.status_code == 200
+    triggers_body = triggers_res.json()
+    assert isinstance(triggers_body["items"], list)
+
+    inbox_res = client.get("/api/screens/research-inbox")
+    assert inbox_res.status_code == 200
+    inbox_body = inbox_res.json()
+    assert inbox_body["schema_version"] == "tb.research_inbox/1"
+    assert inbox_body["oos_accessed"] is False
+    assert isinstance(inbox_body["days"], list)
+    assert isinstance(inbox_body["promote_ready_cards"], list)
 
 
 def _yahoo_chart_payload(day_epochs: list[tuple[int, float]]) -> dict:

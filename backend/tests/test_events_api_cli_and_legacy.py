@@ -352,6 +352,7 @@ def test_events_api_lifecycle_hard_gate_409_overview_prompts_and_lag_degradation
     # 6. Deleting latest DXY bar causes strict freshness degradation -> "data_incomplete"
     conn = connect(db_path)
     conn.execute("DELETE FROM daily_bars WHERE symbol = 'DXY' AND date = ?", (days[-1],))
+    store.bump_generation(conn)
     conn.commit()
     conn.close()
     mkt_lag = v2_client.get("/api/screens/market").json()

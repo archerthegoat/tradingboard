@@ -99,6 +99,14 @@ def _market_warnings(screen: MarketScreen) -> list[str]:
     return warnings + joined("缺少读数", missing) + joined("读数滞后", stale)
 
 
+_SECTORS_CLI_ROW_EXCLUDE = {
+    "large_net_5d_days",
+    "large_net_pct_dv",
+    "prev_1w_rel_1m",
+    "prev_1w_rel_3m",
+}
+
+
 def _sectors_from_screen(screen: SectorsScreen) -> Snapshot:
     data = {
         "rrg_version": screen.rrg_version,
@@ -113,7 +121,15 @@ def _sectors_from_screen(screen: SectorsScreen) -> Snapshot:
         "pullback_window": screen.pullback_window.model_dump(),
         "flows_connected": screen.flows_connected,
         "summary": [c.model_dump(exclude={"sparkline"}) for c in screen.summary],
-        "groups": [g.model_dump() for g in screen.groups],
+        "groups": [
+            {
+                "key": g.key,
+                "title": g.title,
+                "computed": g.computed,
+                "rows": [r.model_dump(exclude=_SECTORS_CLI_ROW_EXCLUDE) for r in g.rows],
+            }
+            for g in screen.groups
+        ],
         "trails": [t.model_dump() for t in screen.trails],
     }
     return screen.as_of, data, _sectors_warnings(screen)
