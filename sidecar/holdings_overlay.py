@@ -66,7 +66,7 @@ _LOCAL_PATH_RE = re.compile(r"(?:/[Uu]sers/|/[Hh]ome/|[A-Za-z]:\\|\.local/)")
 _CURRENCY_RE = re.compile(r"(\$|\bUSD\b|\bCNY\b|\bRMB\b)", re.IGNORECASE)
 
 MAX_POSITIONS = 100
-MAX_TOTAL_WEIGHT_PCT = 105.0
+MAX_TOTAL_WEIGHT_PCT = 100.5
 
 
 class HoldingsPrivacyError(ValueError):
@@ -277,7 +277,7 @@ def load_holdings_overlay(
     path = Path(raw_path)
     if not path.is_file():
         if strict_missing:
-            raise HoldingsPrivacyError(f"Holdings overlay file not found: {path}")
+            raise HoldingsPrivacyError("Holdings overlay file not found")
         else:
             return None
     else:
@@ -286,11 +286,11 @@ def load_holdings_overlay(
     try:
         content = path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise HoldingsPrivacyError(f"Failed to read holdings overlay file: {exc}") from exc
+        raise HoldingsPrivacyError("Failed to read holdings overlay file") from exc
 
     try:
         parsed = json.loads(content)
     except ValueError as exc:
-        raise HoldingsPrivacyError(f"Holdings overlay is not valid JSON: {exc}") from exc
+        raise HoldingsPrivacyError("Holdings overlay is not valid JSON") from exc
 
     return validate_holdings_weights(parsed)

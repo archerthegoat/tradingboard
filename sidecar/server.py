@@ -15,6 +15,7 @@ Hard isolation & read-only guarantees (`BARE_IF_LIMIT = 0`):
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from collections.abc import AsyncIterator, Iterator
@@ -24,6 +25,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from sidecar import context_pack, deepseek_client, holdings_overlay
@@ -31,7 +33,36 @@ from sidecar import context_pack, deepseek_client, holdings_overlay
 RESEARCH_INBOX_ENV = "TB_RESEARCH_INBOX_DIR"
 SIDECAR_CACHE_DIR_ENV = "TB_SIDECAR_CACHE_DIR"
 
+logger = logging.getLogger("sidecar.server")
+
 _INBOX_FILE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$")
+_FS_PATH_LEAK_RE = re.compile(
+    r"(?:/[Uu]sers/|/[Hh]ome/|/[Tt]mp/|/[Ee]tc/|/[Vv]ar/|/[Pp]rivate/|/[Oo]pt/|/[Rr]oot/|"
+    r"[A-Za-z]:\\|\.local/|file://|"
+    r"(?:^|[\s'\"(=:])/(?!api/)[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+)"
+)
+
+
+def _safe_http_detail(
+    fallback: str,
+    exc: Exception,
+    *,
+    sensitive_paths: tuple[str, ...] = (),
+) -> str:
+    """Log full internal error server-side and return a path-free HTTP detail string."""
+    logger.warning("%s (%s: %s)", fallback, type(exc).__name__, exc)
+    msg = str(exc).strip()
+    if not msg or "\\" in msg or _FS_PATH_LEAK_RE.search(msg) is not None:
+        return fallback
+    else:
+        pass
+    for raw in sensitive_paths:
+        cleaned = raw.strip()
+        if cleaned and cleaned in msg:
+            return fallback
+        else:
+            pass
+    return msg
 
 
 class SidecarRuntime:
@@ -274,7 +305,28 @@ def create_app(
         redoc_url=None,
         lifespan=lifespan,
     )
+    api.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:\d+)?$",
+        allow_methods=["GET", "OPTIONS"],
+        allow_headers=["Accept", "Cache-Control"],
+        allow_credentials=False,
+    )
     api.state.runtime = rt
+
+    def _sensitive_paths() -> tuple[str, ...]:
+        vals: list[str] = []
+        for raw in (
+            os.environ.get("DEEPSEEK_KEY_FILE") or "",
+            os.environ.get(holdings_overlay.PRIVATE_HOLDINGS_ENV) or "",
+            str(rt.holdings_file) if rt.holdings_file is not None else "",
+        ):
+            cleaned = raw.strip()
+            if cleaned:
+                vals.append(cleaned)
+            else:
+                pass
+        return tuple(vals)
 
     @api.get("/ai/health")
     def ai_health() -> dict[str, Any]:
@@ -320,7 +372,12 @@ def create_app(
         try:
             status_payload = tb_client.get_json("/api/status")
         except context_pack.TradingBoardReadError as exc:
-            raise HTTPException(status_code=503, detail=f"TradingBoard unreachable: {exc}") from exc
+            raise HTTPException(
+                status_code=503,
+                detail=_safe_http_detail(
+                    "TradingBoard unreachable", exc, sensitive_paths=_sensitive_paths()
+                ),
+            ) from exc
 
         gen, as_of = context_pack._extract_generation_and_as_of(status_payload)
         if not refresh and gen is not None:
@@ -336,7 +393,12 @@ def create_app(
         try:
             ds_client = rt.get_ds_client()
         except deepseek_client.DeepSeekConfigError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=503,
+                detail=_safe_http_detail(
+                    "DeepSeek configuration error", exc, sensitive_paths=_sensitive_paths()
+                ),
+            ) from exc
         if not ds_client.is_configured():
             raise HTTPException(status_code=503, detail="DeepSeek API key not configured")
         else:
@@ -349,9 +411,23 @@ def create_app(
                 holdings_file=rt.holdings_file,
             )
         except holdings_overlay.HoldingsPrivacyError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=422,
+                detail=_safe_http_detail(
+                    "Holdings overlay invalid or unreadable",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
+                ),
+            ) from exc
         except (context_pack.TradingBoardReadError, ValueError) as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=502,
+                detail=_safe_http_detail(
+                    "Failed to build TradingBoard context pack",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
+                ),
+            ) from exc
 
         messages = context_pack.build_llm_messages(pack, mode="fast", morning_brief=True)
         try:
@@ -362,7 +438,12 @@ def create_app(
                 max_tokens=1600,
             )
         except (deepseek_client.DeepSeekAPIError, deepseek_client.DeepSeekConfigError) as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=502,
+                detail=_safe_http_detail(
+                    "Upstream DeepSeek request failed", exc, sensitive_paths=_sensitive_paths()
+                ),
+            ) from exc
 
         effective_gen = pack.generation if pack.generation is not None else gen
         result: dict[str, Any] = {
@@ -395,7 +476,12 @@ def create_app(
         try:
             ds_client = rt.get_ds_client()
         except deepseek_client.DeepSeekConfigError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=503,
+                detail=_safe_http_detail(
+                    "DeepSeek configuration error", exc, sensitive_paths=_sensitive_paths()
+                ),
+            ) from exc
         if not ds_client.is_configured():
             raise HTTPException(status_code=503, detail="DeepSeek API key not configured")
         else:
@@ -410,9 +496,28 @@ def create_app(
                 holdings_file=rt.holdings_file,
             )
         except holdings_overlay.HoldingsPrivacyError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=422,
+                detail=_safe_http_detail(
+                    "Holdings overlay invalid or unreadable",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
+                ),
+            ) from exc
+        except context_pack.TradingBoardReadError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=_safe_http_detail(
+                    "TradingBoard unreachable", exc, sensitive_paths=_sensitive_paths()
+                ),
+            ) from exc
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=400,
+                detail=_safe_http_detail(
+                    "Invalid synthesis query parameter", exc, sensitive_paths=_sensitive_paths()
+                ),
+            ) from exc
 
         chosen_model = (
             ds_client.config.deep_model if mode == "deep" else ds_client.config.fast_model
@@ -460,7 +565,16 @@ def create_app(
                     else:
                         pass
             except (deepseek_client.DeepSeekAPIError, deepseek_client.DeepSeekConfigError) as exc:
-                yield _format_sse("error", {"error": str(exc)})
+                yield _format_sse(
+                    "error",
+                    {
+                        "error": _safe_http_detail(
+                            "Upstream DeepSeek stream failed",
+                            exc,
+                            sensitive_paths=_sensitive_paths(),
+                        )
+                    },
+                )
 
         return StreamingResponse(
             _event_stream(),

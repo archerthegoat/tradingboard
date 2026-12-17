@@ -902,7 +902,7 @@ def test_grokbot_news_briefs_and_pit_metrics_router(isolated_env: Path):
         assert g_nvda.json()["count"] == 1
         assert g_nvda.json()["items"][0]["symbol"] == "NVDA"
 
-        # Lane 2: POST /api/news/metrics (enforces NEWS_ prefix and blocks >3d backfill).
+        # Lane 2: POST /api/news/metrics (enforces NEWS_ prefix and blocks >2d backfill).
         r_bad_prefix = client.post(
             "/api/news/metrics",
             headers=headers,
@@ -914,10 +914,11 @@ def test_grokbot_news_briefs_and_pit_metrics_router(isolated_env: Path):
             "/api/news/metrics",
             headers=headers,
             json={
-                "metrics": [{"series": "NEWS_RISK_SPIKE", "obs_date": "2026-12-10", "value": 4.0}]
+                "metrics": [{"series": "NEWS_RISK_SPIKE", "obs_date": "2026-12-14", "value": 4.0}]
             },
         )
         assert r_backfill.status_code == 422
+        assert "today_ny - 2d" in r_backfill.json()["detail"]
 
         r_ok_m = client.post(
             "/api/news/metrics",
@@ -926,20 +927,72 @@ def test_grokbot_news_briefs_and_pit_metrics_router(isolated_env: Path):
                 "metrics": [
                     {"series": "NEWS_MACRO_RISK_CNT", "obs_date": "2026-12-17", "value": 3.0},
                     {"series": "NEWS_MACRO_RISK_CNT", "obs_date": "2026-12-16", "value": 2.0},
+                    {"series": "NEWS_MACRO_RISK_CNT", "obs_date": "2026-12-15", "value": 1.0},
                 ]
             },
         )
         assert r_ok_m.status_code == 200
-        assert r_ok_m.json()["written"] == 2
+        assert r_ok_m.json()["written"] == 3
         assert r_ok_m.json()["series"] == ["NEWS_MACRO_RISK_CNT"]
 
         ro = db.connect(isolated_env, readonly=True)
         try:
             pts = store.get_series(ro, "NEWS_MACRO_RISK_CNT")
-            assert pts == [("2026-12-16", 2.0), ("2026-12-17", 3.0)]
+            assert pts == [
+                ("2026-12-15", 1.0),
+                ("2026-12-16", 2.0),
+                ("2026-12-17", 3.0),
+            ]
             fresh = store.list_freshness(ro)
             assert fresh["NEWS_MACRO_RISK_CNT"]["dataset_group"] == "news"
             assert fresh["NEWS_BRIEFS"]["dataset_group"] == "news"
+        finally:
+            ro.close()
+
+
+def test_news_metrics_backfill_window_aligns_with_2d_immutability_trigger(isolated_env: Path):
+    """Verify `-2d` posts and idempotent re-posts pass Migration #27 triggers while `-3d` -> 422."""
+    assert news_screen.MAX_METRIC_BACKFILL_DAYS == 2
+    # Anchor at 15:30 UTC on current UTC date so today_ny == today_utc == SQLite date('now').
+    today_utc = datetime.now(UTC).date()
+    live_now = datetime(today_utc.year, today_utc.month, today_utc.day, 15, 30, tzinfo=UTC)
+    d_minus_2 = (today_utc - timedelta(days=2)).isoformat()
+    d_minus_3 = (today_utc - timedelta(days=3)).isoformat()
+
+    mini = FastAPI()
+    mini.include_router(news_screen.router)
+    mini.dependency_overrides[get_now] = lambda: live_now
+    headers = {"X-TB-Agent-Token": "agent-secret-v7"}
+
+    with TestClient(mini) as client:
+        r_old = client.post(
+            "/api/news/metrics",
+            headers=headers,
+            json={"metrics": [{"series": "NEWS_PIT_ALIGN", "obs_date": d_minus_3, "value": 1.0}]},
+        )
+        assert r_old.status_code == 422
+        assert "today_ny - 2d" in r_old.json()["detail"]
+
+        r_first = client.post(
+            "/api/news/metrics",
+            headers=headers,
+            json={"metrics": [{"series": "NEWS_PIT_ALIGN", "obs_date": d_minus_2, "value": 4.0}]},
+        )
+        assert r_first.status_code == 200
+        assert r_first.json()["written"] == 1
+
+        # Idempotent re-post of -2d updates cleanly without hitting Migration #27 trigger!
+        r_repost = client.post(
+            "/api/news/metrics",
+            headers=headers,
+            json={"metrics": [{"series": "NEWS_PIT_ALIGN", "obs_date": d_minus_2, "value": 5.5}]},
+        )
+        assert r_repost.status_code == 200
+        assert r_repost.json()["written"] == 1
+
+        ro = db.connect(isolated_env, readonly=True)
+        try:
+            assert store.get_series(ro, "NEWS_PIT_ALIGN") == [(d_minus_2, 5.5)]
         finally:
             ro.close()
 

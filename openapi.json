@@ -3128,7 +3128,7 @@
     "/api/news/metrics": {
       "post": {
         "summary": "Ingest News Metrics",
-        "description": "Write daily point-in-time `NEWS_*` counters into `series_points` (blocks >3d backfill).",
+        "description": "Write daily point-in-time `NEWS_*` counters into `series_points` (blocks >2d backfill).",
         "operationId": "ingestNewsMetrics",
         "requestBody": {
           "content": {

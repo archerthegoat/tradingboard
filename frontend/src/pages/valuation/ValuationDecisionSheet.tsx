@@ -248,7 +248,7 @@ export function ValuationDecisionSheet({
               <StatusBadge tone={firedCount > 0 ? 'warn' : triggers.length > 0 ? 'neutral' : 'stale'}>{firedCount > 0 ? `已触发 ${firedCount}/${triggers.length}` : triggers.length > 0 ? `监控中 ${triggers.length} 条` : '0 条'}</StatusBadge>
             </div>
             {triggers.length === 0 ? (
-              <p className="py-3 text-xs text-muted">暂未配置客观观察触发点。可通过 <code className="rounded bg-elevated px-1 py-0.5 font-mono text-secondary">tb watchlist trigger add {row.symbol}</code> 添加。</p>
+              <p className="py-3 text-xs text-muted">暂未配置客观观察触发点。可通过 <code className="rounded bg-elevated px-1 py-0.5 font-mono text-secondary">POST /api/watchlist/triggers</code> 添加。</p>
             ) : (
               <ul className="flex flex-col gap-2">
                 {triggers.map((t) => {

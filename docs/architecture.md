@@ -98,7 +98,7 @@ tier-map.yaml    机械风险分层（gate_infra 含 ops/research/**；T1 含 si
 
 - **核心只读 BFF（`:4200`，零写鉴权）**：`GET /api/screens/{market,macro-charts,volatility,breadth,sectors,sector,valuation,quick-fact/{sym},search-index,radar,research-inbox}`、`GET /api/strategies/combine`、`GET /api/news/briefs`、`GET /api/watchlist/triggers`、`GET /api/valuation/dossiers*`、`GET /api/simulations*`，统一走 `memo` 内存缓存 + `screen_snapshots` 持久化快照 + `ETag` + `Cache-Control: private, max-age=60, stale-while-revalidate=3600`。
 - **受控写与被动推送（`:4200`）**：
-  - `TB_AGENT_TOKEN`：`PUT /api/watchlist/sync`（`extra="forbid"`，仅 `plan`/`portfolio`/`prune`）、`POST/DELETE /api/watchlist/triggers`、`POST /api/news/briefs`（长度/HTML/`https://`/禁词/隐私 `422` 门禁、`dedup_hash` 幂等）、`POST /api/news/metrics`（`NEWS_*` 前缀、拒绝 `obs_date < today_ny - 3d` 回填）、`POST /api/data/*`、Dev `explore`/`qualify`/`simulate --save`/`dossier put`；每次写提交原子递增 `meta.generation` 失效读缓存。
+  - `TB_AGENT_TOKEN`：`PUT /api/watchlist/sync`（`extra="forbid"`，仅 `plan`/`portfolio`/`prune`）、`POST/DELETE /api/watchlist/triggers`、`POST /api/news/briefs`（长度/HTML/`https://`/禁词/隐私 `422` 门禁、`dedup_hash` 幂等）、`POST /api/news/metrics`（`NEWS_*` 前缀、拒绝 `obs_date < today_ny - 2d` 回填）、`POST /api/data/*`、Dev `explore`/`qualify`/`simulate --save`/`dossier put`；每次写提交原子递增 `meta.generation` 失效读缓存。
   - `TB_HUMAN_TOKEN`（`human_only` 下独占，硬拒绝 `TB_AGENT_TOKEN` 与废弃 `TB_WRITE_TOKEN`）：OOS 揭封（`promote-check`）、事件 `publish` 与策略 `promote`。
 - **Sidecar 只读接口（`:4201`，GET-only）**：`GET /ai/health`、`GET /ai/morning-brief`（按 Core `meta.generation` 缓存，命中 `<50ms`）、`GET /ai/synthesize`（`text/event-stream` SSE，带 `tb_data_hash`）、`GET /ai/research-inbox`（只读 `TB_RESEARCH_INBOX_DIR`）。
 
@@ -110,7 +110,7 @@ tier-map.yaml    机械风险分层（gate_infra 含 ops/research/**；T1 含 si
   - `watchlist`：`list CHECK IN ('index', 'plan', 'portfolio', 'watch')`（`portfolio > plan`，兼容历史 `'watch'` 回退，零持仓/成本字段）+ `watchlist_triggers`；
   - `news_briefs`：结构化催化简报表（`dedup_hash UNIQUE`、90 天 TTL、多维索引）。
 - **验证账本与估值档案表**：`events` / `event_trials`、`strategies` / `strategy_trials`（4 触发器不可篡改 SHA-256 哈希链，支持 `v1.0..v1.3`）、`screening_audit`、`simulation_runs`、`valuation_dossiers`（`dossier/1` + 零 LLM `verify-grounding`）。
-- **连接池与两级缓存**：线程局部只读 SQLite 连接池（`query_only=ON`、`1 GiB` `mmap`、`synchronous=NORMAL`）+ L1 进程内 `memo`（`512 条 / 256 MiB`、核心屏幕钉固、按 `(meta.generation, db_inode, PRAGMA data_version)` 校验、缓存原始 JSON 与预压缩 GZip）+ L2 SQLite `screen_snapshots` 跨重启透读。
+- **连接池与两级缓存**：线程局部只读 SQLite 连接池（`query_only=ON`、`1 GiB` `mmap`、`synchronous=NORMAL`）+ L1 进程内 `memo`（`512 条 / 256 MiB`、核心屏幕钉固、按 `(meta.generation, db_inode, PRAGMA schema_version)` 校验、缓存原始 JSON 与预压缩 GZip）+ L2 SQLite `screen_snapshots` 跨重启透读。
 
 ## 运行与可迁移性
 

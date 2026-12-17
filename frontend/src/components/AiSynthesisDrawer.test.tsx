@@ -267,6 +267,170 @@ describe('AiSynthesisDrawer', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('流式连接中断')
     })
   })
+
+  test('keeps relative /ai/* URLs when same-origin /ai/health succeeds with 200', async () => {
+    const requestedFullUrls: string[] = []
+    vi.stubGlobal('location', new URL('http://127.0.0.1:4200/radar'))
+    vi.stubGlobal('EventSource', MockEventSource as unknown as typeof EventSource)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init)
+        expect(req.method).toBe('GET')
+        requestedFullUrls.push(req.url)
+        const url = new URL(req.url)
+        if (url.origin === 'http://127.0.0.1:4200' && url.pathname === '/ai/health') {
+          return json({
+            status: 'ok',
+            tb_reachable: true,
+            deepseek_configured: true,
+            holdings_overlay_active: false,
+            cached_morning_brief_gen: 21,
+            fast_model: 'deepseek-chat',
+            deep_model: 'deepseek-reasoner',
+          })
+        }
+        if (url.origin === 'http://127.0.0.1:4200' && url.pathname === '/ai/morning-brief') {
+          return json({
+            cached: true,
+            generation: 21,
+            as_of: '2026-12-17',
+            tb_data_hash: 'aaaa1111bbbb2222',
+            citation: '[tb_data_hash:aaaa1111bbbb]',
+            model: 'deepseek-chat',
+            generated_at: '2026-12-17T08:00:00Z',
+            brief_md: '## 同源代理晨报\n- 零跨域直连',
+            holdings_overlay_active: false,
+            oos_accessed: false,
+          })
+        }
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    renderDrawer('/radar')
+    expect(await screen.findByText('同源代理晨报')).toBeInTheDocument()
+    expect(requestedFullUrls).toEqual([
+      'http://127.0.0.1:4200/ai/health',
+      'http://127.0.0.1:4200/ai/morning-brief',
+    ])
+
+    await userEvent.click(screen.getByRole('button', { name: /总结今日四柱姿态与核心风控触发点/ }))
+    expect(MockEventSource.instances).toHaveLength(1)
+    expect(MockEventSource.instances[0]!.url.startsWith('/ai/synthesize?')).toBe(true)
+  })
+
+  test('falls back seamlessly from same-origin 404 on http://127.0.0.1:4200 to http://127.0.0.1:4201 for health, morning-brief, and EventSource', async () => {
+    const requestedFullUrls: string[] = []
+    vi.stubGlobal('location', new URL('http://127.0.0.1:4200/radar'))
+    vi.stubGlobal('EventSource', MockEventSource as unknown as typeof EventSource)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init)
+        expect(req.method).toBe('GET')
+        requestedFullUrls.push(req.url)
+        const url = new URL(req.url)
+        if (url.origin === 'http://127.0.0.1:4200' && url.pathname === '/ai/health') {
+          return json({ detail: 'Not Found' }, 404)
+        }
+        if (url.origin === 'http://127.0.0.1:4201' && url.pathname === '/ai/health') {
+          return json({
+            status: 'ok',
+            tb_reachable: true,
+            deepseek_configured: true,
+            holdings_overlay_active: false,
+            cached_morning_brief_gen: 33,
+            fast_model: 'deepseek-chat',
+            deep_model: 'deepseek-reasoner',
+          })
+        }
+        if (url.origin === 'http://127.0.0.1:4201' && url.pathname === '/ai/morning-brief') {
+          return json({
+            cached: true,
+            generation: 33,
+            as_of: '2026-12-17',
+            tb_data_hash: 'cccc3333dddd4444',
+            citation: '[tb_data_hash:cccc3333dddd]',
+            model: 'deepseek-chat',
+            generated_at: '2026-12-17T08:15:00Z',
+            brief_md: '## 回环侧车直连晨报\n- 自动回退至 :4201',
+            holdings_overlay_active: false,
+            oos_accessed: false,
+          })
+        }
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    renderDrawer('/radar')
+    expect(await screen.findByText('回环侧车直连晨报')).toBeInTheDocument()
+    expect(requestedFullUrls).toEqual([
+      'http://127.0.0.1:4200/ai/health',
+      'http://127.0.0.1:4201/ai/health',
+      'http://127.0.0.1:4201/ai/morning-brief',
+    ])
+
+    await userEvent.click(screen.getByRole('button', { name: /总结今日四柱姿态与核心风控触发点/ }))
+    expect(MockEventSource.instances).toHaveLength(1)
+    expect(MockEventSource.instances[0]!.url.startsWith('http://127.0.0.1:4201/ai/synthesize?')).toBe(true)
+  })
+
+  test('falls back to http://localhost:4201 on non-JSON same-origin HTML and never retries :4201 on non-loopback hosts', async () => {
+    const requestedLoopback: string[] = []
+    vi.stubGlobal('location', new URL('http://localhost:4200/radar'))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init)
+        requestedLoopback.push(req.url)
+        const url = new URL(req.url)
+        if (url.origin === 'http://localhost:4200' && url.pathname === '/ai/health') {
+          return new Response('<!doctype html><html></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          })
+        }
+        if (url.origin === 'http://localhost:4201' && url.pathname === '/ai/health') {
+          return json({
+            status: 'ok',
+            tb_reachable: true,
+            deepseek_configured: false,
+            holdings_overlay_active: false,
+            cached_morning_brief_gen: null,
+            fast_model: 'deepseek-chat',
+            deep_model: 'deepseek-reasoner',
+          })
+        }
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    const { unmount } = renderDrawer('/radar')
+    expect(await screen.findByText(/尚未配置 DeepSeek API Key/)).toBeInTheDocument()
+    expect(requestedLoopback).toEqual([
+      'http://localhost:4200/ai/health',
+      'http://localhost:4201/ai/health',
+    ])
+    unmount()
+
+    const requestedRemote: string[] = []
+    vi.stubGlobal('location', new URL('https://board.example.ts.net/radar'))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init)
+        requestedRemote.push(req.url)
+        return json({ detail: 'Not Found' }, 404)
+      }),
+    )
+
+    renderDrawer('/radar')
+    expect(
+      await screen.findByText('DeepSeek AI 研判服务当前离线，TradingBoard 核心数据与图表完全不受影响'),
+    ).toBeInTheDocument()
+    expect(requestedRemote).toEqual(['https://board.example.ts.net/ai/health'])
+  })
 })
 
 describe('TradingViewLink', () => {

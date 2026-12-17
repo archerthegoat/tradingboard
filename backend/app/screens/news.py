@@ -61,7 +61,7 @@ MAX_TAGS = 16
 MAX_BRIEFS_PER_BATCH = 100
 MAX_METRICS_PER_BATCH = 200
 MAX_TTL_DAYS = 90
-MAX_METRIC_BACKFILL_DAYS = 3
+MAX_METRIC_BACKFILL_DAYS = 2
 
 _SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9._\-]{0,23}$")
 _NEWS_SERIES_RE = re.compile(r"^NEWS_[A-Z0-9_]{1,58}$")
@@ -608,7 +608,7 @@ def ingest_news_metrics(
     conn: Conn,
     now: Now,
 ) -> NewsMetricsIngestResponse:
-    """Write daily point-in-time `NEWS_*` counters into `series_points` (blocks >3d backfill)."""
+    """Write daily point-in-time `NEWS_*` counters into `series_points` (blocks >2d backfill)."""
     metrics_in = body.metrics if isinstance(body, NewsMetricsBatchRequest) else [body]
     today_ny = now.astimezone(NEW_YORK).date()
     earliest_allowed = today_ny - timedelta(days=MAX_METRIC_BACKFILL_DAYS)
@@ -620,7 +620,7 @@ def ingest_news_metrics(
             raise HTTPException(
                 422,
                 f"拒绝历史回填：{item.series} 的 obs_date={item.obs_date} "
-                f"早于允许下限 {earliest_allowed.isoformat()}（today_ny - 3d）",
+                f"早于允许下限 {earliest_allowed.isoformat()}（today_ny - 2d）",
             )
         elif obs > latest_allowed:
             raise HTTPException(

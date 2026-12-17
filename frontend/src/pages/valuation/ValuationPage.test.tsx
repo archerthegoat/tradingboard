@@ -596,7 +596,10 @@ test('v7 Single-Scroll 3-Question Decision Sheet renders zero tabs, TradingView 
   expect(requests.filter((r) => r.url.pathname === '/api/valuation/dossiers/MSFT')).toHaveLength(0)
 
   // Empty states for triggers & briefs on MSFT
-  expect(within(sheet).getByLabelText('观察触发点')).toHaveTextContent('暂未配置客观观察触发点')
+  const emptyTrigBox = within(sheet).getByLabelText('观察触发点')
+  expect(emptyTrigBox).toHaveTextContent('暂未配置客观观察触发点')
+  expect(emptyTrigBox).toHaveTextContent('POST /api/watchlist/triggers')
+  expect(emptyTrigBox.textContent ?? '').not.toContain('tb watchlist trigger add')
   expect(within(sheet).getByLabelText('GrokBot 个股近期新闻催化')).toHaveTextContent('近 14 日暂无 GrokBot 个股催化简报')
 
   expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)

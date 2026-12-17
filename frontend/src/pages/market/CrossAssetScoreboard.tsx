@@ -21,7 +21,7 @@ import {
 import { useQuickFact } from '@/components/QuickFactContext'
 import { changeColor, percent, price } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { fmtPct, isNum } from './marketFormat'
+import { deriveVerdictToneFromText, fmtPct, isNum } from './marketFormat'
 
 type AssetClassFilter = 'all' | CrossAssetClassKey
 type SortKey = 'ret_1w' | 'ret_1m' | 'ret_3m' | 'tsmom_126' | 'ret_1y' | 'rv20' | 'max_dd_1y'
@@ -285,7 +285,7 @@ export function CrossAssetScoreboard() {
   const backendVerdict = volData?.rotation_verdict?.trim() || null
   const fallbackVerdict = deriveRotationVerdict(coreAnchors)
   const verdictHeadline = backendVerdict ?? fallbackVerdict.headline
-  const verdictTone = fallbackVerdict.tone
+  const verdictTone = backendVerdict ? deriveVerdictToneFromText(backendVerdict) : fallbackVerdict.tone
   const asOf = volData?.as_of ?? macroData?.as_of ?? '—'
 
   return (
@@ -322,7 +322,9 @@ export function CrossAssetScoreboard() {
               ? 'border-rose-500/30 bg-rose-500/10 text-primary'
               : verdictTone === 'warn'
                 ? 'border-amber-500/30 bg-amber-500/10 text-primary'
-                : 'border-sky-500/30 bg-sky-500/10 text-primary',
+                : verdictTone === 'neutral'
+                  ? 'border-border-strong bg-surface/80 text-primary'
+                  : 'border-sky-500/30 bg-sky-500/10 text-primary',
         )}
       >
         <div className="flex items-center gap-2.5">

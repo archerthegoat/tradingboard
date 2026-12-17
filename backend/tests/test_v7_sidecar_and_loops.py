@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -48,6 +49,8 @@ else:
     pass
 
 from sidecar import context_pack, deepseek_client, holdings_overlay, server  # noqa: E402
+
+from app import main as core_main  # noqa: E402
 
 
 def _load_module(mod_name: str, rel_path: str) -> Any:
@@ -201,11 +204,34 @@ def test_holdings_overlay_accepts_valid_percentage_only_and_rejects_bad_bounds(t
     assert [p["ticker"] for p in loaded["positions"]] == ["NVDA", "MSFT"]
     assert loaded["positions"][0]["asset_class"] == "equity"
 
-    # Unknown extra key, NaN, out-of-range weight, >105% total, currency string -> all rejected.
+    assert holdings_overlay.MAX_TOTAL_WEIGHT_PCT == 100.5
+
+    # Exact 100.5% boundary is accepted; 100.6% is rejected fail-closed.
+    boundary_ok = holdings_overlay.validate_holdings_weights(
+        {
+            "as_of": "2026-12-16",
+            "cash_weight_pct": 20.5,
+            "positions": [
+                {"ticker": "MSFT", "asset_class": "equity", "weight_pct": 30.0},
+                {"ticker": "NVDA", "asset_class": "equity", "weight_pct": 50.0},
+            ],
+        }
+    )
+    assert boundary_ok["cash_weight_pct"] == 20.5
+
+    # Unknown extra key, NaN, out-of-range weight, >100.5% total, currency string -> all rejected.
     for bad_payload in (
         {**valid_raw, "notes": "secret"},
         {**valid_raw, "cash_weight_pct": float("nan")},
         {**valid_raw, "cash_weight_pct": -1.0},
+        {
+            "as_of": "2026-12-16",
+            "cash_weight_pct": 20.6,
+            "positions": [
+                {"ticker": "MSFT", "asset_class": "equity", "weight_pct": 30.0},
+                {"ticker": "NVDA", "asset_class": "equity", "weight_pct": 50.0},
+            ],
+        },
         {
             "as_of": "2026-12-16",
             "cash_weight_pct": 60.0,
@@ -288,12 +314,19 @@ def test_context_pack_isolation_news_framing_and_compaction(tmp_path: Path, monk
         opener=_fake_tb_opener,
     )
 
-    # Blocked OOS/privileged paths fail closed before any HTTP request.
+    # Blocked OOS/privileged/URL-encoded traversal paths fail closed before any HTTP request.
     for blocked in (
         "/api/strategies/7/promote-check",
         "/api/strategies/7/promote",
         "/api/events/1/publish",
         "/api/strategies/7/tearsheet?split=full_unsealed",
+        "/api/strategies/1/%2e%2e/status",
+        "/api/strategies/1/%252e%252e/status",
+        "/api/strategies/1/%25252e%25252e/status",
+        "/api/strategies/1/%70%72%6f%6d%6f%74%65",
+        "/api/strategies/1/%2570%2572%256f%256d%256f%2574%2565",
+        "/api/events/1/%70%75%62%6c%69%73%68",
+        "/%61%70%69/status",
     ):
         with pytest.raises(context_pack.SidecarIsolationError):
             client.get_json(blocked)
@@ -597,6 +630,205 @@ def test_sidecar_server_health_morning_brief_sse_and_research_inbox(tmp_path: Pa
         assert card["name"] == "Alpha Trend Defense"
         assert card["strategy_id"] == 19
         assert card["metrics"]["fdr_q"] == 0.03
+
+
+def test_core_spa_ai_404_and_sidecar_loopback_cors(tmp_path: Path, monkeypatch):
+    for key in ("TB_HUMAN_TOKEN", "TB_WRITE_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+
+    # (a) Core SPA catch-all returns HTTP 404 (NEVER index.html) for /ai/* and /api/*.
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><html><body>SPA</body></html>", "utf-8")
+    (dist / "assets" / "app.js").write_text("console.log('ok');", "utf-8")
+
+    spa_app = FastAPI()
+    core_main.mount_frontend(spa_app, dist)
+    with TestClient(spa_app) as tc:
+        r_spa = tc.get("/radar")
+        assert r_spa.status_code == 200
+        assert "<!doctype html>" in r_spa.text.lower()
+
+        for missing_path in (
+            "/ai/health",
+            "/ai/morning-brief",
+            "/ai/synthesize?page=radar&q=test",
+            "/ai",
+            "/api/does-not-exist",
+        ):
+            r_miss = tc.get(missing_path)
+            assert r_miss.status_code == 404, f"Expected 404 for {missing_path}"
+            assert "text/html" not in r_miss.headers.get("content-type", "").lower()
+            assert "<!doctype html>" not in r_miss.text.lower()
+
+    # (b) Sidecar CORS allows loopback origins (GET/OPTIONS, no credentials) and denies external.
+    def _ok_tb(_req: Any, timeout: float = 15.0) -> _FakeHTTPResponse:
+        return _FakeHTTPResponse({"generation": 1, "as_of": "2026-12-17"})
+
+    rt = server.SidecarRuntime(
+        tb_client=context_pack.TradingBoardReadClient(
+            base_url="http://127.0.0.1:4200", opener=_ok_tb
+        ),
+        ds_client=deepseek_client.DeepSeekClient(
+            deepseek_client.DeepSeekConfig(
+                api_base="https://api.deepseek.com",
+                fast_model="deepseek-chat",
+                deep_model="deepseek-reasoner",
+                api_key="sk-mock",
+            )
+        ),
+    )
+    sidecar_app = server.create_app(rt, enforce_isolation=True)
+    with TestClient(sidecar_app) as sc:
+        for allowed_origin in ("http://127.0.0.1:4200", "http://localhost:4200"):
+            r_get = sc.get("/ai/health", headers={"Origin": allowed_origin})
+            assert r_get.status_code == 200
+            assert r_get.headers.get("access-control-allow-origin") == allowed_origin
+            assert r_get.headers.get("access-control-allow-credentials") != "true"
+
+            r_opt = sc.options(
+                "/ai/health",
+                headers={
+                    "Origin": allowed_origin,
+                    "Access-Control-Request-Method": "GET",
+                    "Access-Control-Request-Headers": "Accept, Cache-Control",
+                },
+            )
+            assert r_opt.status_code == 200
+            assert r_opt.headers.get("access-control-allow-origin") == allowed_origin
+            assert "GET" in r_opt.headers.get("access-control-allow-methods", "")
+
+        for denied_origin in (
+            "https://evil.example.com",
+            "http://127.0.0.1.evil.example.com:4200",
+        ):
+            r_denied_get = sc.get("/ai/health", headers={"Origin": denied_origin})
+            assert r_denied_get.status_code == 200
+            assert "access-control-allow-origin" not in r_denied_get.headers
+
+            r_denied_opt = sc.options(
+                "/ai/health",
+                headers={
+                    "Origin": denied_origin,
+                    "Access-Control-Request-Method": "GET",
+                },
+            )
+            assert "access-control-allow-origin" not in r_denied_opt.headers
+
+
+def test_sidecar_http_errors_never_leak_local_filesystem_paths(tmp_path: Path, monkeypatch):
+    for key in (
+        "TB_HUMAN_TOKEN",
+        "TB_WRITE_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_KEY_FILE",
+        holdings_overlay.PRIVATE_HOLDINGS_ENV,
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    secret_dir = tmp_path / "vault_sentinel_9911"
+    secret_dir.mkdir()
+
+    def _assert_no_path_leak(text: str, forbidden_path: Path) -> None:
+        assert str(forbidden_path) not in text
+        assert str(tmp_path) not in text
+        assert "vault_sentinel_9911" not in text
+        assert forbidden_path.name not in text
+
+    def _ok_tb(req: Any, timeout: float = 15.0) -> _FakeHTTPResponse:
+        if req.full_url.endswith("/api/status"):
+            return _FakeHTTPResponse({"generation": 7, "as_of": "2026-12-17"})
+        elif "/api/news/briefs" in req.full_url:
+            return _FakeHTTPResponse({"items": []})
+        else:
+            return _FakeHTTPResponse({"ok": True})
+
+    tb_ok = context_pack.TradingBoardReadClient(base_url="http://127.0.0.1:4200", opener=_ok_tb)
+
+    # 1. Missing DEEPSEEK_KEY_FILE -> HTTP 503 with ZERO path echo.
+    missing_key = secret_dir / "missing_deepseek.key"
+    monkeypatch.setenv("DEEPSEEK_KEY_FILE", str(missing_key))
+    with pytest.raises(deepseek_client.DeepSeekConfigError) as missing_exc:
+        deepseek_client.resolve_deepseek_api_key({"DEEPSEEK_KEY_FILE": str(missing_key)})
+    assert str(missing_exc.value) == "DEEPSEEK_KEY_FILE does not exist"
+    _assert_no_path_leak(str(missing_exc.value), missing_key)
+
+    app_missing_key = server.create_app(server.SidecarRuntime(tb_client=tb_ok))
+    with TestClient(app_missing_key) as tc:
+        r_mb = tc.get("/ai/morning-brief")
+        assert r_mb.status_code == 503
+        _assert_no_path_leak(r_mb.text, missing_key)
+
+        r_syn = tc.get("/ai/synthesize?page=radar&q=test")
+        assert r_syn.status_code == 503
+        _assert_no_path_leak(r_syn.text, missing_key)
+
+    # 2. Unreadable DEEPSEEK_KEY_FILE -> HTTP 503 with ZERO path echo.
+    locked_key = secret_dir / "locked_deepseek.key"
+    locked_key.write_text("sk-mock\n", encoding="utf-8")
+    monkeypatch.setenv("DEEPSEEK_KEY_FILE", str(locked_key))
+
+    orig_read_text = Path.read_text
+
+    def _deny_locked(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self == locked_key or self.name == "locked_holdings.json":
+            raise PermissionError(13, "Permission denied", str(self))
+        else:
+            return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", _deny_locked)
+    with TestClient(server.create_app(server.SidecarRuntime(tb_client=tb_ok))) as tc:
+        r_mb = tc.get("/ai/morning-brief")
+        assert r_mb.status_code == 503
+        _assert_no_path_leak(r_mb.text, locked_key)
+
+        r_syn = tc.get("/ai/synthesize?page=radar&q=test")
+        assert r_syn.status_code == 503
+        _assert_no_path_leak(r_syn.text, locked_key)
+
+    # 3. Missing TB_PRIVATE_HOLDINGS_FILE (strict_missing unit check) -> ZERO path echo.
+    missing_holdings = secret_dir / "missing_holdings.json"
+    with pytest.raises(holdings_overlay.HoldingsPrivacyError) as mh_exc:
+        holdings_overlay.load_holdings_overlay(missing_holdings, strict_missing=True)
+    assert str(mh_exc.value) == "Holdings overlay file not found"
+    _assert_no_path_leak(str(mh_exc.value), missing_holdings)
+
+    # 4. Unreadable & invalid TB_PRIVATE_HOLDINGS_FILE -> HTTP 422 with ZERO path echo.
+    monkeypatch.delenv("DEEPSEEK_KEY_FILE", raising=False)
+    ds_ok = deepseek_client.DeepSeekClient(
+        deepseek_client.DeepSeekConfig(
+            api_base="https://api.deepseek.com",
+            fast_model="deepseek-chat",
+            deep_model="deepseek-reasoner",
+            api_key="sk-mock",
+        )
+    )
+    locked_holdings = secret_dir / "locked_holdings.json"
+    locked_holdings.write_text("{}", encoding="utf-8")
+    bad_holdings = secret_dir / "bad_holdings.json"
+    bad_holdings.write_text("{not-valid-json", encoding="utf-8")
+
+    for h_file in (locked_holdings, bad_holdings):
+        rt_h = server.SidecarRuntime(tb_client=tb_ok, ds_client=ds_ok, holdings_file=h_file)
+        with TestClient(server.create_app(rt_h)) as tc:
+            r_mb = tc.get("/ai/morning-brief")
+            assert r_mb.status_code == 422
+            _assert_no_path_leak(r_mb.text, h_file)
+
+            r_syn = tc.get("/ai/synthesize?page=radar&q=test")
+            assert r_syn.status_code == 422
+            _assert_no_path_leak(r_syn.text, h_file)
+
+    # 5. Defensive _safe_http_detail blocks raw Unix/Windows filesystem paths in upstream errors.
+    for leaked_msg in (
+        f"cannot open {secret_dir}/secret.key",
+        "cannot read C:\\Secrets\\holdings.json",
+        f"failed reading /{'etc'}/passwd",
+    ):
+        sanitized = server._safe_http_detail("Safe generic error", RuntimeError(leaked_msg))
+        assert sanitized == "Safe generic error"
 
 
 # ---------------------------------------------------------------------------

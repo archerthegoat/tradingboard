@@ -597,9 +597,9 @@ def _build_catalyst_driver(
         tone = "中性分化"
 
     if top_title:
-        base = f"近 48h 宏观催化 {len(macro_catalysts)} 条（情绪{tone}），焦点：{top_title}"
+        base = f"近 72h 宏观催化 {len(macro_catalysts)} 条（情绪{tone}），焦点：{top_title}"
     else:
-        base = f"近 48h 宏观催化 {len(macro_catalysts)} 条（情绪{tone}）"
+        base = f"近 72h 宏观催化 {len(macro_catalysts)} 条（情绪{tone}）"
 
     if append_watchlist and watchlist_alert_count > 0:
         return f"{base}；观察池触发 {watchlist_alert_count} 项条件提醒。"
@@ -796,7 +796,7 @@ def synthesize_radar_posture(
         if clean_exp is None:
             drivers.append("当前尚无已晋升实盘策略，态势判定仅依据宏观支柱与历史模式客观读数。")
         else:
-            drivers.append("近 48h 无新增高权重宏观冲击，观察池暂无触发条件提醒。")
+            drivers.append("近 72h 无新增高权重宏观冲击，观察池暂无触发条件提醒。")
     else:
         pass
 
