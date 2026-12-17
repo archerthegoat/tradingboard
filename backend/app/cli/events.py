@@ -200,9 +200,14 @@ def run_event_backtest(conn: sqlite3.Connection, args: argparse.Namespace) -> Sn
     effective_as_of = max(eligible_bench_dates) if eligible_bench_dates else None
     has_oos_data = any(d >= ev.FINAL_OOS_START for d in eligible_bench_dates)
 
+    # Anti-0-peek OOS oracle guard: cap live evaluation at `backtest_cutoff` (< FINAL_OOS_START)
+    # so `tb event-backtest --as-of <OOS_DATE>` never leaks `live.triggered` on sealed OOS dates.
+    eligible_dev_dates = [d for d, _ in target_bench if d <= backtest_cutoff]
+    live_as_of = max(eligible_dev_dates) if eligible_dev_dates else None
+
     live = ev.evaluate_live_prompt(
         spec,
-        as_of=effective_as_of,
+        as_of=live_as_of,
         series=inputs.series,
         states=inputs.states,
         cadences=inputs.cadences,
@@ -224,7 +229,9 @@ def run_event_backtest(conn: sqlite3.Connection, args: argparse.Namespace) -> Sn
     else:
         pass
     if live.status == "data_incomplete":
-        warnings.append(f"截至 {effective_as_of or '—'} 实时判定数据未齐：{live.prompt}")
+        warnings.append(
+            f"截至 {live_as_of or effective_as_of or '—'} 实时判定数据未齐：{live.prompt}"
+        )
     else:
         pass
     warnings.extend(report.overfitting_warnings)

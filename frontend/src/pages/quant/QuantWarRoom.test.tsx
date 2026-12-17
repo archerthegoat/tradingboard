@@ -1,0 +1,1028 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
+import { MemoryRouter } from 'react-router'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import type {
+  EventRecordModel,
+  EventTimelineResponse,
+  EventTrialsListResponse,
+  RegimeMatrixResponse,
+  SimulationsListResponse,
+  StrategyRecordModel,
+  StrategyTearsheetResponse,
+  TargetExposureSignalResponse,
+} from '@/api/queries'
+import { QuickFactProvider } from '@/components/QuickFactContext'
+
+const FORBIDDEN_WORDING_RE = /买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i
+import { BacktestComparisonMatrix } from './BacktestComparisonMatrix'
+import { EventTimelineChart } from './EventTimelineChart'
+import { MonteCarloPanel, StrategySignalCard } from './MonteCarloAndSignalView'
+import { groupStrategiesByKey, parseStrategyReport } from './quantHelpers'
+import { QuantileFanChart } from './QuantileFanChart'
+import { QuantPage } from './QuantPage'
+import { StrategyDirectory } from './StrategyDirectory'
+import { RollingDiagnosticsStrip, StrategyTearsheetChart } from './StrategyTearsheetView'
+
+function jsonResponse(payload: unknown, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function renderWrapped(ui: ReactNode, initialEntries: string[] = ['/quant?tab=strategies']) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  })
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={initialEntries}>
+        <QuickFactProvider>{ui}</QuickFactProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+function makeRichStrategyReport() {
+  return {
+    engine_version: 'strategy-v1.3',
+    protocol_version: 'strategy-proto-v1.3',
+    mode: 'explore',
+    verdict: 'pass_dev',
+    spec_hash: '32b151b7e4f90000111122223333444455556666777788889999aaaabbbbcccc',
+    hypothesis_family: 'strategy:drawdown:EQUITY_SPX',
+    objective_enum: 'drawdown',
+    return_basis: 'total_return',
+    data_tier: 'tradeable_etf',
+    survivorship_unverified: false,
+    dev_start: '2000-01-03',
+    dev_end: '2022-11-30',
+    oos_start: '2022-12-01',
+    oos_end: null,
+    n_sessions_dev: 5760,
+    n_sessions_oos: 0,
+    dev_activity: { n_sessions: 5760, e_bar: 0.72, switches: 34, ann_turnover_oneway: 2.1, active_days: 4147, passed: true },
+    dev_benchmark: {
+      e_bar: 0.72,
+      cagr_a_stage_a_pct: 8.6,
+      cagr_a_stage_b_pct: 8.5,
+      cagr_b_stage_a_pct: 6.4,
+      cagr_b_stage_b_pct: 6.3,
+      ulcer_a_stage_b_pct: 14.2,
+      ulcer_b_stage_b_pct: 10.1,
+      mdd_a_stage_b_frac: 0.55,
+      mdd_b_stage_b_frac: 0.39,
+    },
+    dev_hac_stage_a: { sr_ann: 0.88, se_ann: 0.21, t_hac: 4.1, nw_lags: 5 },
+    dev_hac_stage_b: { sr_ann: 0.81, se_ann: 0.21, t_hac: 3.8, nw_lags: 5 },
+    mdd_strat_dev_stage_b_frac: 0.195,
+    max_tolerable_dd_pct: 25,
+    delta_ulcer_dev_stage_b_pct: 3.8,
+    reality_gap_dev: {
+      arithmetic: {
+        stage_a_ann_return: 0.112,
+        stage_b_ann_return: 0.104,
+        total_friction_drag_ann: 0.008,
+        commission_drag_ann: 0.002,
+        spread_drag_ann: 0.003,
+        slippage_drag_ann: 0.003,
+        timing_gap_ann: 0,
+        residual: 0,
+        n_return_sessions: 5760,
+      },
+      compounded: { final_equity_a: 8.4, final_equity_b: 7.9, cagr_a: 0.101, cagr_b: 0.095, log_gap: -0.06 },
+      annualized_turnover: 2.1,
+      total_turnover: 48.0,
+    },
+    walk_forward: {
+      passed: true,
+      evaluable_folds: 3,
+      passing_folds: 3,
+      folds: [
+        { fold_index: 1, start_date: '2000-01-03', end_date: '2007-12-31', n_sessions: 2010, stat_stage_a: 0.72, bench_b_cagr_pct: 4.1, strat_cagr_pct: 7.4, status: 'pass' },
+        { fold_index: 2, start_date: '2008-01-02', end_date: '2015-12-31', n_sessions: 2014, stat_stage_a: 0.86, bench_b_cagr_pct: 6.2, strat_cagr_pct: 10.5, status: 'pass' },
+        { fold_index: 3, start_date: '2016-01-04', end_date: '2022-11-30', n_sessions: 1736, stat_stage_a: 0.79, bench_b_cagr_pct: 8.8, strat_cagr_pct: 11.2, status: 'pass' },
+      ],
+    },
+    plateau: {
+      status: 'pass',
+      passed: true,
+      base_stat: 0.88,
+      min_retention: 0.74,
+      variants: [
+        { param_path: 'regime.window', base_value: 200, perturbed_value: 160, stat: 0.79, retention_ratio: 0.90, passed: true },
+        { param_path: 'regime.window', base_value: 200, perturbed_value: 240, stat: 0.65, retention_ratio: 0.74, passed: true },
+        { param_path: 'stops.k_atr', base_value: 3.0, perturbed_value: 2.4, stat: 0.41, retention_ratio: 0.47, passed: false },
+      ],
+    },
+    crisis_anatomy: [
+      { crisis_key: 'dotcom_2000', start_date: '2000-03-24', end_date: '2002-10-09', covered: true, n_sessions: 638, mdd_a_pct: 44.7, mdd_b_pct: 33.4, mdd_strat_pct: 18.2, less_dd_pp: 15.2 },
+      { crisis_key: 'gfc_2008', start_date: '2007-10-09', end_date: '2009-03-09', covered: true, n_sessions: 356, mdd_a_pct: 55.2, mdd_b_pct: 41.0, mdd_strat_pct: 22.8, less_dd_pp: 18.2 },
+      { crisis_key: 'euro_2011', start_date: '2011-04-29', end_date: '2011-10-03', covered: true, n_sessions: 109, mdd_a_pct: 18.6, mdd_b_pct: 14.2, mdd_strat_pct: 9.1, less_dd_pp: 5.1 },
+      { crisis_key: 'q4_2018', start_date: '2018-09-20', end_date: '2018-12-24', covered: true, n_sessions: 65, mdd_a_pct: 19.3, mdd_b_pct: 15.0, mdd_strat_pct: 10.4, less_dd_pp: 4.6 },
+      { crisis_key: 'covid_2020', start_date: '2020-02-19', end_date: '2020-03-23', covered: true, n_sessions: 23, mdd_a_pct: 33.7, mdd_b_pct: 25.1, mdd_strat_pct: 14.8, less_dd_pp: 10.3 },
+      { crisis_key: 'rate_2022', start_date: '2022-01-03', end_date: '2022-10-12', covered: true, n_sessions: 196, mdd_a_pct: 24.5, mdd_b_pct: 18.8, mdd_strat_pct: 12.6, less_dd_pp: 6.2 },
+    ],
+    fail_reasons: [],
+  }
+}
+
+function makeSampleStrategy(
+  id: number,
+  key: string,
+  name: string,
+  overrides: Partial<StrategyRecordModel> = {},
+): StrategyRecordModel {
+  const report = makeRichStrategyReport()
+  return {
+    id,
+    key,
+    version: 1,
+    spec_hash: `32b151b7e4f90000111122223333444455556666777788889999aaaabbbbccc${id}`,
+    status: 'backtested',
+    definition: {
+      schema_version: 'strategy/3',
+      name,
+      universe: { symbols: ['SPY', 'QQQ'] },
+      regime: {
+        mode: 'signal',
+        signal: { type: 'primitive', kind: 'close_above_sma', symbol: 'SPY', window: 200 },
+        exposure_ladder: [0.0, 1.0],
+      },
+      execution: { fill_convention: 'next_open', cash_yield: 'US3M', commission_bps: 1, spread_bps: 2, slippage_bps: 3 },
+      risk_profile: { max_tolerable_dd_pct: 25 },
+    },
+    objective_enum: 'drawdown',
+    return_basis: 'total_return',
+    data_tier: 'tradeable_etf',
+    survivorship_unverified: false,
+    hypothesis_family: 'strategy:drawdown:EQUITY_SPX',
+    promotable_trial_id: null,
+    latest_trial: null,
+    latest_report: report,
+    live_fdr_passed: true,
+    live_fdr_q: 0.04,
+    lineage_peeks_used: 0,
+    oos_peeks_remaining: 3,
+    promote_eligible: false,
+    promote_block_code: 'missing_matching_pass_dev',
+    promote_block_reason: '需先通过当前规格的样本内检验',
+    promote_recheck_after: null,
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:00:00Z',
+    ...overrides,
+  }
+}
+
+const sampleRegimeMatrix: RegimeMatrixResponse = {
+  schema_version: 'tb.math.regime_matrix/1',
+  split: 'dev_only',
+  basis: 'vix_hybrid',
+  stability: {
+    covered_regimes: 3,
+    positive_regimes_count: 3,
+    regime_active_dispersion: 2.1,
+    worst_regime_key: 'high_vol',
+    worst_regime_active_pp: -1.4,
+    crisis_tail_alpha_pp: 9.8,
+    regime_concentration_flag: false,
+    regimes: {
+      low_vol: { n_sessions: 310, pct_of_sample: 31, ann_active_pp: 1.8, cagr_contrib_pp: 0.6, ann_return_pct: 12.1, hist_es_95_pct: -1.1, hac_sharpe: 1.24, low_sample: false },
+      normal_vol: { n_sessions: 480, pct_of_sample: 48, ann_active_pp: 2.9, cagr_contrib_pp: 1.4, ann_return_pct: 9.4, hist_es_95_pct: -1.9, hac_sharpe: 0.89, low_sample: false },
+      high_vol: { n_sessions: 170, pct_of_sample: 17, ann_active_pp: -1.4, cagr_contrib_pp: -0.2, ann_return_pct: 2.2, hist_es_95_pct: -3.4, hac_sharpe: 0.25, low_sample: false },
+      crisis: { n_sessions: 40, pct_of_sample: 4, ann_active_pp: 9.8, cagr_contrib_pp: 0.4, ann_return_pct: -4.1, hist_es_95_pct: -6.1, hac_sharpe: -0.15, low_sample: true },
+    },
+  },
+  cross_asset: null,
+}
+
+const sampleTearsheet: StrategyTearsheetResponse = {
+  strategy_id: 1,
+  strategy_key: 'spx_guard',
+  version: 1,
+  engine_version: 'strategy-v1.3',
+  protocol_version: 'strategy-proto-v1.3',
+  split: 'dev_only',
+  freq: 'daily',
+  oos_start: '2022-12-01',
+  dev_end_date: '2022-11-30',
+  symbols: ['SPY', 'QQQ'],
+  series: {
+    dates: ['2018-09-20', '2018-12-24', '2020-02-19', '2020-03-23', '2022-01-03', '2022-10-12'],
+    equity_b: [1.0, 0.94, 1.22, 1.09, 1.48, 1.32],
+    equity_a: [1.0, 0.95, 1.24, 1.11, 1.52, 1.36],
+    equity_bench_b: [1.0, 0.91, 1.16, 0.98, 1.35, 1.17],
+    equity_bench_a: [1.0, 0.85, 1.14, 0.86, 1.32, 1.08],
+    underwater_dd_b: [0, -6.0, 0, -10.6, 0, -10.8],
+    underwater_dd_bench_b: [0, -9.0, 0, -15.5, 0, -13.3],
+    exposure: [0.8, 0.4, 0.9, 0.3, 0.85, 0.5],
+    weights_by_symbol: {
+      SPY: [0.5, 0.25, 0.55, 0.2, 0.5, 0.3],
+      QQQ: [0.3, 0.15, 0.35, 0.1, 0.35, 0.2],
+    },
+    rolling_252d_sharpe: [0.9, 0.5, 1.1, 0.6, 1.0, 0.7],
+    rolling_63d_vol: [12.1, 18.4, 13.5, 29.2, 14.8, 21.6],
+    rolling_63d_vol_bench_b: [14.0, 21.0, 15.2, 33.4, 16.5, 24.1],
+    rolling_252d_beta_spy: [0.68, 0.45, 0.74, 0.38, 0.72, 0.52],
+    rolling_252d_active_cagr: [1.2, 0.8, 2.4, 1.5, 3.1, 1.9],
+  },
+  crisis_windows: [
+    { key: 'q4_2018', label: '2018Q4', start: '2018-09-20', end: '2018-12-24' },
+    { key: 'covid_2020', label: '2020 疫情', start: '2020-02-19', end: '2020-03-23' },
+  ],
+  calendar_returns: [],
+  top_drawdowns: [],
+  leg_attribution: [],
+  blotter: [],
+  blotter_total_events: 0,
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('v6.1 /quant Obsidian War-Room Showcase', () => {
+  test('QuantPage renders semantic <main> landmark, <h1>, MethodologyPopover, collapsible rail, and zero top dev-metadata bloat', async () => {
+    const user = userEvent.setup()
+    const strat = makeSampleStrategy(1, 'spx_drawdown_guard', '标普回撤护盾')
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/strategies') {
+          return jsonResponse({
+            engine_version: 'strategy-v1.3',
+            protocol_version: 'strategy-proto-v1.3',
+            oos_start: '2022-12-01',
+            chain_valid: true,
+            chain_errors: [],
+            fdr_m_families: 1,
+            fdr_passing_families: 1,
+            items: [strat],
+          })
+        }
+        if (url.pathname === '/api/strategies/trials') {
+          return jsonResponse({
+            engine_version: 'strategy-v1.3',
+            protocol_version: 'strategy-proto-v1.3',
+            oos_start: '2022-12-01',
+            chain_valid: true,
+            chain_errors: [],
+            fdr_m_families: 1,
+            fdr_passing_families: 1,
+            families: [],
+            trials: [],
+          })
+        }
+        if (url.pathname === '/api/strategies/1/tearsheet') return jsonResponse(sampleTearsheet)
+        if (url.pathname === '/api/math/regime-matrix') return jsonResponse(sampleRegimeMatrix)
+        if (url.pathname === '/api/simulations') return jsonResponse({ schema_version: 'tb.simulations/1', items: [] })
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    renderWrapped(<QuantPage />, ['/quant?tab=strategies'])
+
+    // <main> landmark + <h1> + MethodologyPopover (口径)
+    const main = await screen.findByRole('main')
+    expect(main).toBeInTheDocument()
+    expect(within(main).getByRole('heading', { level: 1, name: '量化验证' })).toBeInTheDocument()
+    expect(within(main).getByRole('button', { name: '量化验证防过拟合口径与协议边界' })).toBeInTheDocument()
+
+    // Sleek 4-KPI Hero Strip sits directly above the fold without stacked lock banners / raw dev metadata
+    const heroStrip = await screen.findByLabelText('策略核心概览带')
+    expect(heroStrip).toHaveTextContent('年化 CAGR')
+    expect(heroStrip).toHaveTextContent('夏普 Sharpe')
+    expect(heroStrip).toHaveTextContent('最大回撤 MaxDD')
+    expect(heroStrip).toHaveTextContent('门控进度')
+    expect(heroStrip).not.toHaveTextContent('missing_matching_pass_dev')
+    expect(heroStrip).not.toHaveTextContent('32b151b7e4f9')
+    expect(heroStrip).not.toHaveTextContent('不可变规格 (strategy/3)')
+    expect(heroStrip.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+
+    // Collapsible sticky left strategy rail toggles cleanly
+    expect(screen.getByRole('complementary', { name: '策略排行榜矩阵' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '收起策略侧栏' }))
+    expect(screen.queryByRole('complementary', { name: '策略排行榜矩阵' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: '展开策略侧栏' }))
+    expect(screen.getByRole('complementary', { name: '策略排行榜矩阵' })).toBeInTheDocument()
+  })
+
+  test('BacktestComparisonMatrix renders all 4 multi-backtest visual panels in a 2x2 grid', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/math/regime-matrix') return jsonResponse(sampleRegimeMatrix)
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    const report = parseStrategyReport(makeRichStrategyReport())
+    renderWrapped(<BacktestComparisonMatrix strategyId={1} report={report} maxTolerableDdPct={25} />)
+
+    const matrix = await screen.findByRole('region', { name: '多维回测对比矩阵' })
+    expect(matrix.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+    expect(matrix.textContent ?? '').not.toContain('NaN')
+
+    // 1. 3-Fold Walk-Forward Bar Chart
+    expect(within(matrix).getByRole('img', { name: '3 折滚动外推分组柱状图' })).toBeInTheDocument()
+    // 2. 6-Crisis MaxDD Grouped Replay Bar Chart with redline
+    const crisisSvg = within(matrix).getByRole('img', { name: '6 轮危机最大回撤分组对比图' })
+    expect(crisisSvg).toBeInTheDocument()
+    expect(crisisSvg.querySelector('[data-crisis-redline="true"]')).not.toBeNull()
+    // 3. ±20% Parameter Plateau Horizontal Retention Bar Chart with glowing ≥50% pass threshold
+    const plateauSvg = within(matrix).getByRole('img', { name: '±20% 参数高原横向留存率柱状图' })
+    expect(plateauSvg).toBeInTheDocument()
+    expect(plateauSvg.querySelector('[data-plateau-threshold="50"]')).not.toBeNull()
+    // 4. 4-State Causal Vol Regime Mini Heatmap with hatched low-sample N/A
+    const heatmap = await within(matrix).findByRole('article', { name: '四态因果波动分期热力卡' })
+    await waitFor(() => {
+      const crisisTile = heatmap.querySelector('[data-mini-regime="crisis"]')
+      expect(crisisTile).toHaveAttribute('data-low-sample', 'true')
+      expect(crisisTile).toHaveTextContent('N/A')
+    })
+  })
+
+  test('QuantileFanChart renders up to 20 spaghetti paths, preserves >=8% top-edge headroom when observed exceeds P95, and pulses redline', () => {
+    // 25 raw paths -> must cap gracefully at 20 rendered spaghetti polylines
+    const spaghetti25 = Array.from({ length: 25 }, (_, i) => [1.0, 1.05 + i * 0.01, 1.12 + i * 0.015])
+    const equityFan = [
+      { step_session: 0, p05: 1.0, p25: 1.0, p50: 1.0, p75: 1.0, p95: 1.0, bench_b_p50: 1.0 },
+      { step_session: 126, p05: 0.92, p25: 1.02, p50: 1.09, p75: 1.16, p95: 1.28, bench_b_p50: 1.05 },
+      { step_session: 252, p05: 0.90, p25: 1.06, p50: 1.20, p75: 1.38, p95: 1.60, bench_b_p50: 1.14 },
+    ]
+    // Realized path spikes to 2.40x (well above P95=1.60x) to verify top-edge non-clipping!
+    const realizedSpike = Array.from({ length: 253 }, (_, i) => 1.0 + (i / 252) * 1.4)
+
+    const { rerender } = renderWrapped(
+      <QuantileFanChart
+        mode="equity"
+        equityPoints={equityFan}
+        samplePaths={spaghetti25}
+        realizedSeries={realizedSpike}
+        horizonSessions={252}
+      />,
+    )
+
+    const eqSvg = screen.getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
+    expect(eqSvg.querySelectorAll('[data-spaghetti="true"]')).toHaveLength(20)
+    const yMax = Number(eqSvg.getAttribute('data-ymax'))
+    const obsMax = Number(eqSvg.getAttribute('data-observed-max'))
+    expect(obsMax).toBeCloseTo(2.4, 2)
+    expect(yMax).toBeGreaterThanOrEqual(obsMax * 1.08 - 1e-3)
+
+    const realizedPoly = eqSvg.querySelector('[data-line="realized-path"]')
+    expect(realizedPoly).not.toBeNull()
+    // padT is 24 -> min SVG Y coordinate MUST stay strictly below top edge (> 24px)
+    expect(Number(realizedPoly?.getAttribute('data-min-y'))).toBeGreaterThan(24)
+
+    // Drawdown mode: pulsing redline + graceful omission when samplePaths is null
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <QuickFactProvider>
+            <QuantileFanChart
+              mode="drawdown"
+              drawdownPoints={[
+                { step_session: 0, p50: 0, p75: 0, p95: 0, p99: 0 },
+                { step_session: 126, p50: 9, p75: 14, p95: 22, p99: 30 },
+                { step_session: 252, p50: 16, p75: 22, p95: 32, p99: 41 },
+              ]}
+              samplePaths={null}
+              maxTolerableDdPct={25}
+              horizonSessions={252}
+            />
+          </QuickFactProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const ddSvg = screen.getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
+    expect(ddSvg.querySelectorAll('[data-spaghetti="true"]')).toHaveLength(0)
+    const redline = ddSvg.querySelector('[data-line="max-dd-redline"]')
+    expect(redline).not.toBeNull()
+    expect(redline?.getAttribute('class') ?? '').toContain('tb-pulse-redline')
+  })
+
+  test('MonteCarloPanel + StrategySignalCard purge ALL raw debug chips and render backend terminal_tuw_hist + spaghetti paths', async () => {
+    const tuwHist = { bin_edges: [0, 60, 120, 240, 360], counts: [500, 900, 420, 180] }
+    const simWithSpaghetti: SimulationsListResponse = {
+      schema_version: 'tb.simulations/1',
+      items: [
+        {
+          id: 501,
+          created_at: '2026-12-10T00:00:00Z',
+          engine: 'block_bootstrap',
+          scenario_id: 'pr_stationary_auto',
+          strategy_id: 1,
+          event_id: null,
+          spec_hash: '32b151b7e4f9',
+          split: 'dev_only',
+          n_paths: 5000,
+          horizon_sessions: 252,
+          report: {
+            mc_version: 'mc-v1.2',
+            mc_seed: 'deadbeef12345678',
+            mean_block_length: 20,
+            assumptions_note: '平稳块自助。',
+            terminal_return_pct: { p05: -5, p25: 4, p50: 10, p75: 16, p95: 24, mean: 10.2 },
+            cagr_pct: { p05: -5, p25: 4, p50: 10, p75: 16, p95: 24, mean: 10.2 },
+            active_cagr_pp: { p05: -1, p25: 1, p50: 2.8, p75: 4.5, p95: 7.0, mean: 2.8 },
+            max_drawdown_pct: { p05: 6, p25: 11, p50: 16, p75: 21, p95: 28, p99: 35, mean: 17 },
+            time_under_water_sessions: { p05: 20, p25: 70, p50: 140, p75: 230, p95: 340, mean: 150 },
+            sharpe_ann: { p05: 0.1, p25: 0.5, p50: 0.85, p75: 1.15, p95: 1.5, mean: 0.85 },
+            prob_loss: 0.11,
+            prob_underperform_bench_b: 0.19,
+            prob_dd_exceeds: { '15': 0.5, '20': 0.25, '30': 0.05 },
+            prob_tuw_exceeds_1y: 0.22,
+            prob_tuw_exceeds_2y: 0.02,
+            prob_ruin_or_stopout: 0.01,
+            es_95_terminal_return_pct: -9.2,
+            es_95_max_drawdown_pct: 32.1,
+            observed_path_percentile_rank: 64.0,
+            equity_fan: [
+              { step_session: 0, p05: 1.0, p25: 1.0, p50: 1.0, p75: 1.0, p95: 1.0, bench_b_p50: 1.0 },
+              { step_session: 252, p05: 0.95, p25: 1.04, p50: 1.1, p75: 1.16, p95: 1.24, bench_b_p50: 1.06 },
+            ],
+            drawdown_fan: [
+              { step_session: 0, p50: 0, p75: 0, p95: 0, p99: 0 },
+              { step_session: 252, p50: 16, p75: 21, p95: 28, p99: 35 },
+            ],
+            // Additive v6.1 Track C backend payload fields (natively typed on SimulationReport):
+            sample_paths: [
+              [1.0, 1.08],
+              [1.0, 0.96],
+              [1.0, 1.15],
+            ],
+            sample_dd_paths: [
+              [0, 12],
+              [0, 24],
+            ],
+            sample_path_steps: [0, 252],
+            sample_path_tags: ['worst_mdd', 'p05', 'p95'],
+            terminal_tuw_hist: tuwHist,
+          },
+        },
+      ],
+    }
+
+    const staleSignal: TargetExposureSignalResponse = {
+      schema_version: 'target_exposure/1',
+      producer: 'tradingboard',
+      engine_version: 'strategy-v1.3',
+      protocol_version: 'strategy-proto-v1.3',
+      stability: 'experimental',
+      strategy_id: 'spx_guard:v1',
+      strategy_spec_hash: '32b151b7e4f90000111122223333444455556666777788889999aaaabbbbcccc',
+      data_hash: 'abc',
+      return_basis: 'total_return',
+      return_basis_enum: { code: 'total_return', label: '全收益' },
+      data_as_of: '2026-12-08',
+      signal_for_session: '2026-12-09',
+      signal_basis: 'close',
+      fill_convention: 'next_open',
+      stale: true,
+      complete: true,
+      actionable: false,
+      missing_reasons: [],
+      sleeve_exposure: 0.75,
+      prev_sleeve_exposure: 0.5,
+      legs: [
+        {
+          symbol: 'SPY',
+          weight: 0.75,
+          prev_weight: 0.5,
+          state: { code: 'active', label: '持仓中' },
+          reason_codes: [{ code: 'trend_on', label: '趋势达标' }],
+          reference_stop: null,
+        },
+      ],
+      trial: null,
+      cost_assumptions: { commission_bps: 1, spread_bps: 2, slippage_bps: 3, cash_yield: 'US3M' },
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/simulations') return jsonResponse(simWithSpaghetti)
+        if (url.pathname === '/api/strategies/1/signal') return jsonResponse(staleSignal)
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    renderWrapped(
+      <div>
+        <MonteCarloPanel strategyId={1} strategyKey="spx_guard" version={1} maxTolerableDdPct={25} />
+        <StrategySignalCard strategyId={1} strategyKey="spx_guard" version={1} />
+      </div>,
+    )
+
+    const mcPanel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
+    const sigPanel = await screen.findByRole('region', { name: '实时只读信号契约预览' })
+    await waitFor(() => expect(sigPanel).toHaveTextContent('数据齐备'))
+
+    // Dual fans with spaghetti paths + Track C sample_path_steps / sample_path_tags + backend TUW histogram rendered
+    const eqSvg = within(mcPanel).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
+    const ddSvg = within(mcPanel).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
+    expect(eqSvg.querySelectorAll('[data-spaghetti="true"]')).toHaveLength(3)
+    expect(eqSvg.querySelector('[data-path-tag="worst_mdd"]')).not.toBeNull()
+    expect(eqSvg.querySelector('[data-path-tag="p05"]')).not.toBeNull()
+    expect(eqSvg.querySelector('[data-path-tag="p95"]')).not.toBeNull()
+    expect(ddSvg.querySelectorAll('[data-spaghetti="true"]')).toHaveLength(2)
+    expect(ddSvg.querySelector('[data-path-tag="worst_mdd"]')).not.toBeNull()
+    const tuwCard = within(mcPanel).getByRole('img', { name: '水下回撤时长分布直方图' }).closest('article')
+    expect(tuwCard).toHaveAttribute('data-hist-source', 'backend')
+
+    // Crisp Chinese institutional badges present
+    expect(sigPanel).toHaveTextContent('数据齐备')
+    expect(sigPanel).toHaveTextContent('仅研究')
+    expect(sigPanel).toHaveTextContent('数据滞后')
+    expect(within(sigPanel).getByRole('img', { name: '组合目标暴露仪表盘' })).toBeInTheDocument()
+
+    // Strict jargon purge on primary visible canvas!
+    const combinedVisibleText = `${mcPanel.textContent ?? ''} ${sigPanel.textContent ?? ''}`
+    for (const rawJargon of [
+      'complete=true',
+      'complete=false',
+      'actionable=true',
+      'actionable=false',
+      'stale=true',
+      'FAIL-CLOSED',
+      '(target_exposure/1)',
+      '(strategy/1)',
+      'mc_version=',
+      'mc_seed=',
+      'missing_matching_pass_dev',
+      'p_family_above_threshold',
+      'walk_forward_failed',
+      'loco_failed',
+    ]) {
+      expect(combinedVisibleText).not.toContain(rawJargon)
+    }
+    expect(combinedVisibleText).not.toMatch(FORBIDDEN_WORDING_RE)
+  })
+
+  test('MultiStrategyOverlayCard renders 2 synced panes and requests full_unsealed ONLY when all selected strategies are promoted', async () => {
+    const user = userEvent.setup()
+    const compareSplitCalls: Array<{ ids: string | null; split: string | null }> = []
+    const promo1 = makeSampleStrategy(10, 'promo_alpha', '已晋升策略 A', { status: 'promoted', promotable_trial_id: 1 })
+    const promo2 = makeSampleStrategy(11, 'promo_beta', '已晋升策略 B', { status: 'promoted', promotable_trial_id: 2 })
+    const dev3 = makeSampleStrategy(12, 'dev_gamma', '样本内策略 C', { status: 'backtested', promotable_trial_id: null })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        const m = url.pathname.match(/^\/api\/strategies\/(\d+)\/tearsheet$/)
+        if (m) {
+          return jsonResponse({ ...sampleTearsheet, strategy_id: Number(m[1]), split: url.searchParams.get('split') ?? 'dev_only' })
+        }
+        if (url.pathname === '/api/strategies/compare') {
+          const idsParam = url.searchParams.get('ids')
+          const splitParam = url.searchParams.get('split')
+          compareSplitCalls.push({ ids: idsParam, split: splitParam })
+          const reqIds = (idsParam ?? '').split(',').map(Number).filter((n) => n > 0)
+          return jsonResponse({
+            schema_version: 'tb.strategies.compare/1',
+            split: splitParam ?? 'dev_only',
+            common_start: '2018-09-20',
+            common_end: '2022-10-12',
+            dates: sampleTearsheet.series.dates,
+            items: reqIds.map((id, idx) => ({
+              strategy_id: id,
+              strategy_key: id === 10 ? 'promo_alpha' : id === 11 ? 'promo_beta' : 'dev_gamma',
+              version: 1,
+              cagr_b_pct: 9.5 - idx,
+              active_cagr_pp: 2.1,
+              hac_sharpe_b: 0.85,
+              mdd_b_pct: 15.2,
+              normalized_equity_b: sampleTearsheet.series.equity_b.map((v: number | null) => (v != null ? v + idx * 0.05 : null)),
+              underwater_dd_b: sampleTearsheet.series.underwater_dd_b,
+            })),
+            correlation_matrix: null,
+          })
+        }
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    const groups = groupStrategiesByKey([promo1, promo2, dev3])
+    renderWrapped(
+      <StrategyDirectory
+        variant="table"
+        groups={groups}
+        families={[]}
+        selectedGroupKey="promo_alpha"
+        onSelectStrategy={vi.fn()}
+      />,
+    )
+
+    // Check 2 promoted strategies -> MUST fetch split=full_unsealed and render 2 synced panes!
+    await user.click(screen.getByRole('checkbox', { name: '叠加对比 promo_alpha' }))
+    await user.click(screen.getByRole('checkbox', { name: '叠加对比 promo_beta' }))
+
+    const overlayRegion = await screen.findByRole('region', { name: '多策略叠加对比卡' })
+    expect(await within(overlayRegion).findByTestId('multi-strategy-overlay-chart')).toBeInTheDocument()
+    expect(within(overlayRegion).getByTestId('multi-strategy-drawdown-chart')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(compareSplitCalls.some((c) => c.ids === '10,11' && c.split === 'full_unsealed')).toBe(true)
+    })
+
+    // Add unpromoted strategy -> MUST fail-closed back to split=dev_only (zero OOS leakage!)
+    compareSplitCalls.length = 0
+    await user.click(screen.getByRole('checkbox', { name: '叠加对比 dev_gamma' }))
+    await waitFor(() => {
+      expect(compareSplitCalls.some((c) => c.ids === '10,11,12' && c.split === 'dev_only')).toBe(true)
+    })
+  })
+
+  test('StrategyTearsheetChart exposes crisis focus chips & RollingDiagnosticsStrip uses SyncedPaneGroup', () => {
+    renderWrapped(
+      <div>
+        <StrategyTearsheetChart tearsheet={sampleTearsheet} isPending={false} freq="daily" onFreqChange={vi.fn()} maxTolerableDdPct={25} />
+        <RollingDiagnosticsStrip series={sampleTearsheet.series} />
+      </div>,
+    )
+
+    const ts = screen.getByRole('region', { name: '三联同步净值 Tearsheet' })
+    expect(within(ts).getByTestId('tearsheet-equity-pane')).toBeInTheDocument()
+    expect(within(ts).getByTestId('tearsheet-drawdown-pane')).toBeInTheDocument()
+    expect(within(ts).getByTestId('tearsheet-exposure-pane')).toBeInTheDocument()
+    expect(within(ts).getByText('2020 疫情')).toBeInTheDocument()
+
+    const rolling = screen.getByRole('region', { name: '滚动诊断指标带' })
+    expect(within(rolling).getByTestId('rolling-sharpe-chart')).toBeInTheDocument()
+    expect(within(rolling).getByTestId('rolling-vol-chart')).toBeInTheDocument()
+    expect(within(rolling).getByTestId('rolling-beta-chart')).toBeInTheDocument()
+  })
+
+  test('EventTimelineChart auto-defaults to logarithmic scale for >10Y spans, toggles Linear/Log, and stays linear for <=10Y', async () => {
+    const user = userEvent.setup()
+    const longSpanTimeline: EventTimelineResponse = {
+      event_id: 1,
+      key: 'SPX_LONG_SPAN',
+      version: 1,
+      name: '长周期标普事件',
+      category: 'macro_valuation',
+      target_symbol: 'SPX',
+      primary_horizon: 63,
+      direction: 'better',
+      metric: 'return',
+      as_of: '2026-11-05',
+      oos_start: '2022-12-01',
+      oos_truncated: false,
+      evaluated_days: 9000,
+      triggered_days: 120,
+      price_series: [
+        { date: '1990-01-02', close: 359.69, triggered: false, episode_start: false },
+        { date: '2008-10-15', close: 907.84, triggered: true, episode_start: true },
+        { date: '2026-11-05', close: 6012.5, triggered: false, episode_start: false },
+      ],
+      episodes: [
+        {
+          episode_index: 1,
+          start_date: '2008-10-15',
+          end_date: '2008-11-20',
+          active_days: 26,
+          span_days: 36,
+          split: 'dev',
+          entry_close: 907.84,
+          return_21d_pct: -8.2,
+          drawdown_21d_pct: -18.0,
+          return_63d_pct: 6.5,
+          drawdown_63d_pct: -21.4,
+          runup_63d_pct: 14.2,
+        },
+      ],
+      oos_snapshot: null,
+    }
+
+    const { rerender } = renderWrapped(<EventTimelineChart timeline={longSpanTimeline} isPending={false} isError={false} />)
+    const section = screen.getByRole('region', { name: '目标标的历史触发时间轴' })
+    expect(section).toHaveAttribute('data-scale-mode', 'logarithmic')
+
+    // User can toggle back to Linear via LightweightChartWrapper showScaleToggle
+    await user.click(within(section).getByRole('button', { name: 'Linear' }))
+    expect(section).toHaveAttribute('data-scale-mode', 'normal')
+
+    // Short span (<= 10Y) defaults to normal (linear)
+    const shortSpanTimeline: EventTimelineResponse = {
+      ...longSpanTimeline,
+      event_id: 2,
+      price_series: [
+        { date: '2021-01-04', close: 3700.65, triggered: false, episode_start: false },
+        { date: '2024-08-05', close: 5186.33, triggered: true, episode_start: true },
+        { date: '2026-11-05', close: 6012.5, triggered: false, episode_start: false },
+      ],
+    }
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <QuickFactProvider>
+            <EventTimelineChart key="short" timeline={shortSpanTimeline} isPending={false} isError={false} />
+          </QuickFactProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByRole('region', { name: '目标标的历史触发时间轴' })).toHaveAttribute('data-scale-mode', 'normal')
+  })
+
+  test('Events tab auto-shows archived events when active non-archived list is empty (never prints contradictory 无匹配事件。) and renders MFE/MAE scatter', async () => {
+    const archivedEvents: EventRecordModel[] = [1, 2, 3, 4, 5].map((i) => ({
+      id: i,
+      key: `ARCHIVED_EVT_${i}`,
+      version: 1,
+      status: 'backtested',
+      category: 'macro_valuation',
+      oos_peek_count: 0,
+      oos_peeks_remaining: 3,
+      promote_eligible: false,
+      definition: {
+        key: `ARCHIVED_EVT_${i}`,
+        name: `历史归档事件 ${i}`,
+        rationale: '测试归档自动展开',
+        target_symbol: 'SPX',
+        category: 'macro_valuation',
+        conditions: [{ left: { kind: 'series', key: 'VIX' }, op: 'gt', right_value: 25 }],
+        gate: { metric: 'return', direction: 'better', primary_horizon: 63, min_samples: 100, min_spread_pp: 1.5 },
+        prompt_active: '',
+        prompt_inactive: '',
+        control_mode: 'non_triggered',
+        control_condition_index: null,
+        invalidation_conditions: [],
+      },
+      report: {
+        events_version: 'v2.1',
+        event_key: `ARCHIVED_EVT_${i}`,
+        name: `历史归档事件 ${i}`,
+        evaluated_days: 3000,
+        triggered_days: 80,
+        independent_episodes: 10,
+        control_mode: 'non_triggered',
+        horizons: [],
+        gate: { metric: 'return', direction: 'better', primary_horizon: 63, observed_samples: 80, observed_spread_pp: 0.4, passed: false, reasons: ['未达标'] },
+        overfitting_warnings: [],
+      },
+      published_at: null,
+      created_at: '2026-11-01T00:00:00Z',
+      updated_at: '2026-11-01T00:00:00Z',
+      spec_hash: `hash_${i}`,
+      hypothesis_family: 'fam_archived',
+      protocol_version: 'v2.1',
+      promotable_trial_id: null,
+      latest_trial: {
+        id: 100 + i,
+        created_at: '2026-11-01T00:00:00Z',
+        events_version: 'v2.1',
+        protocol_version: 'v2.1',
+        spec_hash: `hash_${i}`,
+        hypothesis_family: 'fam_archived',
+        mode: 'explore',
+        actor: 'agent',
+        event_id: i,
+        oos_start: '2022-12-01',
+        primary_horizon: 63,
+        direction: 1,
+        is_first_for_hash: true,
+        data_fingerprint: 'fp',
+        verdict: 'fail_dev',
+        p_value: 0.42,
+        stat_obs: 0.4,
+        oos_peek_count: 0,
+        oos_contaminated: false,
+        fdr_q_value: null,
+        fdr_passed: null,
+        prev_hash: '0',
+        row_hash: `rh_${i}`,
+        report: {},
+      },
+      live_fdr_passed: false,
+      live_fdr_q: 0.42,
+      ref_drift: [],
+      has_ref_drift: false,
+      in_overview: false,
+      is_active_today: false,
+    }))
+
+    const archivedTimeline: EventTimelineResponse = {
+      event_id: 1,
+      key: 'ARCHIVED_EVT_1',
+      version: 1,
+      name: '历史归档事件 1',
+      category: 'macro_valuation',
+      target_symbol: 'SPX',
+      primary_horizon: 63,
+      direction: 'better',
+      metric: 'return',
+      as_of: '2026-11-05',
+      oos_start: '2022-12-01',
+      oos_truncated: true,
+      evaluated_days: 3000,
+      triggered_days: 80,
+      price_series: [
+        { date: '2005-01-03', close: 1202.08, triggered: true, episode_start: true },
+        { date: '2020-03-23', close: 2237.4, triggered: true, episode_start: true },
+        { date: '2022-11-30', close: 4080.11, triggered: false, episode_start: false },
+      ],
+      episodes: [
+        {
+          episode_index: 1,
+          start_date: '2005-01-03',
+          end_date: '2005-01-20',
+          active_days: 12,
+          span_days: 17,
+          split: 'dev',
+          entry_close: 1202.08,
+          return_21d_pct: 2.1,
+          drawdown_21d_pct: -3.4,
+          return_63d_pct: 5.8,
+          drawdown_63d_pct: -5.2,
+          runup_63d_pct: 8.4,
+        },
+        {
+          episode_index: 2,
+          start_date: '2020-03-23',
+          end_date: '2020-04-06',
+          active_days: 10,
+          span_days: 14,
+          split: 'dev',
+          entry_close: 2237.4,
+          return_21d_pct: 18.4,
+          drawdown_21d_pct: -4.1,
+          return_63d_pct: 36.2,
+          drawdown_63d_pct: -6.5,
+          runup_63d_pct: 41.0,
+        },
+      ],
+      oos_snapshot: null,
+    }
+
+    const emptyTrials: EventTrialsListResponse = {
+      events_version: 'v2.1',
+      oos_start: '2022-12-01',
+      chain_valid: true,
+      chain_errors: [],
+      fdr_m_families: 0,
+      fdr_passing_families: 0,
+      families: [],
+      trials: [],
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/events') {
+          return jsonResponse({ events_version: 'v2.1', catalog: [], allowed_targets: ['SPX'], events: archivedEvents })
+        }
+        if (url.pathname === '/api/events/trials') return jsonResponse(emptyTrials)
+        if (url.pathname === '/api/events/1/timeline') return jsonResponse(archivedTimeline)
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    renderWrapped(<QuantPage />, ['/quant?tab=events'])
+
+    // Event count says (5) AND left list auto-displays all 5 archived events instead of contradictory "无匹配事件。"!
+    const list = await screen.findByRole('complementary', { name: '事件列表' })
+    expect(list).not.toHaveTextContent('无匹配事件。')
+    expect(list).toHaveTextContent('历史归档事件 1')
+    expect(list).toHaveTextContent('历史归档事件 5')
+    expect(list).toHaveTextContent('已自动展示 5 项')
+
+    // MFE vs MAE scatter renders episode dots cleanly
+    const scatter = await screen.findByRole('region', { name: '触发轮次 MFE 与 MAE 散点分布' })
+    expect(scatter.querySelectorAll('[data-episode-dot]')).toHaveLength(2)
+  })
+
+  test('DistributionHistogramCard anti-collision layout assigns distinct non-overlapping SVG coordinates to close pin labels (0% & P50, P95 & 1Y)', async () => {
+    const closeMarkersSim: SimulationsListResponse = {
+      schema_version: 'tb.simulations/1',
+      items: [
+        {
+          id: 601,
+          created_at: '2026-12-12T00:00:00Z',
+          engine: 'block_bootstrap',
+          scenario_id: 'pr_stationary_auto',
+          strategy_id: 1,
+          event_id: null,
+          spec_hash: '32b151b7e4f9',
+          split: 'dev_only',
+          n_paths: 5000,
+          horizon_sessions: 252,
+          report: {
+            mc_version: 'mc-v1.2',
+            mc_seed: 'cafebabe12345678',
+            mean_block_length: 20,
+            assumptions_note: '平稳块自助。',
+            terminal_return_pct: { p05: -15, p25: -4, p50: 0.8, p75: 8, p95: 20, mean: 1.0 },
+            // CAGR P50 (0.8%) sits right next to 0% reference marker
+            cagr_pct: { p05: -15, p25: -4, p50: 0.8, p75: 8, p95: 20, mean: 1.0 },
+            active_cagr_pp: { p05: -2, p25: 0, p50: 1.2, p75: 2.5, p95: 4.5, mean: 1.2 },
+            // MaxDD P50 (18%) and P95 (20%) are also close to each other
+            max_drawdown_pct: { p05: 5, p25: 12, p50: 18, p75: 19, p95: 20, p99: 28, mean: 16 },
+            // TUW P95 (256d) sits right next to 1Y (252d) reference marker
+            time_under_water_sessions: { p05: 20, p25: 60, p50: 110, p75: 190, p95: 256, mean: 125 },
+            sharpe_ann: { p05: -0.2, p25: 0.1, p50: 0.3, p75: 0.6, p95: 1.1, mean: 0.3 },
+            prob_loss: 0.45,
+            prob_underperform_bench_b: 0.35,
+            prob_dd_exceeds: { '15': 0.6, '20': 0.1, '30': 0.02 },
+            prob_tuw_exceeds_1y: 0.08,
+            prob_tuw_exceeds_2y: 0.0,
+            prob_ruin_or_stopout: 0.01,
+            es_95_terminal_return_pct: -18.0,
+            es_95_max_drawdown_pct: 23.0,
+            observed_path_percentile_rank: 52.0,
+            equity_fan: [
+              { step_session: 0, p05: 1.0, p25: 1.0, p50: 1.0, p75: 1.0, p95: 1.0, bench_b_p50: 1.0 },
+              { step_session: 252, p05: 0.85, p25: 0.96, p50: 1.008, p75: 1.08, p95: 1.2, bench_b_p50: 1.05 },
+            ],
+            drawdown_fan: [
+              { step_session: 0, p50: 0, p75: 0, p95: 0, p99: 0 },
+              { step_session: 252, p50: 18, p75: 19, p95: 20, p99: 28 },
+            ],
+            terminal_cagr_hist: { bin_edges: [-20, -10, 0, 10, 20, 30], counts: [400, 1100, 1600, 1200, 700] },
+            terminal_mdd_hist: { bin_edges: [0, 10, 20, 30, 40], counts: [800, 2200, 1500, 500] },
+            terminal_tuw_hist: { bin_edges: [0, 90, 180, 270, 360], counts: [1200, 1800, 1400, 600] },
+          },
+        },
+      ],
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/simulations') return jsonResponse(closeMarkersSim)
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    renderWrapped(<MonteCarloPanel strategyId={1} strategyKey="spx_guard" version={1} maxTolerableDdPct={25} />)
+    const mcPanel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
+
+    const readPins = (svgName: string) => {
+      const svg = within(mcPanel).getByRole('img', { name: svgName })
+      return Array.from(svg.querySelectorAll('g[data-pin-label]')).map((g) => {
+        const text = g.querySelector('text')!
+        const line = g.querySelector('line')!
+        return {
+          label: g.getAttribute('data-pin-label')!,
+          row: Number(g.getAttribute('data-pin-row')),
+          x: Number(text.getAttribute('x')),
+          y: Number(text.getAttribute('y')),
+          lineTopY: Number(line.getAttribute('y1')),
+        }
+      })
+    }
+
+    const assertNoOverlap = (pins: ReturnType<typeof readPins>) => {
+      for (const p of pins) {
+        expect(p.x).toBeGreaterThanOrEqual(12)
+        expect(p.x).toBeLessThanOrEqual(308)
+        expect(p.y).toBeGreaterThanOrEqual(12)
+        expect(p.y).toBeLessThan(p.lineTopY)
+      }
+      for (let i = 0; i < pins.length; i += 1) {
+        for (let j = i + 1; j < pins.length; j += 1) {
+          const a = pins[i]!
+          const b = pins[j]!
+          const separatedHorizontally = Math.abs(a.x - b.x) >= 30
+          const separatedVertically = Math.abs(a.y - b.y) >= 14
+          expect(separatedHorizontally || separatedVertically).toBe(true)
+        }
+      }
+    }
+
+    // 1. CAGR: 0% and P50 (0.8%) are <5px apart horizontally -> must stagger vertically without overlap
+    const cagrPins = readPins('期末年化收益分布直方图')
+    expect(cagrPins.map((p) => p.label)).toEqual(['0%', 'P50'])
+    expect(Math.abs(cagrPins[0]!.x - cagrPins[1]!.x)).toBeLessThan(15)
+    expect(Math.abs(cagrPins[0]!.y - cagrPins[1]!.y)).toBeGreaterThanOrEqual(14)
+    expect(cagrPins[0]!.row).not.toBe(cagrPins[1]!.row)
+    assertNoOverlap(cagrPins)
+
+    // 2. MaxDD: P50 (18%) and P95 (20%) are close -> must stagger vertically without overlap
+    const mddPins = readPins('最大回撤分布直方图')
+    expect(mddPins.map((p) => p.label)).toEqual(['P50', 'P95'])
+    expect(Math.abs(mddPins[0]!.y - mddPins[1]!.y)).toBeGreaterThanOrEqual(14)
+    assertNoOverlap(mddPins)
+
+    // 3. TUW: P50 (110d) stays on row 0, while 1Y (252d) and P95 (256d) receive distinct non-overlapping rows
+    const tuwPins = readPins('水下回撤时长分布直方图')
+    expect(tuwPins.map((p) => p.label)).toEqual(['P50', '1Y', 'P95'])
+    const pin1Y = tuwPins.find((p) => p.label === '1Y')!
+    const pinP95 = tuwPins.find((p) => p.label === 'P95')!
+    expect(Math.abs(pin1Y.x - pinP95.x)).toBeLessThan(15)
+    expect(Math.abs(pin1Y.y - pinP95.y)).toBeGreaterThanOrEqual(14)
+    expect(pin1Y.row).not.toBe(pinP95.row)
+    assertNoOverlap(tuwPins)
+  })
+})

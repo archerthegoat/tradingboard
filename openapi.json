@@ -2788,6 +2788,44 @@
         }
       }
     },
+    "/api/screens/radar": {
+      "get": {
+        "summary": "Get Radar Screen",
+        "description": "1-trip War-Room morning cockpit BFF (strictly read-only, 0-peek OOS-safe, cached).",
+        "operationId": "getRadarScreen",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RadarScreenResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/screens/search-index": {
+      "get": {
+        "summary": "Get Search Index",
+        "description": "Compact `Cmd+K` search index covering stocks, ETFs, strategies, and events (cached).",
+        "operationId": "getSearchIndex",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchIndexResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ledger/verify": {
       "get": {
         "summary": "Verify Ledger Endpoint",
@@ -16141,6 +16179,89 @@
         ],
         "title": "QuickFactValuationBandModel"
       },
+      "RadarActiveEventItemModel": {
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/PublishedRadarEventItem"
+          },
+          "price_series": {
+            "$ref": "#/components/schemas/RadarEventPriceSeriesModel"
+          },
+          "trigger_dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Trigger Dates"
+          },
+          "episode_start_dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Episode Start Dates"
+          },
+          "price_trace": {
+            "items": {
+              "$ref": "#/components/schemas/EventTimelinePoint"
+            },
+            "type": "array",
+            "title": "Price Trace"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event",
+          "price_series"
+        ],
+        "title": "RadarActiveEventItemModel"
+      },
+      "RadarBacklogCountsModel": {
+        "properties": {
+          "dev_strategies": {
+            "type": "integer",
+            "title": "Dev Strategies",
+            "default": 0
+          },
+          "published_events": {
+            "type": "integer",
+            "title": "Published Events",
+            "default": 0
+          },
+          "promoted_strategies": {
+            "type": "integer",
+            "title": "Promoted Strategies",
+            "default": 0
+          },
+          "unreviewed_dev_ready": {
+            "type": "integer",
+            "title": "Unreviewed Dev Ready",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "RadarBacklogCountsModel"
+      },
+      "RadarEventPriceSeriesModel": {
+        "properties": {
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "closes": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Closes"
+          }
+        },
+        "type": "object",
+        "title": "RadarEventPriceSeriesModel"
+      },
       "RadarHistoricalAnalog": {
         "properties": {
           "start_date": {
@@ -16388,6 +16509,295 @@
           "n_episodes"
         ],
         "title": "RadarHorizonImpact"
+      },
+      "RadarMarketAnchorModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "default": ""
+          },
+          "change_1d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change 1D"
+          },
+          "change_1w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change 1W"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "alert",
+                  "high",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "sparkline": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Sparkline"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "RadarMarketAnchorModel"
+      },
+      "RadarMarketSummaryModel": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "overall_state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "Overall State",
+            "default": "unknown"
+          },
+          "regime_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regime Label"
+          },
+          "funding_state": {
+            "type": "string",
+            "title": "Funding State",
+            "default": "unknown"
+          },
+          "pillars": {
+            "items": {
+              "$ref": "#/components/schemas/RadarPillarItemModel"
+            },
+            "type": "array",
+            "title": "Pillars"
+          },
+          "anchors": {
+            "items": {
+              "$ref": "#/components/schemas/RadarMarketAnchorModel"
+            },
+            "type": "array",
+            "title": "Anchors"
+          }
+        },
+        "type": "object",
+        "title": "RadarMarketSummaryModel"
+      },
+      "RadarPillarItemModel": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "alert",
+              "high",
+              "unknown"
+            ],
+            "title": "State"
+          },
+          "state_label": {
+            "type": "string",
+            "title": "State Label"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "default": ""
+          },
+          "sparkline": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Sparkline"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "state",
+          "state_label"
+        ],
+        "title": "RadarPillarItemModel"
+      },
+      "RadarPromotedStrategyItemModel": {
+        "properties": {
+          "strategy": {
+            "$ref": "#/components/schemas/StrategyRecordModel"
+          },
+          "signal": {
+            "$ref": "#/components/schemas/TargetExposureSignalResponse"
+          },
+          "recent_signal_trace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignalTraceModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "strategy",
+          "signal"
+        ],
+        "title": "RadarPromotedStrategyItemModel"
+      },
+      "RadarScreenResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.radar/1",
+            "title": "Schema Version",
+            "default": "tb.radar/1"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "oos_start": {
+            "type": "string",
+            "title": "Oos Start",
+            "default": "2022-12-01"
+          },
+          "chain_valid": {
+            "type": "boolean",
+            "title": "Chain Valid",
+            "default": true
+          },
+          "chain_errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Chain Errors"
+          },
+          "market_summary": {
+            "$ref": "#/components/schemas/RadarMarketSummaryModel"
+          },
+          "active_events": {
+            "items": {
+              "$ref": "#/components/schemas/RadarActiveEventItemModel"
+            },
+            "type": "array",
+            "title": "Active Events"
+          },
+          "promoted_strategies": {
+            "items": {
+              "$ref": "#/components/schemas/RadarPromotedStrategyItemModel"
+            },
+            "type": "array",
+            "title": "Promoted Strategies"
+          },
+          "backlog_counts": {
+            "$ref": "#/components/schemas/RadarBacklogCountsModel"
+          },
+          "events_radar": {
+            "$ref": "#/components/schemas/EventsRadarResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "market_summary",
+          "backlog_counts",
+          "events_radar"
+        ],
+        "title": "RadarScreenResponse"
       },
       "ReferenceStopModel": {
         "properties": {
@@ -17273,6 +17683,213 @@
           "narrative"
         ],
         "title": "ScenarioSpecModel"
+      },
+      "SearchIndexEtfModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "category"
+        ],
+        "title": "SearchIndexEtfModel"
+      },
+      "SearchIndexEventModel": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "target_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Symbol"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "key",
+          "version",
+          "name",
+          "status"
+        ],
+        "title": "SearchIndexEventModel"
+      },
+      "SearchIndexResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "tb.search_index/1",
+            "title": "Schema Version",
+            "default": "tb.search_index/1"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "stocks": {
+            "items": {
+              "$ref": "#/components/schemas/SearchIndexStockModel"
+            },
+            "type": "array",
+            "title": "Stocks"
+          },
+          "etfs": {
+            "items": {
+              "$ref": "#/components/schemas/SearchIndexEtfModel"
+            },
+            "type": "array",
+            "title": "Etfs"
+          },
+          "strategies": {
+            "items": {
+              "$ref": "#/components/schemas/SearchIndexStrategyModel"
+            },
+            "type": "array",
+            "title": "Strategies"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/SearchIndexEventModel"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "title": "SearchIndexResponse"
+      },
+      "SearchIndexStockModel": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "in_watchlist": {
+            "type": "boolean",
+            "title": "In Watchlist",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name"
+        ],
+        "title": "SearchIndexStockModel"
+      },
+      "SearchIndexStrategyModel": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "key",
+          "version",
+          "title",
+          "status"
+        ],
+        "title": "SearchIndexStrategyModel"
       },
       "SectorCell": {
         "properties": {
@@ -18576,6 +19193,88 @@
         ],
         "title": "ShareBasisReportModel"
       },
+      "SignalTraceModel": {
+        "properties": {
+          "primary_symbol": {
+            "type": "string",
+            "title": "Primary Symbol"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/SignalTracePointModel"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "primary_symbol"
+        ],
+        "title": "SignalTraceModel"
+      },
+      "SignalTracePointModel": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "close": {
+            "type": "number",
+            "title": "Close"
+          },
+          "stop_level_raw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Level Raw"
+          },
+          "exposure": {
+            "type": "number",
+            "title": "Exposure"
+          },
+          "equity_rel": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Rel"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "entry",
+                  "exit",
+                  "stop_atr",
+                  "stop_dd"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "close",
+          "exposure"
+        ],
+        "title": "SignalTracePointModel"
+      },
       "SimulationCompareResponse": {
         "properties": {
           "schema_version": {
@@ -18768,6 +19467,16 @@
             ]
           },
           "terminal_mdd_hist": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SimulationHistogramModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "terminal_tuw_hist": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/SimulationHistogramModel"
@@ -24333,6 +25042,20 @@
             },
             "type": "array",
             "title": "Dates"
+          },
+          "prices": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Prices"
           },
           "pe": {
             "$ref": "#/components/schemas/MultipleBandSeriesModel"

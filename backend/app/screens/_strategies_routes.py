@@ -151,6 +151,17 @@ def create_strategy_endpoint(
     try:
         conn.execute("BEGIN IMMEDIATE")
         ts = store.resolve_locked_trial_timestamp(conn, now, clock_overridden=clock_overridden)
+        existing_promoted = conn.execute(
+            "SELECT id FROM strategies WHERE key = ? AND status = 'promoted' LIMIT 1",
+            (cleaned_key,),
+        ).fetchone()
+        if existing_promoted is not None:
+            require_human_privilege(
+                request,
+                action=f"strategies overwrite promoted key '{cleaned_key}'",
+            )
+        else:
+            pass
         # Parameter edits create a new version and auto-unpublish any prior promoted row.
         store.unpublish_promoted_strategies_for_key(conn, cleaned_key, ts)
         saved = store.create_strategy_version(
@@ -202,48 +213,67 @@ def create_strategy_endpoint(
     )
 
 
-@router.get("/api/strategies/trials", operation_id="listStrategyTrials")
+@router.get(
+    "/api/strategies/trials",
+    operation_id="listStrategyTrials",
+    response_model=StrategyTrialsListResponse,
+)
 def list_strategy_trials_endpoint(
     conn: ReadConn,
     spec_hash: Annotated[str | None, Query()] = None,
     hypothesis_family: Annotated[str | None, Query()] = None,
     protocol_version: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-) -> StrategyTrialsListResponse:
-    chain_valid, chain_errors = store.verify_strategy_trial_chain(conn)
-    fdr_table, families = _safe_current_strategy_fdr(conn, chain_ok=chain_valid)
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    clean_sh = spec_hash.strip() if spec_hash and spec_hash.strip() else None
+    clean_fam = (
+        hypothesis_family.strip() if hypothesis_family and hypothesis_family.strip() else None
+    )
     ver_filter = (
         protocol_version.strip()
         if protocol_version is not None and protocol_version.strip()
-        else sp.STRATEGY_PROTOCOL_VERSION
+        else "all"
     )
-    rows = store.list_strategy_trials(
-        conn,
-        spec_hash=spec_hash.strip() if spec_hash and spec_hash.strip() else None,
-        hypothesis_family=(
-            hypothesis_family.strip() if hypothesis_family and hypothesis_family.strip() else None
-        ),
-        protocol_version=ver_filter,
-        limit=limit,
+    wm = _strategies_db_watermark(conn)
+    cache_key = (
+        f"strategies:trials:sh={clean_sh or ''}:fam={clean_fam or ''}:pv={ver_filter}:"
+        f"lim={limit}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}:sim={wm[5]}"
     )
-    trials: list[StrategyTrialModel] = []
-    for r in rows:
-        model = _try_strategy_trial_row_to_model(r)
-        if model is not None:
-            trials.append(model)
-        else:
-            pass
-    return StrategyTrialsListResponse(
-        engine_version=sp.STRATEGY_VERSION,
-        protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
-        oos_start=verify_core.FINAL_OOS_START,
-        chain_valid=chain_valid,
-        chain_errors=chain_errors,
-        fdr_m_families=fdr_table.m_families,
-        fdr_passing_families=fdr_table.passing_families,
-        families=families,
-        trials=trials,
-    )
+
+    def _build() -> StrategyTrialsListResponse:
+        chain_valid, chain_errors = store.verify_strategy_trial_chain(conn)
+        fdr_table, families = _safe_current_strategy_fdr(conn, chain_ok=chain_valid)
+        rows = store.list_strategy_trials(
+            conn,
+            spec_hash=clean_sh,
+            hypothesis_family=clean_fam,
+            protocol_version=ver_filter,
+            limit=limit,
+        )
+        trials: list[StrategyTrialModel] = []
+        for r in rows:
+            model = _try_strategy_trial_row_to_model(r)
+            if model is not None:
+                trials.append(model)
+            else:
+                pass
+        return StrategyTrialsListResponse(
+            engine_version=sp.STRATEGY_VERSION,
+            protocol_version=sp.STRATEGY_PROTOCOL_VERSION,
+            oos_start=verify_core.FINAL_OOS_START,
+            chain_valid=chain_valid,
+            chain_errors=chain_errors,
+            fdr_m_families=fdr_table.m_families,
+            fdr_passing_families=fdr_table.passing_families,
+            families=families,
+            trials=trials,
+        )
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
+    else:
+        return memo.remember(conn, cache_key, _build)
 
 
 @router.post(
@@ -848,6 +878,7 @@ def unpublish_strategy_endpoint(
     now: Now,
     request: Request,
 ) -> StrategyRecordModel:
+    require_human_privilege(request, action="strategies unpublish")
     if conn.in_transaction:
         conn.commit()
     else:

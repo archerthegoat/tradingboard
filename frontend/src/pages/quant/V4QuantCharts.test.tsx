@@ -13,17 +13,16 @@ import { crossAssetProfileQuery, regimeMatrixQuery, simulationsQuery, useGenerat
 import App from '@/App'
 import { CrossAssetPcaPanel } from '@/pages/volatility/CrossAssetPcaPanel'
 
-vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
-vi.mock('@/components/SyncedLineCharts', () => ({
-  SyncedLineCharts: () => <div data-testid="synced-charts" />,
+vi.mock('@/components/charts/SyncedPaneGroup', () => ({
+  SyncedPaneGroup: () => <div data-testid="synced-charts" />,
 }))
 
 function LocationProbe() {
   const loc = useLocation()
   return <output data-testid="location">{`${loc.pathname}${loc.search}`}</output>
 }
-import { MonteCarloPanel } from './MonteCarloPanel'
-import { VolRegimeHeatmapCard } from './VolRegimeHeatmapCard'
+import { MonteCarloPanel } from './MonteCarloAndSignalView'
+import { VolRegimeHeatmapCard } from './StrategyStressView'
 import {
   fmtDrawdownMag,
   fmtEs95Loss,
@@ -929,77 +928,83 @@ describe('MonteCarloPanel', () => {
     const panel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
     expect(panel.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
 
-    // Equity Fan Chart SVG bands & lines
-    const eqSvg = within(panel).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
+    // Dual Side-by-Side Fans: Equity & Drawdown SVG fans render simultaneously!
+    const dualFans = within(panel).getByTestId('mc-dual-fans')
+    const eqSvg = within(dualFans).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
     expect(eqSvg.querySelector('[data-band="p05-p95"]')).not.toBeNull()
     expect(eqSvg.querySelector('[data-band="p25-p75"]')).not.toBeNull()
     expect(eqSvg.querySelector('[data-line="p50"]')).not.toBeNull()
     expect(eqSvg.querySelector('[data-line="bench-b-p50"]')).not.toBeNull()
     expect(screen.getByTestId('mc-fan-readout')).toHaveTextContent('P50 1.43×')
 
-    // All Tail Risk & Survival KPIs + Lucky Path Warning (>90%)
-    const kpiRegion = within(panel).getByRole('region', { name: '尾部风险与生存概率指标' })
-    expect(within(kpiRegion).getByRole('article', { name: '最大回撤分位与ES95' })).toHaveTextContent('-15.8% / -29.4% / -38.6%')
-    expect(within(kpiRegion).getByRole('article', { name: '最大回撤分位与ES95' })).toHaveTextContent('ES95 MaxDD -34.2%')
-    expect(within(kpiRegion).getByRole('article', { name: '最长水下期' })).toHaveTextContent('P50 164日 · P95 468日')
-    expect(within(kpiRegion).getByRole('article', { name: '最长水下期' })).toHaveTextContent('P(>1Y) 28.5% · P(>2Y) 4.1%')
-    expect(within(kpiRegion).getByRole('article', { name: '亏损与跑输概率' })).toHaveTextContent('亏损 11.4%')
-    expect(within(kpiRegion).getByRole('article', { name: '亏损与跑输概率' })).toHaveTextContent('跑输B 16.2%')
-    expect(within(kpiRegion).getByRole('article', { name: '深回撤与破产概率' })).toHaveTextContent('54.2% / 28.6% / 4.4%')
-    expect(within(kpiRegion).getByRole('article', { name: '深回撤与破产概率' })).toHaveTextContent('2.2%')
-    expect(within(kpiRegion).getByRole('article', { name: '年化夏普90%置信区间' })).toHaveTextContent('[+0.14, +1.34]')
-    expect(within(kpiRegion).getByRole('article', { name: '真实历史路径分位' })).toHaveTextContent('P93.6')
-    expect(panel).toHaveTextContent('幸运路径警示 (>P90)')
-
-    // Provenance footer
-    const footer = within(panel).getByRole('contentinfo', { name: '模拟溯源与假设说明' })
-    expect(footer).toHaveTextContent('mc_version=mc-v1.0')
-    expect(footer).toHaveTextContent('mc_seed=abcdef1234567890')
-    expect(footer).toHaveTextContent('n_paths=5,000')
-    expect(footer).toHaveTextContent('horizon_sessions=1260')
-    expect(footer).toHaveTextContent('split=dev_only')
-    expect(footer).toHaveTextContent('配对平稳块自助抽样保留日收益自相关')
-
-    // Toggle to Drawdown Fan Chart
-    await user.click(within(panel).getByRole('button', { name: '回撤分位扇形图' }))
-    const ddSvg = within(panel).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
+    const ddSvg = within(dualFans).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
     expect(ddSvg.querySelector('[data-line="dd-p50"]')).not.toBeNull()
     expect(ddSvg.querySelector('[data-line="dd-p75"]')).not.toBeNull()
     expect(ddSvg.querySelector('[data-line="dd-p95"]')).not.toBeNull()
     expect(ddSvg.querySelector('[data-line="dd-p99"]')).not.toBeNull()
     expect(screen.getByTestId('mc-dd-readout')).toHaveTextContent('P99 -34.4%')
 
-    // Switch secondary scenario inside Block Bootstrap group (pr_stationary_auto -> cbb_block21 [CBB])
+    // 3 Distribution Histograms (CAGR, MaxDD, TUW)
+    const histGrid = within(panel).getByRole('region', { name: '蒙特卡洛三分布直方图' })
+    expect(within(histGrid).getByRole('img', { name: '期末年化收益分布直方图' })).toBeInTheDocument()
+    expect(within(histGrid).getByRole('img', { name: '最大回撤分布直方图' })).toBeInTheDocument()
+    expect(within(histGrid).getByRole('img', { name: '水下回撤时长分布直方图' })).toBeInTheDocument()
+
+    // 4 Survival KPIs + Lucky Path Warning (>90%)
+    const kpiRegion = within(panel).getByRole('region', { name: '尾部风险与生存概率指标' })
+    expect(kpiRegion).toHaveTextContent('-29.4%')
+    expect(kpiRegion).toHaveTextContent('-34.2%')
+    expect(kpiRegion).toHaveTextContent('P50 -15.8%')
+    expect(kpiRegion).toHaveTextContent('P99 -38.6%')
+    expect(kpiRegion).toHaveTextContent('11.4%')
+    expect(kpiRegion).toHaveTextContent('跑输基准 B 16.2%')
+    expect(kpiRegion).toHaveTextContent('触及止损 2.2%')
+    expect(kpiRegion).toHaveTextContent('468日')
+    expect(kpiRegion).toHaveTextContent('P50 164日')
+    expect(kpiRegion).toHaveTextContent('P93.6')
+    expect(panel).toHaveTextContent('幸运路径警示 (>P90)')
+    expect(panel).toHaveTextContent('5,000 路径 · 5年窗口 · 样本内')
+
+    // Jargon purge: ZERO raw mc_version= / mc_seed= / n_paths= on primary canvas; provenance tucked inside collapsed 模拟溯源与假设说明 & 溯源与口径!
+    expect(panel).not.toHaveTextContent('mc_version=')
+    expect(panel).not.toHaveTextContent('mc_seed=')
+    expect(panel).not.toHaveTextContent('n_paths=')
+    expect(panel).not.toHaveTextContent('horizon_sessions=')
+    expect(panel).not.toHaveTextContent('split=dev_only')
+    const auditDisc = within(panel).getByRole('region', { name: '模拟溯源与假设说明' })
+    await user.click(within(auditDisc).getByRole('button'))
+    expect(auditDisc).toHaveTextContent('mc-v1.0')
+    expect(auditDisc).toHaveTextContent('abcdef1234567890')
+    expect(auditDisc).toHaveTextContent('配对平稳块自助抽样保留日收益自相关')
+
+    // Switch secondary scenario inside 稳态块自助法 group (pr_stationary_auto -> cbb_block21)
     const scenarioGroup = within(panel).getByRole('group', { name: '模拟情景切换' })
-    await user.click(within(scenarioGroup).getByRole('button', { name: /cbb_block21/ }))
-    expect(panel).toHaveTextContent('Block Bootstrap (CBB)')
+    await user.click(within(scenarioGroup).getByRole('button', { name: /循环块 \(21日\)/ }))
     expect(panel).not.toHaveTextContent('幸运路径警示 (>P90)')
-    expect(within(kpiRegion).getByRole('article', { name: '真实历史路径分位' })).toHaveTextContent('P88.0')
 
-    // Switch engine to Vol-Regime Stress -> updates scenario, split badge, clears lucky path pill
+    // Switch engine to 2× 危机状态压力 -> updates scenario, split badge, clears lucky path pill
     const engineGroup = within(panel).getByRole('group', { name: '蒙特卡洛引擎切换' })
-    expect(within(engineGroup).getByRole('button', { name: /Timing & Param Jitter/ })).toBeDisabled()
-    await user.click(within(engineGroup).getByRole('button', { name: /Vol-Regime Stress/ }))
-    expect(panel).toHaveTextContent('crisis_2x_overweight')
-    expect(panel).toHaveTextContent('全样本（OOS 已揭封）')
+    expect(within(engineGroup).getByRole('button', { name: /时滞与摩擦扰动/ })).toBeDisabled()
+    await user.click(within(engineGroup).getByRole('button', { name: /2× 危机状态压力/ }))
+    expect(panel).toHaveTextContent('3,000 路径 · 3年窗口 · 全样本')
     expect(panel).not.toHaveTextContent('幸运路径警示 (>P90)')
-    expect(within(kpiRegion).getByRole('article', { name: '真实历史路径分位' })).toHaveTextContent('P62.4')
-    expect(footer).toHaveTextContent('n_paths=3,000')
 
-    // Switch to GARCH-FHS (no bench_b_p50)
-    await user.click(within(engineGroup).getByRole('button', { name: /GARCH-FHS/ }))
-    await user.click(within(panel).getByRole('button', { name: '净值分位扇形图' }))
+    // Switch to GARCH 尾部压力 (no bench_b_p50)
+    await user.click(within(engineGroup).getByRole('button', { name: /GARCH 尾部压力/ }))
     const garchEqSvg = within(panel).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
     expect(garchEqSvg.querySelector('[data-line="bench-b-p50"]')).toBeNull()
-    expect(footer).toHaveTextContent('GARCH(1,1) Student-t 厚尾压力测试')
+    expect(auditDisc).toHaveTextContent('GARCH(1,1) Student-t 厚尾压力测试')
   })
 
-  test('renders honest CLI hint card when /api/simulations returns 404 or empty list', async () => {
+  test('renders ghost-wireframe preview and honest CLI hint card when /api/simulations returns 404 or empty list', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })))
 
     renderWithQuery(<MonteCarloPanel strategyId={5} strategyKey="spy_sma200" version={2} />)
     const panel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
-    expect(panel).toHaveTextContent('暂无模拟快照 · 运行 CLI: tb simulate run --strategy spy_sma200 --save')
+    expect(within(panel).getByTestId('mc-ghost-preview')).toBeInTheDocument()
+    expect(panel).toHaveTextContent('已完成 0/3 组必需压测')
+    expect(panel).toHaveTextContent('tb strategies qualify --spec spy_sma200.json --commit')
+    expect(panel).toHaveTextContent('tb simulate run --strategy spy_sma200 --save')
   })
 
   test('formats NaN, Infinity, and null values fail-closed without NaN or -— artifacts', async () => {
@@ -1075,17 +1080,21 @@ describe('MonteCarloPanel', () => {
     const panel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
     const engineGroup = within(panel).getByRole('group', { name: '蒙特卡洛引擎切换' })
 
-    expect(within(engineGroup).getByRole('button', { name: /Block Bootstrap/ })).toBeEnabled()
-    expect(within(engineGroup).getByRole('button', { name: /Timing & Param Jitter/ })).toBeEnabled()
-    expect(within(engineGroup).getByRole('button', { name: /Vol-Regime Stress/ })).toBeEnabled()
-    expect(within(engineGroup).getByRole('button', { name: /GARCH-FHS/ })).toBeEnabled()
+    expect(within(engineGroup).getByRole('button', { name: /稳态块自助法/ })).toBeEnabled()
+    expect(within(engineGroup).getByRole('button', { name: /时滞与摩擦扰动/ })).toBeEnabled()
+    expect(within(engineGroup).getByRole('button', { name: /2× 危机状态压力/ })).toBeEnabled()
+    expect(within(engineGroup).getByRole('button', { name: /GARCH 尾部压力/ })).toBeEnabled()
 
-    await user.click(within(engineGroup).getByRole('button', { name: /Timing & Param Jitter/ }))
-    expect(panel).toHaveTextContent('jitter_full')
-    await user.click(within(engineGroup).getByRole('button', { name: /Vol-Regime Stress/ }))
-    expect(panel).toHaveTextContent('markov_full')
-    await user.click(within(engineGroup).getByRole('button', { name: /GARCH-FHS/ }))
-    expect(panel).toHaveTextContent('garch_full')
+    // Expand audit drawer to verify scenario_id switches cleanly across all 4 canonical engine groups
+    const auditDisc = within(panel).getByRole('region', { name: '模拟溯源与假设说明' })
+    await user.click(within(auditDisc).getByRole('button'))
+
+    await user.click(within(engineGroup).getByRole('button', { name: /时滞与摩擦扰动/ }))
+    expect(auditDisc).toHaveTextContent('jitter_full')
+    await user.click(within(engineGroup).getByRole('button', { name: /2× 危机状态压力/ }))
+    expect(auditDisc).toHaveTextContent('markov_full')
+    await user.click(within(engineGroup).getByRole('button', { name: /GARCH 尾部压力/ }))
+    expect(auditDisc).toHaveTextContent('garch_full')
   })
 })
 
@@ -1108,6 +1117,7 @@ describe('v4QuantFormat finite fail-closed helpers', () => {
 
 describe('v4 workbench routing & panel wiring integration', () => {
   test('Market workbench labels tab as 波动与跨资产 with ?tab=volatility and mounts CrossAssetPcaPanel', async () => {
+    const user = userEvent.setup()
     vi.stubGlobal(
       'fetch',
       vi.fn(async (request: Request) => {
@@ -1183,6 +1193,9 @@ describe('v4 workbench routing & panel wiring integration', () => {
     const volTab = within(tablist).getByRole('tab', { name: '波动与跨资产' })
     expect(volTab).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=volatility')
+
+    const subSwitch = screen.getByRole('group', { name: '跨资产与波动子视图' })
+    await user.click(within(subSwitch).getByRole('button', { name: '跨资产相关性 & PCA' }))
 
     const pcaPanel = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
     expect(pcaPanel).toHaveTextContent('3.12')
@@ -1297,15 +1310,15 @@ describe('v4 workbench routing & panel wiring integration', () => {
       </QueryClientProvider>,
     )
 
-    // Switch to Tab 2 (摩擦、危机与分期) -> mounts VolRegimeHeatmapCard
+    // Switch to Tab 3 (压力与危机) -> mounts VolRegimeHeatmapCard
     const subTabs = await screen.findByRole('group', { name: '策略详情子视图' })
-    await user.click(within(subTabs).getByRole('button', { name: '摩擦、危机与分期' }))
+    await user.click(within(subTabs).getByRole('button', { name: '压力与危机' }))
     expect(screen.getByTestId('location')).toHaveTextContent('stab=friction_regime')
     const heatmap = await screen.findByRole('region', { name: '波动率分期稳定性热力图' })
     expect(heatmap).toHaveTextContent('单一波动期依赖警示')
 
-    // Click Tab 3 (蒙特卡洛与实盘信号) -> updates URL & mounts MonteCarloPanel
-    await user.click(within(subTabs).getByRole('button', { name: '蒙特卡洛与实盘信号' }))
+    // Click Tab 2 (蒙特卡洛模拟) -> updates URL & mounts MonteCarloPanel
+    await user.click(within(subTabs).getByRole('button', { name: /蒙特卡洛模拟/ }))
     expect(screen.getByTestId('location')).toHaveTextContent('stab=mc_signal')
     const mcPanel = await screen.findByRole('region', { name: '蒙特卡洛模拟' })
     expect(mcPanel).toHaveTextContent('幸运路径警示 (>P90)')

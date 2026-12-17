@@ -21,7 +21,7 @@
 | 美元兑台币 | Yahoo 外汇 `TWD=X`（`USDTWD`） | 供非美元报表 ADR 按通用 FX 换算每份 ADR 美元口径，见 [估值](valuation.md) | 随日线更新 |
 | 大中小单资金分布（盘中大单/主动流向代理） | 长桥命令行 `longbridge capital`（默认透传 `LONGBRIDGE_REGION=global`，复用 `LONGBRIDGE_REGION=global longbridge auth login --auth-code` 登录） | 分层优先级清单（`daily_flow_plan` / `daily_flow_symbols`，统一 `.`/`-` 规范去重，总量硬上限 `DAILY_FLOW_MAX = 250` 仅截断尾部）：**Core 层（阻断门禁）**= 核心指数/信用/美债 ETF（`SPY / QQQ / IWM / RSP / HYG / TLT`）+ 去重 `SECTOR_ETFS` + 活跃 `watchlist` 美股/ETF；**Tail 层（单只非认证失败记 `non_blocking` 不阻断日刷退出码）**= 全部 `BASKET_MEMBERS` 成员 + `INDUSTRY_PROXY_MEMBERS` 成员 + SSGA 板块 ETF 前 10 大美股持仓；**严格标注为盘中大单/主动流向代理（`block_active_flow_proxy`），绝不冒充 ETF 一级市场官方申赎净流入** | 每日 07:00 定时（随轻量日刷一起） |
 | 期货 COT 机构持仓（`ES / NQ / GC / ZN / DX`） | CFTC 官方免费 Legacy Futures Only Open Data API（`publicreporting.cftc.gov/resource/6dca-aqww.json`，无需 API Key，零 FMP 配额消耗），写入 `cot_snapshots` | 标普 500（`13874A`）、纳斯达克 100（`209742`）、黄金（`088691`）、10 年美债（`043602`）、美元指数（`098662`）近 4 年周度非商业持仓 | 每日定时、"更新数据"按钮、`make refresh`、每周六 `--weekly`（首次回补 4 年，后续增量 35 天重叠；失败保留旧快照） |
-| 13F 机构持仓、内部人交易（历史按需） | FMP（显式 `--source auto/fmp` 按需） | 自选股票的季度机构持仓和内部人申报 | 按需调用，口径见 [仓位与机构](positioning.md) |
+| 13F 机构持仓、内部人交易（历史已退役） | 无（已退役；不再作为常规管道维护） | 历史按需表仅留存兼容，不接入常规看板与日刷 | 已退役 |
 | 财报公布日 | **Nasdaq 公开日历 JSON（v2.4.2b，非官方）**：按未来 21 天工作日查询，记录 `BMO`/`AMC` 时段与 `confirmed`/`estimated` 状态，失败保留旧日历 | 未来约三周的公布日（标 `source='nasdaq'`） | 每日默认 `make refresh`（非阻塞，零 FMP） |
 
 **跟踪范围与新鲜度 SLA 门控（v2.4.2a）**：

@@ -52,10 +52,12 @@ def clear_strategy_dev_cache() -> None:
 
 
 def _invalidate_strategy_caches(conn: sqlite3.Connection) -> None:
-    """Drop cached strategy list/item views (and cross-table event peek views) after writes."""
+    """Drop cached strategy list/item views (and cross-table event/radar views) after writes."""
     memo.invalidate(conn, "strategies")
     memo.invalidate(conn, "strategy")
     memo.invalidate(conn, "events")
+    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "search_index")
     clear_strategy_dev_cache()
 
 
@@ -248,24 +250,30 @@ class _StrategyReadContext:
         chain_ok: bool,
     ) -> None:
         unique = list(dict.fromkeys(spec_hashes))
-        latest_map: dict[str, sqlite3.Row | None] = {h: None for h in unique}
+        latest_current: dict[str, sqlite3.Row | None] = {h: None for h in unique}
+        latest_any: dict[str, sqlite3.Row | None] = {h: None for h in unique}
         prom_map: dict[str, sqlite3.Row | None] = {h: None for h in unique}
         if unique:
             all_rows = conn.execute(
                 "SELECT * FROM strategy_trials "
-                "WHERE protocol_version = ? "
-                "AND spec_hash IN (SELECT DISTINCT value FROM json_each(?)) "
+                "WHERE spec_hash IN (SELECT DISTINCT value FROM json_each(?)) "
                 "ORDER BY id DESC",
-                (sp.STRATEGY_PROTOCOL_VERSION, json.dumps(unique)),
+                (json.dumps(unique),),
             ).fetchall()
             for tr_row in all_rows:
                 sh = str(tr_row["spec_hash"])
-                if latest_map.get(sh) is None:
-                    latest_map[sh] = tr_row
+                is_current_proto = str(tr_row["protocol_version"]) == sp.STRATEGY_PROTOCOL_VERSION
+                if latest_any.get(sh) is None:
+                    latest_any[sh] = tr_row
+                else:
+                    pass
+                if is_current_proto and latest_current.get(sh) is None:
+                    latest_current[sh] = tr_row
                 else:
                     pass
                 if (
                     chain_ok
+                    and is_current_proto
                     and prom_map.get(sh) is None
                     and str(tr_row["oos_start"]) == verify_core.FINAL_OOS_START
                     and str(tr_row["verdict"]) == "promotable"
@@ -282,7 +290,10 @@ class _StrategyReadContext:
                     pass
         else:
             pass
-        self.latest_trials_by_hash = latest_map
+        self.latest_trials_by_hash = {
+            h: (latest_current[h] if latest_current[h] is not None else latest_any[h])
+            for h in unique
+        }
         self.promotable_trials_by_hash = prom_map
 
 
@@ -914,14 +925,6 @@ def build_target_exposure_signal(
         else f"spec_{spec_hash[:12]}"
     )
 
-    bundle, _, _ = load_strategy_market_bundle(
-        conn,
-        spec,
-        as_of=validated_as_of,
-        require_event_ledger=True,
-    )
-    snap = eng.evaluate_strategy_signal(spec, bundle, as_of=validated_as_of)
-
     chain_ok, _ = store.verify_strategy_trial_chain(conn)
     trial_payload: dict[str, Any] | None = None
     promoted_verified = False
@@ -966,6 +969,31 @@ def build_target_exposure_signal(
             pass
     else:
         pass
+
+    # Anti-0-peek OOS oracle guard: unpromoted/unverified strategies NEVER load or evaluate
+    # bars, dividends, US3M, or upstream event timelines on or after FINAL_OOS_START.
+    if promoted_verified:
+        max_bar_date_exclusive: str | None = None
+        effective_as_of: str | None = validated_as_of
+    else:
+        max_bar_date_exclusive = verify_core.FINAL_OOS_START
+        dev_last_day = (
+            date.fromisoformat(verify_core.FINAL_OOS_START) - timedelta(days=1)
+        ).isoformat()
+        if validated_as_of is None or validated_as_of >= verify_core.FINAL_OOS_START:
+            effective_as_of = dev_last_day
+        else:
+            effective_as_of = validated_as_of
+
+    bundle, _, _ = load_strategy_market_bundle(
+        conn,
+        spec,
+        as_of=effective_as_of,
+        max_bar_date_exclusive=max_bar_date_exclusive,
+        event_cutoff=effective_as_of,
+        require_event_ledger=True,
+    )
+    snap = eng.evaluate_strategy_signal(spec, bundle, as_of=effective_as_of)
 
     ref_day = (
         validated_as_of if validated_as_of is not None else now.astimezone(UTC).date().isoformat()

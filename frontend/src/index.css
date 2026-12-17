@@ -1,64 +1,66 @@
 @import 'tailwindcss';
-@import "tw-animate-css";
-@import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
+
+/* Latin-only variable Geist font (drops ~47 KB of unused cyrillic/vietnamese/latin-ext WOFF2 subsets). */
+@font-face {
+  font-family: 'Geist Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --font-sans: 'Geist Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', sans-serif;
   --font-heading: var(--font-sans);
-  --font-mono: 'JetBrains Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Layered Obsidian Surfaces */
-  --color-canvas: var(--tb-canvas);          /* #090B0F */
-  --color-surface: var(--tb-surface);        /* #0F131A */
-  --color-elevated: var(--tb-elevated);      /* #151B24 */
-  --color-inset: var(--tb-inset);            /* #0B0E14 */
-  --color-hover: var(--tb-hover);            /* #1B2330 */
+  /* 4-Tier Refined High-Legibility Obsidian Dark Surfaces */
+  --color-canvas: var(--tb-canvas);              /* #0D1117 */
+  --color-surface: var(--tb-surface);            /* #161B22 */
+  --color-elevated: var(--tb-elevated);          /* #1F2630 */
+  --color-hover: var(--tb-hover);                /* #28313E */
+  /* Legacy alias mapped onto canvas (no 5th mud tier) for un-migrated page classes */
+  --color-inset: var(--tb-canvas);
+
+  /* Hairline Borders & Focus Ring */
+  --color-border: var(--tb-border);
   --color-border-strong: var(--tb-border-strong);
+  --color-ring: var(--tb-ring);
 
-  /* Semantic Financial Ink & Tints */
-  --color-pos: var(--tb-pos);                /* #34D399 */
-  --color-neg: var(--tb-neg);                /* #FB7185 */
-  --color-warn: var(--tb-warn);              /* #FBBF24 */
-  --color-info: var(--tb-info);              /* #38BDF8 */
-  --color-accent-strat: var(--tb-strat);     /* #60A5FA */
+  /* 3-Tier Exposed Ink Hierarchy (text-primary / text-secondary / text-muted) */
+  --color-primary: var(--tb-text-primary);          /* #E6EDF3 — also emits bg-primary / border-primary */
+  --text-color-primary: var(--tb-text-primary);     /* #E6EDF3 (~13.5:1 on surface) */
+  --text-color-secondary: var(--tb-text-secondary); /* #A8B5C8 (~7.8:1 on surface) */
+  --text-color-muted: var(--tb-text-muted);         /* #8B99AE (~5.7:1 on surface, AA on hover) */
 
-  /* Existing shadcn aliases mapped to Obsidian tokens */
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
+  /* Back-compat aliases for existing page classes */
+  --color-foreground: var(--tb-text-primary);
+  --color-muted-foreground: var(--tb-text-muted);
 
-  /* Compact Institutional Radii (radius = 6px) */
+  /* Semantic Financial Ink (restrained accents) */
+  --color-pos: var(--tb-pos);                    /* #34D399 */
+  --color-neg: var(--tb-neg);                    /* #FB7185 */
+  --color-warn: var(--tb-warn);                  /* #FBBF24 */
+  --color-info: var(--tb-info);                  /* #38BDF8 */
+  --color-accent-strat: var(--tb-strat);         /* #60A5FA */
+
+  /* Typography Scale (Hard Floor = 12px) */
+  --text-kpi: 1.625rem;                          /* 26px KPI hero */
+  --text-kpi--line-height: 1.15;
+  --text-heading: 1.0625rem;                     /* 17px section heading */
+  --text-heading--line-height: 1.35;
+  --text-body: 0.875rem;                         /* 14px primary reading prose */
+  --text-body--line-height: 1.5;
+  --text-table: 0.8125rem;                       /* 13px table & control body */
+  --text-table--line-height: 1.45;
+  --text-caption: 0.75rem;                       /* 12px hard floor (axes, captions, badges) */
+  --text-caption--line-height: 1.4;
+
+  /* Crisp Institutional Radii */
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 8px;
@@ -68,75 +70,67 @@
 :root,
 .dark {
   color-scheme: dark;
-  --radius: 0.375rem; /* 6px crisp terminal corners */
+  --radius: 0.375rem;
 
-  /* 5-Tier Obsidian Surface Scale */
-  --tb-canvas: #090B0F;          /* app viewport backdrop */
-  --tb-inset: #0B0E14;           /* chart wells, table thead, code/pre, segmented track */
-  --tb-surface: #0F131A;         /* primary cards, panels, header rail */
-  --tb-elevated: #151B24;        /* drawers, CommandPalette, Popover, sticky subheaders */
-  --tb-hover: #1B2330;           /* row hover, active pill, selected list item */
+  /* 4-Tier Obsidian Luminance Scale */
+  --tb-canvas: #0D1117;                          /* app viewport backdrop & recessed wells */
+  --tb-surface: #161B22;                         /* primary panels, header rail, table headers */
+  --tb-elevated: #1F2630;                        /* drawers, CommandPalette, popovers */
+  --tb-hover: #28313E;                           /* row hover, active pill, selected list item */
 
-  /* Hairline Borders */
-  --tb-border: rgba(148, 163, 184, 0.12);
-  --tb-border-strong: rgba(148, 163, 184, 0.22);
+  /* Subtle Hairline Borders */
+  --tb-border: rgba(148, 163, 184, 0.16);
+  --tb-border-strong: rgba(148, 163, 184, 0.26);
+  --tb-ring: rgba(56, 189, 248, 0.45);
 
-  /* WCAG AA+ Text Hierarchy on #0F131A / #151B24 */
-  --tb-text-primary: #E6EDF7;    /* 15.0:1 on #0F131A */
-  --tb-text-secondary: #9BA7BC;  /*  7.4:1 on #0F131A */
-  --tb-text-muted: #7B8AA3;      /*  5.1:1 on #0F131A (WCAG AA) */
-  --tb-text-disabled: #4B586E;   /* non-prose ticks/disabled only */
+  /* 3-Tier High-Legibility Ink Hierarchy (WCAG AA+ across all 4 surfaces) */
+  --tb-text-primary: #E6EDF3;                    /* ~13.5:1 on surface (softer than #FFF to curb halation) */
+  --tb-text-secondary: #A8B5C8;                  /* ~7.8:1 on surface — labels, table headers, secondary prose */
+  --tb-text-muted: #8B99AE;                      /* ~5.7:1 on surface / ≥4.5:1 on hover — timestamps, axes */
 
-  /* Financial Semantic Palette */
-  --tb-pos: #34D399;             /* Emerald-400 (9.6:1) */
-  --tb-pos-fill: #10B981;
-  --tb-neg: #FB7185;             /* Rose-400 (6.9:1) */
-  --tb-neg-fill: #F43F5E;
-  --tb-warn: #FBBF24;            /* Amber-400 (10.5:1) */
-  --tb-warn-fill: #F59E0B;
-  --tb-info: #38BDF8;            /* Sky-400 (8.6:1) */
-  --tb-strat: #60A5FA;           /* Blue-400 (7.2:1) */
-  --tb-bench: #94A3B8;           /* Cool Slate benchmark */
+  /* Restrained Semantic Financial Palette */
+  --tb-pos: #34D399;
+  --tb-neg: #FB7185;
+  --tb-warn: #FBBF24;
+  --tb-info: #38BDF8;
+  --tb-strat: #60A5FA;
+  --tb-bench: #94A3B8;
 
-  /* shadcn semantic bindings */
-  --background: var(--tb-surface);
-  --foreground: var(--tb-text-primary);
-  --card: var(--tb-surface);
-  --card-foreground: var(--tb-text-primary);
-  --popover: var(--tb-elevated);
-  --popover-foreground: var(--tb-text-primary);
-  --primary: #38BDF8;
-  --primary-foreground: #090B0F;
-  --secondary: var(--tb-elevated);
-  --secondary-foreground: var(--tb-text-primary);
-  --muted: var(--tb-inset);
-  --muted-foreground: var(--tb-text-muted);
-  --accent: var(--tb-hover);
-  --accent-foreground: var(--tb-text-primary);
-  --destructive: #F43F5E;
-  --border: var(--tb-border);
-  --input: var(--tb-border-strong);
-  --ring: rgba(56, 189, 248, 0.45);
+  /* Luminous War-Room Glow Tokens */
+  --color-glow-info: rgba(56, 189, 248, 0.55);
+  --color-glow-pos: rgba(52, 211, 153, 0.55);
+  --color-glow-neg: rgba(244, 63, 94, 0.65);
+  --color-glow-warn: rgba(251, 191, 36, 0.55);
+}
 
-  /* Sidebar bindings */
-  --sidebar: var(--tb-surface);
-  --sidebar-foreground: var(--tb-text-primary);
-  --sidebar-primary: #38BDF8;
-  --sidebar-primary-foreground: #090B0F;
-  --sidebar-accent: var(--tb-hover);
-  --sidebar-accent-foreground: var(--tb-text-primary);
-  --sidebar-border: var(--tb-border);
-  --sidebar-ring: rgba(56, 189, 248, 0.45);
+@keyframes tb-redline-pulse {
+  0%,
+  100% {
+    opacity: 0.68;
+  }
+  50% {
+    opacity: 1;
+  }
+}
 
-  /* Colorblind-aware 8-color chart palette (also exported in chartTheme.ts) */
-  --chart-1: #38BDF8; /* Sky */
-  --chart-2: #34D399; /* Emerald */
-  --chart-3: #F59E0B; /* Amber */
-  --chart-4: #FB7185; /* Rose */
-  --chart-5: #2DD4BF; /* Teal */
-  --chart-6: #A78BFA; /* Muted Indigo (flat, no glow) */
-  --chart-7: #FDBA74; /* Warm Sand */
-  --chart-8: #94A3B8; /* Cool Steel / Cash */
+@layer components {
+  .tb-warroom-bg {
+    background-image: radial-gradient(ellipse 80% 42% at 50% -10%, rgba(56, 189, 248, 0.065), transparent 72%);
+  }
+
+  .tb-glass {
+    background-color: rgba(22, 27, 34, 0.85);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    box-shadow:
+      0 8px 32px rgba(0, 0, 0, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+
+  .tb-pulse-redline {
+    animation: tb-redline-pulse 2.2s ease-in-out infinite;
+  }
 }
 
 @layer base {
@@ -144,17 +138,16 @@
     @apply border-border outline-ring/50;
   }
   html {
-    @apply font-sans antialiased bg-canvas text-foreground;
+    @apply font-sans antialiased bg-canvas text-primary;
   }
   body {
-    @apply bg-canvas text-foreground selection:bg-sky-500/25 selection:text-sky-100;
+    @apply bg-canvas text-primary text-body selection:bg-sky-500/25 selection:text-sky-100;
   }
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
-  /* Subtle dark scrollbars */
   * {
-    scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
+    scrollbar-color: rgba(148, 163, 184, 0.24) transparent;
     scrollbar-width: thin;
   }
 }

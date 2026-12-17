@@ -31,12 +31,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.data import store
-from app.deps import Conn, Now, ReadConn, get_now, require_write_token
+from app.deps import Conn, Now, ReadConn, get_now, require_write_token, resolve_request_actor
 from app.domain import events as ev
 from app.domain import monte_carlo as mc
 from app.domain import quant_math as qm
 from app.domain import regime_stability as rs
 from app.domain import strategy_engine as eng
+from app.domain import strategy_fast as sf
 from app.domain import strategy_spec as sp
 from app.domain import strategy_validation as sv
 from app.domain import total_return as tr
@@ -362,6 +363,7 @@ class SimulationRunItem(BaseModel):
     idempotent_replay: bool = False
     terminal_cagr_hist: SimulationHistogramModel | None = None
     terminal_mdd_hist: SimulationHistogramModel | None = None
+    terminal_tuw_hist: SimulationHistogramModel | None = None
     report: dict[str, Any]
 
 
@@ -1125,6 +1127,135 @@ def _extract_scored_strategy_arrays(
     )
 
 
+def _purge_dev_embargo_arrays(
+    spec: sp.StrategySpec,
+    *,
+    eff_split: SimSplitMode,
+    as_of: str | None,
+    dates: list[str],
+    strat_rets: list[float],
+    bench_rets: list[float],
+    exposures: list[float],
+    turnovers: list[float],
+    target_weights_2d: list[list[float]],
+    asset_tr_returns_2d: list[list[float]],
+    cash_rets: list[float],
+) -> tuple[
+    list[str],
+    list[float],
+    list[float],
+    list[float],
+    list[float],
+    list[list[float]],
+    list[list[float]],
+    list[float],
+]:
+    """Purge trailing `effective_embargo_sessions` before `FINAL_OOS_START` on Dev splits."""
+    if eff_split == "dev_only" and (as_of is None or as_of >= verify_core.FINAL_OOS_START):
+        embargo = sp.effective_embargo_sessions(spec)
+        if embargo > 0 and len(dates) - embargo >= 20:
+            keep = len(dates) - embargo
+            return (
+                dates[:keep],
+                strat_rets[:keep],
+                bench_rets[:keep],
+                exposures[:keep],
+                turnovers[:keep],
+                target_weights_2d[:keep],
+                asset_tr_returns_2d[:keep],
+                cash_rets[:keep],
+            )
+        else:
+            pass
+    else:
+        pass
+    return (
+        dates,
+        strat_rets,
+        bench_rets,
+        exposures,
+        turnovers,
+        target_weights_2d,
+        asset_tr_returns_2d,
+        cash_rets,
+    )
+
+
+def build_preloaded_strategy_series(
+    row: sqlite3.Row,
+    spec: sp.StrategySpec,
+    bundle: eng.MarketDataBundle,
+    bt: eng.StrategyBacktestResult,
+    *,
+    eff_split: SimSplitMode = "dev_only",
+    as_of: str | None = None,
+    purge_dev_embargo: bool = True,
+) -> tuple[
+    sqlite3.Row,
+    sp.StrategySpec,
+    SimSplitMode,
+    list[str],
+    list[float],
+    list[float],
+    list[float],
+    list[float],
+    list[list[float]],
+    list[list[float]],
+    list[float],
+    str,
+]:
+    """Extract embargo-purged Dev/Full return & weight arrays from an already-executed backtest."""
+    (
+        dates,
+        strat_rets,
+        bench_rets,
+        exposures,
+        turnovers,
+        target_weights_2d,
+        asset_tr_returns_2d,
+        cash_rets,
+    ) = _extract_scored_strategy_arrays(spec, bundle, bt)
+    if purge_dev_embargo:
+        (
+            dates,
+            strat_rets,
+            bench_rets,
+            exposures,
+            turnovers,
+            target_weights_2d,
+            asset_tr_returns_2d,
+            cash_rets,
+        ) = _purge_dev_embargo_arrays(
+            spec,
+            eff_split=eff_split,
+            as_of=as_of,
+            dates=dates,
+            strat_rets=strat_rets,
+            bench_rets=bench_rets,
+            exposures=exposures,
+            turnovers=turnovers,
+            target_weights_2d=target_weights_2d,
+            asset_tr_returns_2d=asset_tr_returns_2d,
+            cash_rets=cash_rets,
+        )
+    else:
+        pass
+    return (
+        row,
+        spec,
+        eff_split,
+        dates,
+        strat_rets,
+        bench_rets,
+        exposures,
+        turnovers,
+        target_weights_2d,
+        asset_tr_returns_2d,
+        cash_rets,
+        bt.data_hash,
+    )
+
+
 def _extract_strategy_series(
     conn: sqlite3.Connection,
     strategy_id: int,
@@ -1132,6 +1263,9 @@ def _extract_strategy_series(
     requested_split: SimSplitMode,
     allow_auto_downgrade: bool,
     as_of: str | None = None,
+    preloaded_bundle: eng.MarketDataBundle | None = None,
+    preloaded_backtest: eng.StrategyBacktestResult | None = None,
+    purge_dev_embargo: bool = False,
 ) -> tuple[
     sqlite3.Row,
     sp.StrategySpec,
@@ -1150,7 +1284,8 @@ def _extract_strategy_series(
 
     Returns `(row, spec, eff_split, dates, strat_rets, bench_rets, exposures, turnovers,
     target_weights_2d, asset_tr_returns_2d, cash_returns, data_fingerprint)` over the canonical
-    scored window `bt.days[2:]` paired with warm-started exposure-matched Benchmark B Stage B.
+    scored window `bt.days[2:]` paired with warm-started exposure-matched Benchmark B Stage B,
+    using `strategy-proto-v1.3` (`strategy_fast`) and purging `effective_embargo_sessions` on Dev.
     """
     row = store.get_strategy(conn, strategy_id)
     if row is None:
@@ -1185,43 +1320,34 @@ def _extract_strategy_series(
     else:
         pass
 
-    bundle, _, _ = strategies_screen.load_strategy_market_bundle(
-        conn,
-        spec,
-        as_of=as_of,
-        max_bar_date_exclusive=max_excl,
-        event_cutoff=eff_event_cut,
-        require_event_ledger=False,
-    )
+    if preloaded_bundle is not None:
+        bundle = preloaded_bundle
+    else:
+        bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+            conn,
+            spec,
+            as_of=as_of,
+            max_bar_date_exclusive=max_excl,
+            event_cutoff=eff_event_cut,
+            require_event_ledger=False,
+        )
     try:
-        bt = eng.run_strategy_backtest(spec, bundle, as_of=as_of)
-        (
-            dates,
-            strat_rets,
-            bench_rets,
-            exposures,
-            turnovers,
-            target_weights_2d,
-            asset_tr_returns_2d,
-            cash_rets,
-        ) = _extract_scored_strategy_arrays(spec, bundle, bt)
+        bt = (
+            preloaded_backtest
+            if preloaded_backtest is not None
+            else sf.fast_run_strategy_backtest(spec, bundle, as_of=as_of)
+        )
+        return build_preloaded_strategy_series(
+            row,
+            spec,
+            bundle,
+            bt,
+            eff_split=eff_split,
+            as_of=as_of,
+            purge_dev_embargo=purge_dev_embargo,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"策略执行失败：{exc}") from exc
-
-    return (
-        row,
-        spec,
-        eff_split,
-        dates,
-        strat_rets,
-        bench_rets,
-        exposures,
-        turnovers,
-        target_weights_2d,
-        asset_tr_returns_2d,
-        cash_rets,
-        bt.data_hash,
-    )
 
 
 def _extract_event_series(
@@ -1509,6 +1635,32 @@ def _build_cross_asset_stability_payload(
     return_basis_by_symbol: dict[str, tr.ReturnBasis] = {}
     degraded_symbols: dict[str, str] = {}
 
+    def _try_run_candidate(
+        cand_spec: sp.StrategySpec | None,
+    ) -> tuple[
+        sp.StrategySpec | None,
+        eng.MarketDataBundle | None,
+        eng.StrategyBacktestResult | None,
+        ValueError | None,
+    ]:
+        if cand_spec is None:
+            return None, None, None, None
+        else:
+            pass
+        cand_bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+            conn,
+            cand_spec,
+            as_of=as_of,
+            max_bar_date_exclusive=max_excl,
+            event_cutoff=eff_event_cut,
+            require_event_ledger=False,
+        )
+        try:
+            bt = sf.fast_run_strategy_backtest(cand_spec, cand_bundle, as_of=as_of)
+            return cand_spec, cand_bundle, bt, None
+        except ValueError as exc:
+            return None, None, None, exc
+
     for sym in unique_pool:
         if sym == primary and primary_precomputed is not None:
             p_dates, p_strat, p_bench, p_exp, p_turn, p_regs, p_stab = primary_precomputed
@@ -1547,46 +1699,22 @@ def _build_cross_asset_stability_payload(
         degraded_reason: str | None = None
 
         if sym == primary:
-            cand_spec = spec
-            cand_bundle, _, _ = strategies_screen.load_strategy_market_bundle(
-                conn,
-                cand_spec,
-                as_of=as_of,
-                max_bar_date_exclusive=max_excl,
-                event_cutoff=eff_event_cut,
-                require_event_ledger=False,
-            )
-            try:
-                used_bt = eng.run_strategy_backtest(cand_spec, cand_bundle, as_of=as_of)
-                used_spec = cand_spec
-                used_bundle = cand_bundle
-            except ValueError:
-                continue
+            used_spec, used_bundle, used_bt, _ = _try_run_candidate(spec)
         elif spec.return_basis == "total_return":
-            has_cov = store.get_dividend_coverage(conn, sym) is not None
-            if has_cov:
+            if store.get_dividend_coverage(conn, sym) is not None:
                 tr_spec = _clone_single_asset_spec_for_symbol(spec, sym, preserve_total_return=True)
-                if tr_spec is not None:
-                    tr_bundle, _, _ = strategies_screen.load_strategy_market_bundle(
-                        conn,
-                        tr_spec,
-                        as_of=as_of,
-                        max_bar_date_exclusive=max_excl,
-                        event_cutoff=eff_event_cut,
-                        require_event_ledger=False,
-                    )
-                    try:
-                        used_bt = eng.run_strategy_backtest(tr_spec, tr_bundle, as_of=as_of)
-                        used_spec = tr_spec
-                        used_bundle = tr_bundle
-                    except ValueError as exc:
-                        degraded_reason = _degradation_reason_from_error(exc)
+                used_spec, used_bundle, used_bt, tr_err = _try_run_candidate(tr_spec)
+                if used_bt is None:
+                    if tr_err is not None:
+                        degraded_reason = _degradation_reason_from_error(tr_err)
                         if degraded_reason is None:
                             continue
                         else:
                             pass
+                    else:
+                        continue
                 else:
-                    continue
+                    pass
             else:
                 degraded_reason = "missing_dividend_coverage"
 
@@ -1594,46 +1722,12 @@ def _build_cross_asset_stability_payload(
                 pr_spec = _clone_single_asset_spec_for_symbol(
                     spec, sym, preserve_total_return=False
                 )
-                if pr_spec is None:
-                    continue
-                else:
-                    pass
-                pr_bundle, _, _ = strategies_screen.load_strategy_market_bundle(
-                    conn,
-                    pr_spec,
-                    as_of=as_of,
-                    max_bar_date_exclusive=max_excl,
-                    event_cutoff=eff_event_cut,
-                    require_event_ledger=False,
-                )
-                try:
-                    used_bt = eng.run_strategy_backtest(pr_spec, pr_bundle, as_of=as_of)
-                    used_spec = pr_spec
-                    used_bundle = pr_bundle
-                except ValueError:
-                    continue
+                used_spec, used_bundle, used_bt, _ = _try_run_candidate(pr_spec)
             else:
                 pass
         else:
             pr_spec = _clone_single_asset_spec_for_symbol(spec, sym, preserve_total_return=False)
-            if pr_spec is None:
-                continue
-            else:
-                pass
-            pr_bundle, _, _ = strategies_screen.load_strategy_market_bundle(
-                conn,
-                pr_spec,
-                as_of=as_of,
-                max_bar_date_exclusive=max_excl,
-                event_cutoff=eff_event_cut,
-                require_event_ledger=False,
-            )
-            try:
-                used_bt = eng.run_strategy_backtest(pr_spec, pr_bundle, as_of=as_of)
-                used_spec = pr_spec
-                used_bundle = pr_bundle
-            except ValueError:
-                continue
+            used_spec, used_bundle, used_bt, _ = _try_run_candidate(pr_spec)
 
         if used_spec is None or used_bundle is None or used_bt is None or len(used_bt.days) < 60:
             continue
@@ -1855,7 +1949,7 @@ def _attach_report_histograms(
     report_dict: dict[str, Any],
     n_paths: int,
 ) -> tuple[SimulationHistogramModel | None, SimulationHistogramModel | None]:
-    """Ensure `terminal_cagr_hist` and `terminal_mdd_hist` exist on both report & item."""
+    """Ensure `terminal_cagr_hist`, `terminal_mdd_hist`, and `terminal_tuw_hist` exist."""
     raw_cagr_hist = report_dict.get("terminal_cagr_hist")
     if isinstance(raw_cagr_hist, Mapping) and "bin_edges" in raw_cagr_hist:
         cagr_hist_dict: dict[str, Any] | None = {
@@ -1883,8 +1977,26 @@ def _attach_report_histograms(
             lower_clip=0.0,
         )
 
+    raw_tuw_hist = report_dict.get("terminal_tuw_hist")
+    if isinstance(raw_tuw_hist, Mapping) and "bin_edges" in raw_tuw_hist:
+        tuw_hist_dict: dict[str, Any] | None = {
+            "bin_edges": [float(x) for x in raw_tuw_hist["bin_edges"]],
+            "counts": [int(c) for c in raw_tuw_hist["counts"]],
+        }
+    else:
+        tuw_hist_dict = _quantile_summary_to_histogram(
+            report_dict.get("time_under_water_sessions"),
+            n_paths,
+            n_bins=_HIST_DEFAULT_BINS,
+            lower_clip=0.0,
+        )
+
     report_dict["terminal_cagr_hist"] = cagr_hist_dict
     report_dict["terminal_mdd_hist"] = mdd_hist_dict
+    if tuw_hist_dict is not None or "terminal_tuw_hist" in report_dict:
+        report_dict["terminal_tuw_hist"] = tuw_hist_dict
+    else:
+        pass
     cagr_model = SimulationHistogramModel(**cagr_hist_dict) if cagr_hist_dict is not None else None
     mdd_model = SimulationHistogramModel(**mdd_hist_dict) if mdd_hist_dict is not None else None
     return cagr_model, mdd_model
@@ -2029,8 +2141,11 @@ def _execute_joint_param_simulation(
     else:
         pass
 
+    prep_cache = eng.BundlePrepCache(bundle)
     try:
-        base_bt = eng.run_strategy_backtest(spec, bundle, as_of=eval_as_of)
+        base_bt = sf.fast_run_strategy_backtest(
+            spec, bundle, as_of=eval_as_of, prep_cache=prep_cache
+        )
         if len(base_bt.days) < 3:
             raise ValueError("insufficient_scored_sessions: fewer than 1 scored session")
         else:
@@ -2041,6 +2156,7 @@ def _execute_joint_param_simulation(
 
     base_start_date = base_mats.dates[2]
     base_stat = sv._score_stage_a_from_common_start(spec, base_bt, base_mats, base_start_date)
+    shared_fixings = (base_mats.us3m_fix_dates, base_mats.us3m_fix_rates)
 
     if req.n_draws is not None:
         eff_draws = int(req.n_draws)
@@ -2068,8 +2184,16 @@ def _execute_joint_param_simulation(
                 "category": spec.category,
             }
             pert_spec = sp.parse_strategy_spec(pert_payload)
-            pert_bt = eng.run_strategy_backtest(pert_spec, bundle, as_of=eval_as_of)
-            pert_mats = sv._build_market_matrices(pert_spec, bundle, pert_bt)
+            pert_bt = sf.fast_run_strategy_backtest(
+                pert_spec, bundle, as_of=eval_as_of, prep_cache=prep_cache
+            )
+            pert_mats = sv._build_market_matrices(
+                pert_spec,
+                bundle,
+                pert_bt,
+                shared_bars_map=base_mats.bars_map,
+                shared_fixings=shared_fixings,
+            )
             if len(pert_mats.dates) < 3:
                 score: float | None = None
             else:
@@ -2143,6 +2267,10 @@ def _simulation_row_to_item(
         resolved_engine = row["engine"]
     n_paths_val = int(row["n_paths"])
     cagr_hist, mdd_hist = _attach_report_histograms(report_dict, n_paths_val)
+    raw_tuw_hist = report_dict.get("terminal_tuw_hist")
+    tuw_hist = (
+        SimulationHistogramModel(**raw_tuw_hist) if isinstance(raw_tuw_hist, Mapping) else None
+    )
     return SimulationRunItem(
         id=int(row["id"]),
         created_at=str(row["created_at"]),
@@ -2164,6 +2292,7 @@ def _simulation_row_to_item(
         idempotent_replay=idempotent_replay,
         terminal_cagr_hist=cagr_hist,
         terminal_mdd_hist=mdd_hist,
+        terminal_tuw_hist=tuw_hist,
         report=report_dict,
     )
 
@@ -2174,6 +2303,7 @@ def execute_simulation(
     now: datetime,
     *,
     clock_overridden: bool = False,
+    preloaded_strategy_series: tuple[Any, ...] | None = None,
 ) -> SimulationRunItem:
     """Shared Monte Carlo runner + optional persistent saver for HTTP and CLI."""
     validated_as_of = _validate_iso_day(req.as_of)
@@ -2233,26 +2363,43 @@ def execute_simulation(
         data_fp: str | None = None
 
         if req.strategy_id is not None:
-            (
-                row,
-                _,
-                eff_split,
-                s_dates,
-                s_rets,
-                b_rets,
-                _,
-                _,
-                tw_2d,
-                atr_2d,
-                c_rets,
-                bt_fp,
-            ) = _extract_strategy_series(
-                conn,
-                req.strategy_id,
-                requested_split=req.split,
-                allow_auto_downgrade=False,
-                as_of=validated_as_of,
-            )
+            if preloaded_strategy_series is not None:
+                (
+                    row,
+                    _,
+                    eff_split,
+                    s_dates,
+                    s_rets,
+                    b_rets,
+                    _,
+                    _,
+                    tw_2d,
+                    atr_2d,
+                    c_rets,
+                    bt_fp,
+                ) = preloaded_strategy_series
+            else:
+                (
+                    row,
+                    _,
+                    eff_split,
+                    s_dates,
+                    s_rets,
+                    b_rets,
+                    _,
+                    _,
+                    tw_2d,
+                    atr_2d,
+                    c_rets,
+                    bt_fp,
+                ) = _extract_strategy_series(
+                    conn,
+                    req.strategy_id,
+                    requested_split=req.split,
+                    allow_auto_downgrade=False,
+                    as_of=validated_as_of,
+                    purge_dev_embargo=True,
+                )
             strategy_id = int(row["id"])
             spec_hash = str(row["spec_hash"])
             dates = s_dates
@@ -2297,35 +2444,23 @@ def execute_simulation(
             else:
                 pass
 
-        if req.method == "block_bootstrap":
+        common_mc: dict[str, Any] = {
+            "benchmark_returns": bench_rets,
+            "dates": dates,
+            "n_paths": req.n_paths,
+            "ruin_threshold_pct": req.ruin_threshold_pct,
+            "split": eff_split,
+            "dev_cutoff_date": verify_core.FINAL_OOS_START,
+            "spec_hash": spec_hash,
+            "data_fingerprint": data_fp,
+        }
+        if req.method in ("block_bootstrap", "cbb"):
             report = mc.run_block_bootstrap_mc(
                 strat_rets,
-                benchmark_returns=bench_rets,
-                dates=dates,
-                method="stationary",
+                method="stationary" if req.method == "block_bootstrap" else "cbb",
                 mean_block_length=req.mean_block_length,
-                n_paths=req.n_paths,
                 horizon_sessions=req.horizon_sessions,
-                ruin_threshold_pct=req.ruin_threshold_pct,
-                split=eff_split,
-                dev_cutoff_date=verify_core.FINAL_OOS_START,
-                spec_hash=spec_hash,
-                data_fingerprint=data_fp,
-            )
-        elif req.method == "cbb":
-            report = mc.run_block_bootstrap_mc(
-                strat_rets,
-                benchmark_returns=bench_rets,
-                dates=dates,
-                method="cbb",
-                mean_block_length=req.mean_block_length,
-                n_paths=req.n_paths,
-                horizon_sessions=req.horizon_sessions,
-                ruin_threshold_pct=req.ruin_threshold_pct,
-                split=eff_split,
-                dev_cutoff_date=verify_core.FINAL_OOS_START,
-                spec_hash=spec_hash,
-                data_fingerprint=data_fp,
+                **common_mc,
             )
         elif req.method == "timing_jitter":
             if target_weights_2d is None or asset_tr_2d is None:
@@ -2337,15 +2472,8 @@ def execute_simulation(
                 target_weights_2d,
                 asset_tr_2d,
                 cash_returns=cash_rets,
-                benchmark_returns=bench_rets,
-                dates=dates,
                 base_friction_bps=req.base_friction_bps,
-                n_paths=req.n_paths,
-                ruin_threshold_pct=req.ruin_threshold_pct,
-                split=eff_split,
-                dev_cutoff_date=verify_core.FINAL_OOS_START,
-                spec_hash=spec_hash,
-                data_fingerprint=data_fp,
+                **common_mc,
             )
         elif req.method == "regime_stress":
             if dates is not None and len(dates) == len(strat_rets):
@@ -2362,33 +2490,19 @@ def execute_simulation(
             report = mc.run_vol_stress_mc(
                 strat_rets,
                 reg_labels,
-                benchmark_returns=bench_rets,
-                dates=dates,
                 scenario=req.scenario,
                 mean_block_length=req.mean_block_length or mc.DEFAULT_BLOCK_FALLBACK,
-                n_paths=req.n_paths,
                 horizon_sessions=req.horizon_sessions,
-                ruin_threshold_pct=req.ruin_threshold_pct,
-                split=eff_split,
-                dev_cutoff_date=verify_core.FINAL_OOS_START,
-                spec_hash=spec_hash,
-                data_fingerprint=data_fp,
+                **common_mc,
             )
         else:
             report = mc.run_garch_fhs_stress_mc(
                 strat_rets,
-                benchmark_returns=bench_rets,
-                dates=dates,
                 innovations=req.innovations,
                 student_t_df=req.student_t_df,
                 vol_scale=req.vol_scale,
-                n_paths=req.n_paths,
                 horizon_sessions=req.horizon_sessions,
-                ruin_threshold_pct=req.ruin_threshold_pct,
-                split=eff_split,
-                dev_cutoff_date=verify_core.FINAL_OOS_START,
-                spec_hash=spec_hash,
-                data_fingerprint=data_fp,
+                **common_mc,
             )
 
         if not report.valid:
@@ -2425,6 +2539,10 @@ def execute_simulation(
         }
 
     cagr_hist, mdd_hist = _attach_report_histograms(report_dict, n_paths_val)
+    raw_tuw_hist = report_dict.get("terminal_tuw_hist")
+    tuw_hist = (
+        SimulationHistogramModel(**raw_tuw_hist) if isinstance(raw_tuw_hist, Mapping) else None
+    )
     config_hash = hashlib.sha256(verify_core.canonical_json(config_payload).encode()).hexdigest()
     now_iso = now.astimezone(UTC).isoformat(timespec="seconds")
     clean_actor_id = req.actor_id.strip() if req.actor_id and req.actor_id.strip() else None
@@ -2451,6 +2569,7 @@ def execute_simulation(
             idempotent_replay=False,
             terminal_cagr_hist=cagr_hist,
             terminal_mdd_hist=mdd_hist,
+            terminal_tuw_hist=tuw_hist,
             report=report_dict,
         )
     else:
@@ -2561,6 +2680,104 @@ def verify_ledger_endpoint(request: Request, conn: ReadConn) -> Response:
     )
 
 
+def _parse_as_of_422(as_of: str | None) -> str | None:
+    try:
+        return _validate_iso_day(as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _resolve_1d_returns(
+    conn: sqlite3.Connection,
+    *,
+    returns: Sequence[float] | None,
+    strategy_id: int | None,
+    symbol: str | None,
+    validated_as_of: str | None,
+    window: int | None,
+    missing_detail: str,
+) -> tuple[list[float], list[str] | None, str | None, str]:
+    """Resolve 1-D returns from inline list, Dev strategy backtest, or symbol bars."""
+    dates: list[str] | None = None
+    as_of_eff = validated_as_of
+    ret_basis = "raw_input"
+    if returns is not None:
+        rets = list(returns)
+    elif strategy_id is not None:
+        _, _, _, d_list, s_rets, _, _, _, _, _, _, _ = _extract_strategy_series(
+            conn,
+            strategy_id,
+            requested_split="dev_only",
+            allow_auto_downgrade=True,
+            as_of=validated_as_of,
+            purge_dev_embargo=True,
+        )
+        dates = d_list
+        rets = s_rets
+        as_of_eff = d_list[-1] if d_list else validated_as_of
+        ret_basis = "strategy_dev_net"
+    elif symbol is not None and symbol.strip():
+        d_list, s_rets, basis = _load_symbol_returns(conn, symbol, as_of=validated_as_of)
+        if not s_rets:
+            raise HTTPException(status_code=404, detail=f"未找到 {symbol.upper()} 有效日线")
+        else:
+            pass
+        dates = d_list
+        rets = s_rets
+        as_of_eff = d_list[-1]
+        ret_basis = basis
+    else:
+        raise HTTPException(status_code=422, detail=missing_detail)
+
+    if window is not None and len(rets) > window:
+        rets = rets[-window:]
+        if dates is not None:
+            dates = dates[-window:]
+        else:
+            pass
+    else:
+        pass
+    return rets, dates, as_of_eff, ret_basis
+
+
+def _resolve_2d_panel(
+    conn: sqlite3.Connection,
+    *,
+    returns_2d: list[list[float]] | None,
+    symbols: list[str] | None,
+    dates_in: list[str] | None,
+    validated_as_of: str | None,
+    window: int,
+    insufficient_detail: str,
+) -> tuple[Sequence[Sequence[float]] | np.ndarray, list[str], list[str] | None, str | None, str]:
+    """Resolve 2-D multi-asset return matrix from inline arrays or DB cross-asset panel."""
+    if returns_2d is not None:
+        syms = _validate_inline_returns_2d(returns_2d, symbols)
+        n_rows = len(returns_2d)
+        rolling_dates: list[str] | None = None
+        if dates_in is not None:
+            if len(dates_in) != n_rows:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"dates 长度（{len(dates_in)}）必须与 returns_2d 行数（{n_rows}）一致",
+                )
+            else:
+                rolling_dates = list(dates_in)
+        else:
+            pass
+        return returns_2d, syms, rolling_dates, validated_as_of, "raw_input"
+    else:
+        syms_in = symbols if symbols else list(DEFAULT_CROSS_ASSET_PANEL)
+        dates, kept_syms, mat, basis = _align_symbol_return_panel(
+            conn, syms_in, as_of=validated_as_of, window=window
+        )
+        if len(kept_syms) < 2 or mat.shape[0] < 20:
+            raise HTTPException(status_code=422, detail=insufficient_detail)
+        else:
+            pass
+        return mat, kept_syms, dates, dates[-1], basis
+
+
 @router.get(
     "/api/math/cross-asset-profile",
     operation_id="getCrossAssetProfile",
@@ -2574,10 +2791,7 @@ def get_cross_asset_profile_endpoint(
     symbols: Annotated[str | None, Query()] = None,
 ) -> Response:
     """Read-only cross-asset PCA, Ledoit-Wolf correlation & causal EWMA/GARCH vol panel."""
-    try:
-        validated_as_of = _validate_iso_day(as_of)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    validated_as_of = _parse_as_of_422(as_of)
     sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()] if symbols else None
     sym_list = sym_list or None
     cache_key = (
@@ -2603,43 +2817,16 @@ def compute_math_metrics_endpoint(
     conn: ReadConn,
 ) -> dict[str, Any]:
     """Stateless read-only MinTRL, Time-Under-Water, VaR/ES & Volatility Drag calculator."""
-    try:
-        validated_as_of = _validate_iso_day(body.as_of)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    as_of_eff = validated_as_of
-    ret_basis: str = "raw_input"
-    if body.returns is not None:
-        rets = list(body.returns)
-    elif body.strategy_id is not None:
-        _, _, _, dates, s_rets, _, _, _, _, _, _, _ = _extract_strategy_series(
-            conn,
-            body.strategy_id,
-            requested_split="dev_only",
-            allow_auto_downgrade=True,
-            as_of=validated_as_of,
-        )
-        rets = s_rets
-        as_of_eff = dates[-1] if dates else validated_as_of
-        ret_basis = "strategy_dev_net"
-    elif body.symbol is not None and body.symbol.strip():
-        dates, s_rets, basis = _load_symbol_returns(conn, body.symbol, as_of=validated_as_of)
-        if not s_rets:
-            raise HTTPException(status_code=404, detail=f"未找到 {body.symbol.upper()} 有效日线")
-        else:
-            pass
-        rets = s_rets
-        as_of_eff = dates[-1]
-        ret_basis = basis
-    else:
-        raise HTTPException(status_code=422, detail="必须提供 returns、symbol 或 strategy_id 之一")
-
-    if body.window is not None and len(rets) > body.window:
-        rets = rets[-body.window :]
-    else:
-        pass
-
+    validated_as_of = _parse_as_of_422(body.as_of)
+    rets, _, as_of_eff, ret_basis = _resolve_1d_returns(
+        conn,
+        returns=body.returns,
+        strategy_id=body.strategy_id,
+        symbol=body.symbol,
+        validated_as_of=validated_as_of,
+        window=body.window,
+        missing_detail="必须提供 returns、symbol 或 strategy_id 之一",
+    )
     min_trl = qm.compute_min_trl(
         rets,
         sr_benchmark_ann=body.sr_benchmark_ann,
@@ -2667,10 +2854,7 @@ def compute_math_factors_endpoint(
     conn: ReadConn,
 ) -> dict[str, Any]:
     """Stateless read-only Newey-West HAC multi-factor OLS attribution."""
-    try:
-        validated_as_of = _validate_iso_day(body.as_of)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    validated_as_of = _parse_as_of_422(body.as_of)
 
     def _compute() -> dict[str, Any]:
         as_of_eff = validated_as_of
@@ -2679,34 +2863,17 @@ def compute_math_factors_endpoint(
             strat_arr = list(body.strategy_returns)
             fac_map = {k: list(v) for k, v in body.factor_returns.items()}
         else:
-            if body.strategy_id is not None:
-                _, _, _, dates, s_rets, _, _, _, _, _, _, _ = _extract_strategy_series(
-                    conn,
-                    body.strategy_id,
-                    requested_split="dev_only",
-                    allow_auto_downgrade=True,
-                    as_of=validated_as_of,
-                )
-                strat_by_d = dict(zip(dates, s_rets, strict=True))
-                ret_basis = "strategy_dev_net"
-            elif body.symbol is not None and body.symbol.strip():
-                dates, s_rets, basis = _load_symbol_returns(
-                    conn, body.symbol, as_of=validated_as_of
-                )
-                if not s_rets:
-                    raise HTTPException(
-                        status_code=404, detail=f"未找到 {body.symbol.upper()} 有效日线"
-                    )
-                else:
-                    pass
-                strat_by_d = dict(zip(dates, s_rets, strict=True))
-                ret_basis = basis
-            else:
-                raise HTTPException(
-                    status_code=422,
-                    detail="必须提供 strategy_returns+factor_returns，或 symbol/strategy_id",
-                )
-
+            s_rets, dates, _, ret_basis = _resolve_1d_returns(
+                conn,
+                returns=None,
+                strategy_id=body.strategy_id,
+                symbol=body.symbol,
+                validated_as_of=validated_as_of,
+                window=None,
+                missing_detail="必须提供 strategy_returns+factor_returns，或 symbol/strategy_id",
+            )
+            assert dates is not None
+            strat_by_d = dict(zip(dates, s_rets, strict=True))
             fac_syms = (
                 [s.strip().upper() for s in body.factor_symbols if s.strip()]
                 if body.factor_symbols
@@ -2769,37 +2936,16 @@ def compute_math_vol_endpoint(
     conn: ReadConn,
 ) -> dict[str, Any]:
     """Stateless read-only causal EWMA, GARCH(1,1) MLE / causal filter, and vol-drag."""
-    try:
-        validated_as_of = _validate_iso_day(body.as_of)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    as_of_eff = validated_as_of
-    ret_basis = "raw_input"
-    dates: list[str] | None = None
-    if body.returns is not None:
-        rets = list(body.returns)
-    elif body.symbol is not None and body.symbol.strip():
-        d_list, s_rets, basis = _load_symbol_returns(conn, body.symbol, as_of=validated_as_of)
-        if not s_rets:
-            raise HTTPException(status_code=404, detail=f"未找到 {body.symbol.upper()} 有效日线")
-        else:
-            pass
-        dates = d_list
-        rets = s_rets
-        as_of_eff = d_list[-1]
-        ret_basis = basis
-    else:
-        raise HTTPException(status_code=422, detail="必须提供 returns 或 symbol")
-
-    if body.window is not None and len(rets) > body.window:
-        rets = rets[-body.window :]
-        if dates is not None:
-            dates = dates[-body.window :]
-        else:
-            pass
-    else:
-        pass
+    validated_as_of = _parse_as_of_422(body.as_of)
+    rets, dates, as_of_eff, ret_basis = _resolve_1d_returns(
+        conn,
+        returns=body.returns,
+        strategy_id=None,
+        symbol=body.symbol,
+        validated_as_of=validated_as_of,
+        window=body.window,
+        missing_detail="必须提供 returns 或 symbol",
+    )
 
     ewma_seq = qm.compute_causal_ewma_vol(rets, lam=body.lam, seed_window=body.seed_window)
     garch_fit = qm.fit_garch11_mle(rets, dist=body.dist) if body.fit_mle else None
@@ -2841,7 +2987,6 @@ def compute_math_vol_endpoint(
     garch_fit_dict: dict[str, Any] | None = None
     if garch_fit is not None:
         gf_raw = garch_fit.to_dict()
-        # Cap long arrays to `tail_points` so HTTP payloads stay compact and crisp.
         gf_raw["conditional_vol_ann_pct"] = gf_raw["conditional_vol_ann_pct"][-n_tail:]
         gf_raw["standardized_residuals"] = gf_raw["standardized_residuals"][-n_tail:]
         garch_fit_dict = gf_raw
@@ -2898,45 +3043,18 @@ def compute_math_cov_endpoint(
     conn: ReadConn,
 ) -> dict[str, Any]:
     """Stateless read-only Ledoit-Wolf covariance & optional rolling correlation summary."""
-    try:
-        validated_as_of = _validate_iso_day(body.as_of)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    as_of_eff = validated_as_of
-    ret_basis = "raw_input"
-    rolling_dates_src: list[str] | None = None
-    if body.returns_2d is not None:
-        syms = _validate_inline_returns_2d(body.returns_2d, body.symbols)
-        mat_input: Sequence[Sequence[float]] | np.ndarray = body.returns_2d
-        n_rows = len(body.returns_2d)
-        if body.dates is not None:
-            if len(body.dates) != n_rows:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"dates 长度（{len(body.dates)}）必须与 returns_2d 行数（{n_rows}）一致",
-                )
-            else:
-                rolling_dates_src = list(body.dates)
-        else:
-            pass
-        lw = qm.compute_ledoit_wolf_cov(mat_input, syms, target=body.target)
-    else:
-        syms_in = body.symbols if body.symbols else list(DEFAULT_CROSS_ASSET_PANEL)
-        dates, kept_syms, mat, basis = _align_symbol_return_panel(
-            conn, syms_in, as_of=validated_as_of, window=body.window
-        )
-        if len(kept_syms) < 2 or mat.shape[0] < 20:
-            raise HTTPException(status_code=422, detail="有效标的或重叠交易日不足，无法估计协方差")
-        else:
-            pass
-        as_of_eff = dates[-1]
-        ret_basis = basis
-        syms = kept_syms
-        mat_input = mat
-        n_rows = int(mat.shape[0])
-        rolling_dates_src = dates
-        lw = qm.compute_ledoit_wolf_cov(mat, kept_syms, target=body.target)
+    validated_as_of = _parse_as_of_422(body.as_of)
+    mat_input, syms, rolling_dates_src, as_of_eff, ret_basis = _resolve_2d_panel(
+        conn,
+        returns_2d=body.returns_2d,
+        symbols=body.symbols,
+        dates_in=body.dates,
+        validated_as_of=validated_as_of,
+        window=body.window,
+        insufficient_detail="有效标的或重叠交易日不足，无法估计协方差",
+    )
+    n_rows = int(mat_input.shape[0]) if isinstance(mat_input, np.ndarray) else len(mat_input)
+    lw = qm.compute_ledoit_wolf_cov(mat_input, syms, target=body.target)
 
     rolling_payload: dict[str, Any] | None = None
     if body.rolling_window is not None:
@@ -3010,41 +3128,23 @@ def compute_math_pca_endpoint(
     conn: ReadConn,
 ) -> dict[str, Any]:
     """Stateless read-only PCA / Effective Independent Bets / Absorption Ratio calculator."""
-    try:
-        validated_as_of = _validate_iso_day(body.as_of)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    as_of_eff = validated_as_of
-    ret_basis = "raw_input"
-    if body.returns_2d is not None:
-        syms = _validate_inline_returns_2d(body.returns_2d, body.symbols)
-        pca_res = qm.compute_pca_profile(
-            body.returns_2d,
-            syms,
-            use_ledoit_wolf=body.use_ledoit_wolf,
-            lw_target=body.target,
-            portfolio_weights=body.portfolio_weights,
-        )
-    else:
-        syms_in = body.symbols if body.symbols else list(DEFAULT_CROSS_ASSET_PANEL)
-        dates, kept_syms, mat, basis = _align_symbol_return_panel(
-            conn, syms_in, as_of=validated_as_of, window=body.window
-        )
-        if len(kept_syms) < 2 or mat.shape[0] < 20:
-            raise HTTPException(status_code=422, detail="有效标的或重叠交易日不足，无法计算 PCA")
-        else:
-            pass
-        as_of_eff = dates[-1]
-        ret_basis = basis
-        pca_res = qm.compute_pca_profile(
-            mat,
-            kept_syms,
-            use_ledoit_wolf=body.use_ledoit_wolf,
-            lw_target=body.target,
-            portfolio_weights=body.portfolio_weights,
-        )
-
+    validated_as_of = _parse_as_of_422(body.as_of)
+    mat_input, syms, _, as_of_eff, ret_basis = _resolve_2d_panel(
+        conn,
+        returns_2d=body.returns_2d,
+        symbols=body.symbols,
+        dates_in=None,
+        validated_as_of=validated_as_of,
+        window=body.window,
+        insufficient_detail="有效标的或重叠交易日不足，无法计算 PCA",
+    )
+    pca_res = qm.compute_pca_profile(
+        mat_input,
+        syms,
+        use_ledoit_wolf=body.use_ledoit_wolf,
+        lw_target=body.target,
+        portfolio_weights=body.portfolio_weights,
+    )
     return {
         "schema_version": "tb.math.pca/1",
         "as_of": as_of_eff,
@@ -3059,10 +3159,7 @@ def compute_math_stationarity_endpoint(
     conn: ReadConn,
 ) -> dict[str, Any]:
     """Stateless read-only ADF unit-root, OU/AR(1) half-life, ACF & Ljung-Box diagnostics."""
-    try:
-        validated_as_of = _validate_iso_day(body.as_of)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    validated_as_of = _parse_as_of_422(body.as_of)
 
     as_of_eff = validated_as_of
     if body.series is not None:
@@ -3144,6 +3241,7 @@ def compute_regime_matrix_response(
     cross_asset_symbols: Sequence[str] | None = None,
     as_of: str | None = None,
     min_regime_covered_sessions: int = 63,
+    preloaded_strategy_series: tuple[Any, ...] | None = None,
 ) -> RegimeMatrixResponse:
     """Shared volatility-regime + cross-asset stability evaluator for HTTP GET/POST & CLI."""
     validated_as_of = _validate_iso_day(as_of)
@@ -3152,26 +3250,43 @@ def compute_regime_matrix_response(
     cross_asset_payload: dict[str, Any] | None = None
 
     if strategy_id is not None:
-        (
-            _,
-            spec,
-            eff_split,
-            s_dates,
-            s_rets,
-            b_rets,
-            s_exp,
-            s_turn,
-            _,
-            _,
-            _,
-            _,
-        ) = _extract_strategy_series(
-            conn,
-            strategy_id,
-            requested_split=requested_split,
-            allow_auto_downgrade=allow_auto_downgrade,
-            as_of=validated_as_of,
-        )
+        if preloaded_strategy_series is not None:
+            (
+                _,
+                spec,
+                eff_split,
+                s_dates,
+                s_rets,
+                b_rets,
+                s_exp,
+                s_turn,
+                _,
+                _,
+                _,
+                _,
+            ) = preloaded_strategy_series
+        else:
+            (
+                _,
+                spec,
+                eff_split,
+                s_dates,
+                s_rets,
+                b_rets,
+                s_exp,
+                s_turn,
+                _,
+                _,
+                _,
+                _,
+            ) = _extract_strategy_series(
+                conn,
+                strategy_id,
+                requested_split=requested_split,
+                allow_auto_downgrade=allow_auto_downgrade,
+                as_of=validated_as_of,
+                purge_dev_embargo=True,
+            )
         reg_labels, eff_basis = _classify_regimes_for_dates(conn, s_dates, b_rets, basis=basis)
         stab = rs.evaluate_vol_regime_stability(
             dates=s_dates,
@@ -3281,10 +3396,7 @@ def get_math_regime_matrix_endpoint(
         raise HTTPException(status_code=422, detail="必须提供 strategy_id 或 event_id 之一")
     else:
         pass
-    try:
-        validated_as_of = _validate_iso_day(as_of)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    validated_as_of = _parse_as_of_422(as_of)
     cache_key = (
         f"math:regime_matrix:v1:sid={strategy_id}:eid={event_id}:basis={basis}:"
         f"ca={int(include_cross_asset)}:as_of={validated_as_of or ''}"
@@ -3353,8 +3465,10 @@ def run_simulation_endpoint(
 ) -> SimulationRunItem:
     """Execute deterministic non-Gaussian Monte Carlo simulation (optional persistent save)."""
     clock_overridden = get_now in request.app.dependency_overrides
+    eff_actor = resolve_request_actor(request, explicit_actor=body.actor)
+    eff_body = body.model_copy(update={"actor": eff_actor}) if eff_actor != body.actor else body
     try:
-        return execute_simulation(conn, body, now, clock_overridden=clock_overridden)
+        return execute_simulation(conn, eff_body, now, clock_overridden=clock_overridden)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

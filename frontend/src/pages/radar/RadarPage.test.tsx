@@ -1,0 +1,518 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { afterEach, expect, test, vi } from 'vitest'
+import App from '@/App'
+
+const FORBIDDEN_WORDING_RE = /买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+const marketPayload = {
+  as_of: '2026-12-10',
+  risk_version: 'v3',
+  today: { environment: { conclusion: '顺势', level: 'normal', stance: '', sentiment: '', appetite: '', concentration: '' } },
+  summary: { conclusion: { key: 'calm', name: '顺势', level: 'normal', note: '', since: '2026-11-01', duration_days: 28 }, previous_conclusion: null, channels: [], previous_date: null, changes: [] },
+  four_pillars: {
+    provenance: 'descriptive_telemetry',
+    as_of: '2026-12-10',
+    overall_state: 'normal',
+    regime_label: '常态扩张',
+    pillars: [
+      { key: 'trend_breadth', title: '趋势 & 广度', state: 'normal', state_label: '正常', summary: '', metrics: [] },
+      { key: 'vol_tail', title: '波动 & 尾部', state: 'normal', state_label: '正常', summary: '', metrics: [] },
+      { key: 'credit_funding', title: '信用 & 资金', state: 'alert', state_label: '警戒', summary: '', metrics: [] },
+      { key: 'rates_carry', title: '利率 & 套息', state: 'normal', state_label: '正常', summary: '', metrics: [] },
+    ],
+    trend_breadth: { key: 'trend_breadth', title: '趋势 & 广度', state: 'normal', state_label: '正常', summary: '', metrics: [] },
+    vol_tail: { key: 'vol_tail', title: '波动 & 尾部', state: 'normal', state_label: '正常', summary: '', metrics: [] },
+    credit_funding: { key: 'credit_funding', title: '信用 & 资金', state: 'alert', state_label: '警戒', summary: '', metrics: [] },
+    rates_carry: { key: 'rates_carry', title: '利率 & 套息', state: 'normal', state_label: '正常', summary: '', metrics: [] },
+  },
+  plumbing: { as_of: '2026-12-10', funding_state: 'ample', sofr_iorb_bp: -2.0, sofr_iorb_5d_median_bp: -1.5, is_period_end_window: false, srf_takeup_bn: 0, rrp_buffer_bn: 180, reserves_tn: 3.25, baa10y_pct: 1.62, anfci: -0.42, nfci_leverage: -0.25 },
+  groups: [],
+  sectors: [],
+  charts: [],
+  positioning: { note: '', rows: [] },
+}
+
+const radarPayload = {
+  events_version: 'v2.1',
+  as_of: '2026-12-10',
+  oos_start: '2022-12-01',
+  recent_window_days: 30,
+  published_active: [
+    {
+      event_id: 17,
+      key: 'vix_term_stress',
+      version: 1,
+      name: '波动期限压力',
+      target_symbol: 'SPY',
+      direction: 'worse',
+      status: 'triggered',
+      triggered_today: true,
+      recently_active: true,
+      current_episode_start: '2026-12-09',
+      active_trading_days: 2,
+      historical_impact: [
+        { horizon_days: 5, n_episodes: 18, median_return_pct: -1.4, excess_median_return_pp: -1.6, median_runup_pct: 1.8, median_drawdown_pct: -3.2, win_rate_pct: 33 },
+        { horizon_days: 21, n_episodes: 18, median_return_pct: -3.1, excess_median_return_pp: -4.2, median_runup_pct: 3.5, median_drawdown_pct: -6.4, win_rate_pct: 28 },
+        { horizon_days: 63, n_episodes: 15, median_return_pct: -5.8, excess_median_return_pp: -8.1, median_runup_pct: 5.2, median_drawdown_pct: -11.5, win_rate_pct: 27 },
+        { horizon_days: 126, n_episodes: 12, median_return_pct: 1.2, excess_median_return_pp: -2.4, median_runup_pct: 9.8, median_drawdown_pct: -12.1, win_rate_pct: 58 },
+        { horizon_days: 252, n_episodes: 10, median_return_pct: 7.4, excess_median_return_pp: -1.0, median_runup_pct: 16.5, median_drawdown_pct: -13.0, win_rate_pct: 70 },
+      ],
+      recent_analogs: [{ start_date: '2020-03-16', return_63d_pct: 28.4 }],
+    },
+  ],
+  published_all: [
+    {
+      event_id: 17,
+      key: 'vix_term_stress',
+      version: 1,
+      name: '波动期限压力',
+      target_symbol: 'SPY',
+      direction: 'worse',
+      status: 'triggered',
+      triggered_today: true,
+      recently_active: true,
+      current_episode_start: '2026-12-09',
+      active_trading_days: 2,
+      historical_impact: [
+        { horizon_days: 21, n_episodes: 18, median_return_pct: -3.1, excess_median_return_pp: -4.2, win_rate_pct: 28 },
+        { horizon_days: 63, n_episodes: 15, median_return_pct: -5.8, excess_median_return_pp: -8.1, win_rate_pct: 27 },
+      ],
+      recent_analogs: [{ start_date: '2020-03-16', return_63d_pct: 28.4 }],
+    },
+  ],
+  waiting_oos_pool: [
+    {
+      key: 'credit_spike_v2',
+      version: 2,
+      name: '高收益利差走阔候选',
+      target_symbol: 'HYG',
+      triggered_today: false,
+      triggered_last_30d: true,
+      recent_trigger_date: '2026-12-02',
+      oos_peek_count: 1,
+      promote_recheck_after: '2027-03-01',
+      oos_snapshot: { trial_id: 42, n_episodes: 1, mean_excess_pp: -3.5 },
+    },
+  ],
+  watch_pool: [
+    {
+      key: 'rates_shock_watch',
+      version: 1,
+      name: '美债利率脉冲观察',
+      target_symbol: 'TLT',
+      triggered_today: true,
+      triggered_last_30d: true,
+      recent_trigger_date: '2026-12-10',
+      oos_peek_count: 0,
+    },
+  ],
+  confluence: {
+    window_days: 20,
+    oos_start: '2022-12-01',
+    conflicting: false,
+    live_risk_warning: { orthogonal_pillar_count: 2, resonance_active: true },
+    live_opportunity: { orthogonal_pillar_count: 0, resonance_active: false },
+    history_risk_warning: { dev: [{ horizon_days: 63, single_episodes: 12, single_median_return_pct: -2.1, multi_episodes: 5, multi_median_return_pct: -6.4, spread_median_return_pp: -4.3 }], oos: [] },
+    history_opportunity: { dev: [], oos: [] },
+  },
+}
+
+const strategiesPayload = {
+  engine_version: 'strategy-v1.0',
+  protocol_version: 'strategy-proto-v1.0',
+  oos_start: '2022-12-01',
+  chain_valid: true,
+  chain_errors: [],
+  fdr_m_families: 2,
+  fdr_passing_families: 1,
+  items: [
+    { id: 101, key: 'spx_trend_sleeve', version: 2, status: 'promoted', objective_enum: 'risk_adjusted', definition: { name: '标普趋势暴露袖子' } },
+    { id: 102, key: 'fail_closed_sleeve', version: 1, status: 'promoted', objective_enum: 'drawdown_protection', definition: { name: '缺失暂停对照袖子' } },
+  ],
+}
+
+const signalComplete = {
+  schema_version: 'target_exposure/1',
+  strategy_id: 101,
+  complete: true,
+  stale: false,
+  sleeve_exposure: 0.85,
+  prev_sleeve_exposure: 0.7,
+  data_as_of: '2026-12-10',
+  signal_for_session: '2026-12-11',
+  fill_convention: 'next_open',
+  return_basis_enum: { code: 'total_return', label: '含息总回报' },
+  missing_reasons: [],
+  trial: { trial_id: 88 },
+  legs: [
+    {
+      symbol: 'SPY',
+      weight: 0.85,
+      prev_weight: 0.7,
+      state: { code: 'in_position', label: '在仓' },
+      reference_stop: {
+        level_raw: 562.4,
+        hwm_raw: 604.2,
+        k_atr: 3,
+        atr_window: 14,
+        valid_for_session: '2026-12-11',
+        price_basis_enum: { code: 'raw', label: '未复权现货' },
+      },
+    },
+  ],
+}
+
+const signalFailClosed = {
+  schema_version: 'target_exposure/1',
+  strategy_id: 102,
+  complete: false,
+  stale: true,
+  sleeve_exposure: null,
+  prev_sleeve_exposure: 0.5,
+  data_as_of: '2026-12-08',
+  signal_for_session: '2026-12-11',
+  fill_convention: 'next_open',
+  return_basis_enum: { code: 'total_return', label: '含息总回报' },
+  missing_reasons: [{ code: 'BAR_MISSING', label: 'QQQ 日线缺失' }],
+  trial: null,
+  legs: [],
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+test('RadarPage renders 60s cockpit without 550KB momentum fetch, clean Chinese strategy status (fail-closed), expandable event stats, and collapsed OOS-safe backlog', async () => {
+  const fetchedPaths: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      fetchedPaths.push(url.pathname)
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/events/radar') return json(radarPayload)
+      if (url.pathname === '/api/strategies') return json(strategiesPayload)
+      if (url.pathname === '/api/strategies/101/signal') return json(signalComplete)
+      if (url.pathname === '/api/strategies/102/signal') return json(signalFailClosed)
+      if (url.pathname === '/api/strategies/101/tearsheet') {
+        return json({
+          strategy_id: 101,
+          key: 'spx_trend_sleeve',
+          version: 1,
+          scope: 'full_unsealed',
+          granularity: 'daily',
+          oos_start: '2022-12-01',
+          series: {
+            dates: ['2026-12-04', '2026-12-05', '2026-12-08', '2026-12-09', '2026-12-10'],
+            equity_a: [1.0, 1.01, 1.02, 1.015, 1.03],
+            equity_b: [1.0, 1.008, 1.018, 1.012, 1.026],
+            equity_bench_a: [1.0, 1.005, 1.01, 1.008, 1.015],
+            equity_bench_b: [1.0, 1.004, 1.009, 1.007, 1.014],
+            drawdown_b_pct: [0, -0.2, 0, -0.6, 0],
+            exposure: [0.5, 0.7, 0.7, 0.85, 0.85],
+          },
+          crisis_windows: [],
+        })
+      }
+      if (url.pathname === '/api/events/17/timeline') {
+        return json({
+          event_id: 17,
+          key: 'vix_term_stress',
+          target_symbol: 'SPX',
+          as_of: '2026-12-10',
+          price_series: [
+            { date: '2026-12-04', close: 5920, triggered: false, is_onset: false },
+            { date: '2026-12-08', close: 5860, triggered: true, is_onset: true },
+            { date: '2026-12-09', close: 5890, triggered: true, is_onset: false },
+            { date: '2026-12-10', close: 5950, triggered: true, is_onset: false },
+          ],
+          episodes: [],
+          episode_horizons_dev: [],
+          episode_horizons_oos: [],
+        })
+      }
+      if (url.pathname === '/api/events/17/co-occurrence') {
+        return json({
+          event_id: 17, event_key: 'vix_term_stress', title: '波动期限压力', as_of: '2026-12-10', oos_redacted: true,
+          today: { date: '2026-12-10', trend_breadth: 'normal', vol_tail: 'normal', credit_funding: 'alert', rates_carry: 'normal', metrics: { vix: 18.2, hy_oas: 3.4, real10y: 1.9, move: 95, spx_dd_63d: -1.2 } },
+          historical_triggers: [],
+        })
+      }
+      if (url.pathname === '/api/status') {
+        return json({ generation: 1, as_of: '2026-12-10', generated_at: '2026-12-10T18:00:00Z', cache_entries: 1, cache_bytes: 1000, freshness: { expected_session: '2026-12-10', groups: [], stale: [] } })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  // Tier 1 verdict strip + 4 clickable pillar pills
+  await screen.findByRole('region', { name: '四支柱宏观状态条' })
+  const verdict = screen.getByRole('region', { name: '实战雷达概览' })
+  expect(verdict).toHaveTextContent('常态扩张')
+  expect(verdict).toHaveTextContent('资金充裕')
+  expect(within(verdict).getByRole('link', { name: '估值关注' })).toHaveAttribute('href', '/valuation?filter=attention')
+
+  // Lean 3-query morning cockpit: never drags 550KB momentum or duplicate valuation/dossiers endpoints!
+  expect(fetchedPaths).not.toContain('/api/screens/momentum')
+  expect(fetchedPaths).not.toContain('/api/screens/valuation')
+  expect(fetchedPaths).not.toContain('/api/valuation/dossiers')
+  expect(fetchedPaths).not.toContain('/api/events')
+  expect(fetchedPaths).not.toContain('/api/events/trials')
+
+  // Tier 2 Left: PromotedStrategiesMonitor clean Chinese badges + fail-closed bar + zero raw debug strings
+  const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
+  const completeCard = await within(monitor).findByRole('article', { name: '策略暴露 spx_trend_sleeve' })
+  expect(completeCard).toHaveTextContent('数据完整')
+  expect(completeCard).toHaveTextContent('85.0%')
+  expect(completeCard).toHaveTextContent('562.40')
+  expect(completeCard.textContent ?? '').not.toMatch(/PRAGMA|complete=true|actionable=true|target_exposure\/1/)
+
+  const failCard = within(monitor).getByRole('article', { name: '策略暴露 fail_closed_sleeve' })
+  expect(failCard).toHaveTextContent('数据缺失·暂停')
+  expect(failCard).toHaveTextContent('数据滞后')
+  expect(failCard).toHaveTextContent('QQQ 日线缺失')
+  expect(failCard.textContent ?? '').not.toMatch(/Fail-Closed|sleeve_exposure=null|BAR_MISSING:|next_open|target_exposure\/1/)
+
+  // ExposureArcGauge & 90-day Synced Signal Chart render inside SignalPulseChart
+  expect(within(completeCard).getByRole('img', { name: '标普趋势暴露袖子 目标仓位暴露' })).toBeInTheDocument()
+  expect(await within(completeCard).findByTestId('signal-pulse-top-spx_trend_sleeve')).toBeInTheDocument()
+  expect(within(completeCard).getByTestId('signal-pulse-exp-spx_trend_sleeve')).toBeInTheDocument()
+
+  // Tier 2 Right: EventSignalConeChart (1Y target chart + 5-horizon Forward Return Cone SVG) + Modal CoOccurrence
+  const eventsPanel = screen.getByRole('region', { name: '生效事件雷达' })
+  const evCard = within(eventsPanel).getByRole('article', { name: '事件 vix_term_stress' })
+  expect(evCard).toHaveTextContent('今日已触发')
+  expect(evCard).toHaveTextContent('63日 · 15轮')
+  const coneSvg = within(evCard).getByRole('img', { name: /前瞻收益锥/ })
+  expect(coneSvg.querySelector('[data-role="event-median-curve"]')).not.toBeNull()
+  expect(coneSvg.querySelector('[data-role="unconditional-baseline"]')).not.toBeNull()
+  expect(coneSvg.querySelector('[data-role="runup-cone"]')).not.toBeNull()
+  expect(coneSvg.querySelector('[data-role="drawdown-cone"]')).not.toBeNull()
+  expect(within(evCard).queryByText('历史类比：')).toBeNull()
+  await user.click(within(evCard).getByRole('button', { name: /展开 5 窗口统计/ }))
+  expect(within(evCard).getByText('历史类比：')).toBeInTheDocument()
+  await user.click(within(evCard).getByRole('button', { name: /查看历史四柱共现矩阵/ }))
+  const coOccDialog = await screen.findByRole('dialog', { name: /历史四柱共现矩阵/ })
+  expect(await within(coOccDialog).findByRole('region', { name: '历史四柱共现矩阵' })).toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog', { name: /历史四柱共现矩阵/ })).toBeNull()
+
+  // Tier 3: ResearchBacklogDisclosure is collapsed by default and preserves zero OOS leakage
+  const backlog = screen.getByRole('region', { name: '研究候补池' })
+  expect(within(backlog).queryByText('高收益利差走阔候选')).toBeNull()
+  await user.click(within(backlog).getByRole('button', { expanded: false }))
+  expect(within(backlog).getByText('高收益利差走阔候选')).toBeInTheDocument()
+  expect(within(backlog).getByText('美债利率脉冲观察')).toBeInTheDocument()
+  expect(backlog).toHaveTextContent('严禁泄露 OOS 收益')
+
+  expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+})
+
+test('Obsidian Dark font-floor guard: zero <12px Tailwind classes, SVG fontSize < 12, or CSS font-size < 12px across owned Market & Radar prod files', () => {
+  const sources = import.meta.glob<string>(
+    [
+      '../market/**/*.{ts,tsx}',
+      '../breadth/**/*.{ts,tsx}',
+      '../volatility/**/*.{ts,tsx}',
+      '../sectors/**/*.{ts,tsx}',
+      '../valuation/**/*.{ts,tsx}',
+      './**/*.{ts,tsx}',
+      '!**/*.test.{ts,tsx}',
+      '!**/*.spec.{ts,tsx}',
+    ],
+    { query: '?raw', import: 'default', eager: true },
+  )
+  const files = Object.keys(sources)
+  expect(files.length).toBeGreaterThanOrEqual(15)
+
+  const twSmallRe = /text-\[(?:[0-9]|1[01])(?:\.[0-9]+)?px\]/g
+  const svgSmallRe = /fontSize\s*=\s*(?:"([0-9]+(?:\.[0-9]+)?)"|\{([0-9]+(?:\.[0-9]+)?)\})/g
+  const cssSmallRe = /font-size\s*:\s*([0-9]+(?:\.[0-9]+)?)px/g
+  const violations: string[] = []
+
+  for (const [path, code] of Object.entries(sources)) {
+    for (const m of code.matchAll(twSmallRe)) violations.push(`${path}: ${m[0]}`)
+    for (const m of code.matchAll(svgSmallRe)) {
+      const n = Number(m[1] ?? m[2])
+      if (n < 12) violations.push(`${path}: fontSize=${n}`)
+    }
+    for (const m of code.matchAll(cssSmallRe)) {
+      const n = Number(m[1])
+      if (n < 12) violations.push(`${path}: font-size:${n}px`)
+    }
+  }
+  expect(violations).toEqual([])
+})
+
+test('v6.1 War-Room empty-state Radar shows 4-pillar risk proximity & human-readable Watch-Pool visual with zero snake_case keys', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/market') return json(marketPayload)
+      if (url.pathname === '/api/events/radar') {
+        return json({
+          ...radarPayload,
+          published_active: [],
+          published_all: [],
+        })
+      }
+      if (url.pathname === '/api/strategies') {
+        return json({
+          ...strategiesPayload,
+          items: strategiesPayload.items.map((s) => ({ ...s, status: 'backtested' as const })),
+        })
+      }
+      if (url.pathname === '/api/status') {
+        return json({ generation: 1, as_of: '2026-12-10', generated_at: '2026-12-10T18:00:00Z', cache_entries: 1, cache_bytes: 1000, freshness: { expected_session: '2026-12-10', groups: [], stale: [] } })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const prox = await screen.findByLabelText('四柱风险接近度与策略管线')
+  expect(prox).toHaveTextContent('已晋升 0 · 研究队列 2')
+  expect(prox).toHaveTextContent('趋势 & 广度')
+  expect(prox).toHaveTextContent('利率 & 套息')
+
+  const watchVisual = screen.getByLabelText('宏观事件观察池雷达')
+  expect(watchVisual).toHaveTextContent('高收益利差走阔候选')
+  expect(watchVisual).toHaveTextContent('美债利率脉冲观察')
+  // Empty-state watch-pool radar cards show clean Chinese titles, NOT raw snake_case keys
+  expect(watchVisual.textContent ?? '').not.toContain('hy_oas_spike')
+  expect(watchVisual.textContent ?? '').not.toContain('rates_shock')
+})
+
+test('v6.1 1-trip /api/screens/radar BFF renders 4-pillar sparklines, 90d signal trace & active event trace with ZERO legacy endpoints', async () => {
+  const fetchedPaths: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      fetchedPaths.push(url.pathname)
+      if (url.pathname === '/api/screens/radar') {
+        return json({
+          schema_version: 'tb.radar/1',
+          as_of: '2026-12-10',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          market_summary: {
+            as_of: '2026-12-10',
+            overall_state: 'normal',
+            regime_label: '常态扩张',
+            funding_state: 'ample',
+            pillars: [
+              { key: 'trend_breadth', title: '趋势 & 广度', state: 'normal', state_label: '正常', summary: '', sparkline: [5800, 5850, 5910, 5950] },
+              { key: 'vol_tail', title: '波动 & 尾部', state: 'normal', state_label: '正常', summary: '', sparkline: [16.2, 15.8, 15.1, 14.9] },
+              { key: 'credit_funding', title: '信用 & 资金', state: 'alert', state_label: '警戒', summary: '', sparkline: [3.2, 3.4, 3.6, 3.8] },
+              { key: 'rates_carry', title: '利率 & 套息', state: 'normal', state_label: '正常', summary: '', sparkline: [4.1, 4.15, 4.18, 4.2] },
+            ],
+            anchors: [
+              { key: 'SPX', label: '标普 500', value: 5950, unit: '', change_1d: 0.4, change_1w: 1.2, state: 'normal', as_of: '2026-12-10', sparkline: [5800, 5850, 5910, 5950] },
+            ],
+          },
+          active_events: [
+            {
+              event: radarPayload.published_active[0],
+              price_series: {
+                dates: ['2026-12-04', '2026-12-08', '2026-12-09', '2026-12-10'],
+                closes: [5920, 5860, 5890, 5950],
+              },
+              trigger_dates: ['2026-12-08', '2026-12-09', '2026-12-10'],
+              episode_start_dates: ['2026-12-08'],
+              price_trace: [
+                { date: '2026-12-04', close: 5920, triggered: false, episode_start: false },
+                { date: '2026-12-08', close: 5860, triggered: true, episode_start: true },
+                { date: '2026-12-09', close: 5890, triggered: true, episode_start: false },
+                { date: '2026-12-10', close: 5950, triggered: true, episode_start: false },
+              ],
+            },
+          ],
+          promoted_strategies: [
+            {
+              strategy: strategiesPayload.items[0],
+              signal: signalComplete,
+              recent_signal_trace: {
+                primary_symbol: 'SPY',
+                points: [
+                  { date: '2026-12-04', close: 590.0, stop_level_raw: 560.0, exposure: 0.0, equity_rel: 1.0, event: null },
+                  { date: '2026-12-08', close: 594.0, stop_level_raw: 561.0, exposure: 0.7, equity_rel: 1.008, event: 'entry' },
+                  { date: '2026-12-09', close: 598.0, stop_level_raw: 562.0, exposure: 0.85, equity_rel: 1.015, event: null },
+                  { date: '2026-12-10', close: 602.0, stop_level_raw: 562.4, exposure: 0.85, equity_rel: 1.022, event: null },
+                ],
+              },
+            },
+          ],
+          backlog_counts: {
+            dev_strategies: 4,
+            published_events: 1,
+            promoted_strategies: 1,
+            unreviewed_dev_ready: 2,
+          },
+          events_radar: radarPayload,
+        })
+      }
+      if (url.pathname === '/api/status') {
+        return json({ generation: 2, as_of: '2026-12-10', generated_at: '2026-12-10T18:00:00Z', cache_entries: 2, cache_bytes: 2000, freshness: { expected_session: '2026-12-10', groups: [], stale: [] } })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  await screen.findByRole('region', { name: '四支柱宏观状态条' })
+  const verdict = screen.getByRole('region', { name: '实战雷达概览' })
+  expect(verdict).toHaveTextContent('常态扩张')
+  expect(verdict).toHaveTextContent('资金充裕')
+  expect(verdict).toHaveTextContent('已晋升策略 1')
+  expect(verdict).toHaveTextContent('生效事件 1/1')
+
+  const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' })
+  const completeCard = await within(monitor).findByRole('article', { name: '策略暴露 spx_trend_sleeve' })
+  expect(completeCard).toHaveTextContent('85.0%')
+  expect(completeCard).toHaveTextContent('562.40')
+  expect(await within(completeCard).findByTestId('signal-pulse-top-spx_trend_sleeve')).toBeInTheDocument()
+  expect(within(completeCard).getByTestId('signal-pulse-exp-spx_trend_sleeve')).toBeInTheDocument()
+
+  const eventsPanel = screen.getByRole('region', { name: '生效事件雷达' })
+  expect(within(eventsPanel).getByRole('article', { name: '事件 vix_term_stress' })).toHaveTextContent('今日已触发')
+
+  // Strictly 1-trip BFF: ZERO legacy screen, per-strategy signal/tearsheet, or per-event timeline fetches!
+  expect(fetchedPaths).toContain('/api/screens/radar')
+  expect(fetchedPaths).not.toContain('/api/screens/market')
+  expect(fetchedPaths).not.toContain('/api/events/radar')
+  expect(fetchedPaths).not.toContain('/api/strategies')
+  expect(fetchedPaths).not.toContain('/api/strategies/101/signal')
+  expect(fetchedPaths).not.toContain('/api/strategies/101/tearsheet')
+  expect(fetchedPaths).not.toContain('/api/events/17/timeline')
+})

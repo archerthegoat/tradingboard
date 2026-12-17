@@ -1,0 +1,58 @@
+name: Agent Task (Mode B Candidate)
+description: Define a bounded, safe T2/T3 task for the 7x24 Mode B Draft PR worker (requires explicit Owner 'agent-ok' label)
+title: "[agent-task] "
+labels: [agent-candidate]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Mode B Safety & Scope Contract (`docs/GOVERNANCE.md §5.5`)
+        - **Allowed scope**: Safe `T2` / `T3` paths only (`<= 8` non-generated/non-fixture files, `<= 200` net added prod LOC, `<= 400` net added test LOC).
+        - **Hard-blocked paths**: `tier-map.yaml` `gate_infra` & `T1`, `backend/app/domain/**`, dependency lockfiles (`pyproject.toml`/`uv.lock`/`package*.json`), `docs/PRD.md`, and weakening/deleting tests or assertions.
+        - **Authorization**: This template intentionally does **not** apply `agent-ok`. The Mode B worker will only claim this issue after the repository Owner reviews it and manually applies the `agent-ok` label.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Objective & Expected Outcome
+      description: State the single bounded change and expected deterministic behavior.
+      placeholder: Extract pure formatting helpers from a T2 frontend component and add deterministic Vitest coverage.
+    validations:
+      required: true
+  - type: textarea
+    id: target_files
+    attributes:
+      label: Target Files (Safe T2/T3 Only)
+      description: List the exact repo-relative files the worker should modify or add.
+      placeholder: |
+        - frontend/src/pages/sectors/sectorDisplay.ts
+        - frontend/src/pages/sectors/sectorDisplay.test.ts
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria & Verification
+      description: Deterministic test cases and checks that must pass before opening the Draft PR.
+      placeholder: |
+        - [ ] Zero behavior change on existing UI paths
+        - [ ] New unit tests cover normal, empty, and boundary cases
+        - [ ] `make check` and `scripts/check_bot_pr_guard.py --force` pass
+    validations:
+      required: true
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Explicit Out of Scope
+      description: Files, APIs, or behaviors the worker must not touch.
+      placeholder: Do not touch backend/app/domain/**, OpenAPI schemas, or unrelated pages.
+  - type: checkboxes
+    id: guard_checklist
+    attributes:
+      label: Mode B Pre-Approval Checklist
+      options:
+        - label: Target paths strictly exclude `T1`, `gate_infra`, `backend/app/domain/**`, `docs/PRD.md`, and dependency lockfiles.
+          required: true
+        - label: Scope fits within `<= 8` files, `<= 200` net prod LOC, and `<= 400` net test LOC.
+          required: true
+        - label: Issue contains zero personal holdings, secrets, API keys, or hardcoded local paths.
+          required: true

@@ -207,6 +207,30 @@ def remember_entry(
                 _KEY_LOCK_REFS[cache_key] = remaining
 
 
+def peek(
+    conn: sqlite3.Connection,
+    key: str,
+    *,
+    session_day: str | None = None,
+) -> tuple[bool, Any]:
+    """Non-building cache lookup for batch callers that want to fetch only cache misses."""
+    path = _db_file(conn)
+    if not path:
+        return False, None
+    else:
+        pass
+    full_key = f"{key}|day={session_day}" if session_day is not None else key
+    cache_key = (path, full_key)
+    stamp = _stamp(conn, path)
+    with _LOCK:
+        found = _CACHE.get(cache_key)
+        if found is not None and found.stamp == stamp:
+            _CACHE.move_to_end(cache_key)
+            return True, found.value
+        else:
+            return False, None
+
+
 def remember[T](
     conn: sqlite3.Connection,
     key: str,

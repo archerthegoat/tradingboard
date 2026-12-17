@@ -9,6 +9,32 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          minSize: 8000,
+          groups: [
+            {
+              name: 'vendor',
+              test: /node_modules\/(react|react-dom|scheduler|react-router|@tanstack|@base-ui|openapi-fetch|lucide-react)/,
+              priority: 30,
+            },
+            {
+              name: 'charts',
+              test: /node_modules\/(lightweight-charts|fancy-canvas)|src\/components\/charts\//,
+              priority: 25,
+            },
+            {
+              name: 'shared',
+              minShareCount: 2,
+              priority: 10,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: { '/api': 'http://127.0.0.1:8000' },

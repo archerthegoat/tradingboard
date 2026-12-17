@@ -261,7 +261,7 @@ def _seed_sim_run(
         config_hash=hashlib.sha256(cfg_seed.encode("utf-8")).hexdigest(),
         mc_seed=f"seed-{engine}-{scenario_id}",
         split=split,
-        n_paths=500,
+        n_paths=1000,
         horizon_sessions=504,
         actor="agent",
         actor_id="d2-tester",
@@ -528,11 +528,11 @@ def test_migration_23_to_24_preserves_v1_0_and_v1_1_rows_and_isolates_v1_2_fdr()
         ).fetchone()[0]
         assert len(pre_rows) == 4 and pre_seq == 4
 
-        # Live upgrade Migration #23 -> #24 (and idempotent re-run).
+        # Live upgrade Migration #23 -> #26 (and idempotent re-run).
         db._ensure_schema(conn, memory=True)
         db._ensure_schema(conn, memory=True)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
-        assert len(db.MIGRATIONS) == 24
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 26
+        assert len(db.MIGRATIONS) == 26
 
         post_rows = [
             tuple(r) for r in conn.execute("SELECT * FROM strategy_trials ORDER BY id ASC")
@@ -834,6 +834,8 @@ def test_pure_domain_evaluate_dev_risk_hard_gate_unit_matrix():
         valid: bool = True,
         data_fp: str = fp,
         report_engine: str | None = None,
+        n_paths: int = 1000,
+        horizon_sessions: int = 252,
     ) -> dict[str, Any]:
         return {
             "id": 1,
@@ -843,12 +845,16 @@ def test_pure_domain_evaluate_dev_risk_hard_gate_unit_matrix():
             "spec_hash": sh,
             "data_fingerprint": data_fp,
             "split": split,
+            "n_paths": n_paths,
+            "horizon_sessions": horizon_sessions,
             "report_json": verify_core.canonical_json(
                 {
                     "valid": valid,
                     "split": split,
                     "engine": report_engine if report_engine is not None else engine,
                     "scenario_id": scenario_id,
+                    "n_paths": n_paths,
+                    "horizon_sessions": horizon_sessions,
                     "max_drawdown_pct": {"p95": p95_pct},
                 }
             ),
@@ -1098,14 +1104,14 @@ def test_http_promote_check_blocks_incomplete_mc_and_excess_dd_with_zero_oos_pee
                 "strategy_id": strat["id"],
                 "method": "block_bootstrap",
                 "split": "dev_only",
-                "n_paths": 50,
+                "n_paths": 1000,
                 "save": True,
             },
             {
                 "strategy_id": strat["id"],
                 "method": "timing_jitter",
                 "split": "dev_only",
-                "n_paths": 50,
+                "n_paths": 1000,
                 "save": True,
             },
             {
@@ -1113,7 +1119,7 @@ def test_http_promote_check_blocks_incomplete_mc_and_excess_dd_with_zero_oos_pee
                 "method": "regime_stress",
                 "scenario": "crisis_2x_overweight",
                 "split": "dev_only",
-                "n_paths": 50,
+                "n_paths": 1000,
                 "save": True,
             },
         ):

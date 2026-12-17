@@ -437,6 +437,16 @@ def require_human_privilege(
         )
     elif legacy_tok:
         _warn_legacy_write_token(legacy_tok)
+        if policy == "human_only":
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"{OOS_PEEK_POLICY_ENV}=human_only：已弃用的 {LEGACY_WRITE_TOKEN_ENV} "
+                    f"禁止执行特权操作 {action}，必须配置独立的 {HUMAN_TOKEN_ENV}"
+                ),
+            )
+        else:
+            pass
         if not _tokens_equal(human_supplied, legacy_tok):
             raise HTTPException(
                 status_code=403,
@@ -528,9 +538,15 @@ def enforce_cli_human_privilege(
     if policy == "human_only":
         if human_tok:
             return "human"
-        elif legacy_tok and norm_actor == "human":
+        elif legacy_tok:
             _warn_legacy_write_token(legacy_tok)
-            return "human"
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"{OOS_PEEK_POLICY_ENV}=human_only：本地直连执行 {action} 禁止使用已弃用的 "
+                    f"{LEGACY_WRITE_TOKEN_ENV}，必须在环境变量中配置独立的 {HUMAN_TOKEN_ENV}"
+                ),
+            )
         else:
             raise HTTPException(
                 status_code=403,

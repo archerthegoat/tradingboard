@@ -20,8 +20,10 @@ single source of truth for `gate_infra` and `T1` paths, and enforces on every gu
    --name-status -z`.
 3. Anti-self-grading blocking (deleted/moved-out test files, modified verify skills/scripts,
    added skip/xfail/only/todo markers, and net test assertion decreases).
-4. PR size limits (>200 net added lines or >5 changed files, excluding auto-generated
-   `openapi.json` and `frontend/src/api/schema.d.ts`).
+4. PR size limits (>8 changed files, >200 net added production lines, or >400 net added
+   test lines, excluding auto-generated `openapi.json`, `frontend/src/api/schema.d.ts`,
+   and non-Python golden fixtures under `backend/tests/fixtures/**` while keeping
+   anti-self-grading and privacy hygiene enforced on every changed file).
 5. Linked GitHub Issue provenance (numeric author ID == 122831462 and label `agent-ok`).
 
 Uses Python stdlib only so CI runs fast with zero extra dependencies.
@@ -46,8 +48,10 @@ from typing import Any
 REQUIRED_OWNER_ID = 122831462
 EXEMPT_HUMAN_OWNER_IDS: tuple[int, ...] = (REQUIRED_OWNER_ID,)
 REQUIRED_ISSUE_LABEL = "agent-ok"
-MAX_NET_ADDED_LINES = 200
-MAX_CHANGED_FILES = 5
+MAX_NET_ADDED_PROD_LINES = 200
+MAX_NET_ADDED_TEST_LINES = 400
+MAX_NET_ADDED_LINES = MAX_NET_ADDED_PROD_LINES
+MAX_CHANGED_FILES = 8
 
 DOMAIN_GUARD_PATTERNS: tuple[str, ...] = ("backend/app/domain/**",)
 DEPENDENCY_FILE_PATTERNS: tuple[str, ...] = (
@@ -61,6 +65,18 @@ GENERATED_SCHEMA_PATTERNS: tuple[str, ...] = (
     "openapi.json",
     "frontend/src/api/schema.d.ts",
 )
+GOLDEN_FIXTURE_PATTERNS: tuple[str, ...] = ("backend/tests/fixtures/**",)
+TEST_CAP_PATTERNS: tuple[str, ...] = (
+    "backend/tests/**",
+    "frontend/src/**/*.test.ts",
+    "frontend/src/**/*.test.tsx",
+    "frontend/src/**/*.spec.ts",
+    "frontend/src/**/*.spec.tsx",
+)
+PRIVATE_TRACKED_PATH_RE = re.compile(
+    r"(?:^|/)\.env(?:$|\.[^e])|^data/|^\.local/|^ibkr-sync/|^\.cursor/(?:permissions|sandbox)\.json$"
+)
+LOCAL_HOME_PATH_RE = re.compile(r"(?:/Users/|/home/)[A-Za-z0-9._-]+/")
 
 BOT_SKIP_XFAIL_RE = re.compile(
     r"\bpytest\.mark\.(?:skip|skipif|xfail)\b"
@@ -331,6 +347,32 @@ def _is_generated_schema_entry(old_path: str, new_path: str, land: Any) -> bool:
     )
 
 
+def _is_golden_fixture_entry(old_path: str, new_path: str, land: Any) -> bool:
+    """Return True iff both paths are non-Python golden fixtures under backend/tests/fixtures/**."""
+    if old_path.endswith(".py") or new_path.endswith(".py"):
+        return False
+    else:
+        pass
+    return bool(
+        land.matches_any(old_path, GOLDEN_FIXTURE_PATTERNS)
+        and land.matches_any(new_path, GOLDEN_FIXTURE_PATTERNS)
+    )
+
+
+def _is_size_excluded_entry(old_path: str, new_path: str, land: Any) -> bool:
+    return _is_generated_schema_entry(old_path, new_path, land) or _is_golden_fixture_entry(
+        old_path, new_path, land
+    )
+
+
+def _is_test_cap_entry(old_path: str, new_path: str, land: Any) -> bool:
+    """Return True iff both old and new paths belong to test files (fail-closed to prod)."""
+    return bool(
+        land.matches_any(old_path, TEST_CAP_PATTERNS)
+        and land.matches_any(new_path, TEST_CAP_PATTERNS)
+    )
+
+
 def _load_tier_map(repo: Path, base_ref: str, tier_map_path: Path | None, land: Any) -> Any:
     if tier_map_path is not None:
         try:
@@ -487,49 +529,144 @@ def check_anti_self_grading(
     return reasons
 
 
+def check_privacy_hygiene(
+    repo: Path,
+    diff_base: str,
+    head_ref: str,
+    entries: list[ChangedEntry],
+) -> list[str]:
+    """Block private/local files and hardcoded local home paths across all changed files."""
+    violations: list[str] = []
+    seen_msgs: set[str] = set()
+    scan_paths: list[str] = []
+
+    def _add(msg: str) -> None:
+        if msg not in seen_msgs:
+            seen_msgs.add(msg)
+            violations.append(msg)
+        else:
+            pass
+
+    for entry in entries:
+        if not entry.status.startswith("D"):
+            if PRIVATE_TRACKED_PATH_RE.search(entry.new_path):
+                _add(f"privacy hygiene: forbidden private/local path: {entry.new_path}")
+            else:
+                pass
+            scan_paths.append(entry.new_path)
+        else:
+            pass
+
+    if scan_paths:
+        dedup_paths = list(dict.fromkeys(scan_paths))
+        diff_text = _git(
+            repo,
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--no-renames",
+            "--unified=0",
+            f"{diff_base}..{head_ref}",
+            "--",
+            *dedup_paths,
+        ).stdout
+        current_file = "<unknown>"
+        flagged_files: set[str] = set()
+        for line in diff_text.splitlines():
+            if line.startswith("+++ b/"):
+                current_file = line[6:]
+            elif line.startswith("+++") or line.startswith("---"):
+                continue
+            elif line.startswith("+"):
+                body = line[1:]
+                if current_file not in flagged_files and LOCAL_HOME_PATH_RE.search(body):
+                    flagged_files.add(current_file)
+                    _add(
+                        f"privacy hygiene: hardcoded local home path in {current_file}: "
+                        f"{body.strip()[:80]}"
+                    )
+                else:
+                    pass
+            else:
+                pass
+    else:
+        pass
+    return violations
+
+
 def check_pr_size(
     entries: list[ChangedEntry],
     numstats: list[NumstatEntry],
     *,
     max_files: int,
-    max_net_lines: int,
+    max_net_prod_lines: int = MAX_NET_ADDED_PROD_LINES,
+    max_net_test_lines: int = MAX_NET_ADDED_TEST_LINES,
+    max_net_lines: int | None = None,
     land: Any,
 ) -> tuple[dict[str, int], list[str]]:
-    """Enforce max changed files and max net added lines excluding generated OpenAPI/TS schema."""
+    """Enforce max files and split net-added prod vs test LOC caps (excluding schema/fixtures)."""
+    effective_prod_cap = max_net_lines if max_net_lines is not None else max_net_prod_lines
     counted_files = [
-        e for e in entries if not _is_generated_schema_entry(e.old_path, e.new_path, land)
+        e for e in entries if not _is_size_excluded_entry(e.old_path, e.new_path, land)
     ]
-    added_lines = 0
-    deleted_lines = 0
+    excluded_fixture_files = [
+        e for e in entries if _is_golden_fixture_entry(e.old_path, e.new_path, land)
+    ]
+    prod_added = 0
+    prod_deleted = 0
+    test_added = 0
+    test_deleted = 0
     for stat in numstats:
-        if _is_generated_schema_entry(stat.old_path, stat.new_path, land):
+        if _is_size_excluded_entry(stat.old_path, stat.new_path, land):
             continue
+        elif _is_test_cap_entry(stat.old_path, stat.new_path, land):
+            test_added += stat.added
+            test_deleted += stat.deleted
         else:
-            pass
-        added_lines += stat.added
-        deleted_lines += stat.deleted
+            prod_added += stat.added
+            prod_deleted += stat.deleted
+
+    net_added_prod = prod_added - prod_deleted
+    net_added_test = test_added - test_deleted
+    added_lines = prod_added + test_added
+    deleted_lines = prod_deleted + test_deleted
     net_added = added_lines - deleted_lines
 
     violations: list[str] = []
     if len(counted_files) > max_files:
         violations.append(
             f"oversized PR: {len(counted_files)} files changed > limit {max_files} "
-            "(excluding generated OpenAPI/TS schema)"
+            "(excluding generated OpenAPI/TS schema and golden fixtures)"
         )
     else:
         pass
-    if net_added > max_net_lines:
+    if net_added_prod > effective_prod_cap:
         violations.append(
-            f"oversized PR: net added lines {net_added} > limit {max_net_lines} "
-            f"(added={added_lines}, deleted={deleted_lines}, excluding generated OpenAPI/TS schema)"
+            f"oversized PR: net added prod lines {net_added_prod} > limit {effective_prod_cap} "
+            f"(added={prod_added}, deleted={prod_deleted}, "
+            "excluding tests, generated OpenAPI/TS schema, and golden fixtures)"
+        )
+    else:
+        pass
+    if net_added_test > max_net_test_lines:
+        violations.append(
+            f"oversized PR: net added test lines {net_added_test} > limit {max_net_test_lines} "
+            f"(added={test_added}, deleted={test_deleted}, excluding golden fixtures)"
         )
     else:
         pass
     metrics = {
         "counted_file_count": len(counted_files),
+        "excluded_fixture_file_count": len(excluded_fixture_files),
         "added_lines": added_lines,
         "deleted_lines": deleted_lines,
         "net_added_lines": net_added,
+        "prod_added_lines": prod_added,
+        "prod_deleted_lines": prod_deleted,
+        "net_added_prod_lines": net_added_prod,
+        "test_added_lines": test_added,
+        "test_deleted_lines": test_deleted,
+        "net_added_test_lines": net_added_test,
     }
     return metrics, violations
 
@@ -734,7 +871,9 @@ def evaluate_pr_guard(
     exempt_human_ids: Sequence[int] | set[int] | None = None,
     required_label: str = REQUIRED_ISSUE_LABEL,
     max_files: int = MAX_CHANGED_FILES,
-    max_net_lines: int = MAX_NET_ADDED_LINES,
+    max_net_lines: int | None = None,
+    max_net_prod_lines: int = MAX_NET_ADDED_PROD_LINES,
+    max_net_test_lines: int = MAX_NET_ADDED_TEST_LINES,
     force: bool = False,
     tier_map_path: Path | None = None,
     issue_fetcher: Callable[[int], dict[str, Any]] | None = None,
@@ -809,6 +948,7 @@ def evaluate_pr_guard(
 
     violations.extend(check_forbidden_paths(entries, tmap, land))
     violations.extend(check_anti_self_grading(repo, diff_base, head_sha, entries, land))
+    violations.extend(check_privacy_hygiene(repo, diff_base, head_sha, entries))
 
     numstat_raw = _git(
         repo,
@@ -824,6 +964,8 @@ def evaluate_pr_guard(
         entries,
         numstats,
         max_files=max_files,
+        max_net_prod_lines=max_net_prod_lines,
+        max_net_test_lines=max_net_test_lines,
         max_net_lines=max_net_lines,
         land=land,
     )
@@ -945,7 +1087,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--required-label", default=REQUIRED_ISSUE_LABEL)
     parser.add_argument("--max-files", type=int, default=MAX_CHANGED_FILES)
-    parser.add_argument("--max-net-lines", type=int, default=MAX_NET_ADDED_LINES)
+    parser.add_argument(
+        "--max-net-lines",
+        type=int,
+        default=None,
+        help="Deprecated alias overriding --max-net-prod-lines",
+    )
+    parser.add_argument("--max-net-prod-lines", type=int, default=MAX_NET_ADDED_PROD_LINES)
+    parser.add_argument("--max-net-test-lines", type=int, default=MAX_NET_ADDED_TEST_LINES)
     parser.add_argument(
         "--force", action="store_true", help="Always enforce regardless of identity"
     )
@@ -1010,6 +1159,8 @@ def main(argv: list[str] | None = None) -> int:
             required_label=args.required_label,
             max_files=args.max_files,
             max_net_lines=args.max_net_lines,
+            max_net_prod_lines=args.max_net_prod_lines,
+            max_net_test_lines=args.max_net_test_lines,
             force=args.force,
             tier_map_path=args.tier_map,
             issue_fetcher=fetcher,

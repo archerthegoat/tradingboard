@@ -5,18 +5,18 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { StatusResponse, VolatilityScreen } from '@/api/queries'
 import App from '@/App'
-import type { SyncedPaneSpec } from '@/components/SyncedLineCharts'
+import type { SyncedGroupPane } from '@/components/charts/SyncedPaneGroup'
 
-vi.mock('@/components/SyncedLineCharts', () => ({
-  SyncedLineCharts: ({ panes, range }: { panes: SyncedPaneSpec[]; range: string }) => (
-    <div data-testid="synced-charts" data-range={range}>
+vi.mock('@/components/charts/SyncedPaneGroup', () => ({
+  SyncedPaneGroup: ({ panes, range }: { panes: SyncedGroupPane[]; range?: string }) => (
+    <div data-testid="synced-charts" data-range={range ?? ''}>
       {panes.map((p) => {
-        const hasPoints = p.series.some((s) => s.points.length > 0)
+        const hasPoints = p.series.some((s) => s.data.length > 0)
         return (
           <div key={p.id} data-testid={hasPoints ? 'line-chart' : 'empty-chart'}>
             <span>{p.title}</span>
             {hasPoints ? (
-              p.series.map((s) => <span key={s.name}>● {s.name}</span>)
+              p.series.map((s) => <span key={s.id}>● {s.label}</span>)
             ) : (
               <span>{p.emptyMessage ?? '暂无历史序列'}</span>
             )}
@@ -309,28 +309,17 @@ test('volatility page renders 3-curve IV term structure, inline ratios, desatura
   expect(within(nodesDisclosure).getByText('9,326')).toBeInTheDocument()
   expect(within(nodesDisclosure).getByText('SKEW')).toBeInTheDocument()
 
-  expect(screen.getAllByTestId('line-chart')).toHaveLength(6)
-
-  // Funding, Credit & Leverage Context panel renders descriptive watermarks, KPIs, and NFCILEVERAGE sign legend.
-  const plumbing = screen.getByRole('region', { name: 'Funding, Credit & Leverage Context' })
-  expect(plumbing).toHaveTextContent('充裕（ample）')
-  expect(plumbing).toHaveTextContent('纯描述性管道水位')
-  expect(plumbing).toHaveTextContent('NO-GO')
-  expect(within(plumbing).getByRole('article', { name: 'SOFR − IORB 利差' })).toHaveTextContent('-1.5 bp')
-  expect(within(plumbing).getByRole('article', { name: 'SRF 动用' })).toHaveTextContent('$0.000B')
-  expect(within(plumbing).getByRole('article', { name: 'ON RRP 缓冲' })).toHaveTextContent('$85.50B')
-  expect(within(plumbing).getByRole('article', { name: '银行准备金' })).toHaveTextContent('$3.250T')
-  expect(within(plumbing).getByRole('article', { name: 'BAA10Y 投资级利差' })).toHaveTextContent('1.62%')
-  const signLegend = within(plumbing).getByRole('region', { name: 'NFCILEVERAGE 符号图例' })
-  expect(signLegend).toHaveTextContent('正值（> 0）：杠杆紧绷 / 去杠杆压力态')
-  expect(signLegend).toHaveTextContent('负值（< 0）：杠杆宽松 / 债务扩张态')
-  expect(signLegend).toHaveTextContent('每周重估全历史')
+  // Focused Volatility IV view renders ONLY its 2 synced IV history charts (zero vertically stacked Plumbing/PCA sprawl).
+  expect(screen.getAllByTestId('line-chart')).toHaveLength(2)
+  expect(screen.queryByRole('region', { name: '流动性与融资环境' })).toBeNull()
 
   const gex = screen.getByRole('region', { name: 'SPX GEX 扩展槽' })
   expect(gex).toHaveTextContent('暂未接入 · 预留扩展槽')
   expect(gex).toHaveTextContent('暂不估算填充')
 
-  // Credit table above the fold: MOVE fresh, NFCI weekly (never falsely daily-stale), SOFR stale & desaturated (A9).
+  // Credit table is cleanly collapsed by default and expands to verify MOVE fresh, NFCI weekly, SOFR stale & desaturated (A9).
+  const creditDisclosure = screen.getByRole('region', { name: '信用与跨资产流动性折叠栏' })
+  await userEvent.click(within(creditDisclosure).getByRole('button', { name: /信用、利率与跨资产流动性明细/ }))
   const credit = screen.getByRole('region', { name: '信用与跨资产流动性' })
   const moveRow = within(credit).getByRole('row', { name: 'MOVE（美债波动率）' })
   expect(moveRow).toHaveTextContent('98.40')
@@ -344,11 +333,66 @@ test('volatility page renders 3-curve IV term structure, inline ratios, desatura
   expect(sofrRow).toHaveTextContent('3.850%')
   expect(sofrRow).toHaveAttribute('data-stale', 'true')
   expect(sofrRow).toHaveTextContent('截至 11-26')
-  expect(sofrRow.innerHTML).not.toMatch(/text-(emerald|red|amber)-/)
+  expect(sofrRow.innerHTML).not.toMatch(/text-(emerald|red|amber|pos|neg)-?/)
 
   // Clicking a credit row expands inline source & cadence details.
   await userEvent.click(sofrRow)
   expect(within(credit).getByText(/FRED T\+1 延迟/)).toBeInTheDocument()
+})
+
+test('PlumbingPanel inside /market?tab=macro#plumbing renders 6 KPIs, NFCILEVERAGE sign legend, and only 2 unique charts (no duplicate BAA10Y/H.4.1)', async () => {
+  window.localStorage.clear()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/volatility') {
+        return new Response(JSON.stringify(volScreen), { headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/status') {
+        return new Response(JSON.stringify(statusPayload), { headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname === '/api/screens/macro-charts') {
+        return new Response(
+          JSON.stringify({
+            range: '5Y',
+            as_of: '2026-11-27',
+            spx_regime: { dates: [], spx_close: [], sma200: [], regime_zones: [] },
+            yield_curve: { tenors: [], today: [], ago_1m: [], ago_1y: [], spread_dates: [], spread_2s10s: [], spread_3m10s: [] },
+            credit_spreads: { dates: [], hy_oas: [], baa10y: [], hy_oas_p20: [], hy_oas_p50: [], hy_oas_p80: [] },
+            fed_balance_sheet: { dates: [], walcl_t: [], wresbal_t: [], wdtgal_t: [], rrpontsyd_t: [], spx_close: [] },
+            cross_asset_36: [],
+          }),
+          { headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/market?tab=macro#plumbing']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const plumbing = await screen.findByRole('region', { name: '流动性与融资环境' })
+  expect(plumbing).toHaveTextContent('充裕')
+  expect(plumbing).not.toHaveTextContent(/Funding, Credit & Leverage Context|（ample）/)
+  await userEvent.click(within(plumbing).getByRole('button', { name: '流动性管道分档与因果滞后口径' }))
+  expect(await screen.findByText(/NO-GO/)).toBeInTheDocument()
+  expect(within(plumbing).getByRole('article', { name: 'SOFR − IORB 利差' })).toHaveTextContent('-1.5 bp')
+  expect(within(plumbing).getByRole('article', { name: 'SRF 动用' })).toHaveTextContent('$0.000B')
+  expect(within(plumbing).getByRole('article', { name: 'ON RRP 缓冲' })).toHaveTextContent('$85.50B')
+  expect(within(plumbing).getByRole('article', { name: '银行准备金' })).toHaveTextContent('$3.250T')
+  expect(within(plumbing).getByRole('article', { name: 'BAA10Y 投资级利差' })).toHaveTextContent('1.62%')
+  const signLegend = within(plumbing).getByRole('region', { name: 'NFCILEVERAGE 符号图例' })
+  expect(signLegend).toHaveTextContent('正值（> 0）：杠杆紧绷 / 去杠杆压力态')
+  expect(signLegend).toHaveTextContent('负值（< 0）：杠杆宽松 / 债务扩张态')
+  expect(signLegend).toHaveTextContent('每周重估全历史')
+  // Only the 2 plumbing-unique charts (SOFR-IORB + ANFCI/NFCILEVERAGE); BAA10Y & H.4.1 are never duplicated!
+  expect(within(plumbing).getAllByTestId('line-chart')).toHaveLength(2)
 })
 
 test('volatility page handles empty CBOE history gracefully without crashing', async () => {
@@ -473,25 +517,19 @@ test('C2: cross_asset tab renders 36-ETF 7-class filterable/sortable scoreboard,
     </QueryClientProvider>,
   )
 
-  await screen.findByText('36 ETF × 7 类跨资产动量与因果波动记分牌')
-  const board = screen.getByRole('region', { name: '36 ETF 跨资产记分牌' })
+  await screen.findByText('跨资产动量与因果波动记分牌（共 3 只跨资产 ETF）')
+  const board = screen.getByRole('region', { name: '跨资产 ETF 记分牌' })
+  // Default slim 8-column scoreboard (no horizontal sprawl), expandable to all 12 columns on demand.
   const scoreboardHeaders = within(board)
     .getAllByRole('columnheader')
     .map((th) => th.textContent?.replace(/[↑↓]/g, '').trim())
-  expect(scoreboardHeaders).toEqual([
-    '标的',
-    '价格',
-    '1W',
-    '1M',
-    '3M',
-    '1Y',
-    'TSMOM',
-    '年化波',
-    'EWMA',
-    'GARCH',
-    'MaxDD',
-    '波动分期',
-  ])
+  expect(scoreboardHeaders).toEqual(['标的', '1M', '3M', '1Y', 'TSMOM', 'EWMA', 'MaxDD', '波动分期'])
+  await userEvent.click(within(board).getByRole('button', { name: '展开全部 12 列' }))
+  expect(
+    within(board)
+      .getAllByRole('columnheader')
+      .map((th) => th.textContent?.replace(/[↑↓]/g, '').trim()),
+  ).toEqual(['标的', '价格', '1W', '1M', '3M', '1Y', 'TSMOM', '年化波', 'EWMA', 'GARCH', 'MaxDD', '波动分期'])
   expect(board).toHaveTextContent('SPY')
   expect(board).toHaveTextContent('+14.50%')
   expect(board).toHaveTextContent('TLT')

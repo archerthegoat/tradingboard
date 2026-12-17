@@ -168,36 +168,80 @@ TB_DEPLOY_HOST=<ssh-alias> make deploy
 
 ## 7. Mode B 7×24 隔离 PR 工厂运维指南
 
-用于运行 Loop (a) 无人值守公仓 Draft PR 工厂（`tb-agent-pr-worker.timer` / `tb-agent-pr-worker.service`，详见 [`docs/GOVERNANCE.md §5.5`](GOVERNANCE.md#55-远程代理--模式-b-身份隔离与-bot-pr-守卫bot-path-guard)），与生产 `:4200` 服务及外部私有研究闭环严格物理/权限隔离。
+用于运行 Loop (a) 无人值守公仓 Draft PR 工厂（详见 [`docs/GOVERNANCE.md §5.5`](GOVERNANCE.md#55-远程代理--模式-b-身份隔离与-bot-pr-守卫bot-path-guard)），与生产 `:4200` 服务及外部私有研究闭环严格物理/权限隔离。仓内已完整版本化全部运行件与模板：
 
-### 7.1 安全与资源隔离边界
+- **工作器脚本**：[`scripts/mode_b_worker.py`](../scripts/mode_b_worker.py)（纯 Python 3.12 标准库，支持 `--once`、`--auto-fix-open-prs`、`--fix-open-prs`、`--dry-run` 与 `--sync-open-prs`；内置 `fcntl.flock` 状态锁、GitHub App 60 分钟 JWT 签发、瞬态 `chmod 700` `GIT_ASKPASS`、worktree 只读依赖复用、CI 失败与 Owner 评审有界自修闭环、孤儿分支 `--force-with-lease` 重试及事件分页，仓库内零厂商 SDK 与密钥）；
+- **统一编码代理适配模板**：[`scripts/mode_b_runner.sh`](../scripts/mode_b_runner.sh)（供应商无关非交互包装器，读取 `TB_ISSUE_SPEC_FILE` 与可选 `TB_REVIEW_FEEDBACK_FILE`，自动内嵌 Mode B 硬边界 `<= 8` 文件 / `<= 200` 生产行 / `<= 400` 测试行 / `BARE_IF_LIMIT = 0` 并调用管理员配置的 `TB_AGENT_CLI_CMD`）；
+- **`systemd` 模板**：[`ops/systemd/tb-agent-pr-worker.service.tmpl`](../ops/systemd/tb-agent-pr-worker.service.tmpl) 与 [`ops/systemd/tb-agent-pr-worker.timer`](../ops/systemd/tb-agent-pr-worker.timer)；
+- **Issue 表单模板**：[`.github/ISSUE_TEMPLATE/agent_task.yml`](../.github/ISSUE_TEMPLATE/agent_task.yml)（默认仅挂 `agent-candidate`，**绝不自动挂 `agent-ok`**）；
+- **周度高信噪比只读候选扫描器**：[`scripts/scan_agent_issues.py`](../scripts/scan_agent_issues.py)（严格排除 `T1` / `gate_infra` / `backend/app/domain/**` / 锁文件 / `docs/PRD.md` 与治理热点文件锁，优先排序外科手术式 `oxlint_warning` / `todo_shortcut_comment` 与 AST 校验后的真实未测模块，输出含一键 Owner `gh issue create` 命令的 Markdown/JSON 候选清单）。
 
-- **低权运行账号与资源上限**：以独立无 `sudo` 系统账号运行于隔离工作目录（`<agent-home>/tradingboard`），`systemd` 服务强制 `MemoryMax=3G` 资源上限；主机内核防火墙阻断该账号访问本机 `:4200` 与云元数据服务，绝不接触生产数据库或私有 `.env`。
-- **最小权限 GitHub App 身份**：仅持有专用非 Owner GitHub App（`[bot]` 身份），仓库权限限定 `contents: write`、`pull_requests: write`、`issues: read`，**严禁授予 `workflows` 或 `administration`**。
-- **分支与改动范围硬锁**：配合 GitHub Repository Ruleset 仅允许推送 `agent/issue-*`（`agent/**`）分支并提交 **Draft PR**（`main` 零 Bypass，须经全部 4 项 Required CI 且仅允许 `--no-ff` 合入）；每次提交同时受 `scripts/check_bot_pr_guard.py` 强制限制：单 PR **≤ 5 个非生成文件、≤ 200 净增行**，严禁触碰 `backend/app/domain/**`、`tier-map.yaml` 中 `T1` 与 `gate_infra` 路径、`docs/PRD.md` 及依赖锁文件。
+### 7.1 安全、凭据与资源隔离边界
 
-### 7.2 日常巡检、手动触发与日志排障
+- **低权运行账号与 `systemd` 沙箱加固**：以独立无 `sudo` 系统账号（模板占位 `__USER__`）运行于隔离工作目录（`<agent-home>/tradingboard`），`systemd` 服务强制 `UMask=0077`、`MemoryMax=3G`、`TasksMax=256`、`NoNewPrivileges=true`、`ProtectSystem=strict`、`ProtectHome=read-only`、`PrivateTmp=true`、`RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` 与受限 `ReadWritePaths=__STATE_DIR__ __REPO__`；通过 `HOME=__STATE_DIR__/home`、`XDG_CONFIG_HOME`、`XDG_CACHE_HOME`、`npm_config_cache=__STATE_DIR__/npm-cache` 与 `PYTEST_ADDOPTS=-n 2` 避免 `ProtectSystem=strict` 下 `$HOME` 只读崩溃与 `pytest-xdist` OOM；主机内核防火墙阻断该账号访问本机 `:4200` 与云元数据服务，绝不接触生产数据库或私有 `.env`。
+- **最小权限 GitHub App 短时签发与零泄露 `GIT_ASKPASS`**：仅持有专用非 Owner GitHub App（`[bot]` 身份），在 `<worker-state-dir>/worker.env`（`chmod 600`）配置 `TB_GITHUB_APP_ID`、`TB_GITHUB_APP_INSTALLATION_ID` 与 `TB_GITHUB_APP_PRIVATE_KEY_FILE`（私钥 `chmod 600`，由工作器每轮通过 `openssl` 本地签发 RS256 JWT 换取 60 分钟短时安装令牌；无 App 配置时可回退环境变量 `GITHUB_TOKEN`）。仓库权限限定 `contents: write`、`pull_requests: write`、`issues: read`（如需自动写状态评论可授 `issues: write`），**严禁授予 `workflows` 或 `administration`**，绝不配置 Owner PAT 或 `TB_HUMAN_TOKEN`。远端 `git fetch`/`push` 仅通过瞬态 `chmod 700` `GIT_ASKPASS` 注入令牌并在命令结束后立即删除，绝不落盘凭据或写入 `~/.git-credentials`。
+- **非信任 Runner 环境变量彻底清洗**：调用 `TB_MODE_B_RUNNER_CMD` 前，`_sanitized_runner_env()` 默认剥离 `GITHUB_TOKEN`、`GH_TOKEN`、`TB_WRITE_TOKEN`、`TB_AGENT_TOKEN`、`TB_HUMAN_TOKEN`、`TB_GITHUB_APP_*`、`GIT_ASKPASS` 与全部 `*_API_KEY` / `*_TOKEN` / `*_SECRET` / `*PRIVATE_KEY*` 变量，使编码代理无法直接 `git push` 或调用 GitHub API 绕过本地门控；若外部编码 CLI 需单一模型供应商密钥，可在 `worker.env` 显式设置 `TB_MODE_B_RUNNER_PASS_ENV=<KEY_NAME>` 精确放行（GitHub 与 `TB_*` 鉴权变量永久硬阻断，不可放行）。
+- **Worktree 只读依赖复用与预检硬锁**：每次 `git worktree add` 后自动将主仓已安装的 `frontend/node_modules` 与 `backend/.venv` 只读软链/映射（`UV_PROJECT_ENVIRONMENT` + `UV_NO_SYNC=1`）进隔离 worktree，确保默认 `make check` 开箱通过，并在 `git status`/`commit` 及 worktree 清理前强制解除软链（绝不暂存或修改主仓依赖）。配合 GitHub Repository Ruleset 仅允许推送 `agent/issue-*`（`agent/**`）分支并提交 **Draft PR**（`main` 零 Bypass，须经全部 4 项 Required CI 且仅允许 `--no-ff` 合入），本地强制预检 `make check` 与 `scripts/check_bot_pr_guard.py --force`（**≤ 8 个非生成/非夹具文件、≤ 200 生产代码净增行、≤ 400 测试代码净增行**，永久阻断 `T1` / `gate_infra` / `backend/app/domain/**` / `docs/PRD.md` / 依赖锁文件与反自评弱化）。
+
+### 7.2 模板渲染、`worker.env`、日常巡检与自修闭环
 
 以下运维命令在主机管理员会话下执行（状态与逐单日志目录以占位路径 `<worker-state-dir>` 表示，切勿在文档或脚本中硬编码真实账号路径、主机名、IP、App ID 或私钥路径）：
 
 ```bash
-# 1) 查看 7×24 定时器与服务状态
+# 0) 配置受限 worker.env（chmod 600，绝不入库）
+cat <<'EOF' | sudo tee <worker-state-dir>/worker.env >/dev/null
+TB_MODE_B_REPO_SLUG=<owner>/tradingboard
+TB_GITHUB_APP_ID=<app-id>
+TB_GITHUB_APP_INSTALLATION_ID=<installation-id>
+TB_GITHUB_APP_PRIVATE_KEY_FILE=<worker-state-dir>/github-app.pem
+TB_MODE_B_RUNNER_CMD=<agent-home>/tradingboard/scripts/mode_b_runner.sh
+TB_AGENT_CLI_CMD=<non-interactive-coding-cli-reading-stdin>
+# 可选：仅精确放行编码 CLI 所需的单个模型供应商 API Key
+# TB_MODE_B_RUNNER_PASS_ENV=<PROVIDER_API_KEY>
+# <PROVIDER_API_KEY>=<secret>
+EOF
+sudo chmod 600 <worker-state-dir>/worker.env
+
+# 1) 渲染并安装加固版 systemd 模板（将 __USER__/__REPO__/__STATE_DIR__/__PATH__ 替换为目标隔离环境）
+sed \
+  -e "s#__USER__#<agent-user>#g" \
+  -e "s#__REPO__#<agent-home>/tradingboard#g" \
+  -e "s#__STATE_DIR__#<worker-state-dir>#g" \
+  -e "s#__PATH__#<agent-path>#g" \
+  ops/systemd/tb-agent-pr-worker.service.tmpl \
+  | sudo tee /etc/systemd/system/tb-agent-pr-worker.service >/dev/null
+sudo cp ops/systemd/tb-agent-pr-worker.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now tb-agent-pr-worker.timer
+
+# 2) 查看 7×24 定时器与服务状态
 systemctl status tb-agent-pr-worker.timer tb-agent-pr-worker.service
 
-# 2) 手动立即触发一次单轮巡检（无需等待下一次定时窗口）
+# 3) 手动立即触发一次单轮巡检（含无新单时自动执行有界 CI/评审自修）
 sudo systemctl start tb-agent-pr-worker.service
 
-# 3) 查看最近 100 行 systemd 执行日志
+# 4) 查看最近 100 行 systemd 执行日志、状态锁与逐单运行日志（只读）
 journalctl -u tb-agent-pr-worker.service -n 100 --no-pager
-
-# 4) 检查工作器状态计数与逐单运行日志（只读）
 cat <worker-state-dir>/state.json
 ls -lt <worker-state-dir>/logs | head -n 20
+
+# 5) 独立运行 CI 失败与 Owner 评审自修闭环（仅消费 Owner 评论与失败 check-runs，单 PR 最多 2 轮）
+cd backend && uv run python ../scripts/mode_b_worker.py \
+  --fix-open-prs --repo-dir .. --state-dir <worker-state-dir>
+
+# 6) 同步落后于 origin/main 的开放 agent/issue-* Draft PR（遇冲突自动 abort 并留言提示）
+cd backend && uv run python ../scripts/mode_b_worker.py \
+  --sync-open-prs --repo-dir .. --state-dir <worker-state-dir>
+
+# 7) 周度高信噪比只读扫描安全 T2 候选（输出含一键 Owner `gh issue create` 命令；绝不自动挂 agent-ok）
+cd backend && uv run python ../scripts/scan_agent_issues.py --format md --limit 10
 ```
+
+> **关于 `scan_agent_issues.py` 作者身份契约**：`mode_b_worker.py` 与 `check_bot_pr_guard.py` 均强校验 `issue.user.id == owner_id`。请直接复制扫描器摘要中的一键 Owner `gh issue create` 命令在本人终端创建 Issue；切勿以 GitHub App `[bot]` 凭据执行 `--create-draft`（Bot 创建的 Issue 即使后续由 Owner 打标 `agent-ok` 也会被 `author_not_owner` 永久拒绝）。
 
 ### 7.3 紧急暂停与恢复
 
-- **软熔断（推荐，不改 systemd 状态）**：通过状态目录下的 `PAUSE` 熔断文件即时暂停派单，定时触发将直接空转退出：
+- **软熔断（推荐，不改 systemd 状态）**：通过状态目录下的 `PAUSE` 熔断文件即时暂停派单与自修，定时触发将直接输出 `PAUSED` 并以 `0` 退出（零 GitHub API 调用）：
   ```bash
   # 暂停派单
   touch <worker-state-dir>/PAUSE
@@ -214,10 +258,11 @@ ls -lt <worker-state-dir>/logs | head -n 20
   sudo systemctl start tb-agent-pr-worker.timer
   ```
 
-### 7.4 认领门槛、幂等防重与配额保护
+### 7.4 认领门槛、并发锁、幂等防重与有界自修
 
-- **Owner 白名单认领**：仅认领由仓库 Owner 打标 `agent-ok` 的开放 Issue，且仅在隔离工作树干净拉取最新 `origin/main` 后开工；无合规任务时输出 `IDLE` 并以 `0` 退出。
-- **幂等防重**：若仓库已存在对应 `agent/issue-<N>` 开放 PR（无论草稿或就绪），自动以 `open_pr_exists` 跳过，绝不重复建分支或重复提 PR。
+- **并发锁与原子落盘**：`--once`、`--fix-open-prs` 与 `--sync-open-prs` 统一抢占 `<worker-state-dir>/worker.lock` 非阻塞排他 `fcntl.flock` 锁，并发重叠时安全返回 `LOCKED` 不改写 `state.json`，避免状态竞争。
+- **Owner 白名单认领（分页校验）**：仅认领由仓库 Owner 创建**且**分页事件核验由 Owner 亲自打标 `agent-ok` 的开放 Issue，且仅在隔离 `git worktree` 干净拉取最新 `origin/main` 后开工；若前次推送成功但创建 PR 失败留下孤儿 `agent/issue-<N>` 远端分支，重试时在确认无开放 PR 后以 `--force-with-lease` 安全覆写。
+- **幂等防重与有界自修**：若仓库已存在对应 `agent/issue-<N>` 开放 PR，派单阶段以 `open_pr_exists` 跳过；当开启 `--auto-fix-open-prs`（默认随 `systemd` 模板启用）或独立运行 `--fix-open-prs` 时，工作器仅针对失败的已完成 CI check-runs 或**严格匹配 `owner_id`** 的新评审意见触发有界自修（默认 `max_fix_rounds=2` 持久化于 `state.json`），经本地 `make check` 与 `check_bot_pr_guard.py --force` 全绿后推送修复提交并在 PR 留存简洁状态记录。
 - **每日配额与失败上限**：受每日最大派单配额上限（触顶返回 `DAILY_CAP_REACHED` 待次日 UTC 归零）与单 Issue 失败重试次数上限约束，避免异常环境（如测试超时）引发死循环重试。
 
 ---

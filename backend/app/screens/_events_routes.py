@@ -14,6 +14,7 @@ from app.deps import (
     Conn,
     Now,
     ReadConn,
+    enforce_cli_human_privilege,
     get_now,
     require_human_privilege,
     require_write_token,
@@ -90,12 +91,68 @@ def list_events_endpoint(
         return memo.remember(conn, cache_key, _build)
 
 
+def _would_auto_unpublish_published_event(conn: sqlite3.Connection, changed_key: str) -> bool:
+    """Return True when creating a new version of `changed_key` would unpublish a published row."""
+    own_pub = conn.execute(
+        "SELECT id FROM events WHERE key = ? AND status = 'published' LIMIT 1",
+        (changed_key,),
+    ).fetchone()
+    if own_pub is not None:
+        return True
+    else:
+        pass
+    latest_specs, _, _ = _latest_specs_and_versions(conn)
+    for row in store.list_published_events(conn):
+        if str(row["key"]) == changed_key:
+            return True
+        else:
+            pass
+        report = json.loads(row["report"]) if row["report"] else None
+        raw_pinned = report.get("referenced_event_versions") if isinstance(report, dict) else None
+        if isinstance(raw_pinned, dict) and changed_key in raw_pinned:
+            return True
+        else:
+            pass
+        try:
+            spec = ev.spec_from_dict(json.loads(row["definition"]))
+        except ValueError:
+            continue
+        seen: set[str] = {spec.key}
+        stack = [spec]
+        while stack:
+            cur = stack.pop()
+            for cond in cur.conditions:
+                if cond.kind != "event_ref":
+                    continue
+                else:
+                    pass
+                if cond.reading == changed_key:
+                    return True
+                else:
+                    pass
+                if cond.reading not in seen:
+                    seen.add(cond.reading)
+                    dep = latest_specs.get(cond.reading)
+                    if dep is not None:
+                        stack.append(dep)
+                    else:
+                        pass
+                else:
+                    pass
+    return False
+
+
 @router.post(
     "/api/events",
     operation_id="createEvent",
     dependencies=[Depends(require_write_token)],
 )
-def create_event_endpoint(body: EventCreateRequest, conn: Conn, now: Now) -> EventRecordModel:
+def create_event_endpoint(
+    body: EventCreateRequest,
+    conn: Conn,
+    now: Now,
+    request: Request = None,  # type: ignore[assignment]
+) -> EventRecordModel:
     series_keys, state_keys = catalog_keys()
     refs, _, _ = _latest_specs_and_versions(conn)
     known_keys = frozenset(refs.keys())
@@ -120,16 +177,43 @@ def create_event_endpoint(body: EventCreateRequest, conn: Conn, now: Now) -> Eve
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    if conn.in_transaction:
+        conn.commit()
+    else:
+        pass
+
     ts = _now_iso(now)
-    row = store.insert_event_version(
-        conn,
-        key=validated.key,
-        definition_json=json.dumps(ev.spec_to_dict(validated), ensure_ascii=False),
-        updated_at=ts,
-    )
-    _unpublish_dependents(conn, validated.key, ts)
-    store.bump_generation(conn)
-    conn.commit()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if _would_auto_unpublish_published_event(conn, validated.key):
+            if request is not None:
+                require_human_privilege(
+                    request,
+                    action=f"events overwrite published key '{validated.key}'",
+                )
+            else:
+                enforce_cli_human_privilege(
+                    action=f"events overwrite published key '{validated.key}'",
+                    actor="agent",
+                    explicit_actor=False,
+                )
+        else:
+            pass
+        row = store.insert_event_version(
+            conn,
+            key=validated.key,
+            definition_json=json.dumps(ev.spec_to_dict(validated), ensure_ascii=False),
+            updated_at=ts,
+        )
+        _unpublish_dependents(conn, validated.key, ts)
+        store.bump_generation(conn)
+        conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
     _invalidate_event_caches(conn)
     latest_specs, _, _ = _latest_specs_and_versions(conn)
     chain_ok, _ = store.verify_event_trial_chain(conn)
@@ -139,47 +223,66 @@ def create_event_endpoint(body: EventCreateRequest, conn: Conn, now: Now) -> Eve
     )
 
 
-@router.get("/api/events/trials", operation_id="listEventTrials")
+@router.get(
+    "/api/events/trials",
+    operation_id="listEventTrials",
+    response_model=EventTrialsListResponse,
+)
 def list_event_trials_endpoint(
     conn: ReadConn,
     spec_hash: str | None = Query(default=None),
     hypothesis_family: str | None = Query(default=None),
     events_version: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
-) -> EventTrialsListResponse:
-    chain_valid, chain_errors = store.verify_event_trial_chain(conn)
-    fdr_table, families = _safe_current_fdr(conn, chain_ok=chain_valid)
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    clean_sh = spec_hash.strip() if spec_hash and spec_hash.strip() else None
+    clean_fam = (
+        hypothesis_family.strip() if hypothesis_family and hypothesis_family.strip() else None
+    )
     ver_filter = (
         events_version.strip()
         if events_version is not None and events_version.strip()
         else ev.EVENTS_VERSION
     )
-    rows = store.list_event_trials(
-        conn,
-        spec_hash=spec_hash.strip() if spec_hash and spec_hash.strip() else None,
-        hypothesis_family=(
-            hypothesis_family.strip() if hypothesis_family and hypothesis_family.strip() else None
-        ),
-        events_version=ver_filter,
-        limit=limit,
+    wm = _events_db_watermark(conn)
+    cache_key = (
+        f"events:trials:sh={clean_sh or ''}:fam={clean_fam or ''}:ev={ver_filter}:"
+        f"lim={limit}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
     )
-    parsed_trials: list[EventTrialModel] = []
-    for r in rows:
-        model = _try_trial_row_to_model(r)
-        if model is not None:
-            parsed_trials.append(model)
-        else:
-            pass
-    return EventTrialsListResponse(
-        events_version=ev.EVENTS_VERSION,
-        oos_start=ev.FINAL_OOS_START,
-        chain_valid=chain_valid,
-        chain_errors=chain_errors,
-        fdr_m_families=fdr_table.m_families,
-        fdr_passing_families=fdr_table.passing_families,
-        families=families,
-        trials=parsed_trials,
-    )
+
+    def _build() -> EventTrialsListResponse:
+        chain_valid, chain_errors = store.verify_event_trial_chain(conn)
+        fdr_table, families = _safe_current_fdr(conn, chain_ok=chain_valid)
+        rows = store.list_event_trials(
+            conn,
+            spec_hash=clean_sh,
+            hypothesis_family=clean_fam,
+            events_version=ver_filter,
+            limit=limit,
+        )
+        parsed_trials: list[EventTrialModel] = []
+        for r in rows:
+            model = _try_trial_row_to_model(r)
+            if model is not None:
+                parsed_trials.append(model)
+            else:
+                pass
+        return EventTrialsListResponse(
+            events_version=ev.EVENTS_VERSION,
+            oos_start=ev.FINAL_OOS_START,
+            chain_valid=chain_valid,
+            chain_errors=chain_errors,
+            fdr_m_families=fdr_table.m_families,
+            fdr_passing_families=fdr_table.passing_families,
+            families=families,
+            trials=parsed_trials,
+        )
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
+    else:
+        return memo.remember(conn, cache_key, _build)
 
 
 @router.post(
@@ -850,7 +953,16 @@ def publish_event_endpoint(
     operation_id="unpublishEvent",
     dependencies=[Depends(require_write_token)],
 )
-def unpublish_event_endpoint(event_id: int, conn: Conn, now: Now) -> EventRecordModel:
+def unpublish_event_endpoint(
+    event_id: int,
+    conn: Conn,
+    now: Now,
+    request: Request = None,  # type: ignore[assignment]
+) -> EventRecordModel:
+    if request is not None:
+        require_human_privilege(request, action="events unpublish")
+    else:
+        enforce_cli_human_privilege(action="events unpublish", actor="agent", explicit_actor=False)
     row = store.get_event(conn, event_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")

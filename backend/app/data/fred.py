@@ -37,11 +37,20 @@ class SeriesSpec:
     cadence: FredCadence
     avail_rule: AvailRule
     history_start: str
+    inception_date: str | None = None
     discontinued_after: str | None = None
     complete_min_date: str | None = None
     events_eligible: bool = False
     revision_policy: RevisionPolicy = "none"
     overlap_days: int = 7
+
+    @property
+    def effective_inception_date(self) -> str:
+        """Earliest expected stored observation date (with holiday buffer) before head-backfill."""
+        if self.inception_date is not None:
+            return self.inception_date
+        else:
+            return self.history_start
 
 
 # Canonical FRED series registry (order preserves VIX3M first for legacy tests).
@@ -54,6 +63,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="daily",
         avail_rule="t1",
         history_start="2010-01-01",
+        inception_date="2010-01-15",
         events_eligible=True,
     ),
     "HY_OAS": SeriesSpec(
@@ -64,6 +74,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="daily",
         avail_rule="t1",
         history_start="2010-01-01",
+        inception_date="2010-01-15",
         events_eligible=True,
     ),
     "US2Y": SeriesSpec(
@@ -74,6 +85,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="daily",
         avail_rule="t1",
         history_start="1986-01-01",
+        inception_date="1986-01-15",
         events_eligible=True,
     ),
     "REAL10Y": SeriesSpec(
@@ -84,6 +96,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="daily",
         avail_rule="t1",
         history_start="2003-01-02",
+        inception_date="2003-01-15",
         events_eligible=True,
     ),
     "NFCI": SeriesSpec(
@@ -94,6 +107,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="weekly",
         avail_rule="nfci_fri_to_wed",
         history_start="2010-01-01",
+        inception_date="2010-01-15",
         events_eligible=False,
         revision_policy="full_history",
         overlap_days=35,
@@ -106,6 +120,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="daily",
         avail_rule="t1",
         history_start="2010-01-01",
+        inception_date="2018-04-15",
         events_eligible=False,
     ),
     "IORB": SeriesSpec(
@@ -116,6 +131,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="daily",
         avail_rule="t0",
         history_start="2021-07-29",
+        inception_date="2021-08-05",
         events_eligible=False,
     ),
     "IOER": SeriesSpec(
@@ -126,6 +142,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="daily",
         avail_rule="t0",
         history_start="2008-10-09",
+        inception_date="2008-10-16",
         discontinued_after="2021-07-28",
         complete_min_date="2008-10-16",
         events_eligible=False,
@@ -138,6 +155,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="daily",
         avail_rule="t1",
         history_start="2000-01-01",
+        inception_date="2000-07-31",
         events_eligible=False,
     ),
     "RRPONTSYD": SeriesSpec(
@@ -148,6 +166,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="daily",
         avail_rule="t1",
         history_start="2003-01-01",
+        inception_date="2003-02-28",
         events_eligible=False,
     ),
     "WRESBAL": SeriesSpec(
@@ -158,6 +177,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="weekly",
         avail_rule="h41_wed_to_fri",
         history_start="2002-01-01",
+        inception_date="2002-01-31",
         events_eligible=False,
         overlap_days=35,
     ),
@@ -169,6 +189,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="weekly",
         avail_rule="h41_wed_to_fri",
         history_start="2002-01-01",
+        inception_date="2002-12-31",
         events_eligible=False,
         overlap_days=35,
     ),
@@ -180,6 +201,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="weekly",
         avail_rule="h41_wed_to_fri",
         history_start="2002-01-01",
+        inception_date="2002-12-31",
         events_eligible=False,
         overlap_days=35,
     ),
@@ -191,6 +213,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="daily",
         avail_rule="t1",
         history_start="1986-01-01",
+        inception_date="1986-01-15",
         events_eligible=True,
     ),
     "AAA10Y": SeriesSpec(
@@ -201,6 +224,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="daily",
         avail_rule="t1",
         history_start="1986-01-01",
+        inception_date="1986-01-15",
         events_eligible=True,
     ),
     "ANFCI": SeriesSpec(
@@ -211,6 +235,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="weekly",
         avail_rule="nfci_fri_to_wed",
         history_start="1971-01-01",
+        inception_date="1971-01-31",
         events_eligible=False,
         revision_policy="full_history",
         overlap_days=35,
@@ -223,6 +248,7 @@ SPECS: dict[str, SeriesSpec] = {
         cadence="weekly",
         avail_rule="nfci_fri_to_wed",
         history_start="1971-01-01",
+        inception_date="1971-01-31",
         events_eligible=False,
         revision_policy="full_history",
         overlap_days=35,

@@ -1,10 +1,14 @@
 import os
 import sqlite3
 import threading
+from collections import OrderedDict
 from collections.abc import Iterator
+from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 
 SCHEMA = Path(__file__).with_name("schema.sql")
+SCHEMA_LATEST = Path(__file__).with_name("schema_latest.sql")
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "data" / "tradingboard.sqlite"
 # Applied in order on top of schema.sql; PRAGMA user_version records how many have run.
 MIGRATIONS = [
@@ -1684,17 +1688,479 @@ MIGRATIONS = [
         END;
     END;
     """,
+    # Normalize `financial_facts` concepts into `financial_concepts` lookup table and rebuild
+    # `financial_facts` as `WITHOUT ROWID` clustered on
+    # `(symbol, concept_id, end_date, start_date, unit, accn)` (eliminates duplicate 7-col TEXT
+    # autoindex; preserves exact 1:1 PK & PIT `filed <= as_of` queries).
+    """
+    CREATE TABLE IF NOT EXISTS financial_concepts (
+        concept_id INTEGER PRIMARY KEY,
+        taxonomy TEXT NOT NULL,
+        concept TEXT NOT NULL,
+        UNIQUE (taxonomy, concept)
+    );
+    INSERT OR IGNORE INTO financial_concepts (taxonomy, concept)
+        SELECT DISTINCT taxonomy, concept
+        FROM financial_facts
+        ORDER BY taxonomy, concept;
+    CREATE TABLE financial_facts_new (
+        symbol TEXT NOT NULL,
+        cik TEXT NOT NULL,
+        concept_id INTEGER NOT NULL REFERENCES financial_concepts (concept_id),
+        start_date TEXT NOT NULL DEFAULT '',
+        end_date TEXT NOT NULL,
+        value REAL NOT NULL,
+        unit TEXT NOT NULL,
+        form TEXT NOT NULL,
+        accn TEXT NOT NULL,
+        filed TEXT NOT NULL,
+        PRIMARY KEY (symbol, concept_id, end_date, start_date, unit, accn)
+    ) WITHOUT ROWID;
+    INSERT INTO financial_facts_new (
+        symbol, cik, concept_id, start_date, end_date, value, unit, form, accn, filed
+    )
+    SELECT
+        f.symbol, f.cik, c.concept_id, f.start_date, f.end_date,
+        f.value, f.unit, f.form, f.accn, f.filed
+    FROM financial_facts AS f
+    JOIN financial_concepts AS c
+      ON c.taxonomy = f.taxonomy AND c.concept = f.concept
+    ORDER BY f.symbol, c.concept_id, f.end_date, f.start_date, f.unit, f.accn;
+    DROP TABLE financial_facts;
+    ALTER TABLE financial_facts_new RENAME TO financial_facts;
+    CREATE INDEX IF NOT EXISTS idx_financial_facts_symbol_filed
+        ON financial_facts (symbol, filed);
+    """,
+    # Migration #26: enable `strategy-proto-v1.3` in `strategy_trials` CHECK & triggers
+    # (preserving historical v1.0/v1.1/v1.2 rows & sqlite_sequence byte-identically),
+    # add append-only `screening_audit` for conservative censored p=1.0 Stage-1 FDR accounting,
+    # and add persistent `splits` table for split facts.
+    """
+    CREATE TABLE strategy_trials_v26 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
+        created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
+        engine_version TEXT NOT NULL CHECK (
+            typeof(engine_version) = 'text' AND length(trim(engine_version)) > 0
+        ),
+        protocol_version TEXT NOT NULL CHECK (
+            typeof(protocol_version) = 'text'
+            AND protocol_version IN (
+                'strategy-proto-v1.0',
+                'strategy-proto-v1.1',
+                'strategy-proto-v1.2',
+                'strategy-proto-v1.3'
+            )
+        ),
+        spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
+        spec_json TEXT NOT NULL CHECK (typeof(spec_json) = 'text'),
+        hypothesis_family TEXT NOT NULL CHECK (
+            typeof(hypothesis_family) = 'text' AND length(trim(hypothesis_family)) > 0
+        ),
+        objective_enum TEXT NOT NULL CHECK (
+            typeof(objective_enum) = 'text'
+            AND objective_enum IN ('risk_adjusted', 'drawdown', 'dip_buy')
+        ),
+        mode TEXT NOT NULL CHECK (typeof(mode) = 'text' AND mode IN ('explore', 'promote_check')),
+        actor TEXT NOT NULL CHECK (typeof(actor) = 'text' AND actor IN ('human', 'agent')),
+        actor_id TEXT CHECK (actor_id IS NULL OR typeof(actor_id) = 'text'),
+        strategy_id INTEGER REFERENCES strategies(id) CHECK (
+            strategy_id IS NULL OR typeof(strategy_id) = 'integer'
+        ),
+        data_fingerprint TEXT NOT NULL CHECK (typeof(data_fingerprint) = 'text'),
+        data_tier TEXT NOT NULL CHECK (
+            typeof(data_tier) = 'text'
+            AND data_tier IN ('tradeable_etf', 'untradeable_index', 'synthetic_tr')
+        ),
+        survivorship_unverified INTEGER NOT NULL DEFAULT 0 CHECK (
+            typeof(survivorship_unverified) = 'integer' AND survivorship_unverified IN (0, 1)
+        ),
+        dev_start TEXT CHECK (dev_start IS NULL OR typeof(dev_start) = 'text'),
+        dev_end TEXT CHECK (dev_end IS NULL OR typeof(dev_end) = 'text'),
+        oos_start TEXT NOT NULL CHECK (
+            typeof(oos_start) = 'text' AND oos_start = '2022-12-01'
+        ),
+        oos_end TEXT CHECK (oos_end IS NULL OR typeof(oos_end) = 'text'),
+        n_sessions_dev INTEGER CHECK (
+            n_sessions_dev IS NULL OR typeof(n_sessions_dev) = 'integer'
+        ),
+        n_sessions_oos INTEGER CHECK (
+            n_sessions_oos IS NULL OR typeof(n_sessions_oos) = 'integer'
+        ),
+        stat_obs REAL CHECK (stat_obs IS NULL OR typeof(stat_obs) IN ('integer', 'real')),
+        p_value REAL CHECK (
+            p_value IS NULL
+            OR (typeof(p_value) IN ('integer', 'real') AND p_value >= 0.0 AND p_value <= 1.0)
+        ),
+        n_perm INTEGER CHECK (n_perm IS NULL OR typeof(n_perm) = 'integer'),
+        perm_seed TEXT CHECK (perm_seed IS NULL OR typeof(perm_seed) = 'text'),
+        is_first_for_hash INTEGER NOT NULL CHECK (
+            typeof(is_first_for_hash) = 'integer' AND is_first_for_hash IN (0, 1)
+        ),
+        fdr_m INTEGER CHECK (fdr_m IS NULL OR typeof(fdr_m) = 'integer'),
+        fdr_threshold REAL CHECK (
+            fdr_threshold IS NULL
+            OR (
+                typeof(fdr_threshold) IN ('integer', 'real')
+                AND fdr_threshold >= 0.0
+                AND fdr_threshold <= 1.0
+            )
+        ),
+        fdr_pass INTEGER CHECK (
+            fdr_pass IS NULL OR (typeof(fdr_pass) = 'integer' AND fdr_pass IN (0, 1))
+        ),
+        dev_pass INTEGER CHECK (
+            dev_pass IS NULL OR (typeof(dev_pass) = 'integer' AND dev_pass IN (0, 1))
+        ),
+        oos_pass INTEGER CHECK (
+            oos_pass IS NULL OR (typeof(oos_pass) = 'integer' AND oos_pass IN (0, 1))
+        ),
+        oos_peek_count INTEGER NOT NULL DEFAULT 0 CHECK (
+            typeof(oos_peek_count) = 'integer' AND oos_peek_count >= 0
+        ),
+        verdict TEXT NOT NULL CHECK (
+            typeof(verdict) = 'text'
+            AND verdict IN (
+                'fail_dev', 'pass_dev', 'fail_fdr', 'fail_oos',
+                'insufficient_oos', 'promotable', 'error'
+            )
+        ),
+        evidence_grade TEXT CHECK (
+            evidence_grade IS NULL
+            OR (
+                typeof(evidence_grade) = 'text'
+                AND evidence_grade = 'dev_significant_oos_consistent'
+            )
+        ),
+        lineage_json TEXT NOT NULL CHECK (
+            typeof(lineage_json) = 'text'
+            AND json_valid(lineage_json) = 1
+            AND json_type(lineage_json) = 'object'
+        ),
+        python_version TEXT NOT NULL CHECK (
+            typeof(python_version) = 'text' AND length(trim(python_version)) > 0
+        ),
+        report_json TEXT NOT NULL CHECK (
+            typeof(report_json) = 'text'
+            AND json_valid(report_json) = 1
+            AND json_type(report_json) = 'object'
+        ),
+        prev_row_hash TEXT CHECK (prev_row_hash IS NULL OR typeof(prev_row_hash) = 'text'),
+        row_hash TEXT NOT NULL UNIQUE CHECK (
+            typeof(row_hash) = 'text' AND length(row_hash) = 64
+        ),
+        CHECK (
+            verdict != 'promotable' OR (
+                mode IS 'promote_check'
+                AND protocol_version IN (
+                    'strategy-proto-v1.0',
+                    'strategy-proto-v1.1',
+                    'strategy-proto-v1.2',
+                    'strategy-proto-v1.3'
+                )
+                AND oos_start IS '2022-12-01'
+                AND dev_pass IS 1
+                AND fdr_pass IS 1
+                AND oos_pass IS 1
+                AND p_value IS NOT NULL
+                AND oos_peek_count BETWEEN 1 AND 3
+                AND data_tier IS 'tradeable_etf'
+                AND survivorship_unverified IS 0
+                AND evidence_grade IS 'dev_significant_oos_consistent'
+            )
+        ),
+        CHECK (
+            verdict != 'pass_dev' OR (dev_pass IS 1 AND p_value IS NOT NULL)
+        ),
+        CHECK (
+            verdict != 'fail_dev' OR (
+                dev_pass IS 0
+                AND fdr_pass IS NULL
+                AND oos_pass IS NULL
+                AND evidence_grade IS NULL
+            )
+        ),
+        CHECK (
+            verdict != 'fail_fdr' OR (
+                mode IS 'promote_check'
+                AND dev_pass IS 1
+                AND fdr_pass IS 0
+                AND oos_pass IS NULL
+                AND p_value IS NOT NULL
+            )
+        ),
+        CHECK (
+            verdict NOT IN ('fail_oos', 'insufficient_oos') OR (
+                mode IS 'promote_check'
+                AND dev_pass IS 1
+                AND fdr_pass IS 1
+                AND oos_pass IS 0
+                AND p_value IS NOT NULL
+            )
+        ),
+        CHECK (
+            NOT (mode IS 'promote_check' AND oos_pass IS 0)
+            OR verdict IN ('fail_oos', 'insufficient_oos')
+        ),
+        CHECK (
+            NOT (mode IS 'promote_check' AND verdict IS 'pass_dev')
+            OR (
+                dev_pass IS 1
+                AND (data_tier != 'tradeable_etf' OR survivorship_unverified IS 1)
+                AND (
+                    (fdr_pass IS NULL AND oos_pass IS NULL)
+                    OR (fdr_pass IS 1 AND oos_pass IS 1)
+                )
+            )
+        ),
+        CHECK (
+            verdict != 'error' OR (
+                dev_pass IS NULL
+                AND fdr_pass IS NULL
+                AND fdr_m IS NULL
+                AND fdr_threshold IS NULL
+                AND oos_pass IS NULL
+                AND evidence_grade IS NULL
+            )
+        ),
+        CHECK (
+            mode != 'explore' OR (
+                fdr_pass IS NULL
+                AND oos_pass IS NULL
+                AND evidence_grade IS NULL
+                AND verdict IN ('fail_dev', 'pass_dev', 'error')
+            )
+        ),
+        CHECK (
+            evidence_grade IS NULL OR oos_pass IS 1
+        ),
+        CHECK (
+            mode != 'promote_check' OR dev_pass != 1 OR p_value IS NOT NULL
+        )
+    );
+    INSERT INTO strategy_trials_v26 (
+        id, created_at, engine_version, protocol_version, spec_hash, spec_json,
+        hypothesis_family, objective_enum, mode, actor, actor_id, strategy_id,
+        data_fingerprint, data_tier, survivorship_unverified, dev_start, dev_end,
+        oos_start, oos_end, n_sessions_dev, n_sessions_oos, stat_obs, p_value,
+        n_perm, perm_seed, is_first_for_hash, fdr_m, fdr_threshold, fdr_pass,
+        dev_pass, oos_pass, oos_peek_count, verdict, evidence_grade, lineage_json,
+        python_version, report_json, prev_row_hash, row_hash
+    )
+    SELECT
+        id, created_at, engine_version, protocol_version, spec_hash, spec_json,
+        hypothesis_family, objective_enum, mode, actor, actor_id, strategy_id,
+        data_fingerprint, data_tier, survivorship_unverified, dev_start, dev_end,
+        oos_start, oos_end, n_sessions_dev, n_sessions_oos, stat_obs, p_value,
+        n_perm, perm_seed, is_first_for_hash, fdr_m, fdr_threshold, fdr_pass,
+        dev_pass, oos_pass, oos_peek_count, verdict, evidence_grade, lineage_json,
+        python_version, report_json, prev_row_hash, row_hash
+    FROM strategy_trials
+    ORDER BY id ASC;
+    DROP TRIGGER IF EXISTS trg_strategies_promote_requires_trial_insert;
+    DROP TRIGGER IF EXISTS trg_strategies_promote_requires_trial_update;
+    DROP TABLE strategy_trials;
+    ALTER TABLE strategy_trials_v26 RENAME TO strategy_trials;
+    CREATE INDEX IF NOT EXISTS idx_strategy_trials_spec_hash
+        ON strategy_trials (spec_hash);
+    CREATE INDEX IF NOT EXISTS idx_strategy_trials_family
+        ON strategy_trials (hypothesis_family);
+    CREATE INDEX IF NOT EXISTS idx_strategy_trials_gate_key
+        ON strategy_trials (engine_version, protocol_version, spec_hash, data_fingerprint);
+    CREATE INDEX IF NOT EXISTS idx_strategy_trials_proto_first
+        ON strategy_trials (protocol_version, is_first_for_hash);
+    CREATE INDEX IF NOT EXISTS idx_strategy_trials_fam_proto_verdict
+        ON strategy_trials (hypothesis_family, protocol_version, verdict);
+    CREATE TRIGGER IF NOT EXISTS trg_strategy_trials_no_update
+    BEFORE UPDATE ON strategy_trials
+    BEGIN
+        SELECT RAISE(ABORT, 'strategy_trials is append-only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategy_trials_no_delete
+    BEFORE DELETE ON strategy_trials
+    BEGIN
+        SELECT RAISE(ABORT, 'strategy_trials is append-only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategy_trials_family_immutable
+    BEFORE INSERT ON strategy_trials
+    WHEN EXISTS (
+        SELECT 1 FROM strategy_trials
+        WHERE spec_hash = NEW.spec_hash
+          AND protocol_version = NEW.protocol_version
+          AND hypothesis_family != NEW.hypothesis_family
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'strategy spec_hash hypothesis_family is immutable');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategy_trials_append_only_insert
+    BEFORE INSERT ON strategy_trials
+    BEGIN
+        SELECT CASE
+            WHEN EXISTS (SELECT 1 FROM strategy_trials WHERE id = NEW.id)
+                THEN RAISE(ABORT, 'strategy_trials is append-only: REPLACE is forbidden')
+            WHEN EXISTS (SELECT 1 FROM strategy_trials WHERE row_hash = NEW.row_hash)
+                THEN RAISE(ABORT, 'strategy_trials is append-only: duplicate row_hash is forbidden')
+            WHEN NEW.id != -1
+                THEN RAISE(ABORT, 'strategy_trials is append-only: explicit id is forbidden')
+            WHEN NEW.protocol_version NOT IN (
+                'strategy-proto-v1.0',
+                'strategy-proto-v1.1',
+                'strategy-proto-v1.2',
+                'strategy-proto-v1.3'
+            )
+                THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version')
+            WHEN NEW.is_first_for_hash = 1 AND EXISTS (
+                SELECT 1 FROM strategy_trials
+                WHERE spec_hash = NEW.spec_hash
+                  AND protocol_version = NEW.protocol_version
+                  AND is_first_for_hash = 1
+            )
+                THEN RAISE(
+                    ABORT, 'strategy_trials duplicate is_first_for_hash for protocol_version'
+                )
+            WHEN NEW.prev_row_hash IS NOT (
+                SELECT row_hash FROM strategy_trials ORDER BY id DESC LIMIT 1
+            )
+                THEN RAISE(ABORT, 'strategy_trials hash chain mismatch on insert')
+        END;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_promote_requires_trial_insert
+    BEFORE INSERT ON strategies
+    WHEN NEW.status = 'promoted' AND NOT EXISTS (
+        SELECT 1 FROM strategy_trials
+        WHERE spec_hash = NEW.spec_hash
+          AND protocol_version IN (
+              'strategy-proto-v1.0',
+              'strategy-proto-v1.1',
+              'strategy-proto-v1.2',
+              'strategy-proto-v1.3'
+          )
+          AND oos_start = '2022-12-01'
+          AND verdict = 'promotable'
+          AND mode = 'promote_check'
+          AND dev_pass = 1
+          AND fdr_pass = 1
+          AND oos_pass = 1
+          AND data_tier = 'tradeable_etf'
+          AND survivorship_unverified = 0
+          AND evidence_grade = 'dev_significant_oos_consistent'
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies promotion requires a verified promotable trial');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_strategies_promote_requires_trial_update
+    BEFORE UPDATE OF status ON strategies
+    WHEN NEW.status = 'promoted'
+    BEGIN
+        SELECT CASE
+            WHEN EXISTS (
+                SELECT 1 FROM strategies
+                WHERE key = NEW.key AND status = 'promoted' AND id != NEW.id
+            )
+                THEN RAISE(ABORT, 'strategies promotion conflict: another version is promoted')
+            WHEN NOT EXISTS (
+                SELECT 1 FROM strategy_trials
+                WHERE spec_hash = NEW.spec_hash
+                  AND protocol_version IN (
+                      'strategy-proto-v1.0',
+                      'strategy-proto-v1.1',
+                      'strategy-proto-v1.2',
+                      'strategy-proto-v1.3'
+                  )
+                  AND oos_start = '2022-12-01'
+                  AND verdict = 'promotable'
+                  AND mode = 'promote_check'
+                  AND dev_pass = 1
+                  AND fdr_pass = 1
+                  AND oos_pass = 1
+                  AND data_tier = 'tradeable_etf'
+                  AND survivorship_unverified = 0
+                  AND evidence_grade = 'dev_significant_oos_consistent'
+            )
+                THEN RAISE(ABORT, 'strategies promotion requires a verified promotable trial')
+        END;
+    END;
+
+    CREATE TABLE IF NOT EXISTS screening_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
+        kind TEXT NOT NULL CHECK (kind IN ('strategy', 'event')),
+        hypothesis_family TEXT NOT NULL CHECK (
+            typeof(hypothesis_family) = 'text' AND length(trim(hypothesis_family)) > 0
+        ),
+        spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
+        stage TEXT NOT NULL CHECK (typeof(stage) = 'text' AND length(trim(stage)) > 0),
+        reason TEXT,
+        UNIQUE (kind, hypothesis_family, spec_hash)
+    );
+    CREATE INDEX IF NOT EXISTS idx_screening_audit_kind_family_stage
+        ON screening_audit (kind, hypothesis_family, stage);
+    CREATE TRIGGER IF NOT EXISTS trg_screening_audit_no_update
+    BEFORE UPDATE ON screening_audit
+    BEGIN
+        SELECT RAISE(ABORT, 'screening_audit is append-only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_screening_audit_no_delete
+    BEFORE DELETE ON screening_audit
+    BEGIN
+        SELECT RAISE(ABORT, 'screening_audit is append-only');
+    END;
+
+    CREATE TABLE IF NOT EXISTS splits (
+        symbol TEXT NOT NULL,
+        ex_date TEXT NOT NULL,
+        ratio REAL NOT NULL CHECK (ratio > 0.0),
+        source TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, ex_date)
+    );
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()
 _INITIALIZED_FILES: set[tuple[str, int, int]] = set()
+_LATEST_SCHEMA_CACHE: str | None = None
+_BASE_SCHEMA_CACHE: str | None = None
+
 READ_CACHE_KIB = -131072  # 128 MiB SQLite page cache
-READ_MMAP_BYTES = 536870912  # 512 MiB memory-mapped I/O
+READ_MMAP_BYTES = 1073741824  # 1 GiB memory-mapped I/O
 BUSY_TIMEOUT_MS = 5000
+MAX_POOLED_READ_PATHS_PER_THREAD = 4
+
+
+@dataclass
+class _PooledReadEntry:
+    ident: tuple[str, int, int]
+    conn: sqlite3.Connection
+    in_use: bool = False
+    closed: bool = False
+
+
+_POOL_LOCK = threading.Lock()
+_POOL_EPOCH = 0
+_READ_POOLS: dict[int, OrderedDict[str, _PooledReadEntry]] = {}
 
 
 def db_path() -> Path:
     return Path(os.environ.get("TRADINGBOARD_DB", DEFAULT_PATH))
+
+
+def _load_base_schema() -> str:
+    global _BASE_SCHEMA_CACHE
+    if _BASE_SCHEMA_CACHE is None:
+        _BASE_SCHEMA_CACHE = SCHEMA.read_text(encoding="utf-8")
+    else:
+        pass
+    return _BASE_SCHEMA_CACHE
+
+
+def _load_latest_schema() -> str | None:
+    global _LATEST_SCHEMA_CACHE
+    if _LATEST_SCHEMA_CACHE is None and SCHEMA_LATEST.is_file():
+        _LATEST_SCHEMA_CACHE = SCHEMA_LATEST.read_text(encoding="utf-8")
+    else:
+        pass
+    return _LATEST_SCHEMA_CACHE
 
 
 def _file_identity(path: Path) -> tuple[str, int, int] | None:
@@ -1716,6 +2182,10 @@ def _apply_pragmas(conn: sqlite3.Connection, *, readonly: bool, memory: bool) ->
     if readonly:
         conn.execute("PRAGMA query_only = ON")
     else:
+        if not memory:
+            conn.execute("PRAGMA synchronous = NORMAL")
+        else:
+            pass
         conn.execute("PRAGMA foreign_keys = ON")
 
 
@@ -1723,15 +2193,114 @@ def _ensure_schema(conn: sqlite3.Connection, *, memory: bool) -> None:
     if not memory:
         # Readers (the page) keep working while the daily refresh writes.
         conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
     else:
         pass
-    conn.executescript(SCHEMA.read_text())
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    # Foreign keys stay off while migrations rebuild referenced tables (SQLite's documented way).
-    for i, script in enumerate(MIGRATIONS[version:], start=version + 1):
-        conn.executescript(f"BEGIN; {script} PRAGMA user_version = {i}; COMMIT;")
+    if version >= len(MIGRATIONS):
+        conn.execute("PRAGMA foreign_keys = ON")
+        return
+    else:
+        pass
+
+    conn.execute("PRAGMA temp_store = MEMORY")
+    if not memory:
+        conn.execute("PRAGMA cache_size = -131072")
+    else:
+        pass
+
+    has_tables = (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+        ).fetchone()
+        is not None
+    )
+    latest_sql = _load_latest_schema() if (version == 0 and not has_tables) else None
+    if latest_sql is not None:
+        conn.executescript(latest_sql)
+    else:
+        conn.executescript(_load_base_schema())
+        # Keep foreign keys off while migrations rebuild referenced tables (SQLite guidance).
+        for i, script in enumerate(MIGRATIONS[version:], start=version + 1):
+            conn.executescript(f"BEGIN; {script} PRAGMA user_version = {i}; COMMIT;")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.commit()
+
+
+def _prune_dead_thread_pools_locked() -> list[sqlite3.Connection]:
+    live_tids = {t.ident for t in threading.enumerate() if t.ident is not None}
+    stale_tids = [tid for tid in _READ_POOLS if tid not in live_tids]
+    to_close: list[sqlite3.Connection] = []
+    for tid in stale_tids:
+        bucket = _READ_POOLS.pop(tid, None)
+        if bucket is not None:
+            for entry in bucket.values():
+                entry.closed = True
+                if not entry.in_use:
+                    to_close.append(entry.conn)
+                else:
+                    pass
+        else:
+            pass
+    return to_close
+
+
+def close_read_pool(path: Path | str | None = None) -> None:
+    """Close pooled thread-local read-only SQLite connections (all paths or a single path)."""
+    global _POOL_EPOCH
+    target_key = str(Path(path).resolve()) if path is not None else None
+    to_close: list[sqlite3.Connection] = []
+    with _POOL_LOCK:
+        _POOL_EPOCH += 1
+        for tid in list(_READ_POOLS.keys()):
+            bucket = _READ_POOLS[tid]
+            if target_key is None:
+                for entry in bucket.values():
+                    entry.closed = True
+                    if not entry.in_use:
+                        to_close.append(entry.conn)
+                    else:
+                        pass
+                _READ_POOLS.pop(tid, None)
+            else:
+                entry = bucket.pop(target_key, None)
+                if entry is not None:
+                    entry.closed = True
+                    if not entry.in_use:
+                        to_close.append(entry.conn)
+                    else:
+                        pass
+                else:
+                    pass
+                if not bucket:
+                    _READ_POOLS.pop(tid, None)
+                else:
+                    pass
+    for conn in to_close:
+        with suppress(sqlite3.Error):
+            conn.close()
+
+
+def optimize_db(path: Path | str | None = None) -> None:
+    """Run SQLite `PRAGMA optimize` on shutdown/maintenance (no-op for missing/`:memory:` DBs)."""
+    target = str(path if path is not None else db_path())
+    if target == ":memory:":
+        return
+    else:
+        pass
+    resolved = Path(target).resolve()
+    if not resolved.is_file() or resolved.stat().st_size <= 0:
+        return
+    else:
+        pass
+    with suppress(sqlite3.Error, OSError):
+        conn = sqlite3.connect(str(resolved), check_same_thread=False)
+        try:
+            conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+            conn.execute("PRAGMA optimize")
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def init_db(path: Path | str | None = None) -> Path | None:
@@ -1769,7 +2338,8 @@ def init_db(path: Path | str | None = None) -> Path | None:
 
 
 def reset_init_cache() -> None:
-    """Clear the per-inode initialization cache (primarily for tests)."""
+    """Clear the per-inode initialization cache and close pooled read connections (for tests)."""
+    close_read_pool()
     with _INIT_LOCK:
         _INITIALIZED_FILES.clear()
 
@@ -1806,10 +2376,126 @@ def get_conn() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _borrow_pooled_read_conn(resolved: Path) -> tuple[_PooledReadEntry | None, sqlite3.Connection]:
+    """Borrow (or lazily open) this thread's cached read-only SQLite connection for `resolved`."""
+    ident = _file_identity(resolved)
+    if ident is None or ident not in _INITIALIZED_FILES:
+        init_db(resolved)
+        ident = _file_identity(resolved)
+    else:
+        pass
+    if ident is None:
+        return None, connect(resolved, readonly=True)
+    else:
+        pass
+
+    key = str(resolved)
+    tid = threading.get_ident()
+    stale_conns: list[sqlite3.Connection] = []
+    with _POOL_LOCK:
+        epoch_before = _POOL_EPOCH
+        stale_conns.extend(_prune_dead_thread_pools_locked())
+        bucket = _READ_POOLS.get(tid)
+        if bucket is not None:
+            existing = bucket.get(key)
+            if existing is not None:
+                if existing.ident == ident and not existing.closed:
+                    if not existing.in_use:
+                        existing.in_use = True
+                        bucket.move_to_end(key)
+                        chosen: _PooledReadEntry | None = existing
+                    else:
+                        # Re-entrant checkout on same thread -> ephemeral connection.
+                        chosen = None
+                else:
+                    bucket.pop(key, None)
+                    existing.closed = True
+                    if not existing.in_use:
+                        stale_conns.append(existing.conn)
+                    else:
+                        pass
+                    chosen = None
+            else:
+                chosen = None
+        else:
+            chosen = None
+    for sc in stale_conns:
+        with suppress(sqlite3.Error):
+            sc.close()
+
+    if chosen is not None:
+        return chosen, chosen.conn
+    else:
+        pass
+
+    fresh = sqlite3.connect(key, check_same_thread=False)
+    fresh.row_factory = sqlite3.Row
+    _apply_pragmas(fresh, readonly=True, memory=False)
+    entry = _PooledReadEntry(ident=ident, conn=fresh, in_use=True)
+
+    evicted_conns: list[sqlite3.Connection] = []
+    with _POOL_LOCK:
+        if epoch_before != _POOL_EPOCH:
+            # `close_read_pool()` ran while opening `fresh`; keep it ephemeral.
+            return None, fresh
+        else:
+            pass
+        bucket = _READ_POOLS.setdefault(tid, OrderedDict())
+        if key in bucket:
+            # Another nested borrow already placed a pooled entry; keep `fresh` ephemeral.
+            return None, fresh
+        else:
+            bucket[key] = entry
+            while len(bucket) > MAX_POOLED_READ_PATHS_PER_THREAD:
+                old_key, old_entry = bucket.popitem(last=False)
+                if old_entry.in_use:
+                    bucket[old_key] = old_entry
+                    break
+                else:
+                    old_entry.closed = True
+                    evicted_conns.append(old_entry.conn)
+    for ec in evicted_conns:
+        with suppress(sqlite3.Error):
+            ec.close()
+    return entry, fresh
+
+
 def get_read_conn() -> Iterator[sqlite3.Connection]:
-    """FastAPI read-only dependency: enforces PRAGMA query_only = ON with fast read pragmas."""
-    conn = connect(readonly=True)
+    """FastAPI read-only dependency: pooled query_only connection keeping SQLite page cache."""
+    target = str(db_path())
+    if target == ":memory:":
+        conn = connect(target, readonly=True)
+        try:
+            yield conn
+        finally:
+            conn.close()
+        return
+    else:
+        pass
+
+    resolved = Path(target).resolve()
+    entry, conn = _borrow_pooled_read_conn(resolved)
     try:
         yield conn
     finally:
-        conn.close()
+        if entry is None:
+            with suppress(sqlite3.Error):
+                conn.close()
+        else:
+            with suppress(sqlite3.Error):
+                if conn.in_transaction:
+                    conn.rollback()
+                else:
+                    pass
+            should_close = False
+            with _POOL_LOCK:
+                entry.in_use = False
+                if entry.closed:
+                    should_close = True
+                else:
+                    pass
+            if should_close:
+                with suppress(sqlite3.Error):
+                    conn.close()
+            else:
+                pass

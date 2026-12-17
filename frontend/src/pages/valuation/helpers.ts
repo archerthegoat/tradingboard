@@ -8,6 +8,7 @@ import type {
   PriceBandItemModel,
   ValuationFactsRow,
 } from '@/api/queries'
+import type { StatusBadgeTone } from '@/components/Primitives'
 
 export const MODELS: { key: BusinessModel; label: string; short: string }[] = [
   { key: 'growth', label: '成熟盈利成长', short: '成长' },
@@ -17,10 +18,10 @@ export const MODELS: { key: BusinessModel; label: string; short: string }[] = [
 ]
 
 export const MODEL_BADGE: Record<BusinessModel, string> = {
-  growth: 'bg-sky-500/14 text-sky-300 border-sky-500/28',
-  cycle: 'bg-amber-500/14 text-amber-300 border-amber-500/28',
-  saas_capex: 'bg-violet-500/14 text-violet-300 border-violet-500/28',
-  new: 'bg-elevated text-slate-300 border-border-strong',
+  growth: 'border-sky-500/30 bg-sky-500/12 text-info',
+  cycle: 'border-amber-500/30 bg-amber-500/12 text-warn',
+  saas_capex: 'border-violet-500/30 bg-violet-500/12 text-violet-300',
+  new: 'border-border-strong bg-elevated text-secondary',
 }
 
 export const METHOD_LABELS: Record<CalcMethod, string> = {
@@ -35,18 +36,17 @@ export type SortKey = 'attention' | 'symbol' | 'price' | 'base_upside_pct' | 'da
 export type SortDir = 'asc' | 'desc'
 export type PoolScope = 'watch' | 'archive'
 export type InboxFilter = 'all' | 'attention' | BusinessModel
-export type DrawerTab = 'facts' | 'peers'
-
-export type AttentionBadge = {
-  key: string
-  label: string
-  tone: 'red' | 'amber' | 'emerald'
-}
-
-export type AttentionSummary = {
-  score: number
-  needsAttention: boolean
-  badges: AttentionBadge[]
+export type DetailTab = 'dossier' | 'facts' | 'peers'
+export type AttentionBadge = { key: string; label: string; tone: 'red' | 'amber' | 'emerald' }
+export type AttentionSummary = { score: number; needsAttention: boolean; badges: AttentionBadge[] }
+export type ForensicStatus = 'pass' | 'warn' | 'na'
+export type ForensicCheckItem = {
+  key: 'cash_quality' | 'margin_cycle' | 'balance_dilution'
+  title: string
+  status: ForensicStatus
+  statusLabel: string
+  summary: string
+  detail: string
 }
 
 export type ScenarioDiffItem = {
@@ -81,203 +81,152 @@ export type DossierVersionDiff = {
   hasAnyChange: boolean
 }
 
+const isFin = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v)
+
 export function zoneBadgeStyle(zone: PriceBandItemModel['position_zone']): string {
-  if (zone === 'below_p20') return 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300'
-  if (zone === 'p20_to_p50') return 'border-sky-500/28 bg-sky-500/14 text-sky-300'
-  if (zone === 'p50_to_p80') return 'border-border-strong bg-elevated text-slate-300'
-  if (zone === 'above_p80') return 'border-amber-500/28 bg-amber-500/14 text-amber-300'
-  return 'border-border bg-inset text-muted-foreground'
+  if (zone === 'below_p20') return 'border-emerald-500/30 bg-emerald-500/12 text-pos'
+  if (zone === 'p20_to_p50') return 'border-sky-500/30 bg-sky-500/12 text-info'
+  if (zone === 'p50_to_p80') return 'border-border-strong bg-elevated text-secondary'
+  if (zone === 'above_p80') return 'border-amber-500/30 bg-amber-500/12 text-warn'
+  return 'border-border bg-canvas text-muted'
+}
+
+export function zoneBadgeTone(zone: PriceBandItemModel['position_zone']): StatusBadgeTone {
+  return zone === 'below_p20' ? 'pos' : zone === 'p20_to_p50' ? 'info' : zone === 'above_p80' ? 'warn' : 'neutral'
 }
 
 export function zoneShortLabel(zone: PriceBandItemModel['position_zone']): string {
-  if (zone === 'below_p20') return '< P20'
-  if (zone === 'p20_to_p50') return 'P20–P50'
-  if (zone === 'p50_to_p80') return 'P50–P80'
-  if (zone === 'above_p80') return '> P80'
-  return '—'
+  return zone === 'below_p20' ? '< P20' : zone === 'p20_to_p50' ? 'P20–P50' : zone === 'p50_to_p80' ? 'P50–P80' : zone === 'above_p80' ? '> P80' : '—'
 }
 
 export function defaultMultipleMetricFor(model: BusinessModel): MultipleMetricKey {
-  if (model === 'cycle') return 'pb'
-  if (model === 'saas_capex') return 'ev_sales'
-  if (model === 'new') return 'ps'
-  return 'pe'
+  return model === 'cycle' ? 'pb' : model === 'saas_capex' ? 'ev_sales' : model === 'new' ? 'ps' : 'pe'
 }
 
-export function evaluateAttention(
-  row: ValuationFactsRow,
-  dossier: DossierSummaryItem | undefined,
-): AttentionSummary {
+export const fmtMult = (v: number | null | undefined, d = 1): string => (isFin(v) ? `${v.toFixed(d)}x` : '—')
+export const fmtPct = (v: number | null | undefined, d = 1): string => (isFin(v) ? `${v.toFixed(d)}%` : '—')
+export const fmtSignedPct = (v: number | null | undefined, d = 1): string => (isFin(v) ? `${v > 0 ? '+' : ''}${v.toFixed(d)}%` : '—')
+
+export function fmtBillions(v: number | null | undefined): string {
+  if (!isFin(v)) return '—'
+  const s = v < 0 ? '-' : ''
+  const a = Math.abs(v)
+  if (a >= 1e12) return `${s}$${(a / 1e12).toFixed(2)}T`
+  if (a >= 1e9) return `${s}$${(a / 1e9).toFixed(2)}B`
+  if (a >= 1e6) return `${s}$${(a / 1e6).toFixed(1)}M`
+  return `${s}$${a.toFixed(0)}`
+}
+
+export function primaryMultiple(row: ValuationFactsRow): { label: string; value: string; stats: HistoryStats | null } {
+  if (row.active_model === 'cycle') return { label: 'PB', value: fmtMult(row.pb_now, 2), stats: row.pb_5y }
+  if (row.active_model === 'saas_capex') return { label: 'EV/S', value: fmtMult(row.ev_ntm_sales ?? row.ev_sales_ttm, 2), stats: row.ps_5y }
+  if (row.active_model === 'new') return { label: 'PS', value: fmtMult(row.ps_now, 2), stats: row.ps_5y }
+  return { label: row.forward_pe_fy1 != null ? 'Fwd PE' : 'TTM PE', value: fmtMult(row.forward_pe_fy1 ?? row.ttm_pe, 1), stats: row.pe_5y }
+}
+
+export function evaluateAttention(row: ValuationFactsRow, dossier: DossierSummaryItem | undefined): AttentionSummary {
   const badges: AttentionBadge[] = []
   let maxTier = 0
   let bonus = 0
-  const mark = (tier: number, subBonus: number, badge: AttentionBadge) => {
+  const mark = (tier: number, sub: number, badge: AttentionBadge) => {
     if (tier > maxTier) maxTier = tier
-    bonus += subBonus
+    bonus += sub
     badges.push(badge)
   }
 
-  if (dossier && dossier.status === 'active') {
-    if (dossier.invalidate_fired_count > 0) {
-      mark(80_000, 100 + Math.min(90, dossier.invalidate_fired_count * 10), {
-        key: 'invalidate',
-        label: `失效触发 ×${dossier.invalidate_fired_count}`,
-        tone: 'red',
-      })
-    } else if (dossier.fired_trigger_count > 0) {
-      mark(70_000, 100 + Math.min(90, dossier.fired_trigger_count * 10), {
-        key: 'fired',
-        label: `触发 ×${dossier.fired_trigger_count}`,
-        tone: 'red',
-      })
+  const active = dossier && dossier.status === 'active' ? dossier : null
+  if (active) {
+    if (active.invalidate_fired_count > 0) {
+      mark(80_000, 100 + Math.min(90, active.invalidate_fired_count * 10), { key: 'invalidate', label: `失效触发 ×${active.invalidate_fired_count}`, tone: 'red' })
+    } else if (active.fired_trigger_count > 0) {
+      mark(70_000, 100 + Math.min(90, active.fired_trigger_count * 10), { key: 'fired', label: `触发 ×${active.fired_trigger_count}`, tone: 'red' })
     }
   }
-
   if (row.days_to_earnings != null && row.days_to_earnings >= 0 && row.days_to_earnings <= 7) {
-    mark(60_000, 50 + (7 - row.days_to_earnings) * 5, {
-      key: 'earnings_7d',
-      label: row.days_to_earnings === 0 ? '今日财报' : `财报 ${row.days_to_earnings}天`,
-      tone: 'red',
-    })
+    mark(60_000, 50 + (7 - row.days_to_earnings) * 5, { key: 'earnings_7d', label: row.days_to_earnings === 0 ? '今日财报' : `财报 ${row.days_to_earnings}天`, tone: 'red' })
   }
-
-  if (dossier && dossier.status === 'active') {
-    if (dossier.earnings_since_research) {
-      mark(50_000, 40, { key: 'post_earnings', label: '财报后未复核', tone: 'amber' })
-    }
-    if (dossier.filing_since_research) {
-      mark(50_000, 35, { key: 'filing_since', label: '新定期财报', tone: 'amber' })
-    }
-
-    if (dossier.range_position_pct != null && dossier.range_position_pct < 0) {
-      mark(40_000, 35, { key: 'below_bear', label: '低于 Bear', tone: 'emerald' })
-    } else if (dossier.range_position_pct != null && dossier.range_position_pct > 100) {
-      mark(40_000, 35, { key: 'above_bull', label: '高于 Bull', tone: 'red' })
-    }
-
-    if (dossier.price_drifted) {
-      const driftTxt = dossier.price_drift_pct != null ? ` ${fmtSignedPct(dossier.price_drift_pct, 0)}` : ''
-      mark(30_000, 30, { key: 'drift', label: `漂移${driftTxt}`, tone: 'amber' })
-    }
-
-    if (dossier.freshness_state === 'stale') {
-      mark(20_000, 25, { key: 'stale', label: '已过期 (>180d)', tone: 'red' })
-    } else if (dossier.review_overdue) {
-      mark(20_000, 20, { key: 'overdue', label: '超复核期', tone: 'amber' })
-    }
-
-    if (dossier.manual_review_due_count > 0) {
-      mark(20_000, 15, {
-        key: 'manual',
-        label: `人工复核 ×${dossier.manual_review_due_count}`,
-        tone: 'amber',
-      })
-    }
+  if (active) {
+    if (active.earnings_since_research) mark(50_000, 40, { key: 'post_earnings', label: '财报后未复核', tone: 'amber' })
+    if (active.filing_since_research) mark(50_000, 35, { key: 'filing_since', label: '新定期财报', tone: 'amber' })
+    if (active.range_position_pct != null && active.range_position_pct < 0) mark(40_000, 35, { key: 'below_bear', label: '低于 Bear', tone: 'emerald' })
+    else if (active.range_position_pct != null && active.range_position_pct > 100) mark(40_000, 35, { key: 'above_bull', label: '高于 Bull', tone: 'red' })
+    if (active.price_drifted) mark(30_000, 30, { key: 'drift', label: `漂移${active.price_drift_pct != null ? ` ${fmtSignedPct(active.price_drift_pct, 0)}` : ''}`, tone: 'amber' })
+    if (active.freshness_state === 'stale') mark(20_000, 25, { key: 'stale', label: '已过期 (>180d)', tone: 'red' })
+    else if (active.review_overdue) mark(20_000, 20, { key: 'overdue', label: '超复核期', tone: 'amber' })
+    if (active.manual_review_due_count > 0) mark(20_000, 15, { key: 'manual', label: `人工复核 ×${active.manual_review_due_count}`, tone: 'amber' })
   }
-
-  if (row.peak_low_pe_trap) {
-    mark(10_000, 15, { key: 'trap', label: '高峰低PE陷阱', tone: 'red' })
-  } else if (row.quality_4q.cfo_quality_warning || row.quality_4q.ar_outpacing_revenue_warning) {
-    mark(10_000, 10, { key: 'quality', label: '财报质检', tone: 'amber' })
-  }
+  if (row.peak_low_pe_trap) mark(10_000, 15, { key: 'trap', label: '高峰低PE陷阱', tone: 'red' })
+  else if (row.quality_4q.cfo_quality_warning || row.quality_4q.ar_outpacing_revenue_warning) mark(10_000, 10, { key: 'quality', label: '财报质检', tone: 'amber' })
 
   const needsAttention = badges.length > 0
-  const score = needsAttention ? maxTier + bonus : dossier && dossier.status === 'active' ? 10 : 0
-
-  return { score, needsAttention, badges }
+  return { score: needsAttention ? maxTier + bonus : active ? 10 : 0, needsAttention, badges }
 }
 
-export function diffDossierVersions(
-  prev: DossierViewResponse,
-  curr: DossierViewResponse,
-): DossierVersionDiff {
+export function compareRows(
+  a: ValuationFactsRow,
+  b: ValuationFactsRow,
+  key: SortKey,
+  dir: SortDir,
+  dossiersBySymbol?: Map<string, DossierSummaryItem>,
+): number {
+  if (key === 'attention') {
+    const diff = evaluateAttention(a, dossiersBySymbol?.get(a.symbol)).score - evaluateAttention(b, dossiersBySymbol?.get(b.symbol)).score
+    const ordered = dir === 'desc' ? -diff : diff
+    return ordered !== 0 ? ordered : a.symbol.localeCompare(b.symbol)
+  }
+  if (key === 'symbol') return dir === 'asc' ? a.symbol.localeCompare(b.symbol) : b.symbol.localeCompare(a.symbol)
+  const av = key === 'base_upside_pct' ? dossiersBySymbol?.get(a.symbol)?.base_upside_pct : a[key]
+  const bv = key === 'base_upside_pct' ? dossiersBySymbol?.get(b.symbol)?.base_upside_pct : b[key]
+  if (av == null && bv == null) return a.symbol.localeCompare(b.symbol)
+  if (av == null) return 1
+  if (bv == null) return -1
+  return dir === 'asc' ? av - bv : bv - av
+}
+
+export function diffDossierVersions(prev: DossierViewResponse, curr: DossierViewResponse): DossierVersionDiff {
   const prevD = prev.dossier
   const currD = curr.dossier
   const prevUnit = prevD.valuation.method === 'faded_dcf' ? '%' : 'x'
   const currUnit = currD.valuation.method === 'faded_dcf' ? '%' : 'x'
   const methodChanged = prevD.valuation.method !== currD.valuation.method
-
-  const cases: { key: 'bear' | 'base' | 'bull'; label: string }[] = [
-    { key: 'bear', label: 'Bear' },
-    { key: 'base', label: 'Base' },
-    { key: 'bull', label: 'Bull' },
-  ]
-
-  const targets: ScenarioDiffItem[] = cases.map(({ key, label }) => {
+  const targets: ScenarioDiffItem[] = (['bear', 'base', 'bull'] as const).map((key) => {
     const prevPrice = prev.live.targets[key].target_price
     const currPrice = curr.live.targets[key].target_price
-    const priceDeltaPct =
-      prevPrice != null && currPrice != null && prevPrice > 0
-        ? ((currPrice - prevPrice) / prevPrice) * 100
-        : null
     const prevMult = prevD.valuation.scenarios[key].multiple
     const currMult = currD.valuation.scenarios[key].multiple
-    const priceDiff =
-      prevPrice != null && currPrice != null
-        ? Math.abs(currPrice - prevPrice) > 1e-4
-        : prevPrice !== currPrice
-    const multDiff = Math.abs(currMult - prevMult) > 1e-4 || prevUnit !== currUnit
+    const priceDiff = prevPrice != null && currPrice != null ? Math.abs(currPrice - prevPrice) > 1e-4 : prevPrice !== currPrice
     return {
       caseKey: key,
-      label,
+      label: key[0]!.toUpperCase() + key.slice(1),
       prevPrice,
       currPrice,
-      priceDeltaPct,
+      priceDeltaPct: prevPrice != null && currPrice != null && prevPrice > 0 ? ((currPrice - prevPrice) / prevPrice) * 100 : null,
       prevMult,
       currMult,
       prevUnit,
       currUnit,
-      changed: priceDiff || multDiff,
+      changed: priceDiff || Math.abs(currMult - prevMult) > 1e-4 || prevUnit !== currUnit,
     }
   })
 
-  const summaryChanged = prevD.thesis.summary.trim() !== currD.thesis.summary.trim()
-
-  const prevPillars = new Map(prevD.thesis.pillars.map((p) => [p.id, p]))
-  const currPillars = new Map(currD.thesis.pillars.map((p) => [p.id, p]))
-  const pillarsAdded: string[] = []
-  const pillarsRemoved: string[] = []
-  const pillarsChanged: string[] = []
-  for (const [id, p] of currPillars) {
-    const old = prevPillars.get(id)
-    if (!old) pillarsAdded.push(`${id} ${p.title}`)
-    else if (old.title !== p.title || old.detail !== p.detail) pillarsChanged.push(`${id} ${p.title}`)
-  }
-  for (const [id, p] of prevPillars) {
-    if (!currPillars.has(id)) pillarsRemoved.push(`${id} ${p.title}`)
-  }
-
-  const prevTriggers = new Map(prevD.triggers.map((t) => [t.id, t]))
-  const currTriggers = new Map(currD.triggers.map((t) => [t.id, t]))
-  const triggersAdded: string[] = []
-  const triggersRemoved: string[] = []
-  const triggersChanged: string[] = []
-  for (const [id, t] of currTriggers) {
-    const old = prevTriggers.get(id)
-    if (!old) {
-      triggersAdded.push(`${id} ${t.label}`)
-    } else if (
-      old.label !== t.label ||
-      old.effect !== t.effect ||
-      JSON.stringify(old.check) !== JSON.stringify(t.check)
-    ) {
-      triggersChanged.push(`${id} ${t.label}`)
+  const diffById = <T extends { id: string }>(oldL: T[], newL: T[], fmt: (x: T) => string, chg: (a: T, b: T) => boolean) => {
+    const pm = new Map(oldL.map((x) => [x.id, x]))
+    const cm = new Map(newL.map((x) => [x.id, x]))
+    const added: string[] = []
+    const removed: string[] = []
+    const changed: string[] = []
+    for (const [id, x] of cm) {
+      const o = pm.get(id)
+      if (!o) added.push(fmt(x))
+      else if (chg(o, x)) changed.push(fmt(x))
     }
-  }
-  for (const [id, t] of prevTriggers) {
-    if (!currTriggers.has(id)) triggersRemoved.push(`${id} ${t.label}`)
+    for (const [id, x] of pm) if (!cm.has(id)) removed.push(fmt(x))
+    return { added, removed, changed }
   }
 
-  const hasAnyChange =
-    methodChanged ||
-    summaryChanged ||
-    targets.some((t) => t.changed) ||
-    pillarsAdded.length > 0 ||
-    pillarsRemoved.length > 0 ||
-    pillarsChanged.length > 0 ||
-    triggersAdded.length > 0 ||
-    triggersRemoved.length > 0 ||
-    triggersChanged.length > 0
+  const p = diffById(prevD.thesis.pillars, currD.thesis.pillars, (x) => `${x.id} ${x.title}`, (a, b) => a.title !== b.title || a.detail !== b.detail)
+  const t = diffById(prevD.triggers, currD.triggers, (x) => `${x.id} ${x.label}`, (a, b) => a.label !== b.label || a.effect !== b.effect || JSON.stringify(a.check) !== JSON.stringify(b.check))
+  const summaryChanged = prevD.thesis.summary.trim() !== currD.thesis.summary.trim()
 
   return {
     prevVersion: prevD.version,
@@ -289,333 +238,95 @@ export function diffDossierVersions(
     currMethod: currD.valuation.method,
     targets,
     summaryChanged,
-    pillarsAdded,
-    pillarsRemoved,
-    pillarsChanged,
-    triggersAdded,
-    triggersRemoved,
-    triggersChanged,
-    hasAnyChange,
+    pillarsAdded: p.added,
+    pillarsRemoved: p.removed,
+    pillarsChanged: p.changed,
+    triggersAdded: t.added,
+    triggersRemoved: t.removed,
+    triggersChanged: t.changed,
+    hasAnyChange: methodChanged || summaryChanged || targets.some((x) => x.changed) || p.added.length + p.removed.length + p.changed.length + t.added.length + t.removed.length + t.changed.length > 0,
   }
 }
 
-export function fmtMult(v: number | null | undefined, digits = 1): string {
-  return v == null || !Number.isFinite(v) ? '—' : `${v.toFixed(digits)}x`
-}
+export const cashRunwayHeadline = (row: ValuationFactsRow): string =>
+  isFin(row.cash_runway_months) ? `${row.cash_runway_months.toFixed(0)} 个月` : isFin(row.fcf_ttm) && row.fcf_ttm >= 0 ? '无烧钱压力' : '—'
 
-export function fmtPct(v: number | null | undefined, digits = 1): string {
-  return v == null || !Number.isFinite(v) ? '—' : `${v.toFixed(digits)}%`
-}
-
-export function fmtSignedPct(v: number | null | undefined, digits = 1): string {
-  if (v == null || !Number.isFinite(v)) return '—'
-  const sign = v > 0 ? '+' : ''
-  return `${sign}${v.toFixed(digits)}%`
-}
-
-export function fmtBillions(v: number | null | undefined): string {
-  if (v == null || !Number.isFinite(v)) return '—'
-  const sign = v < 0 ? '-' : ''
-  const abs = Math.abs(v)
-  if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`
-  if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`
-  if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(1)}M`
-  return `${sign}$${abs.toFixed(0)}`
-}
-
-export function primaryMultiple(row: ValuationFactsRow): { label: string; value: string; stats: HistoryStats | null } {
-  if (row.active_model === 'cycle') {
-    return { label: 'PB', value: fmtMult(row.pb_now, 2), stats: row.pb_5y }
-  }
-  if (row.active_model === 'saas_capex') {
-    return { label: 'EV/S', value: fmtMult(row.ev_ntm_sales ?? row.ev_sales_ttm, 2), stats: row.ps_5y }
-  }
-  if (row.active_model === 'new') {
-    return { label: 'PS', value: fmtMult(row.ps_now, 2), stats: row.ps_5y }
-  }
-  const pe = row.forward_pe_fy1 ?? row.ttm_pe
-  return { label: row.forward_pe_fy1 != null ? 'Fwd PE' : 'TTM PE', value: fmtMult(pe, 1), stats: row.pe_5y }
-}
-
-export function compareRows(
-  a: ValuationFactsRow,
-  b: ValuationFactsRow,
-  key: SortKey,
-  dir: SortDir,
-  dossiersBySymbol?: Map<string, DossierSummaryItem>,
-): number {
-  if (key === 'attention') {
-    const sa = evaluateAttention(a, dossiersBySymbol?.get(a.symbol)).score
-    const sb = evaluateAttention(b, dossiersBySymbol?.get(b.symbol)).score
-    const diff = dir === 'desc' ? sb - sa : sa - sb
-    return diff !== 0 ? diff : a.symbol.localeCompare(b.symbol)
-  }
-  if (key === 'symbol') {
-    return dir === 'asc' ? a.symbol.localeCompare(b.symbol) : b.symbol.localeCompare(a.symbol)
-  }
-  let av: number | null | undefined
-  let bv: number | null | undefined
-  if (key === 'base_upside_pct') {
-    av = dossiersBySymbol?.get(a.symbol)?.base_upside_pct
-    bv = dossiersBySymbol?.get(b.symbol)?.base_upside_pct
-  } else {
-    av = a[key]
-    bv = b[key]
-  }
-  if (av == null && bv == null) return a.symbol.localeCompare(b.symbol)
-  if (av == null) return 1
-  if (bv == null) return -1
-  return dir === 'asc' ? av - bv : bv - av
-}
-
-export function cashRunwayHeadline(row: ValuationFactsRow): string {
-  if (row.cash_runway_months != null && Number.isFinite(row.cash_runway_months)) {
-    return `${row.cash_runway_months.toFixed(0)} 个月`
-  }
-  if (row.fcf_ttm != null && Number.isFinite(row.fcf_ttm) && row.fcf_ttm >= 0) {
-    return '无烧钱压力'
-  }
-  return '—'
-}
-
-export function freshnessLabel(state: 'fresh' | 'review_due' | 'stale'): { text: string; cls: string } {
-  if (state === 'stale') {
-    return { text: '已过期', cls: 'border-rose-500/28 bg-rose-500/14 text-rose-300' }
-  }
-  if (state === 'review_due') {
-    return { text: '待复核', cls: 'border-amber-500/28 bg-amber-500/14 text-amber-300' }
-  }
-  return { text: '新鲜', cls: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300' }
-}
+export const freshnessLabel = (state: 'fresh' | 'review_due' | 'stale'): { text: string; tone: StatusBadgeTone } =>
+  state === 'stale' ? { text: '已过期', tone: 'neg' } : state === 'review_due' ? { text: '待复核', tone: 'warn' } : { text: '新鲜', tone: 'pos' }
 
 export function medianOf(values: number[]): number | null {
-  const valid = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b)
+  const valid = values.filter(Number.isFinite).sort((a, b) => a - b)
   if (valid.length === 0) return null
   const mid = Math.floor(valid.length / 2)
-  const hi = valid[mid]
-  if (hi == null) return null
-  if (valid.length % 2 === 1) return hi
-  const lo = valid[mid - 1]
-  return lo != null ? (lo + hi) / 2 : hi
+  return valid.length % 2 === 1 ? (valid[mid] ?? null) : ((valid[mid - 1]! + valid[mid]!) / 2)
 }
 
-export function normalizeFundamentalsHint(text: string): string {
-  return text.replaceAll('make refresh-fundamentals', 'CLI: tb data sync-fundamentals')
-}
+export const normalizeFundamentalsHint = (text: string): string => text.replaceAll('make refresh-fundamentals', 'CLI: tb data sync-fundamentals')
 
 export function isSafeHttpsUrl(url: string | null | undefined): url is string {
   if (!url) return false
   try {
-    const parsed = new URL(url)
-    return parsed.protocol === 'https:'
+    return new URL(url).protocol === 'https:'
   } catch {
     return false
   }
 }
 
-export type ForensicStatus = 'pass' | 'warn' | 'na'
-
-export type ForensicCheckItem = {
-  key: 'cash_quality' | 'margin_cycle' | 'balance_dilution'
-  title: string
-  status: ForensicStatus
-  statusLabel: string
-  summary: string
-  detail: string
-}
-
-const FORENSIC_STATUS_LABEL: Record<ForensicStatus, string> = {
-  pass: '通过',
-  warn: '需警惕',
-  na: '数据缺失',
-}
-
-const isFiniteNum = (v: number | null | undefined): v is number =>
-  typeof v === 'number' && Number.isFinite(v)
-
 function summarizeIssues(issues: string[], baseDetail: string): { summary: string; detail: string } {
-  if (issues.length <= 1) {
-    return { summary: issues[0] ?? '需警惕', detail: baseDetail }
-  }
-  const rest = issues.slice(1).join(' · ')
-  return {
-    summary: `${issues[0]}（+${issues.length - 1} 项）`,
-    detail: `${rest} · ${baseDetail}`,
-  }
+  return issues.length <= 1
+    ? { summary: issues[0] ?? '需警惕', detail: baseDetail }
+    : { summary: `${issues[0]}（+${issues.length - 1} 项）`, detail: `${issues.slice(1).join(' · ')} · ${baseDetail}` }
 }
 
 export function evaluateForensicChecks(row: ValuationFactsRow): ForensicCheckItem[] {
   const q4 = row.quality_4q
-  const fcfTtm = isFiniteNum(row.fcf_ttm) ? row.fcf_ttm : null
-  const ocfTtm = isFiniteNum(row.ocf_ttm) ? row.ocf_ttm : null
-  const ttmCfoNi = isFiniteNum(q4.ttm_cfo_to_net_income) ? q4.ttm_cfo_to_net_income : null
+  const fcf = isFin(row.fcf_ttm) ? row.fcf_ttm : null
+  const ocf = isFin(row.ocf_ttm) ? row.ocf_ttm : null
+  const cfoNi = isFin(q4.ttm_cfo_to_net_income) ? q4.ttm_cfo_to_net_income : null
 
-  // 1. Earnings & cash flow quality
-  let cashItem: ForensicCheckItem
-  const hasCashFact =
-    fcfTtm != null ||
-    ocfTtm != null ||
-    ttmCfoNi != null ||
-    q4.cfo_quality_warning ||
-    q4.ar_outpacing_revenue_warning
-  if (!hasCashFact) {
-    cashItem = {
-      key: 'cash_quality',
-      title: '盈利与现金流质量',
-      status: 'na',
-      statusLabel: FORENSIC_STATUS_LABEL.na,
-      summary: '数据缺失 (N/A)',
-      detail: '缺少近 4 季现金流与盈利质量事实（不补零）',
-    }
-  } else {
-    const cashIssues: string[] = []
-    if (q4.cfo_quality_warning) cashIssues.push('CFO/净利润背离预警')
-    if (q4.ar_outpacing_revenue_warning) cashIssues.push('应收增速快于营收')
-    if (ocfTtm != null && ocfTtm <= 0) cashIssues.push(`TTM OCF 非正 (${fmtBillions(ocfTtm)})`)
-    if (fcfTtm != null && fcfTtm <= 0) cashIssues.push(`TTM FCF 非正 (${fmtBillions(fcfTtm)})`)
+  const cashIssues: string[] = []
+  if (q4.cfo_quality_warning) cashIssues.push('CFO/净利润背离预警')
+  if (q4.ar_outpacing_revenue_warning) cashIssues.push('应收增速快于营收')
+  if (ocf != null && ocf <= 0) cashIssues.push(`TTM OCF 非正 (${fmtBillions(ocf)})`)
+  if (fcf != null && fcf <= 0) cashIssues.push(`TTM FCF 非正 (${fmtBillions(fcf)})`)
+  const cashItem: ForensicCheckItem =
+    fcf == null && ocf == null && cfoNi == null && cashIssues.length === 0
+      ? { key: 'cash_quality', title: '盈利与现金流质量', status: 'na', statusLabel: '数据缺失', summary: '数据缺失 (N/A)', detail: '缺少近 4 季现金流与盈利质量事实（不补零）' }
+      : cashIssues.length > 0
+        ? { key: 'cash_quality', title: '盈利与现金流质量', status: 'warn', statusLabel: '需警惕', ...summarizeIssues(cashIssues, `TTM FCF ${fmtBillions(fcf)} · OCF ${fmtBillions(ocf)} · CFO/净利 ${fmtMult(cfoNi, 2)}`) }
+        : { key: 'cash_quality', title: '盈利与现金流质量', status: 'pass', statusLabel: '通过', summary: `FCF ${fmtBillions(fcf)} · CFO/净利 ${fmtMult(cfoNi, 2)}`, detail: `TTM OCF ${fmtBillions(ocf)} · 无现金流背离或应收异动` }
 
-    if (cashIssues.length > 0) {
-      const { summary, detail } = summarizeIssues(
-        cashIssues,
-        `TTM FCF ${fmtBillions(fcfTtm)} · OCF ${fmtBillions(ocfTtm)} · CFO/净利 ${fmtMult(ttmCfoNi, 2)}`,
-      )
-      cashItem = {
-        key: 'cash_quality',
-        title: '盈利与现金流质量',
-        status: 'warn',
-        statusLabel: FORENSIC_STATUS_LABEL.warn,
-        summary,
-        detail,
-      }
-    } else {
-      cashItem = {
-        key: 'cash_quality',
-        title: '盈利与现金流质量',
-        status: 'pass',
-        statusLabel: FORENSIC_STATUS_LABEL.pass,
-        summary: `FCF ${fmtBillions(fcfTtm)} · CFO/净利 ${fmtMult(ttmCfoNi, 2)}`,
-        detail: `TTM OCF ${fmtBillions(ocfTtm)} · 无现金流背离或应收异动`,
-      }
-    }
-  }
+  const gm = isFin(row.gross_margin_ttm_pct) ? row.gross_margin_ttm_pct : null
+  const gm5y = isFin(row.gross_margin_5y_pct) ? row.gross_margin_5y_pct : null
+  const mIssues: string[] = []
+  if (row.peak_low_pe_trap) mIssues.push('高峰低 PE 陷阱警示')
+  if (q4.gross_margin_trend === '承压') mIssues.push(`毛利率承压 (${fmtPct(gm, 1)})`)
+  const marginItem: ForensicCheckItem =
+    mIssues.length > 0
+      ? { key: 'margin_cycle', title: '毛利与周期位置', status: 'warn', statusLabel: '需警惕', ...summarizeIssues(mIssues, row.peak_low_pe_trap_reason ? `${row.peak_low_pe_trap_reason} · 5Y 分位 ${fmtPct(gm5y, 0)}` : `近 4 季毛利率呈${q4.gross_margin_trend}态势 · 5Y 分位 ${fmtPct(gm5y, 0)}`) }
+      : gm == null && q4.gross_margin_trend == null
+        ? { key: 'margin_cycle', title: '毛利与周期位置', status: 'na', statusLabel: '数据缺失', summary: '数据缺失 (N/A)', detail: '缺少 TTM 毛利率与近 4 季趋势事实（不补零）' }
+        : { key: 'margin_cycle', title: '毛利与周期位置', status: 'pass', statusLabel: '通过', summary: `毛利率 ${fmtPct(gm, 1)} · ${q4.gross_margin_trend ?? '趋势 —'}`, detail: `5Y 毛利分位 ${fmtPct(gm5y, 0)} · 未触发强周期高峰低 PE 陷阱` }
 
-  // 2. Gross margin trend & cyclical valuation position
-  let marginItem: ForensicCheckItem
-  const grossMarginTtm = isFiniteNum(row.gross_margin_ttm_pct) ? row.gross_margin_ttm_pct : null
-  const grossMargin5y = isFiniteNum(row.gross_margin_5y_pct) ? row.gross_margin_5y_pct : null
-  const marginWeak = q4.gross_margin_trend === '承压'
-  const marginIssues: string[] = []
-  if (row.peak_low_pe_trap) marginIssues.push('高峰低 PE 陷阱警示')
-  if (marginWeak) marginIssues.push(`毛利率承压 (${fmtPct(grossMarginTtm, 1)})`)
-
-  if (marginIssues.length > 0) {
-    const baseDetail = row.peak_low_pe_trap_reason
-      ? `${row.peak_low_pe_trap_reason} · 5Y 分位 ${fmtPct(grossMargin5y, 0)}`
-      : `近 4 季毛利率呈${q4.gross_margin_trend}态势 · 5Y 分位 ${fmtPct(grossMargin5y, 0)}`
-    const { summary, detail } = summarizeIssues(marginIssues, baseDetail)
-    marginItem = {
-      key: 'margin_cycle',
-      title: '毛利与周期位置',
-      status: 'warn',
-      statusLabel: FORENSIC_STATUS_LABEL.warn,
-      summary,
-      detail,
-    }
-  } else if (grossMarginTtm == null && q4.gross_margin_trend == null) {
-    marginItem = {
-      key: 'margin_cycle',
-      title: '毛利与周期位置',
-      status: 'na',
-      statusLabel: FORENSIC_STATUS_LABEL.na,
-      summary: '数据缺失 (N/A)',
-      detail: '缺少 TTM 毛利率与近 4 季趋势事实（不补零）',
-    }
-  } else {
-    const trendTxt = q4.gross_margin_trend ? q4.gross_margin_trend : '趋势 —'
-    marginItem = {
-      key: 'margin_cycle',
-      title: '毛利与周期位置',
-      status: 'pass',
-      statusLabel: FORENSIC_STATUS_LABEL.pass,
-      summary: `毛利率 ${fmtPct(grossMarginTtm, 1)} · ${trendTxt}`,
-      detail: `5Y 毛利分位 ${fmtPct(grossMargin5y, 0)} · 未触发强周期高峰低 PE 陷阱`,
-    }
-  }
-
-  // 3. Balance sheet leverage & SBC dilution
-  let balanceItem: ForensicCheckItem
-  const netDebt = isFiniteNum(row.net_debt) ? row.net_debt : null
-  const netCash = isFiniteNum(row.net_cash) ? row.net_cash : null
-  const ebitdaTtm = isFiniteNum(row.ebitda_ttm) ? row.ebitda_ttm : null
-  const runwayMonths = isFiniteNum(row.cash_runway_months) ? row.cash_runway_months : null
-  const sbcToMcap = isFiniteNum(row.sbc_to_mcap_pct) ? row.sbc_to_mcap_pct : null
-  const sbcToFcf = isFiniteNum(row.sbc_to_fcf_pct) ? row.sbc_to_fcf_pct : null
-
-  const hasBalanceFact =
-    netDebt != null || netCash != null || runwayMonths != null || sbcToMcap != null
-  if (!hasBalanceFact) {
-    balanceItem = {
-      key: 'balance_dilution',
-      title: '杠杆与稀释压力',
-      status: 'na',
-      statusLabel: FORENSIC_STATUS_LABEL.na,
-      summary: '数据缺失 (N/A)',
-      detail: '缺少净债务、现金跑道与 SBC 事实（不补零）',
-    }
-  } else {
-    const rawRatio = netDebt != null && ebitdaTtm != null && ebitdaTtm > 0 ? netDebt / ebitdaTtm : null
-    const netDebtToEbitda = isFiniteNum(rawRatio) ? rawRatio : null
-    const balanceIssues: string[] = []
-    if (runwayMonths != null && runwayMonths < 18) {
-      balanceIssues.push(`现金跑道偏短 (${cashRunwayHeadline(row)})`)
-    }
-    if (netDebtToEbitda != null && netDebtToEbitda > 3.0) {
-      balanceIssues.push(`净债/EBITDA 偏高 (${netDebtToEbitda.toFixed(1)}x)`)
-    } else if (netDebt != null && netDebt > 0 && ebitdaTtm != null && ebitdaTtm <= 0) {
-      balanceIssues.push('有净债务且 EBITDA 非正')
-    }
-    if (sbcToMcap != null && sbcToMcap >= 5.0) {
-      balanceIssues.push(`SBC/市值偏高 (${fmtPct(sbcToMcap, 2)})`)
-    }
-
-    const leverageTxt =
-      netCash != null && netCash > 0
-        ? `净现金 ${fmtBillions(netCash)}`
-        : netDebtToEbitda != null
-          ? `净债/EBITDA ${netDebtToEbitda.toFixed(1)}x`
-          : netDebt != null
-            ? `净债务 ${fmtBillions(netDebt)}`
-            : runwayMonths != null
-              ? `跑道 ${cashRunwayHeadline(row)}`
-              : '净债务 —'
-
-    if (balanceIssues.length > 0) {
-      const { summary, detail } = summarizeIssues(
-        balanceIssues,
-        `${leverageTxt} · SBC/市值 ${fmtPct(sbcToMcap, 2)}`,
-      )
-      balanceItem = {
-        key: 'balance_dilution',
-        title: '杠杆与稀释压力',
-        status: 'warn',
-        statusLabel: FORENSIC_STATUS_LABEL.warn,
-        summary,
-        detail,
-      }
-    } else {
-      balanceItem = {
-        key: 'balance_dilution',
-        title: '杠杆与稀释压力',
-        status: 'pass',
-        statusLabel: FORENSIC_STATUS_LABEL.pass,
-        summary: `${leverageTxt} · SBC ${fmtPct(sbcToMcap, 2)}`,
-        detail:
-          sbcToFcf != null
-            ? `SBC/FCF ${fmtPct(sbcToFcf, 1)} · 财务杠杆与稀释在常态区间`
-            : '财务杠杆与稀释在常态区间',
-      }
-    }
-  }
+  const nd = isFin(row.net_debt) ? row.net_debt : null
+  const nc = isFin(row.net_cash) ? row.net_cash : null
+  const eb = isFin(row.ebitda_ttm) ? row.ebitda_ttm : null
+  const rw = isFin(row.cash_runway_months) ? row.cash_runway_months : null
+  const sbcM = isFin(row.sbc_to_mcap_pct) ? row.sbc_to_mcap_pct : null
+  const sbcF = isFin(row.sbc_to_fcf_pct) ? row.sbc_to_fcf_pct : null
+  const ndEb = nd != null && eb != null && eb > 0 && Number.isFinite(nd / eb) ? nd / eb : null
+  const bIssues: string[] = []
+  if (rw != null && rw < 18) bIssues.push(`现金跑道偏短 (${cashRunwayHeadline(row)})`)
+  if (ndEb != null && ndEb > 3.0) bIssues.push(`净债/EBITDA 偏高 (${ndEb.toFixed(1)}x)`)
+  else if (nd != null && nd > 0 && eb != null && eb <= 0) bIssues.push('有净债务且 EBITDA 非正')
+  if (sbcM != null && sbcM >= 5.0) bIssues.push(`SBC/市值偏高 (${fmtPct(sbcM, 2)})`)
+  const levTxt = nc != null && nc > 0 ? `净现金 ${fmtBillions(nc)}` : ndEb != null ? `净债/EBITDA ${ndEb.toFixed(1)}x` : nd != null ? `净债务 ${fmtBillions(nd)}` : rw != null ? `跑道 ${cashRunwayHeadline(row)}` : '净债务 —'
+  const balanceItem: ForensicCheckItem =
+    nd == null && nc == null && rw == null && sbcM == null
+      ? { key: 'balance_dilution', title: '杠杆与稀释压力', status: 'na', statusLabel: '数据缺失', summary: '数据缺失 (N/A)', detail: '缺少净债务、现金跑道与 SBC 事实（不补零）' }
+      : bIssues.length > 0
+        ? { key: 'balance_dilution', title: '杠杆与稀释压力', status: 'warn', statusLabel: '需警惕', ...summarizeIssues(bIssues, `${levTxt} · SBC/市值 ${fmtPct(sbcM, 2)}`) }
+        : { key: 'balance_dilution', title: '杠杆与稀释压力', status: 'pass', statusLabel: '通过', summary: `${levTxt} · SBC ${fmtPct(sbcM, 2)}`, detail: sbcF != null ? `SBC/FCF ${fmtPct(sbcF, 1)} · 财务杠杆与稀释在常态区间` : '财务杠杆与稀释在常态区间' }
 
   return [cashItem, marginItem, balanceItem]
 }

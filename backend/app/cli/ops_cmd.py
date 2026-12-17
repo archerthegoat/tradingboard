@@ -23,6 +23,7 @@ from app import deps
 from app.actions import refresh as refresh_act
 from app.actions import watchlist as watchlist_act
 from app.cli import dossier as dossier_cli
+from app.cli import qualify as qualify_cli
 from app.cli import strategies as strat_cli
 from app.cli.envelope import markdown_header, markdown_warnings, num, table, text
 from app.cli.errors import (
@@ -406,6 +407,8 @@ def add_events_subcommands(ev_actions: argparse._SubParsersAction, add_common) -
     sub_tr.add_argument("--events-version", default=None, help="协议版本（默认当前）")
     sub_tr.add_argument("--limit", type=int, default=100, help="最多返回条数")
 
+    qualify_cli.add_events_qualify_subcommand(ev_actions, add_common)
+
 
 def add_strategies_subcommands(st_actions: argparse._SubParsersAction, add_common) -> None:
     sub_list = st_actions.add_parser("list", help="列出策略版本与实时晋升门控")
@@ -512,16 +515,25 @@ def add_strategies_subcommands(st_actions: argparse._SubParsersAction, add_commo
         help="样本划分（任一未晋升则拒绝 full_unsealed）",
     )
 
+    qualify_cli.add_strategies_qualify_subcommand(st_actions, add_common)
+
 
 # ---------------------------------------------------------------------------
 # Command Classification: Read-Only vs Read-Write
 # ---------------------------------------------------------------------------
 
 
-def command_needs_write(cmd_name: str, runtime: CliRuntime) -> bool:
+def command_needs_write(
+    cmd_name: str,
+    runtime: CliRuntime,
+    *,
+    args: argparse.Namespace | None = None,
+) -> bool:
     """True when direct `--db` mode requires a writable SQLite connection."""
     if runtime.dry_run:
         return False
+    elif cmd_name in ("events qualify", "strategies qualify"):
+        return bool(getattr(args, "commit", False))
     else:
         pass
     write_cmds = {
@@ -1517,6 +1529,9 @@ def run_events_ops(
                 raise from_http_status(exc.status_code, str(exc.detail)) from exc
             return None, res.model_dump(), [], store.read_generation(conn), False
 
+    elif kind == "qualify":
+        return qualify_cli.run_events_qualify(runtime, args, now, conn=conn, api_client=api_client)
+
     else:
         if use_api:
             params: dict[str, Any] = {"limit": args.limit}
@@ -1943,6 +1958,11 @@ def run_strategies_ops(
                 raise validation_error(str(exc)) from exc
             return as_of, sig_data, warns, store.read_generation(conn), False
 
+    elif kind == "qualify":
+        return qualify_cli.run_strategies_qualify(
+            runtime, args, now, conn=conn, api_client=api_client
+        )
+
     else:
         if use_api:
             params = {"limit": args.limit}
@@ -1977,6 +1997,10 @@ def run_strategies_ops(
 def ops_markdown(payload: dict[str, Any]) -> str:
     """Concise human-readable Markdown renderer for v4 agent operations commands."""
     cmd = payload.get("command", "ops")
+    if cmd in ("events qualify", "strategies qualify"):
+        return qualify_cli.qualify_markdown(payload)
+    else:
+        pass
     d = payload["data"]
     lines = markdown_header(f"控制面操作 · {cmd}", payload)
     if cmd == "watchlist list":

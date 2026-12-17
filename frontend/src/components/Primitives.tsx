@@ -22,17 +22,298 @@ export function StaleMark({
     <span
       title={reason ?? undefined}
       className={cn(
-        'inline-flex items-center gap-0.5 rounded border border-dashed border-border-strong px-1 py-0 text-[11px] font-normal text-slate-400 tabular-nums whitespace-nowrap',
+        'inline-flex items-center gap-1 rounded border border-dashed border-border-strong px-1.5 py-0.5 text-xs font-normal text-muted tabular-nums whitespace-nowrap',
         className,
       )}
     >
       {isQuarantined ? (
-        <Ban className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+        <Ban className="h-3 w-3 shrink-0" aria-hidden="true" />
       ) : (
-        <Clock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+        <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
       )}
       <span>{label}</span>
     </span>
+  )
+}
+
+export type StatusBadgeTone = 'neutral' | 'pos' | 'neg' | 'warn' | 'info' | 'stale'
+
+const STATUS_BADGE_TONE: Record<StatusBadgeTone, string> = {
+  neutral: 'border-border-strong bg-elevated text-secondary',
+  pos: 'border-emerald-500/30 bg-emerald-500/12 text-pos',
+  neg: 'border-rose-500/30 bg-rose-500/12 text-neg',
+  warn: 'border-amber-500/30 bg-amber-500/12 text-warn',
+  info: 'border-sky-500/30 bg-sky-500/12 text-info',
+  stale: 'border-dashed border-border-strong bg-transparent text-muted',
+}
+
+/** Unified 12px semantic status pill — restrained accent palette, hard 12px floor. */
+export function StatusBadge({
+  tone = 'neutral',
+  children,
+  title,
+  className,
+}: {
+  tone?: StatusBadgeTone
+  children: ReactNode
+  title?: string
+  className?: string
+}) {
+  return (
+    <span
+      title={title}
+      className={cn(
+        'inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-medium tabular-nums whitespace-nowrap',
+        STATUS_BADGE_TONE[tone],
+        className,
+      )}
+    >
+      {children}
+    </span>
+  )
+}
+
+/** Borderless-by-default structural section relying on whitespace and subtle hairline dividers. */
+export function Section({
+  title,
+  subtitle,
+  actions,
+  ariaLabel,
+  surface = false,
+  glass = false,
+  divided = true,
+  children,
+  className,
+}: {
+  title?: ReactNode
+  subtitle?: ReactNode
+  actions?: ReactNode
+  ariaLabel?: string
+  surface?: boolean
+  glass?: boolean
+  divided?: boolean
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <section
+      aria-label={ariaLabel}
+      className={cn(
+        'flex flex-col gap-3',
+        glass
+          ? 'tb-glass rounded-xl p-5'
+          : surface
+            ? 'rounded-lg border border-border bg-surface p-4'
+            : divided
+              ? 'border-b border-border pb-4 last:border-b-0 last:pb-0'
+              : '',
+        className,
+      )}
+    >
+      {(title || subtitle || actions) && (
+        <header className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
+            {title && <h2 className="text-heading font-semibold tracking-tight text-primary">{title}</h2>}
+            {subtitle && <span className="text-xs text-secondary">{subtitle}</span>}
+          </div>
+          {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+        </header>
+      )}
+      {children}
+    </section>
+  )
+}
+
+/** Institutional KPI hero metric: 26px tabular readout + 12px secondary label + optional delta/meta. */
+export function KpiMetric({
+  label,
+  value,
+  delta,
+  meta,
+  valueClassName,
+  className,
+}: {
+  label: ReactNode
+  value: ReactNode
+  delta?: ReactNode
+  meta?: ReactNode
+  valueClassName?: string
+  className?: string
+}) {
+  return (
+    <div className={cn('flex min-w-0 flex-col gap-1 tabular-nums', className)}>
+      <span className="text-xs font-medium text-secondary">{label}</span>
+      <div className="flex flex-wrap items-baseline gap-2">
+        <span className={cn('text-kpi font-semibold tracking-tight text-primary', valueClassName)}>{value}</span>
+        {delta && <span className="text-table font-medium">{delta}</span>}
+      </div>
+      {meta && <span className="text-xs text-muted">{meta}</span>}
+    </div>
+  )
+}
+
+export type ChartCardLegendItem = {
+  id: string
+  label: string
+  value?: ReactNode
+  color: string
+}
+
+/** Non-occluding chart container placing title, external legend, and live readout strictly ABOVE the canvas. */
+export function ChartCard({
+  title,
+  subtitle,
+  date,
+  legend,
+  actions,
+  footnote,
+  ariaLabel,
+  glass = false,
+  className,
+  children,
+}: {
+  title?: ReactNode
+  subtitle?: ReactNode
+  date?: ReactNode
+  legend?: readonly ChartCardLegendItem[]
+  actions?: ReactNode
+  footnote?: ReactNode
+  ariaLabel?: string
+  glass?: boolean
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <figure
+      aria-label={ariaLabel}
+      className={cn(
+        'overflow-hidden',
+        glass ? 'tb-glass rounded-xl' : 'rounded-lg border border-border bg-surface',
+        className,
+      )}
+    >
+      {(title || subtitle || date || (legend && legend.length > 0) || actions) && (
+        <figcaption className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2.5 text-xs tabular-nums">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            {title && <span className="text-table font-semibold text-primary">{title}</span>}
+            {subtitle && <span className="text-xs text-secondary">{subtitle}</span>}
+            {date && <span className="font-mono text-xs text-muted">{date}</span>}
+            {legend?.map((item) => (
+              <span key={item.id} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: item.color }} />
+                <span className="text-secondary">{item.label}</span>
+                {item.value !== undefined && <span className="font-mono font-medium text-primary">{item.value}</span>}
+              </span>
+            ))}
+          </div>
+          {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+        </figcaption>
+      )}
+      <div className={glass ? 'bg-canvas/75' : 'bg-canvas'}>{children}</div>
+      {footnote && <p className="border-t border-border px-3.5 py-2 text-xs text-muted">{footnote}</p>}
+    </figure>
+  )
+}
+
+export type DataTableColumn<T> = {
+  id: string
+  header: ReactNode
+  align?: 'left' | 'right'
+  numeric?: boolean
+  headerClassName?: string
+  cellClassName?: string
+  render: (row: T, index: number) => ReactNode
+}
+
+/** High-legibility data table: 13px body, 40px comfortable rows, right-aligned tabular numbers, sticky header. */
+export function DataTable<T>({
+  columns,
+  rows,
+  getRowKey,
+  onRowClick,
+  activeRowKey,
+  emptyMessage = '暂无数据',
+  ariaLabel,
+  stickyHeader = true,
+  className,
+}: {
+  columns: readonly DataTableColumn<T>[]
+  rows: readonly T[]
+  getRowKey: (row: T, index: number) => string
+  onRowClick?: (row: T, index: number) => void
+  activeRowKey?: string | null
+  emptyMessage?: string
+  ariaLabel?: string
+  stickyHeader?: boolean
+  className?: string
+}) {
+  return (
+    <div className={cn('w-full overflow-x-auto', className)}>
+      <table aria-label={ariaLabel} className="w-full border-collapse text-table tabular-nums">
+        <thead className={cn(stickyHeader && 'sticky top-0 z-10', 'bg-surface text-xs text-secondary')}>
+          <tr className="border-b border-border">
+            {columns.map((col) => {
+              const isRight = col.align === 'right' || (col.align === undefined && col.numeric)
+              return (
+                <th
+                  key={col.id}
+                  scope="col"
+                  className={cn(
+                    'h-9 px-3 font-medium whitespace-nowrap',
+                    isRight ? 'text-right' : 'text-left',
+                    col.headerClassName,
+                  )}
+                >
+                  {col.header}
+                </th>
+              )
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 ? (
+            <tr>
+              <td colSpan={columns.length} className="px-3 py-6 text-center text-xs text-muted">
+                {emptyMessage}
+              </td>
+            </tr>
+          ) : (
+            rows.map((row, idx) => {
+              const key = getRowKey(row, idx)
+              const active = activeRowKey != null && activeRowKey === key
+              return (
+                <tr
+                  key={key}
+                  onClick={onRowClick ? () => onRowClick(row, idx) : undefined}
+                  className={cn(
+                    'h-10 border-b border-border last:border-b-0 transition-colors',
+                    onRowClick && 'cursor-pointer',
+                    active ? 'bg-hover text-primary' : 'hover:bg-hover/60',
+                  )}
+                >
+                  {columns.map((col) => {
+                    const isRight = col.align === 'right' || (col.align === undefined && col.numeric)
+                    return (
+                      <td
+                        key={col.id}
+                        className={cn(
+                          'px-3 py-2 align-middle',
+                          isRight ? 'text-right' : 'text-left',
+                          col.numeric && 'font-mono tabular-nums',
+                          col.cellClassName,
+                        )}
+                      >
+                        {col.render(row, idx)}
+                      </td>
+                    )
+                  })}
+                </tr>
+              )
+            })
+          )}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -58,9 +339,9 @@ export function SortHeader({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        'inline-flex items-center gap-0.5 whitespace-nowrap transition-colors hover:text-foreground',
+        'inline-flex items-center gap-1 whitespace-nowrap text-xs transition-colors hover:text-primary',
         align === 'right' ? 'justify-end' : 'justify-start',
-        active && 'font-medium text-foreground',
+        active ? 'font-semibold text-primary' : 'text-secondary',
         className,
       )}
     >
@@ -75,7 +356,7 @@ export type SegmentedOption<T extends string> = {
   label: string
 }
 
-/** Unified Obsidian segmented control. */
+/** Unified Obsidian segmented control (12px floor). */
 export function Segmented<T extends string>({
   ariaLabel,
   value,
@@ -95,7 +376,7 @@ export function Segmented<T extends string>({
     <div
       role="group"
       aria-label={ariaLabel}
-      className={cn('inline-flex items-center gap-0.5 rounded-md border border-border bg-inset p-0.5', className)}
+      className={cn('inline-flex items-center gap-0.5 rounded-md border border-border bg-canvas p-0.5', className)}
     >
       {options.map((opt) => {
         const active = opt.value === value
@@ -107,10 +388,10 @@ export function Segmented<T extends string>({
             onClick={() => onChange(opt.value)}
             className={cn(
               'rounded whitespace-nowrap transition-colors',
-              size === 'xs' ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-0.5 text-xs',
+              size === 'xs' ? 'px-2.5 py-0.5 text-xs' : 'px-3 py-1 text-table',
               active
-                ? 'bg-hover font-medium text-foreground ring-1 ring-border-strong'
-                : 'text-muted-foreground hover:text-foreground',
+                ? 'bg-hover font-medium text-primary ring-1 ring-border-strong'
+                : 'text-secondary hover:text-primary',
             )}
           >
             {opt.label}
@@ -147,17 +428,17 @@ export function Inspector({
     <aside
       aria-label={ariaLabel}
       className={cn(
-        'flex flex-col text-foreground',
+        'flex flex-col text-primary',
         variant === 'overlay'
           ? 'fixed inset-y-0 right-0 z-30 w-full max-w-[560px] border-l border-border-strong bg-elevated shadow-2xl'
           : 'rounded-lg border border-border bg-surface',
         className,
       )}
     >
-      <header className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+      <header className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
         <div className="flex min-w-0 items-baseline gap-2">
-          <span className="font-semibold">{title}</span>
-          {subtitle && <span className="truncate text-xs text-muted-foreground">{subtitle}</span>}
+          <span className="text-heading font-semibold">{title}</span>
+          {subtitle && <span className="truncate text-xs text-secondary">{subtitle}</span>}
         </div>
         <div className="flex shrink-0 items-center gap-1.5 text-xs">
           {actions}
@@ -165,13 +446,13 @@ export function Inspector({
             type="button"
             onClick={onClose}
             aria-label="关闭"
-            className="ml-1 inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+            className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded text-secondary transition-colors hover:bg-hover hover:text-primary"
           >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">{children}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
     </aside>
   )
 }
@@ -204,16 +485,16 @@ export function Disclosure({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs transition-colors hover:bg-hover/60"
+        className="flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-table transition-colors hover:bg-hover/60"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {open ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <ChevronDown className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <ChevronRight className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
           )}
-          <span className="shrink-0 font-medium text-foreground">{label}</span>
-          <span className="min-w-0 truncate text-muted-foreground tabular-nums">{summary}</span>
+          <span className="shrink-0 font-medium text-primary">{label}</span>
+          <span className="min-w-0 truncate text-xs text-secondary tabular-nums">{summary}</span>
         </div>
         {activeBadge && <span className="shrink-0">{activeBadge}</span>}
       </button>
@@ -249,7 +530,7 @@ export function MethodNote({
         type="button"
         aria-label={title ?? label}
         className={cn(
-          'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground',
+          'inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary',
           className,
         )}
       >
@@ -258,9 +539,90 @@ export function MethodNote({
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="start" sideOffset={6} className="z-40">
-          <Popover.Popup className="max-w-md rounded-lg border border-border-strong bg-elevated p-3 text-xs leading-relaxed text-muted-foreground shadow-2xl">
-            {title && <p className="mb-1 font-medium text-foreground">{title}</p>}
+          <Popover.Popup className="tb-glass max-w-md rounded-xl p-3.5 text-xs leading-relaxed text-secondary">
+            {title && <p className="mb-1.5 text-table font-semibold text-primary">{title}</p>}
             {children}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+export type MethodologyItem = {
+  label: string
+  detail: ReactNode
+}
+
+/**
+ * Sleek War-Room `ⓘ 口径` popover that moves PRD methodology caveats and disclaimers
+ * off the primary chart canvas while keeping 100% disclosure compliance one click away.
+ */
+export function MethodologyPopover({
+  label = '口径',
+  title = '口径与边界说明',
+  items,
+  align = 'end',
+  children,
+  className,
+}: {
+  label?: string
+  title?: string
+  items?: readonly MethodologyItem[]
+  align?: 'start' | 'end'
+  children?: ReactNode
+  className?: string
+}) {
+  const [open, setOpen] = useState(false)
+  useEscHandler(ESC_PRIORITY.POPOVER, open, () => setOpen(false))
+
+  return (
+    <Popover.Root
+      open={open}
+      onOpenChange={(next, details) => {
+        if (!next && details?.reason === 'escape-key') return
+        setOpen(next)
+      }}
+    >
+      <Popover.Trigger
+        type="button"
+        aria-label={title}
+        className={cn(
+          'inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface/80 px-2.5 text-xs text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary',
+          className,
+        )}
+      >
+        <Info className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+        <span>{label}</span>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align={align} sideOffset={8} className="z-40">
+          <Popover.Popup
+            aria-label={title}
+            className="tb-glass w-[380px] max-w-[90vw] rounded-xl p-4 text-xs leading-relaxed text-secondary"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2 border-b border-border pb-2">
+              <p className="text-table font-semibold text-primary">{title}</p>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label="关闭口径说明"
+                className="inline-flex h-6 w-6 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-primary"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            {items && items.length > 0 && (
+              <dl className="space-y-2">
+                {items.map((item) => (
+                  <div key={item.label} className="space-y-0.5">
+                    <dt className="font-medium text-primary">{item.label}</dt>
+                    <dd className="text-xs leading-relaxed text-secondary">{item.detail}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {children && <div className={cn(items && items.length > 0 && 'mt-2.5 border-t border-border pt-2.5')}>{children}</div>}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -273,16 +635,16 @@ export function PageSkeleton({ variant = 'default' }: { variant?: 'overview' | '
   if (variant === 'sectors') {
     return (
       <div role="status" className="min-h-0 flex-1 overflow-y-auto bg-canvas" aria-busy="true" aria-label="加载中">
-        <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
-          <div className="h-9 animate-pulse rounded-lg border border-border bg-surface" />
-          <div className="grid gap-3 xl:grid-cols-[minmax(0,58fr)_minmax(0,42fr)]">
-            <div className="h-[420px] animate-pulse rounded-lg border border-border bg-surface" />
-            <div className="h-[420px] animate-pulse rounded-lg border border-border bg-surface" />
+        <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-4">
+          <div className="h-10 animate-pulse rounded-lg bg-surface" />
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,58fr)_minmax(0,42fr)]">
+            <div className="h-[420px] animate-pulse rounded-lg bg-surface" />
+            <div className="h-[420px] animate-pulse rounded-lg bg-surface" />
           </div>
-          <div className="flex flex-col gap-1.5">
-            <div className="h-8 animate-pulse rounded-lg border border-border bg-surface" />
-            <div className="h-8 animate-pulse rounded-lg border border-border bg-surface" />
-            <div className="h-8 animate-pulse rounded-lg border border-border bg-surface" />
+          <div className="flex flex-col gap-2">
+            <div className="h-10 animate-pulse rounded-lg bg-surface" />
+            <div className="h-10 animate-pulse rounded-lg bg-surface" />
+            <div className="h-10 animate-pulse rounded-lg bg-surface" />
           </div>
         </div>
       </div>
@@ -292,17 +654,17 @@ export function PageSkeleton({ variant = 'default' }: { variant?: 'overview' | '
   if (variant === 'overview') {
     return (
       <div role="status" className="min-h-0 flex-1 overflow-y-auto bg-canvas" aria-busy="true" aria-label="加载中">
-        <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
-          <div className="h-[84px] animate-pulse rounded-lg border border-border bg-surface" />
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            <div className="h-[104px] animate-pulse rounded-lg border border-border bg-surface" />
-            <div className="h-[104px] animate-pulse rounded-lg border border-border bg-surface" />
-            <div className="h-[104px] animate-pulse rounded-lg border border-border bg-surface" />
-            <div className="h-[104px] animate-pulse rounded-lg border border-border bg-surface" />
+        <div className="mx-auto flex max-w-[1440px] flex-col gap-4 p-4">
+          <div className="h-[88px] animate-pulse rounded-lg bg-surface" />
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="h-[108px] animate-pulse rounded-lg bg-surface" />
+            <div className="h-[108px] animate-pulse rounded-lg bg-surface" />
+            <div className="h-[108px] animate-pulse rounded-lg bg-surface" />
+            <div className="h-[108px] animate-pulse rounded-lg bg-surface" />
           </div>
-          <div className="grid gap-3 lg:grid-cols-12">
-            <div className="h-[470px] animate-pulse rounded-lg border border-border bg-surface lg:col-span-8" />
-            <div className="h-[470px] animate-pulse rounded-lg border border-border bg-surface lg:col-span-4" />
+          <div className="grid gap-4 lg:grid-cols-12">
+            <div className="h-[470px] animate-pulse rounded-lg bg-surface lg:col-span-8" />
+            <div className="h-[470px] animate-pulse rounded-lg bg-surface lg:col-span-4" />
           </div>
         </div>
       </div>
@@ -311,9 +673,9 @@ export function PageSkeleton({ variant = 'default' }: { variant?: 'overview' | '
 
   return (
     <div role="status" className="min-h-0 flex-1 overflow-y-auto bg-canvas" aria-busy="true" aria-label="加载中">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
-        <div className="h-10 animate-pulse rounded-lg border border-border bg-surface" />
-        <div className="h-[460px] animate-pulse rounded-lg border border-border bg-surface" />
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-4 p-4">
+        <div className="h-10 animate-pulse rounded-lg bg-surface" />
+        <div className="h-[460px] animate-pulse rounded-lg bg-surface" />
       </div>
     </div>
   )

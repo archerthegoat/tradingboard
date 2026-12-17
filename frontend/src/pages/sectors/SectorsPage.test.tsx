@@ -6,8 +6,13 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { SectorDetail, SectorRow, SectorStretch, SectorsScreen } from '@/api/queries'
 import App from '@/App'
 
-vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
-vi.mock('@/components/SectorChart', () => ({ SectorChart: () => <div data-testid="sector-chart" /> }))
+const lwcPropsSpy = vi.fn()
+vi.mock('@/components/charts/LightweightChartWrapper', () => ({
+  LightweightChartWrapper: (props: { testId?: string; series?: unknown[] }) => {
+    lwcPropsSpy(props)
+    return <div data-testid={props.testId ?? 'lwc-chart'} />
+  },
+}))
 
 function makeStretch(overrides: Partial<SectorStretch> = {}): SectorStretch {
   return {
@@ -379,23 +384,21 @@ const order = () =>
     .map((r) => r.getAttribute('data-symbol'))
     .filter(Boolean)
 
-test('ranking sorts within the selected tab, enforces exact th==td column parity (A5), and links hover with RRG (A4)', async () => {
+test('ranking sorts within the selected tab, enforces slim 6-col th==td parity (A5), and links hover with RRG (A4)', async () => {
   renderAt('/sectors?group=xl')
   const ranking = await screen.findByRole('region', { name: '强弱排名' })
   expect(order()).toEqual(['XLK', 'XLP'])
-  expect(screen.getByText('标准 11 板块 · 已计算 2 / 共 2')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: /^1周/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(ranking).getByRole('button', { name: /^1W/ })).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByRole('button', { name: '周线' })).toHaveAttribute('aria-pressed', 'true')
 
-  // A5: header column count must strictly match every data row's cell count (13 when flows_connected=true + diag cols)
+  // A5: slim 6-col table (板块 / 1W / 1M / 3M / 广度 / RRG) strictly matches th==td parity
   const thCount = within(ranking).getAllByRole('columnheader').length
-  expect(thCount).toBe(13)
+  expect(thCount).toBe(6)
   const xlpCells = within(within(ranking).getByRole('row', { name: /必选消费/ })).getAllByRole('cell')
   expect(xlpCells).toHaveLength(thCount)
-  expect(xlpCells[10]).toHaveTextContent('')
   expect(within(ranking).getByLabelText('数据缺口：区间收益历史不足')).toBeInTheDocument()
 
-  await userEvent.click(screen.getByRole('button', { name: '1月' }))
+  await userEvent.click(within(ranking).getByRole('button', { name: '1M' }))
   expect(order()).toEqual(['XLP', 'XLK'])
   expect(screen.getByRole('button', { name: '核心赛道' })).toHaveAttribute('aria-pressed', 'false')
 
@@ -410,7 +413,7 @@ test('ranking sorts within the selected tab, enforces exact th==td column parity
   expect(screen.getByText('轨迹 3 日')).toBeInTheDocument()
 })
 
-test('A5: hides large-order column completely when flows_connected is false', async () => {
+test('A5: ranking keeps clean 6-col parity without large-order clutter when flows_connected is false', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (request: Request) => {
@@ -424,10 +427,10 @@ test('A5: hides large-order column completely when flows_connected is false', as
   renderAt('/sectors?group=xl')
   const ranking = await screen.findByRole('region', { name: '强弱排名' })
   const headers = within(ranking).getAllByRole('columnheader')
-  expect(headers).toHaveLength(12)
+  expect(headers).toHaveLength(6)
   expect(within(ranking).queryByText('大单净额')).toBeNull()
   const xlkCells = within(within(ranking).getByRole('row', { name: /XLK/ })).getAllByRole('cell')
-  expect(xlkCells).toHaveLength(12)
+  expect(xlkCells).toHaveLength(6)
 })
 
 test('A2 & A3: deep-linking ?group=xl&symbol=SMH auto-corrects to themes; keyboard Down & Esc drive docked inspector', async () => {
@@ -509,11 +512,14 @@ test('unrecognized ?symbol=UNKNOWN normalizes cleanly back to RRG view', async (
   expect(screen.queryByRole('complementary', { name: 'UNKNOWN 详情' })).toBeNull()
 })
 
-test('smart money disclosures show single-line summary by default and expand full COT + ETF flow proxy tables', async () => {
+test('smart money disclosure combines COT + Longbridge proxy cleanly and preserves proxy disclaimer', async () => {
   renderAt('/sectors')
-  const cot = await screen.findByRole('region', { name: 'CFTC COT 机构持仓' })
-  expect(await within(cot).findByText(/GC 多头拥挤 88%/)).toBeInTheDocument()
-  await userEvent.click(within(cot).getByRole('button', { expanded: false }))
+  const smart = await screen.findByRole('region', { name: '聪明钱面板' })
+  expect(await within(smart).findByText(/GC 多头拥挤 88%/)).toBeInTheDocument()
+  expect(await within(smart).findByText('长桥已连接')).toBeInTheDocument()
+
+  await userEvent.click(within(smart).getByRole('button', { expanded: false }))
+  const cot = within(smart).getByRole('region', { name: 'CFTC COT 机构持仓' })
   expect(within(cot).getByText('黄金期货')).toBeInTheDocument()
   expect(cot).toHaveTextContent('10年美债期货')
   expect(cot).toHaveTextContent('美元指数期货')
@@ -526,10 +532,10 @@ test('smart money disclosures show single-line summary by default and expand ful
   const esRow = within(cot).getByRole('row', { name: /标普 500 期货/ })
   expect(esRow).toHaveTextContent('中性')
 
-  const flow = screen.getByRole('region', { name: '核心 ETF 大单流向代理' })
-  expect(flow).toHaveTextContent('大单代理·非申赎')
-  expect(await within(flow).findByText('长桥已连接')).toBeInTheDocument()
-  await userEvent.click(within(flow).getByRole('button', { expanded: false }))
+  // Switch inside disclosure to Longbridge block-flow proxy
+  const subGroup = within(smart).getByRole('group', { name: '聪明钱子视图' })
+  await userEvent.click(within(subGroup).getByRole('button', { name: '大单代理·非申赎' }))
+  const flow = within(smart).getByRole('region', { name: '核心 ETF 大单流向代理' })
   expect(within(flow).getByText(/不代表 ETF 一级市场官方申赎净流入/)).toBeInTheDocument()
   expect(flow).toHaveTextContent('SPY')
   expect(flow).toHaveTextContent('-1200M')
@@ -537,7 +543,7 @@ test('smart money disclosures show single-line summary by default and expand ful
   expect(flow).toHaveTextContent('+100M')
 })
 
-test('smart money disclosures show explicit error states instead of empty text when secondary queries fail', async () => {
+test('smart money disclosure shows explicit error states instead of empty text when secondary queries fail', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (request: Request) => {
@@ -547,17 +553,21 @@ test('smart money disclosures show explicit error states instead of empty text w
     }),
   )
   renderAt('/sectors')
-  const cot = await screen.findByRole('region', { name: 'CFTC COT 机构持仓' })
-  expect(await within(cot).findByText('COT 持仓读取失败')).toBeInTheDocument()
-  const flow = screen.getByRole('region', { name: '核心 ETF 大单流向代理' })
-  expect(await within(flow).findByText('核心 ETF 大单流向读取失败')).toBeInTheDocument()
+  const smart = await screen.findByRole('region', { name: '聪明钱面板' })
+  expect(await within(smart).findByText(/COT 持仓读取失败/)).toBeInTheDocument()
+  await userEvent.click(within(smart).getByRole('button', { expanded: false }))
+  expect(within(smart).getByText('COT 持仓读取失败')).toBeInTheDocument()
+  await userEvent.click(within(smart).getByRole('button', { name: '大单代理·非申赎' }))
+  expect(within(smart).getByText('核心 ETF 大单流向读取失败')).toBeInTheDocument()
 })
 
-test('Stretch & Volatility Scorecard renders neutral descriptive ranks, honest N/A, raw ratio units, and 2026 basket disclosure', async () => {
+test('In-place 伸展分位 mode renders neutral descriptive ranks, honest N/A, raw ratio units, and 2026 basket disclosure without stacking a second table', async () => {
   renderAt('/sectors?group=xl')
+  const ranking = await screen.findByRole('region', { name: '强弱排名' })
+  await userEvent.click(within(ranking).getByRole('button', { name: '伸展分位' }))
+
   const card = await screen.findByRole('region', { name: '伸展与波动分位卡' })
-  expect(card).toHaveTextContent('Sector Stretch & Volatility Scorecard')
-  expect(card).toHaveTextContent('descriptive_only')
+  expect(card).not.toHaveTextContent('descriptive_only')
   expect(card).not.toHaveTextContent(/Fragility|崩盘|预警|卖出|逃顶/i)
 
   // Default order preserves group order (XLK then XLP), never pre-sorted by stretch
@@ -596,7 +606,7 @@ test('Stretch & Volatility Scorecard renders neutral descriptive ranks, honest N
   await userEvent.click(screen.getByRole('button', { name: '核心赛道' }))
   const themesCard = screen.getByRole('region', { name: '伸展与波动分位卡' })
   expect(themesCard).toHaveTextContent('2026 篮子 · 仅描述现状（含选股幸存者偏差，不作历史预测）')
-  const aidcRow = within(themesCard).getByRole('row', { name: /AIDC/ })
+  const aidcRow = within(themesCard).getByRole('row', { name: /AI云/ })
   expect(aidcRow).toHaveTextContent('2026 篮子·仅现状')
   expect(aidcRow).toHaveTextContent('N/A')
 })
@@ -669,7 +679,6 @@ test('TB-S4: defaults to 核心赛道, filters ranking/RRG/stretch by cluster pi
   const aidcRow = within(ranking).getByRole('row', { name: /AI云/ })
   expect(within(aidcRow).getByTitle('AIDC · NeoCloud（自建篮子）')).toBeInTheDocument()
   expect(within(aidcRow).getByLabelText('局部情绪警报')).toHaveTextContent('🔥情绪')
-  expect(aidcRow).toHaveTextContent('3/6')
   const cyberRow = within(ranking).getByRole('row', { name: /网安/ })
   expect(within(cyberRow).getByTitle('CYBERSEC · 网络安全（自建篮子）')).toBeInTheDocument()
   expect(cyberRow).toHaveTextContent('EW')
@@ -692,13 +701,15 @@ test('TB-S4: defaults to 核心赛道, filters ranking/RRG/stretch by cluster pi
   await userEvent.click(within(rankModeGroup).getByRole('button', { name: 'Median' }))
   expect(order()).toEqual(['CYBERSEC', 'SMH', 'AIDC'])
 
-  // Filter by cluster pill `AI底座`: filters ranking, RRG chart, and StretchScorecard simultaneously
+  // Filter by cluster pill `AI底座`: filters ranking, RRG chart, and in-place stretch mode simultaneously
   const clusterGroup = within(ranking).getByRole('group', { name: '赛道集群筛选' })
   await userEvent.click(within(clusterGroup).getByRole('button', { name: /AI底座/ }))
   expect(order()).toEqual(['SMH', 'AIDC'])
   const chart = screen.getByRole('img', { name: 'RRG 轮动图' })
   expect(chart.querySelector('g[data-symbol="SMH"]')).not.toBeNull()
   expect(chart.querySelector('g[data-symbol="CYBERSEC"]')).toBeNull()
+
+  await userEvent.click(within(ranking).getByRole('button', { name: '伸展分位' }))
   const stretchCard = screen.getByRole('region', { name: '伸展与波动分位卡' })
   const stretchSymbols = within(stretchCard)
     .getAllByRole('row')
@@ -743,18 +754,18 @@ test('TB-S4: cold-cache deep-link with matching cluster and symbol preserves clu
   expect(order()).toEqual(['AIDC', 'SMH'])
 })
 
-test('TB-S4: styles tab hides diagnostic columns, enforces 11-col parity, and falls back median_1w sort to rel_1w', async () => {
+test('TB-S4: styles tab hides 广度 column, enforces 5-col parity, and falls back median_1w sort to rel_1w', async () => {
   renderAt('/sectors?group=styles&sort=median_1w')
   const ranking = await screen.findByRole('region', { name: '强弱排名' })
   expect(screen.getByRole('button', { name: '风格' })).toHaveAttribute('aria-pressed', 'true')
-  expect(within(ranking).queryByText('中位1周')).toBeNull()
+  expect(within(ranking).queryByText('中位1W')).toBeNull()
   expect(within(ranking).queryByText('广度')).toBeNull()
   expect(within(ranking).queryByRole('group', { name: '排序口径' })).toBeNull()
   const headers = within(ranking).getAllByRole('columnheader')
-  expect(headers).toHaveLength(11)
+  expect(headers).toHaveLength(5)
   const qqqCells = within(within(ranking).getByRole('row', { name: /QQQ/ })).getAllByRole('cell')
-  expect(qqqCells).toHaveLength(11)
-  expect(screen.getByRole('button', { name: /^1周/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(qqqCells).toHaveLength(5)
+  expect(within(ranking).getByRole('button', { name: /^1W/ })).toHaveAttribute('aria-pressed', 'true')
   expect(order()).toEqual(['QQQ', 'SPY'])
 })
 
@@ -918,27 +929,22 @@ test('TB-S4: SectorDrawer renders summary bar, tier/anchor/event/low-conf badges
       .slice(1)
       .map((r) => r.querySelector('td span.font-medium')?.textContent)
 
-  // Switch to `回调选股`: phase-aware resilience order puts Held+ (ORCL) -> normal w/ RR (MIDY) -> broke_after_trough (SPECX) -> non-US
+  // Switch to `回调选股`: phase-aware resilience order puts 强势坚守 (ORCL) -> normal w/ RR (MIDY) -> broke_after_trough (SPECX) -> non-US
   const viewSwitch = within(drawer).getByRole('group', { name: '成分视图' })
   await userEvent.click(within(viewSwitch).getByRole('button', { name: '回调选股' }))
   expect(holdingOrder()).toEqual(['ORCL', 'MIDY', 'SPECX', 'FOREIGN.T'])
-  expect(within(drawer).getByText('Held+')).toBeInTheDocument()
+  expect(within(drawer).getByText('强势坚守')).toBeInTheDocument()
   expect(within(drawer).getByText('2.15×')).toBeInTheDocument()
   expect(within(drawer).getByText('收复 11-05')).toBeInTheDocument()
 
-  // Click d_atr header twice: desc (ORCL > MIDY > SPECX) then asc (SPECX < MIDY < ORCL), non-US always last
-  await userEvent.click(within(drawer).getByRole('button', { name: /^d_atr/ }))
+  // Click 距高点(ATR) header twice: desc (ORCL > MIDY > SPECX) then asc (SPECX < MIDY < ORCL), non-US always last
+  await userEvent.click(within(drawer).getByRole('button', { name: /^距高点\(ATR\)/ }))
   expect(holdingOrder()).toEqual(['ORCL', 'MIDY', 'SPECX', 'FOREIGN.T'])
-  await userEvent.click(within(drawer).getByRole('button', { name: /^d_atr/ }))
+  await userEvent.click(within(drawer).getByRole('button', { name: /^距高点\(ATR\)/ }))
   expect(holdingOrder()).toEqual(['SPECX', 'MIDY', 'ORCL', 'FOREIGN.T'])
 
-  // Switch to `资金与体量`: displays market_cap, ADV20, ADR20%, large_net, large_net_pct_dv
-  await userEvent.click(within(viewSwitch).getByRole('button', { name: '资金与体量' }))
-  const orclRow = within(drawer).getByRole('row', { name: /ORCL/ })
-  expect(orclRow).toHaveTextContent('$420B')
-  expect(orclRow).toHaveTextContent('$2.4B')
-  expect(orclRow).toHaveTextContent('3.2%')
-  expect(orclRow).toHaveTextContent('+2.00%')
+  // Streamlined 2-view drawer (默认强弱 | 回调选股; redundant 资金与体量 tab cut)
+  expect(within(viewSwitch).queryByRole('button', { name: '资金与体量' })).toBeNull()
 
   // Hide speculative stocks toggle removes SPECX and restores it on second click
   const hideBtn = within(drawer).getByRole('button', { name: /隐藏 🔥 情绪股/ })
@@ -1186,4 +1192,156 @@ test('C2: SectorMomentumScatter toggles alongside RRG, renders 1M vs 3M quadrant
   // Clicking scatter dot opens SectorDrawer
   await userEvent.click(smhDot)
   expect(await screen.findByRole('complementary', { name: 'SMH 详情' })).toBeInTheDocument()
+})
+
+test('B7: SectorsPage ranking RRG column reflects active trail period (日线 vs 周线) instead of hardcoded weekly quadrant', async () => {
+  const divergedTrails: SectorsScreen = {
+    ...sectors,
+    groups: sectors.groups.map((g) =>
+      g.key === 'themes'
+        ? {
+            ...g,
+            rows: g.rows.map((r) => (r.symbol === 'SMH' ? { ...r, quadrant: '领先' } : r)),
+          }
+        : g,
+    ),
+    trails: [
+      {
+        symbol: 'SMH',
+        label: '半导体',
+        group: 'themes',
+        period: 'day',
+        quadrant: '转弱',
+        points: [
+          { date: '2026-11-05', ratio: 101.2, momentum: 99.6 },
+          { date: '2026-11-06', ratio: 100.8, momentum: 99.4 },
+        ],
+      },
+      {
+        symbol: 'SMH',
+        label: '半导体',
+        group: 'themes',
+        period: 'week',
+        quadrant: '领先',
+        points: [
+          { date: '2026-10-30', ratio: 102.0, momentum: 101.0 },
+          { date: '2026-11-06', ratio: 103.5, momentum: 101.8 },
+        ],
+      },
+    ],
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(divergedTrails)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/volatility') return json(volatilityFlowPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors?group=themes')
+  const ranking = await screen.findByRole('region', { name: '强弱排名' })
+  // Themes defaults to 日线 -> header shows RRG (日线) and SMH badge matches daily trail (转弱), not weekly (领先)
+  expect(within(ranking).getByRole('columnheader', { name: 'RRG (日线)' })).toBeInTheDocument()
+  const smhRow = within(ranking).getByRole('row', { name: /SMH/ })
+  expect(smhRow).toHaveTextContent('转弱')
+  expect(smhRow).not.toHaveTextContent('领先')
+
+  // Switching RRG period to 周线 updates both column header and row badge in lockstep
+  await userEvent.click(screen.getByRole('button', { name: '周线' }))
+  expect(within(ranking).getByRole('columnheader', { name: 'RRG (周线)' })).toBeInTheDocument()
+  expect(within(ranking).getByRole('row', { name: /SMH/ })).toHaveTextContent('领先')
+})
+
+test('v6.1 regressions: SectorDrawer wraps Candle + Ratio in SyncedPaneGroup with aligned X-axis dates, and SectorMomentumScatter separates overlapping labels', async () => {
+  lwcPropsSpy.mockClear()
+  const mismatchedDetail: SectorDetail = {
+    ...makeDetail('SMH', '半导体'),
+    // Deliberately different candle/ratio lengths to verify aligned X-axis bounds inside SyncedPaneGroup
+    candles: [
+      { time: '2026-11-02', open: 200, high: 205, low: 198, close: 204 },
+      { time: '2026-11-03', open: 204, high: 208, low: 202, close: 206 },
+      { time: '2026-11-04', open: 206, high: 210, low: 204, close: 209 },
+      { time: '2026-11-05', open: 209, high: 212, low: 207, close: 211 },
+      { time: '2026-11-06', open: 211, high: 215, low: 210, close: 214 },
+    ],
+    ma_short: [
+      { time: '2026-11-04', value: 201 },
+      { time: '2026-11-05', value: 202 },
+      { time: '2026-11-06', value: 203 },
+    ],
+    ma_long: [
+      { time: '2026-11-04', value: 197 },
+      { time: '2026-11-05', value: 198 },
+      { time: '2026-11-06', value: 199 },
+    ],
+    ratio: [
+      { time: '2026-11-04', value: 0.351 },
+      { time: '2026-11-05', value: 0.354 },
+      { time: '2026-11-06', value: 0.358 },
+    ],
+  }
+  const overlappingSectors: SectorsScreen = {
+    ...sectors,
+    groups: [
+      {
+        key: 'xl',
+        title: '标准 11 板块',
+        computed: 2,
+        rows: [
+          row('XLK', '科技', 6.5, { rel_1w: 2.1, rel_3m: 12.0, quadrant: '领先' }),
+          row('XLY', '可选消费', 6.5, { rel_1w: 2.1, rel_3m: 12.0, quadrant: '领先' }),
+        ],
+      },
+      ...sectors.groups.filter((g) => g.key !== 'xl'),
+    ],
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/sectors') return json(overlappingSectors)
+      if (url.pathname === '/api/screens/sector') return json(mismatchedDetail)
+      if (url.pathname === '/api/screens/market') return json(marketCotPayload)
+      if (url.pathname === '/api/screens/volatility') return json(volatilityFlowPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/sectors?group=xl')
+  // 2D Momentum Scatter anti-collision: identical (x, y) bubbles must NOT share identical label coordinates
+  await screen.findByRole('region', { name: '强弱排名' })
+  await userEvent.click(screen.getByRole('button', { name: '1M vs 3M 动量散点' }))
+  const scatterSvg = await screen.findByRole('img', { name: '板块 1M vs 3M 动量象限散点图' })
+  const texts = Array.from(scatterSvg.querySelectorAll('text')).filter(
+    (t) => t.textContent?.includes('XLK') || t.textContent?.includes('XLY'),
+  )
+  expect(texts).toHaveLength(2)
+  const coords = texts.map((t) => `${t.getAttribute('x')},${t.getAttribute('y')}`)
+  expect(new Set(coords).size).toBe(2)
+
+  // Open SMH drawer -> SyncedPaneGroup wraps Candle + Ratio with aligned trailing date window!
+  await userEvent.click(screen.getByRole('button', { name: '核心赛道' }))
+  const ranking = screen.getByRole('region', { name: '强弱排名' })
+  await userEvent.click(within(ranking).getByRole('row', { name: /SMH/ }))
+  const drawer = await screen.findByRole('complementary', { name: 'SMH 详情' })
+  expect(await within(drawer).findByTestId('sector-chart')).toBeInTheDocument()
+  expect(within(drawer).getByTestId('line-chart')).toBeInTheDocument()
+
+  const candleCall = lwcPropsSpy.mock.calls.find(
+    (c) => (c[0] as { testId?: string }).testId === 'sector-chart',
+  )?.[0] as { paneTitle?: string; series?: { candles?: { time: string }[] }[] } | undefined
+  const ratioCall = lwcPropsSpy.mock.calls.find(
+    (c) => (c[0] as { testId?: string }).testId === 'line-chart',
+  )?.[0] as { paneTitle?: string; series?: { data?: { time: string }[] }[] } | undefined
+  expect(candleCall?.paneTitle).toBe('SMH 日线走势')
+  expect(ratioCall?.paneTitle).toBe('相对 SPY 比值 (SMH ÷ SPY)')
+  const candleDates = candleCall?.series?.[0]?.candles?.map((p) => p.time) ?? []
+  const ratioDates = ratioCall?.series?.[0]?.data?.map((p) => p.time) ?? []
+  expect(candleDates).toHaveLength(5)
+  expect(ratioDates).toEqual(candleDates)
 })

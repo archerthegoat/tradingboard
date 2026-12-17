@@ -1,0 +1,936 @@
+-- Canonical squashed TradingBoard SQLite schema at user_version = 26.
+-- Used exclusively for fresh/empty DB initialization (zero migration replay).
+-- Existing v0..v25 databases continue to upgrade step-by-step via db.MIGRATIONS.
+
+BEGIN;
+
+CREATE TABLE daily_bars (
+    symbol TEXT NOT NULL REFERENCES instruments (symbol),
+    date TEXT NOT NULL,
+    open REAL NOT NULL,
+    high REAL NOT NULL,
+    low REAL NOT NULL,
+    close REAL NOT NULL,
+    volume REAL,
+    source TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (symbol, date)
+);
+
+CREATE TABLE "watchlist" (
+        symbol TEXT PRIMARY KEY REFERENCES instruments (symbol),
+        list TEXT NOT NULL CHECK (list IN ('index', 'watch')),
+        holding INTEGER NOT NULL DEFAULT 0,
+        starred INTEGER NOT NULL DEFAULT 0,
+        added_at TEXT NOT NULL
+    );
+
+CREATE TABLE series_points (
+        series TEXT NOT NULL,
+        date TEXT NOT NULL,
+        value REAL NOT NULL,
+        source TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (series, date)
+    );
+
+CREATE TABLE "instruments" (
+        symbol TEXT PRIMARY KEY,
+        name TEXT,
+        kind TEXT NOT NULL CHECK (kind IN ('stock', 'etf', 'index', 'future', 'rate', 'fx')),
+        full_history_at TEXT
+    );
+
+CREATE TABLE etf_holdings (
+        etf TEXT NOT NULL,
+        asset TEXT NOT NULL,
+        name TEXT,
+        weight REAL NOT NULL,
+        as_of TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (etf, asset)
+    );
+
+CREATE TABLE flow_snapshots (
+        symbol TEXT NOT NULL,
+        date TEXT NOT NULL,
+        large_in REAL NOT NULL,
+        large_out REAL NOT NULL,
+        medium_in REAL NOT NULL,
+        medium_out REAL NOT NULL,
+        small_in REAL NOT NULL,
+        small_out REAL NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, date)
+    );
+
+CREATE TABLE fundamentals (
+        symbol TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, kind)
+    );
+
+CREATE TABLE backtest_runs (
+        id INTEGER PRIMARY KEY,
+        rule TEXT NOT NULL,
+        version TEXT NOT NULL,
+        params TEXT NOT NULL,
+        universe TEXT NOT NULL,
+        passed INTEGER NOT NULL,
+        summary TEXT NOT NULL,
+        samples TEXT NOT NULL,
+        ran_at TEXT NOT NULL
+    );
+
+CREATE TABLE analyses (
+        id INTEGER PRIMARY KEY,
+        subject TEXT NOT NULL,
+        as_of TEXT,
+        model TEXT NOT NULL,
+        prompt_version TEXT NOT NULL,
+        result TEXT NOT NULL,
+        raw TEXT NOT NULL,
+        checks TEXT NOT NULL,
+        tokens INTEGER,
+        status TEXT,
+        status_date TEXT,
+        saved_at TEXT,
+        created_at TEXT NOT NULL
+    );
+
+CREATE TABLE cot_snapshots (
+        symbol TEXT NOT NULL,
+        date TEXT NOT NULL,
+        long_qty REAL NOT NULL,
+        short_qty REAL NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, date)
+    );
+
+CREATE TABLE holder_snapshots (
+        symbol TEXT NOT NULL,
+        quarter TEXT NOT NULL,
+        shares REAL NOT NULL,
+        holders INTEGER NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, quarter)
+    );
+
+CREATE TABLE insider_prints (
+        symbol TEXT NOT NULL,
+        date TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        shares REAL NOT NULL,
+        price REAL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, date, name, kind, shares)
+    );
+
+CREATE TABLE valuation_snapshots (
+        id INTEGER PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        version TEXT NOT NULL,
+        reported_date TEXT,
+        payload TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+
+CREATE TABLE earnings_calendar (
+        symbol TEXT NOT NULL,
+        report_date TEXT NOT NULL,
+        fetched_at TEXT NOT NULL, timing TEXT, status TEXT, source TEXT NOT NULL DEFAULT 'fmp',
+        PRIMARY KEY (symbol, report_date)
+    );
+
+CREATE TABLE estimate_snapshots (
+        symbol TEXT NOT NULL,
+        fiscal_year_end TEXT NOT NULL,
+        snapshot_date TEXT NOT NULL,
+        eps_avg REAL,
+        revenue_avg REAL,
+        num_analysts_eps INTEGER,
+        fetched_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'fmp',
+        PRIMARY KEY (symbol, fiscal_year_end, snapshot_date)
+    );
+
+CREATE TABLE meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+
+CREATE TABLE longbridge_symbol_budget (
+        symbol TEXT PRIMARY KEY,
+        last_used_date TEXT NOT NULL
+    );
+
+CREATE TABLE edgar_submissions (
+        symbol TEXT PRIMARY KEY,
+        cik TEXT NOT NULL,
+        entity_name TEXT,
+        sic TEXT,
+        sic_description TEXT,
+        latest_form TEXT,
+        latest_accn TEXT,
+        latest_filed TEXT,
+        is_ifrs_20f INTEGER NOT NULL DEFAULT 0,
+        checked_at TEXT NOT NULL,
+        facts_synced_accn TEXT,
+        facts_synced_at TEXT
+    );
+
+CREATE TABLE valuation_dossiers (
+        id INTEGER PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('active', 'superseded', 'archived')),
+        schema_version TEXT NOT NULL,
+        content_json TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        source_label TEXT NOT NULL,
+        research_as_of TEXT NOT NULL,
+        published_at TEXT NOT NULL,
+        price_at_publish REAL,
+        price_as_of_at_publish TEXT,
+        UNIQUE (symbol, version)
+    );
+
+CREATE TABLE event_trials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
+        created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
+        events_version TEXT NOT NULL CHECK (typeof(events_version) = 'text'),
+        spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
+        spec_json TEXT NOT NULL CHECK (typeof(spec_json) = 'text'),
+        hypothesis_family TEXT NOT NULL CHECK (
+            typeof(hypothesis_family) = 'text' AND length(trim(hypothesis_family)) > 0
+        ),
+        mode TEXT NOT NULL CHECK (typeof(mode) = 'text' AND mode IN ('explore', 'promote_check')),
+        actor TEXT NOT NULL CHECK (typeof(actor) = 'text' AND actor IN ('human', 'agent')),
+        actor_id TEXT CHECK (actor_id IS NULL OR typeof(actor_id) = 'text'),
+        event_id INTEGER REFERENCES events(id) CHECK (
+            event_id IS NULL OR typeof(event_id) = 'integer'
+        ),
+        data_fingerprint TEXT NOT NULL CHECK (typeof(data_fingerprint) = 'text'),
+        dev_start TEXT CHECK (dev_start IS NULL OR typeof(dev_start) = 'text'),
+        dev_end TEXT CHECK (dev_end IS NULL OR typeof(dev_end) = 'text'),
+        oos_start TEXT NOT NULL CHECK (typeof(oos_start) = 'text'),
+        oos_end TEXT CHECK (oos_end IS NULL OR typeof(oos_end) = 'text'),
+        primary_horizon INTEGER NOT NULL CHECK (
+            typeof(primary_horizon) = 'integer' AND primary_horizon >= 1
+        ),
+        direction INTEGER NOT NULL CHECK (
+            typeof(direction) = 'integer' AND direction IN (-1, 1)
+        ),
+        n_episodes_dev INTEGER CHECK (
+            n_episodes_dev IS NULL OR typeof(n_episodes_dev) = 'integer'
+        ),
+        n_episodes_oos INTEGER CHECK (
+            n_episodes_oos IS NULL OR typeof(n_episodes_oos) = 'integer'
+        ),
+        stat_obs REAL CHECK (stat_obs IS NULL OR typeof(stat_obs) IN ('integer', 'real')),
+        p_value REAL CHECK (
+            p_value IS NULL
+            OR (typeof(p_value) IN ('integer', 'real') AND p_value >= 0.0 AND p_value <= 1.0)
+        ),
+        n_perm INTEGER CHECK (n_perm IS NULL OR typeof(n_perm) = 'integer'),
+        perm_seed TEXT CHECK (perm_seed IS NULL OR typeof(perm_seed) = 'text'),
+        is_first_for_hash INTEGER NOT NULL CHECK (
+            typeof(is_first_for_hash) = 'integer' AND is_first_for_hash IN (0, 1)
+        ),
+        fdr_m INTEGER CHECK (fdr_m IS NULL OR typeof(fdr_m) = 'integer'),
+        fdr_threshold REAL CHECK (
+            fdr_threshold IS NULL
+            OR (
+                typeof(fdr_threshold) IN ('integer', 'real')
+                AND fdr_threshold >= 0.0
+                AND fdr_threshold <= 1.0
+            )
+        ),
+        fdr_pass INTEGER CHECK (
+            fdr_pass IS NULL OR (typeof(fdr_pass) = 'integer' AND fdr_pass IN (0, 1))
+        ),
+        dev_pass INTEGER CHECK (
+            dev_pass IS NULL OR (typeof(dev_pass) = 'integer' AND dev_pass IN (0, 1))
+        ),
+        oos_pass INTEGER CHECK (
+            oos_pass IS NULL OR (typeof(oos_pass) = 'integer' AND oos_pass IN (0, 1))
+        ),
+        oos_peek_count INTEGER NOT NULL DEFAULT 0 CHECK (
+            typeof(oos_peek_count) = 'integer' AND oos_peek_count >= 0
+        ),
+        verdict TEXT NOT NULL CHECK (
+            typeof(verdict) = 'text'
+            AND verdict IN (
+                'fail_dev', 'pass_dev', 'fail_fdr', 'fail_oos',
+                'insufficient_oos', 'promotable', 'error'
+            )
+        ),
+        report_json TEXT NOT NULL CHECK (typeof(report_json) = 'text'),
+        prev_row_hash TEXT CHECK (prev_row_hash IS NULL OR typeof(prev_row_hash) = 'text'),
+        row_hash TEXT NOT NULL UNIQUE CHECK (
+            typeof(row_hash) = 'text' AND length(row_hash) = 64
+        ),
+        CHECK (
+            verdict != 'promotable' OR (
+                mode IS 'promote_check'
+                AND dev_pass IS 1
+                AND fdr_pass IS 1
+                AND oos_pass IS 1
+                AND p_value IS NOT NULL
+                AND oos_peek_count BETWEEN 1 AND 3
+            )
+        ),
+        CHECK (
+            mode != 'explore' OR (
+                fdr_pass IS NULL
+                AND oos_pass IS NULL
+                AND verdict IN ('fail_dev', 'pass_dev', 'error')
+            )
+        )
+    );
+
+CREATE TABLE dividends (
+        symbol TEXT NOT NULL CHECK (typeof(symbol) = 'text' AND length(trim(symbol)) > 0),
+        ex_date TEXT NOT NULL CHECK (typeof(ex_date) = 'text' AND length(ex_date) = 10),
+        cash_amount REAL NOT NULL CHECK (
+            typeof(cash_amount) IN ('integer', 'real') AND cash_amount > 0.0
+        ),
+        source TEXT NOT NULL CHECK (typeof(source) = 'text' AND length(trim(source)) > 0),
+        fetched_at TEXT NOT NULL CHECK (typeof(fetched_at) = 'text'),
+        PRIMARY KEY (symbol, ex_date)
+    );
+
+CREATE TABLE dividend_coverage (
+        symbol TEXT PRIMARY KEY CHECK (typeof(symbol) = 'text' AND length(trim(symbol)) > 0),
+        synced_from TEXT NOT NULL CHECK (typeof(synced_from) = 'text' AND length(synced_from) = 10),
+        synced_to TEXT NOT NULL CHECK (typeof(synced_to) = 'text' AND length(synced_to) = 10),
+        source TEXT NOT NULL CHECK (typeof(source) = 'text' AND length(trim(source)) > 0),
+        fetched_at TEXT NOT NULL CHECK (typeof(fetched_at) = 'text'),
+        CHECK (synced_from <= synced_to)
+    );
+
+CREATE TABLE "events" (
+        id INTEGER PRIMARY KEY,
+        key TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (
+            status IN ('draft', 'backtested', 'published', 'unpublished', 'archived')
+        ),
+        definition TEXT NOT NULL,
+        report TEXT,
+        updated_at TEXT NOT NULL,
+        UNIQUE (key, version)
+    );
+
+CREATE TABLE "strategies" (
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
+        key TEXT NOT NULL CHECK (typeof(key) = 'text' AND length(trim(key)) > 0),
+        version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+        spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
+        status TEXT NOT NULL CHECK (
+            typeof(status) = 'text'
+            AND status IN ('draft', 'backtested', 'promoted', 'unpublished', 'archived')
+        ),
+        definition_json TEXT NOT NULL CHECK (
+            typeof(definition_json) = 'text'
+            AND json_valid(definition_json) = 1
+            AND json_type(definition_json) = 'object'
+        ),
+        latest_report_json TEXT CHECK (
+            latest_report_json IS NULL
+            OR (
+                typeof(latest_report_json) = 'text'
+                AND json_valid(latest_report_json) = 1
+                AND json_type(latest_report_json) = 'object'
+            )
+        ),
+        created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
+        updated_at TEXT NOT NULL CHECK (typeof(updated_at) = 'text'),
+        UNIQUE (key, version)
+    );
+
+CREATE TABLE simulation_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
+        created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
+        mc_version TEXT NOT NULL CHECK (
+            typeof(mc_version) = 'text' AND length(trim(mc_version)) > 0
+        ),
+        engine TEXT NOT NULL CHECK (
+            typeof(engine) = 'text'
+            AND engine IN (
+                'block_bootstrap',
+                'cbb',
+                'timing_jitter',
+                'regime_stress',
+                'garch_fhs'
+            )
+        ),
+        scenario_id TEXT NOT NULL CHECK (
+            typeof(scenario_id) = 'text' AND length(trim(scenario_id)) > 0
+        ),
+        strategy_id INTEGER REFERENCES strategies(id) CHECK (
+            strategy_id IS NULL OR typeof(strategy_id) = 'integer'
+        ),
+        event_id INTEGER REFERENCES events(id) CHECK (
+            event_id IS NULL OR typeof(event_id) = 'integer'
+        ),
+        spec_hash TEXT NOT NULL CHECK (
+            typeof(spec_hash) = 'text' AND length(trim(spec_hash)) > 0
+        ),
+        data_fingerprint TEXT NOT NULL CHECK (
+            typeof(data_fingerprint) = 'text' AND length(trim(data_fingerprint)) > 0
+        ),
+        config_hash TEXT NOT NULL CHECK (
+            typeof(config_hash) = 'text' AND length(trim(config_hash)) > 0
+        ),
+        mc_seed TEXT NOT NULL CHECK (
+            typeof(mc_seed) = 'text' AND length(trim(mc_seed)) > 0
+        ),
+        split TEXT NOT NULL CHECK (
+            typeof(split) = 'text' AND split IN ('dev_only', 'full_unsealed')
+        ),
+        n_paths INTEGER NOT NULL CHECK (typeof(n_paths) = 'integer' AND n_paths >= 1),
+        horizon_sessions INTEGER NOT NULL CHECK (
+            typeof(horizon_sessions) = 'integer' AND horizon_sessions >= 1
+        ),
+        actor TEXT NOT NULL CHECK (typeof(actor) = 'text' AND actor IN ('human', 'agent')),
+        actor_id TEXT CHECK (actor_id IS NULL OR typeof(actor_id) = 'text'),
+        report_json TEXT NOT NULL CHECK (
+            typeof(report_json) = 'text'
+            AND json_valid(report_json) = 1
+            AND json_type(report_json) = 'object'
+        )
+    );
+
+CREATE TABLE "dataset_freshness" (
+        dataset_key TEXT PRIMARY KEY,
+        dataset_group TEXT NOT NULL CHECK (
+            dataset_group IN ('bars', 'macro', 'iv', 'positioning', 'fundamentals')
+        ),
+        source TEXT NOT NULL,
+        as_of TEXT,
+        sla_sessions INTEGER NOT NULL DEFAULT 1,
+        state TEXT NOT NULL CHECK (
+            state IN ('ok', 'stale', 'quarantined', 'missing', 'not_applicable')
+        ),
+        last_error TEXT,
+        updated_at TEXT NOT NULL
+    );
+
+CREATE TABLE "strategy_trials" (
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
+        created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
+        engine_version TEXT NOT NULL CHECK (
+            typeof(engine_version) = 'text' AND length(trim(engine_version)) > 0
+        ),
+        protocol_version TEXT NOT NULL CHECK (
+            typeof(protocol_version) = 'text'
+            AND protocol_version IN (
+                'strategy-proto-v1.0',
+                'strategy-proto-v1.1',
+                'strategy-proto-v1.2',
+                'strategy-proto-v1.3'
+            )
+        ),
+        spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
+        spec_json TEXT NOT NULL CHECK (typeof(spec_json) = 'text'),
+        hypothesis_family TEXT NOT NULL CHECK (
+            typeof(hypothesis_family) = 'text' AND length(trim(hypothesis_family)) > 0
+        ),
+        objective_enum TEXT NOT NULL CHECK (
+            typeof(objective_enum) = 'text'
+            AND objective_enum IN ('risk_adjusted', 'drawdown', 'dip_buy')
+        ),
+        mode TEXT NOT NULL CHECK (typeof(mode) = 'text' AND mode IN ('explore', 'promote_check')),
+        actor TEXT NOT NULL CHECK (typeof(actor) = 'text' AND actor IN ('human', 'agent')),
+        actor_id TEXT CHECK (actor_id IS NULL OR typeof(actor_id) = 'text'),
+        strategy_id INTEGER REFERENCES strategies(id) CHECK (
+            strategy_id IS NULL OR typeof(strategy_id) = 'integer'
+        ),
+        data_fingerprint TEXT NOT NULL CHECK (typeof(data_fingerprint) = 'text'),
+        data_tier TEXT NOT NULL CHECK (
+            typeof(data_tier) = 'text'
+            AND data_tier IN ('tradeable_etf', 'untradeable_index', 'synthetic_tr')
+        ),
+        survivorship_unverified INTEGER NOT NULL DEFAULT 0 CHECK (
+            typeof(survivorship_unverified) = 'integer' AND survivorship_unverified IN (0, 1)
+        ),
+        dev_start TEXT CHECK (dev_start IS NULL OR typeof(dev_start) = 'text'),
+        dev_end TEXT CHECK (dev_end IS NULL OR typeof(dev_end) = 'text'),
+        oos_start TEXT NOT NULL CHECK (
+            typeof(oos_start) = 'text' AND oos_start = '2022-12-01'
+        ),
+        oos_end TEXT CHECK (oos_end IS NULL OR typeof(oos_end) = 'text'),
+        n_sessions_dev INTEGER CHECK (
+            n_sessions_dev IS NULL OR typeof(n_sessions_dev) = 'integer'
+        ),
+        n_sessions_oos INTEGER CHECK (
+            n_sessions_oos IS NULL OR typeof(n_sessions_oos) = 'integer'
+        ),
+        stat_obs REAL CHECK (stat_obs IS NULL OR typeof(stat_obs) IN ('integer', 'real')),
+        p_value REAL CHECK (
+            p_value IS NULL
+            OR (typeof(p_value) IN ('integer', 'real') AND p_value >= 0.0 AND p_value <= 1.0)
+        ),
+        n_perm INTEGER CHECK (n_perm IS NULL OR typeof(n_perm) = 'integer'),
+        perm_seed TEXT CHECK (perm_seed IS NULL OR typeof(perm_seed) = 'text'),
+        is_first_for_hash INTEGER NOT NULL CHECK (
+            typeof(is_first_for_hash) = 'integer' AND is_first_for_hash IN (0, 1)
+        ),
+        fdr_m INTEGER CHECK (fdr_m IS NULL OR typeof(fdr_m) = 'integer'),
+        fdr_threshold REAL CHECK (
+            fdr_threshold IS NULL
+            OR (
+                typeof(fdr_threshold) IN ('integer', 'real')
+                AND fdr_threshold >= 0.0
+                AND fdr_threshold <= 1.0
+            )
+        ),
+        fdr_pass INTEGER CHECK (
+            fdr_pass IS NULL OR (typeof(fdr_pass) = 'integer' AND fdr_pass IN (0, 1))
+        ),
+        dev_pass INTEGER CHECK (
+            dev_pass IS NULL OR (typeof(dev_pass) = 'integer' AND dev_pass IN (0, 1))
+        ),
+        oos_pass INTEGER CHECK (
+            oos_pass IS NULL OR (typeof(oos_pass) = 'integer' AND oos_pass IN (0, 1))
+        ),
+        oos_peek_count INTEGER NOT NULL DEFAULT 0 CHECK (
+            typeof(oos_peek_count) = 'integer' AND oos_peek_count >= 0
+        ),
+        verdict TEXT NOT NULL CHECK (
+            typeof(verdict) = 'text'
+            AND verdict IN (
+                'fail_dev', 'pass_dev', 'fail_fdr', 'fail_oos',
+                'insufficient_oos', 'promotable', 'error'
+            )
+        ),
+        evidence_grade TEXT CHECK (
+            evidence_grade IS NULL
+            OR (
+                typeof(evidence_grade) = 'text'
+                AND evidence_grade = 'dev_significant_oos_consistent'
+            )
+        ),
+        lineage_json TEXT NOT NULL CHECK (
+            typeof(lineage_json) = 'text'
+            AND json_valid(lineage_json) = 1
+            AND json_type(lineage_json) = 'object'
+        ),
+        python_version TEXT NOT NULL CHECK (
+            typeof(python_version) = 'text' AND length(trim(python_version)) > 0
+        ),
+        report_json TEXT NOT NULL CHECK (
+            typeof(report_json) = 'text'
+            AND json_valid(report_json) = 1
+            AND json_type(report_json) = 'object'
+        ),
+        prev_row_hash TEXT CHECK (prev_row_hash IS NULL OR typeof(prev_row_hash) = 'text'),
+        row_hash TEXT NOT NULL UNIQUE CHECK (
+            typeof(row_hash) = 'text' AND length(row_hash) = 64
+        ),
+        CHECK (
+            verdict != 'promotable' OR (
+                mode IS 'promote_check'
+                AND protocol_version IN (
+                    'strategy-proto-v1.0',
+                    'strategy-proto-v1.1',
+                    'strategy-proto-v1.2',
+                    'strategy-proto-v1.3'
+                )
+                AND oos_start IS '2022-12-01'
+                AND dev_pass IS 1
+                AND fdr_pass IS 1
+                AND oos_pass IS 1
+                AND p_value IS NOT NULL
+                AND oos_peek_count BETWEEN 1 AND 3
+                AND data_tier IS 'tradeable_etf'
+                AND survivorship_unverified IS 0
+                AND evidence_grade IS 'dev_significant_oos_consistent'
+            )
+        ),
+        CHECK (
+            verdict != 'pass_dev' OR (dev_pass IS 1 AND p_value IS NOT NULL)
+        ),
+        CHECK (
+            verdict != 'fail_dev' OR (
+                dev_pass IS 0
+                AND fdr_pass IS NULL
+                AND oos_pass IS NULL
+                AND evidence_grade IS NULL
+            )
+        ),
+        CHECK (
+            verdict != 'fail_fdr' OR (
+                mode IS 'promote_check'
+                AND dev_pass IS 1
+                AND fdr_pass IS 0
+                AND oos_pass IS NULL
+                AND p_value IS NOT NULL
+            )
+        ),
+        CHECK (
+            verdict NOT IN ('fail_oos', 'insufficient_oos') OR (
+                mode IS 'promote_check'
+                AND dev_pass IS 1
+                AND fdr_pass IS 1
+                AND oos_pass IS 0
+                AND p_value IS NOT NULL
+            )
+        ),
+        CHECK (
+            NOT (mode IS 'promote_check' AND oos_pass IS 0)
+            OR verdict IN ('fail_oos', 'insufficient_oos')
+        ),
+        CHECK (
+            NOT (mode IS 'promote_check' AND verdict IS 'pass_dev')
+            OR (
+                dev_pass IS 1
+                AND (data_tier != 'tradeable_etf' OR survivorship_unverified IS 1)
+                AND (
+                    (fdr_pass IS NULL AND oos_pass IS NULL)
+                    OR (fdr_pass IS 1 AND oos_pass IS 1)
+                )
+            )
+        ),
+        CHECK (
+            verdict != 'error' OR (
+                dev_pass IS NULL
+                AND fdr_pass IS NULL
+                AND fdr_m IS NULL
+                AND fdr_threshold IS NULL
+                AND oos_pass IS NULL
+                AND evidence_grade IS NULL
+            )
+        ),
+        CHECK (
+            mode != 'explore' OR (
+                fdr_pass IS NULL
+                AND oos_pass IS NULL
+                AND evidence_grade IS NULL
+                AND verdict IN ('fail_dev', 'pass_dev', 'error')
+            )
+        ),
+        CHECK (
+            evidence_grade IS NULL OR oos_pass IS 1
+        ),
+        CHECK (
+            mode != 'promote_check' OR dev_pass != 1 OR p_value IS NOT NULL
+        )
+    );
+
+CREATE TABLE financial_concepts (
+        concept_id INTEGER PRIMARY KEY,
+        taxonomy TEXT NOT NULL,
+        concept TEXT NOT NULL,
+        UNIQUE (taxonomy, concept)
+    );
+
+CREATE TABLE "financial_facts" (
+        symbol TEXT NOT NULL,
+        cik TEXT NOT NULL,
+        concept_id INTEGER NOT NULL REFERENCES financial_concepts (concept_id),
+        start_date TEXT NOT NULL DEFAULT '',
+        end_date TEXT NOT NULL,
+        value REAL NOT NULL,
+        unit TEXT NOT NULL,
+        form TEXT NOT NULL,
+        accn TEXT NOT NULL,
+        filed TEXT NOT NULL,
+        PRIMARY KEY (symbol, concept_id, end_date, start_date, unit, accn)
+    ) WITHOUT ROWID;
+
+CREATE TABLE screening_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
+        kind TEXT NOT NULL CHECK (kind IN ('strategy', 'event')),
+        hypothesis_family TEXT NOT NULL CHECK (
+            typeof(hypothesis_family) = 'text' AND length(trim(hypothesis_family)) > 0
+        ),
+        spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
+        stage TEXT NOT NULL CHECK (typeof(stage) = 'text' AND length(trim(stage)) > 0),
+        reason TEXT,
+        UNIQUE (kind, hypothesis_family, spec_hash)
+    );
+
+CREATE TABLE splits (
+        symbol TEXT NOT NULL,
+        ex_date TEXT NOT NULL,
+        ratio REAL NOT NULL CHECK (ratio > 0.0),
+        source TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, ex_date)
+    );
+
+CREATE INDEX idx_valuation_dossiers_symbol_status
+        ON valuation_dossiers (symbol, status);
+
+CREATE UNIQUE INDEX idx_valuation_dossiers_one_active
+        ON valuation_dossiers (symbol) WHERE status = 'active';
+
+CREATE INDEX idx_event_trials_spec_hash
+        ON event_trials (spec_hash);
+
+CREATE INDEX idx_event_trials_family
+        ON event_trials (hypothesis_family);
+
+CREATE INDEX idx_strategies_spec_hash
+        ON strategies (spec_hash);
+
+CREATE UNIQUE INDEX idx_strategies_one_promoted_per_key
+        ON strategies (key) WHERE status = 'promoted';
+
+CREATE UNIQUE INDEX idx_simulation_runs_dedup
+        ON simulation_runs (spec_hash, data_fingerprint, config_hash);
+
+CREATE INDEX idx_simulation_runs_strategy
+        ON simulation_runs (strategy_id, created_at DESC, id DESC);
+
+CREATE INDEX idx_simulation_runs_event
+        ON simulation_runs (event_id, created_at DESC, id DESC);
+
+CREATE INDEX idx_simulation_runs_spec_hash
+        ON simulation_runs (spec_hash, created_at DESC, id DESC);
+
+CREATE INDEX idx_instruments_kind
+        ON instruments (kind);
+
+CREATE INDEX idx_event_trials_ver_hash_id
+        ON event_trials (events_version, spec_hash, id);
+
+CREATE INDEX idx_event_trials_ver_first
+        ON event_trials (events_version, is_first_for_hash);
+
+CREATE INDEX idx_events_status_key_ver
+        ON events (status, key, version DESC);
+
+CREATE INDEX idx_strategies_status_key_ver
+        ON strategies (status, key, version DESC);
+
+CREATE INDEX idx_simulation_runs_engine_created
+        ON simulation_runs (engine, created_at DESC);
+
+CREATE INDEX idx_strategy_trials_spec_hash
+        ON strategy_trials (spec_hash);
+
+CREATE INDEX idx_strategy_trials_family
+        ON strategy_trials (hypothesis_family);
+
+CREATE INDEX idx_strategy_trials_gate_key
+        ON strategy_trials (engine_version, protocol_version, spec_hash, data_fingerprint);
+
+CREATE INDEX idx_strategy_trials_proto_first
+        ON strategy_trials (protocol_version, is_first_for_hash);
+
+CREATE INDEX idx_strategy_trials_fam_proto_verdict
+        ON strategy_trials (hypothesis_family, protocol_version, verdict);
+
+CREATE INDEX idx_financial_facts_symbol_filed
+        ON financial_facts (symbol, filed);
+
+CREATE INDEX idx_screening_audit_kind_family_stage
+        ON screening_audit (kind, hypothesis_family, stage);
+
+CREATE TRIGGER trg_event_trials_no_update
+    BEFORE UPDATE ON event_trials
+    BEGIN
+        SELECT RAISE(ABORT, 'event_trials is append-only');
+    END;
+
+CREATE TRIGGER trg_event_trials_no_delete
+    BEFORE DELETE ON event_trials
+    BEGIN
+        SELECT RAISE(ABORT, 'event_trials is append-only');
+    END;
+
+CREATE TRIGGER trg_event_trials_family_immutable
+    BEFORE INSERT ON event_trials
+    WHEN EXISTS (
+        SELECT 1 FROM event_trials
+        WHERE spec_hash = NEW.spec_hash
+          AND hypothesis_family != NEW.hypothesis_family
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'spec_hash hypothesis_family is immutable');
+    END;
+
+CREATE TRIGGER trg_event_trials_append_only_insert
+    BEFORE INSERT ON event_trials
+    BEGIN
+        SELECT CASE
+            WHEN EXISTS (SELECT 1 FROM event_trials WHERE id = NEW.id)
+                THEN RAISE(ABORT, 'event_trials is append-only: REPLACE is forbidden')
+            WHEN EXISTS (SELECT 1 FROM event_trials WHERE row_hash = NEW.row_hash)
+                THEN RAISE(ABORT, 'event_trials is append-only: duplicate row_hash is forbidden')
+            WHEN NEW.id != -1
+                THEN RAISE(ABORT, 'event_trials is append-only: explicit id is forbidden')
+            WHEN NEW.prev_row_hash IS NOT (
+                SELECT row_hash FROM event_trials ORDER BY id DESC LIMIT 1
+            )
+                THEN RAISE(ABORT, 'event_trials hash chain mismatch on insert')
+        END;
+    END;
+
+CREATE TRIGGER trg_strategies_immutable_spec
+    BEFORE UPDATE ON strategies
+    WHEN NEW.id IS NOT OLD.id
+      OR NEW.key IS NOT OLD.key
+      OR NEW.version IS NOT OLD.version
+      OR NEW.spec_hash IS NOT OLD.spec_hash
+      OR NEW.definition_json IS NOT OLD.definition_json
+      OR NEW.created_at IS NOT OLD.created_at
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies identity and definition are immutable');
+    END;
+
+CREATE TRIGGER trg_strategies_no_delete
+    BEFORE DELETE ON strategies
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies rows are immutable; unpublish instead of delete');
+    END;
+
+CREATE TRIGGER trg_strategies_no_replace
+    BEFORE INSERT ON strategies
+    WHEN EXISTS (
+        SELECT 1 FROM strategies
+        WHERE id = NEW.id
+           OR (key = NEW.key AND version = NEW.version)
+           OR (NEW.status = 'promoted' AND key = NEW.key AND status = 'promoted')
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies version is immutable: REPLACE is forbidden');
+    END;
+
+CREATE TRIGGER trg_strategy_trials_no_update
+    BEFORE UPDATE ON strategy_trials
+    BEGIN
+        SELECT RAISE(ABORT, 'strategy_trials is append-only');
+    END;
+
+CREATE TRIGGER trg_strategy_trials_no_delete
+    BEFORE DELETE ON strategy_trials
+    BEGIN
+        SELECT RAISE(ABORT, 'strategy_trials is append-only');
+    END;
+
+CREATE TRIGGER trg_strategy_trials_family_immutable
+    BEFORE INSERT ON strategy_trials
+    WHEN EXISTS (
+        SELECT 1 FROM strategy_trials
+        WHERE spec_hash = NEW.spec_hash
+          AND protocol_version = NEW.protocol_version
+          AND hypothesis_family != NEW.hypothesis_family
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'strategy spec_hash hypothesis_family is immutable');
+    END;
+
+CREATE TRIGGER trg_strategy_trials_append_only_insert
+    BEFORE INSERT ON strategy_trials
+    BEGIN
+        SELECT CASE
+            WHEN EXISTS (SELECT 1 FROM strategy_trials WHERE id = NEW.id)
+                THEN RAISE(ABORT, 'strategy_trials is append-only: REPLACE is forbidden')
+            WHEN EXISTS (SELECT 1 FROM strategy_trials WHERE row_hash = NEW.row_hash)
+                THEN RAISE(ABORT, 'strategy_trials is append-only: duplicate row_hash is forbidden')
+            WHEN NEW.id != -1
+                THEN RAISE(ABORT, 'strategy_trials is append-only: explicit id is forbidden')
+            WHEN NEW.protocol_version NOT IN (
+                'strategy-proto-v1.0',
+                'strategy-proto-v1.1',
+                'strategy-proto-v1.2',
+                'strategy-proto-v1.3'
+            )
+                THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version')
+            WHEN NEW.is_first_for_hash = 1 AND EXISTS (
+                SELECT 1 FROM strategy_trials
+                WHERE spec_hash = NEW.spec_hash
+                  AND protocol_version = NEW.protocol_version
+                  AND is_first_for_hash = 1
+            )
+                THEN RAISE(
+                    ABORT, 'strategy_trials duplicate is_first_for_hash for protocol_version'
+                )
+            WHEN NEW.prev_row_hash IS NOT (
+                SELECT row_hash FROM strategy_trials ORDER BY id DESC LIMIT 1
+            )
+                THEN RAISE(ABORT, 'strategy_trials hash chain mismatch on insert')
+        END;
+    END;
+
+CREATE TRIGGER trg_strategies_promote_requires_trial_insert
+    BEFORE INSERT ON strategies
+    WHEN NEW.status = 'promoted' AND NOT EXISTS (
+        SELECT 1 FROM strategy_trials
+        WHERE spec_hash = NEW.spec_hash
+          AND protocol_version IN (
+              'strategy-proto-v1.0',
+              'strategy-proto-v1.1',
+              'strategy-proto-v1.2',
+              'strategy-proto-v1.3'
+          )
+          AND oos_start = '2022-12-01'
+          AND verdict = 'promotable'
+          AND mode = 'promote_check'
+          AND dev_pass = 1
+          AND fdr_pass = 1
+          AND oos_pass = 1
+          AND data_tier = 'tradeable_etf'
+          AND survivorship_unverified = 0
+          AND evidence_grade = 'dev_significant_oos_consistent'
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'strategies promotion requires a verified promotable trial');
+    END;
+
+CREATE TRIGGER trg_strategies_promote_requires_trial_update
+    BEFORE UPDATE OF status ON strategies
+    WHEN NEW.status = 'promoted'
+    BEGIN
+        SELECT CASE
+            WHEN EXISTS (
+                SELECT 1 FROM strategies
+                WHERE key = NEW.key AND status = 'promoted' AND id != NEW.id
+            )
+                THEN RAISE(ABORT, 'strategies promotion conflict: another version is promoted')
+            WHEN NOT EXISTS (
+                SELECT 1 FROM strategy_trials
+                WHERE spec_hash = NEW.spec_hash
+                  AND protocol_version IN (
+                      'strategy-proto-v1.0',
+                      'strategy-proto-v1.1',
+                      'strategy-proto-v1.2',
+                      'strategy-proto-v1.3'
+                  )
+                  AND oos_start = '2022-12-01'
+                  AND verdict = 'promotable'
+                  AND mode = 'promote_check'
+                  AND dev_pass = 1
+                  AND fdr_pass = 1
+                  AND oos_pass = 1
+                  AND data_tier = 'tradeable_etf'
+                  AND survivorship_unverified = 0
+                  AND evidence_grade = 'dev_significant_oos_consistent'
+            )
+                THEN RAISE(ABORT, 'strategies promotion requires a verified promotable trial')
+        END;
+    END;
+
+CREATE TRIGGER trg_screening_audit_no_update
+    BEFORE UPDATE ON screening_audit
+    BEGIN
+        SELECT RAISE(ABORT, 'screening_audit is append-only');
+    END;
+
+CREATE TRIGGER trg_screening_audit_no_delete
+    BEFORE DELETE ON screening_audit
+    BEGIN
+        SELECT RAISE(ABORT, 'screening_audit is append-only');
+    END;
+
+INSERT OR IGNORE INTO meta (key, value) VALUES ('generation', '1');
+
+PRAGMA user_version = 26;
+COMMIT;

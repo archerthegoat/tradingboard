@@ -378,9 +378,16 @@ class Loader:
     def __init__(self, conn: sqlite3.Connection):
         self.conn, self.cache = conn, {}
 
+    def preload_bars(self, symbols: list[str]) -> None:
+        missing = [s for s in dict.fromkeys(symbols) if s not in self.cache]
+        if missing:
+            self.cache.update(store.batch_closes(self.conn, missing))
+        else:
+            pass
+
     def bars(self, symbol: str) -> Series:
         if symbol not in self.cache:
-            self.cache[symbol] = [(b.date, b.close) for b in store.get_bars(self.conn, symbol)]
+            self.cache[symbol] = store.get_closes(self.conn, symbol)
         else:
             pass
         return self.cache[symbol]
@@ -857,10 +864,22 @@ def _excess_card(key: str, label: str, note: str, leg: Series, spy: Series) -> C
     )
 
 
-def _member_cards(conn: sqlite3.Connection) -> list[Card]:
+def _member_cards(
+    conn: sqlite3.Connection,
+    *,
+    spx_members: list[str] | None = None,
+    preloaded_bars: dict[str, list] | None = None,
+) -> list[Card]:
     """One read of the last 200 closes, reused for the 200-day and 60-day shares."""
-    symbols = _spx_members()
-    groups = list(store.recent_closes(conn, symbols, 200).values()) if symbols else []
+    symbols = spx_members if spx_members is not None else _spx_members()
+    if preloaded_bars is not None:
+        groups = [
+            [b.close for b in reversed(preloaded_bars[sym])]
+            for sym in symbols
+            if preloaded_bars.get(sym)
+        ]
+    else:
+        groups = list(store.recent_closes(conn, symbols, 200).values()) if symbols else []
     return [
         _member_breadth(groups, symbols, 200, "SPX_ABOVE_200", "站上 200 日线"),
         _member_breadth(groups, symbols, 60, "SPX_ABOVE_60", "站上 60 日线"),
@@ -1008,11 +1027,30 @@ def _build_four_pillars(
     x: Loader,
     plumbing_summary: PlumbingSummaryModel,
     as_of: str | None,
+    *,
+    spx_members: list[str] | None = None,
+    preloaded_bars: dict[str, list] | None = None,
 ) -> FourPillarsRadarModel:
-    spx_members = _spx_members()
-    if as_of is not None and spx_members:
-        bars_by_sym = store.recent_bars(conn, spx_members, limit=breadth.MA200_WINDOW, as_of=as_of)
-        internal = breadth.compute_internal_breadth(spx_members, bars_by_sym, as_of)
+    members = spx_members if spx_members is not None else _spx_members()
+    if as_of is not None and members:
+        if preloaded_bars is not None:
+            bars_by_sym: dict[str, list] = {}
+            refetch: list[str] = []
+            for sym in members:
+                bs = preloaded_bars.get(sym, [])
+                if bs and bs[-1].date > as_of:
+                    refetch.append(sym)
+                else:
+                    bars_by_sym[sym] = bs
+            if refetch:
+                bars_by_sym.update(
+                    store.recent_bars(conn, refetch, limit=breadth.MA200_WINDOW, as_of=as_of)
+                )
+            else:
+                pass
+        else:
+            bars_by_sym = store.recent_bars(conn, members, limit=breadth.MA200_WINDOW, as_of=as_of)
+        internal = breadth.compute_internal_breadth(members, bars_by_sym, as_of)
         above_ma50 = internal.above_ma50_pct
         above_ma200 = internal.above_ma200_pct
         breadth_day = internal.as_of if internal.coverage.gate_passed else None
@@ -1092,8 +1130,40 @@ def get_market_screen(request: Request, conn: ReadConn) -> Response:
     return memo.cached_response(request, conn, _market_cache_key(), lambda: _market_screen(conn))
 
 
+_MARKET_PRELOAD_SYMBOLS: tuple[str, ...] = (
+    "SPX",
+    "NDX",
+    "DJI",
+    "RUT",
+    "IWM",
+    "RSP",
+    "SPY",
+    "QQQ",
+    "SMH",
+    "VIX",
+    "DXY",
+    "USDJPY",
+    "MOVE",
+    "HYG",
+    "IEF",
+    "US3M",
+    "US10Y",
+    "US30Y",
+    "GOLD",
+    "SILVER",
+    "COPPER",
+    "WTI",
+    *(s for s, _ in SECTORS),
+)
+
+
 def _market_screen(conn: sqlite3.Connection) -> MarketScreen:
     x = Loader(conn)
+    x.preload_bars(list(_MARKET_PRELOAD_SYMBOLS))
+    spx_members = _spx_members()
+    spx_bars_map = (
+        store.recent_bars(conn, spx_members, limit=breadth.MA200_WINDOW) if spx_members else {}
+    )
     readings = [r for _, _, rs in GROUPS for r in rs]
     series = {r.key: r.load(x) for r in readings}
     histories = {r.key: risk.history(r.rule, series[r.key]) for r in readings if r.rule}
@@ -1149,7 +1219,7 @@ def _market_screen(conn: sqlite3.Connection) -> MarketScreen:
                     x.bars("SPY"),
                 ),
                 _breadth_card([x.bars(s) for s, _ in SECTORS], by_key["SPX"].as_of),
-                *_member_cards(conn),
+                *_member_cards(conn, spx_members=spx_members, preloaded_bars=spx_bars_map),
             ],
         ),
     )
@@ -1172,7 +1242,14 @@ def _market_screen(conn: sqlite3.Connection) -> MarketScreen:
         risk_version=risk.RISK_VERSION,
         today=_today(summary.conclusion, by_key, summary.channels),
         summary=summary,
-        four_pillars=_build_four_pillars(conn, x, plumbing_summary, screen_as_of),
+        four_pillars=_build_four_pillars(
+            conn,
+            x,
+            plumbing_summary,
+            screen_as_of,
+            spx_members=spx_members,
+            preloaded_bars=spx_bars_map,
+        ),
         slow_cycle_footnote=_build_slow_cycle_footnote(x, screen_as_of),
         trend_benchmarks=_trend_benchmarks(x, screen_as_of),
         plumbing=plumbing_summary,
@@ -1285,7 +1362,14 @@ def _build_cross_asset_36(conn: sqlite3.Connection, as_of: str | None) -> list[C
     return rows
 
 
-def build_macro_charts(
+def _macro_charts_cache_key(chart_range: market.MacroChartRange, as_of: str | None) -> str:
+    if as_of is None:
+        return f"macro-charts:r={chart_range}"
+    else:
+        return f"macro-charts:r={chart_range}:as_of={as_of[:10]}"
+
+
+def _build_macro_charts_uncached(
     conn: sqlite3.Connection,
     *,
     chart_range: market.MacroChartRange = "5Y",
@@ -1293,6 +1377,7 @@ def build_macro_charts(
 ) -> MacroChartsResponse:
     """Build multi-year causal macro charts & 36-ETF cross-asset scoreboard."""
     x = Loader(conn)
+    x.preload_bars(["SPX", "VIX", "US3M", "US5Y", "US10Y", "US30Y"])
     spx = x.bars("SPX")
     if as_of is not None:
         eff_as_of: str | None = as_of[:10]
@@ -1388,7 +1473,22 @@ def build_macro_charts(
     )
 
 
-def build_macro_vol_drilldown(
+def build_macro_charts(
+    conn: sqlite3.Connection,
+    *,
+    chart_range: market.MacroChartRange = "5Y",
+    as_of: str | None = None,
+) -> MacroChartsResponse:
+    """Memo-cached multi-year causal macro charts & 36-ETF cross-asset scoreboard."""
+    key = _macro_charts_cache_key(chart_range, as_of)
+    return remember(
+        conn,
+        key,
+        lambda: _build_macro_charts_uncached(conn, chart_range=chart_range, as_of=as_of),
+    )
+
+
+def _build_macro_vol_drilldown_uncached(
     conn: sqlite3.Connection,
     symbol: str,
     *,
@@ -1466,6 +1566,30 @@ def build_macro_vol_drilldown(
     )
 
 
+def _macro_vol_cache_key(sym: str, window: int, as_of: str | None) -> str:
+    if as_of is None:
+        return f"macro-charts:vol:{sym}:w={window}"
+    else:
+        return f"macro-charts:vol:{sym}:w={window}:as_of={as_of[:10]}"
+
+
+def build_macro_vol_drilldown(
+    conn: sqlite3.Connection,
+    symbol: str,
+    *,
+    window: int = 252,
+    as_of: str | None = None,
+) -> MacroVolDrilldownResponse:
+    """Memo-cached trailing `window`-session EWMA, 21d RV, GARCH & regime zones."""
+    sym = _validate_symbol(symbol)
+    key = _macro_vol_cache_key(sym, window, as_of)
+    return remember(
+        conn,
+        key,
+        lambda: _build_macro_vol_drilldown_uncached(conn, sym, window=window, as_of=as_of),
+    )
+
+
 @router.get(
     "/api/screens/macro-charts",
     operation_id="getMacroCharts",
@@ -1480,8 +1604,8 @@ def get_macro_charts(
     return memo.cached_response(
         request,
         conn,
-        f"macro-charts:r={chart_range}",
-        lambda: build_macro_charts(conn, chart_range=chart_range),
+        _macro_charts_cache_key(chart_range, None),
+        lambda: _build_macro_charts_uncached(conn, chart_range=chart_range),
     )
 
 
@@ -1501,6 +1625,6 @@ def get_macro_charts_vol(
     return memo.cached_response(
         request,
         conn,
-        f"macro-charts:vol:{sym}:w={window}",
-        lambda: build_macro_vol_drilldown(conn, sym, window=window),
+        _macro_vol_cache_key(sym, window, None),
+        lambda: _build_macro_vol_drilldown_uncached(conn, sym, window=window),
     )

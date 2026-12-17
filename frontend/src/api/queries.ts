@@ -1,254 +1,442 @@
 import { keepPreviousData, queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef } from 'react'
-import { clearWarmCache, markWarmCacheVerified } from '@/lib/warmCache'
 import { api } from './client'
 import type { components } from './schema'
 import type {
-  CrossAssetProfileResponse,
-  QuantSplitMode,
-  RegimeMatrixResponse,
-  SimulationsListResponse,
-} from './v4QuantTypes'
-import type {
-  StrategiesCompareResponse,
-  StrategyTearsheetResponse,
-  TearsheetFreq,
-} from '@/pages/quant/tearsheetTypes'
-
-export type {
-  StrategiesCompareResponse,
-  StrategyCompareCorrelationMatrix,
-  StrategyCompareItem,
-  StrategyTearsheetResponse,
-  TearsheetBlotterEvent,
-  TearsheetBlotterLeg,
-  TearsheetCalendarReturnRow,
-  TearsheetCrisisWindow,
-  TearsheetFreq,
-  TearsheetLegAttribution,
-  TearsheetSeries,
-  TearsheetTopDrawdown,
-} from '@/pages/quant/tearsheetTypes'
-
-export type {
-  CrossAssetHeatmapCell,
-  CrossAssetLedoitWolfSummary,
   CrossAssetPcaSummary,
-  CrossAssetProfileResponse,
   CrossAssetStabilitySummary,
-  CrossAssetVolPoint,
-  CrossAssetVolSeriesItem,
+  RegimeStabilitySummary,
+  SimulationEngineId,
+  SimulationHistogram,
+  SimulationReport,
+} from './v4QuantTypes'
+
+export type {
+  CrossAssetClassSummary,
+  CrossAssetHeatmapCell,
+  CrossAssetPcaSummary,
+  CrossAssetStabilitySummary,
   DrawdownFanPoint,
   EquityFanPoint,
   KnownVolRegimeLabel,
   NormalizedHeatmapCell,
   PcaLoadingItem,
   QuantileStats,
-  QuantSplitMode,
-  RegimeMatrixResponse,
   RegimePerformanceMetrics,
   RegimeStabilitySummary,
   SimulationEngineId,
   SimulationHistogram,
   SimulationReport,
-  SimulationRunItem,
-  SimulationsListResponse,
-  VolRegimeLabel,
 } from './v4QuantTypes'
+export { getCrossAssetBreadthCounts, getCrossAssetHeatmapCells, getRegimeMap } from './v4QuantTypes'
+
+type S<K extends keyof components['schemas']> = components['schemas'][K]
 
 class ApiError extends Error {}
+
+export const PARAMETERIZED_GC_TIME_MS = 15 * 60 * 1000
 
 function detail(error: unknown, fallback: string): string {
   const d = (error as { detail?: unknown } | undefined)?.detail
   if (typeof d === 'string' && d.trim()) return d
-  if (Array.isArray(d) && d.length > 0) {
+  if (Array.isArray(d)) {
     const msgs = d
-      .map((item) => {
-        if (item && typeof item === 'object' && 'msg' in item && typeof (item as { msg?: unknown }).msg === 'string') {
-          return (item as { msg: string }).msg
-        }
-        return null
-      })
+      .map((it) => (it && typeof it === 'object' && typeof (it as { msg?: unknown }).msg === 'string' ? (it as { msg: string }).msg : null))
       .filter((m): m is string => Boolean(m))
     if (msgs.length > 0) return msgs.join('；')
   }
   return fallback
 }
 
-export type MarketScreen = components['schemas']['MarketScreen']
-export type MarketCard = components['schemas']['Card']
-export type TrendBenchmark = components['schemas']['TrendBenchmark']
-export type EventPrompt = components['schemas']['EventPrompt']
+function unwrap<T>(res: { data?: T; error?: unknown }, fallback: string): T {
+  if (res.error !== undefined || res.data === undefined) throw new ApiError(detail(res.error, fallback))
+  return res.data
+}
+
+function unwrapOptional<T>(res: { data?: T; error?: unknown; response: Response }, fallback: string): T | null {
+  if (res.response.status === 404 || res.response.status === 405 || res.response.status === 501) return null
+  if (res.error !== undefined || !res.response.ok) throw new ApiError(detail(res.error, fallback))
+  return res.data ?? null
+}
+
+// ---------------------------------------------------------------------------
+// OpenAPI Schema Type Aliases
+// ---------------------------------------------------------------------------
+
+export type MarketScreen = S<'MarketScreen'>
+export type MarketScreenWithPillars = MarketScreen
+export type MarketCard = S<'Card'>
+export type TrendBenchmark = S<'TrendBenchmark'>
+export type EventPrompt = S<'EventPrompt'>
 export type RiskState = MarketCard['state']
-export type CotRow = components['schemas']['CotRow']
-export type PlumbingSummary = components['schemas']['PlumbingSummaryModel']
-export type PlumbingPanel = components['schemas']['PlumbingPanelModel']
-export type PlumbingSeries = components['schemas']['PlumbingSeriesModel']
-export type BalanceSheetComponent = components['schemas']['BalanceSheetComponentModel']
-export type LeverageLegend = components['schemas']['LeverageLegendModel']
+export type CotRow = S<'CotRow'>
+export type PlumbingSummary = S<'PlumbingSummaryModel'>
+export type PlumbingPanel = S<'PlumbingPanelModel'>
+export type PlumbingSeries = S<'PlumbingSeriesModel'>
+export type BalanceSheetComponent = S<'BalanceSheetComponentModel'>
+export type LeverageLegend = S<'LeverageLegendModel'>
+
+export type PillarState = S<'FourPillarsRadarModel'>['overall_state']
+export type PillarRiskState = PillarState
+export type FourPillarKey = S<'FourPillarItemModel'>['key']
+export type PillarMetricModel = S<'PillarMetricModel'>
+export type FourPillarItemModel = S<'FourPillarItemModel'>
+export type FourPillarsRadarModel = S<'FourPillarsRadarModel'>
+export type SlowCycleFootnoteModel = S<'SlowCycleFootnoteModel'>
+
+export const PILLAR_STATE_STYLE: Record<PillarState, { label: string; bar: string; chip: string; dot: string; text: string }> = {
+  normal: { label: '正常', bar: 'bg-emerald-400', chip: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300', dot: 'bg-emerald-400', text: 'text-pos' },
+  alert: { label: '警戒', bar: 'bg-amber-400', chip: 'border-amber-500/28 bg-amber-500/14 text-amber-300', dot: 'bg-amber-400', text: 'text-warn' },
+  high: { label: '高', bar: 'bg-rose-400', chip: 'border-rose-500/28 bg-rose-500/14 text-rose-300', dot: 'bg-rose-400', text: 'text-neg' },
+  unknown: { label: '数据不足', bar: 'bg-slate-600', chip: 'border-border bg-elevated text-muted', dot: 'bg-slate-500', text: 'text-muted' },
+}
+
+export type MacroChartsRange = S<'MacroChartsResponse'>['range']
+export type RegimeZoneModel = S<'RegimeZoneModel'>
+export type SpxRegimeChartModel = S<'SpxRegimeChartModel'>
+export type YieldCurveChartModel = S<'YieldCurveChartModel'>
+export type CreditSpreadsChartModel = S<'CreditSpreadsChartModel'>
+export type FedBalanceSheetChartModel = S<'FedBalanceSheetChartModel'>
+export type CrossAssetClassKey = S<'CrossAssetRowModel'>['asset_class']
+export type CrossAssetVolRegime = S<'CrossAssetRowModel'>['vol_regime']
+export type CrossAssetRowModel = S<'CrossAssetRowModel'>
+export type MacroChartsResponse = S<'MacroChartsResponse'>
+export type VolRegimeZoneModel = S<'VolRegimeZoneModel'>
+export type MacroVolDrilldownResponse = S<'MacroVolDrilldownResponse'>
+
+export type CoOccurrenceMetricsModel = S<'CoOccurrenceMetricsModel'>
+export type CoOccurrenceTodayModel = S<'CoOccurrenceTodayModel'>
+export type CoOccurrenceTriggerModel = S<'CoOccurrenceTriggerModel'>
+export type EventCoOccurrenceResponse = S<'EventCoOccurrenceResponse'>
+
+export type QuickFactTechnicalsModel = S<'QuickFactTechnicalsModel'>
+export type QuickFactCheckupChipModel = S<'QuickFactCheckupChipModel'>
+export type QuickFactValuationBandModel = S<'QuickFactValuationBandModel'>
+export type QuickFactReverseDcfModel = S<'QuickFactReverseDcfModel'>
+export type QuickFactPeerModel = S<'QuickFactPeerModel'>
+export type QuickFactResponse = S<'QuickFactResponse'>
+
+export type BreadthScreen = S<'BreadthScreen'>
+export type BreadthCoverage = S<'BreadthCoverageModel'>
+export type InternalBreadth = S<'InternalBreadthModel'>
+export type BreadthHistoryPoint = S<'BreadthHistoryPointModel'>
+export type IndexSnapshot = S<'IndexSnapshotModel'>
+export type StructureRatio = S<'StructureRatioModel'>
+
+export type VolatilityScreen = S<'VolatilityScreen'>
+export type IvPoint = S<'IvPointModel'>
+export type TermRatio = S<'TermRatioModel'>
+export type CurveHistorySeries = S<'CurveHistorySeries'>
+export type CreditLiquidityCard = S<'CreditLiquidityCard'>
+export type EtfFlowProxyPanel = S<'EtfFlowProxyPanel'>
+export type EtfFlowProxyRow = S<'EtfFlowProxyRow'>
+
+export type SectorsScreen = S<'SectorsScreen'>
+export type SectorRow = S<'SectorRow'>
+export type SectorStretch = S<'SectorStretch'>
+export type SectorDetail = S<'SectorDetail'>
+export type Trail = S<'Trail'>
+export type Period = SectorDetail['period']
+export type MomentumScreen = S<'MomentumScreen'>
+
+export type ValuationScreen = S<'ValuationScreen'>
+export type ValuationFactsRow = S<'ValuationFactsRow'>
+export type ValuationMacroContextModel = S<'ValuationMacroContextModel'>
+export type ValuationSectorContextModel = S<'ValuationSectorContextModel'>
+export type ValuationPriceBandsModel = S<'ValuationPriceBandsModel'>
+export type PriceBandItemModel = S<'PriceBandItemModel'>
+export type ReverseDcfRangeModel = S<'ReverseDcfRangeModel'>
+export type ReverseDcfCellModel = S<'ReverseDcfCellModel'>
+export type BusinessModel = ValuationFactsRow['active_model']
+export type CalcMethod = S<'DossierValuationModel'>['method']
+export type HistoryStats = S<'HistoryStatsModel'>
+export type QuarterQuality = S<'QuarterQualityModel'>
+export type ValuationMultipleHistoryResponse = S<'ValuationMultipleHistoryResponse'>
+export type MultipleBandSeriesModel = S<'MultipleBandSeriesModel'>
+export type MultipleBandStatsModel = S<'MultipleBandStatsModel'>
+export type MultipleMetricKey = MultipleBandSeriesModel['metric']
+export type NaReasonCountsModel = S<'NaReasonCountsModel'>
+export type ShareBasisReportModel = S<'ShareBasisReportModel'>
+export type LivePeerMetricCellModel = S<'LivePeerMetricCellModel'>
+
+export type DossierListResponse = S<'DossierListResponse'>
+export type DossierSummaryItem = S<'DossierSummaryItem'>
+export type DossierViewResponse = S<'DossierViewResponse'>
+export type DossierLiveModel = S<'DossierLiveModel'>
+export type StoredDossierMeta = S<'StoredDossierMeta'>
+export type DossierVersionsResponse = S<'DossierVersionsResponse'>
+export type DossierVersionSummary = S<'DossierVersionSummary'>
+export type LiveTriggerEvalModel = S<'LiveTriggerEvalModel'>
+export type LivePeerRowModel = S<'LivePeerRowModel'>
+export type LiveFreshnessModel = S<'LiveFreshnessModel'>
+
+export type EventsListResponse = S<'EventsListResponse'>
+export type EventRecordModel = S<'EventRecordModel'>
+export type EventOosSnapshotModel = S<'EventOosSnapshotModel'>
+export type LegacyTrialSummaryModel = S<'LegacyTrialSummaryModel'>
+export type CatalogItem = S<'CatalogItem'>
+export type EventConditionModel = S<'EventConditionModel'>
+export type GateConfigModel = S<'GateConfigModel'>
+export type EventTrialModel = S<'EventTrialModel'>
+export type EventTrialFamilySummary = S<'EventTrialFamilySummary'>
+export type EventTrialsListResponse = S<'EventTrialsListResponse'>
+export type EventTimelineResponse = S<'EventTimelineResponse'>
+export type EventTimelinePoint = S<'EventTimelinePoint'>
+export type EventEpisodeRecord = S<'EventEpisodeRecord'>
+export type EventsRadarResponse = S<'EventsRadarResponse'>
+export type PublishedRadarEventItem = S<'PublishedRadarEventItem'>
+export type WatchPoolRadarItem = S<'WatchPoolRadarItem'>
+export type RadarHorizonImpact = S<'RadarHorizonImpact'>
+export type RadarHistoricalAnalog = S<'RadarHistoricalAnalog'>
+export type ConfluenceReportModel = S<'ConfluenceReportModel'>
+export type ConfluenceLivePolarityModel = S<'ConfluenceLivePolarityModel'>
+export type ConfluenceHorizonStatsModel = S<'ConfluenceHorizonStatsModel'>
+
+export type RadarPillarItemModel = S<'RadarPillarItemModel'>
+export type RadarMarketAnchorModel = S<'RadarMarketAnchorModel'>
+export type RadarMarketSummaryModel = S<'RadarMarketSummaryModel'>
+export type RadarEventPriceSeriesModel = S<'RadarEventPriceSeriesModel'>
+export type RadarActiveEventItemModel = S<'RadarActiveEventItemModel'>
+export type SignalTracePointModel = S<'SignalTracePointModel'>
+export type SignalTraceModel = S<'SignalTraceModel'>
+export type RadarPromotedStrategyItemModel = S<'RadarPromotedStrategyItemModel'>
+export type RadarBacklogCountsModel = S<'RadarBacklogCountsModel'>
+export type RadarScreenResponse = S<'RadarScreenResponse'>
+
+export type SearchIndexStockModel = S<'SearchIndexStockModel'>
+export type SearchIndexEtfModel = S<'SearchIndexEtfModel'>
+export type SearchIndexStrategyModel = S<'SearchIndexStrategyModel'>
+export type SearchIndexEventModel = S<'SearchIndexEventModel'>
+export type SearchIndexResponse = S<'SearchIndexResponse'>
+
+export type StrategyListResponse = S<'StrategyListResponse'>
+export type StrategyRecordModel = S<'StrategyRecordModel'>
+export type StrategyTrialModel = S<'StrategyTrialModel'>
+export type StrategyTrialsListResponse = S<'StrategyTrialsListResponse'>
+export type StrategyFamilyFdrSummaryModel = S<'StrategyFamilyFdrSummaryModel'>
+export type TargetExposureSignalResponse = S<'TargetExposureSignalResponse'>
+export type TargetExposureLegModel = S<'TargetExposureLegModel'>
+export type TargetExposureTrialModel = S<'TargetExposureTrialModel'>
+export type ReferenceStopModel = S<'ReferenceStopModel'>
+export type EnumItemModel = S<'EnumItemModel'>
+
+export type QuantSplitMode = S<'StrategyTearsheetResponse'>['split']
+export type TearsheetFreq = S<'StrategyTearsheetResponse'>['freq']
+export type TearsheetCrisisWindow = S<'TearsheetCrisisWindowModel'>
+export type TearsheetTopDrawdown = S<'TearsheetDrawdownEpisodeModel'>
+export type TearsheetBlotterLeg = S<'TearsheetBlotterLegModel'>
+export type TearsheetBlotterEvent = S<'TearsheetBlotterEventModel'>
+export type TearsheetLegAttribution = S<'TearsheetLegAttributionModel'>
+export type TearsheetSeries = Omit<
+  S<'TearsheetSeriesModel'>,
+  'equity_a' | 'equity_b' | 'equity_bench_a' | 'equity_bench_b' | 'underwater_dd_b' | 'underwater_dd_bench_b' | 'exposure' | 'weights_by_symbol'
+> & {
+  equity_a: Array<number | null>
+  equity_b: Array<number | null>
+  equity_bench_a: Array<number | null>
+  equity_bench_b: Array<number | null>
+  underwater_dd_b: Array<number | null>
+  underwater_dd_bench_b: Array<number | null>
+  exposure: Array<number | null>
+  weights_by_symbol: Record<string, Array<number | null>>
+}
+export type TearsheetCalendarReturnRow = Omit<S<'TearsheetCalendarYearModel'>, 'months' | 'active_months'> & {
+  months: Array<number | null> | Record<string, number | null>
+  active_months: Array<number | null> | Record<string, number | null>
+}
+export type StrategyTearsheetResponse = Omit<
+  S<'StrategyTearsheetResponse'>,
+  'dev_end_date' | 'blotter_total_events' | 'series' | 'calendar_returns'
+> & {
+  dev_end_date: string | null
+  blotter_total_events?: number | null
+  series: TearsheetSeries
+  calendar_returns: TearsheetCalendarReturnRow[]
+}
+
+export type StrategyCompareCorrelationMatrix = S<'StrategyCompareCorrelationModel'>
+export type StrategyCompareItem = Omit<
+  S<'StrategyCompareItemModel'>,
+  'objective_enum' | 'normalized_equity_b' | 'underwater_dd_b' | 'mdd_b_pct' | 'annualized_turnover'
+> & {
+  objective_enum: string
+  normalized_equity_b: Array<number | null>
+  underwater_dd_b: Array<number | null>
+  mdd_b_pct: number | null
+  annualized_turnover: number | null
+}
+export type StrategiesCompareResponse = Omit<
+  S<'StrategyCompareResponse'>,
+  'common_start' | 'common_end' | 'items' | 'correlation_matrix'
+> & {
+  common_start: string | null
+  common_end: string | null
+  items: StrategyCompareItem[]
+  correlation_matrix: StrategyCompareCorrelationMatrix | null
+}
+
+export type VolRegimeLabel = S<'VolSeriesItemModel'>['regime_label']
+export type CrossAssetLedoitWolfSummary = S<'LedoitWolfSummaryModel'>
+export type CrossAssetVolPoint = S<'VolRecentPointModel'>
+export type CrossAssetVolSeriesItem = S<'VolSeriesItemModel'>
+export type CrossAssetProfileResponse = Omit<S<'CrossAssetProfileResponse'>, 'schema_version' | 'return_basis' | 'pca'> & {
+  schema_version: string
+  return_basis?: string | null
+  pca: CrossAssetPcaSummary | null
+}
+export type RegimeMatrixResponse = Omit<S<'RegimeMatrixResponse'>, 'schema_version' | 'stability' | 'cross_asset'> & {
+  schema_version: string
+  stability: RegimeStabilitySummary | null
+  cross_asset: CrossAssetStabilitySummary | null
+}
+export type SimulationRunItem = {
+  id: number
+  created_at: string
+  engine: SimulationEngineId
+  scenario_id: string
+  strategy_id: number | null
+  event_id: number | null
+  spec_hash: string
+  split: QuantSplitMode
+  n_paths: number
+  horizon_sessions: number
+  terminal_cagr_hist?: SimulationHistogram | null
+  terminal_mdd_hist?: SimulationHistogram | null
+  terminal_tuw_hist?: SimulationHistogram | null
+  report: SimulationReport
+}
+export type SimulationsListResponse = { schema_version: string; items: SimulationRunItem[] }
+export type StatusResponse = S<'StatusResponse'>
+export type StatusStaleResponse = S<'StatusStaleResponse'>
+
+// ---------------------------------------------------------------------------
+// Unified Pure-GET OpenAPI Queries (0 raw fetch, 0 mutations)
+// ---------------------------------------------------------------------------
 
 export const marketQuery = queryOptions({
   queryKey: ['market'],
   staleTime: Infinity,
   gcTime: Infinity,
-  queryFn: async ({ signal }) => {
-    const { data, error } = await api.GET('/api/screens/market', { signal })
-    if (error || !data) throw new ApiError('看板读取失败')
-    return data
-  },
+  queryFn: async ({ signal }) => unwrap(await api.GET('/api/screens/market', { signal }), '看板读取失败'),
 })
-
-export type BreadthScreen = components['schemas']['BreadthScreen']
-export type BreadthCoverage = components['schemas']['BreadthCoverageModel']
-export type InternalBreadth = components['schemas']['InternalBreadthModel']
-export type BreadthHistoryPoint = components['schemas']['BreadthHistoryPointModel']
-export type IndexSnapshot = components['schemas']['IndexSnapshotModel']
-export type StructureRatio = components['schemas']['StructureRatioModel']
 
 export const breadthQuery = queryOptions({
   queryKey: ['breadth'],
   staleTime: Infinity,
   gcTime: Infinity,
-  queryFn: async ({ signal }) => {
-    const { data, error } = await api.GET('/api/screens/breadth', { signal })
-    if (error || !data) throw new ApiError(detail(error, '市场广度读取失败'))
-    return data
-  },
+  queryFn: async ({ signal }) => unwrap(await api.GET('/api/screens/breadth', { signal }), '市场广度读取失败'),
 })
-
-export type VolatilityScreen = components['schemas']['VolatilityScreen']
-export type IvPoint = components['schemas']['IvPointModel']
-export type TermRatio = components['schemas']['TermRatioModel']
-export type CurveHistorySeries = components['schemas']['CurveHistorySeries']
-export type CreditLiquidityCard = components['schemas']['CreditLiquidityCard']
-export type EtfFlowProxyPanel = components['schemas']['EtfFlowProxyPanel']
-export type EtfFlowProxyRow = components['schemas']['EtfFlowProxyRow']
 
 export const volatilityQuery = queryOptions({
   queryKey: ['volatility'],
   staleTime: Infinity,
   gcTime: Infinity,
-  queryFn: async ({ signal }) => {
-    const { data, error } = await api.GET('/api/screens/volatility', { signal })
-    if (error || !data) throw new ApiError(detail(error, '波动与信用读取失败'))
-    return data
-  },
+  queryFn: async ({ signal }) => unwrap(await api.GET('/api/screens/volatility', { signal }), '波动与信用读取失败'),
 })
-
-export type SectorsScreen = components['schemas']['SectorsScreen']
-export type SectorRow = components['schemas']['SectorRow']
-export type SectorStretch = components['schemas']['SectorStretch']
-export type SectorDetail = components['schemas']['SectorDetail']
-export type Trail = components['schemas']['Trail']
-export type Period = SectorDetail['period']
 
 export const sectorsQuery = queryOptions({
   queryKey: ['sectors'],
   staleTime: Infinity,
   gcTime: Infinity,
-  queryFn: async ({ signal }) => {
-    const { data, error } = await api.GET('/api/screens/sectors', { signal })
-    if (error || !data) throw new ApiError('板块页读取失败')
-    return data
-  },
+  queryFn: async ({ signal }) => unwrap(await api.GET('/api/screens/sectors', { signal }), '板块页读取失败'),
+})
+
+export const momentumQuery = queryOptions({
+  queryKey: ['momentum'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: async ({ signal }) =>
+    unwrap(
+      await api.GET('/api/screens/momentum', { params: { query: { sector_scope: 'all', only_pullback: false, top_n: 0 } }, signal }),
+      '动量索引读取失败',
+    ),
+})
+
+export const eventsQuery = queryOptions({
+  queryKey: ['events'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: async ({ signal }): Promise<EventsListResponse> => unwrap(await api.GET('/api/events', { signal }), '事件实验室读取失败'),
+})
+
+export const eventTrialsQuery = queryOptions({
+  queryKey: ['event-trials'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: async ({ signal }): Promise<EventTrialsListResponse> =>
+    unwrap(await api.GET('/api/events/trials', { params: { query: { limit: 500 } }, signal }), '试验账本读取失败'),
+})
+
+export const eventsRadarQuery = queryOptions({
+  queryKey: ['events-radar'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: async ({ signal }): Promise<EventsRadarResponse> =>
+    unwrap(await api.GET('/api/events/radar', { signal }), '生效事件雷达读取失败'),
+})
+
+export const radarScreenQuery = queryOptions({
+  queryKey: ['radar-screen'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  retry: false,
+  queryFn: async ({ signal }): Promise<RadarScreenResponse | null> =>
+    unwrapOptional(await api.GET('/api/screens/radar', { signal }), '实战雷达聚合数据读取失败'),
+})
+
+export const searchIndexQuery = queryOptions({
+  queryKey: ['search-index'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  retry: false,
+  queryFn: async ({ signal }): Promise<SearchIndexResponse | null> =>
+    unwrapOptional(await api.GET('/api/screens/search-index', { signal }), '全局搜索索引读取失败'),
+})
+
+export const strategiesQuery = queryOptions({
+  queryKey: ['strategies'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: async ({ signal }): Promise<StrategyListResponse> =>
+    unwrap(await api.GET('/api/strategies', { params: { query: { limit: 200 } }, signal }), '策略列表读取失败'),
+})
+
+export const strategyTrialsQuery = queryOptions({
+  queryKey: ['strategy-trials'],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: async ({ signal }): Promise<StrategyTrialsListResponse> =>
+    unwrap(await api.GET('/api/strategies/trials', { params: { query: { limit: 500 } }, signal }), '策略试验账本读取失败'),
 })
 
 export const sectorQuery = (symbol: string, period: Period) =>
   queryOptions({
     queryKey: ['sector', symbol, period],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     placeholderData: keepPreviousData,
-    queryFn: async ({ signal }) => {
-      const { data, error } = await api.GET('/api/screens/sector', {
-        params: { query: { symbol, period } },
-        signal,
-      })
-      if (error || !data) throw new ApiError(detail(error, '板块详情读取失败'))
-      return data
-    },
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET('/api/screens/sector', { params: { query: { symbol, period } }, signal }), '板块详情读取失败'),
   })
-
-export type MomentumScreen = components['schemas']['MomentumScreen']
-
-/** Full v4/v5 momentum-ranked universe (top_n=0), lazily warmed by ⌘K for ticker search into Valuation. */
-export const momentumQuery = queryOptions({
-  queryKey: ['momentum'],
-  staleTime: Infinity,
-  gcTime: Infinity,
-  queryFn: async ({ signal }) => {
-    const { data, error } = await api.GET('/api/screens/momentum', {
-      params: { query: { sector_scope: 'all', only_pullback: false, top_n: 0 } },
-      signal,
-    })
-    if (error || !data) throw new ApiError(detail(error, '动量索引读取失败'))
-    return data
-  },
-})
-
-export type ValuationScreen = components['schemas']['ValuationScreen']
-export type ValuationFactsRow = components['schemas']['ValuationFactsRow']
-export type ValuationMacroContextModel = components['schemas']['ValuationMacroContextModel']
-export type ValuationSectorContextModel = components['schemas']['ValuationSectorContextModel']
-export type ValuationPriceBandsModel = components['schemas']['ValuationPriceBandsModel']
-export type PriceBandItemModel = components['schemas']['PriceBandItemModel']
-export type ReverseDcfRangeModel = components['schemas']['ReverseDcfRangeModel']
-export type ReverseDcfCellModel = components['schemas']['ReverseDcfCellModel']
-export type BusinessModel = ValuationFactsRow['active_model']
-export type CalcMethod = components['schemas']['DossierValuationModel']['method']
-export type HistoryStats = components['schemas']['HistoryStatsModel']
-export type QuarterQuality = components['schemas']['QuarterQualityModel']
-export type ValuationMultipleHistoryResponse = components['schemas']['ValuationMultipleHistoryResponse']
-export type MultipleBandSeriesModel = components['schemas']['MultipleBandSeriesModel']
-export type MultipleBandStatsModel = components['schemas']['MultipleBandStatsModel']
-export type MultipleMetricKey = MultipleBandSeriesModel['metric']
-export type NaReasonCountsModel = components['schemas']['NaReasonCountsModel']
-export type ShareBasisReportModel = components['schemas']['ShareBasisReportModel']
-export type LivePeerMetricCellModel = components['schemas']['LivePeerMetricCellModel']
-
-export type DossierListResponse = components['schemas']['DossierListResponse']
-export type DossierSummaryItem = components['schemas']['DossierSummaryItem']
-export type DossierViewResponse = components['schemas']['DossierViewResponse']
-export type DossierLiveModel = components['schemas']['DossierLiveModel']
-export type StoredDossierMeta = components['schemas']['StoredDossierMeta']
-export type DossierVersionsResponse = components['schemas']['DossierVersionsResponse']
-export type DossierVersionSummary = components['schemas']['DossierVersionSummary']
-export type LiveTriggerEvalModel = components['schemas']['LiveTriggerEvalModel']
-export type LivePeerRowModel = components['schemas']['LivePeerRowModel']
-export type LiveFreshnessModel = components['schemas']['LiveFreshnessModel']
 
 export const valuationQuery = (symbols?: string) =>
   queryOptions({
     queryKey: ['valuation', symbols ?? ''],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: symbols ? PARAMETERIZED_GC_TIME_MS : Infinity,
     placeholderData: keepPreviousData,
-    queryFn: async ({ signal }) => {
-      const query: { symbols?: string } = {}
-      if (symbols) query.symbols = symbols
-      const { data, error } = await api.GET('/api/screens/valuation', {
-        params: { query },
-        signal,
-      })
-      if (error || !data) throw new ApiError(detail(error, '估值研究台读取失败'))
-      return data
-    },
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET('/api/screens/valuation', { params: { query: symbols ? { symbols } : {} }, signal }), '估值研究台读取失败'),
   })
 
 export const valuationHistoryQuery = (symbol: string) =>
   queryOptions({
     queryKey: ['valuation-history', symbol],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<ValuationMultipleHistoryResponse> => {
-      const { data, error } = await api.GET('/api/valuation/history/{symbol}', {
-        params: { path: { symbol } },
-        signal,
-      })
-      if (error || !data) throw new ApiError(detail(error, '5 年历史估值倍数读取失败'))
-      return data
-    },
+    queryFn: async ({ signal }): Promise<ValuationMultipleHistoryResponse> =>
+      unwrap(await api.GET('/api/valuation/history/{symbol}', { params: { path: { symbol } }, signal }), '5 年历史估值倍数读取失败'),
   })
 
 export const dossiersQuery = (includeArchived = true) =>
@@ -258,15 +446,8 @@ export const dossiersQuery = (includeArchived = true) =>
     gcTime: Infinity,
     retry: false,
     queryFn: async ({ signal }): Promise<DossierListResponse> => {
-      const { data, error, response } = await api.GET('/api/valuation/dossiers', {
-        params: { query: { include_archived: includeArchived } },
-        signal,
-      })
-      if (response.status === 404) {
-        return { dossier_version: 'v1.0', as_of: null, items: [] }
-      }
-      if (error || !data) throw new ApiError(detail(error, '研究档案列表读取失败'))
-      return data
+      const res = await api.GET('/api/valuation/dossiers', { params: { query: { include_archived: includeArchived } }, signal })
+      return res.response.status === 404 ? { dossier_version: 'v1.0', as_of: null, items: [] } : unwrap(res, '研究档案列表读取失败')
     },
   })
 
@@ -274,264 +455,173 @@ export const dossierQuery = (symbol: string, includeArchived = true) =>
   queryOptions({
     queryKey: ['dossier', symbol, includeArchived ? 'all' : 'active'],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<DossierViewResponse | null> => {
-      const { data, error, response } = await api.GET('/api/valuation/dossiers/{symbol}', {
-        params: { path: { symbol }, query: { include_archived: includeArchived } },
-        signal,
-      })
-      if (response.status === 404) return null
-      if (error || !data) throw new ApiError(detail(error, '研究档案读取失败'))
-      return data
-    },
+    queryFn: async ({ signal }): Promise<DossierViewResponse | null> =>
+      unwrapOptional(
+        await api.GET('/api/valuation/dossiers/{symbol}', { params: { path: { symbol }, query: { include_archived: includeArchived } }, signal }),
+        '研究档案读取失败',
+      ),
   })
 
 export const dossierVersionsQuery = (symbol: string) =>
   queryOptions({
     queryKey: ['dossier-versions', symbol],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<DossierVersionsResponse | null> => {
-      const { data, error, response } = await api.GET('/api/valuation/dossiers/{symbol}/versions', {
-        params: { path: { symbol } },
-        signal,
-      })
-      if (response.status === 404) return null
-      if (error || !data) throw new ApiError(detail(error, '研究档案版本历史读取失败'))
-      return data
-    },
+    queryFn: async ({ signal }): Promise<DossierVersionsResponse | null> =>
+      unwrapOptional(
+        await api.GET('/api/valuation/dossiers/{symbol}/versions', { params: { path: { symbol } }, signal }),
+        '研究档案版本历史读取失败',
+      ),
   })
 
 export const dossierVersionQuery = (symbol: string, version: number) =>
   queryOptions({
     queryKey: ['dossier-version', symbol, version],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<DossierViewResponse | null> => {
-      const { data, error, response } = await api.GET('/api/valuation/dossiers/{symbol}/versions/{version}', {
-        params: { path: { symbol, version } },
-        signal,
-      })
-      if (response.status === 404) return null
-      if (error || !data) throw new ApiError(detail(error, '历史版本研究档案读取失败'))
-      return data
-    },
+    queryFn: async ({ signal }): Promise<DossierViewResponse | null> =>
+      unwrapOptional(
+        await api.GET('/api/valuation/dossiers/{symbol}/versions/{version}', { params: { path: { symbol, version } }, signal }),
+        '历史版本研究档案读取失败',
+      ),
   })
-
-export type EventsListResponse = components['schemas']['EventsListResponse']
-export type EventRecordModel = components['schemas']['EventRecordModel']
-export type EventOosSnapshotModel = components['schemas']['EventOosSnapshotModel']
-export type LegacyTrialSummaryModel = components['schemas']['LegacyTrialSummaryModel']
-export type CatalogItem = components['schemas']['CatalogItem']
-export type EventConditionModel = components['schemas']['EventConditionModel']
-export type GateConfigModel = components['schemas']['GateConfigModel']
-export type EventTrialModel = components['schemas']['EventTrialModel']
-export type EventTrialFamilySummary = components['schemas']['EventTrialFamilySummary']
-export type EventTrialsListResponse = components['schemas']['EventTrialsListResponse']
-export type EventTimelineResponse = components['schemas']['EventTimelineResponse']
-export type EventTimelinePoint = components['schemas']['EventTimelinePoint']
-export type EventEpisodeRecord = components['schemas']['EventEpisodeRecord']
-export type EventsRadarResponse = components['schemas']['EventsRadarResponse']
-export type PublishedRadarEventItem = components['schemas']['PublishedRadarEventItem']
-export type WatchPoolRadarItem = components['schemas']['WatchPoolRadarItem']
-export type RadarHorizonImpact = components['schemas']['RadarHorizonImpact']
-export type RadarHistoricalAnalog = components['schemas']['RadarHistoricalAnalog']
-export type ConfluenceReportModel = components['schemas']['ConfluenceReportModel']
-export type ConfluenceLivePolarityModel = components['schemas']['ConfluenceLivePolarityModel']
-export type ConfluenceHorizonStatsModel = components['schemas']['ConfluenceHorizonStatsModel']
-
-export const eventsQuery = queryOptions({
-  queryKey: ['events'],
-  staleTime: Infinity,
-  gcTime: Infinity,
-  queryFn: async ({ signal }): Promise<EventsListResponse> => {
-    const { data, error } = await api.GET('/api/events', { signal })
-    if (error || !data) throw new ApiError(detail(error, '事件实验室读取失败'))
-    return data
-  },
-})
-
-export const eventTrialsQuery = queryOptions({
-  queryKey: ['event-trials'],
-  staleTime: Infinity,
-  gcTime: Infinity,
-  queryFn: async ({ signal }): Promise<EventTrialsListResponse> => {
-    const { data, error } = await api.GET('/api/events/trials', {
-      params: { query: { limit: 500 } },
-      signal,
-    })
-    if (error || !data) throw new ApiError(detail(error, '试验账本读取失败'))
-    return data
-  },
-})
-
-export const eventsRadarQuery = queryOptions({
-  queryKey: ['events-radar'],
-  staleTime: Infinity,
-  gcTime: Infinity,
-  queryFn: async ({ signal }): Promise<EventsRadarResponse> => {
-    const { data, error } = await api.GET('/api/events/radar', { signal })
-    if (error || !data) throw new ApiError(detail(error, '生效事件雷达读取失败'))
-    return data
-  },
-})
 
 export const eventTimelineQuery = (eventId: number) =>
   queryOptions({
     queryKey: ['event-timeline', eventId],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     placeholderData: keepPreviousData,
-    queryFn: async ({ signal }): Promise<EventTimelineResponse> => {
-      const { data, error } = await api.GET('/api/events/{event_id}/timeline', {
-        params: { path: { event_id: eventId } },
-        signal,
-      })
-      if (error || !data) throw new ApiError(detail(error, '事件历史触发时间轴读取失败'))
-      return data
-    },
+    queryFn: async ({ signal }): Promise<EventTimelineResponse> =>
+      unwrap(await api.GET('/api/events/{event_id}/timeline', { params: { path: { event_id: eventId } }, signal }), '事件历史触发时间轴读取失败'),
   })
-
-export type StrategyListResponse = components['schemas']['StrategyListResponse']
-export type StrategyRecordModel = components['schemas']['StrategyRecordModel']
-export type StrategyTrialModel = components['schemas']['StrategyTrialModel']
-export type StrategyTrialsListResponse = components['schemas']['StrategyTrialsListResponse']
-export type StrategyFamilyFdrSummaryModel = components['schemas']['StrategyFamilyFdrSummaryModel']
-export type TargetExposureSignalResponse = components['schemas']['TargetExposureSignalResponse']
-export type TargetExposureLegModel = components['schemas']['TargetExposureLegModel']
-export type TargetExposureTrialModel = components['schemas']['TargetExposureTrialModel']
-export type ReferenceStopModel = components['schemas']['ReferenceStopModel']
-export type EnumItemModel = components['schemas']['EnumItemModel']
-
-export const strategiesQuery = queryOptions({
-  queryKey: ['strategies'],
-  staleTime: Infinity,
-  gcTime: Infinity,
-  queryFn: async ({ signal }): Promise<StrategyListResponse> => {
-    const { data, error } = await api.GET('/api/strategies', {
-      params: { query: { limit: 200 } },
-      signal,
-    })
-    if (error || !data) throw new ApiError(detail(error, '策略列表读取失败'))
-    return data
-  },
-})
-
-export const strategyTrialsQuery = queryOptions({
-  queryKey: ['strategy-trials'],
-  staleTime: Infinity,
-  gcTime: Infinity,
-  queryFn: async ({ signal }): Promise<StrategyTrialsListResponse> => {
-    const { data, error } = await api.GET('/api/strategies/trials', {
-      params: { query: { limit: 500 } },
-      signal,
-    })
-    if (error || !data) throw new ApiError(detail(error, '策略试验账本读取失败'))
-    return data
-  },
-})
 
 export const strategySignalQuery = (strategyId: number, asOf?: string | null) =>
   queryOptions({
     queryKey: ['strategy-signal', strategyId, asOf?.trim() || 'latest'],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<TargetExposureSignalResponse> => {
-      const cleanedAsOf = asOf?.trim()
-      const { data, error } = await api.GET('/api/strategies/{strategy_id}/signal', {
-        params: {
-          path: { strategy_id: strategyId },
-          query: cleanedAsOf ? { as_of: cleanedAsOf } : undefined,
-        },
-        signal,
-      })
-      if (error || !data) throw new ApiError(detail(error, '策略实时信号读取失败'))
-      return data
+      const cleaned = asOf?.trim()
+      return unwrap(
+        await api.GET('/api/strategies/{strategy_id}/signal', {
+          params: { path: { strategy_id: strategyId }, query: cleaned ? { as_of: cleaned } : undefined },
+          signal,
+        }),
+        '策略实时信号读取失败',
+      )
     },
   })
 
-async function fetchReadOnlyOptionalJson<T>(
-  path: string,
-  fallbackError: string,
-  signal?: AbortSignal,
-): Promise<T | null> {
-  const origin = globalThis.location?.origin || 'http://localhost'
-  const url = new URL(path, origin).toString()
-  const request = new Request(url, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    signal,
+export const macroChartsQuery = (range: MacroChartsRange = '5Y') =>
+  queryOptions({
+    queryKey: ['macro-charts', range],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }): Promise<MacroChartsResponse | null> =>
+      unwrapOptional(await api.GET('/api/screens/macro-charts', { params: { query: { range } }, signal }), '宏观与跨资产图表读取失败'),
   })
-  const response = await globalThis.fetch(request)
-  if (response.status === 404 || response.status === 405 || response.status === 501) {
-    return null
-  }
-  if (!response.ok) {
-    let payload: unknown
-    try {
-      payload = await response.json()
-    } catch {
-      payload = undefined
-    }
-    throw new ApiError(detail(payload, fallbackError))
-  }
-  const text = await response.text()
-  if (!text.trim()) return null
-  return JSON.parse(text) as T
+
+export const macroVolDrilldownQuery = (symbol: string, window = 252) => {
+  const normalized = symbol.trim().toUpperCase()
+  const clamped = Math.max(21, Math.min(1260, Math.round(window)))
+  return queryOptions({
+    queryKey: ['macro-vol-drilldown', normalized, clamped],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }): Promise<MacroVolDrilldownResponse | null> =>
+      normalized
+        ? unwrapOptional(
+            await api.GET('/api/screens/macro-charts/vol/{symbol}', { params: { path: { symbol: normalized }, query: { window: clamped } }, signal }),
+            `${normalized} 因果波动率时序读取失败`,
+          )
+        : null,
+  })
+}
+
+export const eventCoOccurrenceQuery = (eventId: number | null | undefined) => {
+  const validId = typeof eventId === 'number' && Number.isInteger(eventId) && eventId > 0 ? eventId : 0
+  return queryOptions({
+    queryKey: ['event-co-occurrence', validId],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    queryFn: async ({ signal }): Promise<EventCoOccurrenceResponse | null> =>
+      validId > 0
+        ? unwrapOptional(
+            await api.GET('/api/events/{event_id}/co-occurrence', { params: { path: { event_id: validId } }, signal }),
+            '事件四柱历史共现矩阵读取失败',
+          )
+        : null,
+  })
+}
+
+export const quickFactQuery = (rawSymbol: string) => {
+  const cleaned = rawSymbol.trim().toUpperCase()
+  return queryOptions({
+    queryKey: ['quick-fact', cleaned],
+    staleTime: 60_000,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    queryFn: async ({ signal }): Promise<QuickFactResponse | null> =>
+      cleaned
+        ? unwrapOptional(
+            await api.GET('/api/screens/quick-fact/{symbol}', { params: { path: { symbol: cleaned } }, signal }),
+            `${cleaned} 标的速览读取失败`,
+          )
+        : null,
+  })
 }
 
 export const crossAssetProfileQuery = (window = 252) =>
   queryOptions({
     queryKey: ['math-cross-asset-profile', window],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
     queryFn: async ({ signal }): Promise<CrossAssetProfileResponse | null> =>
-      fetchReadOnlyOptionalJson<CrossAssetProfileResponse>(
-        `/api/math/cross-asset-profile?window=${encodeURIComponent(String(window))}`,
+      unwrapOptional(
+        await api.GET('/api/math/cross-asset-profile', { params: { query: { window } }, signal }),
         '跨资产 PCA 与波动率画像读取失败',
-        signal,
-      ),
+      ) as CrossAssetProfileResponse | null,
   })
 
-export const regimeMatrixQuery = (target: {
-  strategyId?: number | null
-  eventId?: number | null
-  includeCrossAsset?: boolean
-}) => {
+export const regimeMatrixQuery = (target: { strategyId?: number | null; eventId?: number | null; includeCrossAsset?: boolean }) => {
   const hasStrategy = target.strategyId != null && target.strategyId > 0
   const hasEvent = !hasStrategy && target.eventId != null && target.eventId > 0
   const targetKind = hasStrategy ? 'strategy' : hasEvent ? 'event' : 'none'
   const targetId = hasStrategy ? target.strategyId! : hasEvent ? target.eventId! : 0
   const includeCrossAsset = target.includeCrossAsset ?? false
   return queryOptions({
-    queryKey: [
-      'math-regime-matrix',
-      targetKind,
-      targetId,
-      includeCrossAsset ? 'with-cross-asset' : 'regime-only',
-    ],
+    queryKey: ['math-regime-matrix', targetKind, targetId, includeCrossAsset ? 'with-cross-asset' : 'regime-only'],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<RegimeMatrixResponse | null> => {
-      if (targetKind === 'none') return null
-      const queryParam =
-        targetKind === 'strategy'
-          ? `strategy_id=${encodeURIComponent(String(targetId))}`
-          : `event_id=${encodeURIComponent(String(targetId))}`
-      const crossAssetParam = `include_cross_asset=${includeCrossAsset ? 'true' : 'false'}`
-      return fetchReadOnlyOptionalJson<RegimeMatrixResponse>(
-        `/api/math/regime-matrix?${queryParam}&${crossAssetParam}`,
-        '波动率分期稳定性矩阵读取失败',
-        signal,
-      )
-    },
+    queryFn: async ({ signal }): Promise<RegimeMatrixResponse | null> =>
+      targetKind === 'none'
+        ? null
+        : (unwrapOptional(
+            await api.GET('/api/math/regime-matrix', {
+              params: {
+                query: {
+                  ...(targetKind === 'strategy' ? { strategy_id: targetId } : { event_id: targetId }),
+                  include_cross_asset: includeCrossAsset,
+                },
+              },
+              signal,
+            }),
+            '波动率分期稳定性矩阵读取失败',
+          ) as RegimeMatrixResponse | null),
   })
 }
 
@@ -539,36 +629,33 @@ export const simulationsQuery = (strategyId: number, limit = 20) =>
   queryOptions({
     queryKey: ['simulations', strategyId, limit],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<SimulationsListResponse | null> => {
-      if (strategyId <= 0) return null
-      return fetchReadOnlyOptionalJson<SimulationsListResponse>(
-        `/api/simulations?strategy_id=${encodeURIComponent(String(strategyId))}&limit=${encodeURIComponent(String(limit))}`,
-        '蒙特卡洛模拟快照读取失败',
-        signal,
-      )
-    },
+    queryFn: async ({ signal }): Promise<SimulationsListResponse | null> =>
+      strategyId > 0
+        ? (unwrapOptional(
+            await api.GET('/api/simulations', { params: { query: { strategy_id: strategyId, limit } }, signal }),
+            '蒙特卡洛模拟快照读取失败',
+          ) as SimulationsListResponse | null)
+        : null,
   })
 
-export const strategyTearsheetQuery = (
-  strategyId: number,
-  split: QuantSplitMode = 'dev_only',
-  freq: TearsheetFreq = 'daily',
-) =>
+export const strategyTearsheetQuery = (strategyId: number, split: QuantSplitMode = 'dev_only', freq: TearsheetFreq = 'daily') =>
   queryOptions({
     queryKey: ['strategy-tearsheet', strategyId, split, freq],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<StrategyTearsheetResponse | null> => {
-      if (strategyId <= 0) return null
-      return fetchReadOnlyOptionalJson<StrategyTearsheetResponse>(
-        `/api/strategies/${encodeURIComponent(String(strategyId))}/tearsheet?split=${encodeURIComponent(split)}&freq=${encodeURIComponent(freq)}`,
-        '策略 Tearsheet 时序曲线读取失败',
-        signal,
-      )
-    },
+    queryFn: async ({ signal }): Promise<StrategyTearsheetResponse | null> =>
+      strategyId > 0
+        ? unwrapOptional(
+            await api.GET('/api/strategies/{strategy_id}/tearsheet', {
+              params: { path: { strategy_id: strategyId }, query: { split, freq } },
+              signal,
+            }),
+            '策略 Tearsheet 时序曲线读取失败',
+          )
+        : null,
   })
 
 export const strategiesCompareQuery = (ids: readonly number[], split: QuantSplitMode = 'dev_only') => {
@@ -577,74 +664,28 @@ export const strategiesCompareQuery = (ids: readonly number[], split: QuantSplit
   return queryOptions({
     queryKey: ['strategies-compare', idsParam, split],
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
-    queryFn: async ({ signal }): Promise<StrategiesCompareResponse | null> => {
-      if (normalizedIds.length < 2) return null
-      return fetchReadOnlyOptionalJson<StrategiesCompareResponse>(
-        `/api/strategies/compare?ids=${encodeURIComponent(idsParam)}&split=${encodeURIComponent(split)}`,
-        '多策略对比曲线读取失败',
-        signal,
-      )
-    },
+    queryFn: async ({ signal }): Promise<StrategiesCompareResponse | null> =>
+      normalizedIds.length >= 2
+        ? unwrapOptional(
+            await api.GET('/api/strategies/compare', { params: { query: { ids: idsParam, split } }, signal }),
+            '多策略对比曲线读取失败',
+          )
+        : null,
   })
 }
 
-const SCREEN_QUERY_KEYS = new Set<string>([
-  'market',
-  'breadth',
-  'volatility',
-  'sectors',
-  'sector',
-  'momentum',
-  'valuation',
-  'valuation-history',
-  'dossiers',
-  'dossier',
-  'dossier-versions',
-  'dossier-version',
-  'events',
-  'events-radar',
-  'event-trials',
-  'event-timeline',
-  'strategies',
-  'strategy-trials',
-  'strategy-signal',
-  'strategy-tearsheet',
-  'strategies-compare',
-  'math-cross-asset-profile',
-  'math-regime-matrix',
-  'simulations',
-  'status-stale',
-])
-
-const GENERATION_SYNC_DEBOUNCE_MS = 150
-
-function useInvalidateScreens() {
-  const queryClient = useQueryClient()
-  return useCallback(
-    () =>
-      queryClient.invalidateQueries({
-        predicate: (q) => SCREEN_QUERY_KEYS.has(q.queryKey[0] as string),
-        refetchType: 'active',
-      }),
-    [queryClient],
-  )
-}
-
-export type StatusResponse = components['schemas']['StatusResponse']
-export type StatusStaleResponse = components['schemas']['StatusStaleResponse']
+// ---------------------------------------------------------------------------
+// Status & Predicate-Based Generation Sync
+// ---------------------------------------------------------------------------
 
 export const statusQuery = queryOptions({
   queryKey: ['status'],
   staleTime: 0,
   refetchInterval: 300_000,
   retry: false,
-  queryFn: async ({ signal }) => {
-    const { data, error } = await api.GET('/api/status', { signal })
-    if (error || !data) throw new ApiError('状态读取失败')
-    return data
-  },
+  queryFn: async ({ signal }) => unwrap(await api.GET('/api/status', { signal }), '状态读取失败'),
 })
 
 export const statusStaleQuery = (generation: number | null | undefined) =>
@@ -653,47 +694,34 @@ export const statusStaleQuery = (generation: number | null | undefined) =>
     staleTime: Infinity,
     gcTime: 300_000,
     retry: false,
-    queryFn: async ({ signal }) => {
-      const { data, error } = await api.GET('/api/status/stale', { signal })
-      if (error || !data) throw new ApiError('异常数据集明细读取失败')
-      return data
-    },
+    queryFn: async ({ signal }) => unwrap(await api.GET('/api/status/stale', { signal }), '异常数据集明细读取失败'),
   })
 
 export function useGenerationSync() {
-  const invalidate = useInvalidateScreens()
+  const queryClient = useQueryClient()
+  const invalidate = useCallback(
+    () => queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'status', refetchType: 'active' }),
+    [queryClient],
+  )
   const lastGeneration = useRef<number | null>(null)
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { data } = useQuery(statusQuery)
 
   useEffect(
     () => () => {
-      if (debounceTimer.current !== null) {
-        clearTimeout(debounceTimer.current)
-        debounceTimer.current = null
-      }
+      if (debounceTimer.current !== null) clearTimeout(debounceTimer.current)
     },
     [],
   )
 
   useEffect(() => {
     if (data == null) return
-    const warmCacheMismatch = markWarmCacheVerified(data.generation)
-    if (warmCacheMismatch) {
-      clearWarmCache()
-      if (debounceTimer.current !== null) {
-        clearTimeout(debounceTimer.current)
-        debounceTimer.current = null
-      }
-      void invalidate()
-    } else if (lastGeneration.current !== null && data.generation !== lastGeneration.current) {
-      if (debounceTimer.current !== null) {
-        clearTimeout(debounceTimer.current)
-      }
+    if (lastGeneration.current !== null && data.generation !== lastGeneration.current) {
+      if (debounceTimer.current !== null) clearTimeout(debounceTimer.current)
       debounceTimer.current = setTimeout(() => {
         debounceTimer.current = null
         void invalidate()
-      }, GENERATION_SYNC_DEBOUNCE_MS)
+      }, 150)
     }
     lastGeneration.current = data.generation
   }, [data, invalidate])

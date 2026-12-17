@@ -1,596 +1,376 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, AlertTriangle, ArrowRight, Flame, Radio, Sparkles } from 'lucide-react'
+import { ArrowRight, Radio } from 'lucide-react'
 import { useCallback, useMemo } from 'react'
 import { Link, useNavigate } from 'react-router'
-import type { FourPillarItemModel, FourPillarsRadarModel, PillarRiskState } from '@/api/quickFactQueries'
 import {
-  type DossierSummaryItem,
-  type EventRecordModel,
-  type EventTrialModel,
-  type MarketScreen,
+  type EventTimelinePoint,
+  type FourPillarItemModel,
+  type MarketCard,
+  type MarketScreenWithPillars,
+  PILLAR_STATE_STYLE,
+  type PillarRiskState,
+  type RadarScreenResponse,
   type StrategyRecordModel,
-  dossiersQuery,
-  eventsQuery,
+  type TargetExposureSignalResponse,
   eventsRadarQuery,
   eventTimelineQuery,
-  eventTrialsQuery,
   marketQuery,
-  momentumQuery,
+  radarScreenQuery,
   strategiesQuery,
-  valuationQuery,
 } from '@/api/queries'
-import { MethodNote } from '@/components/Primitives'
-import { useQuickFact } from '@/components/QuickFactContext'
-import { changeColor, price } from '@/lib/format'
+import { AmbientSparklineSvg } from '@/components/charts/AmbientSparklineSvg'
+import { CHART_COLORS } from '@/components/charts/chartTheme'
+import { MethodologyPopover, StatusBadge } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
-import { ActiveRadarPanel } from '@/pages/events/ActiveRadarPanel'
-import { groupEventsByKey } from '@/pages/events/eventsHelpers'
-import { groupStrategiesByKey } from '@/pages/events/strategyHelpers'
-import {
-  compareRows,
-  evaluateAttention,
-  zoneBadgeStyle,
-  zoneShortLabel,
-} from '@/pages/valuation/helpers'
-import { PromotedStrategiesMonitor } from './PromotedStrategiesMonitor'
+import { FUNDING_STATE_STYLE, STATE_TONE } from '@/pages/market/marketFormat'
+import { PromotedStrategiesMonitor, type RadarPillarSummary } from './PromotedStrategiesMonitor'
+import { RadarActiveEventsPanel, ResearchBacklogDisclosure } from './RadarActiveEventsPanel'
+import type { RecentSignalTrace } from './SignalPulseChart'
 
-const EMPTY_EVENTS: EventRecordModel[] = []
-const EMPTY_TRIALS: EventTrialModel[] = []
 const EMPTY_STRATEGIES: StrategyRecordModel[] = []
+const NAV_LINKS = [
+  { to: '/valuation?filter=attention', label: '估值关注' },
+  { to: '/market', label: '市场全景' },
+  { to: '/quant', label: '量化验证' },
+] as const
 
-type MarketScreenWithPillars = MarketScreen & {
-  four_pillars?: FourPillarsRadarModel | null
+const PILLAR_SPARK_KEYS: Record<string, readonly string[]> = {
+  trend_breadth: ['SPX', 'SPY'],
+  trend: ['SPX', 'SPY'],
+  vol_tail: ['VIX'],
+  volatility: ['VIX'],
+  credit_funding: ['HY_OAS', 'HYG_IEF'],
+  credit: ['HY_OAS', 'HYG_IEF'],
+  rates_carry: ['US10Y', 'REAL10Y'],
 }
 
-const PILLAR_STATE_META: Record<
-  PillarRiskState,
-  { accent: string; chip: string; fallbackLabel: string }
-> = {
-  normal: {
-    accent: 'bg-emerald-400',
-    chip: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300',
-    fallbackLabel: '常态',
-  },
-  alert: {
-    accent: 'bg-amber-400',
-    chip: 'border-amber-500/28 bg-amber-500/14 text-amber-300',
-    fallbackLabel: '预警',
-  },
-  high: {
-    accent: 'bg-rose-400',
-    chip: 'border-rose-500/28 bg-rose-500/14 text-rose-300',
-    fallbackLabel: '高压',
-  },
-  unknown: {
-    accent: 'bg-slate-500',
-    chip: 'border-border-strong bg-elevated text-muted-foreground',
-    fallbackLabel: '未知',
-  },
+function sanitizeRegimeLabel(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const stripped = raw.replace(/^[a-z0-9_]+\s*[:：]\s*/i, '').trim()
+  return stripped || raw.trim()
 }
 
-const DEFAULT_FUNDING_META = {
-  label: '资金未知',
-  cls: 'border-border-strong bg-elevated text-muted-foreground',
-} as const
-
-const FUNDING_STATE_META: Record<string, { label: string; cls: string }> = {
-  ample: { label: '资金充裕', cls: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300' },
-  tightening: { label: '资金趋紧', cls: 'border-amber-500/28 bg-amber-500/14 text-amber-300' },
-  stressed: { label: '资金承压', cls: 'border-rose-500/28 bg-rose-500/14 text-rose-300' },
-  unknown: DEFAULT_FUNDING_META,
+function sparkColorForState(state: PillarRiskState): string {
+  if (state === 'high') return CHART_COLORS.neg
+  if (state === 'alert') return CHART_COLORS.warn
+  if (state === 'normal') return CHART_COLORS.info
+  return CHART_COLORS.benchB
 }
 
-function fmtSigned(v: number | null | undefined, digits = 1): string {
-  if (v == null || !Number.isFinite(v)) return '—'
-  return `${v > 0 ? '+' : ''}${v.toFixed(digits)}%`
-}
-
-function fmtMetricValue(value: number | null, unit: string): string {
-  if (value == null || !Number.isFinite(value)) return '—'
-  const digits = Math.abs(value) >= 100 ? 0 : Math.abs(value) >= 10 ? 1 : 2
-  if (unit === '%') return `${value.toFixed(digits)}%`
-  if (unit === 'bp' || unit === 'bps') return `${value.toFixed(1)}bp`
-  if (unit === 'pp') return `${value.toFixed(2)}pp`
-  return `${value.toFixed(digits)}${unit}`
-}
-
-type CompactPillarCard = {
-  key: string
-  title: string
-  state: PillarRiskState
-  stateLabel: string
-  summary: string
-  pills: string[]
-}
-
-function deriveFourPillars(market: MarketScreenWithPillars | undefined): {
+function extractVerdict(market: MarketScreenWithPillars | undefined): {
   regimeLabel: string | null
   overallState: PillarRiskState
-  cards: CompactPillarCard[]
+  pillars: (RadarPillarSummary & { sparkline: readonly number[] })[]
 } | null {
   if (!market) return null
-  const fp = market.four_pillars
-  if (fp && Array.isArray(fp.pillars) && fp.pillars.length > 0) {
-    const cards: CompactPillarCard[] = fp.pillars.map((p: FourPillarItemModel) => ({
-      key: p.key,
-      title: p.title,
-      state: p.state,
-      stateLabel: p.state_label || PILLAR_STATE_META[p.state].fallbackLabel,
-      summary: p.summary,
-      pills: (p.metrics ?? []).slice(0, 3).map((m) => `${m.label} ${fmtMetricValue(m.value, m.unit)}`),
-    }))
-    return {
-      regimeLabel: fp.regime_label,
-      overallState: fp.overall_state,
-      cards,
+  const cardByKey = new Map<string, MarketCard>()
+  for (const g of market.groups ?? []) {
+    for (const c of g.cards) cardByKey.set(c.key, c)
+  }
+  const sparkFor = (key: string): readonly number[] => {
+    for (const ck of PILLAR_SPARK_KEYS[key] ?? []) {
+      const sp = cardByKey.get(ck)?.sparkline
+      if (sp && sp.length >= 2) return sp.slice(-30)
     }
+    return []
   }
 
-  // Graceful fallback to legacy market.summary.channels + plumbing when C1 four_pillars is absent.
-  const channels = market.summary?.channels ?? []
-  if (channels.length === 0) return null
-  const cards: CompactPillarCard[] = channels.map((ch) => ({
-    key: ch.key,
-    title: ch.title,
-    state: ch.state,
-    stateLabel: PILLAR_STATE_META[ch.state].fallbackLabel,
-    summary: ch.readings.slice(0, 2).join(' · ') || '—',
-    pills: ch.readings.slice(0, 2),
-  }))
-  const fundingState = market.plumbing?.funding_state ?? 'unknown'
-  const ratesState: PillarRiskState =
-    fundingState === 'stressed' ? 'high' : fundingState === 'tightening' ? 'alert' : fundingState === 'ample' ? 'normal' : 'unknown'
-  cards.push({
-    key: 'funding_plumbing',
-    title: '资金管道与利率',
-    state: ratesState,
-    stateLabel: FUNDING_STATE_META[fundingState]?.label ?? '未知',
-    summary:
-      market.plumbing?.sofr_iorb_5d_median_bp != null
-        ? `SOFR−IORB 5D中位 ${market.plumbing.sofr_iorb_5d_median_bp.toFixed(1)}bp`
-        : '描述性资金监测',
-    pills:
-      market.plumbing?.reserves_tn != null
-        ? [`准备金 $${market.plumbing.reserves_tn.toFixed(2)}T`]
-        : [],
-  })
+  const fp = market.four_pillars
+  if (fp?.pillars?.length) {
+    return {
+      regimeLabel: sanitizeRegimeLabel(fp.regime_label),
+      overallState: fp.overall_state,
+      pillars: fp.pillars.map((p: FourPillarItemModel) => ({
+        key: p.key,
+        title: p.title,
+        state: p.state,
+        stateLabel: p.state_label || PILLAR_STATE_STYLE[p.state].label,
+        sparkline: sparkFor(p.key),
+      })),
+    }
+  }
+  const ch = market.summary?.channels ?? []
+  if (ch.length === 0) return null
   return {
-    regimeLabel: market.summary?.conclusion?.name ?? null,
-    overallState: market.summary?.conclusion?.level ?? 'unknown',
-    cards,
+    regimeLabel: sanitizeRegimeLabel(market.summary?.conclusion?.name),
+    overallState: (market.summary?.conclusion?.level ?? 'unknown') as PillarRiskState,
+    pillars: ch.map((c) => ({
+      key: c.key,
+      title: c.title,
+      state: c.state,
+      stateLabel: PILLAR_STATE_STYLE[c.state].label,
+      sparkline: sparkFor(c.key),
+    })),
+  }
+}
+
+function extractVerdictFromBff(bff: RadarScreenResponse): {
+  regimeLabel: string | null
+  overallState: PillarRiskState
+  pillars: (RadarPillarSummary & { sparkline: readonly number[] })[]
+} | null {
+  const ms = bff.market_summary
+  const pillars = (ms.pillars ?? []).map((p) => ({
+    key: p.key,
+    title: p.title,
+    state: p.state,
+    stateLabel: p.state_label || PILLAR_STATE_STYLE[p.state].label,
+    sparkline: p.sparkline ?? [],
+  }))
+  if (pillars.length === 0 && !ms.regime_label) return null
+  return {
+    regimeLabel: sanitizeRegimeLabel(ms.regime_label),
+    overallState: ms.overall_state,
+    pillars,
   }
 }
 
 export function RadarPage() {
-  const queryClient = useQueryClient()
+  const qc = useQueryClient()
   const navigate = useNavigate()
-  const { openQuickFact } = useQuickFact()
 
-  const radarQuery = useQuery(eventsRadarQuery)
-  const stratQuery = useQuery(strategiesQuery)
-  const eventsListQuery = useQuery(eventsQuery)
-  const trialsQuery = useQuery(eventTrialsQuery)
-  const marketDataQuery = useQuery({ ...marketQuery, retry: false })
-  const valuationDataQuery = useQuery({ ...valuationQuery(), retry: false })
-  const dossiersDataQuery = useQuery({ ...dossiersQuery(true), retry: false })
-  const momentumDataQuery = useQuery({ ...momentumQuery, retry: false })
+  // 1-trip War-Room BFF (`/api/screens/radar`); only falls back to 3 legacy endpoints when unavailable (e.g. 404).
+  const bffQuery = useQuery(radarScreenQuery)
+  const bff = bffQuery.data ?? null
+  const useLegacyFallback = bffQuery.isError || (bffQuery.isSuccess && bff === null)
+
+  const radarQuery = useQuery({ ...eventsRadarQuery, enabled: useLegacyFallback })
+  const stratQuery = useQuery({ ...strategiesQuery, enabled: useLegacyFallback })
+  const marketDataQuery = useQuery({ ...marketQuery, retry: false, enabled: useLegacyFallback })
 
   const prefetchTimeline = useCallback(
-    (eventId: number) => {
-      if (eventId <= 0) return
-      void queryClient.prefetchQuery(eventTimelineQuery(eventId))
+    (id: number) => {
+      if (id > 0) void qc.prefetchQuery(eventTimelineQuery(id))
     },
-    [queryClient],
+    [qc],
   )
 
-  const events = eventsListQuery.data?.events ?? EMPTY_EVENTS
-  const allTrials = trialsQuery.data?.trials ?? EMPTY_TRIALS
-  const strategies = stratQuery.data?.items ?? EMPTY_STRATEGIES
-
-  const publishedGroups = useMemo(
-    () =>
-      groupEventsByKey(events).filter(
-        (g): g is typeof g & { publishedVersion: EventRecordModel } => g.publishedVersion != null,
-      ),
-    [events],
-  )
-
-  const pendingPromotableCount = useMemo(() => {
-    const seenFamilies = new Set<string>()
-    const pubHashes = new Set(publishedGroups.map((g) => g.publishedVersion.spec_hash).filter(Boolean))
-    for (const t of allTrials) {
-      if (t.verdict === 'promotable' && !pubHashes.has(t.spec_hash)) {
-        seenFamilies.add(t.hypothesis_family)
+  const { promotedStrategies, candidateCount, signalsById, recentSignalTraces } = useMemo(() => {
+    if (bff) {
+      const items = [...(bff.promoted_strategies ?? [])].sort((a, b) => a.strategy.key.localeCompare(b.strategy.key))
+      const sigMap: Record<number, TargetExposureSignalResponse> = {}
+      const traceMap: Record<number, RecentSignalTrace> = {}
+      for (const item of items) {
+        sigMap[item.strategy.id] = item.signal
+        if (item.recent_signal_trace && (item.recent_signal_trace.points?.length ?? 0) >= 2) {
+          traceMap[item.strategy.id] = {
+            primary_symbol: item.recent_signal_trace.primary_symbol,
+            points: item.recent_signal_trace.points ?? [],
+          }
+        }
+      }
+      return {
+        promotedStrategies: items.map((item) => item.strategy),
+        candidateCount: bff.backlog_counts.dev_strategies,
+        signalsById: sigMap,
+        recentSignalTraces: traceMap,
       }
     }
-    return seenFamilies.size
-  }, [allTrials, publishedGroups])
+    const allItems = stratQuery.data?.items ?? EMPTY_STRATEGIES
+    const byKey = new Map<string, StrategyRecordModel>()
+    let nonPromoted = 0
+    for (const s of allItems) {
+      if (s.status !== 'promoted') {
+        nonPromoted += 1
+        continue
+      }
+      const prev = byKey.get(s.key)
+      if (!prev || s.version > prev.version) byKey.set(s.key, s)
+    }
+    return {
+      promotedStrategies: Array.from(byKey.values()).sort((a, b) => a.key.localeCompare(b.key)),
+      candidateCount: nonPromoted,
+      signalsById: undefined,
+      recentSignalTraces: undefined,
+    }
+  }, [bff, stratQuery.data?.items])
 
-  const promotedStrategies = useMemo(() => {
-    return groupStrategiesByKey(strategies)
-      .map((g) => g.promotedVersion)
-      .filter((v): v is StrategyRecordModel => v != null)
-  }, [strategies])
-
-  const publishedAllCount = radarQuery.data?.published_all?.length ?? publishedGroups.length
-  const publishedActiveCount = radarQuery.data?.published_active?.length ?? 0
-  const waitingOosCount = radarQuery.data?.waiting_oos_pool?.length ?? 0
-
-  const marketWithPillars = marketDataQuery.data as MarketScreenWithPillars | undefined
-  const pillarSnapshot = useMemo(() => deriveFourPillars(marketWithPillars), [marketWithPillars])
-  const fundingMeta =
-    FUNDING_STATE_META[marketWithPillars?.plumbing?.funding_state ?? 'unknown'] ?? DEFAULT_FUNDING_META
-
-  // Watchlist attention alerts (reuses valuation helpers, read-only).
-  const activeDossierBySymbol = useMemo(() => {
-    const map = new Map<string, DossierSummaryItem>()
-    for (const item of dossiersDataQuery.data?.items ?? []) {
-      if (item.status === 'active') map.set(item.symbol, item)
+  const eventTraces = useMemo<Record<number, readonly EventTimelinePoint[]> | undefined>(() => {
+    if (!bff) return undefined
+    const map: Record<number, readonly EventTimelinePoint[]> = {}
+    for (const item of bff.active_events ?? []) {
+      const evId = item.event.event_id
+      if (item.price_trace && item.price_trace.length > 0) {
+        map[evId] = item.price_trace
+      } else if (item.price_series.dates && item.price_series.closes) {
+        const trigSet = new Set(item.trigger_dates ?? [])
+        const epSet = new Set(item.episode_start_dates ?? [])
+        map[evId] = item.price_series.dates.map((d, idx) => ({
+          date: d,
+          close: item.price_series.closes?.[idx] ?? 0,
+          triggered: trigSet.has(d),
+          episode_start: epSet.has(d),
+        }))
+      }
     }
     return map
-  }, [dossiersDataQuery.data])
+  }, [bff])
 
-  const attentionAlerts = useMemo(() => {
-    const rows = valuationDataQuery.data?.rows ?? []
-    return rows
-      .map((row) => ({
-        row,
-        att: evaluateAttention(row, activeDossierBySymbol.get(row.symbol)),
-      }))
-      .filter((entry) => entry.att.needsAttention)
-      .sort((a, b) => compareRows(a.row, b.row, 'attention', 'desc', activeDossierBySymbol))
-      .slice(0, 6)
-  }, [activeDossierBySymbol, valuationDataQuery.data])
-
-  // Momentum pullback spotlight (featured picks first, then pullback_ready candidates).
-  const pullbackSpotlight = useMemo(() => {
-    const mom = momentumDataQuery.data
-    if (!mom) return []
-    const featured = mom.featured_picks ?? []
-    if (featured.length > 0) return featured.slice(0, 6)
-    const ready = (mom.candidates ?? []).filter((c) => c.pullback_ready)
-    if (ready.length > 0) return ready.slice(0, 6)
-    return (mom.candidates ?? []).slice(0, 6)
-  }, [momentumDataQuery.data])
+  const market = marketDataQuery.data as MarketScreenWithPillars | undefined
+  const verdict = useMemo(
+    () => (bff ? extractVerdictFromBff(bff) : extractVerdict(market)),
+    [bff, market],
+  )
+  const rawFundingKey = bff ? bff.market_summary.funding_state : (market?.plumbing?.funding_state ?? 'unknown')
+  const fundingKey: keyof typeof FUNDING_STATE_STYLE =
+    rawFundingKey in FUNDING_STATE_STYLE ? (rawFundingKey as keyof typeof FUNDING_STATE_STYLE) : 'unknown'
+  const showFundingBadge = Boolean(bff ? rawFundingKey && rawFundingKey !== 'unknown' : market?.plumbing)
+  const funding = FUNDING_STATE_STYLE[fundingKey]
+  const radarData = bff ? bff.events_radar : radarQuery.data
+  const asOf = bff?.as_of ?? radarData?.as_of ?? null
+  const activeCount = radarData?.published_active?.length ?? 0
+  const allCount = radarData?.published_all?.length ?? 0
+  const radarPending = useLegacyFallback ? radarQuery.isPending : bffQuery.isPending
+  const stratPending = useLegacyFallback ? stratQuery.isPending : bffQuery.isPending
+  const stratError = useLegacyFallback ? stratQuery.isError : false
+  const stratErrorMessage =
+    useLegacyFallback && stratQuery.error instanceof Error ? stratQuery.error.message : undefined
+  const chainValid = bff ? bff.chain_valid : stratQuery.data?.chain_valid
+  const chainErrors = bff ? bff.chain_errors : stratQuery.data?.chain_errors
+  const topError = useLegacyFallback && radarQuery.isError ? radarQuery.error.message : null
 
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto bg-canvas text-foreground">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3">
-        {/* Daily 60-Second Read-Only Radar Cockpit Header */}
+    <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas text-primary">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-5 p-4">
+        {/* Tier 1: Compact 48px Glass Verdict Bar */}
         <section
           aria-label="实战雷达概览"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3.5 py-2.5"
+          className="tb-glass flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-2.5"
         >
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+          <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
+            <h1 className="inline-flex items-center gap-2 text-heading font-semibold tracking-tight text-primary">
               <Radio className="h-4 w-4 text-pos" aria-hidden="true" />
               <span>实战雷达</span>
             </h1>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              已挂出事件 {publishedAllCount}（近期生效 {publishedActiveCount}）· 已晋升策略 {promotedStrategies.length}{' '}
-              · 待 OOS 候选 {waitingOosCount}
-            </span>
-            {radarQuery.data?.as_of && (
-              <span className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-                as_of {radarQuery.data.as_of}
-              </span>
+            {verdict?.regimeLabel && (
+              <StatusBadge tone={STATE_TONE[verdict.overallState]}>{verdict.regimeLabel}</StatusBadge>
             )}
-            <MethodNote label="口径" title="实战雷达 60 秒晨间驾驶舱">
-              <div className="space-y-1">
-                <p>
-                  自上而下汇总宏观四支柱与资金状态、已通过 Protocol v2 挂出的生效事件与正交多支柱共振、已晋升策略的
-                  target_exposure/1 实时目标暴露，以及自选关注提醒与动量回踩精选。
-                </p>
-                <p>
-                  Web 看板保持 100% 纯只读；点击任意标的代码均可就地打开标的速览抽屉，事件与策略的新建、晋升检验与挂出均通过
-                  tb CLI 与防篡改账本执行。
-                </p>
+            {showFundingBadge && <StatusBadge tone={funding.tone}>资金{funding.shortLabel}</StatusBadge>}
+
+            {verdict && verdict.pillars.length > 0 && (
+              <div
+                role="region"
+                aria-label="四支柱宏观状态条"
+                className="flex flex-wrap items-center gap-1.5 border-l border-border pl-2.5 text-xs"
+              >
+                {verdict.pillars.map((p) => {
+                  const st = PILLAR_STATE_STYLE[p.state] ?? PILLAR_STATE_STYLE.unknown
+                  return (
+                    <Link
+                      key={p.key}
+                      to="/market"
+                      title={`${p.title}：${p.stateLabel}`}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-canvas/85 px-2 py-0.5 text-primary transition-colors hover:border-border-strong hover:bg-hover"
+                    >
+                      <span className={cn('h-2 w-2 rounded-full', st.dot)} aria-hidden="true" />
+                      <span className="font-medium">{p.title}</span>
+                      <span className={cn('text-xs font-medium', st.text)}>{p.stateLabel}</span>
+                      {p.sparkline.length >= 2 && (
+                        <AmbientSparklineSvg
+                          values={p.sparkline}
+                          color={sparkColorForState(p.state)}
+                          width={42}
+                          height={16}
+                          showEndDot={false}
+                          interactive={false}
+                          glow={false}
+                          ariaLabel={`${p.title} 30日走势`}
+                        />
+                      )}
+                    </Link>
+                  )
+                })}
               </div>
-            </MethodNote>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Link
-              to="/market"
-              className="inline-flex items-center gap-1 rounded border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-hover"
-            >
-              <span>市场全景</span>
-              <ArrowRight className="h-3 w-3" aria-hidden="true" />
-            </Link>
-            <Link
-              to="/quant"
-              className="inline-flex items-center gap-1 rounded border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-hover"
-            >
-              <span>量化验证与账本</span>
-              <ArrowRight className="h-3 w-3" aria-hidden="true" />
-            </Link>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+            <span className="text-secondary">
+              已晋升策略 <strong className="font-mono text-primary">{promotedStrategies.length}</strong> · 生效事件{' '}
+              <strong className="font-mono text-primary">
+                {activeCount}/{allCount}
+              </strong>
+            </span>
+            {asOf && (
+              <span className="font-mono text-muted">截至 {asOf}</span>
+            )}
+            <MethodologyPopover
+              label="口径"
+              title="实战雷达口径与风控边界"
+              items={[
+                {
+                  label: '60 秒晨间驾驶舱',
+                  detail: '同屏聚合宏观四柱状态、已晋升策略实时目标仓位与已通过样本外检验的生效事件信号。',
+                },
+                {
+                  label: '数据缺失即暂停',
+                  detail: '任意必需行情或宏观输入缺失时，策略目标仓位强制暂停输出并标示「—」，严禁沿用前日数值。',
+                },
+                {
+                  label: '样本外零泄漏与只读承诺',
+                  detail: '研究候补池默认折叠且严禁展示未晋升条目的样本外收益；Web 看板 100% 纯只读，不含任何买卖操作指令。',
+                },
+              ]}
+            />
+            {NAV_LINKS.map((l) => (
+              <Link
+                key={l.to}
+                to={l.to}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-border-strong bg-canvas/85 px-2.5 font-medium text-secondary transition-colors hover:bg-hover hover:text-primary"
+              >
+                <span>{l.label}</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            ))}
           </div>
         </section>
 
-        {/* Deck 1: 4-Pillar Compact Status Strip + Funding State */}
-        {pillarSnapshot && (
-          <section
-            aria-label="四支柱宏观状态条"
-            className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
-                  <Activity className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-                  <span>四支柱宏观与资金速览</span>
-                </span>
-                {pillarSnapshot.regimeLabel && (
-                  <span
-                    className={cn(
-                      'rounded border px-1.5 py-0 text-[10px] font-medium',
-                      PILLAR_STATE_META[pillarSnapshot.overallState].chip,
-                    )}
-                  >
-                    {pillarSnapshot.regimeLabel}
-                  </span>
-                )}
-                <span className={cn('rounded border px-1.5 py-0 text-[10px] font-medium', fundingMeta.cls)}>
-                  {fundingMeta.label}
-                  {marketWithPillars?.plumbing?.sofr_iorb_5d_median_bp != null
-                    ? ` · SOFR−IORB ${marketWithPillars.plumbing.sofr_iorb_5d_median_bp.toFixed(1)}bp`
-                    : ''}
-                </span>
-              </div>
-              <Link
-                to="/market"
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-info hover:underline whitespace-nowrap"
-              >
-                <span>打开双平面雷达与图表</span>
-                <ArrowRight className="h-3 w-3" aria-hidden="true" />
-              </Link>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-              {pillarSnapshot.cards.map((card) => {
-                const st = PILLAR_STATE_META[card.state] ?? PILLAR_STATE_META.unknown
-                return (
-                  <Link
-                    key={card.key}
-                    to="/market"
-                    className="group relative flex flex-col gap-1.5 overflow-hidden rounded-md border border-border bg-inset px-3 py-2 text-xs transition-colors hover:border-border-strong hover:bg-hover/60"
-                  >
-                    <span aria-hidden="true" className={cn('absolute inset-x-0 top-0 h-[2px]', st.accent)} />
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="truncate font-medium text-foreground">{card.title}</span>
-                      <span className={cn('shrink-0 rounded border px-1.5 py-0 text-[10px] font-medium', st.chip)}>
-                        {card.stateLabel}
-                      </span>
-                    </div>
-                    <p className="truncate text-[11px] text-muted-foreground">{card.summary}</p>
-                    {card.pills.length > 0 && (
-                      <div className="flex flex-wrap gap-1 font-mono text-[10px] text-slate-300 tabular-nums">
-                        {card.pills.map((pill) => (
-                          <span
-                            key={pill}
-                            className="rounded border border-border bg-surface px-1.5 py-0 whitespace-nowrap"
-                          >
-                            {pill}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </Link>
-                )
-              })}
-            </div>
-          </section>
-        )}
-
-        {radarQuery.isError && (
-          <div
-            role="alert"
-            className="rounded-lg border border-rose-500/28 bg-rose-500/14 px-3.5 py-2.5 text-xs text-rose-300"
-          >
-            实战雷达数据读取失败：{radarQuery.error.message}
+        {topError && (
+          <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/12 px-4 py-3 text-table text-neg">
+            实战雷达数据读取失败：{topError}
           </div>
         )}
 
-        {/* Deck 2 & 3: Active Published Events + Promoted Strategies Live Monitor + Waiting-OOS + Watch Pool */}
-        <ActiveRadarPanel
-          radar={radarQuery.data}
-          isPending={radarQuery.isPending}
-          selectedKey={null}
-          pendingPromotableCount={pendingPromotableCount}
-          onSelectEvent={(key, version) =>
-            navigate(`/quant?tab=events&key=${encodeURIComponent(key)}&v=${version}`)
-          }
-          onReviewEvent={(key) =>
-            navigate(`/quant?tab=events&sub=review&key=${encodeURIComponent(key)}`)
-          }
-          onPrefetchEvent={prefetchTimeline}
-          onOpenReview={() =>
-            navigate(pendingPromotableCount > 0 ? '/quant?tab=ledger' : '/quant?tab=events&sub=review')
-          }
-          afterPublished={
+        {/* Tier 2: Dual Visual Signal Lanes */}
+        <div className="grid items-start gap-5 xl:grid-cols-12">
+          <div className="xl:col-span-6">
             <PromotedStrategiesMonitor
               promotedStrategies={promotedStrategies}
-              isPending={stratQuery.isPending}
-              isError={stratQuery.isError}
-              errorMessage={stratQuery.error instanceof Error ? stratQuery.error.message : undefined}
-              chainValid={stratQuery.data?.chain_valid}
-              chainErrors={stratQuery.data?.chain_errors}
-              onInspectStrategy={(key, version) =>
-                navigate(
-                  `/quant?tab=strategies&skey=${encodeURIComponent(key)}&sv=${version}&stab=signal`,
-                )
+              candidateCount={candidateCount}
+              pillars={verdict?.pillars ?? []}
+              signalsById={signalsById}
+              recentSignalTraces={recentSignalTraces}
+              isPending={stratPending}
+              isError={stratError}
+              errorMessage={stratErrorMessage}
+              chainValid={chainValid}
+              chainErrors={chainErrors}
+              onInspectStrategy={(k, v) =>
+                navigate(`/quant?tab=strategies&skey=${encodeURIComponent(k)}&sv=${v}&stab=signal`)
               }
               onOpenStrategiesLab={() => navigate('/quant?tab=strategies')}
             />
-          }
-        />
-
-        {/* Deck 4: Watchlist Attention Alerts & Momentum Pullback Spotlight */}
-        <div className="grid gap-3 lg:grid-cols-2">
-          {/* Left: Watchlist Attention Alerts */}
-          <section
-            aria-label="自选关注提醒"
-            className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface p-3.5 text-xs"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                <AlertTriangle className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
-                <span>自选关注提醒</span>
-                {attentionAlerts.length > 0 && (
-                  <span className="rounded border border-amber-500/28 bg-amber-500/14 px-1.5 py-0 font-mono text-[10px] text-amber-300 tabular-nums">
-                    {attentionAlerts.length}
-                  </span>
-                )}
-              </div>
-              <Link
-                to="/valuation?filter=attention"
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-info hover:underline whitespace-nowrap"
-              >
-                <span>估值收件箱</span>
-                <ArrowRight className="h-3 w-3" aria-hidden="true" />
-              </Link>
-            </div>
-
-            {valuationDataQuery.isPending ? (
-              <div className="h-24 animate-pulse rounded-md bg-inset" />
-            ) : attentionAlerts.length === 0 ? (
-              <div className="rounded-md border border-dashed border-border bg-inset px-3 py-4 text-center text-[11px] text-muted-foreground">
-                当前观察池暂无高优先级触发、财报黑窗或风险红灯提醒。
-              </div>
-            ) : (
-              <ul className="divide-y divide-border rounded-md border border-border bg-inset">
-                {attentionAlerts.map(({ row, att }) => (
-                  <li
-                    key={row.symbol}
-                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 transition-colors hover:bg-hover/60"
-                  >
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openQuickFact(row.symbol)}
-                        title={`打开 ${row.symbol} 标的速览`}
-                        className="font-mono font-semibold text-foreground hover:text-info hover:underline"
-                      >
-                        {row.symbol}
-                      </button>
-                      <span className="font-mono text-[11px] text-slate-300 tabular-nums">
-                        {price(row.price)}
-                      </span>
-                      {row.price_bands.primary_position_zone && (
-                        <span
-                          className={cn(
-                            'rounded border px-1 py-0 text-[10px] font-medium',
-                            zoneBadgeStyle(row.price_bands.primary_position_zone),
-                          )}
-                        >
-                          {zoneShortLabel(row.price_bands.primary_position_zone)}
-                        </span>
-                      )}
-                      {att.badges.slice(0, 2).map((b) => (
-                        <span
-                          key={b.key}
-                          className={cn(
-                            'rounded border px-1.5 py-0 text-[10px] font-medium whitespace-nowrap',
-                            b.tone === 'red'
-                              ? 'border-rose-500/28 bg-rose-500/14 text-rose-300'
-                              : b.tone === 'emerald'
-                                ? 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300'
-                                : 'border-amber-500/28 bg-amber-500/14 text-amber-300',
-                          )}
-                        >
-                          {b.label}
-                        </span>
-                      ))}
-                    </div>
-                    <Link
-                      to={`/valuation?symbol=${encodeURIComponent(row.symbol)}`}
-                      className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-muted-foreground hover:text-info"
-                    >
-                      <span>估值</span>
-                      <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* Right: Momentum Pullback Spotlight */}
-          <section
-            aria-label="动量回踩精选"
-            className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface p-3.5 text-xs"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                <Flame className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-                <span>动量回踩精选</span>
-                {pullbackSpotlight.length > 0 && (
-                  <span className="rounded border border-sky-500/28 bg-sky-500/14 px-1.5 py-0 font-mono text-[10px] text-sky-300 tabular-nums">
-                    {pullbackSpotlight.length}
-                  </span>
-                )}
-              </div>
-              <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
-                <Sparkles className="h-3 w-3 text-info" aria-hidden="true" />
-                <span>点击代码打开标的速览</span>
-              </span>
-            </div>
-
-            {momentumDataQuery.isPending ? (
-              <div className="h-24 animate-pulse rounded-md bg-inset" />
-            ) : pullbackSpotlight.length === 0 ? (
-              <div className="rounded-md border border-dashed border-border bg-inset px-3 py-4 text-center text-[11px] text-muted-foreground">
-                当前暂无符合动量回踩筛选条件的候选标的。
-              </div>
-            ) : (
-              <ul className="divide-y divide-border rounded-md border border-border bg-inset">
-                {pullbackSpotlight.map((pick) => (
-                  <li
-                    key={pick.symbol}
-                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 transition-colors hover:bg-hover/60"
-                  >
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 tabular-nums">
-                      <span className="rounded border border-border bg-surface px-1 py-0 font-mono text-[10px] text-muted-foreground">
-                        #{pick.rank}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => openQuickFact(pick.symbol)}
-                        title={`打开 ${pick.symbol} 标的速览`}
-                        className="font-mono font-semibold text-foreground hover:text-info hover:underline"
-                      >
-                        {pick.symbol}
-                      </button>
-                      {(pick.primary_sector_label || pick.primary_sector) && (
-                        <span className="rounded border border-border bg-elevated px-1.5 py-0 text-[10px] text-slate-300">
-                          {pick.primary_sector_label ?? pick.primary_sector}
-                        </span>
-                      )}
-                      {pick.pullback_ready && (
-                        <span className="rounded border border-emerald-500/25 bg-emerald-500/12 px-1 py-0 text-[10px] text-emerald-300">
-                          回踩就绪
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2.5 font-mono text-[11px] tabular-nums">
-                      <span className={changeColor(pick.rel_1m)} title="相对 1M 强弱">
-                        1M {fmtSigned(pick.rel_1m, 1)}
-                      </span>
-                      <span className="text-muted-foreground" title="20日高点回撤">
-                        回撤 {fmtSigned(pick.pullback_pct, 1)}
-                      </span>
-                      <Link
-                        to={`/valuation?symbols=${encodeURIComponent(pick.symbol)}&symbol=${encodeURIComponent(pick.symbol)}`}
-                        className="inline-flex items-center gap-0.5 font-sans text-[11px] text-muted-foreground hover:text-info"
-                      >
-                        <span>估值</span>
-                        <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                      </Link>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          </div>
+          <div className="xl:col-span-6">
+            <RadarActiveEventsPanel
+              radar={radarData}
+              eventTraces={eventTraces}
+              isPending={radarPending}
+              onSelectEvent={(k, v) => navigate(`/quant?tab=events&key=${encodeURIComponent(k)}&v=${v}`)}
+              onPrefetchEvent={prefetchTimeline}
+              onOpenQuantEvents={() => navigate('/quant?tab=events')}
+            />
+          </div>
         </div>
+
+        {/* Tier 3: Collapsed OOS-Safe Research Backlog */}
+        <ResearchBacklogDisclosure
+          waitingOosPool={radarData?.waiting_oos_pool ?? []}
+          watchPool={radarData?.watch_pool ?? []}
+          oosStart={radarData?.oos_start ?? bff?.oos_start ?? '2022-12-01'}
+          onSelectEvent={(k, v) => navigate(`/quant?tab=events&key=${encodeURIComponent(k)}&v=${v}`)}
+          onReviewEvent={(k) => navigate(`/quant?tab=events&sub=review&key=${encodeURIComponent(k)}`)}
+        />
       </div>
     </main>
   )

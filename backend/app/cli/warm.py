@@ -14,19 +14,25 @@ from app.cli.transport import CliRuntime
 
 DEFAULT_BASE_URL = "http://127.0.0.1:4200"
 DEFAULT_TIMEOUT_SECONDS = 120.0
+MAX_WARM_TEARSHEETS = 5
 
 # Ordered so sectors populates Memo v2 before momentum reads sectors.read_screen.
 WARM_ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("market", "/api/screens/market"),
+    ("macro_charts", "/api/screens/macro-charts?range=5Y"),
     ("breadth", "/api/screens/breadth"),
     ("volatility", "/api/screens/volatility"),
     ("sectors", "/api/screens/sectors"),
     ("momentum", "/api/screens/momentum?sector_scope=all&only_pullback=false&top_n=0"),
     ("momentum_default", "/api/screens/momentum"),
     ("valuation", "/api/screens/valuation"),
+    ("radar", "/api/screens/radar"),
+    ("search_index", "/api/screens/search-index"),
     ("events_radar", "/api/events/radar"),
     ("events", "/api/events"),
+    ("events_trials", "/api/events/trials?limit=500"),
     ("strategies", "/api/strategies"),
+    ("strategies_trials", "/api/strategies/trials?limit=500"),
     ("cross_asset_profile", "/api/math/cross-asset-profile?window=252"),
     ("status", "/api/status"),
 )
@@ -80,6 +86,7 @@ def run_warm(
 
     owns_client = client is None
     http = client if client is not None else httpx.Client(base_url=base, timeout=timeout)
+    tearsheet_ids: list[int] = []
     try:
         for name, path in WARM_ENDPOINTS:
             started = time.perf_counter()
@@ -99,6 +106,32 @@ def run_warm(
                     body = resp.json()
                     as_of = body.get("as_of")
                     generation = body.get("generation")
+                elif ok and name == "strategies":
+                    body = resp.json()
+                    raw_items = body.get("items") if isinstance(body, dict) else None
+                    if isinstance(raw_items, list):
+                        promoted_ids: list[int] = []
+                        backtested_ids: list[int] = []
+                        for rec in raw_items:
+                            if not isinstance(rec, dict):
+                                continue
+                            else:
+                                pass
+                            sid = rec.get("id")
+                            st = rec.get("status")
+                            if not isinstance(sid, int) or sid <= 0:
+                                continue
+                            else:
+                                pass
+                            if st == "promoted":
+                                promoted_ids.append(sid)
+                            elif st == "backtested":
+                                backtested_ids.append(sid)
+                            else:
+                                pass
+                        tearsheet_ids = (promoted_ids + backtested_ids)[:MAX_WARM_TEARSHEETS]
+                    else:
+                        pass
                 elif not ok:
                     all_ok = False
                     warnings.append(f"{name} 预热失败（HTTP {resp.status_code}）")
@@ -113,6 +146,43 @@ def run_warm(
                     {
                         "screen": name,
                         "path": path,
+                        "status": 0,
+                        "bytes": 0,
+                        "ms": elapsed_ms,
+                        "ok": False,
+                        "error": str(exc),
+                    }
+                )
+
+        for sid in tearsheet_ids:
+            ts_name = f"strategy_tearsheet_{sid}"
+            ts_path = f"/api/strategies/{sid}/tearsheet?split=dev_only"
+            started = time.perf_counter()
+            try:
+                resp = http.get(ts_path)
+                elapsed_ms = round((time.perf_counter() - started) * 1000.0, 1)
+                ok = resp.status_code == 200
+                if not ok:
+                    warnings.append(f"{ts_name} 预热失败（HTTP {resp.status_code}）")
+                else:
+                    pass
+                results.append(
+                    {
+                        "screen": ts_name,
+                        "path": ts_path,
+                        "status": resp.status_code,
+                        "bytes": len(resp.content),
+                        "ms": elapsed_ms,
+                        "ok": ok,
+                    }
+                )
+            except httpx.HTTPError as exc:
+                elapsed_ms = round((time.perf_counter() - started) * 1000.0, 1)
+                warnings.append(f"{ts_name} 预热异常：{exc}")
+                results.append(
+                    {
+                        "screen": ts_name,
+                        "path": ts_path,
                         "status": 0,
                         "bytes": 0,
                         "ms": elapsed_ms,

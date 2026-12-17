@@ -719,15 +719,18 @@ def test_event_co_occurrence_pit_macro_state_similarity_and_oos_redaction(
     dev_clean = [t for t in draft_clean["historical_triggers"] if t["split"] == "dev"]
     oos_clean = [t for t in draft_clean["historical_triggers"] if t["split"] == "oos"]
     dev_mut = [t for t in draft_mut["historical_triggers"] if t["split"] == "dev"]
+    oos_mut = [t for t in draft_mut["historical_triggers"] if t["split"] == "oos"]
     assert len(dev_clean) == 12
-    assert len(oos_clean) == 4
-
-    # OOS triggers strictly redacted on unpromoted event!
-    for tr in oos_clean:
-        assert tr["fwd_63d_pct"] is None
-        assert tr["fwd_126d_pct"] is None
-        assert tr["fwd_252d_pct"] is None
-        assert tr["outcome"] == "pending"
+    assert draft_mut["oos_redacted"] is True
+    # Zero-OOS-oracle physical truncation: unpromoted drafts MUST emit ZERO OOS trigger dates!
+    assert oos_clean == []
+    assert oos_mut == []
+    assert all(t["split"] == "dev" for t in draft_clean["historical_triggers"])
+    assert all(t["split"] == "dev" for t in draft_mut["historical_triggers"])
+    assert all(
+        t["trigger_date"] < ev_val.FINAL_OOS_START for t in draft_clean["historical_triggers"]
+    )
+    assert all(t["trigger_date"] < ev_val.FINAL_OOS_START for t in draft_mut["historical_triggers"])
 
     # Dev triggers bitwise invariant to 10x OOS target price mutation!
     assert [

@@ -1,10 +1,16 @@
 import { type ReactNode, type SVGAttributes, useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
+import { CHART_COLORS } from './chartTheme'
+
+export type SvgTooltipState = {
+  x: number
+  y: number
+  content: ReactNode
+}
 
 /**
  * 1:1 CSS-pixel responsive SVG container backed by ResizeObserver.
- * Eliminates `preserveAspectRatio="xMidYMid meet"` dead side margins on wide 1280/1440/1920px viewports
- * while falling back deterministically to `defaultWidth` in jsdom / before first layout.
+ * Supports optional unified floating HTML tooltip overlay so SVG charts never rely on delayed native `<title>` tags.
  */
 export function ResponsiveSvgChart({
   height,
@@ -14,6 +20,7 @@ export function ResponsiveSvgChart({
   className,
   svgClassName,
   svgProps,
+  tooltip,
   children,
 }: {
   height: number | ((width: number) => number)
@@ -25,6 +32,7 @@ export function ResponsiveSvgChart({
   svgProps?: Omit<SVGAttributes<SVGSVGElement>, 'width' | 'height' | 'viewBox' | 'role' | 'aria-label'> & {
     [key: `data-${string}`]: string | undefined
   }
+  tooltip?: SvgTooltipState | null
   children: (dims: { width: number; height: number }) => ReactNode
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -50,8 +58,11 @@ export function ResponsiveSvgChart({
   const width = Math.max(minWidth, measuredWidth)
   const resolvedHeight = typeof height === 'function' ? Math.max(40, Math.round(height(width))) : height
 
+  const tooltipLeft = tooltip ? Math.min(Math.max(8, tooltip.x + 12), Math.max(8, width - 216)) : 0
+  const tooltipTop = tooltip ? Math.max(8, Math.min(tooltip.y - 12, Math.max(8, resolvedHeight - 76))) : 0
+
   return (
-    <div ref={containerRef} className={cn('w-full', className)}>
+    <div ref={containerRef} className={cn('relative w-full', className)}>
       <svg
         role="img"
         aria-label={ariaLabel}
@@ -63,6 +74,44 @@ export function ResponsiveSvgChart({
       >
         {children({ width, height: resolvedHeight })}
       </svg>
+      {tooltip && (
+        <div
+          role="tooltip"
+          style={{ left: tooltipLeft, top: tooltipTop }}
+          className="pointer-events-none absolute z-20 max-w-[220px] rounded-md border border-border-strong bg-elevated/95 px-2.5 py-1.5 text-xs leading-snug text-primary shadow-xl tabular-nums"
+        >
+          {tooltip.content}
+        </div>
+      )}
     </div>
+  )
+}
+
+export type SvgGridAxisProps = {
+  x1: number
+  x2: number
+  yTicks: readonly { y: number; label: string }[]
+  xTicks?: readonly { x: number; label: string }[]
+  axisY: number
+}
+
+/** Shared sparse horizontal gridlines + readable 12px axis ticks for custom SVG plots. */
+export function SvgChartAxes({ x1, x2, yTicks, xTicks, axisY }: SvgGridAxisProps) {
+  return (
+    <g className="pointer-events-none select-none" aria-hidden="true">
+      {yTicks.map((t) => (
+        <g key={`y-${t.y}-${t.label}`}>
+          <line x1={x1} x2={x2} y1={t.y} y2={t.y} stroke={CHART_COLORS.gridHorz} strokeWidth="1" />
+          <text x={x1 - 8} y={t.y + 4} textAnchor="end" fontSize="12" fill={CHART_COLORS.axisText}>
+            {t.label}
+          </text>
+        </g>
+      ))}
+      {xTicks?.map((t) => (
+        <text key={`x-${t.x}-${t.label}`} x={t.x} y={axisY + 18} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
+          {t.label}
+        </text>
+      ))}
+    </g>
   )
 }

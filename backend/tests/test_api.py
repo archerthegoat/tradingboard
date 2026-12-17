@@ -154,6 +154,8 @@ def test_retired_legacy_v1_routes_are_absent_from_openapi(client):
         "/api/screens/sectors",
         "/api/screens/momentum",
         "/api/screens/valuation",
+        "/api/screens/radar",
+        "/api/screens/search-index",
         "/api/valuation/calc",
         "/api/events",
     } <= paths

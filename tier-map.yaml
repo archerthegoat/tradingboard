@@ -15,11 +15,16 @@ gate_infra:
   - Makefile
   - scripts/land.py
   - scripts/check_bot_pr_guard.py
+  - scripts/mode_b_worker.py
+  - scripts/mode_b_runner.sh
+  - scripts/scan_agent_issues.py
   - scripts/check_workflows_yaml.mjs
   - scripts/check_workflows_yaml.test.mjs
   - scripts/verify-smoke.sh
   - .agents/skills/verify-*/**
   - .github/workflows/**
+  - .github/ISSUE_TEMPLATE/agent_task.yml
+  - ops/research/**
   - AGENTS.md
   - backend/tests/test_style.py
   - backend/tests/test_land_gate.py
@@ -30,14 +35,26 @@ tiers:
   T1:
     - backend/app/db.py
     - backend/app/schema.sql
+    - backend/app/schema_latest.sql
     - backend/app/deps.py
     - backend/app/data/**
     - backend/app/domain/**
-    - backend/app/actions/refresh.py
+    - backend/app/actions/**
     - backend/scripts/refresh.py
     - backend/scripts/import_legacy.py
     - backend/app/screens/valuation.py
     - backend/app/screens/dossier.py
+    - backend/app/screens/radar.py
+    - backend/app/screens/strategies.py
+    - backend/app/screens/_strategies_*.py
+    - backend/app/screens/events.py
+    - backend/app/screens/_events_*.py
+    - backend/app/screens/quant_math_api.py
+    - backend/app/cli/events.py
+    - backend/app/cli/strategies.py
+    - backend/app/cli/qualify.py
+    - backend/app/cli/ops_cmd.py
+    - backend/app/cli/transport.py
     - ops/launchd/**
     - ops/systemd/**
     - scripts/deploy-linux.sh

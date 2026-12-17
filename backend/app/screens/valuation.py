@@ -134,6 +134,7 @@ class ValuationMultipleHistoryResponse(BaseModel):
     adr_note: str | None
     window_years: int
     dates: list[str]
+    prices: list[float | None] = Field(default_factory=list)
     pe: MultipleBandSeriesModel
     pb: MultipleBandSeriesModel
     ps: MultipleBandSeriesModel
@@ -542,9 +543,40 @@ def parse_model_overrides(raw: str | None) -> dict[str, v.BusinessModel]:
 
 
 def _risk_free_as_of(conn: sqlite3.Connection, as_of: str | None) -> float | None:
-    bars = store.get_bars(conn, "US10Y")
-    filtered = [b for b in bars if as_of is None or b.date <= as_of]
-    return filtered[-1].close if filtered else None
+    if as_of is None:
+        row = conn.execute(
+            "SELECT close FROM daily_bars WHERE symbol = 'US10Y' ORDER BY date DESC LIMIT 1"
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT close FROM daily_bars WHERE symbol = 'US10Y' AND date <= ? "
+            "ORDER BY date DESC LIMIT 1",
+            (as_of,),
+        ).fetchone()
+    return float(row[0]) if row is not None and row[0] is not None else None
+
+
+def _needs_fx_conversion(fundamentals: dict) -> bool:
+    income = fundamentals.get("income_quarter") or ()
+    if any(
+        isinstance(row, dict)
+        and isinstance(row.get("reportedCurrency"), str)
+        and str(row["reportedCurrency"]).upper() != "USD"
+        for row in income
+    ):
+        return True
+    else:
+        pass
+    profile = fundamentals.get("profile") or ()
+    if profile:
+        p0 = profile[0]
+        if isinstance(p0, dict) and isinstance(p0.get("currency"), str):
+            return str(p0["currency"]).upper() != "USD"
+        else:
+            pass
+    else:
+        pass
+    return False
 
 
 def _fx_map(conn: sqlite3.Connection) -> dict[str, list[Bar]]:
@@ -795,6 +827,7 @@ def _load_symbol_valuation_inputs(
     cutoff: str | None,
     names: dict[str, str | None],
     include_estimate_limitation: bool,
+    preloaded_bars: list[Bar] | None = None,
 ) -> tuple[
     str | None,
     list[Bar],
@@ -809,7 +842,7 @@ def _load_symbol_valuation_inputs(
     """Load read-only bars, SEC EDGAR / legacy fundamentals, estimates, and split share basis."""
     inst = store.instrument(conn, sym)
     display_name = names.get(sym) or (inst["name"] if inst is not None else None)
-    bars = store.get_bars(conn, sym)
+    bars = preloaded_bars if preloaded_bars is not None else store.get_bars(conn, sym)
     eligible_bars = [b for b in bars if cutoff is None or b.date <= cutoff]
     latest_bar_date = eligible_bars[-1].date if eligible_bars else cutoff
 
@@ -957,6 +990,12 @@ def read_valuation_multiple_history(
             lims.append(note)
         else:
             pass
+    close_by_date: dict[str, float] = {
+        b.date[:10]: round(float(b.close), 4)
+        for b in bars
+        if math.isfinite(b.close) and b.close > 0.0
+    }
+    aligned_prices: list[float | None] = [close_by_date.get(d[:10]) for d in res.dates]
     return ValuationMultipleHistoryResponse(
         version=res.version,
         symbol=res.symbol,
@@ -968,6 +1007,7 @@ def read_valuation_multiple_history(
         adr_note=res.adr_note,
         window_years=res.window_years,
         dates=list(res.dates),
+        prices=aligned_prices,
         pe=_series_to_model(res.pe),
         pb=_series_to_model(res.pb),
         ps=_series_to_model(res.ps),
@@ -995,23 +1035,14 @@ def read_valuation_multiple_history(
     )
 
 
-def read_valuation_facts(
+def _build_valuation_facts_uncached(
     conn: sqlite3.Connection,
     now: datetime,
     *,
     symbols: list[str] | None = None,
-    model_overrides: dict[str, v.BusinessModel] | None = None,
-    as_of: str | None = None,
+    overrides: dict[str, v.BusinessModel],
+    cutoff: str | None,
 ) -> ValuationScreen:
-    """Strictly read-only objective valuation facts for watchlist or explicit symbol list."""
-    cutoff = _validate_iso_day(as_of)
-    overrides = dict(model_overrides or {})
-    for sym, mod in overrides.items():
-        if mod not in v.VALID_BUSINESS_MODELS:
-            raise ValueError(f"无效模型 {mod!r}（标的 {sym}）")
-        else:
-            pass
-
     target_symbols = symbols if symbols is not None else store.watchlist_stocks(conn)
     names = {r["symbol"]: r["name"] for r in store.watchlist_rows(conn)}
     risk_free = _risk_free_as_of(conn, cutoff)
@@ -1168,6 +1199,37 @@ def read_valuation_facts(
         else None,
         warnings=warnings,
         rows=rows,
+    )
+
+
+def read_valuation_facts(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    symbols: list[str] | None = None,
+    model_overrides: dict[str, v.BusinessModel] | None = None,
+    as_of: str | None = None,
+) -> ValuationScreen:
+    """Strictly read-only objective valuation facts (memo-cached, invalidated by `memo.clear()`)."""
+    cutoff = _validate_iso_day(as_of)
+    overrides = dict(model_overrides or {})
+    for sym, mod in overrides.items():
+        if mod not in v.VALID_BUSINESS_MODELS:
+            raise ValueError(f"无效模型 {mod!r}（标的 {sym}）")
+        else:
+            pass
+    canon_syms = ",".join(symbols) if symbols is not None else "*"
+    canon_ov = ",".join(f"{k}={overrides[k]}" for k in sorted(overrides))
+    cacheable = symbols is None or len(symbols) <= MAX_CACHED_VALUATION_SYMBOLS
+    cache_key = f"valuation:facts:s={canon_syms}:o={canon_ov}:a={cutoff or ''}"
+    return memo.remember(
+        conn,
+        cache_key,
+        lambda: _build_valuation_facts_uncached(
+            conn, now, symbols=symbols, overrides=overrides, cutoff=cutoff
+        ),
+        session_day=memo.ny_session_day(now),
+        cacheable=cacheable,
     )
 
 
@@ -1500,9 +1562,10 @@ def _build_quick_fact_peers(
     dossier_row: sqlite3.Row | None,
     names: dict[str, str | None],
     risk_free: float | None,
-    fx_bars: dict[str, list[Bar]],
+    fx_bars: dict[str, list[Bar]] | None,
     max_peers: int = 6,
 ) -> list[QuickFactPeerModel]:
+    del risk_free
     dossier_peers = _extract_dossier_peer_symbols(dossier_row, sym)
     if dossier_peers:
         bars_by_peer = store.recent_bars(conn, dossier_peers, limit=25)
@@ -1529,64 +1592,130 @@ def _build_quick_fact_peers(
         scored.sort(key=lambda item: (-item[0], item[1]))
         chosen = [cand for _, cand in scored[:max_peers]]
 
-    peers_out: list[QuickFactPeerModel] = []
+    if not chosen:
+        return []
+    else:
+        pass
+
+    ph = ",".join("?" for _ in chosen)
+    inst_names: dict[str, str | None] = {}
+    for row in conn.execute(
+        f"SELECT symbol, name FROM instruments WHERE symbol IN ({ph})",
+        chosen,
+    ).fetchall():
+        inst_names[str(row[0])] = str(row[1]) if row[1] else None
+
+    valid_pbars_by_peer: dict[str, list[Bar]] = {}
+    stock_peers: list[str] = []
     for peer_sym in chosen:
         pbars = [
             b for b in bars_by_peer.get(peer_sym, ()) if math.isfinite(b.close) and b.close > 0.0
         ]
-        series = [(b.date, b.close) for b in pbars]
-        peer_price = round(pbars[-1].close, 4) if pbars else None
-        peer_ret_1m = _qf_round(market_domain.change(series, 21, "pct"), 2)
-        inst = store.instrument(conn, peer_sym)
-        peer_name = (
-            names.get(peer_sym)
-            or _KNOWN_LABELS.get(peer_sym)
-            or (str(inst["name"]) if inst is not None and inst["name"] else None)
-            or peer_sym
-        )
-
-        pe_val: float | None = None
-        ev_sales_val: float | None = None
+        valid_pbars_by_peer[peer_sym] = pbars
         if pbars and peer_sym not in NON_STOCK_UNIVERSE:
-            (
-                _,
-                peer_all_bars,
-                peer_f,
-                peer_snaps,
-                _,
-                _,
-                _,
-                peer_basis,
-                peer_missing_f,
-            ) = _load_symbol_valuation_inputs(
-                conn,
-                peer_sym,
-                cutoff=None,
-                names=names,
-                include_estimate_limitation=False,
-            )
-            if not peer_missing_f and peer_f:
-                peer_facts = v.analyze_symbol(
-                    symbol=peer_sym,
-                    name=peer_name,
-                    bars=peer_all_bars or pbars,
-                    fundamentals=peer_f,
-                    estimate_snapshots=peer_snaps,
-                    risk_free=risk_free,
-                    fx_bars_by_pair=fx_bars,
-                    earnings_dates=(),
-                    earnings_coverage=None,
-                    as_of=None,
-                    model_override=None,
-                    share_basis=peer_basis,
-                )
-                pe_val = _qf_round(peer_facts.ttm_pe, 2)
-                ev_sales_val = _qf_round(peer_facts.ev_sales_ttm, 2)
-            else:
-                pass
+            stock_peers.append(peer_sym)
         else:
             pass
 
+    cached_mults: dict[str, tuple[float | None, float | None]] = {}
+    missed_peers: list[str] = []
+    for peer_sym in stock_peers:
+        hit, payload = memo.peek(conn, f"valuation:peer-mult:{peer_sym}")
+        if hit and isinstance(payload, dict):
+            cached_mults[peer_sym] = (payload.get("pe"), payload.get("ev_sales"))
+        else:
+            missed_peers.append(peer_sym)
+
+    if missed_peers:
+        m_ph = ",".join("?" for _ in missed_peers)
+        bar_counts: dict[str, int] = {
+            str(r[0]): int(r[1])
+            for r in conn.execute(
+                f"SELECT symbol, COUNT(*) FROM daily_bars "
+                f"WHERE symbol IN ({m_ph}) AND close > 0 GROUP BY symbol",
+                missed_peers,
+            ).fetchall()
+        }
+        facts_by_peer = store.list_financial_facts_for_symbols(
+            conn,
+            missed_peers,
+            concepts=ef.SECTOR_FUNDAMENTAL_CONCEPTS,
+        )
+        subs_by_peer = store.list_edgar_submissions(conn, missed_peers)
+        legacy_by_peer = store.list_fundamentals_for_symbols(conn, missed_peers)
+        loaded_fx: dict[str, list[Bar]] | None = fx_bars
+        for peer_sym in missed_peers:
+            pbars = valid_pbars_by_peer[peer_sym]
+            latest_bar = pbars[-1]
+            edgar_rows = facts_by_peer.get(peer_sym, [])
+            submission = subs_by_peer.get(peer_sym)
+            legacy_f = legacy_by_peer.get(peer_sym)
+            pe_val: float | None = None
+            ev_sales_val: float | None = None
+
+            peer_f: dict = {}
+            peer_basis: sb.ShareBasisReport | None = None
+            if edgar_rows:
+                peer_basis = sb.infer_share_basis(edgar_rows, latest_bar_date=latest_bar.date)
+                bundle = ef.facts_to_valuation_fundamentals(
+                    edgar_rows,
+                    as_of=None,
+                    submission=dict(submission) if submission is not None else None,
+                    legacy_profile=legacy_f.get("profile") if legacy_f else None,
+                    estimates=None,
+                    price_target=None,
+                    share_basis=peer_basis,
+                )
+                peer_f = bundle.fundamentals
+            elif legacy_f:
+                peer_f = dict(legacy_f)
+            else:
+                pass
+
+            if peer_f:
+                if _needs_fx_conversion(peer_f):
+                    if loaded_fx is None:
+                        loaded_fx = _fx_map(conn)
+                    else:
+                        pass
+                    peer_fx = loaded_fx
+                else:
+                    peer_fx = {}
+                raw_pe, raw_ev_sales = v.compute_quick_multiples(
+                    latest_bar=latest_bar,
+                    listed_days=bar_counts.get(peer_sym, len(pbars)),
+                    fundamentals=peer_f,
+                    fx_bars_by_pair=peer_fx,
+                    share_basis=peer_basis,
+                )
+                pe_val = _qf_round(raw_pe, 2)
+                ev_sales_val = _qf_round(raw_ev_sales, 2)
+            else:
+                pass
+
+            cached_mults[peer_sym] = (pe_val, ev_sales_val)
+            cache_payload = {"pe": pe_val, "ev_sales": ev_sales_val}
+            memo.remember(
+                conn,
+                f"valuation:peer-mult:{peer_sym}",
+                lambda p=cache_payload: p,
+            )
+    else:
+        pass
+
+    peers_out: list[QuickFactPeerModel] = []
+    for peer_sym in chosen:
+        pbars = valid_pbars_by_peer[peer_sym]
+        series = [(b.date, b.close) for b in pbars]
+        peer_price = round(pbars[-1].close, 4) if pbars else None
+        peer_ret_1m = _qf_round(market_domain.change(series, 21, "pct"), 2)
+        peer_name = (
+            names.get(peer_sym)
+            or _KNOWN_LABELS.get(peer_sym)
+            or inst_names.get(peer_sym)
+            or peer_sym
+        )
+        pe_val, ev_sales_val = cached_mults.get(peer_sym, (None, None))
         peers_out.append(
             QuickFactPeerModel(
                 symbol=peer_sym,
@@ -1887,8 +2016,8 @@ def build_quick_fact(
     dossier_row = store.get_active_dossier(conn, sym)
     has_dossier = dossier_row is not None
     is_equity = kind == "stock" and sym not in NON_STOCK_UNIVERSE
-    risk_free = _risk_free_as_of(conn, None)
-    fx_bars = _fx_map(conn)
+    risk_free = _risk_free_as_of(conn, None) if is_equity else None
+    fx_bars: dict[str, list[Bar]] | None = None
 
     facts: v.SymbolValuationFacts | None = None
     if is_equity:
@@ -1908,6 +2037,7 @@ def build_quick_fact(
             cutoff=None,
             names=names,
             include_estimate_limitation=False,
+            preloaded_bars=all_bars,
         )
         if loaded_name:
             display_name = loaded_name
@@ -1917,6 +2047,10 @@ def build_quick_fact(
         sym_earnings = [day for s_row, day in earn_rows if s_row == sym]
         earn_cov = earnings_coverage(earn_rows, fetched_at)
         if loaded_bars or (not missing_f and f_dict):
+            if f_dict and _needs_fx_conversion(f_dict):
+                fx_bars = _fx_map(conn)
+            else:
+                pass
             facts = v.analyze_symbol(
                 symbol=sym,
                 name=display_name,
@@ -1924,7 +2058,7 @@ def build_quick_fact(
                 fundamentals=f_dict,
                 estimate_snapshots=snaps,
                 risk_free=risk_free,
-                fx_bars_by_pair=fx_bars,
+                fx_bars_by_pair=fx_bars if fx_bars is not None else {},
                 earnings_dates=sym_earnings,
                 earnings_coverage=earn_cov,
                 as_of=None,

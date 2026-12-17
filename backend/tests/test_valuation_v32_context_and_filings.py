@@ -441,24 +441,26 @@ def test_filing_since_research_freshness_and_dossier_v1_hash_invariance(client, 
     assert val_after["live"]["freshness"]["state"] == "review_due"
 
     # Historical `?as_of=` fallback via `financial_facts` after `edgar_submissions` moves ahead!
+    from app.domain.edgar_facts import FinancialFact
+
     conn = connect(db_path)
-    conn.execute(
-        "INSERT INTO financial_facts "
-        "(symbol, cik, taxonomy, concept, start_date, end_date, value, unit, form, accn, filed) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            "STOCK_GROWTH",
-            "0000000001",
-            "us-gaap",
-            "Revenues",
-            "2026-07-01",
-            "2026-09-30",
-            25e9,
-            "USD",
-            "10-Q",
-            "0001-26-000002",
-            "2026-10-15",
-        ),
+    store.upsert_financial_facts(
+        conn,
+        [
+            FinancialFact(
+                symbol="STOCK_GROWTH",
+                cik="0000000001",
+                taxonomy="us-gaap",
+                concept="Revenues",
+                start_date="2026-07-01",
+                end_date="2026-09-30",
+                value=25e9,
+                unit="USD",
+                form="10-Q",
+                accn="0001-26-000002",
+                filed="2026-10-15",
+            )
+        ],
     )
     store.upsert_edgar_submission(
         conn,

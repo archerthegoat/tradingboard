@@ -3,20 +3,36 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { MomentumScreen, SectorDetail, SectorsScreen, ValuationScreen } from '@/api/queries'
-import App from '@/App'
 import {
-  WARM_CACHE_KEY,
-  WARM_CACHE_SCHEMA,
-  attachWarmCachePersistence,
-  hydrateWarmCache,
-  markWarmCacheVerified,
-  resetWarmCacheState,
-} from '@/lib/warmCache'
+  PARAMETERIZED_GC_TIME_MS,
+  crossAssetProfileQuery,
+  dossierQuery,
+  eventCoOccurrenceQuery,
+  eventTimelineQuery,
+  macroChartsQuery,
+  macroVolDrilldownQuery,
+  type MomentumScreen,
+  quickFactQuery,
+  radarScreenQuery,
+  searchIndexQuery,
+  type SectorDetail,
+  type SectorsScreen,
+  sectorQuery,
+  simulationsQuery,
+  strategiesCompareQuery,
+  strategySignalQuery,
+  strategyTearsheetQuery,
+  type ValuationScreen,
+  valuationHistoryQuery,
+} from '@/api/queries'
+import App from '@/App'
 
-vi.mock('@/components/LineChart', () => ({ LineChart: () => <div data-testid="line-chart" /> }))
-vi.mock('@/components/SectorChart', () => ({ SectorChart: () => <div data-testid="sector-chart" /> }))
-vi.mock('@/components/SyncedLineCharts', () => ({ SyncedLineCharts: () => <div data-testid="synced-charts" /> }))
+vi.mock('@/components/charts/LightweightChartWrapper', () => ({
+  LightweightChartWrapper: ({ testId }: { testId?: string }) => <div data-testid={testId ?? 'lwc-chart'} />,
+}))
+vi.mock('@/components/charts/SyncedPaneGroup', () => ({
+  SyncedPaneGroup: () => <div data-testid="synced-charts" />,
+}))
 
 function LocationProbe() {
   const loc = useLocation()
@@ -340,7 +356,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  resetWarmCacheState()
   window.localStorage.clear()
 })
 
@@ -374,7 +389,7 @@ test('A7: ⌘K navigates to sectors and valuation directly and Esc closes only t
   await userEvent.keyboard('{Enter}')
   await waitFor(() => {
     expect(screen.queryByRole('dialog', { name: '命令面板' })).toBeNull()
-    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
+    expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=breadth_sectors&group=themes&symbol=SMH')
   })
 
   // Re-open palette, search 'nvda' + Enter -> jumps straight to /valuation?symbols=NVDA&symbol=NVDA
@@ -543,15 +558,22 @@ test('Tier-2 FreshnessIndicator shows only late groups neutrally, opens ledger p
   renderShell('/sectors')
   const trigger = await screen.findByRole('button', { name: '数据新鲜度账本' })
   await waitFor(() => {
-    expect(trigger).toHaveTextContent('日线 39/40')
-    expect(trigger).toHaveTextContent('宏观 10/12')
+    expect(trigger).toHaveTextContent('收盘 11-06')
+    expect(trigger).toHaveTextContent('2 组滞后')
   })
-  // Normal groups must NOT clutter the header, and no red/green/amber colors are used.
+  // Compact single badge never overflows with inline group fractions, normal groups stay out, and no red/green/amber colors are used.
+  expect(trigger).not.toHaveTextContent('日线 39/40')
+  expect(trigger).not.toHaveTextContent('宏观 10/12')
   expect(trigger).not.toHaveTextContent('全部最新')
   expect(trigger).not.toHaveTextContent('期权IV')
   expect(trigger.innerHTML).not.toMatch(/text-(emerald|red|amber)-/)
 
   await userEvent.click(trigger)
+  const dialog = await screen.findByRole('dialog', { name: '数据新鲜度账本' })
+  expect(dialog).toHaveTextContent('日线 39/40')
+  expect(dialog).toHaveTextContent('宏观 10/12')
+  expect(dialog).toHaveTextContent('快照 #15')
+  expect(dialog).not.toHaveTextContent('世代 #')
   const ledger = await screen.findByRole('table', { name: '异常数据集列表' })
   expect(ledger).toHaveTextContent('HY_OAS')
   expect(ledger).toHaveTextContent('10日 / 2日')
@@ -559,7 +581,7 @@ test('Tier-2 FreshnessIndicator shows only late groups neutrally, opens ledger p
   expect(ledger).toHaveTextContent('SNDK')
   expect(ledger).toHaveTextContent('隔离')
   expect(screen.queryByRole('button', { name: '立即补拉' })).toBeNull()
-  expect(screen.getByRole('dialog', { name: '数据新鲜度账本' })).toHaveTextContent('CLI: tb data status')
+  expect(dialog).toHaveTextContent('CLI: tb data status')
 
   await userEvent.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('table', { name: '异常数据集列表' })).toBeNull())
@@ -691,11 +713,15 @@ test('FreshnessIndicator lazily loads /api/status/stale only when popover opens 
     </QueryClientProvider>,
   )
   const trigger = await screen.findByRole('button', { name: '数据新鲜度账本' })
-  await waitFor(() => expect(trigger).toHaveTextContent('日线 10/35'))
+  await waitFor(() => {
+    expect(trigger).toHaveTextContent('收盘 11-06')
+    expect(trigger).toHaveTextContent('1 组滞后')
+  })
   // Before opening the popover, `/api/status/stale` must NOT be fetched.
   expect(staleEndpointCalls).toBe(0)
 
   await userEvent.click(trigger)
+  expect(await screen.findByRole('dialog', { name: '数据新鲜度账本' })).toHaveTextContent('日线 10/35')
   const ledger = await screen.findByRole('table', { name: '异常数据集列表' })
   await waitFor(() => {
     expect(staleEndpointCalls).toBe(1)
@@ -715,61 +741,110 @@ test('FreshnessIndicator lazily loads /api/status/stale only when popover opens 
   })
 })
 
-test('warmCache hydrates stored screen snapshot, verifies generation mismatch, and avoids poisoning storage', async () => {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  // Stale schema v1 payloads from older releases must be evicted on boot.
-  window.localStorage.setItem(
-    WARM_CACHE_KEY,
-    JSON.stringify({
-      schema: 1,
-      generation: 10,
-      savedAt: Date.now(),
-      entries: { sectors: sectorsPayload },
+test('v6.1 search-index BFF: ⌘K uses 1-trip /api/screens/search-index for stocks, ETFs, strategies & events without fetching 4 heavy screens', async () => {
+  const fetchedPaths: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      fetchedPaths.push(url.pathname)
+      if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
+      if (url.pathname === '/api/screens/search-index') {
+        return json({
+          schema_version: 'tb.search_index/1',
+          as_of: '2026-11-06',
+          stocks: [
+            { symbol: 'NVDA', name: 'NVIDIA Corp.', sector: '科技', industry: '半导体', in_watchlist: true },
+            { symbol: 'MSFT', name: 'Microsoft Corp.', sector: '科技', industry: '软件', in_watchlist: false },
+          ],
+          etfs: [
+            { symbol: 'SMH', name: '半导体', category: '科技细分主题', group: 'themes' },
+            { symbol: 'TLT', name: '20+ Year Treasury ETF', category: '美债利率', group: null },
+          ],
+          strategies: [
+            { id: 12, key: 'spx_trend_v3', version: 2, title: '标普趋势防守', status: 'promoted' },
+          ],
+          events: [
+            { id: 5, key: 'hy_oas_spike', version: 1, name: '高收益债利差急扩', status: 'published', target_symbol: 'SPX' },
+          ],
+        })
+      }
+      if (url.pathname === '/api/screens/quick-fact/TLT') {
+        return json({
+          symbol: 'TLT',
+          name: '20+ Year Treasury ETF',
+          kind: 'etf',
+          as_of: '2026-11-06',
+          price: 91.2,
+          ret_1d_pct: 0.32,
+          ret_1m_pct: -1.4,
+          ret_3m_pct: -3.2,
+          sector_etf: null,
+          technicals: { ema20: 91.8, ma50: 93.0, ma200: 94.5, atr14_pct: 1.1, dd_52w_pct: -8.2, vs_ema20_pct: -0.65 },
+          checkup_chips: [],
+          auto_peers: [],
+        })
+      }
+      if (url.pathname === '/api/status') {
+        return json({
+          generation: 7,
+          as_of: '2026-11-06',
+          generated_at: '2026-11-07T07:06:12+08:00',
+          cache_entries: 6,
+          cache_bytes: 120_000,
+          freshness: { expected_session: '2026-11-06', groups: [], stale: [] },
+        })
+      }
+      return new Response('{}', { status: 404 })
     }),
   )
-  expect(hydrateWarmCache(qc, window.localStorage)).toBeNull()
-  expect(window.localStorage.getItem(WARM_CACHE_KEY)).toBeNull()
 
-  window.localStorage.setItem(
-    WARM_CACHE_KEY,
-    JSON.stringify({
-      schema: WARM_CACHE_SCHEMA,
-      generation: 10,
-      savedAt: Date.now(),
-      entries: { sectors: sectorsPayload },
-    }),
-  )
+  renderShell('/sectors')
+  await screen.findByRole('region', { name: '强弱排名' })
+  // Before opening ⌘K, search-index must not be prefetched on boot.
+  expect(fetchedPaths).not.toContain('/api/screens/search-index')
 
-  const restoredGen = hydrateWarmCache(qc, window.localStorage)
-  expect(restoredGen).toBe(10)
-  expect(qc.getQueryData(['sectors'])).toEqual(sectorsPayload)
+  await userEvent.keyboard('{Control>}k{/Control}')
+  const input = await screen.findByLabelText('命令搜索')
+  await waitFor(() => expect(fetchedPaths).toContain('/api/screens/search-index'))
 
-  // Generation match returns false (no invalidation needed).
-  expect(markWarmCacheVerified(10)).toBe(false)
+  // Footer reports indexed stocks, ETFs, strategies, and events from 1 compact payload.
+  const dialog = screen.getByRole('dialog', { name: '命令面板' })
+  expect(within(dialog).getByText(/已索引 2 股/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/2 ETF/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/1 策略/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/1 事件/)).toBeInTheDocument()
 
-  // Re-hydrate from old generation 10 and simulate server advancing to generation 11.
-  resetWarmCacheState()
-  hydrateWarmCache(qc, window.localStorage)
-  const detach = attachWarmCachePersistence(qc, window.localStorage, 0)
-  expect(markWarmCacheVerified(11)).toBe(true)
-  // Subsequent status polls at generation 11 (or StrictMode double-effect) must NOT re-fire mismatch.
-  expect(markWarmCacheVerified(11)).toBe(false)
-  await qc.invalidateQueries({ queryKey: ['sectors'] })
-  qc.setQueryData(['status'], { generation: 11 })
-  await new Promise((r) => setTimeout(r, 20))
-  // Invalidated gen-10 sectors payload must NOT be rewritten under gen 11!
-  const storedAfterMismatch = JSON.parse(window.localStorage.getItem(WARM_CACHE_KEY) ?? '{}')
-  expect(storedAfterMismatch.generation).toBe(10)
-  detach()
+  // Search stock NVDA -> shows 自选 badge & sector/industry subtitle.
+  await userEvent.type(input, 'NVDA')
+  expect(await within(dialog).findByText('NVIDIA Corp.')).toBeInTheDocument()
+  expect(within(dialog).getByText('科技 · 半导体')).toBeInTheDocument()
+  expect(within(dialog).getByText('自选')).toBeInTheDocument()
 
-  // Malformed array entry payload must be ignored and cleaned up from localStorage.
-  resetWarmCacheState()
-  window.localStorage.setItem(
-    WARM_CACHE_KEY,
-    JSON.stringify({ schema: WARM_CACHE_SCHEMA, generation: 12, savedAt: Date.now(), entries: { market: [] } }),
-  )
-  expect(hydrateWarmCache(qc, window.localStorage)).toBeNull()
-  expect(window.localStorage.getItem(WARM_CACHE_KEY)).toBeNull()
+  // Search promoted strategy -> shows 已晋升策略 badge & navigates cleanly to /quant?tab=strategies.
+  await userEvent.clear(input)
+  await userEvent.type(input, 'spx_trend_v3')
+  expect(await within(dialog).findByText('标普趋势防守')).toBeInTheDocument()
+  expect(within(dialog).getByText('已晋升策略')).toBeInTheDocument()
+
+  // Search published event -> shows 已挂出事件 badge.
+  await userEvent.clear(input)
+  await userEvent.type(input, 'hy_oas_spike')
+  expect(await within(dialog).findByText('高收益债利差急扩')).toBeInTheDocument()
+  expect(within(dialog).getByText('已挂出事件')).toBeInTheDocument()
+
+  // Search ETF TLT -> QuickFact works in-place and heavy legacy endpoints were NEVER fetched!
+  await userEvent.clear(input)
+  await userEvent.type(input, 'TLT')
+  const quickBtn = await within(dialog).findByRole('button', { name: '快速体检 TLT' })
+  await userEvent.click(quickBtn)
+  const tltDrawer = await screen.findByRole('complementary', { name: '标的速览 TLT' })
+  await waitFor(() => expect(tltDrawer).toHaveTextContent('20+ Year Treasury ETF'))
+
+  expect(fetchedPaths).not.toContain('/api/screens/momentum')
+  expect(fetchedPaths).not.toContain('/api/screens/valuation')
+  expect(fetchedPaths).not.toContain('/api/math/cross-asset-profile')
 })
 
 test('Wave C3: ⌘K indexes 36 cross-asset ETFs & full stock universe and opens QuickFactDrawer via 快速体检 or Shift+Enter without leaving page', async () => {
@@ -855,4 +930,124 @@ test('Wave C3: ⌘K indexes 36 cross-asset ETFs & full stock universe and opens 
   const nvdaDrawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
   await waitFor(() => expect(nvdaDrawer).toHaveTextContent('NVIDIA Corp.'))
   expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=sectors&group=themes&symbol=SMH')
+})
+
+test('Cache hygiene + B4 + B8: no boot prefetch storm, generation sync invalidates macro/quick-fact/co-occurrence roots, gcTime is capped <=15m, and header prevents overlap', async () => {
+  let generation = 30
+  let macroCalls = 0
+  let volDrillCalls = 0
+  let coOccCalls = 0
+  let quickFactCalls = 0
+  const fetchedPaths: string[] = []
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      fetchedPaths.push(url.pathname)
+      if (url.pathname === '/api/screens/sectors') return json(sectorsPayload)
+      if (url.pathname === '/api/screens/macro-charts') {
+        macroCalls += 1
+        return json({ range: '5Y', as_of: '2026-11-06', spx_regime: { dates: [], spx_close: [], sma200: [], regime_zones: [] }, yield_curve: { tenors: [], today: [], ago_1m: [], ago_1y: [], spread_dates: [], spread_2s10s: [], spread_3m10s: [] }, credit_spreads: { dates: [], hy_oas: [], baa10y: [], hy_oas_p20: [], hy_oas_p50: [], hy_oas_p80: [] }, fed_balance_sheet: { dates: [], walcl_t: [], wresbal_t: [], wdtgal_t: [], rrpontsyd_t: [], spx_close: [] }, cross_asset_36: [] })
+      }
+      if (url.pathname === '/api/screens/macro-charts/vol/SPY') {
+        volDrillCalls += 1
+        return json({ symbol: 'SPY', as_of: '2026-11-06', window: 252, dates: [], ewma_vol_pct: [], rv21_vol_pct: [], garch_latest_pct: null, regime_zones: [] })
+      }
+      if (url.pathname === '/api/events/17/co-occurrence') {
+        coOccCalls += 1
+        return json({ event_id: 17, event_key: 'test', title: 'test', today: { trend_breadth: 'normal', vol_tail: 'normal', credit_funding: 'normal', rates_carry: 'normal', metrics: {} }, historical_triggers: [] })
+      }
+      if (url.pathname === '/api/screens/quick-fact/NVDA') {
+        quickFactCalls += 1
+        return json({ symbol: 'NVDA', kind: 'stock', technicals: {}, checkup_chips: [], auto_peers: [] })
+      }
+      if (url.pathname === '/api/status') {
+        return json({
+          generation,
+          as_of: '2026-11-06',
+          generated_at: '2026-11-07T07:06:12+08:00',
+          cache_entries: 6,
+          cache_bytes: 120_000,
+          freshness: { expected_session: '2026-11-06', groups: [], stale: [] },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  // Pre-seed the 4 previously-stale query roots as active observers via fetchQuery
+  await Promise.all([
+    qc.fetchQuery(macroChartsQuery('5Y')),
+    qc.fetchQuery(macroVolDrilldownQuery('SPY', 252)),
+    qc.fetchQuery(eventCoOccurrenceQuery(17)),
+    qc.fetchQuery(quickFactQuery('NVDA')),
+  ])
+  expect([macroCalls, volDrillCalls, coOccCalls, quickFactCalls]).toEqual([1, 1, 1, 1])
+
+  // Verify parameterized queries all cap gcTime <= 15 min (never Infinity)
+  const cappedQueries = [
+    sectorQuery('XLK', 'day'),
+    valuationHistoryQuery('NVDA'),
+    dossierQuery('NVDA'),
+    eventTimelineQuery(17),
+    strategySignalQuery(1),
+    crossAssetProfileQuery(252),
+    simulationsQuery(1),
+    strategyTearsheetQuery(1),
+    strategiesCompareQuery([1, 2]),
+    macroChartsQuery('5Y'),
+    macroVolDrilldownQuery('SPY', 252),
+    eventCoOccurrenceQuery(17),
+    quickFactQuery('NVDA'),
+  ]
+  for (const qOpt of cappedQueries) {
+    expect(qOpt.gcTime).toBeLessThanOrEqual(PARAMETERIZED_GC_TIME_MS)
+  }
+
+  // Seed v6.1 BFF roots so we verify generation bump invalidates radar-screen & search-index too
+  qc.setQueryData(radarScreenQuery.queryKey, null)
+  qc.setQueryData(searchIndexQuery.queryKey, null)
+  expect(qc.getQueryState(radarScreenQuery.queryKey)?.isInvalidated).toBe(false)
+  expect(qc.getQueryState(searchIndexQuery.queryKey)?.isInvalidated).toBe(false)
+
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/sectors']}>
+        <LocationProbe />
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  await screen.findByRole('region', { name: '强弱排名' })
+
+  // B8: Header layout protects nav from shrinking/overlapping and bounds freshness trigger width
+  const navContainer = screen.getByRole('navigation', { name: '主导航' }).parentElement
+  expect(navContainer?.className).toContain('shrink-0')
+  const freshnessBtn = screen.getByRole('button', { name: '数据新鲜度账本' })
+  expect(freshnessBtn.className).toContain('min-w-0')
+  expect(freshnessBtn.className).toMatch(/max-w-\[300px\]/)
+
+  // B4: Sitting idle past the old 800ms boot storm timer must NOT prefetch unrelated routes
+  await new Promise((r) => setTimeout(r, 900))
+  expect(fetchedPaths).not.toContain('/api/screens/valuation')
+  expect(fetchedPaths).not.toContain('/api/events')
+  expect(fetchedPaths).not.toContain('/api/events/radar')
+
+  // Generation bump 30 -> 31 marks ALL 4 previously-stale query roots invalidated (while keeping status intact)
+  generation = 31
+  await qc.invalidateQueries({ queryKey: ['status'] })
+  await waitFor(
+    () => {
+      expect(qc.getQueryState(['macro-charts', '5Y'])?.isInvalidated).toBe(true)
+      expect(qc.getQueryState(['macro-vol-drilldown', 'SPY', 252])?.isInvalidated).toBe(true)
+      expect(qc.getQueryState(['event-co-occurrence', 17])?.isInvalidated).toBe(true)
+      expect(qc.getQueryState(['quick-fact', 'NVDA'])?.isInvalidated).toBe(true)
+      expect(qc.getQueryState(radarScreenQuery.queryKey)?.isInvalidated).toBe(true)
+      expect(qc.getQueryState(searchIndexQuery.queryKey)?.isInvalidated).toBe(true)
+    },
+    { timeout: 1500 },
+  )
 })

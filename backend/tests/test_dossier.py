@@ -783,7 +783,17 @@ def test_http_lifecycle_extra_forbid_if_match_idempotency_token_archive_and_pit(
     assert len(client.get("/api/valuation/dossiers?include_archived=true").json()["items"]) == 1
     assert len(client.get("/api/valuation/dossiers/STOCK_GROWTH/versions").json()["versions"]) == 2
 
-    assert client.delete("/api/valuation/dossiers/STOCK_GROWTH?purge=true").status_code == 204
+    # Physical purge requires TB_HUMAN_TOKEN under default human_only policy (403 without token).
+    assert client.delete("/api/valuation/dossiers/STOCK_GROWTH?purge=true").status_code == 403
+    monkeypatch.setenv("TB_HUMAN_TOKEN", "dossier-purge-human-token")
+    assert (
+        client.delete(
+            "/api/valuation/dossiers/STOCK_GROWTH?purge=true",
+            headers={"X-TB-Human-Token": "dossier-purge-human-token"},
+        ).status_code
+        == 204
+    )
+    monkeypatch.delenv("TB_HUMAN_TOKEN", raising=False)
     assert client.get("/api/valuation/dossiers/STOCK_GROWTH/versions").status_code == 404
 
 

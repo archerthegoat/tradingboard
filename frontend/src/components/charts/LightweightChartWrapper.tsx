@@ -10,15 +10,20 @@ import {
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   LineSeries,
+  type LineType,
   type LineWidth,
   type MouseEventParams,
   type SeriesMarker,
   type SeriesType,
   type Time,
 } from 'lightweight-charts'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import {
+  type BeaconMarker,
+  BeaconMarkersPrimitive,
+  type HorizontalThreshold,
+  HorizontalThresholdPrimitive,
   type ShadedZone,
   ShadedZonesPrimitive,
   type VerticalMarkerLine,
@@ -31,13 +36,16 @@ import {
   LWC_LINE_DASHED,
   LWC_LINE_DOTTED,
   LWC_LINE_SOLID,
+  LWC_LINE_TYPE_SIMPLE,
+  LWC_LINE_TYPE_STEPS,
   LWC_PRICE_SCALE_LOG,
   LWC_PRICE_SCALE_NORMAL,
+  RIGHT_PRICE_SCALE_MIN_WIDTH,
 } from './chartTheme'
 
 export type ChartPoint = {
   time: string
-  value: number
+  value?: number | null
   color?: string
 }
 
@@ -60,6 +68,8 @@ export type ChartSeriesConfig = {
   bottomColor?: string
   baseValue?: number
   lineStyle?: 'solid' | 'dashed' | 'dotted'
+  lineType?: 'simple' | 'step'
+  glow?: boolean
   lineWidth?: LineWidth
   priceScaleId?: 'right' | 'left' | string
   data: ChartPoint[]
@@ -80,6 +90,7 @@ export type ChartReadyHandle = {
   leadSeries: ISeriesApi<SeriesType> | null
   byTime: Map<string, number>
   fitContent: () => void
+  isUpdatingData?: () => boolean
 }
 
 function resolveLineStyle(style?: 'solid' | 'dashed' | 'dotted'): number {
@@ -88,27 +99,40 @@ function resolveLineStyle(style?: 'solid' | 'dashed' | 'dotted'): number {
   return LWC_LINE_SOLID
 }
 
+function resolveLineType(lineType?: 'simple' | 'step'): LineType {
+  return (lineType === 'step' ? LWC_LINE_TYPE_STEPS : LWC_LINE_TYPE_SIMPLE) as LineType
+}
+
 /**
- * Unified Obsidian Dark `lightweight-charts@^5.2.1` React wrapper.
+ * Unified Obsidian Dark `lightweight-charts@^5.2.1` React engine.
  * - Mounts chart ONCE per structural signature and updates series in-place via `setData()`.
- * - Supports ShadedZonesPrimitive, VerticalMarkerLinePrimitive, priceLines, log/linear toggle,
- *   double-click reset zoom, and a live floating dark HUD legend.
- * - Guards jsdom/Vitest environments safely.
+ * - Renders legend & live crosshair value readout in an EXTERNAL non-occluding header bar ABOVE the canvas.
+ * - Supports ShadedZones, VerticalMarkerLines, BeaconMarkers, HorizontalThresholds, priceLines,
+ *   stepped lines, luminous hero series, log/linear toggle, custom overlay price scales, and double-click zoom reset.
  */
 export function LightweightChartWrapper({
   series,
   height = 240,
-  priceScaleMode = 'normal',
+  priceScaleMode,
+  scaleMode,
+  defaultScaleMode,
+  showScaleToggle = false,
+  onScaleModeChange,
   zones,
   verticalLines,
+  beacons,
+  thresholds,
   priceLines,
   markers,
   interactive = true,
   showTimeAxis = true,
   leftAxisVisible,
-  rightPriceScaleMinWidth = 68,
+  rightPriceScaleMinWidth = RIGHT_PRICE_SCALE_MIN_WIDTH,
   scaleMargins,
+  priceScaleMargins,
+  visibleLogicalTail,
   paneTitle,
+  headerRight,
   showHudLegend = true,
   externalCrosshairTime,
   onCrosshairTimeChange,
@@ -120,8 +144,14 @@ export function LightweightChartWrapper({
   series: readonly ChartSeriesConfig[]
   height?: number
   priceScaleMode?: 'normal' | 'log'
+  scaleMode?: 'normal' | 'logarithmic'
+  defaultScaleMode?: 'normal' | 'logarithmic'
+  showScaleToggle?: boolean
+  onScaleModeChange?: (next: 'normal' | 'logarithmic') => void
   zones?: readonly ShadedZone[]
   verticalLines?: readonly VerticalMarkerLine[]
+  beacons?: readonly BeaconMarker[]
+  thresholds?: readonly HorizontalThreshold[]
   priceLines?: readonly ChartPriceLine[]
   markers?: readonly SeriesMarker<Time>[]
   interactive?: boolean
@@ -129,7 +159,10 @@ export function LightweightChartWrapper({
   leftAxisVisible?: boolean
   rightPriceScaleMinWidth?: number
   scaleMargins?: { top: number; bottom: number }
+  priceScaleMargins?: Record<string, { top: number; bottom: number }>
+  visibleLogicalTail?: number
   paneTitle?: string
+  headerRight?: ReactNode
   showHudLegend?: boolean
   externalCrosshairTime?: string | null
   onCrosshairTimeChange?: (time: string | null) => void
@@ -145,8 +178,11 @@ export function LightweightChartWrapper({
   const leadByTimeRef = useRef<Map<string, number>>(new Map())
   const zonesPrimitiveRef = useRef<ShadedZonesPrimitive | null>(null)
   const markersLinePrimitiveRef = useRef<VerticalMarkerLinePrimitive | null>(null)
+  const beaconsPrimitiveRef = useRef<BeaconMarkersPrimitive | null>(null)
+  const thresholdsPrimitiveRef = useRef<HorizontalThresholdPrimitive | null>(null)
   const seriesMarkersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
   const priceLineHandlesRef = useRef<IPriceLine[]>([])
+  const updatingDataRef = useRef(false)
 
   const onCrosshairRef = useRef(onCrosshairTimeChange)
   const onChartReadyRef = useRef(onChartReady)
@@ -154,26 +190,49 @@ export function LightweightChartWrapper({
   onChartReadyRef.current = onChartReady
 
   const [localHoverTime, setLocalHoverTime] = useState<string | null>(null)
+  const [localScaleMode, setLocalScaleMode] = useState<'normal' | 'logarithmic'>(
+    scaleMode ?? defaultScaleMode ?? (priceScaleMode === 'log' ? 'logarithmic' : 'normal'),
+  )
+
+  const resolvedScaleMode: 'normal' | 'logarithmic' =
+    scaleMode !== undefined
+      ? scaleMode
+      : priceScaleMode !== undefined
+        ? priceScaleMode === 'log'
+          ? 'logarithmic'
+          : 'normal'
+        : localScaleMode
+
+  const handleScaleToggle = (next: 'normal' | 'logarithmic') => {
+    setLocalScaleMode(next)
+    onScaleModeChange?.(next)
+  }
 
   const hasData = useMemo(
-    () => series.some((s) => (s.kind === 'candlestick' ? (s.candles?.length ?? 0) > 0 : s.data.length > 0)),
+    () =>
+      series.some((s) =>
+        s.kind === 'candlestick'
+          ? (s.candles?.length ?? 0) > 0
+          : s.data.some((pt) => pt.value != null && Number.isFinite(pt.value)),
+      ),
     [series],
   )
 
   const usesLeftAxis = leftAxisVisible ?? series.some((s) => s.priceScaleId === 'left')
 
-  // Rebuild chart instances ONLY when structural signature changes (series ids/kinds/scales/data-presence).
   const structureKey = useMemo(() => {
     if (!hasData) return 'empty'
     return `${usesLeftAxis ? 'L' : 'R'}|${interactive ? 'I' : 'S'}|${showTimeAxis ? 'T' : 'N'}|${series
-      .map((s) => `${s.id}:${s.kind}:${s.priceScaleId ?? 'right'}`)
+      .map((s) => `${s.id}:${s.kind}:${s.priceScaleId ?? 'right'}:${s.lineType ?? 'simple'}:${s.glow ? '1' : '0'}`)
       .join(',')}`
   }, [hasData, interactive, series, showTimeAxis, usesLeftAxis])
 
   const allDates = useMemo(() => {
-    const first = series.find((s) => s.data.length > 0)
+    const first = series.find((s) => (s.kind === 'candlestick' ? (s.candles?.length ?? 0) > 0 : s.data.length > 0))
     if (!first) return []
-    return first.data.map((p) => p.time)
+    return first.kind === 'candlestick' && first.candles
+      ? first.candles.map((c) => c.time)
+      : first.data.map((p) => p.time)
   }, [series])
 
   const seriesByTime = useMemo(() => {
@@ -183,7 +242,9 @@ export function LightweightChartWrapper({
       if (s.kind === 'candlestick' && s.candles) {
         for (const c of s.candles) m.set(c.time, c.close)
       } else {
-        for (const pt of s.data) m.set(pt.time, pt.value)
+        for (const pt of s.data) {
+          if (pt.value != null && Number.isFinite(pt.value)) m.set(pt.time, pt.value)
+        }
       }
       map.set(s.id, m)
     }
@@ -240,10 +301,11 @@ export function LightweightChartWrapper({
       if (s.kind === 'area') {
         api = chart.addSeries(AreaSeries, {
           lineColor: color,
-          topColor: s.topColor ?? `${color}38`,
+          topColor: s.topColor ?? (s.glow ? `${color}48` : `${color}38`),
           bottomColor: s.bottomColor ?? `${color}04`,
-          lineWidth: s.lineWidth ?? 2,
+          lineWidth: s.lineWidth ?? (s.glow ? 3 : 2),
           lineStyle: resolveLineStyle(s.lineStyle),
+          lineType: resolveLineType(s.lineType),
           priceScaleId,
           priceLineVisible: false,
           lastValueVisible: false,
@@ -257,7 +319,8 @@ export function LightweightChartWrapper({
           bottomLineColor: CHART_COLORS.neg,
           bottomFillColor1: 'rgba(251, 113, 133, 0.02)',
           bottomFillColor2: 'rgba(251, 113, 133, 0.24)',
-          lineWidth: s.lineWidth ?? 2,
+          lineWidth: s.lineWidth ?? (s.glow ? 3 : 2),
+          lineType: resolveLineType(s.lineType),
           priceScaleId,
           priceLineVisible: false,
           lastValueVisible: false,
@@ -281,8 +344,9 @@ export function LightweightChartWrapper({
       } else {
         api = chart.addSeries(LineSeries, {
           color,
-          lineWidth: s.lineWidth ?? 2,
+          lineWidth: s.lineWidth ?? (s.glow ? 3 : 2),
           lineStyle: resolveLineStyle(s.lineStyle),
+          lineType: resolveLineType(s.lineType),
           priceScaleId,
           priceLineVisible: false,
           lastValueVisible: false,
@@ -293,14 +357,29 @@ export function LightweightChartWrapper({
       if (!leadApi) leadApi = api
     }
 
-    // Attach canvas primitives on lead series if supported by runtime (guards partial mocks).
+    if (priceScaleMargins) {
+      for (const [scaleId, margins] of Object.entries(priceScaleMargins)) {
+        try {
+          chart.priceScale?.(scaleId)?.applyOptions?.({ scaleMargins: margins })
+        } catch {
+          // Guard partial test mocks.
+        }
+      }
+    }
+
     let zonesPrim: ShadedZonesPrimitive | null = null
     let linesPrim: VerticalMarkerLinePrimitive | null = null
+    let beaconsPrim: BeaconMarkersPrimitive | null = null
+    let thresholdsPrim: HorizontalThresholdPrimitive | null = null
     if (leadApi && typeof leadApi.attachPrimitive === 'function') {
       zonesPrim = new ShadedZonesPrimitive([], [])
       linesPrim = new VerticalMarkerLinePrimitive([], [])
+      beaconsPrim = new BeaconMarkersPrimitive([], [])
+      thresholdsPrim = new HorizontalThresholdPrimitive([])
       leadApi.attachPrimitive(zonesPrim)
       leadApi.attachPrimitive(linesPrim)
+      leadApi.attachPrimitive(beaconsPrim)
+      leadApi.attachPrimitive(thresholdsPrim)
     }
 
     let markersPlugin: ISeriesMarkersPluginApi<Time> | null = null
@@ -324,6 +403,8 @@ export function LightweightChartWrapper({
     leadSeriesRef.current = leadApi
     zonesPrimitiveRef.current = zonesPrim
     markersLinePrimitiveRef.current = linesPrim
+    beaconsPrimitiveRef.current = beaconsPrim
+    thresholdsPrimitiveRef.current = thresholdsPrim
     seriesMarkersPluginRef.current = markersPlugin
 
     onChartReadyRef.current?.({
@@ -331,6 +412,7 @@ export function LightweightChartWrapper({
       leadSeries: leadApi,
       byTime: leadByTimeRef.current,
       fitContent: () => chart.timeScale?.().fitContent?.(),
+      isUpdatingData: () => updatingDataRef.current,
     })
 
     return () => {
@@ -338,6 +420,8 @@ export function LightweightChartWrapper({
       seriesMarkersPluginRef.current = null
       zonesPrimitiveRef.current = null
       markersLinePrimitiveRef.current = null
+      beaconsPrimitiveRef.current = null
+      thresholdsPrimitiveRef.current = null
       leadSeriesRef.current = null
       seriesApisRef.current = new Map()
       chartRef.current = null
@@ -353,52 +437,68 @@ export function LightweightChartWrapper({
     const chart = chartRef.current
     if (!chart || !hasData) return
 
-    series.forEach((s, idx) => {
-      const api = seriesApisRef.current.get(s.id)
-      if (!api) return
-      if (s.kind === 'candlestick' && s.candles) {
-        ;(api as ISeriesApi<'Candlestick'>).setData(
-          s.candles.map((c) => ({ ...c, time: c.time as Time })),
-        )
-      } else if (s.kind === 'histogram') {
-        ;(api as ISeriesApi<'Histogram'>).setData(
-          s.data.map((pt) => ({
-            time: pt.time as Time,
-            value: pt.value,
-            ...(pt.color ? { color: pt.color } : {}),
-          })),
-        )
-      } else {
-        ;(api as ISeriesApi<'Line'>).setData(
-          s.data.map((pt) => ({ time: pt.time as Time, value: pt.value })),
-        )
-      }
-      if (idx === 0) {
-        leadByTimeRef.current.clear()
-        const m = seriesByTime.get(s.id)
-        if (m) {
-          for (const [k, v] of m.entries()) leadByTimeRef.current.set(k, v)
+    updatingDataRef.current = true
+    try {
+      let leadCount = 0
+      series.forEach((s, idx) => {
+        const api = seriesApisRef.current.get(s.id)
+        if (!api) return
+        if (s.kind === 'candlestick' && s.candles) {
+          ;(api as ISeriesApi<'Candlestick'>).setData(s.candles.map((c) => ({ ...c, time: c.time as Time })))
+          if (idx === 0) leadCount = s.candles.length
+        } else if (s.kind === 'histogram') {
+          ;(api as ISeriesApi<'Histogram'>).setData(
+            s.data.map((pt) =>
+              pt.value != null && Number.isFinite(pt.value)
+                ? { time: pt.time as Time, value: pt.value, ...(pt.color ? { color: pt.color } : {}) }
+                : { time: pt.time as Time },
+            ),
+          )
+          if (idx === 0) leadCount = s.data.length
+        } else {
+          ;(api as ISeriesApi<'Line'>).setData(
+            s.data.map((pt) =>
+              pt.value != null && Number.isFinite(pt.value)
+                ? { time: pt.time as Time, value: pt.value }
+                : { time: pt.time as Time },
+            ),
+          )
+          if (idx === 0) leadCount = s.data.length
         }
+        if (idx === 0) {
+          leadByTimeRef.current.clear()
+          const m = seriesByTime.get(s.id)
+          if (m) {
+            for (const [k, v] of m.entries()) leadByTimeRef.current.set(k, v)
+          }
+        }
+      })
+
+      if (visibleLogicalTail && leadCount > visibleLogicalTail) {
+        chart.timeScale?.().setVisibleLogicalRange?.({
+          from: Math.max(0, leadCount - visibleLogicalTail),
+          to: leadCount + 2,
+        })
+      } else {
+        chart.timeScale?.().fitContent?.()
       }
-    })
+    } finally {
+      updatingDataRef.current = false
+    }
+  }, [hasData, series, seriesByTime, structureKey, visibleLogicalTail])
 
-    chart.timeScale?.().fitContent?.()
-  }, [hasData, series, seriesByTime, structureKey])
-
-  // Update price scale mode (Linear / Log) in-place.
   useEffect(() => {
     const chart = chartRef.current
     if (!chart) return
     try {
       chart.priceScale?.('right')?.applyOptions?.({
-        mode: priceScaleMode === 'log' ? LWC_PRICE_SCALE_LOG : LWC_PRICE_SCALE_NORMAL,
+        mode: resolvedScaleMode === 'logarithmic' ? LWC_PRICE_SCALE_LOG : LWC_PRICE_SCALE_NORMAL,
       })
     } catch {
       // Safe no-op under partial mocks.
     }
-  }, [priceScaleMode, structureKey])
+  }, [resolvedScaleMode, structureKey])
 
-  // Update ShadedZones & VerticalMarkerLine primitives in-place.
   useEffect(() => {
     zonesPrimitiveRef.current?.setZones(zones ? [...zones] : [], allDates)
   }, [zones, allDates, structureKey])
@@ -407,13 +507,18 @@ export function LightweightChartWrapper({
     markersLinePrimitiveRef.current?.setMarkers(verticalLines ? [...verticalLines] : [], allDates)
   }, [verticalLines, allDates, structureKey])
 
-  // Update series markers in-place.
   useEffect(() => {
-    if (!seriesMarkersPluginRef.current) return
-    seriesMarkersPluginRef.current.setMarkers(markers ? [...markers] : [])
+    beaconsPrimitiveRef.current?.setBeacons(beacons ? [...beacons] : [], allDates)
+  }, [beacons, allDates, structureKey])
+
+  useEffect(() => {
+    thresholdsPrimitiveRef.current?.setThresholds(thresholds ? [...thresholds] : [])
+  }, [thresholds, structureKey])
+
+  useEffect(() => {
+    seriesMarkersPluginRef.current?.setMarkers(markers ? [...markers] : [])
   }, [markers, structureKey])
 
-  // Update horizontal reference priceLines in-place.
   useEffect(() => {
     const lead = leadSeriesRef.current
     if (!lead || typeof lead.createPriceLine !== 'function') return
@@ -427,32 +532,32 @@ export function LightweightChartWrapper({
     priceLineHandlesRef.current = []
     if (!priceLines || priceLines.length === 0) return
     for (const pl of priceLines) {
-      const handle = lead.createPriceLine({
-        price: pl.price,
-        color: pl.color,
-        lineWidth: 1,
-        lineStyle: resolveLineStyle(pl.lineStyle ?? 'dashed'),
-        axisLabelVisible: true,
-        title: pl.title ?? '',
-      })
-      priceLineHandlesRef.current.push(handle)
+      priceLineHandlesRef.current.push(
+        lead.createPriceLine({
+          price: pl.price,
+          color: pl.color,
+          lineWidth: 1,
+          lineStyle: resolveLineStyle(pl.lineStyle ?? 'dashed'),
+          axisLabelVisible: true,
+          title: pl.title ?? '',
+        }),
+      )
     }
   }, [priceLines, structureKey])
 
   const activeTime = externalCrosshairTime !== undefined ? externalCrosshairTime : localHoverTime
   const visibleLegendSeries = useMemo(() => series.filter((s) => !s.hideInLegend), [series])
-
-  const displayDate = useMemo(() => {
-    if (activeTime) return activeTime
-    return allDates[allDates.length - 1] ?? null
-  }, [activeTime, allDates])
+  const displayDate = activeTime ?? allDates[allDates.length - 1] ?? null
+  const showHeader = Boolean(
+    (showHudLegend && (paneTitle || visibleLegendSeries.length > 0)) || headerRight || showScaleToggle,
+  )
 
   if (!hasData) {
     return (
       <div
         style={{ height }}
         className={cn(
-          'flex w-full items-center justify-center rounded-md border border-dashed border-border bg-inset text-xs text-muted-foreground',
+          'flex w-full items-center justify-center rounded-md border border-dashed border-border bg-canvas text-xs text-muted',
           className,
         )}
       >
@@ -463,46 +568,89 @@ export function LightweightChartWrapper({
 
   return (
     <div
-      className={cn('relative w-full overflow-hidden rounded-md border border-border bg-inset', className)}
+      className={cn('w-full overflow-hidden rounded-md border border-border bg-surface', className)}
       onDoubleClick={() => chartRef.current?.timeScale?.().fitContent?.()}
     >
-      {showHudLegend && (paneTitle || visibleLegendSeries.length > 0) && (
+      {showHeader && (
         <div
           data-testid={`${testId}-hud`}
-          className="pointer-events-none absolute top-1.5 left-2 z-10 flex max-w-[calc(100%-84px)] flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded border border-border-strong bg-elevated/90 px-2 py-0.5 font-mono text-[11px] tabular-nums"
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 text-xs tabular-nums"
         >
-          {paneTitle && <span className="font-sans text-[11px] font-medium text-foreground">{paneTitle}</span>}
-          {displayDate && <span className="text-[10px] text-muted-foreground">{displayDate}</span>}
-          {visibleLegendSeries.map((s, idx) => {
-            const color = s.color ?? CATEGORICAL_8[idx % CATEGORICAL_8.length] ?? CHART_COLORS.info
-            const timeMap = seriesByTime.get(s.id)
-            const val =
-              activeTime != null
-                ? timeMap?.get(activeTime)
-                : s.kind === 'candlestick'
-                  ? s.candles?.[s.candles.length - 1]?.close
-                  : s.data[s.data.length - 1]?.value
-            const formatted =
-              val != null && Number.isFinite(val)
-                ? s.formatValue
-                  ? s.formatValue(val)
-                  : val.toFixed(2)
-                : '—'
-            return (
-              <span key={s.id} className="inline-flex items-center gap-1 whitespace-nowrap">
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: color }}
-                />
-                <span className="text-muted-foreground">{s.label}</span>
-                <span className="font-medium text-foreground">{formatted}</span>
-              </span>
-            )
-          })}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            {paneTitle && <span className="font-medium text-primary">{paneTitle}</span>}
+            {displayDate && <span className="font-mono text-xs text-muted">{displayDate}</span>}
+            {showHudLegend &&
+              visibleLegendSeries.map((s, idx) => {
+                const color = s.color ?? CATEGORICAL_8[idx % CATEGORICAL_8.length] ?? CHART_COLORS.info
+                const timeMap = seriesByTime.get(s.id)
+                const val =
+                  activeTime != null
+                    ? timeMap?.get(activeTime)
+                    : s.kind === 'candlestick'
+                      ? s.candles?.[s.candles.length - 1]?.close
+                      : s.data[s.data.length - 1]?.value
+                const formatted =
+                  val != null && Number.isFinite(val)
+                    ? s.formatValue
+                      ? s.formatValue(val)
+                      : val.toFixed(2)
+                    : '—'
+                return (
+                  <span key={s.id} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span
+                      aria-hidden="true"
+                      className="inline-block h-2 w-2 rounded-full"
+                      style={{
+                        backgroundColor: color,
+                        ...(s.glow ? { boxShadow: `0 0 8px ${color}` } : {}),
+                      }}
+                    />
+                    <span className="text-secondary">{s.label}</span>
+                    <span className="font-mono font-medium text-primary">{formatted}</span>
+                  </span>
+                )
+              })}
+          </div>
+          {(headerRight || showScaleToggle) && (
+            <div className="flex shrink-0 items-center gap-2">
+              {showScaleToggle && (
+                <div
+                  role="group"
+                  aria-label="价格坐标尺度"
+                  className="inline-flex items-center gap-0.5 rounded-md border border-border bg-canvas p-0.5"
+                >
+                  {(
+                    [
+                      { value: 'normal', label: 'Linear' },
+                      { value: 'logarithmic', label: 'Log' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = resolvedScaleMode === opt.value
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => handleScaleToggle(opt.value)}
+                        className={cn(
+                          'rounded px-2 py-0.5 text-xs transition-colors',
+                          active
+                            ? 'bg-hover font-medium text-primary ring-1 ring-border-strong'
+                            : 'text-secondary hover:text-primary',
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {headerRight}
+            </div>
+          )}
         </div>
       )}
-      <div ref={containerRef} data-testid={testId} style={{ height }} className="w-full" />
+      <div ref={containerRef} data-testid={testId} style={{ height }} className="w-full bg-canvas" />
     </div>
   )
 }

@@ -24,21 +24,25 @@ SYSTEMD_DIR="${TB_SYSTEMD_DIR:-/etc/systemd/system}"
 SYSTEMD_USER="${TB_SYSTEMD_USER:-$(id -un)}"
 SYNC_TIMERS="${TB_SYNC_TIMERS:-auto}"
 HEALTH_URL="${TB_HEALTH_URL:-http://127.0.0.1:4200/api/screens/market}"
-HEALTH_RETRIES="${TB_HEALTH_RETRIES:-20}"
+HEALTH_RETRIES="${TB_HEALTH_RETRIES:-60}"
 HEALTH_SLEEP="${TB_HEALTH_SLEEP:-1}"
+HEALTH_TIMEOUT="${TB_HEALTH_TIMEOUT:-15}"
 REFRESH_WAIT_SECONDS="${TB_REFRESH_WAIT_SECONDS:-60}"
 REFRESH_POLL_SECONDS="${TB_REFRESH_POLL_SECONDS:-2}"
 USE_SUDO="${TB_USE_SUDO:-auto}"
+DB_PATH="${TRADINGBOARD_DB:-$REPO_ROOT/data/tradingboard.sqlite}"
 
 GIT_BIN="${TB_GIT_BIN:-git}"
 MAKE_BIN="${TB_MAKE_BIN:-make}"
 NPM_BIN="${TB_NPM_BIN:-npm}"
 CURL_BIN="${TB_CURL_BIN:-curl}"
 SYSTEMCTL_BIN="${TB_SYSTEMCTL_BIN:-systemctl}"
+UV_BIN="${TB_UV_BIN:-uv}"
 
 for pair in \
   "TB_HEALTH_RETRIES:$HEALTH_RETRIES" \
   "TB_HEALTH_SLEEP:$HEALTH_SLEEP" \
+  "TB_HEALTH_TIMEOUT:$HEALTH_TIMEOUT" \
   "TB_REFRESH_WAIT_SECONDS:$REFRESH_WAIT_SECONDS" \
   "TB_REFRESH_POLL_SECONDS:$REFRESH_POLL_SECONDS"
 do
@@ -52,6 +56,11 @@ done
 
 if [ "$HEALTH_RETRIES" -lt 1 ]; then
   echo "DEPLOY FAIL: TB_HEALTH_RETRIES must be >= 1" >&2
+  exit 2
+fi
+
+if [ "$HEALTH_TIMEOUT" -lt 1 ]; then
+  echo "DEPLOY FAIL: TB_HEALTH_TIMEOUT must be >= 1" >&2
   exit 2
 fi
 
@@ -72,6 +81,9 @@ fi
 export UV_PYTHON_PREFERENCE="${UV_PYTHON_PREFERENCE:-managed}"
 export UV_FROZEN="${UV_FROZEN:-1}"
 export LONGBRIDGE_REGION="${LONGBRIDGE_REGION:-global}"
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
+export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
 
 is_refresh_active() {
   local states=""
@@ -116,39 +128,68 @@ render_and_install_refresh_timers() {
     return 0
   fi
   local tmpl_dir="$REPO_ROOT/ops/systemd"
-  if [ ! -f "$tmpl_dir/tradingboard-refresh-catchup.service.tmpl" ] \
-    || [ ! -f "$tmpl_dir/tradingboard-refresh-weekly.service.tmpl" ]; then
+  if [ ! -d "$tmpl_dir" ]; then
     return 0
   fi
   local systemd_path="${TB_SYSTEMD_PATH:-$PATH}"
   mkdir -p "$SYSTEMD_OUT"
   local unit=""
-  for unit in tradingboard-refresh-catchup tradingboard-refresh-weekly; do
-    sed -e "s#__REPO__#$REPO_ROOT#g" \
-        -e "s#__USER__#$SYSTEMD_USER#g" \
-        -e "s#__PATH__#$systemd_path#g" \
-        "$tmpl_dir/${unit}.service.tmpl" > "$SYSTEMD_OUT/${unit}.service"
-    cp "$tmpl_dir/${unit}.timer" "$SYSTEMD_OUT/${unit}.timer"
+  local rendered_services=()
+  local rendered_timers=()
+  for unit in \
+    tradingboard-server \
+    tradingboard-refresh \
+    tradingboard-refresh-catchup \
+    tradingboard-refresh-weekly
+  do
+    if [ -f "$tmpl_dir/${unit}.service.tmpl" ]; then
+      sed -e "s#__REPO__#$REPO_ROOT#g" \
+          -e "s#__USER__#$SYSTEMD_USER#g" \
+          -e "s#__PATH__#$systemd_path#g" \
+          "$tmpl_dir/${unit}.service.tmpl" > "$SYSTEMD_OUT/${unit}.service"
+      rendered_services+=("${unit}.service")
+    fi
+    if [ -f "$tmpl_dir/${unit}.timer" ]; then
+      cp "$tmpl_dir/${unit}.timer" "$SYSTEMD_OUT/${unit}.timer"
+      rendered_timers+=("${unit}.timer")
+    fi
   done
 
+  if [ "${#rendered_services[@]}" -eq 0 ] && [ "${#rendered_timers[@]}" -eq 0 ]; then
+    return 0
+  fi
   if [ ! -d "$SYSTEMD_DIR" ]; then
     return 0
   fi
   if [ "$SYNC_TIMERS" != "1" ] && [ "$USE_SUDO" != "0" ] && [ "$(id -u)" -ne 0 ]; then
     if ! sudo -n true 2>/dev/null; then
-      echo "[deploy] skipping catchup/weekly timer install (no non-interactive sudo)"
+      echo "[deploy] skipping systemd unit/timer install (no non-interactive sudo)"
       return 0
     fi
   fi
-  echo "[deploy] installing catchup & weekly refresh systemd units into $SYSTEMD_DIR..."
-  for unit in tradingboard-refresh-catchup tradingboard-refresh-weekly; do
-    run_privileged install -m 0644 "$SYSTEMD_OUT/${unit}.service" "$SYSTEMD_DIR/${unit}.service"
-    run_privileged install -m 0644 "$SYSTEMD_OUT/${unit}.timer" "$SYSTEMD_DIR/${unit}.timer"
+  echo "[deploy] installing TradingBoard systemd units into $SYSTEMD_DIR..."
+  local file=""
+  for file in "${rendered_services[@]}" "${rendered_timers[@]}"; do
+    run_privileged install -m 0644 "$SYSTEMD_OUT/$file" "$SYSTEMD_DIR/$file"
   done
   run_privileged "$SYSTEMCTL_BIN" daemon-reload
-  run_privileged "$SYSTEMCTL_BIN" enable --now \
-    tradingboard-refresh-catchup.timer \
-    tradingboard-refresh-weekly.timer
+  if [ "${#rendered_timers[@]}" -gt 0 ]; then
+    run_privileged "$SYSTEMCTL_BIN" enable --now "${rendered_timers[@]}"
+  fi
+}
+
+harden_sensitive_permissions() {
+  local target=""
+  for target in \
+    "$REPO_ROOT/.env" \
+    "$DB_PATH" \
+    "${DB_PATH}-wal" \
+    "${DB_PATH}-shm"
+  do
+    if [ -f "$target" ]; then
+      chmod 600 "$target"
+    fi
+  done
 }
 
 restart_server() {
@@ -192,13 +233,28 @@ render_and_install_refresh_timers
 # Re-check refresh services in case a timer fired during dependency sync / build.
 wait_for_refresh_idle
 
+# --- Pre-restart backup, offline DB migration & sensitive file permission hardening ---
+echo "[deploy] creating pre-migration SQLite backup..."
+"$MAKE_BIN" backup
+
+if [ -d "$REPO_ROOT/backend" ]; then
+  if ! command -v "$UV_BIN" >/dev/null 2>&1; then
+    echo "DEPLOY FAIL: '$UV_BIN' not found for offline database migration" >&2
+    exit 1
+  fi
+  echo "[deploy] running offline database migration (init_db) before server restart..."
+  (cd "$REPO_ROOT/backend" && "$UV_BIN" run python -c "from app.db import init_db; init_db()")
+fi
+
+harden_sensitive_permissions
+
 # --- Guardrail 3: restart live service and verify HTTP 200 on loopback ---
 echo "[deploy] restarting $SERVER_SERVICE..."
 restart_server
 
 attempt=1
 while [ "$attempt" -le "$HEALTH_RETRIES" ]; do
-  if "$CURL_BIN" -sf --max-time 5 "$HEALTH_URL" >/dev/null; then
+  if "$CURL_BIN" -sf --max-time "$HEALTH_TIMEOUT" "$HEALTH_URL" >/dev/null; then
     echo "DEPLOY PASS: $prev_head -> $new_head ($HEALTH_URL HTTP 200 on attempt $attempt/$HEALTH_RETRIES)"
     exit 0
   fi

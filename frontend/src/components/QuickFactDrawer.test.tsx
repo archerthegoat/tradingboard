@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { QuickFactResponse } from '@/api/quickFactQueries'
+import type { QuickFactResponse } from '@/api/queries'
 import App from '@/App'
 import { QuickFactProvider, useQuickFact } from '@/components/QuickFactContext'
 import { HotkeysProvider } from '@/lib/hotkeys'
@@ -242,6 +242,10 @@ test('QuickFactDrawer renders clean ETF non-SEC notice and handles 404 gracefull
   await waitFor(() => expect(etfDrawer).toHaveTextContent('iShares 20+ Year Treasury Bond ETF'))
   expect(etfDrawer).toHaveTextContent('ETF')
   expect(etfDrawer).toHaveTextContent(/ETF \/ 指数篮子无 SEC 单体财报排雷项/)
+  // Non-stock ETFs route primary CTA to Cross-Asset Scoreboard instead of empty /valuation.
+  const etfCta = within(etfDrawer).getByRole('link', { name: /在跨资产记分牌查看/ })
+  expect(etfCta).toHaveAttribute('href', '/market?tab=cross_asset')
+  expect(within(etfDrawer).queryByRole('link', { name: /打开完整估值事实/ })).toBeNull()
   expect(within(etfDrawer).queryByRole('alert')).toBeNull()
   unmount()
 
@@ -252,12 +256,51 @@ test('QuickFactDrawer renders clean ETF non-SEC notice and handles 404 gracefull
   expect(within(missDrawer).queryByRole('alert')).toBeNull()
 })
 
-test('RadarPage renders 60s Obsidian Dark cockpit with 4-pillar strip, attention alerts, momentum spotlight, and clickable QuickFact triggers', async () => {
+test('QuickFactDrawer renders luminous current-price dot, uppercases lowercase valuation metric (pe/ps/pb), and adds bottom scroll padding', async () => {
+  const lowerMetricFact: QuickFactResponse = {
+    ...NVDA_QUICK_FACT,
+    valuation_band: {
+      metric: 'ps',
+      current: 14.2,
+      p20: 9.5,
+      p50: 13.0,
+      p80: 18.5,
+      band_pct: 61.0,
+    },
+  }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const req = input instanceof Request ? input : new Request(input, init)
       const url = new URL(req.url)
+      if (url.pathname === '/api/screens/quick-fact/NVDA') return json(lowerMetricFact)
+      return json({ detail: 'not found' }, 404)
+    }),
+  )
+
+  const user = userEvent.setup()
+  renderHarness('NVDA')
+  await user.click(screen.getByRole('button', { name: '打开 NVDA' }))
+  const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
+  await waitFor(() => expect(drawer).toHaveTextContent('5Y 历史估值分位带（PS）'))
+
+  const dot = within(drawer).getByTestId('quick-fact-current-dot')
+  expect(dot.className).toContain('bg-primary')
+  expect(dot.className).toContain('border-sky-300')
+  expect(dot.className).toContain('ring-sky-400/25')
+
+  const scrollBody = drawer.querySelector('.overflow-y-auto')
+  expect(scrollBody?.className).toContain('pb-8')
+})
+
+test('RadarPage renders lean 60s Obsidian Dark cockpit without 550KB momentum fetch, shows 4-pillar verdict strip, and opens QuickFactDrawer from active event target', async () => {
+  const fetchedPaths: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      fetchedPaths.push(url.pathname)
       if (url.pathname === '/api/screens/quick-fact/NVDA') return json(NVDA_QUICK_FACT)
       if (url.pathname === '/api/screens/market') {
         return json({
@@ -342,8 +385,46 @@ test('RadarPage renders 60s Obsidian Dark cockpit with 4-pillar strip, attention
           as_of: '2026-12-10',
           oos_start: '2022-12-01',
           recent_window_days: 30,
-          published_active: [],
-          published_all: [],
+          published_active: [
+            {
+              event_id: 91,
+              key: 'ai_capex_breakout',
+              version: 1,
+              name: 'AI 算力景气扩散',
+              target_symbol: 'NVDA',
+              direction: 'better',
+              status: 'triggered',
+              triggered_today: true,
+              recently_active: true,
+              current_episode_start: '2026-12-08',
+              active_trading_days: 3,
+              historical_impact: [
+                { horizon_days: 21, n_episodes: 14, median_return_pct: 6.2, excess_median_return_pp: 4.1, win_rate_pct: 71 },
+                { horizon_days: 63, n_episodes: 12, median_return_pct: 14.8, excess_median_return_pp: 9.5, win_rate_pct: 75 },
+              ],
+              recent_analogs: [],
+            },
+          ],
+          published_all: [
+            {
+              event_id: 91,
+              key: 'ai_capex_breakout',
+              version: 1,
+              name: 'AI 算力景气扩散',
+              target_symbol: 'NVDA',
+              direction: 'better',
+              status: 'triggered',
+              triggered_today: true,
+              recently_active: true,
+              current_episode_start: '2026-12-08',
+              active_trading_days: 3,
+              historical_impact: [
+                { horizon_days: 21, n_episodes: 14, median_return_pct: 6.2, excess_median_return_pp: 4.1, win_rate_pct: 71 },
+                { horizon_days: 63, n_episodes: 12, median_return_pct: 14.8, excess_median_return_pp: 9.5, win_rate_pct: 75 },
+              ],
+              recent_analogs: [],
+            },
+          ],
           waiting_oos_pool: [],
           watch_pool: [],
           confluence: null,
@@ -457,19 +538,23 @@ test('RadarPage renders 60s Obsidian Dark cockpit with 4-pillar strip, attention
   )
 
   const pillarsStrip = await screen.findByRole('region', { name: '四支柱宏观状态条' })
-  expect(pillarsStrip).toHaveTextContent('常态扩张')
-  expect(pillarsStrip).toHaveTextContent('资金充裕')
+  const overview = screen.getByRole('region', { name: '实战雷达概览' })
+  expect(overview).toHaveTextContent('常态扩张')
+  expect(overview).toHaveTextContent('资金充裕')
   expect(pillarsStrip).toHaveTextContent('趋势与广度')
   expect(pillarsStrip).toHaveTextContent('波动与尾部')
   expect(pillarsStrip).toHaveTextContent('信用与资金')
   expect(pillarsStrip).toHaveTextContent('利率与套息')
 
-  const spotlight = await screen.findByRole('region', { name: '动量回踩精选' })
-  expect(spotlight).toHaveTextContent('NVDA')
-  expect(spotlight).toHaveTextContent('回踩就绪')
+  // RadarPage MUST NOT drag the 550 KB /api/screens/momentum payload on morning checks.
+  expect(fetchedPaths).not.toContain('/api/screens/momentum')
 
-  // Click NVDA inside Momentum Spotlight -> opens global QuickFactDrawer in-place!
-  await user.click(within(spotlight).getByRole('button', { name: 'NVDA' }))
+  const eventsPanel = await screen.findByRole('region', { name: '生效事件雷达' })
+  expect(eventsPanel).toHaveTextContent('AI 算力景气扩散')
+  expect(eventsPanel).toHaveTextContent('NVDA')
+
+  // Click NVDA target badge inside active event card -> opens global QuickFactDrawer in-place!
+  await user.click(within(eventsPanel).getByRole('button', { name: 'NVDA' }))
   const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
   await waitFor(() => expect(drawer).toHaveTextContent('NVIDIA Corp.'))
   expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
@@ -575,4 +660,79 @@ test('QuickFactDrawer layers above ResearchDrawer (z-[44]/z-[45]) and cachedFall
   expect(bandRegion).toHaveTextContent('PB')
   expect(bandRegion).toHaveTextContent('3.50x')
   expect(bandRegion).toHaveTextContent('5Y 88%')
+  // Cached fallback must NEVER falsely label a stock as 非 SEC 财报标的
+  expect(drawer).not.toHaveTextContent('非 SEC 财报标的')
+})
+
+test('B5: QuickFactDrawer shows loading skeleton while pending and retryable error on HTTP 500 without falsely showing 非 SEC 财报标的', async () => {
+  let attempt = 0
+  let resolvePending: ((res: Response) => void) | null = null
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      attempt += 1
+      if (attempt === 1) {
+        return new Promise<Response>((resolve) => {
+          resolvePending = resolve
+        })
+      }
+      return json(NVDA_QUICK_FACT)
+    }),
+  )
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  qc.setQueryData(['valuation', ''], {
+    as_of: '2026-12-10',
+    rows: [
+      {
+        symbol: 'NVDA',
+        name: 'NVIDIA Corp.',
+        as_of: '2026-12-10',
+        active_model: 'growth',
+        price: 142.5,
+        days_to_earnings: 5,
+        sector_context: { sector_etf: 'XLK' },
+        pe_5y: { current: 38.4, p20: 28.0, median: 36.5, p80: 48.0, percentile_5y: 56.0, sample_days: 1000 },
+        price_bands: { bands: [] },
+        reverse_dcf_range: { eligible: true, base_implied_growth_pct: 18.2, revenue_cagr_3y_pct: 22.5 },
+      },
+    ],
+  })
+
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/valuation']}>
+        <HotkeysProvider>
+          <QuickFactProvider>
+            <DrawerHarness initialSymbol="NVDA" />
+          </QuickFactProvider>
+        </HotkeysProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  await user.click(screen.getByRole('button', { name: '打开 NVDA' }))
+  const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
+
+  // While quick-fact is still in-flight, cached valuation/DCF is clearly labeled 缓存预览 and checkup shows loading state (never 非 SEC 财报标的)
+  const checkupRegion = within(drawer).getByRole('region', { name: '财务排雷速检' })
+  expect(checkupRegion).toHaveTextContent('实时加载中')
+  expect(within(checkupRegion).getByRole('status')).toHaveAttribute('aria-busy', 'true')
+  expect(drawer).not.toHaveTextContent('非 SEC 财报标的')
+  expect(within(drawer).getByRole('region', { name: '5Y 历史估值分位带' })).toHaveTextContent('缓存预览')
+  expect(within(drawer).getByRole('region', { name: '反向 DCF 隐含增速对照' })).toHaveTextContent('缓存预览')
+
+  // Reject first call with HTTP 500 -> surfaces retryable error notice (never silently swallowed into 非 SEC 财报标的)
+  resolvePending!(json({ detail: 'upstream busy' }, 500))
+  const errAlert = await within(checkupRegion).findByRole('alert')
+  expect(errAlert).toHaveTextContent('upstream busy')
+  expect(drawer).not.toHaveTextContent('非 SEC 财报标的')
+
+  // Clicking 重试 refetches and populates live checkup chips + 50MA
+  await user.click(within(errAlert).getByRole('button', { name: '重试' }))
+  await waitFor(() => expect(checkupRegion).toHaveTextContent('盈利与现金流质量'))
+  expect(within(drawer).getByRole('region', { name: '量价技术位' })).toHaveTextContent('131.50')
+  expect(within(drawer).getByRole('region', { name: '5Y 历史估值分位带' })).not.toHaveTextContent('缓存预览')
 })

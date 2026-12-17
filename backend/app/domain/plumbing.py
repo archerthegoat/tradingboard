@@ -10,7 +10,6 @@ over visible history, and missing/stale observations remain `None` / `"unknown"`
 
 from __future__ import annotations
 
-import bisect
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -313,35 +312,6 @@ def is_period_end_window(day: str) -> tuple[bool, str | None]:
         pass
 
     return False, None
-
-
-def expanding_percentile_series(
-    series: Series,
-    min_obs: int,
-) -> list[tuple[str, float | None]]:
-    """Strict expanding-window mid-rank percentile `[0, 100]` in O(n log n) via `bisect.insort`.
-
-    Caller must pass an already causally filtered visible series (`available_on(d) <= as_of`).
-    Never looks ahead beyond index `i`. Returns `None` while `i + 1 < min_obs`.
-    """
-    if min_obs < 1:
-        raise ValueError("min_obs must be >= 1")
-    else:
-        pass
-    seen: list[float] = []
-    out: list[tuple[str, float | None]] = []
-    for d, v in series:
-        bisect.insort(seen, v)
-        n = len(seen)
-        if n < min_obs:
-            out.append((d, None))
-        else:
-            below = bisect.bisect_left(seen, v)
-            upper = bisect.bisect_right(seen, v)
-            ties = upper - below
-            pct = 100.0 * (below + 0.5 * ties) / n
-            out.append((d, round(pct, 2)))
-    return out
 
 
 def latest_expanding_percentile(

@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.actions import refresh, watchlist
-from app.db import connect, init_db
+from app.db import close_read_pool, connect, init_db, optimize_db
 from app.screens import (
     breadth,
     dossier,
@@ -17,6 +17,7 @@ from app.screens import (
     market,
     momentum,
     quant_math_api,
+    radar,
     sectors,
     status,
     strategies,
@@ -36,7 +37,11 @@ async def lifespan(_: FastAPI):
         watchlist.ensure_fixed(conn, datetime.now(UTC))
     finally:
         conn.close()
-    yield
+    try:
+        yield
+    finally:
+        close_read_pool()
+        optimize_db()
 
 
 IMMUTABLE_ASSETS_CACHE_CONTROL = "public, max-age=31536000, immutable"
@@ -88,6 +93,7 @@ modules = (
     dossier,
     events,
     strategies,
+    radar,
     quant_math_api,
     watchlist_screen,
     watchlist,

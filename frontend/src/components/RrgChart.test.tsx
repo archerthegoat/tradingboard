@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 import type { Trail } from '@/api/queries'
 import { RrgChart } from './RrgChart'
@@ -156,4 +156,135 @@ test('RrgChart handles empty trails gracefully without NaN coordinates', () => {
   const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
   expect(svg).toBeInTheDocument()
   expect(svg.innerHTML).not.toContain('NaN')
+})
+
+test('B7: RrgChart clamps colliding labels near momentum=100 axis to their own quadrant half-plane', () => {
+  const nearAxisTrails: Trail[] = [
+    {
+      symbol: 'XLP',
+      label: '必选消费',
+      group: 'xl',
+      quadrant: '转弱',
+      period: 'day',
+      points: [{ date: '2026-12-08', ratio: 101.2, momentum: 99.98 }],
+    },
+    {
+      symbol: 'XLU',
+      label: '公用事业',
+      group: 'xl',
+      quadrant: '转弱',
+      period: 'day',
+      points: [{ date: '2026-12-08', ratio: 101.25, momentum: 99.95 }],
+    },
+    {
+      symbol: 'XLRE',
+      label: '房地产',
+      group: 'xl',
+      quadrant: '转弱',
+      period: 'day',
+      points: [{ date: '2026-12-08', ratio: 101.22, momentum: 99.92 }],
+    },
+  ]
+
+  render(<RrgChart trails={nearAxisTrails} count={3} scale="balanced" onSelect={vi.fn()} />)
+  const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
+  for (const sym of ['XLP', 'XLU', 'XLRE']) {
+    const coords = headCoords(svg, sym)
+    // Center Y for 440x440 default viewBox is 220; lower-quadrant labels must stay below centerY
+    expect(coords.cy).toBeGreaterThan(220)
+    expect(coords.ty).toBeGreaterThan(220)
+  }
+})
+
+test('Wave 2A: RrgChart enforces >=12px SVG typography, 12 distinct non-duplicate trail colors, and interactive HTML tooltip', () => {
+  const twelveTrails: Trail[] = Array.from({ length: 12 }, (_, idx) => ({
+    symbol: `S${idx + 1}`,
+    label: `板块${idx + 1}`,
+    group: 'xl',
+    quadrant: '领先',
+    period: 'day',
+    points: [
+      { date: '2026-12-07', ratio: 100.5 + idx * 0.4, momentum: 100.2 + idx * 0.2 },
+      { date: '2026-12-08', ratio: 101.0 + idx * 0.4, momentum: 100.5 + idx * 0.2 },
+    ],
+  }))
+
+  render(<RrgChart trails={twelveTrails} count={2} scale="balanced" onSelect={vi.fn()} />)
+  const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
+
+  const texts = Array.from(svg.querySelectorAll('text'))
+  expect(texts.length).toBeGreaterThan(0)
+  for (const el of texts) {
+    const size = Number(el.getAttribute('font-size'))
+    expect(size).toBeGreaterThanOrEqual(12)
+  }
+
+  const headColors = Array.from(svg.querySelectorAll('circle[data-role="head"]')).map((c) => c.getAttribute('fill'))
+  expect(new Set(headColors).size).toBe(12)
+
+  const g1 = svg.querySelector('g[data-symbol="S1"]')!
+  fireEvent.mouseEnter(g1)
+  const tip = screen.getByRole('tooltip')
+  expect(tip).toHaveTextContent('S1')
+  expect(tip).toHaveTextContent('板块1')
+  fireEvent.mouseLeave(g1)
+  expect(screen.queryByRole('tooltip')).toBeNull()
+})
+
+test('v6.1 War-Room RrgChart places axis ticks on outer frame, maps English quadrant names to Chinese in tooltip, and renders comet-head halos', () => {
+  const englishQuadrantTrails: Trail[] = [
+    {
+      symbol: 'XLK',
+      label: '科技',
+      group: 'xl',
+      quadrant: 'leading' as unknown as Trail['quadrant'],
+      period: 'day',
+      points: [
+        { date: '2026-12-07', ratio: 101.2, momentum: 100.8 },
+        { date: '2026-12-08', ratio: 102.4, momentum: 101.5 },
+      ],
+    },
+    {
+      symbol: 'XLE',
+      label: '能源',
+      group: 'xl',
+      quadrant: 'lagging' as unknown as Trail['quadrant'],
+      period: 'day',
+      points: [
+        { date: '2026-12-07', ratio: 98.1, momentum: 99.1 },
+        { date: '2026-12-08', ratio: 97.6, momentum: 98.5 },
+      ],
+    },
+  ]
+
+  render(<RrgChart trails={englishQuadrantTrails} count={2} scale="balanced" onSelect={vi.fn()} />)
+  const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
+
+  // Outer-frame ticks live along bottom (y > 400) and left (x < 38), keeping center (220, 220) unobstructed.
+  const tickGroup = svg.querySelector('g[data-role="outer-axis-ticks"]')
+  expect(tickGroup).not.toBeNull()
+  const tickTexts = Array.from(tickGroup!.querySelectorAll('text'))
+  expect(tickTexts.length).toBeGreaterThanOrEqual(2)
+  for (const el of tickTexts) {
+    const tx = Number(el.getAttribute('x'))
+    const ty = Number(el.getAttribute('y'))
+    const isOuterLeft = tx < 38
+    const isOuterBottom = ty > 400
+    expect(isOuterLeft || isOuterBottom).toBe(true)
+  }
+
+  // Subtle luminous halo renders behind every comet head.
+  expect(svg.querySelectorAll('circle[data-role="head-halo"]')).toHaveLength(2)
+
+  // English quadrant identifiers render as Chinese quadrant names inside the floating tooltip.
+  const xlk = svg.querySelector('g[data-symbol="XLK"]')!
+  fireEvent.mouseEnter(xlk)
+  expect(screen.getByRole('tooltip')).toHaveTextContent('领先')
+  expect(screen.getByRole('tooltip')).not.toHaveTextContent('leading')
+  fireEvent.mouseLeave(xlk)
+
+  const xle = svg.querySelector('g[data-symbol="XLE"]')!
+  fireEvent.mouseEnter(xle)
+  expect(screen.getByRole('tooltip')).toHaveTextContent('落后')
+  expect(screen.getByRole('tooltip')).not.toHaveTextContent('lagging')
 })
