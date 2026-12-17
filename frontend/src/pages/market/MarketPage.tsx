@@ -36,8 +36,9 @@ import { CoOccurrenceMatrixCard } from './CoOccurrenceMatrixCard'
 import { CrossAssetScoreboard } from './CrossAssetScoreboard'
 import { FourPillarRadar } from './FourPillarRadar'
 import { MacroChartsTab } from './MacroChartsTab'
-import { fmtSignedPct, fmtSignedPp, FUNDING_STATE_STYLE, sanitizeRegimeLabel, STATE_TONE } from './marketFormat'
+import { fmtSignedPct, fmtSignedPp, FUNDING_STATE_STYLE, type MarketScreenV7, sanitizeRegimeLabel, STATE_TONE } from './marketFormat'
 import { DivergingBar } from './marketUi'
+import { SpyQqqStructureCard } from './SpyQqqStructureCard'
 
 const loadBreadth = () => import('@/pages/breadth/BreadthPage')
 const loadVol = () => import('@/pages/volatility/VolatilityPage')
@@ -116,7 +117,7 @@ export function MarketPage() {
   const status = useQuery(statusQuery)
   const eventsRadar = useQuery({ ...eventsRadarQuery, retry: false, enabled: activeTab === 'overview' && coOccOpen })
 
-  const data = query.data as MarketScreenWithPillars | undefined
+  const data = query.data as MarketScreenV7 | undefined
   const staleByCardKey = useMemo(() => {
     const map = new Map<string, StaleStatus>()
     for (const g of data?.groups ?? []) {
@@ -127,12 +128,13 @@ export function MarketPage() {
 
   const warmTab = (tab: MarketTab) => {
     if (tab === 'macro') {
-      void qc.prefetchQuery(macroChartsQuery('5Y'))
+      void qc.prefetchQuery(macroChartsQuery('MAX'))
       void qc.prefetchQuery(volatilityQuery)
     } else if (tab === 'cross_asset') {
       void loadVol().catch(() => undefined)
       void loadPca().catch(() => undefined)
-      void qc.prefetchQuery(macroChartsQuery('5Y'))
+      void qc.prefetchQuery(macroChartsQuery('MAX'))
+      void qc.prefetchQuery(volatilityQuery)
     } else if (tab === 'breadth_sectors') {
       void loadBreadth().catch(() => undefined)
       void loadSectors().catch(() => undefined)
@@ -210,6 +212,8 @@ export function MarketPage() {
                 staleByCardKey,
               }}
             />
+
+            <SpyQqqStructureCard structure={data.spy_qqq_structure} />
 
             <div className={cn('grid items-start gap-5', prompts.length > 0 && 'lg:grid-cols-12')}>
               <SectorStrip sectors={data.sectors} sectorsScreen={sectors.data} className={prompts.length > 0 ? 'lg:col-span-7' : undefined} />
