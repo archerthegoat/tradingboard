@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ArrowRight, ChevronRight, Dices, Flame, GitBranch, LineChart, Link2, PanelLeftOpen, ShieldCheck, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
@@ -38,7 +38,9 @@ import {
   STRATEGY_STATUS_META,
   summarizeSignalNode,
 } from './quantHelpers'
-import { MultiStrategyOverlayCard, StrategyDirectory } from './StrategyDirectory'
+import { ResearchInboxPanel } from './ResearchInboxPanel'
+import { StrategyCombinerCard } from './StrategyCombinerCard'
+import { StrategyDirectory } from './StrategyDirectory'
 import { StrategyGateFunnel } from './StrategyGateFunnel'
 import { StrategyStressView } from './StrategyStressView'
 import {
@@ -47,6 +49,7 @@ import {
   RollingDiagnosticsStrip,
   StrategyTearsheetChart,
 } from './StrategyTearsheetView'
+import type { LedgerScope } from './UnifiedLedgerPanel'
 import { fmtCashYield, fmtFillConvention, fmtRebalanceCadence } from './v4QuantFormat'
 
 export type StrategyDetailTab = 'tearsheet' | 'mc_signal' | 'friction_regime'
@@ -62,8 +65,12 @@ function parseDetailTab(raw: string | null): StrategyDetailTab {
 
 export function StrategiesWorkbenchPanel({
   urlTabParam = { key: 'tab', value: 'strategies' },
+  onOpenLedgerDrawer,
+  onSelectEventById,
 }: {
   urlTabParam?: { key: string; value: string }
+  onOpenLedgerDrawer?: (scope?: LedgerScope) => void
+  onSelectEventById?: (eventId: number) => void
 } = {}) {
   const [searchParams, setSearchParams] = useSearchParams()
   const listQuery = useQuery(strategiesQuery)
@@ -78,23 +85,32 @@ export function StrategiesWorkbenchPanel({
   const totalTrials = trialsQuery.data?.trials?.length ?? 0
   const groups = useMemo(() => groupStrategiesByKey(items), [items])
 
+  const urlStrategyIdRaw = searchParams.get('strategy')
+  const urlStrategyId = urlStrategyIdRaw != null && /^\d+$/.test(urlStrategyIdRaw) ? Number(urlStrategyIdRaw) : null
   const urlKey = searchParams.get('skey')
   const urlVerRaw = searchParams.get('sv')
   const urlVer = urlVerRaw != null && /^\d+$/.test(urlVerRaw) ? Number(urlVerRaw) : null
   const activeTab = parseDetailTab(searchParams.get('stab'))
 
-  const selectedGroup = useMemo(
-    () => (urlKey ? groups.find((g) => g.key === urlKey) : null) ?? groups[0] ?? null,
-    [groups, urlKey],
+  const strategyByUrlId = useMemo(
+    () => (urlStrategyId != null ? items.find((it) => it.id === urlStrategyId) ?? null : null),
+    [items, urlStrategyId],
   )
+  const selectedGroup = useMemo(() => {
+    if (strategyByUrlId) {
+      return groups.find((g) => g.key === strategyByUrlId.key) ?? groups[0] ?? null
+    }
+    return (urlKey ? groups.find((g) => g.key === urlKey) : null) ?? groups[0] ?? null
+  }, [groups, strategyByUrlId, urlKey])
   const selectedStrategy = useMemo(() => {
+    if (strategyByUrlId) return strategyByUrlId
     if (!selectedGroup) return null
     if (urlVer != null) {
       const pinned = selectedGroup.versions.find((v) => v.version === urlVer)
       if (pinned) return pinned
     }
     return selectedGroup.promotedVersion ?? selectedGroup.latest
-  }, [selectedGroup, urlVer])
+  }, [selectedGroup, strategyByUrlId, urlVer])
 
   const report = useMemo(
     () => parseStrategyReport(selectedStrategy?.latest_trial?.report ?? selectedStrategy?.latest_report),
@@ -112,6 +128,7 @@ export function StrategiesWorkbenchPanel({
   const tearsheetSplit = selectedStrategy?.status === 'promoted' ? 'full_unsealed' : 'dev_only'
   const tearsheetQuery = useQuery({
     ...strategyTearsheetQuery(selectedStrategy?.id ?? 0, tearsheetSplit, tearsheetFreq),
+    placeholderData: keepPreviousData,
     enabled: selectedStrategy != null && selectedStrategy.id > 0,
   })
   const simSummaryQuery = useQuery({
@@ -132,6 +149,7 @@ export function StrategiesWorkbenchPanel({
   const selectTarget = (key: string, version?: number, tab?: StrategyDetailTab) => {
     const next = new URLSearchParams(searchParams)
     next.set(urlTabParam.key, urlTabParam.value)
+    next.delete('strategy')
     next.set('skey', key)
     if (version != null) next.set('sv', String(version))
     else next.delete('sv')
@@ -139,7 +157,20 @@ export function StrategiesWorkbenchPanel({
     setSearchParams(next)
   }
 
+  const selectStrategyById = (strategyId: number) => {
+    const next = new URLSearchParams(searchParams)
+    next.set(urlTabParam.key, urlTabParam.value)
+    next.set('strategy', String(strategyId))
+    next.delete('skey')
+    next.delete('sv')
+    setSearchParams(next)
+  }
+
   const openStrategyLedger = () => {
+    if (onOpenLedgerDrawer) {
+      onOpenLedgerDrawer('strategies')
+      return
+    }
     const next = new URLSearchParams()
     next.set('tab', 'ledger')
     next.set('scope', 'strategies')
@@ -287,9 +318,15 @@ export function StrategiesWorkbenchPanel({
         )}
 
         <section aria-label="策略验证工作区" className="flex min-w-0 flex-col gap-4">
-          {/* 2-Pane Multi-Strategy Overlay Comparator sits prominently when 2-4 strategies are checked */}
+          {/* Integrated Loop (b) Nightly Research Inbox & Promote-Ready OOS Unseal Queue */}
+          <ResearchInboxPanel
+            onSelectStrategyById={selectStrategyById}
+            onSelectEventById={onSelectEventById}
+          />
+
+          {/* 2-Pane Multi-Strategy Portfolio Combiner sits prominently when 2-5 strategies are checked */}
           {validOverlayIds.length >= 2 && (
-            <MultiStrategyOverlayCard
+            <StrategyCombinerCard
               ids={validOverlayIds}
               rowMap={enrichedRowMap}
               onClear={() => setOverlayIds([])}
@@ -502,11 +539,10 @@ export function StrategiesWorkbenchPanel({
                 )}
               </div>
 
-              {/* Sub-View 1: Hero 3-Pane Tearsheet + 2x2 BacktestComparisonMatrix + Gate Funnel + Collapsed Details */}
+              {/* Sub-View 1: Hero 3-Pane Tearsheet (updates in-place, ZERO LWC remounts) + 2x2 Matrix + Gate Summary */}
               {activeTab === 'tearsheet' && (
                 <div className="flex flex-col gap-4">
                   <StrategyTearsheetChart
-                    key={`ts-${selectedStrategy.id}`}
                     tearsheet={tearsheet}
                     isPending={tearsheetQuery.isPending}
                     isError={tearsheetQuery.isError}

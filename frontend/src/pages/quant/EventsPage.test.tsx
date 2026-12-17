@@ -568,8 +568,10 @@ test('Trial Ledger tab displays hash-chain integrity, family Simes+BH table, tam
   expect(await screen.findByText(/挂出已锁定：.*试验账本哈希链异常/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '挂到总览' })).toBeNull()
 
-  // Switch to Unified Immutable Ledger tab
-  await userEvent.click(screen.getByRole('button', { name: /不可篡改账本 \(1\)/ }))
+  // Open demoted Immutable Ledger slide-over audit drawer via header status pill (red alert when tampered!)
+  const ledgerTrigger = screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })
+  expect(ledgerTrigger).toHaveTextContent('防过拟合链异常')
+  await userEvent.click(ledgerTrigger)
   const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
   expect(ledgerRoot).toHaveTextContent('哈希链异常')
   expect(ledgerRoot).toHaveTextContent('trial #101 row_hash 校验失败')
@@ -1202,6 +1204,54 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
         historical_impact: [],
         recent_analogs: [],
       },
+      {
+        event_id: 21,
+        key: 'CREDIT_SPREAD_RELIEF',
+        version: 1,
+        name: '高收益利差回落企稳',
+        category: 'credit_liquidity',
+        hypothesis_family: 'credit_mean_rev',
+        target_symbol: 'SPX',
+        direction: 'better',
+        primary_horizon: 63,
+        protocol_version: 'v2.1',
+        status: 'not_triggered',
+        triggered_today: false,
+        recently_active: false,
+        current_episode_start: null,
+        last_triggered_date: null,
+        active_trading_days: 0,
+        days_since_activation: null,
+        prompt: '',
+        data_as_of: '2026-11-05',
+        lagging_readings: [],
+        historical_impact: [],
+        recent_analogs: [],
+      },
+      {
+        event_id: 22,
+        key: 'BREADTH_WASH_OUT',
+        version: 1,
+        name: '市场广度极端出清',
+        category: 'breadth_rotation',
+        hypothesis_family: 'breadth_rebound',
+        target_symbol: 'SPX',
+        direction: 'better',
+        primary_horizon: 63,
+        protocol_version: 'v2.1',
+        status: 'not_triggered',
+        triggered_today: false,
+        recently_active: false,
+        current_episode_start: null,
+        last_triggered_date: null,
+        active_trading_days: 0,
+        days_since_activation: null,
+        prompt: '',
+        data_as_of: '2026-11-05',
+        lagging_readings: [],
+        historical_impact: [],
+        recent_analogs: [],
+      },
     ],
     watch_pool: [
       {
@@ -1294,8 +1344,10 @@ test('renders v3.1 Dual-Layer Active Radar, orthogonal confluence, 6-category fi
   expect(backlog).toHaveTextContent('严禁泄露 OOS 收益')
   expect(backlog).toHaveTextContent('2026-10-29')
 
-  // Switch to Quant Lab workbench to inspect Event Definition Card, DSR/CI/WFE/Cycle & 6-Category Filter
+  // Switch to Quant Lab workbench -> default tab is 策略流水线, then click 风险预警验证 to inspect Event Definition Card & diagnostics
   await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '量化验证' }))
+  const quantTabs = await screen.findByRole('group', { name: '量化验证子视图' })
+  await userEvent.click(within(quantTabs).getByRole('button', { name: /风险预警验证/ }))
 
   // Inline Event Rule Definition visible immediately in headline workspace card
   const ws = await screen.findByRole('region', { name: '事件工作区' })
@@ -1575,7 +1627,7 @@ test('v3.2 Slice A1 read-only: separates Clean Radar (waiting_oos_pool), Promoti
   renderEvents('/events')
   const radar = await screen.findByRole('region', { name: '生效事件雷达' })
   expect(screen.queryByRole('complementary', { name: '事件列表' })).not.toBeInTheDocument()
-  await waitFor(() => expect(radar).toHaveTextContent('当前暂无已通过完整验证并挂出可用的事件（0 项）'))
+  await waitFor(() => expect(radar).toHaveTextContent('当前暂无已通过完整验证并挂出的历史预警模式（0 项 · 非交易执行）'))
 
   // Collapsed OOS-safe Research Backlog discloses waiting_oos_pool (frozen snapshot only) & watch_pool on 1 click
   const backlog = screen.getByRole('region', { name: '研究候补池' })
@@ -1823,8 +1875,8 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
   await userEvent.click(within(list).getByRole('button', { name: '隐藏失败归档' }))
   expect(list).not.toHaveTextContent('SYNTH_FAIL_DEV')
 
-  // 4. Unified Ledger tab keeps immutable total count (4) and M=4 while collapsing 2 failed rows by default
-  await userEvent.click(screen.getByRole('button', { name: /不可篡改账本 \(4\)/ }))
+  // 4. Unified Ledger slide-over drawer keeps immutable total count (4) and M=4 while collapsing 2 failed rows by default
+  await userEvent.click(screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' }))
   const ledgerRoot = await screen.findByRole('region', { name: '不可篡改账本' })
   expect(ledgerRoot).toHaveTextContent('M=4 族')
   await userEvent.click(within(ledgerRoot).getByRole('button', { name: /哈希链流水 \(4\)/ }))
@@ -1835,10 +1887,11 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
   await userEvent.click(within(ledgerRoot).getByRole('button', { name: /展开失败归档/ }))
   expect(stream).toHaveTextContent('fam_fail_dev')
   expect(stream).toHaveTextContent('fam_fail_fdr')
+  await userEvent.click(screen.getByRole('button', { name: '关闭审计账本抽屉' }))
 
-  // 5. Stage-grouped mode in Events sidebar: 182d-unlocked waiting_oos routes to 晋升 / 复检就绪, fail_dev/fail_fdr stay collapsed, and expanded fail_fdr shows FAIL_FDR
+  // 5. Stage-grouped mode in Events sidebar: 182d-unlocked waiting_oos routes to 晋升 / 复检就绪, fail_dev/fail_fdr stay collapsed, and expanded fail_fdr shows 多重检验未过
   const quantTabs = screen.getByRole('group', { name: '量化验证子视图' })
-  await userEvent.click(within(quantTabs).getByRole('button', { name: /事件验证/ }))
+  await userEvent.click(within(quantTabs).getByRole('button', { name: /风险预警验证/ }))
   const evSidebar = await screen.findByRole('complementary', { name: '事件列表' })
   await userEvent.click(within(evSidebar).getByRole('button', { name: '按阶段' }))
   expect(evSidebar).toHaveTextContent('晋升 / 复检就绪')
@@ -1851,7 +1904,7 @@ test('Phase 0: Research Lab, Trial Ledger, and Promotion Review default-collapse
   await userEvent.click(within(evSidebar).getByRole('button', { name: /展开失败归档 \(2\)/ }))
   expect(evSidebar).toHaveTextContent('SYNTH_FAIL_DEV')
   const failFdrBtn = within(evSidebar).getByRole('button', { name: /SYNTH_FAIL_FDR/ })
-  expect(failFdrBtn).toHaveTextContent('FAIL_FDR')
+  expect(failFdrBtn).toHaveTextContent('多重检验未过')
 })
 
 test('Phase 0: deep-link to collapsed fail_dev works in Lab & Review, and Review default-selection avoids split-brain', async () => {

@@ -1025,4 +1025,297 @@ describe('v6.1 /quant Obsidian War-Room Showcase', () => {
     expect(pin1Y.row).not.toBe(pinP95.row)
     assertNoOverlap(tuwPins)
   })
+
+  test('v7.0 /quant defaults to 策略流水线, demotes Ledger to header pill drawer, supports ?strategy=<id>, in-place Tearsheet switch, 3 swimlanes & Loop b Research Inbox', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(globalThis.navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    const liveStrat = makeSampleStrategy(101, 'live_spy_trend', '实盘标普趋势', {
+      status: 'promoted',
+      promotable_trial_id: 901,
+      promote_eligible: false,
+      promote_block_code: null,
+    })
+    const readyStrat = makeSampleStrategy(102, 'ready_gld_hedge', '黄金避险待解封', {
+      status: 'backtested',
+      promote_eligible: true,
+      promote_block_code: null,
+    })
+    const blockedStrat = makeSampleStrategy(103, 'blocked_wf_model', '淘汰滚动样本策略', {
+      status: 'backtested',
+      promote_eligible: false,
+      promote_block_code: 'walk_forward_failed',
+      latest_report: { ...makeRichStrategyReport(), verdict: 'fail_dev', fail_reasons: ['walk_forward_failed'] },
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        expect(request.method).toBe('GET')
+        const url = new URL(request.url)
+        if (url.pathname === '/api/strategies') {
+          return jsonResponse({
+            engine_version: 'strategy-v1.3',
+            protocol_version: 'strategy-proto-v1.3',
+            oos_start: '2022-12-01',
+            chain_valid: true,
+            chain_errors: [],
+            fdr_m_families: 2,
+            fdr_passing_families: 2,
+            items: [liveStrat, readyStrat, blockedStrat],
+          })
+        }
+        if (url.pathname === '/api/strategies/trials') {
+          return jsonResponse({
+            engine_version: 'strategy-v1.3',
+            protocol_version: 'strategy-proto-v1.3',
+            oos_start: '2022-12-01',
+            chain_valid: true,
+            chain_errors: [],
+            fdr_m_families: 2,
+            fdr_passing_families: 2,
+            families: [],
+            trials: [],
+          })
+        }
+        if (url.pathname === '/api/events') return jsonResponse({ events_version: 'v2.1', catalog: [], events: [] })
+        if (url.pathname === '/api/events/trials') {
+          return jsonResponse({
+            events_version: 'v2.1',
+            oos_start: '2022-12-01',
+            chain_valid: true,
+            chain_errors: [],
+            fdr_m_families: 0,
+            fdr_passing_families: 0,
+            families: [],
+            trials: [],
+          })
+        }
+        if (url.pathname === '/api/screens/research-inbox') {
+          return jsonResponse({
+            configured: true,
+            as_of: '2026-12-10',
+            days: [
+              { utc_date: '2026-12-10', status: 'ok', run_count: 6, budget: 10, counts: { explored: 6, pass_dev: 2, promote_ready: 1 } },
+            ],
+            promote_ready_cards: [
+              {
+                utc_date: '2026-12-10',
+                kind: 'strategy',
+                name: '黄金避险待解封',
+                strategy_id: 102,
+                event_id: null,
+                hypothesis_family: 'strategy:drawdown:GLD',
+                metrics: {
+                  dev_sharpe_b: 1.08,
+                  dev_max_dd_pct: 14.2,
+                  fdr_q: 0.021,
+                  worst_mc_mdd_p95_pct: 21.5,
+                  min_trl_passed: true,
+                },
+                critic: 'Role-3 复核：全危机窗口回撤收敛，无单一周期依赖。',
+                human_next_command: 'TB_HUMAN_TOKEN=*** tb strategies promote-check --id 102',
+              },
+            ],
+          })
+        }
+        const m = url.pathname.match(/^\/api\/strategies\/(\d+)\/tearsheet$/)
+        if (m) {
+          return jsonResponse({
+            ...sampleTearsheet,
+            strategy_id: Number(m[1]),
+            strategy_key: Number(m[1]) === 101 ? 'live_spy_trend' : Number(m[1]) === 102 ? 'ready_gld_hedge' : 'blocked_wf_model',
+          })
+        }
+        if (url.pathname === '/api/math/regime-matrix') return jsonResponse(sampleRegimeMatrix)
+        if (url.pathname === '/api/simulations') return jsonResponse({ schema_version: 'tb.simulations/1', items: [] })
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    // Landing on bare `/quant?strategy=102` defaults to 策略流水线 and opens strategy #102 directly!
+    renderWrapped(<QuantPage />, ['/quant?strategy=102'])
+
+    // Top tab bar strictly has ONLY 2 tabs: 策略流水线 (default) & 风险预警验证
+    const subTabs = await screen.findByRole('group', { name: '量化验证子视图' })
+    expect(within(subTabs).getAllByRole('button')).toHaveLength(2)
+    expect(within(subTabs).getByRole('button', { name: /策略流水线/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(subTabs).getByRole('button', { name: /风险预警验证/ })).toBeInTheDocument()
+    expect(within(subTabs).queryByRole('button', { name: /不可篡改账本/ })).toBeNull()
+
+    // ?strategy=102 selects 黄金避险待解封 immediately
+    const hero = await screen.findByLabelText('策略核心概览带')
+    expect(hero).toHaveTextContent('黄金避险待解封')
+
+    // Loop (b) Research Inbox renders 7-day funnel + Role-3 critique + 1-click copy command
+    const inbox = await screen.findByRole('region', { name: 'Loop b 夜间研发收件箱' })
+    expect(inbox).toHaveTextContent('Role-3 复核：全危机窗口回撤收敛')
+    await user.click(within(inbox).getByRole('button', { name: '复制解封命令 黄金避险待解封' }))
+    expect(writeText).toHaveBeenCalledWith('TB_HUMAN_TOKEN=*** tb strategies promote-check --id 102')
+    expect(inbox).toHaveTextContent('已复制')
+
+    // 3-Swimlane Left Rail: Swimlane ① + ② visible, Swimlane ③ collapsed by default then expands grouped by localized block_code
+    const rail = screen.getByRole('complementary', { name: '策略排行榜矩阵' })
+    expect(within(rail).getByRole('region', { name: '泳道：实盘运行中' })).toHaveTextContent('实盘标普趋势')
+    expect(within(rail).getByRole('region', { name: '泳道：已过硬门控待人工解封' })).toHaveTextContent('黄金避险待解封')
+    const researchLane = within(rail).getByRole('region', { name: '泳道：研发淘汰与研究池' })
+    expect(within(researchLane).queryByText('淘汰滚动样本策略')).toBeNull()
+    await user.click(within(researchLane).getByRole('button', { name: /研发淘汰 \/ 研究池/ }))
+    expect(researchLane).toHaveTextContent('3 折滚动外推未达 ≥ 2/3 通过')
+    expect(researchLane).toHaveTextContent('淘汰滚动样本策略')
+
+    // Switching strategy updates StrategyTearsheetChart IN-PLACE (exact same DOM node, ZERO LWC remount!)
+    const tsBefore = await screen.findByRole('region', { name: '三联同步净值 Tearsheet' })
+    await user.click(within(rail).getByRole('button', { name: /live_spy_trend/ }))
+    await waitFor(() => expect(screen.getByLabelText('策略核心概览带')).toHaveTextContent('实盘标普趋势'))
+    const tsAfter = screen.getByRole('region', { name: '三联同步净值 Tearsheet' })
+    expect(tsAfter).toBe(tsBefore)
+
+    // Header Audit Pill opens sleek slide-over Ledger Drawer, Esc closes it cleanly
+    const auditPill = screen.getByRole('button', { name: '打开不可篡改账本审计抽屉' })
+    expect(auditPill).toHaveTextContent('防过拟合链 ✓')
+    await user.click(auditPill)
+    const drawer = await screen.findByRole('dialog', { name: '不可篡改账本审计抽屉' })
+    expect(within(drawer).getByRole('region', { name: '不可篡改账本' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: '不可篡改账本审计抽屉' })).toBeNull()
+  })
+
+  test('v7.0 StrategyCombinerCard supports up to 5 strategies, defaults to equal_weight, switches inverse_vol/erc & rebalance, and enforces Dev zero-OOS badge', async () => {
+    const user = userEvent.setup()
+    const combineCalls: Array<{ ids: string | null; weighting: string | null; rebalance: string | null }> = []
+    const strategies6 = [1, 2, 3, 4, 5, 6].map((n) =>
+      makeSampleStrategy(n, `strat_${n}`, `策略 ${n}`, {
+        status: n <= 2 ? 'promoted' : 'backtested',
+        promote_eligible: n > 2,
+      }),
+    )
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request) => {
+        expect(request.method).toBe('GET')
+        const url = new URL(request.url)
+        if (url.pathname === '/api/strategies/combine') {
+          const ids = url.searchParams.get('ids')
+          const weighting = url.searchParams.get('weighting')
+          const rebalance = url.searchParams.get('rebalance')
+          combineCalls.push({ ids, weighting, rebalance })
+          const reqIds = (ids ?? '').split(',').map(Number).filter((x) => x > 0)
+          const refs = reqIds.map((id) => ({ strategy_id: id, key: `strat_${id}`, name: `策略 ${id}` }))
+          const indivEq: Record<string, number[]> = {}
+          const indivDd: Record<string, number[]> = {}
+          const indivMetrics: Record<string, unknown> = {}
+          const latestW: Record<string, number> = {}
+          const rcPct: Record<string, number> = {}
+          for (const r of refs) {
+            indivEq[r.key] = [1.0, 1.05, 1.14]
+            indivDd[r.key] = [0.0, -4.5, -1.2]
+            indivMetrics[r.key] = { cagr_pct: 9.2, ann_vol_pct: 12.1, hac_sharpe: 0.78, max_dd_pct: -14.5, tuw_max_sessions: 120, avg_exposure_pct: 68 }
+            latestW[r.key] = 1 / refs.length
+            rcPct[r.key] = 100 / refs.length
+          }
+          return jsonResponse({
+            split: 'dev_only',
+            all_promoted_verified: false,
+            weighting: weighting ?? 'equal_weight',
+            rebalance: rebalance ?? 'monthly',
+            n_common_sessions: 500,
+            common_start: '2020-01-02',
+            common_end: '2022-11-30',
+            strategies: refs,
+            dates: ['2020-01-02', '2021-06-01', '2022-11-30'],
+            combined_equity: [1.0, 1.09, 1.24],
+            combined_drawdown_pct: [0.0, -2.8, -0.5],
+            individual_equities: indivEq,
+            individual_drawdowns_pct: indivDd,
+            combined_metrics: { cagr_pct: 10.6, ann_vol_pct: 8.4, hac_sharpe: 1.18, max_dd_pct: -9.8, tuw_max_sessions: 64, avg_exposure_pct: 55 },
+            individual_metrics: indivMetrics,
+            delta_vs_best_single_dd_pp: 4.7,
+            delta_vs_avg_sharpe: 0.4,
+            latest_weights: latestW,
+            risk_contributions_pct: rcPct,
+            correlation_matrix: {
+              keys: refs.map((r) => r.key),
+              shrinkage_delta: 0.16,
+              lw_shrunk: refs.map((_, i) => refs.map((__, j) => (i === j ? 1.0 : 0.32))),
+              raw_pearson: refs.map((_, i) => refs.map((__, j) => (i === j ? 1.0 : 0.41))),
+            },
+            diversification: {
+              n_strategies: refs.length,
+              n_eff: 2.65,
+              n_eff_ratio: 2.65 / refs.length,
+              diversification_ratio: 1.38,
+            },
+            combined_target_exposure: 0.55,
+            combined_symbol_weights: { SPY: 0.4, GLD: 0.15 },
+            cash_weight: 0.45,
+          })
+        }
+        const m = url.pathname.match(/^\/api\/strategies\/(\d+)\/tearsheet$/)
+        if (m) return jsonResponse({ ...sampleTearsheet, strategy_id: Number(m[1]) })
+        return new Response('{}', { status: 404 })
+      }),
+    )
+
+    renderWrapped(
+      <StrategyDirectory
+        variant="table"
+        groups={groupStrategiesByKey(strategies6)}
+        families={[]}
+        selectedGroupKey="strat_1"
+        onSelectStrategy={vi.fn()}
+      />,
+    )
+
+    // Check 5 strategies (raised cap from 4 -> 5!); 6th checkbox becomes disabled!
+    for (const k of ['strat_1', 'strat_2', 'strat_3', 'strat_4', 'strat_5']) {
+      await user.click(screen.getByRole('checkbox', { name: `叠加对比 ${k}` }))
+    }
+    expect(screen.getByRole('checkbox', { name: '叠加对比 strat_6' })).toBeDisabled()
+    expect(screen.getByText('组合试算 5/5')).toBeInTheDocument()
+
+    // Combiner card defaults to `equal_weight` (`等权重`) + `monthly` and renders Dev zero-OOS badge + 4 KPIs + LW heatmap + ETF weights!
+    const card = await screen.findByRole('region', { name: '多策略叠加对比卡' })
+    await waitFor(() =>
+      expect(
+        combineCalls.some((c) => c.ids === '1,2,3,4,5' && c.weighting === 'equal_weight' && c.rebalance === 'monthly'),
+      ).toBe(true),
+    )
+    expect(within(card).getByRole('button', { name: '等权重' })).toHaveAttribute('aria-pressed', 'true')
+    expect(card).toHaveTextContent('Dev 样本内组合试算（严守零 OOS 泄露）')
+    const kpiStrip = within(card).getByLabelText('组合核心指标带')
+    expect(kpiStrip).toHaveTextContent('+1.18')
+    expect(kpiStrip).toHaveTextContent('+0.40 vs 均值')
+    expect(kpiStrip).toHaveTextContent('-9.8%')
+    expect(kpiStrip).toHaveTextContent('降幅 +4.7 pp')
+    expect(kpiStrip).toHaveTextContent('2.65')
+    expect(kpiStrip).toHaveTextContent('1.38×')
+
+    const allocBar = within(card).getByLabelText('组合标的权重分配条')
+    expect(allocBar).toHaveTextContent('SPY')
+    expect(allocBar).toHaveTextContent('40%')
+    expect(allocBar).toHaveTextContent('GLD')
+    expect(allocBar).toHaveTextContent('15%')
+    expect(allocBar).toHaveTextContent('现金 45%')
+
+    const corrCard = within(card).getByLabelText('策略相关性热力矩阵')
+    expect(corrCard).toHaveTextContent('0.32')
+    await user.click(within(corrCard).getByRole('button', { name: 'Raw Pearson' }))
+    expect(corrCard).toHaveTextContent('0.41')
+
+    // Switch weighting to `逆波动 (1/σ)` & `等风险贡献 (ERC)` + `周频`
+    await user.click(within(card).getByRole('button', { name: '逆波动 (1/σ)' }))
+    await waitFor(() => expect(combineCalls.some((c) => c.weighting === 'inverse_vol')).toBe(true))
+    await user.click(within(card).getByRole('button', { name: '等风险贡献 (ERC)' }))
+    await user.click(within(card).getByRole('button', { name: '周频' }))
+    await waitFor(() =>
+      expect(combineCalls.some((c) => c.weighting === 'erc' && c.rebalance === 'weekly')).toBe(true),
+    )
+    expect(card.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+  })
 })

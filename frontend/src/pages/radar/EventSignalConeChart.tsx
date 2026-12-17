@@ -11,7 +11,7 @@ import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { type ChartSeriesConfig, LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
 import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
-import { StatusBadge } from '@/components/Primitives'
+import { StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import { fmtSignedPct, fmtSignedPp, isNum } from '@/pages/market/marketFormat'
@@ -20,6 +20,7 @@ const CONE_HORIZONS = [5, 21, 63, 126, 252] as const
 
 export type EventSignalConeChartProps = {
   item: PublishedRadarEventItem
+  patternBadge?: { label: string; tone: StatusBadgeTone }
   priceTrace: readonly EventTimelinePoint[] | undefined
   tracePending?: boolean
   onSelectEvent: (key: string, version: number) => void
@@ -454,6 +455,7 @@ function ForwardReturnConeSvg({
  */
 export function EventSignalConeChart({
   item,
+  patternBadge,
   priceTrace,
   tracePending = false,
   onSelectEvent,
@@ -571,6 +573,7 @@ export function EventSignalConeChart({
           >
             {item.target_symbol}
           </button>
+          {patternBadge && <StatusBadge tone={patternBadge.tone}>{patternBadge.label}</StatusBadge>}
         </div>
         <StatusBadge tone={statusTone}>{statusLabel}</StatusBadge>
       </div>

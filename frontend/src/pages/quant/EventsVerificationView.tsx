@@ -332,6 +332,17 @@ export function EventsVerificationView({
 
       {/* Focused Single-Event Verification Canvas */}
       <section aria-label="事件工作区" className="flex min-w-0 flex-col gap-4">
+        <div
+          aria-label="风险预警模式边界提示"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface/80 px-3.5 py-2 text-xs text-secondary"
+        >
+          <span>
+            <strong className="font-semibold text-primary">风险预警 / 抄底时机 Pattern 验证</strong>
+            ：仅用于衡量极端状态后的历史赔率与风险特征（非交易执行指引；可执行仓位策略请前往「策略流水线」）。
+          </span>
+          <StatusBadge tone="neutral">非交易执行 · 历史 Pattern</StatusBadge>
+        </div>
+
         {!selectedEvent || !selectedGroup || !def ? (
           <div className="tb-glass rounded-xl border-dashed p-8 text-center text-xs text-secondary">
             暂无事件规格，请通过 CLI（<code className="font-mono text-primary">tb events explore</code>）提交。
@@ -349,6 +360,9 @@ export function EventsVerificationView({
                     </span>
                     <StatusBadge tone={EVENT_STATUS_META[selectedEvent.status].tone}>
                       {EVENT_STATUS_META[selectedEvent.status].label}
+                    </StatusBadge>
+                    <StatusBadge tone={def.gate.direction === 'worse' ? 'warn' : 'pos'}>
+                      {def.gate.direction === 'worse' ? '风险预警 Pattern' : '抄底时机 Pattern'}
                     </StatusBadge>
                     <button
                       type="button"
