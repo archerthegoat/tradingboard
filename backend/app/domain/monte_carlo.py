@@ -40,6 +40,9 @@ DEFAULT_DEV_CUTOFF = verify_core.FINAL_OOS_START
 DEFAULT_CHUNK_SIZE = 1_000
 _MC_MICRO_BATCH = 250
 DEFAULT_FAN_STEP = 21
+DEFAULT_SAMPLE_PATHS = 20
+DEFAULT_SAMPLE_PATH_MAX_POINTS = 13
+DEFAULT_EMPIRICAL_HIST_BINS = 20
 DEFAULT_DD_THRESHOLDS_PCT: tuple[int, ...] = (10, 15, 20, 30, 40, 50)
 MIN_AUTO_BLOCK = 10
 MAX_AUTO_BLOCK = 63
@@ -374,6 +377,20 @@ class DrawdownFanPoint:
 
 
 @dataclass(frozen=True)
+class EmpiricalHistogram:
+    """True empirical histogram computed directly over all simulated Monte Carlo paths."""
+
+    bin_edges: tuple[float, ...]
+    counts: tuple[int, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "bin_edges": list(self.bin_edges),
+            "counts": list(self.counts),
+        }
+
+
+@dataclass(frozen=True)
 class MonteCarloReport:
     """Unified JSON-safe Monte Carlo simulation distribution, tail risk & fan-chart report."""
 
@@ -411,6 +428,13 @@ class MonteCarloReport:
     drawdown_fan: tuple[DrawdownFanPoint, ...]
     valid: bool
     missing_reason: McMissingReason | None = None
+    sample_paths: tuple[tuple[float, ...], ...] = ()
+    sample_dd_paths: tuple[tuple[float, ...], ...] = ()
+    sample_path_steps: tuple[int, ...] = ()
+    sample_path_tags: tuple[str, ...] = ()
+    terminal_cagr_hist: EmpiricalHistogram | None = None
+    terminal_mdd_hist: EmpiricalHistogram | None = None
+    terminal_tuw_hist: EmpiricalHistogram | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -458,6 +482,19 @@ class MonteCarloReport:
             "observed_path_percentile_rank": self.observed_path_percentile_rank,
             "equity_fan": [pt.to_dict() for pt in self.equity_fan],
             "drawdown_fan": [pt.to_dict() for pt in self.drawdown_fan],
+            "sample_paths": [list(path) for path in self.sample_paths],
+            "sample_dd_paths": [list(path) for path in self.sample_dd_paths],
+            "sample_path_steps": list(self.sample_path_steps),
+            "sample_path_tags": list(self.sample_path_tags),
+            "terminal_cagr_hist": (
+                self.terminal_cagr_hist.to_dict() if self.terminal_cagr_hist is not None else None
+            ),
+            "terminal_mdd_hist": (
+                self.terminal_mdd_hist.to_dict() if self.terminal_mdd_hist is not None else None
+            ),
+            "terminal_tuw_hist": (
+                self.terminal_tuw_hist.to_dict() if self.terminal_tuw_hist is not None else None
+            ),
             "valid": self.valid,
             "missing_reason": self.missing_reason,
         }
@@ -727,6 +764,7 @@ def _evaluate_chunk_metrics(
 
     if r_bench is not None:
         bench_fan_chunk = np.empty((n_chunk, n_fan), dtype=np.float64)
+        single_bench = r_bench.ndim == 2 and r_bench.shape[0] == 1 and n_chunk > 1
         if log1p_bench is not None:
             ruined_b: np.ndarray | None = None
             buf_b = log1p_bench
@@ -759,13 +797,14 @@ def _evaluate_chunk_metrics(
         if nz_fi:
             b_slices = np.exp(np.minimum(buf_b[:, nz_cols], LOG_EQ_CAP))
             if ruined_b is not None:
-                bench_fan_chunk[:, nz_fi] = np.where(ruined_b[:, nz_cols], 0.0, b_slices)
+                b_vals = np.where(ruined_b[:, nz_cols], 0.0, b_slices)
             else:
-                bench_fan_chunk[:, nz_fi] = b_slices
+                b_vals = b_slices
+            bench_fan_chunk[:, nz_fi] = b_vals
         else:
             pass
         del buf_b, ruined_b
-        out["active_cagr_pp"] = cagr_pct - cagr_b
+        out["active_cagr_pp"] = cagr_pct - (float(cagr_b[0]) if single_bench else cagr_b)
         out["bench_fan"] = bench_fan_chunk
     else:
         pass
@@ -858,6 +897,146 @@ def _evaluate_indexed_chunk_metrics(
         s0 = s1
 
     return out
+
+
+def _compact_strict_edges(edges: np.ndarray, digits: int) -> tuple[float, ...]:
+    rounded = tuple(round(float(e), digits) for e in edges)
+    if all(rounded[i] < rounded[i + 1] for i in range(len(rounded) - 1)):
+        return rounded
+    else:
+        return tuple(float(e) for e in edges)
+
+
+def _compute_empirical_histogram(
+    values: np.ndarray,
+    *,
+    n_bins: int = DEFAULT_EMPIRICAL_HIST_BINS,
+    lower_clip: float | None = None,
+    edge_digits: int = 3,
+) -> EmpiricalHistogram | None:
+    """Compute a true empirical histogram directly over simulated paths (`sum(counts)==n_valid`)."""
+    finite_vals = values[np.isfinite(values)]
+    n_valid = int(finite_vals.size)
+    if n_valid < 1 or n_bins < 1:
+        return None
+    else:
+        pass
+    vmin = float(np.min(finite_vals))
+    vmax = float(np.max(finite_vals))
+    lo = max(float(lower_clip), vmin) if lower_clip is not None else vmin
+    if vmax - lo <= 1e-9:
+        center = vmin
+        if lower_clip is not None:
+            span_lo = max(float(lower_clip), center - 0.5)
+            span_hi = span_lo + 1.0
+        else:
+            span_lo = center - 0.5
+            span_hi = center + 0.5
+        edges = np.linspace(span_lo, span_hi, n_bins + 1)
+        counts = [0] * n_bins
+        bin_idx = int(np.searchsorted(edges, center, side="right")) - 1
+        bin_idx = max(0, min(n_bins - 1, bin_idx))
+        counts[bin_idx] = n_valid
+        return EmpiricalHistogram(
+            bin_edges=_compact_strict_edges(edges, edge_digits),
+            counts=tuple(counts),
+        )
+    else:
+        counts_arr, edges_arr = np.histogram(finite_vals, bins=n_bins, range=(lo, vmax))
+        return EmpiricalHistogram(
+            bin_edges=_compact_strict_edges(edges_arr, edge_digits),
+            counts=tuple(int(c) for c in counts_arr),
+        )
+
+
+def _extract_stratified_sample_paths(
+    eq_fan_all: np.ndarray,
+    dd_fan_all: np.ndarray,
+    fan_steps: tuple[int, ...],
+    term_all: np.ndarray,
+    mdd_all: np.ndarray,
+    tuw_all: np.ndarray,
+    *,
+    max_paths: int = DEFAULT_SAMPLE_PATHS,
+    max_points: int = DEFAULT_SAMPLE_PATH_MAX_POINTS,
+) -> tuple[
+    tuple[tuple[float, ...], ...],
+    tuple[tuple[float, ...], ...],
+    tuple[int, ...],
+    tuple[str, ...],
+]:
+    """Deterministically select up to 20 stratified trajectories sorted by terminal equity.
+
+    Consumes ZERO RNG draws and breaks ties stably via `(term_all, mdd_all, path_idx)`,
+    guaranteeing exact bitwise chunk-size invariance across arbitrary `chunk_size` values
+    while keeping full 5Y JSON reports compact (`< 20 KB`).
+    """
+    n_paths = int(term_all.size)
+    n_fan = len(fan_steps)
+    if n_paths < 1 or max_paths < 1 or n_fan < 1:
+        return (), (), (), ()
+    else:
+        pass
+
+    if n_fan <= max_points:
+        col_indices = list(range(n_fan))
+    else:
+        raw_cols = np.round(np.linspace(0, n_fan - 1, max_points)).astype(np.int64).tolist()
+        col_indices = []
+        for ci in raw_cols:
+            if not col_indices or col_indices[-1] != ci:
+                col_indices.append(ci)
+            else:
+                pass
+    col_arr = np.asarray(col_indices, dtype=np.intp)
+    sampled_steps = tuple(int(fan_steps[ci]) for ci in col_indices)
+
+    order = np.lexsort((np.arange(n_paths, dtype=np.int64), mdd_all, term_all))
+    k = min(int(max_paths), n_paths)
+    if k == n_paths:
+        ranks = np.arange(n_paths, dtype=np.int64)
+    else:
+        ranks = np.round(np.linspace(0, n_paths - 1, k)).astype(np.int64)
+    seen_ranks: list[int] = []
+    for r_pos in ranks.tolist():
+        if not seen_ranks or seen_ranks[-1] != r_pos:
+            seen_ranks.append(r_pos)
+        else:
+            pass
+
+    worst_mdd_idx = int(np.argmax(mdd_all))
+    longest_tuw_idx = int(np.argmax(tuw_all))
+    p05_rank = int(round(0.05 * max(0, n_paths - 1)))
+    p50_rank = int(round(0.50 * max(0, n_paths - 1)))
+    p95_rank = int(round(0.95 * max(0, n_paths - 1)))
+
+    p05_slot = min(seen_ranks, key=lambda r: abs(r - p05_rank))
+    p50_slot = min(seen_ranks, key=lambda r: abs(r - p50_rank))
+    p95_slot = min(seen_ranks, key=lambda r: abs(r - p95_rank))
+
+    eq_out: list[tuple[float, ...]] = []
+    dd_out: list[tuple[float, ...]] = []
+    tags_out: list[str] = []
+    denom = float(max(1, n_paths - 1))
+    for r_pos in seen_ranks:
+        p_idx = int(order[r_pos])
+        rank_pct = round(100.0 * float(r_pos) / denom, 1)
+        if p_idx == worst_mdd_idx:
+            tag = "worst_mdd"
+        elif p_idx == longest_tuw_idx:
+            tag = "longest_tuw"
+        elif r_pos == p50_slot:
+            tag = "p50"
+        elif r_pos == p05_slot:
+            tag = "p05"
+        elif r_pos == p95_slot:
+            tag = "p95"
+        else:
+            tag = f"q{int(round(rank_pct)):02d}"
+        eq_out.append(tuple(round(float(v), 3) for v in eq_fan_all[p_idx, col_arr].tolist()))
+        dd_out.append(tuple(round(float(v), 1) for v in dd_fan_all[p_idx, col_arr].tolist()))
+        tags_out.append(tag)
+    return tuple(eq_out), tuple(dd_out), sampled_steps, tuple(tags_out)
 
 
 def _run_chunked_simulation(
@@ -957,6 +1136,28 @@ def _run_chunked_simulation(
     else:
         obs_rank = None
 
+    sample_paths, sample_dd_paths, sample_path_steps, sample_path_tags = (
+        _extract_stratified_sample_paths(
+            eq_fan_all,
+            dd_fan_all,
+            fan_steps,
+            term_all,
+            mdd_all,
+            tuw_all,
+            max_paths=DEFAULT_SAMPLE_PATHS,
+            max_points=DEFAULT_SAMPLE_PATH_MAX_POINTS,
+        )
+    )
+    cagr_hist = _compute_empirical_histogram(
+        cagr_all, n_bins=DEFAULT_EMPIRICAL_HIST_BINS, edge_digits=3
+    )
+    mdd_hist = _compute_empirical_histogram(
+        mdd_all, n_bins=DEFAULT_EMPIRICAL_HIST_BINS, lower_clip=0.0, edge_digits=2
+    )
+    tuw_hist = _compute_empirical_histogram(
+        tuw_all, n_bins=DEFAULT_EMPIRICAL_HIST_BINS, lower_clip=0.0, edge_digits=1
+    )
+
     return MonteCarloReport(
         mc_version=MC_VERSION,
         engine=engine,
@@ -994,6 +1195,13 @@ def _run_chunked_simulation(
         drawdown_fan=tuple(dd_fan_pts),
         valid=True,
         missing_reason=None,
+        sample_paths=sample_paths,
+        sample_dd_paths=sample_dd_paths,
+        sample_path_steps=sample_path_steps,
+        sample_path_tags=sample_path_tags,
+        terminal_cagr_hist=cagr_hist,
+        terminal_mdd_hist=mdd_hist,
+        terminal_tuw_hist=tuw_hist,
     )
 
 
@@ -1437,6 +1645,35 @@ def run_block_bootstrap_mc(
 # ---------------------------------------------------------------------------
 
 
+def _resolve_causal_timing_jitter_sources_batch(
+    rebalance_mask: np.ndarray,
+    delays_2d: np.ndarray,
+) -> np.ndarray:
+    """Vectorized causal source-index resolver for `delay in {0, 1, 2}` (`np.maximum.accumulate`).
+
+    For every path `p` and session `t`, returns the exact latest rebalance source index
+    `s <= t` such that `rebalance_mask[s]` and `s + delays_2d[p, s] <= t` (or `-1` if none).
+    Strictly causal (zero lookahead) and bit-exact with the scalar arrival scheduler.
+    """
+    n_paths, n_obs = delays_2d.shape
+    cand = np.full((n_paths, n_obs), -1, dtype=np.int64)
+    idx_1d = np.arange(n_obs, dtype=np.int64)
+    rebal_1d = np.asarray(rebalance_mask, dtype=bool)
+    if n_obs > 2:
+        m2 = rebal_1d[:-2] & (delays_2d[:, :-2] == 2)
+        cand[:, 2:] = np.where(m2, idx_1d[:-2], cand[:, 2:])
+    else:
+        pass
+    if n_obs > 1:
+        m1 = rebal_1d[:-1] & (delays_2d[:, :-1] == 1)
+        cand[:, 1:] = np.where(m1, idx_1d[:-1], cand[:, 1:])
+    else:
+        pass
+    m0 = rebal_1d & (delays_2d == 0)
+    cand = np.where(m0, idx_1d, cand)
+    return np.maximum.accumulate(cand, axis=1)
+
+
 def _apply_causal_timing_jitter_weights(
     target_weights: np.ndarray,
     rebalance_mask: np.ndarray,
@@ -1449,37 +1686,49 @@ def _apply_causal_timing_jitter_weights(
     Never reads `target_weights[k]` for any `k > t`.
     """
     n_obs, n_assets = target_weights.shape
-    w_eff = np.zeros((n_obs, n_assets), dtype=np.float64)
-    # Scheduled arrivals: maps arrival session `t_arr` -> latest source index `s <= t_arr`.
-    scheduled_src: dict[int, int] = {}
-    cur_w = np.zeros(n_assets, dtype=np.float64)
-    last_applied_src = -1
-
-    for t in range(n_obs):
-        if bool(rebalance_mask[t]):
-            delay = int(delays_by_t[t])
-            arr_t = t + delay
-            if arr_t < n_obs:
-                prev_src = scheduled_src.get(arr_t, -1)
-                if t > prev_src:
-                    scheduled_src[arr_t] = t
+    if n_obs == 0:
+        return np.zeros((0, n_assets), dtype=np.float64)
+    else:
+        pass
+    delays_1d = np.asarray(delays_by_t, dtype=np.int64)
+    if bool(np.all((delays_1d >= 0) & (delays_1d <= 2))):
+        eff_src = _resolve_causal_timing_jitter_sources_batch(
+            rebalance_mask, delays_1d[np.newaxis, :]
+        )[0]
+        w_padded = np.empty((n_obs + 1, n_assets), dtype=np.float64)
+        w_padded[0, :] = 0.0
+        w_padded[1:, :] = target_weights
+        return w_padded[eff_src + 1]
+    else:
+        w_eff = np.zeros((n_obs, n_assets), dtype=np.float64)
+        scheduled_src: dict[int, int] = {}
+        cur_w = np.zeros(n_assets, dtype=np.float64)
+        last_applied_src = -1
+        for t in range(n_obs):
+            if bool(rebalance_mask[t]):
+                delay = int(delays_1d[t])
+                arr_t = t + delay
+                if arr_t < n_obs:
+                    prev_src = scheduled_src.get(arr_t, -1)
+                    if t > prev_src:
+                        scheduled_src[arr_t] = t
+                    else:
+                        pass
                 else:
                     pass
             else:
                 pass
-        else:
-            pass
-        if t in scheduled_src:
-            src_idx = scheduled_src[t]
-            if src_idx > last_applied_src:
-                cur_w = target_weights[src_idx]
-                last_applied_src = src_idx
+            if t in scheduled_src:
+                src_idx = scheduled_src[t]
+                if src_idx > last_applied_src:
+                    cur_w = target_weights[src_idx]
+                    last_applied_src = src_idx
+                else:
+                    pass
             else:
                 pass
-        else:
-            pass
-        w_eff[t, :] = cur_w
-    return w_eff
+            w_eff[t, :] = cur_w
+        return w_eff
 
 
 def run_execution_fragility_mc(
@@ -1755,48 +2004,131 @@ def run_execution_fragility_mc(
     }
     seed_int, seed_hex = derive_mc_seed(spec_hash, fp, seed_cfg, engine_id)
     p_delay_arr = np.asarray(delay_probs, dtype=np.float64)
-    delay_choices = np.array([0, 1, 2], dtype=np.int64)
     cdf0 = float(p_delay_arr[0])
     cdf1 = float(p_delay_arr[0] + p_delay_arr[1])
+    n_assets = w_arr.shape[1]
+    w_padded = np.empty((n_obs + 1, n_assets), dtype=np.float64)
+    w_padded[0, :] = 0.0
+    w_padded[1:, :] = w_arr
+    cash_w_padded = np.maximum(0.0, 1.0 - np.sum(w_padded, axis=1))
+    w_abs_sum_padded = np.sum(np.abs(w_padded), axis=1)
+
+    # Precompute 3-state settled/transition gross-return tables ONCE (exact for delay in {0,1,2}):
+    # At any session t, every rebalance s <= t - 2 has arrived (s + delay <= t), so eff_src[p, t]
+    # can ONLY be s_settled[t], t - 1 (if rebal[t-1] & delay<=1), or t (if rebal[t] & delay==0).
+    idx_1d = np.arange(n_obs, dtype=np.int64)
+    latest_rebal = np.maximum.accumulate(np.where(rebal_mask, idx_1d, -1))
+    s_settled = np.full(n_obs, -1, dtype=np.int64)
+    if n_obs > 2:
+        s_settled[2:] = latest_rebal[:-2]
+    else:
+        pass
+    gross_settled = (
+        np.sum(w_padded[s_settled + 1] * r_arr, axis=1) + cash_w_padded[s_settled + 1] * cash_arr
+    )
+    gross_tm1 = np.zeros(n_obs, dtype=np.float64)
+    if n_obs > 1:
+        gross_tm1[1:] = (
+            np.sum(w_padded[1:n_obs] * r_arr[1:], axis=1) + cash_w_padded[1:n_obs] * cash_arr[1:]
+        )
+    else:
+        pass
+    gross_t = np.sum(w_padded[1:] * r_arr, axis=1) + cash_w_padded[1:] * cash_arr
+
+    r_cols = np.flatnonzero(rebal_mask)
+    r_cols_tm1 = r_cols[r_cols + 1 < n_obs]
+    # Columns where eff_src[p, t] can possibly differ from eff_src[p, t - 1] (for t >= 1):
+    change_mask = np.zeros(n_obs, dtype=bool)
+    if r_cols.size > 0:
+        change_mask[r_cols] = True
+        c1 = r_cols + 1
+        change_mask[c1[c1 < n_obs]] = True
+        c2 = r_cols + 2
+        change_mask[c2[c2 < n_obs]] = True
+    else:
+        pass
+    change_mask[0] = False
+    cand_change_cols = np.flatnonzero(change_mask)
+    bench_row_1d: np.ndarray | None = bench_arr[np.newaxis, :] if bench_arr is not None else None
+    stripe_cap = min(_MC_MICRO_BATCH, 256)
 
     def _eval_chunk(p_start: int, p_end: int, fan_steps: tuple[int, ...]) -> dict[str, np.ndarray]:
         cur_m = p_end - p_start
         r_s = np.empty((cur_m, n_obs), dtype=np.float64)
-        for local_i, p_idx in enumerate(range(p_start, p_end)):
-            rng_p = np.random.Generator(np.random.PCG64(_path_seed_64(seed_int, p_idx)))
-            # Strictly causal per-session draws so prefix [:t*+1] is independent of future length.
-            u_del = rng_p.random(n_obs)
-            delays = np.where(
-                u_del < cdf0,
-                delay_choices[0],
-                np.where(u_del < cdf1, delay_choices[1], delay_choices[2]),
-            )
+        s0 = 0
+        while s0 < cur_m:
+            s1 = min(cur_m, s0 + stripe_cap)
+            sm = s1 - s0
+            u_del = np.empty((sm, n_obs), dtype=np.float64)
             if friction_log_sigma > 0.0:
-                f_mult = np.clip(
-                    np.exp(rng_p.normal(0.0, friction_log_sigma, size=n_obs)),
-                    lo_m,
-                    hi_m,
-                )
+                z_fric: np.ndarray | None = np.empty((sm, n_obs), dtype=np.float64)
             else:
-                f_mult = np.ones(n_obs, dtype=np.float64)
+                z_fric = None
+            for li in range(sm):
+                p_idx = p_start + s0 + li
+                rng_p = np.random.Generator(np.random.PCG64(_path_seed_64(seed_int, p_idx)))
+                # Strictly causal per-session draws so prefix [:t*+1] is independent of length.
+                u_del[li, :] = rng_p.random(n_obs)
+                if z_fric is not None:
+                    z_fric[li, :] = rng_p.normal(0.0, friction_log_sigma, size=n_obs)
+                else:
+                    pass
 
-            w_eff = _apply_causal_timing_jitter_weights(w_arr, rebal_mask, delays)
-            turn = np.empty(n_obs, dtype=np.float64)
-            turn[0] = float(np.sum(np.abs(w_eff[0])))
-            if n_obs > 1:
-                turn[1:] = np.sum(np.abs(w_eff[1:] - w_eff[:-1]), axis=1)
+            eff_src = np.broadcast_to(s_settled[np.newaxis, :], (sm, n_obs)).copy()
+            r_stripe = np.broadcast_to(gross_settled[np.newaxis, :], (sm, n_obs)).copy()
+
+            if r_cols_tm1.size > 0:
+                t_arr1 = r_cols_tm1 + 1
+                hit1 = u_del[:, r_cols_tm1] < cdf1
+                eff_src[:, t_arr1] = np.where(hit1, r_cols_tm1[np.newaxis, :], eff_src[:, t_arr1])
+                r_stripe[:, t_arr1] = np.where(hit1, gross_tm1[t_arr1], r_stripe[:, t_arr1])
             else:
                 pass
-            cash_w = np.maximum(0.0, 1.0 - np.sum(w_eff, axis=1))
-            r_s[local_i, :] = (
-                np.sum(w_eff * r_arr, axis=1) + cash_w * cash_arr - turn * base_rate * f_mult
-            )
+            if r_cols.size > 0:
+                hit0 = u_del[:, r_cols] < cdf0
+                eff_src[:, r_cols] = np.where(hit0, r_cols[np.newaxis, :], eff_src[:, r_cols])
+                r_stripe[:, r_cols] = np.where(hit0, gross_t[r_cols], r_stripe[:, r_cols])
+            else:
+                pass
 
-        if bench_arr is not None:
-            r_b: np.ndarray | None = np.broadcast_to(bench_arr[np.newaxis, :], (cur_m, n_obs))
-        else:
-            r_b = None
-        return _evaluate_chunk_metrics(r_s, r_b, fan_steps)
+            if base_rate > 0.0:
+                # Session t == 0 initial turnover
+                t0_active = eff_src[:, 0] >= 0
+                if bool(np.any(t0_active)):
+                    turn0 = w_abs_sum_padded[eff_src[t0_active, 0] + 1]
+                    if z_fric is not None:
+                        fm0 = np.clip(np.exp(z_fric[t0_active, 0]), lo_m, hi_m)
+                        r_stripe[t0_active, 0] -= turn0 * base_rate * fm0
+                    else:
+                        r_stripe[t0_active, 0] -= turn0 * base_rate
+                else:
+                    pass
+                # Sparse turnover ONLY on candidate transition columns where eff_src changed!
+                if cand_change_cols.size > 0:
+                    cur_c = eff_src[:, cand_change_cols]
+                    prev_c = eff_src[:, cand_change_cols - 1]
+                    nz_p, nz_ci = np.nonzero(cur_c != prev_c)
+                    if nz_p.size > 0:
+                        nz_t = cand_change_cols[nz_ci]
+                        src_new = cur_c[nz_p, nz_ci] + 1
+                        src_old = prev_c[nz_p, nz_ci] + 1
+                        turn_nz = np.sum(np.abs(w_padded[src_new] - w_padded[src_old]), axis=1)
+                        if z_fric is not None:
+                            fm_nz = np.clip(np.exp(z_fric[nz_p, nz_t]), lo_m, hi_m)
+                            r_stripe[nz_p, nz_t] -= turn_nz * base_rate * fm_nz
+                        else:
+                            r_stripe[nz_p, nz_t] -= turn_nz * base_rate
+                    else:
+                        pass
+                else:
+                    pass
+            else:
+                pass
+
+            r_s[s0:s1, :] = r_stripe
+            s0 = s1
+
+        return _evaluate_chunk_metrics(r_s, bench_row_1d, fan_steps)
 
     note = (
         f"Strictly causal non-negative rebalance delays delta in {{0,+1,+2}} "

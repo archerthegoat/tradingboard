@@ -549,14 +549,14 @@ def test_strategy_crud_auto_unpublish_and_forged_stats_ignored(tmp_path: Path):
                     "strategy_id": v1["id"],
                     "method": "block_bootstrap",
                     "split": "dev_only",
-                    "n_paths": 50,
+                    "n_paths": 1000,
                     "save": True,
                 },
                 {
                     "strategy_id": v1["id"],
                     "method": "timing_jitter",
                     "split": "dev_only",
-                    "n_paths": 50,
+                    "n_paths": 1000,
                     "save": True,
                 },
                 {
@@ -564,7 +564,7 @@ def test_strategy_crud_auto_unpublish_and_forged_stats_ignored(tmp_path: Path):
                     "method": "regime_stress",
                     "scenario": "crisis_2x_overweight",
                     "split": "dev_only",
-                    "n_paths": 50,
+                    "n_paths": 1000,
                     "save": True,
                 },
             ):

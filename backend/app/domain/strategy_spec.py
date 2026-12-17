@@ -28,8 +28,16 @@ STRATEGY_VERSION_V3 = "strategy-v3.0"
 STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.2"
 STRATEGY_PROTOCOL_VERSION_V1_3 = "strategy-proto-v1.3"
 LEGACY_STRATEGY_PROTOCOL_VERSIONS = frozenset({"strategy-proto-v1.0", "strategy-proto-v1.1"})
+ACTIVE_WRITE_PROTOCOL_VERSIONS = frozenset(
+    {STRATEGY_PROTOCOL_VERSION, STRATEGY_PROTOCOL_VERSION_V1_3}
+)
 SUPPORTED_STRATEGY_PROTOCOL_VERSIONS = frozenset(
-    {"strategy-proto-v1.0", "strategy-proto-v1.1", "strategy-proto-v1.2"}
+    {
+        "strategy-proto-v1.0",
+        "strategy-proto-v1.1",
+        "strategy-proto-v1.2",
+        "strategy-proto-v1.3",
+    }
 )
 STRATEGY_SCHEMA_VERSION = "strategy/1"
 STRATEGY_SCHEMA_VERSION_V2 = "strategy/2"
@@ -2758,6 +2766,7 @@ __all__ = [
     "DEFAULT_MAX_TOLERABLE_DD_FRAC",
     "ELIGIBLE_MACRO_SERIES_KEYS",
     "EXPOSURE_GRID_STEPS",
+    "ACTIVE_WRITE_PROTOCOL_VERSIONS",
     "LEGACY_STRATEGY_PROTOCOL_VERSIONS",
     "MACRO_SERIES_DEFAULT_AVAIL_RULES",
     "MACRO_SERIES_DEFAULT_CADENCES",

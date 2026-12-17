@@ -10,8 +10,6 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
-from scipy.ndimage import maximum_filter1d, minimum_filter1d
-from scipy.signal import lfilter
 
 from app.domain import market, volatility
 from app.domain.bars import Bar, ema
@@ -268,6 +266,57 @@ def compute_internal_breadth(
     )
 
 
+def _numpy_ema20(
+    closes: np.ndarray,
+    w_mat: np.ndarray,
+    b_pows: np.ndarray,
+    b_blk: float,
+) -> np.ndarray:
+    """Bit-causal pure-NumPy EMA20 (`max_diff < 1e-12` vs `scipy.signal.lfilter`)."""
+    n = int(closes.size)
+    if n == 0:
+        return np.empty(0, dtype=np.float64)
+    else:
+        pass
+    blk = int(b_pows.size)
+    pad = (-n) % blk
+    xp = np.concatenate((closes, np.zeros(pad, dtype=np.float64))) if pad > 0 else closes
+    nb = int(xp.size) // blk
+    x_2d = xp.reshape(nb, blk)
+    y_loc = np.sum(x_2d[:, None, :] * w_mat[None, :, :], axis=2)
+    carries = np.empty(nb, dtype=np.float64)
+    carry = float(closes[0])
+    for bi in range(nb):
+        carries[bi] = carry
+        carry = b_blk * carry + float(y_loc[bi, -1])
+    return (y_loc + carries[:, None] * b_pows[None, :]).ravel()[:n]
+
+
+def _numpy_rolling_max(x: np.ndarray, size: int) -> np.ndarray:
+    """O(T) Van Herk/Gil-Werman pure-NumPy trailing rolling max (`maximum_filter1d` parity)."""
+    n = int(x.size)
+    if n == 0 or size <= 1:
+        return x.copy()
+    elif size >= n:
+        return np.maximum.accumulate(x)
+    else:
+        pass
+    pad = (-n) % size
+    padded = np.concatenate((x, np.full(pad, -np.inf, dtype=np.float64))) if pad > 0 else x
+    blocks = padded.reshape(-1, size)
+    pref = np.maximum.accumulate(blocks, axis=1).ravel()[:n]
+    suff = np.maximum.accumulate(blocks[:, ::-1], axis=1)[:, ::-1].ravel()[:n]
+    out = np.empty(n, dtype=np.float64)
+    out[: size - 1] = pref[: size - 1]
+    out[size - 1 :] = np.maximum(suff[: n - size + 1], pref[size - 1 :])
+    return out
+
+
+def _numpy_rolling_min(x: np.ndarray, size: int) -> np.ndarray:
+    """O(T) Van Herk/Gil-Werman pure-NumPy trailing rolling min (`minimum_filter1d` parity)."""
+    return -_numpy_rolling_max(-x, size)
+
+
 def compute_breadth_history(
     constituents: Sequence[str],
     bars_by_symbol: Mapping[str, Sequence[Bar]],
@@ -300,9 +349,12 @@ def compute_breadth_history(
 
     alpha20 = 2.0 / (EMA20_WINDOW + 1)
     beta20 = 1.0 - alpha20
-    b_coeff = np.array([alpha20], dtype=np.float64)
-    a_coeff = np.array([1.0, -beta20], dtype=np.float64)
-    hl_origin = (HIGH_LOW_WINDOW - 1) // 2
+    ema_blk = 64
+    ema_idx = np.arange(ema_blk, dtype=np.int64)
+    ema_diff = ema_idx[:, None] - ema_idx[None, :]
+    ema_w_mat = np.where(ema_diff >= 0, alpha20 * (beta20 ** np.maximum(ema_diff, 0)), 0.0)
+    ema_b_pows = beta20 ** (ema_idx + 1)
+    ema_b_blk = float(beta20**ema_blk)
 
     for sym in unique:
         raw = bars_by_symbol.get(sym, ())
@@ -337,9 +389,7 @@ def compute_breadth_history(
         closes = np.fromiter((b.close for b in pts), dtype=np.float64, count=m)
         m20 = si >= (EMA20_WINDOW - 1)
         if bool(np.any(m20)):
-            ema_arr, _ = lfilter(
-                b_coeff, a_coeff, closes, zi=np.array([closes[0] * beta20], dtype=np.float64)
-            )
+            ema_arr = _numpy_ema20(closes, ema_w_mat, ema_b_pows, ema_b_blk)
             s20, d20 = si[m20], dc[m20]
             elig_20[d20] += 1
             above_20[d20] += (closes[s20] > ema_arr[s20]).astype(np.int64)
@@ -374,8 +424,8 @@ def compute_breadth_history(
             s52, d52 = si[m52], dc[m52]
             highs = np.fromiter((b.high for b in pts), dtype=np.float64, count=m)
             lows = np.fromiter((b.low for b in pts), dtype=np.float64, count=m)
-            wmax = maximum_filter1d(highs, size=HIGH_LOW_WINDOW, origin=hl_origin, mode="nearest")
-            wmin = minimum_filter1d(lows, size=HIGH_LOW_WINDOW, origin=hl_origin, mode="nearest")
+            wmax = _numpy_rolling_max(highs, HIGH_LOW_WINDOW)
+            wmin = _numpy_rolling_min(lows, HIGH_LOW_WINDOW)
             elig_52w[d52] += 1
             highs_52w[d52] += (highs[s52] >= wmax[s52]).astype(np.int64)
             lows_52w[d52] += (lows[s52] <= wmin[s52]).astype(np.int64)

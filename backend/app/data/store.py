@@ -1,7 +1,10 @@
 """All database access. SQL stays within the SQLite dialect that D1 also accepts."""
 
+from __future__ import annotations
+
 import bisect
 import hashlib
+import importlib
 import json
 import math
 import re
@@ -9,15 +12,46 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from itertools import starmap
+from typing import TYPE_CHECKING, Any
 
-from app.domain import events as ev
-from app.domain import events_validation as ev_val
-from app.domain import strategy_spec as sp
-from app.domain import strategy_validation as sv
-from app.domain import verify_core
 from app.domain.bars import Bar
 from app.domain.edgar_facts import FinancialFact
+
+if TYPE_CHECKING:
+    from app.domain import events as ev
+    from app.domain import events_validation as ev_val
+    from app.domain import strategy_spec as sp
+    from app.domain import strategy_validation as sv
+    from app.domain import verify_core
+else:
+
+    class _LazyModule:
+        """Defer heavy domain module imports until first store call that needs them."""
+
+        __slots__ = ("_mod_name", "_mod")
+
+        def __init__(self, mod_name: str) -> None:
+            self._mod_name = mod_name
+            self._mod: Any = None
+
+        def __getattr__(self, attr: str) -> Any:
+            mod = self._mod
+            if mod is None:
+                mod = importlib.import_module(self._mod_name)
+                self._mod = mod
+            else:
+                pass
+            return getattr(mod, attr)
+
+    ev: Any = _LazyModule("app.domain.events")
+    ev_val: Any = _LazyModule("app.domain.events_validation")
+    sp: Any = _LazyModule("app.domain.strategy_spec")
+    sv: Any = _LazyModule("app.domain.strategy_validation")
+    verify_core: Any = _LazyModule("app.domain.verify_core")
+
+_DEFAULT_STRATEGY_PROTOCOL_VERSION = "strategy-proto-v1.2"
+_DEFAULT_FINAL_OOS_START = "2022-12-01"
 
 
 def upsert_instrument(conn: sqlite3.Connection, symbol: str, kind: str, name: str | None) -> None:
@@ -169,12 +203,16 @@ def batch_closes(
     return out
 
 
+_RECENT_BARS_IN_CHUNK = 450
+
+
 def recent_bars(
     conn: sqlite3.Connection, symbols: list[str], limit: int = 260, as_of: str | None = None
 ) -> dict[str, list[Bar]]:
     """The last `limit` bars on or before `as_of` (all dates when None) for every symbol, oldest
-    first. Uses direct primary-key right-edge seeks on a plain tuple cursor (zero correlated
-    scalar subqueries, zero temp B-trees). Symbols without bars map to an empty list."""
+    first. Uses indexed chunked batch range scans on `(symbol, date)` PK (cutting 501 per-symbol
+    queries down to 1-2 queries) with exact per-symbol fallback only for short/gapped histories.
+    Symbols without bars map to an empty list."""
     out: dict[str, list[Bar]] = {symbol: [] for symbol in symbols}
     if not symbols or limit <= 0:
         return out
@@ -184,30 +222,134 @@ def recent_bars(
     cur = conn.cursor()
     cur.row_factory = None
     try:
-        if as_of is None:
-            sql = (
-                "SELECT date, open, high, low, close, volume FROM daily_bars "
-                "WHERE symbol = ? ORDER BY date DESC LIMIT ?"
-            )
-            for sym in unique:
-                rows = cur.execute(sql, (sym, limit)).fetchall()
-                if rows:
-                    rows.reverse()
-                    out[sym] = [Bar(r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows]
-                else:
-                    pass
+        if len(unique) == 1:
+            sym = unique[0]
+            if as_of is None:
+                rows = cur.execute(
+                    "SELECT date, open, high, low, close, volume FROM daily_bars "
+                    "WHERE symbol = ? ORDER BY date DESC LIMIT ?",
+                    (sym, limit),
+                ).fetchall()
+            else:
+                rows = cur.execute(
+                    "SELECT date, open, high, low, close, volume FROM daily_bars "
+                    "WHERE symbol = ? AND date <= ? ORDER BY date DESC LIMIT ?",
+                    (sym, as_of, limit),
+                ).fetchall()
+            if rows:
+                out[sym] = list(starmap(Bar, reversed(rows)))
+            else:
+                pass
+            return out
         else:
-            sql = (
-                "SELECT date, open, high, low, close, volume FROM daily_bars "
-                "WHERE symbol = ? AND date <= ? ORDER BY date DESC LIMIT ?"
-            )
-            for sym in unique:
-                rows = cur.execute(sql, (sym, as_of, limit)).fetchall()
-                if rows:
-                    rows.reverse()
-                    out[sym] = [Bar(r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows]
+            pass
+
+        # Resolve tight lower date bound via a single PK right-edge seek on a reference symbol.
+        ref_sym = "SPY" if "SPY" in out else unique[0]
+        if as_of is None:
+            ref_row = cur.execute(
+                "SELECT date FROM daily_bars WHERE symbol = ? ORDER BY date DESC LIMIT 1 OFFSET ?",
+                (ref_sym, limit - 1),
+            ).fetchone()
+        else:
+            ref_row = cur.execute(
+                "SELECT date FROM daily_bars WHERE symbol = ? AND date <= ? "
+                "ORDER BY date DESC LIMIT 1 OFFSET ?",
+                (ref_sym, as_of, limit - 1),
+            ).fetchone()
+        min_date: str | None = str(ref_row[0]) if ref_row is not None else None
+
+        # Chunked indexed range scan in exact `(symbol, date)` PK order (no temp B-tree).
+        for chunk_start in range(0, len(unique), _RECENT_BARS_IN_CHUNK):
+            chunk = unique[chunk_start : chunk_start + _RECENT_BARS_IN_CHUNK]
+            placeholders = ",".join("?" * len(chunk))
+            if min_date is not None and as_of is not None:
+                batch_sql = (
+                    "SELECT symbol, date, open, high, low, close, volume FROM daily_bars "
+                    f"WHERE symbol IN ({placeholders}) AND date >= ? AND date <= ? "
+                    "ORDER BY symbol ASC, date ASC"
+                )
+                params: list[Any] = [*chunk, min_date, as_of]
+            elif min_date is not None:
+                batch_sql = (
+                    "SELECT symbol, date, open, high, low, close, volume FROM daily_bars "
+                    f"WHERE symbol IN ({placeholders}) AND date >= ? "
+                    "ORDER BY symbol ASC, date ASC"
+                )
+                params = [*chunk, min_date]
+            elif as_of is not None:
+                batch_sql = (
+                    "SELECT symbol, date, open, high, low, close, volume FROM daily_bars "
+                    f"WHERE symbol IN ({placeholders}) AND date <= ? "
+                    "ORDER BY symbol ASC, date ASC"
+                )
+                params = [*chunk, as_of]
+            else:
+                batch_sql = (
+                    "SELECT symbol, date, open, high, low, close, volume FROM daily_bars "
+                    f"WHERE symbol IN ({placeholders}) "
+                    "ORDER BY symbol ASC, date ASC"
+                )
+                params = list(chunk)
+
+            rows_chunk = cur.execute(batch_sql, params).fetchall()
+            n_rows = len(rows_chunk)
+            idx = 0
+            while idx < n_rows:
+                sym = rows_chunk[idx][0]
+                end = idx + 1
+                while end < n_rows and rows_chunk[end][0] == sym:
+                    end += 1
+                slice_start = end - limit if (end - idx) > limit else idx
+                out[sym] = [
+                    Bar(r[1], r[2], r[3], r[4], r[5], r[6]) for r in rows_chunk[slice_start:end]
+                ]
+                idx = end
+
+        # Only if a lower-bound `min_date` was used, backfill any symbol with `< limit` bars
+        # that actually has rows prior to `min_date` (halted, delisted, or gapped symbols).
+        if min_date is not None:
+            short_syms = [s for s in unique if len(out[s]) < limit]
+            if short_syms:
+                need_backfill: list[str] = []
+                for chunk_start in range(0, len(short_syms), _RECENT_BARS_IN_CHUNK):
+                    s_chunk = short_syms[chunk_start : chunk_start + _RECENT_BARS_IN_CHUNK]
+                    s_ph = ",".join("?" * len(s_chunk))
+                    older_rows = cur.execute(
+                        f"SELECT DISTINCT symbol FROM daily_bars "
+                        f"WHERE symbol IN ({s_ph}) AND date < ?",
+                        (*s_chunk, min_date),
+                    ).fetchall()
+                    need_backfill.extend(str(r[0]) for r in older_rows)
+                if need_backfill:
+                    if as_of is None:
+                        fb_sql = (
+                            "SELECT date, open, high, low, close, volume FROM daily_bars "
+                            "WHERE symbol = ? ORDER BY date DESC LIMIT ?"
+                        )
+                        for sym in need_backfill:
+                            fb_rows = cur.execute(fb_sql, (sym, limit)).fetchall()
+                            if fb_rows:
+                                out[sym] = list(starmap(Bar, reversed(fb_rows)))
+                            else:
+                                pass
+                    else:
+                        fb_sql = (
+                            "SELECT date, open, high, low, close, volume FROM daily_bars "
+                            "WHERE symbol = ? AND date <= ? ORDER BY date DESC LIMIT ?"
+                        )
+                        for sym in need_backfill:
+                            fb_rows = cur.execute(fb_sql, (sym, as_of, limit)).fetchall()
+                            if fb_rows:
+                                out[sym] = list(starmap(Bar, reversed(fb_rows)))
+                            else:
+                                pass
                 else:
                     pass
+            else:
+                pass
+        else:
+            pass
     finally:
         cur.close()
     return out
@@ -2734,7 +2876,7 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "WHEN NEW.status = 'promoted' AND NOT EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash "
         "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
-        "'strategy-proto-v1.2') "
+        "'strategy-proto-v1.2', 'strategy-proto-v1.3') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -2753,7 +2895,7 @@ STRATEGIES_TRIGGER_SQL: dict[str, str] = {
         "WHEN NOT EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash "
         "AND protocol_version IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
-        "'strategy-proto-v1.2') "
+        "'strategy-proto-v1.2', 'strategy-proto-v1.3') "
         "AND oos_start = '2022-12-01' AND verdict = 'promotable' "
         "AND mode = 'promote_check' AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
@@ -2789,7 +2931,7 @@ STRATEGY_TRIAL_TRIGGER_SQL: dict[str, str] = {
         "WHEN NEW.id != -1 "
         "THEN RAISE(ABORT, 'strategy_trials is append-only: explicit id is forbidden') "
         "WHEN NEW.protocol_version NOT IN ('strategy-proto-v1.0', 'strategy-proto-v1.1', "
-        "'strategy-proto-v1.2') "
+        "'strategy-proto-v1.2', 'strategy-proto-v1.3') "
         "THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version') "
         "WHEN NEW.is_first_for_hash = 1 AND EXISTS (SELECT 1 FROM strategy_trials "
         "WHERE spec_hash = NEW.spec_hash AND protocol_version = NEW.protocol_version "
@@ -2882,15 +3024,17 @@ def _assert_strategy_can_be_promoted(
         raise ValueError(f"strategy_trial_chain_invalid: {'; '.join(chain_errs[:3])}")
     else:
         pass
+    active_protos = sorted(sp.ACTIVE_WRITE_PROTOCOL_VERSIONS)
+    proto_ph = ",".join("?" * len(active_protos))
     prom_row = conn.execute(
         "SELECT id FROM strategy_trials "
-        "WHERE spec_hash = ? AND protocol_version = ? AND oos_start = ? "
+        f"WHERE spec_hash = ? AND protocol_version IN ({proto_ph}) AND oos_start = ? "
         "AND verdict = 'promotable' AND mode = 'promote_check' "
         "AND dev_pass = 1 AND fdr_pass = 1 AND oos_pass = 1 "
         "AND data_tier = 'tradeable_etf' AND survivorship_unverified = 0 "
         "AND evidence_grade = 'dev_significant_oos_consistent' "
         "ORDER BY id DESC LIMIT 1",
-        (spec_hash, sp.STRATEGY_PROTOCOL_VERSION, verify_core.FINAL_OOS_START),
+        (spec_hash, *active_protos, verify_core.FINAL_OOS_START),
     ).fetchone()
     if prom_row is None:
         raise ValueError(
@@ -3117,7 +3261,7 @@ def list_strategy_trials(
 def list_strategy_fdr_registered_trials(
     conn: sqlite3.Connection,
     *,
-    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+    protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
 ) -> list[sqlite3.Row]:
     """Return `is_first_for_hash = 1` strategy trials with finite `p_value` for live FDR."""
     return list(
@@ -3135,7 +3279,7 @@ def has_first_strategy_trial_for_hash(
     conn: sqlite3.Connection,
     spec_hash: str,
     *,
-    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+    protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
 ) -> bool:
     row = conn.execute(
         "SELECT 1 FROM strategy_trials "
@@ -3260,7 +3404,7 @@ def get_promoted_strategy_spec_in_family(
     conn: sqlite3.Connection,
     hypothesis_family: str,
     *,
-    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+    protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
 ) -> str | None:
     row = conn.execute(
         "SELECT spec_hash FROM strategy_trials "
@@ -3275,7 +3419,7 @@ def find_promotable_strategy_trial(
     conn: sqlite3.Connection,
     *,
     spec_hash: str,
-    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+    protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
 ) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT * FROM strategy_trials "
@@ -3293,7 +3437,7 @@ def get_latest_strategy_trial_for_hash(
     conn: sqlite3.Connection,
     spec_hash: str,
     *,
-    protocol_version: str | None = sp.STRATEGY_PROTOCOL_VERSION,
+    protocol_version: str | None = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
     fallback_any_protocol: bool = False,
 ) -> sqlite3.Row | None:
     if protocol_version is None or protocol_version == "all":
@@ -3365,7 +3509,7 @@ def get_strategy_family_empirical_sr_stats(
     conn: sqlite3.Connection,
     hypothesis_family: str,
     *,
-    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+    protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
 ) -> tuple[float | None, int]:
     """Compute `(empirical_sr_d_variance, same_family_first_rows)` for strategy-local DSR."""
     rows = list(
@@ -3833,8 +3977,8 @@ def compute_strategy_lineage_snapshot(
     hypothesis_family: str,
     spec_hash: str,
     is_new_first_for_hash: bool,
-    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
-    oos_start: str = verify_core.FINAL_OOS_START,
+    protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
+    oos_start: str = _DEFAULT_FINAL_OOS_START,
     oos_scored_start: str | None = None,
 ) -> dict[str, Any]:
     """Build canonical cross-table `lineage_json` payload inside `BEGIN IMMEDIATE`.
@@ -3843,9 +3987,10 @@ def compute_strategy_lineage_snapshot(
     `spec_json` + immutable `event_trials <= watermark` (never trusting caller-supplied refs).
     """
     _validate_iso_date(oos_start, "oos_start")
-    if protocol_version != sp.STRATEGY_PROTOCOL_VERSION:
+    if protocol_version not in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS:
         raise ValueError(
-            f"unsupported protocol_version: expected {sp.STRATEGY_PROTOCOL_VERSION!r}, "
+            f"unsupported protocol_version: expected one of "
+            f"{sorted(sp.ACTIVE_WRITE_PROTOCOL_VERSIONS)!r}, "
             f"got {protocol_version!r}"
         )
     else:
@@ -4128,7 +4273,7 @@ def evaluate_strategy_promote_eligibility(
     hypothesis_family: str,
     data_fingerprint: str,
     as_of: str,
-    protocol_version: str = sp.STRATEGY_PROTOCOL_VERSION,
+    protocol_version: str = _DEFAULT_STRATEGY_PROTOCOL_VERSION,
     data_tier: str = "tradeable_etf",
     survivorship_unverified: bool = False,
     verified_chain: tuple[bool, list[str]] | None = None,
@@ -4143,13 +4288,13 @@ def evaluate_strategy_promote_eligibility(
     """
     _validate_iso_date(as_of, "as_of")
 
-    if protocol_version != sp.STRATEGY_PROTOCOL_VERSION:
+    if protocol_version not in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS:
         return StrategyPromoteEligibility(
             eligible=False,
             block_code="unsupported_protocol_version",
             block_reason=(
                 f"不支持的策略验证协议版本：{protocol_version}（仅限 "
-                f"{sp.STRATEGY_PROTOCOL_VERSION}）"
+                f"{', '.join(sorted(sp.ACTIVE_WRITE_PROTOCOL_VERSIONS))}）"
             ),
             recheck_after=None,
             lineage_peeks_before=0,
@@ -5859,3 +6004,146 @@ def list_dev_simulation_runs_for_spec(
         else:
             valid_rows.append(row)
     return valid_rows
+
+
+# ---------------------------------------------------------------------------
+# Stage-1 Screening Audit (Censored p=1.0 FDR Accounting) & Split Facts (Migration #26)
+# ---------------------------------------------------------------------------
+
+
+def record_screening_audit(
+    conn: sqlite3.Connection,
+    *,
+    created_at: str,
+    kind: str,
+    hypothesis_family: str,
+    spec_hash: str,
+    stage: str = "stage1_perf_rejected",
+    reason: str | None = None,
+) -> bool:
+    """Append-only idempotent Stage-1 screening telemetry row (`UNIQUE(kind, family, spec_hash)`).
+
+    Returns `True` when a new censored trial row was inserted, `False` when already recorded.
+    """
+    cleaned_kind = kind.strip().lower()
+    if cleaned_kind not in ("strategy", "event"):
+        raise ValueError(f"invalid screening_audit kind: {kind!r}")
+    else:
+        pass
+    cleaned_family = hypothesis_family.strip()
+    if not cleaned_family:
+        raise ValueError("screening_audit hypothesis_family must be non-empty")
+    else:
+        pass
+    cleaned_hash = spec_hash.strip().lower()
+    if len(cleaned_hash) != 64:
+        raise ValueError(f"screening_audit spec_hash must be 64 hex chars, got {len(cleaned_hash)}")
+    else:
+        pass
+    cleaned_stage = stage.strip()
+    if not cleaned_stage:
+        raise ValueError("screening_audit stage must be non-empty")
+    else:
+        pass
+    cur = conn.execute(
+        "INSERT OR IGNORE INTO screening_audit "
+        "(created_at, kind, hypothesis_family, spec_hash, stage, reason) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (created_at, cleaned_kind, cleaned_family, cleaned_hash, cleaned_stage, reason),
+    )
+    return int(cur.rowcount or 0) > 0
+
+
+def count_screening_audit(
+    conn: sqlite3.Connection,
+    *,
+    kind: str,
+    hypothesis_family: str | None = None,
+    stage: str | None = "stage1_perf_rejected",
+) -> int:
+    """Count distinct censored Stage-1 screening rows for conservative `p=1.0` FDR accounting."""
+    cleaned_kind = kind.strip().lower()
+    clauses = ["kind = ?"]
+    params: list[Any] = [cleaned_kind]
+    if hypothesis_family is not None:
+        clauses.append("hypothesis_family = ?")
+        params.append(hypothesis_family.strip())
+    else:
+        pass
+    if stage is not None:
+        clauses.append("stage = ?")
+        params.append(stage.strip())
+    else:
+        pass
+    sql = f"SELECT COUNT(*) AS cnt FROM screening_audit WHERE {' AND '.join(clauses)}"
+    row = conn.execute(sql, params).fetchone()
+    return int(row[0]) if row is not None else 0
+
+
+def list_screening_audit_counts_by_family(
+    conn: sqlite3.Connection,
+    *,
+    kind: str,
+    stage: str | None = "stage1_perf_rejected",
+) -> dict[str, int]:
+    """Return `{hypothesis_family: count}` of censored Stage-1 screening audit rows."""
+    cleaned_kind = kind.strip().lower()
+    if stage is not None:
+        rows = conn.execute(
+            "SELECT hypothesis_family, COUNT(*) AS cnt FROM screening_audit "
+            "WHERE kind = ? AND stage = ? GROUP BY hypothesis_family ORDER BY hypothesis_family",
+            (cleaned_kind, stage.strip()),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT hypothesis_family, COUNT(*) AS cnt FROM screening_audit "
+            "WHERE kind = ? GROUP BY hypothesis_family ORDER BY hypothesis_family",
+            (cleaned_kind,),
+        ).fetchall()
+    return {str(r[0]): int(r[1]) for r in rows}
+
+
+def upsert_splits(
+    conn: sqlite3.Connection,
+    symbol: str,
+    splits: Iterable[tuple[str, float]],
+    source: str,
+    updated_at: str,
+) -> int:
+    """Persist point-in-time stock/ETF split ratios `(ex_date, ratio)` cleanly (caller commits)."""
+    sym = symbol.strip().upper()
+    rows = [(sym, ex_date, float(ratio), source, updated_at) for ex_date, ratio in splits]
+    if not rows:
+        return 0
+    else:
+        pass
+    conn.executemany(
+        "INSERT INTO splits (symbol, ex_date, ratio, source, updated_at) "
+        "VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT (symbol, ex_date) DO UPDATE SET "
+        "ratio = excluded.ratio, source = excluded.source, updated_at = excluded.updated_at",
+        rows,
+    )
+    return len(rows)
+
+
+def get_splits(
+    conn: sqlite3.Connection,
+    symbol: str,
+    *,
+    as_of: str | None = None,
+) -> list[tuple[str, float]]:
+    """Return `(ex_date, ratio)` split facts ordered ascending, optionally bounded by `as_of`."""
+    sym = symbol.strip().upper()
+    if as_of is None:
+        rows = conn.execute(
+            "SELECT ex_date, ratio FROM splits WHERE symbol = ? ORDER BY ex_date ASC",
+            (sym,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT ex_date, ratio FROM splits WHERE symbol = ? AND ex_date <= ? "
+            "ORDER BY ex_date ASC",
+            (sym, as_of),
+        ).fetchall()
+    return [(str(r[0]), float(r[1])) for r in rows]

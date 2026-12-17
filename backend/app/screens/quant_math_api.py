@@ -31,12 +31,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.data import store
-from app.deps import Conn, Now, ReadConn, get_now, require_write_token
+from app.deps import Conn, Now, ReadConn, get_now, require_write_token, resolve_request_actor
 from app.domain import events as ev
 from app.domain import monte_carlo as mc
 from app.domain import quant_math as qm
 from app.domain import regime_stability as rs
 from app.domain import strategy_engine as eng
+from app.domain import strategy_fast as sf
 from app.domain import strategy_spec as sp
 from app.domain import strategy_validation as sv
 from app.domain import total_return as tr
@@ -1125,6 +1126,135 @@ def _extract_scored_strategy_arrays(
     )
 
 
+def _purge_dev_embargo_arrays(
+    spec: sp.StrategySpec,
+    *,
+    eff_split: SimSplitMode,
+    as_of: str | None,
+    dates: list[str],
+    strat_rets: list[float],
+    bench_rets: list[float],
+    exposures: list[float],
+    turnovers: list[float],
+    target_weights_2d: list[list[float]],
+    asset_tr_returns_2d: list[list[float]],
+    cash_rets: list[float],
+) -> tuple[
+    list[str],
+    list[float],
+    list[float],
+    list[float],
+    list[float],
+    list[list[float]],
+    list[list[float]],
+    list[float],
+]:
+    """Purge trailing `effective_embargo_sessions` before `FINAL_OOS_START` on Dev splits."""
+    if eff_split == "dev_only" and (as_of is None or as_of >= verify_core.FINAL_OOS_START):
+        embargo = sp.effective_embargo_sessions(spec)
+        if embargo > 0 and len(dates) - embargo >= 20:
+            keep = len(dates) - embargo
+            return (
+                dates[:keep],
+                strat_rets[:keep],
+                bench_rets[:keep],
+                exposures[:keep],
+                turnovers[:keep],
+                target_weights_2d[:keep],
+                asset_tr_returns_2d[:keep],
+                cash_rets[:keep],
+            )
+        else:
+            pass
+    else:
+        pass
+    return (
+        dates,
+        strat_rets,
+        bench_rets,
+        exposures,
+        turnovers,
+        target_weights_2d,
+        asset_tr_returns_2d,
+        cash_rets,
+    )
+
+
+def build_preloaded_strategy_series(
+    row: sqlite3.Row,
+    spec: sp.StrategySpec,
+    bundle: eng.MarketDataBundle,
+    bt: eng.StrategyBacktestResult,
+    *,
+    eff_split: SimSplitMode = "dev_only",
+    as_of: str | None = None,
+    purge_dev_embargo: bool = True,
+) -> tuple[
+    sqlite3.Row,
+    sp.StrategySpec,
+    SimSplitMode,
+    list[str],
+    list[float],
+    list[float],
+    list[float],
+    list[float],
+    list[list[float]],
+    list[list[float]],
+    list[float],
+    str,
+]:
+    """Extract embargo-purged Dev/Full return & weight arrays from an already-executed backtest."""
+    (
+        dates,
+        strat_rets,
+        bench_rets,
+        exposures,
+        turnovers,
+        target_weights_2d,
+        asset_tr_returns_2d,
+        cash_rets,
+    ) = _extract_scored_strategy_arrays(spec, bundle, bt)
+    if purge_dev_embargo:
+        (
+            dates,
+            strat_rets,
+            bench_rets,
+            exposures,
+            turnovers,
+            target_weights_2d,
+            asset_tr_returns_2d,
+            cash_rets,
+        ) = _purge_dev_embargo_arrays(
+            spec,
+            eff_split=eff_split,
+            as_of=as_of,
+            dates=dates,
+            strat_rets=strat_rets,
+            bench_rets=bench_rets,
+            exposures=exposures,
+            turnovers=turnovers,
+            target_weights_2d=target_weights_2d,
+            asset_tr_returns_2d=asset_tr_returns_2d,
+            cash_rets=cash_rets,
+        )
+    else:
+        pass
+    return (
+        row,
+        spec,
+        eff_split,
+        dates,
+        strat_rets,
+        bench_rets,
+        exposures,
+        turnovers,
+        target_weights_2d,
+        asset_tr_returns_2d,
+        cash_rets,
+        bt.data_hash,
+    )
+
+
 def _extract_strategy_series(
     conn: sqlite3.Connection,
     strategy_id: int,
@@ -1132,6 +1262,9 @@ def _extract_strategy_series(
     requested_split: SimSplitMode,
     allow_auto_downgrade: bool,
     as_of: str | None = None,
+    preloaded_bundle: eng.MarketDataBundle | None = None,
+    preloaded_backtest: eng.StrategyBacktestResult | None = None,
+    purge_dev_embargo: bool = False,
 ) -> tuple[
     sqlite3.Row,
     sp.StrategySpec,
@@ -1150,7 +1283,8 @@ def _extract_strategy_series(
 
     Returns `(row, spec, eff_split, dates, strat_rets, bench_rets, exposures, turnovers,
     target_weights_2d, asset_tr_returns_2d, cash_returns, data_fingerprint)` over the canonical
-    scored window `bt.days[2:]` paired with warm-started exposure-matched Benchmark B Stage B.
+    scored window `bt.days[2:]` paired with warm-started exposure-matched Benchmark B Stage B,
+    using `strategy-proto-v1.3` (`strategy_fast`) and purging `effective_embargo_sessions` on Dev.
     """
     row = store.get_strategy(conn, strategy_id)
     if row is None:
@@ -1185,43 +1319,34 @@ def _extract_strategy_series(
     else:
         pass
 
-    bundle, _, _ = strategies_screen.load_strategy_market_bundle(
-        conn,
-        spec,
-        as_of=as_of,
-        max_bar_date_exclusive=max_excl,
-        event_cutoff=eff_event_cut,
-        require_event_ledger=False,
-    )
+    if preloaded_bundle is not None:
+        bundle = preloaded_bundle
+    else:
+        bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+            conn,
+            spec,
+            as_of=as_of,
+            max_bar_date_exclusive=max_excl,
+            event_cutoff=eff_event_cut,
+            require_event_ledger=False,
+        )
     try:
-        bt = eng.run_strategy_backtest(spec, bundle, as_of=as_of)
-        (
-            dates,
-            strat_rets,
-            bench_rets,
-            exposures,
-            turnovers,
-            target_weights_2d,
-            asset_tr_returns_2d,
-            cash_rets,
-        ) = _extract_scored_strategy_arrays(spec, bundle, bt)
+        bt = (
+            preloaded_backtest
+            if preloaded_backtest is not None
+            else sf.fast_run_strategy_backtest(spec, bundle, as_of=as_of)
+        )
+        return build_preloaded_strategy_series(
+            row,
+            spec,
+            bundle,
+            bt,
+            eff_split=eff_split,
+            as_of=as_of,
+            purge_dev_embargo=purge_dev_embargo,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"策略执行失败：{exc}") from exc
-
-    return (
-        row,
-        spec,
-        eff_split,
-        dates,
-        strat_rets,
-        bench_rets,
-        exposures,
-        turnovers,
-        target_weights_2d,
-        asset_tr_returns_2d,
-        cash_rets,
-        bt.data_hash,
-    )
 
 
 def _extract_event_series(
@@ -1530,7 +1655,7 @@ def _build_cross_asset_stability_payload(
             require_event_ledger=False,
         )
         try:
-            bt = eng.run_strategy_backtest(cand_spec, cand_bundle, as_of=as_of)
+            bt = sf.fast_run_strategy_backtest(cand_spec, cand_bundle, as_of=as_of)
             return cand_spec, cand_bundle, bt, None
         except ValueError as exc:
             return None, None, None, exc
@@ -1823,7 +1948,7 @@ def _attach_report_histograms(
     report_dict: dict[str, Any],
     n_paths: int,
 ) -> tuple[SimulationHistogramModel | None, SimulationHistogramModel | None]:
-    """Ensure `terminal_cagr_hist` and `terminal_mdd_hist` exist on both report & item."""
+    """Ensure `terminal_cagr_hist`, `terminal_mdd_hist`, and `terminal_tuw_hist` exist."""
     raw_cagr_hist = report_dict.get("terminal_cagr_hist")
     if isinstance(raw_cagr_hist, Mapping) and "bin_edges" in raw_cagr_hist:
         cagr_hist_dict: dict[str, Any] | None = {
@@ -1851,8 +1976,26 @@ def _attach_report_histograms(
             lower_clip=0.0,
         )
 
+    raw_tuw_hist = report_dict.get("terminal_tuw_hist")
+    if isinstance(raw_tuw_hist, Mapping) and "bin_edges" in raw_tuw_hist:
+        tuw_hist_dict: dict[str, Any] | None = {
+            "bin_edges": [float(x) for x in raw_tuw_hist["bin_edges"]],
+            "counts": [int(c) for c in raw_tuw_hist["counts"]],
+        }
+    else:
+        tuw_hist_dict = _quantile_summary_to_histogram(
+            report_dict.get("time_under_water_sessions"),
+            n_paths,
+            n_bins=_HIST_DEFAULT_BINS,
+            lower_clip=0.0,
+        )
+
     report_dict["terminal_cagr_hist"] = cagr_hist_dict
     report_dict["terminal_mdd_hist"] = mdd_hist_dict
+    if tuw_hist_dict is not None or "terminal_tuw_hist" in report_dict:
+        report_dict["terminal_tuw_hist"] = tuw_hist_dict
+    else:
+        pass
     cagr_model = SimulationHistogramModel(**cagr_hist_dict) if cagr_hist_dict is not None else None
     mdd_model = SimulationHistogramModel(**mdd_hist_dict) if mdd_hist_dict is not None else None
     return cagr_model, mdd_model
@@ -1999,7 +2142,9 @@ def _execute_joint_param_simulation(
 
     prep_cache = eng.BundlePrepCache(bundle)
     try:
-        base_bt = eng.run_strategy_backtest(spec, bundle, as_of=eval_as_of, prep_cache=prep_cache)
+        base_bt = sf.fast_run_strategy_backtest(
+            spec, bundle, as_of=eval_as_of, prep_cache=prep_cache
+        )
         if len(base_bt.days) < 3:
             raise ValueError("insufficient_scored_sessions: fewer than 1 scored session")
         else:
@@ -2038,7 +2183,7 @@ def _execute_joint_param_simulation(
                 "category": spec.category,
             }
             pert_spec = sp.parse_strategy_spec(pert_payload)
-            pert_bt = eng.run_strategy_backtest(
+            pert_bt = sf.fast_run_strategy_backtest(
                 pert_spec, bundle, as_of=eval_as_of, prep_cache=prep_cache
             )
             pert_mats = sv._build_market_matrices(
@@ -2152,6 +2297,7 @@ def execute_simulation(
     now: datetime,
     *,
     clock_overridden: bool = False,
+    preloaded_strategy_series: tuple[Any, ...] | None = None,
 ) -> SimulationRunItem:
     """Shared Monte Carlo runner + optional persistent saver for HTTP and CLI."""
     validated_as_of = _validate_iso_day(req.as_of)
@@ -2211,26 +2357,43 @@ def execute_simulation(
         data_fp: str | None = None
 
         if req.strategy_id is not None:
-            (
-                row,
-                _,
-                eff_split,
-                s_dates,
-                s_rets,
-                b_rets,
-                _,
-                _,
-                tw_2d,
-                atr_2d,
-                c_rets,
-                bt_fp,
-            ) = _extract_strategy_series(
-                conn,
-                req.strategy_id,
-                requested_split=req.split,
-                allow_auto_downgrade=False,
-                as_of=validated_as_of,
-            )
+            if preloaded_strategy_series is not None:
+                (
+                    row,
+                    _,
+                    eff_split,
+                    s_dates,
+                    s_rets,
+                    b_rets,
+                    _,
+                    _,
+                    tw_2d,
+                    atr_2d,
+                    c_rets,
+                    bt_fp,
+                ) = preloaded_strategy_series
+            else:
+                (
+                    row,
+                    _,
+                    eff_split,
+                    s_dates,
+                    s_rets,
+                    b_rets,
+                    _,
+                    _,
+                    tw_2d,
+                    atr_2d,
+                    c_rets,
+                    bt_fp,
+                ) = _extract_strategy_series(
+                    conn,
+                    req.strategy_id,
+                    requested_split=req.split,
+                    allow_auto_downgrade=False,
+                    as_of=validated_as_of,
+                    purge_dev_embargo=True,
+                )
             strategy_id = int(row["id"])
             spec_hash = str(row["spec_hash"])
             dates = s_dates
@@ -2536,6 +2699,7 @@ def _resolve_1d_returns(
             requested_split="dev_only",
             allow_auto_downgrade=True,
             as_of=validated_as_of,
+            purge_dev_embargo=True,
         )
         dates = d_list
         rets = s_rets
@@ -3066,6 +3230,7 @@ def compute_regime_matrix_response(
     cross_asset_symbols: Sequence[str] | None = None,
     as_of: str | None = None,
     min_regime_covered_sessions: int = 63,
+    preloaded_strategy_series: tuple[Any, ...] | None = None,
 ) -> RegimeMatrixResponse:
     """Shared volatility-regime + cross-asset stability evaluator for HTTP GET/POST & CLI."""
     validated_as_of = _validate_iso_day(as_of)
@@ -3074,26 +3239,43 @@ def compute_regime_matrix_response(
     cross_asset_payload: dict[str, Any] | None = None
 
     if strategy_id is not None:
-        (
-            _,
-            spec,
-            eff_split,
-            s_dates,
-            s_rets,
-            b_rets,
-            s_exp,
-            s_turn,
-            _,
-            _,
-            _,
-            _,
-        ) = _extract_strategy_series(
-            conn,
-            strategy_id,
-            requested_split=requested_split,
-            allow_auto_downgrade=allow_auto_downgrade,
-            as_of=validated_as_of,
-        )
+        if preloaded_strategy_series is not None:
+            (
+                _,
+                spec,
+                eff_split,
+                s_dates,
+                s_rets,
+                b_rets,
+                s_exp,
+                s_turn,
+                _,
+                _,
+                _,
+                _,
+            ) = preloaded_strategy_series
+        else:
+            (
+                _,
+                spec,
+                eff_split,
+                s_dates,
+                s_rets,
+                b_rets,
+                s_exp,
+                s_turn,
+                _,
+                _,
+                _,
+                _,
+            ) = _extract_strategy_series(
+                conn,
+                strategy_id,
+                requested_split=requested_split,
+                allow_auto_downgrade=allow_auto_downgrade,
+                as_of=validated_as_of,
+                purge_dev_embargo=True,
+            )
         reg_labels, eff_basis = _classify_regimes_for_dates(conn, s_dates, b_rets, basis=basis)
         stab = rs.evaluate_vol_regime_stability(
             dates=s_dates,
@@ -3272,8 +3454,10 @@ def run_simulation_endpoint(
 ) -> SimulationRunItem:
     """Execute deterministic non-Gaussian Monte Carlo simulation (optional persistent save)."""
     clock_overridden = get_now in request.app.dependency_overrides
+    eff_actor = resolve_request_actor(request, explicit_actor=body.actor)
+    eff_body = body.model_copy(update={"actor": eff_actor}) if eff_actor != body.actor else body
     try:
-        return execute_simulation(conn, body, now, clock_overridden=clock_overridden)
+        return execute_simulation(conn, eff_body, now, clock_overridden=clock_overridden)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

@@ -3,20 +3,28 @@
 Collapses the multi-step D2 Dev qualification gauntlet into one idempotent, dual-transport
 (`--db` / `--api`), strictly agent-scoped (`TB_AGENT_TOKEN`, `actor="agent"`) command:
 
-- Stage 1 (Zero-Ledger Pre-Filter): fast Dev-only descriptive backtest against configurable
-  thresholds. Rejects weak candidates cleanly with `stage="prefilter_rejected"` and
-  `ledger_touched=False` (ZERO rows written to `strategy_trials` or `event_trials`, preventing
-  Simes+BH FDR `M` inflation).
+- Stage 1 (Zero-Ledger Pre-Filter): fast Dev-only descriptive screening against configurable
+  thresholds (using vectorized `strategy-proto-v1.3` `strategy_fast` in `--db` mode and
+  Protocol v2.1 event thresholds `min_episodes=8`, `min_same_sign_pct=65%`,
+  `min_median_excess_pp=0.0`). Rejects weak candidates cleanly with `stage="prefilter_rejected"`
+  and `ledger_touched=False` (ZERO rows written to `strategy_trials` or `event_trials`,
+  preventing Simes+BH FDR `M` inflation), while optionally recording censored `p=1.0` entries
+  into append-only `screening_audit`.
 - Stage 2 (`--commit`, Budget-Capped D2 Qualification):
   - Checks optional UTC daily trial budget (`--max-daily-trials` / `--budget-file`).
   - Idempotently finds or creates the strategy/event by canonical `spec_hash`.
-  - Runs Dev-only `explore` (reusing an existing fresh trial unless `--force-explore`).
-  - For strategies: runs Dev `math metrics`, Dev `math regime-matrix`, and saves all 3 required
-    Dev Monte Carlo stress suites (`block_bootstrap`, `timing_jitter`,
-    `regime_stress(crisis_2x_overweight)`) comparing P95 MaxDD against
-    `spec.risk_limits.max_tolerable_dd_pct`.
-  - Emits crisp `promote_ready` verdict, exact failing gates, and copy-pasteable human-only
+  - Runs Dev-only `explore` (reusing an existing fresh `v1.2`/`v1.3` trial unless
+    `--force-explore`).
+  - For strategies: reuses ONE loaded market bundle + `strategy_fast` Dev backtest across Dev
+    `math metrics`, Dev `math regime-matrix`, and all 3 required Dev Monte Carlo stress suites
+    (`block_bootstrap`, `timing_jitter`, `regime_stress(crisis_2x_overweight)`), passing
+    `ruin_threshold_pct = spec.risk_limits.max_tolerable_dd_pct` and comparing P95 MaxDD
+    against `max_tolerable_dd_pct`.
+  - Emits crisp `promote_ready` verdict, exact failing gates, and shell-escaped human-only
     `TB_HUMAN_TOKEN=... tb {strategies,events} promote-check ...` command.
+- Batch Mode (`--batch <dir>` on `tb strategies qualify`):
+  - In-process vectorized Stage-1 screening over a directory of candidate JSON specs sharing
+    a single in-memory market bundle cache, with optional `--commit` of ranked survivors.
 
 Hard safety invariants:
 - ZERO OOS access (`oos_accessed` is always `False`).
@@ -32,6 +40,7 @@ import json
 import math
 import os
 import re
+import shlex
 import sqlite3
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
@@ -58,6 +67,8 @@ from app.cli.transport import (
 )
 from app.data import store
 from app.domain import events as ev
+from app.domain import strategy_engine as eng
+from app.domain import strategy_fast as sf
 from app.domain import strategy_spec as sp
 from app.domain import strategy_validation as sv
 from app.domain import verify_core
@@ -71,11 +82,14 @@ QualifyResult = tuple[str | None, dict[str, Any], list[str], int | None, bool]
 DEFAULT_STRATEGY_MIN_SHARPE = 0.3
 DEFAULT_STRATEGY_MAX_DD_PCT = 35.0
 DEFAULT_STRATEGY_MIN_ACTIVE_RATIO = 0.10
+DEFAULT_STRATEGY_DRAWDOWN_MAX_CAGR_GIVEUP_PP = 1.5
 DEFAULT_STRATEGY_MC_PATHS = 2000
 DEFAULT_STRATEGY_MC_HORIZON = 252
 
-DEFAULT_EVENT_MIN_EPISODES = 5
+DEFAULT_EVENT_MIN_EPISODES = 8
 DEFAULT_EVENT_MIN_EXCESS_PP = 1.0
+DEFAULT_EVENT_MIN_SAME_SIGN_PCT = 65.0
+DEFAULT_EVENT_MIN_MEDIAN_EXCESS_PP = 0.0
 
 _REQUIRED_MC_RUNS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("block_bootstrap", {"method": "block_bootstrap"}),
@@ -123,14 +137,21 @@ def add_strategies_qualify_subcommand(
         help="两阶段策略 Dev 预筛与预算受限 D2+MC 资格核验（仅 TB_AGENT_TOKEN，零 OOS 访问）",
         description=(
             "两阶段策略资格核验：Stage 1 零写库 Dev 预筛防 FDR 膨胀；"
-            "Stage 2（--commit）预算受限自动串联 create/explore/math/3×Dev-MC 并输出可晋升判定。"
+            "Stage 2（--commit）预算受限自动串联 create/explore/math/3×Dev-MC 并输出可晋升判定；"
+            "支持 --batch <dir> 进程内共享缓存批量预筛。"
         ),
     )
     add_common(sub)
     sub.add_argument(
         "--spec",
-        required=True,
-        help="strategy/1..3 JSON 文件路径（或 '-' 从 stdin 读取）",
+        default=None,
+        help="strategy/1..3 JSON 文件路径（或 '-' 从 stdin 读取；与 --batch 互斥）",
+    )
+    sub.add_argument(
+        "--batch",
+        type=Path,
+        default=None,
+        help="进程内批量预筛目录（扫描 *.json，共享行情缓存；与 --spec 互斥）",
     )
     sub.add_argument(
         "--key",
@@ -166,6 +187,11 @@ def add_strategies_qualify_subcommand(
         "--commit",
         action="store_true",
         help="仅当 Stage 1 通过时进入 Stage 2（创建/复用策略 + Dev explore + math + 3×Dev MC）",
+    )
+    sub.add_argument(
+        "--audit-screening",
+        action="store_true",
+        help="在 --db 模式下将 Stage 1 性能淘汰记录追加至 screening_audit（保守 p=1.0 审计计数）",
     )
     sub.add_argument(
         "--force-explore",
@@ -206,7 +232,8 @@ def add_events_qualify_subcommand(
         "qualify",
         help="两阶段事件 Dev 预筛与预算受限资格核验（仅 TB_AGENT_TOKEN，零 OOS 访问）",
         description=(
-            "两阶段事件资格核验：Stage 1 零账本 Dev 预筛防 FDR 膨胀；"
+            "两阶段事件资格核验：Stage 1 零账本 Dev 预筛（默认对齐 Protocol v2.1："
+            "min_episodes=8、min_same_sign_pct=65%、min_median_excess_pp=0.0）防 FDR 膨胀；"
             "Stage 2（--commit）预算受限自动串联 create/explore 并输出可晋升判定。"
         ),
     )
@@ -230,7 +257,10 @@ def add_events_qualify_subcommand(
         "--min-episodes",
         type=int,
         default=DEFAULT_EVENT_MIN_EPISODES,
-        help=f"Stage 1 最低 Dev 独立事件轮次（默认 {DEFAULT_EVENT_MIN_EPISODES}）",
+        help=(
+            f"Stage 1 最低 Dev 独立事件轮次"
+            f"（默认 {DEFAULT_EVENT_MIN_EPISODES}，对齐 Protocol v2.1）"
+        ),
     )
     sub.add_argument(
         "--min-excess-pp",
@@ -239,9 +269,32 @@ def add_events_qualify_subcommand(
         help=f"Stage 1 最低同向 Dev 超额收益均值 pp（默认 {DEFAULT_EVENT_MIN_EXCESS_PP}）",
     )
     sub.add_argument(
+        "--min-same-sign-pct",
+        type=float,
+        default=DEFAULT_EVENT_MIN_SAME_SIGN_PCT,
+        help=(
+            f"Stage 1 最低 Dev 同向胜率百分比 0..100（默认 {DEFAULT_EVENT_MIN_SAME_SIGN_PCT}，"
+            "对齐 Protocol v2.1）"
+        ),
+    )
+    sub.add_argument(
+        "--min-median-excess-pp",
+        type=float,
+        default=DEFAULT_EVENT_MIN_MEDIAN_EXCESS_PP,
+        help=(
+            f"Stage 1 最低 Dev 同向超额收益中位数 pp（默认 {DEFAULT_EVENT_MIN_MEDIAN_EXCESS_PP}，"
+            "对齐 Protocol v2.1）"
+        ),
+    )
+    sub.add_argument(
         "--commit",
         action="store_true",
         help="仅当 Stage 1 通过时进入 Stage 2（创建/复用事件 + Dev explore）",
+    )
+    sub.add_argument(
+        "--audit-screening",
+        action="store_true",
+        help="在 --db 模式下将 Stage 1 性能淘汰记录追加至 screening_audit（保守 p=1.0 审计计数）",
     )
     sub.add_argument(
         "--force-explore",
@@ -263,7 +316,7 @@ def add_events_qualify_subcommand(
 
 
 # ---------------------------------------------------------------------------
-# Strict Agent-Only Auth, Validation & Budget Helpers
+# Strict Agent-Only Auth, Validation, Screening Audit & Budget Helpers
 # ---------------------------------------------------------------------------
 
 
@@ -352,6 +405,61 @@ def _finite_float(val: Any) -> float | None:
     else:
         fval = float(val)
         return fval if math.isfinite(fval) else None
+
+
+def _conn_is_writable(conn: sqlite3.Connection) -> bool:
+    try:
+        row = conn.execute("PRAGMA query_only").fetchone()
+    except sqlite3.Error:
+        return False
+    return row is None or int(row[0]) == 0
+
+
+def _maybe_record_screening_audit(
+    conn: sqlite3.Connection | None,
+    *,
+    runtime: CliRuntime,
+    kind: str,
+    hypothesis_family: str,
+    spec_hash: str,
+    stage: str,
+    reason: str,
+    now: datetime,
+    record: bool,
+) -> tuple[bool, int]:
+    """Record censored Stage-1 rejection when writable and return `(recorded, family_count)`."""
+    if conn is None:
+        return False, 0
+    else:
+        pass
+    recorded = False
+    if record and not runtime.dry_run and _conn_is_writable(conn):
+        try:
+            inserted = store.record_screening_audit(
+                conn,
+                kind=kind,
+                hypothesis_family=hypothesis_family,
+                spec_hash=spec_hash,
+                stage=stage,
+                reason=reason[:500],
+                created_at=now.astimezone(UTC).isoformat(timespec="seconds"),
+            )
+            conn.commit()
+            recorded = bool(inserted)
+        except sqlite3.Error:
+            recorded = False
+    else:
+        pass
+    try:
+        total = store.count_screening_audit(
+            conn,
+            kind=kind,
+            hypothesis_family=hypothesis_family,
+            stage=stage,
+        )
+    except sqlite3.Error:
+        total = 0
+    return recorded, int(total)
 
 
 def _derive_strategy_key(spec: sp.StrategySpec, explicit_key: str | None) -> str:
@@ -467,9 +575,9 @@ def _count_ledger_trials_today_api(client: ApiClient, endpoint: str, utc_date: s
 
 def _transport_cli_suffix(runtime: CliRuntime) -> str:
     if runtime.use_api() and runtime.api_url:
-        return f" --api {runtime.api_url}"
+        return f" --api {shlex.quote(str(runtime.api_url))}"
     elif runtime.db_path is not None:
-        return f" --db {runtime.db_path}"
+        return f" --db {shlex.quote(str(runtime.db_path))}"
     else:
         return ""
 
@@ -498,36 +606,112 @@ def _build_event_human_command(
     suffix = _transport_cli_suffix(runtime)
     return (
         f"TB_HUMAN_TOKEN=<TB_HUMAN_TOKEN> tb events promote-check "
-        f"--family {family} --event {event_id} --confirm-oos-peek "
+        f"--family {shlex.quote(family)} --event {event_id} --confirm-oos-peek "
         f"--expected-peeks-used {oos_peek_count}{suffix}"
     )
 
 
 def _extract_mc_metrics(
     sim_item: Mapping[str, Any],
-) -> tuple[float | None, float | None, float | None]:
+) -> tuple[float | None, float | None, float | None, float | None]:
+    """Extract `(mdd_p95_pct, es_95_pct, ruin_prob_pct, tuw_p95_sessions)` from a sim run."""
     report = sim_item.get("report")
     rep_map = report if isinstance(report, Mapping) else {}
     mdd_p95 = sv._extract_mc_run_mdd_p95_pct(sim_item, rep_map)
-    es_95 = _finite_float(rep_map.get("es_95_pct"))
+
+    es_95 = _finite_float(rep_map.get("es_95_max_drawdown_pct"))
+    if es_95 is None:
+        es_95 = _finite_float(rep_map.get("es_95_pct"))
+    else:
+        pass
     if es_95 is None:
         tail = rep_map.get("tail_risk")
         if isinstance(tail, Mapping):
-            es_95 = _finite_float(tail.get("es_95_pct"))
+            es_95 = _finite_float(tail.get("es_95_max_drawdown_pct"))
+            if es_95 is None:
+                es_95 = _finite_float(tail.get("es_95_pct"))
+            else:
+                pass
         else:
             pass
     else:
         pass
-    ruin_prob = _finite_float(rep_map.get("ruin_probability_pct"))
-    if ruin_prob is None:
-        ruin_frac = _finite_float(rep_map.get("ruin_probability"))
-        if ruin_frac is not None:
-            ruin_prob = round(ruin_frac * 100.0, 4)
+
+    ruin_prob: float | None = None
+    prob_ruin_frac = _finite_float(rep_map.get("prob_ruin_or_stopout"))
+    if prob_ruin_frac is not None:
+        ruin_prob = round(prob_ruin_frac * 100.0, 4)
+    else:
+        ruin_prob = _finite_float(rep_map.get("ruin_probability_pct"))
+        if ruin_prob is None:
+            ruin_frac = _finite_float(rep_map.get("ruin_probability"))
+            if ruin_frac is not None:
+                ruin_prob = round(ruin_frac * 100.0, 4)
+            else:
+                pass
+        else:
+            pass
+
+    tuw_p95: float | None = None
+    tuw_map = rep_map.get("time_under_water_sessions")
+    if isinstance(tuw_map, Mapping):
+        tuw_p95 = _finite_float(tuw_map.get("p95"))
+    else:
+        pass
+
+    return mdd_p95, es_95, ruin_prob, tuw_p95
+
+
+def _summarize_strategy_spec(spec: sp.StrategySpec, max_tol_dd_pct: float) -> dict[str, Any]:
+    universe = list(spec.universe.symbols)
+    return {
+        "name": spec.name,
+        "objective_enum": spec.objective_enum,
+        "universe_size": len(universe),
+        "universe_sample": universe[:8],
+        "cadence": spec.execution.rebalance_cadence,
+        "sizing_mode": spec.sizing.mode,
+        "regime_mode": spec.regime.mode,
+        "max_tolerable_dd_pct": max_tol_dd_pct,
+    }
+
+
+def _extract_plateau_pass_fraction(trial_rep_map: Mapping[str, Any]) -> float | None:
+    plateau = trial_rep_map.get("parameter_plateau")
+    if not isinstance(plateau, Mapping):
+        return None
+    else:
+        pass
+    direct = _finite_float(plateau.get("pass_fraction"))
+    if direct is not None:
+        return direct
+    else:
+        pass
+    variants = plateau.get("variants")
+    if isinstance(variants, list) and variants:
+        passed_cnt = sum(
+            1 for item in variants if isinstance(item, Mapping) and item.get("passed") is True
+        )
+        return round(passed_cnt / len(variants), 4)
+    else:
+        return _finite_float(plateau.get("min_retention_ratio"))
+
+
+def _extract_breakeven_multiplier(trial_rep_map: Mapping[str, Any]) -> float | None:
+    be_lin = trial_rep_map.get("breakeven_linear")
+    if isinstance(be_lin, Mapping):
+        mult = _finite_float(be_lin.get("multiplier"))
+        if mult is not None:
+            return mult
         else:
             pass
     else:
         pass
-    return mdd_p95, es_95, ruin_prob
+    be_dd = trial_rep_map.get("breakeven_drawdown")
+    if isinstance(be_dd, Mapping):
+        return _finite_float(be_dd.get("lower_bound_multiplier"))
+    else:
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -535,9 +719,56 @@ def _extract_mc_metrics(
 # ---------------------------------------------------------------------------
 
 
+def _fast_screen_metrics_to_bt_data(
+    spec: sp.StrategySpec,
+    metrics: sf.FastDevScreenMetrics,
+    *,
+    event_metadata: Mapping[str, sp.EventOrthogonalityMeta] | None = None,
+) -> dict[str, Any]:
+    """Adapt `strategy_fast.FastDevScreenMetrics` to the Stage-1 prefilter report shape."""
+    mdd_frac = metrics.dev_max_dd_pct / 100.0 if metrics.dev_max_dd_pct is not None else None
+    bench_mdd_frac = (
+        metrics.bench_b_max_dd_pct / 100.0 if metrics.bench_b_max_dd_pct is not None else None
+    )
+    cagr_b_frac = metrics.dev_cagr_b_pct / 100.0 if metrics.dev_cagr_b_pct is not None else None
+    return {
+        "engine_version": sp.engine_version_for_spec(spec),
+        "protocol_version": sp.STRATEGY_PROTOCOL_VERSION_V1_3,
+        "spec_hash": sp.format_sha256_prefixed(spec.spec_hash()),
+        "hypothesis_family": sv.derive_strategy_hypothesis_family(spec, event_metadata or {}),
+        "objective_enum": spec.objective_enum,
+        "oos_start": verify_core.FINAL_OOS_START,
+        "dev_start": metrics.dev_start,
+        "dev_end": metrics.dev_end,
+        "n_sessions_dev": metrics.n_sessions_dev,
+        "report": {
+            "dev_hac_stage_b": {"sr_ann": metrics.dev_sharpe_b},
+            "mdd_strat_dev_stage_b_frac": mdd_frac,
+            "mdd_bench_b_dev_stage_b_frac": bench_mdd_frac,
+            "delta_mdd_dev_stage_b_pp": metrics.delta_mdd_pp,
+            "dev_ulcer_stage_b_pct": metrics.dev_ulcer_pct,
+            "delta_ulcer_dev_stage_b_pct": metrics.delta_ulcer_pp,
+            "cagr_giveup_dev_stage_b_pp": metrics.cagr_giveup_pp,
+            "dev_benchmark": {
+                "cagr_b_stage_b_pct": metrics.bench_b_cagr_pct,
+                "ulcer_b_stage_b_pct": metrics.bench_b_ulcer_pct,
+            },
+            "dev_activity": {"e_bar": metrics.dev_active_ratio},
+            "reality_gap_dev": {
+                "compounded": {"cagr_b": cagr_b_frac},
+                "annualized_turnover": metrics.dev_annualized_turnover,
+            },
+            "breakeven_pass": metrics.breakeven_pass,
+            "fast_screen_valid": metrics.valid,
+            "fast_screen_reason": metrics.missing_reason,
+        },
+    }
+
+
 def _eval_strategy_prefilter(
     bt_data: Mapping[str, Any],
     *,
+    objective_enum: str = "risk_adjusted",
     min_sharpe: float,
     max_dd_pct: float,
     min_active_ratio: float,
@@ -548,22 +779,78 @@ def _eval_strategy_prefilter(
     sharpe_b = _finite_float(hac_b.get("sr_ann")) if isinstance(hac_b, Mapping) else None
     mdd_frac = _finite_float(rep_map.get("mdd_strat_dev_stage_b_frac"))
     mdd_pct = round(mdd_frac * 100.0, 4) if mdd_frac is not None else None
+    bench_mdd_frac = _finite_float(rep_map.get("mdd_bench_b_dev_stage_b_frac"))
+    bench_mdd_pct = round(bench_mdd_frac * 100.0, 4) if bench_mdd_frac is not None else None
+    delta_mdd_pp = _finite_float(rep_map.get("delta_mdd_dev_stage_b_pp"))
+    if delta_mdd_pp is None and bench_mdd_pct is not None and mdd_pct is not None:
+        delta_mdd_pp = round(bench_mdd_pct - mdd_pct, 4)
+    else:
+        pass
+
+    dev_bench = rep_map.get("dev_benchmark")
+    bench_b_cagr_pct = (
+        _finite_float(dev_bench.get("cagr_b_stage_b_pct"))
+        if isinstance(dev_bench, Mapping)
+        else None
+    )
+    bench_b_ulcer_pct = (
+        _finite_float(dev_bench.get("ulcer_b_stage_b_pct"))
+        if isinstance(dev_bench, Mapping)
+        else None
+    )
+    delta_ulcer_pp = _finite_float(rep_map.get("delta_ulcer_dev_stage_b_pct"))
+    dev_ulcer_pct = _finite_float(rep_map.get("dev_ulcer_stage_b_pct"))
+    if dev_ulcer_pct is None and bench_b_ulcer_pct is not None and delta_ulcer_pp is not None:
+        dev_ulcer_pct = round(bench_b_ulcer_pct - delta_ulcer_pp, 4)
+    else:
+        pass
+
     act = rep_map.get("dev_activity")
     active_ratio = _finite_float(act.get("e_bar")) if isinstance(act, Mapping) else None
     rg = rep_map.get("reality_gap_dev")
     comp = rg.get("compounded") if isinstance(rg, Mapping) else None
     cagr_b = _finite_float(comp.get("cagr_b")) if isinstance(comp, Mapping) else None
     cagr_b_pct = round(cagr_b * 100.0, 4) if cagr_b is not None else None
+    cagr_giveup_pp = _finite_float(rep_map.get("cagr_giveup_dev_stage_b_pp"))
+    if cagr_giveup_pp is None and bench_b_cagr_pct is not None and cagr_b_pct is not None:
+        cagr_giveup_pp = round(bench_b_cagr_pct - cagr_b_pct, 4)
+    else:
+        pass
     turn_ann = _finite_float(rg.get("annualized_turnover")) if isinstance(rg, Mapping) else None
     breakeven_pass = bool(rep_map.get("breakeven_pass")) if "breakeven_pass" in rep_map else None
 
     failed: list[str] = []
-    if sharpe_b is None:
-        failed.append("Dev Stage-B HAC 夏普比率缺失（样本不足或收益序列退化）")
-    elif sharpe_b < min_sharpe:
-        failed.append(f"Dev Stage-B HAC 夏普 {sharpe_b:.3f} < 预筛下限 {min_sharpe:.3f}")
+    if objective_enum == "drawdown":
+        ulcer_ok = delta_ulcer_pp is not None and delta_ulcer_pp > 0.0
+        mdd_ok = delta_mdd_pp is not None and delta_mdd_pp > 0.0
+        if delta_ulcer_pp is None and delta_mdd_pp is None:
+            failed.append("Drawdown 防守策略缺少 Dev Ulcer/MaxDD 改善指标（样本不足或收益退化）")
+        elif not ulcer_ok and not mdd_ok:
+            u_str = f"{delta_ulcer_pp:.2f}" if delta_ulcer_pp is not None else "N/A"
+            m_str = f"{delta_mdd_pp:.2f}" if delta_mdd_pp is not None else "N/A"
+            failed.append(
+                f"Drawdown 防守策略未相对基准 B 降低回撤/Ulcer"
+                f"（delta_ulcer={u_str} pp, delta_mdd={m_str} pp，均 <= 0）"
+            )
+        else:
+            pass
+        if (
+            cagr_giveup_pp is not None
+            and cagr_giveup_pp > DEFAULT_STRATEGY_DRAWDOWN_MAX_CAGR_GIVEUP_PP + 1e-12
+        ):
+            failed.append(
+                f"Drawdown 防守策略 Dev CAGR 让步 {cagr_giveup_pp:.2f} pp > "
+                f"预筛上限 {DEFAULT_STRATEGY_DRAWDOWN_MAX_CAGR_GIVEUP_PP:.2f} pp"
+            )
+        else:
+            pass
     else:
-        pass
+        if sharpe_b is None:
+            failed.append("Dev Stage-B HAC 夏普比率缺失（样本不足或收益序列退化）")
+        elif sharpe_b < min_sharpe:
+            failed.append(f"Dev Stage-B HAC 夏普 {sharpe_b:.3f} < 预筛下限 {min_sharpe:.3f}")
+        else:
+            pass
 
     if mdd_pct is None:
         failed.append("Dev Stage-B 最大回撤缺失")
@@ -579,18 +866,32 @@ def _eval_strategy_prefilter(
     else:
         pass
 
+    thresholds: dict[str, Any] = {
+        "objective_enum": objective_enum,
+        "min_sharpe": float(min_sharpe),
+        "max_dd_pct": float(max_dd_pct),
+        "min_active_ratio": float(min_active_ratio),
+    }
+    if objective_enum == "drawdown":
+        thresholds["max_cagr_giveup_pp"] = float(DEFAULT_STRATEGY_DRAWDOWN_MAX_CAGR_GIVEUP_PP)
+    else:
+        pass
+
     return {
         "passed": len(failed) == 0,
-        "thresholds": {
-            "min_sharpe": float(min_sharpe),
-            "max_dd_pct": float(max_dd_pct),
-            "min_active_ratio": float(min_active_ratio),
-        },
+        "thresholds": thresholds,
         "observed": {
             "dev_sharpe_b": sharpe_b,
             "dev_max_dd_pct": mdd_pct,
+            "bench_b_max_dd_pct": bench_mdd_pct,
+            "delta_mdd_pp": delta_mdd_pp,
+            "dev_ulcer_pct": dev_ulcer_pct,
+            "bench_b_ulcer_pct": bench_b_ulcer_pct,
+            "delta_ulcer_pp": delta_ulcer_pp,
             "dev_active_ratio": active_ratio,
             "dev_cagr_b_pct": cagr_b_pct,
+            "bench_b_cagr_pct": bench_b_cagr_pct,
+            "cagr_giveup_pp": cagr_giveup_pp,
             "dev_annualized_turnover": turn_ann,
             "breakeven_pass": breakeven_pass,
         },
@@ -640,64 +941,82 @@ def _find_existing_strategy_db(conn: sqlite3.Connection, spec_hash: str) -> sqli
     return row
 
 
-def run_strategies_qualify(
+def _strategy_bundle_cache_key(
+    spec: sp.StrategySpec,
+    as_of_cutoff: str | None,
+) -> tuple[frozenset[str], frozenset[str], frozenset[str], str, str, str | None]:
+    symbols = frozenset(sp.referenced_symbols(spec))
+    events = frozenset(sp.referenced_event_keys(spec))
+    macros = frozenset(sp.referenced_macro_series(spec))
+    return (
+        symbols,
+        events,
+        macros,
+        spec.return_basis,
+        spec.execution.cash_yield,
+        as_of_cutoff,
+    )
+
+
+def _load_or_reuse_dev_bundle(
+    conn: sqlite3.Connection,
+    spec: sp.StrategySpec,
+    *,
+    as_of_cutoff: str | None,
+    bundle_cache: dict[Any, tuple[Any, eng.BundlePrepCache]] | None = None,
+) -> tuple[Any, eng.BundlePrepCache]:
+    key = _strategy_bundle_cache_key(spec, as_of_cutoff)
+    if bundle_cache is not None and key in bundle_cache:
+        return bundle_cache[key]
+    else:
+        pass
+    dev_last = (date.fromisoformat(verify_core.FINAL_OOS_START) - timedelta(days=1)).isoformat()
+    eff_ev_cut = dev_last if as_of_cutoff is None else min(as_of_cutoff, dev_last)
+    dev_bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+        conn,
+        spec,
+        as_of=as_of_cutoff,
+        max_bar_date_exclusive=verify_core.FINAL_OOS_START,
+        event_cutoff=eff_ev_cut,
+        require_event_ledger=False,
+    )
+    prep_cache = eng.BundlePrepCache(dev_bundle)
+    pair = (dev_bundle, prep_cache)
+    if bundle_cache is not None:
+        bundle_cache[key] = pair
+    else:
+        pass
+    return pair
+
+
+def _qualify_single_strategy_spec(
     runtime: CliRuntime,
     args: argparse.Namespace,
     now: datetime,
     *,
-    conn: sqlite3.Connection | None = None,
-    api_client: ApiClient | None = None,
+    raw_spec: dict[str, Any],
+    parsed_spec: sp.StrategySpec,
+    as_of_cutoff: str | None,
+    use_api: bool,
+    conn: sqlite3.Connection | None,
+    client: ApiClient | None,
+    explicit_key: str | None,
+    bundle_cache: dict[Any, tuple[Any, eng.BundlePrepCache]] | None = None,
 ) -> QualifyResult:
-    """Execute two-stage `tb strategies qualify` over `--db` or `--api` (strictly Dev-only)."""
-    _agent_only_headers(runtime)
-    _validate_budget_args(args.max_daily_trials)
-    if args.max_dd_pct <= 0.0 or args.max_dd_pct > 100.0:
-        raise validation_error(
-            f"--max-dd-pct 必须在 (0, 100] 区间内，收到 {args.max_dd_pct}",
-            code="invalid_threshold",
-        )
-    else:
-        pass
-    if args.min_active_ratio < 0.0 or args.min_active_ratio > 1.0:
-        raise validation_error(
-            f"--min-active-ratio 必须在 [0, 1] 区间内，收到 {args.min_active_ratio}",
-            code="invalid_threshold",
-        )
-    else:
-        pass
-    if args.mc_paths < 16 or args.mc_horizon < 5:
-        raise validation_error(
-            "--mc-paths 必须 >= 16 且 --mc-horizon 必须 >= 5",
-            code="invalid_mc_params",
-        )
-    else:
-        pass
-
-    as_of_cutoff = strategies_screen.validate_optional_iso_day(args.as_of, param_name="--as-of")
-    use_api = api_client is not None or runtime.use_api()
-    if not use_api and conn is None:
-        raise data_or_sla_error("内部状态异常：缺少数据库连接", code="missing_db_connection")
-    else:
-        pass
-
-    raw_spec = _load_json_dict(args.spec, label="策略规格文件")
-    try:
-        parsed_spec = sp.parse_strategy_spec(raw_spec)
-    except (ValueError, sp.StrategySpecError) as exc:
-        raise validation_error(str(exc), code="invalid_strategy_spec") from exc
-
     spec_hash = parsed_spec.spec_hash().lower()
-    derived_key = _derive_strategy_key(parsed_spec, args.key)
+    derived_key = _derive_strategy_key(parsed_spec, explicit_key)
     max_tol_dd_frac = parsed_spec.max_tolerable_dd_frac()
     max_tol_dd_pct = round(max_tol_dd_frac * 100.0, 4)
     utc_date = now.astimezone(UTC).date().isoformat()
     warnings: list[str] = []
+    dev_bundle: Any = None
+    prep_cache: eng.BundlePrepCache | None = None
 
     # ------------------------------------------------------------------
-    # Stage 1: Zero-Ledger Dev Descriptive Backtest Pre-Filter
+    # Stage 1: Zero-Ledger Dev Fast Pre-Filter (`strategy-proto-v1.3` in --db)
     # ------------------------------------------------------------------
     if use_api:
-        client = _agent_api_client(runtime, api_client)
+        assert client is not None
         bt_body: dict[str, Any] = {"spec": raw_spec}
         if as_of_cutoff is not None:
             bt_body["as_of"] = as_of_cutoff
@@ -707,18 +1026,31 @@ def run_strategies_qualify(
         db_gen: int | None = None
     else:
         assert conn is not None
-        client = None
         try:
-            res_bt = strategies_screen.build_stateless_strategy_backtest(
-                conn, parsed_spec, as_of=as_of_cutoff
+            dev_bundle, prep_cache = _load_or_reuse_dev_bundle(
+                conn,
+                parsed_spec,
+                as_of_cutoff=as_of_cutoff,
+                bundle_cache=bundle_cache,
+            )
+            fast_metrics = sf.fast_screen_strategy_dev(
+                parsed_spec,
+                dev_bundle,
+                as_of=as_of_cutoff,
+                prep_cache=prep_cache,
             )
         except (ValueError, sp.StrategySpecError) as exc:
             raise validation_error(str(exc), code="strategy_backtest_failed") from exc
-        bt_data = res_bt.model_dump()
+        bt_data = _fast_screen_metrics_to_bt_data(
+            parsed_spec,
+            fast_metrics,
+            event_metadata=getattr(dev_bundle, "event_metadata", None),
+        )
         db_gen = store.read_generation(conn)
 
     prefilter = _eval_strategy_prefilter(
         bt_data,
+        objective_enum=parsed_spec.objective_enum,
         min_sharpe=float(args.min_sharpe),
         max_dd_pct=float(args.max_dd_pct),
         min_active_ratio=float(args.min_active_ratio),
@@ -727,6 +1059,45 @@ def run_strategies_qualify(
     dev_start = bt_data.get("dev_start")
     dev_end = bt_data.get("dev_end")
     n_sessions_dev = int(bt_data.get("n_sessions_dev") or 0)
+    family_name = str(
+        bt_data.get("hypothesis_family")
+        or sv.derive_strategy_hypothesis_family(
+            parsed_spec, getattr(dev_bundle, "event_metadata", None) or {}
+        )
+    )
+
+    audit_recorded = False
+    censored_family_count = 0
+    if not prefilter["passed"] and not use_api:
+        should_audit = bool(getattr(args, "audit_screening", False)) or (
+            conn is not None and _conn_is_writable(conn)
+        )
+        audit_recorded, censored_family_count = _maybe_record_screening_audit(
+            conn,
+            runtime=runtime,
+            kind="strategy",
+            hypothesis_family=family_name,
+            spec_hash=spec_hash,
+            stage="stage1_perf_rejected",
+            reason="；".join(prefilter["failed_reasons"]),
+            now=now,
+            record=should_audit,
+        )
+    elif not use_api and conn is not None:
+        _, censored_family_count = _maybe_record_screening_audit(
+            conn,
+            runtime=runtime,
+            kind="strategy",
+            hypothesis_family=family_name,
+            spec_hash=spec_hash,
+            stage="stage1_perf_rejected",
+            reason="",
+            now=now,
+            record=False,
+        )
+    else:
+        pass
+
     base_data: dict[str, Any] = {
         "stage": "prefilter_passed" if prefilter["passed"] else "prefilter_rejected",
         "commit_requested": bool(args.commit),
@@ -737,7 +1108,7 @@ def run_strategies_qualify(
         "strategy_id": None,
         "strategy_key": derived_key,
         "strategy_created": False,
-        "hypothesis_family": bt_data.get("hypothesis_family"),
+        "hypothesis_family": family_name,
         "engine_version": str(
             bt_data.get("engine_version") or sp.engine_version_for_spec(parsed_spec)
         ),
@@ -747,6 +1118,9 @@ def run_strategies_qualify(
         "oos_start": str(bt_data.get("oos_start") or verify_core.FINAL_OOS_START),
         "n_sessions_dev": n_sessions_dev,
         "prefilter": prefilter,
+        "screening_audit_recorded": audit_recorded,
+        "censored_family_screened_count": censored_family_count,
+        "spec_summary": _summarize_strategy_spec(parsed_spec, max_tol_dd_pct),
         "budget": {
             "max_daily_trials": args.max_daily_trials,
             "budget_file": str(args.budget_file) if args.budget_file is not None else None,
@@ -785,7 +1159,6 @@ def run_strategies_qualify(
     # ------------------------------------------------------------------
     # Stage 2: Budget-Capped Idempotent D2 Qualification (Agent-Only, Dev-Only)
     # ------------------------------------------------------------------
-    # Check if strategy & fresh explore already exist before consuming daily budget.
     existing_strat_id: int | None = None
     existing_strat_key: str | None = None
     existing_strat_obj: dict[str, Any] | None = None
@@ -817,7 +1190,7 @@ def run_strategies_qualify(
         not bool(args.force_explore)
         and isinstance(existing_trial, dict)
         and existing_trial.get("mode") == "explore"
-        and str(existing_trial.get("protocol_version") or "") == sp.STRATEGY_PROTOCOL_VERSION
+        and str(existing_trial.get("protocol_version") or "") in sp.ACTIVE_WRITE_PROTOCOL_VERSIONS
         and str(existing_strat_obj.get("promote_block_code") or "") != "stale_data_fingerprint"
     )
 
@@ -932,21 +1305,58 @@ def run_strategies_qualify(
 
     base_data["ledger_touched"] = ledger_touched
 
+    # Pre-compute Dev strategy series ONCE in `--db` mode so math metrics, regime-matrix,
+    # and all 3 MC simulations share one market bundle & one vectorized backtest (zero reloads!).
+    preloaded_series: Any = None
+    if not use_api:
+        assert conn is not None
+        strat_row = store.get_strategy(conn, strategy_id)
+        if strat_row is not None:
+            if as_of_cutoff is None and dev_bundle is not None:
+                s2_bundle, s2_prep = dev_bundle, prep_cache
+            else:
+                s2_bundle, s2_prep = _load_or_reuse_dev_bundle(
+                    conn,
+                    parsed_spec,
+                    as_of_cutoff=None,
+                    bundle_cache=bundle_cache,
+                )
+            try:
+                bt_once = sf.fast_run_strategy_backtest(
+                    parsed_spec,
+                    s2_bundle,
+                    prep_cache=s2_prep,
+                )
+                preloaded_series = qapi.build_preloaded_strategy_series(
+                    strat_row,
+                    parsed_spec,
+                    s2_bundle,
+                    bt_once,
+                    eff_split="dev_only",
+                    as_of=None,
+                )
+            except ValueError:
+                preloaded_series = None
+        else:
+            pass
+    else:
+        pass
+
     # Step 2.3: Dev `math metrics` + Dev `math regime-matrix` (strictly dev_only).
     math_metrics_data: dict[str, Any] | None = None
     regime_matrix_data: dict[str, Any] | None = None
     try:
-        metrics_req = qapi.MathMetricsRequest.model_validate(
-            {
-                "strategy_id": strategy_id,
-                "sr_benchmark_ann": sv.DEV_MIN_TRL_SR_BENCHMARK_ANN,
-                "alpha": sv.DEV_MIN_TRL_ALPHA,
-                "use_hac": True,
-                "top_n": 3,
-            }
-        )
         if use_api:
             assert client is not None
+            metrics_req = qapi.MathMetricsRequest.model_validate(
+                {
+                    "strategy_id": strategy_id,
+                    "sr_benchmark_ann": sv.DEV_MIN_TRL_SR_BENCHMARK_ANN,
+                    "alpha": sv.DEV_MIN_TRL_ALPHA,
+                    "use_hac": True,
+                    "top_n": 3,
+                }
+            )
             math_metrics_data = dict(
                 client.request_json(
                     "POST",
@@ -956,7 +1366,32 @@ def run_strategies_qualify(
             )
         else:
             assert conn is not None
-            math_metrics_data = dict(qapi.compute_math_metrics_endpoint(metrics_req, conn))
+            if preloaded_series is not None and preloaded_series[4]:
+                pre_dates = preloaded_series[3]
+                pre_rets = preloaded_series[4]
+                metrics_req = qapi.MathMetricsRequest.model_validate(
+                    {
+                        "returns": list(pre_rets),
+                        "as_of": pre_dates[-1] if pre_dates else None,
+                        "sr_benchmark_ann": sv.DEV_MIN_TRL_SR_BENCHMARK_ANN,
+                        "alpha": sv.DEV_MIN_TRL_ALPHA,
+                        "use_hac": True,
+                        "top_n": 3,
+                    }
+                )
+                math_metrics_data = dict(qapi.compute_math_metrics_endpoint(metrics_req, conn))
+                math_metrics_data["return_basis"] = "strategy_dev_net"
+            else:
+                metrics_req = qapi.MathMetricsRequest.model_validate(
+                    {
+                        "strategy_id": strategy_id,
+                        "sr_benchmark_ann": sv.DEV_MIN_TRL_SR_BENCHMARK_ANN,
+                        "alpha": sv.DEV_MIN_TRL_ALPHA,
+                        "use_hac": True,
+                        "top_n": 3,
+                    }
+                )
+                math_metrics_data = dict(qapi.compute_math_metrics_endpoint(metrics_req, conn))
     except (CliError, HTTPException, ValueError) as exc:
         if isinstance(exc, CliError) and exc.exit_code in (14, 20, 21):
             raise
@@ -985,8 +1420,15 @@ def run_strategies_qualify(
             )
         else:
             assert conn is not None
-            regime_matrix_data = qapi.compute_math_regime_matrix_endpoint(
-                reg_req, conn
+            regime_matrix_data = qapi.compute_regime_matrix_response(
+                conn,
+                strategy_id=strategy_id,
+                basis="vix_hybrid",
+                requested_split="dev_only",
+                allow_auto_downgrade=False,
+                include_cross_asset=False,
+                min_regime_covered_sessions=sv.REGIME_COLLAPSE_MIN_SESSIONS,
+                preloaded_strategy_series=preloaded_series,
             ).model_dump()
     except (CliError, HTTPException, ValueError) as exc:
         if isinstance(exc, CliError) and exc.exit_code in (14, 20, 21):
@@ -999,6 +1441,8 @@ def run_strategies_qualify(
     mc_runs_summary: dict[str, dict[str, Any]] = {}
     worst_mc_engine: str | None = None
     worst_mc_mdd_p95: float | None = None
+    worst_mc_es_95: float | None = None
+    worst_mc_tuw_p95: float | None = None
     mc_all_present = True
     mc_all_within_dd = True
 
@@ -1008,6 +1452,7 @@ def run_strategies_qualify(
             "split": "dev_only",
             "n_paths": int(args.mc_paths),
             "horizon_sessions": int(args.mc_horizon),
+            "ruin_threshold_pct": max_tol_dd_pct,
             "save": True,
             "force_new": False,
             "actor": "agent",
@@ -1028,9 +1473,13 @@ def run_strategies_qualify(
             else:
                 assert conn is not None
                 sim_item = qapi.execute_simulation(
-                    conn, sim_req, now, clock_overridden=True
+                    conn,
+                    sim_req,
+                    now,
+                    clock_overridden=True,
+                    preloaded_strategy_series=preloaded_series,
                 ).model_dump()
-            mdd_p95, es_95, ruin_prob = _extract_mc_metrics(sim_item)
+            mdd_p95, es_95, ruin_prob, tuw_p95 = _extract_mc_metrics(sim_item)
             passed_dd = mdd_p95 is not None and (mdd_p95 / 100.0) <= max_tol_dd_frac + 1e-11
             if mdd_p95 is None:
                 mc_all_present = False
@@ -1045,6 +1494,14 @@ def run_strategies_qualify(
                     mc_all_within_dd = False
                 else:
                     pass
+            if es_95 is not None and (worst_mc_es_95 is None or es_95 > worst_mc_es_95):
+                worst_mc_es_95 = es_95
+            else:
+                pass
+            if tuw_p95 is not None and (worst_mc_tuw_p95 is None or tuw_p95 > worst_mc_tuw_p95):
+                worst_mc_tuw_p95 = tuw_p95
+            else:
+                pass
             mc_runs_summary[slot] = {
                 "ok": True,
                 "id": sim_item.get("id"),
@@ -1053,6 +1510,7 @@ def run_strategies_qualify(
                 "mdd_p95_pct": mdd_p95,
                 "es_95_pct": es_95,
                 "ruin_prob_pct": ruin_prob,
+                "tuw_max_p95_sessions": tuw_p95,
                 "idempotent_replay": bool(sim_item.get("idempotent_replay", False)),
                 "passed_dd_limit": passed_dd,
             }
@@ -1071,6 +1529,7 @@ def run_strategies_qualify(
                     "mdd_p95_pct": None,
                     "es_95_pct": None,
                     "ruin_prob_pct": None,
+                    "tuw_max_p95_sessions": None,
                     "idempotent_replay": False,
                     "passed_dd_limit": False,
                     "error": str(exc),
@@ -1098,6 +1557,20 @@ def run_strategies_qualify(
     )
     worst_vol_key = trial_rep_map.get("worst_vol_regime_key")
     worst_vol_active_pp = _finite_float(trial_rep_map.get("worst_vol_regime_active_cagr_pp"))
+
+    dsr_map = trial_rep_map.get("dsr")
+    dsr_val = _finite_float(dsr_map.get("dsr")) if isinstance(dsr_map, Mapping) else None
+    fdr_map = trial_rep_map.get("fdr")
+    fdr_m_raw = (
+        refreshed.get("live_fdr_m_families")
+        if refreshed.get("live_fdr_m_families") is not None
+        else (fdr_map.get("m_families") if isinstance(fdr_map, Mapping) else None)
+    )
+    fdr_m = (
+        int(fdr_m_raw) if isinstance(fdr_m_raw, int) and not isinstance(fdr_m_raw, bool) else None
+    )
+    plateau_pass_fraction = _extract_plateau_pass_fraction(trial_rep_map)
+    breakeven_multiplier = _extract_breakeven_multiplier(trial_rep_map)
 
     dev_pass = trial_obj.get("dev_pass")
     fdr_pass = refreshed.get("live_fdr_passed")
@@ -1205,7 +1678,11 @@ def run_strategies_qualify(
         "dev_pass": dev_pass,
         "fdr_pass": fdr_pass,
         "fdr_q": fdr_q,
+        "fdr_m": fdr_m,
         "p_family": p_family,
+        "dsr": dsr_val,
+        "plateau_pass_fraction": plateau_pass_fraction,
+        "breakeven_multiplier": breakeven_multiplier,
         "min_trl_passed": min_trl_passed,
         "min_trl_sessions": min_trl_sessions,
         "regime_collapse_detected": regime_collapse,
@@ -1217,9 +1694,364 @@ def run_strategies_qualify(
         "mc_runs": mc_runs_summary,
         "worst_mc_engine": worst_mc_engine,
         "worst_mc_mdd_p95_pct": worst_mc_mdd_p95,
+        "worst_mc_es_95_pct": worst_mc_es_95,
+        "worst_mc_tuw_p95_sessions": worst_mc_tuw_p95,
         "mc_dd_limit_passed": mc_all_present and mc_all_within_dd,
     }
     return dev_end, base_data, warnings, db_gen, explore_replayed
+
+
+def _run_strategies_qualify_batch(
+    runtime: CliRuntime,
+    args: argparse.Namespace,
+    now: datetime,
+    *,
+    batch_dir: Path,
+    as_of_cutoff: str | None,
+    use_api: bool,
+    conn: sqlite3.Connection | None,
+    client: ApiClient | None,
+) -> QualifyResult:
+    """In-process batch vectorized Stage-1 screening (plus optional Stage-2 commit)."""
+    if not batch_dir.is_dir():
+        raise validation_error(
+            f"--batch 目录不存在：{batch_dir}",
+            code="invalid_batch_dir",
+        )
+    else:
+        pass
+    resolved_dir = batch_dir.resolve()
+    spec_paths: list[Path] = []
+    warnings: list[str] = []
+    for p in sorted(batch_dir.glob("*.json")):
+        if not p.is_file():
+            continue
+        else:
+            pass
+        try:
+            resolved_p = p.resolve()
+            if not resolved_p.is_relative_to(resolved_dir):
+                warnings.append(f"忽略越界符号链接文件：{p.name}")
+                continue
+            else:
+                pass
+        except OSError:
+            continue
+        spec_paths.append(p)
+
+    bundle_cache: dict[Any, tuple[Any, eng.BundlePrepCache]] = {}
+    stage1_survivors: list[tuple[float, Path, dict[str, Any], sp.StrategySpec, dict[str, Any]]] = []
+    results: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    audit_recorded_count = 0
+    latest_dev_end: str | None = None
+    db_gen: int | None = store.read_generation(conn) if conn is not None else None
+
+    stage1_args = argparse.Namespace(**vars(args))
+    stage1_args.commit = False
+    stage1_args.key = None
+
+    seen_hashes: set[str] = set()
+    for p in spec_paths:
+        try:
+            raw_spec = _load_json_dict(str(p), label=f"批量策略文件 {p.name}")
+            parsed_spec = sp.parse_strategy_spec(raw_spec)
+        except (CliError, ValueError, sp.StrategySpecError) as exc:
+            errors.append({"file": p.name, "error": str(exc)})
+            continue
+        shash = parsed_spec.spec_hash().lower()
+        if shash in seen_hashes:
+            warnings.append(f"批量目录内重复规格哈希已跳过：{p.name} ({shash[:12]})")
+            continue
+        else:
+            seen_hashes.add(shash)
+        try:
+            d_end, item_data, item_warn, item_gen, _ = _qualify_single_strategy_spec(
+                runtime,
+                stage1_args,
+                now,
+                raw_spec=raw_spec,
+                parsed_spec=parsed_spec,
+                as_of_cutoff=as_of_cutoff,
+                use_api=use_api,
+                conn=conn,
+                client=client,
+                explicit_key=None,
+                bundle_cache=bundle_cache,
+            )
+        except (CliError, ValueError) as exc:
+            errors.append({"file": p.name, "spec_hash": shash, "error": str(exc)})
+            continue
+        if d_end is not None and (latest_dev_end is None or d_end > latest_dev_end):
+            latest_dev_end = d_end
+        else:
+            pass
+        if item_gen is not None:
+            db_gen = item_gen
+        else:
+            pass
+        warnings.extend(item_warn)
+        if item_data.get("screening_audit_recorded"):
+            audit_recorded_count += 1
+        else:
+            pass
+        obs = item_data["prefilter"]["observed"]
+        if item_data["prefilter"]["passed"]:
+            if parsed_spec.objective_enum == "drawdown":
+                rank_score = float(obs.get("delta_ulcer_pp") or obs.get("delta_mdd_pp") or 0.0)
+            else:
+                rank_score = float(obs.get("dev_sharpe_b") or -1e9)
+            stage1_survivors.append((rank_score, p, raw_spec, parsed_spec, item_data))
+        else:
+            results.append(
+                {
+                    "file": p.name,
+                    "spec_hash": shash,
+                    "strategy_key": item_data["strategy_key"],
+                    "hypothesis_family": item_data["hypothesis_family"],
+                    "stage": item_data["stage"],
+                    "promote_ready": False,
+                    "ledger_touched": False,
+                    "screening_audit_recorded": bool(item_data.get("screening_audit_recorded")),
+                    "observed": obs,
+                    "failing_gates": item_data["failing_gates"],
+                }
+            )
+
+    stage1_survivors.sort(key=lambda t: (-t[0], t[1].name))
+    qualified_count = 0
+    stage2_failed_count = 0
+    budget_blocked_count = 0
+    ledger_touched_any = False
+
+    for _, p, raw_spec, parsed_spec, s1_data in stage1_survivors:
+        if bool(args.commit) and not runtime.dry_run:
+            try:
+                d_end, s2_data, s2_warn, s2_gen, _ = _qualify_single_strategy_spec(
+                    runtime,
+                    args,
+                    now,
+                    raw_spec=raw_spec,
+                    parsed_spec=parsed_spec,
+                    as_of_cutoff=as_of_cutoff,
+                    use_api=use_api,
+                    conn=conn,
+                    client=client,
+                    explicit_key=None,
+                    bundle_cache=bundle_cache,
+                )
+            except (CliError, ValueError) as exc:
+                errors.append(
+                    {"file": p.name, "spec_hash": s1_data["spec_hash"], "error": str(exc)}
+                )
+                continue
+            if d_end is not None and (latest_dev_end is None or d_end > latest_dev_end):
+                latest_dev_end = d_end
+            else:
+                pass
+            if s2_gen is not None:
+                db_gen = s2_gen
+            else:
+                pass
+            warnings.extend(s2_warn)
+            if s2_data.get("ledger_touched"):
+                ledger_touched_any = True
+            else:
+                pass
+            if s2_data["stage"] == "qualified":
+                qualified_count += 1
+            elif s2_data["stage"] == "budget_exhausted":
+                budget_blocked_count += 1
+            else:
+                stage2_failed_count += 1
+            results.append(
+                {
+                    "file": p.name,
+                    "spec_hash": s2_data["spec_hash"],
+                    "strategy_id": s2_data.get("strategy_id"),
+                    "strategy_key": s2_data["strategy_key"],
+                    "hypothesis_family": s2_data["hypothesis_family"],
+                    "stage": s2_data["stage"],
+                    "promote_ready": bool(s2_data["promote_ready"]),
+                    "ledger_touched": bool(s2_data["ledger_touched"]),
+                    "observed": s2_data["prefilter"]["observed"],
+                    "stage2": s2_data.get("stage2"),
+                    "failing_gates": s2_data["failing_gates"],
+                    "human_next_command": s2_data.get("human_next_command"),
+                }
+            )
+        else:
+            results.append(
+                {
+                    "file": p.name,
+                    "spec_hash": s1_data["spec_hash"],
+                    "strategy_id": None,
+                    "strategy_key": s1_data["strategy_key"],
+                    "hypothesis_family": s1_data["hypothesis_family"],
+                    "stage": s1_data["stage"],
+                    "promote_ready": False,
+                    "ledger_touched": False,
+                    "observed": s1_data["prefilter"]["observed"],
+                    "failing_gates": s1_data["failing_gates"],
+                }
+            )
+
+    if bool(args.commit) and runtime.dry_run and stage1_survivors:
+        warnings.append("dry-run 模式跳过批量 Stage 2 写库")
+    else:
+        pass
+
+    rejected_count = sum(1 for r in results if r["stage"] == "prefilter_rejected")
+    payload: dict[str, Any] = {
+        "stage": "batch_completed",
+        "commit_requested": bool(args.commit),
+        "ledger_touched": ledger_touched_any,
+        "promote_ready": qualified_count > 0,
+        "oos_accessed": False,
+        "spec_hash": "batch",
+        "strategy_id": None,
+        "strategy_key": f"batch:{batch_dir.name}",
+        "strategy_created": False,
+        "hypothesis_family": None,
+        "engine_version": sp.STRATEGY_VERSION_V3,
+        "protocol_version": sp.STRATEGY_PROTOCOL_VERSION_V1_3,
+        "dev_start": None,
+        "dev_end": latest_dev_end,
+        "oos_start": verify_core.FINAL_OOS_START,
+        "n_sessions_dev": 0,
+        "prefilter": {
+            "passed": len(stage1_survivors) > 0,
+            "thresholds": {
+                "min_sharpe": float(args.min_sharpe),
+                "max_dd_pct": float(args.max_dd_pct),
+                "min_active_ratio": float(args.min_active_ratio),
+            },
+            "observed": {
+                "dev_sharpe_b": None,
+                "dev_max_dd_pct": None,
+                "dev_active_ratio": None,
+                "dev_cagr_b_pct": None,
+                "dev_annualized_turnover": None,
+                "breakeven_pass": None,
+            },
+            "failed_reasons": [],
+        },
+        "budget": {
+            "max_daily_trials": args.max_daily_trials,
+            "budget_file": str(args.budget_file) if args.budget_file is not None else None,
+            "utc_date": now.astimezone(UTC).date().isoformat(),
+            "trials_used_before": 0,
+            "trials_used_after": 0,
+            "blocked": budget_blocked_count > 0,
+        },
+        "stage2": None,
+        "failing_gates": [],
+        "lineage_peeks_used": 0,
+        "human_next_command": None,
+        "batch_summary": {
+            "batch_dir": str(batch_dir),
+            "files_discovered": len(spec_paths),
+            "screened": len(results),
+            "stage1_passed": len(stage1_survivors),
+            "stage1_rejected": rejected_count,
+            "qualified": qualified_count,
+            "stage2_failed": stage2_failed_count,
+            "budget_exhausted": budget_blocked_count,
+            "errors": len(errors),
+            "bundle_cache_entries": len(bundle_cache),
+            "screening_audit_recorded_count": audit_recorded_count,
+        },
+        "results": results,
+        "errors": errors,
+    }
+    return latest_dev_end, payload, warnings, db_gen, False
+
+
+def run_strategies_qualify(
+    runtime: CliRuntime,
+    args: argparse.Namespace,
+    now: datetime,
+    *,
+    conn: sqlite3.Connection | None = None,
+    api_client: ApiClient | None = None,
+) -> QualifyResult:
+    """Execute two-stage `tb strategies qualify` over `--db` or `--api` (strictly Dev-only)."""
+    _agent_only_headers(runtime)
+    _validate_budget_args(args.max_daily_trials)
+    if args.max_dd_pct <= 0.0 or args.max_dd_pct > 100.0:
+        raise validation_error(
+            f"--max-dd-pct 必须在 (0, 100] 区间内，收到 {args.max_dd_pct}",
+            code="invalid_threshold",
+        )
+    else:
+        pass
+    if args.min_active_ratio < 0.0 or args.min_active_ratio > 1.0:
+        raise validation_error(
+            f"--min-active-ratio 必须在 [0, 1] 区间内，收到 {args.min_active_ratio}",
+            code="invalid_threshold",
+        )
+    else:
+        pass
+    if args.mc_paths < 16 or args.mc_horizon < 5:
+        raise validation_error(
+            "--mc-paths 必须 >= 16 且 --mc-horizon 必须 >= 5",
+            code="invalid_mc_params",
+        )
+    else:
+        pass
+
+    spec_arg = getattr(args, "spec", None)
+    batch_arg = getattr(args, "batch", None)
+    if bool(spec_arg) == bool(batch_arg):
+        raise validation_error(
+            "必须且仅能指定 --spec 或 --batch 之一",
+            code="invalid_spec_source",
+        )
+    else:
+        pass
+
+    as_of_cutoff = strategies_screen.validate_optional_iso_day(args.as_of, param_name="--as-of")
+    use_api = api_client is not None or runtime.use_api()
+    if not use_api and conn is None:
+        raise data_or_sla_error("内部状态异常：缺少数据库连接", code="missing_db_connection")
+    else:
+        pass
+
+    client = _agent_api_client(runtime, api_client) if use_api else None
+
+    if batch_arg is not None:
+        return _run_strategies_qualify_batch(
+            runtime,
+            args,
+            now,
+            batch_dir=Path(batch_arg),
+            as_of_cutoff=as_of_cutoff,
+            use_api=use_api,
+            conn=conn,
+            client=client,
+        )
+    else:
+        pass
+
+    assert spec_arg is not None
+    raw_spec = _load_json_dict(str(spec_arg), label="策略规格文件")
+    try:
+        parsed_spec = sp.parse_strategy_spec(raw_spec)
+    except (ValueError, sp.StrategySpecError) as exc:
+        raise validation_error(str(exc), code="invalid_strategy_spec") from exc
+
+    return _qualify_single_strategy_spec(
+        runtime,
+        args,
+        now,
+        raw_spec=raw_spec,
+        parsed_spec=parsed_spec,
+        as_of_cutoff=as_of_cutoff,
+        use_api=use_api,
+        conn=conn,
+        client=client,
+        explicit_key=args.key,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1233,6 +2065,8 @@ def _eval_event_prefilter(
     *,
     min_episodes: int,
     min_excess_pp: float,
+    min_same_sign_pct: float = DEFAULT_EVENT_MIN_SAME_SIGN_PCT,
+    min_median_excess_pp: float = DEFAULT_EVENT_MIN_MEDIAN_EXCESS_PP,
 ) -> dict[str, Any]:
     n_ep_raw = v2_dict.get("n_episodes_dev")
     n_ep = int(n_ep_raw) if isinstance(n_ep_raw, int) and not isinstance(n_ep_raw, bool) else 0
@@ -1244,6 +2078,15 @@ def _eval_event_prefilter(
         if isinstance(same_sign, Mapping) and isinstance(same_sign.get("count"), int)
         else 0
     )
+    same_sign_rate = (
+        _finite_float(same_sign.get("rate")) if isinstance(same_sign, Mapping) else None
+    )
+    if same_sign_rate is not None:
+        same_sign_pct: float | None = round(same_sign_rate * 100.0, 2)
+    elif n_ep > 0:
+        same_sign_pct = round(same_sign_cnt * 100.0 / n_ep, 2)
+    else:
+        same_sign_pct = None
     gate_passed = bool(gate_dict.get("passed")) if isinstance(gate_dict, Mapping) else None
 
     failed: list[str] = []
@@ -1257,18 +2100,38 @@ def _eval_event_prefilter(
         failed.append(f"Dev 同向超额均值 {stat_obs:.2f} pp < 预筛下限 {min_excess_pp:.2f} pp")
     else:
         pass
+    if min_same_sign_pct > 0.0:
+        if same_sign_pct is None:
+            failed.append("Dev 同向胜率缺失")
+        elif same_sign_pct + 1e-9 < min_same_sign_pct:
+            failed.append(f"Dev 同向胜率 {same_sign_pct:.1f}% < 预筛下限 {min_same_sign_pct:.1f}%")
+        else:
+            pass
+    else:
+        pass
+    if med_exc is None:
+        failed.append("Dev 同向超额中位数缺失")
+    elif med_exc + 1e-9 < min_median_excess_pp:
+        failed.append(
+            f"Dev 同向超额中位数 {med_exc:.2f} pp < 预筛下限 {min_median_excess_pp:.2f} pp"
+        )
+    else:
+        pass
 
     return {
         "passed": len(failed) == 0,
         "thresholds": {
             "min_episodes": int(min_episodes),
             "min_excess_pp": float(min_excess_pp),
+            "min_same_sign_pct": float(min_same_sign_pct),
+            "min_median_excess_pp": float(min_median_excess_pp),
         },
         "observed": {
             "n_episodes_dev": n_ep,
             "stat_obs_pp": stat_obs,
             "median_excess_pp": med_exc,
             "same_sign_count": same_sign_cnt,
+            "same_sign_pct": same_sign_pct,
             "gate_passed": gate_passed,
         },
         "failed_reasons": failed,
@@ -1353,6 +2216,18 @@ def run_events_qualify(
     if args.min_episodes < 0:
         raise validation_error(
             f"--min-episodes 必须 >= 0，收到 {args.min_episodes}",
+            code="invalid_threshold",
+        )
+    else:
+        pass
+
+    min_same_sign_pct = float(getattr(args, "min_same_sign_pct", DEFAULT_EVENT_MIN_SAME_SIGN_PCT))
+    min_median_excess_pp = float(
+        getattr(args, "min_median_excess_pp", DEFAULT_EVENT_MIN_MEDIAN_EXCESS_PP)
+    )
+    if min_same_sign_pct < 0.0 or min_same_sign_pct > 100.0:
+        raise validation_error(
+            f"--min-same-sign-pct 必须在 [0, 100] 区间内，收到 {min_same_sign_pct}",
             code="invalid_threshold",
         )
     else:
@@ -1453,16 +2328,21 @@ def run_events_qualify(
                         "thresholds": {
                             "min_episodes": int(args.min_episodes),
                             "min_excess_pp": float(args.min_excess_pp),
+                            "min_same_sign_pct": min_same_sign_pct,
+                            "min_median_excess_pp": min_median_excess_pp,
                         },
                         "observed": {
                             "n_episodes_dev": 0,
                             "stat_obs_pp": None,
                             "median_excess_pp": None,
                             "same_sign_count": 0,
+                            "same_sign_pct": None,
                             "gate_passed": None,
                         },
                         "failed_reasons": ["dry-run --api 模式跳过远端草稿创建与回测"],
                     },
+                    "screening_audit_recorded": False,
+                    "censored_family_screened_count": 0,
                     "budget": {
                         "max_daily_trials": args.max_daily_trials,
                         "budget_file": (
@@ -1485,9 +2365,6 @@ def run_events_qualify(
                 }
                 return None, dry_data, warnings, None, False
             else:
-                # Create draft -> Dev-only descriptive backtest (ZERO event_trials rows!).
-                # If rejected, non-commit, or an HTTP error occurs before Stage 2 commits,
-                # the enclosing `finally` soft-archives the temporary draft cleanly.
                 created_ev = dict(
                     client.request_json("POST", "/api/events", json_body=create_req.model_dump())
                 )
@@ -1580,7 +2457,41 @@ def run_events_qualify(
             gate_dict,
             min_episodes=int(args.min_episodes),
             min_excess_pp=float(args.min_excess_pp),
+            min_same_sign_pct=min_same_sign_pct,
+            min_median_excess_pp=min_median_excess_pp,
         )
+
+        audit_recorded = False
+        censored_family_count = 0
+        if not prefilter["passed"] and not use_api:
+            should_audit = bool(getattr(args, "audit_screening", False)) or (
+                conn is not None and _conn_is_writable(conn)
+            )
+            audit_recorded, censored_family_count = _maybe_record_screening_audit(
+                conn,
+                runtime=runtime,
+                kind="event",
+                hypothesis_family=family,
+                spec_hash=spec_hash,
+                stage="stage1_perf_rejected",
+                reason="；".join(prefilter["failed_reasons"]),
+                now=now,
+                record=should_audit,
+            )
+        elif not use_api and conn is not None:
+            _, censored_family_count = _maybe_record_screening_audit(
+                conn,
+                runtime=runtime,
+                kind="event",
+                hypothesis_family=family,
+                spec_hash=spec_hash,
+                stage="stage1_perf_rejected",
+                reason="",
+                now=now,
+                record=False,
+            )
+        else:
+            pass
 
         base_data: dict[str, Any] = {
             "stage": "prefilter_passed" if prefilter["passed"] else "prefilter_rejected",
@@ -1598,6 +2509,8 @@ def run_events_qualify(
             "dev_end": dev_end,
             "oos_start": ev.FINAL_OOS_START,
             "prefilter": prefilter,
+            "screening_audit_recorded": audit_recorded,
+            "censored_family_screened_count": censored_family_count,
             "budget": {
                 "max_daily_trials": args.max_daily_trials,
                 "budget_file": str(args.budget_file) if args.budget_file is not None else None,
@@ -1776,6 +2689,12 @@ def run_events_qualify(
         dev_pass = trial_obj.get("dev_pass")
         fdr_pass = refreshed.get("live_fdr_passed")
         fdr_q = _finite_float(refreshed.get("live_fdr_q"))
+        fdr_m_raw = refreshed.get("live_fdr_m_families")
+        fdr_m = (
+            int(fdr_m_raw)
+            if isinstance(fdr_m_raw, int) and not isinstance(fdr_m_raw, bool)
+            else None
+        )
         p_value = _finite_float(trial_obj.get("p_value"))
         oos_peeks = int(refreshed.get("oos_peek_count") or 0)
         promote_eligible = bool(refreshed.get("promote_eligible", False))
@@ -1841,6 +2760,7 @@ def run_events_qualify(
             "dev_pass": dev_pass,
             "fdr_pass": fdr_pass,
             "fdr_q": fdr_q,
+            "fdr_m": fdr_m,
             "p_value": p_value,
             "n_episodes_dev": trial_obj.get("n_episodes_dev"),
             "stat_obs_pp": _finite_float(trial_obj.get("stat_obs")),
@@ -1859,6 +2779,41 @@ def qualify_markdown(payload: dict[str, Any]) -> str:
     cmd = str(payload.get("command") or "qualify")
     d = payload["data"]
     is_strat = cmd == "strategies qualify"
+
+    if d.get("stage") == "batch_completed":
+        bs = d.get("batch_summary") or {}
+        lines = markdown_header("策略批量 Dev 预筛与资格核验", payload)
+        lines += [
+            f"- 目录：`{text(bs.get('batch_dir'))}` · 扫描 `{bs.get('files_discovered', 0)}` 份 · "
+            f"Stage 1 通过 `{bs.get('stage1_passed', 0)}` · "
+            f"淘汰 `{bs.get('stage1_rejected', 0)}` · "
+            f"晋升就绪 `{bs.get('qualified', 0)}` · 错误 `{bs.get('errors', 0)}`",
+            f"- 共享行情缓存命中组：`{bs.get('bundle_cache_entries', 0)}` · "
+            f"screening_audit 写入：`{bs.get('screening_audit_recorded_count', 0)}` · "
+            f"`oos_accessed={d['oos_accessed']}`",
+            "",
+        ]
+        rows = []
+        for item in d.get("results") or []:
+            obs = item.get("observed") or {}
+            rows.append(
+                [
+                    str(item.get("file") or "—"),
+                    str(item.get("stage") or "—"),
+                    num(obs.get("dev_sharpe_b"), 3),
+                    num(obs.get("dev_max_dd_pct"), 2, "%"),
+                    num(obs.get("delta_ulcer_pp"), 2, " pp"),
+                    "YES" if item.get("promote_ready") else "NO",
+                ]
+            )
+        if rows:
+            lines += table(["文件", "阶段", "Sharpe(B)", "MaxDD", "ΔUlcer", "晋升就绪"], rows)
+        else:
+            lines.append("（无已筛候选文件）")
+        return "\n".join(lines + markdown_warnings(payload["warnings"])) + "\n"
+    else:
+        pass
+
     title = "策略两阶段 Dev 资格核验" if is_strat else "事件两阶段 Dev 资格核验"
     lines = markdown_header(title, payload)
     lines += [
@@ -1873,9 +2828,43 @@ def qualify_markdown(payload: dict[str, Any]) -> str:
     thr = pre["thresholds"]
     lines += ["", "## Stage 1 零账本预筛", ""]
     if is_strat:
-        lines += table(
-            ["指标", "实测", "阈值", "结论"],
-            [
+        obj_enum = str(thr.get("objective_enum") or "risk_adjusted")
+        if obj_enum == "drawdown":
+            max_giveup = thr.get("max_cagr_giveup_pp", DEFAULT_STRATEGY_DRAWDOWN_MAX_CAGR_GIVEUP_PP)
+            s1_rows = [
+                [
+                    "Dev ΔUlcer vs Bench B",
+                    num(obs.get("delta_ulcer_pp"), 2, " pp"),
+                    "> 0.00 pp (或 ΔMaxDD > 0)",
+                    "PASS" if pre["passed"] else "检查",
+                ],
+                [
+                    "Dev ΔMaxDD vs Bench B",
+                    num(obs.get("delta_mdd_pp"), 2, " pp"),
+                    "> 0.00 pp",
+                    "PASS" if pre["passed"] else "检查",
+                ],
+                [
+                    "Dev CAGR 让步 vs Bench B",
+                    num(obs.get("cagr_giveup_pp"), 2, " pp"),
+                    f"<= {max_giveup:.2f} pp",
+                    "PASS" if pre["passed"] else "检查",
+                ],
+                [
+                    "Dev Stage-B MaxDD",
+                    num(obs.get("dev_max_dd_pct"), 2, "%"),
+                    f"<= {thr['max_dd_pct']:.2f}%",
+                    "PASS" if pre["passed"] else "检查",
+                ],
+                [
+                    "Dev 平均活跃暴露",
+                    num(obs.get("dev_active_ratio"), 3),
+                    f">= {thr['min_active_ratio']:.3f}",
+                    "PASS" if pre["passed"] else "检查",
+                ],
+            ]
+        else:
+            s1_rows = [
                 [
                     "Dev Stage-B HAC 夏普",
                     num(obs.get("dev_sharpe_b"), 3),
@@ -1900,9 +2889,10 @@ def qualify_markdown(payload: dict[str, Any]) -> str:
                     "—",
                     "—",
                 ],
-            ],
-        )
+            ]
+        lines += table(["指标", "实测", "阈值", "结论"], s1_rows)
     else:
+        min_med_exc = thr.get("min_median_excess_pp", DEFAULT_EVENT_MIN_MEDIAN_EXCESS_PP)
         lines += table(
             ["指标", "实测", "阈值"],
             [
@@ -1912,7 +2902,16 @@ def qualify_markdown(payload: dict[str, Any]) -> str:
                     num(obs.get("stat_obs_pp"), 2, " pp"),
                     f">= {thr['min_excess_pp']:.2f} pp",
                 ],
-                ["Dev 同向超额中位", num(obs.get("median_excess_pp"), 2, " pp"), "—"],
+                [
+                    "Dev 同向胜率",
+                    num(obs.get("same_sign_pct"), 1, "%"),
+                    f">= {thr.get('min_same_sign_pct', DEFAULT_EVENT_MIN_SAME_SIGN_PCT):.1f}%",
+                ],
+                [
+                    "Dev 同向超额中位",
+                    num(obs.get("median_excess_pp"), 2, " pp"),
+                    f">= {min_med_exc:.2f} pp",
+                ],
             ],
         )
 
@@ -1939,10 +2938,13 @@ def qualify_markdown(payload: dict[str, Any]) -> str:
                         text(info.get("id")),
                         num(info.get("mdd_p95_pct"), 2, "%"),
                         num(info.get("es_95_pct"), 2, "%"),
+                        num(info.get("ruin_prob_pct"), 2, "%"),
                         "PASS" if info.get("passed_dd_limit") else "FAIL",
                     ]
                 )
-            lines += table(["MC 引擎", "Run ID", "P95 MaxDD", "ES 95%", "回撤上限"], mc_rows)
+            lines += table(
+                ["MC 引擎", "Run ID", "P95 MaxDD", "ES 95%", "Ruin%", "回撤上限"], mc_rows
+            )
         else:
             lines += [
                 f"- 事件 ID：`#{d.get('event_id')}`（`{d.get('event_key')}`） · "

@@ -38,6 +38,7 @@ from app.domain._sv_types import (
     LOCO_DRAWDOWN_MAX_CAGR_GIVEUP_PP,
     LOCO_DRAWDOWN_MIN_CRISES_REDUCED,
     LOCO_DRAWDOWN_ULCER_RATIO_CAP,
+    MAX_CAGR_GIVEUP_PP,
     MIN_HAC_SESSIONS,
     PLATEAU_MEDIAN_RETENTION_MIN,
     PLATEAU_PASS_FRACTION_MIN,
@@ -135,7 +136,8 @@ def evaluate_purged_walk_forward(
             and bench.cagr_b_stage_a_pct is not None
             and bench.cagr_b_stage_a_pct <= 0.0
         ):
-            # G2: Bear-fold strict Pareto dominance when Benchmark B CAGR <= 0.
+            # G2: Bear-fold Pareto dominance when Benchmark B CAGR <= 0, aligned with Full Dev
+            # `MAX_CAGR_GIVEUP_PP = 1.0 pp` tolerance while strictly requiring lower Ulcer.
             fold_note = "bear_pareto_dominance"
             if (
                 cagr_s_a is not None
@@ -143,11 +145,11 @@ def evaluate_purged_walk_forward(
                 and bench.ulcer_b_stage_a_pct is not None
                 and cagr_s_b is not None
                 and ulcer_s_b is not None
-                and bench.cagr_b_stage_b_pct is not None
                 and bench.ulcer_b_stage_b_pct is not None
-                and cagr_s_a > bench.cagr_b_stage_a_pct
+                and bench.cagr_b_stage_b_pct is not None
+                and cagr_s_a >= bench.cagr_b_stage_a_pct - MAX_CAGR_GIVEUP_PP
                 and ulcer_s_a < bench.ulcer_b_stage_a_pct
-                and cagr_s_b > bench.cagr_b_stage_b_pct
+                and cagr_s_b >= bench.cagr_b_stage_b_pct - MAX_CAGR_GIVEUP_PP
                 and ulcer_s_b < bench.ulcer_b_stage_b_pct
             ):
                 f_status: verify_core.FoldStatus = "pass"

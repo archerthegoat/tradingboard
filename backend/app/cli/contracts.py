@@ -346,6 +346,20 @@ COMMANDS: dict[str, CommandContract] = {c.command: c for c in COMMAND_LIST}
 # resolution while preserving the locked 73-command `COMMAND_LIST` golden catalog.
 EXTENDED_COMMAND_LIST: tuple[CommandContract, ...] = (
     _c(
+        "valuation dossier verify-grounding",
+        (
+            "无状态确定性核验 dossier/1 事实容差、tb_data_hash、非空证据与 PIT 截断"
+            "（支持 --db / --api，绝不写库，实验契约）"
+        ),
+        sv="tb.valuation.dossier.verify_grounding/1",
+        aliases=(
+            "valuation dossier verify-grounding",
+            "dossier verify-grounding",
+            "verify-grounding",
+        ),
+        env="1.1",
+    ),
+    _c(
         "events qualify",
         "两阶段事件 Dev 预筛与预算受限资格核验（仅 TB_AGENT_TOKEN，零 OOS 访问，实验契约）",
         aliases=("events qualify", "event qualify"),

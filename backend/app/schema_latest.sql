@@ -1,6 +1,6 @@
--- Canonical squashed TradingBoard SQLite schema at user_version = 25.
+-- Canonical squashed TradingBoard SQLite schema at user_version = 26.
 -- Used exclusively for fresh/empty DB initialization (zero migration replay).
--- Existing v0..v24 databases continue to upgrade step-by-step via db.MIGRATIONS.
+-- Existing v0..v25 databases continue to upgrade step-by-step via db.MIGRATIONS.
 
 BEGIN;
 
@@ -428,7 +428,10 @@ CREATE TABLE "strategy_trials" (
         protocol_version TEXT NOT NULL CHECK (
             typeof(protocol_version) = 'text'
             AND protocol_version IN (
-                'strategy-proto-v1.0', 'strategy-proto-v1.1', 'strategy-proto-v1.2'
+                'strategy-proto-v1.0',
+                'strategy-proto-v1.1',
+                'strategy-proto-v1.2',
+                'strategy-proto-v1.3'
             )
         ),
         spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
@@ -532,7 +535,10 @@ CREATE TABLE "strategy_trials" (
             verdict != 'promotable' OR (
                 mode IS 'promote_check'
                 AND protocol_version IN (
-                    'strategy-proto-v1.0', 'strategy-proto-v1.1', 'strategy-proto-v1.2'
+                    'strategy-proto-v1.0',
+                    'strategy-proto-v1.1',
+                    'strategy-proto-v1.2',
+                    'strategy-proto-v1.3'
                 )
                 AND oos_start IS '2022-12-01'
                 AND dev_pass IS 1
@@ -636,6 +642,28 @@ CREATE TABLE "financial_facts" (
         PRIMARY KEY (symbol, concept_id, end_date, start_date, unit, accn)
     ) WITHOUT ROWID;
 
+CREATE TABLE screening_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text'),
+        kind TEXT NOT NULL CHECK (kind IN ('strategy', 'event')),
+        hypothesis_family TEXT NOT NULL CHECK (
+            typeof(hypothesis_family) = 'text' AND length(trim(hypothesis_family)) > 0
+        ),
+        spec_hash TEXT NOT NULL CHECK (typeof(spec_hash) = 'text' AND length(spec_hash) = 64),
+        stage TEXT NOT NULL CHECK (typeof(stage) = 'text' AND length(trim(stage)) > 0),
+        reason TEXT,
+        UNIQUE (kind, hypothesis_family, spec_hash)
+    );
+
+CREATE TABLE splits (
+        symbol TEXT NOT NULL,
+        ex_date TEXT NOT NULL,
+        ratio REAL NOT NULL CHECK (ratio > 0.0),
+        source TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, ex_date)
+    );
+
 CREATE INDEX idx_valuation_dossiers_symbol_status
         ON valuation_dossiers (symbol, status);
 
@@ -701,6 +729,9 @@ CREATE INDEX idx_strategy_trials_fam_proto_verdict
 
 CREATE INDEX idx_financial_facts_symbol_filed
         ON financial_facts (symbol, filed);
+
+CREATE INDEX idx_screening_audit_kind_family_stage
+        ON screening_audit (kind, hypothesis_family, stage);
 
 CREATE TRIGGER trg_event_trials_no_update
     BEFORE UPDATE ON event_trials
@@ -807,7 +838,10 @@ CREATE TRIGGER trg_strategy_trials_append_only_insert
             WHEN NEW.id != -1
                 THEN RAISE(ABORT, 'strategy_trials is append-only: explicit id is forbidden')
             WHEN NEW.protocol_version NOT IN (
-                'strategy-proto-v1.0', 'strategy-proto-v1.1', 'strategy-proto-v1.2'
+                'strategy-proto-v1.0',
+                'strategy-proto-v1.1',
+                'strategy-proto-v1.2',
+                'strategy-proto-v1.3'
             )
                 THEN RAISE(ABORT, 'strategy_trials unsupported protocol_version')
             WHEN NEW.is_first_for_hash = 1 AND EXISTS (
@@ -832,7 +866,10 @@ CREATE TRIGGER trg_strategies_promote_requires_trial_insert
         SELECT 1 FROM strategy_trials
         WHERE spec_hash = NEW.spec_hash
           AND protocol_version IN (
-              'strategy-proto-v1.0', 'strategy-proto-v1.1', 'strategy-proto-v1.2'
+              'strategy-proto-v1.0',
+              'strategy-proto-v1.1',
+              'strategy-proto-v1.2',
+              'strategy-proto-v1.3'
           )
           AND oos_start = '2022-12-01'
           AND verdict = 'promotable'
@@ -862,7 +899,10 @@ CREATE TRIGGER trg_strategies_promote_requires_trial_update
                 SELECT 1 FROM strategy_trials
                 WHERE spec_hash = NEW.spec_hash
                   AND protocol_version IN (
-                      'strategy-proto-v1.0', 'strategy-proto-v1.1', 'strategy-proto-v1.2'
+                      'strategy-proto-v1.0',
+                      'strategy-proto-v1.1',
+                      'strategy-proto-v1.2',
+                      'strategy-proto-v1.3'
                   )
                   AND oos_start = '2022-12-01'
                   AND verdict = 'promotable'
@@ -878,7 +918,19 @@ CREATE TRIGGER trg_strategies_promote_requires_trial_update
         END;
     END;
 
+CREATE TRIGGER trg_screening_audit_no_update
+    BEFORE UPDATE ON screening_audit
+    BEGIN
+        SELECT RAISE(ABORT, 'screening_audit is append-only');
+    END;
+
+CREATE TRIGGER trg_screening_audit_no_delete
+    BEFORE DELETE ON screening_audit
+    BEGIN
+        SELECT RAISE(ABORT, 'screening_audit is append-only');
+    END;
+
 INSERT OR IGNORE INTO meta (key, value) VALUES ('generation', '1');
 
-PRAGMA user_version = 25;
+PRAGMA user_version = 26;
 COMMIT;

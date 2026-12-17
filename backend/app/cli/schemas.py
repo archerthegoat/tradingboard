@@ -1249,6 +1249,14 @@ _NODES: dict[str, Any] = {
         "envelope_version:^envelope_version compatibility_policy:O "
         "commands:[^commands_item] enum_registries:^enum_registries"
     ),
+    "dossier_grounding_violation": _o(
+        "code:s field:s claimed:s? observed:s? message:s",
+        opt="claimed observed",
+    ),
+    "valuation_dossier_verify_grounding": _o(
+        "ok:b symbol:s research_as_of:s tb_data_hash:s? checked_metrics:i "
+        "violations:[^dossier_grounding_violation]"
+    ),
     "qualify_stage": {
         "type": "string",
         "enum": [
@@ -1257,6 +1265,7 @@ _NODES: dict[str, Any] = {
             "budget_exhausted",
             "qualified",
             "qualification_failed",
+            "batch_completed",
         ],
     },
     "qualify_budget": _o(
@@ -1264,10 +1273,19 @@ _NODES: dict[str, Any] = {
         "trials_used_before:i trials_used_after:i blocked:b"
     ),
     "qualify_failing_gate": _o("code:s reason:s"),
-    "strategies_qualify_prefilter_thr": _o("min_sharpe:n max_dd_pct:n min_active_ratio:n"),
+    "strategies_qualify_prefilter_thr": _o(
+        "min_sharpe:n max_dd_pct:n min_active_ratio:n objective_enum:s? max_cagr_giveup_pp:n?",
+        opt="objective_enum max_cagr_giveup_pp",
+    ),
     "strategies_qualify_prefilter_obs": _o(
         "dev_sharpe_b:n? dev_max_dd_pct:n? dev_active_ratio:n? "
-        "dev_cagr_b_pct:n? dev_annualized_turnover:n? breakeven_pass:b?"
+        "dev_cagr_b_pct:n? dev_annualized_turnover:n? breakeven_pass:b? "
+        "bench_b_max_dd_pct:n? delta_mdd_pp:n? dev_ulcer_pct:n? "
+        "bench_b_ulcer_pct:n? delta_ulcer_pp:n? bench_b_cagr_pct:n? cagr_giveup_pp:n?",
+        opt=(
+            "bench_b_max_dd_pct delta_mdd_pp dev_ulcer_pct "
+            "bench_b_ulcer_pct delta_ulcer_pp bench_b_cagr_pct cagr_giveup_pp"
+        ),
     ),
     "strategies_qualify_prefilter": _o(
         "passed:b thresholds:^strategies_qualify_prefilter_thr "
@@ -1275,16 +1293,23 @@ _NODES: dict[str, Any] = {
     ),
     "strategies_qualify_mc_item": _o(
         "ok:b id:i? engine:s? scenario_id:s? mdd_p95_pct:n? es_95_pct:n? "
-        "ruin_prob_pct:n? idempotent_replay:b passed_dd_limit:b error:s?",
-        opt="error",
+        "ruin_prob_pct:n? tuw_max_p95_sessions:n? idempotent_replay:b "
+        "passed_dd_limit:b error:s?",
+        opt="tuw_max_p95_sessions error",
     ),
     "strategies_qualify_stage2": _o(
         "executed:b explore_replayed:b trial_id:i? trial_verdict:s? "
-        "dev_pass:b? fdr_pass:b? fdr_q:n? p_family:n? min_trl_passed:b? "
+        "dev_pass:b? fdr_pass:b? fdr_q:n? p_family:n? dsr:n? fdr_m:i? "
+        "plateau_pass_fraction:n? breakeven_multiplier:n? min_trl_passed:b? "
         "min_trl_sessions:n? regime_collapse_detected:b? worst_vol_regime_key:s? "
         "worst_vol_regime_active_cagr_pp:n? math_metrics:o? regime_matrix:o? "
         "max_tolerable_dd_pct:n mc_runs:m:^strategies_qualify_mc_item "
-        "worst_mc_engine:s? worst_mc_mdd_p95_pct:n? mc_dd_limit_passed:b?",
+        "worst_mc_engine:s? worst_mc_mdd_p95_pct:n? worst_mc_es_95_pct:n? "
+        "worst_mc_tuw_p95_sessions:n? mc_dd_limit_passed:b?",
+        opt=(
+            "dsr fdr_m plateau_pass_fraction breakeven_multiplier "
+            "worst_mc_es_95_pct worst_mc_tuw_p95_sessions"
+        ),
         nullable=True,
     ),
     "strategies_qualify": _o(
@@ -1293,11 +1318,22 @@ _NODES: dict[str, Any] = {
         "hypothesis_family:s? engine_version:s protocol_version:s dev_start:s? "
         "dev_end:s? oos_start:s n_sessions_dev:i prefilter:^strategies_qualify_prefilter "
         "budget:^qualify_budget stage2:^strategies_qualify_stage2 "
-        "failing_gates:[^qualify_failing_gate] lineage_peeks_used:i human_next_command:s?"
+        "failing_gates:[^qualify_failing_gate] lineage_peeks_used:i human_next_command:s? "
+        "screening_audit_recorded:b? censored_family_screened_count:i? "
+        "spec_summary:o? batch_summary:o? results:[o] errors:[o]",
+        opt=(
+            "screening_audit_recorded censored_family_screened_count "
+            "spec_summary batch_summary results errors"
+        ),
     ),
-    "events_qualify_prefilter_thr": _o("min_episodes:i min_excess_pp:n"),
+    "events_qualify_prefilter_thr": _o(
+        "min_episodes:i min_excess_pp:n min_same_sign_pct:n? min_median_excess_pp:n?",
+        opt="min_same_sign_pct min_median_excess_pp",
+    ),
     "events_qualify_prefilter_obs": _o(
-        "n_episodes_dev:i stat_obs_pp:n? median_excess_pp:n? same_sign_count:i gate_passed:b?"
+        "n_episodes_dev:i stat_obs_pp:n? median_excess_pp:n? same_sign_count:i "
+        "same_sign_pct:n? gate_passed:b?",
+        opt="same_sign_pct",
     ),
     "events_qualify_prefilter": _o(
         "passed:b thresholds:^events_qualify_prefilter_thr "
@@ -1305,8 +1341,9 @@ _NODES: dict[str, Any] = {
     ),
     "events_qualify_stage2": _o(
         "executed:b explore_replayed:b trial_id:i? trial_verdict:s? "
-        "dev_pass:b? fdr_pass:b? fdr_q:n? p_value:n? "
+        "dev_pass:b? fdr_pass:b? fdr_q:n? fdr_m:i? p_value:n? "
         "n_episodes_dev:i? stat_obs_pp:n?",
+        opt="fdr_m",
         nullable=True,
     ),
     "events_qualify": _o(
@@ -1315,7 +1352,9 @@ _NODES: dict[str, Any] = {
         "hypothesis_family:s events_version:s dev_start:s? dev_end:s? oos_start:s "
         "prefilter:^events_qualify_prefilter budget:^qualify_budget "
         "stage2:^events_qualify_stage2 failing_gates:[^qualify_failing_gate] "
-        "oos_peek_count:i human_next_command:s?"
+        "oos_peek_count:i human_next_command:s? "
+        "screening_audit_recorded:b? censored_family_screened_count:i?",
+        opt="screening_audit_recorded censored_family_screened_count",
     ),
 }
 
@@ -1331,6 +1370,7 @@ _COMMAND_NODE: dict[str, str] = {
     "valuation dossier get": "valuation_dossier_get",
     "valuation dossier history": "valuation_dossier_history",
     "valuation dossier validate": "valuation_dossier_validate",
+    "valuation dossier verify-grounding": "valuation_dossier_verify_grounding",
     "legacy check": "legacy_check",
     "warm": "warm",
     "momentum scan": "momentum_scan",
