@@ -1,15 +1,19 @@
 import { type QueryClient, useQueryClient } from '@tanstack/react-query'
-import { Search } from 'lucide-react'
-import { lazy, Suspense, useState } from 'react'
+import { Search, Sparkles } from 'lucide-react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import {
   breadthQuery,
   eventsQuery,
-  eventsRadarQuery,
+  macroChartsQuery,
   marketQuery,
+  radarScreenQuery,
+  searchIndexQuery,
   sectorsQuery,
+  strategiesQuery,
   useGenerationSync,
   valuationQuery,
+  volatilityQuery,
 } from '@/api/queries'
 import { FreshnessIndicator } from '@/components/FreshnessIndicator'
 import { PageSkeleton } from '@/components/Primitives'
@@ -22,6 +26,7 @@ const loadValuationPage = () => import('@/pages/valuation/ValuationPage')
 const loadRadarPage = () => import('@/pages/radar/RadarPage')
 const loadQuantPage = () => import('@/pages/quant/QuantPage')
 const loadCommandPalette = () => import('@/components/CommandPalette')
+const loadAiSynthesisDrawer = () => import('@/components/AiSynthesisDrawer')
 
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
 const ValuationPage = lazy(() => loadValuationPage().then((m) => ({ default: m.ValuationPage })))
@@ -29,6 +34,29 @@ const RadarPage = lazy(() => loadRadarPage().then((m) => ({ default: m.RadarPage
 const QuantPage = lazy(() => loadQuantPage().then((m) => ({ default: m.QuantPage })))
 const CommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })))
 const ShortcutSheet = lazy(() => loadCommandPalette().then((m) => ({ default: m.ShortcutSheet })))
+const AiSynthesisDrawer = lazy(() => loadAiSynthesisDrawer().then((m) => ({ default: m.AiSynthesisDrawer })))
+
+const IDLE_BOOTSTRAP_TIMEOUT_MS = 1200
+
+function runIdleBootstrap(qc: QueryClient) {
+  void loadMarketPage().catch(() => undefined)
+  void loadValuationPage().catch(() => undefined)
+  void loadRadarPage().catch(() => undefined)
+  void loadQuantPage().catch(() => undefined)
+  void loadCommandPalette().catch(() => undefined)
+  void loadAiSynthesisDrawer().catch(() => undefined)
+
+  void qc.prefetchQuery(marketQuery).catch(() => undefined)
+  void qc.prefetchQuery(macroChartsQuery('MAX')).catch(() => undefined)
+  void qc.prefetchQuery(volatilityQuery).catch(() => undefined)
+  void qc.prefetchQuery(breadthQuery).catch(() => undefined)
+  void qc.prefetchQuery(sectorsQuery).catch(() => undefined)
+  void qc.prefetchQuery(valuationQuery()).catch(() => undefined)
+  void qc.prefetchQuery(radarScreenQuery).catch(() => undefined)
+  void qc.prefetchQuery(strategiesQuery).catch(() => undefined)
+  void qc.prefetchQuery(eventsQuery).catch(() => undefined)
+  void qc.prefetchQuery(searchIndexQuery).catch(() => undefined)
+}
 
 type WorkbenchNavItem = {
   to: string
@@ -62,14 +90,17 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
     label: '实战雷达',
     hotkey: '3',
     preloadChunk: () => void loadRadarPage().catch(() => undefined),
-    prefetch: (qc) => void qc.prefetchQuery(eventsRadarQuery),
+    prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),
   },
   {
     to: '/quant',
     label: '量化验证',
     hotkey: '4',
     preloadChunk: () => void loadQuantPage().catch(() => undefined),
-    prefetch: (qc) => void qc.prefetchQuery(eventsQuery),
+    prefetch: (qc) => {
+      void qc.prefetchQuery(strategiesQuery)
+      void qc.prefetchQuery(eventsQuery)
+    },
   },
 ]
 
@@ -126,26 +157,52 @@ function EventsLegacyRedirect() {
   return <Navigate to={`/radar${location.hash}`} replace />
 }
 
-function AppShell() {
+function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   useGenerationSync()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const hotkeysCtx = useHotkeysContext()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [aiOpen, setAiOpen] = useState(false)
+
+  useEffect(() => {
+    if (!enableIdleBootstrap) return
+    const w = globalThis as typeof globalThis & {
+      requestIdleCallback?: (cb: () => void, options?: { timeout?: number }) => number
+      cancelIdleCallback?: (handle: number) => void
+    }
+    if (typeof w.requestIdleCallback === 'function') {
+      const handle = w.requestIdleCallback(() => runIdleBootstrap(queryClient), {
+        timeout: IDLE_BOOTSTRAP_TIMEOUT_MS,
+      })
+      return () => w.cancelIdleCallback?.(handle)
+    }
+    const timer = globalThis.setTimeout(() => runIdleBootstrap(queryClient), IDLE_BOOTSTRAP_TIMEOUT_MS)
+    return () => globalThis.clearTimeout(timer)
+  }, [enableIdleBootstrap, queryClient])
 
   useHotkeys((e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault()
       setShortcutsOpen(false)
+      setAiOpen(false)
       setPaletteOpen((v) => !v)
+      return true
+    }
+
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') {
+      e.preventDefault()
+      setShortcutsOpen(false)
+      setPaletteOpen(false)
+      setAiOpen((v) => !v)
       return true
     }
 
     if (e.metaKey || e.ctrlKey || e.altKey) return
     if (isTypingTarget(e.target)) return
 
-    if (e.key === '?' && !paletteOpen) {
+    if (e.key === '?' && !paletteOpen && !aiOpen) {
       e.preventDefault()
       setShortcutsOpen((v) => !v)
       return true
@@ -206,6 +263,24 @@ function AppShell() {
 
         <div className="flex min-w-0 shrink items-center justify-end gap-2">
           <FreshnessIndicator />
+          <button
+            type="button"
+            onClick={() => {
+              setPaletteOpen(false)
+              setShortcutsOpen(false)
+              setAiOpen((v) => !v)
+            }}
+            onMouseEnter={() => void loadAiSynthesisDrawer().catch(() => undefined)}
+            aria-label="打开 AI 研判"
+            aria-expanded={aiOpen}
+            aria-keyshortcuts="Meta+I Control+I"
+            title="打开 DeepSeek AI 研判抽屉 (⌘I)"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-sky-400/45 bg-sky-500/12 px-3 text-xs font-medium text-sky-200 shadow-[0_0_16px_rgba(56,189,248,0.22)] transition-colors hover:border-sky-300/70 hover:bg-sky-500/20 hover:text-primary"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-info" aria-hidden="true" />
+            <span>AI 研判</span>
+            <kbd className="hidden font-mono text-xs text-sky-300/90 sm:inline">⌘I</kbd>
+          </button>
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
@@ -281,15 +356,20 @@ function AppShell() {
           <ShortcutSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
         </Suspense>
       )}
+      {aiOpen && (
+        <Suspense fallback={null}>
+          <AiSynthesisDrawer open={aiOpen} onOpenChange={setAiOpen} />
+        </Suspense>
+      )}
     </div>
   )
 }
 
-export default function App() {
+export default function App({ enableIdleBootstrap = import.meta.env.MODE !== 'test' }: { enableIdleBootstrap?: boolean } = {}) {
   return (
     <HotkeysProvider>
       <QuickFactProvider>
-        <AppShell />
+        <AppShell enableIdleBootstrap={enableIdleBootstrap} />
       </QuickFactProvider>
     </HotkeysProvider>
   )

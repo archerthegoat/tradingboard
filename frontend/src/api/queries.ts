@@ -1,5 +1,6 @@
 import { keepPreviousData, queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef } from 'react'
+import { getHydratedGeneration, syncPersistedGeneration } from '@/lib/queryPersist'
 import { api } from './client'
 import type { components } from './schema'
 import type {
@@ -57,6 +58,28 @@ function unwrapOptional<T>(res: { data?: T; error?: unknown; response: Response 
   if (res.response.status === 404 || res.response.status === 405 || res.response.status === 501) return null
   if (res.error !== undefined || !res.response.ok) throw new ApiError(detail(res.error, fallback))
   return res.data ?? null
+}
+
+async function fetchOptionalGet<T>(path: string, fallback: string, signal?: AbortSignal): Promise<T | null> {
+  const origin =
+    typeof globalThis.location?.origin === 'string' && globalThis.location.origin !== 'null'
+      ? globalThis.location.origin
+      : 'http://localhost'
+  const request = new Request(new URL(path, origin).toString(), {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  const response = await globalThis.fetch(request)
+  if (response.status === 404 || response.status === 405 || response.status === 501) return null
+  let payload: unknown = undefined
+  try {
+    payload = await response.json()
+  } catch {
+    payload = undefined
+  }
+  if (!response.ok) throw new ApiError(detail(payload, fallback))
+  return (payload as T | undefined) ?? null
 }
 
 // ---------------------------------------------------------------------------
@@ -308,6 +331,183 @@ export type SimulationRunItem = {
 export type SimulationsListResponse = { schema_version: string; items: SimulationRunItem[] }
 export type StatusResponse = S<'StatusResponse'>
 export type StatusStaleResponse = S<'StatusStaleResponse'>
+
+// ---------------------------------------------------------------------------
+// v7.0 Additive Read-Only Types (Combiner, Research Inbox, News, Triggers)
+// ---------------------------------------------------------------------------
+
+export type StrategyCombineWeighting = 'equal_weight' | 'inverse_vol' | 'erc'
+export type StrategyCombineRebalance = 'monthly' | 'weekly' | 'daily'
+
+export type CombineStrategyIdentity = {
+  strategy_id: number
+  key: string
+  name: string
+}
+
+export type CombinePortfolioMetrics = {
+  cagr_pct: number | null
+  ann_vol_pct: number | null
+  hac_sharpe: number | null
+  max_dd_pct: number
+  tuw_max_sessions: number
+  avg_exposure_pct: number
+}
+
+export type CombineCorrelationMatrix = {
+  keys: string[]
+  strategy_ids?: number[]
+  n_obs?: number
+  shrinkage_delta?: number | null
+  lw_shrunk: number[][] | null
+  raw_pearson: Array<Array<number | null>>
+}
+
+export type CombineDiversificationSummary = {
+  n_strategies: number
+  n_eff: number | null
+  n_eff_ratio: number | null
+  n_eff_pr?: number | null
+  diversification_ratio: number | null
+}
+
+export type StrategyCombineResponse = {
+  version?: string
+  split: QuantSplitMode
+  all_promoted_verified: boolean
+  weighting: StrategyCombineWeighting
+  rebalance: StrategyCombineRebalance
+  cov_window?: number
+  n_common_sessions: number
+  common_start?: string
+  common_end?: string
+  strategies: CombineStrategyIdentity[]
+  dates: string[]
+  combined_returns?: number[]
+  combined_exposures?: number[]
+  weights_history?: number[][]
+  combined_equity: number[]
+  combined_drawdown_pct: number[]
+  individual_equities: Record<string, number[]>
+  individual_drawdowns_pct: Record<string, number[]>
+  combined_metrics: CombinePortfolioMetrics
+  individual_metrics: Record<string, CombinePortfolioMetrics>
+  delta_vs_best_single_dd_pp: number
+  delta_vs_avg_sharpe: number | null
+  latest_weights: Record<string, number>
+  risk_contributions_pct: Record<string, number>
+  correlation_matrix: CombineCorrelationMatrix
+  diversification: CombineDiversificationSummary
+  combined_target_exposure: number
+  combined_symbol_weights: Record<string, number>
+  cash_weight: number
+}
+
+export type ResearchInboxDaySummary = {
+  utc_date: string
+  status: string | null
+  generated_at?: string | null
+  run_count: number
+  oos_accessed?: boolean
+  budget: Record<string, unknown>
+  counts: Record<string, unknown>
+}
+
+export type ResearchInboxCardMetrics = {
+  dev_sharpe_b?: number | null
+  dev_max_dd_pct?: number | null
+  fdr_q?: number | null
+  worst_mc_mdd_p95_pct?: number | null
+  min_trl_passed?: boolean | null
+}
+
+export type ResearchInboxPromoteCard = {
+  utc_date: string
+  kind: string
+  name: string
+  spec_hash?: string
+  strategy_id: number | null
+  event_id: number | null
+  hypothesis_family: string | null
+  oos_accessed?: boolean
+  metrics: ResearchInboxCardMetrics
+  critic: unknown
+  human_next_command: string | null
+}
+
+export type ResearchInboxResponse = {
+  configured: boolean
+  as_of?: string | null
+  days_requested?: number
+  oos_accessed?: boolean
+  days: ResearchInboxDaySummary[]
+  promote_ready_cards: ResearchInboxPromoteCard[]
+}
+
+export type NewsScope = 'macro' | 'sector' | 'ticker'
+export type NewsPillar = 'trend' | 'vol' | 'credit' | 'rates' | 'cross'
+export type NewsCatalystType = 'macro' | 'policy' | 'earnings' | 'guidance' | 'sector' | 'geopolitics' | 'risk'
+
+export type NewsBriefItem = {
+  id: number
+  dedup_hash: string
+  scope: NewsScope
+  symbol: string | null
+  pillar: NewsPillar | null
+  catalyst_type: NewsCatalystType
+  sentiment: -1 | 0 | 1 | number
+  importance: number
+  title: string
+  summary: string
+  tags: string[]
+  source_name: string
+  source_url: string | null
+  published_at: string
+  ingested_at: string
+  expires_at: string
+}
+
+export type NewsBriefListResponse = {
+  schema_version: string
+  as_of: string | null
+  count: number
+  items: NewsBriefItem[]
+}
+
+export type NewsBriefsQueryParams = {
+  scope?: NewsScope
+  symbol?: string
+  pillar?: NewsPillar
+  minImportance?: number
+  min_importance?: number
+  hours?: number
+  limit?: number
+}
+
+export type WatchlistTriggerMetric = 'price' | 'pe_pct_5y' | 'ev_sales' | 'pb_now' | 'eps_rev_90d' | 'days_to_earnings'
+export type WatchlistTriggerOp = 'lt' | 'le' | 'gt' | 'ge'
+
+export type WatchlistTriggerItem = {
+  id: number
+  symbol: string
+  metric: WatchlistTriggerMetric
+  op: WatchlistTriggerOp
+  value: number
+  note: string
+  active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type WatchlistTriggerListResponse = {
+  items: WatchlistTriggerItem[]
+}
+
+export type WatchlistTriggersQueryParams = {
+  symbol?: string
+  activeOnly?: boolean
+  active_only?: boolean
+}
 
 // ---------------------------------------------------------------------------
 // Unified Pure-GET OpenAPI Queries (0 raw fetch, 0 mutations)
@@ -570,9 +770,10 @@ export const quickFactQuery = (rawSymbol: string) => {
   const cleaned = rawSymbol.trim().toUpperCase()
   return queryOptions({
     queryKey: ['quick-fact', cleaned],
-    staleTime: 60_000,
+    staleTime: Infinity,
     gcTime: PARAMETERIZED_GC_TIME_MS,
     retry: false,
+    placeholderData: keepPreviousData,
     queryFn: async ({ signal }): Promise<QuickFactResponse | null> =>
       cleaned
         ? unwrapOptional(
@@ -676,6 +877,110 @@ export const strategiesCompareQuery = (ids: readonly number[], split: QuantSplit
   })
 }
 
+export const strategyCombineQuery = (
+  ids: readonly number[],
+  weighting: StrategyCombineWeighting = 'equal_weight',
+  rebalance: StrategyCombineRebalance = 'monthly',
+) => {
+  const normalizedIds = Array.from(new Set(ids.filter((id) => Number.isInteger(id) && id > 0)))
+    .sort((a, b) => a - b)
+    .slice(0, 5)
+  const idsParam = normalizedIds.join(',')
+  return queryOptions({
+    queryKey: ['strategies-combine', idsParam, weighting, rebalance],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }): Promise<StrategyCombineResponse | null> => {
+      if (normalizedIds.length < 2) return null
+      const search = new URLSearchParams({ ids: idsParam, weighting, rebalance })
+      return fetchOptionalGet<StrategyCombineResponse>(
+        `/api/strategies/combine?${search.toString()}`,
+        '多策略组合回测计算读取失败',
+        signal,
+      )
+    },
+  })
+}
+
+export const researchInboxQuery = (days = 7) => {
+  const clampedDays = Math.max(1, Math.min(30, Math.round(days)))
+  return queryOptions({
+    queryKey: ['research-inbox', clampedDays],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }): Promise<ResearchInboxResponse | null> => {
+      const search = new URLSearchParams({ days: String(clampedDays) })
+      return fetchOptionalGet<ResearchInboxResponse>(
+        `/api/screens/research-inbox?${search.toString()}`,
+        '夜间研究收件箱读取失败',
+        signal,
+      )
+    },
+  })
+}
+
+export const newsBriefsQuery = (params: NewsBriefsQueryParams = {}) => {
+  const scope = params.scope ?? ''
+  const symbol = params.symbol?.trim().toUpperCase() ?? ''
+  const pillar = params.pillar ?? ''
+  const rawMinImp = params.minImportance ?? params.min_importance
+  const minImportance =
+    rawMinImp != null && Number.isFinite(rawMinImp) ? Math.max(1, Math.min(3, Math.round(rawMinImp))) : undefined
+  const hours =
+    params.hours != null && Number.isFinite(params.hours) ? Math.max(1, Math.min(2160, Math.round(params.hours))) : undefined
+  const limit =
+    params.limit != null && Number.isFinite(params.limit) ? Math.max(1, Math.min(200, Math.round(params.limit))) : undefined
+
+  return queryOptions({
+    queryKey: ['news-briefs', scope, symbol, pillar, minImportance ?? 1, hours ?? 72, limit ?? 50],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }): Promise<NewsBriefListResponse | null> => {
+      const search = new URLSearchParams()
+      if (scope) search.set('scope', scope)
+      if (symbol) search.set('symbol', symbol)
+      if (pillar) search.set('pillar', pillar)
+      if (minImportance !== undefined) search.set('min_importance', String(minImportance))
+      if (hours !== undefined) search.set('hours', String(hours))
+      if (limit !== undefined) search.set('limit', String(limit))
+      const qs = search.toString()
+      return fetchOptionalGet<NewsBriefListResponse>(
+        qs ? `/api/news/briefs?${qs}` : '/api/news/briefs',
+        '外部新闻简报读取失败',
+        signal,
+      )
+    },
+  })
+}
+
+export const watchlistTriggersQuery = (params: WatchlistTriggersQueryParams = {}) => {
+  const symbol = params.symbol?.trim().toUpperCase() ?? ''
+  const activeOnly = params.activeOnly ?? params.active_only ?? true
+  return queryOptions({
+    queryKey: ['watchlist-triggers', symbol, activeOnly ? 'active' : 'all'],
+    staleTime: Infinity,
+    gcTime: PARAMETERIZED_GC_TIME_MS,
+    retry: false,
+    queryFn: async ({ signal }): Promise<WatchlistTriggerListResponse | null> => {
+      const search = new URLSearchParams()
+      if (symbol) search.set('symbol', symbol)
+      if (!activeOnly) search.set('active_only', 'false')
+      const qs = search.toString()
+      return fetchOptionalGet<WatchlistTriggerListResponse>(
+        qs ? `/api/watchlist/triggers?${qs}` : '/api/watchlist/triggers',
+        '观察池触发器读取失败',
+        signal,
+      )
+    },
+  })
+}
+
 // ---------------------------------------------------------------------------
 // Status & Predicate-Based Generation Sync
 // ---------------------------------------------------------------------------
@@ -716,7 +1021,9 @@ export function useGenerationSync() {
 
   useEffect(() => {
     if (data == null) return
-    if (lastGeneration.current !== null && data.generation !== lastGeneration.current) {
+    const prevGeneration = lastGeneration.current ?? getHydratedGeneration(queryClient)
+    void syncPersistedGeneration(queryClient, data.generation)
+    if (prevGeneration !== null && data.generation !== prevGeneration) {
       if (debounceTimer.current !== null) clearTimeout(debounceTimer.current)
       debounceTimer.current = setTimeout(() => {
         debounceTimer.current = null
@@ -724,5 +1031,5 @@ export function useGenerationSync() {
       }, 150)
     }
     lastGeneration.current = data.generation
-  }, [data, invalidate])
+  }, [data, invalidate, queryClient])
 }
