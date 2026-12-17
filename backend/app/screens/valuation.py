@@ -6,10 +6,12 @@ assumptions files, and zero database writes on read or scenario calculation.
 
 import json
 import math
+import operator
 import re
 import sqlite3
+from collections.abc import Callable
 from dataclasses import asdict
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -17,6 +19,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from app.actions.watchlist import TriggerMetric, TriggerOp
 from app.data import store
 from app.deps import Now, ReadConn
 from app.domain import edgar_facts as ef
@@ -29,7 +32,9 @@ from app.domain import valuation as v
 from app.domain.bars import NEW_YORK, Bar, ema, to_weekly
 from app.screens import market as market_screen
 from app.screens import memo
+from app.screens import news as news_screen
 from app.screens.momentum import EarningsCoverage, earnings_coverage
+from app.screens.news import NewsBriefItem
 from app.universe import (
     BASKET_LABELS,
     BASKET_MEMBERS,
@@ -42,6 +47,10 @@ from app.universe import (
 
 router = APIRouter()
 MAX_CACHED_VALUATION_SYMBOLS = 30
+RECENT_BRIEFS_WINDOW_DAYS = 14
+MAX_RECENT_BRIEFS_PER_SYMBOL = 10
+WatchlistBucket = Literal["plan", "portfolio", "watch"]
+PrimaryMultipleRule = Literal["PE", "PB", "EV/Sales"]
 _HISTORY_SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9._\-]{0,23}$")
 _SPX_SECTORS_PATH = Path(__file__).resolve().parents[1] / "data" / "spx_sectors.json"
 _XL_SET = frozenset(XL)
@@ -269,9 +278,24 @@ class ValuationSectorContextModel(BaseModel):
     rel_3m_pct: float | None
 
 
+class EvaluatedWatchlistTriggerModel(BaseModel):
+    """Live point-in-time evaluation of a persisted `watchlist_triggers` rule."""
+
+    id: int
+    symbol: str
+    metric: TriggerMetric
+    op: TriggerOp
+    value: float
+    current_value: float | None = None
+    triggered: bool = False
+    note: str = ""
+    updated_at: str | None = None
+
+
 class ValuationFactsRow(BaseModel):
     symbol: str
     name: str | None
+    list_bucket: WatchlistBucket | None = None
     sector: str | None
     industry: str | None
     as_of: str | None
@@ -280,6 +304,7 @@ class ValuationFactsRow(BaseModel):
     adr_note: str | None
     suggested_model: v.BusinessModel
     active_model: v.BusinessModel
+    primary_multiple_rule: PrimaryMultipleRule | None = None
     model_label: str
     model_reason: str
     model_overridden: bool
@@ -344,6 +369,8 @@ class ValuationFactsRow(BaseModel):
     price_bands: ValuationPriceBandsModel
     reverse_dcf_range: ReverseDcfRangeModel
     sector_context: ValuationSectorContextModel
+    active_triggers: list[EvaluatedWatchlistTriggerModel] = Field(default_factory=list)
+    recent_briefs: list[NewsBriefItem] = Field(default_factory=list)
     limitations: list[str]
     facts_source: str | None = None
     estimates_source: str | None = None
@@ -456,6 +483,8 @@ class QuickFactResponse(BaseModel):
     symbol: str
     name: str | None = None
     kind: str
+    list_bucket: WatchlistBucket | None = None
+    primary_multiple_rule: PrimaryMultipleRule | None = None
     as_of: str | None = None
     price: float | None = None
     ret_1d_pct: float | None = None
@@ -469,6 +498,8 @@ class QuickFactResponse(BaseModel):
     valuation_band: QuickFactValuationBandModel | None = None
     reverse_dcf: QuickFactReverseDcfModel | None = None
     auto_peers: list[QuickFactPeerModel] = Field(default_factory=list)
+    active_triggers: list[EvaluatedWatchlistTriggerModel] = Field(default_factory=list)
+    recent_briefs: list[NewsBriefItem] = Field(default_factory=list)
 
 
 def _validate_iso_day(value: str | None) -> str | None:
@@ -584,10 +615,137 @@ def _fx_map(conn: sqlite3.Connection) -> dict[str, list[Bar]]:
     return {pair: store.get_bars(conn, pair) for pair in pairs}
 
 
+def resolve_primary_multiple_rule(facts: v.SymbolValuationFacts) -> PrimaryMultipleRule:
+    """Primary multiple rule: cyclical/peak trap -> PB, profitable -> PE, else EV/Sales."""
+    if facts.peak_low_pe_trap or facts.active_model == "cycle":
+        return "PB"
+    elif facts.eps_ttm is not None:
+        return "PE" if facts.eps_ttm > 0.0 else "EV/Sales"
+    elif (facts.ttm_pe is not None and facts.ttm_pe > 0.0) or (
+        facts.forward_pe_fy1 is not None and facts.forward_pe_fy1 > 0.0
+    ):
+        return "PE"
+    else:
+        return "EV/Sales"
+
+
+def _extract_trigger_metric_value(
+    metric: TriggerMetric,
+    facts: v.SymbolValuationFacts | None,
+    *,
+    price_fallback: float | None = None,
+) -> float | None:
+    if metric == "price":
+        raw = facts.price if (facts is not None and facts.price is not None) else price_fallback
+    elif facts is None:
+        raw = None
+    elif metric == "pe_pct_5y":
+        raw = facts.pe_5y.percentile_5y
+    elif metric == "ev_sales":
+        raw = facts.ev_sales_ttm if facts.ev_sales_ttm is not None else facts.ev_ntm_sales
+    elif metric == "pb_now":
+        raw = facts.pb_now
+    elif metric == "eps_rev_90d":
+        raw = facts.eps_revisions.rev_90d.change_pct
+    else:
+        raw = float(facts.days_to_earnings) if facts.days_to_earnings is not None else None
+    if raw is None or isinstance(raw, bool) or not math.isfinite(float(raw)):
+        return None
+    else:
+        return round(float(raw), 4)
+
+
+_TRIGGER_COMPARISONS: dict[TriggerOp, Callable[[float, float], bool]] = {
+    "lt": operator.lt,
+    "le": operator.le,
+    "gt": operator.gt,
+    "ge": operator.ge,
+}
+
+
+def _compare_trigger(op: TriggerOp, current_value: float, threshold: float) -> bool:
+    return _TRIGGER_COMPARISONS[op](current_value, threshold)
+
+
+def evaluate_watchlist_triggers(
+    trigger_rows: list[sqlite3.Row],
+    facts: v.SymbolValuationFacts | None,
+    *,
+    price_fallback: float | None = None,
+) -> list[EvaluatedWatchlistTriggerModel]:
+    """Evaluate active watchlist triggers live against objective point-in-time facts."""
+    out: list[EvaluatedWatchlistTriggerModel] = []
+    for row in trigger_rows:
+        metric: TriggerMetric = row["metric"]
+        op: TriggerOp = row["op"]
+        threshold = float(row["value"])
+        cur_val = _extract_trigger_metric_value(metric, facts, price_fallback=price_fallback)
+        hit = (
+            _compare_trigger(op, cur_val, threshold)
+            if (cur_val is not None and math.isfinite(threshold))
+            else False
+        )
+        out.append(
+            EvaluatedWatchlistTriggerModel(
+                id=int(row["id"]),
+                symbol=str(row["symbol"]),
+                metric=metric,
+                op=op,
+                value=threshold,
+                current_value=cur_val,
+                triggered=hit,
+                note=str(row["note"] or ""),
+                updated_at=str(row["updated_at"]) if row["updated_at"] else None,
+            )
+        )
+    return out
+
+
+def _recent_ticker_briefs_map(
+    conn: sqlite3.Connection,
+    ref_now: datetime,
+    *,
+    cutoff: str | None = None,
+    symbol: str | None = None,
+) -> dict[str, list[NewsBriefItem]]:
+    since_iso = (
+        (ref_now.astimezone(UTC) - timedelta(days=RECENT_BRIEFS_WINDOW_DAYS))
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
+    rows = store.list_news_briefs(
+        conn,
+        scope="ticker",
+        symbol=symbol,
+        since_iso=since_iso,
+        limit=MAX_RECENT_BRIEFS_PER_SYMBOL if symbol is not None else 250,
+    )
+    grouped: dict[str, list[NewsBriefItem]] = {}
+    for row in rows:
+        item = news_screen._row_to_brief_item(row)
+        if cutoff is not None and item.published_at[:10] > cutoff:
+            continue
+        else:
+            pass
+        if not item.symbol:
+            continue
+        else:
+            pass
+        bucket = grouped.setdefault(item.symbol, [])
+        if len(bucket) < MAX_RECENT_BRIEFS_PER_SYMBOL:
+            bucket.append(item)
+        else:
+            pass
+    return grouped
+
+
 def _facts_row(
     facts: v.SymbolValuationFacts,
     *,
     sector_context: ValuationSectorContextModel,
+    list_bucket: WatchlistBucket | None = None,
+    active_triggers: list[EvaluatedWatchlistTriggerModel] | None = None,
+    recent_briefs: list[NewsBriefItem] | None = None,
     facts_source: str | None = None,
     estimates_source: str | None = None,
     extra_limitations: list[str] | None = None,
@@ -606,6 +764,10 @@ def _facts_row(
     raw["price_bands"]["bands"] = [asdict(b) for b in facts.price_bands.bands]
     raw["reverse_dcf_range"]["grid"] = [asdict(c) for c in facts.reverse_dcf_range.grid]
     raw["sector_context"] = sector_context
+    raw["list_bucket"] = list_bucket
+    raw["primary_multiple_rule"] = resolve_primary_multiple_rule(facts)
+    raw["active_triggers"] = list(active_triggers or [])
+    raw["recent_briefs"] = list(recent_briefs or [])
     raw["facts_source"] = facts_source
     raw["estimates_source"] = estimates_source
     return ValuationFactsRow(**raw)
@@ -1043,8 +1205,20 @@ def _build_valuation_facts_uncached(
     overrides: dict[str, v.BusinessModel],
     cutoff: str | None,
 ) -> ValuationScreen:
-    target_symbols = symbols if symbols is not None else store.watchlist_stocks(conn)
-    names = {r["symbol"]: r["name"] for r in store.watchlist_rows(conn)}
+    target_symbols = (
+        symbols
+        if symbols is not None
+        else store.watchlist_stocks(conn, lists=("plan", "portfolio"))
+    )
+    wl_rows = store.watchlist_rows(conn)
+    names = {r["symbol"]: r["name"] for r in wl_rows}
+    list_bucket_by_sym: dict[str, WatchlistBucket] = {}
+    for wr in wl_rows:
+        lst = str(wr["list"])
+        if lst in ("plan", "portfolio", "watch"):
+            list_bucket_by_sym[str(wr["symbol"]).upper()] = lst  # type: ignore[assignment]
+        else:
+            pass
     risk_free = _risk_free_as_of(conn, cutoff)
     fx_bars = _fx_map(conn)
     macro_context = _build_macro_context(conn, cutoff)
@@ -1054,6 +1228,10 @@ def _build_valuation_facts_uncached(
         if cutoff is not None
         else now
     )
+    triggers_by_sym: dict[str, list[sqlite3.Row]] = {}
+    for tr_row in store.list_watchlist_triggers(conn, active_only=True):
+        triggers_by_sym.setdefault(str(tr_row["symbol"]).upper(), []).append(tr_row)
+    briefs_by_sym = _recent_ticker_briefs_map(conn, ref_now, cutoff=cutoff)
     spy_bars = [
         b
         for b in store.get_bars(conn, "SPY")
@@ -1156,10 +1334,18 @@ def _build_valuation_facts_uncached(
                 rel_1m_pct=None,
                 rel_3m_pct=None,
             )
+        eval_triggers = evaluate_watchlist_triggers(
+            triggers_by_sym.get(sym, []),
+            facts,
+            price_fallback=facts.price,
+        )
         rows.append(
             _facts_row(
                 facts,
                 sector_context=sector_ctx,
+                list_bucket=list_bucket_by_sym.get(sym),
+                active_triggers=eval_triggers,
+                recent_briefs=briefs_by_sym.get(sym, []),
                 facts_source=facts_source,
                 estimates_source=estimates_source,
                 extra_limitations=extra_limitations,
@@ -1976,9 +2162,16 @@ def build_quick_fact(
     symbol: str,
 ) -> QuickFactResponse:
     """Zero-404 global Quick Fact card for ANY stock, ETF, basket, or index in `daily_bars`."""
-    del now
     sym = _validate_history_symbol(symbol)
-    names = {r["symbol"]: r["name"] for r in store.watchlist_rows(conn)}
+    wl_rows = store.watchlist_rows(conn)
+    names = {r["symbol"]: r["name"] for r in wl_rows}
+    list_bucket: WatchlistBucket | None = None
+    for wr in wl_rows:
+        if str(wr["symbol"]).upper() == sym and str(wr["list"]) in ("plan", "portfolio", "watch"):
+            list_bucket = str(wr["list"])  # type: ignore[assignment]
+            break
+        else:
+            pass
     inst = store.instrument(conn, sym)
     kind = (
         str(inst["kind"])
@@ -2150,10 +2343,22 @@ def build_quick_fact(
         fx_bars=fx_bars,
     )
 
+    sym_triggers = evaluate_watchlist_triggers(
+        store.list_watchlist_triggers(conn, symbol=sym, active_only=True),
+        facts,
+        price_fallback=price,
+    )
+    sym_briefs = _recent_ticker_briefs_map(conn, now, symbol=sym).get(sym, [])
+    primary_rule: PrimaryMultipleRule | None = (
+        resolve_primary_multiple_rule(facts) if facts is not None else None
+    )
+
     return QuickFactResponse(
         symbol=sym,
         name=display_name,
         kind=kind,
+        list_bucket=list_bucket,
+        primary_multiple_rule=primary_rule,
         as_of=as_of,
         price=price,
         ret_1d_pct=ret_1d,
@@ -2174,6 +2379,8 @@ def build_quick_fact(
         valuation_band=val_band,
         reverse_dcf=rdcf_model,
         auto_peers=auto_peers,
+        active_triggers=sym_triggers,
+        recent_briefs=sym_briefs,
     )
 
 

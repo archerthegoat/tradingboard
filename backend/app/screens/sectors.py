@@ -54,6 +54,8 @@ HOLDINGS_BAR_LIMIT = 400
 # Covers 52-week hype volatility gate (266 sessions) + 200-bar EMA20 warmup + 63-day vol.
 TIER_BAR_LIMIT = 300
 FLOW_MIN_COVERAGE_RATIO = 0.70
+FLOW_5D_MIN_DAYS = 3
+INTERNAL_FALLBACK_LOOKBACK = 5
 DIAG_MIN_COVERAGE_RATIO = 0.70
 DIAG_MIN_VALID_MEMBERS = 2
 Period = Literal["day", "week"]
@@ -64,7 +66,7 @@ _SECTORS_CACHE_TAG = (
     f"{sectors.STRETCH_VERSION}:"
     f"{constituent_tier.TIER_VERSION}:"
     f"{domain_baskets.BASKET_VERSION}:"
-    f"{resilience.RESILIENCE_VERSION}"
+    f"{resilience.RESILIENCE_VERSION}:v7"
 )
 
 
@@ -131,10 +133,14 @@ class SectorRow(BaseModel):
     rvol_5d: float | None
     large_net: float | None
     large_net_5d: float | None
+    large_net_5d_days: int | None = None
+    large_net_pct_dv: float | None = None
     flow_date: str | None
     quadrant: rrg.Quadrant | None
     as_of: str | None
     gap: str | None = None
+    prev_1w_rel_1m: float | None = None
+    prev_1w_rel_3m: float | None = None
     stretch: SectorStretch | None = None
     cluster: ThemeCluster | None = None
     weighting_mode: RowWeightingMode = "etf"
@@ -263,37 +269,86 @@ def _rvol_from_parts(parts: list[list[Bar]]) -> tuple[float | None, float | None
     )
 
 
+def _tolerant_net_sum(
+    flows: Sequence[tuple[str, float]],
+    window: Sequence[str],
+    *,
+    min_days: int = FLOW_5D_MIN_DAYS,
+) -> tuple[float | None, int | None]:
+    """Sum flows over trailing `window` tolerating 1-2 missing sessions (`min_days=3` of 5)."""
+    if not window:
+        return None, None
+    else:
+        pass
+    by_date = dict(flows)
+    present = [float(by_date[d]) for d in window if d in by_date and math.isfinite(by_date[d])]
+    n_days = len(present)
+    if n_days == 0:
+        return None, None
+    elif n_days < min_days:
+        return None, n_days
+    else:
+        return math.fsum(present), n_days
+
+
 def _large_net_from_books(
     books: list[dict[str, float]],
     sessions: list[str],
     *,
     min_coverage: float = FLOW_MIN_COVERAGE_RATIO,
-) -> tuple[float | None, float | None, str | None]:
-    """Sum member large-order flows with an explicit `X/N` coverage disclosure and 70% gate.
+    min_days: int = FLOW_5D_MIN_DAYS,
+    allow_fallback: bool = False,
+) -> tuple[float | None, float | None, int | None, str | None, str | None]:
+    """Sum member large-order flows with explicit `X/N` coverage, 70% gate, and tolerant 5D sum.
 
-    When `< 70%` of basket members have a latest-session snapshot, both totals remain `None`
-    while `flow_coverage` still reports `"X/N"` honestly so callers see why flows are gated.
+    Returns `(large_net, large_net_5d, large_net_5d_days, flow_coverage, flow_date)`.
     """
     if not books or not sessions:
-        return None, None, None
+        return None, None, None, None, None
     else:
         pass
     total = len(books)
-    last = sessions[-1]
-    latest_vals = [book[last] for book in books if last in book]
-    coverage = f"{len(latest_vals)}/{total}"
-    if len(latest_vals) / total < min_coverage:
-        return None, None, coverage
+    target_day = sessions[-1]
+    latest_vals = [book[target_day] for book in books if target_day in book]
+    if not latest_vals and allow_fallback and len(sessions) >= 2:
+        prev_day = sessions[-2]
+        prev_vals = [book[prev_day] for book in books if prev_day in book]
+        if prev_vals and (len(prev_vals) / total) >= min_coverage:
+            target_day = prev_day
+            latest_vals = prev_vals
+        else:
+            pass
     else:
         pass
-    latest = sum(latest_vals)
-    window = sessions[-5:]
-    parts = [sectors.net_sum(list(book.items()), window) for book in books]
-    valid_parts = [part for part in parts if part is not None]
-    if len(valid_parts) / total < min_coverage:
-        return latest, None, coverage
+
+    coverage = f"{len(latest_vals)}/{total}"
+    if len(latest_vals) / total >= min_coverage:
+        latest: float | None = math.fsum(latest_vals)
+        eff_flow_date: str | None = target_day
     else:
-        return latest, sum(valid_parts), coverage
+        latest = None
+        eff_flow_date = None
+
+    window = sessions[-5:]
+    valid_day_sums: list[float] = []
+    for day in window:
+        day_vals = [book[day] for book in books if day in book and math.isfinite(book[day])]
+        if day_vals and (len(day_vals) / total) >= min_coverage:
+            valid_day_sums.append(math.fsum(day_vals))
+        else:
+            pass
+    n_valid = len(valid_day_sums)
+    if n_valid >= min_days:
+        net_5d: float | None = math.fsum(valid_day_sums)
+        net_5d_days: int | None = n_valid
+    elif n_valid > 0:
+        net_5d = None
+        net_5d_days = n_valid
+    else:
+        net_5d = None
+        net_5d_days = None
+
+    return latest, net_5d, net_5d_days, coverage, eff_flow_date
 
 
 def _spx_members() -> list[str]:
@@ -641,6 +696,58 @@ class _DiagPrecomputed:
     close_maps: dict[str, dict[str, float]]
     # symbol -> (ema20_valid, ema20_above, sma50_valid, sma50_above) on `resolved_as_of`
     breadth_flags: dict[str, tuple[bool, bool, bool, bool]]
+    bars_by_symbol: dict[str, list[Bar]]
+    allow_fallback: bool
+
+
+def _breadth_flags_for_ordered_bars(
+    ordered: Sequence[Bar],
+    target_day: str | None,
+) -> tuple[bool, bool, bool, bool]:
+    """Compute `(ema20_valid, ema20_above, sma50_valid, sma50_above)` strictly on `target_day`."""
+    if target_day is None or not ordered:
+        return (False, False, False, False)
+    else:
+        pass
+    t_day = target_day[:10]
+    if ordered[-1].date[:10] == t_day:
+        sliced: Sequence[Bar] = ordered
+    elif ordered[-1].date[:10] < t_day:
+        return (False, False, False, False)
+    else:
+        sliced = [b for b in ordered if b.date[:10] <= t_day]
+        if not sliced or sliced[-1].date[:10] != t_day:
+            return (False, False, False, False)
+        else:
+            pass
+    closes: list[float] = []
+    for bar in sliced[-domain_baskets.EMA20_WARMUP_BARS :]:
+        c = domain_baskets._finite_pos(bar.close)
+        if c is None:
+            return (False, False, False, False)
+        else:
+            closes.append(c)
+    if not closes:
+        return (False, False, False, False)
+    else:
+        pass
+    last_close = closes[-1]
+    e20_valid = False
+    e20_above = False
+    s50_valid = False
+    s50_above = False
+    if len(closes) >= domain_baskets.EMA20_WINDOW:
+        e20_valid = True
+        e20_above = last_close > ema(closes, domain_baskets.EMA20_WINDOW)[-1]
+    else:
+        pass
+    if len(closes) >= domain_baskets.SMA50_WINDOW:
+        s50_valid = True
+        sma50_val = math.fsum(closes[-domain_baskets.SMA50_WINDOW :]) / domain_baskets.SMA50_WINDOW
+        s50_above = last_close > sma50_val
+    else:
+        pass
+    return (e20_valid, e20_above, s50_valid, s50_above)
 
 
 def _precompute_diag_cache(
@@ -649,6 +756,7 @@ def _precompute_diag_cache(
     sessions: Sequence[str],
     *,
     as_of: str | None,
+    allow_fallback: bool = False,
 ) -> _DiagPrecomputed:
     cutoff = as_of[:10] if as_of is not None else None
     if sessions:
@@ -682,10 +790,12 @@ def _precompute_diag_cache(
 
     close_maps: dict[str, dict[str, float]] = {}
     breadth_flags: dict[str, tuple[bool, bool, bool, bool]] = {}
+    ordered_bars: dict[str, list[Bar]] = {}
     for sym, raw_bars in bars_pool.items():
         if not raw_bars:
             close_maps[sym] = {}
             breadth_flags[sym] = (False, False, False, False)
+            ordered_bars[sym] = []
             continue
         else:
             pass
@@ -700,6 +810,7 @@ def _precompute_diag_cache(
             ordered = ordered[-TIER_BAR_LIMIT:]
         else:
             pass
+        ordered_bars[sym] = ordered
         cmap: dict[str, float] = {}
         for bar in ordered:
             c = domain_baskets._finite_pos(bar.close)
@@ -708,42 +819,7 @@ def _precompute_diag_cache(
             else:
                 pass
         close_maps[sym] = cmap
-
-        e20_valid = False
-        e20_above = False
-        s50_valid = False
-        s50_above = False
-        if resolved_as_of is not None and ordered and ordered[-1].date[:10] == resolved_as_of:
-            closes: list[float] = []
-            valid_tail = True
-            for bar in ordered[-domain_baskets.EMA20_WARMUP_BARS :]:
-                c = domain_baskets._finite_pos(bar.close)
-                if c is None:
-                    valid_tail = False
-                    break
-                else:
-                    closes.append(c)
-            if valid_tail and closes:
-                last_close = closes[-1]
-                if len(closes) >= domain_baskets.EMA20_WINDOW:
-                    e20_valid = True
-                    e20_above = last_close > ema(closes, domain_baskets.EMA20_WINDOW)[-1]
-                else:
-                    pass
-                if len(closes) >= domain_baskets.SMA50_WINDOW:
-                    s50_valid = True
-                    sma50_val = (
-                        math.fsum(closes[-domain_baskets.SMA50_WINDOW :])
-                        / domain_baskets.SMA50_WINDOW
-                    )
-                    s50_above = last_close > sma50_val
-                else:
-                    pass
-            else:
-                pass
-        else:
-            pass
-        breadth_flags[sym] = (e20_valid, e20_above, s50_valid, s50_above)
+        breadth_flags[sym] = _breadth_flags_for_ordered_bars(ordered, resolved_as_of)
 
     return _DiagPrecomputed(
         cal=tuple(diag_cal),
@@ -751,6 +827,8 @@ def _precompute_diag_cache(
         spy_map=spy_map,
         close_maps=close_maps,
         breadth_flags=breadth_flags,
+        bars_by_symbol=ordered_bars,
+        allow_fallback=allow_fallback,
     )
 
 
@@ -759,7 +837,12 @@ def _compute_row_diagnostics_fast(
     precomputed: _DiagPrecomputed,
     tier_snapshot: _TierUniverseSnapshot,
 ) -> _RowDiagnostics:
-    """Bit-identical to `_compute_row_diagnostics` using precomputed close maps & breadth."""
+    """Bit-identical to `_compute_row_diagnostics` using precomputed close maps & breadth.
+
+    When `precomputed.allow_fallback` is True (live read without explicit `as_of`) and the
+    latest SPY session lacks constituent coverage, falls back up to `INTERNAL_FALLBACK_LOOKBACK`
+    (5) prior SPY sessions so `breadth_ema20_pct` and `median_1w` do not collapse to NULL.
+    """
     unique_members = list(dict.fromkeys(members))
     configured = len(unique_members)
     cal = precomputed.cal
@@ -771,16 +854,33 @@ def _compute_row_diagnostics_fast(
     sorted_members = sorted(unique_members)
     close_maps = {sym: precomputed.close_maps.get(sym, {}) for sym in sorted_members}
     spy_map = precomputed.spy_map
-    end_date = cal[-1]
+
+    end_idx = len(cal) - 1
+    aligned_latest = sum(1 for sym in sorted_members if cal[end_idx] in close_maps[sym])
+    if not _passes_diag_coverage(aligned_latest, configured) and precomputed.allow_fallback:
+        min_idx = max(0, len(cal) - 1 - INTERNAL_FALLBACK_LOOKBACK)
+        for cand_idx in range(len(cal) - 2, min_idx - 1, -1):
+            cand_day = cal[cand_idx]
+            cand_aligned = sum(1 for sym in sorted_members if cand_day in close_maps[sym])
+            if _passes_diag_coverage(cand_aligned, configured):
+                end_idx = cand_idx
+                break
+            else:
+                pass
+    else:
+        pass
+
+    eff_cal = cal[: end_idx + 1]
+    end_date = eff_cal[-1]
 
     def _window_stats(
         lookback: int,
     ) -> tuple[float | None, float | None, float | None, int, str | None]:
-        if len(cal) <= lookback:
+        if len(eff_cal) <= lookback:
             return None, None, None, 0, None
         else:
             pass
-        start_date = cal[-1 - lookback]
+        start_date = eff_cal[-1 - lookback]
         rets_map, _ = domain_baskets._window_member_returns(
             close_maps, sorted_members, start_date, end_date
         )
@@ -817,12 +917,18 @@ def _compute_row_diagnostics_fast(
     skew_gap_1w = skew_1w_raw if w1_ok else None
     skew_gap_1m = skew_1m_raw if w1m_ok else None
 
+    use_precomputed_flags = end_date == precomputed.resolved_as_of
     ema20_above = 0
     ema20_total = 0
     sma50_above = 0
     sma50_total = 0
     for sym in sorted_members:
-        e_v, e_a, s_v, s_a = precomputed.breadth_flags.get(sym, (False, False, False, False))
+        if use_precomputed_flags:
+            e_v, e_a, s_v, s_a = precomputed.breadth_flags.get(sym, (False, False, False, False))
+        else:
+            e_v, e_a, s_v, s_a = _breadth_flags_for_ordered_bars(
+                precomputed.bars_by_symbol.get(sym, ()), end_date
+            )
         if e_v:
             ema20_total += 1
             if e_a:
@@ -909,7 +1015,7 @@ def _compute_row_diagnostics_fast(
                 sigma_w, _ = domain_baskets._trailing_weekly_ew_sigma(
                     close_maps,
                     sorted_members,
-                    cal,
+                    eff_cal,
                 )
                 hype_mat: bool | None = None
                 if sigma_w is not None and ew_1w is not None:
@@ -1203,6 +1309,82 @@ def _full_membership_since_fast(
     return None
 
 
+def _dollar_volume_on_day(bars: Sequence[Bar], session: str | None) -> float | None:
+    if session is None or not bars:
+        return None
+    else:
+        pass
+    target = session[:10]
+    for bar in reversed(bars[-10:]):
+        if bar.date[:10] == target:
+            close = bar.close
+            volume = bar.volume
+            if (
+                volume is None
+                or not math.isfinite(close)
+                or not math.isfinite(volume)
+                or close <= 0.0
+                or volume <= 0.0
+            ):
+                return None
+            else:
+                dv = close * volume
+                return dv if math.isfinite(dv) and dv > 0.0 else None
+        elif bar.date[:10] < target:
+            return None
+        else:
+            pass
+    return None
+
+
+def _row_large_net_pct_dv(
+    large_net: float | None,
+    bars: Sequence[Bar],
+    session: str | None,
+) -> float | None:
+    if large_net is None or not math.isfinite(large_net):
+        return None
+    else:
+        pass
+    dv = _dollar_volume_on_day(bars, session)
+    if dv is None or dv <= 0.0:
+        return None
+    else:
+        pct = (large_net / dv) * 100.0
+        return round(pct, 4) if math.isfinite(pct) else None
+
+
+def _basket_large_net_pct_dv(
+    large_net: float | None,
+    member_names: Sequence[str],
+    member_flows: Mapping[str, Mapping[str, float]],
+    member_bars: Mapping[str, Sequence[Bar]],
+    flow_date: str | None,
+) -> float | None:
+    if large_net is None or flow_date is None or not math.isfinite(large_net):
+        return None
+    else:
+        pass
+    total_dv = 0.0
+    matched = 0
+    for name in member_names:
+        if flow_date not in member_flows.get(name, {}):
+            continue
+        else:
+            pass
+        dv = _dollar_volume_on_day(member_bars.get(name, ()), flow_date)
+        if dv is not None:
+            total_dv += dv
+            matched += 1
+        else:
+            pass
+    if matched == 0 or not math.isfinite(total_dv) or total_dv <= 0.0:
+        return None
+    else:
+        pct = (large_net / total_dv) * 100.0
+        return round(pct, 4) if math.isfinite(pct) else None
+
+
 def _row(
     conn: sqlite3.Connection,
     group_key: str,
@@ -1223,14 +1405,31 @@ def _row(
     t = market.trend(closes)
     volumes = [b.volume for b in bars]
     rel = {k: sectors.relative(closes, spy, n) for k, n in sectors.PERIODS.items()}
+    if len(sessions) >= 6:
+        cutoff_1w = sessions[-6]
+        closes_1w = [(d, c) for d, c in closes if d <= cutoff_1w]
+        spy_1w = [(d, c) for d, c in spy if d <= cutoff_1w]
+        prev_1w_rel_1m = sectors.relative(closes_1w, spy_1w, 21)
+        prev_1w_rel_3m = sectors.relative(closes_1w, spy_1w, 63)
+    else:
+        prev_1w_rel_1m = None
+        prev_1w_rel_3m = None
+
     is_custom_basket = symbol in BASKET_MEMBERS
     flow_coverage: str | None = None
+    large_net_5d_days: int | None = None
+    large_net_pct_dv: float | None = None
     if is_custom_basket:
-        parts = [member_bars[name] for name in BASKET_MEMBERS[symbol] if member_bars.get(name)]
+        b_members = BASKET_MEMBERS[symbol]
+        parts = [member_bars[name] for name in b_members if member_bars.get(name)]
         rvol_1d, rvol_5d = _rvol_from_parts(parts)
-        books = [member_flows[name] for name in BASKET_MEMBERS[symbol]]
-        large_net, large_net_5d, flow_coverage = _large_net_from_books(books, sessions)
-        flow_date = sessions[-1] if large_net is not None and sessions else None
+        books = [member_flows[name] for name in b_members]
+        large_net, large_net_5d, large_net_5d_days, flow_coverage, flow_date = (
+            _large_net_from_books(books, sessions, allow_fallback=(as_of is None))
+        )
+        large_net_pct_dv = _basket_large_net_pct_dv(
+            large_net, b_members, member_flows, member_bars, flow_date
+        )
         full_since = _full_membership_since_fast(
             symbol, member_bars, bars, member_first_dates=member_first_dates
         )
@@ -1246,9 +1445,17 @@ def _row(
         rvol_1d = sectors.relative_volume(volumes)
         rvol_5d = sectors.relative_volume(volumes, days=5)
         last_flow = flows[-1] if flows else None
-        same_day = last_flow is not None and sessions and last_flow[0] == sessions[-1]
-        large_net = last_flow[1] if same_day else None
-        large_net_5d = sectors.net_sum(flows, sessions[-5:])
+        same_day = last_flow is not None and bool(sessions) and last_flow[0] == sessions[-1]
+        lag_1d = (
+            last_flow is not None
+            and as_of is None
+            and len(sessions) >= 2
+            and last_flow[0] == sessions[-2]
+        )
+        large_net = last_flow[1] if (same_day or lag_1d) else None
+        eff_flow_day = last_flow[0] if (same_day or lag_1d) else None
+        large_net_5d, large_net_5d_days = _tolerant_net_sum(flows, sessions[-5:])
+        large_net_pct_dv = _row_large_net_pct_dv(large_net, bars, eff_flow_day)
         flow_date = last_flow[0] if last_flow else None
         full_since = None
         weighting_mode = "etf"
@@ -1276,10 +1483,14 @@ def _row(
         rvol_5d=rvol_5d,
         large_net=large_net,
         large_net_5d=large_net_5d,
+        large_net_5d_days=large_net_5d_days,
+        large_net_pct_dv=large_net_pct_dv,
         flow_date=flow_date,
         quadrant=quadrant,
         as_of=closes[-1][0] if closes else None,
         gap=_gap(bars, volumes, rel, basket=is_custom_basket),
+        prev_1w_rel_1m=prev_1w_rel_1m,
+        prev_1w_rel_3m=prev_1w_rel_3m,
         stretch=_stretch_model(sc),
         cluster=cluster,
         weighting_mode=weighting_mode,
@@ -1745,6 +1956,28 @@ def _sectors_screen(
         preloaded_bars=member_bars,
         preloaded_facts=preloaded_facts,
     )
+    if (
+        as_of is None
+        and eff_as_of is not None
+        and tier_snapshot.benchmarks.status != "ok"
+        and len(sessions) > 1
+    ):
+        prior_days = sessions[-2 : -(INTERNAL_FALLBACK_LOOKBACK + 2) : -1]
+        for cand_day in prior_days:
+            cand_snap = _tier_universe_snapshot(
+                conn,
+                cand_day,
+                cut_as_of=cand_day,
+                preloaded_bars=tier_snapshot.bars_by_symbol,
+                preloaded_facts=preloaded_facts,
+            )
+            if cand_snap.benchmarks.status == "ok":
+                tier_snapshot = cand_snap
+                break
+            else:
+                pass
+    else:
+        pass
     diag_bars_pool: dict[str, list[Bar]] = dict(tier_snapshot.bars_by_symbol)
     diag_bars_pool.update(member_bars)
 
@@ -1756,6 +1989,7 @@ def _sectors_screen(
             spy_bars,
             sessions,
             as_of=eff_as_of,
+            allow_fallback=(as_of is None),
         )
         for sym, members in BASKET_MEMBERS.items():
             diagnostics_by_symbol[sym] = _compute_row_diagnostics_fast(

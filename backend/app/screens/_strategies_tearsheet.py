@@ -12,21 +12,29 @@ import numpy as np
 from fastapi import HTTPException
 
 from app.data import store
+from app.domain import portfolio_combiner as pc
 from app.domain import quant_math as qm
 from app.domain import strategy_engine as eng
+from app.domain import strategy_fast as sf
 from app.domain import strategy_spec as sp
 from app.domain import strategy_validation as sv
 from app.domain import verify_core
 from app.domain.bars import Bar
 from app.screens._strategies_bundle import (
+    _check_upstream_events_not_drifted,
     _compute_dev_cutoff_from_bars,
     _load_dev_vix_series,
     _StrategyReadContext,
     load_strategy_market_bundle,
 )
 from app.screens._strategies_models import (
+    CombineCorrelationMatrixModel,
+    CombineDiversificationModel,
+    CombinePortfolioMetricsModel,
+    CombineStrategyIdentityModel,
     EnumItemModel,
     StrategyBacktestResponse,
+    StrategyCombineResponse,
     StrategyCompareCorrelationModel,
     StrategyCompareItemModel,
     StrategyCompareResponse,
@@ -914,6 +922,228 @@ def _build_compare_strategies(
             total_return_corr=_pairwise_pearson_matrix(total_ret_series),
             active_return_corr=_pairwise_pearson_matrix(active_ret_series),
         ),
+    )
+
+
+def _parse_combine_ids(ids_raw: str) -> list[int]:
+    parts = [p.strip() for p in ids_raw.split(",") if p.strip()]
+    if len(parts) < pc.MIN_STRATEGIES or len(parts) > pc.MAX_STRATEGIES:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"组合合成需要 {pc.MIN_STRATEGIES}..{pc.MAX_STRATEGIES} 个策略 ID，"
+                f"当前收到 {len(parts)} 个"
+            ),
+        )
+    else:
+        pass
+    out: list[int] = []
+    seen: set[int] = set()
+    for p in parts:
+        if not p.isdigit():
+            raise HTTPException(status_code=422, detail=f"非法策略 ID：{p!r}")
+        else:
+            pass
+        val = int(p)
+        if val <= 0:
+            raise HTTPException(status_code=422, detail=f"策略 ID 必须为正整数：{val}")
+        else:
+            pass
+        if val in seen:
+            raise HTTPException(status_code=422, detail=f"重复策略 ID：{val}")
+        else:
+            seen.add(val)
+            out.append(val)
+    return out
+
+
+def _build_combine_strategies(
+    conn: sqlite3.Connection,
+    *,
+    ids_raw: str,
+    weighting: pc.WeightingMethod = "equal_weight",
+    rebalance: pc.RebalanceFreq = "monthly",
+    cov_window: int = pc.DEFAULT_COV_WINDOW,
+) -> StrategyCombineResponse:
+    """Combine 2..5 strategies on common overlap dates with strict 0-peek OOS enforcement.
+
+    Forces `dev_only` (`< FINAL_OOS_START`) whenever ANY requested strategy is not
+    `promoted_verified` (or if the ledger hash chain / upstream events fail verification).
+    """
+    strategy_ids = _parse_combine_ids(ids_raw)
+    rows: list[sqlite3.Row] = []
+    specs: list[sp.StrategySpec] = []
+    for sid in strategy_ids:
+        row = store.get_strategy(conn, sid)
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"策略 #{sid} 不存在")
+        else:
+            pass
+        try:
+            spec = sp.parse_strategy_spec_json(str(row["definition_json"]))
+        except (ValueError, sp.StrategySpecError) as exc:
+            raise HTTPException(status_code=422, detail=f"策略 #{sid} 定义解析失败：{exc}") from exc
+        rows.append(row)
+        specs.append(spec)
+
+    chain_ok, _ = store.verify_strategy_trial_chain(conn)
+    all_promoted_verified = True
+    for row, spec in zip(rows, specs, strict=True):
+        if not _strategy_is_promoted_verified(conn, row, chain_ok=chain_ok):
+            all_promoted_verified = False
+            break
+        else:
+            pass
+        refs_ok, _ = _check_upstream_events_not_drifted(conn, spec)
+        if not refs_ok:
+            all_promoted_verified = False
+            break
+        else:
+            pass
+
+    eff_split: TearsheetSplit = "full_unsealed" if all_promoted_verified else "dev_only"
+
+    ctx = _StrategyReadContext()
+    all_syms: list[str] = []
+    need_divs = False
+    need_us3m = False
+    for spec in specs:
+        all_syms.extend(sp.referenced_symbols(spec))
+        if spec.return_basis == "total_return":
+            need_divs = True
+        else:
+            pass
+        if spec.execution.cash_yield == "US3M":
+            need_us3m = True
+        else:
+            pass
+    ctx.preload_symbols(conn, all_syms, need_dividends=need_divs, need_us3m=need_us3m)
+
+    key_counts: dict[str, int] = {}
+    for row in rows:
+        k = str(row["key"])
+        key_counts[k] = key_counts.get(k, 0) + 1
+
+    series_inputs: list[pc.StrategySeriesInput] = []
+    for row, spec in zip(rows, specs, strict=True):
+        try:
+            if eff_split == "dev_only":
+                dev_end_date, _ = _compute_dev_cutoff_from_bars(
+                    conn, spec, oos_start=verify_core.FINAL_OOS_START, ctx=ctx
+                )
+                bundle, _, _ = load_strategy_market_bundle(
+                    conn,
+                    spec,
+                    as_of=dev_end_date,
+                    max_bar_date_exclusive=verify_core.FINAL_OOS_START,
+                    event_cutoff=dev_end_date,
+                    require_event_ledger=False,
+                    ctx=ctx,
+                )
+                bt = sf.fast_run_strategy_backtest(spec, bundle, as_of=dev_end_date)
+            else:
+                bundle, _, _ = load_strategy_market_bundle(
+                    conn,
+                    spec,
+                    as_of=None,
+                    require_event_ledger=False,
+                    ctx=ctx,
+                )
+                bt = sf.fast_run_strategy_backtest(spec, bundle, as_of=None)
+            if len(bt.days) < 3:
+                raise ValueError("scored sessions < 1")
+            else:
+                pass
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422, detail=f"策略 #{row['id']} 回测执行失败：{exc}"
+            ) from exc
+
+        scored = bt.days[2:]
+        dates_s = [d.date for d in scored]
+        rets_s = [float(d.r_stage_b) for d in scored]
+        exps_s = [
+            min(
+                1.0,
+                max(
+                    0.0, math.fsum(max(0.0, float(d.close_weights.get(s, 0.0))) for s in bt.symbols)
+                ),
+            )
+            for d in scored
+        ]
+        last_dec = bt.days[-1].decision
+        tw_map: dict[str, float] = {
+            s: float(w) for s, w in last_dec.target_weights.items() if float(w) > 1e-12
+        }
+        if (
+            last_dec.defensive_allocation is not None
+            and float(last_dec.defensive_allocation.weight) > 1e-12
+        ):
+            dsym = last_dec.defensive_allocation.symbol
+            tw_map[dsym] = tw_map.get(dsym, 0.0) + float(last_dec.defensive_allocation.weight)
+        else:
+            pass
+        te_val = max(0.0, float(last_dec.sleeve_exposure))
+        raw_key = str(row["key"])
+        eff_key = f"{raw_key}_v{row['version']}" if key_counts.get(raw_key, 0) > 1 else raw_key
+        eff_name = spec.name.strip() if spec.name and spec.name.strip() else eff_key
+        series_inputs.append(
+            pc.StrategySeriesInput(
+                strategy_id=int(row["id"]),
+                key=eff_key,
+                name=eff_name,
+                dates=dates_s,
+                daily_returns=rets_s,
+                daily_exposures=exps_s,
+                target_weights=tw_map,
+                target_exposure=te_val,
+            )
+        )
+
+    try:
+        res = pc.combine_strategies(
+            series_inputs,
+            weighting=weighting,
+            rebalance=rebalance,
+            cov_window=cov_window,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"组合合成失败：{exc}") from exc
+
+    raw = res.to_dict()
+    return StrategyCombineResponse(
+        version=raw["version"],
+        split=eff_split,
+        oos_start=verify_core.FINAL_OOS_START,
+        all_promoted_verified=all_promoted_verified,
+        weighting=res.weighting,
+        rebalance=res.rebalance,
+        cov_window=res.cov_window,
+        n_common_sessions=res.n_common_sessions,
+        common_start=res.common_start,
+        common_end=res.common_end,
+        strategies=[CombineStrategyIdentityModel(**s) for s in raw["strategies"]],
+        dates=raw["dates"],
+        combined_returns=raw["combined_returns"],
+        combined_exposures=raw["combined_exposures"],
+        weights_history=raw["weights_history"],
+        combined_equity=raw["combined_equity"],
+        combined_drawdown_pct=raw["combined_drawdown_pct"],
+        individual_equities=raw["individual_equities"],
+        individual_drawdowns_pct=raw["individual_drawdowns_pct"],
+        combined_metrics=CombinePortfolioMetricsModel(**raw["combined_metrics"]),
+        individual_metrics={
+            k: CombinePortfolioMetricsModel(**v) for k, v in raw["individual_metrics"].items()
+        },
+        delta_vs_best_single_dd_pp=raw["delta_vs_best_single_dd_pp"],
+        delta_vs_avg_sharpe=raw["delta_vs_avg_sharpe"],
+        latest_weights=raw["latest_weights"],
+        risk_contributions_pct=raw["risk_contributions_pct"],
+        correlation_matrix=CombineCorrelationMatrixModel(**raw["correlation_matrix"]),
+        diversification=CombineDiversificationModel(**raw["diversification"]),
+        combined_target_exposure=raw["combined_target_exposure"],
+        combined_symbol_weights=raw["combined_symbol_weights"],
+        cash_weight=raw["cash_weight"],
     )
 
 

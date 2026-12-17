@@ -31,6 +31,7 @@ def test_an_extreme_percentile_is_labeled_without_changing_the_conclusion(tmp_pa
             ],
             "t",
         )
+        store.bump_generation(conn)
         conn.commit()
         conn.close()
         body = client.get("/api/screens/market").json()

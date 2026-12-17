@@ -1,3 +1,8 @@
+import logging
+import os
+import sqlite3
+import sys
+import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,7 +20,9 @@ from app.screens import (
     events,
     holdings,
     market,
+    memo,
     momentum,
+    news,
     quant_math_api,
     radar,
     sectors,
@@ -26,7 +33,46 @@ from app.screens import (
 )
 from app.screens import watchlist as watchlist_screen
 
+logger = logging.getLogger(__name__)
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
+def _should_skip_startup_warm() -> bool:
+    disable_raw = os.environ.get("TB_DISABLE_STARTUP_WARM", "").strip().lower()
+    return (
+        disable_raw in {"1", "true", "yes", "on"}
+        or "PYTEST_CURRENT_TEST" in os.environ
+        or "pytest" in sys.modules
+    )
+
+
+def _run_startup_snapshot_warm() -> int:
+    """Preload persisted SQLite `screen_snapshots` into in-process `memo` RAM cache."""
+    warm_conn: sqlite3.Connection | None = None
+    try:
+        warm_conn = connect(readonly=True)
+        return memo.preload_persisted_snapshots(warm_conn)
+    except Exception:
+        logger.debug("startup snapshot warm skipped due to error", exc_info=True)
+        return 0
+    finally:
+        if warm_conn is not None:
+            warm_conn.close()
+        else:
+            pass
+
+
+def _start_startup_warm_thread() -> threading.Thread | None:
+    if _should_skip_startup_warm():
+        return None
+    else:
+        thread = threading.Thread(
+            target=_run_startup_snapshot_warm,
+            name="tb-startup-snapshot-warm",
+            daemon=True,
+        )
+        thread.start()
+        return thread
 
 
 @asynccontextmanager
@@ -37,6 +83,7 @@ async def lifespan(_: FastAPI):
         watchlist.ensure_fixed(conn, datetime.now(UTC))
     finally:
         conn.close()
+    _start_startup_warm_thread()
     try:
         yield
     finally:
@@ -94,6 +141,7 @@ modules = (
     events,
     strategies,
     radar,
+    news,
     quant_math_api,
     watchlist_screen,
     watchlist,

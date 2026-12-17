@@ -428,6 +428,7 @@ def test_breadth_morning_fallback_uses_prior_passing_session_and_explicit_as_of_
         for sym in constituents[2:]:
             for d in days[-6:]:
                 conn2.execute("DELETE FROM daily_bars WHERE symbol = ? AND date = ?", (sym, d))
+        store.bump_generation(conn2)
         conn2.commit()
     finally:
         conn2.close()
