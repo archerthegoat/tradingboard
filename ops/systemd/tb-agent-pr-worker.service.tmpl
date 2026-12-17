@@ -22,16 +22,20 @@ Environment=XDG_CACHE_HOME=__STATE_DIR__/home/.cache
 Environment=npm_config_cache=__STATE_DIR__/npm-cache
 Environment=UV_PYTHON_PREFERENCE=managed
 Environment=UV_CACHE_DIR=__STATE_DIR__/uv-cache
-Environment=PYTEST_ADDOPTS=-n 2
+Environment=PYTEST_ADDOPTS=-n 1
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
 Environment=MKL_NUM_THREADS=1
 Environment=TB_MODE_B_STATE_DIR=__STATE_DIR__
+Environment=TB_MODE_B_DAILY_CAP=2
 EnvironmentFile=-__STATE_DIR__/worker.env
 ExecStartPre=/usr/bin/env mkdir -p __STATE_DIR__/home/.config __STATE_DIR__/home/.cache __STATE_DIR__/npm-cache __STATE_DIR__/uv-cache
 ExecStart=/usr/bin/env uv run --project __REPO__/backend --no-sync python __REPO__/scripts/mode_b_worker.py --once --auto-fix-open-prs --repo-dir __REPO__ --state-dir __STATE_DIR__
 UMask=0077
-MemoryMax=3G
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=75%
+MemoryMax=2G
 TasksMax=256
 TimeoutStartSec=1800
 NoNewPrivileges=true

@@ -112,7 +112,10 @@ Target branch: ${TB_BRANCH_NAME:-agent/issue-unknown}
 - Network & Git isolation: do NOT run \`git push\`, do NOT open/edit PRs, and do NOT call GitHub APIs; leave verified changes in the worktree so \`scripts/mode_b_worker.py\` can run preflight and push safely.
 
 ## Verification Requirement
-- Run targeted unit tests plus \`make check\` (or the relevant backend/frontend lint & test checks) before exiting with status 0.
+- Run fast targeted checks ONLY for your touched files/modules before exiting with status 0:
+  - Backend touches: \`cd backend && OPENBLAS_NUM_THREADS=1 uv run ruff check <touched_py> && uv run pytest tests/test_style.py <targeted_test_files> -q\`
+  - Frontend touches: \`cd frontend && npx vitest run <targeted_test_files> && npx tsc --noEmit\`
+- Do NOT run the full repository \`make check\` inside this runner: \`scripts/mode_b_worker.py\` runs the authoritative full \`make check\` once during preflight (avoiding redundant 2-vCPU peak contention).
 
 ## Authorized Issue Specification
 EOF
@@ -129,5 +132,9 @@ EOF
 } > "${PROMPT_FILE}"
 
 export TB_PROMPT_FILE="${PROMPT_FILE}"
+export PYTEST_ADDOPTS="${PYTEST_ADDOPTS:--n 1}"
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
+export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
 cd "${WORKTREE_DIR}"
 bash -c "${TB_AGENT_CLI_CMD}" _ "${PROMPT_FILE}" < "${PROMPT_FILE}"

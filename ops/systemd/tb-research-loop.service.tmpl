@@ -24,7 +24,10 @@ Environment=MKL_NUM_THREADS=1
 Environment=TB_ACTOR=agent
 EnvironmentFile=-__STATE_DIR__/research.env
 ExecStart=/usr/bin/env python3 __WORKSPACE__/ops/research/loop_b_runner.py --once --queue-dir __STATE_DIR__/queue --state-dir __STATE_DIR__ --api __TB_API_URL__ --tb-cmd __TB_CMD__ --max-daily-trials 5
-MemoryMax=2G
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=75%
+MemoryMax=1536M
 TasksMax=128
 TimeoutStartSec=1800
 UMask=0077

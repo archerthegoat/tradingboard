@@ -1,8 +1,8 @@
 [Unit]
-Description=Run TradingBoard External 7x24 Loop (b) Research Qualification every 6 hours
+Description=Run TradingBoard External 7x24 Loop (b) Research Qualification nightly (DeepSeek off-peak)
 
 [Timer]
-OnCalendar=00/6:00:00
+OnCalendar=*-*-* 02:00:00 Asia/Shanghai
 RandomizedDelaySec=120
 Persistent=true
 Unit=tb-research-loop.service

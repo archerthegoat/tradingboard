@@ -1,0 +1,341 @@
+"""Pure-stdlib OpenAI-compatible DeepSeek HTTP client (streaming & non-streaming).
+
+Supports configurable DeepSeek endpoints & models via env vars (cleanly overridable for
+DeepSeek V4 models):
+- `DEEPSEEK_API_BASE` (default `https://api.deepseek.com`)
+- `DEEPSEEK_FAST_MODEL` (default `deepseek-chat`)
+- `DEEPSEEK_DEEP_MODEL` (default `deepseek-reasoner`)
+- `DEEPSEEK_KEY_FILE` (preferred `chmod 600` secret file) or `DEEPSEEK_API_KEY`
+
+Zero third-party dependencies (`urllib.request` only), `BARE_IF_LIMIT = 0`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+DEFAULT_API_BASE = "https://api.deepseek.com"
+DEFAULT_FAST_MODEL = "deepseek-chat"
+DEFAULT_DEEP_MODEL = "deepseek-reasoner"
+DEFAULT_TIMEOUT_SECONDS = 90.0
+
+
+class DeepSeekConfigError(RuntimeError):
+    """Raised when DeepSeek API key or endpoint configuration is missing or unsafe."""
+
+
+class DeepSeekAPIError(RuntimeError):
+    """Raised when the upstream DeepSeek API returns a transport or HTTP error."""
+
+
+@dataclass(frozen=True)
+class DeepSeekConfig:
+    api_base: str
+    fast_model: str
+    deep_model: str
+    api_key: str | None
+
+
+@dataclass(frozen=True)
+class DeepSeekResponse:
+    model: str
+    content: str
+    reasoning_content: str
+    finish_reason: str | None
+    usage: dict[str, Any]
+
+
+def resolve_deepseek_api_key(environ: dict[str, str] | None = None) -> str | None:
+    """Resolve DeepSeek API key from `DEEPSEEK_KEY_FILE` (preferred) or `DEEPSEEK_API_KEY`."""
+    env = os.environ if environ is None else environ
+    key_file_raw = str(env.get("DEEPSEEK_KEY_FILE") or "").strip()
+    if key_file_raw:
+        key_path = Path(key_file_raw)
+        if not key_path.is_file():
+            raise DeepSeekConfigError(f"DEEPSEEK_KEY_FILE does not exist: {key_file_raw}")
+        else:
+            pass
+        try:
+            lines = key_path.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            raise DeepSeekConfigError(f"Unable to read DEEPSEEK_KEY_FILE: {exc}") from exc
+        for line in lines:
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#"):
+                return stripped
+            else:
+                pass
+        raise DeepSeekConfigError("DEEPSEEK_KEY_FILE is empty")
+    else:
+        pass
+
+    raw_key = str(env.get("DEEPSEEK_API_KEY") or "").strip()
+    if raw_key:
+        return raw_key
+    else:
+        return None
+
+
+def _validate_api_base(raw_base: str) -> str:
+    cleaned = raw_base.strip().rstrip("/")
+    if not cleaned:
+        return DEFAULT_API_BASE
+    else:
+        pass
+    parsed = urllib.parse.urlparse(cleaned)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if (scheme == "https" and bool(host)) or (
+        scheme == "http" and host in ("127.0.0.1", "localhost", "::1")
+    ):
+        return cleaned
+    else:
+        raise DeepSeekConfigError(
+            f"Unsafe DEEPSEEK_API_BASE {raw_base!r}: requires https:// or loopback http://"
+        )
+
+
+def load_deepseek_config(environ: dict[str, str] | None = None) -> DeepSeekConfig:
+    """Load DeepSeek endpoint, models, and optional API key from environment."""
+    env = os.environ if environ is None else environ
+    api_base = _validate_api_base(str(env.get("DEEPSEEK_API_BASE") or DEFAULT_API_BASE))
+    fast_model = str(env.get("DEEPSEEK_FAST_MODEL") or DEFAULT_FAST_MODEL).strip()
+    if not fast_model:
+        fast_model = DEFAULT_FAST_MODEL
+    else:
+        pass
+    deep_model = str(env.get("DEEPSEEK_DEEP_MODEL") or DEFAULT_DEEP_MODEL).strip()
+    if not deep_model:
+        deep_model = DEFAULT_DEEP_MODEL
+    else:
+        pass
+    api_key = resolve_deepseek_api_key(dict(env))
+    return DeepSeekConfig(
+        api_base=api_base,
+        fast_model=fast_model,
+        deep_model=deep_model,
+        api_key=api_key,
+    )
+
+
+def _completions_url(api_base: str) -> str:
+    base = api_base.rstrip("/")
+    if base.endswith("/v1"):
+        return f"{base}/chat/completions"
+    else:
+        return f"{base}/v1/chat/completions"
+
+
+class DeepSeekClient:
+    """Minimal stdlib OpenAI-compatible DeepSeek client with injectable HTTP opener."""
+
+    def __init__(
+        self,
+        config: DeepSeekConfig | None = None,
+        *,
+        opener: Callable[..., Any] | None = None,
+    ) -> None:
+        self.config = load_deepseek_config() if config is None else config
+        self._opener = urllib.request.urlopen if opener is None else opener
+
+    def is_configured(self) -> bool:
+        return bool(self.config.api_key)
+
+    def _require_key(self) -> str:
+        if not self.config.api_key:
+            raise DeepSeekConfigError(
+                "DeepSeek API key not configured (set DEEPSEEK_KEY_FILE or DEEPSEEK_API_KEY)"
+            )
+        else:
+            return self.config.api_key
+
+    def _build_request(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        model: str,
+        stream: bool,
+        temperature: float | None = None,
+        max_tokens: int = 2048,
+        response_format: dict[str, Any] | None = None,
+    ) -> urllib.request.Request:
+        api_key = self._require_key()
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "stream": stream,
+            "max_tokens": max(64, int(max_tokens)),
+        }
+        if temperature is not None:
+            body["temperature"] = float(temperature)
+        else:
+            pass
+        if response_format is not None:
+            body["response_format"] = response_format
+        else:
+            pass
+        payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream" if stream else "application/json",
+            "User-Agent": "TradingBoard-Sidecar/7.0",
+        }
+        return urllib.request.Request(
+            _completions_url(self.config.api_base),
+            data=payload,
+            headers=headers,
+            method="POST",
+        )
+
+    def chat_complete(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        model: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int = 2048,
+        response_format: dict[str, Any] | None = None,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    ) -> DeepSeekResponse:
+        """Execute a non-streaming chat completion request."""
+        chosen_model = self.config.fast_model if model is None else model
+        req = self._build_request(
+            messages,
+            model=chosen_model,
+            stream=False,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            response_format=response_format,
+        )
+        try:
+            with self._opener(req, timeout=timeout) as resp:
+                raw_bytes = resp.read()
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:400]
+            raise DeepSeekAPIError(f"DeepSeek HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            raise DeepSeekAPIError(f"DeepSeek transport error: {exc}") from exc
+
+        try:
+            data = json.loads(raw_bytes.decode("utf-8"))
+        except ValueError as exc:
+            raise DeepSeekAPIError(f"DeepSeek returned invalid JSON: {exc}") from exc
+
+        choices = data.get("choices") if isinstance(data, dict) else None
+        if not isinstance(choices, list) or not choices:
+            raise DeepSeekAPIError("DeepSeek response missing choices")
+        else:
+            pass
+        first = choices[0] if isinstance(choices[0], dict) else {}
+        message = first.get("message") if isinstance(first.get("message"), dict) else {}
+        content = str(message.get("content") or "")
+        reasoning = str(message.get("reasoning_content") or "")
+        finish_reason = (
+            str(first.get("finish_reason")) if first.get("finish_reason") is not None else None
+        )
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        resp_model = str(data.get("model") or chosen_model)
+        return DeepSeekResponse(
+            model=resp_model,
+            content=content,
+            reasoning_content=reasoning,
+            finish_reason=finish_reason,
+            usage=usage,
+        )
+
+    def stream_chat(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        model: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int = 2048,
+        timeout: float = 120.0,
+    ) -> Iterator[dict[str, Any]]:
+        """Stream OpenAI-compatible SSE chunks as structured events."""
+        chosen_model = self.config.fast_model if model is None else model
+        req = self._build_request(
+            messages,
+            model=chosen_model,
+            stream=True,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        try:
+            resp = self._opener(req, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:400]
+            raise DeepSeekAPIError(f"DeepSeek stream HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            raise DeepSeekAPIError(f"DeepSeek stream transport error: {exc}") from exc
+
+        last_finish_reason: str | None = None
+        last_usage: dict[str, Any] = {}
+        with resp:
+            for raw_line in resp:
+                line = (
+                    raw_line.decode("utf-8", errors="replace")
+                    if isinstance(raw_line, (bytes, bytearray))
+                    else str(raw_line)
+                ).strip()
+                if not line or line.startswith(":"):
+                    continue
+                else:
+                    pass
+                if not line.startswith("data:"):
+                    continue
+                else:
+                    pass
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                else:
+                    pass
+                try:
+                    chunk = json.loads(data_str)
+                except ValueError:
+                    continue
+                if not isinstance(chunk, dict):
+                    continue
+                else:
+                    pass
+                if isinstance(chunk.get("usage"), dict):
+                    last_usage = chunk["usage"]
+                else:
+                    pass
+                choices = chunk.get("choices")
+                if not isinstance(choices, list) or not choices:
+                    continue
+                else:
+                    pass
+                first = choices[0] if isinstance(choices[0], dict) else {}
+                if first.get("finish_reason") is not None:
+                    last_finish_reason = str(first["finish_reason"])
+                else:
+                    pass
+                delta = first.get("delta") if isinstance(first.get("delta"), dict) else {}
+                reasoning_piece = delta.get("reasoning_content")
+                if isinstance(reasoning_piece, str) and reasoning_piece:
+                    yield {"type": "reasoning", "text": reasoning_piece}
+                else:
+                    pass
+                content_piece = delta.get("content")
+                if isinstance(content_piece, str) and content_piece:
+                    yield {"type": "delta", "text": content_piece}
+                else:
+                    pass
+
+        yield {
+            "type": "done",
+            "finish_reason": last_finish_reason or "stop",
+            "usage": last_usage,
+        }
