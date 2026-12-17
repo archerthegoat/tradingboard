@@ -1,34 +1,48 @@
 #!/usr/bin/env python3
 """External isolated 7x24 Loop (b) research orchestrator & Daily Human OOS Review Inbox.
 
-Pure Python 3.12 stdlib (`BARE_IF_LIMIT = 0`), zero secrets, zero private specs, zero
+Pure Python 3.9+ stdlib (`BARE_IF_LIMIT = 0`), zero secrets, zero private specs, zero
 backend LLM calls. Designed to run inside an external isolated research workspace and talk
 to TradingBoard strictly via `TB_AGENT_TOKEN` + `--api` (or `--db` in offline tests).
 
 Hard security & statistical-rigor invariants:
-1. NEVER reads, forwards, or requires `TB_HUMAN_TOKEN` (explicitly stripped from child env).
+1. NEVER reads, forwards, or requires `TB_HUMAN_TOKEN`, `TB_WRITE_TOKEN`, `GITHUB_TOKEN`,
+   `GH_TOKEN`, or `*_API_KEY` (explicitly stripped from child env; Role-3 critic subprocess
+   additionally strips `TB_AGENT_TOKEN`).
 2. NEVER calls `promote-check`, `promote`, `publish`, or `full_unsealed` (ZERO OOS access).
-3. Two-stage FDR protection:
-   - Stage 1: runs zero-ledger `tb {strategies,events} qualify` pre-filter across queued specs.
+3. Two-stage FDR protection + optional Stage-0 vectorized grid/orthogonal sweep (`--grid-spec`):
+   - Stage 0 (optional `--grid-spec`): expands parameter grid, screens in-process via
+     `strategy_fast` (when `--db` is provided) with greedy correlation orthogonality filter,
+     and queues only top orthogonal candidates.
+   - Stage 1: runs zero-ledger `tb {strategies,events} qualify` pre-filter across queued specs
+     (Protocol v2.1 event defaults `min_episodes=8`, `min_same_sign_pct=65%`,
+     `min_median_excess_pp=0.0`; in-cycle `batch_seen` dedup by canonical & `tb` spec hash;
+     non-retryable `rc=10` validation errors quarantined in `seen_specs`).
    - Stage 2: promotes only top Stage-1 survivors into `tb ... qualify --commit` up to a strict
      UTC daily ledger trial budget (`--max-daily-trials`, `DAILY_TRIAL_BUDGET_REACHED`).
 4. Soft circuit breaker: touching `<state-dir>/PAUSE` halts new work cleanly without error.
-5. Optional zero-context Role-3 counter-thesis hook (`TB_RESEARCH_CRITIC_CMD`) runs ONLY on
-   `promote_ready == True` survivors, then emits `<state-dir>/inbox/YYYY-MM-DD.md` with exact
-   human-only `TB_HUMAN_TOKEN` commands for manual OOS unseal.
+5. Optional zero-context Role-3 counter-thesis hook (`TB_RESEARCH_CRITIC_CMD`, zero
+   `TB_AGENT_TOKEN`) runs ONLY on `promote_ready == True` survivors, then merges into
+   cumulative `<state-dir>/inbox/YYYY-MM-DD.{json,md}` (never clobbering earlier same-UTC-day
+   survivors) with enriched Bench B / FDR / MC / Tearsheet URL context and shell-escaped
+   human-only `TB_HUMAN_TOKEN` commands.
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
 import hashlib
+import itertools
 import json
+import math
 import os
+import re
 import shlex
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -36,15 +50,33 @@ DEFAULT_MAX_DAILY_TRIALS = 5
 DEFAULT_MIN_SHARPE = 0.3
 DEFAULT_MAX_DD_PCT = 35.0
 DEFAULT_MIN_ACTIVE_RATIO = 0.10
-DEFAULT_MIN_EPISODES = 5
+DEFAULT_MIN_EPISODES = 8
 DEFAULT_MIN_EXCESS_PP = 1.0
+DEFAULT_MIN_SAME_SIGN_PCT = 65.0
+DEFAULT_MIN_MEDIAN_EXCESS_PP = 0.0
 DEFAULT_MC_PATHS = 2000
 DEFAULT_MC_HORIZON = 252
 DEFAULT_SUBPROCESS_TIMEOUT = 600
+DEFAULT_UI_BASE_URL = "http://127.0.0.1:4200"
+
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_EXPLICIT_SCRUB_ENV_KEYS = frozenset(
+    {
+        "TB_HUMAN_TOKEN",
+        "TB_WRITE_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+    }
+)
+_SCRUB_ENV_SUFFIXES = ("_API_KEY", "_SECRET", "_SECRET_KEY", "_ACCESS_TOKEN")
 
 
 # ---------------------------------------------------------------------------
-# Pure Helpers (Atomic JSON, Canonical Hashing, Scrubbed Agent-Only Env)
+# Pure Helpers (Atomic JSON, Canonical Hashing, Scrubbed Env, Sanitization)
 # ---------------------------------------------------------------------------
 
 
@@ -74,19 +106,67 @@ def detect_candidate_kind(payload: dict[str, Any], path: Path) -> str | None:
         return None
 
 
-def _scrubbed_agent_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Build a child subprocess environment with `TB_HUMAN_TOKEN` permanently stripped."""
-    env = dict(os.environ)
-    env.pop("TB_HUMAN_TOKEN", None)
+def _scrubbed_agent_env(
+    extra: dict[str, str] | None = None,
+    *,
+    strip_agent_token: bool = False,
+) -> dict[str, str]:
+    """Build a child subprocess env stripping human/write/VCS/API credentials."""
+    env: dict[str, str] = {}
+    for key, val in os.environ.items():
+        upper = key.upper()
+        should_strip = (
+            upper in _EXPLICIT_SCRUB_ENV_KEYS
+            or (strip_agent_token and upper == "TB_AGENT_TOKEN")
+            or (
+                upper != "TB_AGENT_TOKEN"
+                and any(upper.endswith(sfx) for sfx in _SCRUB_ENV_SUFFIXES)
+            )
+        )
+        if should_strip:
+            continue
+        else:
+            env[key] = val
     env["TB_ACTOR"] = "agent"
     env.setdefault("OPENBLAS_NUM_THREADS", "1")
     env.setdefault("OMP_NUM_THREADS", "1")
     env.setdefault("MKL_NUM_THREADS", "1")
     if extra is not None:
-        env.update(extra)
+        for k, v in extra.items():
+            k_up = k.upper()
+            if k_up in _EXPLICIT_SCRUB_ENV_KEYS or (strip_agent_token and k_up == "TB_AGENT_TOKEN"):
+                continue
+            else:
+                env[k] = v
     else:
         pass
     return env
+
+
+def _sanitize_md_inline(raw: Any, *, max_len: int = 240) -> str:
+    cleaned = _CONTROL_CHAR_RE.sub("", str(raw or "")).replace("\r", " ").replace("\n", " ")
+    cleaned = cleaned.replace("```", "` ` `").strip()
+    if len(cleaned) > max_len:
+        return cleaned[: max_len - 1] + "…"
+    else:
+        return cleaned
+
+
+def _sanitize_md_cell(raw: Any, *, max_len: int = 220) -> str:
+    return _sanitize_md_inline(raw, max_len=max_len).replace("|", "\\|")
+
+
+def _sanitize_md_lines(raw: Any, *, max_chars: int = 2400) -> list[str]:
+    text = _CONTROL_CHAR_RE.sub("", str(raw or "")).replace("\r\n", "\n").replace("\r", "\n")
+    text = text.replace("```", "` ` `").strip()
+    if len(text) > max_chars:
+        text = text[: max_chars - 1] + "…"
+    else:
+        pass
+    if not text:
+        return []
+    else:
+        return text.splitlines()
 
 
 def _atomic_write_text(path: Path, content: str) -> None:
@@ -135,23 +215,60 @@ def load_state(state_path: Path, utc_date: str) -> dict[str, Any]:
     }
 
 
-def _discover_queue_files(queue_dir: Path) -> list[Path]:
+def _discover_queue_files(queue_dir: Path) -> tuple[list[Path], list[dict[str, Any]]]:
+    """Discover `*.json` specs strictly inside `queue_dir`, blocking symlink escapes."""
     if not queue_dir.is_dir():
-        return []
+        return [], []
     else:
-        return sorted(
-            p for p in queue_dir.rglob("*.json") if p.is_file() and not p.name.startswith(".")
-        )
+        pass
+    resolved_root = queue_dir.resolve()
+    files: list[Path] = []
+    skipped_errors: list[dict[str, Any]] = []
+    for p in sorted(queue_dir.rglob("*.json")):
+        if p.name.startswith("."):
+            continue
+        else:
+            pass
+        try:
+            resolved_p = p.resolve()
+        except OSError as exc:
+            skipped_errors.append({"file": p.name, "stage": "discover", "error": str(exc)})
+            continue
+        if not resolved_p.is_relative_to(resolved_root):
+            skipped_errors.append(
+                {
+                    "file": p.name,
+                    "stage": "discover",
+                    "error": "symlink escape outside queue_dir blocked",
+                }
+            )
+            continue
+        else:
+            pass
+        if resolved_p.is_file():
+            files.append(p)
+        else:
+            pass
+    return files, skipped_errors
 
 
 def _stage1_rank_key(kind: str, data: dict[str, Any]) -> tuple[float, float]:
     obs = (data.get("prefilter") or {}).get("observed") or {}
+    thr = (data.get("prefilter") or {}).get("thresholds") or {}
     if kind == "strategy":
-        sharpe = obs.get("dev_sharpe_b")
-        mdd = obs.get("dev_max_dd_pct")
-        s_val = float(sharpe) if isinstance(sharpe, (int, float)) else -1e9
-        m_val = -float(mdd) if isinstance(mdd, (int, float)) else -1e9
-        return (s_val, m_val)
+        obj_enum = str(thr.get("objective_enum") or "")
+        if obj_enum == "drawdown":
+            d_ulc = obs.get("delta_ulcer_pp")
+            d_mdd = obs.get("delta_mdd_pp")
+            u_val = float(d_ulc) if isinstance(d_ulc, (int, float)) else -1e9
+            m_val = float(d_mdd) if isinstance(d_mdd, (int, float)) else -1e9
+            return (u_val, m_val)
+        else:
+            sharpe = obs.get("dev_sharpe_b")
+            mdd = obs.get("dev_max_dd_pct")
+            s_val = float(sharpe) if isinstance(sharpe, (int, float)) else -1e9
+            m_val = -float(mdd) if isinstance(mdd, (int, float)) else -1e9
+            return (s_val, m_val)
     else:
         excess = obs.get("stat_obs_pp")
         eps = obs.get("n_episodes_dev")
@@ -164,7 +281,291 @@ def _fmt_num(val: Any, digits: int = 2, suffix: str = "") -> str:
     if val is None or isinstance(val, bool) or not isinstance(val, (int, float)):
         return "—"
     else:
-        return f"{float(val):.{digits}f}{suffix}"
+        fval = float(val)
+        if not math.isfinite(fval):
+            return "—"
+        else:
+            return f"{fval:.{digits}f}{suffix}"
+
+
+def _fmt_signed(val: Any, digits: int = 2, suffix: str = "") -> str:
+    if val is None or isinstance(val, bool) or not isinstance(val, (int, float)):
+        return "—"
+    else:
+        fval = float(val)
+        if not math.isfinite(fval):
+            return "—"
+        else:
+            return f"{fval:+.{digits}f}{suffix}"
+
+
+def _resolve_ui_base_url(ui_url: str | None, api_url: str | None) -> str:
+    if ui_url and ui_url.strip():
+        return ui_url.strip().rstrip("/")
+    elif api_url and api_url.strip():
+        return api_url.strip().rstrip("/")
+    else:
+        return DEFAULT_UI_BASE_URL
+
+
+# ---------------------------------------------------------------------------
+# Stage-0 Optional Vectorized Grid / Orthogonal Sweep Helper (`--grid-spec`)
+# ---------------------------------------------------------------------------
+
+
+def _set_nested_value(obj: Any, dot_path: str, value: Any) -> None:
+    """Set a dotted path (supporting dict keys and integer list indices) in-place."""
+    parts = [p for p in dot_path.split(".") if p]
+    if not parts:
+        raise ValueError("grid parameter path cannot be empty")
+    else:
+        pass
+    cur = obj
+    for part in parts[:-1]:
+        if isinstance(cur, list):
+            idx = int(part)
+            cur = cur[idx]
+        elif isinstance(cur, dict):
+            if part not in cur or not isinstance(cur[part], (dict, list)):
+                cur[part] = {}
+            else:
+                pass
+            cur = cur[part]
+        else:
+            raise ValueError(f"cannot traverse non-container at {part!r} in path {dot_path!r}")
+    last = parts[-1]
+    if isinstance(cur, list):
+        cur[int(last)] = value
+    elif isinstance(cur, dict):
+        cur[last] = value
+    else:
+        raise ValueError(f"cannot assign into non-container at {last!r} in path {dot_path!r}")
+
+
+def _pearson_corr(xs: list[float], ys: list[float]) -> float | None:
+    n = min(len(xs), len(ys))
+    if n < 10:
+        return None
+    else:
+        pass
+    x_slice = xs[-n:]
+    y_slice = ys[-n:]
+    mx = math.fsum(x_slice) / n
+    my = math.fsum(y_slice) / n
+    num = 0.0
+    vx = 0.0
+    vy = 0.0
+    for xv, yv in zip(x_slice, y_slice, strict=True):
+        dx = xv - mx
+        dy = yv - my
+        num += dx * dy
+        vx += dx * dx
+        vy += dy * dy
+    denom = math.sqrt(vx * vy)
+    if denom <= 1e-15:
+        return None
+    else:
+        return max(-1.0, min(1.0, num / denom))
+
+
+def _expand_grid_candidates(
+    grid_cfg: dict[str, Any],
+) -> tuple[str, list[dict[str, Any]], float, int]:
+    base_spec = grid_cfg.get("base_spec")
+    grid = grid_cfg.get("grid")
+    if not isinstance(base_spec, dict) or not isinstance(grid, dict) or not grid:
+        raise ValueError("--grid-spec must contain dict fields 'base_spec' and non-empty 'grid'")
+    else:
+        pass
+    max_candidates = max(1, min(512, int(grid_cfg.get("max_candidates") or 64)))
+    max_corr = float(grid_cfg.get("max_corr") if grid_cfg.get("max_corr") is not None else 0.85)
+    top_k = max(1, int(grid_cfg.get("top_k") or 5))
+    prefix = str(grid_cfg.get("prefix") or "grid").strip() or "grid"
+
+    keys = sorted(str(k) for k in grid)
+    val_lists: list[list[Any]] = []
+    for k in keys:
+        vals = grid[k]
+        if not isinstance(vals, list) or not vals:
+            raise ValueError(f"grid[{k!r}] must be a non-empty JSON list")
+        else:
+            val_lists.append(vals)
+
+    base_name = str(base_spec.get("name") or prefix).strip() or prefix
+    candidates: list[dict[str, Any]] = []
+    for idx, combo in enumerate(itertools.product(*val_lists)):
+        if idx >= max_candidates:
+            break
+        else:
+            pass
+        cand = copy.deepcopy(base_spec)
+        tag_parts: list[str] = []
+        for k, val in zip(keys, combo, strict=True):
+            _set_nested_value(cand, k, val)
+            short_k = k.split(".")[-1]
+            tag_parts.append(f"{short_k}={val}")
+        cand["name"] = f"{base_name} [{', '.join(tag_parts)}]"
+        candidates.append(cand)
+    return prefix, candidates, max_corr, top_k
+
+
+def _run_stage0_grid_sweep(
+    grid_spec_path: Path,
+    *,
+    queue_dir: Path,
+    db_path: Path | None,
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    """Expand `--grid-spec`, optionally run Stage-0 orthogonal sweep, and queue winners."""
+    raw = json.loads(grid_spec_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("--grid-spec top-level JSON must be an object")
+    else:
+        pass
+    prefix, candidates, max_corr, top_k = _expand_grid_candidates(raw)
+    sweep_dir = queue_dir / "_grid_sweep"
+
+    selected: list[dict[str, Any]] = []
+    screened_in_process = False
+    passed_stage0 = 0
+    pruned_correlated = 0
+    stage0_errors = 0
+
+    if db_path is not None and db_path.is_file():
+        backend_dir = Path(__file__).resolve().parents[2] / "backend"
+        if backend_dir.is_dir() and str(backend_dir) not in sys.path:
+            sys.path.insert(0, str(backend_dir))
+        else:
+            pass
+        try:
+            from app.db import connect as tb_connect
+            from app.domain import strategy_engine as eng
+            from app.domain import strategy_fast as sf
+            from app.domain import strategy_spec as sp
+            from app.domain import verify_core
+            from app.screens import strategies as strategies_screen
+
+            screened_in_process = True
+            conn = tb_connect(db_path, readonly=True)
+            try:
+                bundle_cache: dict[Any, tuple[Any, eng.BundlePrepCache]] = {}
+                scored: list[tuple[float, dict[str, Any], list[float]]] = []
+                for cand in candidates:
+                    try:
+                        parsed = sp.parse_strategy_spec(cand)
+                        b_key = (
+                            frozenset(sp.referenced_symbols(parsed)),
+                            frozenset(sp.referenced_event_keys(parsed)),
+                            frozenset(sp.referenced_macro_series(parsed)),
+                            parsed.return_basis,
+                            parsed.execution.cash_yield,
+                        )
+                        if b_key not in bundle_cache:
+                            dev_bundle, _, _ = strategies_screen.load_strategy_market_bundle(
+                                conn,
+                                parsed,
+                                as_of=None,
+                                max_bar_date_exclusive=verify_core.FINAL_OOS_START,
+                                require_event_ledger=False,
+                            )
+                            bundle_cache[b_key] = (dev_bundle, eng.BundlePrepCache(dev_bundle))
+                        else:
+                            pass
+                        bundle, pcache = bundle_cache[b_key]
+                        m = sf.fast_screen_strategy_dev(
+                            parsed,
+                            bundle,
+                            prep_cache=pcache,
+                            include_returns=True,
+                        )
+                    except (ValueError, KeyError, TypeError):
+                        stage0_errors += 1
+                        continue
+                    if not m.valid:
+                        continue
+                    else:
+                        pass
+                    dd_ok = m.dev_max_dd_pct is not None and m.dev_max_dd_pct <= float(
+                        args.max_dd_pct
+                    )
+                    act_ok = m.dev_active_ratio is not None and m.dev_active_ratio >= float(
+                        args.min_active_ratio
+                    )
+                    if parsed.objective_enum == "drawdown":
+                        u_ok = m.delta_ulcer_pp is not None and m.delta_ulcer_pp > 0.0
+                        m_ok = m.delta_mdd_pp is not None and m.delta_mdd_pp > 0.0
+                        c_ok = m.cagr_giveup_pp is None or m.cagr_giveup_pp <= 1.5
+                        perf_ok = (u_ok or m_ok) and c_ok
+                        score = float(m.delta_ulcer_pp or m.delta_mdd_pp or -1e9)
+                    else:
+                        perf_ok = m.dev_sharpe_b is not None and m.dev_sharpe_b >= float(
+                            args.min_sharpe
+                        )
+                        score = float(m.dev_sharpe_b if m.dev_sharpe_b is not None else -1e9)
+                    if dd_ok and act_ok and perf_ok:
+                        passed_stage0 += 1
+                        scored.append((score, cand, list(m.stage_b_returns)))
+                    else:
+                        pass
+
+                scored.sort(key=lambda item: (-item[0], str(item[1].get("name") or "")))
+                kept_returns: list[list[float]] = []
+                for _, cand, rets in scored:
+                    if len(selected) >= top_k:
+                        break
+                    else:
+                        pass
+                    too_corr = False
+                    if max_corr < 1.0 and rets:
+                        for prev_rets in kept_returns:
+                            corr = _pearson_corr(rets, prev_rets)
+                            if corr is not None and abs(corr) > max_corr:
+                                too_corr = True
+                                break
+                            else:
+                                pass
+                    else:
+                        pass
+                    if too_corr:
+                        pruned_correlated += 1
+                        continue
+                    else:
+                        selected.append(cand)
+                        kept_returns.append(rets)
+            finally:
+                conn.close()
+        except ImportError:
+            screened_in_process = False
+            selected = candidates[:top_k]
+    else:
+        selected = candidates[:top_k]
+
+    queued_files: list[str] = []
+    safe_prefix = re.sub(r"[^a-zA-Z0-9_-]+", "_", prefix).strip("_") or "grid"
+    if not args.dry_run:
+        sweep_dir.mkdir(parents=True, exist_ok=True)
+        for idx, cand in enumerate(selected, start=1):
+            c_hash = canonical_spec_hash(cand)
+            fname = f"{safe_prefix}_{idx:03d}_{c_hash[:10]}.json"
+            out_path = sweep_dir / fname
+            _atomic_write_json(out_path, cand)
+            queued_files.append(fname)
+    else:
+        for idx, cand in enumerate(selected, start=1):
+            c_hash = canonical_spec_hash(cand)
+            queued_files.append(f"{safe_prefix}_{idx:03d}_{c_hash[:10]}.json")
+
+    return {
+        "invoked": True,
+        "grid_spec": str(grid_spec_path),
+        "generated": len(candidates),
+        "screened_in_process": screened_in_process,
+        "passed_stage0": passed_stage0,
+        "pruned_correlated": pruned_correlated,
+        "stage0_errors": stage0_errors,
+        "queued_count": len(queued_files),
+        "queued_files": queued_files,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -217,7 +618,7 @@ def _invoke_tb_qualify(
     args: argparse.Namespace,
 ) -> tuple[int, dict[str, Any] | None, str]:
     subcmd = "strategies" if kind == "strategy" else "events"
-    argv: list[str] = [*tb_prefix, subcmd, "qualify", "--spec", str(spec_path), "--compact"]
+    argv: list[str] = [*tb_prefix, subcmd, "qualify", f"--spec={spec_path}", "--compact"]
     if api_url is not None:
         argv.extend(["--api", api_url])
     elif db_path is not None:
@@ -247,8 +648,17 @@ def _invoke_tb_qualify(
                 str(args.min_episodes),
                 "--min-excess-pp",
                 str(args.min_excess_pp),
+                "--min-same-sign-pct",
+                str(args.min_same_sign_pct),
+                "--min-median-excess-pp",
+                str(args.min_median_excess_pp),
             ]
         )
+
+    if getattr(args, "audit_screening", False) and not commit:
+        argv.append("--audit-screening")
+    else:
+        pass
 
     if commit:
         argv.extend(
@@ -301,7 +711,7 @@ def _run_role3_critic(
     state_dir: Path,
     timeout: int,
 ) -> dict[str, Any]:
-    """Invoke zero-context Role-3 counter-thesis critic ONLY on promote_ready survivors."""
+    """Invoke zero-context Role-3 counter-thesis critic (ZERO tokens) on promote_ready survivors."""
     critic_bundle = {
         "schema_version": "tb.loop_b.critic_input/1",
         "kind": kind,
@@ -320,7 +730,10 @@ def _run_role3_critic(
     tmp_in = state_dir / f".critic_in_{os.getpid()}.json"
     _atomic_write_text(tmp_in, input_json)
     try:
-        env = _scrubbed_agent_env({"TB_CRITIC_INPUT_JSON": str(tmp_in)})
+        env = _scrubbed_agent_env(
+            {"TB_CRITIC_INPUT_JSON": str(tmp_in)},
+            strip_agent_token=True,
+        )
         argv = shlex.split(cmd_str)
         proc = subprocess.run(
             argv,
@@ -353,7 +766,7 @@ def _run_role3_critic(
                 "invoked": True,
                 "ok": True,
                 "verdict": str(parsed.get("verdict") or "reviewed"),
-                "memo": str(parsed.get("memo") or parsed.get("summary") or raw_out[:800]),
+                "memo": str(parsed.get("memo") or parsed.get("summary") or raw_out[:2400]),
                 "details": parsed,
             }
         else:
@@ -365,21 +778,237 @@ def _run_role3_critic(
         "invoked": True,
         "ok": True,
         "verdict": "reviewed",
-        "memo": raw_out[:1200] if raw_out else "(empty critic output)",
+        "memo": raw_out[:2400] if raw_out else "(empty critic output)",
     }
 
 
 # ---------------------------------------------------------------------------
-# Daily Human OOS Review Inbox Renderer
+# Same-UTC-Day Inbox Merge & Enriched Daily Human OOS Review Inbox Renderer
 # ---------------------------------------------------------------------------
 
 
+def _record_identity_key(rec: dict[str, Any]) -> str:
+    tb_hash = str(rec.get("tb_spec_hash") or "").strip().lower()
+    c_hash = str(rec.get("spec_hash") or "").strip().lower()
+    kind = str(rec.get("kind") or "unknown")
+    return f"{kind}:{tb_hash or c_hash or rec.get('file', '')}"
+
+
+def _error_identity_key(err: dict[str, Any]) -> str:
+    return (
+        f"{err.get('file', '')}|{err.get('stage', '')}|"
+        f"{err.get('spec_hash', '')}|{err.get('returncode', '')}"
+    )
+
+
+def _merge_records_by_key(
+    existing: list[dict[str, Any]],
+    incoming: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    by_key: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for item in existing:
+        k = _record_identity_key(item)
+        if k not in by_key:
+            order.append(k)
+        else:
+            pass
+        by_key[k] = item
+    for item in incoming:
+        k = _record_identity_key(item)
+        if k not in by_key:
+            order.append(k)
+        else:
+            pass
+        by_key[k] = item
+    return [by_key[k] for k in order]
+
+
+def _merge_errors_by_key(
+    existing: list[dict[str, Any]],
+    incoming: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    by_key: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for err in existing:
+        k = _error_identity_key(err)
+        if k not in by_key:
+            order.append(k)
+        else:
+            pass
+        by_key[k] = err
+    for err in incoming:
+        k = _error_identity_key(err)
+        if k not in by_key:
+            order.append(k)
+        else:
+            pass
+        by_key[k] = err
+    return [by_key[k] for k in order]
+
+
+def merge_daily_inbox_summary(
+    inbox_json_path: Path,
+    current_summary: dict[str, Any],
+) -> dict[str, Any]:
+    """Merge current cycle results into cumulative same-UTC-day inbox state (never clobber)."""
+    utc_date = current_summary["utc_date"]
+    prev: dict[str, Any] | None = None
+    if inbox_json_path.is_file():
+        try:
+            loaded = json.loads(inbox_json_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and loaded.get("utc_date") == utc_date:
+                prev = loaded
+            else:
+                pass
+        except (OSError, ValueError):
+            prev = None
+    else:
+        pass
+
+    if prev is None:
+        merged = copy.deepcopy(current_summary)
+        merged["schema_version"] = "tb.loop_b.inbox_day/1"
+        merged["run_count"] = 1
+        return merged
+    else:
+        pass
+
+    survivors = _merge_records_by_key(
+        list(prev.get("survivors") or []),
+        list(current_summary.get("survivors") or []),
+    )
+    stage2_failed = _merge_records_by_key(
+        list(prev.get("stage2_failed") or []),
+        list(current_summary.get("stage2_failed") or []),
+    )
+    stage1_rejected = _merge_records_by_key(
+        list(prev.get("stage1_rejected") or []),
+        list(current_summary.get("stage1_rejected") or []),
+    )
+    resolved_keys = {
+        _record_identity_key(r) for r in (*survivors, *stage2_failed, *stage1_rejected)
+    }
+    raw_deferred = _merge_records_by_key(
+        list(prev.get("deferred_budget") or []),
+        list(current_summary.get("deferred_budget") or []),
+    )
+    deferred_budget = [r for r in raw_deferred if _record_identity_key(r) not in resolved_keys]
+    errors = _merge_errors_by_key(
+        list(prev.get("errors") or []),
+        list(current_summary.get("errors") or []),
+    )
+
+    prev_counts = prev.get("counts") or {}
+    cur_counts = current_summary.get("counts") or {}
+    prev_budget = prev.get("budget") or {}
+    cur_budget = current_summary.get("budget") or {}
+
+    return {
+        "schema_version": "tb.loop_b.inbox_day/1",
+        "run_count": int(prev.get("run_count") or 1) + 1,
+        "status": current_summary["status"],
+        "utc_date": utc_date,
+        "generated_at": current_summary["generated_at"],
+        "transport": current_summary["transport"],
+        "ui_base_url": current_summary.get("ui_base_url") or prev.get("ui_base_url"),
+        "oos_accessed": False,
+        "inbox_path": current_summary["inbox_path"],
+        "budget": {
+            "max_daily_trials": int(cur_budget.get("max_daily_trials") or 0),
+            "used_before": int(prev_budget.get("used_before") or 0),
+            "used_after": max(
+                int(prev_budget.get("used_after") or 0),
+                int(cur_budget.get("used_after") or 0),
+            ),
+            "reached": bool(prev_budget.get("reached")) or bool(cur_budget.get("reached")),
+        },
+        "counts": {
+            "queued": max(int(prev_counts.get("queued") or 0), int(cur_counts.get("queued") or 0)),
+            "skipped_seen": int(prev_counts.get("skipped_seen") or 0)
+            + int(cur_counts.get("skipped_seen") or 0),
+            "invalid": int(prev_counts.get("invalid") or 0) + int(cur_counts.get("invalid") or 0),
+            "stage1_screened": int(prev_counts.get("stage1_screened") or 0)
+            + int(cur_counts.get("stage1_screened") or 0),
+            "stage1_rejected": len(stage1_rejected),
+            "stage1_passed": int(prev_counts.get("stage1_passed") or 0)
+            + int(cur_counts.get("stage1_passed") or 0),
+            "stage2_committed": int(prev_counts.get("stage2_committed") or 0)
+            + int(cur_counts.get("stage2_committed") or 0),
+            "deferred_budget": len(deferred_budget),
+            "promote_ready": len(survivors),
+            "errors": len(errors),
+        },
+        "survivors": survivors,
+        "stage2_failed": stage2_failed,
+        "stage1_rejected": stage1_rejected,
+        "deferred_budget": deferred_budget,
+        "errors": errors,
+    }
+
+
+def _stage2_failure_numeric_delta(kind: str, qd: dict[str, Any]) -> str:
+    s2 = qd.get("stage2") or {}
+    parts: list[str] = []
+    if kind == "strategy":
+        p_val = s2.get("p_family")
+        q_val = s2.get("fdr_q")
+        worst_dd = s2.get("worst_mc_mdd_p95_pct")
+        dd_lim = s2.get("max_tolerable_dd_pct")
+        min_trl_s = s2.get("min_trl_sessions")
+        n_dev = qd.get("n_sessions_dev")
+        if p_val is not None:
+            parts.append(f"p={_fmt_num(p_val, 4)}")
+        else:
+            pass
+        if q_val is not None:
+            parts.append(f"q={_fmt_num(q_val, 4)}")
+        else:
+            pass
+        if worst_dd is not None and dd_lim is not None:
+            delta_dd = float(worst_dd) - float(dd_lim)
+            parts.append(
+                f"MC_P95={_fmt_num(worst_dd, 1, '%')} vs {_fmt_num(dd_lim, 1, '%')} "
+                f"({_fmt_signed(delta_dd, 1, 'pp')})"
+            )
+        else:
+            pass
+        if s2.get("min_trl_passed") is False and min_trl_s is not None and n_dev:
+            parts.append(f"MinTRL={_fmt_num(min_trl_s, 0)}d > {n_dev}d")
+        else:
+            pass
+    else:
+        p_val = s2.get("p_value")
+        q_val = s2.get("fdr_q")
+        n_ep = s2.get("n_episodes_dev")
+        stat_obs = s2.get("stat_obs_pp")
+        if n_ep is not None:
+            parts.append(f"N={n_ep}")
+        else:
+            pass
+        if stat_obs is not None:
+            parts.append(f"excess={_fmt_num(stat_obs, 2, 'pp')}")
+        else:
+            pass
+        if p_val is not None:
+            parts.append(f"p={_fmt_num(p_val, 4)}")
+        else:
+            pass
+        if q_val is not None:
+            parts.append(f"q={_fmt_num(q_val, 4)}")
+        else:
+            pass
+    return "; ".join(parts) if parts else "—"
+
+
 def render_daily_inbox(summary: dict[str, Any]) -> str:
-    """Render crisp Daily Human OOS Review Inbox Markdown (`<state-dir>/inbox/YYYY-MM-DD.md`)."""
+    """Render enriched Daily Human OOS Review Inbox Markdown (`<state-dir>/inbox/YYYY-MM-DD.md`)."""
     utc_date = summary["utc_date"]
     counts = summary["counts"]
     budget = summary["budget"]
-    transport = summary["transport"]
+    transport = _sanitize_md_inline(summary["transport"])
+    ui_base = _resolve_ui_base_url(summary.get("ui_base_url"), None)
+    run_count = int(summary.get("run_count") or 1)
     lines: list[str] = [
         f"# Daily Human OOS Review Inbox · {utc_date}",
         "",
@@ -391,12 +1020,12 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
         "",
         "## Run Summary",
         "",
-        f"- Generated (UTC): `{summary['generated_at']}`",
+        f"- Generated (UTC): `{summary['generated_at']}` · Cycles merged today: `{run_count}`",
         f"- Transport: `{transport}` · Status: `{summary['status']}` · `oos_accessed=false`",
         f"- Daily Stage-2 Trial Budget (UTC): `{budget['used_after']}/{budget['max_daily_trials']}`"
         + (" (`DAILY_TRIAL_BUDGET_REACHED`)" if budget["reached"] else ""),
         f"- Queue Scanned: `{counts['queued']}` | Deduplicated: `{counts['skipped_seen']}` | "
-        f"Invalid: `{counts['invalid']}`",
+        f"Invalid: `{counts['invalid']}` | Errors: `{counts.get('errors', 0)}`",
         f"- Stage-1 Screened: `{counts['stage1_screened']}` | "
         f"Stage-1 Rejected (0 ledger rows): `{counts['stage1_rejected']}` | "
         f"Stage-1 Passed: `{counts['stage1_passed']}`",
@@ -416,51 +1045,90 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
         for item in survivors:
             qd = item["qualify_data"]
             kind = item["kind"]
-            title = item["name"] or item["file"]
+            title = _sanitize_md_inline(item.get("name") or item.get("file") or "unnamed")
             lines.append(f"### [{kind.upper()}] {title} (`{item['spec_hash'][:12]}`)")
             lines.append("")
             if kind == "strategy":
                 s2 = qd.get("stage2") or {}
                 obs = (qd.get("prefilter") or {}).get("observed") or {}
+                spec_sum = qd.get("spec_summary") or {}
                 strat_id = qd.get("strategy_id")
+                tearsheet_url = (
+                    f"{ui_base}/quant?tab=strategies&strategy={strat_id}"
+                    if strat_id is not None
+                    else f"{ui_base}/quant?tab=strategies"
+                )
                 worst_dd = _fmt_num(s2.get("worst_mc_mdd_p95_pct"), 2, "%")
                 dd_lim = _fmt_num(s2.get("max_tolerable_dd_pct"), 2, "%")
+                es95 = _fmt_num(s2.get("worst_mc_es_95_pct"), 2, "%")
+                tuw_p95 = _fmt_num(s2.get("worst_mc_tuw_p95_sessions"), 0, "d")
+                plateau_pct = (
+                    _fmt_num(float(s2["plateau_pass_fraction"]) * 100.0, 1, "%")
+                    if isinstance(s2.get("plateau_pass_fraction"), (int, float))
+                    else "—"
+                )
+                u_sample = ", ".join(str(x) for x in (spec_sum.get("universe_sample") or []))
+                spec_line = (
+                    f"objective=`{spec_sum.get('objective_enum') or '—'}` · "
+                    f"universe=`{spec_sum.get('universe_size') or '—'}`"
+                    + (f" ({_sanitize_md_inline(u_sample, max_len=64)})" if u_sample else "")
+                    + f" · cadence=`{spec_sum.get('cadence') or '—'}` · "
+                    f"sizing=`{spec_sum.get('sizing_mode') or '—'}` · "
+                    f"regime=`{spec_sum.get('regime_mode') or '—'}`"
+                )
+                strat_key_clean = _sanitize_md_inline(qd.get("strategy_key"))
+                fam_clean = _sanitize_md_inline(qd.get("hypothesis_family"))
                 lines.extend(
                     [
-                        f"- Strategy ID: `#{strat_id}` (`{qd.get('strategy_key')}`) · "
-                        f"Dev Span: `{qd.get('dev_start')}` → `{qd.get('dev_end')}` "
-                        f"({qd.get('n_sessions_dev')} sessions)",
-                        f"- Dev Stage-B HAC Sharpe: `{_fmt_num(obs.get('dev_sharpe_b'), 3)}` · "
-                        f"Dev CAGR: `{_fmt_num(obs.get('dev_cagr_b_pct'), 2, '%')}` · "
-                        f"Dev MaxDD: `{_fmt_num(obs.get('dev_max_dd_pct'), 2, '%')}`",
-                        f"- D2 Hard Gate: `MinTRL={s2.get('min_trl_passed')}` · "
+                        f"- Strategy ID: `#{strat_id}` (`{strat_key_clean}`) · "
+                        f"Tearsheet: [{tearsheet_url}]({tearsheet_url})",
+                        f"- Spec Summary: {spec_line}",
+                        f"- Dev Span: `{qd.get('dev_start')}` → `{qd.get('dev_end')}` "
+                        f"({qd.get('n_sessions_dev')} sessions) · Family: `{fam_clean}`",
+                        f"- Dev vs Bench B: CAGR `{_fmt_num(obs.get('dev_cagr_b_pct'), 2, '%')}` "
+                        f"vs Bench B `{_fmt_num(obs.get('bench_b_cagr_pct'), 2, '%')}` "
+                        f"(giveup `{_fmt_signed(obs.get('cagr_giveup_pp'), 2, ' pp')}`) · "
+                        f"MaxDD `{_fmt_num(obs.get('dev_max_dd_pct'), 2, '%')}` "
+                        f"(ΔMaxDD `{_fmt_signed(obs.get('delta_mdd_pp'), 2, ' pp')}` · "
+                        f"ΔUlcer `{_fmt_signed(obs.get('delta_ulcer_pp'), 2, ' pp')}`) · "
+                        f"HAC Sharpe `{_fmt_num(obs.get('dev_sharpe_b'), 3)}`",
+                        f"- Statistical Rigor: `p_value={_fmt_num(s2.get('p_family'), 4)}` · "
+                        f"`fdr_q={_fmt_num(s2.get('fdr_q'), 4)}` · `M={s2.get('fdr_m') or '—'}` · "
+                        f"`DSR={_fmt_num(s2.get('dsr'), 3)}` · `Plateau={plateau_pct}` · "
+                        f"`Turnover={_fmt_num(obs.get('dev_annualized_turnover'), 2, 'x/yr')}` · "
+                        f"`Breakeven={_fmt_num(s2.get('breakeven_multiplier'), 2, 'x')}`",
+                        f"- D2 Risk & Tail: `MinTRL={s2.get('min_trl_passed')}` · "
                         f"`regime_collapse={s2.get('regime_collapse_detected')}` · "
                         f"**Worst MC P95 MaxDD**: `{worst_dd}` (`{s2.get('worst_mc_engine')}`) "
-                        f"vs limit `{dd_lim}`",
+                        f"vs limit `{dd_lim}` · `ES_95={es95}` · `TUW_P95={tuw_p95}`",
                     ]
                 )
             else:
                 s2 = qd.get("stage2") or {}
+                obs = (qd.get("prefilter") or {}).get("observed") or {}
                 ev_id = qd.get("event_id")
+                ev_url = f"{ui_base}/quant?tab=events"
                 lines.extend(
                     [
-                        f"- Event ID: `#{ev_id}` (`{qd.get('event_key')}`) · "
-                        f"Family: `{qd.get('hypothesis_family')}`",
+                        f"- Event ID: `#{ev_id}` (`{_sanitize_md_inline(qd.get('event_key'))}`) · "
+                        f"Family: `{_sanitize_md_inline(qd.get('hypothesis_family'))}` · "
+                        f"Workbench: [{ev_url}]({ev_url})",
                         f"- Dev Episodes: `{s2.get('n_episodes_dev')}` · "
                         f"Dev Excess Mean: `{_fmt_num(s2.get('stat_obs_pp'), 2, ' pp')}` · "
-                        f"p-value: `{_fmt_num(s2.get('p_value'), 4)}` · "
-                        f"FDR q: `{_fmt_num(s2.get('fdr_q'), 4)}`",
+                        f"Same-Sign: `{_fmt_num(obs.get('same_sign_pct'), 1, '%')}` · "
+                        f"Median Excess: `{_fmt_num(obs.get('median_excess_pp'), 2, ' pp')}`",
+                        f"- Statistical Rigor: `p_value={_fmt_num(s2.get('p_value'), 4)}` · "
+                        f"`fdr_q={_fmt_num(s2.get('fdr_q'), 4)}` · `M={s2.get('fdr_m') or '—'}`",
                     ]
                 )
 
             critic = item.get("critic")
             if isinstance(critic, dict) and critic.get("invoked"):
-                lines.append(f"- Role-3 Counter-Thesis Verdict: **`{critic.get('verdict')}`**")
-                memo_txt = str(critic.get("memo") or "").strip()
-                if memo_txt:
-                    lines.append(f"  > {memo_txt.splitlines()[0]}")
-                else:
-                    pass
+                verdict_clean = _sanitize_md_inline(critic.get("verdict") or "reviewed", max_len=40)
+                lines.append(f"- Role-3 Counter-Thesis Verdict: **`{verdict_clean}`**")
+                memo_lines = _sanitize_md_lines(critic.get("memo"))
+                for mline in memo_lines:
+                    lines.append(f"  > {mline}" if mline else "  >")
             else:
                 lines.append(
                     "- Role-3 Counter-Thesis Verdict: _Not configured "
@@ -471,7 +1139,7 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
             human_cmd = qd.get("human_next_command")
             lines.extend(["", "**Human-Only OOS Unseal & Promotion Commands**:", "", "```bash"])
             if human_cmd:
-                lines.append(str(human_cmd))
+                lines.append(_sanitize_md_inline(human_cmd, max_len=600))
             else:
                 pass
             if kind == "strategy" and qd.get("strategy_id") is not None:
@@ -498,16 +1166,18 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
             [
                 "## Stage-2 Qualification Failures",
                 "",
-                "| Kind | File | Spec Hash | Stage | Failing Gates |",
-                "|---|---|---|---|---|",
+                "| Kind | File | Spec Hash | Stage | Numeric Deltas | Failing Gates |",
+                "|---|---|---|---|---|---|",
             ]
         )
         for item in stage2_failed:
             qd = item["qualify_data"]
             gates = ", ".join(g.get("code", "") for g in (qd.get("failing_gates") or [])) or "—"
+            deltas = _stage2_failure_numeric_delta(item["kind"], qd)
             lines.append(
-                f"| {item['kind']} | `{item['file']}` | `{item['spec_hash'][:12]}` | "
-                f"`{qd.get('stage')}` | `{gates}` |"
+                f"| {_sanitize_md_cell(item['kind'])} | `{_sanitize_md_cell(item['file'])}` | "
+                f"`{item['spec_hash'][:12]}` | `{_sanitize_md_cell(qd.get('stage'))}` | "
+                f"{_sanitize_md_cell(deltas)} | `{_sanitize_md_cell(gates)}` |"
             )
         lines.append("")
     else:
@@ -527,7 +1197,8 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
             qd = item["qualify_data"]
             reasons = "; ".join((qd.get("prefilter") or {}).get("failed_reasons") or []) or "—"
             lines.append(
-                f"| {item['kind']} | `{item['file']}` | `{item['spec_hash'][:12]}` | {reasons} |"
+                f"| {_sanitize_md_cell(item['kind'])} | `{_sanitize_md_cell(item['file'])}` | "
+                f"`{item['spec_hash'][:12]}` | {_sanitize_md_cell(reasons)} |"
             )
         lines.append("")
     else:
@@ -540,12 +1211,35 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
                 "## Deferred by Daily Trial Budget (`DAILY_TRIAL_BUDGET_REACHED`)",
                 "",
                 *(
-                    f"- `{item['file']}` (`{item['kind']}`, `{item['spec_hash'][:12]}`)"
+                    f"- `{_sanitize_md_inline(item['file'])}` "
+                    f"(`{item['kind']}`, `{item['spec_hash'][:12]}`)"
                     for item in deferred
                 ),
                 "",
             ]
         )
+    else:
+        pass
+
+    err_items: list[dict[str, Any]] = summary.get("errors") or []
+    if err_items:
+        lines.extend(
+            [
+                "## Errors",
+                "",
+                "| File | Stage | Return Code | Error |",
+                "|---|---|---|---|",
+            ]
+        )
+        for err in err_items:
+            rc_val = err.get("returncode")
+            rc_str = str(rc_val) if rc_val is not None else "—"
+            lines.append(
+                f"| `{_sanitize_md_cell(err.get('file') or '—')}` | "
+                f"`{_sanitize_md_cell(err.get('stage') or '—')}` | `{rc_str}` | "
+                f"{_sanitize_md_cell(err.get('error') or '—')} |"
+            )
+        lines.append("")
     else:
         pass
 
@@ -559,7 +1253,7 @@ def render_daily_inbox(summary: dict[str, Any]) -> str:
 
 def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
     """Execute one complete 2-stage Loop (b) research cycle."""
-    now_utc = datetime.now(UTC)
+    now_utc = datetime.now(timezone.utc)  # noqa: UP017
     utc_date = args.utc_date.strip() if args.utc_date else now_utc.date().isoformat()
     generated_at = now_utc.isoformat(timespec="seconds")
 
@@ -570,6 +1264,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
     state_path = state_dir / "state.json"
     budget_file = state_dir / "budget.json"
     inbox_path = state_dir / "inbox" / f"{utc_date}.md"
+    inbox_json_path = state_dir / "inbox" / f"{utc_date}.json"
 
     if args.api and args.db:
         raise ValueError("--api and --db are mutually exclusive")
@@ -577,7 +1272,13 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         pass
 
     transport_label = f"api:{args.api}" if args.api else (f"db:{args.db}" if args.db else "default")
-    transport_suffix = f" --api {args.api}" if args.api else (f" --db {args.db}" if args.db else "")
+    if args.api:
+        transport_suffix = f" --api {shlex.quote(str(args.api))}"
+    elif args.db:
+        transport_suffix = f" --db {shlex.quote(str(args.db))}"
+    else:
+        transport_suffix = ""
+    ui_base_url = _resolve_ui_base_url(getattr(args, "ui_url", None), args.api)
 
     state = load_state(state_path, utc_date)
     max_daily = int(args.max_daily_trials)
@@ -589,6 +1290,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             "utc_date": utc_date,
             "generated_at": generated_at,
             "transport": transport_label,
+            "ui_base_url": ui_base_url,
             "oos_accessed": False,
             "pause_file": str(pause_file),
             "inbox_path": str(inbox_path),
@@ -620,6 +1322,19 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
     else:
         pass
 
+    # Optional Stage-0 vectorized grid / orthogonal sweep (`--grid-spec`).
+    grid_result: dict[str, Any] | None = None
+    grid_spec_arg: Path | None = getattr(args, "grid_spec", None)
+    if grid_spec_arg is not None:
+        grid_result = _run_stage0_grid_sweep(
+            grid_spec_arg,
+            queue_dir=queue_dir,
+            db_path=args.db,
+            args=args,
+        )
+    else:
+        pass
+
     # Optional pluggable generator hook.
     generator_cmd = args.generator_cmd or os.environ.get("TB_RESEARCH_GENERATOR_CMD", "").strip()
     generator_result: dict[str, Any] | None = None
@@ -636,20 +1351,22 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
 
     critic_cmd = args.critic_cmd or os.environ.get("TB_RESEARCH_CRITIC_CMD", "").strip()
     tb_prefix = shlex.split(args.tb_cmd)
-    queue_files = _discover_queue_files(queue_dir)
+    queue_files, discover_errors = _discover_queue_files(queue_dir)
 
     skipped_seen = 0
     invalid_count = 0
     stage1_screened = 0
     stage1_passed_items: list[dict[str, Any]] = []
     stage1_rejected_items: list[dict[str, Any]] = []
-    errors: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = list(discover_errors)
 
     seen_specs: dict[str, Any] = state["seen_specs"]
+    batch_seen_hashes: set[str] = set()
+    batch_seen_tb_hashes: set[str] = set()
     used_before = int(state["daily_trials_used"])
     used_now = used_before
 
-    # Stage 1: Zero-ledger pre-filter across all unseen queued candidates.
+    # Stage 1: Zero-ledger pre-filter across all unseen queued candidates (with in-cycle dedup!).
     for path in queue_files:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
@@ -678,6 +1395,12 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             pass
 
         c_hash = canonical_spec_hash(payload)
+        if c_hash in batch_seen_hashes:
+            skipped_seen += 1
+            continue
+        else:
+            batch_seen_hashes.add(c_hash)
+
         if not args.reprocess and c_hash in seen_specs:
             seen_entry = seen_specs[c_hash]
             prev_status = seen_entry.get("status") if isinstance(seen_entry, dict) else None
@@ -701,6 +1424,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             args=args,
         )
         if rc != 0 or not isinstance(env_obj, dict) or not isinstance(env_obj.get("data"), dict):
+            err_msg = stderr_txt or "invalid JSON envelope from tb qualify"
             errors.append(
                 {
                     "file": path.name,
@@ -708,22 +1432,41 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
                     "spec_hash": c_hash,
                     "stage": "stage1",
                     "returncode": rc,
-                    "error": stderr_txt or "invalid JSON envelope from tb qualify",
+                    "error": err_msg,
                 }
             )
+            if rc == 10:
+                seen_specs[c_hash] = {
+                    "status": "validation_error",
+                    "kind": kind,
+                    "file": path.name,
+                    "utc_date": utc_date,
+                    "returncode": rc,
+                    "error": err_msg[:300],
+                    "ledger_touched": False,
+                }
+            else:
+                pass
             continue
         else:
             pass
 
-        stage1_screened += 1
         qdata = dict(env_obj["data"])
+        tb_spec_hash = str(qdata.get("spec_hash") or c_hash).lower()
+        if tb_spec_hash in batch_seen_tb_hashes:
+            skipped_seen += 1
+            continue
+        else:
+            batch_seen_tb_hashes.add(tb_spec_hash)
+
+        stage1_screened += 1
         record = {
             "file": path.name,
             "path": path,
             "kind": kind,
             "name": str(payload.get("name") or payload.get("key") or path.stem),
             "spec_hash": c_hash,
-            "tb_spec_hash": str(qdata.get("spec_hash") or c_hash),
+            "tb_spec_hash": tb_spec_hash,
             "spec_payload": payload,
             "qualify_data": qdata,
             "transport_suffix": transport_suffix,
@@ -780,6 +1523,7 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
             args=args,
         )
         if rc2 != 0 or not isinstance(env2, dict) or not isinstance(env2.get("data"), dict):
+            err_msg2 = err2 or "invalid JSON envelope from tb qualify --commit"
             errors.append(
                 {
                     "file": rec["file"],
@@ -787,9 +1531,21 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
                     "spec_hash": rec["spec_hash"],
                     "stage": "stage2",
                     "returncode": rc2,
-                    "error": err2 or "invalid JSON envelope from tb qualify --commit",
+                    "error": err_msg2,
                 }
             )
+            if rc2 == 10:
+                seen_specs[rec["spec_hash"]] = {
+                    "status": "validation_error",
+                    "kind": rec["kind"],
+                    "file": rec["file"],
+                    "utc_date": utc_date,
+                    "returncode": rc2,
+                    "error": err_msg2[:300],
+                    "ledger_touched": False,
+                }
+            else:
+                pass
             continue
         else:
             pass
@@ -888,8 +1644,10 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         "utc_date": utc_date,
         "generated_at": generated_at,
         "transport": transport_label,
+        "ui_base_url": ui_base_url,
         "oos_accessed": False,
         "inbox_path": str(inbox_path),
+        "grid_sweep": grid_result,
         "generator": generator_result,
         "budget": {
             "max_daily_trials": max_daily,
@@ -916,8 +1674,10 @@ def run_cycle(args: argparse.Namespace) -> dict[str, Any]:
         "errors": errors,
     }
 
-    inbox_md = render_daily_inbox(summary)
     if not args.dry_run:
+        merged_inbox = merge_daily_inbox_summary(inbox_json_path, summary)
+        inbox_md = render_daily_inbox(merged_inbox)
+        _atomic_write_json(inbox_json_path, merged_inbox)
         _atomic_write_text(inbox_path, inbox_md)
     else:
         pass
@@ -942,7 +1702,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--state-dir",
         type=Path,
         required=True,
-        help="State directory storing PAUSE, state.json, budget.json, and inbox/YYYY-MM-DD.md",
+        help=(
+            "State directory storing PAUSE, state.json, budget.json, and inbox/YYYY-MM-DD.{json,md}"
+        ),
     )
     parser.add_argument(
         "--api",
@@ -956,9 +1718,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Direct SQLite DB path for offline/isolated tests (mutually exclusive with --api)",
     )
     parser.add_argument(
+        "--ui-url",
+        default=None,
+        help="Optional TradingBoard Web UI base URL for clickable Tearsheet links in inbox",
+    )
+    parser.add_argument(
         "--tb-cmd",
         default="tb",
         help="Command prefix to execute TradingBoard CLI (default: 'tb')",
+    )
+    parser.add_argument(
+        "--grid-spec",
+        type=Path,
+        default=None,
+        help="Optional Stage-0 parameter-grid / orthogonal sweep JSON specification",
     )
     parser.add_argument(
         "--max-daily-trials",
@@ -971,8 +1744,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-active-ratio", type=float, default=DEFAULT_MIN_ACTIVE_RATIO)
     parser.add_argument("--min-episodes", type=int, default=DEFAULT_MIN_EPISODES)
     parser.add_argument("--min-excess-pp", type=float, default=DEFAULT_MIN_EXCESS_PP)
+    parser.add_argument("--min-same-sign-pct", type=float, default=DEFAULT_MIN_SAME_SIGN_PCT)
+    parser.add_argument("--min-median-excess-pp", type=float, default=DEFAULT_MIN_MEDIAN_EXCESS_PP)
     parser.add_argument("--mc-paths", type=int, default=DEFAULT_MC_PATHS)
     parser.add_argument("--mc-horizon", type=int, default=DEFAULT_MC_HORIZON)
+    parser.add_argument(
+        "--audit-screening",
+        action="store_true",
+        help="Forward --audit-screening to Stage-1 tb qualify to log censored p=1.0 rejections",
+    )
     parser.add_argument(
         "--generator-cmd",
         default=None,

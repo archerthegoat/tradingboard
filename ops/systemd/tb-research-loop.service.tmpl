@@ -1,5 +1,5 @@
-# Template: render placeholders __USER__, __WORKSPACE__, __STATE_DIR__, __TB_API_URL__, and __PATH__
-# before installing into /etc/systemd/system/tb-research-loop.service.
+# Template: render placeholders __USER__, __WORKSPACE__, __STATE_DIR__, __TB_API_URL__,
+# __TB_CMD__, and __PATH__ before installing into /etc/systemd/system/tb-research-loop.service.
 # Security & statistical-rigor contract:
 # - Run inside an external isolated research workspace (__WORKSPACE__) under a dedicated
 #   non-sudo user (__USER__).
@@ -17,17 +17,20 @@ Type=oneshot
 User=__USER__
 WorkingDirectory=__WORKSPACE__
 Environment=PATH=__PATH__
+Environment=UV_PYTHON_PREFERENCE=managed
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
 Environment=MKL_NUM_THREADS=1
 Environment=TB_ACTOR=agent
 EnvironmentFile=-__STATE_DIR__/research.env
-ExecStart=/usr/bin/env python3 __WORKSPACE__/ops/research/loop_b_runner.py --once --queue-dir __STATE_DIR__/queue --state-dir __STATE_DIR__ --api __TB_API_URL__ --max-daily-trials 5
+ExecStart=/usr/bin/env python3 __WORKSPACE__/ops/research/loop_b_runner.py --once --queue-dir __STATE_DIR__/queue --state-dir __STATE_DIR__ --api __TB_API_URL__ --tb-cmd __TB_CMD__ --max-daily-trials 5
 MemoryMax=2G
 TasksMax=128
 TimeoutStartSec=1800
+UMask=0077
 NoNewPrivileges=true
 ProtectSystem=strict
+ProtectHome=read-only
 PrivateTmp=true
 ReadWritePaths=__STATE_DIR__
 StandardOutput=journal

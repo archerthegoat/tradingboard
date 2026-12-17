@@ -617,10 +617,22 @@ def evaluate_dev_risk_hard_gate(
       2. `dev_regime_collapse`: causal 4-state Dev volatility regime must not suffer collapse.
       3. `dev_mc_incomplete`: persisted `dev_only` valid `simulation_runs` matching the spec and
          accepted Dev data fingerprint(s) must cover all 3 required engines: `block_bootstrap`,
-         `timing_jitter` (excluding `joint_param`), and `regime_stress(crisis_2x_overweight)`.
-      4. `dev_worst_dd_exceeded`: every required Dev MC run's P95 MaxDD (`mdd_p95_pct / 100.0`)
-         must be `<= max_tolerable_dd_frac`.
+         `timing_jitter` (excluding `joint_param`), and `regime_stress(crisis_2x_overweight)`,
+         each with `n_paths >= 1000` and `horizon_sessions >= 252`.
+      4. `dev_worst_dd_exceeded`: both Dev historical `mdd_strat_dev_stage_b_frac` and every
+         required Dev MC run's P95 MaxDD (`mdd_p95_pct / 100.0`) must be `<= max_tolerable_dd_frac`.
     """
+    min_mc_horizon = 252
+    min_mc_paths = 1000
+
+    def _positive_int(raw: Any) -> int | None:
+        if isinstance(raw, bool):
+            return None
+        elif isinstance(raw, int):
+            return raw if raw > 0 else None
+        else:
+            return None
+
     if (
         isinstance(max_tolerable_dd_frac, bool)
         or not isinstance(max_tolerable_dd_frac, (int, float))
@@ -657,6 +669,11 @@ def evaluate_dev_risk_hard_gate(
         "required_regime_stress_scenario": REQUIRED_REGIME_STRESS_SCENARIO,
         "matched_mc_runs": {},
         "missing_mc_runs": [],
+        "rejected_low_fidelity_mc_runs": [],
+        "min_required_mc_paths": min_mc_paths,
+        "min_required_mc_horizon_sessions": min_mc_horizon,
+        "dev_hist_mdd_frac": None,
+        "dev_hist_mdd_pct": None,
         "worst_mc_engine": None,
         "worst_mc_scenario_id": None,
         "worst_mc_mdd_p95_pct": None,
@@ -832,6 +849,38 @@ def evaluate_dev_risk_hard_gate(
         else:
             pass
 
+        run_n_paths = _positive_int(raw_run.get("n_paths"))
+        if run_n_paths is None and report_obj is not None:
+            run_n_paths = _positive_int(report_obj.get("n_paths"))
+        else:
+            pass
+        run_horizon = _positive_int(raw_run.get("horizon_sessions"))
+        if run_horizon is None and report_obj is not None:
+            run_horizon = _positive_int(report_obj.get("horizon_sessions"))
+        else:
+            pass
+        if (
+            run_n_paths is None
+            or run_n_paths < min_mc_paths
+            or run_horizon is None
+            or run_horizon < min_mc_horizon
+        ):
+            details["rejected_low_fidelity_mc_runs"].append(
+                {
+                    "engine": run_engine,
+                    "scenario_id": run_scenario,
+                    "n_paths": run_n_paths,
+                    "horizon_sessions": run_horizon,
+                    "reason": (
+                        f"requires n_paths >= {min_mc_paths} "
+                        f"and horizon_sessions >= {min_mc_horizon}"
+                    ),
+                }
+            )
+            continue
+        else:
+            pass
+
         raw_id = raw_run.get("id")
         run_id = int(raw_id) if isinstance(raw_id, int) and not isinstance(raw_id, bool) else 0
         created_at = str(raw_run.get("created_at") or "")
@@ -843,6 +892,8 @@ def evaluate_dev_risk_hard_gate(
                     "id": run_id if run_id > 0 else None,
                     "engine": run_engine,
                     "scenario_id": run_scenario,
+                    "n_paths": run_n_paths,
+                    "horizon_sessions": run_horizon,
                     "mdd_p95_pct": p95_pct,
                     "mdd_p95_frac": p95_pct / 100.0,
                     "data_fingerprint": run_fp or None,
@@ -875,10 +926,29 @@ def evaluate_dev_risk_hard_gate(
     else:
         pass
 
-    # 4. Worst-case P95 MaxDD hard ceiling across all 3 required Dev MC runs
+    # 4. Worst-case MaxDD hard ceiling across Dev historical Stage-B + all 3 required Dev MC runs
     worst_slot: str | None = None
     worst_run: dict[str, Any] | None = None
     breaches: list[str] = []
+
+    raw_hist_mdd = rep_map.get("mdd_strat_dev_stage_b_frac")
+    if (
+        isinstance(raw_hist_mdd, (int, float))
+        and not isinstance(raw_hist_mdd, bool)
+        and math.isfinite(float(raw_hist_mdd))
+        and float(raw_hist_mdd) >= 0.0
+    ):
+        hist_mdd_frac = float(raw_hist_mdd)
+        hist_mdd_pct = round(hist_mdd_frac * 100.0, 4)
+        details["dev_hist_mdd_frac"] = hist_mdd_frac
+        details["dev_hist_mdd_pct"] = hist_mdd_pct
+        if hist_mdd_frac > eff_max_dd + 1e-11:
+            breaches.append(f"Dev 历史 Stage-B MaxDD={hist_mdd_pct:.2f}%")
+        else:
+            pass
+    else:
+        pass
+
     for slot in REQUIRED_PROMOTE_MC_ENGINES:
         run_info = matched[slot]
         p95_frac = float(run_info["mdd_p95_frac"])

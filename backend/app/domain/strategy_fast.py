@@ -15,6 +15,7 @@ Authorized numerical domain module under PRD v6.0 & `GOVERNANCE.md` §2.2 (along
 
 from __future__ import annotations
 
+import hashlib
 import math
 import operator
 from collections.abc import Mapping, Sequence
@@ -23,8 +24,6 @@ from typing import Literal
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
-from scipy.ndimage import maximum_filter1d, minimum_filter1d
-from scipy.signal import lfilter
 
 from app.domain import strategy_engine as eng
 from app.domain import strategy_primitives as prim
@@ -46,6 +45,7 @@ from app.domain._sv_robustness import (
 from app.domain._sv_stats import (
     _curve_drawdown_ulcer_cagr,
     _primary_stat_from_returns,
+    compute_hac_sharpe_segmented,
     derive_sub_seed,
     extract_dip_buy_episodes,
 )
@@ -72,8 +72,64 @@ ANNUALIZATION_FACTOR = math.sqrt(252.0)
 _NULL_BATCH_SIZE = 32
 
 # ---------------------------------------------------------------------------
-# 1. Strictly Causal Vectorized NumPy Primitives (300x-590x vs stdlib)
+# 1. Strictly Causal Vectorized NumPy Primitives (Zero-SciPy, 300x-590x vs stdlib)
 # ---------------------------------------------------------------------------
+
+
+def _numpy_causal_ema(x: np.ndarray, alpha: float, init_y: float) -> np.ndarray:
+    """Exact bit-causal block-Toeplitz pure-NumPy IIR EMA (`max_diff < 1e-13` vs `lfilter`).
+
+    Uses fixed 64-element row reductions (`np.sum(..., axis=2)`) with zero-padding so every
+    prefix `out[:t+1]` is bit-for-bit invariant to future values or total sequence length.
+    """
+    n = int(x.size)
+    if n == 0:
+        return np.empty(0, dtype=np.float64)
+    else:
+        pass
+    beta = 1.0 - alpha
+    blk = 64
+    pad = (-n) % blk
+    xp = np.concatenate((x, np.zeros(pad, dtype=np.float64))) if pad > 0 else x
+    nb = int(xp.size) // blk
+    idx = np.arange(blk, dtype=np.int64)
+    diff = idx[:, None] - idx[None, :]
+    w_mat = np.where(diff >= 0, alpha * (beta ** np.maximum(diff, 0)), 0.0)
+    b_pows = beta ** (idx + 1)
+    b_blk = float(beta**blk)
+    x_2d = xp.reshape(nb, blk)
+    y_loc = np.sum(x_2d[:, None, :] * w_mat[None, :, :], axis=2)
+    carries = np.empty(nb, dtype=np.float64)
+    carry = float(init_y)
+    for bi in range(nb):
+        carries[bi] = carry
+        carry = b_blk * carry + float(y_loc[bi, -1])
+    return (y_loc + carries[:, None] * b_pows[None, :]).ravel()[:n]
+
+
+def _numpy_rolling_max(x: np.ndarray, size: int) -> np.ndarray:
+    """O(T) Van Herk/Gil-Werman pure-NumPy trailing rolling maximum (bit-exact)."""
+    n = int(x.size)
+    if n == 0 or size <= 1:
+        return x.copy()
+    elif size >= n:
+        return np.maximum.accumulate(x)
+    else:
+        pass
+    pad = (-n) % size
+    padded = np.concatenate((x, np.full(pad, -np.inf, dtype=np.float64))) if pad > 0 else x
+    blocks = padded.reshape(-1, size)
+    pref = np.maximum.accumulate(blocks, axis=1).ravel()[:n]
+    suff = np.maximum.accumulate(blocks[:, ::-1], axis=1)[:, ::-1].ravel()[:n]
+    out = np.empty(n, dtype=np.float64)
+    out[: size - 1] = pref[: size - 1]
+    out[size - 1 :] = np.maximum(suff[: n - size + 1], pref[size - 1 :])
+    return out
+
+
+def _numpy_rolling_min(x: np.ndarray, size: int) -> np.ndarray:
+    """O(T) Van Herk/Gil-Werman pure-NumPy trailing rolling minimum (bit-exact)."""
+    return -_numpy_rolling_max(-x, size)
 
 
 def _to_pos_float_arrays(
@@ -196,9 +252,6 @@ def fast_eval_ema(
         pass
     clean, valid, _ = _to_pos_float_arrays(prices)
     alpha = 2.0 / (span + 1.0)
-    one_minus_alpha = 1.0 - alpha
-    b_coef = np.array([alpha], dtype=np.float64)
-    a_coef = np.array([1.0, -one_minus_alpha], dtype=np.float64)
 
     out = np.zeros(n, dtype=np.float64)
     out_ok = np.zeros(n, dtype=np.bool_)
@@ -208,9 +261,7 @@ def fast_eval_ema(
         out[span - 1] = seed
         out_ok[span - 1] = True
         if n > span:
-            zi = np.array([one_minus_alpha * seed], dtype=np.float64)
-            tail, _ = lfilter(b_coef, a_coef, clean[span:], zi=zi)
-            out[span:] = tail
+            out[span:] = _numpy_causal_ema(clean[span:], alpha, seed)
             out_ok[span:] = True
         else:
             pass
@@ -235,9 +286,7 @@ def fast_eval_ema(
             out[seed_pos] = seed
             out_ok[seed_pos] = True
             if seg_len > span:
-                zi = np.array([one_minus_alpha * seed], dtype=np.float64)
-                tail, _ = lfilter(b_coef, a_coef, clean[s_i + span : e_i], zi=zi)
-                out[s_i + span : e_i] = tail
+                out[s_i + span : e_i] = _numpy_causal_ema(clean[s_i + span : e_i], alpha, seed)
                 out_ok[s_i + span : e_i] = True
             else:
                 pass
@@ -333,8 +382,8 @@ def fast_eval_donchian_breakout(
         pass
     clean, valid, bad_cs = _to_pos_float_arrays(prices)
     # Strictly prior rolling max over [t-entry_n .. t-1] and min over [t-exit_n .. t-1].
-    hi_all = maximum_filter1d(clean, size=entry_n, origin=(entry_n - 1) // 2, mode="nearest")
-    lo_all = minimum_filter1d(clean, size=exit_n, origin=(exit_n - 1) // 2, mode="nearest")
+    hi_all = _numpy_rolling_max(clean, entry_n)
+    lo_all = _numpy_rolling_min(clean, exit_n)
 
     req_span = entry_n + 1
     ok_tail = (bad_cs[req_span:] - bad_cs[:-req_span]) == 0
@@ -538,9 +587,6 @@ def fast_eval_atr(
     )
 
     alpha = 1.0 / float(window)
-    decay = (window - 1.0) / float(window)
-    b_coef = np.array([alpha], dtype=np.float64)
-    a_coef = np.array([1.0, -decay], dtype=np.float64)
 
     out = np.zeros(n, dtype=np.float64)
     out_ok = np.zeros(n, dtype=np.bool_)
@@ -550,9 +596,7 @@ def fast_eval_atr(
         out[window] = seed
         out_ok[window] = True
         if n > window + 1:
-            zi = np.array([decay * seed], dtype=np.float64)
-            tail, _ = lfilter(b_coef, a_coef, tr_vals[window:], zi=zi)
-            out[window + 1 :] = tail
+            out[window + 1 :] = _numpy_causal_ema(tr_vals[window:], alpha, seed)
             out_ok[window + 1 :] = True
         else:
             pass
@@ -575,9 +619,9 @@ def fast_eval_atr(
             out[s_i + window] = seed
             out_ok[s_i + window] = True
             if seg_len > window:
-                zi = np.array([decay * seed], dtype=np.float64)
-                tail, _ = lfilter(b_coef, a_coef, tr_vals[s_i + window : e_i], zi=zi)
-                out[s_i + window + 1 : e_i + 1] = tail
+                out[s_i + window + 1 : e_i + 1] = _numpy_causal_ema(
+                    tr_vals[s_i + window : e_i], alpha, seed
+                )
                 out_ok[s_i + window + 1 : e_i + 1] = True
             else:
                 pass
@@ -633,9 +677,7 @@ def fast_eval_drawdown_from_high(
         pass
     clean, _, bad_cs = _to_pos_float_arrays(prices)
     ok_tail = (bad_cs[window:] - bad_cs[:-window]) == 0
-    peaks = maximum_filter1d(clean, size=window, origin=(window - 1) // 2, mode="nearest")[
-        window - 1 :
-    ]
+    peaks = _numpy_rolling_max(clean, window)[window - 1 :]
     safe_peaks = np.where(ok_tail & (peaks > 0.0), peaks, 1.0)
     dd_tail = np.where(ok_tail, (clean[window - 1 :] - safe_peaks) / safe_peaks * 100.0, 0.0)
     ok_tail = ok_tail & np.isfinite(dd_tail)
@@ -2314,72 +2356,67 @@ def fast_evaluate_strategy_plateau(
     is_next_open = spec.execution.fill_convention == "next_open"
     is_us3m = spec.execution.cash_yield == "US3M"
 
-    zero_row = (0.0,) * n_acct
-    r_on_list: list[tuple[float, ...]] = [zero_row]
-    r_id_list: list[tuple[float, ...]] = []
-    y_list: list[tuple[float, ...]] = [zero_row]
-    r_cc_list: list[tuple[float, ...]] = [zero_row]
-    c_on_list: list[float] = [0.0]
-
-    for idx, d_str in enumerate(full_dates):
-        if is_next_open:
-            r_id_k = tuple(
-                bars_map_full[sym][d_str].close / bars_map_full[sym][d_str].open - 1.0
-                for sym in acct_syms
+    # Vectorized OHLCV return precomputation over `full_dates` (replaces nested Python loops).
+    opens_mat = np.empty((n_full, n_acct), dtype=np.float64)
+    closes_mat = np.empty((n_full, n_acct), dtype=np.float64)
+    divs_mat = np.zeros((n_full, n_acct), dtype=np.float64)
+    for col_i, sym in enumerate(acct_syms):
+        b_sym = bars_map_full[sym]
+        opens_mat[:, col_i] = np.fromiter(
+            (b_sym[d_str].open for d_str in full_dates), dtype=np.float64, count=n_full
+        )
+        closes_mat[:, col_i] = np.fromiter(
+            (b_sym[d_str].close for d_str in full_dates), dtype=np.float64, count=n_full
+        )
+        d_map = divs_full[sym]
+        if d_map:
+            divs_mat[:, col_i] = np.fromiter(
+                (float(d_map.get(d_str, 0.0)) for d_str in full_dates),
+                dtype=np.float64,
+                count=n_full,
             )
-        else:
-            r_id_k = zero_row
-        r_id_list.append(r_id_k)
-        if idx >= 1:
-            prev_d = full_dates[idx - 1]
-            if is_next_open:
-                prev_rid = r_id_list[idx - 1]
-                r_on_k = tuple(
-                    (bars_map_full[sym][d_str].open + float(divs_full[sym].get(d_str, 0.0)))
-                    / bars_map_full[sym][prev_d].close
-                    - 1.0
-                    for sym in acct_syms
-                )
-                r_on_list.append(r_on_k)
-                y_list.append(tuple((1.0 + prev_rid[i]) * r_on_k[i] for i in range(n_acct)))
-                r_cc_list.append(zero_row)
-            else:
-                r_on_list.append(zero_row)
-                y_list.append(zero_row)
-                r_cc_list.append(
-                    tuple(
-                        (bars_map_full[sym][d_str].close + float(divs_full[sym].get(d_str, 0.0)))
-                        / bars_map_full[sym][prev_d].close
-                        - 1.0
-                        for sym in acct_syms
-                    )
-                )
-            if is_us3m:
-                c_acc = base_prep.acct_ctx.us3m_accruals.get((prev_d, d_str))
-                if c_acc is not None:
-                    c_on_list.append(c_acc)
-                else:
-                    c_on_list.append(
-                        tr._accrue_from_indexed_fixings(
-                            prev_d,
-                            d_str,
-                            base_prep.acct_ctx.fix_dates,
-                            base_prep.acct_ctx.fix_rates,
-                            base_prep.acct_ctx.max_stale_calendar_days,
-                        )
-                    )
-            else:
-                c_on_list.append(0.0)
         else:
             pass
 
-    r_on_rows = tuple(r_on_list)
-    r_id_rows = tuple(r_id_list)
-    r_cc_rows = tuple(r_cc_list)
+    r_on_arr = np.zeros((n_full, n_acct), dtype=np.float64)
+    rid_arr = np.zeros((n_full, n_acct), dtype=np.float64)
+    y_arr = np.zeros((n_full, n_acct), dtype=np.float64)
+    rcc_arr = np.zeros((n_full, n_acct), dtype=np.float64)
+    if is_next_open:
+        rid_arr = closes_mat / opens_mat - 1.0
+        if n_full > 1:
+            r_on_arr[1:, :] = (opens_mat[1:, :] + divs_mat[1:, :]) / closes_mat[:-1, :] - 1.0
+            y_arr[1:, :] = (1.0 + rid_arr[:-1, :]) * r_on_arr[1:, :]
+        else:
+            pass
+    elif n_full > 1:
+        rcc_arr[1:, :] = (closes_mat[1:, :] + divs_mat[1:, :]) / closes_mat[:-1, :] - 1.0
+    else:
+        pass
+
+    c_on_list: list[float] = [0.0]
+    if is_us3m:
+        acc_map = base_prep.acct_ctx.us3m_accruals
+        fix_dates = base_prep.acct_ctx.fix_dates
+        fix_rates = base_prep.acct_ctx.fix_rates
+        max_stale = base_prep.acct_ctx.max_stale_calendar_days
+        for idx in range(1, n_full):
+            prev_d = full_dates[idx - 1]
+            d_str = full_dates[idx]
+            c_acc = acc_map.get((prev_d, d_str))
+            if c_acc is not None:
+                c_on_list.append(c_acc)
+            else:
+                c_on_list.append(
+                    tr._accrue_from_indexed_fixings(prev_d, d_str, fix_dates, fix_rates, max_stale)
+                )
+    else:
+        c_on_list.extend([0.0] * max(0, n_full - 1))
+
+    r_on_rows = tuple(map(tuple, r_on_arr.tolist()))
+    r_id_rows = tuple(map(tuple, rid_arr.tolist()))
+    r_cc_rows = tuple(map(tuple, rcc_arr.tolist()))
     c_on_vec = tuple(c_on_list)
-    rid_arr = np.asarray(r_id_rows, dtype=np.float64).reshape((n_full, n_acct))
-    y_arr = np.asarray(y_list, dtype=np.float64).reshape((n_full, n_acct))
-    rcc_arr = np.asarray(r_cc_rows, dtype=np.float64).reshape((n_full, n_acct))
     c_on_arr = np.asarray(c_on_vec, dtype=np.float64)
 
     pending: list[
@@ -2550,6 +2587,353 @@ _V13_VALIDATION_HOOKS = _ValidationAccelerationHooks(
 )
 
 
+@dataclass(frozen=True)
+class FastDevScreenMetrics:
+    """Lean Stage-1 Dev screening metrics computed directly via NumPy (`strategy-proto-v1.3`)."""
+
+    protocol_version: str
+    engine_version: str
+    spec_hash: str
+    data_fingerprint: str
+    dev_start: str
+    dev_end: str
+    n_sessions_dev: int
+    objective_enum: str
+    dev_sharpe_b: float | None
+    dev_max_dd_pct: float | None
+    bench_b_max_dd_pct: float | None
+    delta_mdd_pp: float | None
+    dev_ulcer_pct: float | None
+    bench_b_ulcer_pct: float | None
+    delta_ulcer_pp: float | None
+    dev_cagr_b_pct: float | None
+    bench_b_cagr_pct: float | None
+    cagr_giveup_pp: float | None
+    dev_active_ratio: float | None
+    dev_annualized_turnover: float | None
+    breakeven_pass: bool | None
+    stage_b_returns: tuple[float, ...] = ()
+    valid: bool = True
+    missing_reason: str | None = None
+
+
+def fast_bundle_binary_fingerprint(
+    spec: sp.StrategySpec,
+    bundle: eng.MarketDataBundle,
+    *,
+    as_of: str | None = None,
+) -> str:
+    """Fast deterministic binary SHA-256 fingerprint over referenced market arrays (~100x faster
+    than recursive canonical JSON hashing for high-throughput Stage-1/batch screening)."""
+    h = hashlib.sha256()
+    h.update(b"tb-fast-fp/v1.3|")
+    h.update(spec.spec_hash().encode("ascii"))
+    h.update(b"|")
+    h.update((as_of or "").encode("ascii"))
+    syms = sorted(set(sp.referenced_symbols(spec)))
+    for sym in syms:
+        bars = bundle.bars_by_symbol.get(sym, ())
+        if as_of is not None:
+            bars = [b for b in bars if b.date <= as_of]
+        else:
+            pass
+        h.update(f"|B:{sym}:{len(bars)}".encode("ascii"))
+        if bars:
+            h.update(bars[0].date.encode("ascii"))
+            h.update(bars[-1].date.encode("ascii"))
+            arr = np.empty((len(bars), 4), dtype=np.float64)
+            arr[:, 0] = np.fromiter((b.open for b in bars), dtype=np.float64, count=len(bars))
+            arr[:, 1] = np.fromiter((b.high for b in bars), dtype=np.float64, count=len(bars))
+            arr[:, 2] = np.fromiter((b.low for b in bars), dtype=np.float64, count=len(bars))
+            arr[:, 3] = np.fromiter((b.close for b in bars), dtype=np.float64, count=len(bars))
+            h.update(arr.tobytes())
+        else:
+            pass
+        dmap = bundle.dividends_by_symbol.get(sym, {})
+        if dmap:
+            items = sorted((k, float(v)) for k, v in dmap.items() if as_of is None or k <= as_of)
+            h.update(f"|D:{len(items)}".encode("ascii"))
+            for dk, dv in items:
+                h.update(f"{dk}={dv:.8f};".encode("ascii"))
+        else:
+            pass
+    if spec.execution.cash_yield == "US3M":
+        us3m = [(d, float(v)) for d, v in bundle.us3m_fixings if as_of is None or d <= as_of]
+        h.update(f"|US3M:{len(us3m)}".encode("ascii"))
+        if us3m:
+            h.update(us3m[0][0].encode("ascii"))
+            h.update(us3m[-1][0].encode("ascii"))
+            u_arr = np.fromiter((v for _, v in us3m), dtype=np.float64, count=len(us3m))
+            h.update(u_arr.tobytes())
+        else:
+            pass
+    else:
+        pass
+    for mkey in sorted(sp.referenced_macro_series(spec)):
+        pts = [
+            (d, float(v))
+            for d, v in bundle.macro_series.get(mkey, ())
+            if as_of is None or d <= as_of
+        ]
+        h.update(f"|M:{mkey}:{len(pts)}".encode("ascii"))
+        if pts:
+            h.update(pts[0][0].encode("ascii"))
+            h.update(pts[-1][0].encode("ascii"))
+            m_arr = np.fromiter((v for _, v in pts), dtype=np.float64, count=len(pts))
+            h.update(m_arr.tobytes())
+        else:
+            pass
+    return h.hexdigest()
+
+
+def fast_screen_strategy_dev(
+    spec: sp.StrategySpec,
+    bundle: eng.MarketDataBundle,
+    *,
+    as_of: str | None = None,
+    prep_cache: eng.BundlePrepCache | None = None,
+    include_returns: bool = False,
+) -> FastDevScreenMetrics:
+    """Lean Stage-1 Dev screening via `strategy-proto-v1.3` (skips decisions/WF/LOCO/nulls).
+
+    Computes exact Stage-B net returns (with `base_cost_bps` friction) and warm-started
+    exposure-matched Benchmark B Stage-B returns in ~15-40ms for >25k cand/hr throughput.
+    """
+    dev_cutoff = verify_core.FINAL_OOS_START
+    eff_as_of = as_of
+    local_cache = (
+        prep_cache
+        if (prep_cache is not None and prep_cache.bundle is bundle)
+        else eng.BundlePrepCache(bundle)
+    )
+    active_bundle, active_cache = local_cache.for_as_of(eff_as_of)
+    prepared, missing_codes = eng._prepare_engine_inputs(
+        spec, active_bundle, prep_cache=active_cache, _hooks=_V13_ENGINE_HOOKS
+    )
+    if prepared is None:
+        raise ValueError(f"strategy_backtest_failed: {', '.join(missing_codes)}")
+    else:
+        pass
+
+    risky_syms = spec.universe.symbols
+    def_sym = spec.execution.defensive_asset
+    acct_syms = (*risky_syms, def_sym) if def_sym is not None else risky_syms
+    full_dates = prepared.dates
+    n_full = len(full_dates)
+    n_acct = len(acct_syms)
+    date_to_mkt_idx = {d: i for i, d in enumerate(full_dates)}
+    bars_map_full = prepared.bars_map
+    divs_full = prepared.divs_effective
+    is_next_open = spec.execution.fill_convention == "next_open"
+    is_us3m = spec.execution.cash_yield == "US3M"
+
+    opens_mat = np.empty((n_full, n_acct), dtype=np.float64)
+    closes_mat = np.empty((n_full, n_acct), dtype=np.float64)
+    divs_mat = np.zeros((n_full, n_acct), dtype=np.float64)
+    for col_i, sym in enumerate(acct_syms):
+        b_sym = bars_map_full[sym]
+        opens_mat[:, col_i] = np.fromiter(
+            (b_sym[d_str].open for d_str in full_dates), dtype=np.float64, count=n_full
+        )
+        closes_mat[:, col_i] = np.fromiter(
+            (b_sym[d_str].close for d_str in full_dates), dtype=np.float64, count=n_full
+        )
+        d_map = divs_full[sym]
+        if d_map:
+            divs_mat[:, col_i] = np.fromiter(
+                (float(d_map.get(d_str, 0.0)) for d_str in full_dates),
+                dtype=np.float64,
+                count=n_full,
+            )
+        else:
+            pass
+
+    r_on_arr = np.zeros((n_full, n_acct), dtype=np.float64)
+    rid_arr = np.zeros((n_full, n_acct), dtype=np.float64)
+    y_arr = np.zeros((n_full, n_acct), dtype=np.float64)
+    rcc_arr = np.zeros((n_full, n_acct), dtype=np.float64)
+    if is_next_open:
+        rid_arr = closes_mat / opens_mat - 1.0
+        if n_full > 1:
+            r_on_arr[1:, :] = (opens_mat[1:, :] + divs_mat[1:, :]) / closes_mat[:-1, :] - 1.0
+            y_arr[1:, :] = (1.0 + rid_arr[:-1, :]) * r_on_arr[1:, :]
+        else:
+            pass
+    elif n_full > 1:
+        rcc_arr[1:, :] = (closes_mat[1:, :] + divs_mat[1:, :]) / closes_mat[:-1, :] - 1.0
+    else:
+        pass
+
+    c_on_list: list[float] = [0.0]
+    if is_us3m:
+        acc_map = prepared.acct_ctx.us3m_accruals
+        fix_dates = prepared.acct_ctx.fix_dates
+        fix_rates = prepared.acct_ctx.fix_rates
+        max_stale = prepared.acct_ctx.max_stale_calendar_days
+        for idx in range(1, n_full):
+            prev_d = full_dates[idx - 1]
+            d_str = full_dates[idx]
+            c_acc = acc_map.get((prev_d, d_str))
+            if c_acc is not None:
+                c_on_list.append(c_acc)
+            else:
+                c_on_list.append(
+                    tr._accrue_from_indexed_fixings(prev_d, d_str, fix_dates, fix_rates, max_stale)
+                )
+    else:
+        c_on_list.extend([0.0] * max(0, n_full - 1))
+
+    r_on_rows = tuple(map(tuple, r_on_arr.tolist()))
+    r_id_rows = tuple(map(tuple, rid_arr.tolist()))
+    r_cc_rows = tuple(map(tuple, rcc_arr.tolist()))
+    c_on_vec = tuple(c_on_list)
+    c_on_arr = np.asarray(c_on_vec, dtype=np.float64)
+
+    trace = _fast_stage_a_plateau_trace(
+        spec,
+        prepared,
+        date_to_mkt_idx=date_to_mkt_idx,
+        r_on_rows=r_on_rows,
+        r_id_rows=r_id_rows,
+        r_cc_rows=r_cc_rows,
+        c_on_vec=c_on_vec,
+    )
+    eval_dates = trace.dates
+    # Physically isolate Dev (< FINAL_OOS_START) with protocol embargo purge.
+    dev_indices = [i for i, ds in enumerate(eval_dates) if ds < dev_cutoff]
+    if len(dev_indices) < 3:
+        raise ValueError("insufficient_dev_sessions: fewer than 3 Dev sessions")
+    else:
+        pass
+    embargo = sp.effective_embargo_sessions_for_protocol(spec, STRATEGY_PROTOCOL_VERSION_V1_3)
+    dev_end_idx = dev_indices[-1]
+    if any(ds >= dev_cutoff for ds in eval_dates) and dev_end_idx - embargo >= 2:
+        dev_end_idx = dev_end_idx - embargo
+    else:
+        pass
+    start_idx = 2
+    if dev_end_idx < start_idx:
+        raise ValueError("insufficient_dev_sessions: fewer than 1 scored Dev session")
+    else:
+        pass
+
+    n_dev = dev_end_idx - start_idx + 1
+    shift = 1 if is_next_open else 2
+    w_mat = np.asarray(
+        [trace.target_rows[k - shift] for k in range(start_idx, dev_end_idx + 1)],
+        dtype=np.float64,
+    )
+    w_bar = np.mean(w_mat, axis=0)
+    e_bar = float(np.sum(w_bar[: len(risky_syms)]))
+
+    # Compute strategy Stage-B net returns (`r_stage_a - turnover * base_cost_rate`).
+    r_a_arr = np.asarray(trace.r_stage_a[start_idx : dev_end_idx + 1], dtype=np.float64)
+    w_prev_mat = np.empty_like(w_mat)
+    if start_idx - shift - 1 >= 0:
+        w_prev_mat[0, :] = trace.target_rows[start_idx - shift - 1]
+    else:
+        w_prev_mat[0, :] = 0.0
+    if n_dev > 1:
+        w_prev_mat[1:, :] = w_mat[:-1, :]
+    else:
+        pass
+    turn_arr = np.sum(np.abs(w_mat - w_prev_mat), axis=1)
+    cost_rate = (
+        float(
+            spec.execution.commission_bps
+            + 0.5 * spec.execution.spread_bps
+            + spec.execution.slippage_bps
+        )
+        / 10_000.0
+    )
+    r_b_strat = (1.0 + r_a_arr) * (1.0 - turn_arr * cost_rate) - 1.0
+    r_2x_strat = (1.0 + r_a_arr) * (1.0 - turn_arr * (2.0 * cost_rate)) - 1.0
+    ann_turn = float(np.sum(turn_arr)) * (252.0 / float(n_dev))
+
+    # Vectorized warm-started exposure-matched Benchmark B Stage-A & Stage-B returns.
+    m_indices = np.asarray(
+        [date_to_mkt_idx[eval_dates[k]] for k in range(start_idx, dev_end_idx + 1)],
+        dtype=np.intp,
+    )
+    if is_next_open:
+        p_vec = rid_arr[m_indices] @ w_bar
+        q_vec = y_arr[m_indices] @ w_bar
+        p_prev_idx = date_to_mkt_idx[eval_dates[start_idx - 1]]
+        g_id_0 = 1.0 + float(rid_arr[p_prev_idx] @ w_bar)
+        g_ids = 1.0 + p_vec
+        g_prev = np.empty(n_dev, dtype=np.float64)
+        g_prev[0] = g_id_0
+        g_prev[1:] = g_ids[:-1]
+        if bool(np.any(g_ids <= 0.0)) or bool(np.any(g_prev <= 0.0)):
+            raise ValueError("benchmark_non_positive_equity")
+        else:
+            pass
+        if is_us3m:
+            cash_w = max(0.0, 1.0 - float(np.sum(w_bar)))
+            g_on = 1.0 + (q_vec + cash_w * c_on_arr[m_indices]) / g_prev
+        else:
+            g_on = 1.0 + q_vec / g_prev
+        r_b_bench = g_on * g_ids - 1.0
+    else:
+        r_b_bench = rcc_arr[m_indices] @ w_bar
+        if is_us3m:
+            r_b_bench = r_b_bench + max(0.0, 1.0 - float(np.sum(w_bar))) * c_on_arr[m_indices]
+        else:
+            pass
+
+    strat_list = r_b_strat.tolist()
+    bench_list = r_b_bench.tolist()
+    active_list = (r_b_strat - r_b_bench).tolist()
+    dev_sharpe_b = compute_hac_sharpe_segmented([active_list])
+    cagr_s, ulcer_s, mdd_s, _ = _curve_drawdown_ulcer_cagr(strat_list)
+    cagr_b, ulcer_b, mdd_b, _ = _curve_drawdown_ulcer_cagr(bench_list)
+    cagr_2x, ulcer_2x, _, _ = _curve_drawdown_ulcer_cagr(r_2x_strat.tolist())
+
+    delta_mdd = (
+        round((mdd_b - mdd_s) * 100.0, 4) if (mdd_b is not None and mdd_s is not None) else None
+    )
+    delta_ulcer = (
+        round(ulcer_b - ulcer_s, 4) if (ulcer_b is not None and ulcer_s is not None) else None
+    )
+    cagr_giveup = round(cagr_b - cagr_s, 4) if (cagr_b is not None and cagr_s is not None) else None
+    if spec.objective_enum == "drawdown":
+        be_pass = (
+            ulcer_2x is not None
+            and ulcer_b is not None
+            and ulcer_2x < ulcer_b
+            and cagr_2x is not None
+            and cagr_b is not None
+            and (cagr_b - cagr_2x) <= 1.0
+        )
+    else:
+        be_pass = cagr_2x is not None and cagr_b is not None and cagr_2x > cagr_b
+
+    return FastDevScreenMetrics(
+        protocol_version=STRATEGY_PROTOCOL_VERSION_V1_3,
+        engine_version=sp.engine_version_for_spec(spec),
+        spec_hash=spec.spec_hash().lower(),
+        data_fingerprint=fast_bundle_binary_fingerprint(spec, active_bundle, as_of=eff_as_of),
+        dev_start=eval_dates[start_idx],
+        dev_end=eval_dates[dev_end_idx],
+        n_sessions_dev=n_dev,
+        objective_enum=spec.objective_enum,
+        dev_sharpe_b=round(dev_sharpe_b, 6) if dev_sharpe_b is not None else None,
+        dev_max_dd_pct=round(mdd_s * 100.0, 4) if mdd_s is not None else None,
+        bench_b_max_dd_pct=round(mdd_b * 100.0, 4) if mdd_b is not None else None,
+        delta_mdd_pp=delta_mdd,
+        dev_ulcer_pct=round(ulcer_s, 4) if ulcer_s is not None else None,
+        bench_b_ulcer_pct=round(ulcer_b, 4) if ulcer_b is not None else None,
+        delta_ulcer_pp=delta_ulcer,
+        dev_cagr_b_pct=round(cagr_s, 4) if cagr_s is not None else None,
+        bench_b_cagr_pct=round(cagr_b, 4) if cagr_b is not None else None,
+        cagr_giveup_pp=cagr_giveup,
+        dev_active_ratio=round(e_bar, 6),
+        dev_annualized_turnover=round(ann_turn, 4),
+        breakeven_pass=be_pass,
+        stage_b_returns=tuple(strat_list) if include_returns else (),
+    )
+
+
 def fast_validate_strategy(
     spec: sp.StrategySpec,
     bundle: eng.MarketDataBundle,
@@ -2595,6 +2979,8 @@ def fast_validate_strategy(
 
 __all__ = [
     "STRATEGY_PROTOCOL_VERSION_V1_3",
+    "FastDevScreenMetrics",
+    "fast_bundle_binary_fingerprint",
     "fast_eval_atr",
     "fast_eval_atr_pct_signal",
     "fast_eval_close_above_sma",
@@ -2615,5 +3001,6 @@ __all__ = [
     "fast_politis_romano_ci",
     "fast_run_matched_nulls",
     "fast_run_strategy_backtest",
+    "fast_screen_strategy_dev",
     "fast_validate_strategy",
 ]

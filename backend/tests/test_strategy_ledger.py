@@ -341,7 +341,7 @@ def _seed_passing_dev_mc_runs(
             ).hexdigest(),
             mc_seed=f"seed-{eng_name}-{idx}",
             split="dev_only",
-            n_paths=500,
+            n_paths=1000,
             horizon_sessions=504,
             actor="agent",
             actor_id="tester",
