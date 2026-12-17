@@ -35,6 +35,7 @@ tiers:
   T1:
     - backend/app/db.py
     - backend/app/schema.sql
+    - backend/app/schema_latest.sql
     - backend/app/deps.py
     - backend/app/data/**
     - backend/app/domain/**
@@ -43,11 +44,14 @@ tiers:
     - backend/scripts/import_legacy.py
     - backend/app/screens/valuation.py
     - backend/app/screens/dossier.py
+    - backend/app/screens/radar.py
     - backend/app/screens/strategies.py
     - backend/app/screens/_strategies_*.py
     - backend/app/screens/events.py
     - backend/app/screens/_events_*.py
     - backend/app/screens/quant_math_api.py
+    - backend/app/cli/events.py
+    - backend/app/cli/strategies.py
     - backend/app/cli/qualify.py
     - backend/app/cli/ops_cmd.py
     - backend/app/cli/transport.py

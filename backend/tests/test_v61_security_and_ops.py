@@ -11,9 +11,11 @@ Verifies:
      `live.triggered` never leaks OOS values.
 2. `tier-map.yaml` classifies `scripts/mode_b_worker.py`, `scripts/mode_b_runner.sh`,
    `scripts/scan_agent_issues.py`, `.github/ISSUE_TEMPLATE/agent_task.yml`, and `ops/research/**`
-   as `gate_infra`, and `backend/app/actions/**`, `backend/app/screens/_strategies_*.py`,
+   as `gate_infra`, and `backend/app/schema_latest.sql`, `backend/app/actions/**`,
+   `backend/app/screens/radar.py`, `backend/app/screens/_strategies_*.py`,
    `backend/app/screens/_events_*.py`, `backend/app/screens/quant_math_api.py`, and
-   `backend/app/cli/{qualify,ops_cmd,transport}.py` as `T1`, blocking Mode B bot PRs cleanly.
+   `backend/app/cli/{events,strategies,qualify,ops_cmd,transport}.py` as `T1`, blocking Mode B
+   bot PRs and excluding `backend/app/schema_latest.sql` in `scripts/scan_agent_issues.py`.
 3. Dual-token write-gate hardening:
    - Under default `TB_OOS_PEEK_POLICY=human_only`, legacy `TB_WRITE_TOKEN` is rejected (`403`) on
      privileged routes (HTTP + CLI) while remaining backward-compatible on standard writes.
@@ -724,15 +726,19 @@ def test_tier_map_classifies_mode_b_research_as_gate_infra_and_auth_screens_as_t
         assert land.classify_paths([gate_path], tmap) == ("T1", True), gate_path
 
     for t1_path in (
+        "backend/app/schema_latest.sql",
         "backend/app/actions/refresh.py",
         "backend/app/actions/massive_refresh.py",
         "backend/app/actions/pipeline/sync.py",
+        "backend/app/screens/radar.py",
         "backend/app/screens/_strategies_routes.py",
         "backend/app/screens/_strategies_bundle.py",
         "backend/app/screens/_strategies_tearsheet.py",
         "backend/app/screens/_events_routes.py",
         "backend/app/screens/_events_views.py",
         "backend/app/screens/quant_math_api.py",
+        "backend/app/cli/events.py",
+        "backend/app/cli/strategies.py",
         "backend/app/cli/qualify.py",
         "backend/app/cli/ops_cmd.py",
         "backend/app/cli/transport.py",
@@ -758,6 +764,16 @@ def test_tier_map_classifies_mode_b_research_as_gate_infra_and_auth_screens_as_t
     (repo / "backend" / "app" / "screens" / "_strategies_routes.py").write_text(
         "Y = 1\n", encoding="utf-8"
     )
+    guarded_t1_paths = (
+        "backend/app/schema_latest.sql",
+        "backend/app/screens/radar.py",
+        "backend/app/cli/events.py",
+        "backend/app/cli/strategies.py",
+    )
+    for rel_path in guarded_t1_paths:
+        target = repo / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("# FIXME: protected T1 file\nBASE = 1\n", encoding="utf-8")
     _git("add", ".")
     _git("commit", "-m", "chore: init")
     _git("checkout", "-b", "agent/issue-99", "main")
@@ -789,6 +805,41 @@ def test_tier_map_classifies_mode_b_research_as_gate_infra_and_auth_screens_as_t
         "forbidden T1 path: backend/app/screens/_strategies_routes.py" in v
         for v in report["violations"]
     )
+
+    # Individual PR-guard regression check for each schema / OOS-gating T1 file.
+    for idx, rel_path in enumerate(guarded_t1_paths, start=101):
+        branch = f"agent/issue-{idx}"
+        _git("checkout", "-b", branch, "main")
+        (repo / rel_path).write_text("# modified by bot\nBASE = 2\n", encoding="utf-8")
+        _git("add", rel_path)
+        _git("commit", "-m", f"feat: touch {rel_path}")
+        pr_report = guard.evaluate_pr_guard(
+            repo,
+            base_ref="main",
+            head_ref_commit=branch,
+            head_branch=branch,
+            pr_body=f"Fixes #{idx}",
+            repo_slug="archerthegoat/tradingboard",
+            issue_fetcher=lambda n: {
+                "number": n,
+                "user": {"id": 122831462, "login": "owner"},
+                "labels": [{"name": "agent-ok"}],
+            },
+        )
+        assert pr_report["status"] == "BLOCKED", rel_path
+        assert any(f"forbidden T1 path: {rel_path}" in v for v in pr_report["violations"]), rel_path
+
+    # Mode B scanner MUST exclude `backend/app/schema_latest.sql` (hot-file lock + T1) and all 4.
+    scanner = _load_script_module("tb_v61_scanner", REPO_ROOT / "scripts" / "scan_agent_issues.py")
+    assert "backend/app/schema_latest.sql" in scanner.HOT_FILE_LOCK_PATHS
+    for rel_path in guarded_t1_paths:
+        assert scanner.is_bot_safe_path(rel_path, tmap, land, guard) is False, rel_path
+    _git("checkout", "main")
+    assert scanner._scan_todo_shortcuts(repo, ["backend/app/schema_latest.sql"], tmap, land) == []
+    scan_report = scanner.scan_repository(repo, limit=50, skip_oxlint=True)
+    scanned_paths = {cand["path"] for cand in scan_report["candidates"]}
+    for rel_path in guarded_t1_paths:
+        assert rel_path not in scanned_paths, rel_path
 
 
 # ---------------------------------------------------------------------------
