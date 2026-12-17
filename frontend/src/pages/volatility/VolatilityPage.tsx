@@ -1,6 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { Fragment, useMemo, useState } from 'react'
-import { type CreditLiquidityCard, type IvPoint, type StatusResponse, type VolatilityScreen, statusQuery, volatilityQuery } from '@/api/queries'
+import {
+  type CreditLiquidityCard,
+  type IvPoint,
+  type StatusResponse,
+  statusQuery,
+  type VolatilityScreen,
+  volatilityQuery,
+  type VrpPointModel,
+} from '@/api/queries'
 import type { ShadedZone } from '@/components/charts/chartPrimitives'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { type ChartSeriesConfig, LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
@@ -10,7 +18,7 @@ import { delta, reading } from '@/lib/format'
 import { formatShortDate, resolveStaleStatus } from '@/lib/stale'
 import { useLocalStorageState } from '@/lib/urlState'
 import { cn } from '@/lib/utils'
-import { fmtFixed, isNum, type VolatilityScreenV7, type VrpSeriesPoint } from '@/pages/market/marketFormat'
+import { fmtFixed, isNum } from '@/pages/market/marketFormat'
 import { TermCurveSvg } from '@/pages/market/marketUi'
 
 const REGIME_STYLE: Record<VolatilityScreen['iv_curve']['regime'], { label: string; tone: StatusBadgeTone; stroke: string }> = {
@@ -34,7 +42,7 @@ const IV_NODE_COLS: readonly DataTableColumn<IvPoint>[] = [
   { id: 'asof', header: '截至', numeric: true, render: (p) => <span className="text-muted">{p.as_of ?? '—'}</span> },
 ]
 
-function buildVrpZones(points: readonly (VrpSeriesPoint & { time: string })[]): ShadedZone[] {
+function buildVrpZones(points: readonly (VrpPointModel & { time: string })[]): ShadedZone[] {
   const zones: ShadedZone[] = []
   let activeKind: 'inverted' | 'elevated' | null = null
   let startIdx = -1
@@ -72,7 +80,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
   const status = useQuery(statusQuery)
   const [rawRange, setRange] = useLocalStorageState<ChartRange>(CHART_RANGE_STORAGE_KEY, '6M')
   const range: ChartRange = rawRange === '3M' || rawRange === '6M' || rawRange === '1Y' ? rawRange : '6M'
-  const data = query.data as VolatilityScreenV7 | undefined
+  const data = query.data
 
   const { heroSeries, heroZones, hasVrpSeries, latestVrp, vrpAvg } = useMemo(() => {
     if (!data) {

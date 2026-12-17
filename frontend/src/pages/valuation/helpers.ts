@@ -1,27 +1,23 @@
-import type { HistoryStats, MultipleMetricKey, PriceBandItemModel, ValuationFactsRow } from '@/api/queries'
+import type {
+  EvaluatedWatchlistTriggerModel,
+  HistoryStats,
+  MultipleMetricKey,
+  NewsBriefItem,
+  PriceBandItemModel,
+  ValuationFactsRow,
+} from '@/api/queries'
 import type { StatusBadgeTone } from '@/components/Primitives'
 import { price } from '@/lib/format'
 
-export type WatchlistBucket = 'plan' | 'portfolio' | 'watch'
+export type WatchlistBucket = NonNullable<ValuationFactsRow['list_bucket']>
 export type BucketFilter = 'all' | 'plan' | 'portfolio'
 export type SortKey = 'urgency' | 'symbol' | 'price' | 'percentile_5y' | 'days_to_earnings'
 export type SortDir = 'asc' | 'desc'
 
-export type ValuationTriggerV7 = {
-  id: number; symbol: string; metric: string; op: string; value: number
-  current_value: number | null; triggered: boolean; note: string; updated_at: string
-}
-
-export type ValuationBriefV7 = {
-  id: number; title: string; summary: string; sentiment: -1 | 0 | 1; importance: 1 | 2 | 3
-  catalyst_type: string; source_name: string; source_url: string | null; published_at: string
-}
+export type ValuationTrigger = EvaluatedWatchlistTriggerModel
+export type ValuationBrief = NewsBriefItem
 
 export type ValuationRowV7 = ValuationFactsRow & {
-  list_bucket?: WatchlistBucket | null
-  primary_multiple_rule?: string | null
-  active_triggers?: ValuationTriggerV7[] | null
-  recent_briefs?: ValuationBriefV7[] | null
   ret_1m_pct?: number | null
   peer_median_multiple?: number | null
   vs_peer_pct?: number | null
@@ -184,10 +180,10 @@ export function formatTriggerMetricValue(metric: string, val: number | null | un
   return val.toFixed(2)
 }
 
-export const formatTriggerRule = (t: Pick<ValuationTriggerV7, 'metric' | 'op' | 'value'>): string =>
+export const formatTriggerRule = (t: Pick<EvaluatedWatchlistTriggerModel, 'metric' | 'op' | 'value'>): string =>
   `${TRIGGER_METRIC_LABEL[t.metric] ?? t.metric} ${TRIGGER_OP_SYMBOL[t.op] ?? t.op} ${formatTriggerMetricValue(t.metric, t.value)}`
 
-export const isDownsideEntryTrigger = (t: Pick<ValuationTriggerV7, 'metric' | 'op'>): boolean =>
+export const isDownsideEntryTrigger = (t: Pick<EvaluatedWatchlistTriggerModel, 'metric' | 'op'>): boolean =>
   (t.op === 'lt' || t.op === 'le') && t.metric !== 'days_to_earnings' && t.metric !== 'eps_rev_90d'
 
 export function earningsBadgeInfo(row: ValuationRowV7): { tone: StatusBadgeTone; text: string; isBadge: boolean } {

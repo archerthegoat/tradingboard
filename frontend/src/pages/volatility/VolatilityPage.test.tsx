@@ -3,10 +3,9 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { StatusResponse } from '@/api/queries'
+import type { CrossAssetProfileResponse, StatusResponse, VolatilityScreen } from '@/api/queries'
 import App from '@/App'
 import type { SyncedGroupPane } from '@/components/charts/SyncedPaneGroup'
-import type { CrossAssetProfileV7, VolatilityScreenV7 } from '@/pages/market/marketFormat'
 
 vi.mock('@/components/charts/SyncedPaneGroup', () => ({
   SyncedPaneGroup: ({ panes, range }: { panes: SyncedGroupPane[]; range?: string }) => (
@@ -28,7 +27,7 @@ vi.mock('@/components/charts/SyncedPaneGroup', () => ({
   ),
 }))
 
-const volScreen: VolatilityScreenV7 = {
+const volScreen: VolatilityScreen = {
   as_of: '2026-11-27',
   volatility_version: 'volatility-v1',
   implied_daily_move_pct: 1.49,
@@ -326,7 +325,7 @@ const statusPayload: StatusResponse = {
   },
 }
 
-function renderVol(payload: VolatilityScreenV7) {
+function renderVol(payload: VolatilityScreen) {
   window.localStorage.clear()
   vi.stubGlobal(
     'fetch',
@@ -624,7 +623,7 @@ test('v7.0 cross_asset tab renders 11-anchor 4-class heatmap, 0ms inline RV20 cl
 })
 
 test('v7.0 CrossAssetPcaPanel renders top verdict banner + SPY↔TLT hedge check, cuts δ&κ card into MethodologyPopover, and cuts bottom VolBenchmarkCards', async () => {
-  const pcaPayload: CrossAssetProfileV7 = {
+  const pcaPayload: CrossAssetProfileResponse = {
     schema_version: 'tb.math.cross_asset/1',
     as_of: '2026-11-27',
     window: 252,

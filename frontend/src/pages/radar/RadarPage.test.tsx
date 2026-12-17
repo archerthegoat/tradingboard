@@ -536,6 +536,7 @@ test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, Gro
           chain_valid: true,
           chain_errors: [],
           daily_verdict: {
+            version: 'radar-synthesis-v1.0',
             posture_code: 'cautious',
             posture_label: '谨慎防御',
             headline: '宏观呈「信用警戒」且触发 1 项风险预警模式，整体处于谨慎防御状态。',
@@ -551,6 +552,9 @@ test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, Gro
               event_keys: ['vix_term_stress'],
               count: 1,
             },
+            stress_score: 2,
+            n_risk_warnings: 1,
+            n_bottom_fishing: 0,
             combined_exposure_pct: 55.0,
             exposure_delta_pp: -10.0,
             watchlist_alert_count: 2,
@@ -579,36 +583,57 @@ test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, Gro
           macro_catalysts: [
             {
               id: 1,
+              dedup_hash: 'macro-1',
+              scope: 'macro',
+              symbol: null,
+              catalyst_type: 'macro',
               title: '美债 10Y 拍卖尾部收窄',
               summary: '长端利率波动回落，缓解权益久期压力。',
+              tags: ['rates'],
               pillar: 'rates',
               sentiment: 1,
               importance: 3,
               source_name: 'GrokBot Macro',
               source_url: 'https://example.com/rates-1',
               published_at: '2026-12-10T13:30:00Z',
+              ingested_at: '2026-12-10T13:35:00Z',
+              expires_at: '2027-03-10T13:30:00Z',
             },
             {
               id: 2,
+              dedup_hash: 'macro-2',
+              scope: 'macro',
+              symbol: null,
+              catalyst_type: 'risk',
               title: '高收益信用利差小幅走阔',
               summary: '能源与周期发行人二级利差走阔 12bp。',
+              tags: ['credit'],
               pillar: 'credit',
               sentiment: -1,
               importance: 2,
               source_name: 'GrokBot Credit',
               source_url: 'https://example.com/credit-2',
               published_at: '2026-12-10T12:15:00Z',
+              ingested_at: '2026-12-10T12:20:00Z',
+              expires_at: '2027-03-10T12:15:00Z',
             },
             {
               id: 3,
+              dedup_hash: 'macro-3',
+              scope: 'macro',
+              symbol: null,
+              catalyst_type: 'macro',
               title: '标普盈利预期维持稳定',
               summary: '四季度 EPS 一致预期周环比持平。',
+              tags: ['trend'],
               pillar: 'trend',
               sentiment: 0,
               importance: 1,
               source_name: 'GrokBot Equity',
               source_url: null,
               published_at: '2026-12-10T10:00:00Z',
+              ingested_at: '2026-12-10T10:05:00Z',
+              expires_at: '2027-03-10T10:00:00Z',
             },
           ],
           watchlist_alerts: [
@@ -616,8 +641,8 @@ test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, Gro
               symbol: 'NVDA',
               name: 'NVIDIA Corp.',
               list_bucket: 'portfolio',
-              kind: 'valuation_trigger',
-              severity: 'warn',
+              kind: 'trigger_hit',
+              severity: 'high',
               title: '前瞻 PE 触及 5Y 低位关注区',
               detail: '当前 28.4x，进入计划观察区间下沿。',
               metric_value: 28.4,
@@ -627,7 +652,7 @@ test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, Gro
               symbol: 'MSFT',
               name: 'Microsoft Corp.',
               list_bucket: 'plan',
-              kind: 'earnings_window',
+              kind: 'earnings_soon',
               severity: 'info',
               title: '财报窗口临近（11 交易日）',
               detail: '即将进入财报静默观察期。',
@@ -637,8 +662,15 @@ test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, Gro
           ],
           warning_events: [
             {
-              ...radarPayload.published_active[0],
+              event: radarPayload.published_active[0],
               pattern_kind: 'risk_warning',
+              price_series: { dates: ['2026-12-08', '2026-12-10'], closes: [5860, 5950] },
+              trigger_dates: ['2026-12-10'],
+              episode_start_dates: ['2026-12-10'],
+              price_trace: [
+                { date: '2026-12-08', close: 5860, triggered: false, episode_start: false },
+                { date: '2026-12-10', close: 5950, triggered: true, episode_start: true },
+              ],
             },
           ],
           market_summary: {
@@ -662,6 +694,7 @@ test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, Gro
           active_events: [
             {
               event: radarPayload.published_active[0],
+              pattern_kind: 'risk_warning',
               price_series: { dates: ['2026-12-08', '2026-12-10'], closes: [5860, 5950] },
               trigger_dates: ['2026-12-10'],
               episode_start_dates: ['2026-12-10'],
@@ -757,7 +790,11 @@ test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, Gro
   // Layer 3: Watchlist Symbol Alerts + QuickFactDrawer + Valuation + TradingView link
   const alertsPanel = screen.getByRole('region', { name: '自选观察池条件提醒' })
   expect(alertsPanel).toHaveTextContent('前瞻 PE 触及 5Y 低位关注区')
+  expect(alertsPanel).toHaveTextContent('条件触发')
   expect(alertsPanel).toHaveTextContent('财报窗口临近（11 交易日）')
+  expect(alertsPanel).toHaveTextContent('财报临近')
+  expect(alertsPanel.textContent ?? '').not.toContain('trigger_hit')
+  expect(alertsPanel.textContent ?? '').not.toContain('earnings_soon')
   const nvdaCard = within(alertsPanel).getByRole('article', { name: '自选提醒 NVDA' })
   expect(within(nvdaCard).getByRole('link', { name: /估值事实/ })).toHaveAttribute('href', '/valuation?symbol=NVDA')
   expect(within(nvdaCard).getByRole('link', { name: /在 TradingView 打开/ })).toHaveAttribute(

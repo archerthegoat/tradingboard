@@ -8,12 +8,18 @@ import {
   type MarketCard,
   marketQuery,
   type MarketScreenWithPillars,
+  type NewsBriefItem,
   PILLAR_STATE_STYLE,
   type PillarRiskState,
   type PublishedRadarEventItem,
+  type RadarActiveEventItemModel,
+  type RadarDailyVerdictModel,
+  type RadarDevWatchlistItemModel,
   type RadarMarketAnchorModel,
   type RadarScreenResponse,
   radarScreenQuery,
+  type RadarWarningBannerModel,
+  type RadarWatchlistAlertModel,
   strategiesQuery,
   type StrategyRecordModel,
   type TargetExposureSignalResponse,
@@ -22,86 +28,16 @@ import type { StatusBadgeTone } from '@/components/Primitives'
 import type { RecentSignalTrace } from './SignalPulseChart'
 
 // ---------------------------------------------------------------------------
-// v7.0 Additive `/api/screens/radar` Types (defensive optional fields)
+// Generated OpenAPI `/api/screens/radar` Contract Aliases
 // ---------------------------------------------------------------------------
 
-export type RadarPostureCode = 'offensive' | 'balanced' | 'cautious' | 'defensive'
-export type RadarPatternKind = 'risk_warning' | 'bottom_fishing' | 'neutral'
-
-export type RadarWarningBanner = {
-  kind: 'risk_warning' | 'bottom_fishing' | 'mixed' | string
-  title: string
-  detail: string
-  event_keys?: string[]
-  count: number
-}
-
-export type RadarDailyVerdict = {
-  posture_code: RadarPostureCode
-  posture_label: string
-  headline: string
-  drivers: string[]
-  warning_banner?: RadarWarningBanner | null
-  combined_exposure_pct: number | null
-  exposure_delta_pp: number | null
-  watchlist_alert_count: number
-  macro_catalyst_count: number
-}
-
-export type RadarTopDevWatchItem = {
-  strategy_id: number
-  key: string
-  version: number
-  name: string
-  hypothesis_family: string
-  dev_cutoff_date: string
-  dev_exposure_pct: number | null
-  primary_symbol: string | null
-  dev_sharpe: number | null
-  promote_eligible: boolean
-  block_code: string | null
-  block_badge: string
-  oos_sealed: boolean
-}
-
-export type RadarMacroCatalyst = {
-  id: number
-  title: string
-  summary: string
-  pillar: string | null
-  sentiment: -1 | 0 | 1
-  importance: 1 | 2 | 3
-  source_name: string
-  source_url: string | null
-  published_at: string
-}
-
-export type RadarWatchlistAlert = {
-  symbol: string
-  name: string | null
-  list_bucket: string
-  kind: string
-  severity: string
-  title: string
-  detail: string
-  metric_value: number | null
-  as_of: string | null
-}
-
-export type RadarWarningEventItem = PublishedRadarEventItem & {
-  pattern_kind?: RadarPatternKind
-}
-
-export type RadarScreenV7Response = RadarScreenResponse & {
-  daily_verdict?: RadarDailyVerdict | null
-  combined_exposure_pct?: number | null
-  combined_symbol_weights?: Record<string, number> | null
-  cash_weight?: number | null
-  top_dev_watchlist?: RadarTopDevWatchItem[] | null
-  macro_catalysts?: RadarMacroCatalyst[] | null
-  watchlist_alerts?: RadarWatchlistAlert[] | null
-  warning_events?: RadarWarningEventItem[] | null
-}
+export type RadarPostureCode = RadarDailyVerdictModel['posture_code']
+export type RadarPatternKind = RadarActiveEventItemModel['pattern_kind']
+export type RadarWarningBanner = RadarWarningBannerModel
+export type RadarDailyVerdict = RadarDailyVerdictModel
+export type RadarTopDevWatchItem = RadarDevWatchlistItemModel
+export type RadarMacroCatalyst = NewsBriefItem
+export type RadarWatchlistAlert = RadarWatchlistAlertModel
 
 export type RadarPillarWithSpark = {
   key: string
@@ -166,10 +102,16 @@ const PILLAR_ZH_LABELS: Record<string, string> = {
   credit_funding: '信用资金',
   rates: '利率',
   rates_carry: '利率套息',
+  cross: '跨资产',
   macro: '宏观',
 }
 
 const ALERT_KIND_LABELS: Record<string, string> = {
+  trigger_hit: '条件触发',
+  valuation_extreme_low: '5Y 估值低位',
+  valuation_extreme_high: '5Y 估值高位',
+  earnings_soon: '财报临近',
+  ticker_catalyst: '个股催化',
   valuation_trigger: '估值条件触发',
   valuation_extreme: '5年估值极值',
   five_year_extreme: '5年分位极值',
@@ -235,9 +177,12 @@ export function tradingViewChartUrl(symbol: string): string {
   return `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol.trim().toUpperCase())}`
 }
 
-export function resolvePatternKind(item: RadarWarningEventItem): RadarPatternKind {
-  if (item.pattern_kind === 'risk_warning' || item.pattern_kind === 'bottom_fishing' || item.pattern_kind === 'neutral') {
-    return item.pattern_kind
+export function resolvePatternKind(
+  item: PublishedRadarEventItem,
+  explicitKind?: RadarPatternKind | null,
+): RadarPatternKind {
+  if (explicitKind === 'risk_warning' || explicitKind === 'bottom_fishing' || explicitKind === 'neutral') {
+    return explicitKind
   }
   if (item.direction === 'worse') return 'risk_warning'
   if (item.direction === 'better') return 'bottom_fishing'
@@ -351,7 +296,7 @@ function extractMarketFromLegacy(market: MarketScreenWithPillars | undefined): R
   }
 }
 
-function extractMarketFromBff(bff: RadarScreenV7Response): RadarResolvedMarketVerdict | null {
+function extractMarketFromBff(bff: RadarScreenResponse): RadarResolvedMarketVerdict | null {
   const ms = bff.market_summary
   const pillars: RadarPillarWithSpark[] = (ms.pillars ?? []).map((p) => ({
     key: p.key,
@@ -378,7 +323,7 @@ function extractMarketFromBff(bff: RadarScreenV7Response): RadarResolvedMarketVe
  */
 export function useRadarBattleDeskData() {
   const bffQuery = useQuery(radarScreenQuery)
-  const bff = (bffQuery.data ?? null) as RadarScreenV7Response | null
+  const bff = bffQuery.data ?? null
   const legacyCompatNeeded = bffQuery.isSuccess && bff === null
 
   const legacyRadarQuery = useQuery({ ...eventsRadarQuery, enabled: legacyCompatNeeded })
@@ -448,11 +393,14 @@ export function useRadarBattleDeskData() {
 
   const warningKindByEventId = useMemo<Record<number, RadarPatternKind>>(() => {
     const map: Record<number, RadarPatternKind> = {}
-    for (const ev of bff?.warning_events ?? []) {
-      map[ev.event_id] = resolvePatternKind(ev)
+    for (const item of [...(bff?.active_events ?? []), ...(bff?.warning_events ?? [])]) {
+      const ev = item.event
+      if (ev && typeof ev.event_id === 'number') {
+        map[ev.event_id] = resolvePatternKind(ev, item.pattern_kind)
+      }
     }
     return map
-  }, [bff?.warning_events])
+  }, [bff?.active_events, bff?.warning_events])
 
   const legacyMarket = legacyMarketQuery.data as MarketScreenWithPillars | undefined
   const marketVerdict = useMemo(

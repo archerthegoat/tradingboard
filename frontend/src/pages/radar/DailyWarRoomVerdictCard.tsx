@@ -45,7 +45,7 @@ function formatAnchorDelta(anchor: RadarMarketAnchorModel): string | null {
   return `${suffix} ${d > 0 ? '+' : ''}${d.toFixed(2)}${unit}`
 }
 
-function sentimentMeta(sentiment: -1 | 0 | 1): { dot: string; label: string; text: string } {
+function sentimentMeta(sentiment: number): { dot: string; label: string; text: string } {
   if (sentiment > 0) return { dot: 'bg-emerald-400', label: '偏正面', text: 'text-pos' }
   if (sentiment < 0) return { dot: 'bg-rose-400', label: '偏谨慎', text: 'text-neg' }
   return { dot: 'bg-slate-400', label: '中性', text: 'text-secondary' }
@@ -172,9 +172,9 @@ export function DailyWarRoomVerdictCard({
           className="flex flex-col gap-2.5 rounded-lg border border-border bg-canvas/80 px-3.5 py-3"
         >
           <p className="text-body font-semibold text-primary">{dailyVerdict.headline}</p>
-          {dailyVerdict.drivers.length > 0 && (
+          {(dailyVerdict.drivers?.length ?? 0) > 0 && (
             <ul className="grid gap-1.5 text-xs text-secondary md:grid-cols-2">
-              {dailyVerdict.drivers.slice(0, 4).map((drv, idx) => (
+              {(dailyVerdict.drivers ?? []).slice(0, 4).map((drv, idx) => (
                 <li key={`${idx}-${drv.slice(0, 16)}`} className="flex items-start gap-2">
                   <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400/80" />
                   <span className="leading-relaxed">{drv}</span>

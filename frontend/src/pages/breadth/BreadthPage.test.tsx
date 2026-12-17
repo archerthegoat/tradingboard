@@ -40,12 +40,7 @@ vi.mock('@/components/charts/SyncedPaneGroup', () => ({
 
 const WARNING = '基于当前静态标普500成分列表回算，存在幸存者偏差，仅供参考。'
 
-type BreadthScreenV7Test = Omit<BreadthScreen, 'history'> & {
-  history: Array<BreadthScreen['history'][number] & { spx_close?: number | null }>
-  top_divergence_dates?: string[]
-}
-
-const passingBreadth: BreadthScreenV7Test = {
+const passingBreadth: BreadthScreen = {
   as_of: '2026-11-27',
   breadth_version: 'breadth-v1',
   survivor_bias_warning: WARNING,
@@ -159,7 +154,7 @@ const passingBreadth: BreadthScreenV7Test = {
   ],
 }
 
-const blockedBreadth: BreadthScreenV7Test = {
+const blockedBreadth: BreadthScreen = {
   ...passingBreadth,
   internal: {
     ...passingBreadth.internal,
@@ -192,7 +187,7 @@ const blockedBreadth: BreadthScreenV7Test = {
   ],
 }
 
-function renderBreadth(payload: BreadthScreenV7Test) {
+function renderBreadth(payload: BreadthScreen) {
   window.localStorage.clear()
   vi.stubGlobal(
     'fetch',
@@ -300,7 +295,7 @@ test('breadth page honestly blocks internal figures and charts when coverage fal
 })
 
 test('breadth page honestly labels prior internal as_of during morning alignment fallback', async () => {
-  const fallbackBreadth: BreadthScreenV7Test = {
+  const fallbackBreadth: BreadthScreen = {
     ...passingBreadth,
     as_of: '2026-11-27',
     internal: {
@@ -316,7 +311,7 @@ test('breadth page honestly labels prior internal as_of during morning alignment
 })
 
 test('B1: breadth charts emit shared-calendar whitespace points for missing net52 days and update titles with selected range', async () => {
-  const partialNet52Breadth: BreadthScreenV7Test = {
+  const partialNet52Breadth: BreadthScreen = {
     ...passingBreadth,
     history: [
       {

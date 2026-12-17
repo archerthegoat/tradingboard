@@ -11,15 +11,6 @@ import { cn } from '@/lib/utils'
 import { isNum } from '@/pages/market/marketFormat'
 import { basketShortName } from './sectorDisplay'
 
-export type SectorRowV7 = SectorRow & {
-  large_net?: number | null
-  large_net_5d?: number | null
-  large_net_5d_days?: number | null
-  large_net_pct_dv?: number | null
-  prev_1w_rel_1m?: number | null
-  prev_1w_rel_3m?: number | null
-}
-
 type ScatterColorMode = 'flow' | 'quadrant'
 
 const COLOR_MODE_OPTIONS = [
@@ -166,7 +157,7 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
   onHover,
   onSelect,
 }: {
-  rows: readonly SectorRowV7[]
+  rows: readonly SectorRow[]
   hovered?: string | null
   selected?: string | null
   onHover?: (s: string | null) => void

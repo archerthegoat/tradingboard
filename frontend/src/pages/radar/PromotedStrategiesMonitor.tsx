@@ -463,7 +463,7 @@ function TopDevWatchlistPanel({
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-muted tabular-nums">
                   <span className="font-mono">
-                    样本内截断 {item.dev_cutoff_date} · 族 {item.hypothesis_family}
+                    样本内截断 {item.dev_cutoff_date ?? '—'} · 族 {item.hypothesis_family ?? '—'}
                   </span>
                   <button
                     type="button"
