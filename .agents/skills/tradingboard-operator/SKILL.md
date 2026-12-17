@@ -1,34 +1,58 @@
 ---
 name: tradingboard-operator
 description: >-
-  Authoritative v6.1 AI-Native operator contract for consuming and operating a local
-  TradingBoard instance from an external trading assistant workspace. Covers
-  dual-token physical isolation (`TB_AGENT_TOKEN` vs `TB_HUMAN_TOKEN`), fail-closed
+  Authoritative v7.0 AI-Native operator contract for consuming and operating a local
+  TradingBoard Core (:4200) and Isolated Sidecar AI Desk (:4201) from an external
+  trading assistant workspace. Covers dual-plane physical isolation (Core 0-LLM/0-holdings
+  vs Sidecar holding ONLY TB_AGENT_TOKEN + DEEPSEEK_API_KEY + optional percentage-only
+  weights JSON), dual-token auth (`TB_AGENT_TOKEN` vs `TB_HUMAN_TOKEN`), fail-closed
   `TB_OOS_PEEK_POLICY=human_only` (rejecting deprecated `TB_WRITE_TOKEN` on privileged
-  routes), consolidated BFFs (`GET /api/screens/{radar,search-index}`), health & ledger
-  integrity checks, quarantine self-heal (including macro series), mandatory zero-LLM
-  `dossier/1` grounding verification (`tb valuation dossier verify-grounding`),
-  quantitative math (`tb math`), deterministic Monte Carlo (`tb simulate`),
-  `strategy-proto-v1.3` persisted vectorized validation & `screening_audit`,
-  single-command two-stage FDR-protected qualification (`tb strategies qualify` /
-  `tb events qualify` incl. `--audit-screening` & `--batch`), hard Dev risk gates
-  (`MinTRL`, `regime_stability`, P95 worst-case MaxDD), `examples/strategies/` Dev
-  benchmarks, hardened 7x24 Loop (b) orchestration with Daily Human OOS Review Inbox,
-  the 3-role external multi-agent protocol, and the 10-code semantic exit-code playbook.
+  routes), passive structured push APIs (`PUT /api/watchlist/sync`, `POST/GET /api/news/briefs`,
+  `POST /api/news/metrics` Day-0 T+1 PIT `NEWS_*`, `tb watchlist sync-tv`), consolidated BFFs
+  (`GET /api/screens/{radar,search-index,research-inbox}`), Event (Warning Pattern) vs Strategy
+  (Executable `target_exposure/1`) separation + Multi-Strategy Combiner
+  (`GET /api/strategies/combine` Equal-Weight/Inv-Vol/ERC), health & ledger integrity checks,
+  quarantine self-heal, mandatory zero-LLM `dossier/1` grounding verification
+  (`tb valuation dossier verify-grounding`), quantitative math (`tb math`), deterministic
+  Monte Carlo (`tb simulate`), `strategy-proto-v1.3` persisted vectorized validation &
+  `screening_audit`, single-command two-stage FDR-protected qualification
+  (`tb strategies qualify` / `tb events qualify`), hard Dev risk gates (`MinTRL`,
+  `regime_stability`, P95 worst-case MaxDD), `examples/strategies/` Dev benchmarks,
+  hardened 7x24 Loop (b) DeepSeek R&D orchestration with Daily Human OOS Review Inbox,
+  Sidecar `:4201` GET/SSE endpoints, the 3-role external multi-agent protocol, and the
+  10-code semantic exit-code playbook.
 ---
 
-# TradingBoard Operator v6.1（Authoritative AI-Native Control Plane Contract）
+# TradingBoard Operator v7.0（Authoritative AI-Native Control Plane & Sidecar Contract）
 
-This skill defines the authoritative v6.1 contract between any external AI trading
-assistant workspace and a local `tradingboard` installation.
+This skill defines the authoritative v7.0 contract between any external AI trading
+assistant workspace, a local TradingBoard Core instance (`127.0.0.1:4200`), and
+the optional Isolated Sidecar AI Desk (`sidecar/` on `127.0.0.1:4201`).
 
-**Strict Open-Source & Physical Separation Boundary**:
-- Contains **zero** personal paths, **zero** private holdings, **zero** broker
-  details/balances/credentials, and **zero** hardcoded sizing or execution rules.
-- Personal portfolio positions, cash floors, sizing discipline, broker sync, and
-  order confirmation belong strictly inside the caller's private workspace — never
-  inside `tradingboard` (`--holding` / `holding=true` is permanently retired and
-  rejected with exit code `10`).
+**Strict Open-Source & Dual-Plane Physical Separation Boundary**:
+- **Deterministic Quant Core (`127.0.0.1:4200`)**: `0 LLM`, `0 personal holdings`
+  (zero dollar/account/cost/share/PnL columns), `0 useMutation` UI, and `0 built-in`
+  news/social scrapers. Exposes passive `TB_AGENT_TOKEN`-gated push APIs
+  (`PUT /api/watchlist/sync`, `POST /api/news/briefs`, `POST /api/news/metrics`)
+  enforcing strict privacy/directive/anti-backfill guards (`HTTP 422`).
+- **Isolated Sidecar AI Desk (`127.0.0.1:4201`)**: Standalone FastAPI process
+  holding **ONLY** `TB_AGENT_TOKEN` + `DEEPSEEK_API_KEY` (or `DEEPSEEK_KEY_FILE`)
+  + optional read-only percentage-only `TB_PRIVATE_HOLDINGS_FILE`
+  (`{as_of, cash_weight_pct, positions: [{ticker, asset_class, weight_pct}]}`;
+  fail-closed validator rejects any dollar, NLV, free cash, cost basis, shares,
+  account ID, or PnL key). Hard-ignores/refuses `TB_HUMAN_TOKEN`, `GITHUB_TOKEN`,
+  and direct SQLite writes; exposes GET-only / GET SSE endpoints so the frontend
+  remains `0 useMutation` / `0 POST`.
+- **Zero Personal Leakage**: Contains **zero** personal paths, **zero** private
+  dollar holdings, **zero** broker details/balances/credentials, and **zero**
+  hardcoded sizing or execution rules (`--holding` / `holding=true` is permanently
+  retired and rejected with exit code `10`).
+- **Domain Separation**:
+  - **Event** = Risk / Bottom-Fishing Warning Pattern (non-execution macro/structural
+    guidance shown on `/radar` Layer 1 & `/quant` secondary tab).
+  - **Strategy** = Executable Model (`target_exposure/1`) + Multi-Strategy Combiner
+    (`GET /api/strategies/combine`, default `equal_weight`, optional `inverse_vol` /
+    `erc`) + future Phase 2 ML compatibility strictly behind `target_exposure/1`.
 - External agents have **zero write access** to the `tradingboard` source tree.
   Never edit source files inside `TRADINGBOARD_DIR` while operating as a consumer;
   log missing capabilities as a structured proposal in the caller workspace.
@@ -45,7 +69,7 @@ Configure the caller environment before running `tb` (from
 | `TRADINGBOARD_DIR` | Local `tradingboard` repository path | Required |
 | `TRADINGBOARD_DB` | Direct SQLite path (alternative to `--db`) | `data/tradingboard.sqlite` |
 | `TRADINGBOARD_API_URL` | HTTP JSON API base URL (alternative to `--api`) | Unset (`--db` and `--api` are mutually exclusive) |
-| `TB_AGENT_TOKEN` | Standard agent write key (`X-TB-Agent-Token`) | Authorized for read, data refresh/sync, watchlist, `explore`, `qualify`, `math`, `simulate(dev_only)`, `dossier` (`verify-grounding` / `put` / `archive`), `unpublish`, `archive`. **Permanently rejected (`403` / exit `14`) on `promote-check`, `publish`, and `promote`.** |
+| `TB_AGENT_TOKEN` | Standard agent write key (`X-TB-Agent-Token`) | Authorized for read, data refresh/sync, watchlist (`PUT /api/watchlist/sync`, triggers), passive news push (`POST /api/news/{briefs,metrics}`), Sidecar `:4201` read-only BFF fetches, `explore`, `qualify`, `math`, `simulate(dev_only)`, `dossier` (`verify-grounding` / `put` / `archive`), `unpublish`, `archive`. **Permanently rejected (`403` / exit `14`) on `promote-check`, `publish`, and `promote`.** |
 | `TB_HUMAN_TOKEN` | Exclusive human-privileged key (`X-TB-Human-Token`) | Required for OOS unseal (`events promote-check`, `strategies promote-check`), event radar `publish`, and strategy `promote`. Must **never** equal `TB_AGENT_TOKEN`. |
 | `TB_WRITE_TOKEN` | Deprecated legacy shared token (`X-TB-Write-Token`) | Legacy fallback only for standard agent routes when neither dual token is configured (emits deprecation warning); **hard-rejected on privileged OOS/publish/promote routes under `TB_OOS_PEEK_POLICY=human_only`**. Migrate to `TB_AGENT_TOKEN` + `TB_HUMAN_TOKEN`. Never pass secrets in CLI argv; override env var name with `--write-token-env <VAR>`. |
 | `TB_OOS_PEEK_POLICY` | OOS unseal & publish policy (`human_only` \| `confirm`) | **`human_only` (fail-closed default)**. Under `human_only`, both HTTP and local `--db` CLI require a valid `TB_HUMAN_TOKEN` and **never** trust a bare `--actor human` flag. |
@@ -143,9 +167,10 @@ tb data sync-flows --workers 2                      # Intraday block/active flow
 
 ### 3.2 Read-Only Market Snapshots, Consolidated BFFs & Sector Drill-Down
 
-Consolidated read-only HTTP BFFs for low-latency cockpit and index reads (0-peek OOS-safe, `memo`-cached):
-- `GET /api/screens/radar` (`tb.radar/1`): 1-trip War-Room snapshot combining 4-pillar macro summary + anchor sparklines, active published events + 1Y target price series, strictly `promoted_verified` strategies with `target_exposure/1` signal + 90-day `recent_signal_trace`, and backlog counts.
+Consolidated read-only HTTP BFFs for low-latency cockpit and index reads (0-peek OOS-safe, backed by L1 `memo` 512-entry/256 MiB RAM cache + L2 SQLite `screen_snapshots` pre-gzipped persistent cache + `Cache-Control: private, max-age=60, stale-while-revalidate=3600`):
+- `GET /api/screens/radar` (`tb.radar/1`): 1-trip 3-Layer Battle Desk snapshot combining deterministic 4-pillar Daily Posture Verdict (`domain/radar_synthesis.py`), Risk / Bottom-Fishing Warning Pattern events + 1Y target price series, 48h macro `news_briefs`, strictly `promoted_verified` strategies with `target_exposure/1` signal + combined exposure + 90-day `recent_signal_trace`, watchlist alert counts, and backlog counts.
 - `GET /api/screens/search-index` (`tb.search_index/1`): Compact (~8–15 KB gz) index of `stocks`, `etfs`, `strategies`, and `events`.
+- `GET /api/screens/research-inbox`: Read-only summary of Loop (b) daily qualification funnel, Stage-1/Stage-2 survivors, and promote-ready cards for `/radar` Layer 3 & `/quant` 3-swimlane pipeline.
 
 ```bash
 # Dual-transport (--db or --api, zero write token required) snapshots
@@ -159,14 +184,72 @@ tb snapshot holdings --etf SPY,XLK --api http://127.0.0.1:4200 --compact  # Free
 tb market sector XLK --period day --api http://127.0.0.1:4200 --compact
 ```
 
-### 3.3 Watchlist Management (Zero Personal Holdings · `TB_AGENT_TOKEN`)
+### 3.3 Watchlist `plan + portfolio` Sync, Triggers & Passive News Push (`TB_AGENT_TOKEN`)
+
+**Watchlist Lists (`plan + portfolio`, Zero Personal Dollar/Share Columns)**:
+- `watchlist.list` supports `index`, `plan`, `portfolio`, and legacy fallback `watch`
+  (Valuation strictly scopes to `plan + portfolio` with `portfolio > plan` precedence
+  and 1 row per symbol).
+- **Bulk TradingView Sync (`PUT /api/watchlist/sync`)**: `X-TB-Agent-Token` required,
+  `extra="forbid"` (rejects shares/cost/holdings keys). Payload:
+  `{"plan": ["NVDA", ...], "portfolio": ["MSFT", ...], "prune": false}`.
+  Bumps `meta.generation` and clears read caches.
+- **CLI TradingView Importer**: `tb watchlist sync-tv --plan <file> --portfolio <file> [--prune]`
+  (supports `--db` and `--api`; strips `###SECTION` headers and `EXCHANGE:` prefixes
+  such as `NASDAQ:NVDA -> NVDA`).
+- **Objective Watchlist Triggers**:
+  - `GET /api/watchlist/triggers` (read-only), `POST /api/watchlist/triggers`,
+    `DELETE /api/watchlist/triggers/{id}` (`X-TB-Agent-Token` required on writes).
+  - Allowed `metric`: `price | pe_pct_5y | ev_sales | pb_now | eps_rev_90d | days_to_earnings`;
+    allowed `op`: `lt | le | gt | ge`; `note` is strictly linted against trade-directive
+    and local-path violations (`HTTP 422`).
+
+**Passive Dual-Lane News & Day-0 T+1 PIT Metrics (`backend/app/screens/news.py`)**:
+Core TradingBoard runs **zero built-in news scrapers or alt-data vendors**; external
+collectors (e.g., local GrokBot via `scripts/sync_private_bridge.py`) push structured
+payloads via `X-TB-Agent-Token`:
+- **`POST /api/news/briefs`**: Upserts structured catalyst briefs (`{"briefs": [...]}`
+  or single object; `extra="forbid"`) by `dedup_hash`
+  (`scope`: `macro|sector|ticker`, `pillar`: `trend|vol|credit|rates|cross|null`,
+  `catalyst_type`: `macro|policy|earnings|guidance|sector|geopolitics|risk`,
+  `sentiment`: `-1|0|1`, `importance`: `1..3`, optional `ttl_days` 1..90). Enforces
+  `title <= 200`, `summary <= 600`, strips HTML/control/zero-width chars, requires
+  `https://` URLs, hard-rejects directive/holdings/local-path text (`HTTP 422`),
+  prunes expired rows, bumps `meta.generation`, and returns
+  `{inserted, updated, pruned, generation, dedup_hashes}`.
+- **`GET /api/news/briefs`**: `memo`-cached read endpoint (`tb.news.briefs/1`)
+  filterable by `scope`, `symbol`, `pillar`, `min_importance=1`, `hours=72`,
+  `limit=50`, returning `{schema_version, as_of, count, items}`.
+- **`POST /api/news/metrics`**: Appends Day-0 **T+1 PIT `NEWS_*` daily counters**
+  (`{"metrics": [...]}` or single object; `extra="forbid"`) into `series_points`
+  and returns `{written, series, generation}`. Enforces `NEWS_` prefix and
+  hard-rejects historical backfill (`obs_date < today_ny - 3d` returns `HTTP 422`);
+  SQLite `BEFORE UPDATE` / `BEFORE DELETE` triggers permanently protect `NEWS_*`
+  rows older than 2 days against revision bias.
 
 ```bash
 tb watchlist list --api http://127.0.0.1:4200 --compact
 tb watchlist add NVDA --if-not-exists --sync        # Idempotent add + chains sync-symbols
 tb watchlist star NVDA                              # Star (--off to unstar)
 tb watchlist remove NVDA --if-exists                # Idempotent remove
+
+# HTTP examples for v7.0 watchlist sync, triggers & passive dual-lane news push
+curl -sf -X PUT http://127.0.0.1:4200/api/watchlist/sync \
+  -H "X-TB-Agent-Token: $TB_AGENT_TOKEN" -H "Content-Type: application/json" \
+  -d '{"plan":["NVDA","AVGO"],"portfolio":["MSFT"],"prune":false}'
+
+curl -sf "http://127.0.0.1:4200/api/news/briefs?scope=macro&hours=72&limit=20"
+
+curl -sf -X POST http://127.0.0.1:4200/api/news/briefs \
+  -H "X-TB-Agent-Token: $TB_AGENT_TOKEN" -H "Content-Type: application/json" \
+  -d '{"briefs":[{"scope":"macro","pillar":"rates","catalyst_type":"policy","sentiment":0,"importance":2,"title":"FOMC minutes released","summary":"Objective summary without trade directives.","tags":["fomc"],"source_name":"GrokBot","source_url":"https://example.com/brief","published_at":"2026-12-17T12:00:00Z"}]}'
+
+curl -sf -X POST http://127.0.0.1:4200/api/news/metrics \
+  -H "X-TB-Agent-Token: $TB_AGENT_TOKEN" -H "Content-Type: application/json" \
+  -d '{"metrics":[{"series":"NEWS_MACRO_RISK_COUNT","obs_date":"2026-12-17","value":3.0,"source":"grokbot"}]}'
 ```
+
+*(Note: TradingView bulk CLI sync uses `tb watchlist sync-tv --plan <plan.txt> --portfolio <portfolio.txt> [--prune] [--api http://127.0.0.1:4200]`.)*
 
 ### 3.4 Momentum Pullback Screening (`--db` or `--api` Read-Only)
 
@@ -449,7 +532,24 @@ tb strategies promote 12 --confirm-publish --api http://127.0.0.1:4200 --compact
 tb strategies signal --strategy 12 --api http://127.0.0.1:4200 --compact
 tb strategies unpublish 12 --compact
 tb strategies archive 12 --compact
+
+# --- Multi-Strategy Combiner (v7.0, read-only GET, 2..5 strategies) ---
+# weighting: equal_weight (default) | inverse_vol | erc; rebalance: monthly | weekly | daily
+curl -sf "http://127.0.0.1:4200/api/strategies/combine?ids=12,15&weighting=equal_weight&rebalance=monthly&cov_window=126"
 ```
+
+**Multi-Strategy Combiner (`GET /api/strategies/combine`) & Phase 2 ML Contract**:
+- Combines `2 <= K <= 5` executable strategies on overlapping trading dates with
+  strict causality (`w_t` uses strictly returns `<= t` via rolling Ledoit-Wolf
+  shrinkage covariance and applies to `t + 1`).
+- Default weighting is **`equal_weight`**; optional **`inverse_vol`** and pure-NumPy
+  **`erc`** (Equal Risk Contribution). Returns `combined_equity`, `combined_metrics`,
+  `risk_contributions_pct`, `correlation_matrix`, `diversification` (`n_eff`,
+  `n_eff_ratio`, `diversification_ratio`), and merged `combined_target_exposure` +
+  `combined_symbol_weights`.
+- Any future Phase 2 ML/statistical strategy integrates strictly via the identical
+  read-only `target_exposure/1` signal contract without coupling ML training/inference
+  into Core `:4200`.
 
 **Reporting Rule**: Whenever summarizing any backtest, trial, or simulation,
 always report sample size (`n_sessions` / `n_episodes`), exact date span
@@ -459,34 +559,85 @@ and explicit invalidation conditions.
 
 ---
 
-## 7. Two-Stage 7x24 Loop (b) Orchestration & 3-Role Multi-Agent Protocol
+## 7. Isolated Sidecar AI Desk (`:4201`), Loop (b) DeepSeek R&D & 3-Role Protocol
 
-### 7.1 External Isolated 7x24 Loop (b) Runner & Daily Human OOS Review Inbox
+### 7.1 Isolated Sidecar AI Desk (`http://127.0.0.1:4201`, GET-Only Read & SSE)
+
+When enabled alongside Core `:4200`, the standalone Sidecar (`sidecar/server.py`,
+`ops/systemd/tb-ai-sidecar.service.tmpl`, `MemoryMax=512M`, `Nice=5`) provides
+grounded synthesis without placing any LLM calls or personal portfolio weights
+inside Core `:4200`:
+
+| Endpoint (GET-only) | Purpose & Contract |
+| --- | --- |
+| `GET /ai/health` | Returns `{status, tb_reachable, deepseek_configured, holdings_overlay_active, cached_morning_brief_gen, fast_model, deep_model}`. |
+| `GET /ai/morning-brief` | Generation-cached daily synthesis keyed on Core `meta.generation` (`<50ms` hit; pass `?refresh=1` to force regeneration; pre-warmed at `07:15 CST` after `07:00 CST` Core refresh). |
+| `GET /ai/synthesize` | Stateless `text/event-stream` SSE grounded synthesis (`?page=radar&symbol=&strategy_id=&mode=fast\|deep&q=`), citing deterministic `tb_data_hash` and framing external briefs inside `<untrusted_news_data>` anti-prompt-injection delimiters. |
+| `GET /ai/research-inbox` | Read-only reader of `TB_RESEARCH_INBOX_DIR` (`?days=7`) returning Loop (b) daily funnel & promote-ready cards. |
+
+```bash
+# Sidecar health, cached morning brief & research inbox (zero write mutation)
+curl -sf http://127.0.0.1:4201/ai/health
+curl -sf http://127.0.0.1:4201/ai/morning-brief
+curl -sf "http://127.0.0.1:4201/ai/research-inbox?days=7"
+curl -sfN "http://127.0.0.1:4201/ai/synthesize?page=radar&mode=fast&q=summarize%20macro%20posture"
+```
+
+**Sidecar Privacy & One-Way Bridge Contract**:
+- Sidecar holds **ONLY** `TB_AGENT_TOKEN` + `DEEPSEEK_API_KEY`/`DEEPSEEK_KEY_FILE`
+  (configurable `DEEPSEEK_API_BASE`, `DEEPSEEK_FAST_MODEL`, `DEEPSEEK_DEEP_MODEL`) +
+  optional read-only `TB_PRIVATE_HOLDINGS_FILE`. It hard-ignores `TB_HUMAN_TOKEN`,
+  `GITHUB_TOKEN`, and never writes SQLite.
+- `sidecar/holdings_overlay.py` enforces a fail-closed percentage-only schema
+  (`{as_of, cash_weight_pct, positions: [{ticker, asset_class, weight_pct}]}`) and
+  rejects any dollar value, NLV, free cash, cost basis, shares, account ID, or PnL field.
+- External operator workstations use the generic one-way bridge
+  `scripts/sync_private_bridge.py` (see `docs/deployment.md §8.3`) to strip broker
+  exports locally into percentage-only weights for Sidecar `:4201`, sync TradingView
+  `plan + portfolio` watchlists, and push local GrokBot briefs/metrics to Core `:4200`.
+
+### 7.2 External Isolated 7x24 Loop (b) Runner & DeepSeek R&D Agent
 
 For continuous low-DOF rule screening and falsification without FDR explosion or
-OOS leakage, run the stdlib orchestrator `ops/research/loop_b_runner.py` (with
-hardened systemd units `ops/systemd/tb-research-loop.{service.tmpl,timer}`) inside
-an **external isolated research workspace** holding ONLY `TB_AGENT_TOKEN`:
+OOS leakage, run the stdlib orchestrator `ops/research/loop_b_runner.py` with
+`ops/research/deepseek_research_agent.py` (`--mode generate` emitting 3–5 bounded
+low-DOF `strategy/3` candidates; `--mode critic` running zero-context Role-3
+falsification) under hardened systemd units
+`ops/systemd/tb-research-loop.{service.tmpl,timer}` (`02:00 CST` off-peak window,
+`Nice=15`, `IOSchedulingClass=idle`, `CPUQuota=75%`, `MemoryMax=1536M`) inside an
+**external isolated research workspace** holding ONLY `TB_AGENT_TOKEN` +
+`DEEPSEEK_KEY_FILE`:
 
 - **Circuit Breaker**: Touch `<state-dir>/PAUSE` to pause cycles safely.
+- **Scrubbed Subprocess Environment**: `_scrubbed_agent_env()` passes `DEEPSEEK_KEY_FILE`
+  (and base/model env vars) safely while scrubbing `DEEPSEEK_API_KEY`, `TB_HUMAN_TOKEN`,
+  and `GITHUB_TOKEN`, and additionally strips `TB_AGENT_TOKEN` (`strip_agent_token=True`)
+  from Role-3 critic subprocesses.
 - **Canonical Dedup & UTC Daily FDR Budget**: Deduplicates queued candidate JSONs
   in `<state-dir>/queue/` by canonical `spec_hash` in `<state-dir>/state.json`
   and caps Stage-2 ledger writes per UTC day (`--max-daily-trials 5`, emitting
   `DAILY_TRIAL_BUDGET_REACHED` and deferring overflow to the next UTC day).
 - **2-Stage Screening Pipeline**:
-  1. Optional candidate generator hook (`TB_RESEARCH_GENERATOR_CMD`) populates
-     `<state-dir>/queue/`.
+  1. Optional candidate generator hook (`TB_RESEARCH_GENERATOR_CMD`, e.g.
+     `deepseek_research_agent.py --mode generate`) populates `<state-dir>/queue/`.
   2. Stage 1 runs zero-ledger `tb {strategies,events} qualify` across all unseen
      candidates and ranks Stage-1 survivors best-first.
   3. Stage 2 promotes only top survivors (within UTC daily budget) into
      `tb {strategies,events} qualify --commit`.
-  4. Optional zero-context Role-3 critic hook (`TB_RESEARCH_CRITIC_CMD`) runs
-     **ONLY** on `promote_ready=true` survivors (with `TB_HUMAN_TOKEN` scrubbed
-     from all child process environments).
-  5. Writes the **Daily Human OOS Review Inbox** (`<state-dir>/inbox/YYYY-MM-DD.md`)
+  4. Optional zero-context Role-3 critic hook (`TB_RESEARCH_CRITIC_CMD`, e.g.
+     `deepseek_research_agent.py --mode critic`) runs **ONLY** on
+     `promote_ready=true` survivors (with `TB_HUMAN_TOKEN` and `TB_AGENT_TOKEN`
+     scrubbed from the critic child process environment).
+  5. Writes the **Daily Human OOS Review Inbox** (`<state-dir>/inbox/YYYY-MM-DD.{md,json}`)
      summarizing screened counts, Stage-1 rejections, Stage-2 D2+MC survivors,
      worst-case MC P95 MaxDD vs `max_tolerable_dd_pct`, Role-3 verdict, and exact
-     copy-pasteable `TB_HUMAN_TOKEN` commands for human OOS unseal & promotion.
+     copy-pasteable `TB_HUMAN_TOKEN` commands for human OOS unseal & promotion
+     (also readable via `GET /api/screens/research-inbox` and Sidecar `GET /ai/research-inbox`).
+
+**GCP Same-Host 4-Layer Zero-Collision CST Schedule** (see `docs/deployment.md §1`):
+`02:00` Loop (b) (`tb-research-loop`) → `03:30 / 04:30` Loop (a) (`tb-agent-pr-worker`
+under `tb-agent`) → `07:00` Core Refresh + `screen_snapshots` `tb warm` → `07:15`
+Sidecar Morning Brief pre-warm → `08:15 / 13:15` idempotent catchup (`2 GB swap` cushion).
 
 ```bash
 # Single cycle in an external isolated workspace (TB_AGENT_TOKEN only; NEVER TB_HUMAN_TOKEN)
@@ -499,7 +650,7 @@ TB_AGENT_TOKEN="$TB_AGENT_TOKEN" python3 ops/research/loop_b_runner.py \
   --max-daily-trials 5 --json
 ```
 
-### 7.2 Lightweight 3-Role Multi-Agent Operating Protocol (External Assistant Side)
+### 7.3 Lightweight 3-Role Multi-Agent Operating Protocol (External Assistant Side)
 
 External trading assistant workspaces SHOULD organize research around **3
 lightweight, strictly separated roles** (never a heavy unattended alpha-mining
