@@ -9,12 +9,12 @@ import math
 import operator
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, date, datetime, time, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from app.actions.watchlist import TriggerMetric, TriggerOp
 from app.data import store
 from app.deps import Now, ReadConn
+from app.domain import dossier as dossier_domain
 from app.domain import edgar_facts as ef
 from app.domain import market as market_domain
 from app.domain import momentum as momentum_domain
@@ -309,6 +310,10 @@ class ValuationFactsRow(BaseModel):
     model_reason: str
     model_overridden: bool
     price: float | None
+    ret_1d_pct: float | None = None
+    ret_1m_pct: float | None = None
+    ma200_pct: float | None = None
+    dd_52w_pct: float | None = None
     market_cap: float | None
     enterprise_value: float | None
     shares: float | None
@@ -444,9 +449,62 @@ class QuickFactTechnicalsModel(BaseModel):
     ema20: float | None = None
     ma50: float | None = None
     ma200: float | None = None
+    ma200_pct: float | None = None
     atr14_pct: float | None = None
     dd_52w_pct: float | None = None
     vs_ema20_pct: float | None = None
+
+
+class QuickFactActiveDossierSummaryModel(BaseModel):
+    """Compact active `dossier/1` valuation summary embedded in Quick Fact Drawer."""
+
+    symbol: str
+    version: int
+    title: str
+    thesis_headline: str
+    method: str
+    bear_target: float | None = None
+    base_target: float | None = None
+    bull_target: float | None = None
+    base_upside_pct: float | None = None
+    research_as_of: str
+    review_by: str | None = None
+    source_label: str | None = None
+    tb_data_hash: str | None = None
+    published_at: str
+
+
+class QuickFactPendingDossierReviewModel(BaseModel):
+    """Compact `pending_review` incremental re-valuation card for Human Secondary Review."""
+
+    symbol: str
+    version: int
+    title: str | None = None
+    trigger_reason: str | None = None
+    delta_summary: dict[str, Any] | None = None
+    critic: dict[str, Any] | None = None
+    critic_summary: str | None = None
+    old_base_target: float | None = None
+    new_base_target: float | None = None
+    bear_target: float | None = None
+    bull_target: float | None = None
+    current_price: float | None = None
+    updated_at: str
+
+
+class QuickFactSectorPlaybookSummaryModel(BaseModel):
+    """Compact buy-side sector playbook context attached when symbol belongs to a playbook."""
+
+    sector_key: str
+    title: str
+    primary_multiple: str
+    secondary_drivers: list[str] = Field(default_factory=list)
+    peer_symbols: list[str] = Field(default_factory=list)
+    thesis_excerpt: str = ""
+    three_proofs: list[Any] = Field(default_factory=list)
+    status: str
+    version: int
+    updated_at: str
 
 
 class QuickFactCheckupChipModel(BaseModel):
@@ -500,6 +558,9 @@ class QuickFactResponse(BaseModel):
     auto_peers: list[QuickFactPeerModel] = Field(default_factory=list)
     active_triggers: list[EvaluatedWatchlistTriggerModel] = Field(default_factory=list)
     recent_briefs: list[NewsBriefItem] = Field(default_factory=list)
+    active_dossier_summary: QuickFactActiveDossierSummaryModel | None = None
+    pending_dossier_review: QuickFactPendingDossierReviewModel | None = None
+    sector_playbook_summary: QuickFactSectorPlaybookSummaryModel | None = None
 
 
 def _validate_iso_day(value: str | None) -> str | None:
@@ -634,9 +695,20 @@ def _extract_trigger_metric_value(
     facts: v.SymbolValuationFacts | None,
     *,
     price_fallback: float | None = None,
+    ma200_pct: float | None = None,
+    dd_52w_pct: float | None = None,
+    ret_1d_pct: float | None = None,
 ) -> float | None:
     if metric == "price":
-        raw = facts.price if (facts is not None and facts.price is not None) else price_fallback
+        raw: float | None = (
+            facts.price if (facts is not None and facts.price is not None) else price_fallback
+        )
+    elif metric == "ma200_pct":
+        raw = ma200_pct
+    elif metric == "dd_52w_pct":
+        raw = dd_52w_pct
+    elif metric == "ret_1d_pct":
+        raw = ret_1d_pct
     elif facts is None:
         raw = None
     elif metric == "pe_pct_5y":
@@ -647,8 +719,10 @@ def _extract_trigger_metric_value(
         raw = facts.pb_now
     elif metric == "eps_rev_90d":
         raw = facts.eps_revisions.rev_90d.change_pct
-    else:
+    elif metric == "days_to_earnings":
         raw = float(facts.days_to_earnings) if facts.days_to_earnings is not None else None
+    else:
+        raw = None
     if raw is None or isinstance(raw, bool) or not math.isfinite(float(raw)):
         return None
     else:
@@ -672,6 +746,9 @@ def evaluate_watchlist_triggers(
     facts: v.SymbolValuationFacts | None,
     *,
     price_fallback: float | None = None,
+    ma200_pct: float | None = None,
+    dd_52w_pct: float | None = None,
+    ret_1d_pct: float | None = None,
 ) -> list[EvaluatedWatchlistTriggerModel]:
     """Evaluate active watchlist triggers live against objective point-in-time facts."""
     out: list[EvaluatedWatchlistTriggerModel] = []
@@ -679,7 +756,14 @@ def evaluate_watchlist_triggers(
         metric: TriggerMetric = row["metric"]
         op: TriggerOp = row["op"]
         threshold = float(row["value"])
-        cur_val = _extract_trigger_metric_value(metric, facts, price_fallback=price_fallback)
+        cur_val = _extract_trigger_metric_value(
+            metric,
+            facts,
+            price_fallback=price_fallback,
+            ma200_pct=ma200_pct,
+            dd_52w_pct=dd_52w_pct,
+            ret_1d_pct=ret_1d_pct,
+        )
         hit = (
             _compare_trigger(op, cur_val, threshold)
             if (cur_val is not None and math.isfinite(threshold))
@@ -699,6 +783,33 @@ def evaluate_watchlist_triggers(
             )
         )
     return out
+
+
+def _compute_bar_technicals(
+    bars: Sequence[Bar],
+    cutoff: str | None,
+) -> tuple[float | None, float | None, float | None, float | None]:
+    """Compute point-in-time `(ret_1d_pct, ret_1m_pct, ma200_pct, dd_52w_pct)` (`<= cutoff`)."""
+    eligible = [
+        b
+        for b in bars
+        if (cutoff is None or b.date <= cutoff) and math.isfinite(b.close) and b.close > 0.0
+    ]
+    if not eligible:
+        return None, None, None, None
+    else:
+        pass
+    series = [(b.date, b.close) for b in eligible]
+    closes = [b.close for b in eligible]
+    ret_1d = _qf_round(market_domain.change(series, 1, "pct"), 2)
+    ret_1m = _qf_round(market_domain.change(series, 21, "pct"), 2)
+    if len(closes) >= 200:
+        ma200 = sum(closes[-200:]) / 200.0
+        ma200_pct = _qf_round((closes[-1] / ma200 - 1.0) * 100.0, 2) if ma200 > 0.0 else None
+    else:
+        ma200_pct = None
+    dd_52w = _qf_round(market_domain.trailing_drawdown_pct(series, 252), 2)
+    return ret_1d, ret_1m, ma200_pct, dd_52w
 
 
 def _recent_ticker_briefs_map(
@@ -749,6 +860,10 @@ def _facts_row(
     facts_source: str | None = None,
     estimates_source: str | None = None,
     extra_limitations: list[str] | None = None,
+    ret_1d_pct: float | None = None,
+    ret_1m_pct: float | None = None,
+    ma200_pct: float | None = None,
+    dd_52w_pct: float | None = None,
 ) -> ValuationFactsRow:
     raw = asdict(facts)
     raw["fiscal_years"] = list(facts.fiscal_years)
@@ -770,6 +885,10 @@ def _facts_row(
     raw["recent_briefs"] = list(recent_briefs or [])
     raw["facts_source"] = facts_source
     raw["estimates_source"] = estimates_source
+    raw["ret_1d_pct"] = ret_1d_pct
+    raw["ret_1m_pct"] = ret_1m_pct
+    raw["ma200_pct"] = ma200_pct
+    raw["dd_52w_pct"] = dd_52w_pct
     return ValuationFactsRow(**raw)
 
 
@@ -1334,10 +1453,14 @@ def _build_valuation_facts_uncached(
                 rel_1m_pct=None,
                 rel_3m_pct=None,
             )
+        ret_1d_val, ret_1m_val, ma200_val, dd_52w_val = _compute_bar_technicals(bars, cutoff)
         eval_triggers = evaluate_watchlist_triggers(
             triggers_by_sym.get(sym, []),
             facts,
             price_fallback=facts.price,
+            ma200_pct=ma200_val,
+            dd_52w_pct=dd_52w_val,
+            ret_1d_pct=ret_1d_val,
         )
         rows.append(
             _facts_row(
@@ -1349,6 +1472,10 @@ def _build_valuation_facts_uncached(
                 facts_source=facts_source,
                 estimates_source=estimates_source,
                 extra_limitations=extra_limitations,
+                ret_1d_pct=ret_1d_val,
+                ret_1m_pct=ret_1m_val,
+                ma200_pct=ma200_val,
+                dd_52w_pct=dd_52w_val,
             )
         )
 
@@ -2156,6 +2283,428 @@ def _build_quick_fact_checkup_chips(
     return chips
 
 
+def _parse_json_mapping(raw: Any) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    elif isinstance(raw, Mapping):
+        return dict(raw)
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+        return dict(parsed) if isinstance(parsed, Mapping) else None
+    else:
+        return None
+
+
+def _parse_json_list(raw: Any) -> list[Any]:
+    if raw is None:
+        return []
+    elif isinstance(raw, list):
+        return list(raw)
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, TypeError):
+            return []
+        return list(parsed) if isinstance(parsed, list) else []
+    else:
+        return []
+
+
+def _extract_dossier_targets(
+    content: Mapping[str, Any],
+    facts: v.SymbolValuationFacts | None = None,
+) -> tuple[float | None, float | None, float | None]:
+    """Compute `(bear_target, base_target, bull_target)` from a `dossier/1` JSON dict."""
+    val_raw = content.get("valuation")
+    if not isinstance(val_raw, Mapping):
+        return None, None, None
+    else:
+        pass
+    method_raw = val_raw.get("method")
+    method: v.CalcMethod = (
+        method_raw  # type: ignore[assignment]
+        if isinstance(method_raw, str) and method_raw in v.VALID_CALC_METHODS
+        else "forward_pe"
+    )
+    scenarios_raw = val_raw.get("scenarios")
+    if not isinstance(scenarios_raw, Mapping):
+        return None, None, None
+    else:
+        pass
+
+    cap_mode = str(val_raw.get("capital_structure") or "live")
+    pinned = val_raw.get("pinned") if isinstance(val_raw.get("pinned"), Mapping) else {}
+    if cap_mode == "pinned":
+        shares = _qf_round(pinned.get("shares"), 6)
+        net_debt = _qf_round(pinned.get("net_debt"), 6)
+    else:
+        shares = (
+            facts.shares
+            if (facts is not None and facts.shares is not None)
+            else _qf_round(pinned.get("shares"), 6)
+        )
+        net_debt = (
+            facts.net_debt
+            if (facts is not None and facts.net_debt is not None)
+            else _qf_round(pinned.get("net_debt"), 6)
+        )
+
+    disc_raw = val_raw.get("discount_rate")
+    disc_rate = (
+        float(disc_raw)
+        if isinstance(disc_raw, (int, float))
+        and not isinstance(disc_raw, bool)
+        and math.isfinite(float(disc_raw))
+        else (facts.discount_rate_pct if facts is not None else None)
+    )
+    term_raw = val_raw.get("terminal_growth")
+    term_g = (
+        float(term_raw)
+        if isinstance(term_raw, (int, float))
+        and not isinstance(term_raw, bool)
+        and math.isfinite(float(term_raw))
+        else v.TERMINAL_GROWTH
+    )
+    years_raw = val_raw.get("years")
+    years = (
+        int(years_raw)
+        if isinstance(years_raw, int) and not isinstance(years_raw, bool) and years_raw > 0
+        else 5
+    )
+
+    out_targets: list[float | None] = []
+    for case_key in ("bear", "base", "bull"):
+        sc_raw = scenarios_raw.get(case_key)
+        if not isinstance(sc_raw, Mapping):
+            out_targets.append(None)
+            continue
+        else:
+            pass
+        decl = sc_raw.get("declared_target")
+        decl_f = (
+            round(float(decl), 2)
+            if isinstance(decl, (int, float))
+            and not isinstance(decl, bool)
+            and math.isfinite(float(decl))
+            else None
+        )
+        drv = sc_raw.get("driver_value")
+        mult = sc_raw.get("multiple")
+        if (
+            isinstance(drv, (int, float))
+            and not isinstance(drv, bool)
+            and isinstance(mult, (int, float))
+            and not isinstance(mult, bool)
+            and math.isfinite(float(drv))
+            and math.isfinite(float(mult))
+        ):
+            sc_spec = dossier_domain.ScenarioSpec(
+                probability=float(sc_raw.get("probability") or 0.0),
+                multiple=float(mult),
+                driver_value=float(drv),
+                driver_label=str(sc_raw.get("driver_label") or ""),
+                narrative=str(sc_raw.get("narrative") or ""),
+                declared_target=decl_f,
+            )
+            computed = dossier_domain._scenario_target_price(
+                method,
+                sc_spec,
+                shares=shares,
+                net_debt=net_debt,
+                discount_rate=disc_rate,
+                terminal_growth=term_g,
+                years=years,
+            )
+            out_targets.append(computed if computed is not None else decl_f)
+        else:
+            out_targets.append(decl_f)
+
+    return out_targets[0], out_targets[1], out_targets[2]
+
+
+def _summarize_critic_payload(critic: Mapping[str, Any] | None) -> str | None:
+    if not critic:
+        return None
+    else:
+        pass
+    parts: list[str] = []
+    verdict = critic.get("verdict") or critic.get("status")
+    if isinstance(verdict, str) and verdict.strip():
+        parts.append(verdict.strip())
+    else:
+        pass
+    for key in ("summary", "headline", "conclusion", "note", "notes"):
+        val = critic.get(key)
+        if isinstance(val, str) and val.strip():
+            parts.append(val.strip())
+            break
+        else:
+            pass
+    if not parts:
+        issues = critic.get("issues") or critic.get("warnings") or critic.get("flags")
+        if isinstance(issues, list) and issues:
+            first_issue = str(issues[0]).strip()
+            parts.append(f"{len(issues)} 项复核提示：{first_issue[:80]}")
+        else:
+            pass
+    else:
+        pass
+    if not parts:
+        return None
+    else:
+        joined = " · ".join(parts)
+        return joined[:220]
+
+
+def build_active_dossier_summary_model(
+    row: sqlite3.Row | None,
+    *,
+    current_price: float | None,
+    facts: v.SymbolValuationFacts | None = None,
+) -> QuickFactActiveDossierSummaryModel | None:
+    """Build compact active dossier valuation summary for Quick Fact Drawer."""
+    if row is None:
+        return None
+    else:
+        pass
+    content = _parse_json_mapping(row["content_json"])
+    if content is None:
+        return None
+    else:
+        pass
+    bear_t, base_t, bull_t = _extract_dossier_targets(content, facts=facts)
+    upside = (
+        round((base_t / current_price - 1.0) * 100.0, 1)
+        if (
+            base_t is not None
+            and current_price is not None
+            and current_price > 0.0
+            and math.isfinite(base_t)
+        )
+        else None
+    )
+    thesis_obj = content.get("thesis")
+    thesis_headline = ""
+    if isinstance(thesis_obj, Mapping):
+        raw_sum = thesis_obj.get("summary")
+        if isinstance(raw_sum, str) and raw_sum.strip():
+            thesis_headline = raw_sum.strip()[:240]
+        else:
+            pass
+    else:
+        pass
+    title = str(content.get("title") or "").strip() or str(row["symbol"])
+    if not thesis_headline:
+        thesis_headline = title
+    else:
+        pass
+    val_obj = content.get("valuation")
+    method_str = (
+        str(val_obj.get("method") or "forward_pe") if isinstance(val_obj, Mapping) else "forward_pe"
+    )
+    tb_hash_raw = content.get("tb_data_hash")
+    tb_hash = (
+        str(tb_hash_raw).strip() if isinstance(tb_hash_raw, str) and tb_hash_raw.strip() else None
+    )
+    review_by_raw = content.get("review_by")
+    review_by = (
+        str(review_by_raw).strip()
+        if isinstance(review_by_raw, str) and review_by_raw.strip()
+        else None
+    )
+    return QuickFactActiveDossierSummaryModel(
+        symbol=str(row["symbol"]).upper(),
+        version=int(row["version"]),
+        title=title,
+        thesis_headline=thesis_headline,
+        method=method_str,
+        bear_target=bear_t,
+        base_target=base_t,
+        bull_target=bull_t,
+        base_upside_pct=upside,
+        research_as_of=str(row["research_as_of"]),
+        review_by=review_by,
+        source_label=str(row["source_label"]) if row["source_label"] else None,
+        tb_data_hash=tb_hash,
+        published_at=str(row["published_at"]),
+    )
+
+
+def build_pending_dossier_review_model(
+    pending_row: sqlite3.Row,
+    *,
+    active_row: sqlite3.Row | None,
+    current_price: float | None,
+    facts: v.SymbolValuationFacts | None = None,
+) -> QuickFactPendingDossierReviewModel:
+    """Build compact `pending_review` incremental re-valuation card for `/radar` & Quick Fact."""
+    content = _parse_json_mapping(pending_row["content_json"]) or {}
+    bear_t, new_base_t, bull_t = _extract_dossier_targets(content, facts=facts)
+    delta_summary = _parse_json_mapping(pending_row["delta_summary_json"])
+    critic = _parse_json_mapping(pending_row["critic_json"])
+    critic_summary = _summarize_critic_payload(critic)
+
+    old_base_t: float | None = None
+    if active_row is not None:
+        active_content = _parse_json_mapping(active_row["content_json"]) or {}
+        _, old_base_t, _ = _extract_dossier_targets(active_content, facts=facts)
+    else:
+        pass
+    if old_base_t is None and delta_summary is not None:
+        for k in ("old_base_target", "previous_base_target", "prior_base_target"):
+            cand = delta_summary.get(k)
+            if (
+                isinstance(cand, (int, float))
+                and not isinstance(cand, bool)
+                and math.isfinite(float(cand))
+            ):
+                old_base_t = round(float(cand), 2)
+                break
+            else:
+                pass
+    else:
+        pass
+
+    title_raw = content.get("title")
+    title = str(title_raw).strip() if isinstance(title_raw, str) and title_raw.strip() else None
+    trig_raw = pending_row["trigger_reason"]
+    trig_reason = str(trig_raw).strip() if isinstance(trig_raw, str) and trig_raw.strip() else None
+    updated_at = str(pending_row["reviewed_at"] or pending_row["published_at"])
+    return QuickFactPendingDossierReviewModel(
+        symbol=str(pending_row["symbol"]).upper(),
+        version=int(pending_row["version"]),
+        title=title,
+        trigger_reason=trig_reason,
+        delta_summary=delta_summary,
+        critic=critic,
+        critic_summary=critic_summary,
+        old_base_target=old_base_t,
+        new_base_target=new_base_t,
+        bear_target=bear_t,
+        bull_target=bull_t,
+        current_price=_qf_round(current_price, 4),
+        updated_at=updated_at,
+    )
+
+
+def _resolve_sector_playbook_summary(
+    conn: sqlite3.Connection,
+    *,
+    symbol: str,
+    sector_etf: str | None,
+    sector_name: str | None,
+) -> QuickFactSectorPlaybookSummaryModel | None:
+    """Resolve matching active/pending buy-side sector playbook for a symbol or its sector."""
+    try:
+        rows = store.list_sector_playbooks(conn, include_archived=False)
+    except sqlite3.OperationalError:
+        return None
+    if not rows:
+        return None
+    else:
+        pass
+
+    sym_up = symbol.strip().upper()
+    etf_up = sector_etf.strip().upper() if sector_etf else None
+    sec_low = sector_name.strip().lower() if sector_name else None
+
+    matched_row: sqlite3.Row | None = None
+    # Pass 1: explicit peer membership (highest precision).
+    for row in rows:
+        peers = [str(p).strip().upper() for p in _parse_json_list(row["peer_symbols_json"]) if p]
+        if sym_up in peers:
+            matched_row = row
+            break
+        else:
+            pass
+
+    # Pass 2: match sector_key against sector_etf or GICS sector name.
+    if matched_row is None:
+        for row in rows:
+            skey = str(row["sector_key"]).strip()
+            skey_up = skey.upper()
+            skey_low = skey.lower()
+            if (etf_up is not None and skey_up == etf_up) or (
+                sec_low is not None and (skey_low == sec_low or skey_low in sec_low)
+            ):
+                matched_row = row
+                break
+            else:
+                pass
+    else:
+        pass
+
+    if matched_row is None:
+        return None
+    else:
+        pass
+
+    sec_drivers = [
+        str(item).strip()
+        for item in _parse_json_list(matched_row["secondary_drivers_json"])
+        if str(item).strip()
+    ]
+    peer_syms = [
+        str(p).strip().upper()
+        for p in _parse_json_list(matched_row["peer_symbols_json"])
+        if str(p).strip()
+    ]
+    three_proofs = _parse_json_list(matched_row["three_proofs_json"])
+    thesis_md = str(matched_row["thesis_md"] or "").strip()
+    first_line = next((ln.strip() for ln in thesis_md.splitlines() if ln.strip()), "")
+    thesis_excerpt = first_line[:240]
+    return QuickFactSectorPlaybookSummaryModel(
+        sector_key=str(matched_row["sector_key"]),
+        title=str(matched_row["title"]),
+        primary_multiple=str(matched_row["primary_multiple"]),
+        secondary_drivers=sec_drivers,
+        peer_symbols=peer_syms,
+        thesis_excerpt=thesis_excerpt,
+        three_proofs=three_proofs,
+        status=str(matched_row["status"]),
+        version=int(matched_row["version"]),
+        updated_at=str(matched_row["updated_at"]),
+    )
+
+
+def _quick_fact_watermark(conn: sqlite3.Connection, symbol: str) -> str:
+    """Lightweight per-symbol watermark over dossiers, playbooks, triggers & ticker briefs."""
+    parts: list[str] = []
+    queries = (
+        (
+            "SELECT COUNT(*), COALESCE(MAX(version), 0), COALESCE(MAX(published_at), ''), "
+            "COALESCE(MAX(reviewed_at), '') FROM valuation_dossiers WHERE symbol = ?",
+            (symbol,),
+        ),
+        (
+            "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM sector_playbooks",
+            (),
+        ),
+        (
+            "SELECT COUNT(*), COALESCE(MAX(updated_at), '') "
+            "FROM watchlist_triggers WHERE symbol = ?",
+            (symbol,),
+        ),
+        (
+            "SELECT COUNT(*), COALESCE(MAX(published_at), '') FROM news_briefs WHERE symbol = ?",
+            (symbol,),
+        ),
+    )
+    for sql, params in queries:
+        try:
+            row = conn.execute(sql, params).fetchone()
+            if row is not None:
+                parts.append(",".join(str(x) for x in row))
+            else:
+                parts.append("0")
+        except sqlite3.OperationalError:
+            parts.append("na")
+    return "|".join(parts)
+
+
 def build_quick_fact(
     conn: sqlite3.Connection,
     now: datetime,
@@ -2198,6 +2747,11 @@ def build_quick_fact(
     ema20_val = round(ema(closes, 20)[-1], 4) if len(closes) >= 20 else None
     ma50_val = round(sum(closes[-50:]) / 50.0, 4) if len(closes) >= 50 else None
     ma200_val = round(sum(closes[-200:]) / 200.0, 4) if len(closes) >= 200 else None
+    ma200_pct_val = (
+        round((price / ma200_val - 1.0) * 100.0, 2)
+        if price is not None and ma200_val is not None and ma200_val > 0.0
+        else None
+    )
     atr_val = _qf_round(momentum_domain.atr14_pct(all_bars), 2)
     dd_52w = market_domain.trailing_drawdown_pct(series, 252) if series else None
     vs_ema20 = (
@@ -2207,6 +2761,8 @@ def build_quick_fact(
     )
 
     dossier_row = store.get_active_dossier(conn, sym)
+    pending_rows = store.list_pending_dossiers(conn, symbol=sym)
+    pending_row = pending_rows[0] if pending_rows else None
     has_dossier = dossier_row is not None
     is_equity = kind == "stock" and sym not in NON_STOCK_UNIVERSE
     risk_free = _risk_free_as_of(conn, None) if is_equity else None
@@ -2347,10 +2903,34 @@ def build_quick_fact(
         store.list_watchlist_triggers(conn, symbol=sym, active_only=True),
         facts,
         price_fallback=price,
+        ma200_pct=ma200_pct_val,
+        dd_52w_pct=dd_52w,
+        ret_1d_pct=ret_1d,
     )
     sym_briefs = _recent_ticker_briefs_map(conn, now, symbol=sym).get(sym, [])
     primary_rule: PrimaryMultipleRule | None = (
         resolve_primary_multiple_rule(facts) if facts is not None else None
+    )
+    active_dossier_summary = build_active_dossier_summary_model(
+        dossier_row,
+        current_price=price,
+        facts=facts,
+    )
+    pending_dossier_review = (
+        build_pending_dossier_review_model(
+            pending_row,
+            active_row=dossier_row,
+            current_price=price,
+            facts=facts,
+        )
+        if pending_row is not None
+        else None
+    )
+    sector_playbook_summary = _resolve_sector_playbook_summary(
+        conn,
+        symbol=sym,
+        sector_etf=sector_etf,
+        sector_name=facts_sector,
     )
 
     return QuickFactResponse(
@@ -2369,6 +2949,7 @@ def build_quick_fact(
             ema20=ema20_val,
             ma50=ma50_val,
             ma200=ma200_val,
+            ma200_pct=ma200_pct_val,
             atr14_pct=atr_val,
             dd_52w_pct=dd_52w,
             vs_ema20_pct=vs_ema20,
@@ -2381,6 +2962,9 @@ def build_quick_fact(
         auto_peers=auto_peers,
         active_triggers=sym_triggers,
         recent_briefs=sym_briefs,
+        active_dossier_summary=active_dossier_summary,
+        pending_dossier_review=pending_dossier_review,
+        sector_playbook_summary=sector_playbook_summary,
     )
 
 
@@ -2400,7 +2984,8 @@ def get_quick_fact(
         sym = _validate_history_symbol(symbol)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    cache_key = f"valuation:quick-fact:{sym}"
+    wm = _quick_fact_watermark(conn, sym)
+    cache_key = f"valuation:quick-fact:{sym}:wm={wm}"
     return memo.cached_response(
         request,
         conn,

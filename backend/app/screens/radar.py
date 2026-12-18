@@ -22,22 +22,28 @@ from pydantic import BaseModel, Field
 
 from app.data import store
 from app.deps import Now, ReadConn
+from app.domain import macro_dimensions as md
 from app.domain import market as market_domain
 from app.domain import portfolio_combiner as pc
 from app.domain import radar_synthesis as rsynth
 from app.domain import risk, strategy_fast, verify_core
 from app.domain import strategy_engine as eng
 from app.domain import strategy_spec as sp
-from app.screens import events as events_screen
 from app.screens import market as market_screen
 from app.screens import memo
 from app.screens import news as news_screen
 from app.screens import valuation as valuation_screen
 from app.screens._events_eval import _events_db_watermark
 from app.screens._events_models import (
-    EventsRadarResponse,
     EventTimelinePoint,
-    PublishedRadarEventItem,
+)
+from app.screens._events_routes import (
+    MAX_RADAR_EPISODE_PATHS,
+    EnrichedEventsRadarResponse,
+    EnrichedPublishedRadarEventItem,
+    EpisodeForwardPathModel,
+    _build_enriched_events_radar,
+    read_enriched_event_timeline,
 )
 from app.screens._strategies_bundle import (
     _check_upstream_events_not_drifted,
@@ -47,7 +53,12 @@ from app.screens._strategies_bundle import (
     load_strategy_market_bundle,
 )
 from app.screens._strategies_hydration import _build_list_strategies
-from app.screens._strategies_models import StrategyRecordModel, TargetExposureSignalResponse
+from app.screens._strategies_models import (
+    PinnedCombinerPresetModel,
+    StrategyRecordModel,
+    TargetExposureSignalResponse,
+)
+from app.screens._strategies_routes import _pinned_preset_row_to_model
 from app.screens.news import NewsBriefItem
 from app.universe import BASKET_LABELS, SECTOR_GROUPS, TRACKED
 
@@ -137,12 +148,75 @@ class RadarEventPriceSeriesModel(BaseModel):
 
 
 class RadarActiveEventItemModel(BaseModel):
-    event: PublishedRadarEventItem
+    event: EnrichedPublishedRadarEventItem
     pattern_kind: rsynth.WarningEventKind = "neutral"
     price_series: RadarEventPriceSeriesModel
     trigger_dates: list[str] = Field(default_factory=list)
     episode_start_dates: list[str] = Field(default_factory=list)
     price_trace: list[EventTimelinePoint] = Field(default_factory=list)
+    episode_forward_paths: list[EpisodeForwardPathModel] = Field(default_factory=list)
+
+
+class RadarCollateralStateModel(BaseModel):
+    """Collateral 3-State Machine badge (`State 1 / 2 / 3`) & cashification telemetry."""
+
+    as_of: str | None = None
+    state_code: md.CollateralStateCode = "unknown"
+    label_zh: str
+    summary_zh: str
+    tone: md.Tone = "neutral"
+    cashification_signals: list[str] = Field(default_factory=list)
+    cashification_signal_codes: list[str] = Field(default_factory=list)
+    gold_silver_decoupling: float | None = None
+    dxy_5d_pct: float | None = None
+    us10y_5d_bp: float | None = None
+    spy_5d_pct: float | None = None
+    gld_5d_pct: float | None = None
+    corr_gld_spy_63d: float | None = None
+    corr_tlt_spy_63d: float | None = None
+    us30y_5d_bp: float | None = None
+    slv_5d_pct: float | None = None
+    wti_5d_pct: float | None = None
+    vix_level: float | None = None
+    hy_oas_pct: float | None = None
+
+
+class RadarVolTermHysteresisModel(BaseModel):
+    """VIX/VIX3M 2-day contango (`< 0.95`) hysteresis throttle badge."""
+
+    as_of: str | None = None
+    ratio: float | None = None
+    term_state: md.VolTermState = "missing"
+    throttle_active: bool = False
+    missing_fail_closed: bool = True
+    contango_streak: int = 0
+    unlock_required: int = 2
+    streak_label: str = "0/2"
+    tone: md.Tone = "neutral"
+    summary_zh: str = ""
+
+
+class RadarWatchlistOverviewItemModel(BaseModel):
+    """Compact `plan`/`portfolio` watchlist row for `/radar` Layer 3 toggle (zero missing 1M)."""
+
+    symbol: str
+    name: str | None = None
+    list_bucket: Literal["plan", "portfolio", "watch"]
+    as_of: str | None = None
+    price: float | None = None
+    ret_1d_pct: float | None = None
+    ret_1m_pct: float | None = None
+    ma200_pct: float | None = None
+    dd_52w_pct: float | None = None
+    primary_multiple_rule: valuation_screen.PrimaryMultipleRule | None = None
+    primary_multiple_value: float | None = None
+    pe_pct_5y: float | None = None
+    primary_pct_5y: float | None = None
+    earnings_countdown_days: int | None = None
+    active_trigger_count: int = 0
+    fired_trigger_count: int = 0
+    has_active_dossier: bool = False
+    has_pending_dossier: bool = False
 
 
 class RadarWarningBannerModel(BaseModel):
@@ -247,17 +321,24 @@ class RadarScreenResponse(BaseModel):
     chain_errors: list[str] = Field(default_factory=list)
     daily_verdict: RadarDailyVerdictModel | None = None
     market_summary: RadarMarketSummaryModel
+    collateral_state: RadarCollateralStateModel | None = None
+    vol_term_hysteresis: RadarVolTermHysteresisModel | None = None
     active_events: list[RadarActiveEventItemModel] = Field(default_factory=list)
     warning_events: list[RadarActiveEventItemModel] = Field(default_factory=list)
     promoted_strategies: list[RadarPromotedStrategyItemModel] = Field(default_factory=list)
+    pinned_combiner_preset: PinnedCombinerPresetModel | None = None
     combined_exposure_pct: float | None = None
     combined_symbol_weights: dict[str, float] = Field(default_factory=dict)
     cash_weight: float | None = None
     top_dev_watchlist: list[RadarDevWatchlistItemModel] = Field(default_factory=list)
     macro_catalysts: list[NewsBriefItem] = Field(default_factory=list)
     watchlist_alerts: list[RadarWatchlistAlertModel] = Field(default_factory=list)
+    watchlist_overview: list[RadarWatchlistOverviewItemModel] = Field(default_factory=list)
+    pending_dossier_reviews: list[valuation_screen.QuickFactPendingDossierReviewModel] = Field(
+        default_factory=list
+    )
     backlog_counts: RadarBacklogCountsModel
-    events_radar: EventsRadarResponse
+    events_radar: EnrichedEventsRadarResponse
 
 
 # ---------------------------------------------------------------------------
@@ -453,6 +534,91 @@ def _build_market_summary(conn: sqlite3.Connection) -> RadarMarketSummaryModel:
     )
 
 
+def _load_bar_or_series_pts(
+    conn: sqlite3.Connection,
+    *,
+    bar_symbols: tuple[str, ...] = (),
+    series_keys: tuple[str, ...] = (),
+) -> list[tuple[str, float]]:
+    """Load `(date, value)` series from `daily_bars` or `series_points` (first non-empty wins)."""
+    for sym in bar_symbols:
+        bars = store.get_bars(conn, sym)
+        pts = [(b.date, float(b.close)) for b in bars if math.isfinite(b.close)]
+        if pts:
+            return pts
+        else:
+            pass
+    for key in series_keys:
+        raw_pts = store.get_series(conn, key)
+        pts = [(d, float(v)) for d, v in raw_pts if math.isfinite(v)]
+        if pts:
+            return pts
+        else:
+            pass
+    return []
+
+
+def _build_collateral_state(conn: sqlite3.Connection) -> RadarCollateralStateModel:
+    """Compute Collateral 3-State Machine badge strictly from DB series."""
+    dxy = _load_bar_or_series_pts(conn, bar_symbols=("DXY", "UUP"), series_keys=("DXY",))
+    us10y = _load_bar_or_series_pts(conn, bar_symbols=("US10Y",), series_keys=("US10Y", "DGS10"))
+    spy = _load_bar_or_series_pts(conn, bar_symbols=("SPY", "SPX"))
+    gld = _load_bar_or_series_pts(conn, bar_symbols=("GLD", "GOLD"))
+    tlt = _load_bar_or_series_pts(conn, bar_symbols=("TLT",))
+    us30y = _load_bar_or_series_pts(conn, bar_symbols=("US30Y",), series_keys=("US30Y", "DGS30"))
+    slv = _load_bar_or_series_pts(conn, bar_symbols=("SLV",))
+    wti = _load_bar_or_series_pts(conn, bar_symbols=("WTI", "USO"), series_keys=("WTI",))
+    vix = _load_bar_or_series_pts(conn, bar_symbols=("VIX",), series_keys=("CBOE_VIX", "VIXCLS"))
+    hy_oas = _load_bar_or_series_pts(conn, series_keys=("HY_OAS",), bar_symbols=("HY_OAS",))
+    res = md.classify_collateral_state_from_series(
+        dxy=dxy,
+        us10y=us10y,
+        spy=spy,
+        gld=gld,
+        tlt=tlt,
+        us30y=us30y,
+        slv=slv,
+        wti=wti,
+        vix=vix,
+        hy_oas=hy_oas,
+    )
+    return RadarCollateralStateModel(**res.to_dict())
+
+
+def _build_vol_term_hysteresis(conn: sqlite3.Connection) -> RadarVolTermHysteresisModel:
+    """Compute VIX/VIX3M 2-day contango (`< 0.95`) hysteresis state strictly causally."""
+    vix_pts = _load_bar_or_series_pts(
+        conn, bar_symbols=("VIX",), series_keys=("CBOE_VIX", "VIXCLS")
+    )
+    vix3m_pts = _load_bar_or_series_pts(
+        conn, series_keys=("CBOE_VIX3M", "VIX3M"), bar_symbols=("VIX3M",)
+    )
+    if not vix_pts or not vix3m_pts:
+        res = md.compute_vol_term_hysteresis([], include_history=False)
+        raw = res.to_dict()
+        raw.pop("history", None)
+        return RadarVolTermHysteresisModel(**raw)
+    else:
+        pass
+
+    vix_map = {d[:10]: v for d, v in vix_pts if v > 0.0}
+    vix3m_map = {d[:10]: v for d, v in vix3m_pts if v > 0.0}
+    all_days = sorted(set(vix_map.keys()) | set(vix3m_map.keys()))
+    recent_days = all_days[-90:] if len(all_days) > 90 else all_days
+    ratio_series: list[tuple[str, float | None]] = []
+    for day in recent_days:
+        v1 = vix_map.get(day)
+        v3 = vix3m_map.get(day)
+        if v1 is not None and v3 is not None and v3 > 0.0:
+            ratio_series.append((day, v1 / v3))
+        else:
+            ratio_series.append((day, None))
+    res = md.compute_vol_term_hysteresis(ratio_series, include_history=False)
+    raw = res.to_dict()
+    raw.pop("history", None)
+    return RadarVolTermHysteresisModel(**raw)
+
+
 def build_event_recent_series(
     conn: sqlite3.Connection,
     event_id: int,
@@ -461,10 +627,10 @@ def build_event_recent_series(
 ) -> tuple[RadarEventPriceSeriesModel, list[str], list[str], list[EventTimelinePoint]]:
     """Build trailing 1Y target price series & trigger dates for an event.
 
-    Delegates to `events._build_event_timeline`, which physically truncates unpromoted events
-    to `date <= dev_cutoff < FINAL_OOS_START` (0-peek OOS isolation guaranteed).
+    Delegates to `read_enriched_event_timeline`, sharing the warm `event-timeline:` memo cache
+    and physically truncating unpromoted events to `date <= dev_cutoff < FINAL_OOS_START`.
     """
-    tl = events_screen._build_event_timeline(conn, event_id)
+    tl = read_enriched_event_timeline(conn, event_id)
     tail = (
         tl.price_series[-max_sessions:] if len(tl.price_series) > max_sessions else tl.price_series
     )
@@ -757,15 +923,55 @@ def _build_top_dev_watchlist(
 def _combine_promoted_exposure(
     promoted_items: list[RadarPromotedStrategyItemModel],
     promoted_bts: list[tuple[RadarPromotedStrategyItemModel, eng.StrategyBacktestResult | None]],
+    *,
+    pinned_preset: PinnedCombinerPresetModel | None = None,
 ) -> tuple[float | None, float | None, dict[str, float], float | None]:
-    """Compute equal-weight combined exposure, prev exposure, merged symbol weights & cash."""
+    """Compute combined exposure honoring `radar_default` pinned preset (strictly promoted only)."""
     if not promoted_items:
         return None, None, {}, None
     else:
         pass
 
-    if len(promoted_items) == 1:
-        sig = promoted_items[0].signal
+    weighting: pc.WeightingMethod = "equal_weight"
+    rebalance: pc.RebalanceFreq = "monthly"
+    cov_window: int = pc.DEFAULT_COV_WINDOW
+    selected_items = list(promoted_items)
+    selected_bts = list(promoted_bts)
+
+    if pinned_preset is not None:
+        if pinned_preset.strategy_ids:
+            by_id_item = {it.strategy.id: it for it in promoted_items}
+            by_id_bt = {it.strategy.id: (it, bt) for it, bt in promoted_bts}
+            filtered_items: list[RadarPromotedStrategyItemModel] = []
+            filtered_bts: list[
+                tuple[RadarPromotedStrategyItemModel, eng.StrategyBacktestResult | None]
+            ] = []
+            for sid in pinned_preset.strategy_ids:
+                if sid in by_id_item:
+                    filtered_items.append(by_id_item[sid])
+                    filtered_bts.append(by_id_bt[sid])
+                else:
+                    pass
+            if filtered_items:
+                selected_items = filtered_items
+                selected_bts = filtered_bts
+                weighting = pinned_preset.weighting
+                rebalance = pinned_preset.rebalance
+                cov_window = pinned_preset.cov_window
+            else:
+                # None of the preset strategy_ids are currently promoted_verified -> safe fallback.
+                weighting = "equal_weight"
+                rebalance = "monthly"
+                cov_window = pc.DEFAULT_COV_WINDOW
+        else:
+            weighting = pinned_preset.weighting
+            rebalance = pinned_preset.rebalance
+            cov_window = pinned_preset.cov_window
+    else:
+        pass
+
+    if len(selected_items) == 1:
+        sig = selected_items[0].signal
         if not sig.complete or sig.sleeve_exposure is None:
             return None, None, {}, None
         else:
@@ -793,7 +999,8 @@ def _combine_promoted_exposure(
         pass
 
     series_inputs: list[pc.StrategySeriesInput] = []
-    for item, bt in promoted_bts[: pc.MAX_STRATEGIES]:
+    used_items: list[RadarPromotedStrategyItemModel] = []
+    for item, bt in selected_bts[: pc.MAX_STRATEGIES]:
         if bt is None or len(bt.days) < 3:
             continue
         else:
@@ -840,22 +1047,29 @@ def _combine_promoted_exposure(
                 target_exposure=te_val,
             )
         )
+        used_items.append(item)
 
     if len(series_inputs) >= pc.MIN_STRATEGIES:
         try:
             comb = pc.combine_strategies(
                 series_inputs,
-                weighting="equal_weight",
-                rebalance="monthly",
+                weighting=weighting,
+                rebalance=rebalance,
+                cov_window=cov_window,
             )
             comb_exp_pct = round(comb.combined_target_exposure * 100.0, 2)
-            prev_vals = [
-                float(it.signal.prev_sleeve_exposure) * 100.0
-                for it, _ in promoted_bts[: len(series_inputs)]
-                if it.signal.complete and it.signal.prev_sleeve_exposure is not None
-            ]
-            if len(prev_vals) == len(series_inputs):
-                prev_exp_pct: float | None = round(math.fsum(prev_vals) / len(prev_vals), 2)
+            latest_w = comb.latest_weights
+            if all(
+                it.signal.complete and it.signal.prev_sleeve_exposure is not None
+                for it in used_items
+            ):
+                weighted_prev = math.fsum(
+                    float(latest_w.get(it.strategy.key, 1.0 / len(used_items)))
+                    * float(it.signal.prev_sleeve_exposure or 0.0)
+                    * 100.0
+                    for it in used_items
+                )
+                prev_exp_pct: float | None = round(weighted_prev, 2)
             elif len(comb.combined_exposures) >= 2:
                 prev_exp_pct = round(float(comb.combined_exposures[-2]) * 100.0, 2)
             else:
@@ -870,7 +1084,7 @@ def _combine_promoted_exposure(
 
     # Fallback equal-weight blend from live signals if series overlap < 2 sessions.
     complete_items = [
-        it for it in promoted_items if it.signal.complete and it.signal.sleeve_exposure is not None
+        it for it in selected_items if it.signal.complete and it.signal.sleeve_exposure is not None
     ]
     if not complete_items:
         return None, None, {}, None
@@ -911,11 +1125,31 @@ def _combine_promoted_exposure(
     return exp_pct, prev_pct, ordered_w, cash_w
 
 
-def _build_layer3_watchlist_alerts(
+def _resolve_primary_multiple_value(row: valuation_screen.ValuationFactsRow) -> float | None:
+    if row.primary_multiple_rule == "PB":
+        raw = row.pb_now
+    elif row.primary_multiple_rule == "PE":
+        raw = row.forward_pe_fy1 if row.forward_pe_fy1 is not None else row.ttm_pe
+    else:
+        raw = row.ev_ntm_sales if row.ev_ntm_sales is not None else row.ev_sales_ttm
+    if raw is None or not math.isfinite(float(raw)):
+        return None
+    else:
+        return round(float(raw), 2)
+
+
+def _build_layer3_watchlist_alerts_and_overview(
     conn: sqlite3.Connection,
     now: datetime,
-) -> list[RadarWatchlistAlertModel]:
-    """Assemble Layer 3 `plan`/`portfolio` alerts (triggers, 5Y extremes, earnings, briefs)."""
+    *,
+    active_dossier_syms: set[str],
+    pending_dossier_syms: set[str],
+) -> tuple[
+    list[RadarWatchlistAlertModel],
+    list[RadarWatchlistOverviewItemModel],
+    dict[str, valuation_screen.ValuationFactsRow],
+]:
+    """Assemble Layer 3 `plan`/`portfolio` alerts AND full watchlist overview in 1 pass."""
     val_screen = valuation_screen.read_valuation_facts(conn, now)
     cutoff_72h = (
         (now.astimezone(UTC) - timedelta(hours=_TICKER_ALERT_CATALYST_HOURS))
@@ -923,11 +1157,17 @@ def _build_layer3_watchlist_alerts(
         .replace("+00:00", "Z")
     )
     alerts: list[RadarWatchlistAlertModel] = []
+    overview: list[RadarWatchlistOverviewItemModel] = []
+    rows_by_sym: dict[str, valuation_screen.ValuationFactsRow] = {}
     for row in val_screen.rows:
+        sym_up = row.symbol.upper()
+        rows_by_sym[sym_up] = row
         bucket: Literal["plan", "portfolio", "watch"] = row.list_bucket or "watch"
 
+        fired_count = 0
         for trig in row.active_triggers:
             if trig.triggered:
+                fired_count += 1
                 cur_txt = f"{trig.current_value:.2f}" if trig.current_value is not None else "—"
                 detail = trig.note or f"当前读数 {cur_txt} 满足条件 {trig.op} {trig.value}"
                 alerts.append(
@@ -1025,6 +1265,31 @@ def _build_layer3_watchlist_alerts(
                 )
             )
 
+        overview.append(
+            RadarWatchlistOverviewItemModel(
+                symbol=row.symbol,
+                name=row.name,
+                list_bucket=bucket,
+                as_of=row.as_of,
+                price=row.price,
+                ret_1d_pct=row.ret_1d_pct,
+                ret_1m_pct=row.ret_1m_pct,
+                ma200_pct=row.ma200_pct,
+                dd_52w_pct=row.dd_52w_pct,
+                primary_multiple_rule=row.primary_multiple_rule,
+                primary_multiple_value=_resolve_primary_multiple_value(row),
+                pe_pct_5y=row.pe_5y.percentile_5y,
+                primary_pct_5y=round(float(pct_5y), 1)
+                if pct_5y is not None and math.isfinite(pct_5y)
+                else None,
+                earnings_countdown_days=row.days_to_earnings,
+                active_trigger_count=len(row.active_triggers),
+                fired_trigger_count=fired_count,
+                has_active_dossier=sym_up in active_dossier_syms,
+                has_pending_dossier=sym_up in pending_dossier_syms,
+            )
+        )
+
     bucket_rank = {"portfolio": 0, "plan": 1, "watch": 2}
     sev_rank = {"high": 0, "medium": 1, "info": 2}
     alerts.sort(
@@ -1035,7 +1300,55 @@ def _build_layer3_watchlist_alerts(
             a.kind,
         )
     )
+    overview.sort(
+        key=lambda o: (
+            bucket_rank.get(o.list_bucket, 3),
+            -o.fired_trigger_count,
+            o.symbol,
+        )
+    )
+    return alerts, overview, rows_by_sym
+
+
+def _build_layer3_watchlist_alerts(
+    conn: sqlite3.Connection,
+    now: datetime,
+) -> list[RadarWatchlistAlertModel]:
+    """Backwards-compatible wrapper returning Layer 3 watchlist alerts."""
+    alerts, _, _ = _build_layer3_watchlist_alerts_and_overview(
+        conn,
+        now,
+        active_dossier_syms=set(),
+        pending_dossier_syms=set(),
+    )
     return alerts
+
+
+def _build_pending_dossier_reviews(
+    conn: sqlite3.Connection,
+    pending_rows: list[sqlite3.Row],
+    *,
+    val_rows_by_sym: dict[str, valuation_screen.ValuationFactsRow],
+) -> list[valuation_screen.QuickFactPendingDossierReviewModel]:
+    """Build 10-second Human Secondary Review strip cards from `pending_review` dossiers."""
+    out: list[valuation_screen.QuickFactPendingDossierReviewModel] = []
+    for p_row in pending_rows:
+        sym = str(p_row["symbol"]).upper()
+        active_row = store.get_active_dossier(conn, sym)
+        val_row = val_rows_by_sym.get(sym)
+        if val_row is not None and val_row.price is not None:
+            cur_px: float | None = val_row.price
+        else:
+            last_c = store.last_closes(conn, sym, n=1)
+            cur_px = float(last_c[-1][1]) if last_c else None
+        out.append(
+            valuation_screen.build_pending_dossier_review_model(
+                p_row,
+                active_row=active_row,
+                current_price=cur_px,
+            )
+        )
+    return out
 
 
 def _build_daily_verdict(
@@ -1126,7 +1439,9 @@ def _build_daily_verdict(
 
 def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> RadarScreenResponse:
     market_summary = _build_market_summary(conn)
-    events_radar = events_screen._build_events_radar(conn)
+    collateral_state = _build_collateral_state(conn)
+    vol_term_hysteresis = _build_vol_term_hysteresis(conn)
+    events_radar = _build_enriched_events_radar(conn)
 
     active_events: list[RadarActiveEventItemModel] = []
     warning_events: list[RadarActiveEventItemModel] = []
@@ -1143,6 +1458,7 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
             trigger_dates=trigger_dates,
             episode_start_dates=episode_starts,
             price_trace=price_trace,
+            episode_forward_paths=list(pub_ev.episode_forward_paths[:MAX_RADAR_EPISODE_PATHS]),
         )
         active_events.append(ev_item)
         if pub_ev.triggered_today or pub_ev.recently_active:
@@ -1249,8 +1565,21 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         promoted_items.append(prom_item)
         promoted_bts.append((prom_item, bt_res))
 
+    preset_row = store.get_pinned_portfolio_preset(conn, "radar_default")
+    if preset_row is None:
+        preset_row = store.get_pinned_portfolio_preset(conn, "default")
+    else:
+        pass
+    pinned_combiner_preset: PinnedCombinerPresetModel | None = (
+        _pinned_preset_row_to_model(preset_row) if preset_row is not None else None
+    )
+
     combined_exposure_pct, prev_exposure_pct, combined_symbol_weights, cash_weight = (
-        _combine_promoted_exposure(promoted_items, promoted_bts)
+        _combine_promoted_exposure(
+            promoted_items,
+            promoted_bts,
+            pinned_preset=pinned_combiner_preset,
+        )
     )
     top_dev_watchlist = _build_top_dev_watchlist(conn, pass_dev_candidates, ctx=ctx)
 
@@ -1267,7 +1596,35 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         limit=12,
     )
     macro_catalysts = [news_screen._row_to_brief_item(r) for r in macro_rows]
-    watchlist_alerts = _build_layer3_watchlist_alerts(conn, now)
+
+    try:
+        active_dossier_syms = {
+            str(r[0]).upper()
+            for r in conn.execute(
+                "SELECT DISTINCT symbol FROM valuation_dossiers WHERE status = 'active'"
+            ).fetchall()
+        }
+    except sqlite3.OperationalError:
+        active_dossier_syms = set()
+    try:
+        pending_dossier_rows = store.list_pending_dossiers(conn)
+    except sqlite3.OperationalError:
+        pending_dossier_rows = []
+    pending_dossier_syms = {str(r["symbol"]).upper() for r in pending_dossier_rows}
+
+    watchlist_alerts, watchlist_overview, val_rows_by_sym = (
+        _build_layer3_watchlist_alerts_and_overview(
+            conn,
+            now,
+            active_dossier_syms=active_dossier_syms,
+            pending_dossier_syms=pending_dossier_syms,
+        )
+    )
+    pending_dossier_reviews = _build_pending_dossier_reviews(
+        conn,
+        pending_dossier_rows,
+        val_rows_by_sym=val_rows_by_sym,
+    )
 
     daily_verdict = _build_daily_verdict(
         market_summary=market_summary,
@@ -1298,26 +1655,53 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         chain_errors=chain_errors,
         daily_verdict=daily_verdict,
         market_summary=market_summary,
+        collateral_state=collateral_state,
+        vol_term_hysteresis=vol_term_hysteresis,
         active_events=active_events,
         warning_events=warning_events,
         promoted_strategies=promoted_items,
+        pinned_combiner_preset=pinned_combiner_preset,
         combined_exposure_pct=combined_exposure_pct,
         combined_symbol_weights=combined_symbol_weights,
         cash_weight=cash_weight,
         top_dev_watchlist=top_dev_watchlist,
         macro_catalysts=macro_catalysts,
         watchlist_alerts=watchlist_alerts,
+        watchlist_overview=watchlist_overview,
+        pending_dossier_reviews=pending_dossier_reviews,
         backlog_counts=backlog_counts,
         events_radar=events_radar,
     )
 
 
+def _radar_extra_watermark(conn: sqlite3.Connection) -> str:
+    parts: list[str] = []
+    queries = (
+        "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM pinned_portfolio_presets",
+        "SELECT COUNT(*), COALESCE(MAX(published_at), ''), COALESCE(MAX(reviewed_at), '') "
+        "FROM valuation_dossiers",
+        "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM watchlist_triggers",
+        "SELECT COUNT(*), COALESCE(MAX(published_at), '') FROM news_briefs",
+    )
+    for sql in queries:
+        try:
+            row = conn.execute(sql).fetchone()
+            if row is not None:
+                parts.append(",".join(str(x) for x in row))
+            else:
+                parts.append("0")
+        except sqlite3.OperationalError:
+            parts.append("na")
+    return "|".join(parts)
+
+
 def _radar_cache_key(conn: sqlite3.Connection) -> str:
     swm = _strategies_db_watermark(conn)
     ewm = _events_db_watermark(conn)
+    xwm = _radar_extra_watermark(conn)
     return (
-        f"screen_radar:v2:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
-        f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}"
+        f"screen_radar:v3:s={swm[0]}:{swm[1]}:{swm[2]}:{swm[3]}:{swm[4]}:{swm[5]}"
+        f":e={ewm[0]}:{ewm[1]}:{ewm[2]}:{ewm[3]}:{ewm[4]}:x={xwm}"
     )
 
 
