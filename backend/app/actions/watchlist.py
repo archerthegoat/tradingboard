@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.data import store
 from app.deps import Conn, Now, ReadConn, require_write_token
@@ -35,8 +35,24 @@ TriggerMetric = Literal[
     "pb_now",
     "eps_rev_90d",
     "days_to_earnings",
+    "ma200_pct",
+    "dd_52w_pct",
+    "ret_1d_pct",
 ]
 TriggerOp = Literal["lt", "le", "gt", "ge"]
+VALID_TRIGGER_METRICS: tuple[str, ...] = (
+    "price",
+    "pe_pct_5y",
+    "ev_sales",
+    "pb_now",
+    "eps_rev_90d",
+    "days_to_earnings",
+    "ma200_pct",
+    "dd_52w_pct",
+    "ret_1d_pct",
+)
+VALID_TRIGGER_OPS: tuple[str, ...] = ("lt", "le", "gt", "ge")
+MAX_TRIGGER_BATCH_SIZE = 30
 
 router = APIRouter()
 
@@ -201,6 +217,64 @@ class WatchlistTriggerItem(BaseModel):
 
 class WatchlistTriggerListResponse(BaseModel):
     items: list[WatchlistTriggerItem]
+
+
+class UpdateTriggerRequest(BaseModel):
+    """Strict partial-update payload for `PATCH /api/watchlist/triggers/{trigger_id}`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    op: TriggerOp | None = None
+    value: float | None = None
+    note: str | None = None
+    active: bool | None = None
+
+    @field_validator("value")
+    @classmethod
+    def validate_finite_value(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        else:
+            pass
+        fval = float(value)
+        if not math.isfinite(fval):
+            raise ValueError("触发阈值必须为有限数值")
+        else:
+            return fval
+
+    @field_validator("note")
+    @classmethod
+    def validate_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        else:
+            return _lint_trigger_note(value)
+
+    @model_validator(mode="after")
+    def require_any_field(self) -> UpdateTriggerRequest:
+        if self.op is None and self.value is None and self.note is None and self.active is None:
+            raise ValueError("至少需要提供 op、value、note 或 active 中的一项")
+        else:
+            return self
+
+
+class BatchCreateTriggersRequest(BaseModel):
+    """Strict payload for `POST /api/watchlist/triggers/batch` (up to 30 triggers atomically)."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    items: list[CreateTriggerRequest] = Field(
+        ...,
+        validation_alias=AliasChoices("items", "triggers"),
+        min_length=1,
+        max_length=MAX_TRIGGER_BATCH_SIZE,
+    )
+
+
+class WatchlistTriggerBatchResponse(BaseModel):
+    items: list[WatchlistTriggerItem]
+    created: int
+    generation: int
 
 
 def _trigger_row_to_item(row: sqlite3.Row) -> WatchlistTriggerItem:
@@ -406,6 +480,97 @@ def create_trigger(body: CreateTriggerRequest, conn: Conn, now: Now) -> Watchlis
         )
         store.bump_generation(conn)
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    memo.invalidate(conn, "watchlist")
+    memo.invalidate(conn, "valuation")
+    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "status")
+    return _trigger_row_to_item(row)
+
+
+@router.post(
+    "/api/watchlist/triggers/batch",
+    operation_id="batchCreateWatchlistTriggers",
+    response_model=WatchlistTriggerBatchResponse,
+    status_code=201,
+    dependencies=[Depends(require_write_token)],
+)
+def batch_create_triggers(
+    body: BatchCreateTriggersRequest, conn: Conn, now: Now
+) -> WatchlistTriggerBatchResponse:
+    """Atomically create up to 30 watchlist alert triggers in a single transaction."""
+    created_at = now.isoformat(timespec="seconds")
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    else:
+        pass
+    try:
+        rows = store.create_watchlist_triggers_batch(
+            conn,
+            [
+                {
+                    "symbol": item.symbol,
+                    "metric": item.metric,
+                    "op": item.op,
+                    "value": item.value,
+                    "note": item.note,
+                }
+                for item in body.items
+            ],
+            created_at=created_at,
+        )
+        gen = store.bump_generation(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    memo.invalidate(conn, "watchlist")
+    memo.invalidate(conn, "valuation")
+    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "status")
+    items = [_trigger_row_to_item(r) for r in rows]
+    return WatchlistTriggerBatchResponse(items=items, created=len(items), generation=gen)
+
+
+@router.patch(
+    "/api/watchlist/triggers/{trigger_id}",
+    operation_id="updateWatchlistTrigger",
+    response_model=WatchlistTriggerItem,
+    dependencies=[Depends(require_write_token)],
+)
+def update_trigger(
+    trigger_id: int,
+    body: UpdateTriggerRequest,
+    conn: Conn,
+    now: Now,
+) -> WatchlistTriggerItem:
+    """Partially update `op`, `value`, `note`, and/or `active` of a watchlist trigger."""
+    updated_at = now.isoformat(timespec="seconds")
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    else:
+        pass
+    try:
+        row = store.update_watchlist_trigger(
+            conn,
+            trigger_id,
+            op=body.op,
+            value=body.value,
+            note=body.note,
+            active=body.active,
+            updated_at=updated_at,
+        )
+        if row is None:
+            conn.rollback()
+            raise HTTPException(404, f"触发器 #{trigger_id} 不存在")
+        else:
+            pass
+        store.bump_generation(conn)
+        conn.commit()
+    except HTTPException:
+        raise
     except Exception:
         conn.rollback()
         raise

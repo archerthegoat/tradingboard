@@ -9,12 +9,13 @@ to pure `app.domain.dossier`.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
 
 from app.data import store
 from app.deps import (
@@ -25,6 +26,7 @@ from app.deps import (
     enforce_cli_human_privilege,
     require_human_privilege,
     require_write_token,
+    resolve_request_actor,
 )
 from app.domain import dossier as d
 from app.domain import valuation as v
@@ -35,6 +37,14 @@ from app.universe import NON_STOCK_UNIVERSE
 router = APIRouter()
 
 VALID_STATE_FILTERS = frozenset({"fired", "review_due", "stale", "fresh", "unknown"})
+MAX_RESEARCH_META_BYTES = 32 * 1024
+MAX_PLAYBOOK_THESIS_CHARS = 24_000
+MAX_PLAYBOOK_PROOFS_BYTES = 16 * 1024
+SECTOR_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$")
+
+DossierDecideAction = Literal["approve", "reject", "ignore"]
+PlaybookStatus = Literal["pending_review", "active", "archived"]
+PlaybookDecideAction = Literal["approve", "archive", "reject"]
 
 
 class _StrictModel(BaseModel):
@@ -176,6 +186,15 @@ class DossierInput(_StrictModel):
     tb_data_hash: str | None = None
 
 
+class PutDossierRequest(DossierInput):
+    """Strict `PUT /api/valuation/dossiers/{symbol}` payload extending `dossier/1`."""
+
+    submit_as_pending: bool = False
+    delta_summary: dict[str, Any] | None = None
+    critic: dict[str, Any] | None = None
+    trigger_reason: str | None = None
+
+
 class StoredDossierMeta(BaseModel):
     schema_version: str
     symbol: str
@@ -193,12 +212,27 @@ class StoredDossierMeta(BaseModel):
     limitations: list[str]
     tb_data_hash: str | None = None
     version: int
-    status: d.DossierStatus
+    status: d.DossierWorkflowStatus
     published_at: str
     price_at_publish: float | None
     price_as_of_at_publish: str | None
     content_sha256: str
     dossier_version: str
+    delta_summary: dict[str, Any] | None = None
+    critic: dict[str, Any] | None = None
+    trigger_reason: str | None = None
+    reviewed_at: str | None = None
+    review_note: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_compact_workflow_meta(self, handler: Any) -> dict[str, Any]:
+        out: dict[str, Any] = handler(self)
+        for key in ("delta_summary", "critic", "trigger_reason", "reviewed_at", "review_note"):
+            if out.get(key) is None:
+                out.pop(key, None)
+            else:
+                pass
+        return out
 
 
 class LiveScenarioTargetModel(BaseModel):
@@ -347,7 +381,7 @@ class DossierListResponse(BaseModel):
 
 class DossierVersionSummary(BaseModel):
     version: int
-    status: d.DossierStatus
+    status: d.DossierWorkflowStatus
     title: str
     source_label: str
     research_as_of: str
@@ -370,6 +404,186 @@ class DossierVersionSummary(BaseModel):
 class DossierVersionsResponse(BaseModel):
     symbol: str
     versions: list[DossierVersionSummary]
+
+
+class ActiveBaselineComparisonModel(BaseModel):
+    version: int
+    title: str
+    research_as_of: str
+    published_at: str
+    method: v.CalcMethod
+    bear_target: float | None
+    base_target: float | None
+    bull_target: float | None
+    prob_weighted_target: float | None
+    base_multiple: float | None = None
+    base_driver_value: float | None = None
+    content_sha256: str
+
+
+class PendingDossierTargetDeltaModel(BaseModel):
+    bear_target_delta_pct: float | None = None
+    base_target_delta_pct: float | None = None
+    bull_target_delta_pct: float | None = None
+    prob_weighted_delta_pct: float | None = None
+
+
+class PendingDossierItem(BaseModel):
+    symbol: str
+    version: int
+    status: Literal["pending_review"] = "pending_review"
+    title: str
+    source_label: str
+    business_model: v.BusinessModel
+    method: v.CalcMethod
+    research_as_of: str
+    review_by: str
+    published_at: str
+    content_sha256: str
+    trigger_reason: str | None = None
+    delta_summary: dict[str, Any] | None = None
+    critic: dict[str, Any] | None = None
+    price: float | None = None
+    bear_target: float | None = None
+    base_target: float | None = None
+    bull_target: float | None = None
+    base_upside_pct: float | None = None
+    prob_weighted_target: float | None = None
+    prob_weighted_upside_pct: float | None = None
+    dossier: StoredDossierMeta
+    live: DossierLiveModel
+    active_baseline: ActiveBaselineComparisonModel | None = None
+    target_delta: PendingDossierTargetDeltaModel | None = None
+
+
+class PendingDossierListResponse(BaseModel):
+    dossier_version: str
+    as_of: str | None
+    count: int
+    items: list[PendingDossierItem]
+
+
+class DecideDossierRequest(_StrictModel):
+    version: int = Field(ge=1)
+    action: DossierDecideAction
+    note: str | None = None
+
+
+class DecideDossierResponse(BaseModel):
+    symbol: str
+    version: int
+    action: DossierDecideAction
+    status: d.DossierWorkflowStatus
+    superseded_version: int | None = None
+    reviewed_at: str
+    review_note: str | None = None
+    generation: int
+    dossier: StoredDossierMeta
+
+
+class PutSectorPlaybookRequest(_StrictModel):
+    title: str
+    primary_multiple: str
+    secondary_drivers: list[str] = Field(default_factory=list)
+    peer_symbols: list[str] = Field(default_factory=list)
+    thesis_md: str
+    three_proofs: dict[str, Any] | list[Any] = Field(default_factory=dict)
+    status: Literal["pending_review", "active"] = "pending_review"
+    actor: str | None = None
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        return d.lint_research_text(value, "title", max_len=200)
+
+    @field_validator("primary_multiple")
+    @classmethod
+    def validate_primary_multiple(cls, value: str) -> str:
+        return d.lint_research_text(value, "primary_multiple", max_len=80)
+
+    @field_validator("secondary_drivers")
+    @classmethod
+    def validate_secondary_drivers(cls, items: list[str]) -> list[str]:
+        if len(items) > 20:
+            raise ValueError("secondary_drivers 最多允许 20 项")
+        else:
+            pass
+        out: list[str] = []
+        for idx, raw in enumerate(items):
+            cleaned = d.lint_research_text(raw, f"secondary_drivers[{idx}]", max_len=120)
+            out.append(cleaned)
+        return out
+
+    @field_validator("peer_symbols")
+    @classmethod
+    def validate_peer_symbols(cls, items: list[str]) -> list[str]:
+        if len(items) > 30:
+            raise ValueError("peer_symbols 最多允许 30 个代码")
+        else:
+            pass
+        out: list[str] = []
+        seen: set[str] = set()
+        for raw in items:
+            sym = raw.strip().upper()
+            if not sym:
+                continue
+            else:
+                pass
+            if d.SYMBOL_RE.fullmatch(sym) is None:
+                raise ValueError(f"peer_symbols 包含无效代码：{raw!r}")
+            else:
+                pass
+            if sym not in seen:
+                seen.add(sym)
+                out.append(sym)
+            else:
+                pass
+        return out
+
+    @field_validator("thesis_md")
+    @classmethod
+    def validate_thesis_md(cls, value: str) -> str:
+        return d.lint_research_text(value, "thesis_md", max_len=MAX_PLAYBOOK_THESIS_CHARS)
+
+    @field_validator("three_proofs")
+    @classmethod
+    def validate_three_proofs(cls, value: dict[str, Any] | list[Any]) -> dict[str, Any] | list[Any]:
+        d.lint_research_json_value(value, "three_proofs")
+        encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if len(encoded) > MAX_PLAYBOOK_PROOFS_BYTES:
+            raise ValueError(f"three_proofs JSON 体积超过上限 {MAX_PLAYBOOK_PROOFS_BYTES} 字节")
+        else:
+            return value
+
+
+class SectorPlaybookItem(BaseModel):
+    sector_key: str
+    title: str
+    primary_multiple: str
+    secondary_drivers: list[str]
+    peer_symbols: list[str]
+    thesis_md: str
+    three_proofs: dict[str, Any] | list[Any]
+    status: PlaybookStatus
+    version: int
+    actor: str
+    updated_at: str
+
+
+class SectorPlaybookListResponse(BaseModel):
+    count: int
+    items: list[SectorPlaybookItem]
+
+
+class DecideSectorPlaybookRequest(_StrictModel):
+    action: PlaybookDecideAction
+    actor: str | None = None
+
+
+class DecideSectorPlaybookResponse(BaseModel):
+    playbook: SectorPlaybookItem
+    action: PlaybookDecideAction
+    generation: int
 
 
 def _check_write_token(
@@ -400,7 +614,112 @@ def _parse_if_match(raw: str | None) -> int | None:
 
 
 def _to_domain_content(inp: DossierInput) -> d.DossierContent:
-    return d.parse_content_dict(inp.model_dump())
+    return d.parse_content_dict(
+        inp.model_dump(exclude={"submit_as_pending", "delta_summary", "critic", "trigger_reason"})
+    )
+
+
+def _row_field(row: sqlite3.Row, key: str) -> Any:
+    try:
+        return row[key]
+    except (IndexError, KeyError):
+        return None
+
+
+def _parse_optional_json_dict(raw: Any) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    else:
+        pass
+    text_val = str(raw).strip()
+    if not text_val:
+        return None
+    else:
+        pass
+    parsed = json.loads(text_val)
+    if isinstance(parsed, dict):
+        return parsed
+    else:
+        return None
+
+
+def _serialize_optional_research_dict(
+    value: dict[str, Any] | None,
+    field: str,
+) -> str | None:
+    if value is None:
+        return None
+    else:
+        pass
+    d.lint_research_json_value(value, field)
+    serialized = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    if len(serialized.encode("utf-8")) > MAX_RESEARCH_META_BYTES:
+        raise ValueError(f"{field} JSON 体积超过上限 {MAX_RESEARCH_META_BYTES} 字节")
+    else:
+        return serialized
+
+
+def _validate_sector_key(raw: str) -> str:
+    cleaned = raw.strip()
+    if not cleaned or SECTOR_KEY_RE.fullmatch(cleaned) is None:
+        raise HTTPException(
+            422, f"sector_key 格式无效：{raw!r}（仅允许字母/数字/下划线/短横线/点，最长 64 字符）"
+        )
+    else:
+        return cleaned
+
+
+def _row_to_stored_meta(row: sqlite3.Row, content: d.DossierContent) -> StoredDossierMeta:
+    return StoredDossierMeta(
+        **d.canonical_content_dict(content),
+        version=int(row["version"]),
+        status=row["status"],
+        published_at=str(row["published_at"]),
+        price_at_publish=(
+            float(row["price_at_publish"]) if row["price_at_publish"] is not None else None
+        ),
+        price_as_of_at_publish=(
+            str(row["price_as_of_at_publish"]) if row["price_as_of_at_publish"] else None
+        ),
+        content_sha256=str(row["content_sha256"]),
+        dossier_version=d.DOSSIER_VERSION,
+        delta_summary=_parse_optional_json_dict(_row_field(row, "delta_summary_json")),
+        critic=_parse_optional_json_dict(_row_field(row, "critic_json")),
+        trigger_reason=(
+            str(_row_field(row, "trigger_reason"))
+            if _row_field(row, "trigger_reason") is not None
+            else None
+        ),
+        reviewed_at=(
+            str(_row_field(row, "reviewed_at"))
+            if _row_field(row, "reviewed_at") is not None
+            else None
+        ),
+        review_note=(
+            str(_row_field(row, "review_note"))
+            if _row_field(row, "review_note") is not None
+            else None
+        ),
+    )
+
+
+def _row_to_playbook_item(row: sqlite3.Row) -> SectorPlaybookItem:
+    drivers_raw = json.loads(str(row["secondary_drivers_json"]))
+    peers_raw = json.loads(str(row["peer_symbols_json"]))
+    proofs_raw = json.loads(str(row["three_proofs_json"]))
+    return SectorPlaybookItem(
+        sector_key=str(row["sector_key"]),
+        title=str(row["title"]),
+        primary_multiple=str(row["primary_multiple"]),
+        secondary_drivers=[str(x) for x in drivers_raw] if isinstance(drivers_raw, list) else [],
+        peer_symbols=[str(x) for x in peers_raw] if isinstance(peers_raw, list) else [],
+        thesis_md=str(row["thesis_md"]),
+        three_proofs=proofs_raw if isinstance(proofs_raw, (dict, list)) else {},
+        status=row["status"],
+        version=int(row["version"]),
+        actor=str(row["actor"]),
+        updated_at=str(row["updated_at"]),
+    )
 
 
 def _facts_snapshot(row: ValuationFactsRow) -> d.LiveFactsSnapshot:
@@ -573,20 +892,7 @@ def _row_to_view(
         ),
         peer_facts_map=facts_map,
     )
-    meta = StoredDossierMeta(
-        **d.canonical_content_dict(content),
-        version=int(row["version"]),
-        status=row["status"],
-        published_at=str(row["published_at"]),
-        price_at_publish=(
-            float(row["price_at_publish"]) if row["price_at_publish"] is not None else None
-        ),
-        price_as_of_at_publish=(
-            str(row["price_as_of_at_publish"]) if row["price_as_of_at_publish"] else None
-        ),
-        content_sha256=str(row["content_sha256"]),
-        dossier_version=d.DOSSIER_VERSION,
-    )
+    meta = _row_to_stored_meta(row, content)
     return DossierViewResponse(dossier=meta, live=_live_to_model(live_eval))
 
 
@@ -745,7 +1051,9 @@ def read_dossier_view(
     if version is not None:
         row = store.get_dossier_version(conn, sym, version)
     elif include_archived:
-        row = store.get_active_dossier(conn, sym) or store.get_latest_dossier(conn, sym)
+        row = store.get_active_dossier(conn, sym) or store.get_latest_dossier(
+            conn, sym, statuses=("active", "archived")
+        )
     else:
         row = store.get_active_dossier(conn, sym)
     if row is None:
@@ -823,6 +1131,156 @@ def read_dossier_versions(conn: sqlite3.Connection, symbol: str) -> DossierVersi
             )
         )
     return DossierVersionsResponse(symbol=sym, versions=out)
+
+
+def read_pending_dossiers(
+    conn: sqlite3.Connection,
+    now: datetime,
+    *,
+    symbol: str | None = None,
+    as_of: str | None = None,
+) -> PendingDossierListResponse:
+    """Return all `pending_review` dossiers with parsed delta/critic and active baseline diff."""
+    validated_as_of = _validate_iso_day(as_of)
+    sym_filter = symbol.strip().upper() if symbol and symbol.strip() else None
+    pending_rows = store.list_pending_dossiers(conn, symbol=sym_filter)
+    if not pending_rows:
+        return PendingDossierListResponse(
+            dossier_version=d.DOSSIER_VERSION,
+            as_of=validated_as_of,
+            count=0,
+            items=[],
+        )
+    else:
+        pass
+
+    parsed_pending: list[tuple[sqlite3.Row, d.DossierContent]] = [
+        (r, d.parse_content_dict(json.loads(str(r["content_json"])))) for r in pending_rows
+    ]
+    unique_syms = list(dict.fromkeys(c.symbol for _, c in parsed_pending))
+    active_by_sym: dict[str, tuple[sqlite3.Row, d.DossierContent]] = {}
+    want_syms: list[str] = []
+    for _, content in parsed_pending:
+        want_syms.append(content.symbol)
+        want_syms.extend(p.symbol for p in content.peers.rows)
+    for sym in unique_syms:
+        arow = store.get_active_dossier(conn, sym)
+        if arow is not None:
+            acontent = d.parse_content_dict(json.loads(str(arow["content_json"])))
+            active_by_sym[sym] = (arow, acontent)
+            want_syms.extend(p.symbol for p in acontent.peers.rows)
+        else:
+            pass
+
+    eval_as_of, facts_map = _load_facts_map(conn, now, want_syms, as_of=validated_as_of)
+
+    active_eval_cache: dict[str, tuple[ActiveBaselineComparisonModel, d.DossierLiveEval]] = {}
+    for sym, (arow, acontent) in active_by_sym.items():
+        a_earn = store.has_earnings_between(conn, sym, acontent.research_as_of, eval_as_of)
+        a_file = store.has_sec_filing_between(conn, sym, acontent.research_as_of, eval_as_of)
+        a_live = d.evaluate_dossier_live(
+            acontent,
+            facts_map.get(sym),
+            as_of=eval_as_of,
+            earnings_since_research=a_earn,
+            filing_since_research=a_file,
+            price_at_publish=(
+                float(arow["price_at_publish"]) if arow["price_at_publish"] is not None else None
+            ),
+            peer_facts_map=facts_map,
+        )
+        baseline = ActiveBaselineComparisonModel(
+            version=int(arow["version"]),
+            title=acontent.title,
+            research_as_of=acontent.research_as_of,
+            published_at=str(arow["published_at"]),
+            method=acontent.valuation.method,
+            bear_target=a_live.targets["bear"].target_price,
+            base_target=a_live.targets["base"].target_price,
+            bull_target=a_live.targets["bull"].target_price,
+            prob_weighted_target=a_live.prob_weighted.target_price,
+            base_multiple=acontent.valuation.scenarios.base.multiple,
+            base_driver_value=acontent.valuation.scenarios.base.driver_value,
+            content_sha256=str(arow["content_sha256"]),
+        )
+        active_eval_cache[sym] = (baseline, a_live)
+
+    items: list[PendingDossierItem] = []
+    for row, content in parsed_pending:
+        p_earn = store.has_earnings_between(
+            conn, content.symbol, content.research_as_of, eval_as_of
+        )
+        p_file = store.has_sec_filing_between(
+            conn, content.symbol, content.research_as_of, eval_as_of
+        )
+        p_live = d.evaluate_dossier_live(
+            content,
+            facts_map.get(content.symbol),
+            as_of=eval_as_of,
+            earnings_since_research=p_earn,
+            filing_since_research=p_file,
+            price_at_publish=(
+                float(row["price_at_publish"]) if row["price_at_publish"] is not None else None
+            ),
+            peer_facts_map=facts_map,
+        )
+        meta = _row_to_stored_meta(row, content)
+        baseline_pair = active_eval_cache.get(content.symbol)
+        if baseline_pair is not None:
+            baseline_model, a_live = baseline_pair
+            target_delta: PendingDossierTargetDeltaModel | None = PendingDossierTargetDeltaModel(
+                bear_target_delta_pct=d.compute_target_delta_pct(
+                    p_live.targets["bear"].target_price, a_live.targets["bear"].target_price
+                ),
+                base_target_delta_pct=d.compute_target_delta_pct(
+                    p_live.targets["base"].target_price, a_live.targets["base"].target_price
+                ),
+                bull_target_delta_pct=d.compute_target_delta_pct(
+                    p_live.targets["bull"].target_price, a_live.targets["bull"].target_price
+                ),
+                prob_weighted_delta_pct=d.compute_target_delta_pct(
+                    p_live.prob_weighted.target_price, a_live.prob_weighted.target_price
+                ),
+            )
+        else:
+            baseline_model = None
+            target_delta = None
+
+        items.append(
+            PendingDossierItem(
+                symbol=content.symbol,
+                version=int(row["version"]),
+                title=content.title,
+                source_label=content.source_label,
+                business_model=content.business_model,
+                method=content.valuation.method,
+                research_as_of=content.research_as_of,
+                review_by=content.review_by,
+                published_at=str(row["published_at"]),
+                content_sha256=str(row["content_sha256"]),
+                trigger_reason=meta.trigger_reason,
+                delta_summary=meta.delta_summary,
+                critic=meta.critic,
+                price=p_live.price,
+                bear_target=p_live.targets["bear"].target_price,
+                base_target=p_live.targets["base"].target_price,
+                bull_target=p_live.targets["bull"].target_price,
+                base_upside_pct=p_live.targets["base"].upside_pct,
+                prob_weighted_target=p_live.prob_weighted.target_price,
+                prob_weighted_upside_pct=p_live.prob_weighted.upside_pct,
+                dossier=meta,
+                live=_live_to_model(p_live),
+                active_baseline=baseline_model,
+                target_delta=target_delta,
+            )
+        )
+
+    return PendingDossierListResponse(
+        dossier_version=d.DOSSIER_VERSION,
+        as_of=eval_as_of,
+        count=len(items),
+        items=items,
+    )
 
 
 def run_dossier_validate(
@@ -1002,6 +1460,35 @@ def verify_dossier_grounding_endpoint(
 
 
 @router.get(
+    "/api/valuation/dossiers/pending",
+    operation_id="listPendingValuationDossiers",
+    response_model=PendingDossierListResponse,
+)
+def list_pending_dossiers_endpoint(
+    conn: ReadConn,
+    now: Now,
+    symbol: str | None = None,
+    as_of: str | None = None,
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    """List all `pending_review` dossiers with parsed delta/critic and active baseline diffs."""
+    sym_norm = symbol.strip().upper() if symbol and symbol.strip() else ""
+    cache_key = f"dossier:pending:sym={sym_norm}:as_of={(as_of or '').strip()}"
+    day_bucket = memo.ny_session_day(now)
+
+    def _build() -> PendingDossierListResponse:
+        return read_pending_dossiers(conn, now, symbol=sym_norm or None, as_of=as_of)
+
+    try:
+        if request is not None:
+            return memo.cached_response(request, conn, cache_key, _build, session_day=day_bucket)
+        else:
+            return memo.remember(conn, cache_key, _build, session_day=day_bucket)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get(
     "/api/valuation/dossiers/{symbol}",
     operation_id="getValuationDossier",
     response_model=DossierViewResponse,
@@ -1112,10 +1599,12 @@ def get_version(
 )
 def put_dossier(
     symbol: str,
-    body: DossierInput,
+    body: PutDossierRequest,
     response: Response,
     conn: Conn,
     now: Now,
+    submit_as_pending: bool = False,
+    trigger_reason: str | None = None,
     if_match: str | None = Header(default=None, alias="If-Match"),
     x_tb_write_token: str | None = Header(default=None, alias="X-TB-Write-Token"),
     authorization: str | None = Header(default=None, alias="Authorization"),
@@ -1136,6 +1625,24 @@ def put_dossier(
         pass
 
     expected_ver = _parse_if_match(if_match)
+
+    is_pending = bool(submit_as_pending or getattr(body, "submit_as_pending", False))
+    body_delta = getattr(body, "delta_summary", None)
+    body_critic = getattr(body, "critic", None)
+    body_trigger_reason = getattr(body, "trigger_reason", None)
+    raw_trigger_reason = body_trigger_reason if body_trigger_reason is not None else trigger_reason
+    try:
+        delta_summary_json = _serialize_optional_research_dict(body_delta, "delta_summary")
+        critic_json = _serialize_optional_research_dict(body_critic, "critic")
+        if raw_trigger_reason is not None:
+            cleaned_tr = d.lint_research_text(
+                raw_trigger_reason, "trigger_reason", max_len=300, allow_empty=True
+            )
+            cleaned_trigger_reason: str | None = cleaned_tr if cleaned_tr else None
+        else:
+            cleaned_trigger_reason = None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
     # Pre-validate domain rules & grounding against live facts before acquiring the write lock.
     raw_content = _to_domain_content(body)
@@ -1221,14 +1728,30 @@ def put_dossier(
         else:
             pass
 
-        # Idempotent match against active version -> 200 without creating a duplicate row.
-        if active_row is not None and str(active_row["content_sha256"]) == digest:
-            conn.rollback()
-            response.status_code = 200
-            response.headers["ETag"] = f'"{active_row["version"]}"'
-            return _row_to_view(conn, active_row, now)
+        if not is_pending:
+            # Idempotent match against active version -> 200 without creating a duplicate row.
+            if active_row is not None and str(active_row["content_sha256"]) == digest:
+                conn.rollback()
+                response.status_code = 200
+                response.headers["ETag"] = f'"{active_row["version"]}"'
+                return _row_to_view(conn, active_row, now)
+            else:
+                pass
         else:
-            pass
+            latest_pending = store.get_latest_dossier(conn, path_sym, statuses=("pending_review",))
+            if (
+                latest_pending is not None
+                and str(latest_pending["content_sha256"]) == digest
+                and _row_field(latest_pending, "delta_summary_json") == delta_summary_json
+                and _row_field(latest_pending, "critic_json") == critic_json
+                and _row_field(latest_pending, "trigger_reason") == cleaned_trigger_reason
+            ):
+                conn.rollback()
+                response.status_code = 200
+                response.headers["ETag"] = f'"{latest_pending["version"]}"'
+                return _row_to_view(conn, latest_pending, now)
+            else:
+                pass
 
         closes = store.last_closes(conn, path_sym, n=1)
         price_as_of_pub = closes[0][0] if closes else None
@@ -1246,6 +1769,10 @@ def put_dossier(
             price_at_publish=price_at_pub,
             price_as_of_at_publish=price_as_of_pub,
             next_version=next_ver,
+            status="pending_review" if is_pending else "active",
+            delta_summary_json=delta_summary_json,
+            critic_json=critic_json,
+            trigger_reason=cleaned_trigger_reason,
         )
         store.bump_generation(conn)
         conn.commit()
@@ -1260,9 +1787,104 @@ def put_dossier(
         raise
     memo.invalidate(conn, "valuation")
     memo.invalidate(conn, "dossier")
+    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "status")
     response.status_code = 201
     response.headers["ETag"] = f'"{saved["version"]}"'
     return _row_to_view(conn, saved, now)
+
+
+@router.post(
+    "/api/valuation/dossiers/{symbol}/decide",
+    operation_id="decideValuationDossier",
+    response_model=DecideDossierResponse,
+    dependencies=[Depends(require_write_token)],
+)
+def decide_dossier_endpoint(
+    symbol: str,
+    body: DecideDossierRequest,
+    conn: Conn,
+    now: Now,
+    x_tb_write_token: str | None = Header(default=None, alias="X-TB-Write-Token"),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> DecideDossierResponse:
+    """Approve or reject/ignore a `pending_review` dossier version atomically."""
+    _check_write_token(x_tb_write_token, authorization)
+    sym = symbol.strip().upper()
+    if not sym:
+        raise HTTPException(422, "symbol 不能为空")
+    else:
+        pass
+    try:
+        if body.note is not None:
+            cleaned = d.lint_research_text(
+                body.note, "note", max_len=500, allow_empty=True, strict_action_words=True
+            )
+            cleaned_note: str | None = cleaned if cleaned else None
+        else:
+            cleaned_note = None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    reviewed_at = now.isoformat().replace("+00:00", "Z")
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    else:
+        pass
+    try:
+        try:
+            updated, superseded_ver = store.decide_dossier_version(
+                conn,
+                symbol=sym,
+                version=body.version,
+                action=body.action,
+                reviewed_at=reviewed_at,
+                review_note=cleaned_note,
+            )
+        except ValueError as exc:
+            msg = str(exc)
+            if msg.startswith("status_not_pending:"):
+                cur_st = msg.split(":", 1)[1]
+                raise HTTPException(
+                    409,
+                    (
+                        f"{sym} v{body.version} 当前状态为 {cur_st}，"
+                        "仅 pending_review 版本可执行审阅决策"
+                    ),
+                ) from exc
+            else:
+                raise HTTPException(422, msg) from exc
+        if updated is None:
+            raise HTTPException(404, f"未找到 {sym} v{body.version} 研究档案")
+        else:
+            pass
+        gen = store.bump_generation(conn)
+        conn.commit()
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+
+    memo.invalidate(conn, "dossier")
+    memo.invalidate(conn, "valuation")
+    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "status")
+
+    content = d.parse_content_dict(json.loads(str(updated["content_json"])))
+    meta = _row_to_stored_meta(updated, content)
+    return DecideDossierResponse(
+        symbol=sym,
+        version=int(updated["version"]),
+        action=body.action,
+        status=updated["status"],
+        superseded_version=superseded_ver,
+        reviewed_at=reviewed_at,
+        review_note=cleaned_note,
+        generation=gen,
+        dossier=meta,
+    )
 
 
 @router.delete(
@@ -1307,6 +1929,175 @@ def delete_dossier(
     if changed > 0:
         memo.invalidate(conn, "valuation")
         memo.invalidate(conn, "dossier")
+        memo.invalidate(conn, "screen_radar")
     else:
         pass
     return Response(status_code=204)
+
+
+@router.get(
+    "/api/research/playbooks",
+    operation_id="listSectorPlaybooks",
+    response_model=SectorPlaybookListResponse,
+)
+def list_sector_playbooks_endpoint(
+    conn: ReadConn,
+    status: PlaybookStatus | None = None,
+    include_archived: bool = False,
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    """List persisted buy-side sector playbooks."""
+    cache_key = f"research:playbooks:st={status or ''}:arch={int(include_archived)}"
+
+    def _build() -> SectorPlaybookListResponse:
+        rows = store.list_sector_playbooks(conn, status=status, include_archived=include_archived)
+        items = [_row_to_playbook_item(r) for r in rows]
+        return SectorPlaybookListResponse(count=len(items), items=items)
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
+    else:
+        return memo.remember(conn, cache_key, _build)
+
+
+@router.get(
+    "/api/research/playbooks/{sector_key}",
+    operation_id="getSectorPlaybook",
+    response_model=SectorPlaybookItem,
+)
+def get_sector_playbook_endpoint(
+    sector_key: str,
+    conn: ReadConn,
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
+    """Fetch a single sector playbook by `sector_key`."""
+    key = _validate_sector_key(sector_key)
+    cache_key = f"research:playbook:{key}"
+
+    def _build() -> SectorPlaybookItem:
+        row = store.get_sector_playbook(conn, key)
+        if row is None:
+            raise HTTPException(404, f"未找到行业研究框架 {key!r}")
+        else:
+            return _row_to_playbook_item(row)
+
+    if request is not None:
+        return memo.cached_response(request, conn, cache_key, _build)
+    else:
+        return memo.remember(conn, cache_key, _build)
+
+
+@router.put(
+    "/api/research/playbooks/{sector_key}",
+    operation_id="upsertSectorPlaybook",
+    response_model=SectorPlaybookItem,
+    dependencies=[Depends(require_write_token)],
+)
+def put_sector_playbook_endpoint(
+    sector_key: str,
+    body: PutSectorPlaybookRequest,
+    conn: Conn,
+    now: Now,
+    x_tb_write_token: str | None = Header(default=None, alias="X-TB-Write-Token"),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    request: Request = None,  # type: ignore[assignment]
+) -> SectorPlaybookItem:
+    """Create or update a buy-side sector research playbook (token-gated, privacy-linted)."""
+    _check_write_token(x_tb_write_token, authorization)
+    key = _validate_sector_key(sector_key)
+    eff_actor = resolve_request_actor(request, explicit_actor=body.actor, default="agent")
+    updated_at = now.isoformat().replace("+00:00", "Z")
+    drivers_json = json.dumps(body.secondary_drivers, ensure_ascii=False, separators=(",", ":"))
+    peers_json = json.dumps(body.peer_symbols, ensure_ascii=False, separators=(",", ":"))
+    proofs_json = json.dumps(
+        body.three_proofs, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    else:
+        pass
+    try:
+        saved = store.upsert_sector_playbook(
+            conn,
+            sector_key=key,
+            title=body.title,
+            primary_multiple=body.primary_multiple,
+            secondary_drivers_json=drivers_json,
+            peer_symbols_json=peers_json,
+            thesis_md=body.thesis_md,
+            three_proofs_json=proofs_json,
+            status=body.status,
+            actor=eff_actor,
+            updated_at=updated_at,
+        )
+        store.bump_generation(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+    memo.invalidate(conn, "research")
+    memo.invalidate(conn, "dossier")
+    memo.invalidate(conn, "valuation")
+    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "status")
+    return _row_to_playbook_item(saved)
+
+
+@router.post(
+    "/api/research/playbooks/{sector_key}/decide",
+    operation_id="decideSectorPlaybook",
+    response_model=DecideSectorPlaybookResponse,
+    dependencies=[Depends(require_write_token)],
+)
+def decide_sector_playbook_endpoint(
+    sector_key: str,
+    body: DecideSectorPlaybookRequest,
+    conn: Conn,
+    now: Now,
+    x_tb_write_token: str | None = Header(default=None, alias="X-TB-Write-Token"),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    request: Request = None,  # type: ignore[assignment]
+) -> DecideSectorPlaybookResponse:
+    """Approve (`active`) or reject/archive (`archived`) a sector research playbook."""
+    _check_write_token(x_tb_write_token, authorization)
+    key = _validate_sector_key(sector_key)
+    eff_actor = resolve_request_actor(request, explicit_actor=body.actor, default="human")
+    updated_at = now.isoformat().replace("+00:00", "Z")
+
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    else:
+        pass
+    try:
+        updated = store.decide_sector_playbook(
+            conn,
+            key,
+            action=body.action,
+            actor=eff_actor,
+            updated_at=updated_at,
+        )
+        if updated is None:
+            raise HTTPException(404, f"未找到行业研究框架 {key!r}")
+        else:
+            pass
+        gen = store.bump_generation(conn)
+        conn.commit()
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+
+    memo.invalidate(conn, "research")
+    memo.invalidate(conn, "dossier")
+    memo.invalidate(conn, "valuation")
+    memo.invalidate(conn, "screen_radar")
+    memo.invalidate(conn, "status")
+    return DecideSectorPlaybookResponse(
+        playbook=_row_to_playbook_item(updated),
+        action=body.action,
+        generation=gen,
+    )

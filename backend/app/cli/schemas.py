@@ -1236,6 +1236,20 @@ _NODES: dict[str, Any] = {
         opt="generation prune dry_run",
         add={},
     ),
+    "watchlist_trigger_item": _o(
+        "id:i symbol:s metric:s op:s value:n note:s active:b created_at:s updated_at:s",
+        add={},
+    ),
+    "watchlist_triggers_list": _o(
+        "items:[^watchlist_trigger_item] count:i",
+        opt="count",
+        add={},
+    ),
+    "watchlist_triggers_rm": _o(
+        "id:i deleted:b dry_run:b",
+        opt="dry_run",
+        add={},
+    ),
     "events_catalog": _o("events_version:s catalog:[o] allowed_targets:[s]", add={}),
     "events_list": _o("events_version:s catalog:[o] events:[o]", add={}),
     "strategies_list": _o(
@@ -1399,6 +1413,10 @@ _COMMAND_NODE: dict[str, str] = {
     "simulate compare": "simulate_compare",
     "watchlist list": "watchlist_list",
     "watchlist sync-tv": "watchlist_sync_tv",
+    "watchlist triggers list": "watchlist_triggers_list",
+    "watchlist triggers add": "watchlist_trigger_item",
+    "watchlist triggers patch": "watchlist_trigger_item",
+    "watchlist triggers rm": "watchlist_triggers_rm",
     "events catalog": "events_catalog",
     "events list": "events_list",
     "events qualify": "events_qualify",
