@@ -629,7 +629,8 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     expect(eqSvg.querySelector('[data-line="realized-path"]')).not.toBeNull()
     const eqHist = eqSvg.querySelector('[data-terminal-hist="equity"]')
     expect(eqHist).not.toBeNull()
-    expect(eqHist).toHaveAttribute('data-hist-source', 'quantile-fallback')
+    expect(eqHist).toHaveAttribute('data-hist-source', 'synthetic_quantile')
+    expect(eqHist?.textContent).toContain('分位数估算轮廓')
 
     // Dual Side-by-Side Fans: Drawdown fan renders simultaneously alongside Equity fan!
     const ddSvg = within(dualFans).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
@@ -637,7 +638,8 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     expect(ddSvg.querySelector('[data-line="max-dd-redline"]')).not.toBeNull()
     const ddHist = ddSvg.querySelector('[data-terminal-hist="drawdown"]')
     expect(ddHist).not.toBeNull()
-    expect(ddHist).toHaveAttribute('data-hist-source', 'quantile-fallback')
+    expect(ddHist).toHaveAttribute('data-hist-source', 'synthetic_quantile')
+    expect(ddHist?.textContent).toContain('分位数估算轮廓')
   })
 
   test('MonteCarloPanel prefers backend terminal_cagr_hist & terminal_mdd_hist bins and suppresses realized overlay in weekly mode', async () => {
@@ -719,16 +721,18 @@ describe('Wave B2 Institutional Tearsheet Components', () => {
     const eqSvg = within(dualFans).getByRole('img', { name: '蒙特卡洛净值分位扇形图' })
     // Material #2: weekly tearsheet must NOT overlay daily step_session MC fan
     expect(eqSvg.querySelector('[data-line="realized-path"]')).toBeNull()
-    // Material #1: backend terminal_cagr_hist used directly
+    // Material #1: backend terminal_cagr_hist used directly with honest empirical labeling
     const eqHist = eqSvg.querySelector('[data-terminal-hist="equity"]')
-    expect(eqHist).toHaveAttribute('data-hist-source', 'backend')
+    expect(eqHist).toHaveAttribute('data-hist-source', 'empirical')
+    expect(eqHist?.textContent).toContain('真实经验分布')
     expect(eqHist?.querySelectorAll('rect').length).toBe(5)
 
     // Drawdown fan renders simultaneously without needing a toggle click
     const ddSvg = within(dualFans).getByRole('img', { name: '蒙特卡洛回撤分位扇形图' })
     expect(ddSvg.querySelector('[data-line="dd-realized"]')).toBeNull()
     const ddHist = ddSvg.querySelector('[data-terminal-hist="drawdown"]')
-    expect(ddHist).toHaveAttribute('data-hist-source', 'backend')
+    expect(ddHist).toHaveAttribute('data-hist-source', 'empirical')
+    expect(ddHist?.textContent).toContain('真实经验分布')
     expect(ddHist?.querySelectorAll('rect').length).toBe(5)
   })
 

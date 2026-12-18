@@ -5,7 +5,6 @@ import { useSearchParams } from 'react-router'
 import {
   type CatalogItem,
   type EventPrompt,
-  type EventRecordModel,
   eventsQuery,
   eventTrialsQuery,
   marketQuery,
@@ -13,6 +12,7 @@ import {
   strategiesQuery,
   strategyTrialsQuery,
 } from '@/api/queries'
+import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import {
   type MethodologyItem,
   MethodologyPopover,
@@ -23,6 +23,7 @@ import {
 import { ESC_PRIORITY, useEscHandler, useHotkeysContext } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
 import { EventsVerificationView } from './EventsVerificationView'
+import type { EnrichedEventRecordModel, EnrichedEventsListResponse } from './quantContracts'
 import {
   buildLatestVersionMap,
   groupEventsByKey,
@@ -41,7 +42,7 @@ const StrategiesWorkbenchPanel = lazy(() =>
 )
 
 type QuantTab = 'strategies' | 'events'
-const EMPTY_EVENTS: EventRecordModel[] = []
+const EMPTY_EVENTS: EnrichedEventRecordModel[] = []
 const EMPTY_CATALOG: CatalogItem[] = []
 const EMPTY_STRATEGIES: StrategyRecordModel[] = []
 
@@ -86,6 +87,8 @@ export function QuantPage() {
   const [ledgerOpenLocal, setLedgerOpenLocal] = useState(false)
   const [ledgerScopeLocal, setLedgerScopeLocal] = useState<LedgerScope | null>(null)
 
+  useReportAiContext({ page: 'quant', subTab: activeTab })
+
   const ledgerOpen = ledgerOpenLocal || urlWantsLedger
   const ledgerScope = ledgerScopeLocal ?? urlScope
 
@@ -126,8 +129,9 @@ export function QuantPage() {
   const stTrialsQ = useQuery({ ...strategyTrialsQuery, enabled: needStrategies })
   const marketQ = useQuery({ ...marketQuery, enabled: activeTab === 'events' })
 
-  const events = evQ.data?.events ?? EMPTY_EVENTS
-  const catalog = evQ.data?.catalog ?? EMPTY_CATALOG
+  const evData = evQ.data as unknown as EnrichedEventsListResponse | undefined
+  const events = evData?.events ?? EMPTY_EVENTS
+  const catalog = evData?.catalog ?? EMPTY_CATALOG
   const strategies = stQ.data?.items ?? EMPTY_STRATEGIES
   const groups = useMemo(() => groupEventsByKey(events), [events])
   const strategyGroups = useMemo(() => groupStrategiesByKey(strategies), [strategies])
@@ -196,6 +200,18 @@ export function QuantPage() {
     setSearchParams(next)
   }
 
+  const inspectStrategyFromEvent = (key: string, strategyId?: number) => {
+    setLedgerOpenLocal(false)
+    const next = new URLSearchParams()
+    next.set('tab', 'strategies')
+    if (strategyId != null && strategyId > 0) {
+      next.set('strategy', String(strategyId))
+    } else {
+      next.set('skey', key)
+    }
+    setSearchParams(next)
+  }
+
   const seriesCount = catalog.filter((c) => c.kind === 'series').length
   const stateCount = catalog.filter((c) => c.kind === 'state').length
 
@@ -218,7 +234,7 @@ export function QuantPage() {
         {/* War-Room Glass Header Bar: 2 Top Tabs + Compact Anti-Overfit Chain Audit Pill */}
         <section
           aria-label="量化验证概览"
-          className="tb-glass flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-xs"
+          className="tb-plate flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
         >
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-heading font-semibold tracking-tight text-primary">量化验证</h1>
@@ -274,6 +290,7 @@ export function QuantPage() {
               urlTabParam={{ key: 'tab', value: 'strategies' }}
               onOpenLedgerDrawer={openLedgerDrawer}
               onSelectEventById={selectEventById}
+              onSelectEventByKey={(key, version) => selectEvent(key, version)}
             />
           </Suspense>
         )}
@@ -291,6 +308,7 @@ export function QuantPage() {
             urlEtab={urlEtab}
             initialGroupByStage={urlSub === 'review'}
             onSelectEvent={selectEvent}
+            onInspectStrategy={inspectStrategyFromEvent}
           />
         )}
       </div>

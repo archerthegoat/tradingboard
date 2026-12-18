@@ -177,8 +177,70 @@ export type ExtendedSimulationReport = SimulationReport & {
 }
 
 export type ExtendedSimulationRunItem = SimulationRunItem & {
+  hist_source?: 'empirical' | 'synthetic_quantile'
+  has_sample_paths?: boolean
   terminal_tuw_hist?: SimulationHistogram | null
   report: ExtendedSimulationReport
+}
+
+export const MAX_SAMPLE_PATHS = 25
+
+/** Resolves honest histogram provenance (`empirical` vs `synthetic_quantile`). */
+export function resolveHistSource(
+  runOrPreview: { hist_source?: string | null } | null | undefined,
+  hasBackendHist: boolean,
+): 'empirical' | 'synthetic_quantile' {
+  if (!hasBackendHist) return 'synthetic_quantile'
+  if (runOrPreview?.hist_source === 'synthetic_quantile') return 'synthetic_quantile'
+  return 'empirical'
+}
+
+export const HIST_SOURCE_LABEL: Record<'empirical' | 'synthetic_quantile', string> = {
+  empirical: '真实经验分布',
+  synthetic_quantile: '分位数估算轮廓（旧缓存·点上方试跑生成真实路径）',
+}
+
+/** Computes terminal multiple, annualized CAGR (%), and MaxDD (%) for a single Monte Carlo path. */
+export function computeSamplePathStats(
+  eqPath: readonly number[] | undefined,
+  ddPath: readonly number[] | undefined,
+  horizonSessions: number,
+): { terminalMultiple: number | null; cagrPct: number | null; maxDdPct: number | null } {
+  const years = Math.max(1 / 252, (isFiniteNum(horizonSessions) && horizonSessions > 0 ? horizonSessions : 252) / 252)
+  let terminalMultiple: number | null = null
+  let cagrPct: number | null = null
+  let maxDdPct: number | null = null
+
+  if (eqPath && eqPath.length >= 2) {
+    const startVal = eqPath.find((v) => isFiniteNum(v) && v > 0)
+    const endVal = eqPath[eqPath.length - 1]
+    if (isFiniteNum(startVal) && isFiniteNum(endVal) && startVal > 0 && endVal > 0) {
+      terminalMultiple = endVal / startVal
+      cagrPct = (Math.pow(terminalMultiple, 1 / years) - 1) * 100
+    }
+  }
+
+  if (ddPath && ddPath.length >= 2) {
+    const finiteDds = ddPath.filter((v) => isFiniteNum(v)).map((v) => Math.min(100, Math.abs(v)))
+    if (finiteDds.length > 0) {
+      const rawMax = Math.max(...finiteDds)
+      maxDdPct = rawMax > 0 && rawMax <= 1.0001 ? rawMax * 100 : rawMax
+    }
+  } else if (eqPath && eqPath.length >= 2) {
+    let peak = -Infinity
+    let worst = 0
+    for (const v of eqPath) {
+      if (!isFiniteNum(v) || v <= 0) continue
+      if (v > peak) peak = v
+      if (peak > 0) {
+        const dd = ((peak - v) / peak) * 100
+        if (dd > worst) worst = dd
+      }
+    }
+    maxDdPct = worst
+  }
+
+  return { terminalMultiple, cagrPct, maxDdPct }
 }
 
 /** Extracts clean finite session step indices aligned with `sample_paths` / `sample_dd_paths`. */
@@ -197,10 +259,10 @@ export function extractSamplePathSteps(report: SimulationReport | null | undefin
 export function extractSamplePathTags(report: SimulationReport | null | undefined): string[] {
   const raw = report?.sample_path_tags
   if (!Array.isArray(raw) || raw.length === 0) return []
-  return raw.slice(0, 20).map((t) => (typeof t === 'string' ? t : ''))
+  return raw.slice(0, MAX_SAMPLE_PATHS).map((t) => (typeof t === 'string' ? t : ''))
 }
 
-/** Extracts up to 20 clean finite spaghetti trajectory paths from an optional backend report payload. */
+/** Extracts up to 25 clean finite spaghetti trajectory paths from an optional backend report payload. */
 export function extractSamplePaths(
   report: SimulationReport | null | undefined,
   mode: 'equity' | 'drawdown',
@@ -211,7 +273,7 @@ export function extractSamplePaths(
   if (!Array.isArray(raw) || raw.length === 0) return []
   const out: number[][] = []
   for (const row of raw) {
-    if (out.length >= 20) break
+    if (out.length >= MAX_SAMPLE_PATHS) break
     if (!Array.isArray(row) || row.length < 2) continue
     const clean: number[] = []
     let valid = true

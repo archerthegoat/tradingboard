@@ -1,15 +1,28 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Archive, CheckCircle2, Clock, Crosshair, Layers, Lock, Search, ShieldCheck, XCircle } from 'lucide-react'
+import {
+  AlertTriangle,
+  Archive,
+  ArrowUpRight,
+  CheckCircle2,
+  Clock,
+  Crosshair,
+  Layers,
+  Link2,
+  Lock,
+  Search,
+  ShieldCheck,
+  XCircle,
+} from 'lucide-react'
 import { useCallback, useId, useMemo, useRef, useState } from 'react'
 import {
   type CatalogItem,
   type EventEpisodeRecord,
   type EventOosSnapshotModel,
   type EventPrompt,
-  type EventRecordModel,
   eventTimelineQuery,
   type RadarHorizonImpact,
 } from '@/api/queries'
+import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
@@ -19,6 +32,7 @@ import { useSearchFocusTarget } from '@/lib/hotkeysStore'
 import { useRowCursor } from '@/lib/useRowCursor'
 import { cn } from '@/lib/utils'
 import { EventTimelineChart } from './EventTimelineChart'
+import type { EnrichedEventRecordModel, EnrichedEventTimelineResponse } from './quantContracts'
 import {
   EVENT_CATEGORY_META,
   EVENT_STATUS_META,
@@ -55,11 +69,11 @@ const STAGE_META: Record<StageKey, { label: string; tone: 'pos' | 'info' | 'warn
   other: { label: '探索 / 草案 / 归档', tone: 'neutral' },
 }
 
-const readTarget = (r: EventRecordModel) =>
+const readTarget = (r: EnrichedEventRecordModel) =>
   typeof r.definition?.target_symbol === 'string' && r.definition.target_symbol.trim()
     ? r.definition.target_symbol.trim().toUpperCase()
     : 'SPX'
-const readCat = (r: EventRecordModel): EventCategory =>
+const readCat = (r: EnrichedEventRecordModel): EventCategory =>
   normalizeEventCategory(typeof r.category === 'string' ? r.category : r.definition?.category)
 
 function classifyStage(g: EventGroup): StageKey {
@@ -85,8 +99,9 @@ export function EventsVerificationView({
   urlEtab,
   initialGroupByStage,
   onSelectEvent,
+  onInspectStrategy,
 }: {
-  events: EventRecordModel[]
+  events: EnrichedEventRecordModel[]
   groups: EventGroup[]
   catalog: CatalogItem[]
   latestVersionByKey: Map<string, number>
@@ -97,10 +112,13 @@ export function EventsVerificationView({
   urlEtab: string | null
   initialGroupByStage: boolean
   onSelectEvent: (key: string, version?: number, etab?: string) => void
+  onInspectStrategy?: (key: string, strategyId?: number) => void
 }) {
   const { openQuickFact } = useQuickFact()
+  const { openCopilot } = useAiWorkspace()
   const queryClient = useQueryClient()
   const searchRef = useRef<HTMLInputElement | null>(null)
+  const timelineContainerRef = useRef<HTMLDivElement | null>(null)
   useSearchFocusTarget(() => searchRef.current?.focus())
 
   const [filterKey, setFilterKey] = useState('all')
@@ -165,6 +183,9 @@ export function EventsVerificationView({
   })
 
   const timelineQuery = useQuery({ ...eventTimelineQuery(selectedEvent?.id ?? 0), enabled: selectedEvent != null })
+  const timelineData = timelineQuery.data as unknown as EnrichedEventTimelineResponse | undefined
+  const enrichedSelectedEvent = selectedEvent as EnrichedEventRecordModel | null
+  const referencedByStrategies = enrichedSelectedEvent?.referenced_by_strategies ?? []
   const report = useMemo(() => (selectedEvent ? parseEventReport(selectedEvent.report) : null), [selectedEvent])
   const v2 = useMemo(
     () => parseValidationV2Report(selectedEvent?.latest_trial?.report) ?? report?.protocol_v2 ?? null,
@@ -178,6 +199,29 @@ export function EventsVerificationView({
         : { canPublish: false, blockReasons: [], driftedRefs: [] },
     [chainValid, events, latestVersionByKey, selectedEvent],
   )
+
+  useReportAiContext({
+    focusEvent: selectedEvent
+      ? {
+          id: selectedEvent.id,
+          key: selectedEvent.key,
+          version: selectedEvent.version,
+          name: def?.name || selectedEvent.key,
+        }
+      : null,
+    focusStrategy: null,
+    combinerState: null,
+  })
+
+  const handleSelectEpisode = useCallback((epIdx: number) => {
+    setFocusedEp((cur) => {
+      const next = cur === epIdx ? null : epIdx
+      if (next != null) {
+        timelineContainerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+      }
+      return next
+    })
+  }, [])
 
   const groupedSections = useMemo(() => {
     if (!groupByStage) return [{ key: 'all' as const, label: null as string | null, items: visibleGroups }]
@@ -349,8 +393,8 @@ export function EventsVerificationView({
           </div>
         ) : (
           <>
-            {/* 1. Headline Verdict & Rule Definition */}
-            <div className="tb-glass flex flex-col gap-2.5 rounded-xl p-4 text-xs">
+            {/* Layer 1: 3-Second Plain-Chinese Event Verdict Card + 4 Health Tiles + Strategy Lineage + Copilot */}
+            <div aria-label="事件核心概览卡" className="tb-plate flex flex-col gap-3 p-4 text-xs">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -368,7 +412,7 @@ export function EventsVerificationView({
                       type="button"
                       onClick={() => openQuickFact(def.target_symbol)}
                       aria-label={`打开 ${def.target_symbol} 标的速览`}
-                      className="rounded border border-border-strong bg-elevated px-2 py-0.5 font-mono text-xs font-semibold text-info transition-colors hover:border-info hover:bg-hover"
+                      className="rounded border border-border-strong bg-canvas px-2 py-0.5 font-mono text-xs font-semibold text-info transition-colors hover:border-info hover:bg-hover"
                     >
                       {def.target_symbol}
                     </button>
@@ -377,44 +421,154 @@ export function EventsVerificationView({
                       <StatusBadge tone="warn">历史版本（最新 v{latestVersionByKey.get(selectedEvent.key)}）</StatusBadge>
                     )}
                   </div>
-                  {def.rationale && <p className="text-xs text-secondary">{def.rationale}</p>}
+                  {def.rationale && <p className="text-xs leading-relaxed text-secondary">{def.rationale}</p>}
                 </div>
 
-                {selectedGroup.versions.length > 1 && (
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {selectedGroup.versions.map((ver) => (
-                      <button
-                        key={ver.id}
-                        type="button"
-                        onClick={() => {
-                          setFocusedEp(null)
-                          onSelectEvent(ver.key, ver.version)
-                        }}
-                        className={cn(
-                          'rounded border px-2 py-0.5 font-mono text-xs',
-                          ver.id === selectedEvent.id
-                            ? 'border-sky-400/50 bg-sky-500/15 text-info'
-                            : 'border-border bg-elevated text-secondary hover:text-primary',
-                        )}
-                      >
-                        v{ver.version}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openCopilot({
+                        prompt: `请分析事件「${def.name || selectedEvent.key} (${selectedEvent.key} v${selectedEvent.version})」的触发条件、样本内/样本外表现与当前卡点，告诉我该如何改进或升级为可执行策略。`,
+                      })
+                    }
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/35 bg-accent-violet/10 px-2.5 text-xs font-medium text-primary transition-colors hover:border-accent-violet/65 hover:bg-accent-violet/18"
+                  >
+                    <span aria-hidden="true" className="text-accent-violet">
+                      ✦
+                    </span>
+                    <span>问 DeepSeek：怎么改进？</span>
+                  </button>
+                  {selectedGroup.versions.length > 1 && (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {selectedGroup.versions.map((ver) => (
+                        <button
+                          key={ver.id}
+                          type="button"
+                          onClick={() => {
+                            setFocusedEp(null)
+                            onSelectEvent(ver.key, ver.version)
+                          }}
+                          className={cn(
+                            'rounded border px-2 py-0.5 font-mono text-xs',
+                            ver.id === selectedEvent.id
+                              ? 'border-sky-400/50 bg-sky-500/15 text-info'
+                              : 'border-border bg-elevated text-secondary hover:text-primary',
+                          )}
+                        >
+                          v{ver.version}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
+              {/* 4 Plain-Chinese Event Health Tiles */}
+              {(() => {
+                const primaryDevRow =
+                  timelineData?.episode_horizons_dev?.find((h) => h.horizon_days === (timelineData.primary_horizon || 63)) ??
+                  timelineData?.episode_horizons_dev?.[0] ??
+                  null
+                const devExcess = v2?.stat_obs ?? primaryDevRow?.excess_median_return_pp ?? null
+                const devMae = primaryDevRow?.max_drawdown_pct ?? null
+                const wfText = v2?.walk_forward
+                  ? `3折滚动 ${v2.walk_forward.passing_folds}/${v2.walk_forward.evaluable_folds}`
+                  : v2?.wfe_dev != null
+                    ? `WFE ${(v2.wfe_dev * 100).toFixed(0)}%`
+                    : '待验证'
+                const blockerText =
+                  selectedEvent.status === 'published'
+                    ? '已通过门控挂出'
+                    : selectedEvent.promote_eligible
+                      ? 'Dev 达标 · 待揭封 OOS'
+                      : selectedEvent.promote_block_reason ||
+                        readiness.blockReasons[0] ||
+                        (v2 ? TRIAL_VERDICT_META[v2.verdict].label : '待探索回测')
+
+                return (
+                  <div
+                    aria-label="事件四维白话体检"
+                    className="grid grid-cols-2 gap-2.5 border-t border-border/80 pt-3 lg:grid-cols-4 tabular-nums"
+                  >
+                    <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                      <span className="text-xs text-secondary">赚不赚钱 / 有效度</span>
+                      <span className="font-mono text-table font-semibold text-primary">
+                        {devExcess != null ? `超额 ${fmtSignedPp(devExcess, 1)}` : '待统计'}
+                      </span>
+                      <span className="text-xs text-muted">
+                        {v2 ? `Dev ${v2.n_episodes_dev} 轮 · 同向 ${v2.same_sign_count}/${v2.n_episodes_dev}` : '63日主窗口超额'}
+                      </span>
+                    </div>
+                    <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                      <span className="text-xs text-secondary">抗不抗跌 / 风险特征</span>
+                      <span className="font-mono text-table font-semibold text-neg">
+                        {devMae != null ? fmtSignedPct(devMae) : '—'}
+                      </span>
+                      <span className="text-xs text-muted">
+                        {def.gate.direction === 'worse' ? '触发后风险回撤幅度' : '触发后最大不利回撤 MAE'}
+                      </span>
+                    </div>
+                    <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                      <span className="text-xs text-secondary">换年代灵不灵</span>
+                      <span className="font-mono text-table font-semibold text-primary">{wfText}</span>
+                      <span className="text-xs text-muted">
+                        {v2?.leave_one_crisis_out
+                          ? `危机剔除 ${v2.leave_one_crisis_out.passed ? '通过' : '未过'}`
+                          : `OOS 额度 ${selectedEvent.oos_peek_count}/${PROTOCOL_V2_MAX_OOS_PEEKS}`}
+                      </span>
+                    </div>
+                    <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                      <span className="text-xs text-secondary">当前卡点</span>
+                      <span
+                        className={cn(
+                          'truncate text-table font-semibold',
+                          selectedEvent.status === 'published'
+                            ? 'text-pos'
+                            : selectedEvent.promote_eligible
+                              ? 'text-info'
+                              : 'text-warn',
+                        )}
+                        title={blockerText}
+                      >
+                        {blockerText}
+                      </span>
+                      <span className="text-xs text-muted">
+                        {selectedEvent.live_fdr_q != null
+                          ? `FDR q=${selectedEvent.live_fdr_q.toFixed(3)}`
+                          : '非交易执行 · 预警模式'}
+                      </span>
+                    </div>
+                  </div>
+                )
+              })()}
+
+              {/* Trigger conditions + Clickable Strategy Lineage Pills */}
               <div className="flex flex-wrap items-center gap-1.5">
                 {def.conditions.map((c, i) => (
                   <span
                     key={`${c.reading}-${i}`}
-                    className="inline-flex items-center gap-1.5 rounded border border-border bg-elevated px-2.5 py-1 font-mono text-xs text-primary"
+                    className="inline-flex items-center gap-1.5 rounded border border-border bg-canvas px-2.5 py-1 font-mono text-xs text-primary"
                   >
                     {i > 0 && <span className="text-info">AND</span>}
                     <span>{summarizeCondition(c, catalogByKey)}</span>
                   </span>
                 ))}
+                {referencedByStrategies.map((st) => (
+                  <button
+                    key={`ref-st-${st.id}`}
+                    type="button"
+                    data-testid={`event-lineage-strategy-${st.id}`}
+                    onClick={() => onInspectStrategy?.(st.key, st.id)}
+                    className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-info transition-colors hover:border-sky-400 hover:bg-sky-500/18"
+                  >
+                    <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>被策略 {st.name || st.key} 引用</span>
+                    <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  </button>
+                ))}
               </div>
+
               {def.prompt_active && (
                 <p className="text-xs text-secondary">
                   触发提示：<span className="text-primary">{def.prompt_active}</span>
@@ -453,25 +607,28 @@ export function EventsVerificationView({
               )}
             </div>
 
-            {/* 2. Target-Symbol Historical Timeline Chart (Log-Scale LWC + Luminous Beacons) */}
-            <EventTimelineChart
-              timeline={timelineQuery.data}
-              isPending={timelineQuery.isPending}
-              isFetching={timelineQuery.isFetching}
-              isError={timelineQuery.isError}
-              errorMessage={timelineQuery.error instanceof Error ? timelineQuery.error.message : undefined}
-              focusedEpisode={focusedEp}
-              onClearFocus={() => setFocusedEp(null)}
-            />
-
-            {/* 3. Single Dev vs OOS Side-by-Side Card + Episode MFE vs MAE Scatter Visual */}
-            <DevVsOosCard event={selectedEvent} timeline={timelineQuery.data} timelinePending={timelineQuery.isPending} v2={v2} />
-
-            {(timelineQuery.data?.episodes.length ?? 0) > 0 && (
-              <EventEpisodeScatterCard
-                episodes={timelineQuery.data!.episodes}
+            {/* Layer 2: Target-Symbol Historical Price + Synchronized Condition Indicator Subchart */}
+            <div ref={timelineContainerRef}>
+              <EventTimelineChart
+                timeline={timelineData}
+                isPending={timelineQuery.isPending}
+                isFetching={timelineQuery.isFetching}
+                isPlaceholderData={timelineQuery.isPlaceholderData}
+                isError={timelineQuery.isError}
+                errorMessage={timelineQuery.error instanceof Error ? timelineQuery.error.message : undefined}
                 focusedEpisode={focusedEp}
-                onSelectEpisode={(epIdx) => setFocusedEp((cur) => (cur === epIdx ? null : epIdx))}
+                onClearFocus={() => setFocusedEp(null)}
+              />
+            </div>
+
+            {/* Dev vs OOS Side-by-Side Card + Episode MFE vs MAE Scatter Visual */}
+            <DevVsOosCard event={selectedEvent} timeline={timelineData} timelinePending={timelineQuery.isPending} v2={v2} />
+
+            {(timelineData?.episodes.length ?? 0) > 0 && (
+              <EventEpisodeScatterCard
+                episodes={timelineData!.episodes}
+                focusedEpisode={focusedEp}
+                onSelectEpisode={handleSelectEpisode}
               />
             )}
 
@@ -535,11 +692,11 @@ export function EventsVerificationView({
               </Disclosure>
             )}
 
-            {(timelineQuery.data?.episodes.length ?? 0) > 0 && (
+            {(timelineData?.episodes.length ?? 0) > 0 && (
               <Disclosure
                 ariaLabel="独立触发轮次明细折叠区"
-                label="独立触发轮次明细（点击任意轮次在时间轴聚焦）"
-                summary={`共 ${timelineQuery.data!.episodes.length} 轮`}
+                label="独立触发轮次明细（点击任意轮次滚回时间轴聚焦）"
+                summary={`共 ${timelineData!.episodes.length} 轮`}
               >
                 <div className="max-h-72 overflow-auto">
                   <table className="w-full text-table tabular-nums">
@@ -554,12 +711,12 @@ export function EventsVerificationView({
                       </tr>
                     </thead>
                     <tbody>
-                      {[...timelineQuery.data!.episodes]
+                      {[...timelineData!.episodes]
                         .sort((a, b) => b.episode_index - a.episode_index)
                         .map((ep) => (
                           <tr
                             key={ep.episode_index}
-                            onClick={() => setFocusedEp((cur) => (cur === ep.episode_index ? null : ep.episode_index))}
+                            onClick={() => handleSelectEpisode(ep.episode_index)}
                             className={cn(
                               'cursor-pointer border-b border-border last:border-b-0 hover:bg-hover/50',
                               focusedEp === ep.episode_index && 'bg-sky-500/12',
@@ -889,7 +1046,7 @@ function DevVsOosCard({
   timelinePending,
   v2,
 }: {
-  event: EventRecordModel
+  event: EnrichedEventRecordModel
   timeline:
     | {
         oos_start: string

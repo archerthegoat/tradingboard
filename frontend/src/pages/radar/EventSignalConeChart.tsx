@@ -3,7 +3,6 @@ import { useId, useMemo, useState } from 'react'
 import type {
   ConfluenceReportModel,
   EventTimelinePoint,
-  PublishedRadarEventItem,
   RadarHorizonImpact,
 } from '@/api/queries'
 import type { BeaconMarker, ShadedZone } from '@/components/charts/chartPrimitives'
@@ -15,16 +14,18 @@ import { StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { cn } from '@/lib/utils'
 import { fmtSignedPct, fmtSignedPp, isNum } from '@/pages/market/marketFormat'
+import type { EnrichedPublishedRadarEventItem, EpisodeForwardPathModel } from './radarContracts'
 
 const CONE_HORIZONS = [5, 21, 63, 126, 252] as const
 
 export type EventSignalConeChartProps = {
-  item: PublishedRadarEventItem
+  item: EnrichedPublishedRadarEventItem
   patternBadge?: { label: string; tone: StatusBadgeTone }
   priceTrace: readonly EventTimelinePoint[] | undefined
+  episodeForwardPaths?: readonly EpisodeForwardPathModel[]
   tracePending?: boolean
   onSelectEvent: (key: string, version: number) => void
-  onOpenCoOccurrence?: (item: PublishedRadarEventItem) => void
+  onOpenCoOccurrence?: (item: EnrichedPublishedRadarEventItem) => void
   onPrefetchEvent?: (id: number) => void
 }
 
@@ -68,7 +69,6 @@ export function ConfluenceMeterRing({
   const cx = 22
   const cy = 22
   const r = 16
-  // 4 equal quadrant arcs with small visual gap between pillars
   const segments = [
     { id: 'p0', startDeg: -82, endDeg: -8 },
     { id: 'p1', startDeg: 8, endDeg: 82 },
@@ -173,20 +173,82 @@ function buildConeNodes(impacts: readonly RadarHorizonImpact[]): ConeNode[] {
   })
 }
 
+/** Maps a trading-day step onto piecewise-linear column index aligned with `[0, ...nodeHorizons]`. */
+function mapStepToCol(step: number, horizons: readonly number[]): number | null {
+  if (!Number.isFinite(step) || step < 0) return null
+  if (step === 0) return 0
+  const maxH = horizons[horizons.length - 1] ?? 252
+  if (step > maxH) return null
+  let prevH = 0
+  for (let i = 0; i < horizons.length; i += 1) {
+    const h = horizons[i]!
+    if (step <= h) {
+      const frac = h > prevH ? (step - prevH) / (h - prevH) : 0
+      return i + frac
+    }
+    prevH = h
+  }
+  return horizons.length
+}
+
 function ForwardReturnConeSvg({
   nodes,
+  forwardPaths,
   primaryHorizon,
   isWorse,
   eventKey,
+  onConeClick,
 }: {
   nodes: readonly ConeNode[]
+  forwardPaths: readonly EpisodeForwardPathModel[]
   primaryHorizon: number
   isWorse: boolean
   eventKey: string
+  onConeClick?: () => void
 }) {
   const uid = useId().replace(/:/g, '')
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
   const [tooltip, setTooltip] = useState<SvgTooltipState | null>(null)
+
+  const horizons = useMemo(() => nodes.map((n) => n.horizon), [nodes])
+
+  const cleanPaths = useMemo(() => {
+    if (nodes.length === 0 || forwardPaths.length === 0) return []
+    const out: Array<{
+      episodeIndex: number
+      startDate: string
+      split: 'dev' | 'oos'
+      pts: Array<{ col: number; ret: number }>
+    }> = []
+    for (const p of forwardPaths.slice(-24)) {
+      const steps = p.steps ?? []
+      const rets = p.returns_pct ?? []
+      if (steps.length === 0 || steps.length !== rets.length) continue
+      const pts: Array<{ col: number; ret: number }> = []
+      let hasOrigin = false
+      for (let i = 0; i < steps.length; i += 1) {
+        const s = steps[i]
+        const r = rets[i]
+        if (!isNum(s) || !isNum(r)) continue
+        const col = mapStepToCol(s, horizons)
+        if (col == null) continue
+        if (s === 0) hasOrigin = true
+        pts.push({ col, ret: r })
+      }
+      if (!hasOrigin && pts.length > 0) {
+        pts.unshift({ col: 0, ret: 0 })
+      }
+      if (pts.length >= 2) {
+        out.push({
+          episodeIndex: p.episode_index,
+          startDate: p.start_date,
+          split: p.split,
+          pts,
+        })
+      }
+    }
+    return out
+  }, [forwardPaths, horizons, nodes.length])
 
   if (nodes.length === 0) {
     return (
@@ -203,6 +265,11 @@ function ForwardReturnConeSvg({
     if (n.runup != null) allYValues.push(n.runup)
     if (n.drawdown != null) allYValues.push(n.drawdown)
   }
+  for (const path of cleanPaths) {
+    for (const pt of path.pts) {
+      allYValues.push(Math.max(-60, Math.min(80, pt.ret)))
+    }
+  }
   const minY = Math.min(...allYValues) - 2
   const maxY = Math.max(...allYValues) + 2
   const spanY = Math.max(4, maxY - minY)
@@ -216,10 +283,14 @@ function ForwardReturnConeSvg({
   return (
     <div
       data-testid={`event-return-cone-${eventKey}`}
-      className="flex flex-col overflow-hidden rounded-md border border-border bg-surface"
+      data-forward-paths-count={String(cleanPaths.length)}
+      onClick={onConeClick}
+      className="flex cursor-pointer flex-col overflow-hidden rounded-md border border-border bg-surface transition-colors hover:border-border-strong"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-1.5 text-xs tabular-nums">
-        <span className="font-medium text-primary">5 窗口前瞻收益锥</span>
+        <span className="font-medium text-primary">
+          5 窗口前瞻收益锥{cleanPaths.length > 0 ? ` · ${cleanPaths.length} 条真实路径` : ''}
+        </span>
         <div className="flex items-center gap-2.5 text-muted">
           <span className="inline-flex items-center gap-1">
             <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: medianStroke }} />
@@ -245,7 +316,7 @@ function ForwardReturnConeSvg({
             const [padL, padR, padT, padB] = [46, 18, 22, 26]
             const plotW = Math.max(80, width - padL - padR)
             const plotH = Math.max(60, height - padT - padB)
-            const totalCols = nodes.length + 1 // col 0 is origin 0d -> 0%
+            const totalCols = nodes.length + 1
             const xAt = (col: number) => padL + (plotW / Math.max(1, totalCols - 1)) * col
             const yAt = (v: number) => padT + ((maxY - v) / spanY) * plotH
             const yZero = yAt(0)
@@ -317,16 +388,46 @@ function ForwardReturnConeSvg({
                   )
                 })}
 
-                {/* Origin X label */}
                 <text x={origin.x} y={padT + plotH + 17} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
                   0d
                 </text>
 
-                {/* Upper runup & lower drawdown translucent cones */}
-                {upperPoly && <polygon data-role="runup-cone" points={upperPoly} fill={`url(#${uid}-grad-emerald)`} />}
-                {lowerPoly && <polygon data-role="drawdown-cone" points={lowerPoly} fill={`url(#${uid}-grad-rose)`} />}
+                {/* Summary envelope backdrop (softened when actual episode_forward_paths are present) */}
+                {upperPoly && (
+                  <polygon
+                    data-role="runup-cone"
+                    points={upperPoly}
+                    fill={`url(#${uid}-grad-emerald)`}
+                    fillOpacity={cleanPaths.length > 0 ? 0.45 : 1}
+                  />
+                )}
+                {lowerPoly && (
+                  <polygon
+                    data-role="drawdown-cone"
+                    points={lowerPoly}
+                    fill={`url(#${uid}-grad-rose)`}
+                    fillOpacity={cleanPaths.length > 0 ? 0.45 : 1}
+                  />
+                )}
 
-                {/* Dashed unconditional baseline */}
+                {/* Actual historical episode_forward_paths translucent individual path lines */}
+                {cleanPaths.length > 0 && (
+                  <g data-role="episode-forward-paths-group">
+                    {cleanPaths.map((p) => (
+                      <polyline
+                        key={`fp-${p.episodeIndex}-${p.startDate}`}
+                        data-role="episode-forward-path"
+                        data-split={p.split}
+                        points={p.pts.map((pt) => `${xAt(pt.col).toFixed(1)},${yAt(pt.ret).toFixed(1)}`).join(' ')}
+                        fill="none"
+                        stroke={p.split === 'oos' ? CHART_COLORS.info : medianStroke}
+                        strokeWidth={p.split === 'oos' ? '1.35' : '1.05'}
+                        strokeOpacity={p.split === 'oos' ? 0.52 : 0.26}
+                      />
+                    ))}
+                  </g>
+                )}
+
                 {uncondPts.length >= 2 && (
                   <polyline
                     data-role="unconditional-baseline"
@@ -338,7 +439,6 @@ function ForwardReturnConeSvg({
                   />
                 )}
 
-                {/* Luminous event median return curve */}
                 <polyline
                   data-role="event-median-curve"
                   points={medPolyline}
@@ -349,7 +449,6 @@ function ForwardReturnConeSvg({
                   filter={`url(#${uid}-glow-${medianGlow})`}
                 />
 
-                {/* Horizon columns, interactive hover zones, and primary horizon highlight */}
                 {nodes.map((node, idx) => {
                   const cx = xAt(idx + 1)
                   const cy = yAt(node.median)
@@ -449,14 +548,16 @@ function ForwardReturnConeSvg({
 }
 
 /**
- * Signal-Chart-First Event Card for `/radar`.
- * Left: 1Y Target Index LWC chart with glowing vertical BeaconMarkersPrimitive trigger beams + active zones.
- * Right: 5-Horizon Forward Return Cone SVG (median, runup/drawdown envelopes, dashed unconditional baseline).
+ * Signal-Chart-First Event Card for `/radar`:
+ * - Entire card & forward return cone clickable -> navigates to `/quant?tab=events&key=<key>&v=<version>`
+ * - Left: 1Y Target Index LWC chart with glowing vertical BeaconMarkersPrimitive trigger beams + active zones
+ * - Right: 5-Horizon Forward Return Cone SVG overlaying actual historical `episode_forward_paths`
  */
 export function EventSignalConeChart({
   item,
   patternBadge,
   priceTrace,
+  episodeForwardPaths,
   tracePending = false,
   onSelectEvent,
   onOpenCoOccurrence,
@@ -468,8 +569,11 @@ export function EventSignalConeChart({
   const isWorse = item.direction === 'worse'
   const impacts = useMemo(() => item.historical_impact ?? [], [item.historical_impact])
   const coneNodes = useMemo(() => buildConeNodes(impacts), [impacts])
+  const resolvedPaths = useMemo(
+    () => (episodeForwardPaths && episodeForwardPaths.length > 0 ? episodeForwardPaths : (item.episode_forward_paths ?? [])),
+    [episodeForwardPaths, item.episode_forward_paths],
+  )
 
-  // Last 252 trading days for 1Y target index signal pulse chart
   const recentTrace = useMemo(() => (priceTrace ? priceTrace.slice(-252) : []), [priceTrace])
 
   const priceSeries = useMemo<ChartSeriesConfig[]>(() => {
@@ -539,12 +643,15 @@ export function EventSignalConeChart({
         ? '数据未齐'
         : '观察中'
 
+  const openEventDetail = () => onSelectEvent(item.key, item.version)
+
   return (
     <article
       aria-label={`事件 ${item.key}`}
       onMouseEnter={() => onPrefetchEvent?.(item.event_id)}
+      onClick={openEventDetail}
       className={cn(
-        'tb-glass flex flex-col gap-3 rounded-xl p-4 text-table transition-colors',
+        'tb-plate flex cursor-pointer flex-col gap-3 p-4 text-table transition-colors hover:border-border-strong',
         item.triggered_today
           ? isWorse
             ? 'border-amber-500/35'
@@ -552,7 +659,7 @@ export function EventSignalConeChart({
           : undefined,
       )}
     >
-      {/* Header (Rule of 1: Chinese name + clickable ticker + single status pill) */}
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span
@@ -567,7 +674,10 @@ export function EventSignalConeChart({
           <h3 className="truncate text-[15px] font-semibold tracking-tight text-primary">{item.name}</h3>
           <button
             type="button"
-            onClick={() => openQuickFact(item.target_symbol)}
+            onClick={(e) => {
+              e.stopPropagation()
+              openQuickFact(item.target_symbol)
+            }}
             title={`打开 ${item.target_symbol} 标的速览`}
             className="rounded border border-border-strong bg-canvas px-2 py-0.5 font-mono text-xs font-medium text-primary hover:border-sky-400/60 hover:text-info"
           >
@@ -578,9 +688,9 @@ export function EventSignalConeChart({
         <StatusBadge tone={statusTone}>{statusLabel}</StatusBadge>
       </div>
 
-      {/* Dual Visual Deck: Left 1Y Target Index + Trigger Beacons | Right 5-Horizon Return Cone */}
+      {/* Dual Visual Deck: Left 1Y Target Index + Trigger Beacons | Right 5-Horizon Return Cone w/ Real Paths */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.28fr)_minmax(0,1fr)]">
-        <div>
+        <div onClick={(e) => e.stopPropagation()}>
           {priceSeries.length > 0 ? (
             <LightweightChartWrapper
               series={priceSeries}
@@ -593,7 +703,10 @@ export function EventSignalConeChart({
           ) : tracePending ? (
             <div className="h-[214px] animate-pulse rounded-md border border-border bg-canvas/70" />
           ) : (
-            <div className="flex h-[214px] flex-col items-center justify-center gap-1 rounded-md border border-dashed border-border bg-canvas/50 px-3 text-center text-xs text-muted">
+            <div
+              onClick={openEventDetail}
+              className="flex h-[214px] cursor-pointer flex-col items-center justify-center gap-1 rounded-md border border-dashed border-border bg-canvas/50 px-3 text-center text-xs text-muted hover:border-border-strong"
+            >
               <span>{item.target_symbol} 近 1 年触发脉冲待加载</span>
               {item.current_episode_start && (
                 <span className="font-mono text-secondary">本轮起点 {item.current_episode_start}</span>
@@ -604,9 +717,11 @@ export function EventSignalConeChart({
 
         <ForwardReturnConeSvg
           nodes={coneNodes}
+          forwardPaths={resolvedPaths}
           primaryHorizon={item.primary_horizon || 63}
           isWorse={isWorse}
           eventKey={item.key}
+          onConeClick={openEventDetail}
         />
       </div>
 
@@ -639,7 +754,10 @@ export function EventSignalConeChart({
       )}
 
       {/* Action Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs">
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -671,7 +789,7 @@ export function EventSignalConeChart({
           </span>
           <button
             type="button"
-            onClick={() => onSelectEvent(item.key, item.version)}
+            onClick={openEventDetail}
             className="inline-flex items-center gap-1 font-medium text-info hover:underline"
           >
             <span>事件档案</span>
@@ -681,7 +799,7 @@ export function EventSignalConeChart({
       </div>
 
       {expanded && (
-        <div className="flex flex-col gap-3 border-t border-border pt-3">
+        <div className="flex flex-col gap-3 border-t border-border pt-3" onClick={(e) => e.stopPropagation()}>
           {impacts.length > 0 && (
             <div className="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-5">
               {impacts.map((h) => (

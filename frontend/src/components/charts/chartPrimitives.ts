@@ -67,20 +67,24 @@ class ShadedZonesRenderer implements IPrimitivePaneRenderer {
     target.useMediaCoordinateSpace(({ context, mediaSize }) => {
       context.save()
       for (const rect of this.rects) {
-        const left = Math.max(0, Math.min(rect.x1, rect.x2))
-        const right = Math.min(mediaSize.width, Math.max(rect.x1, rect.x2))
+        const rawLeft = Math.min(rect.x1, rect.x2)
+        const rawRight = Math.max(rect.x1, rect.x2)
+        if (rawRight < 0 || rawLeft > mediaSize.width) continue
+        const left = Math.max(0, rawLeft)
+        const right = Math.min(mediaSize.width, rawRight)
         const w = right - left
-        if (w <= 0.5) continue
+        const renderW = Math.max(2, w)
+        const drawLeft = left + renderW > mediaSize.width ? Math.max(0, mediaSize.width - renderW) : left
         context.fillStyle = rect.fill
-        context.fillRect(left, 0, w, mediaSize.height)
+        context.fillRect(drawLeft, 0, renderW, mediaSize.height)
 
         // Staggered at y=30 below top vertical marker pills (y=6, h=20) so crisis labels never collide with OOS pills.
-        if (rect.label && w >= 36) {
+        if (rect.label && renderW >= 36) {
           context.font = "500 12px 'Geist Variable', -apple-system, 'PingFang SC', sans-serif"
           context.fillStyle = rect.labelColor
           context.textBaseline = 'top'
           context.textAlign = 'left'
-          context.fillText(rect.label, left + 6, 30, Math.max(0, w - 10))
+          context.fillText(rect.label, drawLeft + 6, 30, Math.max(0, renderW - 10))
         }
       }
       context.restore()
@@ -367,6 +371,7 @@ class BeaconMarkersRenderer implements IPrimitivePaneRenderer {
     if (this.beacons.length === 0) return
     target.useMediaCoordinateSpace(({ context, mediaSize }) => {
       context.save()
+      const rowRight = [-Infinity, -Infinity]
       for (const b of this.beacons) {
         if (b.x < -12 || b.x > mediaSize.width + 12) continue
         if (b.y < -16 || b.y > mediaSize.height + 16) continue
@@ -409,27 +414,45 @@ class BeaconMarkersRenderer implements IPrimitivePaneRenderer {
         context.fill()
         context.stroke()
 
-        // Optional 12px mono pill anchored cleanly above the beacon.
+        // Optional 12px mono pill with 2-row anti-collision staggering so 19+ episodes stay readable.
         if (b.label) {
           context.font = "600 12px 'SF Mono', ui-monospace, Menlo, monospace"
           const textW = context.measureText(b.label).width
           const pillW = textW + 12
           const pillH = 20
           const pillX = Math.min(Math.max(4, b.x - pillW / 2), Math.max(4, mediaSize.width - pillW - 4))
-          const pillY = b.y - pillH - 12 >= 4 ? b.y - pillH - 12 : Math.min(mediaSize.height - pillH - 4, b.y + 12)
+          let chosenRow = -1
+          if (pillX >= rowRight[0]! + 4) {
+            chosenRow = 0
+          } else if (pillX >= rowRight[1]! + 4) {
+            chosenRow = 1
+          } else if (b.pulse) {
+            chosenRow = 0
+          }
+          if (chosenRow >= 0) {
+            rowRight[chosenRow] = Math.max(rowRight[chosenRow]!, pillX + pillW)
+            const basePillY =
+              b.y - pillH - 12 >= 4 ? b.y - pillH - 12 : Math.min(mediaSize.height - pillH - 4, b.y + 12)
+            const pillY =
+              chosenRow === 0
+                ? basePillY
+                : basePillY - (pillH + 4) >= 4
+                  ? basePillY - (pillH + 4)
+                  : Math.min(mediaSize.height - pillH - 4, basePillY + pillH + 4)
 
-          context.fillStyle = 'rgba(31, 38, 48, 0.92)'
-          context.strokeStyle = hexWithAlpha(b.color, 0.85)
-          context.lineWidth = 1
-          context.beginPath()
-          context.roundRect(pillX, pillY, pillW, pillH, 4)
-          context.fill()
-          context.stroke()
+            context.fillStyle = 'rgba(18, 23, 38, 0.94)'
+            context.strokeStyle = hexWithAlpha(b.color, 0.85)
+            context.lineWidth = 1
+            context.beginPath()
+            context.roundRect(pillX, pillY, pillW, pillH, 4)
+            context.fill()
+            context.stroke()
 
-          context.fillStyle = b.color
-          context.textBaseline = 'middle'
-          context.textAlign = 'left'
-          context.fillText(b.label, pillX + 6, pillY + pillH / 2 + 0.5)
+            context.fillStyle = b.color
+            context.textBaseline = 'middle'
+            context.textAlign = 'left'
+            context.fillText(b.label, pillX + 6, pillY + pillH / 2 + 0.5)
+          }
         }
       }
       context.restore()

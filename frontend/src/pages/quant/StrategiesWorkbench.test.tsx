@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
 import type {
-  EventsListResponse,
   EventTrialsListResponse,
   MarketScreen,
   StatusResponse,
@@ -15,6 +14,7 @@ import type {
   TargetExposureSignalResponse,
 } from '@/api/queries'
 import App from '@/App'
+import type { EnrichedEventsListResponse as EventsListResponse } from './quantContracts'
 import { groupStrategiesByKey, summarizeSignalNode } from './quantHelpers'
 
 function LocationProbe() {
@@ -696,7 +696,13 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(specCard).toHaveTextContent('ATR 跟踪止损 (3×ATR(14))')
   expect(specCard).toHaveTextContent('"schema_version": "strategy/1"')
 
-  // Unified Gate Funnel + Dual Benchmark Audit on Tab 1 (回测对比与曲线): 1-line gate summary pill expands on click!
+  // Layer 3 Expert Statistical Audit Accordion is collapsed by default; expand to inspect Gate Funnel + Dual Benchmark Audit!
+  const expertAudit = screen.getByRole('region', { name: '专家统计审计折叠区' })
+  const expertToggle = within(expertAudit).getByRole('button', { name: /专家统计审计/ })
+  expect(expertToggle).toHaveAttribute('aria-expanded', 'false')
+  await user.click(expertToggle)
+  expect(expertToggle).toHaveAttribute('aria-expanded', 'true')
+
   const gateFunnel = screen.getByRole('region', { name: '策略门控漏斗与双基准审计' })
   expect(gateFunnel).toHaveTextContent('Benchmark B（暴露匹配）')
   expect(within(gateFunnel).getByTestId('gate-summary-pill')).toHaveTextContent('8/8 PASS')
@@ -736,7 +742,7 @@ test('keeps 4 top-level read-only workbenches, shows unified Quant sub-tab count
   expect(screen.getByText('晋升门控未齐')).toBeInTheDocument()
   expect(screen.queryByText('survivorship_unverified')).toBeNull()
   await user.click(screen.getByRole('button', { name: /规格与门控详情/ }))
-  expect(await screen.findByText(/成分未核验幸存者偏差，暂不允许晋升/)).toBeInTheDocument()
+  expect((await screen.findAllByText(/成分未核验幸存者偏差，暂不允许晋升/)).length).toBeGreaterThanOrEqual(2)
   expect(screen.getByText(/182日复检解锁 2027-06-10/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '新建策略' })).toBeNull()
   expect(screen.queryByRole('button', { name: '运行 Dev 探索' })).toBeNull()
@@ -863,7 +869,9 @@ test('renders OOS non-contradiction + sign-flip sensitivity warning, immutable t
 
   renderApp('/events?view=strategies')
 
-  // Verify OOS non-contradiction card + sign-flip sensitivity warning rendered cleanly in Chinese inside Gate Funnel
+  // Expand Layer 3 Expert Audit Accordion to verify OOS non-contradiction card + sign-flip sensitivity warning
+  const expertAudit = await screen.findByRole('region', { name: '专家统计审计折叠区' }, { timeout: 5000 })
+  await user.click(within(expertAudit).getByRole('button', { name: /专家统计审计/ }))
   const gateFunnel = await screen.findByRole('region', { name: '策略门控漏斗与双基准审计' }, { timeout: 5000 })
   await within(gateFunnel).findByText('样本内显著 · 样本外一致')
   expect(within(gateFunnel).getByText(/权重敏感性预警：沿用样本内权重下净主动/)).toBeInTheDocument()
@@ -1124,7 +1132,9 @@ test('regression: CompareOp rendering, FDR-failed event exclusion, stale signal 
 
   renderApp('/events?view=strategies')
 
-  // Null OOS MDD renders '— vs —' instead of '-— vs -—' (Nit #6)
+  // Expand Layer 3 Expert Audit Accordion to verify null OOS MDD renders '— vs —' instead of '-— vs -—' (Nit #6)
+  const expertAudit = await screen.findByRole('region', { name: '专家统计审计折叠区' }, { timeout: 5000 })
+  await user.click(within(expertAudit).getByRole('button', { name: /专家统计审计/ }))
   const gateFunnel = await screen.findByRole('region', { name: '策略门控漏斗与双基准审计' }, { timeout: 5000 })
   expect(gateFunnel).toHaveTextContent('— vs —')
   expect(gateFunnel).not.toHaveTextContent('-—')
@@ -1481,20 +1491,21 @@ test('UI polish: sorts tested/promoted strategies ahead of untested draft, rende
   // /quant?tab=strategies defaults to tested strategy (mmm_fail_dev_tested), NOT alphabetically-first draft
   renderApp('/quant?tab=strategies')
   const specCard = await screen.findByRole('region', { name: '策略规格定义卡' }, { timeout: 5000 })
-  expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('已回测未通过策略')
+  expect(screen.getByRole('heading', { level: 2, name: '已回测未通过策略' })).toBeInTheDocument()
   expect(specCard).toHaveTextContent('调仓 周频 ±5%')
   await userEvent.click(within(specCard).getByRole('button', { name: /策略规则摘要与技术审计/ }))
   expect(specCard).toHaveTextContent('"schema_version": "strategy/2"')
 
-  // /radar renders honest v7.0 empty promoted-strategies card (fake 4-pillar proximity bars CUT!) with link to /quant?tab=strategies
+  // /radar collapses 0-promoted into sleek 1-line R&D Pipeline Status Bar with link to /quant?tab=strategies
   const user = userEvent.setup()
   await user.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '实战雷达' }))
   const monitor = await screen.findByRole('region', { name: '已晋升策略实时暴露监控' }, { timeout: 5000 })
-  expect(monitor).toHaveTextContent('暂无已晋升实盘策略')
-  expect(monitor).toHaveTextContent('已晋升 0 · 研究队列 2')
+  expect(within(monitor).getByTestId('zero-promoted-pipeline-bar')).toBeInTheDocument()
+  expect(monitor).toHaveTextContent('实盘策略 0')
+  expect(monitor).toHaveTextContent('研究中 2')
   expect(monitor).not.toHaveTextContent('四柱风险接近度与策略检验进度')
   expect(monitor.textContent ?? '').not.toMatch(/PRAGMA query_only = ON|Fail-Closed/)
-  const link = within(monitor).getByRole('link', { name: /进入策略流水线/ })
+  const link = within(monitor).getByRole('link', { name: /进入量化验证/ })
   expect(link).toHaveAttribute('href', '/quant?tab=strategies')
 })
 

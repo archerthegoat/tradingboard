@@ -13,11 +13,26 @@ import {
   type StrategyCombineWeighting,
   strategyCombineQuery,
 } from '@/api/queries'
+import type { components } from '@/api/schema'
 import { type EnrichedStrategyRow, formatFailReason } from './quantHelpers'
 
 // ---------------------------------------------------------------------------
-// Generated OpenAPI Contract Re-Exports (Combiner & Loop b Research Inbox)
+// Generated v8.0 OpenAPI Contract Re-Exports (Events, MC Preview, Combiner, Inbox)
 // ---------------------------------------------------------------------------
+
+type S<K extends keyof components['schemas']> = components['schemas'][K]
+
+export type EnrichedEventsListResponse = S<'EnrichedEventsListResponse'>
+export type EnrichedEventRecordModel = S<'EnrichedEventRecordModel'>
+export type EnrichedEventTimelineResponse = S<'EnrichedEventTimelineResponse'>
+export type EventConditionSeriesModel = S<'EventConditionSeriesModel'>
+export type EventConditionThresholdModel = S<'EventConditionThresholdModel'>
+export type EpisodeForwardPathModel = S<'EpisodeForwardPathModel'>
+export type EventLineageRefModel = S<'EventLineageRefModel'>
+export type StrategyLineageEventRefModel = S<'StrategyLineageEventRefModel'>
+export type MonteCarloPreviewResponse = S<'MonteCarloPreviewResponse'>
+export type RealizedComparisonCurveModel = S<'RealizedComparisonCurveModel'>
+export type SchemaSimulationRunItem = S<'SimulationRunItem'>
 
 export type CombinerWeighting = StrategyCombineWeighting
 export type CombinerRebalance = StrategyCombineRebalance

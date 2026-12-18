@@ -1,5 +1,17 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { ArrowRight, ChevronRight, Dices, Flame, GitBranch, LineChart, Link2, PanelLeftOpen, ShieldCheck, X } from 'lucide-react'
+import {
+  ArrowRight,
+  ArrowUpRight,
+  ChevronRight,
+  Dices,
+  Flame,
+  GitBranch,
+  LineChart,
+  Link2,
+  PanelLeftOpen,
+  ShieldCheck,
+  X,
+} from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
@@ -11,7 +23,9 @@ import {
   strategyTrialsQuery,
   type TearsheetFreq,
 } from '@/api/queries'
+import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
 import { Disclosure, type MethodologyItem, MethodologyPopover, PageSkeleton, StatusBadge } from '@/components/Primitives'
+import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { cn } from '@/lib/utils'
 import { BacktestComparisonMatrix } from './BacktestComparisonMatrix'
 import { MonteCarloPanel, StrategySignalCard } from './MonteCarloAndSignalView'
@@ -57,6 +71,23 @@ export type StrategyDetailTab = 'tearsheet' | 'mc_signal' | 'friction_regime'
 const EMPTY_STRATEGIES: StrategyRecordModel[] = []
 const EMPTY_FAMILIES: StrategyFamilyFdrSummaryModel[] = []
 
+const TEARSHEET_EXPLAINER = [
+  '上方主图对比含真实交易成本的 Stage B 策略净值（绿线）与同基准 B（灰虚线），并标注危机阴影区间。',
+  '中图展示水下回撤与容忍红线，下图展示动态仓位暴露轨迹，三图十字光标与缩放区间完全同步。',
+  '详细统计矩阵、11 项硬门控、DSR/HAC 与月度收益表已收纳至下方「专家统计审计」折叠区。',
+] as const
+
+const MC_EXPLAINER = [
+  '顶部试跑栏支持在 <1s 内即时调整窗口、引擎与波动倍数，生成 1,000 条真实经验路径与 25 条可点轨迹。',
+  '点击扇形图中任意一条样本轨即可跨净值/回撤双图高亮并查看该路径的年化 CAGR 与最大回撤。',
+  '旧缓存快照若无经验直方图会明确标示“分位数估算轮廓”，点击试跑即可生成真实经验分布。',
+] as const
+
+const STRESS_EXPLAINER = [
+  '检验策略在滑点放大、延迟调仓与四大历史危机窗口下的收益衰减情况。',
+  '因果四态波动分期热力图确保收益并非只来自单一低波牛市区间。',
+] as const
+
 function parseDetailTab(raw: string | null): StrategyDetailTab {
   if (raw === 'friction_regime' || raw === 'reality_gap' || raw === 'crisis') return 'friction_regime'
   if (raw === 'mc_signal' || raw === 'monte_carlo' || raw === 'signal') return 'mc_signal'
@@ -67,11 +98,14 @@ export function StrategiesWorkbenchPanel({
   urlTabParam = { key: 'tab', value: 'strategies' },
   onOpenLedgerDrawer,
   onSelectEventById,
+  onSelectEventByKey,
 }: {
   urlTabParam?: { key: string; value: string }
   onOpenLedgerDrawer?: (scope?: LedgerScope) => void
   onSelectEventById?: (eventId: number) => void
+  onSelectEventByKey?: (key: string, version?: number) => void
 } = {}) {
+  const { openCopilot } = useAiWorkspace()
   const [searchParams, setSearchParams] = useSearchParams()
   const listQuery = useQuery(strategiesQuery)
   const trialsQuery = useQuery(strategyTrialsQuery)
@@ -112,13 +146,47 @@ export function StrategiesWorkbenchPanel({
     return selectedGroup.promotedVersion ?? selectedGroup.latest
   }, [selectedGroup, strategyByUrlId, urlVer])
 
+  useReportAiContext({
+    focusStrategy: selectedStrategy
+      ? {
+          id: selectedStrategy.id,
+          key: selectedStrategy.key,
+          version: selectedStrategy.version,
+          name: readStrategyName(selectedStrategy),
+        }
+      : null,
+    focusEvent: null,
+  })
+
   const report = useMemo(
     () => parseStrategyReport(selectedStrategy?.latest_trial?.report ?? selectedStrategy?.latest_report),
     [selectedStrategy],
   )
   const d3Config = useMemo(() => readStrategyD3Config(selectedStrategy?.definition), [selectedStrategy?.definition])
   const maxTolerableDdPct = report?.max_tolerable_dd_pct ?? d3Config.maxTolerableDdPct
-  const referencedEvents = useMemo(() => extractReferencedEvents(selectedStrategy?.definition), [selectedStrategy?.definition])
+  const referencedEventsFromDef = useMemo(
+    () => extractReferencedEvents(selectedStrategy?.definition),
+    [selectedStrategy?.definition],
+  )
+  const lineageEventPills = useMemo(() => {
+    const out: Array<{ id?: number; key: string; name: string; version?: number | null }> = []
+    const seen = new Set<string>()
+    for (const ev of selectedStrategy?.referenced_events ?? []) {
+      const k = ev.key.trim()
+      if (!k || seen.has(k)) continue
+      seen.add(k)
+      out.push({ id: ev.id, key: k, name: ev.name || k })
+    }
+    for (const ref of referencedEventsFromDef) {
+      const k = ref.event_key.trim()
+      if (!k || seen.has(k)) continue
+      seen.add(k)
+      const parsedVer = /^\d+$/.test(ref.event_version.trim()) ? Number(ref.event_version.trim()) : null
+      out.push({ key: k, name: k, version: parsedVer })
+    }
+    return out
+  }, [referencedEventsFromDef, selectedStrategy?.referenced_events])
+
   const familyKey = selectedStrategy?.hypothesis_family ?? null
   const familyFdr = useMemo(
     () => (familyKey ? families.find((f) => f.hypothesis_family === familyKey) ?? null : null),
@@ -224,6 +292,43 @@ export function StrategiesWorkbenchPanel({
   const mddBPct = report?.mdd_strat_dev_stage_b_frac != null ? Math.abs(report.mdd_strat_dev_stage_b_frac) * 100 : null
   const benchBMddPct = report?.dev_benchmark?.mdd_b_stage_b_frac != null ? Math.abs(report.dev_benchmark.mdd_b_stage_b_frac) * 100 : null
 
+  const mechanismSummary = (() => {
+    if (!selectedStrategy) return ''
+    const desc = readStrategyDescription(selectedStrategy)
+    if (desc) return desc
+    const def = selectedStrategy.definition ?? {}
+    const regime = (def.regime as Record<string, unknown> | undefined) ?? {}
+    const symbols = readStrategySymbols(selectedStrategy)
+    const sigStr =
+      regime.mode === 'vote_ladder' && Array.isArray(regime.votes)
+        ? `多信号投票（${regime.votes.map(summarizeSignalNode).join(' | ')}）`
+        : summarizeSignalNode(regime.signal)
+    return `${STRATEGY_OBJECTIVE_META[selectedStrategy.objective_enum].shortLabel} · 标的 ${symbols.slice(0, 4).join('/') || '—'} · 规则 ${sigStr}`
+  })()
+
+  const stabilitySummary = (() => {
+    const wf = report?.walk_forward
+    if (wf && wf.folds.length > 0) {
+      return {
+        headline: `滚动 ${wf.passed_folds}/${wf.folds.length} 折通过`,
+        sub:
+          report?.oos_pass != null
+            ? `OOS ${report.oos_pass ? '已通过' : '未通过'}`
+            : '样本外封存中',
+      }
+    }
+    if (report?.oos_pass != null) {
+      return {
+        headline: report.oos_pass ? '样本外已验证' : '样本外未通过',
+        sub: sharpeB != null ? `Dev 夏普 ${fmtFixed(sharpeB, 2, true)}` : '已揭封核验',
+      }
+    }
+    return {
+      headline: sharpeB != null ? `Dev 夏普 ${fmtFixed(sharpeB, 2, true)}` : '待多周期核验',
+      sub: `OOS 额度 ${selectedStrategy?.lineage_peeks_used ?? 0}/${STRATEGY_MAX_OOS_PEEKS}`,
+    }
+  })()
+
   const singleStatusBadge = !selectedStrategy
     ? null
     : selectedStrategy.status === 'promoted'
@@ -257,6 +362,10 @@ export function StrategiesWorkbenchPanel({
         },
       ]
     : []
+
+  const tearsheetVerdictHeadline = selectedStrategy
+    ? `Stage B 含摩擦年化 ${fmtPctVal(cagrBPct, 1, true)}（相对基准 ${fmtPpVal(activeCagrPp, 1, true)}），最大回撤 ${mddBPct != null ? `-${mddBPct.toFixed(1)}%` : '—'}（基准 ${benchBMddPct != null ? `-${benchBMddPct.toFixed(0)}%` : '—'}）`
+    : undefined
 
   return (
     <div className="flex flex-col gap-4">
@@ -295,7 +404,7 @@ export function StrategiesWorkbenchPanel({
         </div>
       )}
 
-      {/* Main War-Room Grid: Collapsible Sticky 276px Left Rail + Above-The-Fold Chart Canvas */}
+      {/* Main Grid: Collapsible Sticky 276px Left Rail + 3-Layer Progressive Disclosure Workspace */}
       <div
         className={cn(
           'grid grid-cols-1 gap-5',
@@ -334,7 +443,7 @@ export function StrategiesWorkbenchPanel({
           )}
 
           {!selectedStrategy || !selectedGroup ? (
-            <div className="tb-glass flex flex-col items-center gap-2 rounded-xl border-dashed p-8 text-center text-xs text-secondary">
+            <div className="tb-plate flex flex-col items-center gap-2 border-dashed p-8 text-center text-xs text-secondary">
               <p className="text-sm font-semibold text-primary">声明式量化策略验证工作区（只读）</p>
               <p>
                 请通过 CLI（<code className="font-mono text-primary">tb strategies qualify --spec ... --commit</code>）提交策略与蒙特卡洛压测。
@@ -352,10 +461,10 @@ export function StrategiesWorkbenchPanel({
             </div>
           ) : (
             <>
-              {/* Compact 48px Glass Hero Strip: Title + 4 Hero KPIs + 1 Status Badge + `ⓘ 规格与门控详情` */}
+              {/* LAYER 1 (Default Open): 3-Second Plain-Chinese Strategy Card + 4 Health Tiles + Lineage + DeepSeek */}
               <div
                 aria-label="策略核心概览带"
-                className="tb-glass flex flex-col gap-3 rounded-xl px-4 py-3 text-xs"
+                className="tb-plate flex flex-col gap-3 px-4 py-3.5 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -403,6 +512,20 @@ export function StrategiesWorkbenchPanel({
                   </div>
 
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openCopilot({
+                          prompt: `请诊断当前策略「${readStrategyName(selectedStrategy)} (${selectedStrategy.key} v${selectedStrategy.version})」的收益、回撤、换年代稳健性与当前门控卡点，给我 3 条具体且不违反防过拟合纪律的改进思路。`,
+                        })
+                      }
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/35 bg-accent-violet/10 px-2.5 text-xs font-medium text-primary transition-colors hover:border-accent-violet/65 hover:bg-accent-violet/18"
+                    >
+                      <span aria-hidden="true" className="text-accent-violet">
+                        ✦
+                      </span>
+                      <span>问 DeepSeek：怎么改进？</span>
+                    </button>
                     <MethodologyPopover
                       label="规格与门控详情"
                       title={`${readStrategyName(selectedStrategy)} · 规格与门控详情`}
@@ -419,12 +542,44 @@ export function StrategiesWorkbenchPanel({
                   </div>
                 </div>
 
-                {/* 4-KPI Sleek Strip (Zero Bloat — Charts Sit Directly Below!) */}
-                <div className="grid grid-cols-2 gap-2.5 border-t border-border/80 pt-2.5 lg:grid-cols-4 tabular-nums">
-                  <div className="flex items-baseline justify-between gap-2 rounded-lg bg-canvas/70 px-3 py-2">
-                    <span className="text-xs text-secondary">年化 CAGR</span>
+                {/* 1-Line Plain-Chinese Mechanism + Clickable Upstream Event Lineage Pills */}
+                <div className="flex flex-wrap items-center gap-2 text-xs text-secondary">
+                  <p className="min-w-0 flex-1 leading-relaxed">{mechanismSummary}</p>
+                  {lineageEventPills.map((ev) => (
+                    <button
+                      key={`dep-ev-${ev.key}`}
+                      type="button"
+                      data-testid={`strategy-lineage-event-${ev.key}`}
+                      onClick={() => {
+                        if (ev.id != null && ev.id > 0 && onSelectEventById) {
+                          onSelectEventById(ev.id)
+                        } else if (onSelectEventByKey) {
+                          onSelectEventByKey(ev.key, ev.version ?? undefined)
+                        }
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-xs font-medium text-info transition-colors hover:border-sky-400 hover:bg-sky-500/18"
+                    >
+                      <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>依赖事件 {ev.name}</span>
+                      <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
+
+                {/* 4 Plain-Chinese Health Tiles (`赚不赚钱` · `抗不抗跌` · `换年代灵不灵` · `当前卡点`) */}
+                <div
+                  aria-label="策略四维白话体检"
+                  className="grid grid-cols-2 gap-2.5 border-t border-border/80 pt-2.5 lg:grid-cols-4 tabular-nums"
+                >
+                  <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                    <span className="text-xs text-secondary">赚不赚钱</span>
                     <div className="flex items-baseline gap-1.5 font-mono">
-                      <span className={cn('text-sm font-semibold', cagrBPct == null ? 'text-muted' : cagrBPct >= 0 ? 'text-pos' : 'text-neg')}>
+                      <span
+                        className={cn(
+                          'text-sm font-semibold',
+                          cagrBPct == null ? 'text-muted' : cagrBPct >= 0 ? 'text-pos' : 'text-neg',
+                        )}
+                      >
                         {fmtPctVal(cagrBPct, 2, true)}
                       </span>
                       {activeCagrPp != null && (
@@ -433,39 +588,75 @@ export function StrategiesWorkbenchPanel({
                         </span>
                       )}
                     </div>
+                    <span className="font-mono text-xs text-muted">年化 CAGR · 夏普 Sharpe {fmtFixed(sharpeB, 2, true)}</span>
                   </div>
-                  <div className="flex items-baseline justify-between gap-2 rounded-lg bg-canvas/70 px-3 py-2">
-                    <span className="text-xs text-secondary">夏普 Sharpe</span>
-                    <span className="font-mono text-sm font-semibold text-primary">{fmtFixed(sharpeB, 2, true)}</span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-2 rounded-lg bg-canvas/70 px-3 py-2">
-                    <span className="text-xs text-secondary">最大回撤 MaxDD</span>
+
+                  <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                    <span className="text-xs text-secondary">抗不抗跌</span>
                     <div className="flex items-baseline gap-1.5 font-mono">
                       <span className={cn('text-sm font-semibold', mddBPct != null ? 'text-neg' : 'text-muted')}>
                         {mddBPct != null ? `-${mddBPct.toFixed(1)}%` : '—'}
                       </span>
                       {benchBMddPct != null && <span className="text-xs text-muted">基准 -{benchBMddPct.toFixed(0)}%</span>}
                     </div>
+                    <span className="text-xs text-muted">
+                      {maxTolerableDdPct != null
+                        ? `最大回撤 MaxDD · 红线 -${maxTolerableDdPct.toFixed(0)}%`
+                        : '含摩擦最大回撤 MaxDD'}
+                    </span>
                   </div>
-                  <div className="flex items-baseline justify-between gap-2 rounded-lg bg-canvas/70 px-3 py-2">
-                    <span className="text-xs text-secondary">门控进度</span>
+
+                  <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                    <span className="text-xs text-secondary">换年代灵不灵</span>
+                    <span className="font-mono text-sm font-semibold text-primary">{stabilitySummary.headline}</span>
+                    <span className="text-xs text-muted">{stabilitySummary.sub}</span>
+                  </div>
+
+                  <div className="tb-plate-hairline flex flex-col gap-0.5 px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-secondary">当前卡点</span>
+                      <span className="font-mono text-xs text-muted">
+                        门控进度{' '}
+                        <strong
+                          className={cn(
+                            gateProgress && gateProgress.passedCount === gateProgress.totalCount
+                              ? 'text-pos'
+                              : gateProgress && gateProgress.passedCount >= 6
+                                ? 'text-warn'
+                                : 'text-neg',
+                          )}
+                        >
+                          {gateProgress ? `${gateProgress.passedCount}/${gateProgress.totalCount}` : '—'}
+                        </strong>
+                      </span>
+                    </div>
                     <span
                       className={cn(
-                        'font-mono text-sm font-semibold',
-                        gateProgress && gateProgress.passedCount === gateProgress.totalCount
+                        'truncate text-sm font-semibold',
+                        selectedStrategy.status === 'promoted'
                           ? 'text-pos'
-                          : gateProgress && gateProgress.passedCount >= 6
-                            ? 'text-warn'
-                            : 'text-neg',
+                          : selectedStrategy.promote_eligible || canPromote
+                            ? 'text-info'
+                            : 'text-warn',
                       )}
+                      title={blockReason || '门控已通过'}
                     >
-                      {gateProgress ? `${gateProgress.passedCount}/${gateProgress.totalCount}` : '—'}
+                      {selectedStrategy.status === 'promoted'
+                        ? '已实盘运行'
+                        : canPromote
+                          ? '待人工 CLI 晋升'
+                          : blockReason || '待探索验证'}
+                    </span>
+                    <span className="text-xs text-muted">
+                      {selectedStrategy.promote_recheck_after
+                        ? `复检解锁 ${selectedStrategy.promote_recheck_after}`
+                        : `OOS 查看 ${selectedStrategy.lineage_peeks_used}/${STRATEGY_MAX_OOS_PEEKS}`}
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* Hero Sub-View Switcher: Backtest | Monte Carlo Showcase (with badge!) | Stress & Crisis */}
+              {/* Hero Sub-View Switcher: Backtest | Monte Carlo Showcase | Stress & Crisis */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
                   role="group"
@@ -533,37 +724,65 @@ export function StrategiesWorkbenchPanel({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-info transition-colors hover:bg-sky-500/18"
                   >
                     <Dices className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{mcRunCount > 0 ? `查看 ${mcRunCount} 组蒙特卡洛路径图` : '进入蒙特卡洛压测工作室'}</span>
+                    <span>{mcRunCount > 0 ? `查看 ${mcRunCount} 组蒙特卡洛路径图` : '进入蒙特卡洛实时试跑'}</span>
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 )}
               </div>
 
-              {/* Sub-View 1: Hero 3-Pane Tearsheet (updates in-place, ZERO LWC remounts) + 2x2 Matrix + Gate Summary */}
+              {/* LAYER 2 (Default Open): 1 Hero Interactive Chart inside <TelemetryPlate> */}
               {activeTab === 'tearsheet' && (
                 <div className="flex flex-col gap-4">
-                  <StrategyTearsheetChart
-                    tearsheet={tearsheet}
-                    isPending={tearsheetQuery.isPending}
-                    isError={tearsheetQuery.isError}
-                    freq={tearsheetFreq}
-                    onFreqChange={setTearsheetFreq}
-                    maxTolerableDdPct={maxTolerableDdPct}
-                  />
-                  <BacktestComparisonMatrix
-                    key={`bcm-${selectedStrategy.id}`}
-                    strategyId={selectedStrategy.id}
-                    report={report}
-                    maxTolerableDdPct={maxTolerableDdPct}
-                    onOpenStressTab={() => selectTarget(selectedGroup.key, urlVer ?? undefined, 'friction_regime')}
-                  />
-                  <StrategyGateFunnel strategy={selectedStrategy} report={report} familyFdr={familyFdr} />
-                  <Disclosure
-                    ariaLabel="深层拆解折叠区"
-                    label="深层拆解（月度日历 · 同步滚动诊断 · 前五大回撤与调仓流水）"
-                    summary={`日历 ${tearsheet?.calendar_returns?.length ?? 0} 年 · 调仓 ${tearsheet?.blotter_total_events ?? tearsheet?.blotter?.length ?? 0} 次`}
+                  <TelemetryPlate
+                    title="策略净值、回撤与仓位暴露"
+                    subtitle={`${selectedStrategy.key} v${selectedStrategy.version}`}
+                    verdictHeadline={tearsheetVerdictHeadline}
+                    verdictTone={activeCagrPp != null && activeCagrPp >= 0 ? 'pos' : 'warn'}
+                    explainerTitle="策略净值与暴露曲线 · 怎么看"
+                    explainerSteps={TEARSHEET_EXPLAINER}
+                    chartFocus={{
+                      chartId: `strategy-tearsheet-${selectedStrategy.id}`,
+                      title: `${readStrategyName(selectedStrategy)} 净值与回撤曲线`,
+                      summaryMetrics: {
+                        cagr_b_pct: cagrBPct,
+                        sharpe_b: sharpeB,
+                        mdd_b_pct: mddBPct,
+                      },
+                    }}
                   >
-                    <div className="flex flex-col gap-3 p-3.5">
+                    <StrategyTearsheetChart
+                      tearsheet={tearsheet}
+                      isPending={tearsheetQuery.isPending}
+                      isError={tearsheetQuery.isError}
+                      freq={tearsheetFreq}
+                      onFreqChange={setTearsheetFreq}
+                      maxTolerableDdPct={maxTolerableDdPct}
+                    />
+                  </TelemetryPlate>
+
+                  {/* LAYER 3 (Default Collapsed Accordion): Academic Statistical Audit Matrix + 11 Hard Gates */}
+                  <Disclosure
+                    ariaLabel="专家统计审计折叠区"
+                    label="专家统计审计 · 11 项硬门控 / DSR / HAC / 参数高原 / WF"
+                    summary={`门控 ${gateProgress ? `${gateProgress.passedCount}/${gateProgress.totalCount}` : '—'} · 日历 ${tearsheet?.calendar_returns?.length ?? 0} 年 · 调仓 ${tearsheet?.blotter_total_events ?? tearsheet?.blotter?.length ?? 0} 次`}
+                    badge={
+                      gateProgress ? (
+                        <StatusBadge tone={gateProgress.passedCount === gateProgress.totalCount ? 'pos' : 'neutral'}>
+                          {gateProgress.passedCount}/{gateProgress.totalCount} 门控
+                        </StatusBadge>
+                      ) : undefined
+                    }
+                    defaultOpen={false}
+                  >
+                    <div className="flex flex-col gap-4 p-4">
+                      <BacktestComparisonMatrix
+                        key={`bcm-${selectedStrategy.id}`}
+                        strategyId={selectedStrategy.id}
+                        report={report}
+                        maxTolerableDdPct={maxTolerableDdPct}
+                        onOpenStressTab={() => selectTarget(selectedGroup.key, urlVer ?? undefined, 'friction_regime')}
+                      />
+                      <StrategyGateFunnel strategy={selectedStrategy} report={report} familyFdr={familyFdr} />
                       <MonthlyReturnHeatmap rows={tearsheet?.calendar_returns} isPending={tearsheetQuery.isPending} />
                       <RollingDiagnosticsStrip series={tearsheet?.series} isPending={tearsheetQuery.isPending} />
                       <RebalanceBlotterPanel
@@ -579,18 +798,33 @@ export function StrategiesWorkbenchPanel({
                 </div>
               )}
 
-              {/* Sub-View 2: Hero Monte Carlo Studio & Live Target Exposure Signal */}
+              {/* Sub-View 2: Live Interactive Monte Carlo Studio + Live Target Exposure Signal */}
               {activeTab === 'mc_signal' && (
                 <div className="flex flex-col gap-4">
-                  <MonteCarloPanel
-                    key={`mc-${selectedStrategy.id}`}
-                    strategyId={selectedStrategy.id}
-                    strategyKey={selectedStrategy.key}
-                    version={selectedStrategy.version}
-                    tearsheetSeries={tearsheet?.freq === 'daily' ? tearsheet.series : null}
-                    tearsheetFreq={tearsheet?.freq ?? tearsheetFreq}
-                    maxTolerableDdPct={maxTolerableDdPct}
-                  />
+                  <TelemetryPlate
+                    title="蒙特卡洛压力测试与实时试跑"
+                    subtitle={`${selectedStrategy.key} v${selectedStrategy.version}`}
+                    explainerTitle="蒙特卡洛路径扇形与直方图 · 怎么看"
+                    explainerSteps={MC_EXPLAINER}
+                    chartFocus={{
+                      chartId: `strategy-mc-${selectedStrategy.id}`,
+                      title: `${readStrategyName(selectedStrategy)} 蒙特卡洛尾部风险压测`,
+                      summaryMetrics: {
+                        saved_runs: mcRunCount,
+                        max_tolerable_dd_pct: maxTolerableDdPct ?? null,
+                      },
+                    }}
+                  >
+                    <MonteCarloPanel
+                      key={`mc-${selectedStrategy.id}`}
+                      strategyId={selectedStrategy.id}
+                      strategyKey={selectedStrategy.key}
+                      version={selectedStrategy.version}
+                      tearsheetSeries={tearsheet?.freq === 'daily' ? tearsheet.series : null}
+                      tearsheetFreq={tearsheet?.freq ?? tearsheetFreq}
+                      maxTolerableDdPct={maxTolerableDdPct}
+                    />
+                  </TelemetryPlate>
                   <StrategySignalCard
                     key={`sig-${selectedStrategy.id}`}
                     strategyId={selectedStrategy.id}
@@ -602,20 +836,31 @@ export function StrategiesWorkbenchPanel({
 
               {/* Sub-View 3: Stress & Crisis Deep Dive */}
               {activeTab === 'friction_regime' && (
-                <StrategyStressView
-                  strategyId={selectedStrategy.id}
-                  strategyKey={selectedStrategy.key}
-                  report={report}
-                  definition={selectedStrategy.definition}
-                />
+                <TelemetryPlate
+                  title="摩擦衰减、危机解剖与四态波动稳定性"
+                  subtitle={`${selectedStrategy.key} v${selectedStrategy.version}`}
+                  explainerTitle="压力测试与危机解剖 · 怎么看"
+                  explainerSteps={STRESS_EXPLAINER}
+                  chartFocus={{
+                    chartId: `strategy-stress-${selectedStrategy.id}`,
+                    title: `${readStrategyName(selectedStrategy)} 压力与危机分期表现`,
+                  }}
+                >
+                  <StrategyStressView
+                    strategyId={selectedStrategy.id}
+                    strategyKey={selectedStrategy.key}
+                    report={report}
+                    definition={selectedStrategy.definition}
+                  />
+                </TelemetryPlate>
               )}
 
-              {/* Collapsed Read-Only Spec & Audit Footer (Always below hero charts!) */}
+              {/* Collapsed Read-Only Spec & Audit Footer */}
               <StrategySpecBar
                 key={`spec-${selectedStrategy.id}`}
                 strategy={selectedStrategy}
                 d3Config={d3Config}
-                referencedEvents={referencedEvents}
+                referencedEvents={referencedEventsFromDef}
               />
             </>
           )}
