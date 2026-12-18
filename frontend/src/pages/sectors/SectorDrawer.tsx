@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router'
-import { type Period, type SectorDetail, type SectorStretch, sectorQuery } from '@/api/queries'
+import { type Period, type SectorDetail, type SectorRow, type SectorStretch, sectorQuery } from '@/api/queries'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { type SyncedGroupPane, SyncedPaneGroup } from '@/components/charts/SyncedPaneGroup'
 import { Inspector, Segmented, SortHeader, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
@@ -11,11 +10,26 @@ import { percent, ratio } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { fmtFixed } from '@/pages/market/marketFormat'
 import { ToggleChip } from '@/pages/market/marketUi'
+import { describeFlowSource, FLOW_REGIME_META, resolveFlowRegime } from './sectorDisplay'
 import { strength, TREND_STYLE } from './sectorStyles'
 
 type HoldingRow = SectorDetail['holdings'][number]
 type HoldingView = 'strength' | 'pullback'
-type HoldingSortKey = 'default' | 'symbol' | 'weight' | 'rel_1w' | 'rel_1m' | 'rel_vs_sector_1m' | 'trend' | 'rvol_1d' | 'resilience_status' | 'd_atr' | 's50' | 'rr' | 'ema20' | 'sma50'
+type HoldingSortKey =
+  | 'default'
+  | 'symbol'
+  | 'weight'
+  | 'rel_1w'
+  | 'rel_1m'
+  | 'rel_vs_sector_1m'
+  | 'trend'
+  | 'rvol_1d'
+  | 'resilience_status'
+  | 'd_atr'
+  | 's50'
+  | 'rr'
+  | 'ema20'
+  | 'sma50'
 
 const TREND_ORDER: Record<string, number> = { 上升: 3, 震荡: 2, 下降: 1 }
 const MA_RANK: Record<string, number> = { never_broke: 3, reclaimed: 2, below: 1 }
@@ -52,7 +66,11 @@ function fmtMa(state: string | null | undefined, date: string | null | undefined
 
 function resilienceTuple(h: HoldingRow, phase: string | undefined): [number, number, number, string] {
   if (!h.us_listed) return [9, Infinity, Infinity, h.symbol]
-  const [nD, nS, nR] = [h.d_atr != null ? -h.d_atr : Infinity, h.s50 != null ? -h.s50 : Infinity, h.rr != null ? -h.rr : Infinity]
+  const [nD, nS, nR] = [
+    h.d_atr != null ? -h.d_atr : Infinity,
+    h.s50 != null ? -h.s50 : Infinity,
+    h.rr != null ? -h.rr : Infinity,
+  ]
   if (h.resilience_status === 'held_plus') return [0, nD, nS, h.symbol]
   if (h.resilience_status === 'held') return [1, nD, nS, h.symbol]
   if (phase === 'rebound') {
@@ -71,7 +89,17 @@ function numericVal(h: HoldingRow, k: HoldingSortKey): number | null {
   if (k === 'resilience_status') return STATUS_META[h.resilience_status]?.rank ?? 0
   if (k === 'ema20') return h.ema20_state ? (MA_RANK[h.ema20_state] ?? null) : null
   if (k === 'sma50') return h.sma50_state ? (MA_RANK[h.sma50_state] ?? null) : null
-  if (k === 'rel_1w' || k === 'rel_1m' || k === 'rel_vs_sector_1m' || k === 'rvol_1d' || k === 'd_atr' || k === 's50' || k === 'rr') return h[k] ?? null
+  if (
+    k === 'rel_1w' ||
+    k === 'rel_1m' ||
+    k === 'rel_vs_sector_1m' ||
+    k === 'rvol_1d' ||
+    k === 'd_atr' ||
+    k === 's50' ||
+    k === 'rr'
+  ) {
+    return h[k] ?? null
+  }
   return null
 }
 
@@ -139,6 +167,7 @@ export function SectorDrawer({
   period,
   onPeriodChange,
   stretch,
+  rowMeta,
   variant = 'docked',
   onClose,
 }: {
@@ -146,6 +175,10 @@ export function SectorDrawer({
   period: Period
   onPeriodChange: (next: Period) => void
   stretch?: SectorStretch | null
+  rowMeta?: Pick<
+    SectorRow,
+    'weighting_mode' | 'large_net' | 'large_net_5d' | 'flow_regime' | 'flow_coverage' | 'flow_coverage_pct'
+  > | null
   variant?: 'docked' | 'overlay'
   onClose: () => void
 }) {
@@ -193,14 +226,25 @@ export function SectorDrawer({
           <div data-testid="sector-synced-charts">
             <SyncedPaneGroup panes={panes} layout="stacked" showZones={false} />
           </div>
-          <Holdings key={query.data.symbol} data={query.data} stretch={stretch} />
+          <Holdings key={query.data.symbol} data={query.data} stretch={stretch} rowMeta={rowMeta} />
         </div>
       )}
     </Inspector>
   )
 }
 
-function Holdings({ data, stretch }: { data: SectorDetail; stretch?: SectorStretch | null }) {
+function Holdings({
+  data,
+  stretch,
+  rowMeta,
+}: {
+  data: SectorDetail
+  stretch?: SectorStretch | null
+  rowMeta?: Pick<
+    SectorRow,
+    'weighting_mode' | 'large_net' | 'large_net_5d' | 'flow_regime' | 'flow_coverage' | 'flow_coverage_pct'
+  > | null
+}) {
   const { openQuickFact } = useQuickFact()
   const [view, setView] = useState<HoldingView>('strength')
   const [hideSpec, setHideSpec] = useState(false)
@@ -224,6 +268,18 @@ function Holdings({ data, stretch }: { data: SectorDetail; stretch?: SectorStret
     }
     return null
   }, [data.candles, data.ma_labels, data.ma_long, stretch?.ext200_pct])
+
+  const flowRegimeMeta = rowMeta ? FLOW_REGIME_META[resolveFlowRegime(rowMeta)] : null
+  const flowSourceBadge = rowMeta
+    ? describeFlowSource({
+        weighting_mode: rowMeta.weighting_mode,
+        large_net: rowMeta.large_net,
+        large_net_5d: rowMeta.large_net_5d,
+        flow_coverage: rowMeta.flow_coverage ?? data.flow_coverage,
+        flow_coverage_pct: rowMeta.flow_coverage_pct,
+      })
+    : null
+
   const toggleSort = (key: HoldingSortKey) =>
     setSort((p) => (p.key === key ? { key, dir: p.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: key === 'symbol' ? 'asc' : 'desc' }))
 
@@ -260,7 +316,10 @@ function Holdings({ data, stretch }: { data: SectorDetail; stretch?: SectorStret
 
   return (
     <section aria-label="成分股明细" className="flex flex-col gap-2.5">
-      <div aria-label="成分摘要" className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-md border border-border bg-canvas px-3 py-2 text-xs text-secondary tabular-nums">
+      <div
+        aria-label="成分摘要"
+        className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md border border-border bg-canvas px-3 py-2 text-xs text-secondary tabular-nums"
+      >
         <span>机构龙头 <strong className="font-mono text-primary">{data.leader_count ?? '—'}</strong> 只</span>
         <span>·</span>
         <span>情绪股 <strong className="font-mono text-primary">{data.spec_count ?? '—'}</strong> 只</span>
@@ -272,6 +331,16 @@ function Holdings({ data, stretch }: { data: SectorDetail; stretch?: SectorStret
             title={stretch?.ext200_pct_rank != null ? `距 200 日均线偏离 ${percent(ext200Pct)} · 历史分位 ${stretch.ext200_pct_rank.toFixed(0)}%` : `距 200 日均线偏离 ${percent(ext200Pct)}`}
           >
             <span aria-label="200D偏离">200D偏离 {percent(ext200Pct)}</span>
+          </StatusBadge>
+        )}
+        {flowRegimeMeta && (
+          <StatusBadge tone={flowRegimeMeta.tone} title={flowRegimeMeta.desc}>
+            {flowRegimeMeta.badge}
+          </StatusBadge>
+        )}
+        {flowSourceBadge && (
+          <StatusBadge tone={flowSourceBadge.tone} title={flowSourceBadge.title}>
+            {flowSourceBadge.label}
           </StatusBadge>
         )}
         <span>·</span>
@@ -327,7 +396,14 @@ function Holdings({ data, stretch }: { data: SectorDetail; stretch?: SectorStret
                 const stInfo = STATUS_META[h.resilience_status] ?? STATUS_META.inactive!
                 const ema = fmtMa(h.ema20_state, h.reclaim_ema20_date)
                 const sma = fmtMa(h.sma50_state, h.reclaim_sma50_date)
-                const tier = h.tier === 'leader' ? { l: '龙头', t: 'pos' as const } : h.tier === 'core_mid' ? { l: '中坚', t: 'neutral' as const } : h.tier === 'speculative' ? { l: '🔥情绪', t: 'warn' as const } : null
+                const tier =
+                  h.tier === 'leader'
+                    ? { l: '龙头', t: 'pos' as const }
+                    : h.tier === 'core_mid'
+                      ? { l: '中坚', t: 'neutral' as const }
+                      : h.tier === 'speculative'
+                        ? { l: '🔥情绪', t: 'warn' as const }
+                        : null
                 return (
                   <tr key={h.symbol} className="group h-10 border-b border-border last:border-b-0 hover:bg-hover/60">
                     <td className="px-2.5 py-2 whitespace-nowrap">
@@ -338,11 +414,23 @@ function Holdings({ data, stretch }: { data: SectorDetail; stretch?: SectorStret
                           </button>
                         ) : <span className="font-mono font-medium text-primary">{h.symbol}</span>}
                         {tier && <StatusBadge tone={tier.t}>{tier.l}</StatusBadge>}
-                        {h.is_theme_anchor ? <StatusBadge tone="info" title="赛道流动性中军">中军</StatusBadge>
-                          : (h.event_gap_flag || flags.includes('event_gap')) ? <span aria-label="事件跳空标记" title="回调窗口内存在财报日或单日跳空 ≥15%" className="text-xs text-warn">⚠</span>
-                          : lowConf ? <StatusBadge tone="stale" title="缺 SEC 点时财报，已按市场指标兜底"><span aria-label="低置信度标记">低置信</span></StatusBadge> : null}
+                        {h.is_theme_anchor ? (
+                          <StatusBadge tone="info" title="赛道流动性中军">中军</StatusBadge>
+                        ) : h.event_gap_flag || flags.includes('event_gap') ? (
+                          <span aria-label="事件跳空标记" title="回调窗口内存在财报日或单日跳空 ≥15%" className="text-xs text-warn">⚠</span>
+                        ) : lowConf ? (
+                          <StatusBadge tone="stale" title="缺 SEC 点时财报，已按市场指标兜底">
+                            <span aria-label="低置信度标记">低置信</span>
+                          </StatusBadge>
+                        ) : null}
                         {h.us_listed && (
-                          <Link to={`/valuation?symbols=${encodeURIComponent(h.symbol)}&symbol=${encodeURIComponent(h.symbol)}`} className="ml-auto text-xs text-info opacity-0 transition-opacity hover:underline group-hover:opacity-100 group-focus-within:opacity-100">估值 →</Link>
+                          <button
+                            type="button"
+                            onClick={() => openQuickFact(h.symbol)}
+                            className="ml-auto text-xs text-info opacity-0 transition-opacity hover:underline group-hover:opacity-100 group-focus-within:opacity-100"
+                          >
+                            速览 →
+                          </button>
                         )}
                       </div>
                     </td>

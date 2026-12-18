@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { expect, test, vi } from 'vitest'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
 import type { Trail } from '@/api/queries'
-import { RrgChart } from './RrgChart'
+import { RrgChart, type RrgFlowResonanceMeta } from './RrgChart'
 
 const liveLikeTrails: Trail[] = [
   {
@@ -90,6 +90,45 @@ const liveLikeTrails: Trail[] = [
   },
 ]
 
+const twelveWeekTrails: Trail[] = [
+  {
+    symbol: 'XLK',
+    label: '科技',
+    group: 'xl',
+    quadrant: '领先',
+    period: 'week',
+    points: Array.from({ length: 12 }, (_, idx) => ({
+      date: `2026-09-${String(idx + 1).padStart(2, '0')}`,
+      ratio: 98.2 + idx * 0.45,
+      momentum: 99.1 + idx * 0.25,
+    })),
+  },
+  {
+    symbol: 'XLE',
+    label: '能源',
+    group: 'xl',
+    quadrant: '转弱',
+    period: 'week',
+    points: Array.from({ length: 12 }, (_, idx) => ({
+      date: `2026-09-${String(idx + 1).padStart(2, '0')}`,
+      ratio: 103.4 - idx * 0.12,
+      momentum: 101.8 - idx * 0.24,
+    })),
+  },
+  {
+    symbol: 'AIDC',
+    label: 'NeoCloud',
+    group: 'themes',
+    quadrant: '领先',
+    period: 'week',
+    points: Array.from({ length: 12 }, (_, idx) => ({
+      date: `2026-09-${String(idx + 1).padStart(2, '0')}`,
+      ratio: 99.5 + idx * 0.6,
+      momentum: 100.2 + idx * 0.3,
+    })),
+  },
+]
+
 function headCoords(svg: HTMLElement, symbol: string): { cx: number; cy: number; tx: number; ty: number; anchor: string } {
   const group = svg.querySelector(`g[data-symbol="${symbol}"]`)
   expect(group).not.toBeNull()
@@ -105,6 +144,11 @@ function headCoords(svg: HTMLElement, symbol: string): { cx: number; cy: number;
     anchor: label?.getAttribute('text-anchor') ?? 'start',
   }
 }
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 test('RrgChart locks to balanced (asinh) scale, expands dense core around outliers, preserves exact (100,100) quadrant geometry, and flips right-edge labels', () => {
   const onSelect = vi.fn()
@@ -152,6 +196,7 @@ test('RrgChart handles empty trails gracefully without NaN coordinates', () => {
   expect(svg).toBeInTheDocument()
   expect(svg).toHaveAttribute('data-scale', 'balanced')
   expect(svg.innerHTML).not.toContain('NaN')
+  expect(screen.queryByTestId('rrg-playback-bar')).toBeNull()
 })
 
 test('B7: RrgChart clamps colliding labels near momentum=100 axis to their own quadrant half-plane', () => {
@@ -280,4 +325,140 @@ test('v6.1 War-Room RrgChart places axis ticks on outer frame, maps English quad
   fireEvent.mouseEnter(xle)
   expect(screen.getByRole('tooltip')).toHaveTextContent('落后')
   expect(screen.getByRole('tooltip')).not.toHaveTextContent('lagging')
+})
+
+test('v8.0 Obsidian Orbital RRG renders #0A0D16 canvas, clockwise watermark, plain-Chinese quadrant guide, 12-week playback controls, and optional flow-resonance halos', () => {
+  const rafQueue: Array<(ts: number) => void> = []
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+    rafQueue.push(cb)
+    return rafQueue.length
+  })
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+  const flowMeta: Record<string, RrgFlowResonanceMeta> = {
+    XLK: { flow_regime: 'sustained_inflow', is_local_hype: false },
+    XLE: { flow_regime: 'distribution', is_local_hype: false },
+    AIDC: { flow_regime: 'unavailable', is_local_hype: true },
+  }
+
+  render(<RrgChart trails={twelveWeekTrails} count={6} period="week" flowMetaBySymbol={flowMeta} onSelect={vi.fn()} />)
+  const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
+
+  // Deep Obsidian #0A0D16 plot backdrop and clockwise rotation watermark
+  const plotRect = svg.querySelector('rect[fill="#0A0D16"]')
+  expect(plotRect).not.toBeNull()
+  const watermark = svg.querySelector('g[data-role="clockwise-watermark"]')
+  expect(watermark).not.toBeNull()
+  expect(watermark).toHaveTextContent('改善 ↻ 领先 ↻ 转弱 ↻ 落后')
+
+  // Plain-Chinese quadrant reading strip directly below chart
+  const guide = screen.getByTestId('rrg-quadrant-guide')
+  expect(guide).toHaveTextContent('转弱：仍跑赢 SPY 但动量减速，留意派发')
+  expect(guide).toHaveTextContent('领先：跑赢 SPY 且动量加速，主线强势')
+
+  // Optional outer flow-resonance halos: emerald for sustained_inflow, amber dashed for distribution/local_hype
+  const xlkHalo = svg.querySelector('g[data-symbol="XLK"] circle[data-role="flow-resonance-halo"]')
+  const xleHalo = svg.querySelector('g[data-symbol="XLE"] circle[data-role="flow-resonance-halo"]')
+  const aidcHalo = svg.querySelector('g[data-symbol="AIDC"] circle[data-role="flow-resonance-halo"]')
+  expect(xlkHalo).toHaveAttribute('data-resonance', 'sustained_inflow')
+  expect(xlkHalo).toHaveAttribute('stroke', '#34D399')
+  expect(xleHalo).toHaveAttribute('data-resonance', 'distribution')
+  expect(xleHalo).toHaveAttribute('stroke', '#FBBF24')
+  expect(xleHalo).toHaveAttribute('stroke-dasharray', '3 2.5')
+  expect(aidcHalo).toHaveAttribute('data-resonance', 'local_hype')
+  expect(aidcHalo).toHaveAttribute('stroke', '#FBBF24')
+
+  // Toggle 资金光环 hides/shows outer halos without disturbing price comets
+  const haloBtn = screen.getByRole('button', { name: '资金光环' })
+  expect(haloBtn).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(haloBtn)
+  expect(svg.querySelectorAll('circle[data-role="flow-resonance-halo"]')).toHaveLength(0)
+  fireEvent.click(haloBtn)
+  expect(svg.querySelectorAll('circle[data-role="flow-resonance-halo"]')).toHaveLength(3)
+
+  // Interactive 12-week playback bar defaults to latest week 12/12
+  const bar = screen.getByTestId('rrg-playback-bar')
+  expect(within(bar).getByTestId('rrg-playhead-readout')).toHaveTextContent('2026-09-12 · 第 12/12 周')
+  expect(within(bar).getByText('当前最新')).toBeInTheDocument()
+  const resetBtn = within(bar).getByRole('button', { name: '重置至最新帧' })
+  expect(resetBtn).toBeDisabled()
+
+  const latestXlk = headCoords(svg, 'XLK')
+
+  // Dragging scrubber to week 1 (index 0) shifts XLK head into Lagging quadrant (ratio 98.2 < 100, mom 99.1 < 100)
+  const slider = within(bar).getByRole('slider', { name: '轮动时间轴滑块' })
+  fireEvent.change(slider, { target: { value: '0' } })
+  expect(within(bar).getByTestId('rrg-playhead-readout')).toHaveTextContent('2026-09-01 · 第 1/12 周')
+  expect(svg).toHaveAttribute('data-playhead-date', '2026-09-01')
+  expect(resetBtn).not.toBeDisabled()
+  const week1Xlk = headCoords(svg, 'XLK')
+  expect(week1Xlk.cx).toBeLessThan(220)
+  expect(week1Xlk.cy).toBeGreaterThan(220)
+  expect(week1Xlk.cx).not.toBeCloseTo(latestXlk.cx, 1)
+
+  // Speed toggle switches between 0.5×, 1×, 2×
+  const speedGroup = within(bar).getByRole('group', { name: '回放倍速' })
+  const speed2x = within(speedGroup).getByRole('button', { name: '2×' })
+  fireEvent.click(speed2x)
+  expect(speed2x).toHaveAttribute('aria-pressed', 'true')
+
+  // Play advances smoothly via requestAnimationFrame; pause stops playback cleanly
+  const playBtn = within(bar).getByRole('button', { name: '播放轮动回放' })
+  fireEvent.click(playBtn)
+  expect(svg).toHaveAttribute('data-playing', 'true')
+  expect(within(bar).getByRole('button', { name: '暂停轮动回放' })).toBeInTheDocument()
+
+  act(() => {
+    rafQueue[0]?.(1000)
+    rafQueue[1]?.(1200)
+  })
+  const midXlk = headCoords(svg, 'XLK')
+  expect(midXlk.cx).toBeGreaterThan(week1Xlk.cx)
+
+  fireEvent.click(within(bar).getByRole('button', { name: '暂停轮动回放' }))
+  expect(svg).toHaveAttribute('data-playing', 'false')
+
+  // Reset restores latest week 12/12
+  fireEvent.click(resetBtn)
+  expect(within(bar).getByTestId('rrg-playhead-readout')).toHaveTextContent('2026-09-12 · 第 12/12 周')
+  expect(resetBtn).toBeDisabled()
+})
+
+test('v8.0 RrgChart respects prefers-reduced-motion by suppressing pulse animations and stepping discretely', () => {
+  const rafQueue: Array<(ts: number) => void> = []
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+    rafQueue.push(cb)
+    return rafQueue.length
+  })
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(prefers-reduced-motion: reduce)',
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }))
+
+  render(
+    <RrgChart
+      trails={twelveWeekTrails}
+      count={6}
+      period="week"
+      flowMetaBySymbol={{ XLK: { flow_regime: 'sustained_inflow' } }}
+      onSelect={vi.fn()}
+    />,
+  )
+  const svg = screen.getByRole('img', { name: 'RRG 轮动图' })
+  const xlkHalo = svg.querySelector('g[data-symbol="XLK"] circle[data-role="flow-resonance-halo"]')!
+  expect(xlkHalo).not.toHaveClass('tb-pulse-redline')
+
+  fireEvent.click(screen.getByRole('button', { name: '播放轮动回放' }))
+  act(() => {
+    rafQueue[0]?.(1000)
+    rafQueue[1]?.(1200)
+  })
+  expect(svg.innerHTML).not.toContain('NaN')
 })

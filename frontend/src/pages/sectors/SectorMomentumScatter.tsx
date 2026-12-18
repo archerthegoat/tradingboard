@@ -4,25 +4,20 @@ import type { SectorRow } from '@/api/queries'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
-import { Segmented } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
-import { changeColor, money, percent, ratio } from '@/lib/format'
-import { cn } from '@/lib/utils'
+import { percent, ratio } from '@/lib/format'
 import { isNum } from '@/pages/market/marketFormat'
 import { basketShortName } from './sectorDisplay'
 
-type ScatterColorMode = 'flow' | 'quadrant'
-
-const COLOR_MODE_OPTIONS = [
-  { value: 'flow', label: '盘中大单流向' },
-  { value: 'quadrant', label: '1M×3M 象限' },
-] as const
+const OBSIDIAN_PLOT_BG = '#0A0D16'
+const OBSIDIAN_FRAME_BORDER = 'rgba(255, 255, 255, 0.09)'
+const OBSIDIAN_AXIS_STROKE = 'rgba(238, 242, 255, 0.24)'
 
 const QUADRANTS = [
-  { key: 'leading', label: '强势延续 (+3M / +1M)', xSide: 1, ySide: 0, fill: 'rgba(16, 185, 129, 0.08)', text: '#34D399' },
-  { key: 'pullback', label: '中期强势回撤 (+3M / −1M)', xSide: 1, ySide: 1, fill: 'rgba(245, 158, 11, 0.08)', text: '#FBBF24' },
-  { key: 'lagging', label: '持续弱势 (−3M / −1M)', xSide: 0, ySide: 1, fill: 'rgba(244, 63, 94, 0.08)', text: '#FB7185' },
-  { key: 'improving', label: '短期反转改善 (−3M / +1M)', xSide: 0, ySide: 0, fill: 'rgba(56, 189, 248, 0.08)', text: '#38BDF8' },
+  { key: 'leading', label: '强势延续 (+3M / +1M)', xSide: 1, ySide: 0, fill: 'rgba(52, 211, 153, 0.065)', text: '#34D399' },
+  { key: 'weakening', label: '中期强势回撤 (+3M / −1M)', xSide: 1, ySide: 1, fill: 'rgba(251, 191, 36, 0.065)', text: '#FBBF24' },
+  { key: 'lagging', label: '持续弱势 (−3M / −1M)', xSide: 0, ySide: 1, fill: 'rgba(251, 113, 133, 0.065)', text: '#FB7185' },
+  { key: 'rebounding', label: '短期反转改善 (−3M / +1M)', xSide: 0, ySide: 0, fill: 'rgba(56, 189, 248, 0.065)', text: '#38BDF8' },
 ] as const
 
 const radiusOf = (rvol: number | null | undefined) =>
@@ -40,11 +35,6 @@ function ownQuadrantLabel(rel3m: number, rel1m: number): string {
   if (rel3m >= 0 && rel1m < 0) return '中期强势回撤'
   if (rel3m < 0 && rel1m < 0) return '持续弱势'
   return '短期反转改善'
-}
-
-function flowColor(largeNet: number | null | undefined): string {
-  if (!isNum(largeNet) || largeNet === 0) return CHART_COLORS.benchB
-  return largeNet > 0 ? '#34D399' : '#FB7185'
 }
 
 type Rect = { x1: number; y1: number; x2: number; y2: number }
@@ -150,6 +140,11 @@ function buildArrowGeometry(x1: number, y1: number, x2: number, y2: number, radi
   }
 }
 
+/**
+ * Pure decoupled 1M vs 3M relative-strength momentum scatter.
+ * Colored strictly by own (3M, 1M) quadrant (Leading / Rebounding / Weakening / Lagging)
+ * with 1W -> today momentum velocity arrows and 5D relative-volume bubble radius.
+ */
 export const SectorMomentumScatter = memo(function SectorMomentumScatter({
   rows,
   hovered,
@@ -166,7 +161,6 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
   const uid = useId().replace(/:/g, '')
   const { openQuickFact } = useQuickFact()
   const [tooltip, setTooltip] = useState<SvgTooltipState | null>(null)
-  const [colorMode, setColorMode] = useState<ScatterColorMode>('flow')
 
   const points = useMemo(
     () =>
@@ -187,11 +181,11 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
             prevY,
             rvol: row.rvol_5d ?? null,
             r: radiusOf(row.rvol_5d),
-            color: colorMode === 'flow' ? flowColor(row.large_net) : ownQuadrantColor(x, y),
+            color: ownQuadrantColor(x, y),
             quadLabel: ownQuadrantLabel(x, y),
           }
         }),
-    [colorMode, rows],
+    [rows],
   )
 
   const focusSym = hovered ?? selected ?? null
@@ -221,26 +215,26 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
   return (
     <div className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <Segmented<ScatterColorMode>
-            ariaLabel="散点着色口径"
-            value={colorMode}
-            options={COLOR_MODE_OPTIONS}
-            onChange={setColorMode}
-            size="xs"
-          />
-          {colorMode === 'flow' ? (
-            <span className="flex items-center gap-2 text-secondary">
-              <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-400" />净流入</span>
-              <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-rose-400" />净流出</span>
-              <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-slate-400" />暂无</span>
-            </span>
-          ) : (
-            <span className="text-secondary">按 (3M, 1M) 自身象限着色</span>
-          )}
+        <div className="flex flex-wrap items-center gap-3 text-secondary">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
+            强势延续
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-sky-400" aria-hidden="true" />
+            反转改善
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden="true" />
+            强势回撤
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-rose-400" aria-hidden="true" />
+            持续弱势
+          </span>
         </div>
         <span className="text-muted">
-          气泡 = 5d 量比{hasVelocity ? ' · 尾箭 = 1W→今日动量轨迹' : ''}
+          气泡 = 5d 量比{hasVelocity ? ' · 尾箭 = 1W→今日位移' : ''}
         </span>
       </div>
 
@@ -255,15 +249,12 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono font-semibold text-primary">{active.symbol}</span>
               <span className="text-secondary">{active.row.label}</span>
-              <span className="font-mono text-muted">
+              <span className="font-mono text-secondary">
                 3M {percent(active.x)} · 1M {percent(active.y)} · 量比5d {ratio(active.rvol)}
               </span>
-              {active.row.large_net != null && (
-                <span className={cn('font-mono font-medium', changeColor(active.row.large_net))}>
-                  大单 {money(active.row.large_net)}
-                  {isNum(active.row.large_net_pct_dv) ? ` (${active.row.large_net_pct_dv > 0 ? '+' : ''}${active.row.large_net_pct_dv.toFixed(1)}%)` : ''}
-                </span>
-              )}
+              <span className="rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-primary">
+                {active.quadLabel}
+              </span>
             </div>
             <button
               type="button"
@@ -275,7 +266,7 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
             </button>
           </>
         ) : (
-          <span className="text-muted">悬停气泡查看 1M / 3M 相对强弱、大单流向与 1W 位移</span>
+          <span className="text-muted">悬停气泡查看纯 1M / 3M 相对强弱与 1W 动量位移</span>
         )}
       </div>
 
@@ -283,9 +274,9 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
         <ResponsiveSvgChart
           defaultWidth={460}
           minWidth={300}
-          height={(w) => Math.max(330, Math.min(w, 450))}
+          height={(w) => Math.max(330, Math.min(w, 460))}
           ariaLabel="板块 1M vs 3M 动量象限散点图"
-          svgProps={{ 'data-color-mode': colorMode }}
+          svgProps={{ 'data-color-mode': 'quadrant' }}
           tooltip={tooltip}
         >
           {({ width, height }) => {
@@ -313,7 +304,15 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
             return (
               <>
                 <WarRoomSvgDefs prefix={uid} />
-                <rect x={padL} y={padT} width={plotW} height={plotH} fill={CHART_COLORS.canvas} stroke={CHART_COLORS.border} strokeWidth="1" />
+                <rect
+                  x={padL}
+                  y={padT}
+                  width={plotW}
+                  height={plotH}
+                  fill={OBSIDIAN_PLOT_BG}
+                  stroke={OBSIDIAN_FRAME_BORDER}
+                  strokeWidth="1"
+                />
                 {QUADRANTS.map((q) => (
                   <g key={q.key}>
                     <rect x={padL + q.xSide * halfW} y={padT + q.ySide * halfH} width={halfW} height={halfH} fill={q.fill} />
@@ -329,8 +328,8 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
                     </text>
                   </g>
                 ))}
-                <line x1={cx0} x2={cx0} y1={padT} y2={padT + plotH} stroke={CHART_COLORS.gridStrong} strokeWidth="1" />
-                <line x1={padL} x2={padL + plotW} y1={cy0} y2={cy0} stroke={CHART_COLORS.gridStrong} strokeWidth="1" />
+                <line x1={cx0} x2={cx0} y1={padT} y2={padT + plotH} stroke={OBSIDIAN_AXIS_STROKE} strokeWidth="1" />
+                <line x1={padL} x2={padL + plotW} y1={cy0} y2={cy0} stroke={OBSIDIAN_AXIS_STROKE} strokeWidth="1" />
                 {[-maxX * 0.6, 0, maxX * 0.6].map((t) => (
                   <text key={`x-${t.toFixed(1)}`} x={toX(t)} y={padT + plotH + 16} textAnchor="middle" fontSize="12" fill={CHART_COLORS.axisText}>
                     {t === 0 ? '0%' : `${t > 0 ? '+' : ''}${t.toFixed(0)}%`}
@@ -345,7 +344,7 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
                   3M 相对强弱 (pp) →
                 </text>
                 <text x={padL} y={padT - 10} fontSize="12" fill={CHART_COLORS.axisText}>
-                  ↑ 1M 相对强弱 (pp) · 盘中大单流向代理
+                  ↑ 1M 相对强弱 (pp)
                 </text>
 
                 {mapped.map((pt) => {
@@ -378,10 +377,6 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
                               </div>
                               <div className="text-secondary">
                                 量比5d {ratio(pt.rvol)} · {pt.quadLabel}
-                              </div>
-                              <div className={changeColor(pt.row.large_net)}>
-                                大单代理 {money(pt.row.large_net)}
-                                {isNum(pt.row.large_net_pct_dv) ? ` (${pt.row.large_net_pct_dv > 0 ? '+' : ''}${pt.row.large_net_pct_dv.toFixed(1)}%DV)` : ''}
                               </div>
                               {pt.prevX != null && pt.prevY != null && (
                                 <div className="text-muted">
@@ -445,7 +440,7 @@ export const SectorMomentumScatter = memo(function SectorMomentumScatter({
                         r={isActive ? pt.r + 1.5 : pt.r}
                         fill={pt.color}
                         fillOpacity={isActive ? 0.92 : 0.74}
-                        stroke={isActive ? '#E6EDF3' : pt.color}
+                        stroke={isActive ? '#EEF2FF' : pt.color}
                         strokeWidth={isActive ? 1.5 : 1}
                         filter={isActive ? `url(#${uid}-glow-cyan)` : undefined}
                       />
