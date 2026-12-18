@@ -1,46 +1,110 @@
-"""Isolated DeepSeek Sidecar AI Desk FastAPI server (`127.0.0.1:4201`).
+"""Isolated DeepSeek Active Command Harness Sidecar FastAPI server (`127.0.0.1:4201`).
 
 Run under the existing backend environment with zero new dependencies:
     uv run --project backend uvicorn sidecar.server:app --host 127.0.0.1 --port 4201
 
-Hard isolation & read-only guarantees (`BARE_IF_LIMIT = 0`):
+Hard isolation & 3-Ring security guarantees (`BARE_IF_LIMIT = 0`):
 - Refuses to boot if `TB_HUMAN_TOKEN`, `TB_WRITE_TOKEN`, `GITHUB_TOKEN`, or `GH_TOKEN`
   is set in the environment.
-- Exposes strictly `GET`-only endpoints (`/ai/health`, `/ai/morning-brief`,
-  `/ai/synthesize`, `/ai/research-inbox`) so TradingBoard frontend stays 100%
-  `0 useMutation` / `0 POST`.
-- Never writes to SQLite and never touches OOS data (`oos_accessed=false`).
+- Preserves all v7 GET endpoints (`/ai/health`, `/ai/morning-brief`, `/ai/synthesize`,
+  `/ai/research-inbox`) 100% backwards-compatible.
+- Adds v8.0 Active Command Harness & Buy-Side Research Analyst endpoints:
+  - `POST /ai/chat` (SSE streaming `meta`, `tool_trace`, `rich_card`, `action_proposal`,
+    `reasoning`, `delta`, `error`, `done`)
+  - `POST /ai/actions/{proposal_id}/confirm` (single-use `confirm_nonce` Ring 1 executor)
+  - `POST /ai/actions/{proposal_id}/cancel`
+  - `GET /ai/jobs/{job_id}` (1-slot background job polling)
+  - `GET /ai/research/triggers` (Stage 3 re-valuation trigger scanner)
+  - `POST /ai/research/run-incremental` (explicitly confirmed or cron-triggered incremental run)
+- Enforces loopback/same-origin CORS + CSRF/Origin guard (`Sec-Fetch-Site: cross-site` blocked,
+  `Content-Type: application/json` required) on EVERY `POST /ai/*` route.
+- Never echoes local filesystem paths in ANY HTTP 4xx/5xx or SSE error response.
+- Never touches OOS data (`oos_accessed=false`) and never allows `PUT`/`PATCH`/`DELETE` routes.
 """
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
 import re
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 
-from sidecar import context_pack, deepseek_client, holdings_overlay
+from sidecar import (
+    action_store,
+    context_pack,
+    deepseek_client,
+    holdings_overlay,
+    research_analyst,
+    tb_client,
+    tool_harness,
+)
 
 RESEARCH_INBOX_ENV = "TB_RESEARCH_INBOX_DIR"
 SIDECAR_CACHE_DIR_ENV = "TB_SIDECAR_CACHE_DIR"
+HARNESS_VERSION = "8.0"
 
 logger = logging.getLogger("sidecar.server")
 
 _INBOX_FILE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$")
+_LOOPBACK_ORIGIN_RE = re.compile(
+    r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$", re.IGNORECASE
+)
+_LOOPBACK_HOST_RE = re.compile(
+    r"^(127\.0\.0\.1|localhost|\[::1\]|testserver)(:\d+)?$", re.IGNORECASE
+)
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _FS_PATH_LEAK_RE = re.compile(
     r"(?:/[Uu]sers/|/[Hh]ome/|/[Tt]mp/|/[Ee]tc/|/[Vv]ar/|/[Pp]rivate/|/[Oo]pt/|/[Rr]oot/|"
     r"[A-Za-z]:\\|\.local/|file://|"
     r"(?:^|[\s'\"(=:])/(?!api/)[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+)"
 )
+
+
+class _StrictBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ChatMessageModel(_StrictBody):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class SidecarChatRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    message: str = Field(min_length=1, max_length=4000)
+    mode: Literal["fast", "deep"] = "fast"
+    history: list[ChatMessageModel] = Field(default_factory=list)
+    context: dict[str, Any] | None = None
+    ui_context: dict[str, Any] | None = None
+    conversation_id: str | None = None
+
+
+class ActionConfirmRequest(_StrictBody):
+    confirm_nonce: str = Field(min_length=1, max_length=256)
+
+
+class ActionCancelRequest(_StrictBody):
+    confirm_nonce: str | None = None
+
+
+class RunIncrementalRequest(_StrictBody):
+    symbol: str | None = None
+    symbols: list[str] | None = None
+    max_symbols: int = Field(default=3, ge=1, le=10)
+    async_job: bool = True
+    dry_run: bool = False
 
 
 def _safe_http_detail(
@@ -65,6 +129,95 @@ def _safe_http_detail(
     return msg
 
 
+def _is_loopback_origin(raw_origin: str, request_host: str) -> bool:
+    cleaned = raw_origin.strip().rstrip("/")
+    if not cleaned or cleaned.lower() == "null":
+        return False
+    else:
+        pass
+    if _LOOPBACK_ORIGIN_RE.fullmatch(cleaned) is not None:
+        return True
+    else:
+        pass
+    return bool(
+        request_host
+        and cleaned.lower()
+        in (
+            f"http://{request_host.lower()}",
+            f"https://{request_host.lower()}",
+        )
+    )
+
+
+def _enforce_post_csrf_guard(
+    request: Request,
+    *,
+    allow_agent_token_bypass: bool = False,
+    expected_agent_token: str = "",
+) -> None:
+    """Strict CSRF / Origin / Content-Type guard for all `POST /ai/*` endpoints."""
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        raise HTTPException(status_code=403, detail="Cross-site POST request blocked by CSRF guard")
+    else:
+        pass
+
+    content_type = (request.headers.get("content-type") or "").strip().lower()
+    if not content_type.startswith("application/json"):
+        raise HTTPException(
+            status_code=415,
+            detail="Content-Type must be application/json for POST /ai/* endpoints",
+        )
+    else:
+        pass
+
+    req_host = (request.headers.get("host") or "").strip()
+    origin = (request.headers.get("origin") or "").strip()
+    if origin:
+        if not _is_loopback_origin(origin, req_host):
+            raise HTTPException(status_code=403, detail="Origin not allowed by Sidecar CSRF guard")
+        else:
+            pass
+    else:
+        referer = (request.headers.get("referer") or "").strip()
+        if referer:
+            parts = referer.split("/")
+            ref_origin = f"{parts[0]}//{parts[2]}" if len(parts) >= 3 else ""
+            if not _is_loopback_origin(ref_origin, req_host):
+                raise HTTPException(
+                    status_code=403, detail="Referer not allowed by Sidecar CSRF guard"
+                )
+            else:
+                pass
+        else:
+            pass
+
+    if allow_agent_token_bypass:
+        provided_tok = (request.headers.get("x-tb-agent-token") or "").strip()
+        has_valid_tok = bool(
+            expected_agent_token
+            and provided_tok
+            and hmac.compare_digest(provided_tok, expected_agent_token)
+        )
+        has_browser_csrf = (
+            request.headers.get("x-requested-with") or ""
+        ).strip() == "TradingBoard-Sidecar" and (
+            bool(origin) or _LOOPBACK_HOST_RE.fullmatch(req_host) is not None
+        )
+        if not has_valid_tok and not has_browser_csrf:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "POST /ai/research/run-incremental requires X-TB-Agent-Token or "
+                    "same-origin X-Requested-With: TradingBoard-Sidecar"
+                ),
+            )
+        else:
+            pass
+    else:
+        pass
+
+
 class SidecarRuntime:
     """In-process state container (injectable for deterministic offline testing)."""
 
@@ -76,6 +229,9 @@ class SidecarRuntime:
         holdings_file: str | Path | None = None,
         inbox_dir: str | Path | None = None,
         cache_dir: str | Path | None = None,
+        proposals: action_store.ActionStore | None = None,
+        job_queue: action_store.SingleSlotJobQueue | None = None,
+        notifier_fn: Callable[..., dict[str, Any]] | None = None,
     ) -> None:
         self.tb_client = tb_client
         self.ds_client = ds_client
@@ -84,18 +240,45 @@ class SidecarRuntime:
         self.cache_dir = cache_dir
         self.morning_brief_cache: dict[int, dict[str, Any]] = {}
         self.cached_morning_brief_gen: int | None = None
+        self._action_store = (
+            proposals
+            if proposals is not None
+            else action_store.ActionStore(cache_dir=self.get_cache_dir())
+        )
+        self._job_queue = job_queue if job_queue is not None else action_store.SingleSlotJobQueue()
+        self.notifier_fn = notifier_fn
 
     def get_tb_client(self) -> context_pack.TradingBoardReadClient:
         if self.tb_client is not None:
             return self.tb_client
         else:
-            return context_pack.TradingBoardReadClient()
+            return tb_client.TradingBoardClient()
+
+    def get_core_client(self) -> tb_client.TradingBoardClient:
+        """Return a Ring 0/1 allowlisted `TradingBoardClient` (wrapping v7 read clients)."""
+        if isinstance(self.tb_client, tb_client.TradingBoardClient):
+            return self.tb_client
+        elif self.tb_client is not None:
+            return tb_client.TradingBoardClient(
+                base_url=self.tb_client.base_url,
+                agent_token=self.tb_client._agent_token,
+                timeout=self.tb_client.timeout,
+                opener=self.tb_client._opener,
+            )
+        else:
+            return tb_client.TradingBoardClient()
 
     def get_ds_client(self) -> deepseek_client.DeepSeekClient:
         if self.ds_client is not None:
             return self.ds_client
         else:
             return deepseek_client.DeepSeekClient()
+
+    def get_action_store(self) -> action_store.ActionStore:
+        return self._action_store
+
+    def get_job_queue(self) -> action_store.SingleSlotJobQueue:
+        return self._job_queue
 
     def get_inbox_dir(self) -> Path | None:
         raw = (
@@ -287,7 +470,7 @@ def create_app(
     *,
     enforce_isolation: bool = True,
 ) -> FastAPI:
-    """Create the isolated GET-only DeepSeek Sidecar FastAPI application."""
+    """Create the isolated v8.0 DeepSeek Command Harness Sidecar FastAPI application."""
     rt = SidecarRuntime() if runtime is None else runtime
 
     @asynccontextmanager
@@ -296,20 +479,41 @@ def create_app(
             context_pack.validate_sidecar_environment()
         else:
             pass
-        yield
+        try:
+            yield
+        finally:
+            rt.get_job_queue().shutdown(wait=False)
 
     api = FastAPI(
-        title="TradingBoard Isolated Sidecar AI Desk",
-        version="7.0.0",
+        title="TradingBoard Isolated Sidecar AI Command Harness",
+        version="8.0.0",
         docs_url=None,
         redoc_url=None,
         lifespan=lifespan,
     )
+
+    @api.middleware("http")
+    async def _post_csrf_middleware(request: Request, call_next: Any) -> Any:
+        if request.method.upper() == "POST" and request.url.path.startswith("/ai/"):
+            try:
+                _enforce_post_csrf_guard(request)
+            except HTTPException as exc:
+                return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+        else:
+            pass
+        return await call_next(request)
+
     api.add_middleware(
         CORSMiddleware,
         allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:\d+)?$",
-        allow_methods=["GET", "OPTIONS"],
-        allow_headers=["Accept", "Cache-Control"],
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=[
+            "Accept",
+            "Cache-Control",
+            "Content-Type",
+            "X-Requested-With",
+            "X-TB-Agent-Token",
+        ],
         allow_credentials=False,
     )
     api.state.runtime = rt
@@ -319,7 +523,11 @@ def create_app(
         for raw in (
             os.environ.get("DEEPSEEK_KEY_FILE") or "",
             os.environ.get(holdings_overlay.PRIVATE_HOLDINGS_ENV) or "",
+            os.environ.get(RESEARCH_INBOX_ENV) or "",
+            os.environ.get(SIDECAR_CACHE_DIR_ENV) or "",
             str(rt.holdings_file) if rt.holdings_file is not None else "",
+            str(rt.inbox_dir) if rt.inbox_dir is not None else "",
+            str(rt.cache_dir) if rt.cache_dir is not None else "",
         ):
             cleaned = raw.strip()
             if cleaned:
@@ -356,6 +564,7 @@ def create_app(
             holdings_active = False
 
         overall_status = "ok" if (tb_reachable and ds_configured) else "degraded"
+        jobs = rt.get_job_queue()
         return {
             "status": overall_status,
             "tb_reachable": tb_reachable,
@@ -364,13 +573,19 @@ def create_app(
             "cached_morning_brief_gen": rt.cached_morning_brief_gen,
             "fast_model": fast_model,
             "deep_model": deep_model,
+            "harness_version": HARNESS_VERSION,
+            "active_tools_enabled": True,
+            "tools_enabled": True,
+            "pending_proposals_count": rt.get_action_store().pending_count(),
+            "running_job_id": jobs.running_job_id(),
+            "active_jobs": jobs.active_jobs_count(),
         }
 
     @api.get("/ai/morning-brief")
     def ai_morning_brief(refresh: int = Query(default=0, ge=0, le=1)) -> JSONResponse:
-        tb_client = rt.get_tb_client()
+        client = rt.get_tb_client()
         try:
-            status_payload = tb_client.get_json("/api/status")
+            status_payload = client.get_json("/api/status")
         except context_pack.TradingBoardReadError as exc:
             raise HTTPException(
                 status_code=503,
@@ -406,7 +621,7 @@ def create_app(
 
         try:
             pack = context_pack.build_context_pack(
-                tb_client,
+                client,
                 page="morning",
                 holdings_file=rt.holdings_file,
             )
@@ -472,7 +687,7 @@ def create_app(
         mode: Literal["fast", "deep"] = Query(default="fast"),
         q: str = Query(default=""),
     ) -> StreamingResponse:
-        tb_client = rt.get_tb_client()
+        client = rt.get_tb_client()
         try:
             ds_client = rt.get_ds_client()
         except deepseek_client.DeepSeekConfigError as exc:
@@ -489,7 +704,7 @@ def create_app(
 
         try:
             pack = context_pack.build_context_pack(
-                tb_client,
+                client,
                 page=page,
                 symbol=symbol or None,
                 strategy_id=strategy_id or None,
@@ -588,6 +803,428 @@ def create_app(
     @api.get("/ai/research-inbox")
     def ai_research_inbox(days: int = Query(default=7, ge=1, le=30)) -> dict[str, Any]:
         return _read_research_inbox_files(rt.get_inbox_dir(), days=days)
+
+    # ------------------------------------------------------------------
+    # v8.0 Active Command Harness & Autonomous Buy-Side Analyst Routes
+    # ------------------------------------------------------------------
+
+    @api.post("/ai/chat")
+    def ai_chat(body: SidecarChatRequest, request: Request) -> StreamingResponse:
+        _enforce_post_csrf_guard(request)
+        try:
+            ds_client = rt.get_ds_client()
+        except deepseek_client.DeepSeekConfigError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=_safe_http_detail(
+                    "DeepSeek configuration error", exc, sensitive_paths=_sensitive_paths()
+                ),
+            ) from exc
+        if not ds_client.is_configured():
+            raise HTTPException(status_code=503, detail="DeepSeek API key not configured")
+        else:
+            pass
+
+        # Validate holdings overlay upfront so privacy errors return HTTP 422 (zero path leak).
+        try:
+            holdings_overlay.load_holdings_overlay(rt.holdings_file)
+        except holdings_overlay.HoldingsPrivacyError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=_safe_http_detail(
+                    "Holdings overlay invalid or unreadable",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
+                ),
+            ) from exc
+
+        core_client = rt.get_core_client()
+        merged_ui_context = body.context if body.context is not None else body.ui_context
+        history_dicts = [m.model_dump() for m in body.history]
+
+        def _chat_stream() -> Iterator[str]:
+            try:
+                for ev_name, ev_data in tool_harness.stream_harness_chat(
+                    message=body.message,
+                    history=history_dicts,
+                    mode=body.mode,
+                    ui_context=merged_ui_context,
+                    conversation_id=body.conversation_id,
+                    client=core_client,
+                    ds_client=ds_client,
+                    store=rt.get_action_store(),
+                    holdings_file=rt.holdings_file,
+                    inbox_reader=lambda d: _read_research_inbox_files(rt.get_inbox_dir(), days=d),
+                ):
+                    yield _format_sse(ev_name, ev_data)
+            except (
+                deepseek_client.DeepSeekAPIError,
+                deepseek_client.DeepSeekConfigError,
+                tb_client.TradingBoardClientError,
+                context_pack.SidecarIsolationError,
+                ValueError,
+            ) as exc:
+                yield _format_sse(
+                    "error",
+                    {
+                        "error": _safe_http_detail(
+                            "Sidecar chat stream failed",
+                            exc,
+                            sensitive_paths=_sensitive_paths(),
+                        )
+                    },
+                )
+
+        return StreamingResponse(
+            _chat_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @api.post("/ai/actions/{proposal_id}/confirm")
+    def ai_action_confirm(
+        proposal_id: str,
+        body: ActionConfirmRequest,
+        request: Request,
+    ) -> dict[str, Any]:
+        _enforce_post_csrf_guard(request)
+        clean_id = proposal_id.strip()
+        if _SAFE_ID_RE.fullmatch(clean_id) is None:
+            raise HTTPException(status_code=400, detail="Invalid proposal_id")
+        else:
+            pass
+
+        store = rt.get_action_store()
+        try:
+            proposal = store.consume_for_confirm(clean_id, body.confirm_nonce)
+        except action_store.ProposalNotFoundError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=_safe_http_detail("Action proposal not found", exc),
+            ) from exc
+        except action_store.ProposalExpiredError as exc:
+            raise HTTPException(
+                status_code=410,
+                detail=_safe_http_detail("Action proposal has expired", exc),
+            ) from exc
+        except action_store.ProposalNonceError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail=_safe_http_detail("Invalid confirm_nonce", exc),
+            ) from exc
+        except action_store.ProposalStateError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=_safe_http_detail("Action proposal cannot be confirmed", exc),
+            ) from exc
+
+        try:
+            ds_client = rt.get_ds_client()
+        except deepseek_client.DeepSeekConfigError:
+            ds_client = deepseek_client.DeepSeekClient(
+                deepseek_client.DeepSeekConfig(
+                    api_base=deepseek_client.DEFAULT_API_BASE,
+                    fast_model=deepseek_client.DEFAULT_FAST_MODEL,
+                    deep_model=deepseek_client.DEFAULT_DEEP_MODEL,
+                    api_key=None,
+                )
+            )
+
+        try:
+            out = tool_harness.execute_confirmed_proposal(
+                proposal,
+                client=rt.get_core_client(),
+                ds_client=ds_client,
+                job_queue=rt.get_job_queue(),
+                notifier_fn=rt.notifier_fn,
+            )
+        except context_pack.SidecarIsolationError as exc:
+            store.mark_failed(proposal.proposal_id)
+            raise HTTPException(
+                status_code=403,
+                detail=_safe_http_detail(
+                    "Blocked by Sidecar Ring 2 isolation wall",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
+                ),
+            ) from exc
+        except tb_client.TradingBoardClientError as exc:
+            store.mark_failed(proposal.proposal_id)
+            code = exc.status_code if exc.status_code in (400, 404, 409, 412, 422) else 502
+            raise HTTPException(
+                status_code=code,
+                detail=_safe_http_detail(
+                    "TradingBoard Core rejected confirmed action",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
+                ),
+            ) from exc
+        except Exception as exc:
+            store.mark_failed(proposal.proposal_id)
+            raise HTTPException(
+                status_code=500,
+                detail=_safe_http_detail(
+                    "Failed to execute confirmed action",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
+                ),
+            ) from exc
+
+        store.record_execution(
+            proposal.proposal_id,
+            result=out.get("result"),
+            new_generation=out.get("new_generation"),
+            job_id=out.get("job_id"),
+        )
+        return out
+
+    @api.post("/ai/actions/{proposal_id}/cancel")
+    def ai_action_cancel(
+        proposal_id: str,
+        request: Request,
+        body: ActionCancelRequest | None = None,
+    ) -> dict[str, Any]:
+        _enforce_post_csrf_guard(request)
+        clean_id = proposal_id.strip()
+        if _SAFE_ID_RE.fullmatch(clean_id) is None:
+            raise HTTPException(status_code=400, detail="Invalid proposal_id")
+        else:
+            pass
+        nonce = body.confirm_nonce if body is not None else None
+        try:
+            cancelled = rt.get_action_store().cancel_proposal(clean_id, confirm_nonce=nonce)
+        except action_store.ProposalNotFoundError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=_safe_http_detail("Action proposal not found", exc),
+            ) from exc
+        except action_store.ProposalExpiredError as exc:
+            raise HTTPException(
+                status_code=410,
+                detail=_safe_http_detail("Action proposal has expired", exc),
+            ) from exc
+        except action_store.ProposalNonceError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail=_safe_http_detail("Invalid confirm_nonce", exc),
+            ) from exc
+        except action_store.ProposalStateError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=_safe_http_detail("Action proposal cannot be cancelled", exc),
+            ) from exc
+
+        return {
+            "ok": True,
+            "proposal_id": cancelled.proposal_id,
+            "status": cancelled.status,
+        }
+
+    @api.get("/ai/jobs/{job_id}")
+    def ai_job_status(job_id: str) -> dict[str, Any]:
+        clean_id = job_id.strip()
+        if _SAFE_ID_RE.fullmatch(clean_id) is None:
+            raise HTTPException(status_code=400, detail="Invalid job_id")
+        else:
+            pass
+        job = rt.get_job_queue().get_job(clean_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Background job not found")
+        else:
+            return job.to_dict()
+
+    @api.get("/ai/research/triggers")
+    def ai_research_triggers(
+        symbols: str | None = Query(default=None),
+        as_of: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        sym_list = (
+            [s.strip().upper() for s in symbols.split(",") if s.strip()]
+            if symbols and symbols.strip()
+            else None
+        )
+        try:
+            return research_analyst.detect_revaluation_triggers(
+                rt.get_core_client(),
+                symbols=sym_list,
+                as_of=as_of,
+            )
+        except (tb_client.TradingBoardClientError, context_pack.SidecarIsolationError) as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=_safe_http_detail(
+                    "Failed to scan re-valuation triggers",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
+                ),
+            ) from exc
+
+    @api.post("/ai/research/run-incremental")
+    def ai_research_run_incremental(
+        body: RunIncrementalRequest,
+        request: Request,
+    ) -> dict[str, Any]:
+        core_client = rt.get_core_client()
+        expected_tok = (
+            core_client._agent_token or str(os.environ.get("TB_AGENT_TOKEN") or "").strip()
+        )
+        _enforce_post_csrf_guard(
+            request,
+            allow_agent_token_bypass=True,
+            expected_agent_token=expected_tok,
+        )
+        try:
+            ds_client = rt.get_ds_client()
+        except deepseek_client.DeepSeekConfigError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=_safe_http_detail(
+                    "DeepSeek configuration error", exc, sensitive_paths=_sensitive_paths()
+                ),
+            ) from exc
+        if not ds_client.is_configured():
+            raise HTTPException(status_code=503, detail="DeepSeek API key not configured")
+        else:
+            pass
+
+        requested_syms: list[str] = []
+        if body.symbol and body.symbol.strip():
+            requested_syms.append(body.symbol.strip().upper())
+        else:
+            pass
+        if body.symbols:
+            for s in body.symbols:
+                cleaned = s.strip().upper()
+                if cleaned and cleaned not in requested_syms:
+                    requested_syms.append(cleaned)
+                else:
+                    pass
+        else:
+            pass
+
+        try:
+            scanned = research_analyst.detect_revaluation_triggers(
+                core_client,
+                symbols=requested_syms or None,
+            )
+        except (tb_client.TradingBoardClientError, context_pack.SidecarIsolationError) as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=_safe_http_detail(
+                    "Failed to detect re-valuation triggers",
+                    exc,
+                    sensitive_paths=_sensitive_paths(),
+                ),
+            ) from exc
+
+        targets_to_run: list[tuple[str, list[dict[str, Any]] | None]] = []
+        triggered_by_sym = {
+            str(it["symbol"]): list(it.get("triggers") or []) for it in scanned.get("items", [])
+        }
+        if requested_syms:
+            for sym in requested_syms[: body.max_symbols]:
+                targets_to_run.append((sym, triggered_by_sym.get(sym)))
+        else:
+            for it in scanned.get("items", [])[: body.max_symbols]:
+                targets_to_run.append((str(it["symbol"]), list(it.get("triggers") or [])))
+
+        if not targets_to_run:
+            return {
+                "ok": True,
+                "status": "noop",
+                "triggered_count": 0,
+                "symbols": [],
+                "results": [],
+                "invalidate_scopes": [],
+                "job_id": None,
+                "oos_accessed": False,
+            }
+        else:
+            pass
+
+        scopes = ["dossiers_pending", "dossier", "radar"] + [
+            f"dossier:{sym}" for sym, _ in targets_to_run
+        ]
+
+        def _execute_batch(progress: action_store.JobProgressCallback | None) -> dict[str, Any]:
+            results: list[dict[str, Any]] = []
+            last_gen: int | None = None
+            total = len(targets_to_run)
+            for idx, (sym, trig_list) in enumerate(targets_to_run, start=1):
+                if progress is not None:
+                    progress(
+                        int(((idx - 1) / total) * 100),
+                        f"revaluing_{sym}",
+                        f"正在增量重估 {sym} ({idx}/{total})",
+                    )
+                else:
+                    pass
+                res_one = research_analyst.run_incremental_revaluation(
+                    core_client,
+                    ds_client,
+                    symbol=sym,
+                    triggers=trig_list,
+                    persist=not body.dry_run,
+                )
+                if isinstance(res_one.get("generation"), int):
+                    last_gen = int(res_one["generation"])
+                else:
+                    pass
+                results.append(res_one)
+            if progress is not None:
+                progress(100, "done", f"已完成 {len(results)} 只标的增量重估")
+            else:
+                pass
+            return {
+                "ok": True,
+                "status": "dry_run" if body.dry_run else "completed",
+                "symbols": [s for s, _ in targets_to_run],
+                "results": results,
+                "generation": last_gen,
+                "invalidate_scopes": scopes,
+                "oos_accessed": False,
+            }
+
+        if body.async_job:
+            job = rt.get_job_queue().submit_job(
+                tool_name="run_incremental_revaluation",
+                fn=_execute_batch,
+                invalidate_scopes=scopes,
+                initial_stage="queued",
+                summary=f"增量重估队列：{', '.join(s for s, _ in targets_to_run)}",
+            )
+            return {
+                "ok": True,
+                "status": "queued",
+                "triggered_count": len(targets_to_run),
+                "symbols": [s for s, _ in targets_to_run],
+                "job_id": job.job_id,
+                "invalidate_scopes": scopes,
+                "oos_accessed": False,
+            }
+        else:
+            try:
+                batch_out = _execute_batch(None)
+            except (
+                research_analyst.ResearchAnalystError,
+                deepseek_client.DeepSeekAPIError,
+                tb_client.TradingBoardClientError,
+                ValueError,
+            ) as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail=_safe_http_detail(
+                        "Incremental re-valuation failed",
+                        exc,
+                        sensitive_paths=_sensitive_paths(),
+                    ),
+                ) from exc
+            batch_out["triggered_count"] = len(targets_to_run)
+            batch_out["job_id"] = None
+            return batch_out
 
     return api
 
