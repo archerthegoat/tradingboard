@@ -107,6 +107,28 @@ ANTI_INJECTION_SYSTEM_PROMPT = (
     "（仅权重 %），仅做集中度与风险暴露对照分析。"
 )
 
+HARNESS_SYSTEM_PROMPT = (
+    ANTI_INJECTION_SYSTEM_PROMPT
+    + "\n6. 工具分级权限（严禁越权）：\n"
+    + "   - Ring 0（只读查询与无状态测算工具 `tb_*`）："
+    + "可直接自主调用获取 TradingBoard 权威事实、估值计算与蒙特卡洛预览。\n"
+    + "   - Ring 1（写操作/研究触发/邮件通知提案工具 `propose_*`）："
+    + "仅生成待确认的「1-Click 确认卡片」，严禁在用户点击确认前宣称已写入或已修改数据库。\n"
+    + "   - Ring 2（OOS 解封、晋升/发布、本地路径、真实金额仓位）：物理隔离不可达，严禁尝试。\n"
+    + "7. 为触发器填写备注时，必须使用客观复核措辞（如「低估观察位」「下沿风控复核位」），"
+    + "严禁使用任何交易下单指令词。"
+)
+
+
+def format_ui_context_block(ui_context: Mapping[str, Any] | None) -> str:
+    """Format live frontend `AiWorkspaceUiContext` safely into compact grounded text."""
+    if not isinstance(ui_context, Mapping) or not ui_context:
+        return "null"
+    else:
+        pass
+    compact = _compact_value(dict(ui_context), key_name="ui_context", depth=0)
+    return json.dumps(compact, ensure_ascii=False, sort_keys=True)
+
 
 class SidecarIsolationError(RuntimeError):
     """Raised fail-closed when sidecar isolation boundaries are violated."""
