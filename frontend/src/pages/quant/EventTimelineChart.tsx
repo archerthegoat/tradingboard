@@ -566,7 +566,7 @@ export function EventTimelineChart({
               role="status"
               aria-busy="true"
               data-testid="event-timeline-loading-overlay"
-              className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2.5 rounded-lg bg-canvas/80 backdrop-blur-[2px]"
+              className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2.5 rounded-lg bg-canvas/85"
             >
               <div className="inline-flex items-center gap-2 rounded-full border border-border-strong bg-elevated/95 px-4 py-2 text-xs font-medium text-primary shadow-lg">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-info" aria-hidden="true" />

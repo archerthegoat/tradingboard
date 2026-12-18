@@ -1070,7 +1070,7 @@ test('spec-only trials workspace renders cleanly on /quant?tab=ledger and naviga
   await waitFor(() => expect(ledgerRoot).toHaveTextContent('spec-only-miner'))
 
   // Switching to Radar workbench via top nav shows clean empty radar
-  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '实战雷达' }))
+  await userEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '今日决策' }))
   await screen.findByRole('region', { name: '生效事件雷达' })
   expect(screen.getByTestId('location')).toHaveTextContent('/radar')
 })

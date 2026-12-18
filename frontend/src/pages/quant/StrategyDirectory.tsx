@@ -8,7 +8,7 @@ import {
   Layers,
   Search,
   ShieldCheck,
-  Sparkles,
+  MessageSquareText,
   Table2,
   X,
 } from 'lucide-react'
@@ -444,7 +444,7 @@ export function StrategyDirectory({
               <div role="region" aria-label="泳道：已过硬门控待人工解封" className="border-b border-border">
                 <div className="sticky top-0 z-10 flex items-center justify-between bg-surface/95 px-3 py-1.5 text-xs font-semibold text-info">
                   <span className="inline-flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>已过硬门控 · 待人工解封 OOS</span>
                   </span>
                   <span className="font-mono">{readyRows.length}</span>

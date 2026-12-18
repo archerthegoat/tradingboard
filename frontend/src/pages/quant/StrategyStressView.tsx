@@ -156,7 +156,7 @@ export function VolRegimeHeatmapCard({
   const breadth = getCrossAssetBreadthCounts(crossAsset)
 
   return (
-    <section aria-label="波动率分期稳定性热力图" className="tb-glass flex flex-col gap-3 rounded-xl p-4 text-xs">
+    <section aria-label="波动率分期稳定性热力图" className="tb-plate flex flex-col gap-3 rounded-xl p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-semibold text-primary">
@@ -315,7 +315,7 @@ export function StrategyCrisisTable({ rows }: { rows: ParsedCrisisAnatomyRow[] }
   const covered = rows.filter((r) => r.covered && (r.mdd_a_pct != null || r.mdd_b_pct != null || r.mdd_strat_pct != null))
 
   return (
-    <section aria-label="逐轮危机解剖表" className="tb-glass flex flex-col gap-3 rounded-xl p-4 text-xs">
+    <section aria-label="逐轮危机解剖表" className="tb-plate flex flex-col gap-3 rounded-xl p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex items-center gap-2">
           <ShieldAlert className="h-4 w-4 text-info" aria-hidden="true" />
@@ -498,7 +498,7 @@ export function StrategyRealityGapPanel({ report, definition }: { report: Parsed
   const yMax = Math.max(0.5, stageA, stageB) + Math.max(0.8, Math.abs(stageA) * 0.2)
 
   return (
-    <section aria-label="Stage A 与 Stage B 及 Reality Gap" className="tb-glass flex flex-col gap-3 rounded-xl p-4 text-xs">
+    <section aria-label="Stage A 与 Stage B 及 Reality Gap" className="tb-plate flex flex-col gap-3 rounded-xl p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold text-primary">Reality Gap 摩擦磨损瀑布（同权重 w_t）</h3>

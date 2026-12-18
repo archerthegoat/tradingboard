@@ -165,7 +165,7 @@ function FedPivotsAndCarryStrip({ model }: { model: FedPivotsAndCarryModel }) {
           aria-label="油债增长担忧翻面"
           className={cn(
             'tb-plate-hairline flex flex-col justify-between gap-2 p-3.5 text-xs tabular-nums',
-            growth.oil_firm_and_ust_down && 'tb-glow-stress',
+            growth.oil_firm_and_ust_down && 'border-rose-500/45',
           )}
         >
           <div className="flex items-center justify-between gap-2">
@@ -194,7 +194,7 @@ function FedPivotsAndCarryStrip({ model }: { model: FedPivotsAndCarryModel }) {
           aria-label="USD/JPY 160 套息监控"
           className={cn(
             'tb-plate-hairline flex flex-col justify-between gap-2 p-3.5 text-xs tabular-nums',
-            jpy.active && 'tb-glow-stress',
+            jpy.active && 'border-rose-500/45',
           )}
         >
           <div className="flex items-center justify-between gap-2">
@@ -593,9 +593,6 @@ export function MacroChartsTab() {
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Hero 3: 60fps SVG Bezier Particle Flow Topology */}
-      <MacroPlumbingFlow macroData={data} marketData={mktQuery.data} plumbingPanel={plumbing} />
-
       {/* Fed Pivot 3-Trigger, RMP vs QE & JPY Carry Strip */}
       {fedPivots && <FedPivotsAndCarryStrip model={fedPivots} />}
 
@@ -892,7 +889,9 @@ export function MacroChartsTab() {
         </section>
       )}
 
-      <div id="plumbing">
+      {/* Plumbing Flow Topology & Detail Disclosure */}
+      <div id="plumbing" className="flex flex-col gap-5">
+        <MacroPlumbingFlow macroData={data} marketData={mktQuery.data} plumbingPanel={plumbing} />
         {plumbing && (
           <Disclosure
             ariaLabel="联储资金管道与杠杆明细"

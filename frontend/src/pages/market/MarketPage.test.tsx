@@ -15,8 +15,10 @@ import type {
 import App from '@/App'
 import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { QuickFactProvider } from '@/components/QuickFactContext'
+import { CoOccurrenceMatrixCard } from './CoOccurrenceMatrixCard'
 import { FourPillarRadar } from './FourPillarRadar'
 import { MacroNarrativeTimeline } from './MacroNarrativeTimeline'
+import { MacroOctantCompass } from './MacroOctantCompass'
 import { MacroPlumbingFlow } from './MacroPlumbingFlow'
 import { buildBreadthExtremeZones } from './marketFormat'
 
@@ -254,8 +256,8 @@ function renderAt(path: string) {
   )
 }
 
-test('the overview page leads with Obsidian pure-fact header, four-pillar radar, funding bar, and 4 canonical subtabs', async () => {
-  renderAt('/')
+test('the market page leads with Obsidian pure-fact header, four-pillar radar, funding bar, and 3 canonical subtabs', async () => {
+  renderAt('/market')
   const today = await screen.findByRole('region', { name: '今日' })
   expect(within(today).getByRole('heading', { level: 1 })).toHaveTextContent('信用压力')
   expect(today).toHaveTextContent('第 3 日（自 2026-11-05）')
@@ -267,20 +269,23 @@ test('the overview page leads with Obsidian pure-fact header, four-pillar radar,
   expect(today).toHaveTextContent('宏观事件：无挂出规则')
   expect(screen.queryByRole('region', { name: '宏观事件提示' })).toBeNull()
 
-  // 4-Pillar Radar renders all 4 orthogonal glass cards + ambient sparklines with zero raw English/dev leaks
+  // 4-Pillar Radar renders all 4 spatially aligned cards + ambient sparklines with zero raw English/dev leaks
   const radar = screen.getByRole('region', { name: '四柱双平面雷达' })
   expect(radar).not.toHaveTextContent(/descriptive_telemetry|纯描述性遥测|Regime/)
+  const orderedKeys = Array.from(radar.querySelectorAll('article[data-pillar]')).map((el) => el.getAttribute('data-pillar'))
+  expect(orderedKeys).toEqual(['rates_carry', 'trend_breadth', 'credit_funding', 'vol_tail'])
+
   const trendCard = within(radar).getByRole('article', { name: '趋势 & 广度雷达卡' })
   expect(trendCard).toHaveTextContent('正常')
   expect(trendCard).toHaveTextContent('站上 +4.85%')
   expect(trendCard).toHaveTextContent('跌破 -1.42%')
   expect(await within(trendCard).findByText(/50MA 61\.5%/)).toBeInTheDocument()
   expect(within(trendCard).getByRole('img', { name: 'SPX 60日走势' })).toBeInTheDocument()
-  expect(within(trendCard).getByRole('link')).toHaveAttribute('href', '/market?tab=breadth_sectors')
+  expect(within(trendCard).getByRole('link')).toHaveAttribute('href', '/market?tab=sectors')
 
   const volCard = within(radar).getByRole('article', { name: '波动 & 尾部雷达卡' })
   expect(volCard).toHaveTextContent('高')
-  expect(within(volCard).getByRole('link')).toHaveAttribute('href', '/market?tab=cross_asset&sub=iv')
+  expect(within(volCard).getByRole('link')).toHaveAttribute('href', '/market?tab=volatility')
 
   const creditCard = within(radar).getByRole('article', { name: '信用 & 资金雷达卡' })
   expect(creditCard).toHaveTextContent('高')
@@ -297,12 +302,12 @@ test('the overview page leads with Obsidian pure-fact header, four-pillar radar,
   expect(screen.getByRole('main').textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
 
   const nav = screen.getByRole('navigation', { name: '主导航' })
-  expect(within(nav).getByRole('link', { name: '市场' })).toHaveAttribute('href', '/market')
-  expect(within(nav).getByRole('link', { name: '实战雷达' })).toHaveAttribute('href', '/radar')
+  expect(within(nav).getByRole('link', { name: '今日决策' })).toHaveAttribute('href', '/radar')
+  expect(within(nav).getByRole('link', { name: '市场归因' })).toHaveAttribute('href', '/market')
   expect(within(nav).getByRole('link', { name: '量化验证' })).toHaveAttribute('href', '/quant')
 
   const tablist = screen.getByRole('tablist', { name: '市场工作台视角' })
-  expect(within(tablist).getAllByRole('tab')).toHaveLength(4)
+  expect(within(tablist).getAllByRole('tab')).toHaveLength(3)
 })
 
 test('C1/C2: renders explicit four_pillars (incl. rates_carry) + slow_cycle_footnote + CoOccurrenceMatrixCard verbatim', async () => {
@@ -514,13 +519,21 @@ test('C1/C2: renders explicit four_pillars (incl. rates_carry) + slow_cycle_foot
   expect(await screen.findByRole('complementary', { name: '标的速览 SPY' })).toBeInTheDocument()
   await userEvent.keyboard('{Escape}')
 
-  // CoOccurrenceMatrixCard is collapsed by default and lazy-fetches only when user expands disclosure!
-  expect(screen.queryByRole('region', { name: '历史四柱共现矩阵' })).toBeNull()
+  // CoOccurrenceMatrixCard is moved to /quant and renders verbatim when mounted
   expect(fetchedCoOcc).toEqual([])
-  const coOccDisclosure = screen.getByRole('region', { name: '历史四柱共现折叠栏' })
-  await userEvent.click(within(coOccDisclosure).getByRole('button', { name: /历史四柱共现对照矩阵/ }))
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter>
+        <CoOccurrenceMatrixCard
+          eventPrompts={enrichedMarket.event_prompts ?? []}
+          publishedEvents={[{ event_id: 17, name: '波动期限压力共振', triggered_today: true, status: 'published' }]}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
 
   const coOcc = await screen.findByRole('region', { name: '历史四柱共现矩阵' })
+  await within(coOcc).findByText(/#17 · 波动期限压力共振/)
   expect(fetchedCoOcc).toEqual(['/api/events/17/co-occurrence'])
   expect(coOcc).toHaveTextContent('#17 · 波动期限压力共振')
   expect(coOcc).toHaveTextContent('OOS 收益已脱敏封存')
@@ -719,7 +732,7 @@ test('A9: stale daily anchor renders neutral desaturated cells with zero red/gre
   }
 })
 
-test('overview links stay strictly on canonical market subtabs, radar, and sector inspector', async () => {
+test('overview links stay strictly on canonical 3 market subtabs and radar', async () => {
   renderAt('/overview')
   const main = await screen.findByRole('main')
   await screen.findByRole('region', { name: '今日' })
@@ -733,16 +746,12 @@ test('overview links stay strictly on canonical market subtabs, radar, and secto
         h === '/radar' ||
         h === '/market?tab=macro' ||
         h === '/market?tab=macro#plumbing' ||
-        h === '/market?tab=cross_asset' ||
-        h === '/market?tab=cross_asset&sub=iv' ||
-        h === '/market?tab=breadth_sectors' ||
-        h === '/market?tab=breadth_sectors&sub=sectors&view=rrg' ||
-        h?.startsWith('/market?tab=breadth_sectors&sub=sectors&group=xl&symbol='),
+        h === '/market?tab=sectors' ||
+        h === '/market?tab=volatility',
     ),
   ).toBe(true)
-  expect(hrefs).toContain('/market?tab=breadth_sectors')
-  expect(hrefs).toContain('/market?tab=breadth_sectors&sub=sectors&view=rrg')
-  expect(hrefs).toContain('/market?tab=cross_asset&sub=iv')
+  expect(hrefs).toContain('/market?tab=sectors')
+  expect(hrefs).toContain('/market?tab=volatility')
   expect(hrefs).toContain('/market?tab=macro')
 })
 
@@ -911,35 +920,24 @@ test('Market workbench switches between 4 sub-tabs with persistent Hero and swit
   )
 
   renderAt('/market')
-  const strip = await screen.findByRole('region', { name: 'XL 板块涨跌' })
-  expect(await within(strip).findByText('转弱')).toBeInTheDocument()
-  await userEvent.click(within(strip).getByRole('button', { name: '科技细分' }))
-  expect(strip).toHaveTextContent('科技细分近一周相对强弱')
-  expect(within(strip).getByText('领先')).toBeInTheDocument()
-  expect(within(strip).getByRole('link', { name: /SMH/ })).toHaveAttribute(
-    'href',
-    '/market?tab=breadth_sectors&sub=sectors&group=themes&symbol=SMH',
-  )
-  expect(within(strip).getByRole('link', { name: '完整 RRG →' })).toHaveAttribute(
-    'href',
-    '/market?tab=breadth_sectors&sub=sectors&view=rrg',
-  )
+  // Duplicate SectorStrip is removed from macro tab
+  expect(await screen.findByRole('region', { name: '今日' })).toHaveTextContent('信用压力')
+  expect(screen.queryByRole('region', { name: 'XL 板块涨跌' })).toBeNull()
 
-  // Switch Market sub-tab to 广度 & 板块轮动 -> clean internal switcher defaults to 板块轮动 (never vertically duct-taping both full pages!).
+  // Switch Market sub-tab to 板块与广度 -> renders BOTH SectorsPage and BreadthPage cleanly in one focused tab!
   const tablist = screen.getByRole('tablist', { name: '市场工作台视角' })
-  await userEvent.click(within(tablist).getByRole('tab', { name: /广度 & 板块轮动/ }))
+  expect(within(tablist).getAllByRole('tab').map((t) => t.textContent)).toEqual([
+    '宏观与流动性',
+    expect.stringContaining('板块与广度'),
+    '跨资产与波动',
+  ])
+  await userEvent.click(within(tablist).getByRole('tab', { name: /板块与广度/ }))
   expect(await screen.findByRole('region', { name: '强弱排名' })).toBeInTheDocument()
-  expect(screen.queryByRole('region', { name: '广度顶部' })).toBeNull()
-  expect(screen.getByRole('region', { name: '今日' })).toHaveTextContent('信用压力')
-
-  // Switch internal pill to 市场广度 -> mounts BreadthPage cleanly without stacking SectorsPage.
-  const subSwitch = screen.getByRole('group', { name: '广度与板块子视图' })
-  await userEvent.click(within(subSwitch).getByRole('button', { name: '市场广度' }))
   expect(await screen.findByRole('region', { name: '广度顶部' })).toBeInTheDocument()
-  expect(screen.queryByRole('region', { name: '强弱排名' })).toBeNull()
+  expect(screen.getByRole('region', { name: '今日' })).toHaveTextContent('信用压力')
 })
 
-test('B4 + B7 + B8: MarketPage gates unrelated sub-tab queries on /market?tab=macro, aligns XL SectorStrip to relative strength vs SPY, and shows Chinese telemetry label', async () => {
+test('B4 + B8: MarketPage gates unrelated sectors/events queries on /market?tab=macro and shows Chinese telemetry label', async () => {
   const macroTabUrls: string[] = []
   vi.stubGlobal(
     'fetch',
@@ -947,89 +945,23 @@ test('B4 + B7 + B8: MarketPage gates unrelated sub-tab queries on /market?tab=ma
       const url = new URL(request.url)
       macroTabUrls.push(url.pathname)
       if (url.pathname === '/api/screens/market') return json(market)
-      if (url.pathname === '/api/status') return json(statusPayload)
-      return new Response('{}', { status: 404 })
-    }),
-  )
-
-  const { unmount } = render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={['/market?tab=macro']}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
-  await screen.findByRole('region', { name: '宏观图表控制栏' })
-  // B4: landing on tab=macro MUST NOT fire breadth, sectors, or events/radar
-  expect(macroTabUrls).not.toContain('/api/screens/breadth')
-  expect(macroTabUrls).not.toContain('/api/screens/sectors')
-  expect(macroTabUrls).not.toContain('/api/events/radar')
-  unmount()
-
-  // B7 + B8: On overview, XL SectorStrip plots relative 1W (+1.8% vs SPY) alongside green 领先 instead of negative absolute -3.0% bar
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (request: Request) => {
-      const url = new URL(request.url)
-      if (url.pathname === '/api/screens/market') return json(market)
       if (url.pathname === '/api/screens/breadth') return json(breadth)
       if (url.pathname === '/api/status') return json(statusPayload)
-      if (url.pathname === '/api/screens/sectors') {
-        return json({
-          as_of: '2026-11-05',
-          rrg_version: 'v1',
-          stretch_version: 'stretch-v1',
-          stretch_min_obs: 252,
-          evidence_status: 'descriptive_only',
-          flows_connected: false,
-          summary: [],
-          groups: [
-            {
-              key: 'xl',
-              title: '标准 11',
-              computed: 1,
-              rows: [
-                {
-                  symbol: 'XLK',
-                  label: '科技',
-                  rel_1d: 0.5,
-                  rel_1w: 1.8,
-                  rel_1m: 3.2,
-                  rel_3m: 5.0,
-                  rel_6m: 8.0,
-                  trend: '上升',
-                  drawdown: -2.0,
-                  rvol_1d: 1.0,
-                  rvol_5d: 1.0,
-                  large_net: null,
-                  large_net_5d: null,
-                  flow_date: null,
-                  quadrant: '领先',
-                  as_of: '2026-11-05',
-                  gap: null,
-                },
-              ],
-            },
-          ],
-          trails: [],
-        })
-      }
       return new Response('{}', { status: 404 })
     }),
   )
 
-  renderAt('/market')
+  renderAt('/market?tab=macro')
   const radar = await screen.findByRole('region', { name: '四柱双平面雷达' })
+  await screen.findByRole('region', { name: '宏观图表控制栏' })
+  // Landing on tab=macro MUST NOT fire sectors or events/radar
+  expect(macroTabUrls).not.toContain('/api/screens/sectors')
+  expect(macroTabUrls).not.toContain('/api/events/radar')
+
   // Methodology caveat lives cleanly inside header MethodologyPopover (zero inline telemetry jargon on canvas)
   expect(radar).not.toHaveTextContent(/descriptive_telemetry|纯描述性遥测/)
   await userEvent.click(within(radar).getByRole('button', { name: '四柱宏观遥测与慢周期背景口径' }))
   expect(await screen.findByText(/客观描述性遥测/)).toBeInTheDocument()
-
-  const strip = await screen.findByRole('region', { name: 'XL 板块涨跌' })
-  expect(await within(strip).findByText('领先')).toBeInTheDocument()
-  expect(strip).toHaveTextContent('XL 板块近一周相对强弱')
-  expect(strip).toHaveTextContent('+1.80%')
-  expect(strip).not.toHaveTextContent('-3.00%')
 })
 
 test('v6.1 regressions: CoOccurrenceMatrixCard emits zero 404 requests with empty events, FourPillarRadar hydrates missing MA50/200 from live breadthQuery and sanitizes elevated: prefix', async () => {
@@ -1156,9 +1088,14 @@ test('v6.1 regressions: CoOccurrenceMatrixCard emits zero 404 requests with empt
   expect(await within(trendCard).findByText('61.5%')).toBeInTheDocument()
   expect(within(trendCard).getByText('59.2%')).toBeInTheDocument()
 
-  // Expanding CoOccurrenceMatrixCard with 0 published events emits ZERO 404 requests and renders clean empty-state card!
-  const coOccDisclosure = screen.getByRole('region', { name: '历史四柱共现折叠栏' })
-  await userEvent.click(within(coOccDisclosure).getByRole('button', { name: /历史四柱共现对照矩阵/ }))
+  // CoOccurrenceMatrixCard with 0 published events emits ZERO 404 requests and renders clean empty-state card!
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter>
+        <CoOccurrenceMatrixCard eventPrompts={[]} publishedEvents={[]} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
   const coOcc = await screen.findByRole('region', { name: '历史四柱共现矩阵' })
   expect(coOcc).toHaveTextContent('当前暂无可对照的已发布事件')
   expect(coOccUrls).toEqual([])
@@ -1281,6 +1218,7 @@ test('v8.0 Obsidian Hero Trio: Collateral 3-State + vol_term 2-day hysteresis + 
       most_worsened_axis: 'vix_level',
       most_improved_axis: 'sofr_iorb',
       available_axes: 7,
+      has_single_axis_breach: true,
       axes: [
         { key: 'trend_spx', quadrant: 'trend_breadth', label_zh: 'SPX 相对 200DMA', raw_value: 4.85, raw_unit: '%', stress_score: 18.0, prev_stress_score: 14.0, delta_score: 4.0, band: 'normal', explainer_zh: 'SPX 位于 200DMA 上方 +4.85%。' },
         { key: 'breadth_ma50', quadrant: 'trend_breadth', label_zh: 'SP500 > 50DMA 广度', raw_value: 61.5, raw_unit: '%', stress_score: 24.0, prev_stress_score: 28.0, delta_score: -4.0, band: 'normal', explainer_zh: '50DMA 广度 61.5%。' },
@@ -1428,13 +1366,12 @@ test('v8.0 Obsidian Hero Trio: Collateral 3-State + vol_term 2-day hysteresis + 
     </QueryClientProvider>,
   )
 
-  // Top Regime Strip: 36px text-hero + Collateral State 2 pulsing rose + vol_term 2-day hysteresis + Post-Close 4-Column
+  // Top Regime Strip: 36px text-hero + Collateral State 2 + vol_term 2-day hysteresis + Post-Close 4-Column
   const today = await screen.findByRole('region', { name: '今日' })
   expect(within(today).getByRole('heading', { level: 1 }).className).toContain('text-hero')
   const colBadge = within(today).getByTestId('collateral-state-badge')
   expect(colBadge).toHaveAttribute('data-state-code', 'state_2_centripetal')
-  expect(colBadge).toHaveTextContent('State 2 四杀向心清算')
-  expect(colBadge.className).toContain('tb-glow-stress')
+  expect(colBadge).toHaveTextContent('状态二 · 跨资产同步抛售（美元现金化）')
   expect(colBadge.innerHTML).toContain('tb-pulse-redline')
 
   const hystGauge = within(today).getByTestId('vol-term-hysteresis-gauge')
@@ -1479,8 +1416,9 @@ test('v8.0 Obsidian Hero Trio: Collateral 3-State + vol_term 2-day hysteresis + 
   await user.click(within(heroPlate).getByRole('button', { name: /AI 解读此图/ }))
   expect(latestChartFocusId).toBe('market-octant-compass')
 
-  // Hero 2: MacroNarrativeTimeline scrub pops up Historical Day Story Card AND morphs Hero 1 Compass live!
-  const timelinePlate = screen.getByRole('region', { name: '宏观周期叙事时间轴' })
+  // Hero 2: MacroNarrativeTimeline defaults to 1Y; switching to 5Y exposes 2025-04-07 milestone & morphs Hero 1 Compass live!
+  const timelinePlate = screen.getByRole('region', { name: 'SPX 宏观状态转折回放' })
+  await user.click(within(timelinePlate).getByRole('button', { name: '5Y' }))
   const milestonePin = timelinePlate.querySelector('[data-milestone-date="2025-04-07"]') as HTMLElement
   expect(milestonePin).not.toBeNull()
   await user.click(milestonePin)
@@ -1715,8 +1653,8 @@ test('v8.0 Macro tab renders Hero 3 MacroPlumbingFlow (with $50B ON RRP tick, ze
   expect(mainEl.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
 })
 
-test('v8.0 MacroNarrativeTimeline 5Y Y-axis scales comfortably above 7,340 with zero SVG clipping across 3,800..7,340 range', () => {
-  const padT = 26
+test('v8.0 MacroNarrativeTimeline 5Y Y-axis scales comfortably above 7,340 with zero SVG clipping across 3,800..7,340 range', async () => {
+  const padT = 32
   const height = 232
   render(
     <AiWorkspaceProvider>
@@ -1758,7 +1696,11 @@ test('v8.0 MacroNarrativeTimeline 5Y Y-axis scales comfortably above 7,340 with 
     </AiWorkspaceProvider>,
   )
 
-  const svg = screen.getByRole('img', { name: '5Y 宏观周期叙事曲线图' })
+  const user = userEvent.setup()
+  const svg = screen.getByRole('img', { name: 'SPX 宏观状态转折回放曲线图' })
+  expect(screen.getByTestId('timeline-y-axis-label')).toHaveTextContent('SPX 标普500')
+  // Default span is 1Y; click 5Y to inspect full 3,800..7,340 range
+  await user.click(screen.getByRole('button', { name: '5Y' }))
   const yMaxAttr = Number(svg.getAttribute('data-ymax'))
   expect(yMaxAttr).toBeGreaterThanOrEqual(7340)
 
@@ -1836,6 +1778,7 @@ test('v8.0 MacroPlumbingFlow resolves WALCL, TGA, HY_OAS, SPX, and 50MA via mult
       composite_band: 'normal',
       composite_regime_zh: '宏观平稳',
       available_axes: 7,
+      has_single_axis_breach: false,
       axes: [
         // breadth_ma50 intentionally null here to verify timeline fallback!
         { key: 'breadth_ma50', quadrant: 'trend_breadth', label_zh: 'SP500 > 50DMA 广度', raw_value: null, raw_unit: '%', stress_score: null, band: 'unknown', explainer_zh: '暂缺' },
@@ -1872,4 +1815,173 @@ test('v8.0 MacroPlumbingFlow resolves WALCL, TGA, HY_OAS, SPX, and 50MA via mult
   for (const id of ['walcl', 'tga', 'hy_oas', 'spx', 'breadth_ma50'] as const) {
     expect(flow.querySelector(`[data-node-id="${id}"]`)).not.toHaveTextContent('—')
   }
+})
+
+test('v9 Wave 2: MacroOctantCompass keeps composite score=53 amber (alert), surfaces single_axis_breaches pill, and renders 2.5D bezel & independent wedges', () => {
+  render(
+    <MacroOctantCompass
+      octant={{
+        composite_stress_score: 53.0,
+        // Even if backend sent legacy 'high', composite score 53 MUST strictly render alert (amber), NOT high (red)
+        composite_band: 'high',
+        composite_regime_zh: '局部警戒',
+        available_axes: 8,
+        has_single_axis_breach: true,
+        single_axis_breaches: [
+          { key: 'vix_level', label_zh: 'VIX 隐含波动率', stress_score: 86.0 },
+        ],
+        axes: [
+          { key: 'trend_spx', quadrant: 'trend_breadth', label_zh: 'SPX 相对 200DMA', raw_value: 2.1, raw_unit: '%', stress_score: 30, band: 'normal', explainer_zh: '趋势平稳' },
+          { key: 'breadth_ma50', quadrant: 'trend_breadth', label_zh: 'SP500 > 50DMA 广度', raw_value: 58.0, raw_unit: '%', stress_score: 42, band: 'normal', explainer_zh: '广度平稳' },
+          { key: 'vix_level', quadrant: 'vol_tail', label_zh: 'VIX 隐含波动率', raw_value: 31.4, raw_unit: '', stress_score: 86, band: 'high', explainer_zh: '波动高压' },
+          { key: 'vix_term', quadrant: 'vol_tail', label_zh: 'VIX 期限比', raw_value: 0.97, raw_unit: 'x', stress_score: 58, band: 'alert', explainer_zh: '期限趋平' },
+          { key: 'hy_oas', quadrant: 'credit_funding', label_zh: '高收益债利差', raw_value: 3.9, raw_unit: '%', stress_score: 52, band: 'alert', explainer_zh: '利差警戒' },
+          { key: 'sofr_iorb', quadrant: 'credit_funding', label_zh: 'SOFR − IORB', raw_value: 1.5, raw_unit: 'bp', stress_score: 36, band: 'normal', explainer_zh: '资金充裕' },
+          { key: 'real10y_chg63d', quadrant: 'rates_carry', label_zh: '10Y 实际利率 63D', raw_value: 0.25, raw_unit: 'pp', stress_score: 60, band: 'alert', explainer_zh: '利率抬升' },
+          { key: 'usdjpy_carry', quadrant: 'rates_carry', label_zh: 'USDJPY 套息', raw_value: -1.2, raw_unit: '%', stress_score: 60, band: 'alert', explainer_zh: '套息扰动' },
+        ],
+      }}
+    />,
+  )
+
+  const compass = screen.getByTestId('macro-octant-compass')
+  expect(compass).toHaveAttribute('data-composite-score', '53.0')
+  expect(compass).toHaveAttribute('data-composite-band', 'alert')
+
+  // Single-axis breach surfaced cleanly as a separate pill
+  const breachPill = within(compass).getByTestId('octant-single-axis-breach-pill')
+  expect(breachPill).toHaveTextContent('单轴超阈: VIX 隐含波动率')
+
+  // 2.5D optical instrument elements: 72-tick degree bezel, raised center hub, independent per-axis wedges, ZERO neon glow filters
+  const bezel = within(compass).getByTestId('octant-degree-bezel')
+  expect(bezel.querySelectorAll('line')).toHaveLength(72)
+  expect(within(compass).getByTestId('octant-center-hub')).toBeInTheDocument()
+  expect(compass.querySelector('[data-axis-wedge="vix_level"]')).toHaveAttribute('data-wedge-band', 'high')
+  expect(compass.querySelector('[data-axis-wedge="trend_spx"]')).toHaveAttribute('data-wedge-band', 'normal')
+  expect(compass.innerHTML).not.toContain('feGaussianBlur')
+  expect(compass.innerHTML).not.toContain('tb-octant-sweep-arm')
+})
+
+test('v9 Wave 2: MacroNarrativeTimeline defaults to 1Y span, labels Y-axis SPX 标普500, and denoises noisy pins to <= 8', () => {
+  const startMs = Date.parse('2026-01-05T00:00:00Z')
+  const points = Array.from({ length: 48 }, (_, i) => {
+    const date = new Date(startMs + i * 7 * 86_400_000).toISOString().slice(0, 10)
+    return {
+      date,
+      spx_close: 5800 + i * 22,
+      regime: (i % 12 === 0 ? 'alert' : 'normal') as 'alert' | 'normal',
+      vix: 18 + (i % 7),
+      vix_ratio: 0.91,
+      hy_oas: 3.4,
+      sofr_iorb_bp: -1.0,
+      breadth_ma50_pct: 60.0,
+    }
+  })
+  // Feed 25 noisy pins within 1Y to verify client-side cooldown dedupe caps to <= 8
+  const noisyPins = points.slice(0, 25).map((pt, i) => ({
+    date: pt.date,
+    kind: (i % 3 === 0 ? 'vix_shock' : 'regime_switch') as 'vix_shock' | 'regime_switch',
+    label_zh: `事件 ${i + 1}`,
+    detail_zh: `噪声测试点 ${i + 1}`,
+    tone: 'warn' as const,
+    spx_close: pt.spx_close,
+  }))
+
+  render(
+    <AiWorkspaceProvider>
+      <MacroNarrativeTimeline
+        selectedPoint={null}
+        onSelectPoint={vi.fn()}
+        timeline={{
+          range: '5Y',
+          cadence: 'weekly_plus_milestones',
+          as_of: points[points.length - 1]!.date,
+          regime_zones: [],
+          milestone_pins: noisyPins,
+          points,
+        }}
+      />
+    </AiWorkspaceProvider>,
+  )
+
+  const timeline = screen.getByRole('region', { name: 'SPX 宏观状态转折回放' })
+  expect(within(timeline).getByRole('button', { name: '1Y' })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(timeline).getByTestId('timeline-y-axis-label')).toHaveTextContent('SPX 标普500')
+  const renderedPins = timeline.querySelectorAll('[data-milestone-date]')
+  expect(renderedPins.length).toBeGreaterThan(0)
+  expect(renderedPins.length).toBeLessThanOrEqual(8)
+})
+
+test('v9 Wave 2: MarketPage renders Macro News Catalyst strip with provenance tags and maps ?tab=breadth backward-compatibly to 板块与广度', async () => {
+  const newsMarket: MarketScreenWithPillars = {
+    ...market,
+    macro_catalysts: [
+      {
+        id: 1,
+        dedup_hash: 'cat-fact-1',
+        scope: 'macro',
+        symbol: null,
+        pillar: 'rates',
+        catalyst_type: 'policy',
+        sentiment: 0,
+        importance: 5,
+        title: 'FOMC 维持基准利率不变并放缓缩表节奏',
+        summary: '联储声明维持 4.25%-4.50% 区间不变。',
+        tags: ['FOMC'],
+        source_name: 'Federal Reserve',
+        source_url: 'https://www.federalreserve.gov',
+        published_at: '2026-11-05T18:00:00Z',
+        ingested_at: '2026-11-05T18:05:00Z',
+        expires_at: '2027-02-05T18:05:00Z',
+        provenance: 'fact',
+      },
+      {
+        id: 2,
+        dedup_hash: 'cat-hyp-2',
+        scope: 'macro',
+        symbol: null,
+        pillar: 'vol',
+        catalyst_type: 'macro',
+        sentiment: -1,
+        importance: 4,
+        title: '市场押注关税预期升温推高短端波动率',
+        summary: '交易员归因 VIX 期限趋平源于关税消息扰动。',
+        tags: ['VIX'],
+        source_name: 'Market Desk',
+        source_url: null,
+        published_at: '2026-11-05T19:00:00Z',
+        ingested_at: '2026-11-05T19:05:00Z',
+        expires_at: '2027-02-05T19:05:00Z',
+        provenance: 'attribution_hypothesis',
+      },
+    ],
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/market') return json(newsMarket)
+      if (url.pathname === '/api/screens/breadth') return json(breadth)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  const { unmount } = render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/market']}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  const newsStrip = await screen.findByTestId('macro-news-catalyst-strip')
+  expect(newsStrip).toHaveTextContent('FOMC 维持基准利率不变并放缓缩表节奏')
+  expect(newsStrip).toHaveTextContent('事实')
+  expect(newsStrip).toHaveTextContent('归因假设')
+  unmount()
+
+  // Backward-compatible ?tab=breadth alias maps cleanly to 板块与广度 tab
+  renderAt('/market?tab=breadth')
+  const tablist = await screen.findByRole('tablist', { name: '市场工作台视角' })
+  expect(within(tablist).getByRole('tab', { name: /板块与广度/ })).toHaveAttribute('aria-selected', 'true')
 })

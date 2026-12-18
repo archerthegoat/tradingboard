@@ -1180,12 +1180,12 @@ describe('v4 workbench routing & panel wiring integration', () => {
     )
 
     const tablist = await screen.findByRole('tablist', { name: '市场工作台视角' })
-    const volTab = within(tablist).getByRole('tab', { name: '波动与跨资产' })
+    const volTab = within(tablist).getByRole('tab', { name: '跨资产与波动' })
     expect(volTab).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('location')).toHaveTextContent('/market?tab=volatility')
 
-    const subSwitch = screen.getByRole('group', { name: '跨资产与波动子视图' })
-    await user.click(within(subSwitch).getByRole('button', { name: '跨资产相关性 & PCA' }))
+    const pcaToggle = screen.getByRole('button', { name: /跨资产相关性矩阵与 PCA 宏观主成分/ })
+    await user.click(pcaToggle)
 
     const pcaPanel = await screen.findByRole('region', { name: '跨资产 PCA 与因果波动率' })
     expect(pcaPanel).toHaveTextContent('3.12')

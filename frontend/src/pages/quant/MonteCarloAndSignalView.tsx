@@ -703,9 +703,6 @@ export function MonteCarloPanel({
           onClick={handleSaveSnapshotPrompt}
           className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/40 bg-accent-violet/12 px-3 text-xs font-medium text-primary transition-colors hover:border-accent-violet/70 hover:bg-accent-violet/20"
         >
-          <span aria-hidden="true" className="text-accent-violet">
-            ✦
-          </span>
           <span>保存此压测快照</span>
         </button>
         {previewActive && activeRun && (

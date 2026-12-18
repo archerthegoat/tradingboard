@@ -21,13 +21,29 @@ import { useQuickFact } from '@/components/QuickFactContext'
 import { percent, reading } from '@/lib/format'
 import type { StaleStatus } from '@/lib/stale'
 import { cn } from '@/lib/utils'
-import { isNum, sanitizeRegimeLabel, STATE_TONE } from './marketFormat'
+import {
+  isNum,
+  type NarrativeTimelinePointModel,
+  OCTANT_AXES_META,
+  type OctantTelemetryModel,
+  sanitizeRegimeLabel,
+  scoreToOctantBand,
+  STATE_TONE,
+} from './marketFormat'
+
+/** Spatial 2x2 ordering mirroring the Octant Compass quadrants: TL rates_carry, TR trend_breadth, BL credit_funding, BR vol_tail. */
+const SPATIAL_PILLAR_ORDER: readonly FourPillarKey[] = [
+  'rates_carry',
+  'trend_breadth',
+  'credit_funding',
+  'vol_tail',
+]
 
 const PILLAR_DEST: Record<FourPillarKey, { to: string; cta: string }> = {
-  trend_breadth: { to: '/market?tab=breadth_sectors', cta: '广度 & 板块' },
-  vol_tail: { to: '/market?tab=cross_asset&sub=iv', cta: 'IV & 波动' },
+  trend_breadth: { to: '/market?tab=sectors', cta: '板块与广度' },
+  vol_tail: { to: '/market?tab=volatility', cta: '跨资产与波动' },
   credit_funding: { to: '/market?tab=macro#plumbing', cta: '信用 & 管道' },
-  rates_carry: { to: '/market?tab=macro', cta: '宏观图表' },
+  rates_carry: { to: '/market?tab=macro', cta: '宏观与流动性' },
 }
 
 const PILLAR_SPARK_SPEC: Record<FourPillarKey, { keys: readonly string[]; label: string; unit: string }> = {
@@ -226,6 +242,8 @@ export function FourPillarRadar({
   fourPillars,
   slowCycleFootnote,
   fallback,
+  octant = null,
+  scrubbedPoint = null,
   embedded = false,
   activeQuadrant = null,
   onHoverQuadrant,
@@ -233,16 +251,40 @@ export function FourPillarRadar({
   fourPillars?: FourPillarsRadarModel | null
   slowCycleFootnote?: SlowCycleFootnoteModel | null
   fallback?: FourPillarFallbackContext
+  octant?: OctantTelemetryModel | null
+  scrubbedPoint?: NarrativeTimelinePointModel | null
   embedded?: boolean
   activeQuadrant?: FourPillarKey | null
   onHoverQuadrant?: (q: FourPillarKey | null) => void
 }) {
   const { openQuickFact } = useQuickFact()
   const rawPillars = fourPillars?.pillars?.length ? fourPillars.pillars : fallback ? deriveFallbackPillars(fallback) : []
-  const pillars = rawPillars.map((p) =>
+  const hydratedPillars = rawPillars.map((p) =>
     hydratePillarBreadthMetrics(p, fallback?.breadth, Boolean(fallback?.breadthError)),
   )
+  const pillars = [...hydratedPillars].sort((a, b) => {
+    const ia = SPATIAL_PILLAR_ORDER.indexOf(a.key)
+    const ib = SPATIAL_PILLAR_ORDER.indexOf(b.key)
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib)
+  })
   if (pillars.length === 0) return null
+
+  const resolvePillarStressScore = (pillarKey: FourPillarKey): number | null => {
+    const axisKeys = OCTANT_AXES_META.filter((m) => m.quadrant === pillarKey).map((m) => m.key)
+    const scores: number[] = []
+    if (scrubbedPoint?.octant_scores) {
+      for (const k of axisKeys) {
+        const v = scrubbedPoint.octant_scores[k]
+        if (isNum(v)) scores.push(v)
+      }
+    } else if (octant?.axes?.length) {
+      for (const ax of octant.axes) {
+        if (ax.quadrant === pillarKey && isNum(ax.stress_score)) scores.push(ax.stress_score)
+      }
+    }
+    if (scores.length === 0) return null
+    return Math.round((scores.reduce((acc, s) => acc + s, 0) / scores.length) * 10) / 10
+  }
 
   const cleanRegimeLabel = sanitizeRegimeLabel(fourPillars?.regime_label)
 
@@ -305,6 +347,16 @@ export function FourPillarRadar({
           const sparkColor = sparkColorForPillar(pillar.state)
           const isHighlighted = activeQuadrant === pillar.key
           const isHighStress = pillar.state === 'high'
+          const stressScore = resolvePillarStressScore(pillar.key)
+          const stressBand = stressScore != null ? scoreToOctantBand(stressScore) : pillar.state
+          const stressBarFill =
+            stressBand === 'high'
+              ? 'bg-rose-400'
+              : stressBand === 'alert'
+                ? 'bg-amber-400'
+                : stressBand === 'normal'
+                  ? 'bg-emerald-400'
+                  : 'bg-slate-500'
 
           return (
             <article
@@ -319,7 +371,7 @@ export function FourPillarRadar({
               onBlur={() => onHoverQuadrant?.(null)}
               className={cn(
                 'tb-plate-hairline flex flex-col overflow-hidden transition-colors',
-                isHighStress && 'tb-glow-stress',
+                isHighStress && 'border-rose-500/45',
                 isHighlighted && 'border-sky-400/55 bg-hover/65 ring-1 ring-sky-400/30',
                 !isHighlighted && !isHighStress && 'hover:border-border-strong',
               )}
@@ -348,6 +400,30 @@ export function FourPillarRadar({
                     </StatusBadge>
                   </div>
                 </div>
+
+                {stressScore != null && (
+                  <div
+                    data-testid={`pillar-stress-bar-${pillar.key}`}
+                    className="flex items-center gap-2 text-xs tabular-nums"
+                  >
+                    <div
+                      aria-hidden="true"
+                      className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-canvas"
+                    >
+                      <span
+                        className="absolute inset-y-0 left-[45%] w-px bg-border-strong"
+                      />
+                      <span
+                        className="absolute inset-y-0 left-[75%] w-px bg-border-strong"
+                      />
+                      <div
+                        className={cn('h-full rounded-full transition-all duration-300', stressBarFill)}
+                        style={{ width: `${Math.max(2, Math.min(100, stressScore)).toFixed(1)}%` }}
+                      />
+                    </div>
+                    <span className="shrink-0 font-mono text-secondary">{stressScore.toFixed(0)}/100</span>
+                  </div>
+                )}
 
                 {lead ? (
                   <KpiMetric

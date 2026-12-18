@@ -98,7 +98,7 @@ function WalkForwardBarsCard({ report }: { report: ParsedStrategyReport | null }
   return (
     <article
       aria-label="三折滚动外推对照图"
-      className="tb-glass flex flex-col gap-3 rounded-xl p-4 text-xs"
+      className="tb-plate flex flex-col gap-3 rounded-xl p-4 text-xs"
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -313,7 +313,7 @@ function CrisisReplayBarsCard({
   return (
     <article
       aria-label="六轮历史危机回撤对照图"
-      className="tb-glass flex flex-col gap-3 rounded-xl p-4 text-xs"
+      className="tb-plate flex flex-col gap-3 rounded-xl p-4 text-xs"
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -508,7 +508,7 @@ function ParameterPlateauCard({ report }: { report: ParsedStrategyReport | null 
   return (
     <article
       aria-label="参数高原留存率图"
-      className="tb-glass flex flex-col gap-3 rounded-xl p-4 text-xs"
+      className="tb-plate flex flex-col gap-3 rounded-xl p-4 text-xs"
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -697,7 +697,7 @@ function MiniVolRegimeHeatmapCard({
   return (
     <article
       aria-label="四态因果波动分期热力卡"
-      className="tb-glass flex flex-col justify-between gap-3 rounded-xl p-4 text-xs"
+      className="tb-plate flex flex-col justify-between gap-3 rounded-xl p-4 text-xs"
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">

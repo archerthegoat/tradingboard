@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, Check, CheckCircle2, Copy, Inbox, MessageSquareText, Sparkles, XCircle } from 'lucide-react'
+import { ArrowRight, Check, CheckCircle2, Copy, Inbox, MessageSquareText, XCircle } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { StatusBadge } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
@@ -64,7 +64,7 @@ export function ResearchInboxPanel({
   return (
     <section
       aria-label="Loop b 夜间研发收件箱"
-      className="tb-glass flex flex-col gap-3 rounded-xl border-sky-500/25 p-4 text-xs"
+      className="tb-plate flex flex-col gap-3 rounded-xl border-sky-500/25 p-4 text-xs"
     >
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -129,7 +129,7 @@ export function ResearchInboxPanel({
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-info" aria-hidden="true" />
+                        <MessageSquareText className="h-3.5 w-3.5 shrink-0 text-info" aria-hidden="true" />
                         <span className="text-table font-semibold text-primary">{card.name}</span>
                         <StatusBadge tone={isStrategy ? 'info' : 'warn'}>
                           {isStrategy ? '策略候选' : '预警 Pattern'}
