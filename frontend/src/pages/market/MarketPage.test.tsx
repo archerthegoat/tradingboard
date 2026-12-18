@@ -9,12 +9,15 @@ import type {
   MacroChartsResponse,
   MarketCard,
   MarketScreenWithPillars,
+  PlumbingPanel as PlumbingPanelData,
   StatusResponse,
 } from '@/api/queries'
 import App from '@/App'
 import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { FourPillarRadar } from './FourPillarRadar'
+import { MacroNarrativeTimeline } from './MacroNarrativeTimeline'
+import { MacroPlumbingFlow } from './MacroPlumbingFlow'
 import { buildBreadthExtremeZones } from './marketFormat'
 
 const FORBIDDEN_WORDING_RE = /买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i
@@ -1710,4 +1713,163 @@ test('v8.0 Macro tab renders Hero 3 MacroPlumbingFlow (with $50B ON RRP tick, ze
   const mainEl = screen.getByRole('main')
   expect(mainEl).not.toHaveTextContent(/WALCL\s*[-−]\s*TGA/i)
   expect(mainEl.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+})
+
+test('v8.0 MacroNarrativeTimeline 5Y Y-axis scales comfortably above 7,340 with zero SVG clipping across 3,800..7,340 range', () => {
+  const padT = 26
+  const height = 232
+  render(
+    <AiWorkspaceProvider>
+      <MacroNarrativeTimeline
+        selectedPoint={null}
+        onSelectPoint={vi.fn()}
+        timeline={{
+          range: '5Y',
+          cadence: 'weekly_plus_milestones',
+          as_of: '2026-12-18',
+          regime_zones: [{ start: '2022-09-01', end: '2022-11-15', level: 'high', label: '2022 高压' }],
+          milestone_pins: [
+            {
+              date: '2022-10-14',
+              kind: 'vix_shock',
+              label_zh: 'VIX 脉冲',
+              detail_zh: 'SPX 3,800 区域回撤',
+              tone: 'neg',
+              spx_close: 3800,
+            },
+            {
+              date: '2026-12-18',
+              kind: 'breadth_thrust',
+              label_zh: '广度推力',
+              detail_zh: 'SPX 触及 7,340 新高',
+              tone: 'pos',
+              spx_close: 7340,
+            },
+          ],
+          points: [
+            { date: '2022-10-14', spx_close: 3800, regime: 'high', vix: 32.5, vix_ratio: 1.06, hy_oas: 5.4, sofr_iorb_bp: 1.0, breadth_ma50_pct: 19.2 },
+            { date: '2023-12-29', spx_close: 4770, regime: 'normal', vix: 12.8, vix_ratio: 0.85, hy_oas: 3.3, sofr_iorb_bp: -1.2, breadth_ma50_pct: 74.5 },
+            { date: '2024-12-27', spx_close: 5970, regime: 'normal', vix: 15.2, vix_ratio: 0.89, hy_oas: 2.9, sofr_iorb_bp: -1.5, breadth_ma50_pct: 62.1 },
+            { date: '2025-12-26', spx_close: 6974, regime: 'alert', vix: 18.4, vix_ratio: 0.94, hy_oas: 3.1, sofr_iorb_bp: -0.8, breadth_ma50_pct: 58.3 },
+            { date: '2026-12-18', spx_close: 7340, regime: 'normal', vix: 14.1, vix_ratio: 0.88, hy_oas: 2.85, sofr_iorb_bp: -1.0, breadth_ma50_pct: 66.4 },
+          ],
+        }}
+      />
+    </AiWorkspaceProvider>,
+  )
+
+  const svg = screen.getByRole('img', { name: '5Y 宏观周期叙事曲线图' })
+  const yMaxAttr = Number(svg.getAttribute('data-ymax'))
+  expect(yMaxAttr).toBeGreaterThanOrEqual(7340)
+
+  // Top Y-axis tick label must be >= 7,340 (never capped at 5,782!)
+  const yTickTexts = Array.from(svg.querySelectorAll('text[text-anchor="end"]'))
+  expect(yTickTexts.length).toBeGreaterThanOrEqual(3)
+  const topTickValue = Number((yTickTexts[0]?.textContent ?? '').replace(/,/g, ''))
+  expect(topTickValue).toBeGreaterThanOrEqual(7340)
+
+  // Every rendered chart <line> (excluding <defs> hatch pattern) must sit strictly within [padT, height]
+  const renderedLines = Array.from(svg.querySelectorAll('line')).filter((el) => !el.closest('defs'))
+  expect(renderedLines.length).toBeGreaterThanOrEqual(4)
+  for (const ln of renderedLines) {
+    const y1 = Number(ln.getAttribute('y1'))
+    const y2 = Number(ln.getAttribute('y2'))
+    expect(Number.isFinite(y1)).toBe(true)
+    expect(Number.isFinite(y2)).toBe(true)
+    expect(y1).toBeGreaterThanOrEqual(padT)
+    expect(y2).toBeGreaterThanOrEqual(padT)
+    expect(y1).toBeLessThanOrEqual(height)
+    expect(y2).toBeLessThanOrEqual(height)
+  }
+
+  // SPX segments specifically sit with comfortable top headroom (never clipped at top edge)
+  const spxSegments = Array.from(svg.querySelectorAll('line[data-role="spx-segment"]'))
+  expect(spxSegments).toHaveLength(4)
+  const minSegY = Math.min(...spxSegments.flatMap((ln) => [Number(ln.getAttribute('y1')), Number(ln.getAttribute('y2'))]))
+  expect(minSegY).toBeGreaterThan(padT + 8)
+})
+
+test('v8.0 MacroPlumbingFlow resolves WALCL, TGA, HY_OAS, SPX, and 50MA via multi-source fallbacks when macroData is missing or null', () => {
+  const fallbackPlumbing: PlumbingPanelData = {
+    as_of: '2026-12-18',
+    methodology_version: 'plumbing-v1.0',
+    evidence_status: 'descriptive_only',
+    predictive_validity: 'NO-GO',
+    summary: {
+      ...market.plumbing,
+      as_of: '2026-12-18',
+      funding_state: 'ample',
+      sofr_iorb_5d_median_bp: -2.0,
+      srf_takeup_bn: 0.0,
+      is_period_end_window: false,
+      period_end_reason: null,
+      reserves_tn: 3.24,
+      rrp_buffer_bn: 42.5,
+    },
+    reserves_4w_change_tn: 0.04,
+    reserves_13w_change_tn: -0.06,
+    srf_takeup_days_252: 0,
+    sofr_iorb_5d_median_history: [{ date: '2026-12-18', value: -2.0 }],
+    series: [],
+    balance_sheet_obs_date: '2026-12-16',
+    balance_sheet_note: '独立分项观测',
+    balance_sheet_components: [
+      { key: 'WALCL', label: '美联储总资产', basis: 'wednesday_level', unit: 'tn_usd', obs_date: '2026-12-16', value: 6.78, history: [] },
+      { key: 'WDTGAL', label: '财政部账户 TGA', basis: 'wednesday_level', unit: 'tn_usd', obs_date: '2026-12-16', value: 0.74, history: [] },
+      { key: 'WRESBAL', label: '银行准备金', basis: 'week_average', unit: 'tn_usd', obs_date: '2026-12-16', value: 3.24, history: [] },
+    ],
+    leverage_legend: {
+      series: 'NFCILEVERAGE',
+      sign_state: 'loose_expansion',
+      positive_meaning: '偏紧',
+      negative_meaning: '宽松',
+      zero_meaning: '中性',
+      methodology_caveat: '纯描述性',
+    },
+    caveats: [],
+  }
+
+  const fallbackMarket: MarketScreenWithPillars = {
+    ...market,
+    octant_telemetry: {
+      composite_stress_score: 26.0,
+      composite_band: 'normal',
+      composite_regime_zh: '宏观平稳',
+      available_axes: 7,
+      axes: [
+        // breadth_ma50 intentionally null here to verify timeline fallback!
+        { key: 'breadth_ma50', quadrant: 'trend_breadth', label_zh: 'SP500 > 50DMA 广度', raw_value: null, raw_unit: '%', stress_score: null, band: 'unknown', explainer_zh: '暂缺' },
+      ],
+    },
+    narrative_timeline: {
+      range: '5Y',
+      cadence: 'weekly_plus_milestones',
+      as_of: '2026-12-18',
+      points: [
+        { date: '2026-12-11', spx_close: 7210.0, regime: 'normal', hy_oas: 3.12, breadth_ma50_pct: 64.8 },
+        { date: '2026-12-18', spx_close: 7340.5, regime: 'normal', hy_oas: 3.08, breadth_ma50_pct: null },
+      ],
+      regime_zones: [],
+      milestone_pins: [],
+    },
+  }
+
+  render(
+    <AiWorkspaceProvider>
+      <MacroPlumbingFlow macroData={null} marketData={fallbackMarket} plumbingPanel={fallbackPlumbing} />
+    </AiWorkspaceProvider>,
+  )
+
+  const flow = screen.getByTestId('macro-plumbing-flow')
+  expect(flow.querySelector('[data-node-id="walcl"]')).toHaveTextContent('$6.78T')
+  expect(flow.querySelector('[data-node-id="tga"]')).toHaveTextContent('$0.74T')
+  expect(flow.querySelector('[data-node-id="wresbal"]')).toHaveTextContent('$3.24T')
+  expect(flow.querySelector('[data-node-id="rrp"]')).toHaveTextContent('$42.5B')
+  expect(flow.querySelector('[data-node-id="hy_oas"]')).toHaveTextContent('3.08%')
+  expect(flow.querySelector('[data-node-id="spx"]')).toHaveTextContent('7,353.7')
+  expect(flow.querySelector('[data-node-id="breadth_ma50"]')).toHaveTextContent('64.8%')
+  // None of the 5 target nodes show '—'
+  for (const id of ['walcl', 'tga', 'hy_oas', 'spx', 'breadth_ma50'] as const) {
+    expect(flow.querySelector(`[data-node-id="${id}"]`)).not.toHaveTextContent('—')
+  }
 })

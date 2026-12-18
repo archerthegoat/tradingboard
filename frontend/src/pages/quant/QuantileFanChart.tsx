@@ -693,37 +693,60 @@ export function QuantileFanChart({
               )}
 
               {/* 6. Pulsing Glowing Max Tolerable Drawdown Redline */}
-              {redlineDd != null && toY(redlineDd) >= padT && toY(redlineDd) <= padT + plotH && (
-                <g data-line="max-dd-redline" className={redlineBreached ? 'tb-pulse-redline' : undefined} pointerEvents="none">
-                  <rect
-                    x={padL}
-                    y={toY(redlineDd)}
-                    width={plotW}
-                    height={Math.max(0, padT + plotH - toY(redlineDd))}
-                    fill="rgba(244, 63, 94, 0.09)"
-                  />
-                  <line
-                    x1={padL}
-                    x2={showHist ? histLeft + histBarMaxW : padL + plotW}
-                    y1={toY(redlineDd)}
-                    y2={toY(redlineDd)}
-                    stroke="#F43F5E"
-                    strokeWidth="2"
-                    strokeDasharray="6 4"
-                    filter={`url(#${uid}-glow-rose)`}
-                  />
-                  <text
-                    x={padL + 8}
-                    y={Math.max(padT + 14, toY(redlineDd) - 6)}
-                    fontSize="12"
-                    fontWeight="600"
-                    fontFamily="ui-monospace, monospace"
-                    fill="#FDA4AF"
-                  >
-                    容忍红线 -{redlineDd.toFixed(0)}%
-                  </text>
-                </g>
-              )}
+              {redlineDd != null && toY(redlineDd) >= padT && toY(redlineDd) <= padT + plotH && (() => {
+                const redY = toY(redlineDd)
+                const redlineLabel = `容忍红线 -${redlineDd.toFixed(0)}%`
+                const pillW = redlineDd >= 100 ? 114 : 106
+                const pillH = 20
+                const labelRightX = showHist ? padL + plotW - 6 : width - padR - 4
+                const pillX = Math.max(padL + 4, labelRightX - pillW)
+                const pillY = Math.max(padT + 2, redY - pillH - 4)
+                return (
+                  <g data-line="max-dd-redline" className={redlineBreached ? 'tb-pulse-redline' : undefined} pointerEvents="none">
+                    <rect
+                      x={padL}
+                      y={redY}
+                      width={plotW}
+                      height={Math.max(0, padT + plotH - redY)}
+                      fill="rgba(244, 63, 94, 0.09)"
+                    />
+                    <line
+                      x1={padL}
+                      x2={showHist ? histLeft + histBarMaxW : padL + plotW}
+                      y1={redY}
+                      y2={redY}
+                      stroke="#F43F5E"
+                      strokeWidth="2"
+                      strokeDasharray="6 4"
+                      filter={`url(#${uid}-glow-rose)`}
+                    />
+                    <g data-testid="dd-redline-label-pill">
+                      <rect
+                        x={pillX}
+                        y={pillY}
+                        width={pillW}
+                        height={pillH}
+                        rx={4}
+                        fill="#0A0D16"
+                        fillOpacity="0.94"
+                        stroke="rgba(244, 63, 94, 0.55)"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={pillX + pillW - 6}
+                        y={pillY + 14}
+                        textAnchor="end"
+                        fontSize="12"
+                        fontWeight="600"
+                        fontFamily="ui-monospace, monospace"
+                        fill="#FDA4AF"
+                      >
+                        {redlineLabel}
+                      </text>
+                    </g>
+                  </g>
+                )
+              })()}
 
               <line
                 x1={toX(activeStep)}

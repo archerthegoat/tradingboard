@@ -449,29 +449,110 @@ function FairValueDumbbell({
   )
 }
 
+function parseFiniteNumber(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+  if (typeof raw === 'string') {
+    const cleaned = raw.trim().replace(/^\$/, '').replace(/,/g, '')
+    if (/^-?\d+(?:\.\d+)?$/.test(cleaned)) {
+      const n = Number(cleaned)
+      return Number.isFinite(n) ? n : null
+    }
+  }
+  return null
+}
+
+function extractTargetFromDelta(
+  delta: Record<string, unknown> | null | undefined,
+  flatKeys: readonly string[],
+  nestedGroups: readonly string[],
+  nestedKeys: readonly string[],
+): number | null {
+  if (!delta) return null
+  for (const key of flatKeys) {
+    const n = parseFiniteNumber(delta[key])
+    if (n != null) return n
+  }
+  for (const groupKey of nestedGroups) {
+    const grp = delta[groupKey]
+    if (!grp || typeof grp !== 'object' || Array.isArray(grp)) continue
+    const rec = grp as Record<string, unknown>
+    for (const nk of nestedKeys) {
+      const n = parseFiniteNumber(rec[nk])
+      if (n != null) return n
+    }
+  }
+  return null
+}
+
 function PendingReviewSection({
   symbol,
   review,
   fallbackPrice,
+  fallbackOldBase,
   onOpenCopilot,
 }: {
   symbol: string
   review: QuickFactPendingDossierReviewModel
   fallbackPrice: number | null | undefined
+  fallbackOldBase?: number | null
   onOpenCopilot: (prompt: string) => void
 }) {
   const currPrice = review.current_price ?? fallbackPrice ?? null
+  const oldBase =
+    (isFin(review.old_base_target) ? review.old_base_target : null) ??
+    extractTargetFromDelta(
+      review.delta_summary,
+      [
+        'old_base',
+        'old_base_target',
+        'previous_base',
+        'previous_base_target',
+        'prior_base',
+        'prior_base_target',
+        'prev_base',
+        'prev_base_target',
+      ],
+      ['old_targets', 'previous_targets', 'prior_targets'],
+      ['base', 'base_target', 'target_price'],
+    ) ??
+    (isFin(fallbackOldBase) ? fallbackOldBase : null)
+  const newBase =
+    (isFin(review.new_base_target) ? review.new_base_target : null) ??
+    extractTargetFromDelta(
+      review.delta_summary,
+      ['new_base', 'new_base_target', 'base_target', 'base', 'proposed_base', 'proposed_base_target'],
+      ['new_targets', 'proposed_targets', 'targets'],
+      ['base', 'base_target', 'target_price'],
+    )
+  const bearTarget =
+    (isFin(review.bear_target) ? review.bear_target : null) ??
+    extractTargetFromDelta(
+      review.delta_summary,
+      ['new_bear', 'new_bear_target', 'bear_target', 'bear'],
+      ['new_targets', 'proposed_targets', 'targets'],
+      ['bear', 'bear_target', 'target_price'],
+    )
+  const bullTarget =
+    (isFin(review.bull_target) ? review.bull_target : null) ??
+    extractTargetFromDelta(
+      review.delta_summary,
+      ['new_bull', 'new_bull_target', 'bull_target', 'bull'],
+      ['new_targets', 'proposed_targets', 'targets'],
+      ['bull', 'bull_target', 'target_price'],
+    )
   const deltaPct =
-    isFin(review.old_base_target) && review.old_base_target > 0 && isFin(review.new_base_target)
-      ? ((review.new_base_target - review.old_base_target) / review.old_base_target) * 100
-      : null
+    isFin(oldBase) && oldBase > 0 && isFin(newBase)
+      ? ((newBase - oldBase) / oldBase) * 100
+      : extractTargetFromDelta(review.delta_summary, ['base_delta_pct', 'delta_pct'], [], [])
   const deltaPoints = extractStringList(review.delta_summary, [
     'summary',
     'headline',
     'reason',
     'reasons',
     'changed_assumptions',
+    'key_change',
     'key_changes',
+    'key_driver',
     'highlights',
   ])
   const criticChallenges = extractStringList(review.critic, [
@@ -517,9 +598,9 @@ function PendingReviewSection({
           <span className="font-medium text-secondary">旧基准 vs 新草案估值锚</span>
           <div className="flex items-center gap-2 font-mono text-xs">
             <span className="text-muted">
-              Base {isFin(review.old_base_target) ? `$${price(review.old_base_target)}` : '—'} →{' '}
+              Base {isFin(oldBase) ? `$${price(oldBase)}` : '—'} →{' '}
               <strong className="text-primary">
-                {isFin(review.new_base_target) ? `$${price(review.new_base_target)}` : '—'}
+                {isFin(newBase) ? `$${price(newBase)}` : '—'}
               </strong>
             </span>
             {deltaPct != null && (
@@ -531,10 +612,10 @@ function PendingReviewSection({
         </div>
         <FairValueDumbbell
           ariaLabel="待审重估区间对照"
-          bear={review.bear_target}
-          base={review.new_base_target}
-          bull={review.bull_target}
-          oldBase={review.old_base_target}
+          bear={bearTarget}
+          base={newBase}
+          bull={bullTarget}
+          oldBase={oldBase}
           currentPrice={currPrice}
         />
       </div>
@@ -1512,6 +1593,7 @@ export function QuickFactDrawer({
                   symbol={activeSymbol}
                   review={pendingReview}
                   fallbackPrice={fact.price}
+                  fallbackOldBase={activeDossier?.base_target}
                   onOpenCopilot={triggerCopilot}
                 />
               )}

@@ -62,11 +62,36 @@ const TIMELINE_EXPLAINER: readonly string[] = [
 function filterBySpan<T extends { date: string }>(items: readonly T[], anchorDate: string | null, span: TimelineSpan): T[] {
   if (items.length === 0) return []
   if (!anchorDate) return [...items]
-  const endMs = Date.parse(`${anchorDate}T00:00:00Z`)
+  const cleanAnchor = anchorDate.slice(0, 10)
+  const endMs = Date.parse(`${cleanAnchor}T00:00:00Z`)
   if (!Number.isFinite(endMs)) return [...items]
   const cutoffIso = new Date(endMs - SPAN_DAYS[span] * 86_400_000).toISOString().slice(0, 10)
   const filtered = items.filter((it) => it.date >= cutoffIso)
   return filtered.length >= 2 ? filtered : [...items]
+}
+
+function computeTimelineYBounds(values: readonly number[]): { yMin: number; yMax: number; tickValues: readonly number[] } {
+  let minV = Infinity
+  let maxV = -Infinity
+  for (const v of values) {
+    if (!isNum(v)) continue
+    if (v < minV) minV = v
+    if (v > maxV) maxV = v
+  }
+  if (!Number.isFinite(minV) || !Number.isFinite(maxV)) {
+    return { yMin: 0, yMax: 100, tickValues: [100, 75, 50, 25, 0] }
+  }
+  const vSpan = Math.max(10, maxV - minV)
+  const rawMin = Math.max(0, minV - vSpan * 0.12)
+  const rawMax = maxV + vSpan * 0.22
+  const rawSpan = Math.max(10, rawMax - rawMin)
+  const quantum = rawSpan >= 2000 ? 100 : rawSpan >= 800 ? 50 : rawSpan >= 200 ? 20 : rawSpan >= 50 ? 10 : 1
+  const yMin = Math.floor(rawMin / quantum) * quantum
+  const rawTop = Math.ceil(rawMax / quantum) * quantum
+  const step = Math.max(quantum, Math.ceil((rawTop - yMin) / (4 * quantum)) * quantum)
+  const yMax = yMin + step * 4
+  const tickValues = [0, 1, 2, 3, 4].map((idx) => yMax - idx * step)
+  return { yMin, yMax, tickValues }
 }
 
 function findNearestIndex(points: readonly NarrativeTimelinePointModel[], targetDate: string): number {
@@ -101,7 +126,10 @@ export function MacroNarrativeTimeline({
   const [playing, setPlaying] = useState(false)
   const draggingRef = useRef(false)
 
-  const allPoints = useMemo(() => timeline?.points ?? [], [timeline?.points])
+  const allPoints = useMemo(
+    () => (timeline?.points ?? []).filter((p) => isNum(p.spx_close)),
+    [timeline?.points],
+  )
   const allPins = useMemo(() => timeline?.milestone_pins ?? [], [timeline?.milestone_pins])
   const allZones = useMemo(() => timeline?.regime_zones ?? [], [timeline?.regime_zones])
   const anchorDate = timeline?.as_of ?? allPoints[allPoints.length - 1]?.date ?? null
@@ -114,6 +142,17 @@ export function MacroNarrativeTimeline({
     if (!visibleStart || !visibleEnd) return []
     return allPins.filter((p) => p.date >= visibleStart && p.date <= visibleEnd)
   }, [allPins, visibleEnd, visibleStart])
+
+  const yBounds = useMemo(() => {
+    const vals: number[] = []
+    for (const pt of visiblePoints) {
+      if (isNum(pt.spx_close)) vals.push(pt.spx_close)
+    }
+    for (const pin of visiblePins) {
+      if (isNum(pin.spx_close)) vals.push(pin.spx_close)
+    }
+    return computeTimelineYBounds(vals)
+  }, [visiblePins, visiblePoints])
 
   const visibleZones = useMemo(() => {
     if (!visibleStart || !visibleEnd) return []
@@ -298,20 +337,26 @@ export function MacroNarrativeTimeline({
         <div data-testid="macro-narrative-timeline" className="flex flex-col gap-3.5">
           {/* Interactive Regime-Colored SPX Narrative SVG */}
           <div className="rounded-lg border border-border bg-canvas/85 p-2">
-            <ResponsiveSvgChart height={232} defaultWidth={1080} minWidth={320} ariaLabel="5Y 宏观周期叙事曲线图">
+            <ResponsiveSvgChart
+              height={232}
+              defaultWidth={1080}
+              minWidth={320}
+              ariaLabel="5Y 宏观周期叙事曲线图"
+              svgProps={{
+                'data-ymin': String(yBounds.yMin),
+                'data-ymax': String(yBounds.yMax),
+              }}
+            >
               {({ width, height }) => {
-                const [padL, padR, padT, padB] = [56, 22, 26, 30]
+                const [padL, padR, padT, padB] = [60, 22, 26, 30]
                 const plotW = Math.max(120, width - padL - padR)
                 const plotH = Math.max(90, height - padT - padB)
-                const closes = visiblePoints.map((p) => p.spx_close)
-                const minV = Math.min(...closes)
-                const maxV = Math.max(...closes)
-                const vSpan = Math.max(10, maxV - minV)
-                const yMin = minV - vSpan * 0.14
-                const yMax = maxV + vSpan * 0.18
+                const { yMin, yMax, tickValues } = yBounds
+                const ySpan = Math.max(1, yMax - yMin)
                 const xAtIdx = (i: number) =>
                   visiblePoints.length <= 1 ? padL + plotW / 2 : padL + (plotW / (visiblePoints.length - 1)) * i
-                const yAtVal = (v: number) => padT + ((yMax - v) / (yMax - yMin || 1)) * plotH
+                const yAtVal = (v: number) =>
+                  Math.max(padT, Math.min(padT + plotH, padT + ((yMax - v) / ySpan) * plotH))
 
                 const areaPath = (() => {
                   const topPts = visiblePoints
@@ -344,6 +389,7 @@ export function MacroNarrativeTimeline({
 
                 const curX = xAtIdx(activeIdx)
                 const curY = activePoint ? yAtVal(activePoint.spx_close) : padT + plotH / 2
+                const yTickCount = Math.max(1, tickValues.length - 1)
 
                 return (
                   <>
@@ -352,9 +398,9 @@ export function MacroNarrativeTimeline({
                       x1={padL}
                       x2={width - padR}
                       axisY={padT + plotH}
-                      yTicks={[0, 0.5, 1].map((t) => ({
-                        y: padT + t * plotH,
-                        label: (yMax - t * (yMax - yMin)).toLocaleString('en-US', { maximumFractionDigits: 0 }),
+                      yTicks={tickValues.map((val, idx) => ({
+                        y: padT + (idx / yTickCount) * plotH,
+                        label: val.toLocaleString('en-US', { maximumFractionDigits: 0 }),
                       }))}
                       xTicks={xTicks}
                     />
@@ -386,6 +432,7 @@ export function MacroNarrativeTimeline({
                       return (
                         <line
                           key={`seg-${prev.date}-${pt.date}`}
+                          data-role="spx-segment"
                           x1={xAtIdx(i)}
                           y1={yAtVal(prev.spx_close)}
                           x2={xAtIdx(i + 1)}

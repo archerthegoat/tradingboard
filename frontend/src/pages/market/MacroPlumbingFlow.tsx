@@ -93,6 +93,33 @@ function latestFinite(vals: readonly (number | null | undefined)[] | undefined):
   return null
 }
 
+function toTrillions(val: number, unit: string): number {
+  const u = unit.trim().toLowerCase()
+  if (u.includes('tn') || u.includes('trillion') || u === '$t' || u === 't') return val
+  if (u.includes('bn') || u.includes('billion') || u === '$b' || u === 'b') return val / 1000
+  if (u.includes('mn') || u.includes('million') || u === '$m' || u === 'm') return val / 1_000_000
+  if (val > 100_000) return val / 1_000_000
+  if (val > 50) return val / 1000
+  return val
+}
+
+function toBillions(val: number, unit: string): number {
+  const u = unit.trim().toLowerCase()
+  if (u.includes('bn') || u.includes('billion') || u === '$b' || u === 'b') return val
+  if (u.includes('tn') || u.includes('trillion') || u === '$t' || u === 't') return val * 1000
+  if (u.includes('mn') || u.includes('million') || u === '$m' || u === 'm') return val / 1000
+  return val
+}
+
+function findPillarMetric(
+  metrics: readonly { key: string; label: string; value?: number | null }[] | undefined,
+  re: RegExp,
+): number | null {
+  if (!metrics) return null
+  const hit = metrics.find((m) => re.test(`${m.key} ${m.label}`))
+  return isNum(hit?.value) ? hit.value : null
+}
+
 function toneVisual(tone: NodeTone): { border: string; stroke: string; fill: string; text: string; bar: string } {
   if (tone === 'stress') {
     return {
@@ -179,39 +206,168 @@ export function MacroPlumbingFlow({
   const volTerm = marketData?.vol_term_hysteresis ?? null
   const collateral = marketData?.collateral_state ?? null
 
-  const walclT = latestFinite(fedBs?.walcl_t)
-  const wresbalT = isNum(summary?.reserves_tn) ? summary.reserves_tn : latestFinite(fedBs?.wresbal_t)
-  const tgaT = latestFinite(fedBs?.wdtgal_t)
-  const rrpBn = isNum(summary?.rrp_buffer_bn)
-    ? summary.rrp_buffer_bn
-    : (() => {
-        const t = latestFinite(fedBs?.rrpontsyd_t)
-        return t != null ? t * 1000 : null
-      })()
+  const cardByKey = useMemo(() => {
+    const map = new Map<string, { value: number | null; unit: string }>()
+    for (const g of marketData?.groups ?? []) {
+      for (const c of g.cards) {
+        map.set(c.key.toUpperCase(), { value: isNum(c.value) ? c.value : null, unit: c.unit ?? '' })
+      }
+    }
+    return map
+  }, [marketData?.groups])
 
-  const sofrBp = summary?.sofr_iorb_5d_median_bp ?? null
-  const srfBn = summary?.srf_takeup_bn ?? null
+  const bsCompByKey = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const comp of plumbingPanel?.balance_sheet_components ?? []) {
+      const val = isNum(comp.value) ? comp.value : latestFinite(comp.history?.map((h) => h.value))
+      if (isNum(val)) map.set(comp.key.toUpperCase(), val)
+    }
+    return map
+  }, [plumbingPanel?.balance_sheet_components])
+
+  const plumbingSeriesByKey = useMemo(() => {
+    const map = new Map<string, { value: number; unit: string }>()
+    for (const s of plumbingPanel?.series ?? []) {
+      const val = isNum(s.value) ? s.value : latestFinite(s.history?.map((h) => h.value))
+      if (isNum(val)) map.set(s.key.toUpperCase(), { value: val, unit: s.unit ?? '' })
+    }
+    return map
+  }, [plumbingPanel?.series])
+
+  const octantRawByKey = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const ax of marketData?.octant_telemetry?.axes ?? []) {
+      if (isNum(ax.raw_value)) map.set(ax.key, ax.raw_value)
+    }
+    return map
+  }, [marketData?.octant_telemetry?.axes])
+
+  const timelinePoints = marketData?.narrative_timeline?.points
+
+  const walclT = (() => {
+    const fromMacro = latestFinite(fedBs?.walcl_t)
+    if (isNum(fromMacro)) return fromMacro
+    const fromBs = bsCompByKey.get('WALCL')
+    if (isNum(fromBs)) return fromBs
+    const fromSeries = plumbingSeriesByKey.get('WALCL')
+    if (fromSeries) return toTrillions(fromSeries.value, fromSeries.unit)
+    const fromCard = cardByKey.get('WALCL')
+    if (fromCard && isNum(fromCard.value)) return toTrillions(fromCard.value, fromCard.unit)
+    return null
+  })()
+
+  const wresbalT = (() => {
+    if (isNum(summary?.reserves_tn)) return summary.reserves_tn
+    const fromMacro = latestFinite(fedBs?.wresbal_t)
+    if (isNum(fromMacro)) return fromMacro
+    const fromBs = bsCompByKey.get('WRESBAL')
+    if (isNum(fromBs)) return fromBs
+    const fromSeries = plumbingSeriesByKey.get('WRESBAL')
+    if (fromSeries) return toTrillions(fromSeries.value, fromSeries.unit)
+    return null
+  })()
+
+  const tgaT = (() => {
+    const fromMacro = latestFinite(fedBs?.wdtgal_t)
+    if (isNum(fromMacro)) return fromMacro
+    const fromBs = bsCompByKey.get('WDTGAL') ?? bsCompByKey.get('TGA')
+    if (isNum(fromBs)) return fromBs
+    const fromSeries = plumbingSeriesByKey.get('WDTGAL') ?? plumbingSeriesByKey.get('TGA')
+    if (fromSeries) return toTrillions(fromSeries.value, fromSeries.unit)
+    const fromCard = cardByKey.get('WDTGAL') ?? cardByKey.get('TGA')
+    if (fromCard && isNum(fromCard.value)) return toTrillions(fromCard.value, fromCard.unit)
+    return null
+  })()
+
+  const rrpBn = (() => {
+    if (isNum(summary?.rrp_buffer_bn)) return summary.rrp_buffer_bn
+    const t = latestFinite(fedBs?.rrpontsyd_t)
+    if (isNum(t)) return t * 1000
+    const fromSeries = plumbingSeriesByKey.get('RRPONTSYD')
+    if (fromSeries) return toBillions(fromSeries.value, fromSeries.unit)
+    return null
+  })()
+
+  const sofrBp = (() => {
+    if (isNum(summary?.sofr_iorb_5d_median_bp)) return summary.sofr_iorb_5d_median_bp
+    const fromHist = latestFinite(plumbingPanel?.sofr_iorb_5d_median_history?.map((p) => p.value))
+    if (isNum(fromHist)) return fromHist
+    const fromOct = octantRawByKey.get('sofr_iorb')
+    if (isNum(fromOct)) return fromOct
+    return latestFinite(timelinePoints?.map((p) => p.sofr_iorb_bp))
+  })()
+
+  const srfBn = (() => {
+    if (isNum(summary?.srf_takeup_bn)) return summary.srf_takeup_bn
+    const fromSeries = plumbingSeriesByKey.get('RPONTSYD')
+    if (fromSeries) return toBillions(fromSeries.value, fromSeries.unit)
+    return null
+  })()
+
   const isPeriodEnd = Boolean(summary?.is_period_end_window)
   const periodEndLabel = isPeriodEnd
     ? (PERIOD_END_ZH[summary?.period_end_reason ?? ''] ?? '期末/税日窗口')
     : '常态交易窗口'
 
-  const spread2s10sBp = isNum(ycRegime?.spread_2s10s_bp)
-    ? ycRegime.spread_2s10s_bp
-    : (() => {
-        const pct = latestFinite(macroData?.yield_curve.spread_2s10s)
-        return pct != null ? pct * 100 : null
-      })()
+  const spread2s10sBp = (() => {
+    if (isNum(ycRegime?.spread_2s10s_bp)) return ycRegime.spread_2s10s_bp
+    const pct = latestFinite(macroData?.yield_curve?.spread_2s10s)
+    if (isNum(pct)) return pct * 100
+    const fromCard = cardByKey.get('CURVE_2Y') ?? cardByKey.get('SPREAD_2S10S')
+    if (fromCard && isNum(fromCard.value)) {
+      return /bp/i.test(fromCard.unit) ? fromCard.value : fromCard.value * 100
+    }
+    return null
+  })()
 
-  const hyOas = latestFinite(macroData?.credit_spreads.hy_oas)
-  const vixRatio = volTerm?.ratio ?? null
-  const spxLatest = latestFinite(macroData?.spx_regime.spx_close)
+  const hyOas = (() => {
+    const fromMacro = latestFinite(macroData?.credit_spreads?.hy_oas)
+    if (isNum(fromMacro)) return fromMacro
+    const fromOct = octantRawByKey.get('hy_oas')
+    if (isNum(fromOct)) return fromOct
+    const fromPillar = findPillarMetric(marketData?.four_pillars?.credit_funding?.metrics, /HY_OAS|HY OAS/i)
+    if (isNum(fromPillar)) return fromPillar
+    const fromCard = cardByKey.get('HY_OAS')
+    if (fromCard && isNum(fromCard.value)) return fromCard.value
+    const fromTl = latestFinite(timelinePoints?.map((p) => p.hy_oas))
+    if (isNum(fromTl)) return fromTl
+    const fromSeries = plumbingSeriesByKey.get('HY_OAS')
+    return fromSeries ? fromSeries.value : null
+  })()
+
+  const vixRatio = (() => {
+    if (isNum(volTerm?.ratio)) return volTerm.ratio
+    const fromOct = octantRawByKey.get('vix_term')
+    if (isNum(fromOct)) return fromOct
+    const fromPillar = findPillarMetric(marketData?.four_pillars?.vol_tail?.metrics, /VIX_RATIO|期限/i)
+    if (isNum(fromPillar)) return fromPillar
+    const fromCard = cardByKey.get('VIX_RATIO')
+    if (fromCard && isNum(fromCard.value)) return fromCard.value
+    return latestFinite(timelinePoints?.map((p) => p.vix_ratio))
+  })()
+
+  const spxLatest = (() => {
+    const fromMacro = latestFinite(macroData?.spx_regime?.spx_close)
+    if (isNum(fromMacro)) return fromMacro
+    const fromFed = latestFinite(macroData?.fed_balance_sheet?.spx_close)
+    if (isNum(fromFed)) return fromFed
+    const fromCard = cardByKey.get('SPX')
+    if (fromCard && isNum(fromCard.value)) return fromCard.value
+    return latestFinite(timelinePoints?.map((p) => p.spx_close))
+  })()
+
   const breadthMa50 = useMemo(() => {
-    const octAx = marketData?.octant_telemetry?.axes?.find((a) => a.key === 'breadth_ma50')
-    if (isNum(octAx?.raw_value)) return octAx.raw_value
-    const p = marketData?.four_pillars?.trend_breadth?.metrics.find((m) => /MA50|50MA|50DMA/i.test(`${m.key} ${m.label}`))
-    return isNum(p?.value) ? p.value : null
-  }, [marketData?.four_pillars?.trend_breadth?.metrics, marketData?.octant_telemetry?.axes])
+    const fromOct = octantRawByKey.get('breadth_ma50')
+    if (isNum(fromOct)) return fromOct
+    const fromPillar = findPillarMetric(marketData?.four_pillars?.trend_breadth?.metrics, /MA50|50MA|50DMA/i)
+    if (isNum(fromPillar)) return fromPillar
+    const fromTl = latestFinite(timelinePoints?.map((p) => p.breadth_ma50_pct))
+    if (isNum(fromTl)) return fromTl
+    for (const [key, card] of cardByKey.entries()) {
+      if (/MA50|50MA|50DMA|ABOVE_50/i.test(key) && isNum(card.value)) return card.value
+    }
+    return null
+  }, [cardByKey, marketData?.four_pillars?.trend_breadth?.metrics, octantRawByKey, timelinePoints])
 
   const nodes = useMemo<FlowNode[]>(() => {
     const rrpLow = isNum(rrpBn) && rrpBn < 50
