@@ -152,7 +152,20 @@ export const AiWorkspaceContext = createContext<AiWorkspaceContextValue | null>(
  * Aggregates passive workbench context layers reported via `useReportAiContext`
  * plus imperative chart/symbol focus overrides triggered by `<TelemetryPlate>` or drawers.
  */
-export function AiWorkspaceProvider({
+export function AiWorkspaceProvider(props: AiWorkspaceProviderProps) {
+  const parent = useContext(AiWorkspaceContext)
+  if (
+    parent !== null &&
+    props.initialContext === undefined &&
+    props.drawerOpen === undefined &&
+    props.onDrawerOpenChange === undefined
+  ) {
+    return <>{props.children}</>
+  }
+  return <AiWorkspaceProviderInner {...props} />
+}
+
+function AiWorkspaceProviderInner({
   children,
   initialContext,
   drawerOpen: controlledDrawerOpen,
