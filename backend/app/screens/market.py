@@ -2229,7 +2229,7 @@ def _build_narrative_timeline(
             pass
         prev_regime = day_regime
 
-        # Pin 2: VIX >= 30 shock episode onset (transition from <30 -> >=30 + >=21-session cooldown).
+        # Pin 2: VIX >= 30 shock onset (transition <30 -> >=30 + >=21-session cooldown).
         cur_vix_high = cur_vix is not None and cur_vix >= 30.0
         if cur_vix_high and not prev_vix_high and cur_vix is not None:
             if (
@@ -2253,7 +2253,7 @@ def _build_narrative_timeline(
             pass
         prev_vix_high = cur_vix_high
 
-        # Pin 3: HY OAS >= 5.0% credit stress onset (transition from <5% -> >=5% + >=21-session cooldown).
+        # Pin 3: HY OAS >= 5.0% credit onset (transition <5% -> >=5% + >=21-session cooldown).
         cur_hy_high = cur_hy is not None and cur_hy >= 5.0
         if cur_hy_high and not prev_hy_high and cur_hy is not None:
             if (

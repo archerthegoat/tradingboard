@@ -101,7 +101,7 @@ def _derive_news_provenance(
     source_name: str,
     explicit: NewsProvenance | None = None,
 ) -> NewsProvenance:
-    """Derive objective provenance (`fact` | `attribution_hypothesis` | `mixed`) without DB schema changes."""
+    """Derive objective provenance (`fact` | `attribution_hypothesis` | `mixed`) cleanly."""
     if explicit is not None:
         return explicit
     else:

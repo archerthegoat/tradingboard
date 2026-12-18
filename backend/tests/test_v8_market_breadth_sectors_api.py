@@ -1200,6 +1200,8 @@ def test_v9_market_screen_macro_catalysts_and_timeline_pin_denoising(
         )
         for i in (5, 10, 20, 26, 30, 50)
     ]
-    denoised = market_screen_mod._denoise_milestone_pins(raw_pins, idx_map, min_cooldown_sessions=21)
+    denoised = market_screen_mod._denoise_milestone_pins(
+        raw_pins, idx_map, min_cooldown_sessions=21
+    )
     assert [p.date for p in denoised] == [sample_dates[5], sample_dates[26], sample_dates[50]]
 
