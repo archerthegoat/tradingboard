@@ -445,7 +445,8 @@ _ENUM_TABLE: dict[str, str] = {
         "calm:顺势|顺势=calm:顺势|vol_shock:情绪性波动|情绪性波动=vol_shock:情绪性波动|"
         "trend_weak:趋势转弱|趋势转弱=trend_weak:趋势转弱|correction:调整进行中|"
         "调整进行中=correction:调整进行中|credit_stress:信用压力|"
-        "信用压力=credit_stress:信用压力|risk_off:全面避险|全面避险=risk_off:全面避险|"
+        "信用压力=credit_stress:信用压力|risk_off:多渠道同步承压|"
+        "多渠道同步承压=risk_off:多渠道同步承压|全面避险=risk_off:多渠道同步承压|"
         "unknown:数据不足|数据不足=unknown:数据不足"
     ),
     "market_stance": "可以主动做=active:可以主动做|保持保守=defensive:保持保守",
