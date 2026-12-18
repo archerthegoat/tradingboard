@@ -55,6 +55,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screens/market-timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Market Timeline
+         * @description Compact causal multi-year narrative timeline with 8-axis Octant scores & milestone pins.
+         */
+        get: operations["getMarketTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screens/macro-charts": {
         parameters: {
             query?: never;
@@ -319,6 +339,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/valuation/dossiers/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Pending Dossiers Endpoint
+         * @description List all `pending_review` dossiers with parsed delta/critic and active baseline diffs.
+         */
+        get: operations["listPendingValuationDossiers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/valuation/dossiers/{symbol}": {
         parameters: {
             query?: never;
@@ -372,6 +412,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/valuation/dossiers/{symbol}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Dossier Endpoint
+         * @description Approve or reject/ignore a `pending_review` dossier version atomically.
+         */
+        post: operations["decideValuationDossier"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/playbooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sector Playbooks Endpoint
+         * @description List persisted buy-side sector playbooks.
+         */
+        get: operations["listSectorPlaybooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/playbooks/{sector_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sector Playbook Endpoint
+         * @description Fetch a single sector playbook by `sector_key`.
+         */
+        get: operations["getSectorPlaybook"];
+        /**
+         * Put Sector Playbook Endpoint
+         * @description Create or update a buy-side sector research playbook (token-gated, privacy-linted).
+         */
+        put: operations["upsertSectorPlaybook"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/playbooks/{sector_key}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Sector Playbook Endpoint
+         * @description Approve (`active`) or reject/archive (`archived`) a sector research playbook.
+         */
+        post: operations["decideSectorPlaybook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -417,7 +541,7 @@ export interface paths {
         };
         /**
          * Get Events Radar Endpoint
-         * @description Three-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached).
+         * @description Three-layer Active Events Radar + Orthogonal Confluence + real episode paths (cached).
          */
         get: operations["getEventsRadar"];
         put?: never;
@@ -437,9 +561,9 @@ export interface paths {
         };
         /**
          * Get Event Timeline Endpoint
-         * @description Target-symbol historical price series, clustered trigger markers & 5/21/63/126/252d ledger.
+         * @description Target-symbol historical price series, condition subchart, clustered markers & real paths.
          *
-         *     Cached via `memo.cached_response` per database generation with ETag/304 support.
+         *     Cached via `memo.cached_response` per database generation & event watermark with ETag/304.
          *     Enforces strict anti-OOS-oracle protection: unpublished / non-promotable events are
          *     truncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.
          */
@@ -541,7 +665,7 @@ export interface paths {
         };
         /**
          * Get Event Endpoint
-         * @description Fetch a single event version with live FDR, OOS snapshot & promote eligibility.
+         * @description Fetch a single event version with live FDR, OOS snapshot, lineage & promote eligibility.
          */
         get: operations["getEvent"];
         put?: never;
@@ -692,6 +816,30 @@ export interface paths {
          */
         get: operations["combineStrategies"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/strategies/combine/preset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Pinned Combiner Preset Endpoint
+         * @description Read a persisted pinned multi-strategy combiner preset (`query_only=ON`).
+         */
+        get: operations["getPinnedCombinerPreset"];
+        /**
+         * Put Pinned Combiner Preset Endpoint
+         * @description Upsert a persisted pinned multi-strategy combiner preset (used by `/radar`).
+         */
+        put: operations["putPinnedCombinerPreset"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1043,6 +1191,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/math/monte-carlo/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Monte Carlo Endpoint
+         * @description Stateless read-only `<1s` interactive Monte Carlo preview (25 real paths, zero DB writes).
+         */
+        get: operations["previewMonteCarlo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/math/regime-matrix": {
         parameters: {
             query?: never;
@@ -1209,6 +1377,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/watchlist/triggers/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Batch Create Triggers
+         * @description Atomically create up to 30 watchlist alert triggers in a single transaction.
+         */
+        post: operations["batchCreateWatchlistTriggers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/watchlist/triggers/{trigger_id}": {
         parameters: {
             query?: never;
@@ -1226,7 +1414,11 @@ export interface paths {
         delete: operations["deleteWatchlistTrigger"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Trigger
+         * @description Partially update `op`, `value`, `note`, and/or `active` of a watchlist trigger.
+         */
+        patch: operations["updateWatchlistTrigger"];
         trace?: never;
     };
     "/api/watchlist/{symbol}": {
@@ -1405,6 +1597,36 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ActiveBaselineComparisonModel */
+        ActiveBaselineComparisonModel: {
+            /** Version */
+            version: number;
+            /** Title */
+            title: string;
+            /** Research As Of */
+            research_as_of: string;
+            /** Published At */
+            published_at: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "forward_pe" | "ev_sales" | "ev_ebitda" | "pb" | "faded_dcf";
+            /** Bear Target */
+            bear_target: number | null;
+            /** Base Target */
+            base_target: number | null;
+            /** Bull Target */
+            bull_target: number | null;
+            /** Prob Weighted Target */
+            prob_weighted_target: number | null;
+            /** Base Multiple */
+            base_multiple?: number | null;
+            /** Base Driver Value */
+            base_driver_value?: number | null;
+            /** Content Sha256 */
+            content_sha256: string;
+        };
         /** AddRequest */
         AddRequest: {
             /** Symbol */
@@ -1437,6 +1659,37 @@ export interface components {
             /** Evidence */
             evidence?: string | null;
         };
+        /**
+         * Baa10yPercentilesModel
+         * @description Long-horizon expanding causal BAA10Y percentiles (40Y cycle context, zero lookahead).
+         */
+        Baa10yPercentilesModel: {
+            /** Start Date */
+            start_date?: string | null;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Obs Count
+             * @default 0
+             */
+            obs_count: number;
+            /** Latest */
+            latest?: number | null;
+            /** P20 */
+            p20?: number | null;
+            /** P50 */
+            p50?: number | null;
+            /** P80 */
+            p80?: number | null;
+            /** Dates */
+            dates?: string[];
+            /** Baa10Y P20 */
+            baa10y_p20?: (number | null)[];
+            /** Baa10Y P50 */
+            baa10y_p50?: (number | null)[];
+            /** Baa10Y P80 */
+            baa10y_p80?: (number | null)[];
+        };
         /** BalanceSheetComponentModel */
         BalanceSheetComponentModel: {
             /** Key */
@@ -1459,6 +1712,14 @@ export interface components {
             value: number | null;
             /** History */
             history: components["schemas"]["PlumbingPointModel"][];
+        };
+        /**
+         * BatchCreateTriggersRequest
+         * @description Strict payload for `POST /api/watchlist/triggers/batch` (up to 30 triggers atomically).
+         */
+        BatchCreateTriggersRequest: {
+            /** Items */
+            items: components["schemas"]["CreateTriggerRequest"][];
         };
         /** BreadthCoverageModel */
         BreadthCoverageModel: {
@@ -1509,6 +1770,8 @@ export interface components {
             net_new_high_52w: number | null;
             /** Spx Close */
             spx_close?: number | null;
+            /** Rsp Spy Ratio */
+            rsp_spy_ratio?: number | null;
         };
         /** BreadthScreen */
         BreadthScreen: {
@@ -1523,6 +1786,34 @@ export interface components {
             history: components["schemas"]["BreadthHistoryPointModel"][];
             /** Top Divergence Dates */
             top_divergence_dates?: string[];
+            /**
+             * Breadth State
+             * @default unknown
+             * @enum {string}
+             */
+            breadth_state: "structural_narrowing" | "breadth_thrust" | "capitulation_washout" | "short_term_crowded" | "balanced" | "unknown";
+            /**
+             * Breadth State Label Zh
+             * @default
+             */
+            breadth_state_label_zh: string;
+            /**
+             * Breadth State Explainer Zh
+             * @default
+             */
+            breadth_state_explainer_zh: string;
+            /**
+             * Breadth State Tone
+             * @default neutral
+             * @enum {string}
+             */
+            breadth_state_tone: "pos" | "neutral" | "warn" | "neg";
+            /** Narrowing Dates */
+            narrowing_dates?: string[];
+            /** Thrust Dates */
+            thrust_dates?: string[];
+            /** Washout Dates */
+            washout_dates?: string[];
             /** Indices */
             indices: components["schemas"]["IndexSnapshotModel"][];
             /** Divergence Ratios */
@@ -1705,6 +1996,53 @@ export interface components {
             outcome: "win" | "loss" | "pending";
             /** Similarity Score */
             similarity_score: number;
+        };
+        /** CollateralStateModel */
+        CollateralStateModel: {
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * State Code
+             * @enum {string}
+             */
+            state_code: "state_1_normal_hedge" | "state_2_centripetal" | "state_3_macro_washout" | "unknown";
+            /** Label Zh */
+            label_zh: string;
+            /** Summary Zh */
+            summary_zh: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "pos" | "neutral" | "warn" | "neg";
+            /** Cashification Signals */
+            cashification_signals?: string[];
+            /** Cashification Signal Codes */
+            cashification_signal_codes?: string[];
+            /** Gold Silver Decoupling */
+            gold_silver_decoupling?: number | null;
+            /** Dxy 5D Pct */
+            dxy_5d_pct?: number | null;
+            /** Us10Y 5D Bp */
+            us10y_5d_bp?: number | null;
+            /** Spy 5D Pct */
+            spy_5d_pct?: number | null;
+            /** Gld 5D Pct */
+            gld_5d_pct?: number | null;
+            /** Corr Gld Spy 63D */
+            corr_gld_spy_63d?: number | null;
+            /** Corr Tlt Spy 63D */
+            corr_tlt_spy_63d?: number | null;
+            /** Us30Y 5D Bp */
+            us30y_5d_bp?: number | null;
+            /** Slv 5D Pct */
+            slv_5d_pct?: number | null;
+            /** Wti 5D Pct */
+            wti_5d_pct?: number | null;
+            /** Vix Level */
+            vix_level?: number | null;
+            /** Hy Oas Pct */
+            hy_oas_pct?: number | null;
         };
         /** CombineCorrelationMatrixModel */
         CombineCorrelationMatrixModel: {
@@ -1966,7 +2304,7 @@ export interface components {
              * Metric
              * @enum {string}
              */
-            metric: "price" | "pe_pct_5y" | "ev_sales" | "pb_now" | "eps_rev_90d" | "days_to_earnings";
+            metric: "price" | "pe_pct_5y" | "ev_sales" | "pb_now" | "eps_rev_90d" | "days_to_earnings" | "ma200_pct" | "dd_52w_pct" | "ret_1d_pct";
             /**
              * Op
              * @enum {string}
@@ -2110,6 +2448,65 @@ export interface components {
             source: string;
             /** Points */
             points: components["schemas"]["HistoryPoint"][];
+        };
+        /** DecideDossierRequest */
+        DecideDossierRequest: {
+            /** Version */
+            version: number;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "approve" | "reject" | "ignore";
+            /** Note */
+            note?: string | null;
+        };
+        /** DecideDossierResponse */
+        DecideDossierResponse: {
+            /** Symbol */
+            symbol: string;
+            /** Version */
+            version: number;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "approve" | "reject" | "ignore";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending_review" | "active" | "superseded" | "archived" | "rejected";
+            /** Superseded Version */
+            superseded_version?: number | null;
+            /** Reviewed At */
+            reviewed_at: string;
+            /** Review Note */
+            review_note?: string | null;
+            /** Generation */
+            generation: number;
+            dossier: components["schemas"]["StoredDossierMeta"];
+        };
+        /** DecideSectorPlaybookRequest */
+        DecideSectorPlaybookRequest: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "approve" | "archive" | "reject";
+            /** Actor */
+            actor?: string | null;
+        };
+        /** DecideSectorPlaybookResponse */
+        DecideSectorPlaybookResponse: {
+            playbook: components["schemas"]["SectorPlaybookItem"];
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "approve" | "archive" | "reject";
+            /** Generation */
+            generation: number;
         };
         /** DefensiveAllocationOutput */
         DefensiveAllocationOutput: {
@@ -2391,7 +2788,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "active" | "superseded" | "archived";
+            status: "pending_review" | "active" | "superseded" | "archived" | "rejected";
             /** Title */
             title: string;
             /** Source Label */
@@ -2471,6 +2868,240 @@ export interface components {
             /** End */
             end: string;
         };
+        /**
+         * EnrichedEventRecordModel
+         * @description Additive v8 EventRecordModel with downstream Strategy lineage.
+         */
+        EnrichedEventRecordModel: {
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /** Version */
+            version: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "backtested" | "published" | "unpublished" | "archived";
+            /**
+             * Category
+             * @default custom
+             * @enum {string}
+             */
+            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
+            /** Definition */
+            definition: {
+                [key: string]: unknown;
+            };
+            /** Report */
+            report: {
+                [key: string]: unknown;
+            } | null;
+            /** Updated At */
+            updated_at: string;
+            /** Spec Hash */
+            spec_hash?: string | null;
+            /** Protocol Version */
+            protocol_version?: string | null;
+            /** Hypothesis Family */
+            hypothesis_family?: string | null;
+            /** Promotable Trial Id */
+            promotable_trial_id?: number | null;
+            latest_trial?: components["schemas"]["EventTrialModel"] | null;
+            legacy_trial?: components["schemas"]["LegacyTrialSummaryModel"] | null;
+            oos_snapshot?: components["schemas"]["EventOosSnapshotModel"] | null;
+            /** Live Fdr Passed */
+            live_fdr_passed?: boolean | null;
+            /** Live Fdr Q */
+            live_fdr_q?: number | null;
+            /**
+             * Oos Peek Count
+             * @default 0
+             */
+            oos_peek_count: number;
+            /**
+             * Oos Peeks Remaining
+             * @default 3
+             */
+            oos_peeks_remaining: number;
+            /**
+             * Promote Eligible
+             * @default false
+             */
+            promote_eligible: boolean;
+            /** Promote Block Reason */
+            promote_block_reason?: string | null;
+            /** Promote Recheck After */
+            promote_recheck_after?: string | null;
+            /** Fdr Warning */
+            fdr_warning?: string | null;
+            /** Referenced By Strategies */
+            referenced_by_strategies?: components["schemas"]["EventLineageRefModel"][];
+        };
+        /**
+         * EnrichedEventTimelineResponse
+         * @description Additive v8 EventTimelineResponse with condition subchart & real episode forward paths.
+         */
+        EnrichedEventTimelineResponse: {
+            /** Event Id */
+            event_id: number;
+            /** Key */
+            key: string;
+            /** Version */
+            version: number;
+            /** Name */
+            name: string;
+            /**
+             * Category
+             * @default custom
+             * @enum {string}
+             */
+            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
+            /** Target Symbol */
+            target_symbol: string;
+            /** Primary Horizon */
+            primary_horizon: number;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "better" | "worse";
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "return" | "drawdown";
+            /** As Of */
+            as_of?: string | null;
+            /** Oos Start */
+            oos_start: string;
+            /** Oos Truncated */
+            oos_truncated: boolean;
+            /** Evaluated Days */
+            evaluated_days: number;
+            /** Triggered Days */
+            triggered_days: number;
+            /** Price Series */
+            price_series: components["schemas"]["EventTimelinePoint"][];
+            /** Episodes */
+            episodes: components["schemas"]["EventEpisodeRecord"][];
+            /** Episode Horizons Dev */
+            episode_horizons_dev?: components["schemas"]["RadarHorizonImpact"][];
+            /** Episode Horizons Oos */
+            episode_horizons_oos?: components["schemas"]["RadarHorizonImpact"][];
+            oos_snapshot?: components["schemas"]["EventOosSnapshotModel"] | null;
+            /** Condition Series */
+            condition_series?: components["schemas"]["EventConditionSeriesModel"][];
+            /** Episode Forward Paths */
+            episode_forward_paths?: components["schemas"]["EpisodeForwardPathModel"][];
+        };
+        /**
+         * EnrichedEventsListResponse
+         * @description Additive v8 EventsListResponse carrying `referenced_by_strategies` on each event.
+         */
+        EnrichedEventsListResponse: {
+            /** Events Version */
+            events_version: string;
+            /** Catalog */
+            catalog: components["schemas"]["CatalogItem"][];
+            /** Allowed Targets */
+            allowed_targets?: string[];
+            /** Events */
+            events: components["schemas"]["EnrichedEventRecordModel"][];
+        };
+        /**
+         * EnrichedEventsRadarResponse
+         * @description Additive v8 EventsRadarResponse carrying real historical episode forward paths.
+         */
+        EnrichedEventsRadarResponse: {
+            /** Events Version */
+            events_version: string;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Recent Window Days
+             * @default 30
+             */
+            recent_window_days: number;
+            /** Oos Start */
+            oos_start: string;
+            /** Chain Valid */
+            chain_valid: boolean;
+            /** Published Active */
+            published_active: components["schemas"]["EnrichedPublishedRadarEventItem"][];
+            /** Published All */
+            published_all: components["schemas"]["EnrichedPublishedRadarEventItem"][];
+            /** Waiting Oos Pool */
+            waiting_oos_pool?: components["schemas"]["WatchPoolRadarItem"][];
+            /** Watch Pool */
+            watch_pool: components["schemas"]["WatchPoolRadarItem"][];
+            confluence: components["schemas"]["ConfluenceReportModel"];
+        };
+        /**
+         * EnrichedPublishedRadarEventItem
+         * @description Additive v8 PublishedRadarEventItem carrying real historical episode forward paths.
+         */
+        EnrichedPublishedRadarEventItem: {
+            /** Event Id */
+            event_id: number;
+            /** Key */
+            key: string;
+            /** Version */
+            version: number;
+            /** Name */
+            name: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
+            /** Hypothesis Family */
+            hypothesis_family?: string | null;
+            /** Target Symbol */
+            target_symbol: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "better" | "worse";
+            /** Primary Horizon */
+            primary_horizon: number;
+            /** Protocol Version */
+            protocol_version?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "triggered" | "not_triggered" | "data_incomplete";
+            /** Triggered Today */
+            triggered_today: boolean;
+            /** Recently Active */
+            recently_active: boolean;
+            /** Current Episode Start */
+            current_episode_start?: string | null;
+            /** Last Triggered Date */
+            last_triggered_date?: string | null;
+            /**
+             * Active Trading Days
+             * @default 0
+             */
+            active_trading_days: number;
+            /** Days Since Activation */
+            days_since_activation?: number | null;
+            /** Prompt */
+            prompt: string;
+            /** Data As Of */
+            data_as_of?: string | null;
+            /** Lagging Readings */
+            lagging_readings?: string[];
+            /** Historical Impact */
+            historical_impact?: components["schemas"]["RadarHorizonImpact"][];
+            /** Recent Analogs */
+            recent_analogs?: components["schemas"]["RadarHistoricalAnalog"][];
+            /** Episode Forward Paths */
+            episode_forward_paths?: components["schemas"]["EpisodeForwardPathModel"][];
+        };
         /** EnumItemModel */
         EnumItemModel: {
             /** Code */
@@ -2495,6 +3126,29 @@ export interface components {
             appetite: string;
             /** Concentration */
             concentration: string;
+        };
+        /**
+         * EpisodeForwardPathModel
+         * @description Real cumulative forward return trajectory (%) from an independent episode's onset close.
+         */
+        EpisodeForwardPathModel: {
+            /** Episode Index */
+            episode_index: number;
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date: string;
+            /**
+             * Split
+             * @enum {string}
+             */
+            split: "dev" | "oos";
+            /** Entry Close */
+            entry_close: number;
+            /** Steps */
+            steps?: number[];
+            /** Returns Pct */
+            returns_pct?: (number | null)[];
         };
         /** EpisodeHorizonStats */
         EpisodeHorizonStats: {
@@ -2629,7 +3283,7 @@ export interface components {
              * Metric
              * @enum {string}
              */
-            metric: "price" | "pe_pct_5y" | "ev_sales" | "pb_now" | "eps_rev_90d" | "days_to_earnings";
+            metric: "price" | "pe_pct_5y" | "ev_sales" | "pb_now" | "eps_rev_90d" | "days_to_earnings" | "ma200_pct" | "dd_52w_pct" | "ret_1d_pct";
             /**
              * Op
              * @enum {string}
@@ -2702,6 +3356,48 @@ export interface components {
             change_mode: "pct" | "diff";
             /** Target State */
             target_state?: string | null;
+        };
+        /**
+         * EventConditionSeriesModel
+         * @description Point-in-time scalar indicator series aligned 1:1 with `price_series` dates.
+         */
+        EventConditionSeriesModel: {
+            /** Condition Index */
+            condition_index: number;
+            /** Kind */
+            kind: string;
+            /** Reading */
+            reading: string;
+            /** Label */
+            label: string;
+            /** Unit */
+            unit: string;
+            /** Op */
+            op: string;
+            /** Threshold */
+            threshold: number;
+            /** Thresholds */
+            thresholds?: components["schemas"]["EventConditionThresholdModel"][];
+            /** Window */
+            window?: number | null;
+            /** Change Mode */
+            change_mode?: string | null;
+            /** Dates */
+            dates?: string[];
+            /** Values */
+            values?: (number | null)[];
+        };
+        /**
+         * EventConditionThresholdModel
+         * @description Horizontal threshold line rendered on the Event triggering condition subchart.
+         */
+        EventConditionThresholdModel: {
+            /** Op */
+            op: string;
+            /** Value */
+            value: number;
+            /** Label */
+            label: string;
         };
         /** EventCreateRequest */
         EventCreateRequest: {
@@ -2796,6 +3492,20 @@ export interface components {
             event_spec_hash: string;
             /** Events Version */
             events_version: string;
+        };
+        /**
+         * EventLineageRefModel
+         * @description Compact Strategy reference linked to an Event.
+         */
+        EventLineageRefModel: {
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Status */
+            status: string;
         };
         /**
          * EventOosSnapshotModel
@@ -2946,56 +3656,6 @@ export interface components {
             triggered: boolean;
             /** Episode Start */
             episode_start: boolean;
-        };
-        /** EventTimelineResponse */
-        EventTimelineResponse: {
-            /** Event Id */
-            event_id: number;
-            /** Key */
-            key: string;
-            /** Version */
-            version: number;
-            /** Name */
-            name: string;
-            /**
-             * Category
-             * @default custom
-             * @enum {string}
-             */
-            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
-            /** Target Symbol */
-            target_symbol: string;
-            /** Primary Horizon */
-            primary_horizon: number;
-            /**
-             * Direction
-             * @enum {string}
-             */
-            direction: "better" | "worse";
-            /**
-             * Metric
-             * @enum {string}
-             */
-            metric: "return" | "drawdown";
-            /** As Of */
-            as_of?: string | null;
-            /** Oos Start */
-            oos_start: string;
-            /** Oos Truncated */
-            oos_truncated: boolean;
-            /** Evaluated Days */
-            evaluated_days: number;
-            /** Triggered Days */
-            triggered_days: number;
-            /** Price Series */
-            price_series: components["schemas"]["EventTimelinePoint"][];
-            /** Episodes */
-            episodes: components["schemas"]["EventEpisodeRecord"][];
-            /** Episode Horizons Dev */
-            episode_horizons_dev?: components["schemas"]["RadarHorizonImpact"][];
-            /** Episode Horizons Oos */
-            episode_horizons_oos?: components["schemas"]["RadarHorizonImpact"][];
-            oos_snapshot?: components["schemas"]["EventOosSnapshotModel"] | null;
         };
         /**
          * EventTrialCreateRequest
@@ -3153,42 +3813,6 @@ export interface components {
             /** Trials */
             trials: components["schemas"]["EventTrialModel"][];
         };
-        /** EventsListResponse */
-        EventsListResponse: {
-            /** Events Version */
-            events_version: string;
-            /** Catalog */
-            catalog: components["schemas"]["CatalogItem"][];
-            /** Allowed Targets */
-            allowed_targets?: string[];
-            /** Events */
-            events: components["schemas"]["EventRecordModel"][];
-        };
-        /** EventsRadarResponse */
-        EventsRadarResponse: {
-            /** Events Version */
-            events_version: string;
-            /** As Of */
-            as_of?: string | null;
-            /**
-             * Recent Window Days
-             * @default 30
-             */
-            recent_window_days: number;
-            /** Oos Start */
-            oos_start: string;
-            /** Chain Valid */
-            chain_valid: boolean;
-            /** Published Active */
-            published_active: components["schemas"]["PublishedRadarEventItem"][];
-            /** Published All */
-            published_all: components["schemas"]["PublishedRadarEventItem"][];
-            /** Waiting Oos Pool */
-            waiting_oos_pool?: components["schemas"]["WatchPoolRadarItem"][];
-            /** Watch Pool */
-            watch_pool: components["schemas"]["WatchPoolRadarItem"][];
-            confluence: components["schemas"]["ConfluenceReportModel"];
-        };
         /** EvidenceItemModel */
         EvidenceItemModel: {
             /** Id */
@@ -3251,6 +3875,61 @@ export interface components {
             rrpontsyd_t: (number | null)[];
             /** Spx Close */
             spx_close: (number | null)[];
+        };
+        /**
+         * FedBalanceSheetDelta13wModel
+         * @description 13-week marginal change ($B) per independent H.4.1 component (zero summed scalar).
+         */
+        FedBalanceSheetDelta13wModel: {
+            /**
+             * Unit
+             * @default bn_usd
+             * @constant
+             */
+            unit: "bn_usd";
+            /** Dates */
+            dates?: string[];
+            /** Walcl Delta 13W B */
+            walcl_delta_13w_b?: (number | null)[];
+            /** Wresbal Delta 13W B */
+            wresbal_delta_13w_b?: (number | null)[];
+            /** Wdtgal Delta 13W B */
+            wdtgal_delta_13w_b?: (number | null)[];
+            /** Rrpontsyd Delta 13W B */
+            rrpontsyd_delta_13w_b?: (number | null)[];
+            /** Latest Walcl Delta 13W B */
+            latest_walcl_delta_13w_b?: number | null;
+            /** Latest Wresbal Delta 13W B */
+            latest_wresbal_delta_13w_b?: number | null;
+            /** Latest Wdtgal Delta 13W B */
+            latest_wdtgal_delta_13w_b?: number | null;
+            /** Latest Rrpontsyd Delta 13W B */
+            latest_rrpontsyd_delta_13w_b?: number | null;
+        };
+        /** FedPivotTriggersModel */
+        FedPivotTriggersModel: {
+            /** Claims Gt 240K */
+            claims_gt_240k?: boolean | null;
+            /** Curve 2S10S Inverted */
+            curve_2s10s_inverted?: boolean | null;
+            /** Spx Below Prior Swing Low */
+            spx_below_prior_swing_low?: boolean | null;
+            /** Triggered Count */
+            triggered_count: number;
+            /** Available Count */
+            available_count: number;
+            /** Summary Zh */
+            summary_zh: string;
+        };
+        /** FedPivotsAndCarryModel */
+        FedPivotsAndCarryModel: {
+            /** As Of */
+            as_of?: string | null;
+            yield_curve_regime: components["schemas"]["YieldCurveRegimeModel"];
+            rmp_vs_qe_test: components["schemas"]["RmpVsQeModel"];
+            fed_pivot_triggers: components["schemas"]["FedPivotTriggersModel"];
+            growth_scare_flip: components["schemas"]["GrowthScareFlipModel"];
+            jpy_carry_alert: components["schemas"]["JpyCarryAlertModel"];
         };
         /** FinancialQualitySummaryModel */
         FinancialQualitySummaryModel: {
@@ -3443,6 +4122,24 @@ export interface components {
             title: string;
             /** Cards */
             cards: components["schemas"]["Card"][];
+        };
+        /** GrowthScareFlipModel */
+        GrowthScareFlipModel: {
+            /** Oil Firm And Ust Down */
+            oil_firm_and_ust_down?: boolean | null;
+            /** Wti 21D Pct */
+            wti_21d_pct?: number | null;
+            /** Us10Y Chg 21D Bp */
+            us10y_chg_21d_bp?: number | null;
+            /** Label Zh */
+            label_zh: string;
+            /** Explainer Zh */
+            explainer_zh: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "pos" | "neutral" | "warn" | "neg";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -3707,6 +4404,28 @@ export interface components {
             pct_5y: number | null;
             /** Obs Count */
             obs_count: number;
+        };
+        /** JpyCarryAlertModel */
+        JpyCarryAlertModel: {
+            /** Active */
+            active?: boolean | null;
+            /** Trigger Reason */
+            trigger_reason?: string | null;
+            /** Usdjpy Now */
+            usdjpy_now?: number | null;
+            /** Usdjpy 5D Pct */
+            usdjpy_5d_pct?: number | null;
+            /** Dxy 5D Pct */
+            dxy_5d_pct?: number | null;
+            /** Label Zh */
+            label_zh: string;
+            /** Explainer Zh */
+            explainer_zh: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "pos" | "neutral" | "warn" | "neg";
         };
         /** LedgerChainSectionModel */
         LedgerChainSectionModel: {
@@ -3983,6 +4702,13 @@ export interface components {
             fed_balance_sheet: components["schemas"]["FedBalanceSheetChartModel"];
             /** Cross Asset 36 */
             cross_asset_36: components["schemas"]["CrossAssetRowModel"][];
+            yield_curve_regime?: components["schemas"]["YieldCurveRegimeModel"] | null;
+            rmp_vs_qe_test?: components["schemas"]["RmpVsQeModel"] | null;
+            fed_pivots_and_carry?: components["schemas"]["FedPivotsAndCarryModel"] | null;
+            /** Hy Oas Start Date */
+            hy_oas_start_date?: string | null;
+            baa10y_percentiles?: components["schemas"]["Baa10yPercentilesModel"] | null;
+            fed_balance_sheet_delta_13w?: components["schemas"]["FedBalanceSheetDelta13wModel"] | null;
         };
         /** MacroVolDrilldownResponse */
         MacroVolDrilldownResponse: {
@@ -4026,6 +4752,12 @@ export interface components {
             /** Trend Benchmarks */
             trend_benchmarks?: components["schemas"]["TrendBenchmark"][];
             spy_qqq_structure?: components["schemas"]["SpyQqqStructureModel"] | null;
+            collateral_state?: components["schemas"]["CollateralStateModel"] | null;
+            vol_term_hysteresis?: components["schemas"]["VolTermHysteresisModel"] | null;
+            fed_pivots_and_carry?: components["schemas"]["FedPivotsAndCarryModel"] | null;
+            postclose_confirmation?: components["schemas"]["PostcloseConfirmationModel"] | null;
+            octant_telemetry?: components["schemas"]["OctantTelemetryModel"] | null;
+            narrative_timeline?: components["schemas"]["NarrativeTimelineModel"] | null;
             plumbing: components["schemas"]["PlumbingSummaryModel"];
             /** Event Prompts */
             event_prompts?: components["schemas"]["EventPrompt"][];
@@ -4642,6 +5374,90 @@ export interface components {
             /** Candidates */
             candidates: components["schemas"]["MomentumCandidate"][];
         };
+        /**
+         * MonteCarloPreviewResponse
+         * @description Stateless read-only interactive Monte Carlo preview (`<1s`, zero SQLite writes).
+         */
+        MonteCarloPreviewResponse: {
+            /**
+             * Schema Version
+             * @default tb.math.mc_preview/1
+             * @constant
+             */
+            schema_version: "tb.math.mc_preview/1";
+            /** Strategy Id */
+            strategy_id: number;
+            /** Strategy Key */
+            strategy_key: string;
+            /** Strategy Name */
+            strategy_name: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "block_bootstrap" | "regime_stress" | "garch_fhs";
+            /**
+             * Split
+             * @enum {string}
+             */
+            split: "dev_only" | "full_unsealed";
+            /**
+             * Oos Start
+             * @default 2022-12-01
+             */
+            oos_start: string;
+            /** Horizon Sessions */
+            horizon_sessions: number;
+            /** N Paths */
+            n_paths: number;
+            /** Vol Scale */
+            vol_scale: number;
+            /** Seed */
+            seed: number;
+            /** Mc Seed */
+            mc_seed: string;
+            /** N Obs Input */
+            n_obs_input: number;
+            /** Mean Block Length */
+            mean_block_length?: number | null;
+            /** Assumptions Note */
+            assumptions_note: string;
+            /**
+             * Hist Source
+             * @default empirical
+             * @enum {string}
+             */
+            hist_source: "empirical" | "synthetic_quantile";
+            /**
+             * Has Sample Paths
+             * @default true
+             */
+            has_sample_paths: boolean;
+            /** Equity Fan */
+            equity_fan?: {
+                [key: string]: unknown;
+            }[];
+            /** Drawdown Fan */
+            drawdown_fan?: {
+                [key: string]: unknown;
+            }[];
+            /** Sample Paths */
+            sample_paths?: number[][];
+            /** Sample Dd Paths */
+            sample_dd_paths?: number[][];
+            /** Sample Path Steps */
+            sample_path_steps?: number[];
+            /** Sample Path Tags */
+            sample_path_tags?: string[];
+            terminal_cagr_hist?: components["schemas"]["SimulationHistogramModel"] | null;
+            terminal_mdd_hist?: components["schemas"]["SimulationHistogramModel"] | null;
+            terminal_tuw_hist?: components["schemas"]["SimulationHistogramModel"] | null;
+            realized_curve?: components["schemas"]["RealizedComparisonCurveModel"] | null;
+            /** Report */
+            report: {
+                [key: string]: unknown;
+            };
+        };
         /** MultipleBandSeriesModel */
         MultipleBandSeriesModel: {
             /**
@@ -4685,6 +5501,78 @@ export interface components {
             basis_unverified: number;
             /** Stale */
             stale: number;
+        };
+        /** NarrativeMilestonePinModel */
+        NarrativeMilestonePinModel: {
+            /** Date */
+            date: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "regime_switch" | "vix_shock" | "hy_oas_stress" | "breadth_washout" | "breadth_thrust" | "collateral_state_2";
+            /** Label Zh */
+            label_zh: string;
+            /** Detail Zh */
+            detail_zh: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "pos" | "neutral" | "warn" | "neg";
+            /** Spx Close */
+            spx_close?: number | null;
+        };
+        /** NarrativeTimelineModel */
+        NarrativeTimelineModel: {
+            /**
+             * Range
+             * @default 5Y
+             * @enum {string}
+             */
+            range: "3M" | "6M" | "1Y" | "3Y" | "5Y" | "MAX";
+            /**
+             * Cadence
+             * @default weekly_plus_milestones
+             * @enum {string}
+             */
+            cadence: "weekly_plus_milestones" | "daily";
+            /** As Of */
+            as_of?: string | null;
+            /** Points */
+            points?: components["schemas"]["NarrativeTimelinePointModel"][];
+            /** Regime Zones */
+            regime_zones?: components["schemas"]["RegimeZoneModel"][];
+            /** Milestone Pins */
+            milestone_pins?: components["schemas"]["NarrativeMilestonePinModel"][];
+        };
+        /** NarrativeTimelinePointModel */
+        NarrativeTimelinePointModel: {
+            /** Date */
+            date: string;
+            /** Spx Close */
+            spx_close: number;
+            /**
+             * Regime
+             * @enum {string}
+             */
+            regime: "normal" | "alert" | "high" | "unknown";
+            /** Vix */
+            vix?: number | null;
+            /** Vix Ratio */
+            vix_ratio?: number | null;
+            /** Hy Oas */
+            hy_oas?: number | null;
+            /** Sofr Iorb Bp */
+            sofr_iorb_bp?: number | null;
+            /** Breadth Ma50 Pct */
+            breadth_ma50_pct?: number | null;
+            /** Collateral State */
+            collateral_state?: ("state_1_normal_hedge" | "state_2_centripetal" | "state_3_macro_washout" | "unknown") | null;
+            /** Octant Scores */
+            octant_scores?: {
+                [key: string]: number | null;
+            };
         };
         /** NewsBriefBatchRequest */
         NewsBriefBatchRequest: {
@@ -4831,6 +5719,58 @@ export interface components {
             /** Generation */
             generation: number;
         };
+        /** OctantAxisModel */
+        OctantAxisModel: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "trend_spx" | "breadth_ma50" | "vix_level" | "vix_term" | "hy_oas" | "sofr_iorb" | "real10y_chg63d" | "usdjpy_carry";
+            /**
+             * Quadrant
+             * @enum {string}
+             */
+            quadrant: "trend_breadth" | "vol_tail" | "credit_funding" | "rates_carry";
+            /** Label Zh */
+            label_zh: string;
+            /** Raw Value */
+            raw_value?: number | null;
+            /** Raw Unit */
+            raw_unit: string;
+            /** Stress Score */
+            stress_score?: number | null;
+            /** Prev Stress Score */
+            prev_stress_score?: number | null;
+            /** Delta Score */
+            delta_score?: number | null;
+            /**
+             * Band
+             * @enum {string}
+             */
+            band: "normal" | "alert" | "high" | "unknown";
+            /** Explainer Zh */
+            explainer_zh: string;
+        };
+        /** OctantTelemetryModel */
+        OctantTelemetryModel: {
+            /** Axes */
+            axes?: components["schemas"]["OctantAxisModel"][];
+            /** Composite Stress Score */
+            composite_stress_score?: number | null;
+            /**
+             * Composite Band
+             * @enum {string}
+             */
+            composite_band: "normal" | "alert" | "high" | "unknown";
+            /** Composite Regime Zh */
+            composite_regime_zh: string;
+            /** Most Worsened Axis */
+            most_worsened_axis?: ("trend_spx" | "breadth_ma50" | "vix_level" | "vix_term" | "hy_oas" | "sofr_iorb" | "real10y_chg63d" | "usdjpy_carry") | null;
+            /** Most Improved Axis */
+            most_improved_axis?: ("trend_spx" | "breadth_ma50" | "vix_level" | "vix_term" | "hy_oas" | "sofr_iorb" | "real10y_chg63d" | "usdjpy_carry") | null;
+            /** Available Axes */
+            available_axes: number;
+        };
         /** PcaVerdictModel */
         PcaVerdictModel: {
             /**
@@ -4861,6 +5801,91 @@ export interface components {
                 [key: string]: components["schemas"]["AuthoredMetricModel"];
             };
         };
+        /** PendingDossierItem */
+        PendingDossierItem: {
+            /** Symbol */
+            symbol: string;
+            /** Version */
+            version: number;
+            /**
+             * Status
+             * @default pending_review
+             * @constant
+             */
+            status: "pending_review";
+            /** Title */
+            title: string;
+            /** Source Label */
+            source_label: string;
+            /**
+             * Business Model
+             * @enum {string}
+             */
+            business_model: "growth" | "cycle" | "saas_capex" | "new";
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "forward_pe" | "ev_sales" | "ev_ebitda" | "pb" | "faded_dcf";
+            /** Research As Of */
+            research_as_of: string;
+            /** Review By */
+            review_by: string;
+            /** Published At */
+            published_at: string;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Trigger Reason */
+            trigger_reason?: string | null;
+            /** Delta Summary */
+            delta_summary?: {
+                [key: string]: unknown;
+            } | null;
+            /** Critic */
+            critic?: {
+                [key: string]: unknown;
+            } | null;
+            /** Price */
+            price?: number | null;
+            /** Bear Target */
+            bear_target?: number | null;
+            /** Base Target */
+            base_target?: number | null;
+            /** Bull Target */
+            bull_target?: number | null;
+            /** Base Upside Pct */
+            base_upside_pct?: number | null;
+            /** Prob Weighted Target */
+            prob_weighted_target?: number | null;
+            /** Prob Weighted Upside Pct */
+            prob_weighted_upside_pct?: number | null;
+            dossier: components["schemas"]["StoredDossierMeta"];
+            live: components["schemas"]["DossierLiveModel"];
+            active_baseline?: components["schemas"]["ActiveBaselineComparisonModel"] | null;
+            target_delta?: components["schemas"]["PendingDossierTargetDeltaModel"] | null;
+        };
+        /** PendingDossierListResponse */
+        PendingDossierListResponse: {
+            /** Dossier Version */
+            dossier_version: string;
+            /** As Of */
+            as_of: string | null;
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["PendingDossierItem"][];
+        };
+        /** PendingDossierTargetDeltaModel */
+        PendingDossierTargetDeltaModel: {
+            /** Bear Target Delta Pct */
+            bear_target_delta_pct?: number | null;
+            /** Base Target Delta Pct */
+            base_target_delta_pct?: number | null;
+            /** Bull Target Delta Pct */
+            bull_target_delta_pct?: number | null;
+            /** Prob Weighted Delta Pct */
+            prob_weighted_delta_pct?: number | null;
+        };
         /** PillarMetricModel */
         PillarMetricModel: {
             /** Key */
@@ -4886,6 +5911,75 @@ export interface components {
             shares?: number | null;
             /** As Of */
             as_of?: string | null;
+        };
+        /**
+         * PinnedCombinerPresetModel
+         * @description Persisted multi-strategy combiner preset record.
+         */
+        PinnedCombinerPresetModel: {
+            /** Preset Key */
+            preset_key: string;
+            /** Strategy Ids */
+            strategy_ids?: number[];
+            /**
+             * Weighting
+             * @enum {string}
+             */
+            weighting: "equal_weight" | "inverse_vol" | "erc";
+            /**
+             * Rebalance
+             * @enum {string}
+             */
+            rebalance: "monthly" | "weekly" | "daily";
+            /** Cov Window */
+            cov_window: number;
+            /** Actor */
+            actor: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
+         * PinnedCombinerPresetRequest
+         * @description Upsert payload for a persisted multi-strategy combiner preset.
+         */
+        PinnedCombinerPresetRequest: {
+            /**
+             * Preset Key
+             * @default radar_default
+             */
+            preset_key: string;
+            /** Strategy Ids */
+            strategy_ids?: number[];
+            /**
+             * Weighting
+             * @default equal_weight
+             * @enum {string}
+             */
+            weighting: "equal_weight" | "inverse_vol" | "erc";
+            /**
+             * Rebalance
+             * @default monthly
+             * @enum {string}
+             */
+            rebalance: "monthly" | "weekly" | "daily";
+            /**
+             * Cov Window
+             * @default 126
+             */
+            cov_window: number;
+            /** Actor */
+            actor?: ("human" | "agent") | null;
+        };
+        /**
+         * PinnedCombinerPresetResponse
+         * @description Response envelope for `GET/PUT /api/strategies/combine/preset`.
+         */
+        PinnedCombinerPresetResponse: {
+            /** Preset Key */
+            preset_key: string;
+            /** Configured */
+            configured: boolean;
+            preset?: components["schemas"]["PinnedCombinerPresetModel"] | null;
         };
         /** PlumbingPanelModel */
         PlumbingPanelModel: {
@@ -5061,6 +6155,44 @@ export interface components {
             /** Rows */
             rows: components["schemas"]["CotRow"][];
         };
+        /** PostcloseColumnModel */
+        PostcloseColumnModel: {
+            /** Key */
+            key: string;
+            /** Label Zh */
+            label_zh: string;
+            /** Passed */
+            passed?: boolean | null;
+            /** Reading */
+            reading: string;
+            /** Note Zh */
+            note_zh: string;
+        };
+        /** PostcloseConfirmationModel */
+        PostcloseConfirmationModel: {
+            /** As Of */
+            as_of?: string | null;
+            /** Columns */
+            columns?: components["schemas"]["PostcloseColumnModel"][];
+            /** Passed Count */
+            passed_count: number;
+            /** Available Count */
+            available_count: number;
+            /**
+             * Verdict Code
+             * @enum {string}
+             */
+            verdict_code: "institutional_confirmed" | "mixed_rebound" | "weak_bounce_unconfirmed" | "insufficient_data";
+            /** Verdict Label Zh */
+            verdict_label_zh: string;
+            /** Summary Zh */
+            summary_zh: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "pos" | "neutral" | "warn" | "neg";
+        };
         /** PriceBandItemModel */
         PriceBandItemModel: {
             /**
@@ -5161,65 +6293,6 @@ export interface components {
             /** Threshold */
             threshold?: number | null;
         };
-        /** PublishedRadarEventItem */
-        PublishedRadarEventItem: {
-            /** Event Id */
-            event_id: number;
-            /** Key */
-            key: string;
-            /** Version */
-            version: number;
-            /** Name */
-            name: string;
-            /**
-             * Category
-             * @enum {string}
-             */
-            category: "macro_valuation" | "volatility_tail" | "credit_liquidity" | "sector_fundamental" | "breadth_rotation" | "custom";
-            /** Hypothesis Family */
-            hypothesis_family?: string | null;
-            /** Target Symbol */
-            target_symbol: string;
-            /**
-             * Direction
-             * @enum {string}
-             */
-            direction: "better" | "worse";
-            /** Primary Horizon */
-            primary_horizon: number;
-            /** Protocol Version */
-            protocol_version?: string | null;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "triggered" | "not_triggered" | "data_incomplete";
-            /** Triggered Today */
-            triggered_today: boolean;
-            /** Recently Active */
-            recently_active: boolean;
-            /** Current Episode Start */
-            current_episode_start?: string | null;
-            /** Last Triggered Date */
-            last_triggered_date?: string | null;
-            /**
-             * Active Trading Days
-             * @default 0
-             */
-            active_trading_days: number;
-            /** Days Since Activation */
-            days_since_activation?: number | null;
-            /** Prompt */
-            prompt: string;
-            /** Data As Of */
-            data_as_of?: string | null;
-            /** Lagging Readings */
-            lagging_readings?: string[];
-            /** Historical Impact */
-            historical_impact?: components["schemas"]["RadarHorizonImpact"][];
-            /** Recent Analogs */
-            recent_analogs?: components["schemas"]["RadarHistoricalAnalog"][];
-        };
         /** PullbackWindowModel */
         PullbackWindowModel: {
             /**
@@ -5253,6 +6326,85 @@ export interface components {
             /** Sessions Since High */
             sessions_since_high?: number | null;
         };
+        /**
+         * PutDossierRequest
+         * @description Strict `PUT /api/valuation/dossiers/{symbol}` payload extending `dossier/1`.
+         */
+        PutDossierRequest: {
+            /**
+             * Schema Version
+             * @default dossier/1
+             * @constant
+             */
+            schema_version: "dossier/1";
+            /** Symbol */
+            symbol: string;
+            /** Title */
+            title: string;
+            /** Source Label */
+            source_label: string;
+            /** Research As Of */
+            research_as_of: string;
+            /** Review By */
+            review_by: string;
+            /**
+             * Business Model
+             * @enum {string}
+             */
+            business_model: "growth" | "cycle" | "saas_capex" | "new";
+            thesis: components["schemas"]["DossierThesisModel"];
+            runway: components["schemas"]["DossierRunwayModel"];
+            peers: components["schemas"]["DossierPeersModel"];
+            valuation: components["schemas"]["DossierValuationModel"];
+            /** Triggers */
+            triggers: components["schemas"]["DossierTriggerModel"][];
+            /** Evidence */
+            evidence?: components["schemas"]["EvidenceItemModel"][];
+            /** Limitations */
+            limitations?: string[];
+            /** Tb Data Hash */
+            tb_data_hash?: string | null;
+            /**
+             * Submit As Pending
+             * @default false
+             */
+            submit_as_pending: boolean;
+            /** Delta Summary */
+            delta_summary?: {
+                [key: string]: unknown;
+            } | null;
+            /** Critic */
+            critic?: {
+                [key: string]: unknown;
+            } | null;
+            /** Trigger Reason */
+            trigger_reason?: string | null;
+        };
+        /** PutSectorPlaybookRequest */
+        PutSectorPlaybookRequest: {
+            /** Title */
+            title: string;
+            /** Primary Multiple */
+            primary_multiple: string;
+            /** Secondary Drivers */
+            secondary_drivers?: string[];
+            /** Peer Symbols */
+            peer_symbols?: string[];
+            /** Thesis Md */
+            thesis_md: string;
+            /** Three Proofs */
+            three_proofs?: {
+                [key: string]: unknown;
+            } | unknown[];
+            /**
+             * Status
+             * @default pending_review
+             * @enum {string}
+             */
+            status: "pending_review" | "active";
+            /** Actor */
+            actor?: string | null;
+        };
         /** QuarterMarkModel */
         QuarterMarkModel: {
             /** Date */
@@ -5285,6 +6437,40 @@ export interface components {
             /** Ar Yoy Pct */
             ar_yoy_pct: number | null;
         };
+        /**
+         * QuickFactActiveDossierSummaryModel
+         * @description Compact active `dossier/1` valuation summary embedded in Quick Fact Drawer.
+         */
+        QuickFactActiveDossierSummaryModel: {
+            /** Symbol */
+            symbol: string;
+            /** Version */
+            version: number;
+            /** Title */
+            title: string;
+            /** Thesis Headline */
+            thesis_headline: string;
+            /** Method */
+            method: string;
+            /** Bear Target */
+            bear_target?: number | null;
+            /** Base Target */
+            base_target?: number | null;
+            /** Bull Target */
+            bull_target?: number | null;
+            /** Base Upside Pct */
+            base_upside_pct?: number | null;
+            /** Research As Of */
+            research_as_of: string;
+            /** Review By */
+            review_by?: string | null;
+            /** Source Label */
+            source_label?: string | null;
+            /** Tb Data Hash */
+            tb_data_hash?: string | null;
+            /** Published At */
+            published_at: string;
+        };
         /** QuickFactCheckupChipModel */
         QuickFactCheckupChipModel: {
             /** Key */
@@ -5313,6 +6499,42 @@ export interface components {
             pe?: number | null;
             /** Ev Sales */
             ev_sales?: number | null;
+        };
+        /**
+         * QuickFactPendingDossierReviewModel
+         * @description Compact `pending_review` incremental re-valuation card for Human Secondary Review.
+         */
+        QuickFactPendingDossierReviewModel: {
+            /** Symbol */
+            symbol: string;
+            /** Version */
+            version: number;
+            /** Title */
+            title?: string | null;
+            /** Trigger Reason */
+            trigger_reason?: string | null;
+            /** Delta Summary */
+            delta_summary?: {
+                [key: string]: unknown;
+            } | null;
+            /** Critic */
+            critic?: {
+                [key: string]: unknown;
+            } | null;
+            /** Critic Summary */
+            critic_summary?: string | null;
+            /** Old Base Target */
+            old_base_target?: number | null;
+            /** New Base Target */
+            new_base_target?: number | null;
+            /** Bear Target */
+            bear_target?: number | null;
+            /** Bull Target */
+            bull_target?: number | null;
+            /** Current Price */
+            current_price?: number | null;
+            /** Updated At */
+            updated_at: string;
         };
         /** QuickFactResponse */
         QuickFactResponse: {
@@ -5356,6 +6578,9 @@ export interface components {
             active_triggers?: components["schemas"]["EvaluatedWatchlistTriggerModel"][];
             /** Recent Briefs */
             recent_briefs?: components["schemas"]["NewsBriefItem"][];
+            active_dossier_summary?: components["schemas"]["QuickFactActiveDossierSummaryModel"] | null;
+            pending_dossier_review?: components["schemas"]["QuickFactPendingDossierReviewModel"] | null;
+            sector_playbook_summary?: components["schemas"]["QuickFactSectorPlaybookSummaryModel"] | null;
         };
         /** QuickFactReverseDcfModel */
         QuickFactReverseDcfModel: {
@@ -5363,6 +6588,35 @@ export interface components {
             implied_growth_pct?: number | null;
             /** Rev Cagr 3Y Pct */
             rev_cagr_3y_pct?: number | null;
+        };
+        /**
+         * QuickFactSectorPlaybookSummaryModel
+         * @description Compact buy-side sector playbook context attached when symbol belongs to a playbook.
+         */
+        QuickFactSectorPlaybookSummaryModel: {
+            /** Sector Key */
+            sector_key: string;
+            /** Title */
+            title: string;
+            /** Primary Multiple */
+            primary_multiple: string;
+            /** Secondary Drivers */
+            secondary_drivers?: string[];
+            /** Peer Symbols */
+            peer_symbols?: string[];
+            /**
+             * Thesis Excerpt
+             * @default
+             */
+            thesis_excerpt: string;
+            /** Three Proofs */
+            three_proofs?: unknown[];
+            /** Status */
+            status: string;
+            /** Version */
+            version: number;
+            /** Updated At */
+            updated_at: string;
         };
         /** QuickFactTechnicalsModel */
         QuickFactTechnicalsModel: {
@@ -5372,6 +6626,8 @@ export interface components {
             ma50?: number | null;
             /** Ma200 */
             ma200?: number | null;
+            /** Ma200 Pct */
+            ma200_pct?: number | null;
             /** Atr14 Pct */
             atr14_pct?: number | null;
             /** Dd 52W Pct */
@@ -5396,7 +6652,7 @@ export interface components {
         };
         /** RadarActiveEventItemModel */
         RadarActiveEventItemModel: {
-            event: components["schemas"]["PublishedRadarEventItem"];
+            event: components["schemas"]["EnrichedPublishedRadarEventItem"];
             /**
              * Pattern Kind
              * @default neutral
@@ -5410,6 +6666,8 @@ export interface components {
             episode_start_dates?: string[];
             /** Price Trace */
             price_trace?: components["schemas"]["EventTimelinePoint"][];
+            /** Episode Forward Paths */
+            episode_forward_paths?: components["schemas"]["EpisodeForwardPathModel"][];
         };
         /** RadarBacklogCountsModel */
         RadarBacklogCountsModel: {
@@ -5433,6 +6691,58 @@ export interface components {
              * @default 0
              */
             unreviewed_dev_ready: number;
+        };
+        /**
+         * RadarCollateralStateModel
+         * @description Collateral 3-State Machine badge (`State 1 / 2 / 3`) & cashification telemetry.
+         */
+        RadarCollateralStateModel: {
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * State Code
+             * @default unknown
+             * @enum {string}
+             */
+            state_code: "state_1_normal_hedge" | "state_2_centripetal" | "state_3_macro_washout" | "unknown";
+            /** Label Zh */
+            label_zh: string;
+            /** Summary Zh */
+            summary_zh: string;
+            /**
+             * Tone
+             * @default neutral
+             * @enum {string}
+             */
+            tone: "pos" | "neutral" | "warn" | "neg";
+            /** Cashification Signals */
+            cashification_signals?: string[];
+            /** Cashification Signal Codes */
+            cashification_signal_codes?: string[];
+            /** Gold Silver Decoupling */
+            gold_silver_decoupling?: number | null;
+            /** Dxy 5D Pct */
+            dxy_5d_pct?: number | null;
+            /** Us10Y 5D Bp */
+            us10y_5d_bp?: number | null;
+            /** Spy 5D Pct */
+            spy_5d_pct?: number | null;
+            /** Gld 5D Pct */
+            gld_5d_pct?: number | null;
+            /** Corr Gld Spy 63D */
+            corr_gld_spy_63d?: number | null;
+            /** Corr Tlt Spy 63D */
+            corr_tlt_spy_63d?: number | null;
+            /** Us30Y 5D Bp */
+            us30y_5d_bp?: number | null;
+            /** Slv 5D Pct */
+            slv_5d_pct?: number | null;
+            /** Wti 5D Pct */
+            wti_5d_pct?: number | null;
+            /** Vix Level */
+            vix_level?: number | null;
+            /** Hy Oas Pct */
+            hy_oas_pct?: number | null;
         };
         /** RadarDailyVerdictModel */
         RadarDailyVerdictModel: {
@@ -5683,12 +6993,15 @@ export interface components {
             chain_errors?: string[];
             daily_verdict?: components["schemas"]["RadarDailyVerdictModel"] | null;
             market_summary: components["schemas"]["RadarMarketSummaryModel"];
+            collateral_state?: components["schemas"]["RadarCollateralStateModel"] | null;
+            vol_term_hysteresis?: components["schemas"]["RadarVolTermHysteresisModel"] | null;
             /** Active Events */
             active_events?: components["schemas"]["RadarActiveEventItemModel"][];
             /** Warning Events */
             warning_events?: components["schemas"]["RadarActiveEventItemModel"][];
             /** Promoted Strategies */
             promoted_strategies?: components["schemas"]["RadarPromotedStrategyItemModel"][];
+            pinned_combiner_preset?: components["schemas"]["PinnedCombinerPresetModel"] | null;
             /** Combined Exposure Pct */
             combined_exposure_pct?: number | null;
             /** Combined Symbol Weights */
@@ -5703,8 +7016,64 @@ export interface components {
             macro_catalysts?: components["schemas"]["NewsBriefItem"][];
             /** Watchlist Alerts */
             watchlist_alerts?: components["schemas"]["RadarWatchlistAlertModel"][];
+            /** Watchlist Overview */
+            watchlist_overview?: components["schemas"]["RadarWatchlistOverviewItemModel"][];
+            /** Pending Dossier Reviews */
+            pending_dossier_reviews?: components["schemas"]["QuickFactPendingDossierReviewModel"][];
             backlog_counts: components["schemas"]["RadarBacklogCountsModel"];
-            events_radar: components["schemas"]["EventsRadarResponse"];
+            events_radar: components["schemas"]["EnrichedEventsRadarResponse"];
+        };
+        /**
+         * RadarVolTermHysteresisModel
+         * @description VIX/VIX3M 2-day contango (`< 0.95`) hysteresis throttle badge.
+         */
+        RadarVolTermHysteresisModel: {
+            /** As Of */
+            as_of?: string | null;
+            /** Ratio */
+            ratio?: number | null;
+            /**
+             * Term State
+             * @default missing
+             * @enum {string}
+             */
+            term_state: "contango" | "flat" | "backwardation" | "missing";
+            /**
+             * Throttle Active
+             * @default false
+             */
+            throttle_active: boolean;
+            /**
+             * Missing Fail Closed
+             * @default true
+             */
+            missing_fail_closed: boolean;
+            /**
+             * Contango Streak
+             * @default 0
+             */
+            contango_streak: number;
+            /**
+             * Unlock Required
+             * @default 2
+             */
+            unlock_required: number;
+            /**
+             * Streak Label
+             * @default 0/2
+             */
+            streak_label: string;
+            /**
+             * Tone
+             * @default neutral
+             * @enum {string}
+             */
+            tone: "pos" | "neutral" | "warn" | "neg";
+            /**
+             * Summary Zh
+             * @default
+             */
+            summary_zh: string;
         };
         /** RadarWarningBannerModel */
         RadarWarningBannerModel: {
@@ -5754,6 +7123,91 @@ export interface components {
             metric_value?: number | null;
             /** As Of */
             as_of?: string | null;
+        };
+        /**
+         * RadarWatchlistOverviewItemModel
+         * @description Compact `plan`/`portfolio` watchlist row for `/radar` Layer 3 toggle (zero missing 1M).
+         */
+        RadarWatchlistOverviewItemModel: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * List Bucket
+             * @enum {string}
+             */
+            list_bucket: "plan" | "portfolio" | "watch";
+            /** As Of */
+            as_of?: string | null;
+            /** Price */
+            price?: number | null;
+            /** Ret 1D Pct */
+            ret_1d_pct?: number | null;
+            /** Ret 1M Pct */
+            ret_1m_pct?: number | null;
+            /** Ma200 Pct */
+            ma200_pct?: number | null;
+            /** Dd 52W Pct */
+            dd_52w_pct?: number | null;
+            /** Primary Multiple Rule */
+            primary_multiple_rule?: ("PE" | "PB" | "EV/Sales") | null;
+            /** Primary Multiple Value */
+            primary_multiple_value?: number | null;
+            /** Pe Pct 5Y */
+            pe_pct_5y?: number | null;
+            /** Primary Pct 5Y */
+            primary_pct_5y?: number | null;
+            /** Earnings Countdown Days */
+            earnings_countdown_days?: number | null;
+            /**
+             * Active Trigger Count
+             * @default 0
+             */
+            active_trigger_count: number;
+            /**
+             * Fired Trigger Count
+             * @default 0
+             */
+            fired_trigger_count: number;
+            /**
+             * Has Active Dossier
+             * @default false
+             */
+            has_active_dossier: boolean;
+            /**
+             * Has Pending Dossier
+             * @default false
+             */
+            has_pending_dossier: boolean;
+        };
+        /**
+         * RealizedComparisonCurveModel
+         * @description Trailing recent realized strategy curve aligned to MC fan steps (never earliest slice).
+         */
+        RealizedComparisonCurveModel: {
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date: string;
+            /** N Sessions */
+            n_sessions: number;
+            /** Window Label */
+            window_label: string;
+            /** Steps */
+            steps?: number[];
+            /** Dates */
+            dates?: string[];
+            /** Equity */
+            equity?: number[];
+            /** Drawdown Pct */
+            drawdown_pct?: number[];
+            /** Bench Equity */
+            bench_equity?: number[] | null;
+            /** Terminal Return Pct */
+            terminal_return_pct: number;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
         };
         /** ReferenceStopModel */
         ReferenceStopModel: {
@@ -6083,6 +7537,27 @@ export interface components {
             /** Horizon Note */
             horizon_note: string;
         };
+        /** RmpVsQeModel */
+        RmpVsQeModel: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "rmp_tail_insurance" | "duration_easing" | "neutral" | "unknown";
+            /** Us3M Chg 21D Bp */
+            us3m_chg_21d_bp?: number | null;
+            /** Us10Y Chg 21D Bp */
+            us10y_chg_21d_bp?: number | null;
+            /** Label Zh */
+            label_zh: string;
+            /** Explainer Zh */
+            explainer_zh: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "pos" | "neutral" | "warn" | "neg";
+        };
         /** RunwayCatalystModel */
         RunwayCatalystModel: {
             /** Window Start */
@@ -6321,6 +7796,43 @@ export interface components {
             /** Rows */
             rows: components["schemas"]["SectorRow"][];
         };
+        /** SectorPlaybookItem */
+        SectorPlaybookItem: {
+            /** Sector Key */
+            sector_key: string;
+            /** Title */
+            title: string;
+            /** Primary Multiple */
+            primary_multiple: string;
+            /** Secondary Drivers */
+            secondary_drivers: string[];
+            /** Peer Symbols */
+            peer_symbols: string[];
+            /** Thesis Md */
+            thesis_md: string;
+            /** Three Proofs */
+            three_proofs: {
+                [key: string]: unknown;
+            } | unknown[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending_review" | "active" | "archived";
+            /** Version */
+            version: number;
+            /** Actor */
+            actor: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** SectorPlaybookListResponse */
+        SectorPlaybookListResponse: {
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["SectorPlaybookItem"][];
+        };
         /** SectorRow */
         SectorRow: {
             /** Symbol */
@@ -6400,6 +7912,14 @@ export interface components {
             spec_count?: number | null;
             /** Flow Coverage */
             flow_coverage?: string | null;
+            /** Flow Coverage Pct */
+            flow_coverage_pct?: number | null;
+            /**
+             * Flow Regime
+             * @default unavailable
+             * @enum {string}
+             */
+            flow_regime: "sustained_inflow" | "short_bounce" | "distribution" | "sustained_outflow" | "unavailable";
         };
         /** SectorStretch */
         SectorStretch: {
@@ -6522,6 +8042,7 @@ export interface components {
             /** Tier Benchmark Warning */
             tier_benchmark_warning?: string | null;
             pullback_window?: components["schemas"]["PullbackWindowModel"];
+            postclose_confirmation?: components["schemas"]["PostcloseConfirmationModel"] | null;
             /** Flows Connected */
             flows_connected: boolean;
             /** Summary */
@@ -6670,6 +8191,17 @@ export interface components {
              * @default false
              */
             idempotent_replay: boolean;
+            /**
+             * Hist Source
+             * @default empirical
+             * @enum {string}
+             */
+            hist_source: "empirical" | "synthetic_quantile";
+            /**
+             * Has Sample Paths
+             * @default false
+             */
+            has_sample_paths: boolean;
             terminal_cagr_hist?: components["schemas"]["SimulationHistogramModel"] | null;
             terminal_mdd_hist?: components["schemas"]["SimulationHistogramModel"] | null;
             terminal_tuw_hist?: components["schemas"]["SimulationHistogramModel"] | null;
@@ -6930,54 +8462,8 @@ export interface components {
              */
             reentry_policy: "signal_on_after_cooldown";
         };
-        /** StoredDossierMeta */
         StoredDossierMeta: {
-            /** Schema Version */
-            schema_version: string;
-            /** Symbol */
-            symbol: string;
-            /** Title */
-            title: string;
-            /** Source Label */
-            source_label: string;
-            /** Research As Of */
-            research_as_of: string;
-            /** Review By */
-            review_by: string;
-            /**
-             * Business Model
-             * @enum {string}
-             */
-            business_model: "growth" | "cycle" | "saas_capex" | "new";
-            thesis: components["schemas"]["DossierThesisModel"];
-            runway: components["schemas"]["DossierRunwayModel"];
-            peers: components["schemas"]["DossierPeersModel"];
-            valuation: components["schemas"]["DossierValuationModel"];
-            /** Triggers */
-            triggers: components["schemas"]["DossierTriggerModel"][];
-            /** Evidence */
-            evidence: components["schemas"]["EvidenceItemModel"][];
-            /** Limitations */
-            limitations: string[];
-            /** Tb Data Hash */
-            tb_data_hash?: string | null;
-            /** Version */
-            version: number;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "active" | "superseded" | "archived";
-            /** Published At */
-            published_at: string;
-            /** Price At Publish */
-            price_at_publish: number | null;
-            /** Price As Of At Publish */
-            price_as_of_at_publish: string | null;
-            /** Content Sha256 */
-            content_sha256: string;
-            /** Dossier Version */
-            dossier_version: string;
+            [key: string]: unknown;
         };
         /**
          * StrategyBacktestRequest
@@ -7214,6 +8700,20 @@ export interface components {
             /** Promoted Spec Hash */
             promoted_spec_hash?: string | null;
         };
+        /**
+         * StrategyLineageEventRefModel
+         * @description Compact Event reference linked upstream of a Strategy.
+         */
+        StrategyLineageEventRefModel: {
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Status */
+            status: string;
+        };
         /** StrategyListResponse */
         StrategyListResponse: {
             /** Engine Version */
@@ -7303,6 +8803,8 @@ export interface components {
             promote_block_reason?: string | null;
             /** Promote Recheck After */
             promote_recheck_after?: string | null;
+            /** Referenced Events */
+            referenced_events?: components["schemas"]["StrategyLineageEventRefModel"][];
             /** Created At */
             created_at: string;
             /** Updated At */
@@ -8047,6 +9549,20 @@ export interface components {
             /** Starred */
             starred?: boolean | null;
         };
+        /**
+         * UpdateTriggerRequest
+         * @description Strict partial-update payload for `PATCH /api/watchlist/triggers/{trigger_id}`.
+         */
+        UpdateTriggerRequest: {
+            /** Op */
+            op?: ("lt" | "le" | "gt" | "ge") | null;
+            /** Value */
+            value?: number | null;
+            /** Note */
+            note?: string | null;
+            /** Active */
+            active?: boolean | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -8231,6 +9747,14 @@ export interface components {
             model_overridden: boolean;
             /** Price */
             price: number | null;
+            /** Ret 1D Pct */
+            ret_1d_pct?: number | null;
+            /** Ret 1M Pct */
+            ret_1m_pct?: number | null;
+            /** Ma200 Pct */
+            ma200_pct?: number | null;
+            /** Dd 52W Pct */
+            dd_52w_pct?: number | null;
             /** Market Cap */
             market_cap: number | null;
             /** Enterprise Value */
@@ -8525,6 +10049,57 @@ export interface components {
             /** Recent Points */
             recent_points: components["schemas"]["VolRecentPointModel"][];
         };
+        /** VolTermHysteresisDayModel */
+        VolTermHysteresisDayModel: {
+            /** Date */
+            date: string;
+            /** Ratio */
+            ratio?: number | null;
+            /**
+             * Term State
+             * @enum {string}
+             */
+            term_state: "contango" | "flat" | "backwardation" | "missing";
+            /** Throttle Active */
+            throttle_active: boolean;
+            /** Missing Fail Closed */
+            missing_fail_closed: boolean;
+            /** Contango Streak */
+            contango_streak: number;
+            /** Streak Label */
+            streak_label: string;
+        };
+        /** VolTermHysteresisModel */
+        VolTermHysteresisModel: {
+            /** As Of */
+            as_of?: string | null;
+            /** Ratio */
+            ratio?: number | null;
+            /**
+             * Term State
+             * @enum {string}
+             */
+            term_state: "contango" | "flat" | "backwardation" | "missing";
+            /** Throttle Active */
+            throttle_active: boolean;
+            /** Missing Fail Closed */
+            missing_fail_closed: boolean;
+            /** Contango Streak */
+            contango_streak: number;
+            /** Unlock Required */
+            unlock_required: number;
+            /** Streak Label */
+            streak_label: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "pos" | "neutral" | "warn" | "neg";
+            /** Summary Zh */
+            summary_zh: string;
+            /** History */
+            history?: components["schemas"]["VolTermHysteresisDayModel"][];
+        };
         /** VolatilityScreen */
         VolatilityScreen: {
             /** As Of */
@@ -8545,6 +10120,8 @@ export interface components {
             core_anchors?: components["schemas"]["CoreAnchorModel"][];
             /** Rotation Verdict */
             rotation_verdict?: string | null;
+            vol_term_hysteresis?: components["schemas"]["VolTermHysteresisModel"] | null;
+            collateral_state?: components["schemas"]["CollateralStateModel"] | null;
         };
         /** VrpPointModel */
         VrpPointModel: {
@@ -8662,6 +10239,15 @@ export interface components {
             /** Lists */
             lists: components["schemas"]["Watchlist"][];
         };
+        /** WatchlistTriggerBatchResponse */
+        WatchlistTriggerBatchResponse: {
+            /** Items */
+            items: components["schemas"]["WatchlistTriggerItem"][];
+            /** Created */
+            created: number;
+            /** Generation */
+            generation: number;
+        };
         /** WatchlistTriggerItem */
         WatchlistTriggerItem: {
             /** Id */
@@ -8672,7 +10258,7 @@ export interface components {
              * Metric
              * @enum {string}
              */
-            metric: "price" | "pe_pct_5y" | "ev_sales" | "pb_now" | "eps_rev_90d" | "days_to_earnings";
+            metric: "price" | "pe_pct_5y" | "ev_sales" | "pb_now" | "eps_rev_90d" | "days_to_earnings" | "ma200_pct" | "dd_52w_pct" | "ret_1d_pct";
             /**
              * Op
              * @enum {string}
@@ -8751,6 +10337,29 @@ export interface components {
             /** Spread 3M10S */
             spread_3m10s: (number | null)[];
         };
+        /** YieldCurveRegimeModel */
+        YieldCurveRegimeModel: {
+            /**
+             * Regime
+             * @enum {string}
+             */
+            regime: "inverted" | "bull_steepener" | "bear_steepener" | "bull_flattener" | "bear_flattener" | "unknown";
+            /** Spread 2S10S Bp */
+            spread_2s10s_bp?: number | null;
+            /** Us2Y Chg 21D Bp */
+            us2y_chg_21d_bp?: number | null;
+            /** Us10Y Chg 21D Bp */
+            us10y_chg_21d_bp?: number | null;
+            /** Label Zh */
+            label_zh: string;
+            /** Explainer Zh */
+            explainer_zh: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "pos" | "neutral" | "warn" | "neg";
+        };
     };
     responses: never;
     parameters: never;
@@ -8816,6 +10425,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MarketScreen"];
+                };
+            };
+        };
+    };
+    getMarketTimeline: {
+        parameters: {
+            query?: {
+                range?: "3M" | "6M" | "1Y" | "3Y" | "5Y" | "MAX";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NarrativeTimelineModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -9323,6 +10963,38 @@ export interface operations {
             };
         };
     };
+    listPendingValuationDossiers: {
+        parameters: {
+            query?: {
+                symbol?: string | null;
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingDossierListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getValuationDossier: {
         parameters: {
             query?: {
@@ -9359,7 +11031,10 @@ export interface operations {
     };
     putValuationDossier: {
         parameters: {
-            query?: never;
+            query?: {
+                submit_as_pending?: boolean;
+                trigger_reason?: string | null;
+            };
             header?: {
                 "If-Match"?: string | null;
                 "X-TB-Write-Token"?: string | null;
@@ -9372,7 +11047,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DossierInput"];
+                "application/json": components["schemas"]["PutDossierRequest"];
             };
         };
         responses: {
@@ -9495,6 +11170,183 @@ export interface operations {
             };
         };
     };
+    decideValuationDossier: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-TB-Write-Token"?: string | null;
+                Authorization?: string | null;
+            };
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideDossierRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecideDossierResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listSectorPlaybooks: {
+        parameters: {
+            query?: {
+                status?: ("pending_review" | "active" | "archived") | null;
+                include_archived?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SectorPlaybookListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSectorPlaybook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sector_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SectorPlaybookItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upsertSectorPlaybook: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-TB-Write-Token"?: string | null;
+                Authorization?: string | null;
+            };
+            path: {
+                sector_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutSectorPlaybookRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SectorPlaybookItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decideSectorPlaybook: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-TB-Write-Token"?: string | null;
+                Authorization?: string | null;
+            };
+            path: {
+                sector_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideSectorPlaybookRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecideSectorPlaybookResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listEvents: {
         parameters: {
             query?: {
@@ -9512,7 +11364,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EventsListResponse"];
+                    "application/json": components["schemas"]["EnrichedEventsListResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9641,7 +11493,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EventsRadarResponse"];
+                    "application/json": components["schemas"]["EnrichedEventsRadarResponse"];
                 };
             };
         };
@@ -9663,7 +11515,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EventTimelineResponse"];
+                    "application/json": components["schemas"]["EnrichedEventTimelineResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9820,7 +11672,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EventRecordModel"];
+                    "application/json": components["schemas"]["EnrichedEventRecordModel"];
                 };
             };
             /** @description Validation Error */
@@ -10152,6 +12004,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StrategyCombineResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getPinnedCombinerPreset: {
+        parameters: {
+            query?: {
+                /** @description Preset key (default: radar_default) */
+                preset_key?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PinnedCombinerPresetResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    putPinnedCombinerPreset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PinnedCombinerPresetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PinnedCombinerPresetResponse"];
                 };
             };
             /** @description Validation Error */
@@ -10730,6 +12647,42 @@ export interface operations {
             };
         };
     };
+    previewMonteCarlo: {
+        parameters: {
+            query: {
+                strategy_id: number;
+                method?: "block_bootstrap" | "regime_stress" | "garch_fhs";
+                horizon_sessions?: number;
+                n_paths?: number;
+                vol_scale?: number;
+                seed?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonteCarloPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getMathRegimeMatrix: {
         parameters: {
             query?: {
@@ -11080,6 +13033,39 @@ export interface operations {
             };
         };
     };
+    batchCreateWatchlistTriggers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchCreateTriggersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistTriggerBatchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     deleteWatchlistTrigger: {
         parameters: {
             query?: never;
@@ -11097,6 +13083,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateWatchlistTrigger: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trigger_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistTriggerItem"];
+                };
             };
             /** @description Validation Error */
             422: {

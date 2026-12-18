@@ -2593,30 +2593,53 @@ def has_sec_filing_between(
         return False
 
 
+_DOSSIER_COLUMNS = (
+    "id, symbol, version, status, schema_version, content_json, content_sha256, "
+    "source_label, research_as_of, published_at, price_at_publish, price_as_of_at_publish, "
+    "delta_summary_json, critic_json, trigger_reason, reviewed_at, review_note"
+)
+_DOSSIER_COLUMNS_D = (
+    "d.id, d.symbol, d.version, d.status, d.schema_version, d.content_json, "
+    "d.content_sha256, d.source_label, d.research_as_of, d.published_at, "
+    "d.price_at_publish, d.price_as_of_at_publish, "
+    "d.delta_summary_json, d.critic_json, d.trigger_reason, d.reviewed_at, d.review_note"
+)
+
+
 def get_active_dossier(conn: sqlite3.Connection, symbol: str) -> sqlite3.Row | None:
     return conn.execute(
-        "SELECT id, symbol, version, status, schema_version, content_json, content_sha256, "
-        "source_label, research_as_of, published_at, price_at_publish, price_as_of_at_publish "
+        f"SELECT {_DOSSIER_COLUMNS} "
         "FROM valuation_dossiers WHERE symbol = ? AND status = 'active' "
         "ORDER BY version DESC LIMIT 1",
         (symbol,),
     ).fetchone()
 
 
-def get_latest_dossier(conn: sqlite3.Connection, symbol: str) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT id, symbol, version, status, schema_version, content_json, content_sha256, "
-        "source_label, research_as_of, published_at, price_at_publish, price_as_of_at_publish "
-        "FROM valuation_dossiers WHERE symbol = ? ORDER BY version DESC LIMIT 1",
-        (symbol,),
-    ).fetchone()
+def get_latest_dossier(
+    conn: sqlite3.Connection,
+    symbol: str,
+    *,
+    statuses: Sequence[str] | None = None,
+) -> sqlite3.Row | None:
+    if statuses:
+        ph = ",".join("?" for _ in statuses)
+        return conn.execute(
+            f"SELECT {_DOSSIER_COLUMNS} "
+            f"FROM valuation_dossiers WHERE symbol = ? AND status IN ({ph}) "
+            "ORDER BY version DESC LIMIT 1",
+            (symbol, *statuses),
+        ).fetchone()
+    else:
+        return conn.execute(
+            f"SELECT {_DOSSIER_COLUMNS} "
+            "FROM valuation_dossiers WHERE symbol = ? ORDER BY version DESC LIMIT 1",
+            (symbol,),
+        ).fetchone()
 
 
 def get_dossier_version(conn: sqlite3.Connection, symbol: str, version: int) -> sqlite3.Row | None:
     return conn.execute(
-        "SELECT id, symbol, version, status, schema_version, content_json, content_sha256, "
-        "source_label, research_as_of, published_at, price_at_publish, price_as_of_at_publish "
-        "FROM valuation_dossiers WHERE symbol = ? AND version = ?",
+        f"SELECT {_DOSSIER_COLUMNS} FROM valuation_dossiers WHERE symbol = ? AND version = ?",
         (symbol, version),
     ).fetchone()
 
@@ -2624,8 +2647,7 @@ def get_dossier_version(conn: sqlite3.Connection, symbol: str, version: int) -> 
 def list_dossier_versions(conn: sqlite3.Connection, symbol: str) -> list[sqlite3.Row]:
     return list(
         conn.execute(
-            "SELECT id, symbol, version, status, schema_version, content_json, content_sha256, "
-            "source_label, research_as_of, published_at, price_at_publish, price_as_of_at_publish "
+            f"SELECT {_DOSSIER_COLUMNS} "
             "FROM valuation_dossiers WHERE symbol = ? ORDER BY version DESC",
             (symbol,),
         )
@@ -2639,24 +2661,45 @@ def list_latest_dossiers(
     if not include_archived:
         return list(
             conn.execute(
-                "SELECT id, symbol, version, status, schema_version, content_json, "
-                "content_sha256, source_label, research_as_of, published_at, "
-                "price_at_publish, price_as_of_at_publish "
+                f"SELECT {_DOSSIER_COLUMNS} "
                 "FROM valuation_dossiers WHERE status = 'active' ORDER BY symbol ASC, version DESC"
             )
         )
     else:
         return list(
             conn.execute(
-                "SELECT d.id, d.symbol, d.version, d.status, d.schema_version, d.content_json, "
-                "d.content_sha256, d.source_label, d.research_as_of, d.published_at, "
-                "d.price_at_publish, d.price_as_of_at_publish "
+                f"SELECT {_DOSSIER_COLUMNS_D} "
                 "FROM valuation_dossiers AS d "
                 "JOIN (SELECT symbol, MAX(version) AS max_ver FROM valuation_dossiers "
                 "      WHERE status IN ('active', 'archived') GROUP BY symbol) AS latest "
                 "  ON d.symbol = latest.symbol AND d.version = latest.max_ver "
                 "WHERE d.status IN ('active', 'archived') "
                 "ORDER BY d.symbol ASC"
+            )
+        )
+
+
+def list_pending_dossiers(
+    conn: sqlite3.Connection,
+    *,
+    symbol: str | None = None,
+) -> list[sqlite3.Row]:
+    """Return all `pending_review` dossiers ordered newest-first."""
+    if symbol is not None and symbol.strip():
+        return list(
+            conn.execute(
+                f"SELECT {_DOSSIER_COLUMNS} "
+                "FROM valuation_dossiers WHERE status = 'pending_review' AND symbol = ? "
+                "ORDER BY published_at DESC, version DESC",
+                (symbol.strip().upper(),),
+            )
+        )
+    else:
+        return list(
+            conn.execute(
+                f"SELECT {_DOSSIER_COLUMNS} "
+                "FROM valuation_dossiers WHERE status = 'pending_review' "
+                "ORDER BY published_at DESC, symbol ASC, version DESC"
             )
         )
 
@@ -2674,8 +2717,18 @@ def insert_dossier_version(
     price_at_publish: float | None,
     price_as_of_at_publish: str | None,
     next_version: int | None = None,
+    status: str = "active",
+    delta_summary_json: str | None = None,
+    critic_json: str | None = None,
+    trigger_reason: str | None = None,
+    reviewed_at: str | None = None,
+    review_note: str | None = None,
 ) -> sqlite3.Row:
-    """Append a new active dossier version, marking any prior active version `superseded`."""
+    """Append a new dossier version (`active` supersedes prior; `pending_review` preserves it)."""
+    if status not in ("active", "pending_review"):
+        raise ValueError(f"unsupported initial dossier status: {status!r}")
+    else:
+        pass
     if next_version is None:
         row = conn.execute(
             "SELECT COALESCE(MAX(version), 0) FROM valuation_dossiers WHERE symbol = ?",
@@ -2684,19 +2737,24 @@ def insert_dossier_version(
         version_num = int(row[0]) + 1 if row is not None else 1
     else:
         version_num = next_version
-    conn.execute(
-        "UPDATE valuation_dossiers SET status = 'superseded' "
-        "WHERE symbol = ? AND status = 'active'",
-        (symbol,),
-    )
+    if status == "active":
+        conn.execute(
+            "UPDATE valuation_dossiers SET status = 'superseded' "
+            "WHERE symbol = ? AND status = 'active'",
+            (symbol,),
+        )
+    else:
+        pass
     conn.execute(
         "INSERT INTO valuation_dossiers ("
         "symbol, version, status, schema_version, content_json, content_sha256, "
-        "source_label, research_as_of, published_at, price_at_publish, price_as_of_at_publish"
-        ") VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)",
+        "source_label, research_as_of, published_at, price_at_publish, price_as_of_at_publish, "
+        "delta_summary_json, critic_json, trigger_reason, reviewed_at, review_note"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             symbol,
             version_num,
+            status,
             schema_version,
             content_json,
             content_sha256,
@@ -2705,11 +2763,77 @@ def insert_dossier_version(
             published_at,
             price_at_publish,
             price_as_of_at_publish,
+            delta_summary_json,
+            critic_json,
+            trigger_reason,
+            reviewed_at,
+            review_note,
         ),
     )
     saved = get_dossier_version(conn, symbol, version_num)
     assert saved is not None
     return saved
+
+
+def decide_dossier_version(
+    conn: sqlite3.Connection,
+    *,
+    symbol: str,
+    version: int,
+    action: str,
+    reviewed_at: str,
+    review_note: str | None = None,
+) -> tuple[sqlite3.Row | None, int | None]:
+    """Atomically approve or reject/ignore a `pending_review` dossier version (caller commits).
+
+    Returns `(updated_row, superseded_version)`. Returns `(None, None)` when `(symbol, version)`
+    does not exist. Raises `ValueError` for invalid `action` or non-pending target status.
+    """
+    if action not in ("approve", "reject", "ignore"):
+        raise ValueError(f"unsupported dossier decision action: {action!r}")
+    else:
+        pass
+    sym = symbol.strip().upper()
+    ver = int(version)
+    target = get_dossier_version(conn, sym, ver)
+    if target is None:
+        return None, None
+    else:
+        pass
+    cur_status = str(target["status"])
+    if cur_status != "pending_review":
+        raise ValueError(f"status_not_pending:{cur_status}")
+    else:
+        pass
+
+    superseded_ver: int | None = None
+    if action == "approve":
+        prior = get_active_dossier(conn, sym)
+        if prior is not None:
+            superseded_ver = int(prior["version"])
+        else:
+            pass
+        conn.execute(
+            "UPDATE valuation_dossiers SET status = 'superseded' "
+            "WHERE symbol = ? AND status = 'active'",
+            (sym,),
+        )
+        conn.execute(
+            "UPDATE valuation_dossiers "
+            "SET status = 'active', reviewed_at = ?, review_note = ? "
+            "WHERE symbol = ? AND version = ? AND status = 'pending_review'",
+            (reviewed_at, review_note, sym, ver),
+        )
+    else:
+        conn.execute(
+            "UPDATE valuation_dossiers "
+            "SET status = 'rejected', reviewed_at = ?, review_note = ? "
+            "WHERE symbol = ? AND version = ? AND status = 'pending_review'",
+            (reviewed_at, review_note, sym, ver),
+        )
+    updated = get_dossier_version(conn, sym, ver)
+    assert updated is not None
+    return updated, superseded_ver
 
 
 def archive_dossier(conn: sqlite3.Connection, symbol: str) -> int:
@@ -6434,6 +6558,275 @@ def delete_watchlist_trigger(conn: sqlite3.Connection, trigger_id: int) -> bool:
     """Delete a watchlist alert trigger by ID; returns True if a row was deleted."""
     cur = conn.execute("DELETE FROM watchlist_triggers WHERE id = ?", (int(trigger_id),))
     return int(cur.rowcount or 0) > 0
+
+
+def update_watchlist_trigger(
+    conn: sqlite3.Connection,
+    trigger_id: int,
+    *,
+    op: str | None = None,
+    value: float | None = None,
+    note: str | None = None,
+    active: bool | None = None,
+    updated_at: str,
+) -> sqlite3.Row | None:
+    """Update mutable fields of a watchlist alert trigger and return the row (caller commits)."""
+    existing = get_watchlist_trigger(conn, trigger_id)
+    if existing is None:
+        return None
+    else:
+        pass
+    sets: list[str] = []
+    params: list[Any] = []
+    if op is not None:
+        sets.append("op = ?")
+        params.append(op)
+    else:
+        pass
+    if value is not None:
+        sets.append("value = ?")
+        params.append(float(value))
+    else:
+        pass
+    if note is not None:
+        sets.append("note = ?")
+        params.append(note)
+    else:
+        pass
+    if active is not None:
+        sets.append("active = ?")
+        params.append(1 if active else 0)
+    else:
+        pass
+    sets.append("updated_at = ?")
+    params.append(updated_at)
+    params.append(int(trigger_id))
+    conn.execute(
+        f"UPDATE watchlist_triggers SET {', '.join(sets)} WHERE id = ?",
+        params,
+    )
+    return get_watchlist_trigger(conn, trigger_id)
+
+
+def create_watchlist_triggers_batch(
+    conn: sqlite3.Connection,
+    items: Sequence[Mapping[str, Any]],
+    *,
+    created_at: str,
+) -> list[sqlite3.Row]:
+    """Insert multiple watchlist alert triggers within caller's transaction and return rows."""
+    out: list[sqlite3.Row] = []
+    for item in items:
+        row = create_watchlist_trigger(
+            conn,
+            symbol=str(item["symbol"]),
+            metric=str(item["metric"]),
+            op=str(item["op"]),
+            value=float(item["value"]),
+            note=str(item.get("note", "")),
+            created_at=created_at,
+        )
+        out.append(row)
+    return out
+
+
+def get_pinned_portfolio_preset(
+    conn: sqlite3.Connection,
+    preset_key: str = "default",
+) -> sqlite3.Row | None:
+    """Return a persisted multi-strategy pinned portfolio preset by key, or None."""
+    return conn.execute(
+        "SELECT preset_key, strategy_ids_json, weighting, rebalance, cov_window, actor, updated_at "
+        "FROM pinned_portfolio_presets WHERE preset_key = ?",
+        (preset_key.strip(),),
+    ).fetchone()
+
+
+def list_pinned_portfolio_presets(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """List all persisted pinned portfolio presets ordered by preset_key."""
+    return conn.execute(
+        "SELECT preset_key, strategy_ids_json, weighting, rebalance, cov_window, actor, updated_at "
+        "FROM pinned_portfolio_presets ORDER BY preset_key ASC"
+    ).fetchall()
+
+
+def upsert_pinned_portfolio_preset(
+    conn: sqlite3.Connection,
+    *,
+    preset_key: str = "default",
+    strategy_ids: Sequence[int] | None = None,
+    strategy_ids_json: str | None = None,
+    weighting: str,
+    rebalance: str,
+    cov_window: int = 126,
+    actor: str = "agent",
+    updated_at: str,
+) -> sqlite3.Row:
+    """Upsert a pinned multi-strategy combiner preset (caller commits)."""
+    key = preset_key.strip()
+    if not key:
+        raise ValueError("preset_key must be non-empty")
+    else:
+        pass
+    if strategy_ids is not None:
+        ids_json = json.dumps([int(sid) for sid in strategy_ids], separators=(",", ":"))
+    elif strategy_ids_json is not None:
+        parsed_ids = json.loads(strategy_ids_json)
+        if not isinstance(parsed_ids, list) or not all(
+            isinstance(x, int) and not isinstance(x, bool) for x in parsed_ids
+        ):
+            raise ValueError("strategy_ids_json must be a JSON array of integers")
+        else:
+            ids_json = json.dumps(parsed_ids, separators=(",", ":"))
+    else:
+        raise ValueError("either strategy_ids or strategy_ids_json is required")
+
+    conn.execute(
+        "INSERT INTO pinned_portfolio_presets ("
+        "preset_key, strategy_ids_json, weighting, rebalance, cov_window, actor, updated_at"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (preset_key) DO UPDATE SET "
+        "strategy_ids_json = excluded.strategy_ids_json, "
+        "weighting = excluded.weighting, "
+        "rebalance = excluded.rebalance, "
+        "cov_window = excluded.cov_window, "
+        "actor = excluded.actor, "
+        "updated_at = excluded.updated_at",
+        (key, ids_json, weighting, rebalance, int(cov_window), actor, updated_at),
+    )
+    saved = get_pinned_portfolio_preset(conn, key)
+    assert saved is not None
+    return saved
+
+
+_PLAYBOOK_COLUMNS = (
+    "sector_key, title, primary_multiple, secondary_drivers_json, peer_symbols_json, "
+    "thesis_md, three_proofs_json, status, version, actor, updated_at"
+)
+
+
+def list_sector_playbooks(
+    conn: sqlite3.Connection,
+    *,
+    status: str | None = None,
+    include_archived: bool = False,
+) -> list[sqlite3.Row]:
+    """List persisted buy-side sector playbooks."""
+    if status is not None:
+        return list(
+            conn.execute(
+                f"SELECT {_PLAYBOOK_COLUMNS} FROM sector_playbooks "
+                "WHERE status = ? ORDER BY updated_at DESC, sector_key ASC",
+                (status,),
+            )
+        )
+    elif not include_archived:
+        return list(
+            conn.execute(
+                f"SELECT {_PLAYBOOK_COLUMNS} FROM sector_playbooks "
+                "WHERE status != 'archived' "
+                "ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, sector_key ASC"
+            )
+        )
+    else:
+        return list(
+            conn.execute(
+                f"SELECT {_PLAYBOOK_COLUMNS} FROM sector_playbooks "
+                "ORDER BY CASE status "
+                "WHEN 'active' THEN 0 WHEN 'pending_review' THEN 1 ELSE 2 END, "
+                "sector_key ASC"
+            )
+        )
+
+
+def get_sector_playbook(conn: sqlite3.Connection, sector_key: str) -> sqlite3.Row | None:
+    """Return a single persisted sector playbook by `sector_key`, or None."""
+    return conn.execute(
+        f"SELECT {_PLAYBOOK_COLUMNS} FROM sector_playbooks WHERE sector_key = ?",
+        (sector_key.strip(),),
+    ).fetchone()
+
+
+def upsert_sector_playbook(
+    conn: sqlite3.Connection,
+    *,
+    sector_key: str,
+    title: str,
+    primary_multiple: str,
+    secondary_drivers_json: str,
+    peer_symbols_json: str,
+    thesis_md: str,
+    three_proofs_json: str,
+    status: str = "pending_review",
+    actor: str = "agent",
+    updated_at: str,
+) -> sqlite3.Row:
+    """Create or update a sector playbook, incrementing `version` on conflict (caller commits)."""
+    key = sector_key.strip()
+    if not key:
+        raise ValueError("sector_key must be non-empty")
+    else:
+        pass
+    conn.execute(
+        "INSERT INTO sector_playbooks ("
+        "sector_key, title, primary_multiple, secondary_drivers_json, peer_symbols_json, "
+        "thesis_md, three_proofs_json, status, version, actor, updated_at"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?) "
+        "ON CONFLICT (sector_key) DO UPDATE SET "
+        "title = excluded.title, "
+        "primary_multiple = excluded.primary_multiple, "
+        "secondary_drivers_json = excluded.secondary_drivers_json, "
+        "peer_symbols_json = excluded.peer_symbols_json, "
+        "thesis_md = excluded.thesis_md, "
+        "three_proofs_json = excluded.three_proofs_json, "
+        "status = excluded.status, "
+        "version = sector_playbooks.version + 1, "
+        "actor = excluded.actor, "
+        "updated_at = excluded.updated_at",
+        (
+            key,
+            title,
+            primary_multiple,
+            secondary_drivers_json,
+            peer_symbols_json,
+            thesis_md,
+            three_proofs_json,
+            status,
+            actor,
+            updated_at,
+        ),
+    )
+    saved = get_sector_playbook(conn, key)
+    assert saved is not None
+    return saved
+
+
+def decide_sector_playbook(
+    conn: sqlite3.Connection,
+    sector_key: str,
+    *,
+    action: str,
+    actor: str = "human",
+    updated_at: str,
+) -> sqlite3.Row | None:
+    """Approve (`active`) or reject/archive (`archived`) a sector playbook (caller commits)."""
+    if action == "approve":
+        new_status = "active"
+    elif action in ("archive", "reject"):
+        new_status = "archived"
+    else:
+        raise ValueError(f"unsupported playbook decision action: {action!r}")
+    key = sector_key.strip()
+    existing = get_sector_playbook(conn, key)
+    if existing is None:
+        return None
+    else:
+        pass
+    conn.execute(
+        "UPDATE sector_playbooks SET status = ?, actor = ?, updated_at = ? WHERE sector_key = ?",
+        (new_status, actor, updated_at, key),
+    )
+    return get_sector_playbook(conn, key)
 
 
 def upsert_news_briefs(

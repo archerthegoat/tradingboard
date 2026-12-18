@@ -429,11 +429,17 @@ def test_sidecar_server_health_morning_brief_sse_and_research_inbox(tmp_path: Pa
         pass
     monkeypatch.delenv("TB_HUMAN_TOKEN", raising=False)
 
-    # 2. Verify strictly GET-only API routes (zero POST/PUT/DELETE/PATCH).
+    # 2. Verify all v7 routes stay GET-only and NO sidecar route exposes PUT/PATCH/DELETE.
+    v7_get_only_paths = {"/ai/health", "/ai/morning-brief", "/ai/synthesize", "/ai/research-inbox"}
     for route in boot_app.routes:
         methods = getattr(route, "methods", None)
+        path = getattr(route, "path", "")
         if methods is not None:
-            assert methods <= {"GET", "HEAD", "OPTIONS"}
+            assert methods <= {"GET", "POST", "HEAD", "OPTIONS"}
+            if path in v7_get_only_paths:
+                assert methods <= {"GET", "HEAD", "OPTIONS"}
+            else:
+                pass
         else:
             pass
 
@@ -558,15 +564,19 @@ def test_sidecar_server_health_morning_brief_sse_and_research_inbox(tmp_path: Pa
         h1 = tc.get("/ai/health")
         assert h1.status_code == 200
         hd1 = h1.json()
-        assert hd1 == {
-            "status": "ok",
-            "tb_reachable": True,
-            "deepseek_configured": True,
-            "holdings_overlay_active": True,
-            "cached_morning_brief_gen": None,
-            "fast_model": "deepseek-chat",
-            "deep_model": "deepseek-reasoner",
-        }
+        assert hd1["status"] == "ok"
+        assert hd1["tb_reachable"] is True
+        assert hd1["deepseek_configured"] is True
+        assert hd1["holdings_overlay_active"] is True
+        assert hd1["cached_morning_brief_gen"] is None
+        assert hd1["fast_model"] == "deepseek-chat"
+        assert hd1["deep_model"] == "deepseek-reasoner"
+        assert hd1["harness_version"] == "8.0"
+        assert hd1["active_tools_enabled"] is True
+        assert hd1["tools_enabled"] is True
+        assert hd1["pending_proposals_count"] == 0
+        assert hd1["running_job_id"] is None
+        assert hd1["active_jobs"] == 0
 
         # Morning brief miss -> generates once via fast model & caches by generation 100.
         mb1 = tc.get("/ai/morning-brief")

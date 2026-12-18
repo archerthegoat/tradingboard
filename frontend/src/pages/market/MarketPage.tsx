@@ -7,6 +7,7 @@ import {
   breadthQuery,
   type EventPrompt,
   eventsRadarQuery,
+  type FourPillarKey,
   macroChartsQuery,
   type MarketCard,
   marketQuery,
@@ -17,9 +18,11 @@ import {
   statusQuery,
   volatilityQuery,
 } from '@/api/queries'
+import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import {
   Disclosure,
   MethodologyPopover,
+  type ObsidianBadgeTone,
   PageSkeleton,
   Section,
   Segmented,
@@ -28,6 +31,7 @@ import {
   type StatusBadgeTone,
 } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
+import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { delta, percent, reading, riskColor } from '@/lib/format'
 import { type StaleStatus, resolveStaleStatus } from '@/lib/stale'
 import { cn } from '@/lib/utils'
@@ -36,9 +40,23 @@ import { CoOccurrenceMatrixCard } from './CoOccurrenceMatrixCard'
 import { CrossAssetScoreboard } from './CrossAssetScoreboard'
 import { FourPillarRadar } from './FourPillarRadar'
 import { MacroChartsTab } from './MacroChartsTab'
-import { fmtSignedPct, fmtSignedPp, FUNDING_STATE_STYLE, sanitizeRegimeLabel, STATE_TONE } from './marketFormat'
-import { DivergingBar } from './marketUi'
-import { SpyQqqStructureCard } from './SpyQqqStructureCard'
+import { MacroNarrativeTimeline } from './MacroNarrativeTimeline'
+import { MacroOctantCompass } from './MacroOctantCompass'
+import {
+  fmtSignedPct,
+  fmtSignedPp,
+  FUNDING_STATE_STYLE,
+  type NarrativeTimelinePointModel,
+  type OctantAxisKey,
+  sanitizeRegimeLabel,
+  STATE_TONE,
+} from './marketFormat'
+import {
+  CollateralStateBadge,
+  DivergingBar,
+  PostcloseConfirmationPills,
+  VolTermHysteresisGauge,
+} from './marketUi'
 
 const loadBreadth = () => import('@/pages/breadth/BreadthPage')
 const loadVol = () => import('@/pages/volatility/VolatilityPage')
@@ -79,6 +97,12 @@ const PROMPT_TONE: Record<EventPrompt['status'], { label: string; tone: StatusBa
   data_incomplete: { label: '数据未齐', tone: 'warn' },
 }
 
+const HERO_OCTANT_EXPLAINER: readonly string[] = [
+  '左侧八维罗盘将趋势、广度、波动、期限结构、信用利差、隔夜融资、实际利率与日元套息统一映射至 0–100 客观压力环（0–45 绿平稳 / 45–75 琥珀警戒 / 75–100 玫红高压）。',
+  '实线发光多边形代表当前（或下方时间轴选中的历史日期）压力轮廓，虚线轮廓代表 1 月前参照；缺失轴严格留白并以灰虚线跨越，绝不补零。',
+  '悬停任意罗盘轴或右侧四柱卡片可双向高亮对应象限；仅在警戒/高压轴上启用脉动高亮，控制视觉噪声。',
+]
+
 function parseTab(raw: string | null): MarketTab {
   if (raw === 'macro') return 'macro'
   if (raw === 'cross_asset' || raw === 'volatility') return 'cross_asset'
@@ -90,6 +114,10 @@ function breadthTag(b: BreadthScreen | undefined): string | null {
   if (!b) return null
   if (!b.internal.coverage.gate_passed) return '覆盖不足'
   return b.internal.above_ma50_pct != null ? `50MA ${b.internal.above_ma50_pct.toFixed(0)}%` : '门禁通过'
+}
+
+type PublishedEventsLike = {
+  published_all?: ReadonlyArray<{ event_id: number; name: string; triggered_today?: boolean; status?: string }>
 }
 
 export function MarketPage() {
@@ -111,6 +139,23 @@ export function MarketPage() {
     rawSub === 'breadth' || (rawTab === 'breadth' && !searchParams.has('symbol') && !searchParams.has('group')) ? 'breadth' : 'sectors'
 
   const [coOccOpen, setCoOccOpen] = useState(false)
+  const [scrubbedPoint, setScrubbedPoint] = useState<NarrativeTimelinePointModel | null>(null)
+  const [hoveredQuadrant, setHoveredQuadrant] = useState<FourPillarKey | null>(null)
+  const [hoveredAxisKey, setHoveredAxisKey] = useState<OctantAxisKey | null>(null)
+
+  const resolvedSubTab =
+    activeTab === 'cross_asset'
+      ? `cross_asset:${crossSub}`
+      : activeTab === 'breadth_sectors'
+        ? `breadth_sectors:${breadthSub}`
+        : activeTab
+
+  useReportAiContext({
+    page: 'market',
+    subTab: resolvedSubTab,
+    ...(activeTab === 'overview' && scrubbedPoint ? { timeRange: scrubbedPoint.date } : {}),
+  })
+
   const query = useQuery(marketQuery)
   const breadth = useQuery({ ...breadthQuery, enabled: activeTab === 'overview' || (activeTab === 'breadth_sectors' && breadthSub === 'breadth') })
   const sectors = useQuery({ ...sectorsQuery, enabled: activeTab === 'overview' || (activeTab === 'breadth_sectors' && breadthSub === 'sectors') })
@@ -160,6 +205,25 @@ export function MarketPage() {
   }
   const totalReadings = (equityGroup?.cards.length ?? 0) + anchorCards.length
   const bTag = breadthTag(breadth.data)
+  const publishedEvents = ((eventsRadar.data as PublishedEventsLike | undefined)?.published_all) ?? []
+
+  const heroVerdictTone: ObsidianBadgeTone = scrubbedPoint
+    ? 'violet'
+    : data?.octant_telemetry
+      ? STATE_TONE[data.octant_telemetry.composite_band]
+      : data?.four_pillars
+        ? STATE_TONE[data.four_pillars.overall_state]
+        : 'neutral'
+
+  const heroHeadline = scrubbedPoint
+    ? `历史回放 ${scrubbedPoint.date} · SPX ${scrubbedPoint.spx_close.toLocaleString('en-US', { maximumFractionDigits: 1 })} · 罗盘已变形至当日八维压力截面`
+    : data?.octant_telemetry?.composite_regime_zh
+      ? `${data.octant_telemetry.composite_regime_zh}${data.octant_telemetry.composite_stress_score != null ? `（综合压力分 ${data.octant_telemetry.composite_stress_score.toFixed(1)} / 100）` : ''}`
+      : sanitizeRegimeLabel(data?.four_pillars?.regime_label) ?? '四柱正交宏观遥测与八维压力分布'
+
+  const heroStressed =
+    !scrubbedPoint &&
+    (data?.octant_telemetry?.composite_band === 'high' || data?.four_pillars?.overall_state === 'high')
 
   return (
     <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas">
@@ -198,22 +262,67 @@ export function MarketPage() {
 
         {activeTab === 'overview' && data && (
           <>
-            <FourPillarRadar
-              fourPillars={data.four_pillars}
-              slowCycleFootnote={data.slow_cycle_footnote}
-              fallback={{
-                channels: data.summary.channels,
-                trendBenchmarks: data.trend_benchmarks ?? [],
-                breadth: breadth.data,
-                breadthError: breadth.isError,
-                plumbing: data.plumbing,
-                cardByKey,
-                cardByLabel,
-                staleByCardKey,
+            {/* Hero 1: MacroOctantCompass paired side-by-side with streamlined FourPillarRadar */}
+            <TelemetryPlate
+              title="八维宏观压力罗盘 & 四柱雷达"
+              ariaLabel="八维宏观压力罗盘与四柱雷达"
+              subtitle={`截至 ${data.as_of ?? '—'} · 双向悬停联动`}
+              verdictHeadline={heroHeadline}
+              verdictTone={heroVerdictTone}
+              stressed={heroStressed}
+              explainerTitle="八维宏观压力罗盘 · 怎么看"
+              explainerSteps={HERO_OCTANT_EXPLAINER}
+              chartFocus={{
+                chartId: 'market-octant-compass',
+                title: '八维宏观压力罗盘 & 四柱雷达',
+                summaryMetrics: {
+                  as_of: scrubbedPoint?.date ?? data.as_of ?? null,
+                  composite_stress: data.octant_telemetry?.composite_stress_score ?? null,
+                  regime: data.summary.conclusion.name,
+                  collateral: data.collateral_state?.state_code ?? null,
+                },
               }}
-            />
+            >
+              <div className="grid items-start gap-6 xl:grid-cols-12">
+                <div className="xl:col-span-5">
+                  <MacroOctantCompass
+                    octant={data.octant_telemetry}
+                    scrubbedPoint={scrubbedPoint}
+                    onResetScrub={() => setScrubbedPoint(null)}
+                    hoveredQuadrant={hoveredQuadrant}
+                    hoveredAxisKey={hoveredAxisKey}
+                    onHoverQuadrant={setHoveredQuadrant}
+                    onHoverAxis={setHoveredAxisKey}
+                  />
+                </div>
+                <div className="xl:col-span-7">
+                  <FourPillarRadar
+                    embedded
+                    fourPillars={data.four_pillars}
+                    slowCycleFootnote={data.slow_cycle_footnote}
+                    activeQuadrant={hoveredQuadrant}
+                    onHoverQuadrant={setHoveredQuadrant}
+                    fallback={{
+                      channels: data.summary.channels,
+                      trendBenchmarks: data.trend_benchmarks ?? [],
+                      breadth: breadth.data,
+                      breadthError: breadth.isError,
+                      plumbing: data.plumbing,
+                      cardByKey,
+                      cardByLabel,
+                      staleByCardKey,
+                    }}
+                  />
+                </div>
+              </div>
+            </TelemetryPlate>
 
-            <SpyQqqStructureCard structure={data.spy_qqq_structure} />
+            {/* Hero 2: 5Y Macro Narrative Timeline (morphs Hero 1 Compass live!) */}
+            <MacroNarrativeTimeline
+              timeline={data.narrative_timeline}
+              selectedPoint={scrubbedPoint}
+              onSelectPoint={setScrubbedPoint}
+            />
 
             <div className={cn('grid items-start gap-5', prompts.length > 0 && 'lg:grid-cols-12')}>
               <SectorStrip sectors={data.sectors} sectorsScreen={sectors.data} className={prompts.length > 0 ? 'lg:col-span-7' : undefined} />
@@ -231,7 +340,7 @@ export function MarketPage() {
               </Disclosure>
             )}
 
-            <section aria-label="历史四柱共现折叠栏" className="rounded-xl border border-border bg-surface">
+            <section aria-label="历史四柱共现折叠栏" className="tb-plate overflow-hidden">
               <button
                 type="button"
                 aria-expanded={coOccOpen}
@@ -247,7 +356,7 @@ export function MarketPage() {
               </button>
               {coOccOpen && (
                 <div className="border-t border-border">
-                  <CoOccurrenceMatrixCard eventPrompts={prompts} publishedEvents={eventsRadar.data?.published_all ?? []} />
+                  <CoOccurrenceMatrixCard eventPrompts={prompts} publishedEvents={publishedEvents} />
                 </div>
               )}
             </section>
@@ -311,7 +420,15 @@ export function MarketPage() {
   )
 }
 
-function RegimeHeadlineStrip({ data, breadth, prompts }: { data: MarketScreenWithPillars; breadth: BreadthScreen | undefined; prompts: EventPrompt[] }) {
+function RegimeHeadlineStrip({
+  data,
+  breadth,
+  prompts,
+}: {
+  data: MarketScreenWithPillars
+  breadth: BreadthScreen | undefined
+  prompts: EventPrompt[]
+}) {
   const { conclusion, changes, previous_conclusion: prevConc, previous_date: prevDate, episode_stats_21: ep21, episode_stats_63: ep63 } = data.summary
   const cleanName = sanitizeRegimeLabel(conclusion.name) ?? conclusion.name
   const levelStyle = PILLAR_STATE_STYLE[conclusion.level] ?? PILLAR_STATE_STYLE.unknown
@@ -320,12 +437,20 @@ function RegimeHeadlineStrip({ data, breadth, prompts }: { data: MarketScreenWit
   const plumbing = data.plumbing
   const fundingMeta = plumbing ? FUNDING_STATE_STYLE[plumbing.funding_state] : null
   const dur = conclusion.since ? (conclusion.duration_days != null ? `第 ${conclusion.duration_days} 日（自 ${conclusion.since}）` : `自 ${conclusion.since}`) : null
+  const isStressed = conclusion.level === 'high' || data.collateral_state?.state_code === 'state_2_centripetal'
+  const hasTelemetryRow = Boolean(data.collateral_state || data.vol_term_hysteresis || data.postclose_confirmation)
 
   return (
-    <section aria-label="今日" className="tb-glass flex flex-col gap-2 rounded-xl px-4 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
-          <h1 className={cn('text-xl font-semibold tracking-tight', levelStyle.text)}>{cleanName}</h1>
+    <section
+      aria-label="今日"
+      className={cn(
+        'tb-plate flex flex-col gap-3 px-5 py-4',
+        isStressed && 'tb-glow-stress',
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+        <div className="flex flex-wrap items-baseline gap-3 tabular-nums">
+          <h1 className={`text-hero ${cn('font-semibold tracking-tight tabular-nums', levelStyle.text)}`}>{cleanName}</h1>
           <StatusBadge tone={STATE_TONE[conclusion.level]}>{levelStyle.label}</StatusBadge>
           {dur && <span className="font-mono text-xs text-muted">{dur}</span>}
           {conclusion.note && <span className="text-table text-secondary">— {conclusion.note}</span>}
@@ -368,7 +493,19 @@ function RegimeHeadlineStrip({ data, breadth, prompts }: { data: MarketScreenWit
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-secondary tabular-nums">
+      {/* v8.0 Obsidian Telemetry Strip: Collateral 3-State + vol_term 2-Day Hysteresis + Post-Close 4-Column */}
+      {hasTelemetryRow && (
+        <div
+          aria-label="核心体制遥测条"
+          className="flex flex-wrap items-center gap-2.5 border-t border-border pt-3"
+        >
+          {data.collateral_state && <CollateralStateBadge collateral={data.collateral_state} />}
+          {data.vol_term_hysteresis && <VolTermHysteresisGauge hysteresis={data.vol_term_hysteresis} />}
+          {data.postclose_confirmation && <PostcloseConfirmationPills confirmation={data.postclose_confirmation} />}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-border pt-2.5 text-xs text-secondary tabular-nums">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span>
             {data.summary.channels.map((ch) => `${ch.title} ${PILLAR_STATE_STYLE[ch.state].label}`).join(' · ')} · 广度 {breadthTag(breadth) ?? '—'}
@@ -531,13 +668,13 @@ function CoreReadingsTable({
 
 function MacroEventPrompts({ prompts, className }: { prompts: EventPrompt[]; className?: string }) {
   return (
-    <Section ariaLabel="宏观事件提示" title="宏观事件提示" subtitle="已通过 63 日硬门槛挂出" actions={<Link to="/radar" className="text-xs font-medium text-info hover:underline">实战雷达 →</Link>} glass className={className}>
+    <Section ariaLabel="宏观事件提示" title="宏观事件提示" subtitle="已通过 63 日硬门槛挂出" actions={<Link to="/radar" className="text-xs font-medium text-info hover:underline">实战雷达 →</Link>} surface className={className}>
       <ul className="flex flex-col gap-2">
         {prompts.map((p) => {
           const st = PROMPT_TONE[p.status]
           return (
             <li key={`${p.key}-v${p.version}`}>
-              <Link to={`/quant?tab=events&key=${encodeURIComponent(p.key)}`} className="flex flex-col gap-1.5 rounded-md border border-border bg-canvas/85 px-3 py-2.5 text-table transition-colors hover:border-border-strong hover:bg-hover/60">
+              <Link to={`/quant?tab=events&key=${encodeURIComponent(p.key)}`} className="tb-plate-hairline flex flex-col gap-1.5 px-3 py-2.5 text-table transition-colors hover:border-border-strong hover:bg-hover/60">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
@@ -591,10 +728,10 @@ function SectorStrip({ sectors, sectorsScreen, className }: { sectors: MarketScr
         <div className="flex items-center gap-1.5">
           {hasThemes && <Segmented ariaLabel="板块视角" value={effGroup} options={[{ value: 'xl', label: '标准 11' }, { value: 'themes', label: '科技细分' }]} onChange={setGroupKey} size="xs" />}
           <Segmented ariaLabel="窗口" value={span} options={[{ value: 'change_1w', label: '1周' }, { value: 'change_1m', label: '1月' }]} onChange={setSpan} size="xs" />
-          <Link to={`/market?tab=sectors&group=${effGroup}`} className="ml-1 text-xs font-medium text-info hover:underline">完整 RRG →</Link>
+          <Link to="/market?tab=breadth_sectors&sub=sectors&view=rrg" className="ml-1 text-xs font-medium text-info hover:underline">完整 RRG →</Link>
         </div>
       }
-      glass
+      surface
       className={className}
     >
       <div className={cn('grid gap-x-6 gap-y-1', !className && 'md:grid-cols-2')}>
@@ -604,10 +741,10 @@ function SectorStrip({ sectors, sectorsScreen, className }: { sectors: MarketScr
               <button type="button" onClick={() => openQuickFact(item.symbol)} title={`打开 ${item.symbol} 标的速览`} className="shrink-0 font-mono font-medium text-primary hover:text-info hover:underline">
                 {item.symbol}
               </button>
-              <Link to={`/market?tab=sectors&group=${effGroup}&symbol=${encodeURIComponent(item.symbol)}`} className="truncate text-secondary hover:text-primary">{item.label}</Link>
+              <Link to={`/market?tab=breadth_sectors&sub=sectors&group=${effGroup}&symbol=${encodeURIComponent(item.symbol)}`} className="truncate text-secondary hover:text-primary">{item.label}</Link>
               {item.quadrant && QUADRANT_STYLE[item.quadrant] && <span className={cn('shrink-0 rounded px-1.5 text-xs font-medium', QUADRANT_STYLE[item.quadrant])}>{item.quadrant}</span>}
             </span>
-            <Link to={`/market?tab=sectors&group=${effGroup}&symbol=${encodeURIComponent(item.symbol)}`} aria-label={`${item.symbol} ${item.label} 详情`}>
+            <Link to={`/market?tab=breadth_sectors&sub=sectors&group=${effGroup}&symbol=${encodeURIComponent(item.symbol)}`} aria-label={`${item.symbol} ${item.label} 详情`}>
               <DivergingBar value={item.value} maxAbs={maxAbs} />
             </Link>
             <span

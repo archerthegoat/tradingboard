@@ -1,9 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from '@/App'
+import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
+import { QuickFactProvider } from '@/components/QuickFactContext'
+import { RadarPage } from './RadarPage'
 
 const FORBIDDEN_WORDING_RE = /买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -257,12 +260,14 @@ test('RadarPage renders 60s cockpit without 550KB momentum fetch, clean Chinese 
     </QueryClientProvider>,
   )
 
-  // Tier 1 verdict strip + 4 clickable pillar pills
+  // Tier 1 verdict strip + 4 clickable pillar pills (retired /valuation link removed!)
   await screen.findByRole('region', { name: '四支柱宏观状态条' })
   const verdict = screen.getByRole('region', { name: '实战雷达概览' })
   expect(verdict).toHaveTextContent('常态扩张')
   expect(verdict).toHaveTextContent('资金充裕')
-  expect(within(verdict).getByRole('link', { name: '估值关注' })).toHaveAttribute('href', '/valuation?filter=attention')
+  expect(within(verdict).getByRole('link', { name: '市场全景' })).toHaveAttribute('href', '/market')
+  expect(within(verdict).getByRole('link', { name: '量化验证' })).toHaveAttribute('href', '/quant')
+  expect(within(verdict).queryByRole('link', { name: '估值关注' })).toBeNull()
 
   // Lean 3-query morning cockpit: never drags 550KB momentum or duplicate valuation/dossiers endpoints!
   expect(fetchedPaths).not.toContain('/api/screens/momentum')
@@ -392,7 +397,9 @@ test('v7.0 empty-state Radar cuts fake 4-pillar proximity bars and shows honest 
   )
 
   const emptyPromo = await screen.findByLabelText('实盘策略空态提示')
-  expect(emptyPromo).toHaveTextContent('已晋升 0 · 研究队列 2')
+  expect(screen.getByTestId('zero-promoted-pipeline-bar')).toBeInTheDocument()
+  expect(emptyPromo).toHaveTextContent('实盘策略 0')
+  expect(emptyPromo).toHaveTextContent('研究中 2')
   // Fake hardcoded {26, 64, 94} 4-pillar duplicate progress bars MUST stay cut!
   expect(screen.queryByLabelText('四柱风险接近度与策略管线')).toBeNull()
 
@@ -519,7 +526,7 @@ test('v6.1 1-trip /api/screens/radar BFF renders 4-pillar sparklines, 90d signal
   expect(fetchedPaths).not.toContain('/api/events/17/timeline')
 })
 
-test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, GrokBot catalysts, auto-selected Top Dev watchlist (zero OOS curves), aggregate exposure weights, and Watchlist alerts with TradingView link', async () => {
+test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, GrokBot catalysts, auto-selected Top Dev watchlist (zero OOS curves), aggregate exposure weights, and Watchlist alerts with QuickFact drawer trigger', async () => {
   const user = userEvent.setup()
   const fetchedPaths: string[] = []
   vi.stubGlobal(
@@ -765,8 +772,15 @@ test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, Gro
   expect(catalysts).toHaveTextContent('标普盈利预期维持稳定')
   expect(within(catalysts).getAllByRole('link', { name: /来源/ })[0]).toHaveAttribute('href', 'https://example.com/rates-1')
 
-  // Layer 2 Left: Aggregate Exposure Gauge + Merged ETF Weights + Auto-selected Top Dev Watchlist (ZERO OOS curves!)
+  // Layer 2: 0-promoted collapses into sleek 1-line R&D Pipeline Status Bar by default; expands Top Dev on demand!
   const monitor = screen.getByRole('region', { name: '已晋升策略实时暴露监控' })
+  const pipelineBar = within(monitor).getByTestId('zero-promoted-pipeline-bar')
+  expect(pipelineBar).toHaveTextContent('实盘策略 0')
+  expect(pipelineBar).toHaveTextContent('待揭封 OOS 1')
+  expect(pipelineBar).toHaveTextContent('研究中 5')
+  expect(within(monitor).queryByLabelText('Top Dev 观察名单')).toBeNull()
+
+  await user.click(within(monitor).getByRole('button', { name: /展开 Dev 观察/ }))
   expect(within(monitor).getByRole('img', { name: '实盘组合汇总目标敞口' })).toBeInTheDocument()
   expect(monitor).toHaveTextContent('SPY')
   expect(monitor).toHaveTextContent('40%')
@@ -787,8 +801,9 @@ test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, Gro
   expect(eventsPanel).toHaveTextContent('风险预警 / 抄底时机 Pattern（非交易执行）')
   expect(eventsPanel).toHaveTextContent('风险预警 Pattern')
 
-  // Layer 3: Watchlist Symbol Alerts + QuickFactDrawer + Valuation + TradingView link
+  // Layer 3: Watchlist Command Center & Alert Hub (replaces retired /valuation link with QuickFactDrawer + AI Copilot)
   const alertsPanel = screen.getByRole('region', { name: '自选观察池条件提醒' })
+  expect(alertsPanel).toHaveTextContent('自选作战清单 & 提醒中心')
   expect(alertsPanel).toHaveTextContent('前瞻 PE 触及 5Y 低位关注区')
   expect(alertsPanel).toHaveTextContent('条件触发')
   expect(alertsPanel).toHaveTextContent('财报窗口临近（11 交易日）')
@@ -796,11 +811,9 @@ test('v7.0 3-Layer Radar Battle Desk renders daily_verdict, 4 macro anchors, Gro
   expect(alertsPanel.textContent ?? '').not.toContain('trigger_hit')
   expect(alertsPanel.textContent ?? '').not.toContain('earnings_soon')
   const nvdaCard = within(alertsPanel).getByRole('article', { name: '自选提醒 NVDA' })
-  expect(within(nvdaCard).getByRole('link', { name: /估值事实/ })).toHaveAttribute('href', '/valuation?symbol=NVDA')
-  expect(within(nvdaCard).getByRole('link', { name: /在 TradingView 打开/ })).toHaveAttribute(
-    'href',
-    'https://www.tradingview.com/chart/?symbol=NVDA',
-  )
+  expect(within(nvdaCard).getByRole('button', { name: /标的详情/ })).toBeInTheDocument()
+  expect(within(nvdaCard).getByRole('button', { name: /AI 核查/ })).toBeInTheDocument()
+  expect(within(alertsPanel).queryByRole('link', { name: /TradingView/i })).toBeNull()
   await user.click(within(nvdaCard).getByRole('button', { name: '打开 NVDA 标的速览' }))
   expect(await screen.findByRole('complementary', { name: '标的速览 NVDA' })).toBeInTheDocument()
   expect(document.body.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
@@ -836,4 +849,221 @@ test('v7.0 Radar surfaces graceful error state when /api/screens/radar returns H
   expect(fetchedPaths).not.toContain('/api/screens/market')
   expect(fetchedPaths).not.toContain('/api/events/radar')
   expect(fetchedPaths).not.toContain('/api/strategies')
+})
+
+test('v8.0 Obsidian /radar renders Collateral State 1/2/3 badge, vol_term 0/2 hysteresis gauge, PendingDossierReviewStrip, clickable EventSignalConeChart w/ real episode_forward_paths, and Watchlist Overview Command Center', async () => {
+  const user = userEvent.setup()
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(req.url)
+      if (url.pathname === '/api/screens/radar') {
+        return json({
+          schema_version: 'tb.radar/1',
+          as_of: '2026-12-10',
+          oos_start: '2022-12-01',
+          chain_valid: true,
+          chain_errors: [],
+          daily_verdict: {
+            version: 'radar-synthesis-v1.0',
+            posture_code: 'cautious',
+            posture_label: '谨慎防御',
+            headline: '抵押品进入向心缩表，波动期限待连续 2 日贴水解锁。',
+            drivers: ['抵押品 State 2 警示', 'vol_term 1/2 节流中'],
+            stress_score: 2,
+            n_risk_warnings: 1,
+            n_bottom_fishing: 0,
+            watchlist_alert_count: 1,
+            macro_catalyst_count: 0,
+          },
+          collateral_state: {
+            as_of: '2026-12-10',
+            state_code: 'state_2_centripetal',
+            label_zh: '向心缩表',
+            summary_zh: '美元走强且黄金同步回撤，触发抵押品现金化警惕。',
+            tone: 'warn',
+            cashification_signals: ['DXY↑+GLD↓ 现金化'],
+          },
+          vol_term_hysteresis: {
+            as_of: '2026-12-10',
+            ratio: 0.96,
+            term_state: 'flat',
+            throttle_active: true,
+            missing_fail_closed: true,
+            contango_streak: 1,
+            unlock_required: 2,
+            streak_label: '1/2',
+            tone: 'warn',
+            summary_zh: '需连续 2 日 VIX/VIX3M < 0.95 解锁',
+          },
+          pending_dossier_reviews: [
+            {
+              symbol: 'NVDA',
+              version: 3,
+              title: 'Blackwell 产能爬坡与毛利率重估',
+              trigger_reason: '最新季报指引超预期 +8%，模型上修 FY27 自由现金流',
+              critic_summary: '需防范云厂商资本开支增速放缓',
+              old_base_target: 145,
+              new_base_target: 168,
+              bear_target: 120,
+              bull_target: 205,
+              current_price: 142.5,
+              updated_at: '2026-12-10T14:00:00Z',
+            },
+          ],
+          watchlist_alerts: [
+            {
+              symbol: 'NVDA',
+              name: 'NVIDIA Corp.',
+              list_bucket: 'portfolio',
+              kind: 'trigger_hit',
+              severity: 'warn',
+              title: 'PE 触及 5Y 低位',
+              detail: '低于 20% 分位阈值',
+              metric_value: 28.4,
+              as_of: '2026-12-10',
+            },
+          ],
+          watchlist_overview: [
+            {
+              symbol: 'NVDA',
+              name: 'NVIDIA Corp.',
+              list_bucket: 'portfolio',
+              as_of: '2026-12-10',
+              price: 142.5,
+              ret_1d_pct: 1.4,
+              ret_1m_pct: 8.2,
+              primary_multiple_rule: 'PE',
+              primary_multiple_value: 28.4,
+              primary_pct_5y: 18,
+              earnings_countdown_days: 4,
+              active_trigger_count: 3,
+              fired_trigger_count: 1,
+              has_active_dossier: true,
+              has_pending_dossier: true,
+            },
+            {
+              symbol: 'MSFT',
+              name: 'Microsoft Corp.',
+              list_bucket: 'plan',
+              as_of: '2026-12-10',
+              price: 428.0,
+              ret_1d_pct: -0.3,
+              ret_1m_pct: 3.1,
+              primary_multiple_rule: 'PE',
+              primary_multiple_value: 31.2,
+              primary_pct_5y: 54,
+              earnings_countdown_days: 19,
+              active_trigger_count: 2,
+              fired_trigger_count: 0,
+              has_active_dossier: true,
+              has_pending_dossier: false,
+            },
+          ],
+          market_summary: {
+            as_of: '2026-12-10',
+            overall_state: 'alert',
+            regime_label: '信用警戒',
+            funding_state: 'ample',
+            pillars: [],
+            anchors: [],
+          },
+          active_events: [
+            {
+              event: radarPayload.published_active[0],
+              pattern_kind: 'risk_warning',
+              price_series: { dates: ['2026-12-08', '2026-12-10'], closes: [5860, 5950] },
+              price_trace: [
+                { date: '2026-12-08', close: 5860, triggered: false, episode_start: false },
+                { date: '2026-12-10', close: 5950, triggered: true, episode_start: true },
+              ],
+              episode_forward_paths: [
+                {
+                  episode_index: 1,
+                  start_date: '2020-03-16',
+                  end_date: '2020-03-20',
+                  split: 'dev',
+                  entry_close: 2386,
+                  steps: [0, 5, 21, 63, 126, 252],
+                  returns_pct: [0, -4.2, 12.1, 28.4, 41.0, 62.5],
+                },
+                {
+                  episode_index: 2,
+                  start_date: '2024-08-05',
+                  end_date: '2024-08-07',
+                  split: 'oos',
+                  entry_close: 5186,
+                  steps: [0, 5, 21, 63],
+                  returns_pct: [0, 3.1, 6.8, 11.4],
+                },
+              ],
+            },
+          ],
+          promoted_strategies: [],
+          backlog_counts: { dev_strategies: 6, published_events: 1, promoted_strategies: 0, unreviewed_dev_ready: 2 },
+          events_radar: radarPayload,
+        })
+      }
+      if (url.pathname === '/api/screens/quick-fact/MSFT') {
+        return json({ symbol: 'MSFT', name: 'Microsoft Corp.', kind: 'stock', as_of: '2026-12-10', price: 428.0, technicals: {}, checkup_chips: [], auto_peers: [] })
+      }
+      return json({}, 404)
+    }),
+  )
+
+  function RadarProbe() {
+    const loc = useLocation()
+    const { context, drawerOpen, pendingPrompt } = useAiWorkspace()
+    return (
+      <output data-testid="radar-probe">
+        {`${loc.pathname}${loc.search}|page=${context.page}|open=${drawerOpen}|prompt=${pendingPrompt ?? ''}`}
+      </output>
+    )
+  }
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/radar']}>
+        <AiWorkspaceProvider>
+          <QuickFactProvider>
+            <RadarPage />
+            <RadarProbe />
+          </QuickFactProvider>
+        </AiWorkspaceProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  // 1. Hero posture + Collateral State 2 + vol_term 1/2 hysteresis gauge + live page='radar' AI context
+  expect(await screen.findByTestId('collateral-state-badge')).toHaveTextContent('State 2 · 向心缩表')
+  expect(screen.getByTestId('vol-term-hysteresis-gauge')).toHaveTextContent('vol_term 1/2')
+  expect(screen.getByTestId('radar-probe')).toHaveTextContent('page=radar')
+
+  // 2. PendingDossierReviewStrip renders Bear/Base/Bull dumbbell, Critic tag & Copilot Ring-1 accept/reject
+  const reviewStrip = screen.getByRole('region', { name: 'AI 待审研报与增量重估队列' })
+  expect(reviewStrip).toHaveTextContent('Blackwell 产能爬坡与毛利率重估')
+  expect(reviewStrip).toHaveTextContent('Critic · 需防范云厂商资本开支增速放缓')
+  await user.click(within(reviewStrip).getByRole('button', { name: '采纳 NVDA 待审研报' }))
+  expect(screen.getByTestId('radar-probe')).toHaveTextContent('open=true')
+  expect(screen.getByTestId('radar-probe')).toHaveTextContent('propose_decide_pending_dossier')
+
+  // 3. Watchlist Command Center segmented toggle switches to 全部自选 Plan / Portfolio (2) & opens QuickFactDrawer
+  const alertsPanel = screen.getByRole('region', { name: '自选观察池条件提醒' })
+  await user.click(within(alertsPanel).getByRole('button', { name: '全部自选 Plan / Portfolio (2)' }))
+  const table = within(alertsPanel).getByRole('table', { name: '全部自选作战清单表' })
+  expect(table).toHaveTextContent('NVDA')
+  expect(table).toHaveTextContent('待审重估')
+  expect(table).toHaveTextContent('MSFT')
+  expect(table).toHaveTextContent('PE 31.2x')
+  await user.click(within(table).getByRole('button', { name: '打开 MSFT 标的速览' }))
+  expect(await screen.findByRole('complementary', { name: '标的速览 MSFT' })).toBeInTheDocument()
+
+  // 4. EventSignalConeChart overlays real episode_forward_paths & clicking cone navigates to /quant?tab=events&key=...
+  const coneWrap = screen.getByTestId('event-return-cone-vix_term_stress')
+  expect(coneWrap).toHaveAttribute('data-forward-paths-count', '2')
+  expect(coneWrap.querySelectorAll('[data-role="episode-forward-path"]')).toHaveLength(2)
+  await user.click(coneWrap)
+  expect(screen.getByTestId('radar-probe')).toHaveTextContent('/quant?tab=events&key=vix_term_stress&v=1')
 })

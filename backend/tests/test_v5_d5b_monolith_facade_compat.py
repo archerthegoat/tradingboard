@@ -46,6 +46,7 @@ STRATEGIES_SUBMODULES: tuple[str, ...] = (
     "_strategies_bundle",
     "_strategies_hydration",
     "_strategies_tearsheet",
+    "_strategies_v8",
     "_strategies_routes",
 )
 EVENTS_SUBMODULES: tuple[str, ...] = (
@@ -53,6 +54,7 @@ EVENTS_SUBMODULES: tuple[str, ...] = (
     "_events_inputs",
     "_events_eval",
     "_events_views",
+    "_events_v8",
     "_events_routes",
 )
 
@@ -280,7 +282,9 @@ def test_zero_circular_imports_in_fresh_subprocesses_every_order() -> None:
         "import app.domain._sv_oos; import app.domain.strategy_validation",
         "import app.domain.strategy_validation; import app.domain._sv_types",
         "import app.screens._strategies_routes; import app.screens.strategies",
+        "import app.screens._strategies_v8; import app.screens.strategies",
         "import app.screens._events_routes; import app.screens.events",
+        "import app.screens._events_v8; import app.screens.events",
         "import app.screens.events; import app.screens.strategies",
         "import app.screens.strategies; import app.screens.events",
     ]

@@ -1,12 +1,13 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import type { Time } from 'lightweight-charts'
-import { Layers, Lock, ShieldCheck } from 'lucide-react'
+import { Layers, Lock, Pin, ShieldCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   type QuantSplitMode,
   strategiesCompareQuery,
   strategyTearsheetQuery,
 } from '@/api/queries'
+import { useAiWorkspace, useReportAiContext } from '@/components/AiWorkspaceContext'
 import type { ShadedZone } from '@/components/charts/chartPrimitives'
 import { CATEGORICAL_8, CHART_COLORS, darkCorrCellStyle } from '@/components/charts/chartTheme'
 import type { ChartSeriesConfig } from '@/components/charts/LightweightChartWrapper'
@@ -81,6 +82,7 @@ export function StrategyCombinerCard({
   onClear: () => void
 }) {
   const { openQuickFact } = useQuickFact()
+  const { openCopilot } = useAiWorkspace()
   const [weighting, setWeighting] = useState<CombinerWeighting>('equal_weight')
   const [rebalance, setRebalance] = useState<CombinerRebalance>('monthly')
   const [range, setRange] = useState<ChartRange>('MAX')
@@ -88,6 +90,8 @@ export function StrategyCombinerCard({
   const [showZones, setShowZones] = useState(true)
   const [corrMethod, setCorrMethod] = useState<'lw' | 'pearson'>('lw')
   const [legacyCorrBasis, setLegacyCorrBasis] = useState<'total' | 'active'>('total')
+
+  useReportAiContext({ combinerState: { ids, weighting, rebalance } }, ids.length >= 2)
 
   const allLocalPromoted = useMemo(
     () => ids.length >= 2 && ids.every((id) => rowMap.get(id)?.rec.status === 'promoted'),
@@ -384,7 +388,7 @@ export function StrategyCombinerCard({
   const splitMeta = SPLIT_MODE_META[fallbackSplit]
 
   return (
-    <section aria-label="多策略叠加对比卡" className="tb-glass flex flex-col gap-3.5 rounded-xl p-4 text-xs">
+    <section aria-label="多策略叠加对比卡" className="tb-plate flex flex-col gap-3.5 p-4 text-xs">
       {/* Header + OOS Seal Guard + Weighting & Rebalance Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border pb-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -419,6 +423,18 @@ export function StrategyCombinerCard({
             options={REBALANCE_OPTIONS}
             onChange={setRebalance}
           />
+          <button
+            type="button"
+            onClick={() =>
+              openCopilot({
+                prompt: `请调用 propose_pin_combiner_preset 将当前多策略组合配方钉选为 /radar 组合配方：strategy_ids=[${ids.join(', ')}], weighting="${weighting}", rebalance="${rebalance}"。请先展示 Ring-1 确认卡待我一键确认。`,
+              })
+            }
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/40 bg-accent-violet/12 px-2.5 text-xs font-medium text-primary transition-colors hover:border-accent-violet/70 hover:bg-accent-violet/20"
+          >
+            <Pin className="h-3.5 w-3.5 text-accent-violet" aria-hidden="true" />
+            <span>✦ 钉选为 /radar 组合配方</span>
+          </button>
           <button
             type="button"
             onClick={onClear}
@@ -590,34 +606,34 @@ export function StrategyCombinerCard({
       )}
 
       {/* Bottom Split: Left Strategy Weights & Risk Contributions Table | Right Ledoit-Wolf Correlation Heatmap */}
-      <div className="grid gap-3 xl:grid-cols-2">
-        <div className="overflow-x-auto rounded-md border border-border bg-canvas">
+      <div className="grid gap-3 2xl:grid-cols-2">
+        <div className="min-w-0 overflow-x-auto rounded-md border border-border bg-canvas">
           {combineData ? (
-            <table className="w-full border-collapse text-table tabular-nums" aria-label="多策略核心指标并排表">
+            <table className="w-full min-w-[460px] border-collapse text-xs tabular-nums" aria-label="多策略核心指标并排表">
               <thead className="border-b border-border bg-surface text-xs text-secondary">
                 <tr>
-                  <th className="h-9 px-3 text-left font-medium">策略</th>
-                  <th className="h-9 px-2 text-right font-medium">权重</th>
-                  <th className="h-9 px-2 text-right font-medium">风险贡献</th>
-                  <th className="h-9 px-2 text-right font-medium">年化</th>
-                  <th className="h-9 px-2 text-right font-medium">夏普</th>
-                  <th className="h-9 px-3 text-right font-medium">最大回撤</th>
+                  <th className="h-9 px-2.5 text-left font-medium whitespace-nowrap">策略</th>
+                  <th className="h-9 px-2 text-right font-medium whitespace-nowrap">权重</th>
+                  <th className="h-9 px-2 text-right font-medium whitespace-nowrap">风险贡献</th>
+                  <th className="h-9 px-2 text-right font-medium whitespace-nowrap">年化</th>
+                  <th className="h-9 px-2 text-right font-medium whitespace-nowrap">夏普</th>
+                  <th className="h-9 px-2.5 text-right font-medium whitespace-nowrap">最大回撤</th>
                 </tr>
               </thead>
               <tbody>
-                <tr className="h-10 border-b border-border bg-emerald-500/8 font-semibold">
-                  <td className="px-3 py-2 text-primary whitespace-nowrap">
+                <tr className="h-9 border-b border-border bg-emerald-500/8 font-semibold">
+                  <td className="px-2.5 py-1.5 text-primary whitespace-nowrap">
                     <span
-                      className="mr-2 inline-block h-2.5 w-2.5 rounded-full"
+                      className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full"
                       style={{ backgroundColor: CHART_COLORS.stageB }}
                     />
                     合并组合
                   </td>
-                  <td className="px-2 py-2 text-right font-mono text-primary">100%</td>
-                  <td className="px-2 py-2 text-right font-mono text-primary">100%</td>
-                  <td className="px-2 py-2 text-right font-mono text-pos">{fmtPctVal(cm?.cagr_pct, 1, true)}</td>
-                  <td className="px-2 py-2 text-right font-mono text-primary">{fmtFixed(cm?.hac_sharpe, 2, true)}</td>
-                  <td className="px-3 py-2 text-right font-mono text-neg">
+                  <td className="px-2 py-1.5 text-right font-mono text-primary whitespace-nowrap">100%</td>
+                  <td className="px-2 py-1.5 text-right font-mono text-primary whitespace-nowrap">100%</td>
+                  <td className="px-2 py-1.5 text-right font-mono text-pos whitespace-nowrap">{fmtPctVal(cm?.cagr_pct, 1, true)}</td>
+                  <td className="px-2 py-1.5 text-right font-mono text-primary whitespace-nowrap">{fmtFixed(cm?.hac_sharpe, 2, true)}</td>
+                  <td className="px-2.5 py-1.5 text-right font-mono text-neg whitespace-nowrap">
                     {cm ? `-${Math.abs(cm.max_dd_pct).toFixed(1)}%` : '—'}
                   </td>
                 </tr>
@@ -626,30 +642,30 @@ export function StrategyCombinerCard({
                   const rawW = combineData.latest_weights?.[st.key]
                   const rawRc = combineData.risk_contributions_pct?.[st.key]
                   return (
-                    <tr key={st.strategy_id} className="h-10 border-b border-border last:border-b-0">
-                      <td className="max-w-[180px] truncate px-3 py-2 text-primary" title={`${st.name} (${st.key})`}>
+                    <tr key={st.strategy_id} className="h-9 border-b border-border last:border-b-0">
+                      <td className="max-w-[144px] truncate px-2.5 py-1.5 text-primary" title={`${st.name} (${st.key})`}>
                         <span
-                          className="mr-2 inline-block h-2.5 w-2.5 rounded-full"
+                          className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full"
                           style={{ backgroundColor: CATEGORICAL_8[(idx + 1) % CATEGORICAL_8.length] }}
                         />
                         <span className="font-medium">{st.name || st.key}</span>
                       </td>
-                      <td className="px-2 py-2 text-right font-mono text-primary">
+                      <td className="px-2 py-1.5 text-right font-mono text-primary whitespace-nowrap">
                         {isFiniteNum(rawW) ? `${(rawW <= 1.01 ? rawW * 100 : rawW).toFixed(1)}%` : '—'}
                       </td>
-                      <td className="px-2 py-2 text-right font-mono text-secondary">
+                      <td className="px-2 py-1.5 text-right font-mono text-secondary whitespace-nowrap">
                         {isFiniteNum(rawRc) ? `${rawRc.toFixed(1)}%` : '—'}
                       </td>
                       <td
                         className={cn(
-                          'px-2 py-2 text-right font-mono',
+                          'px-2 py-1.5 text-right font-mono whitespace-nowrap',
                           im?.cagr_pct == null ? 'text-muted' : im.cagr_pct > 0 ? 'text-pos' : im.cagr_pct < 0 ? 'text-neg' : 'text-primary',
                         )}
                       >
                         {fmtPctVal(im?.cagr_pct, 1, true)}
                       </td>
-                      <td className="px-2 py-2 text-right font-mono">{fmtFixed(im?.hac_sharpe, 2, true)}</td>
-                      <td className="px-3 py-2 text-right font-mono text-neg">
+                      <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">{fmtFixed(im?.hac_sharpe, 2, true)}</td>
+                      <td className="px-2.5 py-1.5 text-right font-mono text-neg whitespace-nowrap">
                         {im ? `-${Math.abs(im.max_dd_pct).toFixed(1)}%` : '—'}
                       </td>
                     </tr>
@@ -658,14 +674,14 @@ export function StrategyCombinerCard({
               </tbody>
             </table>
           ) : (
-            <table className="w-full border-collapse text-table tabular-nums" aria-label="多策略核心指标并排表">
+            <table className="w-full min-w-[440px] border-collapse text-xs tabular-nums" aria-label="多策略核心指标并排表">
               <thead className="border-b border-border bg-surface text-xs text-secondary">
                 <tr>
-                  <th className="h-9 px-3 text-left font-medium">策略</th>
-                  <th className="h-9 px-2.5 text-right font-medium">年化 CAGR</th>
-                  <th className="h-9 px-2.5 text-right font-medium">超额收益</th>
-                  <th className="h-9 px-2.5 text-right font-medium">夏普</th>
-                  <th className="h-9 px-3 text-right font-medium">最大回撤</th>
+                  <th className="h-9 px-2.5 text-left font-medium whitespace-nowrap">策略</th>
+                  <th className="h-9 px-2 text-right font-medium whitespace-nowrap">年化 CAGR</th>
+                  <th className="h-9 px-2 text-right font-medium whitespace-nowrap">超额收益</th>
+                  <th className="h-9 px-2 text-right font-medium whitespace-nowrap">夏普</th>
+                  <th className="h-9 px-2.5 text-right font-medium whitespace-nowrap">最大回撤</th>
                 </tr>
               </thead>
               <tbody>
@@ -683,17 +699,17 @@ export function StrategyCombinerCard({
                       mdd_b_pct: r.mddBPct,
                     }))
                 ).map((it, idx) => (
-                  <tr key={it.strategy_id} className="h-10 border-b border-border last:border-b-0">
-                    <td className="px-3 py-2 font-mono text-primary whitespace-nowrap">
+                  <tr key={it.strategy_id} className="h-9 border-b border-border last:border-b-0">
+                    <td className="max-w-[150px] truncate px-2.5 py-1.5 font-mono text-primary whitespace-nowrap">
                       <span
-                        className="mr-2 inline-block h-2.5 w-2.5 rounded-full"
+                        className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full"
                         style={{ backgroundColor: CATEGORICAL_8[idx % CATEGORICAL_8.length] }}
                       />
                       {it.strategy_key} v{it.version}
                     </td>
                     <td
                       className={cn(
-                        'px-2.5 py-2 text-right font-mono',
+                        'px-2 py-1.5 text-right font-mono whitespace-nowrap',
                         it.cagr_b_pct == null
                           ? 'text-muted'
                           : it.cagr_b_pct > 0
@@ -705,9 +721,9 @@ export function StrategyCombinerCard({
                     >
                       {fmtPctVal(it.cagr_b_pct, 2, true)}
                     </td>
-                    <td className="px-2.5 py-2 text-right font-mono">{fmtPpVal(it.active_cagr_pp, 2, true)}</td>
-                    <td className="px-2.5 py-2 text-right font-mono">{fmtFixed(it.hac_sharpe_b, 2, true)}</td>
-                    <td className="px-3 py-2 text-right font-mono text-neg">
+                    <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">{fmtPpVal(it.active_cagr_pp, 2, true)}</td>
+                    <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap">{fmtFixed(it.hac_sharpe_b, 2, true)}</td>
+                    <td className="px-2.5 py-1.5 text-right font-mono text-neg whitespace-nowrap">
                       {it.mdd_b_pct != null ? `-${Math.abs(it.mdd_b_pct).toFixed(1)}%` : '—'}
                     </td>
                   </tr>
@@ -721,7 +737,7 @@ export function StrategyCombinerCard({
         {corrInfo && corrInfo.matrix && corrInfo.matrix.length >= 2 && (
           <div
             aria-label="策略相关性热力矩阵"
-            className="flex flex-col gap-2 rounded-md border border-border bg-canvas p-3"
+            className="min-w-0 flex flex-col gap-2 rounded-md border border-border bg-canvas p-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">

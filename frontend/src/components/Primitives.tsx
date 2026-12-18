@@ -37,24 +37,26 @@ export function StaleMark({
 }
 
 export type StatusBadgeTone = 'neutral' | 'pos' | 'neg' | 'warn' | 'info' | 'stale'
+export type ObsidianBadgeTone = StatusBadgeTone | 'violet'
 
-const STATUS_BADGE_TONE: Record<StatusBadgeTone, string> = {
-  neutral: 'border-border-strong bg-elevated text-secondary',
-  pos: 'border-emerald-500/30 bg-emerald-500/12 text-pos',
-  neg: 'border-rose-500/30 bg-rose-500/12 text-neg',
-  warn: 'border-amber-500/30 bg-amber-500/12 text-warn',
-  info: 'border-sky-500/30 bg-sky-500/12 text-info',
+const STATUS_BADGE_TONE: Record<ObsidianBadgeTone, string> = {
+  neutral: 'border-border-strong bg-elevated/80 text-secondary',
+  pos: 'border-emerald-400/25 bg-emerald-500/10 text-pos',
+  neg: 'border-rose-400/30 bg-rose-500/10 text-neg',
+  warn: 'border-amber-400/30 bg-amber-500/10 text-warn',
+  info: 'border-sky-400/30 bg-sky-500/10 text-info',
+  violet: 'border-accent-violet/35 bg-accent-violet/12 text-accent-violet',
   stale: 'border-dashed border-border-strong bg-transparent text-muted',
 }
 
-/** Unified 12px semantic status pill — restrained accent palette, hard 12px floor. */
+/** Unified 12px semantic status pill — razor-thin hairline, restrained accent palette, hard 12px floor. */
 export function StatusBadge({
   tone = 'neutral',
   children,
   title,
   className,
 }: {
-  tone?: StatusBadgeTone
+  tone?: ObsidianBadgeTone
   children: ReactNode
   title?: string
   className?: string
@@ -73,7 +75,7 @@ export function StatusBadge({
   )
 }
 
-/** Borderless-by-default structural section relying on whitespace and subtle hairline dividers. */
+/** Borderless-by-default structural section relying on whitespace and razor-thin Obsidian hairline plates. */
 export function Section({
   title,
   subtitle,
@@ -99,19 +101,19 @@ export function Section({
     <section
       aria-label={ariaLabel}
       className={cn(
-        'flex flex-col gap-3',
+        'flex flex-col gap-4',
         glass
           ? 'tb-glass rounded-xl p-5'
           : surface
-            ? 'rounded-lg border border-border bg-surface p-4'
+            ? 'tb-plate p-5'
             : divided
-              ? 'border-b border-border pb-4 last:border-b-0 last:pb-0'
+              ? 'border-b border-border pb-5 last:border-b-0 last:pb-0'
               : '',
         className,
       )}
     >
       {(title || subtitle || actions) && (
-        <header className="flex flex-wrap items-baseline justify-between gap-2">
+        <header className="flex flex-wrap items-baseline justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
             {title && <h2 className="text-heading font-semibold tracking-tight text-primary">{title}</h2>}
             {subtitle && <span className="text-xs text-secondary">{subtitle}</span>}
@@ -124,12 +126,35 @@ export function Section({
   )
 }
 
-/** Institutional KPI hero metric: 26px tabular readout + 12px secondary label + optional delta/meta. */
+const FONT_SIZE_TOKEN_RE = /^text-(?:hero|kpi|heading|body|table|caption|xs|sm|base|lg|xl|[2-9]xl|\[.+\])$/
+
+/**
+ * Merges custom `@theme inline` font-size utilities (`text-hero`, `text-kpi`, `text-heading`, ...)
+ * separately from color utilities so `cn` (tailwind-merge) never mistakes them for `text-primary`.
+ */
+function mergeTextClasses(defaultSize: string, baseClasses: string, extra?: string): string {
+  let sizeClass = defaultSize
+  const restTokens: string[] = []
+  if (extra) {
+    for (const token of extra.trim().split(/\s+/)) {
+      if (!token) continue
+      if (FONT_SIZE_TOKEN_RE.test(token)) {
+        sizeClass = token
+      } else {
+        restTokens.push(token)
+      }
+    }
+  }
+  return `${sizeClass} ${cn(baseClasses, restTokens.join(' '))}`
+}
+
+/** Institutional KPI readout: 26px (or 36px hero) tabular numeral + 12px secondary label + optional delta/meta. */
 export function KpiMetric({
   label,
   value,
   delta,
   meta,
+  hero = false,
   valueClassName,
   className,
 }: {
@@ -137,14 +162,87 @@ export function KpiMetric({
   value: ReactNode
   delta?: ReactNode
   meta?: ReactNode
+  hero?: boolean
   valueClassName?: string
   className?: string
 }) {
   return (
-    <div className={cn('flex min-w-0 flex-col gap-1 tabular-nums', className)}>
+    <div className={cn('flex min-w-0 flex-col gap-1.5 tabular-nums', className)}>
       <span className="text-xs font-medium text-secondary">{label}</span>
       <div className="flex flex-wrap items-baseline gap-2">
-        <span className={cn('text-kpi font-semibold tracking-tight text-primary', valueClassName)}>{value}</span>
+        <span
+          className={mergeTextClasses(
+            hero ? 'text-hero' : 'text-kpi',
+            hero ? 'font-semibold text-primary' : 'font-semibold tracking-tight text-primary',
+            valueClassName,
+          )}
+        >
+          {value}
+        </span>
+        {delta && <span className="text-table font-medium">{delta}</span>}
+      </div>
+      {meta && <span className="text-xs text-muted">{meta}</span>}
+    </div>
+  )
+}
+
+const KPI_CARD_GLOW_TONE: Partial<Record<ObsidianBadgeTone, 'warn' | 'info' | 'violet'>> = {
+  warn: 'warn',
+  info: 'info',
+  violet: 'violet',
+}
+
+/** Razor-thin Obsidian KPI plate with breathing room (zero box-in-box nesting; glow strictly reserved for stressed states). */
+export function KpiCard({
+  label,
+  value,
+  delta,
+  meta,
+  badge,
+  tone = 'neutral',
+  stressed = false,
+  hero = false,
+  hairline = true,
+  valueClassName,
+  className,
+}: {
+  label: ReactNode
+  value: ReactNode
+  delta?: ReactNode
+  meta?: ReactNode
+  badge?: ReactNode
+  tone?: ObsidianBadgeTone
+  stressed?: boolean
+  hero?: boolean
+  hairline?: boolean
+  valueClassName?: string
+  className?: string
+}) {
+  const glowTone = stressed ? KPI_CARD_GLOW_TONE[tone] : undefined
+  return (
+    <div
+      data-tone={glowTone}
+      className={cn(
+        'flex min-w-0 flex-col gap-1.5 px-4 py-3.5 tabular-nums',
+        hairline ? 'tb-plate-hairline' : 'tb-plate',
+        stressed && 'tb-glow-stress',
+        className,
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-secondary">{label}</span>
+        {badge && <span className="shrink-0">{badge}</span>}
+      </div>
+      <div className="flex flex-wrap items-baseline gap-2">
+        <span
+          className={mergeTextClasses(
+            hero ? 'text-hero' : 'text-kpi',
+            hero ? 'font-semibold text-primary' : 'font-semibold tracking-tight text-primary',
+            valueClassName,
+          )}
+        >
+          {value}
+        </span>
         {delta && <span className="text-table font-medium">{delta}</span>}
       </div>
       {meta && <span className="text-xs text-muted">{meta}</span>}
@@ -188,7 +286,7 @@ export function ChartCard({
       aria-label={ariaLabel}
       className={cn(
         'overflow-hidden',
-        glass ? 'tb-glass rounded-xl' : 'rounded-lg border border-border bg-surface',
+        glass ? 'tb-glass rounded-xl' : 'tb-plate',
         className,
       )}
     >

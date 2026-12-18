@@ -3,7 +3,6 @@ import { useMemo } from 'react'
 import {
   type EventTimelinePoint,
   eventsRadarQuery,
-  type EventsRadarResponse,
   type FourPillarItemModel,
   type MarketCard,
   marketQuery,
@@ -11,8 +10,8 @@ import {
   type NewsBriefItem,
   PILLAR_STATE_STYLE,
   type PillarRiskState,
-  type PublishedRadarEventItem,
   type RadarActiveEventItemModel,
+  type RadarBacklogCountsModel,
   type RadarDailyVerdictModel,
   type RadarDevWatchlistItemModel,
   type RadarMarketAnchorModel,
@@ -24,12 +23,24 @@ import {
   type StrategyRecordModel,
   type TargetExposureSignalResponse,
 } from '@/api/queries'
-import type { StatusBadgeTone } from '@/components/Primitives'
+import type { components } from '@/api/schema'
+import type { ObsidianBadgeTone, StatusBadgeTone } from '@/components/Primitives'
 import type { RecentSignalTrace } from './SignalPulseChart'
 
 // ---------------------------------------------------------------------------
-// Generated OpenAPI `/api/screens/radar` Contract Aliases
+// Generated v8.0 OpenAPI `/api/screens/radar` Contract Aliases
 // ---------------------------------------------------------------------------
+
+type S<K extends keyof components['schemas']> = components['schemas'][K]
+
+export type EnrichedEventsRadarResponse = S<'EnrichedEventsRadarResponse'>
+export type EnrichedPublishedRadarEventItem = S<'EnrichedPublishedRadarEventItem'>
+export type EpisodeForwardPathModel = S<'EpisodeForwardPathModel'>
+export type RadarCollateralStateModel = S<'RadarCollateralStateModel'>
+export type RadarVolTermHysteresisModel = S<'RadarVolTermHysteresisModel'>
+export type RadarWatchlistOverviewItemModel = S<'RadarWatchlistOverviewItemModel'>
+export type QuickFactPendingDossierReviewModel = S<'QuickFactPendingDossierReviewModel'>
+export type PinnedCombinerPresetModel = S<'PinnedCombinerPresetModel'>
 
 export type RadarPostureCode = RadarDailyVerdictModel['posture_code']
 export type RadarPatternKind = RadarActiveEventItemModel['pattern_kind']
@@ -60,7 +71,7 @@ export type RadarResolvedMarketVerdict = {
 
 export const POSTURE_STYLE: Record<
   RadarPostureCode,
-  { tone: StatusBadgeTone; label: string; ring: string; dot: string; accent: string }
+  { tone: ObsidianBadgeTone; label: string; ring: string; dot: string; accent: string; heroText: string }
 > = {
   offensive: {
     tone: 'pos',
@@ -68,6 +79,7 @@ export const POSTURE_STYLE: Record<
     ring: 'border-emerald-500/35 bg-emerald-500/12 text-pos',
     dot: 'bg-emerald-400',
     accent: 'border-l-emerald-400',
+    heroText: 'text-pos',
   },
   balanced: {
     tone: 'info',
@@ -75,6 +87,7 @@ export const POSTURE_STYLE: Record<
     ring: 'border-sky-500/35 bg-sky-500/12 text-info',
     dot: 'bg-sky-400',
     accent: 'border-l-sky-400',
+    heroText: 'text-info',
   },
   cautious: {
     tone: 'warn',
@@ -82,6 +95,7 @@ export const POSTURE_STYLE: Record<
     ring: 'border-amber-500/35 bg-amber-500/12 text-warn',
     dot: 'bg-amber-400',
     accent: 'border-l-amber-400',
+    heroText: 'text-warn',
   },
   defensive: {
     tone: 'neg',
@@ -89,7 +103,19 @@ export const POSTURE_STYLE: Record<
     ring: 'border-rose-500/35 bg-rose-500/12 text-neg',
     dot: 'bg-rose-400',
     accent: 'border-l-rose-400',
+    heroText: 'text-neg',
   },
+}
+
+const COLLATERAL_SHORT_MAP: Record<RadarCollateralStateModel['state_code'], string> = {
+  state_1_normal_hedge: 'State 1',
+  state_2_centripetal: 'State 2',
+  state_3_macro_washout: 'State 3',
+  unknown: 'State ?',
+}
+
+export function formatCollateralBadgeCode(code: RadarCollateralStateModel['state_code']): string {
+  return COLLATERAL_SHORT_MAP[code] ?? 'State ?'
 }
 
 const PILLAR_ZH_LABELS: Record<string, string> = {
@@ -173,12 +199,8 @@ export function safeExternalUrl(raw: string | null | undefined): string | null {
   return null
 }
 
-export function tradingViewChartUrl(symbol: string): string {
-  return `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol.trim().toUpperCase())}`
-}
-
 export function resolvePatternKind(
-  item: PublishedRadarEventItem,
+  item: EnrichedPublishedRadarEventItem,
   explicitKind?: RadarPatternKind | null,
 ): RadarPatternKind {
   if (explicitKind === 'risk_warning' || explicitKind === 'bottom_fishing' || explicitKind === 'neutral') {
@@ -323,7 +345,7 @@ function extractMarketFromBff(bff: RadarScreenResponse): RadarResolvedMarketVerd
  */
 export function useRadarBattleDeskData() {
   const bffQuery = useQuery(radarScreenQuery)
-  const bff = bffQuery.data ?? null
+  const bff: RadarScreenResponse | null = bffQuery.data ?? null
   const legacyCompatNeeded = bffQuery.isSuccess && bff === null
 
   const legacyRadarQuery = useQuery({ ...eventsRadarQuery, enabled: legacyCompatNeeded })
@@ -347,6 +369,7 @@ export function useRadarBattleDeskData() {
       return {
         promotedStrategies: items.map((item) => item.strategy),
         candidateCount: bff.backlog_counts.dev_strategies,
+        unreviewedDevReadyCount: bff.backlog_counts.unreviewed_dev_ready,
         signalsById: sigMap,
         recentSignalTraces: traceMap,
       }
@@ -354,9 +377,11 @@ export function useRadarBattleDeskData() {
     const allItems = legacyStratQuery.data?.items ?? EMPTY_STRATEGIES
     const byKey = new Map<string, StrategyRecordModel>()
     let nonPromoted = 0
+    let readyOos = 0
     for (const s of allItems) {
       if (s.status !== 'promoted') {
         nonPromoted += 1
+        if (s.promote_eligible || s.promotable_trial_id != null) readyOos += 1
         continue
       }
       const prev = byKey.get(s.key)
@@ -365,6 +390,7 @@ export function useRadarBattleDeskData() {
     return {
       promotedStrategies: Array.from(byKey.values()).sort((a, b) => a.key.localeCompare(b.key)),
       candidateCount: nonPromoted,
+      unreviewedDevReadyCount: readyOos,
       signalsById: undefined,
       recentSignalTraces: undefined,
     }
@@ -391,6 +417,18 @@ export function useRadarBattleDeskData() {
     return map
   }, [bff])
 
+  const eventForwardPaths = useMemo<Record<number, readonly EpisodeForwardPathModel[]>>(() => {
+    const map: Record<number, readonly EpisodeForwardPathModel[]> = {}
+    for (const item of [...(bff?.active_events ?? []), ...(bff?.warning_events ?? [])]) {
+      const evId = item.event?.event_id
+      const paths = item.episode_forward_paths ?? item.event?.episode_forward_paths
+      if (typeof evId === 'number' && paths && paths.length > 0) {
+        map[evId] = paths
+      }
+    }
+    return map
+  }, [bff?.active_events, bff?.warning_events])
+
   const warningKindByEventId = useMemo<Record<number, RadarPatternKind>>(() => {
     const map: Record<number, RadarPatternKind> = {}
     for (const item of [...(bff?.active_events ?? []), ...(bff?.warning_events ?? [])]) {
@@ -408,7 +446,9 @@ export function useRadarBattleDeskData() {
     [bff, legacyMarket],
   )
 
-  const eventsRadar: EventsRadarResponse | undefined = bff ? bff.events_radar : legacyRadarQuery.data
+  const eventsRadar: EnrichedEventsRadarResponse | undefined = bff
+    ? bff.events_radar
+    : (legacyRadarQuery.data as unknown as EnrichedEventsRadarResponse | undefined)
   const rawFundingKey = bff ? bff.market_summary.funding_state : (legacyMarket?.plumbing?.funding_state ?? 'unknown')
   const showFundingBadge = Boolean(bff ? rawFundingKey && rawFundingKey !== 'unknown' : legacyMarket?.plumbing)
 
@@ -424,6 +464,8 @@ export function useRadarBattleDeskData() {
         : '实战雷达读取失败'
       : null
 
+  const backlogCounts: RadarBacklogCountsModel | null = bff?.backlog_counts ?? null
+
   return {
     bff,
     isPending: legacyCompatNeeded ? legacyRadarQuery.isPending : bffQuery.isPending,
@@ -437,10 +479,14 @@ export function useRadarBattleDeskData() {
     chainValid: bff ? bff.chain_valid : legacyStratQuery.data?.chain_valid,
     chainErrors: bff ? bff.chain_errors : legacyStratQuery.data?.chain_errors,
     marketVerdict,
+    collateralState: bff?.collateral_state ?? null,
+    volTermHysteresis: bff?.vol_term_hysteresis ?? null,
+    pinnedCombinerPreset: bff?.pinned_combiner_preset ?? null,
     rawFundingKey,
     showFundingBadge,
     eventsRadar,
     eventTraces,
+    eventForwardPaths,
     warningKindByEventId,
     dailyVerdict: bff?.daily_verdict ?? null,
     combinedExposurePct: bff?.combined_exposure_pct ?? bff?.daily_verdict?.combined_exposure_pct ?? null,
@@ -450,6 +496,9 @@ export function useRadarBattleDeskData() {
     topDevWatchlist: bff?.top_dev_watchlist ?? [],
     macroCatalysts: bff?.macro_catalysts ?? [],
     watchlistAlerts: bff?.watchlist_alerts ?? [],
+    watchlistOverview: bff?.watchlist_overview ?? [],
+    pendingDossierReviews: bff?.pending_dossier_reviews ?? [],
+    backlogCounts,
     ...resolvedStrategies,
   }
 }

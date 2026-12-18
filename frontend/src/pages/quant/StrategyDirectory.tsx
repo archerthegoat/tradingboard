@@ -318,7 +318,7 @@ export function StrategyDirectory({
     return (
       <aside
         aria-label="策略排行榜矩阵"
-        className="tb-glass flex flex-col overflow-hidden rounded-xl xl:sticky xl:top-4 xl:max-h-[calc(100vh-108px)]"
+        className="tb-plate flex flex-col overflow-hidden xl:sticky xl:top-4 xl:max-h-[calc(100vh-108px)]"
       >
         <div className="flex flex-col gap-2 border-b border-border p-3">
           <div className="flex items-center justify-between gap-2">
@@ -615,7 +615,7 @@ export function StrategyDirectory({
 
   return (
     <div className="flex flex-col gap-3">
-      <section aria-label="策略排行榜矩阵" className="tb-glass overflow-hidden rounded-xl">
+      <section aria-label="策略排行榜矩阵" className="tb-plate overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 text-table font-semibold text-primary whitespace-nowrap">

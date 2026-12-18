@@ -11,6 +11,8 @@ set -euo pipefail
 REPO_ROOT="${TB_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 DEPLOY_BRANCH="${TB_DEPLOY_BRANCH:-main}"
 SERVER_SERVICE="${TB_SERVER_SERVICE:-tradingboard-server.service}"
+CADDY_SERVICE="${TB_CADDY_SERVICE:-tb-caddy-proxy.service}"
+SIDECAR_SERVICE="${TB_SIDECAR_SERVICE:-tb-ai-sidecar.service}"
 REFRESH_SERVICE="${TB_REFRESH_SERVICE:-tradingboard-refresh.service}"
 REFRESH_CATCHUP_SERVICE="${TB_REFRESH_CATCHUP_SERVICE:-tradingboard-refresh-catchup.service}"
 REFRESH_WEEKLY_SERVICE="${TB_REFRESH_WEEKLY_SERVICE:-tradingboard-refresh-weekly.service}"
@@ -23,11 +25,14 @@ SYSTEMD_OUT="${TB_SYSTEMD_OUT:-$REPO_ROOT/data/systemd}"
 SYSTEMD_DIR="${TB_SYSTEMD_DIR:-/etc/systemd/system}"
 SYSTEMD_USER="${TB_SYSTEMD_USER:-$(id -un)}"
 SYNC_TIMERS="${TB_SYNC_TIMERS:-auto}"
-HEALTH_URL="${TB_HEALTH_URL:-http://127.0.0.1:4200/api/screens/market}"
+CORE_PORT="${TB_CORE_PORT:-4200}"
+HEALTH_URL="${TB_HEALTH_URL:-http://127.0.0.1:${CORE_PORT}/api/screens/market}"
 HEALTH_RETRIES="${TB_HEALTH_RETRIES:-60}"
 HEALTH_SLEEP="${TB_HEALTH_SLEEP:-1}"
 HEALTH_TIMEOUT="${TB_HEALTH_TIMEOUT:-15}"
-WARM_BASE="${TB_WARM_BASE:-http://127.0.0.1:4200}"
+SIDECAR_HEALTH_URL="${TB_SIDECAR_HEALTH_URL:-http://127.0.0.1:4201/ai/health}"
+SIDECAR_HEALTH_RETRIES="${TB_SIDECAR_HEALTH_RETRIES:-20}"
+WARM_BASE="${TB_WARM_BASE:-http://127.0.0.1:${CORE_PORT}}"
 WARM_TIMEOUT="${TB_WARM_TIMEOUT:-90}"
 SKIP_WARM="${TB_SKIP_WARM:-0}"
 REFRESH_WAIT_SECONDS="${TB_REFRESH_WAIT_SECONDS:-60}"
@@ -46,6 +51,7 @@ for pair in \
   "TB_HEALTH_RETRIES:$HEALTH_RETRIES" \
   "TB_HEALTH_SLEEP:$HEALTH_SLEEP" \
   "TB_HEALTH_TIMEOUT:$HEALTH_TIMEOUT" \
+  "TB_SIDECAR_HEALTH_RETRIES:$SIDECAR_HEALTH_RETRIES" \
   "TB_WARM_TIMEOUT:$WARM_TIMEOUT" \
   "TB_REFRESH_WAIT_SECONDS:$REFRESH_WAIT_SECONDS" \
   "TB_REFRESH_POLL_SECONDS:$REFRESH_POLL_SECONDS"
@@ -58,8 +64,20 @@ do
   fi
 done
 
+if [ -n "${TB_CORE_PORT:-}" ]; then
+  if ! [[ "$TB_CORE_PORT" =~ ^[0-9]+$ ]] || [ "$TB_CORE_PORT" -lt 1 ] || [ "$TB_CORE_PORT" -gt 65535 ]; then
+    echo "DEPLOY FAIL: TB_CORE_PORT must be a valid TCP port (got '$TB_CORE_PORT')" >&2
+    exit 2
+  fi
+fi
+
 if [ "$HEALTH_RETRIES" -lt 1 ]; then
   echo "DEPLOY FAIL: TB_HEALTH_RETRIES must be >= 1" >&2
+  exit 2
+fi
+
+if [ "$SIDECAR_HEALTH_RETRIES" -lt 1 ]; then
+  echo "DEPLOY FAIL: TB_SIDECAR_HEALTH_RETRIES must be >= 1" >&2
   exit 2
 fi
 
@@ -205,6 +223,72 @@ restart_server() {
   run_privileged "$SYSTEMCTL_BIN" restart "$SERVER_SERVICE"
 }
 
+unit_file_exists() {
+  local unit="$1"
+  [ -f "$SYSTEMD_DIR/$unit" ]
+}
+
+is_unit_active() {
+  local unit="$1"
+  local st=""
+  st="$("$SYSTEMCTL_BIN" is-active "$unit" 2>/dev/null || true)"
+  [ "$st" = "active" ]
+}
+
+is_sidecar_installed_and_enabled() {
+  if ! unit_file_exists "$SIDECAR_SERVICE"; then
+    return 1
+  fi
+  if "$SYSTEMCTL_BIN" is-enabled "$SIDECAR_SERVICE" >/dev/null 2>&1; then
+    return 0
+  fi
+  is_unit_active "$SIDECAR_SERVICE"
+}
+
+resolve_core_port_and_urls() {
+  if [ -z "${TB_CORE_PORT:-}" ]; then
+    if unit_file_exists "$CADDY_SERVICE" && is_unit_active "$CADDY_SERVICE"; then
+      CORE_PORT="4202"
+    else
+      CORE_PORT="4200"
+    fi
+  else
+    CORE_PORT="$TB_CORE_PORT"
+  fi
+  HEALTH_URL="${TB_HEALTH_URL:-http://127.0.0.1:${CORE_PORT}/api/screens/market}"
+  WARM_BASE="${TB_WARM_BASE:-http://127.0.0.1:${CORE_PORT}}"
+}
+
+restart_and_probe_sidecar() {
+  if ! is_sidecar_installed_and_enabled; then
+    return 0
+  fi
+  echo "[deploy] restarting $SIDECAR_SERVICE..."
+  run_privileged "$SYSTEMCTL_BIN" restart "$SIDECAR_SERVICE"
+
+  local s_attempt=1
+  local body=""
+  while [ "$s_attempt" -le "$SIDECAR_HEALTH_RETRIES" ]; do
+    if body="$("$CURL_BIN" -sf --max-time "$HEALTH_TIMEOUT" "$SIDECAR_HEALTH_URL" 2>/dev/null)"; then
+      if printf '%s' "$body" | grep -qE '"deepseek_configured"[[:space:]]*:[[:space:]]*false'; then
+        echo "[deploy] WARN: $SIDECAR_SERVICE is live ($SIDECAR_HEALTH_URL HTTP 200) but deepseek_configured=false (non-fatal; configure DEEPSEEK_KEY_FILE to enable LLM synthesis)" >&2
+      fi
+      if printf '%s' "$body" | grep -qE '"tb_reachable"[[:space:]]*:[[:space:]]*false'; then
+        echo "[deploy] WARN: $SIDECAR_SERVICE reported tb_reachable=false (check TB_API_URL / TB_AGENT_TOKEN in sidecar.env)" >&2
+      fi
+      echo "[deploy] $SIDECAR_SERVICE healthy ($SIDECAR_HEALTH_URL HTTP 200 on attempt $s_attempt/$SIDECAR_HEALTH_RETRIES)"
+      return 0
+    fi
+    if [ "$s_attempt" -lt "$SIDECAR_HEALTH_RETRIES" ]; then
+      sleep "$HEALTH_SLEEP"
+    fi
+    s_attempt=$((s_attempt + 1))
+  done
+
+  echo "DEPLOY FAIL: $SIDECAR_SERVICE did not return HTTP 200 at $SIDECAR_HEALTH_URL after $SIDECAR_HEALTH_RETRIES attempts (check 'journalctl -u $SIDECAR_SERVICE -n 50')" >&2
+  exit 1
+}
+
 cd "$REPO_ROOT"
 
 # --- Guardrail 1: clean worktree, expected branch, refresh lock, fast-forward pull ---
@@ -258,7 +342,8 @@ fi
 harden_sensitive_permissions
 
 # --- Guardrail 3: restart live service and verify HTTP 200 on loopback ---
-echo "[deploy] restarting $SERVER_SERVICE..."
+resolve_core_port_and_urls
+echo "[deploy] restarting $SERVER_SERVICE (core loopback port: $CORE_PORT)..."
 restart_server
 
 attempt=1
@@ -270,6 +355,7 @@ while [ "$attempt" -le "$HEALTH_RETRIES" ]; do
         echo "[deploy] WARN: post-deploy tb warm failed or timed out (non-fatal; server is live)" >&2
       fi
     fi
+    restart_and_probe_sidecar
     echo "DEPLOY PASS: $prev_head -> $new_head ($HEALTH_URL HTTP 200 on attempt $attempt/$HEALTH_RETRIES)"
     exit 0
   fi

@@ -123,9 +123,9 @@ def test_migration_26_schema_parity_screening_audit_splits_and_recent_bars(tmp_p
             c_mig.execute(f"PRAGMA user_version = {i}")
         c_snap.executescript(db.SCHEMA_LATEST.read_text(encoding="utf-8"))
 
-        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 27
-        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 27
-        assert len(db.MIGRATIONS) == 27
+        assert c_mig.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert c_snap.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert len(db.MIGRATIONS) == 28
 
         q = (
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
@@ -238,7 +238,7 @@ def test_migration_26_schema_parity_screening_audit_splits_and_recent_bars(tmp_p
 
         db._ensure_schema(c_up, memory=True)
         db._ensure_schema(c_up, memory=True)
-        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 27
+        assert c_up.execute("PRAGMA user_version").fetchone()[0] == 28
 
         post_rows = [
             tuple(r) for r in c_up.execute("SELECT * FROM strategy_trials ORDER BY id ASC")
@@ -469,8 +469,12 @@ def test_mc_timing_jitter_vectorized_parity_sample_paths_histograms_and_api_hard
             "p99": 280.0,
         },
     }
-    attached_cagr, attached_mdd = qapi._attach_report_histograms(legacy_rep, n_paths=1000)
-    assert attached_cagr is not None and attached_mdd is not None
+    attached_cagr, attached_mdd, attached_tuw, hist_source, has_sample_paths = (
+        qapi._attach_report_histograms(legacy_rep, n_paths=1000)
+    )
+    assert attached_cagr is not None and attached_mdd is not None and attached_tuw is not None
+    assert hist_source == "synthetic_quantile"
+    assert has_sample_paths is False
     assert "terminal_tuw_hist" in legacy_rep
     tuw_h = legacy_rep["terminal_tuw_hist"]
     assert len(tuw_h["bin_edges"]) == 21 and len(tuw_h["counts"]) == 20

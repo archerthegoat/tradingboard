@@ -2226,6 +2226,107 @@ MIGRATIONS = [
     DROP TABLE dataset_freshness;
     ALTER TABLE dataset_freshness_new RENAME TO dataset_freshness;
     """,
+    # Migration #28 (v8.0): expand watchlist_triggers metric CHECK, add pinned_portfolio_presets
+    # & sector_playbooks tables, and extend valuation_dossiers with pending_review/rejected
+    # workflow + review/critic metadata (preserving all frozen v1.0..v1.3 chains & NEWS_* triggers).
+    """
+    CREATE TABLE watchlist_triggers_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        symbol TEXT NOT NULL,
+        metric TEXT NOT NULL CHECK (
+            metric IN (
+                'price', 'pe_pct_5y', 'ev_sales', 'pb_now', 'eps_rev_90d',
+                'days_to_earnings', 'ma200_pct', 'dd_52w_pct', 'ret_1d_pct'
+            )
+        ),
+        op TEXT NOT NULL CHECK (op IN ('lt', 'le', 'gt', 'ge')),
+        value REAL NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    INSERT INTO watchlist_triggers_new (
+        id, symbol, metric, op, value, note, active, created_at, updated_at
+    )
+    SELECT id, symbol, metric, op, value, note, active, created_at, updated_at
+    FROM watchlist_triggers
+    ORDER BY id ASC;
+    DROP TABLE watchlist_triggers;
+    ALTER TABLE watchlist_triggers_new RENAME TO watchlist_triggers;
+    CREATE INDEX IF NOT EXISTS idx_watchlist_triggers_symbol_active
+        ON watchlist_triggers (symbol, active);
+
+    CREATE TABLE IF NOT EXISTS pinned_portfolio_presets (
+        preset_key TEXT PRIMARY KEY,
+        strategy_ids_json TEXT NOT NULL CHECK (json_valid(strategy_ids_json)),
+        weighting TEXT NOT NULL CHECK (weighting IN ('equal_weight', 'inverse_vol', 'erc')),
+        rebalance TEXT NOT NULL CHECK (rebalance IN ('monthly', 'weekly')),
+        cov_window INTEGER NOT NULL DEFAULT 126 CHECK (cov_window BETWEEN 60 AND 504),
+        actor TEXT NOT NULL DEFAULT 'agent',
+        updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sector_playbooks (
+        sector_key TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        primary_multiple TEXT NOT NULL,
+        secondary_drivers_json TEXT NOT NULL CHECK (json_valid(secondary_drivers_json)),
+        peer_symbols_json TEXT NOT NULL CHECK (json_valid(peer_symbols_json)),
+        thesis_md TEXT NOT NULL,
+        three_proofs_json TEXT NOT NULL CHECK (json_valid(three_proofs_json)),
+        status TEXT NOT NULL CHECK (status IN ('pending_review', 'active', 'archived')),
+        version INTEGER NOT NULL DEFAULT 1,
+        actor TEXT NOT NULL DEFAULT 'agent',
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sector_playbooks_status_updated
+        ON sector_playbooks (status, updated_at DESC);
+
+    CREATE TABLE valuation_dossiers_new (
+        id INTEGER PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (
+            status IN ('pending_review', 'active', 'superseded', 'archived', 'rejected')
+        ),
+        schema_version TEXT NOT NULL,
+        content_json TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        source_label TEXT NOT NULL,
+        research_as_of TEXT NOT NULL,
+        published_at TEXT NOT NULL,
+        price_at_publish REAL,
+        price_as_of_at_publish TEXT,
+        delta_summary_json TEXT CHECK (
+            delta_summary_json IS NULL OR json_valid(delta_summary_json)
+        ),
+        critic_json TEXT CHECK (
+            critic_json IS NULL OR json_valid(critic_json)
+        ),
+        trigger_reason TEXT,
+        reviewed_at TEXT,
+        review_note TEXT,
+        UNIQUE (symbol, version)
+    );
+    INSERT INTO valuation_dossiers_new (
+        id, symbol, version, status, schema_version, content_json, content_sha256,
+        source_label, research_as_of, published_at, price_at_publish, price_as_of_at_publish
+    )
+    SELECT
+        id, symbol, version, status, schema_version, content_json, content_sha256,
+        source_label, research_as_of, published_at, price_at_publish, price_as_of_at_publish
+    FROM valuation_dossiers
+    ORDER BY id ASC;
+    DROP TABLE valuation_dossiers;
+    ALTER TABLE valuation_dossiers_new RENAME TO valuation_dossiers;
+    CREATE INDEX IF NOT EXISTS idx_valuation_dossiers_symbol_status
+        ON valuation_dossiers (symbol, status);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_valuation_dossiers_one_active
+        ON valuation_dossiers (symbol) WHERE status = 'active';
+    CREATE INDEX IF NOT EXISTS idx_valuation_dossiers_status_published
+        ON valuation_dossiers (status, published_at DESC);
+    """,
 ]
 
 _INIT_LOCK = threading.Lock()

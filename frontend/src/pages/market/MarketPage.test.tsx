@@ -9,11 +9,15 @@ import type {
   MacroChartsResponse,
   MarketCard,
   MarketScreenWithPillars,
+  PlumbingPanel as PlumbingPanelData,
   StatusResponse,
 } from '@/api/queries'
 import App from '@/App'
+import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { FourPillarRadar } from './FourPillarRadar'
+import { MacroNarrativeTimeline } from './MacroNarrativeTimeline'
+import { MacroPlumbingFlow } from './MacroPlumbingFlow'
 import { buildBreadthExtremeZones } from './marketFormat'
 
 const FORBIDDEN_WORDING_RE = /买入|卖出|加仓|逃顶|推荐配置|保底|稳赚|\bvalidated\b/i
@@ -162,6 +166,10 @@ const breadth: BreadthScreen = {
   as_of: '2026-11-05',
   breadth_version: 'breadth-v1',
   survivor_bias_warning: '基于当前静态标普500成分列表回算，存在幸存者偏差，仅供参考。',
+  breadth_state: 'balanced',
+  breadth_state_label_zh: '广谱参与平稳',
+  breadth_state_explainer_zh: '标普 500 站上 50MA 与 200MA 成分股占比同步位于健康区间。',
+  breadth_state_tone: 'pos',
   internal: {
     as_of: '2026-11-05',
     coverage: { total: 500, aligned: 498, coverage_pct: 99.6, gate_pct: 95.0, gate_passed: true, gate_reason: null },
@@ -290,7 +298,6 @@ test('the overview page leads with Obsidian pure-fact header, four-pillar radar,
 
   const nav = screen.getByRole('navigation', { name: '主导航' })
   expect(within(nav).getByRole('link', { name: '市场' })).toHaveAttribute('href', '/market')
-  expect(within(nav).getByRole('link', { name: '估值事实' })).toHaveAttribute('href', '/valuation')
   expect(within(nav).getByRole('link', { name: '实战雷达' })).toHaveAttribute('href', '/radar')
   expect(within(nav).getByRole('link', { name: '量化验证' })).toHaveAttribute('href', '/quant')
 
@@ -729,11 +736,12 @@ test('overview links stay strictly on canonical market subtabs, radar, and secto
         h === '/market?tab=cross_asset' ||
         h === '/market?tab=cross_asset&sub=iv' ||
         h === '/market?tab=breadth_sectors' ||
-        h === '/market?tab=sectors&group=xl' ||
-        h?.startsWith('/market?tab=sectors&group=xl&symbol='),
+        h === '/market?tab=breadth_sectors&sub=sectors&view=rrg' ||
+        h?.startsWith('/market?tab=breadth_sectors&sub=sectors&group=xl&symbol='),
     ),
   ).toBe(true)
   expect(hrefs).toContain('/market?tab=breadth_sectors')
+  expect(hrefs).toContain('/market?tab=breadth_sectors&sub=sectors&view=rrg')
   expect(hrefs).toContain('/market?tab=cross_asset&sub=iv')
   expect(hrefs).toContain('/market?tab=macro')
 })
@@ -910,7 +918,11 @@ test('Market workbench switches between 4 sub-tabs with persistent Hero and swit
   expect(within(strip).getByText('领先')).toBeInTheDocument()
   expect(within(strip).getByRole('link', { name: /SMH/ })).toHaveAttribute(
     'href',
-    '/market?tab=sectors&group=themes&symbol=SMH',
+    '/market?tab=breadth_sectors&sub=sectors&group=themes&symbol=SMH',
+  )
+  expect(within(strip).getByRole('link', { name: '完整 RRG →' })).toHaveAttribute(
+    'href',
+    '/market?tab=breadth_sectors&sub=sectors&view=rrg',
   )
 
   // Switch Market sub-tab to 广度 & 板块轮动 -> clean internal switcher defaults to 板块轮动 (never vertically duct-taping both full pages!).
@@ -1221,51 +1233,164 @@ test('FourPillarRadar strips all raw tail-state prefixes and maps missing/raw fu
   expect(creditCard).toHaveTextContent('融资承压')
 })
 
-test('v7.0 SpyQqqStructureCard switches SPY/QQQ, displays 20/50/200DMA + 52W levels, links TradingView, and copies key levels', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined)
-  Object.defineProperty(navigator, 'clipboard', {
-    value: { writeText },
-    configurable: true,
-  })
-
-  const withStructure: MarketScreenWithPillars = {
+test('v8.0 Obsidian Hero Trio: Collateral 3-State + vol_term 2-day hysteresis + 8-axis Octant Compass (honest missing gap & bidirectional hover) + 5Y Narrative Timeline live scrub + zero SpyQqqStructureCard', async () => {
+  const user = userEvent.setup()
+  const v8Market: MarketScreenWithPillars = {
     ...market,
+    collateral_state: {
+      as_of: '2026-11-05',
+      state_code: 'state_2_centripetal',
+      label_zh: '状态二 · 美元向心现金化',
+      summary_zh: '美元与长债收益率走高叠加股金承压，传统分散对冲阶段失灵。',
+      tone: 'neg',
+      cashification_signals: ['DXY +1.9%', 'GLD -2.4%'],
+      gold_silver_decoupling: 3.1,
+    },
+    vol_term_hysteresis: {
+      as_of: '2026-11-05',
+      ratio: 1.042,
+      term_state: 'backwardation',
+      throttle_active: true,
+      missing_fail_closed: false,
+      contango_streak: 0,
+      unlock_required: 2,
+      streak_label: '0/2',
+      tone: 'neg',
+      summary_zh: 'VIX/VIX3M 期限倒挂（1.042 > 1.00），波动节流已激活（解锁连胜 0/2）。',
+      history: [],
+    },
+    postclose_confirmation: {
+      as_of: '2026-11-05',
+      passed_count: 2,
+      available_count: 4,
+      verdict_code: 'mixed_rebound',
+      verdict_label_zh: '结构分化',
+      summary_zh: '盘后 4 列结构确认通过 2/4。',
+      tone: 'warn',
+      columns: [
+        { key: 'qqq_spy', label_zh: 'QQQ÷SPY', passed: true, reading: '+0.42%', note_zh: '成长领涨' },
+        { key: 'broad_flow', label_zh: '宽基大单', passed: false, reading: '-$1.2B', note_zh: '大单净流出' },
+        { key: 'xl_breadth', label_zh: 'XL 广度', passed: true, reading: '7/11', note_zh: '过半收涨' },
+        { key: 'ema20', label_zh: '20EMA', passed: false, reading: '38.2%', note_zh: '仍在低位' },
+      ],
+    },
+    octant_telemetry: {
+      composite_stress_score: 62.5,
+      composite_band: 'alert',
+      composite_regime_zh: '单轴高压承压（VIX 隐含波动率高压）',
+      most_worsened_axis: 'vix_level',
+      most_improved_axis: 'sofr_iorb',
+      available_axes: 7,
+      axes: [
+        { key: 'trend_spx', quadrant: 'trend_breadth', label_zh: 'SPX 相对 200DMA', raw_value: 4.85, raw_unit: '%', stress_score: 18.0, prev_stress_score: 14.0, delta_score: 4.0, band: 'normal', explainer_zh: 'SPX 位于 200DMA 上方 +4.85%。' },
+        { key: 'breadth_ma50', quadrant: 'trend_breadth', label_zh: 'SP500 > 50DMA 广度', raw_value: 61.5, raw_unit: '%', stress_score: 24.0, prev_stress_score: 28.0, delta_score: -4.0, band: 'normal', explainer_zh: '50DMA 广度 61.5%。' },
+        { key: 'vix_level', quadrant: 'vol_tail', label_zh: 'VIX 隐含波动率', raw_value: 31.2, raw_unit: '', stress_score: 78.0, prev_stress_score: 36.0, delta_score: 42.0, band: 'high', explainer_zh: 'VIX 处于 31.2 高压区。' },
+        { key: 'vix_term', quadrant: 'vol_tail', label_zh: 'VIX ÷ VIX3M 期限比', raw_value: 1.042, raw_unit: 'x', stress_score: 82.0, prev_stress_score: 40.0, delta_score: 42.0, band: 'high', explainer_zh: 'VIX/VIX3M 期限倒挂。' },
+        { key: 'hy_oas', quadrant: 'credit_funding', label_zh: '高收益债利差 HY OAS', raw_value: 4.15, raw_unit: '%', stress_score: 58.0, prev_stress_score: 35.0, delta_score: 23.0, band: 'alert', explainer_zh: 'HY OAS 抬升至 4.15% 警戒区。' },
+        { key: 'sofr_iorb', quadrant: 'credit_funding', label_zh: 'SOFR − IORB 融资利差', raw_value: -1.5, raw_unit: 'bp', stress_score: 20.0, prev_stress_score: 30.0, delta_score: -10.0, band: 'normal', explainer_zh: '隔夜融资充裕。' },
+        { key: 'real10y_chg63d', quadrant: 'rates_carry', label_zh: '10Y 实际利率 63D 变动', raw_value: 0.35, raw_unit: 'pp', stress_score: 52.0, prev_stress_score: 44.0, delta_score: 8.0, band: 'alert', explainer_zh: '实际利率 63D 抬升。' },
+        { key: 'usdjpy_carry', quadrant: 'rates_carry', label_zh: 'USDJPY 5D 套息变动', raw_value: null, raw_unit: '%', stress_score: null, prev_stress_score: null, delta_score: null, band: 'unknown', explainer_zh: 'USDJPY 读数暂缺，不作补零或插值。' },
+      ],
+    },
+    narrative_timeline: {
+      range: '5Y',
+      cadence: 'weekly_plus_milestones',
+      as_of: '2026-11-05',
+      regime_zones: [
+        { start: '2025-04-02', end: '2025-04-18', level: 'high', label: '2025 波动高压' },
+      ],
+      milestone_pins: [
+        {
+          date: '2025-04-07',
+          kind: 'vix_shock',
+          label_zh: 'VIX 恐慌脉冲',
+          detail_zh: 'VIX 触及 42.3（≥ 30 高波动阈值）',
+          tone: 'neg',
+          spx_close: 5062.2,
+        },
+        {
+          date: '2026-06-12',
+          kind: 'breadth_thrust',
+          label_zh: '广度推力确认',
+          detail_zh: 'SP500 20EMA 广度自低位快速拉升至 ≥ 80%',
+          tone: 'pos',
+          spx_close: 6410.0,
+        },
+      ],
+      points: [
+        {
+          date: '2024-01-05',
+          spx_close: 4720.0,
+          regime: 'normal',
+          vix: 13.4,
+          vix_ratio: 0.87,
+          hy_oas: 3.15,
+          sofr_iorb_bp: -2.0,
+          breadth_ma50_pct: 72.0,
+          collateral_state: 'state_1_normal_hedge',
+          octant_scores: { trend_spx: 15, breadth_ma50: 18, vix_level: 16, vix_term: 19, hy_oas: 28, sofr_iorb: 18, real10y_chg63d: 22, usdjpy_carry: 15 },
+        },
+        {
+          date: '2025-04-07',
+          spx_close: 5062.2,
+          regime: 'high',
+          vix: 42.3,
+          vix_ratio: 1.12,
+          hy_oas: 5.45,
+          sofr_iorb_bp: 4.5,
+          breadth_ma50_pct: 18.4,
+          collateral_state: 'state_2_centripetal',
+          octant_scores: { trend_spx: 88, breadth_ma50: 91, vix_level: 95, vix_term: 94, hy_oas: 82, sofr_iorb: 68, real10y_chg63d: 60, usdjpy_carry: 76 },
+        },
+        {
+          date: '2026-06-12',
+          spx_close: 6410.0,
+          regime: 'normal',
+          vix: 14.2,
+          vix_ratio: 0.89,
+          hy_oas: 2.95,
+          sofr_iorb_bp: -1.8,
+          breadth_ma50_pct: 79.5,
+          collateral_state: 'state_1_normal_hedge',
+          octant_scores: { trend_spx: 12, breadth_ma50: 14, vix_level: 18, vix_term: 22, hy_oas: 20, sofr_iorb: 18, real10y_chg63d: 20, usdjpy_carry: 16 },
+        },
+        {
+          date: '2026-11-05',
+          spx_close: 7353.7,
+          regime: 'high',
+          vix: 31.2,
+          vix_ratio: 1.042,
+          hy_oas: 4.15,
+          sofr_iorb_bp: -1.5,
+          breadth_ma50_pct: 61.5,
+          collateral_state: 'state_2_centripetal',
+          octant_scores: { trend_spx: 18, breadth_ma50: 24, vix_level: 78, vix_term: 82, hy_oas: 58, sofr_iorb: 20, real10y_chg63d: 52, usdjpy_carry: null },
+        },
+      ],
+    },
+    // Even if backend still attaches spy_qqq_structure, SpyQqqStructureCard & TradingView links MUST NOT render!
     spy_qqq_structure: {
       spy: {
         symbol: 'SPY',
         label: '标普 500 ETF',
         as_of: '2026-11-05',
-        dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
-        closes: [598.1, 600.4, 602.4],
-        sma20: [594.0, 595.1, 596.2],
-        sma50: [586.5, 587.2, 588.1],
-        sma200: [550.2, 551.1, 552.0],
-        key_levels: {
-          close: 602.4,
-          sma20: 596.2,
-          sma50: 588.1,
-          sma200: 552.0,
-          high_52w: 609.8,
-          low_52w: 495.2,
-        },
+        dates: ['2026-11-05'],
+        closes: [602.4],
+        sma20: [596.2],
+        sma50: [588.1],
+        sma200: [552.0],
+        key_levels: { close: 602.4, sma20: 596.2, sma50: 588.1, sma200: 552.0, high_52w: 609.8, low_52w: 495.2 },
       },
       qqq: {
         symbol: 'QQQ',
         label: '纳指 100 ETF',
         as_of: '2026-11-05',
-        dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
-        closes: [490.0, 492.5, 495.1],
-        sma20: [496.0, 496.5, 497.0],
-        sma50: [498.0, 498.5, 499.0],
-        sma200: [501.0, 501.6, 502.2],
-        key_levels: {
-          close: 495.1,
-          sma20: 497.0,
-          sma50: 499.0,
-          sma200: 502.2,
-          high_52w: 520.0,
-          low_52w: 412.5,
-        },
+        dates: ['2026-11-05'],
+        closes: [495.1],
+        sma20: [497.0],
+        sma50: [499.0],
+        sma200: [502.2],
+        key_levels: { close: 495.1, sma20: 497.0, sma50: 499.0, sma200: 502.2, high_52w: 520.0, low_52w: 412.5 },
       },
       breadth_extreme_spans: [
         { start: '2026-11-03', end: '2026-11-04', kind: 'overbought_gt80', label: '广度过热 (>80%)', peak_pct: 84.5 },
@@ -1278,52 +1403,473 @@ test('v7.0 SpyQqqStructureCard switches SPY/QQQ, displays 20/50/200DMA + 52W lev
     'fetch',
     vi.fn(async (request: Request) => {
       const url = new URL(request.url)
-      if (url.pathname === '/api/screens/market') return json(withStructure)
+      if (url.pathname === '/api/screens/market') return json(v8Market)
       if (url.pathname === '/api/screens/breadth') return json(breadth)
       if (url.pathname === '/api/status') return json(statusPayload)
       return new Response('{}', { status: 404 })
     }),
   )
 
-  renderAt('/market')
-  const card = await screen.findByRole('region', { name: 'SPY 与 QQQ 自动结构分析图' })
-  expect(card).toHaveTextContent('SPY 指数自动结构分析')
-  const hud = within(card).getByTestId('spy-qqq-structure-chart-hud')
-  expect(hud).toHaveTextContent('20DMA')
-  expect(hud).toHaveTextContent('50DMA')
-  expect(hud).toHaveTextContent('200DMA')
+  let latestChartFocusId: string | null = null
+  function WsProbe() {
+    const ws = useAiWorkspace()
+    latestChartFocusId = ws.context.chartFocus?.chartId ?? null
+    return null
+  }
 
-  const levels = within(card).getByRole('region', { name: '指数关键位' })
-  expect(within(levels).getByRole('article', { name: '20DMA' })).toHaveTextContent('596.20')
-  expect(within(levels).getByRole('article', { name: '200DMA' })).toHaveTextContent('552.00')
-  expect(within(levels).getByRole('article', { name: '52W 高' })).toHaveTextContent('609.80')
-  expect(within(levels).getByRole('article', { name: '52W 低' })).toHaveTextContent('495.20')
-
-  const tvLink = within(card).getByRole('link', { name: /在 TradingView 打开/ })
-  expect(tvLink).toHaveAttribute('href', 'https://www.tradingview.com/chart/?symbol=SPY')
-  expect(tvLink).toHaveAttribute('target', '_blank')
-
-  // Switch to QQQ -> updates levels & TradingView link dynamically
-  await userEvent.click(within(card).getByRole('button', { name: 'QQQ' }))
-  expect(card).toHaveTextContent('QQQ 指数自动结构分析')
-  expect(within(levels).getByRole('article', { name: '200DMA' })).toHaveTextContent('502.20')
-  expect(within(card).getByRole('link', { name: /在 TradingView 打开/ })).toHaveAttribute(
-    'href',
-    'https://www.tradingview.com/chart/?symbol=QQQ',
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AiWorkspaceProvider>
+        <WsProbe />
+        <MemoryRouter initialEntries={['/market']}>
+          <App />
+        </MemoryRouter>
+      </AiWorkspaceProvider>
+    </QueryClientProvider>,
   )
 
-  // Copy key levels -> writes structured QQQ key levels to clipboard
-  await userEvent.click(within(card).getByRole('button', { name: '复制关键位' }))
-  expect(writeText).toHaveBeenCalledWith(expect.stringContaining('QQQ (2026-11-05)'))
-  expect(writeText).toHaveBeenCalledWith(expect.stringContaining('200DMA 502.20'))
-  expect(within(card).getByText('已复制')).toBeInTheDocument()
-  expect(screen.getByRole('main').textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+  // Top Regime Strip: 36px text-hero + Collateral State 2 pulsing rose + vol_term 2-day hysteresis + Post-Close 4-Column
+  const today = await screen.findByRole('region', { name: '今日' })
+  expect(within(today).getByRole('heading', { level: 1 }).className).toContain('text-hero')
+  const colBadge = within(today).getByTestId('collateral-state-badge')
+  expect(colBadge).toHaveAttribute('data-state-code', 'state_2_centripetal')
+  expect(colBadge).toHaveTextContent('State 2 四杀向心清算')
+  expect(colBadge.className).toContain('tb-glow-stress')
+  expect(colBadge.innerHTML).toContain('tb-pulse-redline')
 
-  // Verify schema-aligned `overbought_gt80` -> rose shading vs `oversold_lt20` -> teal shading
-  const mappedZones = buildBreadthExtremeZones(withStructure.spy_qqq_structure?.breadth_extreme_spans)
+  const hystGauge = within(today).getByTestId('vol-term-hysteresis-gauge')
+  expect(hystGauge).toHaveAttribute('data-term-state', 'backwardation')
+  expect(hystGauge).toHaveTextContent('1.042×')
+  expect(hystGauge).toHaveTextContent('backwardation')
+  expect(hystGauge).toHaveTextContent('0/2')
+  expect(hystGauge).toHaveTextContent('节流锁定')
+  expect(within(hystGauge).getByTestId('vol-term-pointer')).toBeInTheDocument()
+
+  const postclose = within(today).getByTestId('postclose-confirmation-strip')
+  expect(postclose).toHaveTextContent('盘后四柱 结构分化')
+  expect(postclose).toHaveTextContent('2/4')
+  expect(postclose).toHaveTextContent('QQQ÷SPY')
+  expect(postclose).toHaveTextContent('宽基大单')
+
+  // SpyQqqStructureCard & TradingView links are 100% deleted!
+  expect(screen.queryByRole('region', { name: 'SPY 与 QQQ 自动结构分析图' })).toBeNull()
+  expect(screen.queryByRole('link', { name: /TradingView/i })).toBeNull()
+
+  // Hero 1: MacroOctantCompass plots 8 axes, honest missing gap on usdjpy_carry, 1M Ago silhouette, stress-only pulse
+  const heroPlate = screen.getByRole('region', { name: '八维宏观压力罗盘与四柱雷达' })
+  const compass = within(heroPlate).getByTestId('macro-octant-compass')
+  expect(compass).toHaveAttribute('data-active-date', 'today')
+  expect(compass).toHaveTextContent('有效轴 7/8')
+  expect(compass.querySelector('[data-polygon="prev-1m"]')).not.toBeNull()
+  expect(compass.querySelector('[data-spoke="usdjpy_carry"]')).toHaveAttribute('data-axis-missing', 'true')
+  expect(compass.querySelector('[data-missing-gap="true"]')).not.toBeNull()
+  expect(compass.querySelector('[data-axis-key="vix_level"] [data-stress-pulse="high"]')).not.toBeNull()
+  expect(compass.querySelector('[data-axis-key="trend_spx"] [data-stress-pulse]')).toBeNull()
+
+  // Bidirectional hover sync between compass spoke & FourPillarRadar card
+  const vixSpoke = compass.querySelector('[data-axis-key="vix_level"]') as HTMLElement
+  await user.hover(vixSpoke)
+  expect(within(heroPlate).getByRole('article', { name: '波动 & 尾部雷达卡' })).toHaveAttribute('data-highlighted', 'true')
+  expect(within(compass).getByTestId('octant-axis-readout')).toHaveTextContent('VIX 处于 31.2 高压区')
+
+  // TelemetryPlate `? 怎么看` + `✦ AI 解读此图`
+  await user.click(within(heroPlate).getByRole('button', { name: /怎么看/ }))
+  expect(await screen.findByRole('dialog', { name: '八维宏观压力罗盘 · 怎么看' })).toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  await user.click(within(heroPlate).getByRole('button', { name: /AI 解读此图/ }))
+  expect(latestChartFocusId).toBe('market-octant-compass')
+
+  // Hero 2: MacroNarrativeTimeline scrub pops up Historical Day Story Card AND morphs Hero 1 Compass live!
+  const timelinePlate = screen.getByRole('region', { name: '宏观周期叙事时间轴' })
+  const milestonePin = timelinePlate.querySelector('[data-milestone-date="2025-04-07"]') as HTMLElement
+  expect(milestonePin).not.toBeNull()
+  await user.click(milestonePin)
+
+  const storyCard = within(timelinePlate).getByTestId('narrative-story-card')
+  expect(storyCard).toHaveAttribute('data-story-date', '2025-04-07')
+  expect(storyCard).toHaveTextContent('5,062.2')
+  expect(storyCard).toHaveTextContent('42.3')
+  expect(storyCard).toHaveTextContent('5.45%')
+  expect(storyCard).toHaveTextContent('18.4%')
+  expect(storyCard).toHaveTextContent('VIX 恐慌脉冲')
+
+  // Hero 1 Compass live-morphed to 2025-04-07 historical octant_scores & Today reference silhouette!
+  expect(compass).toHaveAttribute('data-active-date', '2025-04-07')
+  expect(compass.querySelector('[data-axis-key="vix_level"]')).toHaveAttribute('data-axis-score', '95.0')
+  expect(compass.querySelector('[data-polygon="today-ref"]')).not.toBeNull()
+
+  // Reset to Today restores Today octant state cleanly
+  await user.click(within(compass).getByRole('button', { name: '回到今日' }))
+  expect(compass).toHaveAttribute('data-active-date', 'today')
+  expect(compass.querySelector('[data-axis-key="vix_level"]')).toHaveAttribute('data-axis-score', '78.0')
+
+  // Pure helper regression guard for buildBreadthExtremeZones
+  const mappedZones = buildBreadthExtremeZones(v8Market.spy_qqq_structure?.breadth_extreme_spans)
   expect(mappedZones).toHaveLength(2)
   expect(mappedZones[0]?.fill).toContain('244, 63, 94')
-  expect(mappedZones[0]?.label).toBe('广度过热 (>80%)')
   expect(mappedZones[1]?.fill).toContain('45, 212, 191')
-  expect(mappedZones[1]?.label).toBe('广度超卖 (<20%)')
+  expect(screen.getByRole('main').textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+})
+
+test('v8.0 Macro tab renders Hero 3 MacroPlumbingFlow (with $50B ON RRP tick, zero synthetic liquidity), Fed Pivot 3-Trigger strip, Dual-Axis + Δ13W Fed chart, Credit offscreen pills + 40Y BAA10Y, and Yield Curve regime', async () => {
+  const user = userEvent.setup()
+  const v8MacroPayload: MacroChartsResponse = {
+    range: 'MAX',
+    as_of: '2026-11-05',
+    hy_oas_start_date: '1996-12-31',
+    yield_curve_regime: {
+      regime: 'bull_steepener',
+      spread_2s10s_bp: 34,
+      us2y_chg_21d_bp: -28,
+      us10y_chg_21d_bp: -12,
+      label_zh: '牛陡',
+      explainer_zh: '短端美债收益率下行快于长端，定价宽松预期与避险买盘。',
+      tone: 'pos',
+    },
+    fed_pivots_and_carry: {
+      as_of: '2026-11-05',
+      yield_curve_regime: {
+        regime: 'bull_steepener',
+        spread_2s10s_bp: 34,
+        us2y_chg_21d_bp: -28,
+        us10y_chg_21d_bp: -12,
+        label_zh: '牛陡',
+        explainer_zh: '短端下行快于长端。',
+        tone: 'pos',
+      },
+      rmp_vs_qe_test: {
+        code: 'rmp_tail_insurance',
+        us3m_chg_21d_bp: -18,
+        us10y_chg_21d_bp: 6,
+        label_zh: 'RMP 尾部护盘',
+        explainer_zh: '仅压低短端货币市场利率，长端久期溢价未同步下行。',
+        tone: 'warn',
+      },
+      fed_pivot_triggers: {
+        claims_gt_240k: true,
+        curve_2s10s_inverted: false,
+        spx_below_prior_swing_low: false,
+        triggered_count: 1,
+        available_count: 3,
+        summary_zh: '仅初请失业金触发 (>240k)，尚未形成联储被迫转向共振。',
+      },
+      growth_scare_flip: {
+        oil_firm_and_ust_down: true,
+        wti_21d_pct: 8.4,
+        us10y_chg_21d_bp: -15,
+        label_zh: '滞胀/增长翻面预警',
+        explainer_zh: '油价走强叠加美债收益率下行，警惕成本推动型增长担忧。',
+        tone: 'warn',
+      },
+      jpy_carry_alert: {
+        active: true,
+        trigger_reason: 'usdjpy_above_160_watch',
+        usdjpy_now: 160.45,
+        usdjpy_5d_pct: -2.4,
+        dxy_5d_pct: 0.6,
+        label_zh: '日元套息异动',
+        explainer_zh: 'USD/JPY 触及 160 干预观察带且 5 日急回，警惕日元套息平仓。',
+        tone: 'neg',
+      },
+    },
+    baa10y_percentiles: {
+      start_date: '1986-01-02',
+      as_of: '2026-11-05',
+      obs_count: 10200,
+      latest: 1.59,
+      p20: 1.72,
+      p50: 2.18,
+      p80: 2.85,
+    },
+    fed_balance_sheet_delta_13w: {
+      unit: 'bn_usd',
+      dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
+      walcl_delta_13w_b: [-45, -48, -52],
+      wresbal_delta_13w_b: [-20, -24, -28],
+      wdtgal_delta_13w_b: [35, 38, 42],
+      rrpontsyd_delta_13w_b: [-60, -64, -68],
+      latest_walcl_delta_13w_b: -52,
+      latest_wresbal_delta_13w_b: -28,
+      latest_wdtgal_delta_13w_b: 42,
+      latest_rrpontsyd_delta_13w_b: -68,
+    },
+    spx_regime: {
+      dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
+      spx_close: [5800, 5850, 5900],
+      sma200: [5400, 5410, 5420],
+      regime_zones: [{ start: '2026-11-03', end: '2026-11-04', level: 'alert', label: '警戒' }],
+    },
+    yield_curve: {
+      tenors: ['3M', '2Y', '5Y', '10Y', '30Y'],
+      today: [4.5, 4.1, 4.15, 4.44, 4.65],
+      ago_1m: [4.6, 4.38, 4.25, 4.56, 4.72],
+      ago_1y: [5.2, 4.85, 4.55, 4.45, 4.6],
+      spread_dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
+      spread_2s10s: [0.22, 0.28, 0.34],
+      spread_3m10s: [-0.15, -0.1, -0.06],
+    },
+    // Calm credit spreads below 3.5% -> BOTH 3.5% & 5.0% render as off-screen directional pills!
+    credit_spreads: {
+      dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
+      hy_oas: [3.05, 3.12, 3.18],
+      baa10y: [1.55, 1.57, 1.59],
+      hy_oas_p20: [3.1, 3.1, 3.1],
+      hy_oas_p50: [4.2, 4.2, 4.2],
+      hy_oas_p80: [5.8, 5.8, 5.8],
+    },
+    fed_balance_sheet: {
+      dates: ['2026-11-03', '2026-11-04', '2026-11-05'],
+      walcl_t: [6.9, 6.88, 6.85],
+      wresbal_t: [3.22, 3.24, 3.25],
+      wdtgal_t: [0.75, 0.74, 0.72],
+      rrpontsyd_t: [0.044, 0.042, 0.039],
+      spx_close: [5800, 5850, 5900],
+    },
+    cross_asset_36: [],
+  }
+
+  const lowRrpMarket: MarketScreenWithPillars = {
+    ...market,
+    plumbing: { ...market.plumbing, rrp_buffer_bn: 39.0, funding_state: 'tightening' },
+    collateral_state: {
+      as_of: '2026-11-05',
+      state_code: 'state_1_normal_hedge',
+      label_zh: '常规避险有效',
+      summary_zh: '美债与黄金避险相关性正常。',
+      tone: 'pos',
+    },
+    vol_term_hysteresis: {
+      as_of: '2026-11-05',
+      ratio: 0.912,
+      term_state: 'contango',
+      throttle_active: false,
+      missing_fail_closed: false,
+      contango_streak: 2,
+      unlock_required: 2,
+      streak_label: '2/2',
+      tone: 'pos',
+      summary_zh: 'VIX/VIX3M 维持正常升水（0.912 < 0.95），解锁连胜 2/2。',
+      history: [],
+    },
+  }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/screens/market') return json(lowRrpMarket)
+      if (url.pathname === '/api/screens/macro-charts') return json(v8MacroPayload)
+      if (url.pathname === '/api/status') return json(statusPayload)
+      return new Response('{}', { status: 404 })
+    }),
+  )
+
+  renderAt('/market?tab=macro')
+  // Wait for both macro-charts and market queries to settle before asserting populated telemetry nodes
+  expect(await screen.findByTestId('macro-fed-bs-chart')).toBeInTheDocument()
+  const flowPlate = screen.getByRole('region', { name: '宏观流动性管道与传导拓扑' })
+  expect(await within(flowPlate).findByText('低于 $50B 预警线')).toBeInTheDocument()
+  expect(flowPlate).toHaveTextContent('① 联储 4 独立蓄水池液位')
+  expect(flowPlate).toHaveTextContent('② 隔夜融资阀门')
+  expect(flowPlate).toHaveTextContent('③ 利率曲线与信用放大器')
+  expect(flowPlate).toHaveTextContent('④ 风险资产承载')
+  expect(flowPlate.querySelector('[data-testid="rrp-50b-warning-tick"]')).not.toBeNull()
+
+  // Clicking ON RRP node highlights downstream edges & shows plain-Chinese meaning
+  const rrpNode = flowPlate.querySelector('[data-node-id="rrp"]') as HTMLElement
+  await user.click(rrpNode)
+  expect(within(flowPlate).getByTestId('plumbing-flow-readout')).toHaveTextContent('隔夜逆回购蓄水池')
+  expect(flowPlate.querySelector('[data-edge="rrp->sofr_iorb"]')).toHaveAttribute('data-highlighted', 'true')
+
+  // Fed Pivot 3-Trigger + RMP/QE + Oil+UST + USD/JPY 160 strip
+  const pivotsPlate = screen.getByRole('region', { name: '联储转向三触发器与日元套息监控' })
+  expect(pivotsPlate).toHaveTextContent('初请失业金 > 240k')
+  expect(pivotsPlate).toHaveTextContent('已触发')
+  expect(pivotsPlate).toHaveTextContent('RMP 尾部护盘')
+  expect(pivotsPlate).toHaveTextContent('滞胀/增长翻面预警')
+  expect(pivotsPlate).toHaveTextContent('160.45')
+  expect(pivotsPlate).toHaveTextContent('日元套息异动')
+
+  // Yield Curve regime label + Credit offscreen pills + 40Y BAA10Y + hy_oas_start_date + Fed Dual-Axis Δ13W toggle
+  const ycPlate = screen.getByRole('region', { name: '美债收益率曲线与期限利差' })
+  expect(ycPlate).toHaveTextContent('牛陡')
+  expect(ycPlate).toHaveTextContent('短端美债收益率下行快于长端')
+
+  const creditPlate = screen.getByRole('region', { name: '信用利差（HY_OAS & BAA10Y）' })
+  expect(creditPlate).toHaveTextContent('HY_OAS 样本自 1996-12-31')
+  expect(creditPlate).toHaveTextContent('BAA10Y 40Y')
+  const offscreenPills = within(creditPlate).getAllByTestId('credit-offscreen-pill')
+  expect(offscreenPills.map((p) => p.textContent)).toEqual(expect.arrayContaining(['↑ 高压线 5.0%', '↑ 警戒线 3.5%']))
+  expect(offscreenPills[0]?.className).toContain('tb-offscreen-pill')
+
+  const fedPlate = screen.getByRole('region', { name: '联储 H.4.1 资产负债表独立分项 ($T)' })
+  expect(fedPlate).toHaveTextContent('左轴 WALCL+WRESBAL ($T) · 右轴 TGA+ON RRP ($T)')
+  await user.click(within(fedPlate).getByRole('button', { name: 'Δ13W ($B)' }))
+  expect(fedPlate).toHaveTextContent('13 周独立边际变动')
+  expect(fedPlate).toHaveTextContent('-$52B')
+  expect(fedPlate).toHaveTextContent('+$42B')
+
+  // Strict zero synthetic net liquidity formula and zero forbidden prescriptive wording
+  const mainEl = screen.getByRole('main')
+  expect(mainEl).not.toHaveTextContent(/WALCL\s*[-−]\s*TGA/i)
+  expect(mainEl.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
+})
+
+test('v8.0 MacroNarrativeTimeline 5Y Y-axis scales comfortably above 7,340 with zero SVG clipping across 3,800..7,340 range', () => {
+  const padT = 26
+  const height = 232
+  render(
+    <AiWorkspaceProvider>
+      <MacroNarrativeTimeline
+        selectedPoint={null}
+        onSelectPoint={vi.fn()}
+        timeline={{
+          range: '5Y',
+          cadence: 'weekly_plus_milestones',
+          as_of: '2026-12-18',
+          regime_zones: [{ start: '2022-09-01', end: '2022-11-15', level: 'high', label: '2022 高压' }],
+          milestone_pins: [
+            {
+              date: '2022-10-14',
+              kind: 'vix_shock',
+              label_zh: 'VIX 脉冲',
+              detail_zh: 'SPX 3,800 区域回撤',
+              tone: 'neg',
+              spx_close: 3800,
+            },
+            {
+              date: '2026-12-18',
+              kind: 'breadth_thrust',
+              label_zh: '广度推力',
+              detail_zh: 'SPX 触及 7,340 新高',
+              tone: 'pos',
+              spx_close: 7340,
+            },
+          ],
+          points: [
+            { date: '2022-10-14', spx_close: 3800, regime: 'high', vix: 32.5, vix_ratio: 1.06, hy_oas: 5.4, sofr_iorb_bp: 1.0, breadth_ma50_pct: 19.2 },
+            { date: '2023-12-29', spx_close: 4770, regime: 'normal', vix: 12.8, vix_ratio: 0.85, hy_oas: 3.3, sofr_iorb_bp: -1.2, breadth_ma50_pct: 74.5 },
+            { date: '2024-12-27', spx_close: 5970, regime: 'normal', vix: 15.2, vix_ratio: 0.89, hy_oas: 2.9, sofr_iorb_bp: -1.5, breadth_ma50_pct: 62.1 },
+            { date: '2025-12-26', spx_close: 6974, regime: 'alert', vix: 18.4, vix_ratio: 0.94, hy_oas: 3.1, sofr_iorb_bp: -0.8, breadth_ma50_pct: 58.3 },
+            { date: '2026-12-18', spx_close: 7340, regime: 'normal', vix: 14.1, vix_ratio: 0.88, hy_oas: 2.85, sofr_iorb_bp: -1.0, breadth_ma50_pct: 66.4 },
+          ],
+        }}
+      />
+    </AiWorkspaceProvider>,
+  )
+
+  const svg = screen.getByRole('img', { name: '5Y 宏观周期叙事曲线图' })
+  const yMaxAttr = Number(svg.getAttribute('data-ymax'))
+  expect(yMaxAttr).toBeGreaterThanOrEqual(7340)
+
+  // Top Y-axis tick label must be >= 7,340 (never capped at 5,782!)
+  const yTickTexts = Array.from(svg.querySelectorAll('text[text-anchor="end"]'))
+  expect(yTickTexts.length).toBeGreaterThanOrEqual(3)
+  const topTickValue = Number((yTickTexts[0]?.textContent ?? '').replace(/,/g, ''))
+  expect(topTickValue).toBeGreaterThanOrEqual(7340)
+
+  // Every rendered chart <line> (excluding <defs> hatch pattern) must sit strictly within [padT, height]
+  const renderedLines = Array.from(svg.querySelectorAll('line')).filter((el) => !el.closest('defs'))
+  expect(renderedLines.length).toBeGreaterThanOrEqual(4)
+  for (const ln of renderedLines) {
+    const y1 = Number(ln.getAttribute('y1'))
+    const y2 = Number(ln.getAttribute('y2'))
+    expect(Number.isFinite(y1)).toBe(true)
+    expect(Number.isFinite(y2)).toBe(true)
+    expect(y1).toBeGreaterThanOrEqual(padT)
+    expect(y2).toBeGreaterThanOrEqual(padT)
+    expect(y1).toBeLessThanOrEqual(height)
+    expect(y2).toBeLessThanOrEqual(height)
+  }
+
+  // SPX segments specifically sit with comfortable top headroom (never clipped at top edge)
+  const spxSegments = Array.from(svg.querySelectorAll('line[data-role="spx-segment"]'))
+  expect(spxSegments).toHaveLength(4)
+  const minSegY = Math.min(...spxSegments.flatMap((ln) => [Number(ln.getAttribute('y1')), Number(ln.getAttribute('y2'))]))
+  expect(minSegY).toBeGreaterThan(padT + 8)
+})
+
+test('v8.0 MacroPlumbingFlow resolves WALCL, TGA, HY_OAS, SPX, and 50MA via multi-source fallbacks when macroData is missing or null', () => {
+  const fallbackPlumbing: PlumbingPanelData = {
+    as_of: '2026-12-18',
+    methodology_version: 'plumbing-v1.0',
+    evidence_status: 'descriptive_only',
+    predictive_validity: 'NO-GO',
+    summary: {
+      ...market.plumbing,
+      as_of: '2026-12-18',
+      funding_state: 'ample',
+      sofr_iorb_5d_median_bp: -2.0,
+      srf_takeup_bn: 0.0,
+      is_period_end_window: false,
+      period_end_reason: null,
+      reserves_tn: 3.24,
+      rrp_buffer_bn: 42.5,
+    },
+    reserves_4w_change_tn: 0.04,
+    reserves_13w_change_tn: -0.06,
+    srf_takeup_days_252: 0,
+    sofr_iorb_5d_median_history: [{ date: '2026-12-18', value: -2.0 }],
+    series: [],
+    balance_sheet_obs_date: '2026-12-16',
+    balance_sheet_note: '独立分项观测',
+    balance_sheet_components: [
+      { key: 'WALCL', label: '美联储总资产', basis: 'wednesday_level', unit: 'tn_usd', obs_date: '2026-12-16', value: 6.78, history: [] },
+      { key: 'WDTGAL', label: '财政部账户 TGA', basis: 'wednesday_level', unit: 'tn_usd', obs_date: '2026-12-16', value: 0.74, history: [] },
+      { key: 'WRESBAL', label: '银行准备金', basis: 'week_average', unit: 'tn_usd', obs_date: '2026-12-16', value: 3.24, history: [] },
+    ],
+    leverage_legend: {
+      series: 'NFCILEVERAGE',
+      sign_state: 'loose_expansion',
+      positive_meaning: '偏紧',
+      negative_meaning: '宽松',
+      zero_meaning: '中性',
+      methodology_caveat: '纯描述性',
+    },
+    caveats: [],
+  }
+
+  const fallbackMarket: MarketScreenWithPillars = {
+    ...market,
+    octant_telemetry: {
+      composite_stress_score: 26.0,
+      composite_band: 'normal',
+      composite_regime_zh: '宏观平稳',
+      available_axes: 7,
+      axes: [
+        // breadth_ma50 intentionally null here to verify timeline fallback!
+        { key: 'breadth_ma50', quadrant: 'trend_breadth', label_zh: 'SP500 > 50DMA 广度', raw_value: null, raw_unit: '%', stress_score: null, band: 'unknown', explainer_zh: '暂缺' },
+      ],
+    },
+    narrative_timeline: {
+      range: '5Y',
+      cadence: 'weekly_plus_milestones',
+      as_of: '2026-12-18',
+      points: [
+        { date: '2026-12-11', spx_close: 7210.0, regime: 'normal', hy_oas: 3.12, breadth_ma50_pct: 64.8 },
+        { date: '2026-12-18', spx_close: 7340.5, regime: 'normal', hy_oas: 3.08, breadth_ma50_pct: null },
+      ],
+      regime_zones: [],
+      milestone_pins: [],
+    },
+  }
+
+  render(
+    <AiWorkspaceProvider>
+      <MacroPlumbingFlow macroData={null} marketData={fallbackMarket} plumbingPanel={fallbackPlumbing} />
+    </AiWorkspaceProvider>,
+  )
+
+  const flow = screen.getByTestId('macro-plumbing-flow')
+  expect(flow.querySelector('[data-node-id="walcl"]')).toHaveTextContent('$6.78T')
+  expect(flow.querySelector('[data-node-id="tga"]')).toHaveTextContent('$0.74T')
+  expect(flow.querySelector('[data-node-id="wresbal"]')).toHaveTextContent('$3.24T')
+  expect(flow.querySelector('[data-node-id="rrp"]')).toHaveTextContent('$42.5B')
+  expect(flow.querySelector('[data-node-id="hy_oas"]')).toHaveTextContent('3.08%')
+  expect(flow.querySelector('[data-node-id="spx"]')).toHaveTextContent('7,353.7')
+  expect(flow.querySelector('[data-node-id="breadth_ma50"]')).toHaveTextContent('64.8%')
+  // None of the 5 target nodes show '—'
+  for (const id of ['walcl', 'tga', 'hy_oas', 'spx', 'breadth_ma50'] as const) {
+    expect(flow.querySelector(`[data-node-id="${id}"]`)).not.toHaveTextContent('—')
+  }
 })

@@ -4,16 +4,18 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
 import type {
-  EventRecordModel,
-  EventsListResponse,
-  EventsRadarResponse,
-  EventTimelineResponse,
   EventTrialModel,
   EventTrialsListResponse,
   MarketScreen,
   StatusResponse,
 } from '@/api/queries'
 import App from '@/App'
+import type { EnrichedEventsRadarResponse as EventsRadarResponse } from '@/pages/radar/radarContracts'
+import type {
+  EnrichedEventRecordModel as EventRecordModel,
+  EnrichedEventsListResponse as EventsListResponse,
+  EnrichedEventTimelineResponse as EventTimelineResponse,
+} from './quantContracts'
 
 function LocationProbe() {
   const loc = useLocation()
@@ -2031,6 +2033,7 @@ test('Phase 0: deep-link to collapsed fail_dev works in Lab & Review, and Review
   const labList = await screen.findByRole('complementary', { name: '事件列表' })
   const labWs = await screen.findByRole('region', { name: '事件工作区' })
   expect(labList).toHaveTextContent('A_FAIL_DEV')
-  expect(within(labWs).getByRole('heading', { level: 2 })).toHaveTextContent('排序在前的失败事件')
+  expect(within(labWs).getByRole('heading', { level: 2, name: '排序在前的失败事件' })).toBeInTheDocument()
   expect(labWs).toHaveTextContent('A_FAIL_DEV v1')
+  expect(within(labWs).getByLabelText('事件四维白话体检')).toBeInTheDocument()
 })

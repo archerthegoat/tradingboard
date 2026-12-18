@@ -50,18 +50,30 @@ from app.screens._events_models import (
     EventCoOccurrenceResponse,
     EventCreateRequest,
     EventRecordModel,
-    EventsListResponse,
-    EventsRadarResponse,
-    EventTimelineResponse,
     EventTrialCreateRequest,
     EventTrialModel,
     EventTrialResponse,
     EventTrialsListResponse,
 )
+from app.screens._events_v8 import (
+    MAX_RADAR_EPISODE_PATHS,  # noqa: F401
+    EnrichedEventRecordModel,
+    EnrichedEventsListResponse,
+    EnrichedEventsRadarResponse,
+    EnrichedEventTimelineResponse,
+    EnrichedPublishedRadarEventItem,  # noqa: F401
+    EpisodeForwardPathModel,  # noqa: F401
+    _build_enriched_event_timeline,
+    _build_enriched_events_radar,
+    _build_event_strategy_lineage_maps,
+    _enrich_event_record_with_lineage,
+    _event_timeline_cache_key,
+    _resolve_strategies_for_event,
+    _strategies_lineage_watermark,
+    read_enriched_event_timeline,  # noqa: F401
+)
 from app.screens._events_views import (
     _build_event_co_occurrence,
-    _build_event_timeline,
-    _build_events_radar,
 )
 from app.universe import (
     EVENT_TARGET_SYMBOLS,
@@ -70,20 +82,41 @@ from app.universe import (
 router = APIRouter()
 
 
-@router.get("/api/events", operation_id="listEvents", response_model=EventsListResponse)
+@router.get("/api/events", operation_id="listEvents", response_model=EnrichedEventsListResponse)
 def list_events_endpoint(
     conn: ReadConn,
     include_archived: bool = Query(default=False),
     request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     wm = _events_db_watermark(conn)
+    sl_wm = _strategies_lineage_watermark(conn)
     cache_key = (
         f"events:list:arch={int(bool(include_archived))}:"
-        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
+        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}:sl={sl_wm[0]}:{sl_wm[1]}"
     )
 
-    def _build() -> EventsListResponse:
-        return _build_list_events(conn, include_archived=include_archived)
+    def _build() -> EnrichedEventsListResponse:
+        base = _build_list_events(conn, include_archived=include_archived)
+        by_kv, by_fb, _, latest_ver = _build_event_strategy_lineage_maps(conn)
+        enriched_events = [
+            EnrichedEventRecordModel(
+                **rec.model_dump(),
+                referenced_by_strategies=_resolve_strategies_for_event(
+                    rec.key,
+                    rec.version,
+                    by_kv=by_kv,
+                    by_key_fallback=by_fb,
+                    latest_ev_ver=latest_ver,
+                ),
+            )
+            for rec in base.events
+        ]
+        return EnrichedEventsListResponse(
+            events_version=base.events_version,
+            catalog=base.catalog,
+            allowed_targets=base.allowed_targets,
+            events=enriched_events,
+        )
 
     if request is not None:
         return memo.cached_response(request, conn, cache_key, _build)
@@ -634,27 +667,30 @@ def run_event_trial_endpoint(
 @router.get(
     "/api/events/radar",
     operation_id="getEventsRadar",
-    response_model=EventsRadarResponse,
+    response_model=EnrichedEventsRadarResponse,
 )
 def get_events_radar_endpoint(request: Request, conn: ReadConn) -> Response:
-    """Three-layer Active Events Radar + Cross-Event Orthogonal Pillar Confluence (cached)."""
-    return memo.cached_response(request, conn, "events-radar", lambda: _build_events_radar(conn))
+    """Three-layer Active Events Radar + Orthogonal Confluence + real episode paths (cached)."""
+    return memo.cached_response(
+        request, conn, "events-radar", lambda: _build_enriched_events_radar(conn)
+    )
 
 
 @router.get(
     "/api/events/{event_id}/timeline",
     operation_id="getEventTimeline",
-    response_model=EventTimelineResponse,
+    response_model=EnrichedEventTimelineResponse,
 )
 def get_event_timeline_endpoint(event_id: int, request: Request, conn: ReadConn) -> Response:
-    """Target-symbol historical price series, clustered trigger markers & 5/21/63/126/252d ledger.
+    """Target-symbol historical price series, condition subchart, clustered markers & real paths.
 
-    Cached via `memo.cached_response` per database generation with ETag/304 support.
+    Cached via `memo.cached_response` per database generation & event watermark with ETag/304.
     Enforces strict anti-OOS-oracle protection: unpublished / non-promotable events are
     truncated strictly to `< FINAL_OOS_START` so the timeline chart cannot leak sealed OOS data.
     """
+    cache_key = _event_timeline_cache_key(conn, event_id)
     return memo.cached_response(
-        request, conn, f"event-timeline:{event_id}", lambda: _build_event_timeline(conn, event_id)
+        request, conn, cache_key, lambda: _build_enriched_event_timeline(conn, event_id)
     )
 
 
@@ -983,21 +1019,29 @@ def unpublish_event_endpoint(
     )
 
 
-@router.get("/api/events/{event_id}", operation_id="getEvent", response_model=EventRecordModel)
+@router.get(
+    "/api/events/{event_id}", operation_id="getEvent", response_model=EnrichedEventRecordModel
+)
 def get_event_endpoint(
     event_id: int,
     conn: ReadConn,
     request: Request = None,  # type: ignore[assignment]
 ) -> Any:
-    """Fetch a single event version with live FDR, OOS snapshot & promote eligibility."""
+    """Fetch a single event version with live FDR, OOS snapshot, lineage & promote eligibility."""
     wm = _events_db_watermark(conn)
-    cache_key = f"events:item:{event_id}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
+    sl_wm = _strategies_lineage_watermark(conn)
+    cache_key = (
+        f"events:item:{event_id}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
+        f":sl={sl_wm[0]}:{sl_wm[1]}"
+    )
+
+    def _build() -> EnrichedEventRecordModel:
+        return _enrich_event_record_with_lineage(conn, _build_get_event(conn, event_id))
+
     if request is not None:
-        return memo.cached_response(
-            request, conn, cache_key, lambda: _build_get_event(conn, event_id)
-        )
+        return memo.cached_response(request, conn, cache_key, _build)
     else:
-        return memo.remember(conn, cache_key, lambda: _build_get_event(conn, event_id))
+        return memo.remember(conn, cache_key, _build)
 
 
 @router.post(

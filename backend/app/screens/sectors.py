@@ -20,7 +20,16 @@ from app.data import baskets, holdings_free, longbridge, store
 from app.data.baskets import BuiltBasket, materialize_baskets
 from app.deps import Now, ReadConn
 from app.domain import baskets as domain_baskets
-from app.domain import constituent_tier, market, momentum, resilience, rrg, screener, sectors
+from app.domain import (
+    constituent_tier,
+    macro_dimensions,
+    market,
+    momentum,
+    resilience,
+    rrg,
+    screener,
+    sectors,
+)
 from app.domain import edgar_facts as ef
 from app.domain.bars import MARKET_CLOSE, NEW_YORK, Bar, ema, to_weekly
 from app.domain.market import Series
@@ -45,7 +54,7 @@ SPX_SECTORS = Path(__file__).resolve().parents[1] / "data" / "spx_sectors.json"
 
 LABELS = {s: label for s, label, _ in TRACKED}
 LABELS.update(BASKET_LABELS)
-TRAIL_WEEKS = 8
+TRAIL_WEEKS = 12
 TRAIL_DAYS = 20
 SPARKLINE_POINTS = 60
 DETAIL_BAR_LIMIT: dict[str, int] = {"day": 520, "week": 320}
@@ -62,11 +71,19 @@ Period = Literal["day", "week"]
 ThemeCluster = Literal["ai_infra", "software_frontier", "consumer_defense", "cyclical_bio"]
 RowWeightingMode = Literal["etf", "capped_cw", "equal_weight_fallback"]
 HoldingsMode = Literal["issuer_official", "custom_basket", "curated_proxy"]
+FlowRegime = Literal[
+    "sustained_inflow",
+    "short_bounce",
+    "distribution",
+    "sustained_outflow",
+    "unavailable",
+]
+BROAD_EQUITY_FLOW_ETFS: tuple[str, ...] = ("SPY", "QQQ", "IWM", "RSP")
 _SECTORS_CACHE_TAG = (
     f"{sectors.STRETCH_VERSION}:"
     f"{constituent_tier.TIER_VERSION}:"
     f"{domain_baskets.BASKET_VERSION}:"
-    f"{resilience.RESILIENCE_VERSION}:v7"
+    f"{resilience.RESILIENCE_VERSION}:v8"
 )
 
 
@@ -157,6 +174,27 @@ class SectorRow(BaseModel):
     leader_count: int | None = None
     spec_count: int | None = None
     flow_coverage: str | None = None
+    flow_coverage_pct: float | None = None
+    flow_regime: FlowRegime = "unavailable"
+
+
+class PostcloseColumnModel(BaseModel):
+    key: str
+    label_zh: str
+    passed: bool | None = None
+    reading: str
+    note_zh: str
+
+
+class PostcloseConfirmationModel(BaseModel):
+    as_of: str | None = None
+    columns: list[PostcloseColumnModel] = Field(default_factory=list)
+    passed_count: int
+    available_count: int
+    verdict_code: macro_dimensions.PostcloseVerdictCode
+    verdict_label_zh: str
+    summary_zh: str
+    tone: macro_dimensions.Tone
 
 
 class SectorGroup(BaseModel):
@@ -193,6 +231,7 @@ class SectorsScreen(BaseModel):
     tier_benchmark_status: constituent_tier.BenchmarkStatus = "insufficient_universe"
     tier_benchmark_warning: str | None = None
     pullback_window: PullbackWindowModel = Field(default_factory=PullbackWindowModel)
+    postclose_confirmation: PostcloseConfirmationModel | None = None
     flows_connected: bool
     summary: list[SummaryCard]
     groups: list[SectorGroup]
@@ -1385,6 +1424,175 @@ def _basket_large_net_pct_dv(
         return round(pct, 4) if math.isfinite(pct) else None
 
 
+def _classify_flow_regime(
+    large_net: float | None,
+    large_net_5d: float | None,
+) -> FlowRegime:
+    """Classify decoupled 1D vs 5D large-order flow proxy quadrant without zero-imputation."""
+    if (
+        large_net is None
+        or large_net_5d is None
+        or isinstance(large_net, bool)
+        or isinstance(large_net_5d, bool)
+        or not math.isfinite(large_net)
+        or not math.isfinite(large_net_5d)
+        or (large_net == 0.0 and large_net_5d == 0.0)
+    ):
+        return "unavailable"
+    elif (large_net > 0.0 and large_net_5d >= 0.0) or (large_net >= 0.0 and large_net_5d > 0.0):
+        return "sustained_inflow"
+    elif large_net > 0.0 and large_net_5d < 0.0:
+        return "short_bounce"
+    elif large_net < 0.0 and large_net_5d > 0.0:
+        return "distribution"
+    else:
+        return "sustained_outflow"
+
+
+def _coverage_ratio_pct(coverage: str | None) -> float | None:
+    if coverage is None or "/" not in coverage:
+        return None
+    else:
+        pass
+    parts = coverage.split("/", 1)
+    try:
+        num = int(parts[0])
+        den = int(parts[1])
+    except ValueError:
+        return None
+    if den <= 0:
+        return None
+    else:
+        return round(max(0.0, min(100.0, 100.0 * num / den)), 1)
+
+
+def postclose_confirmation_to_model(
+    res: macro_dimensions.PostcloseConfirmationResult,
+) -> PostcloseConfirmationModel:
+    return PostcloseConfirmationModel(
+        as_of=res.as_of,
+        columns=[
+            PostcloseColumnModel(
+                key=col.key,
+                label_zh=col.label_zh,
+                passed=col.passed,
+                reading=col.reading,
+                note_zh=col.note_zh,
+            )
+            for col in res.columns
+        ],
+        passed_count=res.passed_count,
+        available_count=res.available_count,
+        verdict_code=res.verdict_code,
+        verdict_label_zh=res.verdict_label_zh,
+        summary_zh=res.summary_zh,
+        tone=res.tone,
+    )
+
+
+def _weekly_iso_closes(series: Series) -> list[float]:
+    """Build strictly causal ISO-week closing series (latest close per ISO week `<= as_of`)."""
+    ordered_keys: list[tuple[int, int]] = []
+    by_week: dict[tuple[int, int], float] = {}
+    for d, v in series:
+        if not math.isfinite(v) or v <= 0.0:
+            continue
+        else:
+            pass
+        iso = date.fromisoformat(d[:10]).isocalendar()
+        wk = (iso.year, iso.week)
+        if wk not in by_week:
+            ordered_keys.append(wk)
+        else:
+            pass
+        by_week[wk] = float(v)
+    return [by_week[wk] for wk in ordered_keys]
+
+
+def _vs_ema20_pct(closes: Sequence[float]) -> float | None:
+    if len(closes) < 20:
+        return None
+    else:
+        pass
+    ema_vals = ema(list(closes), 20)
+    last_ema = ema_vals[-1]
+    if not math.isfinite(last_ema) or last_ema <= 0.0:
+        return None
+    else:
+        return round((closes[-1] / last_ema - 1.0) * 100.0, 2)
+
+
+def build_postclose_confirmation_from_series(
+    *,
+    spy_closes: Series,
+    qqq_closes: Series,
+    xl_closes_list: Sequence[Series],
+    broad_etf_flows: Mapping[str, Sequence[tuple[str, float]]],
+    as_of: str | None = None,
+    allow_flow_lag_fallback: bool = True,
+) -> PostcloseConfirmationModel:
+    """Shared deterministic 4-column post-close confirmation builder for Market & Sectors."""
+    spy_vis = market.filter_causal(spy_closes, "t0", as_of)
+    qqq_vis = market.filter_causal(qqq_closes, "t0", as_of)
+    eff_as_of = spy_vis[-1][0] if spy_vis else (as_of[:10] if as_of is not None else None)
+
+    excess_5d = market.rolling_excess(qqq_vis, spy_vis, 5)
+    qqq_vs_spy_5d_pct = excess_5d[-1][1] if excess_5d else None
+
+    sessions = [d for d, _ in spy_vis]
+    broad_etf_large_net_1d: float | None = None
+    if sessions:
+        cutoff_day = eff_as_of
+        flow_maps: list[dict[str, float]] = []
+        for sym in BROAD_EQUITY_FLOW_ETFS:
+            raw_flows = broad_etf_flows.get(sym, ())
+            fmap: dict[str, float] = {}
+            for f_day, f_val in raw_flows:
+                day_key = f_day[:10]
+                if cutoff_day is not None and day_key > cutoff_day:
+                    continue
+                else:
+                    pass
+                if math.isfinite(f_val):
+                    fmap[day_key] = float(f_val)
+                else:
+                    pass
+            flow_maps.append(fmap)
+        target_day = sessions[-1]
+        vals = [fm[target_day] for fm in flow_maps if target_day in fm]
+        if not vals and allow_flow_lag_fallback and len(sessions) >= 2:
+            prev_day = sessions[-2]
+            vals = [fm[prev_day] for fm in flow_maps if prev_day in fm]
+        else:
+            pass
+        if vals:
+            broad_etf_large_net_1d = math.fsum(vals)
+        else:
+            pass
+    else:
+        pass
+
+    xl_changes = [
+        market.change(market.filter_causal(s, "t0", as_of), 5, "pct") for s in xl_closes_list
+    ]
+    xl_breadth_pct = market.share_up(xl_changes)
+
+    daily_closes = [v for _, v in spy_vis if math.isfinite(v) and v > 0.0]
+    weekly_closes = _weekly_iso_closes(spy_vis)
+    spy_vs_daily_ema20_pct = _vs_ema20_pct(daily_closes)
+    spy_vs_weekly_ema20_pct = _vs_ema20_pct(weekly_closes)
+
+    res = macro_dimensions.evaluate_postclose_confirmation(
+        qqq_vs_spy_5d_pct=qqq_vs_spy_5d_pct,
+        broad_etf_large_net_1d=broad_etf_large_net_1d,
+        xl_breadth_pct=xl_breadth_pct,
+        spy_vs_daily_ema20_pct=spy_vs_daily_ema20_pct,
+        spy_vs_weekly_ema20_pct=spy_vs_weekly_ema20_pct,
+        as_of=eff_as_of,
+    )
+    return postclose_confirmation_to_model(res)
+
+
 def _row(
     conn: sqlite3.Connection,
     group_key: str,
@@ -1417,6 +1625,7 @@ def _row(
 
     is_custom_basket = symbol in BASKET_MEMBERS
     flow_coverage: str | None = None
+    flow_coverage_pct: float | None = None
     large_net_5d_days: int | None = None
     large_net_pct_dv: float | None = None
     if is_custom_basket:
@@ -1427,6 +1636,7 @@ def _row(
         large_net, large_net_5d, large_net_5d_days, flow_coverage, flow_date = (
             _large_net_from_books(books, sessions, allow_fallback=(as_of is None))
         )
+        flow_coverage_pct = _coverage_ratio_pct(flow_coverage)
         large_net_pct_dv = _basket_large_net_pct_dv(
             large_net, b_members, member_flows, member_bars, flow_date
         )
@@ -1457,8 +1667,10 @@ def _row(
         large_net_5d, large_net_5d_days = _tolerant_net_sum(flows, sessions[-5:])
         large_net_pct_dv = _row_large_net_pct_dv(large_net, bars, eff_flow_day)
         flow_date = last_flow[0] if last_flow else None
+        flow_coverage_pct = (100.0 if large_net is not None else 0.0) if sessions else None
         full_since = None
         weighting_mode = "etf"
+    flow_regime = _classify_flow_regime(large_net, large_net_5d)
     sc = sectors.stretch_scorecard(
         closes,
         spy,
@@ -1507,6 +1719,8 @@ def _row(
         leader_count=diag.leader_count,
         spec_count=diag.spec_count,
         flow_coverage=flow_coverage,
+        flow_coverage_pct=flow_coverage_pct,
+        flow_regime=flow_regime,
     )
 
 
@@ -2053,6 +2267,14 @@ def _sectors_screen(
         )
     recent = set(sessions[-5:])
     connected = any(r.flow_date in recent for g in groups for r in g.rows)
+    postclose = build_postclose_confirmation_from_series(
+        spy_closes=spy,
+        qqq_closes=closes.get("QQQ", []),
+        xl_closes_list=[closes.get(xl, []) for xl in XL],
+        broad_etf_flows=batched_flows,
+        as_of=as_of if as_of is not None else eff_as_of,
+        allow_flow_lag_fallback=(as_of is None),
+    )
     return SectorsScreen(
         as_of=eff_as_of,
         rrg_version=rrg.RRG_VERSION,
@@ -2065,6 +2287,7 @@ def _sectors_screen(
         tier_benchmark_status=tier_snapshot.benchmarks.status,
         tier_benchmark_warning=_tier_benchmark_warning(tier_snapshot.benchmarks),
         pullback_window=pullback_window,
+        postclose_confirmation=postclose,
         flows_connected=connected,
         summary=_summary(closes),
         groups=groups,

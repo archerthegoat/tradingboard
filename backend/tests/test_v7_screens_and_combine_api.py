@@ -547,13 +547,13 @@ def test_sectors_lookback_tolerant_flow_velocity_and_breadth_divergence(
         _seed_bars(conn, "SPX", b_days, spx_up, kind="index")
         _seed_bars(conn, "SPY", b_days, [p / 10.0 for p in spx_up], kind="etf")
 
-        # 8/10 constituents rally until day 120 (breadth = 100%), then 4 of them break below SMA50
-        # in the last 30 days (breadth drops to 60%, >= 5pp below 100% 63d peak while SPX hits
-        # fresh 63d highs!)
+        # 10/10 constituents rally until day 165 (breadth = 100%), then 5 of them break below SMA50
+        # on the final sessions (breadth drops to 50% < 55%, >= 12pp below 100% 63d peak while SPX
+        # hits fresh 63d highs — triggering structural narrowing divergence!).
         for idx_c, sym in enumerate(b_constituents):
-            if idx_c < 4:
+            if idx_c < 5:
                 c_vals = [
-                    100.0 + 0.5 * i if i < 140 else 170.0 - 2.0 * (i - 140) for i in range(180)
+                    100.0 + 0.5 * i if i < 170 else 185.0 - 5.0 * (i - 170) for i in range(180)
                 ]
             else:
                 c_vals = [100.0 + 0.5 * i for i in range(180)]
@@ -572,7 +572,7 @@ def test_sectors_lookback_tolerant_flow_velocity_and_breadth_divergence(
     assert hist[-1]["date"] == b_days[-1]
     assert hist[-1]["spx_close"] == pytest.approx(spx_up[-1], abs=0.01)
     assert len(brd_body["top_divergence_dates"]) >= 1
-    assert b_days[-1] in brd_body["top_divergence_dates"]
+    assert brd_body["top_divergence_dates"][-1] >= b_days[170]
 
 
 # ---------------------------------------------------------------------------

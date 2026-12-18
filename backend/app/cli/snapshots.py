@@ -104,7 +104,19 @@ _SECTORS_CLI_ROW_EXCLUDE = {
     "large_net_pct_dv",
     "prev_1w_rel_1m",
     "prev_1w_rel_3m",
+    "flow_coverage_pct",
+    "flow_regime",
 }
+
+
+def _cli_trail_dump(trail: Any) -> dict[str, Any]:
+    dumped = trail.model_dump()
+    pts = dumped.get("points")
+    if dumped.get("period") == "week" and isinstance(pts, list) and len(pts) > 8:
+        dumped["points"] = pts[-8:]
+    else:
+        pass
+    return dumped
 
 
 def _sectors_from_screen(screen: SectorsScreen) -> Snapshot:
@@ -130,7 +142,7 @@ def _sectors_from_screen(screen: SectorsScreen) -> Snapshot:
             }
             for g in screen.groups
         ],
-        "trails": [t.model_dump() for t in screen.trails],
+        "trails": [_cli_trail_dump(t) for t in screen.trails],
     }
     return screen.as_of, data, _sectors_warnings(screen)
 

@@ -1,5 +1,5 @@
-# Template: render placeholders __USER__, __REPO__, __STATE_DIR__, and __PATH__ before installing
-# into /etc/systemd/system/tb-ai-sidecar.service.
+# Template: render placeholders __USER__, __REPO__, __STATE_DIR__, __TB_API_URL__, and __PATH__
+# before installing into /etc/systemd/system/tb-ai-sidecar.service.
 # Security & physical isolation contract:
 # - Loopback-only (127.0.0.1:4201) FastAPI ASGI sidecar exposing strictly GET-only `/ai/*` routes.
 # - Holds ONLY TB_AGENT_TOKEN + DEEPSEEK_API_KEY (or DEEPSEEK_KEY_FILE) + optional read-only
@@ -19,11 +19,12 @@ WorkingDirectory=__REPO__
 Environment=PATH=__PATH__
 Environment=PYTHONPATH=__REPO__
 Environment=UV_PYTHON_PREFERENCE=managed
+Environment=UV_CACHE_DIR=__STATE_DIR__/uv-cache
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
 Environment=MKL_NUM_THREADS=1
 Environment=TB_ACTOR=agent
-Environment=TB_API_URL=http://127.0.0.1:4200
+Environment=TB_API_URL=__TB_API_URL__
 EnvironmentFile=-__STATE_DIR__/sidecar.env
 ExecStart=/usr/bin/env uv run --project __REPO__/backend --no-sync uvicorn sidecar.server:app --host 127.0.0.1 --port 4201 --timeout-keep-alive 65
 Restart=always

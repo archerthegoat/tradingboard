@@ -5,8 +5,9 @@ import json
 import math
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -16,14 +17,21 @@ from pydantic import BaseModel, Field
 from app.data import cftc, store
 from app.data import shiller as shiller_data
 from app.deps import ReadConn
-from app.domain import breadth, market, positioning, risk, volatility
+from app.domain import breadth, macro_dimensions, market, plumbing, positioning, risk, volatility
 from app.domain import quant_math as qm
 from app.domain import regime_stability as rs
+from app.domain.calendar import available_on
 from app.domain.market import ChangeMode, Series
 from app.screens import memo
 from app.screens.events import EventPrompt, evaluate_published_prompts
 from app.screens.memo import remember
 from app.screens.plumbing import PlumbingSummaryModel, load_plumbing_summary
+from app.screens.sectors import (
+    BROAD_EQUITY_FLOW_ETFS,
+    PostcloseConfirmationModel,
+    _batch_large_net_flows,
+    build_postclose_confirmation_from_series,
+)
 from app.universe import TRACKED
 
 router = APIRouter()
@@ -314,6 +322,204 @@ class _CrossAsset36Cache(BaseModel):
     rows: list[CrossAssetRowModel]
 
 
+class CollateralStateModel(BaseModel):
+    as_of: str | None = None
+    state_code: macro_dimensions.CollateralStateCode
+    label_zh: str
+    summary_zh: str
+    tone: macro_dimensions.Tone
+    cashification_signals: list[str] = Field(default_factory=list)
+    cashification_signal_codes: list[str] = Field(default_factory=list)
+    gold_silver_decoupling: float | None = None
+    dxy_5d_pct: float | None = None
+    us10y_5d_bp: float | None = None
+    spy_5d_pct: float | None = None
+    gld_5d_pct: float | None = None
+    corr_gld_spy_63d: float | None = None
+    corr_tlt_spy_63d: float | None = None
+    us30y_5d_bp: float | None = None
+    slv_5d_pct: float | None = None
+    wti_5d_pct: float | None = None
+    vix_level: float | None = None
+    hy_oas_pct: float | None = None
+
+
+class VolTermHysteresisDayModel(BaseModel):
+    date: str
+    ratio: float | None = None
+    term_state: macro_dimensions.VolTermState
+    throttle_active: bool
+    missing_fail_closed: bool
+    contango_streak: int
+    streak_label: str
+
+
+class VolTermHysteresisModel(BaseModel):
+    as_of: str | None = None
+    ratio: float | None = None
+    term_state: macro_dimensions.VolTermState
+    throttle_active: bool
+    missing_fail_closed: bool
+    contango_streak: int
+    unlock_required: int
+    streak_label: str
+    tone: macro_dimensions.Tone
+    summary_zh: str
+    history: list[VolTermHysteresisDayModel] = Field(default_factory=list)
+
+
+class YieldCurveRegimeModel(BaseModel):
+    regime: macro_dimensions.YieldCurveRegime
+    spread_2s10s_bp: float | None = None
+    us2y_chg_21d_bp: float | None = None
+    us10y_chg_21d_bp: float | None = None
+    label_zh: str
+    explainer_zh: str
+    tone: macro_dimensions.Tone
+
+
+class RmpVsQeModel(BaseModel):
+    code: macro_dimensions.RmpVsQeCode
+    us3m_chg_21d_bp: float | None = None
+    us10y_chg_21d_bp: float | None = None
+    label_zh: str
+    explainer_zh: str
+    tone: macro_dimensions.Tone
+
+
+class FedPivotTriggersModel(BaseModel):
+    claims_gt_240k: bool | None = None
+    curve_2s10s_inverted: bool | None = None
+    spx_below_prior_swing_low: bool | None = None
+    triggered_count: int
+    available_count: int
+    summary_zh: str
+
+
+class GrowthScareFlipModel(BaseModel):
+    oil_firm_and_ust_down: bool | None = None
+    wti_21d_pct: float | None = None
+    us10y_chg_21d_bp: float | None = None
+    label_zh: str
+    explainer_zh: str
+    tone: macro_dimensions.Tone
+
+
+class JpyCarryAlertModel(BaseModel):
+    active: bool | None = None
+    trigger_reason: str | None = None
+    usdjpy_now: float | None = None
+    usdjpy_5d_pct: float | None = None
+    dxy_5d_pct: float | None = None
+    label_zh: str
+    explainer_zh: str
+    tone: macro_dimensions.Tone
+
+
+class FedPivotsAndCarryModel(BaseModel):
+    as_of: str | None = None
+    yield_curve_regime: YieldCurveRegimeModel
+    rmp_vs_qe_test: RmpVsQeModel
+    fed_pivot_triggers: FedPivotTriggersModel
+    growth_scare_flip: GrowthScareFlipModel
+    jpy_carry_alert: JpyCarryAlertModel
+
+
+class OctantAxisModel(BaseModel):
+    key: macro_dimensions.OctantAxisKey
+    quadrant: macro_dimensions.OctantQuadrant
+    label_zh: str
+    raw_value: float | None = None
+    raw_unit: str
+    stress_score: float | None = None
+    prev_stress_score: float | None = None
+    delta_score: float | None = None
+    band: macro_dimensions.OctantBand
+    explainer_zh: str
+
+
+class OctantTelemetryModel(BaseModel):
+    axes: list[OctantAxisModel] = Field(default_factory=list)
+    composite_stress_score: float | None = None
+    composite_band: macro_dimensions.OctantBand
+    composite_regime_zh: str
+    most_worsened_axis: macro_dimensions.OctantAxisKey | None = None
+    most_improved_axis: macro_dimensions.OctantAxisKey | None = None
+    available_axes: int
+
+
+NarrativePinKind = Literal[
+    "regime_switch",
+    "vix_shock",
+    "hy_oas_stress",
+    "breadth_washout",
+    "breadth_thrust",
+    "collateral_state_2",
+]
+
+
+class NarrativeTimelinePointModel(BaseModel):
+    date: str
+    spx_close: float
+    regime: risk.State
+    vix: float | None = None
+    vix_ratio: float | None = None
+    hy_oas: float | None = None
+    sofr_iorb_bp: float | None = None
+    breadth_ma50_pct: float | None = None
+    collateral_state: macro_dimensions.CollateralStateCode | None = None
+    octant_scores: dict[macro_dimensions.OctantAxisKey, float | None] = Field(default_factory=dict)
+
+
+class NarrativeMilestonePinModel(BaseModel):
+    date: str
+    kind: NarrativePinKind
+    label_zh: str
+    detail_zh: str
+    tone: macro_dimensions.Tone
+    spx_close: float | None = None
+
+
+class NarrativeTimelineModel(BaseModel):
+    range: market.MacroChartRange = "5Y"
+    cadence: Literal["weekly_plus_milestones", "daily"] = "weekly_plus_milestones"
+    as_of: str | None = None
+    points: list[NarrativeTimelinePointModel] = Field(default_factory=list)
+    regime_zones: list[RegimeZoneModel] = Field(default_factory=list)
+    milestone_pins: list[NarrativeMilestonePinModel] = Field(default_factory=list)
+
+
+class Baa10yPercentilesModel(BaseModel):
+    """Long-horizon expanding causal BAA10Y percentiles (40Y cycle context, zero lookahead)."""
+
+    start_date: str | None = None
+    as_of: str | None = None
+    obs_count: int = 0
+    latest: float | None = None
+    p20: float | None = None
+    p50: float | None = None
+    p80: float | None = None
+    dates: list[str] = Field(default_factory=list)
+    baa10y_p20: list[float | None] = Field(default_factory=list)
+    baa10y_p50: list[float | None] = Field(default_factory=list)
+    baa10y_p80: list[float | None] = Field(default_factory=list)
+
+
+class FedBalanceSheetDelta13wModel(BaseModel):
+    """13-week marginal change ($B) per independent H.4.1 component (zero summed scalar)."""
+
+    unit: Literal["bn_usd"] = "bn_usd"
+    dates: list[str] = Field(default_factory=list)
+    walcl_delta_13w_b: list[float | None] = Field(default_factory=list)
+    wresbal_delta_13w_b: list[float | None] = Field(default_factory=list)
+    wdtgal_delta_13w_b: list[float | None] = Field(default_factory=list)
+    rrpontsyd_delta_13w_b: list[float | None] = Field(default_factory=list)
+    latest_walcl_delta_13w_b: float | None = None
+    latest_wresbal_delta_13w_b: float | None = None
+    latest_wdtgal_delta_13w_b: float | None = None
+    latest_rrpontsyd_delta_13w_b: float | None = None
+
+
 class MacroChartsResponse(BaseModel):
     range: market.MacroChartRange
     as_of: str | None
@@ -322,6 +528,12 @@ class MacroChartsResponse(BaseModel):
     credit_spreads: CreditSpreadsChartModel
     fed_balance_sheet: FedBalanceSheetChartModel
     cross_asset_36: list[CrossAssetRowModel]
+    yield_curve_regime: YieldCurveRegimeModel | None = None
+    rmp_vs_qe_test: RmpVsQeModel | None = None
+    fed_pivots_and_carry: FedPivotsAndCarryModel | None = None
+    hy_oas_start_date: str | None = None
+    baa10y_percentiles: Baa10yPercentilesModel | None = None
+    fed_balance_sheet_delta_13w: FedBalanceSheetDelta13wModel | None = None
 
 
 class VolRegimeZoneModel(BaseModel):
@@ -386,6 +598,12 @@ class MarketScreen(BaseModel):
     slow_cycle_footnote: SlowCycleFootnoteModel | None = None
     trend_benchmarks: list[TrendBenchmark] = Field(default_factory=list)
     spy_qqq_structure: SpyQqqStructureModel | None = None
+    collateral_state: CollateralStateModel | None = None
+    vol_term_hysteresis: VolTermHysteresisModel | None = None
+    fed_pivots_and_carry: FedPivotsAndCarryModel | None = None
+    postclose_confirmation: PostcloseConfirmationModel | None = None
+    octant_telemetry: OctantTelemetryModel | None = None
+    narrative_timeline: NarrativeTimelineModel | None = None
     plumbing: PlumbingSummaryModel
     event_prompts: list[EventPrompt] = Field(default_factory=list)
     groups: list[Group]
@@ -1280,7 +1498,7 @@ def _build_spy_qqq_structure(
     *,
     spx_members: list[str],
     spx_bars_map: dict[str, list],
-) -> SpyQqqStructureModel:
+) -> tuple[SpyQqqStructureModel, list[breadth.BreadthHistoryPoint]]:
     spy_struct = _build_index_structure_series("SPY", "标普500 ETF", x.bars("SPY"), as_of)
     qqq_struct = _build_index_structure_series("QQQ", "纳指100 ETF", x.bars("QQQ"), as_of)
     session_dates = spy_struct.dates
@@ -1290,16 +1508,932 @@ def _build_spy_qqq_structure(
         )
         extreme_spans = _merge_breadth_extreme_spans(b_hist)
     else:
+        b_hist = []
         extreme_spans = []
-    return SpyQqqStructureModel(
-        spy=spy_struct,
-        qqq=qqq_struct,
-        breadth_extreme_spans=extreme_spans,
+    return (
+        SpyQqqStructureModel(
+            spy=spy_struct,
+            qqq=qqq_struct,
+            breadth_extreme_spans=extreme_spans,
+        ),
+        b_hist,
+    )
+
+
+def collateral_state_to_model(
+    res: macro_dimensions.CollateralStateResult,
+) -> CollateralStateModel:
+    return CollateralStateModel(
+        as_of=res.as_of,
+        state_code=res.state_code,
+        label_zh=res.label_zh,
+        summary_zh=res.summary_zh,
+        tone=res.tone,
+        cashification_signals=list(res.cashification_signals),
+        cashification_signal_codes=list(res.cashification_signal_codes),
+        gold_silver_decoupling=res.gold_silver_decoupling,
+        dxy_5d_pct=res.dxy_5d_pct,
+        us10y_5d_bp=res.us10y_5d_bp,
+        spy_5d_pct=res.spy_5d_pct,
+        gld_5d_pct=res.gld_5d_pct,
+        corr_gld_spy_63d=res.corr_gld_spy_63d,
+        corr_tlt_spy_63d=res.corr_tlt_spy_63d,
+        us30y_5d_bp=res.us30y_5d_bp,
+        slv_5d_pct=res.slv_5d_pct,
+        wti_5d_pct=res.wti_5d_pct,
+        vix_level=res.vix_level,
+        hy_oas_pct=res.hy_oas_pct,
+    )
+
+
+def build_collateral_state_model(
+    *,
+    dxy: Series,
+    us10y: Series,
+    spy: Series,
+    gld: Series,
+    tlt: Series,
+    us30y: Series,
+    slv: Series,
+    wti: Series,
+    vix: Series,
+    hy_oas: Series,
+    as_of: str | None = None,
+) -> CollateralStateModel:
+    """Build strictly causal Collateral 3-State Machine summary (shared by Market & Volatility)."""
+    hy_vis = market.filter_causal(hy_oas, "t1", as_of)
+    res = macro_dimensions.classify_collateral_state_from_series(
+        dxy=dxy,
+        us10y=us10y,
+        spy=spy,
+        gld=gld,
+        tlt=tlt,
+        us30y=us30y,
+        slv=slv,
+        wti=wti,
+        vix=vix,
+        hy_oas=hy_vis,
+        as_of=as_of,
+    )
+    return collateral_state_to_model(res)
+
+
+def vol_term_hysteresis_to_model(
+    res: macro_dimensions.VolTermHysteresisResult,
+    *,
+    history_limit: int = YEAR,
+) -> VolTermHysteresisModel:
+    tail = res.history[-history_limit:] if history_limit > 0 else ()
+    return VolTermHysteresisModel(
+        as_of=res.as_of,
+        ratio=res.ratio,
+        term_state=res.term_state,
+        throttle_active=res.throttle_active,
+        missing_fail_closed=res.missing_fail_closed,
+        contango_streak=res.contango_streak,
+        unlock_required=res.unlock_required,
+        streak_label=res.streak_label,
+        tone=res.tone,
+        summary_zh=res.summary_zh,
+        history=[
+            VolTermHysteresisDayModel(
+                date=pt.date,
+                ratio=pt.ratio,
+                term_state=pt.term_state,
+                throttle_active=pt.throttle_active,
+                missing_fail_closed=pt.missing_fail_closed,
+                contango_streak=pt.contango_streak,
+                streak_label=pt.streak_label,
+            )
+            for pt in tail
+        ],
+    )
+
+
+def build_vol_term_hysteresis_model(
+    vix: Series,
+    vix3m: Series,
+    *,
+    as_of: str | None = None,
+    history_limit: int = YEAR,
+) -> VolTermHysteresisModel:
+    """Walk full causal VIX/VIX3M history with fail-closed missing-day detection."""
+    vix_vis = market.filter_causal(vix, "t0", as_of)
+    vix3m_vis = market.filter_causal(vix3m, "t0", as_of)
+    vix_map = {d: v for d, v in vix_vis if v > 0.0}
+    vix3m_map = {d: v for d, v in vix3m_vis if v > 0.0}
+    common_dates = set(vix_map) & set(vix3m_map)
+    if not common_dates:
+        res = macro_dimensions.compute_vol_term_hysteresis([], as_of=as_of, include_history=True)
+        return vol_term_hysteresis_to_model(res, history_limit=history_limit)
+    else:
+        pass
+    first_common = min(common_dates)
+    ratio_pairs: list[tuple[str, float | None]] = []
+    for d, v_val in vix_vis:
+        if d < first_common:
+            continue
+        else:
+            pass
+        m_val = vix3m_map.get(d)
+        if m_val is not None and m_val > 0.0:
+            ratio_pairs.append((d, v_val / m_val))
+        else:
+            ratio_pairs.append((d, None))
+    res = macro_dimensions.compute_vol_term_hysteresis(
+        ratio_pairs,
+        as_of=as_of,
+        include_history=True,
+    )
+    return vol_term_hysteresis_to_model(res, history_limit=history_limit)
+
+
+def fed_pivots_and_carry_to_model(
+    res: macro_dimensions.RmpFedPivotsResult,
+) -> FedPivotsAndCarryModel:
+    return FedPivotsAndCarryModel(
+        as_of=res.as_of,
+        yield_curve_regime=YieldCurveRegimeModel(
+            regime=res.yield_curve_regime.regime,
+            spread_2s10s_bp=res.yield_curve_regime.spread_2s10s_bp,
+            us2y_chg_21d_bp=res.yield_curve_regime.us2y_chg_21d_bp,
+            us10y_chg_21d_bp=res.yield_curve_regime.us10y_chg_21d_bp,
+            label_zh=res.yield_curve_regime.label_zh,
+            explainer_zh=res.yield_curve_regime.explainer_zh,
+            tone=res.yield_curve_regime.tone,
+        ),
+        rmp_vs_qe_test=RmpVsQeModel(
+            code=res.rmp_vs_qe_test.code,
+            us3m_chg_21d_bp=res.rmp_vs_qe_test.us3m_chg_21d_bp,
+            us10y_chg_21d_bp=res.rmp_vs_qe_test.us10y_chg_21d_bp,
+            label_zh=res.rmp_vs_qe_test.label_zh,
+            explainer_zh=res.rmp_vs_qe_test.explainer_zh,
+            tone=res.rmp_vs_qe_test.tone,
+        ),
+        fed_pivot_triggers=FedPivotTriggersModel(
+            claims_gt_240k=res.fed_pivot_triggers.claims_gt_240k,
+            curve_2s10s_inverted=res.fed_pivot_triggers.curve_2s10s_inverted,
+            spx_below_prior_swing_low=res.fed_pivot_triggers.spx_below_prior_swing_low,
+            triggered_count=res.fed_pivot_triggers.triggered_count,
+            available_count=res.fed_pivot_triggers.available_count,
+            summary_zh=res.fed_pivot_triggers.summary_zh,
+        ),
+        growth_scare_flip=GrowthScareFlipModel(
+            oil_firm_and_ust_down=res.growth_scare_flip.oil_firm_and_ust_down,
+            wti_21d_pct=res.growth_scare_flip.wti_21d_pct,
+            us10y_chg_21d_bp=res.growth_scare_flip.us10y_chg_21d_bp,
+            label_zh=res.growth_scare_flip.label_zh,
+            explainer_zh=res.growth_scare_flip.explainer_zh,
+            tone=res.growth_scare_flip.tone,
+        ),
+        jpy_carry_alert=JpyCarryAlertModel(
+            active=res.jpy_carry_alert.active,
+            trigger_reason=res.jpy_carry_alert.trigger_reason,
+            usdjpy_now=res.jpy_carry_alert.usdjpy_now,
+            usdjpy_5d_pct=res.jpy_carry_alert.usdjpy_5d_pct,
+            dxy_5d_pct=res.jpy_carry_alert.dxy_5d_pct,
+            label_zh=res.jpy_carry_alert.label_zh,
+            explainer_zh=res.jpy_carry_alert.explainer_zh,
+            tone=res.jpy_carry_alert.tone,
+        ),
+    )
+
+
+def _bp_change_n(series: Series, n: int) -> float | None:
+    if n <= 0 or len(series) <= n:
+        return None
+    else:
+        return (series[-1][1] - series[-1 - n][1]) * 100.0
+
+
+def _prior_spx_swing_low(spx_vis: Series) -> float | None:
+    """Prior 63-session SPX swing low strictly excluding the trailing 5 sessions."""
+    if len(spx_vis) < 26:
+        return None
+    else:
+        pass
+    start = max(0, len(spx_vis) - 68)
+    window = [v for _, v in spx_vis[start:-5] if math.isfinite(v) and v > 0.0]
+    if not window:
+        return None
+    else:
+        return min(window)
+
+
+def _normalize_claims_k(raw_val: float | None) -> float | None:
+    if raw_val is None or isinstance(raw_val, bool) or not math.isfinite(raw_val) or raw_val <= 0.0:
+        return None
+    elif raw_val >= 10_000.0:
+        return raw_val / 1000.0
+    else:
+        return float(raw_val)
+
+
+def _build_fed_pivots_and_carry(x: Loader, as_of: str | None) -> FedPivotsAndCarryModel:
+    us3m_vis = market.filter_causal(x.bars("US3M"), "t0", as_of)
+    us2y_vis = market.filter_causal(x.fred("US2Y"), "t1", as_of)
+    us10y_vis = market.filter_causal(x.bars("US10Y"), "t0", as_of)
+    spx_vis = market.filter_causal(x.bars("SPX"), "t0", as_of)
+    wti_vis = market.filter_causal(x.bars("WTI"), "t0", as_of)
+    usdjpy_vis = market.filter_causal(x.bars("USDJPY"), "t0", as_of)
+    dxy_vis = market.filter_causal(x.bars("DXY"), "t0", as_of)
+    icsa_vis = market.filter_causal(x.fred("ICSA"), "t1", as_of)
+
+    claims_k = _normalize_claims_k(icsa_vis[-1][1] if icsa_vis else None)
+    res = macro_dimensions.evaluate_rmp_vs_qe_and_fed_pivots(
+        us2y_now=us2y_vis[-1][1] if us2y_vis else None,
+        us10y_now=us10y_vis[-1][1] if us10y_vis else None,
+        us2y_chg_21d_bp=_bp_change_n(us2y_vis, 21),
+        us10y_chg_21d_bp=_bp_change_n(us10y_vis, 21),
+        us3m_chg_21d_bp=_bp_change_n(us3m_vis, 21),
+        initial_claims_k=claims_k,
+        spx_now=spx_vis[-1][1] if spx_vis else None,
+        spx_prior_swing_low=_prior_spx_swing_low(spx_vis),
+        wti_21d_pct=market.change(wti_vis, 21, "pct"),
+        usdjpy_now=usdjpy_vis[-1][1] if usdjpy_vis else None,
+        usdjpy_5d_pct=market.change(usdjpy_vis, 5, "pct"),
+        dxy_5d_pct=market.change(dxy_vis, 5, "pct"),
+        as_of=as_of,
+    )
+    return fed_pivots_and_carry_to_model(res)
+
+
+def octant_telemetry_to_model(
+    res: macro_dimensions.OctantTelemetryResult,
+) -> OctantTelemetryModel:
+    return OctantTelemetryModel(
+        axes=[
+            OctantAxisModel(
+                key=ax.key,
+                quadrant=ax.quadrant,
+                label_zh=ax.label_zh,
+                raw_value=ax.raw_value,
+                raw_unit=ax.raw_unit,
+                stress_score=ax.stress_score,
+                prev_stress_score=ax.prev_stress_score,
+                delta_score=ax.delta_score,
+                band=ax.band,
+                explainer_zh=ax.explainer_zh,
+            )
+            for ax in res.axes
+        ],
+        composite_stress_score=res.composite_stress_score,
+        composite_band=res.composite_band,
+        composite_regime_zh=res.composite_regime_zh,
+        most_worsened_axis=res.most_worsened_axis,
+        most_improved_axis=res.most_improved_axis,
+        available_axes=res.available_axes,
+    )
+
+
+def _octant_axes_at_date(
+    *,
+    target_date: str | None,
+    spx: Series,
+    vix: Series,
+    vix3m: Series,
+    hy_oas: Series,
+    real10y: Series,
+    usdjpy: Series,
+    sofr_5d_avail: Sequence[tuple[str, float]],
+    breadth_ma50: float | None,
+    sofr_override_bp: float | None = None,
+) -> dict[str, float | None]:
+    spx_vis = market.filter_causal(spx, "t0", target_date)
+    vix_vis = market.filter_causal(vix, "t0", target_date)
+    vix3m_vis = market.filter_causal(vix3m, "t0", target_date)
+    hy_vis = market.filter_causal(hy_oas, "t1", target_date)
+    real_vis = market.filter_causal(real10y, "t1", target_date)
+    jpy_vis = market.filter_causal(usdjpy, "t0", target_date)
+
+    if len(spx_vis) >= 200:
+        ma200 = math.fsum(v for _, v in spx_vis[-200:]) / 200.0
+        trend_spx: float | None = (spx_vis[-1][1] / ma200 - 1.0) * 100.0 if ma200 > 0.0 else None
+    else:
+        trend_spx = None
+
+    vix_val = vix_vis[-1][1] if vix_vis else None
+    vix_ratio_series = market.ratio(vix_vis, vix3m_vis)
+    vix_term = vix_ratio_series[-1][1] if vix_ratio_series else None
+    hy_val = hy_vis[-1][1] if hy_vis else None
+    real_chg_63d = market.change(real_vis, 63, "diff")
+    jpy_5d = market.change(jpy_vis, 5, "pct")
+
+    if sofr_override_bp is not None:
+        sofr_bp: float | None = sofr_override_bp
+    elif target_date is not None:
+        sofr_bp = None
+        for avail_d, val in sofr_5d_avail:
+            if avail_d <= target_date:
+                sofr_bp = val
+            else:
+                break
+    else:
+        sofr_bp = sofr_5d_avail[-1][1] if sofr_5d_avail else None
+
+    return {
+        "trend_spx": trend_spx,
+        "breadth_ma50": breadth_ma50,
+        "vix_level": vix_val,
+        "vix_term": vix_term,
+        "hy_oas": hy_val,
+        "sofr_iorb": sofr_bp,
+        "real10y_chg63d": real_chg_63d,
+        "usdjpy_carry": jpy_5d,
+    }
+
+
+def _build_octant_telemetry(
+    x: Loader,
+    *,
+    as_of: str | None,
+    sofr_5d_avail: Sequence[tuple[str, float]],
+    sofr_now_bp: float | None,
+    breadth_now_ma50: float | None,
+    breadth_ma50_by_date: Mapping[str, float],
+) -> OctantTelemetryModel:
+    spx = x.bars("SPX")
+    vix = x.bars("VIX") if x.bars("VIX") else x.fred("CBOE_VIX")
+    vix3m = _vix3m(x)
+    hy_oas = x.fred("HY_OAS")
+    real10y = x.fred("REAL10Y")
+    usdjpy = x.bars("USDJPY")
+
+    spx_vis = market.filter_causal(spx, "t0", as_of)
+    prev_1m_date = spx_vis[-22][0] if len(spx_vis) > 21 else None
+
+    axes_now = _octant_axes_at_date(
+        target_date=as_of,
+        spx=spx,
+        vix=vix,
+        vix3m=vix3m,
+        hy_oas=hy_oas,
+        real10y=real10y,
+        usdjpy=usdjpy,
+        sofr_5d_avail=sofr_5d_avail,
+        breadth_ma50=breadth_now_ma50,
+        sofr_override_bp=sofr_now_bp,
+    )
+    if prev_1m_date is not None:
+        axes_prev: dict[str, float | None] | None = _octant_axes_at_date(
+            target_date=prev_1m_date,
+            spx=spx,
+            vix=vix,
+            vix3m=vix3m,
+            hy_oas=hy_oas,
+            real10y=real10y,
+            usdjpy=usdjpy,
+            sofr_5d_avail=sofr_5d_avail,
+            breadth_ma50=breadth_ma50_by_date.get(prev_1m_date),
+        )
+    else:
+        axes_prev = None
+
+    res = macro_dimensions.compute_octant_telemetry(axes_now, axes_prev)
+    return octant_telemetry_to_model(res)
+
+
+def _aligned_daily_returns(
+    series_a: Series,
+    series_b: Series,
+) -> tuple[list[str], list[float], list[float]]:
+    b_map = {d: v for d, v in series_b if v > 0.0}
+    aligned = [(d, va, b_map[d]) for d, va in series_a if va > 0.0 and d in b_map]
+    dates: list[str] = []
+    ra: list[float] = []
+    rb: list[float] = []
+    for idx in range(1, len(aligned)):
+        pa, pb = aligned[idx - 1][1], aligned[idx - 1][2]
+        ca, cb = aligned[idx][1], aligned[idx][2]
+        if pa > 0.0 and pb > 0.0:
+            dates.append(aligned[idx][0])
+            ra.append(ca / pa - 1.0)
+            rb.append(cb / pb - 1.0)
+        else:
+            pass
+    return dates, ra, rb
+
+
+def _trailing_corr_at_ptr(
+    ra: Sequence[float],
+    rb: Sequence[float],
+    ptr: int,
+    window: int = 63,
+) -> float | None:
+    if ptr < window:
+        return None
+    else:
+        pass
+    sa = ra[ptr - window : ptr]
+    sb = rb[ptr - window : ptr]
+    mean_a = math.fsum(sa) / float(window)
+    mean_b = math.fsum(sb) / float(window)
+    var_a = math.fsum((x - mean_a) * (x - mean_a) for x in sa)
+    var_b = math.fsum((y - mean_b) * (y - mean_b) for y in sb)
+    denom = math.sqrt(var_a * var_b)
+    if denom <= 1e-15:
+        return None
+    else:
+        cov = math.fsum((x - mean_a) * (y - mean_b) for x, y in zip(sa, sb, strict=True))
+        return round(max(-1.0, min(1.0, cov / denom)), 4)
+
+
+def _build_narrative_timeline(
+    x: Loader,
+    *,
+    chart_range: market.MacroChartRange = "5Y",
+    as_of: str | None = None,
+    breadth_history: Sequence[breadth.BreadthHistoryPoint] = (),
+    sofr_5d_avail: Sequence[tuple[str, float]] | None = None,
+) -> NarrativeTimelineModel:
+    """Build compact causal 5Y narrative timeline (weekly + exact milestone pin dates)."""
+    spx = x.bars("SPX")
+    spx_all_vis = market.filter_causal(spx, "t0", as_of)
+    if not spx_all_vis:
+        return NarrativeTimelineModel(range=chart_range, as_of=as_of)
+    else:
+        pass
+
+    eff_as_of = as_of[:10] if as_of is not None else spx_all_vis[-1][0]
+    start_date = market.range_start_date(eff_as_of, chart_range)
+
+    vix = x.bars("VIX") if x.bars("VIX") else x.fred("CBOE_VIX")
+    vix3m = _vix3m(x)
+    vix_ratio = market.ratio(vix, vix3m)
+    hy_oas = x.fred("HY_OAS")
+    baa10y = x.fred("BAA10Y")
+    real10y = x.fred("REAL10Y")
+    usdjpy = x.bars("USDJPY")
+    dxy = x.bars("DXY")
+    us10y = x.bars("US10Y")
+    spy = x.bars("SPY")
+    gld = x.bars("GLD") if x.bars("GLD") else x.bars("GOLD")
+    tlt = x.bars("TLT")
+
+    spx_reg = market.build_spx_regime_series(
+        spx,
+        vix=vix,
+        hy_oas=hy_oas,
+        baa10y=baa10y,
+        vix_ratio=vix_ratio,
+        as_of=eff_as_of,
+        start_date=start_date,
+    )
+    if not spx_reg.dates:
+        return NarrativeTimelineModel(range=chart_range, as_of=eff_as_of)
+    else:
+        pass
+
+    # Expand regime zones back to per-date regime labels aligned 1:1 with spx_reg.dates.
+    regime_by_date: dict[str, risk.State] = {}
+    z_idx = 0
+    zones_raw = spx_reg.regime_zones
+    for d in spx_reg.dates:
+        while z_idx + 1 < len(zones_raw) and d > zones_raw[z_idx].end:
+            z_idx += 1
+        if z_idx < len(zones_raw) and zones_raw[z_idx].start <= d <= zones_raw[z_idx].end:
+            regime_by_date[d] = zones_raw[z_idx].level
+        else:
+            regime_by_date[d] = "unknown"
+
+    vix_vis = market.filter_causal(vix, "t0", eff_as_of)
+    vix_ratio_vis = market.filter_causal(vix_ratio, "t0", eff_as_of)
+    hy_vis = market.filter_causal(hy_oas, "t1", eff_as_of)
+    real_vis = market.filter_causal(real10y, "t1", eff_as_of)
+    jpy_vis = market.filter_causal(usdjpy, "t0", eff_as_of)
+    dxy_vis = market.filter_causal(dxy, "t0", eff_as_of)
+    us10y_vis = market.filter_causal(us10y, "t0", eff_as_of)
+    spy_vis = market.filter_causal(spy, "t0", eff_as_of)
+    gld_vis = market.filter_causal(gld, "t0", eff_as_of)
+    tlt_vis = market.filter_causal(tlt, "t0", eff_as_of)
+
+    hy_avail = [(available_on(d, "t1"), v) for d, v in hy_vis]
+    real_avail = [(available_on(d, "t1"), v) for d, v in real_vis]
+    if sofr_5d_avail is not None:
+        sofr_avail = list(sofr_5d_avail)
+    else:
+        spread_rows = plumbing.compute_sofr_iorb_spread(
+            x.fred("SOFR"), x.fred("IOER"), x.fred("IORB"), as_of=eff_as_of
+        )
+        med_rows = plumbing.compute_rolling_median([(d, bp) for d, bp, _ in spread_rows])
+        sofr_avail = [(available_on(d, "t1"), val) for d, val in med_rows]
+
+    gld_spy_dates, gld_ra, spy_g_rb = _aligned_daily_returns(gld_vis, spy_vis)
+    tlt_spy_dates, tlt_ra, spy_t_rb = _aligned_daily_returns(tlt_vis, spy_vis)
+
+    breadth_ma50_by_date: dict[str, float] = {}
+    for pt in breadth_history:
+        if pt.gate_passed and pt.above_ma50_pct is not None:
+            breadth_ma50_by_date[pt.date[:10]] = float(pt.above_ma50_pct)
+        else:
+            pass
+
+    spx_close_by_date = dict(zip(spx_reg.dates, spx_reg.spx_close, strict=True))
+    spx_date_set = set(spx_reg.dates)
+
+    # Daily O(N) causal scan collecting daily metrics + exact milestone pins.
+    daily_rows: list[dict[str, object]] = []
+    milestone_pins: list[NarrativeMilestonePinModel] = []
+    pin_dates: set[str] = set()
+
+    vix_ptr = ratio_ptr = hy_ptr = real_ptr = sofr_ptr = jpy_ptr = 0
+    dxy_ptr = u10_ptr = spy_ptr = gld_ptr = gs_ptr = ts_ptr = 0
+    cur_vix: float | None = None
+    cur_ratio: float | None = None
+    cur_hy: float | None = None
+    cur_sofr: float | None = None
+
+    prev_regime: risk.State | None = None
+    last_regime_pin_i: int | None = None
+    last_vix_pin_i: int | None = None
+    last_hy_pin_i: int | None = None
+    last_s2_pin_i: int | None = None
+
+    for idx, (day, spx_c, sma200_c) in enumerate(
+        zip(spx_reg.dates, spx_reg.spx_close, spx_reg.sma200, strict=True)
+    ):
+        while vix_ptr < len(vix_vis) and vix_vis[vix_ptr][0] <= day:
+            cur_vix = vix_vis[vix_ptr][1]
+            vix_ptr += 1
+        while ratio_ptr < len(vix_ratio_vis) and vix_ratio_vis[ratio_ptr][0] <= day:
+            cur_ratio = vix_ratio_vis[ratio_ptr][1]
+            ratio_ptr += 1
+        while hy_ptr < len(hy_avail) and hy_avail[hy_ptr][0] <= day:
+            cur_hy = hy_avail[hy_ptr][1]
+            hy_ptr += 1
+        while real_ptr < len(real_avail) and real_avail[real_ptr][0] <= day:
+            real_ptr += 1
+        while sofr_ptr < len(sofr_avail) and sofr_avail[sofr_ptr][0] <= day:
+            cur_sofr = sofr_avail[sofr_ptr][1]
+            sofr_ptr += 1
+        while jpy_ptr < len(jpy_vis) and jpy_vis[jpy_ptr][0] <= day:
+            jpy_ptr += 1
+        while dxy_ptr < len(dxy_vis) and dxy_vis[dxy_ptr][0] <= day:
+            dxy_ptr += 1
+        while u10_ptr < len(us10y_vis) and us10y_vis[u10_ptr][0] <= day:
+            u10_ptr += 1
+        while spy_ptr < len(spy_vis) and spy_vis[spy_ptr][0] <= day:
+            spy_ptr += 1
+        while gld_ptr < len(gld_vis) and gld_vis[gld_ptr][0] <= day:
+            gld_ptr += 1
+        while gs_ptr < len(gld_spy_dates) and gld_spy_dates[gs_ptr] <= day:
+            gs_ptr += 1
+        while ts_ptr < len(tlt_spy_dates) and tlt_spy_dates[ts_ptr] <= day:
+            ts_ptr += 1
+
+        real_63d: float | None = (
+            real_avail[real_ptr - 1][1] - real_avail[real_ptr - 64][1] if real_ptr >= 64 else None
+        )
+        jpy_5d: float | None = (
+            (jpy_vis[jpy_ptr - 1][1] / jpy_vis[jpy_ptr - 6][1] - 1.0) * 100.0
+            if jpy_ptr >= 6 and jpy_vis[jpy_ptr - 6][1] > 0.0
+            else None
+        )
+        dxy_5d: float | None = (
+            (dxy_vis[dxy_ptr - 1][1] / dxy_vis[dxy_ptr - 6][1] - 1.0) * 100.0
+            if dxy_ptr >= 6 and dxy_vis[dxy_ptr - 6][1] > 0.0
+            else None
+        )
+        u10_5d_bp: float | None = (
+            (us10y_vis[u10_ptr - 1][1] - us10y_vis[u10_ptr - 6][1]) * 100.0
+            if u10_ptr >= 6
+            else None
+        )
+        spy_5d: float | None = (
+            (spy_vis[spy_ptr - 1][1] / spy_vis[spy_ptr - 6][1] - 1.0) * 100.0
+            if spy_ptr >= 6 and spy_vis[spy_ptr - 6][1] > 0.0
+            else None
+        )
+        gld_5d: float | None = (
+            (gld_vis[gld_ptr - 1][1] / gld_vis[gld_ptr - 6][1] - 1.0) * 100.0
+            if gld_ptr >= 6 and gld_vis[gld_ptr - 6][1] > 0.0
+            else None
+        )
+
+        # Causal daily State 2 detection (Path A: 4-asset; Path B: correlation breakdown).
+        state2_quad = (
+            dxy_5d is not None
+            and u10_5d_bp is not None
+            and spy_5d is not None
+            and gld_5d is not None
+            and dxy_5d > 0.0
+            and u10_5d_bp > 0.0
+            and spy_5d < 0.0
+            and gld_5d < 0.0
+        )
+        state2_corr = False
+        if (
+            not state2_quad
+            and spy_5d is not None
+            and spy_5d < 0.0
+            and u10_5d_bp is not None
+            and u10_5d_bp > 10.0
+        ):
+            cg = _trailing_corr_at_ptr(gld_ra, spy_g_rb, gs_ptr, 63)
+            ct = _trailing_corr_at_ptr(tlt_ra, spy_t_rb, ts_ptr, 63)
+            if cg is not None and ct is not None and cg > 0.15 and ct > 0.15:
+                state2_corr = True
+            else:
+                pass
+        else:
+            pass
+
+        day_regime = regime_by_date[day]
+        trend_spx: float | None = (
+            (spx_c / sma200_c - 1.0) * 100.0 if sma200_c is not None and sma200_c > 0.0 else None
+        )
+
+        # Pin 1: Regime switch (entering high or recovering high -> normal).
+        if prev_regime is not None and day_regime != prev_regime:
+            entering_high = day_regime == "high"
+            recovering_normal = prev_regime == "high" and day_regime == "normal"
+            if (entering_high or recovering_normal) and (
+                last_regime_pin_i is None or (idx - last_regime_pin_i) >= 15
+            ):
+                last_regime_pin_i = idx
+                pin_dates.add(day)
+                if entering_high:
+                    milestone_pins.append(
+                        NarrativeMilestonePinModel(
+                            date=day,
+                            kind="regime_switch",
+                            label_zh="切换高压区",
+                            detail_zh=f"宏观综合状态切换至高压避险（SPX {spx_c:.0f}）",
+                            tone="neg",
+                            spx_close=spx_c,
+                        )
+                    )
+                else:
+                    milestone_pins.append(
+                        NarrativeMilestonePinModel(
+                            date=day,
+                            kind="regime_switch",
+                            label_zh="回归常态区",
+                            detail_zh=f"宏观综合状态自高压修复至常态平稳（SPX {spx_c:.0f}）",
+                            tone="pos",
+                            spx_close=spx_c,
+                        )
+                    )
+            else:
+                pass
+        else:
+            pass
+        prev_regime = day_regime
+
+        # Pin 2: VIX >= 30 shock episode onset.
+        if cur_vix is not None and cur_vix >= 30.0:
+            if last_vix_pin_i is None or (idx - last_vix_pin_i) >= 20:
+                last_vix_pin_i = idx
+                pin_dates.add(day)
+                milestone_pins.append(
+                    NarrativeMilestonePinModel(
+                        date=day,
+                        kind="vix_shock",
+                        label_zh="VIX 恐慌脉冲",
+                        detail_zh=f"VIX 触及 {cur_vix:.1f}（≥ 30 高波动阈值）",
+                        tone="neg",
+                        spx_close=spx_c,
+                    )
+                )
+            else:
+                pass
+        else:
+            pass
+
+        # Pin 3: HY OAS >= 5.0% credit stress onset.
+        if cur_hy is not None and cur_hy >= 5.0:
+            if last_hy_pin_i is None or (idx - last_hy_pin_i) >= 20:
+                last_hy_pin_i = idx
+                pin_dates.add(day)
+                milestone_pins.append(
+                    NarrativeMilestonePinModel(
+                        date=day,
+                        kind="hy_oas_stress",
+                        label_zh="信用利差承压",
+                        detail_zh=f"高收益债利差 HY OAS 升至 {cur_hy:.2f}%（≥ 5.0% 承压线）",
+                        tone="neg",
+                        spx_close=spx_c,
+                    )
+                )
+            else:
+                pass
+        else:
+            pass
+
+        # Pin 4: Collateral State 2 episode onset.
+        if state2_quad or state2_corr:
+            if last_s2_pin_i is None or (idx - last_s2_pin_i) >= 15:
+                last_s2_pin_i = idx
+                pin_dates.add(day)
+                milestone_pins.append(
+                    NarrativeMilestonePinModel(
+                        date=day,
+                        kind="collateral_state_2",
+                        label_zh="状态二 · 美元向心现金化",
+                        detail_zh="美元与美债利率走高叠加股金承压或对冲相关性转正，传统分散对冲阶段失灵",
+                        tone="neg",
+                        spx_close=spx_c,
+                    )
+                )
+            else:
+                pass
+        else:
+            pass
+
+        daily_rows.append(
+            {
+                "date": day,
+                "spx_close": spx_c,
+                "regime": day_regime,
+                "trend_spx": trend_spx,
+                "vix": cur_vix,
+                "vix_ratio": cur_ratio,
+                "hy_oas": cur_hy,
+                "sofr_iorb_bp": cur_sofr,
+                "real10y_chg63d": real_63d,
+                "usdjpy_carry": jpy_5d,
+                "breadth_ma50": breadth_ma50_by_date.get(day),
+                "dxy_5d": dxy_5d,
+                "u10_5d_bp": u10_5d_bp,
+                "spy_5d": spy_5d,
+                "gld_5d": gld_5d,
+                "gs_ptr": gs_ptr,
+                "ts_ptr": ts_ptr,
+            }
+        )
+
+    # Pin 5 & 6: Breadth capitulation washout & thrust dates (when breadth history available).
+    if breadth_history:
+        rsp_vis = market.filter_causal(x.bars("RSP"), "t0", eff_as_of)
+        spy_map_rsp = {d: v for d, v in spy_vis if v > 0.0}
+        rsp_spy_map = {d: v / spy_map_rsp[d] for d, v in rsp_vis if v > 0.0 and d in spy_map_rsp}
+        b_rows = [
+            {
+                "date": pt.date,
+                "gate_passed": pt.gate_passed,
+                "spx_close": spx_close_by_date.get(pt.date[:10]),
+                "above_ema20_pct": pt.above_ema20_pct,
+                "above_ma50_pct": pt.above_ma50_pct,
+            }
+            for pt in breadth_history
+        ]
+        b_three = macro_dimensions.classify_breadth_three_state(
+            b_rows,
+            rsp_spy_by_date=rsp_spy_map if rsp_spy_map else None,
+            cooldown_days=10,
+            as_of=eff_as_of,
+        )
+        for w_day in b_three.washout_dates:
+            if w_day in spx_date_set:
+                pin_dates.add(w_day)
+                milestone_pins.append(
+                    NarrativeMilestonePinModel(
+                        date=w_day,
+                        kind="breadth_washout",
+                        label_zh="广度全面出清",
+                        detail_zh="SP500 20EMA < 20% 且 50DMA < 25%，成分股进入出清冰点",
+                        tone="neg",
+                        spx_close=spx_close_by_date.get(w_day),
+                    )
+                )
+            else:
+                pass
+        for t_day in b_three.thrust_dates:
+            if t_day in spx_date_set:
+                pin_dates.add(t_day)
+                milestone_pins.append(
+                    NarrativeMilestonePinModel(
+                        date=t_day,
+                        kind="breadth_thrust",
+                        label_zh="广度推力确认",
+                        detail_zh="SP500 20EMA 广度自低位快速拉升至 ≥ 80%，显现广谱转强推力",
+                        tone="pos",
+                        spx_close=spx_close_by_date.get(t_day),
+                    )
+                )
+            else:
+                pass
+    else:
+        pass
+
+    # Sample weekly (last session of each ISO week) + first/last + every milestone pin date.
+    n_days = len(daily_rows)
+    selected_indices: list[int] = []
+    for idx in range(n_days):
+        day_str = str(daily_rows[idx]["date"])
+        is_edge = idx == 0 or idx == n_days - 1
+        is_pin = day_str in pin_dates
+        if idx < n_days - 1:
+            next_str = str(daily_rows[idx + 1]["date"])
+            iso_cur = date.fromisoformat(day_str).isocalendar()[:2]
+            iso_nxt = date.fromisoformat(next_str).isocalendar()[:2]
+            is_week_end = iso_cur != iso_nxt
+        else:
+            is_week_end = True
+        if is_edge or is_pin or is_week_end:
+            selected_indices.append(idx)
+        else:
+            pass
+
+    points: list[NarrativeTimelinePointModel] = []
+    for idx in selected_indices:
+        row = daily_rows[idx]
+        day_str = str(row["date"])
+        axes_map: dict[str, float | None] = {
+            "trend_spx": row["trend_spx"],  # type: ignore[dict-item]
+            "breadth_ma50": row["breadth_ma50"],  # type: ignore[dict-item]
+            "vix_level": row["vix"],  # type: ignore[dict-item]
+            "vix_term": row["vix_ratio"],  # type: ignore[dict-item]
+            "hy_oas": row["hy_oas"],  # type: ignore[dict-item]
+            "sofr_iorb": row["sofr_iorb_bp"],  # type: ignore[dict-item]
+            "real10y_chg63d": row["real10y_chg63d"],  # type: ignore[dict-item]
+            "usdjpy_carry": row["usdjpy_carry"],  # type: ignore[dict-item]
+        }
+        oct_res = macro_dimensions.compute_octant_telemetry(axes_map)
+        oct_scores: dict[macro_dimensions.OctantAxisKey, float | None] = {
+            ax.key: ax.stress_score for ax in oct_res.axes
+        }
+        cg_pt = _trailing_corr_at_ptr(gld_ra, spy_g_rb, int(row["gs_ptr"]), 63)  # type: ignore[arg-type]
+        ct_pt = _trailing_corr_at_ptr(tlt_ra, spy_t_rb, int(row["ts_ptr"]), 63)  # type: ignore[arg-type]
+        col_res = macro_dimensions.classify_collateral_state(
+            dxy_5d_pct=row["dxy_5d"],  # type: ignore[arg-type]
+            us10y_5d_bp=row["u10_5d_bp"],  # type: ignore[arg-type]
+            spy_5d_pct=row["spy_5d"],  # type: ignore[arg-type]
+            gld_5d_pct=row["gld_5d"],  # type: ignore[arg-type]
+            corr_gld_spy_63d=cg_pt,
+            corr_tlt_spy_63d=ct_pt,
+            vix_level=row["vix"],  # type: ignore[arg-type]
+            hy_oas_pct=row["hy_oas"],  # type: ignore[arg-type]
+            as_of=day_str,
+        )
+        points.append(
+            NarrativeTimelinePointModel(
+                date=day_str,
+                spx_close=float(row["spx_close"]),  # type: ignore[arg-type]
+                regime=row["regime"],  # type: ignore[arg-type]
+                vix=_opt_round(row["vix"], 2),  # type: ignore[arg-type]
+                vix_ratio=_opt_round(row["vix_ratio"], 4),  # type: ignore[arg-type]
+                hy_oas=_opt_round(row["hy_oas"], 2),  # type: ignore[arg-type]
+                sofr_iorb_bp=_opt_round(row["sofr_iorb_bp"], 1),  # type: ignore[arg-type]
+                breadth_ma50_pct=_opt_round(row["breadth_ma50"], 2),  # type: ignore[arg-type]
+                collateral_state=col_res.state_code,
+                octant_scores=oct_scores,
+            )
+        )
+
+    milestone_pins.sort(key=lambda p: (p.date, p.kind))
+    zones = [
+        RegimeZoneModel(start=z.start, end=z.end, level=z.level, label=z.label)
+        for z in spx_reg.regime_zones
+    ]
+    return NarrativeTimelineModel(
+        range=chart_range,
+        cadence="weekly_plus_milestones",
+        as_of=eff_as_of,
+        points=points,
+        regime_zones=zones,
+        milestone_pins=milestone_pins,
+    )
+
+
+def _market_timeline_cache_key(chart_range: market.MacroChartRange, as_of: str | None) -> str:
+    if as_of is None:
+        return f"market-timeline:v8:r={chart_range}"
+    else:
+        return f"market-timeline:v8:r={chart_range}:as_of={as_of[:10]}"
+
+
+def _build_market_timeline_uncached(
+    conn: sqlite3.Connection,
+    *,
+    chart_range: market.MacroChartRange = "5Y",
+    as_of: str | None = None,
+) -> NarrativeTimelineModel:
+    x = Loader(conn)
+    x.preload_bars(["SPX", "SPY", "RSP", "VIX", "USDJPY", "DXY", "US10Y", "GLD", "GOLD", "TLT"])
+    spx = x.bars("SPX")
+    eff_as_of = as_of[:10] if as_of is not None else (spx[-1][0] if spx else None)
+    spx_members = _spx_members()
+    spy_vis = market.filter_causal(x.bars("SPY"), "t0", eff_as_of)
+    session_dates = [d for d, _ in spy_vis[-YEAR:]]
+    if session_dates and spx_members:
+        spx_bar_limit = breadth.HISTORY_DAYS + breadth.MA50_WINDOW + 10
+        spx_bars_map = store.recent_bars(conn, spx_members, limit=spx_bar_limit, as_of=eff_as_of)
+        b_hist = breadth.compute_breadth_history(
+            spx_members, spx_bars_map, session_dates, limit=YEAR
+        )
+    else:
+        b_hist = []
+    return _build_narrative_timeline(
+        x,
+        chart_range=chart_range,
+        as_of=eff_as_of,
+        breadth_history=b_hist,
     )
 
 
 def _market_cache_key() -> str:
-    return f"market:{risk.RISK_COPY_VERSION}:4p:v7"
+    return f"market:{risk.RISK_COPY_VERSION}:4p:v8"
 
 
 def market_screen(conn: sqlite3.Connection) -> MarketScreen:
@@ -1309,6 +2443,25 @@ def market_screen(conn: sqlite3.Connection) -> MarketScreen:
 @router.get("/api/screens/market", operation_id="getMarketScreen", response_model=MarketScreen)
 def get_market_screen(request: Request, conn: ReadConn) -> Response:
     return memo.cached_response(request, conn, _market_cache_key(), lambda: _market_screen(conn))
+
+
+@router.get(
+    "/api/screens/market-timeline",
+    operation_id="getMarketTimeline",
+    response_model=NarrativeTimelineModel,
+)
+def get_market_timeline(
+    request: Request,
+    conn: ReadConn,
+    chart_range: Annotated[market.MacroChartRange, Query(alias="range")] = "5Y",
+) -> Response:
+    """Compact causal multi-year narrative timeline with 8-axis Octant scores & milestone pins."""
+    return memo.cached_response(
+        request,
+        conn,
+        _market_timeline_cache_key(chart_range, None),
+        lambda: _build_market_timeline_uncached(conn, chart_range=chart_range),
+    )
 
 
 _MARKET_PRELOAD_SYMBOLS: tuple[str, ...] = (
@@ -1327,6 +2480,9 @@ _MARKET_PRELOAD_SYMBOLS: tuple[str, ...] = (
     "MOVE",
     "HYG",
     "IEF",
+    "TLT",
+    "GLD",
+    "SLV",
     "US3M",
     "US10Y",
     "US30Y",
@@ -1417,27 +2573,109 @@ def _market_screen(conn: sqlite3.Connection) -> MarketScreen:
     summary = _summary(readings, histories, calendar, x.bars("SPX"))
     screen_as_of = by_key["SPX"].as_of
     plumbing_summary = load_plumbing_summary(conn, screen_as_of)
+    four_pillars = _build_four_pillars(
+        conn,
+        x,
+        plumbing_summary,
+        screen_as_of,
+        spx_members=spx_members,
+        preloaded_bars=spx_bars_map,
+    )
+    spy_qqq_structure, b_hist = _build_spy_qqq_structure(
+        x,
+        screen_as_of,
+        spx_members=spx_members,
+        spx_bars_map=spx_bars_map,
+    )
+    vix_series = x.bars("VIX") if x.bars("VIX") else x.fred("CBOE_VIX")
+    gld_series = x.bars("GLD") if x.bars("GLD") else x.bars("GOLD")
+    slv_series = x.bars("SLV") if x.bars("SLV") else x.bars("SILVER")
+    collateral_state = build_collateral_state_model(
+        dxy=x.bars("DXY"),
+        us10y=x.bars("US10Y"),
+        spy=x.bars("SPY"),
+        gld=gld_series,
+        tlt=x.bars("TLT"),
+        us30y=x.bars("US30Y"),
+        slv=slv_series,
+        wti=x.bars("WTI"),
+        vix=vix_series,
+        hy_oas=x.fred("HY_OAS"),
+        as_of=screen_as_of,
+    )
+    vol_term_hysteresis = build_vol_term_hysteresis_model(
+        vix_series,
+        _vix3m(x),
+        as_of=screen_as_of,
+        history_limit=YEAR,
+    )
+    fed_pivots_and_carry = _build_fed_pivots_and_carry(x, screen_as_of)
+    broad_flows = _batch_large_net_flows(conn, BROAD_EQUITY_FLOW_ETFS, as_of=screen_as_of)
+    postclose_confirmation = build_postclose_confirmation_from_series(
+        spy_closes=x.bars("SPY"),
+        qqq_closes=x.bars("QQQ"),
+        xl_closes_list=[x.bars(s) for s, _ in SECTORS],
+        broad_etf_flows=broad_flows,
+        as_of=screen_as_of,
+        allow_flow_lag_fallback=True,
+    )
+    sofr_spread = plumbing.compute_sofr_iorb_spread(
+        x.fred("SOFR"), x.fred("IOER"), x.fred("IORB"), as_of=screen_as_of
+    )
+    sofr_med_rows = plumbing.compute_rolling_median([(d, bp) for d, bp, _ in sofr_spread])
+    sofr_5d_avail = [(available_on(d, "t1"), val) for d, val in sofr_med_rows]
+    breadth_ma50_by_date = {
+        pt.date[:10]: float(pt.above_ma50_pct)
+        for pt in b_hist
+        if pt.gate_passed and pt.above_ma50_pct is not None
+    }
+    breadth_now_ma50 = next(
+        (m.value for m in four_pillars.trend_breadth.metrics if m.key == "SPX_ABOVE_50DMA"),
+        None,
+    )
+    if breadth_now_ma50 is None and breadth_ma50_by_date:
+        recent_days = (
+            [d[:10] for d in calendar[-6:]] if calendar else [pt.date[:10] for pt in b_hist[-6:]]
+        )
+        for cand_day in reversed(recent_days):
+            cand_val = breadth_ma50_by_date.get(cand_day)
+            if cand_val is not None:
+                breadth_now_ma50 = cand_val
+                break
+            else:
+                pass
+    else:
+        pass
+    octant_telemetry = _build_octant_telemetry(
+        x,
+        as_of=screen_as_of,
+        sofr_5d_avail=sofr_5d_avail,
+        sofr_now_bp=plumbing_summary.sofr_iorb_5d_median_bp,
+        breadth_now_ma50=breadth_now_ma50,
+        breadth_ma50_by_date=breadth_ma50_by_date,
+    )
+    narrative_timeline = _build_narrative_timeline(
+        x,
+        chart_range="5Y",
+        as_of=screen_as_of,
+        breadth_history=b_hist,
+        sofr_5d_avail=sofr_5d_avail,
+    )
     return MarketScreen(
         as_of=screen_as_of,
         risk_version=risk.RISK_VERSION,
         today=_today(summary.conclusion, by_key, summary.channels),
         summary=summary,
-        four_pillars=_build_four_pillars(
-            conn,
-            x,
-            plumbing_summary,
-            screen_as_of,
-            spx_members=spx_members,
-            preloaded_bars=spx_bars_map,
-        ),
+        four_pillars=four_pillars,
         slow_cycle_footnote=_build_slow_cycle_footnote(x, screen_as_of),
         trend_benchmarks=_trend_benchmarks(x, screen_as_of),
-        spy_qqq_structure=_build_spy_qqq_structure(
-            x,
-            screen_as_of,
-            spx_members=spx_members,
-            spx_bars_map=spx_bars_map,
-        ),
+        spy_qqq_structure=spy_qqq_structure,
+        collateral_state=collateral_state,
+        vol_term_hysteresis=vol_term_hysteresis,
+        fed_pivots_and_carry=fed_pivots_and_carry,
+        postclose_confirmation=postclose_confirmation,
+        octant_telemetry=octant_telemetry,
+        narrative_timeline=narrative_timeline,
         plumbing=plumbing_summary,
         event_prompts=evaluate_published_prompts(conn, screen_as_of),
         groups=groups,
@@ -1541,11 +2779,111 @@ def _build_cross_asset_36(conn: sqlite3.Connection, as_of: str | None) -> list[C
     return rows
 
 
+def _build_baa10y_percentiles(
+    baa10y: Series,
+    visible_dates: Sequence[str],
+    *,
+    as_of: str | None,
+) -> Baa10yPercentilesModel:
+    """Compute strictly causal 40Y expanding BAA10Y P20/P50/P80 over full visible history."""
+    baa_vis = market.filter_causal(baa10y, "t1", as_of)
+    if not baa_vis:
+        return Baa10yPercentilesModel(dates=list(visible_dates))
+    else:
+        pass
+    quantiles = market.expanding_quantiles(baa_vis, min_obs=market.CREDIT_PERCENTILE_MIN_OBS)
+    q_map = {d: (p20, p50, p80) for d, p20, p50, p80 in quantiles}
+    latest_p20, latest_p50, latest_p80 = quantiles[-1][1:]
+    return Baa10yPercentilesModel(
+        start_date=baa_vis[0][0],
+        as_of=baa_vis[-1][0],
+        obs_count=len(baa_vis),
+        latest=round(baa_vis[-1][1], 4),
+        p20=latest_p20,
+        p50=latest_p50,
+        p80=latest_p80,
+        dates=list(visible_dates),
+        baa10y_p20=[q_map[d][0] if d in q_map else None for d in visible_dates],
+        baa10y_p50=[q_map[d][1] if d in q_map else None for d in visible_dates],
+        baa10y_p80=[q_map[d][2] if d in q_map else None for d in visible_dates],
+    )
+
+
+def _weekly_delta_13w_map(series_b: Series) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for idx in range(13, len(series_b)):
+        out[series_b[idx][0]] = round(series_b[idx][1] - series_b[idx - 13][1], 2)
+    return out
+
+
+def _latest_non_null(vals: Sequence[float | None]) -> float | None:
+    for v in reversed(vals):
+        if v is not None:
+            return v
+        else:
+            pass
+    return None
+
+
+def _build_fed_balance_sheet_delta_13w(
+    *,
+    walcl: Series,
+    wresbal: Series,
+    wdtgal: Series,
+    rrpontsyd: Series,
+    as_of: str | None,
+    start_date: str | None,
+) -> FedBalanceSheetDelta13wModel:
+    """Compute independent 13-week marginal change ($B) for each H.4.1 component (zero sum)."""
+    walcl_vis = market.filter_causal(walcl, "h41_wed_to_fri", as_of)
+    wresbal_vis = market.filter_causal(wresbal, "h41_wed_to_fri", as_of)
+    wdtgal_vis = market.filter_causal(wdtgal, "h41_wed_to_fri", as_of)
+    rrp_vis = market.filter_causal(rrpontsyd, "t1", as_of)
+
+    walcl_b = [(d, v / 1000.0) for d, v in walcl_vis]
+    wresbal_b = [(d, v / 1000.0) for d, v in wresbal_vis]
+    wdtgal_b = [(d, v / 1000.0) for d, v in wdtgal_vis]
+    rrp_map = {d: v for d, v in rrp_vis}
+
+    walcl_d13 = _weekly_delta_13w_map(walcl_b)
+    wresbal_d13 = _weekly_delta_13w_map(wresbal_b)
+    wdtgal_d13 = _weekly_delta_13w_map(wdtgal_b)
+
+    h41_dates = {d for d, _ in walcl_b} | {d for d, _ in wresbal_b} | {d for d, _ in wdtgal_b}
+    full_dates = sorted(h41_dates if h41_dates else set(rrp_map))
+    rrp_d13: dict[str, float] = {}
+    for idx in range(13, len(full_dates)):
+        d_cur = full_dates[idx]
+        d_prev = full_dates[idx - 13]
+        if d_cur in rrp_map and d_prev in rrp_map:
+            rrp_d13[d_cur] = round(rrp_map[d_cur] - rrp_map[d_prev], 2)
+        else:
+            pass
+
+    visible_dates = [d for d in full_dates if start_date is None or d >= start_date]
+    walcl_vals = [walcl_d13.get(d) for d in visible_dates]
+    wresbal_vals = [wresbal_d13.get(d) for d in visible_dates]
+    wdtgal_vals = [wdtgal_d13.get(d) for d in visible_dates]
+    rrp_vals = [rrp_d13.get(d) for d in visible_dates]
+    return FedBalanceSheetDelta13wModel(
+        unit="bn_usd",
+        dates=visible_dates,
+        walcl_delta_13w_b=walcl_vals,
+        wresbal_delta_13w_b=wresbal_vals,
+        wdtgal_delta_13w_b=wdtgal_vals,
+        rrpontsyd_delta_13w_b=rrp_vals,
+        latest_walcl_delta_13w_b=_latest_non_null(walcl_vals),
+        latest_wresbal_delta_13w_b=_latest_non_null(wresbal_vals),
+        latest_wdtgal_delta_13w_b=_latest_non_null(wdtgal_vals),
+        latest_rrpontsyd_delta_13w_b=_latest_non_null(rrp_vals),
+    )
+
+
 def _macro_charts_cache_key(chart_range: market.MacroChartRange, as_of: str | None) -> str:
     if as_of is None:
-        return f"macro-charts:r={chart_range}"
+        return f"macro-charts:v8:r={chart_range}"
     else:
-        return f"macro-charts:r={chart_range}:as_of={as_of[:10]}"
+        return f"macro-charts:v8:r={chart_range}:as_of={as_of[:10]}"
 
 
 def _build_macro_charts_uncached(
@@ -1556,7 +2894,7 @@ def _build_macro_charts_uncached(
 ) -> MacroChartsResponse:
     """Build multi-year causal macro charts & 36-ETF cross-asset scoreboard."""
     x = Loader(conn)
-    x.preload_bars(["SPX", "VIX", "US3M", "US5Y", "US10Y", "US30Y"])
+    x.preload_bars(["SPX", "VIX", "US3M", "US5Y", "US10Y", "US30Y", "WTI", "USDJPY", "DXY"])
     spx = x.bars("SPX")
     if as_of is not None:
         eff_as_of: str | None = as_of[:10]
@@ -1571,6 +2909,10 @@ def _build_macro_charts_uncached(
     vix_ratio = market.ratio(vix, _vix3m(x))
     hy_oas = x.fred("HY_OAS")
     baa10y = x.fred("BAA10Y")
+    walcl = x.fred("WALCL")
+    wresbal = x.fred("WRESBAL")
+    wdtgal = x.fred("WDTGAL")
+    rrpontsyd = x.fred("RRPONTSYD")
 
     spx_reg = market.build_spx_regime_series(
         spx,
@@ -1598,11 +2940,23 @@ def _build_macro_charts_uncached(
         start_date=start_date,
     )
     fed_bs = market.build_fed_balance_sheet_series(
-        walcl=x.fred("WALCL"),
-        wresbal=x.fred("WRESBAL"),
-        wdtgal=x.fred("WDTGAL"),
-        rrpontsyd=x.fred("RRPONTSYD"),
+        walcl=walcl,
+        wresbal=wresbal,
+        wdtgal=wdtgal,
+        rrpontsyd=rrpontsyd,
         spx=spx,
+        as_of=eff_as_of,
+        start_date=start_date,
+    )
+    fed_pivots = _build_fed_pivots_and_carry(x, eff_as_of)
+    hy_vis_causal = market.filter_causal(hy_oas, "t1", eff_as_of)
+    hy_oas_start_date = hy_vis_causal[0][0] if hy_vis_causal else None
+    baa10y_percentiles = _build_baa10y_percentiles(baa10y, cs.dates, as_of=eff_as_of)
+    fed_bs_delta_13w = _build_fed_balance_sheet_delta_13w(
+        walcl=walcl,
+        wresbal=wresbal,
+        wdtgal=wdtgal,
+        rrpontsyd=rrpontsyd,
         as_of=eff_as_of,
         start_date=start_date,
     )
@@ -1649,6 +3003,12 @@ def _build_macro_charts_uncached(
             spx_close=list(fed_bs.spx_close),
         ),
         cross_asset_36=cross_asset_36,
+        yield_curve_regime=fed_pivots.yield_curve_regime,
+        rmp_vs_qe_test=fed_pivots.rmp_vs_qe_test,
+        fed_pivots_and_carry=fed_pivots,
+        hy_oas_start_date=hy_oas_start_date,
+        baa10y_percentiles=baa10y_percentiles,
+        fed_balance_sheet_delta_13w=fed_bs_delta_13w,
     )
 
 

@@ -964,11 +964,13 @@ def _build_combine_strategies(
     weighting: pc.WeightingMethod = "equal_weight",
     rebalance: pc.RebalanceFreq = "monthly",
     cov_window: int = pc.DEFAULT_COV_WINDOW,
+    force_dev_only: bool = False,
 ) -> StrategyCombineResponse:
     """Combine 2..5 strategies on common overlap dates with strict 0-peek OOS enforcement.
 
     Forces `dev_only` (`< FINAL_OOS_START`) whenever ANY requested strategy is not
-    `promoted_verified` (or if the ledger hash chain / upstream events fail verification).
+    `promoted_verified` (or if the ledger hash chain / upstream events fail verification),
+    or when `force_dev_only=True` (e.g., `TB_AGENT_TOKEN` caller).
     """
     strategy_ids = _parse_combine_ids(ids_raw)
     rows: list[sqlite3.Row] = []
@@ -1001,7 +1003,9 @@ def _build_combine_strategies(
         else:
             pass
 
-    eff_split: TearsheetSplit = "full_unsealed" if all_promoted_verified else "dev_only"
+    eff_split: TearsheetSplit = (
+        "full_unsealed" if (all_promoted_verified and not force_dev_only) else "dev_only"
+    )
 
     ctx = _StrategyReadContext()
     all_syms: list[str] = []

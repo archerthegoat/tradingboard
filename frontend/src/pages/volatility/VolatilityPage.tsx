@@ -9,17 +9,30 @@ import {
   volatilityQuery,
   type VrpPointModel,
 } from '@/api/queries'
+import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import type { ShadedZone } from '@/components/charts/chartPrimitives'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { type ChartSeriesConfig, LightweightChartWrapper } from '@/components/charts/LightweightChartWrapper'
-import { ChartCard, DataTable, type DataTableColumn, Disclosure, MethodologyPopover, PageSkeleton, Segmented, StaleMark, StatusBadge, type StatusBadgeTone } from '@/components/Primitives'
+import {
+  DataTable,
+  type DataTableColumn,
+  Disclosure,
+  MethodologyPopover,
+  type ObsidianBadgeTone,
+  PageSkeleton,
+  Segmented,
+  StaleMark,
+  StatusBadge,
+  type StatusBadgeTone,
+} from '@/components/Primitives'
+import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { CHART_RANGE_OPTIONS, CHART_RANGE_STORAGE_KEY, type ChartRange, filterPointsByRange } from '@/lib/chartRange'
 import { delta, reading } from '@/lib/format'
 import { formatShortDate, resolveStaleStatus } from '@/lib/stale'
 import { useLocalStorageState } from '@/lib/urlState'
 import { cn } from '@/lib/utils'
 import { fmtFixed, isNum } from '@/pages/market/marketFormat'
-import { TermCurveSvg } from '@/pages/market/marketUi'
+import { CollateralStateBadge, TermCurveSvg, VolTermHysteresisGauge } from '@/pages/market/marketUi'
 
 const REGIME_STYLE: Record<VolatilityScreen['iv_curve']['regime'], { label: string; tone: StatusBadgeTone; stroke: string }> = {
   contango: { label: '正向（Contango）', tone: 'pos', stroke: CHART_COLORS.pos },
@@ -29,6 +42,18 @@ const REGIME_STYLE: Record<VolatilityScreen['iv_curve']['regime'], { label: stri
 }
 const TERM_NODES = ['VIX9D', 'VIX', 'VIX3M', 'VIX6M'] as const
 const pct0 = (v: number | null | undefined) => (isNum(v) ? `${v.toFixed(0)}%` : '—')
+
+const VRP_EXPLAINER: readonly string[] = [
+  'VRP（波动率风险溢价）= VIX（30日隐含波动）− RV20（20日年化已实现波动），绿柱代表期权定价包含正恐慌溢价。',
+  '当红柱出现且背景亮起玫瑰阴影时，说明实际波动已反超隐含波动（VRP 倒挂），市场进入剧烈震荡或被迫去杠杆阶段。',
+  '顶部同步显示 VIX/VIX3M 2 日滞回解锁进度（0/2、1/2、2/2）：触发倒挂后必须连续 2 个交易日回落至 <0.95 升水才算解除节流。',
+]
+
+const TERM_CURVE_EXPLAINER: readonly string[] = [
+  '正常市况下远期波动高于近期（Contango 向上倾斜）；当近端 VIX9D/VIX 急升反超 VIX3M/VIX6M 时，曲线转为倒挂（Backwardation）。',
+  '虚线与点线分别对比 1 周前与 1 月前曲线形态，直观呈现整条波动率期限结构的上移或近端陡峭化。',
+  '右侧独立列出 VXN（纳指100 隐含波动）与 SKEW（虚值看跌尾部左偏定价），辅助判断科技成长与极端尾部对冲需求。',
+]
 
 const IV_NODE_COLS: readonly DataTableColumn<IvPoint>[] = [
   { id: 'key', header: '节点', render: (p) => <><span className="font-mono font-medium text-primary">{p.key}</span><span className="ml-2 text-xs text-secondary">{p.label}</span></> },
@@ -80,6 +105,13 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
   const status = useQuery(statusQuery)
   const [rawRange, setRange] = useLocalStorageState<ChartRange>(CHART_RANGE_STORAGE_KEY, '6M')
   const range: ChartRange = rawRange === '3M' || rawRange === '6M' || rawRange === '1Y' ? rawRange : '6M'
+
+  useReportAiContext({
+    page: embedded ? 'market' : 'volatility',
+    subTab: embedded ? 'cross_asset:iv' : 'iv',
+    timeRange: range,
+  })
+
   const data = query.data
 
   const { heroSeries, heroZones, hasVrpSeries, latestVrp, vrpAvg } = useMemo(() => {
@@ -145,7 +177,6 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
       }
     }
 
-    // Fallback when backend payload has not yet attached vrp_series: plot CBOE VIX / VIX3M cleanly.
     const byHist = Object.fromEntries(data.iv_curve.history.map((s) => [s.key, s]))
     const vixPts = filterPointsByRange(
       (byHist.VIX?.points ?? []).map((p) => ({ time: p.date, value: p.value })),
@@ -213,60 +244,117 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
       ? Math.round((byKey.VIX.value / 16) * 100) / 100
       : null
 
+  const vrpTone: ObsidianBadgeTone =
+    latestVrp == null ? 'neutral' : latestVrp < 0 ? 'neg' : latestVrp >= 8 ? 'warn' : 'pos'
+  const vrpHeadline =
+    latestVrp != null
+      ? latestVrp < 0
+        ? `VRP 倒挂 (${latestVrp.toFixed(1)}pt)：实际已实现波动反超隐含波动，市场处于高震荡压力期`
+        : latestVrp >= 8
+          ? `VRP 恐慌溢价处于高位 (+${latestVrp.toFixed(1)}pt)：期权保护定价显著抬升${vrpAvg != null ? `（${range} 均值 ${vrpAvg > 0 ? '+' : ''}${vrpAvg.toFixed(1)}pt）` : ''}`
+          : `VRP 维持温和正溢价 (+${latestVrp.toFixed(1)}pt)：隐含波动稳健高于已实现波动${vrpAvg != null ? `（${range} 均值 ${vrpAvg > 0 ? '+' : ''}${vrpAvg.toFixed(1)}pt）` : ''}`
+      : data.iv_curve.regime_note
+
+  const isHeaderStressed =
+    data.iv_curve.regime === 'backwardation' ||
+    data.vol_term_hysteresis?.throttle_active ||
+    data.collateral_state?.state_code === 'state_2_centripetal'
+
+  const hasV8Telemetry = Boolean(data.vol_term_hysteresis || data.collateral_state)
+
   const content = (
     <div className={cn('flex flex-col gap-4', !embedded && 'mx-auto max-w-[1440px] p-4')}>
-      <section aria-label="波动顶部" className="tb-glass flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Heading className="text-heading font-semibold tracking-tight text-primary">波动、信用与期权 IV 曲线</Heading>
-          <StatusBadge tone={style.tone}>{style.label}</StatusBadge>
-          {impliedDailyMove != null && (
-            <StatusBadge
-              tone="info"
-              title="Rule of 16：VIX ÷ 16 估算标普 500 单日 1σ 隐含振幅"
-            >
-              <span aria-label="日均隐含振幅">日均隐含振幅 ±{impliedDailyMove.toFixed(2)}%</span>
-            </StatusBadge>
-          )}
-          {latestVrp != null && (
-            <StatusBadge
-              tone={latestVrp < 0 ? 'neg' : latestVrp >= 8 ? 'warn' : 'pos'}
-              title="VRP = VIX − RV20；正值代表隐含波动高于已实现波动（恐慌溢价），负值代表实际波动倒挂"
-            >
-              VRP {latestVrp > 0 ? '+' : ''}{latestVrp.toFixed(1)}pt
-            </StatusBadge>
-          )}
-          <span className="text-secondary">{data.iv_curve.regime_note}</span>
-          <MethodologyPopover
-            label="口径"
-            title="VRP 恐慌溢价、日均隐含振幅与期限结构口径"
-            align="start"
-            items={[
-              {
-                label: 'VRP 恐慌溢价',
-                detail: 'VRP = VIX（30日隐含波动）− RV20（20日年化已实现波动）。绿柱为正溢价，红柱与玫瑰阴影为实际波动反超隐含波动的倒挂区。',
-              },
-              {
-                label: '日均隐含振幅 (±VIX/16%)',
-                detail: '按年化 256 交易日平方根（√256 = 16）换算单日 1σ 隐含波动幅度，仅作客观风险尺度参照。',
-              },
-              {
-                label: 'CBOE 期限结构',
-                detail: `规则 ${data.volatility_version} · 截至 ${data.as_of ?? '—'}。期限曲线 1 周前 / 1 月前对比由 CBOE 节点差值口径反推。`,
-              },
-              {
-                label: '新鲜度与周度频次',
-                detail: '过期或隔离数据统一中性去饱和展示，周度序列不按日度滞后误判。',
-              },
-            ]}
-          />
+      <section
+        aria-label="波动顶部"
+        className={cn(
+          'tb-plate flex flex-col gap-2.5 px-4 py-3 text-xs',
+          isHeaderStressed && 'tb-glow-stress',
+        )}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Heading className="text-heading font-semibold tracking-tight text-primary">波动、信用与期权 IV 曲线</Heading>
+            <StatusBadge tone={style.tone}>{style.label}</StatusBadge>
+            {impliedDailyMove != null && (
+              <StatusBadge
+                tone="info"
+                title="Rule of 16：VIX ÷ 16 估算标普 500 单日 1σ 隐含振幅"
+              >
+                <span aria-label="日均隐含振幅">日均隐含振幅 ±{impliedDailyMove.toFixed(2)}%</span>
+              </StatusBadge>
+            )}
+            {latestVrp != null && (
+              <StatusBadge
+                tone={latestVrp < 0 ? 'neg' : latestVrp >= 8 ? 'warn' : 'pos'}
+                title="VRP = VIX − RV20；正值代表隐含波动高于已实现波动（恐慌溢价），负值代表实际波动倒挂"
+              >
+                VRP {latestVrp > 0 ? '+' : ''}{latestVrp.toFixed(1)}pt
+              </StatusBadge>
+            )}
+            <span className="text-secondary">{data.iv_curve.regime_note}</span>
+            <MethodologyPopover
+              label="口径"
+              title="VRP 恐慌溢价、日均隐含振幅与期限结构口径"
+              align="start"
+              items={[
+                {
+                  label: 'VRP 恐慌溢价',
+                  detail: 'VRP = VIX（30日隐含波动）− RV20（20日年化已实现波动）。绿柱为正溢价，红柱与玫瑰阴影为实际波动反超隐含波动的倒挂区。',
+                },
+                {
+                  label: '日均隐含振幅 (±VIX/16%)',
+                  detail: '按年化 256 交易日平方根（√256 = 16）换算单日 1σ 隐含波动幅度，仅作客观风险尺度参照。',
+                },
+                {
+                  label: 'CBOE 期限结构',
+                  detail: `规则 ${data.volatility_version} · 截至 ${data.as_of ?? '—'}。期限曲线 1 周前 / 1 月前对比由 CBOE 节点差值口径反推。`,
+                },
+                {
+                  label: '新鲜度与周度频次',
+                  detail: '过期或隔离数据统一中性去饱和展示，周度序列不按日度滞后误判。',
+                },
+              ]}
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-secondary">区间</span>
+            <Segmented ariaLabel="波动图表区间" value={range} options={CHART_RANGE_OPTIONS} onChange={setRange} size="xs" />
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-secondary">区间</span>
-          <Segmented ariaLabel="波动图表区间" value={range} options={CHART_RANGE_OPTIONS} onChange={setRange} size="xs" />
-        </div>
+
+        {hasV8Telemetry && (
+          <div
+            aria-label="波动滞回与抵押品遥测条"
+            className="flex flex-wrap items-center gap-2.5 border-t border-border pt-2.5"
+          >
+            {data.vol_term_hysteresis && <VolTermHysteresisGauge hysteresis={data.vol_term_hysteresis} />}
+            {data.collateral_state && <CollateralStateBadge collateral={data.collateral_state} />}
+          </div>
+        )}
       </section>
 
-      <section aria-label="VRP 恐慌溢价主图" className="tb-glass rounded-xl p-3.5">
+      <TelemetryPlate
+        ariaLabel="VRP 恐慌溢价主图"
+        title="VIX vs RV20 (VRP 恐慌溢价)"
+        subtitle={`截至 ${data.as_of ?? '—'} · 区间 ${range}`}
+        verdictHeadline={vrpHeadline}
+        verdictTone={vrpTone}
+        stressed={latestVrp != null && latestVrp < 0}
+        explainerTitle="VIX vs RV20 (VRP) · 怎么看"
+        explainerSteps={VRP_EXPLAINER}
+        chartFocus={{
+          chartId: 'volatility-vrp-hero',
+          title: 'VIX vs RV20 (VRP 恐慌溢价)',
+          summaryMetrics: {
+            range,
+            vix: byKey.VIX?.value ?? null,
+            vrp: latestVrp,
+            implied_daily_move_pct: impliedDailyMove,
+            term_state: data.vol_term_hysteresis?.term_state ?? data.iv_curve.regime,
+            streak: data.vol_term_hysteresis?.streak_label ?? null,
+          },
+        }}
+      >
         <LightweightChartWrapper
           series={heroSeries}
           height={292}
@@ -289,35 +377,66 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
           emptyMessage="暂无 VRP / CBOE 历史序列"
           testId="vrp-hero-chart"
         />
-      </section>
+      </TelemetryPlate>
 
       <div className="grid items-start gap-4 lg:grid-cols-12">
-        <section id="iv" aria-label="期权 IV 期限曲线" className="flex flex-col gap-3 lg:col-span-7">
-          <ChartCard
-            glass
+        <div id="iv" className="lg:col-span-7">
+          <TelemetryPlate
+            ariaLabel="期权 IV 期限曲线"
             title="CBOE VIX 期限结构（VIX9D → VIX6M）"
-            legend={[
-              { id: 'today', label: '今日', color: style.stroke },
-              ...(hasW1 ? [{ id: '1w', label: '1周前', color: '#94A3B8' }] : []),
-              ...(hasM1 ? [{ id: '1m', label: '1月前', color: '#4B586E' }] : []),
-            ]}
+            subtitle={style.label}
+            explainerTitle="CBOE VIX 期限结构 · 怎么看"
+            explainerSteps={TERM_CURVE_EXPLAINER}
+            chartFocus={{
+              chartId: 'volatility-iv-term-curve',
+              title: 'CBOE VIX 期限结构（VIX9D → VIX6M）',
+              summaryMetrics: {
+                vix9d: byKey.VIX9D?.value ?? null,
+                vix: byKey.VIX?.value ?? null,
+                vix3m: byKey.VIX3M?.value ?? null,
+                vix6m: byKey.VIX6M?.value ?? null,
+                regime: data.iv_curve.regime,
+              },
+            }}
+            actions={
+              <div className="flex flex-wrap items-center gap-3 text-xs text-secondary">
+                <span className="inline-flex items-center gap-1.5">
+                  <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: style.stroke }} />
+                  <span>今日</span>
+                </span>
+                {hasW1 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden="true" className="h-2 w-2 rounded-full bg-slate-400" />
+                    <span>1周前</span>
+                  </span>
+                )}
+                {hasM1 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden="true" className="h-2 w-2 rounded-full bg-slate-600" />
+                    <span>1月前</span>
+                  </span>
+                )}
+              </div>
+            }
           >
-            {todayVals.filter(isNum).length >= 2 ? (
-              <TermCurveSvg
-                xLabels={TERM_NODES}
-                height={232}
-                ariaLabel="CBOE IV 期限结构图"
-                curves={[
-                  ...(hasM1 ? [{ id: '1m', label: '1月前', values: m1Vals, color: '#4B586E', dashed: '2 3' }] : []),
-                  ...(hasW1 ? [{ id: '1w', label: '1周前', values: w1Vals, color: '#94A3B8', dashed: '5 3' }] : []),
-                  { id: 'today', label: '今日', values: todayVals, color: style.stroke, primary: true },
-                ]}
-              />
-            ) : (
-              <p className="flex h-56 items-center justify-center text-xs text-muted">CBOE 期限节点数据不足</p>
-            )}
-          </ChartCard>
-        </section>
+            <div className="rounded-md border border-border bg-canvas">
+              {todayVals.filter(isNum).length >= 2 ? (
+                <TermCurveSvg
+                  xLabels={TERM_NODES}
+                  height={232}
+                  ariaLabel="CBOE IV 期限结构图"
+                  curves={[
+                    ...(hasM1 ? [{ id: '1m', label: '1月前', values: m1Vals, color: '#4B586E', dashed: '2 3' }] : []),
+                    ...(hasW1 ? [{ id: '1w', label: '1周前', values: w1Vals, color: '#94A3B8', dashed: '5 3' }] : []),
+                    { id: 'today', label: '今日', values: todayVals, color: style.stroke, primary: true },
+                  ]}
+                />
+              ) : (
+                <p className="flex h-56 items-center justify-center text-xs text-muted">CBOE 期限节点数据不足</p>
+              )}
+            </div>
+          </TelemetryPlate>
+        </div>
 
         <div className="flex flex-col gap-3 lg:col-span-5">
           <div aria-label="期限比值判定" role="region" className="flex flex-col gap-2 text-xs tabular-nums">
@@ -326,7 +445,10 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
                 key={r.key}
                 aria-label={r.label}
                 title={`利差 ${fmtFixed(r.spread, 2, true)} · 1Y分位 ${pct0(r.pct_1y)} · 5Y分位 ${pct0(r.pct_5y)} · 截至 ${r.as_of ?? '—'}`}
-                className="tb-glass flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5"
+                className={cn(
+                  'tb-plate-hairline flex items-center justify-between gap-2 px-3.5 py-2.5',
+                  r.inverted && 'tb-glow-stress',
+                )}
               >
                 <div className="flex items-center gap-2">
                   <span className="font-medium text-secondary">{r.label}</span>
@@ -344,7 +466,7 @@ export function VolatilityPage({ embedded = false }: { embedded?: boolean } = {}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {([['VXN · 纳指100', byKey.VXN], ['SKEW · 尾部左偏', byKey.SKEW]] as const).map(([title, pt]) => (
-              <article key={title} aria-label={pt?.key ?? title} className="tb-glass flex items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-xs tabular-nums">
+              <article key={title} aria-label={pt?.key ?? title} className="tb-plate-hairline flex items-center justify-between gap-3 px-3.5 py-3 text-xs tabular-nums">
                 <div>
                   <div className="text-secondary">{title}</div>
                   <div className="mt-0.5 flex items-baseline gap-2">

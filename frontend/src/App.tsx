@@ -1,35 +1,34 @@
-import { type QueryClient, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Search, Sparkles } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import {
   breadthQuery,
   eventsQuery,
-  macroChartsQuery,
   marketQuery,
   radarScreenQuery,
-  searchIndexQuery,
   sectorsQuery,
   strategiesQuery,
   useGenerationSync,
-  valuationQuery,
   volatilityQuery,
 } from '@/api/queries'
+import { fetchSidecarHealth } from '@/api/sidecar'
+import { AiWorkspaceProvider, useAiWorkspace } from '@/components/AiWorkspaceContext'
 import { FreshnessIndicator } from '@/components/FreshnessIndicator'
 import { PageSkeleton } from '@/components/Primitives'
 import { QuickFactProvider } from '@/components/QuickFactContext'
 import { HotkeysProvider } from '@/lib/hotkeys'
 import { isTypingTarget, useHotkeys, useHotkeysContext } from '@/lib/hotkeysStore'
+import { cn } from '@/lib/utils'
+import { ValuationPage } from '@/pages/valuation/ValuationPage'
 
 const loadMarketPage = () => import('@/pages/market/MarketPage')
-const loadValuationPage = () => import('@/pages/valuation/ValuationPage')
 const loadRadarPage = () => import('@/pages/radar/RadarPage')
 const loadQuantPage = () => import('@/pages/quant/QuantPage')
 const loadCommandPalette = () => import('@/components/CommandPalette')
 const loadAiSynthesisDrawer = () => import('@/components/AiSynthesisDrawer')
 
 const MarketPage = lazy(() => loadMarketPage().then((m) => ({ default: m.MarketPage })))
-const ValuationPage = lazy(() => loadValuationPage().then((m) => ({ default: m.ValuationPage })))
 const RadarPage = lazy(() => loadRadarPage().then((m) => ({ default: m.RadarPage })))
 const QuantPage = lazy(() => loadQuantPage().then((m) => ({ default: m.QuantPage })))
 const CommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })))
@@ -40,22 +39,18 @@ const IDLE_BOOTSTRAP_TIMEOUT_MS = 1200
 
 function runIdleBootstrap(qc: QueryClient) {
   void loadMarketPage().catch(() => undefined)
-  void loadValuationPage().catch(() => undefined)
   void loadRadarPage().catch(() => undefined)
   void loadQuantPage().catch(() => undefined)
   void loadCommandPalette().catch(() => undefined)
   void loadAiSynthesisDrawer().catch(() => undefined)
 
   void qc.prefetchQuery(marketQuery).catch(() => undefined)
-  void qc.prefetchQuery(macroChartsQuery('MAX')).catch(() => undefined)
-  void qc.prefetchQuery(volatilityQuery).catch(() => undefined)
-  void qc.prefetchQuery(breadthQuery).catch(() => undefined)
-  void qc.prefetchQuery(sectorsQuery).catch(() => undefined)
-  void qc.prefetchQuery(valuationQuery()).catch(() => undefined)
   void qc.prefetchQuery(radarScreenQuery).catch(() => undefined)
+  void qc.prefetchQuery(sectorsQuery).catch(() => undefined)
+  void qc.prefetchQuery(breadthQuery).catch(() => undefined)
+  void qc.prefetchQuery(volatilityQuery).catch(() => undefined)
   void qc.prefetchQuery(strategiesQuery).catch(() => undefined)
   void qc.prefetchQuery(eventsQuery).catch(() => undefined)
-  void qc.prefetchQuery(searchIndexQuery).catch(() => undefined)
 }
 
 type WorkbenchNavItem = {
@@ -76,26 +71,20 @@ const WORKBENCHES: readonly WorkbenchNavItem[] = [
       void qc.prefetchQuery(marketQuery)
       void qc.prefetchQuery(breadthQuery)
       void qc.prefetchQuery(sectorsQuery)
+      void qc.prefetchQuery(volatilityQuery)
     },
-  },
-  {
-    to: '/valuation',
-    label: '估值事实',
-    hotkey: '2',
-    preloadChunk: () => void loadValuationPage().catch(() => undefined),
-    prefetch: (qc) => void qc.prefetchQuery(valuationQuery()),
   },
   {
     to: '/radar',
     label: '实战雷达',
-    hotkey: '3',
+    hotkey: '2',
     preloadChunk: () => void loadRadarPage().catch(() => undefined),
     prefetch: (qc) => void qc.prefetchQuery(radarScreenQuery),
   },
   {
     to: '/quant',
     label: '量化验证',
-    hotkey: '4',
+    hotkey: '3',
     preloadChunk: () => void loadQuantPage().catch(() => undefined),
     prefetch: (qc) => {
       void qc.prefetchQuery(strategiesQuery)
@@ -157,14 +146,54 @@ function EventsLegacyRedirect() {
   return <Navigate to={`/radar${location.hash}`} replace />
 }
 
+type SidecarDotState = 'online' | 'degraded' | 'offline' | 'idle'
+
+const SIDECAR_DOT_STYLE: Record<SidecarDotState, { cls: string; title: string }> = {
+  online: {
+    cls: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]',
+    title: 'DeepSeek Copilot 在线',
+  },
+  degraded: {
+    cls: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]',
+    title: 'Sidecar 已连通（待配置 Key 或降级）',
+  },
+  offline: {
+    cls: 'bg-slate-500',
+    title: 'Sidecar 当前离线（核心数据不受影响）',
+  },
+  idle: {
+    cls: 'bg-accent-violet/80',
+    title: 'DeepSeek AI Copilot (⌘I)',
+  },
+}
+
 function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
   useGenerationSync()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const hotkeysCtx = useHotkeysContext()
+  const { drawerOpen: aiOpen, setDrawerOpen: setAiOpen } = useAiWorkspace()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
-  const [aiOpen, setAiOpen] = useState(false)
+
+  const sidecarHealthQuery = useQuery({
+    queryKey: ['ai-health'],
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    enabled: enableIdleBootstrap || aiOpen,
+    queryFn: ({ signal }) => fetchSidecarHealth(signal),
+  })
+
+  const sidecarHealth = sidecarHealthQuery.data ?? null
+  const sidecarDotState: SidecarDotState = sidecarHealth
+    ? sidecarHealth.status === 'ok' && sidecarHealth.deepseek_configured && sidecarHealth.tb_reachable
+      ? 'online'
+      : 'degraded'
+    : sidecarHealthQuery.isError
+      ? 'offline'
+      : 'idle'
 
   useEffect(() => {
     if (!enableIdleBootstrap) return
@@ -213,7 +242,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
     const hotkeyTarget = WORKBENCHES.find((item) => item.hotkey === e.key)
     if (hotkeyTarget) {
       e.preventDefault()
-      navigate(hotkeyTarget.to)
+      void navigate(hotkeyTarget.to)
       return true
     }
 
@@ -224,20 +253,23 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
     }
   })
 
+  const dotMeta = SIDECAR_DOT_STYLE[sidecarDotState]
+
   return (
     <div className="flex h-screen flex-col bg-canvas tb-warroom-bg text-primary">
-      <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface/85 px-4 backdrop-blur-md shadow-[0_1px_0_rgba(255,255,255,0.04)]">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface/90 px-4 backdrop-blur-md shadow-[inset_0_-1px_0_rgba(255,255,255,0.035)]">
         <div className="flex shrink-0 items-center gap-4">
           <div className="flex shrink-0 items-center gap-2">
-            <span className="text-base font-semibold tracking-tight text-primary">tradingboard</span>
             <span
-              title="AI-Native 只读可视化看板（变更操作由 tb CLI / Agent 执行）"
-              className="rounded border border-border-strong bg-canvas px-1.5 py-0.5 font-mono text-xs font-medium tracking-wide text-muted"
-            >
-              READ-ONLY
-            </span>
+              aria-hidden="true"
+              className="h-2 w-2 rounded-full bg-info shadow-[0_0_10px_rgba(56,189,248,0.8)]"
+            />
+            <span className="text-base font-semibold tracking-tight text-primary">tradingboard</span>
           </div>
-          <nav aria-label="主导航" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-canvas p-0.5">
+          <nav
+            aria-label="主导航"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-border bg-canvas/85 p-0.5"
+          >
             {WORKBENCHES.map((item) => (
               <NavLink
                 key={item.to}
@@ -271,15 +303,27 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
               setAiOpen((v) => !v)
             }}
             onMouseEnter={() => void loadAiSynthesisDrawer().catch(() => undefined)}
-            aria-label="打开 AI 研判"
+            aria-label="打开 AI Copilot"
             aria-expanded={aiOpen}
             aria-keyshortcuts="Meta+I Control+I"
-            title="打开 DeepSeek AI 研判抽屉 (⌘I)"
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-sky-400/45 bg-sky-500/12 px-3 text-xs font-medium text-sky-200 shadow-[0_0_16px_rgba(56,189,248,0.22)] transition-colors hover:border-sky-300/70 hover:bg-sky-500/20 hover:text-primary"
+            title={`${dotMeta.title} (⌘I)`}
+            data-sidecar-health={sidecarDotState}
+            className={cn(
+              'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors',
+              aiOpen
+                ? 'border-accent-violet/70 bg-accent-violet/22 text-primary shadow-[0_0_20px_rgba(154,107,255,0.34)]'
+                : 'border-accent-violet/45 bg-accent-violet/12 text-primary shadow-[0_0_16px_rgba(154,107,255,0.22)] hover:border-accent-violet/70 hover:bg-accent-violet/20',
+            )}
           >
-            <Sparkles className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-            <span>AI 研判</span>
-            <kbd className="hidden font-mono text-xs text-sky-300/90 sm:inline">⌘I</kbd>
+            <span
+              data-testid="sidecar-health-dot"
+              data-status={sidecarDotState}
+              aria-hidden="true"
+              className={cn('h-2 w-2 shrink-0 rounded-full transition-colors', dotMeta.cls)}
+            />
+            <Sparkles className="h-3.5 w-3.5 text-accent-violet" aria-hidden="true" />
+            <span>AI Copilot</span>
+            <kbd className="hidden font-mono text-xs text-secondary sm:inline">⌘I</kbd>
           </button>
           <button
             type="button"
@@ -319,14 +363,7 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
         <Route path="/sectors" element={<LegacyRedirect toBase="/market" defaultTab="sectors" />} />
         <Route path="/screener" element={<Navigate to="/market" replace />} />
         <Route path="/momentum" element={<Navigate to="/market" replace />} />
-        <Route
-          path="/valuation"
-          element={
-            <Suspense fallback={<PageSkeleton />}>
-              <ValuationPage />
-            </Suspense>
-          }
-        />
+        <Route path="/valuation" element={<ValuationPage />} />
         <Route
           path="/radar"
           element={
@@ -368,9 +405,11 @@ function AppShell({ enableIdleBootstrap }: { enableIdleBootstrap: boolean }) {
 export default function App({ enableIdleBootstrap = import.meta.env.MODE !== 'test' }: { enableIdleBootstrap?: boolean } = {}) {
   return (
     <HotkeysProvider>
-      <QuickFactProvider>
-        <AppShell enableIdleBootstrap={enableIdleBootstrap} />
-      </QuickFactProvider>
+      <AiWorkspaceProvider>
+        <QuickFactProvider>
+          <AppShell enableIdleBootstrap={enableIdleBootstrap} />
+        </QuickFactProvider>
+      </AiWorkspaceProvider>
     </HotkeysProvider>
   )
 }

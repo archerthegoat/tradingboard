@@ -111,6 +111,10 @@ _VALUATION_CLI_ROW_EXCLUDE = {
     "primary_multiple_rule",
     "active_triggers",
     "recent_briefs",
+    "ret_1m_pct",
+    "ret_1d_pct",
+    "ma200_pct",
+    "dd_52w_pct",
 }
 
 

@@ -31,7 +31,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.data import store
-from app.deps import Conn, Now, ReadConn, get_now, require_write_token, resolve_request_actor
+from app.deps import (
+    Conn,
+    Now,
+    ReadConn,
+    _configured_tokens,
+    _request_presents_agent_token,
+    enforce_cli_human_privilege,
+    get_now,
+    require_human_privilege,
+    require_write_token,
+    resolve_request_actor,
+)
 from app.domain import events as ev
 from app.domain import monte_carlo as mc
 from app.domain import quant_math as qm
@@ -60,6 +71,8 @@ SimEngineApi = Literal[
 ]
 SimSplitMode = Literal["dev_only", "full_unsealed"]
 ActorType = Literal["human", "agent"]
+HistSource = Literal["empirical", "synthetic_quantile"]
+PreviewMcMethod = Literal["block_bootstrap", "regime_stress", "garch_fhs"]
 
 CROSS_ASSET_CLASS_MAP: dict[str, rs.AssetClass] = {
     "SPY": "us_equities",
@@ -372,9 +385,60 @@ class SimulationRunItem(BaseModel):
     actor_id: str | None
     saved: bool = True
     idempotent_replay: bool = False
+    hist_source: HistSource = "empirical"
+    has_sample_paths: bool = False
     terminal_cagr_hist: SimulationHistogramModel | None = None
     terminal_mdd_hist: SimulationHistogramModel | None = None
     terminal_tuw_hist: SimulationHistogramModel | None = None
+    report: dict[str, Any]
+
+
+class RealizedComparisonCurveModel(BaseModel):
+    """Trailing recent realized strategy curve aligned to MC fan steps (never earliest slice)."""
+
+    start_date: str
+    end_date: str
+    n_sessions: int
+    window_label: str
+    steps: list[int] = Field(default_factory=list)
+    dates: list[str] = Field(default_factory=list)
+    equity: list[float] = Field(default_factory=list)
+    drawdown_pct: list[float] = Field(default_factory=list)
+    bench_equity: list[float] | None = None
+    terminal_return_pct: float
+    max_drawdown_pct: float
+
+
+class MonteCarloPreviewResponse(BaseModel):
+    """Stateless read-only interactive Monte Carlo preview (`<1s`, zero SQLite writes)."""
+
+    schema_version: Literal["tb.math.mc_preview/1"] = "tb.math.mc_preview/1"
+    strategy_id: int
+    strategy_key: str
+    strategy_name: str
+    method: PreviewMcMethod
+    split: SimSplitMode
+    oos_start: str = verify_core.FINAL_OOS_START
+    horizon_sessions: int
+    n_paths: int
+    vol_scale: float
+    seed: int
+    mc_seed: str
+    n_obs_input: int
+    mean_block_length: int | None = None
+    assumptions_note: str
+    hist_source: HistSource = "empirical"
+    has_sample_paths: bool = True
+    equity_fan: list[dict[str, Any]] = Field(default_factory=list)
+    drawdown_fan: list[dict[str, Any]] = Field(default_factory=list)
+    sample_paths: list[list[float]] = Field(default_factory=list)
+    sample_dd_paths: list[list[float]] = Field(default_factory=list)
+    sample_path_steps: list[int] = Field(default_factory=list)
+    sample_path_tags: list[str] = Field(default_factory=list)
+    terminal_cagr_hist: SimulationHistogramModel | None = None
+    terminal_mdd_hist: SimulationHistogramModel | None = None
+    terminal_tuw_hist: SimulationHistogramModel | None = None
+    realized_curve: RealizedComparisonCurveModel | None = None
     report: dict[str, Any]
 
 
@@ -1368,6 +1432,50 @@ def build_preloaded_strategy_series(
     )
 
 
+def _is_agent_token_request(request: Request | None) -> bool:
+    """True when request presents `TB_AGENT_TOKEN`, `X-TB-Agent-Token`, or `X-TB-Actor: agent`."""
+    if request is None:
+        return False
+    else:
+        pass
+    agent_tok, _, _ = _configured_tokens()
+    if _request_presents_agent_token(request, agent_tok):
+        return True
+    else:
+        pass
+    if (request.headers.get("X-TB-Agent-Token") or "").strip():
+        return True
+    else:
+        pass
+    actor_hdr = (request.headers.get("X-TB-Actor") or "").strip().lower()
+    return actor_hdr == "agent"
+
+
+def _enforce_full_unsealed_privilege(
+    *,
+    request: Request | None,
+    action: str,
+    actor: str = "agent",
+    explicit_actor: str | None = None,
+) -> str:
+    """Fail-closed OOS unseal gate: ALWAYS requires verified human privilege (`TB_HUMAN_TOKEN`)."""
+    if request is not None:
+        if _is_agent_token_request(request):
+            raise HTTPException(
+                status_code=403,
+                detail=f"禁止 agent / TB_AGENT_TOKEN 访问 {action}（OOS 零偷看铁律）",
+            )
+        else:
+            pass
+        return require_human_privilege(request, action=action, explicit_actor=explicit_actor)
+    else:
+        return enforce_cli_human_privilege(
+            action=action,
+            actor=actor,
+            explicit_actor=explicit_actor is not None,
+        )
+
+
 def _extract_strategy_series(
     conn: sqlite3.Connection,
     strategy_id: int,
@@ -1378,6 +1486,10 @@ def _extract_strategy_series(
     preloaded_bundle: eng.MarketDataBundle | None = None,
     preloaded_backtest: eng.StrategyBacktestResult | None = None,
     purge_dev_embargo: bool = False,
+    request: Request | None = None,
+    require_human_for_full_unsealed: bool = False,
+    actor: str = "agent",
+    explicit_actor: str | None = None,
 ) -> tuple[
     sqlite3.Row,
     sp.StrategySpec,
@@ -1399,6 +1511,17 @@ def _extract_strategy_series(
     scored window `bt.days[2:]` paired with warm-started exposure-matched Benchmark B Stage B,
     using `strategy-proto-v1.3` (`strategy_fast`) and purging `effective_embargo_sessions` on Dev.
     """
+    if requested_split == "full_unsealed" and _is_agent_token_request(request):
+        if allow_auto_downgrade:
+            requested_split = "dev_only"
+        else:
+            raise HTTPException(
+                status_code=403,
+                detail="禁止 agent / TB_AGENT_TOKEN 访问 split=full_unsealed（OOS 零偷看铁律）",
+            )
+    else:
+        pass
+
     row = store.get_strategy(conn, strategy_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"策略 #{strategy_id} 不存在")
@@ -1423,6 +1546,16 @@ def _extract_strategy_series(
             )
     else:
         eff_split = requested_split
+
+    if eff_split == "full_unsealed" and require_human_for_full_unsealed:
+        _enforce_full_unsealed_privilege(
+            request=request,
+            action="simulations full_unsealed",
+            actor=actor,
+            explicit_actor=explicit_actor,
+        )
+    else:
+        pass
 
     max_excl = verify_core.FINAL_OOS_START if eff_split == "dev_only" else None
     eff_event_cut: str | None = as_of
@@ -1469,6 +1602,10 @@ def _extract_event_series(
     requested_split: SimSplitMode,
     allow_auto_downgrade: bool,
     as_of: str | None = None,
+    request: Request | None = None,
+    require_human_for_full_unsealed: bool = False,
+    actor: str = "agent",
+    explicit_actor: str | None = None,
 ) -> tuple[
     sqlite3.Row,
     ev.EventSpec,
@@ -1481,6 +1618,17 @@ def _extract_event_series(
     str,
 ]:
     """Extract strictly causal Dev/OOS-sealed event-active vs benchmark daily returns."""
+    if requested_split == "full_unsealed" and _is_agent_token_request(request):
+        if allow_auto_downgrade:
+            requested_split = "dev_only"
+        else:
+            raise HTTPException(
+                status_code=403,
+                detail="禁止 agent / TB_AGENT_TOKEN 访问 split=full_unsealed（OOS 零偷看铁律）",
+            )
+    else:
+        pass
+
     row = store.get_event(conn, event_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"事件 #{event_id} 不存在")
@@ -1526,6 +1674,16 @@ def _extract_event_series(
             )
     else:
         eff_split = requested_split
+
+    if eff_split == "full_unsealed" and require_human_for_full_unsealed:
+        _enforce_full_unsealed_privilege(
+            request=request,
+            action="simulations full_unsealed",
+            actor=actor,
+            explicit_actor=explicit_actor,
+        )
+    else:
+        pass
 
     needed = events_screen._collect_needed_readings(spec, eval_refs)
     inputs = events_screen.load_event_inputs(
@@ -2057,13 +2215,35 @@ def _quantile_summary_to_histogram(
     }
 
 
+def _report_has_sample_paths(report_dict: Mapping[str, Any]) -> bool:
+    raw_sp = report_dict.get("sample_paths")
+    if not isinstance(raw_sp, list) or len(raw_sp) == 0:
+        return False
+    else:
+        return all(isinstance(path, (list, tuple)) and len(path) > 0 for path in raw_sp)
+
+
 def _attach_report_histograms(
     report_dict: dict[str, Any],
     n_paths: int,
-) -> tuple[SimulationHistogramModel | None, SimulationHistogramModel | None]:
-    """Ensure `terminal_cagr_hist`, `terminal_mdd_hist`, and `terminal_tuw_hist` exist."""
+) -> tuple[
+    SimulationHistogramModel | None,
+    SimulationHistogramModel | None,
+    SimulationHistogramModel | None,
+    HistSource,
+    bool,
+]:
+    """Attach empirical or honestly-flagged synthetic quantile histograms + sample_paths flag."""
+    synthesized_any = False
+    has_sample_paths = _report_has_sample_paths(report_dict)
+    prior_hist_source = report_dict.get("hist_source")
+
     raw_cagr_hist = report_dict.get("terminal_cagr_hist")
-    if isinstance(raw_cagr_hist, Mapping) and "bin_edges" in raw_cagr_hist:
+    if (
+        isinstance(raw_cagr_hist, Mapping)
+        and "bin_edges" in raw_cagr_hist
+        and "counts" in raw_cagr_hist
+    ):
         cagr_hist_dict: dict[str, Any] | None = {
             "bin_edges": [float(x) for x in raw_cagr_hist["bin_edges"]],
             "counts": [int(c) for c in raw_cagr_hist["counts"]],
@@ -2074,9 +2254,17 @@ def _attach_report_histograms(
             n_paths,
             n_bins=_HIST_DEFAULT_BINS,
         )
+        if cagr_hist_dict is not None:
+            synthesized_any = True
+        else:
+            pass
 
     raw_mdd_hist = report_dict.get("terminal_mdd_hist")
-    if isinstance(raw_mdd_hist, Mapping) and "bin_edges" in raw_mdd_hist:
+    if (
+        isinstance(raw_mdd_hist, Mapping)
+        and "bin_edges" in raw_mdd_hist
+        and "counts" in raw_mdd_hist
+    ):
         mdd_hist_dict: dict[str, Any] | None = {
             "bin_edges": [float(x) for x in raw_mdd_hist["bin_edges"]],
             "counts": [int(c) for c in raw_mdd_hist["counts"]],
@@ -2088,9 +2276,17 @@ def _attach_report_histograms(
             n_bins=_HIST_DEFAULT_BINS,
             lower_clip=0.0,
         )
+        if mdd_hist_dict is not None:
+            synthesized_any = True
+        else:
+            pass
 
     raw_tuw_hist = report_dict.get("terminal_tuw_hist")
-    if isinstance(raw_tuw_hist, Mapping) and "bin_edges" in raw_tuw_hist:
+    if (
+        isinstance(raw_tuw_hist, Mapping)
+        and "bin_edges" in raw_tuw_hist
+        and "counts" in raw_tuw_hist
+    ):
         tuw_hist_dict: dict[str, Any] | None = {
             "bin_edges": [float(x) for x in raw_tuw_hist["bin_edges"]],
             "counts": [int(c) for c in raw_tuw_hist["counts"]],
@@ -2102,6 +2298,20 @@ def _attach_report_histograms(
             n_bins=_HIST_DEFAULT_BINS,
             lower_clip=0.0,
         )
+        if tuw_hist_dict is not None:
+            synthesized_any = True
+        else:
+            pass
+
+    if synthesized_any or prior_hist_source == "synthetic_quantile":
+        hist_source: HistSource = "synthetic_quantile"
+    elif prior_hist_source == "empirical" or has_sample_paths:
+        hist_source = "empirical"
+    elif cagr_hist_dict is not None or mdd_hist_dict is not None or tuw_hist_dict is not None:
+        # Legacy pre-v6 persisted rows saved synthesized histograms without real `sample_paths`.
+        hist_source = "synthetic_quantile"
+    else:
+        hist_source = "empirical"
 
     report_dict["terminal_cagr_hist"] = cagr_hist_dict
     report_dict["terminal_mdd_hist"] = mdd_hist_dict
@@ -2109,9 +2319,12 @@ def _attach_report_histograms(
         report_dict["terminal_tuw_hist"] = tuw_hist_dict
     else:
         pass
+    report_dict["hist_source"] = hist_source
+    report_dict["has_sample_paths"] = has_sample_paths
     cagr_model = SimulationHistogramModel(**cagr_hist_dict) if cagr_hist_dict is not None else None
     mdd_model = SimulationHistogramModel(**mdd_hist_dict) if mdd_hist_dict is not None else None
-    return cagr_model, mdd_model
+    tuw_model = SimulationHistogramModel(**tuw_hist_dict) if tuw_hist_dict is not None else None
+    return cagr_model, mdd_model, tuw_model, hist_source, has_sample_paths
 
 
 def _build_joint_param_perturbation_specs(
@@ -2170,6 +2383,8 @@ def _execute_joint_param_simulation(
     req: SimulationRunRequest,
     *,
     validated_as_of: str | None,
+    request: Request | None = None,
+    explicit_actor: str | None = None,
 ) -> tuple[
     int,
     str,
@@ -2183,6 +2398,14 @@ def _execute_joint_param_simulation(
     dict[str, Any],
 ]:
     """Run Engine 2b (`run_joint_param_perturbation_mc`) under strict OOS sealing."""
+    if req.split == "full_unsealed" and _is_agent_token_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="禁止 agent / TB_AGENT_TOKEN 访问 split=full_unsealed（OOS 零偷看铁律）",
+        )
+    else:
+        pass
+
     if req.strategy_id is None:
         raise HTTPException(
             status_code=422,
@@ -2209,6 +2432,15 @@ def _execute_joint_param_simulation(
                 f"策略 #{req.strategy_id} 尚未通过 OOS 晋升门控，禁止访问 full_unsealed；"
                 "仅允许 split=dev_only"
             ),
+        )
+    else:
+        pass
+    if req.split == "full_unsealed":
+        _enforce_full_unsealed_privilege(
+            request=request,
+            action="simulations full_unsealed",
+            actor=req.actor,
+            explicit_actor=explicit_actor,
         )
     else:
         pass
@@ -2378,10 +2610,8 @@ def _simulation_row_to_item(
     else:
         resolved_engine = row["engine"]
     n_paths_val = int(row["n_paths"])
-    cagr_hist, mdd_hist = _attach_report_histograms(report_dict, n_paths_val)
-    raw_tuw_hist = report_dict.get("terminal_tuw_hist")
-    tuw_hist = (
-        SimulationHistogramModel(**raw_tuw_hist) if isinstance(raw_tuw_hist, Mapping) else None
+    cagr_hist, mdd_hist, tuw_hist, hist_source, has_sample_paths = _attach_report_histograms(
+        report_dict, n_paths_val
     )
     return SimulationRunItem(
         id=int(row["id"]),
@@ -2402,6 +2632,8 @@ def _simulation_row_to_item(
         actor_id=str(row["actor_id"]) if row["actor_id"] is not None else None,
         saved=saved,
         idempotent_replay=idempotent_replay,
+        hist_source=hist_source,
+        has_sample_paths=has_sample_paths,
         terminal_cagr_hist=cagr_hist,
         terminal_mdd_hist=mdd_hist,
         terminal_tuw_hist=tuw_hist,
@@ -2416,8 +2648,18 @@ def execute_simulation(
     *,
     clock_overridden: bool = False,
     preloaded_strategy_series: tuple[Any, ...] | None = None,
+    request: Request | None = None,
+    explicit_actor: str | None = None,
 ) -> SimulationRunItem:
     """Shared Monte Carlo runner + optional persistent saver for HTTP and CLI."""
+    if req.split == "full_unsealed" and _is_agent_token_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="禁止 agent / TB_AGENT_TOKEN 访问 split=full_unsealed（OOS 零偷看铁律）",
+        )
+    else:
+        pass
+
     validated_as_of = _validate_iso_day(req.as_of)
     sources_given = sum(
         1 for x in (req.strategy_id, req.event_id, req.strategy_returns) if x is not None
@@ -2457,7 +2699,13 @@ def execute_simulation(
             horizon_val,
             report_dict,
             config_payload,
-        ) = _execute_joint_param_simulation(conn, req, validated_as_of=validated_as_of)
+        ) = _execute_joint_param_simulation(
+            conn,
+            req,
+            validated_as_of=validated_as_of,
+            request=request,
+            explicit_actor=explicit_actor,
+        )
         api_engine = "joint_param"
         # Persist under Engine 2 (`timing_jitter`) with distinct scenario_id so existing SQLite
         # CHECK constraint on `simulation_runs.engine` stays intact without DDL migrations.
@@ -2490,6 +2738,15 @@ def execute_simulation(
                     c_rets,
                     bt_fp,
                 ) = preloaded_strategy_series
+                if eff_split == "full_unsealed":
+                    _enforce_full_unsealed_privilege(
+                        request=request,
+                        action="simulations full_unsealed",
+                        actor=req.actor,
+                        explicit_actor=explicit_actor,
+                    )
+                else:
+                    pass
             else:
                 (
                     row,
@@ -2511,6 +2768,10 @@ def execute_simulation(
                     allow_auto_downgrade=False,
                     as_of=validated_as_of,
                     purge_dev_embargo=True,
+                    request=request,
+                    require_human_for_full_unsealed=True,
+                    actor=req.actor,
+                    explicit_actor=explicit_actor,
                 )
             strategy_id = int(row["id"])
             spec_hash = str(row["spec_hash"])
@@ -2538,6 +2799,10 @@ def execute_simulation(
                 requested_split=req.split,
                 allow_auto_downgrade=False,
                 as_of=validated_as_of,
+                request=request,
+                require_human_for_full_unsealed=True,
+                actor=req.actor,
+                explicit_actor=explicit_actor,
             )
             event_id = int(e_row["id"])
             spec_hash = e_hash
@@ -2546,6 +2811,15 @@ def execute_simulation(
             bench_rets = eb_rets
             data_fp = e_fp
         else:
+            if req.split == "full_unsealed":
+                _enforce_full_unsealed_privilege(
+                    request=request,
+                    action="simulations full_unsealed",
+                    actor=req.actor,
+                    explicit_actor=explicit_actor,
+                )
+            else:
+                pass
             assert req.strategy_returns is not None
             strat_rets = list(req.strategy_returns)
             if spec_hash == "ad_hoc":
@@ -2650,10 +2924,8 @@ def execute_simulation(
             "as_of": validated_as_of,
         }
 
-    cagr_hist, mdd_hist = _attach_report_histograms(report_dict, n_paths_val)
-    raw_tuw_hist = report_dict.get("terminal_tuw_hist")
-    tuw_hist = (
-        SimulationHistogramModel(**raw_tuw_hist) if isinstance(raw_tuw_hist, Mapping) else None
+    cagr_hist, mdd_hist, tuw_hist, hist_source, has_sample_paths = _attach_report_histograms(
+        report_dict, n_paths_val
     )
     config_hash = hashlib.sha256(verify_core.canonical_json(config_payload).encode()).hexdigest()
     now_iso = now.astimezone(UTC).isoformat(timespec="seconds")
@@ -2679,6 +2951,8 @@ def execute_simulation(
             actor_id=clean_actor_id,
             saved=False,
             idempotent_replay=False,
+            hist_source=hist_source,
+            has_sample_paths=has_sample_paths,
             terminal_cagr_hist=cagr_hist,
             terminal_mdd_hist=mdd_hist,
             terminal_tuw_hist=tuw_hist,
@@ -3515,6 +3789,735 @@ def compute_regime_matrix_response(
     )
 
 
+_MC_PREVIEW_SAMPLE_PATHS = 25
+_MC_PREVIEW_MAX_POINTS = 25
+
+
+def _scale_returns_mean_preserving(arr: np.ndarray, vol_scale: float) -> np.ndarray:
+    """Apply mean-preserving volatility scaling (`mu + vol_scale * (r - mu)`) safely."""
+    if abs(vol_scale - 1.0) <= 1e-9:
+        return arr
+    else:
+        mu = float(np.mean(arr))
+        return np.clip(mu + vol_scale * (arr - mu), -0.99, 5.0)
+
+
+def _build_trailing_realized_curve(
+    dates: Sequence[str],
+    strat_rets: Sequence[float],
+    bench_rets: Sequence[float] | None,
+    *,
+    horizon_sessions: int,
+    fan_steps: tuple[int, ...],
+) -> RealizedComparisonCurveModel | None:
+    """Build trailing recent realized equity/DD trajectory (never the earliest 1993 slice)."""
+    n_total = len(strat_rets)
+    if n_total < 2 or len(dates) != n_total:
+        return None
+    else:
+        pass
+    win = min(int(horizon_sessions), n_total)
+    start_idx = n_total - win
+    tail_dates = list(dates[start_idx:])
+    tail_rets = list(strat_rets[start_idx:])
+    anchor_date = dates[start_idx - 1] if start_idx > 0 else tail_dates[0]
+
+    eq_daily = [1.0]
+    dd_daily = [0.0]
+    cur_eq = 1.0
+    peak_eq = 1.0
+    for r in tail_rets:
+        cur_eq = max(0.0, cur_eq * (1.0 + float(r)))
+        if cur_eq > peak_eq:
+            peak_eq = cur_eq
+        else:
+            pass
+        dd_pct = max(0.0, (1.0 - cur_eq / peak_eq) * 100.0) if peak_eq > 0.0 else 100.0
+        eq_daily.append(cur_eq)
+        dd_daily.append(dd_pct)
+
+    bench_daily: list[float] | None = None
+    if bench_rets is not None and len(bench_rets) == n_total:
+        b_eq = [1.0]
+        cur_b = 1.0
+        for rb in bench_rets[start_idx:]:
+            cur_b = max(0.0, cur_b * (1.0 + float(rb)))
+            b_eq.append(cur_b)
+        bench_daily = b_eq
+    else:
+        pass
+
+    sample_steps = [int(s) for s in fan_steps if s <= win]
+    if not sample_steps or sample_steps[0] != 0:
+        sample_steps.insert(0, 0)
+    else:
+        pass
+    if sample_steps[-1] != win:
+        sample_steps.append(win)
+    else:
+        pass
+
+    step_dates = [anchor_date if s == 0 else tail_dates[s - 1] for s in sample_steps]
+    step_eq = [round(float(eq_daily[s]), 4) for s in sample_steps]
+    step_dd = [round(float(dd_daily[s]), 2) for s in sample_steps]
+    step_bench = (
+        [round(float(bench_daily[s]), 4) for s in sample_steps] if bench_daily is not None else None
+    )
+    term_ret_pct = round((eq_daily[-1] - 1.0) * 100.0, 2)
+    max_dd_pct = round(max(dd_daily), 2)
+    return RealizedComparisonCurveModel(
+        start_date=tail_dates[0],
+        end_date=tail_dates[-1],
+        n_sessions=win,
+        window_label=f"最近 {win} 交易日实盘轨迹（{tail_dates[0]} → {tail_dates[-1]}）",
+        steps=sample_steps,
+        dates=step_dates,
+        equity=step_eq,
+        drawdown_pct=step_dd,
+        bench_equity=step_bench,
+        terminal_return_pct=term_ret_pct,
+        max_drawdown_pct=max_dd_pct,
+    )
+
+
+def _build_monte_carlo_preview(
+    conn: sqlite3.Connection,
+    *,
+    strategy_id: int,
+    method: PreviewMcMethod,
+    horizon_sessions: int,
+    n_paths: int,
+    vol_scale: float,
+    seed: int,
+    is_agent: bool,
+) -> MonteCarloPreviewResponse:
+    """Execute deterministic `<1s` read-only interactive Monte Carlo preview with 25 real paths."""
+    req_split: SimSplitMode = "dev_only" if is_agent else "full_unsealed"
+    (
+        row,
+        spec,
+        eff_split,
+        dates,
+        strat_rets,
+        bench_rets,
+        _,
+        _,
+        _,
+        _,
+        _,
+        data_fp,
+    ) = _extract_strategy_series(
+        conn,
+        strategy_id,
+        requested_split=req_split,
+        allow_auto_downgrade=True,
+        as_of=None,
+        purge_dev_embargo=True,
+    )
+
+    strat_raw = np.asarray(strat_rets, dtype=np.float64)
+    bench_raw = np.asarray(bench_rets, dtype=np.float64) if bench_rets is not None else None
+    n_obs = int(strat_raw.size)
+    if n_obs < 20:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"策略 #{strategy_id} 可用有效收益样本不足（n={n_obs} < 20），无法运行蒙特卡洛预览"
+            ),
+        )
+    else:
+        pass
+    if not bool(np.all(np.isfinite(strat_raw))) or bool(np.any(1.0 + strat_raw <= 0.0)):
+        raise HTTPException(status_code=422, detail="策略收益序列含非有限值或净值归零异常")
+    else:
+        pass
+    if bench_raw is not None and (
+        not bool(np.all(np.isfinite(bench_raw))) or bool(np.any(1.0 + bench_raw <= 0.0))
+    ):
+        bench_raw = None
+    else:
+        pass
+
+    spec_hash = str(row["spec_hash"])
+    fan_step = 21 if horizon_sessions <= 504 else max(21, horizon_sessions // 24)
+    fan_steps = mc._build_fan_steps(horizon_sessions, fan_step)
+    n_fan = len(fan_steps)
+    micro_batch = mc._MC_MICRO_BATCH
+    chunk_size = 500
+    ruin_threshold_pct = 50.0
+    dd_thresholds_pct = mc.DEFAULT_DD_THRESHOLDS_PCT
+
+    engine_id: mc.McEngineId
+    scenario_id: str
+    mean_block_length: int | None = None
+    has_benchmark = bench_raw is not None
+
+    if method == "block_bootstrap":
+        engine_id = "stationary_block_bootstrap"
+        scenario_id = f"preview_stationary_vol{vol_scale:g}x"
+        strat_use = _scale_returns_mean_preserving(strat_raw, vol_scale)
+        bench_use = (
+            _scale_returns_mean_preserving(bench_raw, vol_scale) if bench_raw is not None else None
+        )
+        mean_block_length = mc.estimate_auto_block_length(strat_use)
+        seed_cfg = {
+            "preview": True,
+            "method": method,
+            "mean_block_length": mean_block_length,
+            "horizon_sessions": horizon_sessions,
+            "n_paths": n_paths,
+            "vol_scale": round(vol_scale, 4),
+            "user_seed": int(seed),
+            "split": eff_split,
+        }
+        seed_int, seed_hex = mc.derive_mc_seed(spec_hash, data_fp, seed_cfg, engine_id)
+        log1p_s = np.log1p(strat_use)
+        log1p_b = np.log1p(bench_use) if bench_use is not None else None
+        assumptions_note = (
+            f"Politis-Romano 平稳分块自助抽样（自动块长 {mean_block_length}d，"
+            f"波动缩放 {vol_scale:g}x，seed={seed}，纯只读实时预览）。"
+        )
+
+        def _eval_chunk(
+            p_start: int, p_end: int, f_steps: tuple[int, ...]
+        ) -> dict[str, np.ndarray]:
+            cur_m = p_end - p_start
+            idx_mat = np.empty((cur_m, horizon_sessions), dtype=np.int32)
+            b_first = p_start // micro_batch
+            b_last = (p_end - 1) // micro_batch
+            out_pos = 0
+            for b_id in range(b_first, b_last + 1):
+                rng_b = np.random.Generator(np.random.PCG64(mc._path_seed_64(seed_int, b_id)))
+                batch_idx = mc._sample_stationary_block_indices_batch(
+                    rng_b, micro_batch, n_obs, horizon_sessions, mean_block_length or 21
+                )
+                g0 = b_id * micro_batch
+                lo = max(p_start, g0) - g0
+                hi = min(p_end, g0 + micro_batch) - g0
+                take = hi - lo
+                idx_mat[out_pos : out_pos + take, :] = batch_idx[lo:hi, :]
+                out_pos += take
+            return mc._evaluate_indexed_chunk_metrics(
+                idx_mat,
+                strat_use,
+                bench_use,
+                f_steps,
+                log1p_strat_1d=log1p_s,
+                log1p_bench_1d=log1p_b,
+            )
+
+    elif method == "regime_stress":
+        engine_id = "regime_markov_stress"
+        scenario: mc.VolStressScenario = (
+            "crisis_2x_overweight" if vol_scale > 1.05 else "empirical_markov"
+        )
+        scenario_id = f"preview_{scenario}_vol{vol_scale:g}x"
+        strat_use = _scale_returns_mean_preserving(strat_raw, vol_scale)
+        bench_use = (
+            _scale_returns_mean_preserving(bench_raw, vol_scale) if bench_raw is not None else None
+        )
+        mean_block_length = mc.DEFAULT_BLOCK_FALLBACK
+        bench_for_reg = bench_rets if bench_rets is not None else strat_rets
+        reg_labels, _ = _classify_regimes_for_dates(conn, dates, bench_for_reg)
+        active_names, pools, pi_init, trans_eff, onset_state, note_extra = (
+            mc._build_regime_markov_model(
+                reg_labels,
+                scenario=scenario,
+                mean_block_length=mean_block_length,
+            )
+        )
+        labeled_count = sum(int(p.size) for p in pools.values())
+        if not active_names or onset_state is None or labeled_count < 20:
+            fallback_labels = tuple("normal_vol" for _ in range(n_obs))
+            active_names, pools, pi_init, trans_eff, onset_state, note_extra = (
+                mc._build_regime_markov_model(
+                    fallback_labels,
+                    scenario="empirical_markov",
+                    mean_block_length=mean_block_length,
+                )
+            )
+        else:
+            pass
+        assert onset_state is not None
+        seed_cfg = {
+            "preview": True,
+            "method": method,
+            "scenario": scenario,
+            "mean_block_length": mean_block_length,
+            "horizon_sessions": horizon_sessions,
+            "n_paths": n_paths,
+            "vol_scale": round(vol_scale, 4),
+            "user_seed": int(seed),
+            "split": eff_split,
+        }
+        seed_int, seed_hex = mc.derive_mc_seed(spec_hash, data_fp, seed_cfg, engine_id)
+        pi_cdf = np.cumsum(pi_init)
+        pi_cdf[-1] = 1.0
+        trans_cdf = np.cumsum(trans_eff, axis=1)
+        trans_cdf[:, -1] = 1.0
+        n_states = len(active_names)
+        pool_lens = np.asarray([int(pools[s].size) for s in range(n_states)], dtype=np.int64)
+        pool_offsets = np.zeros(n_states, dtype=np.int64)
+        if n_states > 1:
+            np.cumsum(pool_lens[:-1], out=pool_offsets[1:])
+        else:
+            pass
+        all_pools = np.concatenate([pools[s] for s in range(n_states)]).astype(np.int32, copy=False)
+        log1p_s = np.log1p(strat_use)
+        log1p_b = np.log1p(bench_use) if bench_use is not None else None
+        assumptions_note = (
+            f"因果 4 状态波动率马尔可夫分块压力测试（{scenario}，波动缩放 {vol_scale:g}x，"
+            f"seed={seed}）。{note_extra}"
+        )
+
+        def _eval_chunk(
+            p_start: int, p_end: int, f_steps: tuple[int, ...]
+        ) -> dict[str, np.ndarray]:
+            cur_m = p_end - p_start
+            idx_mat = np.empty((cur_m, horizon_sessions), dtype=np.int32)
+            b_first = p_start // micro_batch
+            b_last = (p_end - 1) // micro_batch
+            out_pos = 0
+            for b_id in range(b_first, b_last + 1):
+                rng_b = np.random.Generator(np.random.PCG64(mc._path_seed_64(seed_int, b_id)))
+                batch_idx = mc._sample_regime_markov_batch_indices(
+                    rng_b,
+                    batch_size=micro_batch,
+                    horizon=horizon_sessions,
+                    mean_block=mean_block_length or 21,
+                    all_pools=all_pools,
+                    pool_lens=pool_lens,
+                    pool_offsets=pool_offsets,
+                    pi_cdf=pi_cdf,
+                    trans_cdf=trans_cdf,
+                    scenario=scenario,
+                    onset_state=onset_state,
+                    onset_sessions=63,
+                )
+                g0 = b_id * micro_batch
+                lo = max(p_start, g0) - g0
+                hi = min(p_end, g0 + micro_batch) - g0
+                take = hi - lo
+                idx_mat[out_pos : out_pos + take, :] = batch_idx[lo:hi, :]
+                out_pos += take
+            return mc._evaluate_indexed_chunk_metrics(
+                idx_mat,
+                strat_use,
+                bench_use,
+                f_steps,
+                log1p_strat_1d=log1p_s,
+                log1p_bench_1d=log1p_b,
+            )
+
+    else:
+        engine_id = "garch_fhs_stress"
+        scenario_id = f"preview_garch_fhs_vol{vol_scale:g}x"
+        fit_s = qm.fit_garch11_mle(strat_raw, dist="normal", variance_targeting=True)
+        scale2 = vol_scale * vol_scale
+        if (
+            fit_s.valid
+            and fit_s.mu is not None
+            and fit_s.omega is not None
+            and fit_s.alpha is not None
+            and fit_s.beta is not None
+            and fit_s.next_day_vol_ann_pct is not None
+            and len(fit_s.standardized_residuals) >= 20
+        ):
+            mu_s = float(fit_s.mu)
+            omega_s = float(fit_s.omega) * scale2
+            alpha_s = float(fit_s.alpha)
+            beta_s = float(fit_s.beta)
+            s0_vol = float(fit_s.next_day_vol_ann_pct) / 100.0
+            sigma0_sq_s = ((s0_vol * s0_vol) / mc.TRADING_DAYS_PER_YEAR) * scale2
+            z_pool_s = np.asarray(fit_s.standardized_residuals, dtype=np.float64)
+            garch_note = (
+                f"GARCH(1,1) FHS（alpha={alpha_s:.4f}, beta={beta_s:.4f}, "
+                f"vol_scale={vol_scale:g}x, seed={seed}）。"
+            )
+        else:
+            mu_s = float(np.mean(strat_raw))
+            var_s = max(float(np.var(strat_raw, ddof=1)), 1e-8)
+            omega_s = var_s * scale2
+            alpha_s = 0.0
+            beta_s = 0.0
+            sigma0_sq_s = omega_s
+            z_pool_s = (strat_raw - mu_s) / math.sqrt(var_s)
+            garch_note = (
+                f"GARCH(1,1) 未收敛，自动回退至白化经验残差 FHS"
+                f"（vol_scale={vol_scale:g}x, seed={seed}）。"
+            )
+        z_pool_s = z_pool_s - float(np.mean(z_pool_s))
+        z_sd_s = float(np.std(z_pool_s))
+        if z_sd_s > 1e-12:
+            z_pool_s = z_pool_s / z_sd_s
+        else:
+            pass
+
+        z_pool_b: np.ndarray | None = None
+        mu_b = 0.0
+        omega_b = 0.0
+        alpha_b = 0.0
+        beta_b = 0.0
+        sigma0_sq_b = 0.0
+        if bench_raw is not None:
+            fit_b = qm.fit_garch11_mle(bench_raw, dist="normal", variance_targeting=True)
+            if (
+                fit_b.valid
+                and fit_b.mu is not None
+                and fit_b.omega is not None
+                and fit_b.alpha is not None
+                and fit_b.beta is not None
+                and fit_b.next_day_vol_ann_pct is not None
+                and len(fit_b.standardized_residuals) == int(z_pool_s.size)
+            ):
+                mu_b = float(fit_b.mu)
+                omega_b = float(fit_b.omega) * scale2
+                alpha_b = float(fit_b.alpha)
+                beta_b = float(fit_b.beta)
+                b0_vol = float(fit_b.next_day_vol_ann_pct) / 100.0
+                sigma0_sq_b = ((b0_vol * b0_vol) / mc.TRADING_DAYS_PER_YEAR) * scale2
+                zb = np.asarray(fit_b.standardized_residuals, dtype=np.float64)
+                zb = zb - float(np.mean(zb))
+                z_sd_b = float(np.std(zb))
+                if z_sd_b > 1e-12:
+                    zb = zb / z_sd_b
+                else:
+                    pass
+                z_pool_b = zb
+            else:
+                pass
+        else:
+            pass
+
+        has_benchmark = z_pool_b is not None
+        pool_len = int(z_pool_s.size)
+        seed_cfg = {
+            "preview": True,
+            "method": method,
+            "vol_scale": round(vol_scale, 4),
+            "horizon_sessions": horizon_sessions,
+            "n_paths": n_paths,
+            "user_seed": int(seed),
+            "split": eff_split,
+        }
+        seed_int, seed_hex = mc.derive_mc_seed(spec_hash, data_fp, seed_cfg, engine_id)
+        assumptions_note = garch_note
+
+        def _eval_chunk(
+            p_start: int, p_end: int, f_steps: tuple[int, ...]
+        ) -> dict[str, np.ndarray]:
+            cur_m = p_end - p_start
+            out = mc._alloc_chunk_metrics(cur_m, len(f_steps), has_benchmark)
+            stripe_size = 500 if not has_benchmark else 250
+            max_daily_var = 1.0
+            s0 = 0
+            while s0 < cur_m:
+                s1 = min(cur_m, s0 + stripe_size)
+                sm = s1 - s0
+                g_start = p_start + s0
+                g_end = p_start + s1
+                z_s_t = np.empty((horizon_sessions, sm), dtype=np.float64)
+                z_b_t = (
+                    np.empty((horizon_sessions, sm), dtype=np.float64) if has_benchmark else None
+                )
+                b_first = g_start // micro_batch
+                b_last = (g_end - 1) // micro_batch
+                col_pos = 0
+                for b_id in range(b_first, b_last + 1):
+                    rng_b = np.random.Generator(np.random.PCG64(mc._path_seed_64(seed_int, b_id)))
+                    g0 = b_id * micro_batch
+                    lo = max(g_start, g0) - g0
+                    hi = min(g_end, g0 + micro_batch) - g0
+                    take = hi - lo
+                    picks = rng_b.integers(0, pool_len, size=(horizon_sessions, micro_batch))
+                    sub_picks = picks[:, lo:hi]
+                    z_s_t[:, col_pos : col_pos + take] = z_pool_s[sub_picks]
+                    if z_b_t is not None and z_pool_b is not None:
+                        z_b_t[:, col_pos : col_pos + take] = z_pool_b[sub_picks]
+                    else:
+                        pass
+                    col_pos += take
+
+                sig2_s = np.full(sm, min(sigma0_sq_s, max_daily_var), dtype=np.float64)
+                sig_buf = np.empty(sm, dtype=np.float64)
+                eps_buf = np.empty(sm, dtype=np.float64)
+                for t in range(horizon_sessions):
+                    row_s = z_s_t[t]
+                    np.sqrt(sig2_s, out=sig_buf)
+                    np.multiply(sig_buf, row_s, out=eps_buf)
+                    np.add(eps_buf, mu_s, out=row_s)
+                    np.maximum(row_s, -1.0, out=row_s)
+                    np.minimum(row_s, 5.0, out=row_s)
+                    sig2_s = np.minimum(
+                        omega_s + alpha_s * (eps_buf * eps_buf) + beta_s * sig2_s,
+                        max_daily_var,
+                    )
+
+                if z_b_t is not None:
+                    sig2_b = np.full(sm, min(sigma0_sq_b, max_daily_var), dtype=np.float64)
+                    for t in range(horizon_sessions):
+                        row_b = z_b_t[t]
+                        np.sqrt(sig2_b, out=sig_buf)
+                        np.multiply(sig_buf, row_b, out=eps_buf)
+                        np.add(eps_buf, mu_b, out=row_b)
+                        np.maximum(row_b, -1.0, out=row_b)
+                        np.minimum(row_b, 5.0, out=row_b)
+                        sig2_b = np.minimum(
+                            omega_b + alpha_b * (eps_buf * eps_buf) + beta_b * sig2_b,
+                            max_daily_var,
+                        )
+                else:
+                    pass
+
+                r_s_c = np.ascontiguousarray(z_s_t.T)
+                del z_s_t
+                r_b_c = np.ascontiguousarray(z_b_t.T) if z_b_t is not None else None
+                del z_b_t
+                sub_m = mc._evaluate_chunk_metrics(r_s_c, r_b_c, f_steps)
+                del r_s_c, r_b_c
+                mc._copy_stripe_metrics(out, sub_m, s0, s1, has_benchmark)
+                del sub_m
+                s0 = s1
+            return out
+
+    term_all = np.empty(n_paths, dtype=np.float64)
+    cagr_all = np.empty(n_paths, dtype=np.float64)
+    mdd_all = np.empty(n_paths, dtype=np.float64)
+    tuw_all = np.empty(n_paths, dtype=np.float64)
+    sharpe_all = np.empty(n_paths, dtype=np.float64)
+    ulcer_all = np.empty(n_paths, dtype=np.float64)
+    calmar_all = np.empty(n_paths, dtype=np.float64)
+    active_all = np.empty(n_paths, dtype=np.float64) if has_benchmark else None
+    eq_fan_all = np.empty((n_paths, n_fan), dtype=np.float64)
+    dd_fan_all = np.empty((n_paths, n_fan), dtype=np.float64)
+    bench_fan_all = np.empty((n_paths, n_fan), dtype=np.float64) if has_benchmark else None
+
+    start = 0
+    while start < n_paths:
+        end = min(n_paths, start + chunk_size)
+        chunk_m = _eval_chunk(start, end, fan_steps)
+        term_all[start:end] = chunk_m["term_ret_pct"]
+        cagr_all[start:end] = chunk_m["cagr_pct"]
+        mdd_all[start:end] = chunk_m["max_dd_pct"]
+        tuw_all[start:end] = chunk_m["max_tuw"]
+        sharpe_all[start:end] = chunk_m["sharpe"]
+        ulcer_all[start:end] = chunk_m["ulcer_pct"]
+        calmar_all[start:end] = chunk_m["calmar"]
+        eq_fan_all[start:end, :] = chunk_m["eq_fan"]
+        dd_fan_all[start:end, :] = chunk_m["dd_fan"]
+        if active_all is not None and bench_fan_all is not None:
+            active_all[start:end] = chunk_m["active_cagr_pp"]
+            bench_fan_all[start:end, :] = chunk_m["bench_fan"]
+        else:
+            pass
+        del chunk_m
+        start = end
+
+    eq_qs = np.quantile(eq_fan_all, [0.05, 0.25, 0.50, 0.75, 0.95], axis=0, method="linear")
+    dd_qs = np.quantile(dd_fan_all, [0.50, 0.75, 0.95, 0.99], axis=0, method="linear")
+    bench_p50 = (
+        np.quantile(bench_fan_all, 0.50, axis=0, method="linear")
+        if bench_fan_all is not None
+        else None
+    )
+
+    eq_fan_pts = [
+        mc.EquityFanPoint(
+            step_session=step,
+            p05=round(float(eq_qs[0, fi]), 4),
+            p25=round(float(eq_qs[1, fi]), 4),
+            p50=round(float(eq_qs[2, fi]), 4),
+            p75=round(float(eq_qs[3, fi]), 4),
+            p95=round(float(eq_qs[4, fi]), 4),
+            bench_b_p50=round(float(bench_p50[fi]), 4) if bench_p50 is not None else None,
+        )
+        for fi, step in enumerate(fan_steps)
+    ]
+    dd_fan_pts = [
+        mc.DrawdownFanPoint(
+            step_session=step,
+            p50=round(float(dd_qs[0, fi]), 2),
+            p75=round(float(dd_qs[1, fi]), 2),
+            p95=round(float(dd_qs[2, fi]), 2),
+            p99=round(float(dd_qs[3, fi]), 2),
+        )
+        for fi, step in enumerate(fan_steps)
+    ]
+
+    sample_paths, sample_dd_paths, sample_path_steps, sample_path_tags = (
+        mc._extract_stratified_sample_paths(
+            eq_fan_all,
+            dd_fan_all,
+            fan_steps,
+            term_all,
+            mdd_all,
+            tuw_all,
+            max_paths=_MC_PREVIEW_SAMPLE_PATHS,
+            max_points=_MC_PREVIEW_MAX_POINTS,
+        )
+    )
+    cagr_emp = mc._compute_empirical_histogram(
+        cagr_all, n_bins=mc.DEFAULT_EMPIRICAL_HIST_BINS, edge_digits=3
+    )
+    mdd_emp = mc._compute_empirical_histogram(
+        mdd_all, n_bins=mc.DEFAULT_EMPIRICAL_HIST_BINS, lower_clip=0.0, edge_digits=2
+    )
+    tuw_emp = mc._compute_empirical_histogram(
+        tuw_all, n_bins=mc.DEFAULT_EMPIRICAL_HIST_BINS, lower_clip=0.0, edge_digits=1
+    )
+
+    obs_cagr = mc._compute_observed_cagr_pct(strat_raw)
+    obs_rank: float | None = (
+        float(np.mean(cagr_all <= obs_cagr) * 100.0)
+        if (obs_cagr is not None and math.isfinite(obs_cagr))
+        else None
+    )
+    prob_dd = {str(int(thr)): float(np.mean(mdd_all >= float(thr))) for thr in dd_thresholds_pct}
+    report_obj = mc.MonteCarloReport(
+        mc_version=mc.MC_VERSION,
+        engine=engine_id,
+        scenario_id=scenario_id,
+        spec_hash=spec_hash,
+        data_fingerprint=data_fp,
+        mc_seed=seed_hex,
+        split=eff_split,
+        n_obs_input=n_obs,
+        n_paths=n_paths,
+        horizon_sessions=horizon_sessions,
+        mean_block_length=mean_block_length,
+        assumptions_note=assumptions_note,
+        terminal_return_pct=mc._summarize_quantiles(term_all),
+        cagr_pct=mc._summarize_quantiles(cagr_all),
+        active_cagr_pp=mc._summarize_quantiles(active_all) if active_all is not None else None,
+        max_drawdown_pct=mc._summarize_quantiles(mdd_all),
+        time_under_water_sessions=mc._summarize_quantiles(tuw_all),
+        sharpe_ann=mc._summarize_quantiles(sharpe_all),
+        ulcer_index_pct=mc._summarize_quantiles(ulcer_all),
+        calmar_ratio=mc._summarize_quantiles(calmar_all),
+        prob_loss=float(np.mean(term_all < 0.0)),
+        prob_underperform_bench_b=(
+            float(np.mean(active_all < 0.0)) if active_all is not None else None
+        ),
+        prob_dd_exceeds=prob_dd,
+        prob_tuw_exceeds_1y=float(np.mean(tuw_all >= 252.0)),
+        prob_tuw_exceeds_2y=float(np.mean(tuw_all >= 504.0)),
+        ruin_threshold_pct=ruin_threshold_pct,
+        prob_ruin_or_stopout=float(np.mean(mdd_all >= ruin_threshold_pct)),
+        es_95_terminal_return_pct=mc._acerbi_tasche_lower_tail_mean(term_all, 0.05),
+        es_95_max_drawdown_pct=mc._acerbi_tasche_upper_tail_mean(mdd_all, 0.05),
+        observed_path_percentile_rank=obs_rank,
+        equity_fan=tuple(eq_fan_pts),
+        drawdown_fan=tuple(dd_fan_pts),
+        valid=True,
+        missing_reason=None,
+        sample_paths=sample_paths,
+        sample_dd_paths=sample_dd_paths,
+        sample_path_steps=sample_path_steps,
+        sample_path_tags=sample_path_tags,
+        terminal_cagr_hist=cagr_emp,
+        terminal_mdd_hist=mdd_emp,
+        terminal_tuw_hist=tuw_emp,
+    )
+    report_dict = report_obj.to_dict()
+    report_dict["hist_source"] = "empirical"
+    report_dict["has_sample_paths"] = len(sample_paths) > 0
+
+    realized_curve = _build_trailing_realized_curve(
+        dates,
+        strat_rets,
+        bench_rets,
+        horizon_sessions=horizon_sessions,
+        fan_steps=fan_steps,
+    )
+    cagr_model = (
+        SimulationHistogramModel(bin_edges=list(cagr_emp.bin_edges), counts=list(cagr_emp.counts))
+        if cagr_emp is not None
+        else None
+    )
+    mdd_model = (
+        SimulationHistogramModel(bin_edges=list(mdd_emp.bin_edges), counts=list(mdd_emp.counts))
+        if mdd_emp is not None
+        else None
+    )
+    tuw_model = (
+        SimulationHistogramModel(bin_edges=list(tuw_emp.bin_edges), counts=list(tuw_emp.counts))
+        if tuw_emp is not None
+        else None
+    )
+    return MonteCarloPreviewResponse(
+        strategy_id=int(row["id"]),
+        strategy_key=str(row["key"]),
+        strategy_name=spec.name or str(row["key"]),
+        method=method,
+        split=eff_split,
+        horizon_sessions=horizon_sessions,
+        n_paths=n_paths,
+        vol_scale=vol_scale,
+        seed=seed,
+        mc_seed=seed_hex,
+        n_obs_input=n_obs,
+        mean_block_length=mean_block_length,
+        assumptions_note=assumptions_note,
+        hist_source="empirical",
+        has_sample_paths=len(sample_paths) > 0,
+        equity_fan=[pt.to_dict() for pt in eq_fan_pts],
+        drawdown_fan=[pt.to_dict() for pt in dd_fan_pts],
+        sample_paths=[list(p) for p in sample_paths],
+        sample_dd_paths=[list(p) for p in sample_dd_paths],
+        sample_path_steps=list(sample_path_steps),
+        sample_path_tags=list(sample_path_tags),
+        terminal_cagr_hist=cagr_model,
+        terminal_mdd_hist=mdd_model,
+        terminal_tuw_hist=tuw_model,
+        realized_curve=realized_curve,
+        report=report_dict,
+    )
+
+
+@router.get(
+    "/api/math/monte-carlo/preview",
+    operation_id="previewMonteCarlo",
+    response_model=MonteCarloPreviewResponse,
+)
+def preview_monte_carlo_endpoint(
+    request: Request,
+    conn: ReadConn,
+    strategy_id: Annotated[int, Query(ge=1)],
+    method: Annotated[PreviewMcMethod, Query()] = "block_bootstrap",
+    horizon_sessions: Annotated[int, Query(ge=63, le=1260)] = 252,
+    n_paths: Annotated[int, Query(ge=200, le=2000)] = 1000,
+    vol_scale: Annotated[float, Query(ge=0.5, le=2.5)] = 1.0,
+    seed: Annotated[int, Query(ge=1, le=999999)] = 42,
+) -> Response:
+    """Stateless read-only `<1s` interactive Monte Carlo preview (25 real paths, zero DB writes)."""
+    is_agent = _is_agent_token_request(request)
+    st_row = store.get_strategy(conn, strategy_id)
+    if st_row is None:
+        raise HTTPException(status_code=404, detail=f"策略 #{strategy_id} 不存在")
+    else:
+        pass
+    wm_str = f"{st_row['status']}:{st_row['updated_at']}:{st_row['spec_hash']}"
+    cache_key = (
+        f"math:mc_preview:v1:sid={strategy_id}:m={method}:h={horizon_sessions}:"
+        f"n={n_paths}:vs={vol_scale:.3f}:seed={seed}:agent={int(is_agent)}:wm={wm_str}"
+    )
+    return memo.cached_response(
+        request,
+        conn,
+        cache_key,
+        lambda: _build_monte_carlo_preview(
+            conn,
+            strategy_id=strategy_id,
+            method=method,
+            horizon_sessions=horizon_sessions,
+            n_paths=n_paths,
+            vol_scale=vol_scale,
+            seed=seed,
+            is_agent=is_agent,
+        ),
+    )
+
+
 @router.get(
     "/api/math/regime-matrix",
     operation_id="getMathRegimeMatrix",
@@ -3535,13 +4538,14 @@ def get_math_regime_matrix_endpoint(
     else:
         pass
     validated_as_of = _parse_as_of_422(as_of)
+    is_agent = _is_agent_token_request(request)
     cache_key = (
         f"math:regime_matrix:v1:sid={strategy_id}:eid={event_id}:basis={basis}:"
-        f"ca={int(include_cross_asset)}:as_of={validated_as_of or ''}"
+        f"ca={int(include_cross_asset)}:as_of={validated_as_of or ''}:agent={int(is_agent)}"
     )
     try:
-        # For promoted strategies / published events, GET displays unsealed history; for all
-        # non-promoted specs, `allow_auto_downgrade=True` enforces physical Dev truncation.
+        # For promoted strategies / published events, GET displays unsealed history to UI/human;
+        # for non-promoted specs OR `TB_AGENT_TOKEN` callers, enforce physical Dev truncation.
         return memo.cached_response(
             request,
             conn,
@@ -3551,7 +4555,7 @@ def get_math_regime_matrix_endpoint(
                 strategy_id=strategy_id,
                 event_id=event_id,
                 basis=basis,
-                requested_split="full_unsealed",
+                requested_split="dev_only" if is_agent else "full_unsealed",
                 allow_auto_downgrade=True,
                 include_cross_asset=include_cross_asset,
                 as_of=validated_as_of,
@@ -3565,8 +4569,16 @@ def get_math_regime_matrix_endpoint(
 def compute_math_regime_matrix_endpoint(
     body: MathRegimeMatrixRequest,
     conn: ReadConn,
+    request: Request = None,  # type: ignore[assignment]
 ) -> RegimeMatrixResponse:
     """Stateless read-only volatility-regime & cross-asset stability matrix calculator."""
+    if request is not None and body.split == "full_unsealed" and _is_agent_token_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="禁止 agent / TB_AGENT_TOKEN 访问 split=full_unsealed（OOS 零偷看铁律）",
+        )
+    else:
+        pass
     try:
         return compute_regime_matrix_response(
             conn,
@@ -3603,12 +4615,25 @@ def run_simulation_endpoint(
 ) -> SimulationRunItem:
     """Execute deterministic non-Gaussian Monte Carlo simulation (optional persistent save)."""
     clock_overridden = get_now in request.app.dependency_overrides
-    eff_actor = resolve_request_actor(request, explicit_actor=body.actor)
+    explicit_actor = body.actor if "actor" in body.model_fields_set else None
+    eff_actor = resolve_request_actor(request, explicit_actor=explicit_actor)
     eff_body = body.model_copy(update={"actor": eff_actor}) if eff_actor != body.actor else body
     try:
-        return execute_simulation(conn, eff_body, now, clock_overridden=clock_overridden)
+        return execute_simulation(
+            conn,
+            eff_body,
+            now,
+            clock_overridden=clock_overridden,
+            request=request,
+            explicit_actor=explicit_actor,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _sim_row_is_full_unsealed(row: sqlite3.Row | Mapping[str, Any]) -> bool:
+    raw_split = row.get("split") if isinstance(row, Mapping) else row["split"]
+    return str(raw_split or "").strip() == "full_unsealed"
 
 
 @router.get(
@@ -3626,9 +4651,10 @@ def list_simulations_endpoint(
     request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     """List persisted Monte Carlo simulation snapshots (newest first, memo-cached)."""
+    is_agent = _is_agent_token_request(request)
     cache_key = (
         f"simulations:list:sid={strategy_id}:eid={event_id}:sh={spec_hash or ''}:"
-        f"eng={engine or ''}:lim={limit}"
+        f"eng={engine or ''}:lim={limit}:agent={1 if is_agent else 0}"
     )
 
     def _build() -> SimulationsListResponse:
@@ -3641,18 +4667,27 @@ def list_simulations_endpoint(
                 engine="timing_jitter",
                 limit=min(500, max(limit * 5, 100)),
             )
+            if is_agent:
+                rows = [r for r in rows if not _sim_row_is_full_unsealed(r)]
+            else:
+                pass
             items = [_simulation_row_to_item(r) for r in rows]
             filtered = [it for it in items if it.engine == engine][:limit]
             return SimulationsListResponse(items=filtered)
         else:
+            fetch_limit = min(500, max(limit * 5, 100)) if is_agent else limit
             rows = store.list_simulation_runs(
                 conn,
                 strategy_id=strategy_id,
                 event_id=event_id,
                 spec_hash=spec_hash,
                 engine=engine,
-                limit=limit,
+                limit=fetch_limit,
             )
+            if is_agent:
+                rows = [r for r in rows if not _sim_row_is_full_unsealed(r)][:limit]
+            else:
+                pass
             return SimulationsListResponse(items=[_simulation_row_to_item(r) for r in rows])
 
     if request is not None:
@@ -3673,17 +4708,28 @@ def compare_simulations_endpoint(
     request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     """Compare two persisted simulation runs (`deltas_b_minus_a`, memo-cached)."""
-    cache_key = f"simulations:compare:a={a}:b={b}"
+    is_agent = _is_agent_token_request(request)
+    cache_key = f"simulations:compare:a={a}:b={b}:agent={1 if is_agent else 0}"
 
     def _build() -> SimulationCompareResponse:
         row_a = store.get_simulation_run(conn, a)
         if row_a is None:
             raise HTTPException(status_code=404, detail=f"模拟快照 #{a} 不存在")
+        elif is_agent and _sim_row_is_full_unsealed(row_a):
+            raise HTTPException(
+                status_code=403,
+                detail="禁止 agent / TB_AGENT_TOKEN 读取 full_unsealed OOS 模拟快照",
+            )
         else:
             pass
         row_b = store.get_simulation_run(conn, b)
         if row_b is None:
             raise HTTPException(status_code=404, detail=f"模拟快照 #{b} 不存在")
+        elif is_agent and _sim_row_is_full_unsealed(row_b):
+            raise HTTPException(
+                status_code=403,
+                detail="禁止 agent / TB_AGENT_TOKEN 读取 full_unsealed OOS 模拟快照",
+            )
         else:
             pass
         item_a = _simulation_row_to_item(row_a)
@@ -3721,12 +4767,18 @@ def get_simulation_endpoint(
     request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     """Fetch a single persisted Monte Carlo simulation snapshot by ID (memo-cached)."""
-    cache_key = f"simulations:get:{run_id}"
+    is_agent = _is_agent_token_request(request)
+    cache_key = f"simulations:get:{run_id}:agent={1 if is_agent else 0}"
 
     def _build() -> SimulationRunItem:
         row = store.get_simulation_run(conn, run_id)
         if row is None:
             raise HTTPException(status_code=404, detail=f"模拟快照 #{run_id} 不存在")
+        elif is_agent and _sim_row_is_full_unsealed(row):
+            raise HTTPException(
+                status_code=403,
+                detail="禁止 agent / TB_AGENT_TOKEN 读取 full_unsealed OOS 模拟快照",
+            )
         else:
             return _simulation_row_to_item(row)
 

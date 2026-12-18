@@ -131,6 +131,8 @@ export function LightweightChartWrapper({
   scaleMargins,
   priceScaleMargins,
   visibleLogicalTail,
+  visibleRange,
+  visibleLogicalRange,
   paneTitle,
   headerRight,
   showHudLegend = true,
@@ -161,6 +163,8 @@ export function LightweightChartWrapper({
   scaleMargins?: { top: number; bottom: number }
   priceScaleMargins?: Record<string, { top: number; bottom: number }>
   visibleLogicalTail?: number
+  visibleRange?: { from: string; to: string } | null
+  visibleLogicalRange?: { from: number; to: number } | null
   paneTitle?: string
   headerRight?: ReactNode
   showHudLegend?: boolean
@@ -183,6 +187,10 @@ export function LightweightChartWrapper({
   const seriesMarkersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
   const priceLineHandlesRef = useRef<IPriceLine[]>([])
   const updatingDataRef = useRef(false)
+  const needsReadyEmitRef = useRef(false)
+  const lastFittedSigRef = useRef<string | null>(null)
+  const hadExplicitRangeRef = useRef(false)
+  const readyHandleRef = useRef<ChartReadyHandle | null>(null)
 
   const onCrosshairRef = useRef(onCrosshairTimeChange)
   const onChartReadyRef = useRef(onChartReady)
@@ -406,16 +414,21 @@ export function LightweightChartWrapper({
     beaconsPrimitiveRef.current = beaconsPrim
     thresholdsPrimitiveRef.current = thresholdsPrim
     seriesMarkersPluginRef.current = markersPlugin
+    lastFittedSigRef.current = null
+    hadExplicitRangeRef.current = false
 
-    onChartReadyRef.current?.({
+    readyHandleRef.current = {
       chart,
       leadSeries: leadApi,
       byTime: leadByTimeRef.current,
       fitContent: () => chart.timeScale?.().fitContent?.(),
       isUpdatingData: () => updatingDataRef.current,
-    })
+    }
+    needsReadyEmitRef.current = true
 
     return () => {
+      needsReadyEmitRef.current = false
+      readyHandleRef.current = null
       priceLineHandlesRef.current = []
       seriesMarkersPluginRef.current = null
       zonesPrimitiveRef.current = null
@@ -432,7 +445,12 @@ export function LightweightChartWrapper({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional structural-only remount
   }, [structureKey])
 
-  // Update series data in-place without rebuilding canvases.
+  // Update series data in-place without rebuilding canvases and without clobbering focused ranges.
+  const visibleRangeFrom = visibleRange?.from ?? null
+  const visibleRangeTo = visibleRange?.to ?? null
+  const visibleLogicalFrom = visibleLogicalRange?.from ?? null
+  const visibleLogicalTo = visibleLogicalRange?.to ?? null
+
   useEffect(() => {
     const chart = chartRef.current
     if (!chart || !hasData) return
@@ -474,18 +492,61 @@ export function LightweightChartWrapper({
         }
       })
 
-      if (visibleLogicalTail && leadCount > visibleLogicalTail) {
-        chart.timeScale?.().setVisibleLogicalRange?.({
+      const ts = chart.timeScale?.()
+      const dataSig = `${structureKey}|${leadCount}|${allDates[0] ?? ''}|${allDates[allDates.length - 1] ?? ''}`
+      const hasExplicitTimeRange = visibleRangeFrom != null && visibleRangeTo != null
+      const hasExplicitLogicalRange = visibleLogicalFrom != null && visibleLogicalTo != null
+
+      if (hasExplicitTimeRange) {
+        hadExplicitRangeRef.current = true
+        lastFittedSigRef.current = dataSig
+        try {
+          ts?.setVisibleRange?.({ from: visibleRangeFrom as Time, to: visibleRangeTo as Time })
+        } catch {
+          // Guard partial ranges outside available timestamps.
+        }
+      } else if (hasExplicitLogicalRange) {
+        hadExplicitRangeRef.current = true
+        lastFittedSigRef.current = dataSig
+        ts?.setVisibleLogicalRange?.({ from: visibleLogicalFrom, to: visibleLogicalTo })
+      } else if (visibleLogicalTail && leadCount > visibleLogicalTail) {
+        hadExplicitRangeRef.current = true
+        lastFittedSigRef.current = dataSig
+        ts?.setVisibleLogicalRange?.({
           from: Math.max(0, leadCount - visibleLogicalTail),
           to: leadCount + 2,
         })
       } else {
-        chart.timeScale?.().fitContent?.()
+        const rangeCleared = hadExplicitRangeRef.current
+        const dataChanged = lastFittedSigRef.current !== dataSig
+        if (rangeCleared) {
+          hadExplicitRangeRef.current = false
+        }
+        if (dataChanged || rangeCleared) {
+          lastFittedSigRef.current = dataSig
+          ts?.fitContent?.()
+        }
       }
     } finally {
       updatingDataRef.current = false
     }
-  }, [hasData, series, seriesByTime, structureKey, visibleLogicalTail])
+
+    if (needsReadyEmitRef.current && readyHandleRef.current) {
+      needsReadyEmitRef.current = false
+      onChartReadyRef.current?.(readyHandleRef.current)
+    }
+  }, [
+    allDates,
+    hasData,
+    series,
+    seriesByTime,
+    structureKey,
+    visibleLogicalFrom,
+    visibleLogicalTail,
+    visibleLogicalTo,
+    visibleRangeFrom,
+    visibleRangeTo,
+  ])
 
   useEffect(() => {
     const chart = chartRef.current

@@ -1528,6 +1528,21 @@ def _eligible_flow_symbol(raw: str) -> str | None:
         return canon
 
 
+def custom_basket_flow_symbols() -> tuple[str, ...]:
+    """Return every US-listed eligible flow symbol across all 9 custom theme baskets."""
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for members in BASKET_MEMBERS.values():
+        for raw in members:
+            canon = _eligible_flow_symbol(raw)
+            if canon is not None and canon not in seen:
+                seen.add(canon)
+                ordered.append(canon)
+            else:
+                pass
+    return tuple(ordered)
+
+
 def daily_flow_plan(
     conn: sqlite3.Connection,
     *,
@@ -1544,7 +1559,7 @@ def daily_flow_plan(
     active = [
         row["symbol"] for row in store.watchlist_rows(conn) if row["kind"] in {"stock", "etf"}
     ]
-    basket_member_symbols = [member for members in BASKET_MEMBERS.values() for member in members]
+    basket_member_symbols = list(custom_basket_flow_symbols())
     for raw in [*CORE_INDEX_FLOW_ETFS, *SECTOR_ETFS, *active, *basket_member_symbols]:
         canon = _eligible_flow_symbol(raw)
         if canon is not None and canon not in seen:

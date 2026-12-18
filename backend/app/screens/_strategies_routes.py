@@ -52,6 +52,8 @@ from app.screens._strategies_hydration import (
     _try_strategy_trial_row_to_model,
 )
 from app.screens._strategies_models import (
+    PinnedCombinerPresetRequest,
+    PinnedCombinerPresetResponse,
     StrategyActor,
     StrategyBacktestRequest,
     StrategyBacktestResponse,
@@ -82,6 +84,14 @@ from app.screens._strategies_tearsheet import (
     _parse_compare_ids,
     build_stateless_strategy_backtest,
 )
+from app.screens._strategies_v8 import (
+    _MAX_PINNED_STRATEGY_IDS,
+    _attach_referenced_events,
+    _events_lineage_watermark,
+    _pinned_preset_row_to_model,
+    _request_is_agent_caller,
+    _validate_preset_key,
+)
 
 router = APIRouter()
 
@@ -103,14 +113,16 @@ def list_strategies_endpoint(
 ) -> Any:
     clean_key = key.strip() if key and key.strip() else None
     wm = _strategies_db_watermark(conn)
+    ewm = _events_lineage_watermark(conn)
     cache_key = (
         f"strategies:list:k={clean_key or ''}:s={status or ''}:"
         f"arch={int(bool(include_archived))}:lim={limit}:sum={int(bool(summary))}:"
-        f"day={now.date().isoformat()}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}:sim={wm[5]}"
+        f"day={now.date().isoformat()}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}:sim={wm[5]}:"
+        f"ewm={ewm[0]}:{ewm[1]}"
     )
 
     def _build() -> StrategyListResponse:
-        return _build_list_strategies(
+        resp = _build_list_strategies(
             conn,
             now,
             clean_key=clean_key,
@@ -119,6 +131,8 @@ def list_strategies_endpoint(
             limit=limit,
             summary=summary,
         )
+        _attach_referenced_events(conn, resp.items)
+        return resp
 
     if request is not None:
         return memo.cached_response(request, conn, cache_key, _build)
@@ -207,7 +221,7 @@ def create_strategy_endpoint(
     _invalidate_strategy_caches(conn)
     chain_ok, chain_errs = store.verify_strategy_trial_chain(conn)
     fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok, include_summaries=False)
-    return _strategy_row_to_model(
+    created_model = _strategy_row_to_model(
         conn,
         saved,
         fdr_table=fdr_table,
@@ -216,6 +230,8 @@ def create_strategy_endpoint(
         now=now,
         ctx=_StrategyReadContext(),
     )
+    _attach_referenced_events(conn, [created_model])
+    return created_model
 
 
 @router.get(
@@ -705,6 +721,10 @@ def run_strategy_trial_endpoint(
         if updated_strategy_row is not None
         else None
     )
+    if strat_model is not None:
+        _attach_referenced_events(conn, [strat_model])
+    else:
+        pass
     return StrategyTrialResponse(
         trial=_strategy_trial_row_to_model(saved_trial),
         strategy=strat_model,
@@ -861,7 +881,7 @@ def promote_strategy_endpoint(
 
     _invalidate_strategy_caches(conn)
     fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=True, include_summaries=False)
-    return _strategy_row_to_model(
+    promoted_model = _strategy_row_to_model(
         conn,
         updated,
         fdr_table=fdr_table,
@@ -870,6 +890,8 @@ def promote_strategy_endpoint(
         now=now,
         ctx=_StrategyReadContext(),
     )
+    _attach_referenced_events(conn, [promoted_model])
+    return promoted_model
 
 
 @router.post(
@@ -918,7 +940,7 @@ def unpublish_strategy_endpoint(
     _invalidate_strategy_caches(conn)
     chain_ok, chain_errs = store.verify_strategy_trial_chain(conn)
     fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok, include_summaries=False)
-    return _strategy_row_to_model(
+    updated_model = _strategy_row_to_model(
         conn,
         updated,
         fdr_table=fdr_table,
@@ -927,6 +949,8 @@ def unpublish_strategy_endpoint(
         now=now,
         ctx=_StrategyReadContext(),
     )
+    _attach_referenced_events(conn, [updated_model])
+    return updated_model
 
 
 @router.get(
@@ -1010,11 +1034,12 @@ def combine_strategies_endpoint(
 ) -> Any:
     """Combine 2..5 strategies causally (forces `dev_only` unless all are `promoted_verified`)."""
     parsed_ids = _parse_combine_ids(ids)
+    is_agent = _request_is_agent_caller(request)
     wm = _strategies_db_watermark(conn)
     norm_ids = ",".join(str(i) for i in parsed_ids)
     cache_key = (
         f"strategies:combine:v1:ids={norm_ids}:w={weighting}:reb={rebalance}:cw={cov_window}:"
-        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
+        f"agent={int(is_agent)}:wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}"
     )
 
     def _build() -> StrategyCombineResponse:
@@ -1024,12 +1049,137 @@ def combine_strategies_endpoint(
             weighting=weighting,
             rebalance=rebalance,
             cov_window=cov_window,
+            force_dev_only=is_agent,
         )
 
     if request is not None:
         return memo.cached_response(request, conn, cache_key, _build)
     else:
         return memo.remember(conn, cache_key, _build)
+
+
+@router.get(
+    "/api/strategies/combine/preset",
+    operation_id="getPinnedCombinerPreset",
+    response_model=PinnedCombinerPresetResponse,
+)
+def get_pinned_combiner_preset_endpoint(
+    conn: ReadConn,
+    preset_key: Annotated[str, Query(description="Preset key (default: radar_default)")] = (
+        "radar_default"
+    ),
+) -> PinnedCombinerPresetResponse:
+    """Read a persisted pinned multi-strategy combiner preset (`query_only=ON`)."""
+    try:
+        clean_key = _validate_preset_key(preset_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    row = store.get_pinned_portfolio_preset(conn, clean_key)
+    if row is None:
+        return PinnedCombinerPresetResponse(
+            preset_key=clean_key,
+            configured=False,
+            preset=None,
+        )
+    else:
+        return PinnedCombinerPresetResponse(
+            preset_key=clean_key,
+            configured=True,
+            preset=_pinned_preset_row_to_model(row),
+        )
+
+
+@router.put(
+    "/api/strategies/combine/preset",
+    operation_id="putPinnedCombinerPreset",
+    response_model=PinnedCombinerPresetResponse,
+    dependencies=[Depends(require_write_token)],
+)
+def put_pinned_combiner_preset_endpoint(
+    body: PinnedCombinerPresetRequest,
+    conn: Conn,
+    now: Now,
+    request: Request,
+) -> PinnedCombinerPresetResponse:
+    """Upsert a persisted pinned multi-strategy combiner preset (used by `/radar`)."""
+    try:
+        clean_key = _validate_preset_key(body.preset_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    dedup_ids: list[int] = []
+    for raw_sid in body.strategy_ids:
+        if isinstance(raw_sid, bool) or raw_sid <= 0:
+            raise HTTPException(status_code=422, detail=f"非法策略 ID：{raw_sid!r}")
+        else:
+            pass
+        if raw_sid not in dedup_ids:
+            dedup_ids.append(int(raw_sid))
+        else:
+            pass
+    if len(dedup_ids) > _MAX_PINNED_STRATEGY_IDS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"单次最多绑定 {_MAX_PINNED_STRATEGY_IDS} 个策略 ID，收到 {len(dedup_ids)} 个",
+        )
+    else:
+        pass
+
+    explicit_actor = body.actor if "actor" in body.model_fields_set else None
+    eff_actor = resolve_request_actor(request, explicit_actor=explicit_actor)
+
+    if conn.in_transaction:
+        conn.commit()
+    else:
+        pass
+
+    clock_overridden = get_now in request.app.dependency_overrides
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for sid in dedup_ids:
+            if store.get_strategy(conn, sid) is None:
+                raise HTTPException(status_code=404, detail=f"策略 #{sid} 不存在")
+            else:
+                pass
+        ts = store.resolve_locked_trial_timestamp(conn, now, clock_overridden=clock_overridden)
+        saved = store.upsert_pinned_portfolio_preset(
+            conn,
+            preset_key=clean_key,
+            strategy_ids=dedup_ids,
+            weighting=body.weighting,
+            rebalance=body.rebalance,
+            cov_window=body.cov_window,
+            actor=eff_actor,
+            updated_at=ts,
+        )
+        store.bump_generation(conn)
+        conn.commit()
+    except HTTPException:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        else:
+            pass
+        raise
+
+    _invalidate_strategy_caches(conn)
+    memo.invalidate(conn, "screen_radar")
+    return PinnedCombinerPresetResponse(
+        preset_key=clean_key,
+        configured=True,
+        preset=_pinned_preset_row_to_model(saved),
+    )
 
 
 @router.get(
@@ -1044,6 +1194,13 @@ def compare_strategies_endpoint(
     request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     """Compare 2..6 strategies on common overlap dates with pairwise return correlations."""
+    if split == "full_unsealed" and _request_is_agent_caller(request):
+        raise HTTPException(
+            status_code=403,
+            detail="禁止 agent / TB_AGENT_TOKEN 访问 split=full_unsealed（OOS 零偷看铁律）",
+        )
+    else:
+        pass
     parsed_ids = _parse_compare_ids(ids)
     wm = _strategies_db_watermark(conn)
     norm_ids = ",".join(str(i) for i in parsed_ids)
@@ -1074,6 +1231,13 @@ def get_strategy_tearsheet_endpoint(
     request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     """Strategy tearsheet with Stage A/B curves, drawdowns, rolling stats, blotter & leg PnL."""
+    if split == "full_unsealed" and _request_is_agent_caller(request):
+        raise HTTPException(
+            status_code=403,
+            detail="禁止 agent / TB_AGENT_TOKEN 访问 split=full_unsealed（OOS 零偷看铁律）",
+        )
+    else:
+        pass
     wm = _strategies_db_watermark(conn)
     cache_key = (
         f"strategy:tearsheet:v1:id={strategy_id}:split={split}:freq={freq}:"
@@ -1102,16 +1266,22 @@ def get_strategy_endpoint(
 ) -> Any:
     """Fetch a single strategy version with live FDR, lineage peek count & promote eligibility."""
     wm = _strategies_db_watermark(conn)
+    ewm = _events_lineage_watermark(conn)
     cache_key = (
         f"strategy:item:{strategy_id}:day={now.date().isoformat()}:"
-        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}:sim={wm[5]}"
+        f"wm={wm[0]}:{wm[1]}:{wm[2]}:{wm[3]}:sv={wm[4]}:sim={wm[5]}:"
+        f"ewm={ewm[0]}:{ewm[1]}"
     )
+
+    def _build() -> StrategyRecordModel:
+        model = _build_get_strategy(conn, strategy_id, now)
+        _attach_referenced_events(conn, [model])
+        return model
+
     if request is not None:
-        return memo.cached_response(
-            request, conn, cache_key, lambda: _build_get_strategy(conn, strategy_id, now)
-        )
+        return memo.cached_response(request, conn, cache_key, _build)
     else:
-        return memo.remember(conn, cache_key, lambda: _build_get_strategy(conn, strategy_id, now))
+        return memo.remember(conn, cache_key, _build)
 
 
 @router.post(
@@ -1161,7 +1331,7 @@ def archive_strategy_endpoint(
     _invalidate_strategy_caches(conn)
     chain_ok, chain_errs = store.verify_strategy_trial_chain(conn)
     fdr_table, _ = _safe_current_strategy_fdr(conn, chain_ok=chain_ok, include_summaries=False)
-    return _strategy_row_to_model(
+    updated_model = _strategy_row_to_model(
         conn,
         updated,
         fdr_table=fdr_table,
@@ -1170,3 +1340,5 @@ def archive_strategy_endpoint(
         now=now,
         ctx=_StrategyReadContext(),
     )
+    _attach_referenced_events(conn, [updated_model])
+    return updated_model

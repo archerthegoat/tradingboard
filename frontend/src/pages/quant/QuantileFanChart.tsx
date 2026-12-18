@@ -3,7 +3,8 @@ import type { DrawdownFanPoint, EquityFanPoint, SimulationHistogram } from '@/ap
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart } from '@/components/charts/ResponsiveSvgChart'
 import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
-import { fmtDrawdownMag, fmtEquityMultiple, isFiniteNum } from './v4QuantFormat'
+import type { RealizedComparisonCurveModel } from './quantContracts'
+import { fmtDrawdownMag, fmtEquityMultiple, isFiniteNum, MAX_SAMPLE_PATHS } from './v4QuantFormat'
 
 type CdfKnot = { x: number; p: number }
 type HistBin = { lo: number; hi: number; mid: number; norm: number; tooltip?: string }
@@ -85,6 +86,42 @@ function buildBackendBins(
   return maxC <= 0 ? [] : raw.map((r) => ({ lo: r.lo, hi: r.hi, mid: r.mid, norm: r.count / maxC, tooltip: r.tooltip }))
 }
 
+function buildFromRealizedCurve(
+  curve: RealizedComparisonCurveModel | null | undefined,
+  mode: 'equity' | 'drawdown',
+  xMin: number,
+  xMax: number,
+): Array<{ step: number; val: number }> {
+  if (!curve) return []
+  const rawVals = mode === 'equity' ? curve.equity : curve.drawdown_pct
+  if (!rawVals || rawVals.length < 2) return []
+  const steps = curve.steps
+  const hasSteps = Array.isArray(steps) && steps.length === rawVals.length
+  const maxAbs =
+    mode === 'drawdown'
+      ? rawVals.reduce((m, v) => (isFiniteNum(v) ? Math.max(m, Math.abs(v)) : m), 0)
+      : 1
+  const ddScale = mode === 'drawdown' && maxAbs > 0 && maxAbs <= 1.0001 ? 100 : 1
+  const out: Array<{ step: number; val: number }> = []
+  for (let i = 0; i < rawVals.length; i += 1) {
+    const v = rawVals[i]
+    if (!isFiniteNum(v)) continue
+    const step = hasSteps
+      ? steps[i]!
+      : xMin + (i / Math.max(1, rawVals.length - 1)) * (xMax - xMin)
+    if (mode === 'equity' && v > 0) {
+      out.push({ step, val: v })
+    } else if (mode === 'drawdown') {
+      out.push({ step, val: Math.min(100, Math.abs(v) * ddScale) })
+    }
+  }
+  return out.length >= 2 ? out : []
+}
+
+/**
+ * Slices the TRAILING recent `xMax` sessions (`series.slice(-windowLen)`) — NEVER the
+ * leading 1993–1998 sessions from 25 years ago!
+ */
 function sampleRealized(
   series: ReadonlyArray<number | null> | null | undefined,
   mode: 'equity' | 'drawdown',
@@ -92,31 +129,36 @@ function sampleRealized(
   xMax: number,
 ) {
   if (!series || series.length < 2) return []
-  const maxIdx = Math.min(series.length - 1, Math.max(0, xMax))
+  const windowLen = Math.min(series.length, Math.max(2, Math.round(xMax) + 1))
+  const tail = series.slice(-windowLen)
+  const maxIdx = tail.length - 1
   if (maxIdx < 1) return []
+
   let base = 1
   if (mode === 'equity') {
-    const firstPos = series.find((v) => isFiniteNum(v) && v > 0)
+    const firstPos = tail.find((v) => isFiniteNum(v) && v > 0)
     if (!isFiniteNum(firstPos)) return []
     base = firstPos
   } else {
     let maxAbs = 0
     for (let i = 0; i <= maxIdx; i += 1) {
-      const v = series[i]
+      const v = tail[i]
       if (isFiniteNum(v)) maxAbs = Math.max(maxAbs, Math.abs(v))
     }
     base = maxAbs > 0 && maxAbs <= 1.0001 ? 100 : 1
   }
+
   const stride = Math.max(1, Math.floor(maxIdx / 120))
   const out: Array<{ step: number; val: number }> = []
   const pushAt = (idx: number) => {
-    const v = series[idx]
+    const v = tail[idx]
     if (!isFiniteNum(v)) return
-    if (mode === 'equity' && v > 0) out.push({ step: idx, val: v / base })
-    else if (mode === 'drawdown') out.push({ step: idx, val: Math.min(100, Math.abs(v) * base) })
+    const mappedStep = xMin + (idx / Math.max(1, maxIdx)) * Math.min(xMax - xMin, maxIdx)
+    if (mode === 'equity' && v > 0) out.push({ step: mappedStep, val: v / base })
+    else if (mode === 'drawdown') out.push({ step: mappedStep, val: Math.min(100, Math.abs(v) * base) })
   }
-  for (let i = Math.max(0, xMin); i <= maxIdx; i += stride) pushAt(i)
-  if (out.length > 0 && out[out.length - 1]!.step !== maxIdx) pushAt(maxIdx)
+  for (let i = 0; i <= maxIdx; i += stride) pushAt(i)
+  if (out.length > 0 && maxIdx % stride !== 0) pushAt(maxIdx)
   return out.length >= 2 ? out : []
 }
 
@@ -128,21 +170,26 @@ export type QuantileFanChartProps = {
   samplePathSteps?: readonly number[] | null
   samplePathTags?: readonly string[] | null
   es95Value?: number | null
+  realizedCurve?: RealizedComparisonCurveModel | null
   realizedSeries?: ReadonlyArray<number | null> | null
   backendHist?: SimulationHistogram | null
+  histSource?: 'empirical' | 'synthetic_quantile'
   horizonSessions?: number
   maxTolerableDdPct?: number | null
   hoveredStepIdx?: number | null
   onHoverStepIdxChange?: (idx: number | null) => void
+  selectedPathIdx?: number | null
+  onSelectPathIdxChange?: (idx: number | null) => void
   height?: number
 }
 
 /**
- * Luminous War-Room Equity & Drawdown Quantile Fan Chart:
- * - Up to 20 translucent spaghetti simulation trajectories (`samplePaths`) aligned to `samplePathSteps` & `samplePathTags`
+ * Luminous Obsidian Equity & Drawdown Quantile Fan Chart:
+ * - Up to 25 real clickable simulation paths (`samplePaths`) synchronized across Equity & Drawdown fans
+ * - Trailing recent realized path comparison (`preview.realized_curve` or `series.slice(-xMax)`) — NEVER 1993-1998!
+ * - Honest histogram provenance (`真实经验分布` vs `分位数估算轮廓`)
  * - Guaranteed >= 8% top-edge Y-domain headroom so observed historical paths NEVER clip
  * - Pulsing glowing `max_tolerable_dd_pct` redline with translucent danger fill below
- * - Synchronized crosshair scrubbing & aligned terminal density side histogram
  */
 export function QuantileFanChart({
   mode,
@@ -152,20 +199,32 @@ export function QuantileFanChart({
   samplePathSteps,
   samplePathTags,
   es95Value,
+  realizedCurve,
   realizedSeries,
   backendHist,
+  histSource,
   horizonSessions,
   maxTolerableDdPct,
   hoveredStepIdx,
   onHoverStepIdxChange,
+  selectedPathIdx,
+  onSelectPathIdxChange,
   height: chartHeight = 276,
 }: QuantileFanChartProps) {
   const uid = useId().replace(/:/g, '')
   const [localHoverIdx, setLocalHoverIdx] = useState<number | null>(null)
+  const [localSelectedPath, setLocalSelectedPath] = useState<number | null>(null)
   const hoverIdx = hoveredStepIdx !== undefined ? hoveredStepIdx : localHoverIdx
+  const activePathIdx = selectedPathIdx !== undefined ? selectedPathIdx : localSelectedPath
+
   const setHoverIdx = (next: number | null) => {
     setLocalHoverIdx(next)
     onHoverStepIdxChange?.(next)
+  }
+  const handleTogglePath = (idx: number) => {
+    const next = activePathIdx === idx ? null : idx
+    setLocalSelectedPath(next)
+    onSelectPathIdxChange?.(next)
   }
 
   const eqValid = useMemo(
@@ -208,29 +267,28 @@ export function QuantileFanChart({
   const points = mode === 'equity' ? eqValid : ddValid
   const xMin = points[0]?.step_session ?? 0
   const xMax = Math.max(xMin + 1, points[points.length - 1]?.step_session ?? 1)
-  const realized = useMemo(
-    () => (points.length >= 2 ? sampleRealized(realizedSeries, mode, xMin, xMax) : []),
-    [mode, points.length, realizedSeries, xMax, xMin],
-  )
+  const realized = useMemo(() => {
+    if (points.length < 2) return []
+    const fromCurve = buildFromRealizedCurve(realizedCurve, mode, xMin, xMax)
+    if (fromCurve.length >= 2) return fromCurve
+    return sampleRealized(realizedSeries, mode, xMin, xMax)
+  }, [mode, points.length, realizedCurve, realizedSeries, xMax, xMin])
 
-  // Clean up to 20 stratified spaghetti simulation trajectories preserving backend tag alignment
+  // Clean up to 25 stratified spaghetti simulation trajectories preserving original index for cross-fan sync
   const cleanSpaghetti = useMemo(() => {
     if (!samplePaths || samplePaths.length === 0 || points.length < 2) return []
-    const valid: Array<{ vals: number[]; tag: string | null }> = []
+    const valid: Array<{ origIdx: number; vals: number[]; tag: string | null }> = []
     for (let idx = 0; idx < samplePaths.length; idx += 1) {
-      if (valid.length >= 20) break
+      if (valid.length >= MAX_SAMPLE_PATHS) break
       const row = samplePaths[idx]
       if (!Array.isArray(row) || row.length < 2) continue
       const mapped = row.map((v) => (mode === 'drawdown' ? Math.min(100, Math.abs(v)) : v))
       if (mapped.every((v) => Number.isFinite(v))) {
         const rawTag = samplePathTags?.[idx]
-        valid.push({ vals: mapped, tag: typeof rawTag === 'string' && rawTag ? rawTag : null })
+        valid.push({ origIdx: idx, vals: mapped, tag: typeof rawTag === 'string' && rawTag ? rawTag : null })
       }
     }
-    const hasExplicitTags = valid.some((item) => item.tag != null)
-    if (hasExplicitTags) return valid
-    // Fallback when older payloads omit tags: sort by terminal value for tail highlighting
-    return valid.sort((a, b) => (a.vals[a.vals.length - 1] ?? 0) - (b.vals[b.vals.length - 1] ?? 0))
+    return valid
   }, [mode, points.length, samplePathTags, samplePaths])
 
   const validSampleSteps = useMemo(() => {
@@ -272,7 +330,6 @@ export function QuantileFanChart({
     const lo = Math.min(...ys)
     const hi = Math.max(...ys)
     const span = Math.max(0.15, hi - lo)
-    // Guarantee >= 8% top headroom above max(p95, observed, samplePaths) so observed path NEVER clips top edge!
     const topHeadroom = Math.max(hi * 0.08, span * 0.12)
     yMin = Math.max(0, lo - span * 0.08)
     yMax = hi + topHeadroom
@@ -292,6 +349,9 @@ export function QuantileFanChart({
   const resolvedHorizon = isFiniteNum(horizonSessions) && horizonSessions > 0 ? horizonSessions : Math.max(1, xMax)
   const backendBins = buildBackendBins(mode, backendHist, resolvedHorizon, yMin, yMax)
   const usingBackend = backendBins.length > 0
+  const effectiveHistSource: 'empirical' | 'synthetic_quantile' =
+    histSource ?? (usingBackend ? 'empirical' : 'synthetic_quantile')
+
   const lastEq = eqValid[eqValid.length - 1]
   const lastDd = ddValid[ddValid.length - 1]
   const redlineBreached = Boolean(redlineDd != null && lastDd && lastDd.p95 > redlineDd)
@@ -322,9 +382,10 @@ export function QuantileFanChart({
 
   const activeEq = mode === 'equity' ? eqValid[activeIdx] : null
   const activeDd = mode === 'drawdown' ? ddValid[activeIdx] : null
+  const realizedLabel = realizedCurve?.window_label ? `近窗口实盘 (${realizedCurve.window_label})` : '近期实盘路径'
 
   return (
-    <figure className="flex flex-col gap-2 rounded-xl border border-border bg-canvas/90 p-3.5">
+    <figure className="tb-plate-hairline flex flex-col gap-2 p-3.5">
       <figcaption className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2.5 text-secondary">
           <span className="font-semibold text-primary">{mode === 'equity' ? '净值路径扇形' : '回撤风险扇形'}</span>
@@ -347,7 +408,7 @@ export function QuantileFanChart({
               {cleanSpaghetti.length > 0 && (
                 <span className="inline-flex items-center gap-1 text-info">
                   <span className="h-0.5 w-3 bg-sky-300/60" />
-                  {cleanSpaghetti.length} 条样本轨
+                  {cleanSpaghetti.length} 条可点路径
                 </span>
               )}
             </>
@@ -376,7 +437,7 @@ export function QuantileFanChart({
           {realized.length >= 2 && (
             <span className="inline-flex items-center gap-1 text-primary">
               <span className="h-0.5 w-3.5 bg-slate-100" />
-              实盘路径
+              {realizedLabel}
             </span>
           )}
         </div>
@@ -417,7 +478,7 @@ export function QuantileFanChart({
           const padB = 28
           const padR = 14
           const showHist = width >= 440
-          const histW = showHist ? Math.min(138, Math.round(width * 0.22)) : 0
+          const histW = showHist ? Math.min(144, Math.round(width * 0.23)) : 0
           const histGap = showHist ? 12 : 0
           const plotW = Math.max(120, width - padL - padR - histW - histGap)
           const plotH = height - padT - padB
@@ -490,56 +551,36 @@ export function QuantileFanChart({
               {/* 1. Quantile Gradient Cones */}
               {mode === 'equity' ? (
                 <>
-                  <polygon data-band="p05-p95" points={poly(eqValid, (p) => p.p95, (p) => p.p05)} fill={`url(#${uid}-grad-cyan)`} fillOpacity="0.88" />
-                  <polygon data-band="p25-p75" points={poly(eqValid, (p) => p.p75, (p) => p.p25)} fill="#38BDF8" fillOpacity="0.22" />
+                  <polygon data-band="p05-p95" points={poly(eqValid, (p) => p.p95, (p) => p.p05)} fill={`url(#${uid}-grad-cyan)`} fillOpacity="0.82" />
+                  <polygon data-band="p25-p75" points={poly(eqValid, (p) => p.p75, (p) => p.p25)} fill="#38BDF8" fillOpacity="0.18" />
                 </>
               ) : (
                 <>
-                  <polygon data-band="dd-p50-p75" points={poly(ddValid, (p) => p.p50, (p) => p.p75)} fill="#FBBF24" fillOpacity="0.16" />
-                  <polygon data-band="dd-p75-p95" points={poly(ddValid, (p) => p.p75, (p) => p.p95)} fill="#FB923C" fillOpacity="0.20" />
-                  <polygon data-band="dd-p95-p99" points={poly(ddValid, (p) => p.p95, (p) => p.p99)} fill="#FB7185" fillOpacity="0.24" />
+                  <polygon data-band="dd-p50-p75" points={poly(ddValid, (p) => p.p50, (p) => p.p75)} fill="#FBBF24" fillOpacity="0.14" />
+                  <polygon data-band="dd-p75-p95" points={poly(ddValid, (p) => p.p75, (p) => p.p95)} fill="#FB923C" fillOpacity="0.18" />
+                  <polygon data-band="dd-p95-p99" points={poly(ddValid, (p) => p.p95, (p) => p.p99)} fill="#FB7185" fillOpacity="0.22" />
                 </>
               )}
 
-              {/* 2. Up to 20 Translucent Spaghetti Trajectory Paths (gracefully omitted if unavailable) */}
-              {cleanSpaghetti.length > 0 && (
-                <g data-spaghetti-group={mode}>
-                  {cleanSpaghetti.map((item, i) => {
-                    const { vals, tag } = item
-                    const isBottomTail =
-                      tag != null
-                        ? tag === 'worst_mdd' || tag === 'p05'
-                        : mode === 'equity'
-                          ? i < 2
-                          : i >= cleanSpaghetti.length - 2
-                    const isTopTail =
-                      tag != null ? mode === 'equity' && tag === 'p95' : mode === 'equity' && i >= cleanSpaghetti.length - 2
-                    const isTuwExtreme = tag === 'longest_tuw'
-                    const stroke = isBottomTail
-                      ? '#FB7185'
-                      : isTuwExtreme
-                        ? '#FBBF24'
-                        : isTopTail
-                          ? '#34D399'
-                          : mode === 'equity'
-                            ? '#7DD3FC'
-                            : '#FDA4AF'
-                    const opacity = isBottomTail || isTuwExtreme ? 0.28 : isTopTail ? 0.24 : 0.15
-                    return (
-                      <polyline
-                        key={`sp-${tag ?? i}`}
-                        data-spaghetti="true"
-                        data-path-tag={tag ?? undefined}
-                        points={pathPolyline(vals)}
-                        fill="none"
-                        stroke={stroke}
-                        strokeWidth={isBottomTail || isTuwExtreme ? '1.25' : '1.05'}
-                        strokeOpacity={opacity}
-                      />
-                    )
-                  })}
-                </g>
-              )}
+              {/* 2. Hover Hit Slices (placed BEHIND clickable spaghetti paths so clicking paths always works!) */}
+              {points.map((pt, idx) => {
+                const cx = toX(pt.step_session)
+                const sliceL = idx === 0 ? padL : (toX(points[idx - 1]!.step_session) + cx) / 2
+                const sliceR = idx === points.length - 1 ? padL + plotW : (cx + toX(points[idx + 1]!.step_session)) / 2
+                return (
+                  <rect
+                    key={`hit-${pt.step_session}`}
+                    x={sliceL}
+                    y={padT}
+                    width={Math.max(4, sliceR - sliceL)}
+                    height={plotH}
+                    fill="transparent"
+                    onMouseEnter={() => setHoverIdx(idx)}
+                    onMouseLeave={() => setHoverIdx(null)}
+                    onClick={() => setHoverIdx(idx)}
+                  />
+                )
+              })}
 
               {/* 3. Luminous Quantile Reference Lines */}
               {mode === 'equity' ? (
@@ -552,6 +593,7 @@ export function QuantileFanChart({
                       stroke={CHART_COLORS.benchB}
                       strokeWidth="1.5"
                       strokeDasharray="5 4"
+                      pointerEvents="none"
                     />
                   )}
                   <polyline
@@ -561,12 +603,13 @@ export function QuantileFanChart({
                     stroke={CHART_COLORS.info}
                     strokeWidth="2.4"
                     filter={`url(#${uid}-glow-cyan)`}
+                    pointerEvents="none"
                   />
                 </>
               ) : (
                 <>
-                  <polyline data-line="dd-p50" points={line(ddValid, (p) => p.p50)} fill="none" stroke="#FBBF24" strokeWidth="1.8" />
-                  <polyline data-line="dd-p75" points={line(ddValid, (p) => p.p75)} fill="none" stroke="#FB923C" strokeWidth="1.6" />
+                  <polyline data-line="dd-p50" points={line(ddValid, (p) => p.p50)} fill="none" stroke="#FBBF24" strokeWidth="1.8" pointerEvents="none" />
+                  <polyline data-line="dd-p75" points={line(ddValid, (p) => p.p75)} fill="none" stroke="#FB923C" strokeWidth="1.6" pointerEvents="none" />
                   <polyline
                     data-line="dd-p95"
                     points={line(ddValid, (p) => p.p95)}
@@ -574,12 +617,68 @@ export function QuantileFanChart({
                     stroke="#FB7185"
                     strokeWidth="2.1"
                     filter={`url(#${uid}-glow-rose)`}
+                    pointerEvents="none"
                   />
-                  <polyline data-line="dd-p99" points={line(ddValid, (p) => p.p99)} fill="none" stroke="#F43F5E" strokeWidth="1.5" strokeDasharray="4 3" />
+                  <polyline data-line="dd-p99" points={line(ddValid, (p) => p.p99)} fill="none" stroke="#F43F5E" strokeWidth="1.5" strokeDasharray="4 3" pointerEvents="none" />
                 </>
               )}
 
-              {/* 4. Crisp Glowing White Observed Historical Path */}
+              {/* 4. Up to 25 Clickable Spaghetti Trajectory Paths */}
+              {cleanSpaghetti.length > 0 && (
+                <g data-spaghetti-group={mode}>
+                  {cleanSpaghetti.map((item) => {
+                    const { origIdx, vals, tag } = item
+                    const isSelected = activePathIdx === origIdx
+                    const isBottomTail = tag === 'worst_mdd' || tag === 'p05'
+                    const isTopTail = mode === 'equity' && tag === 'p95'
+                    const isTuwExtreme = tag === 'longest_tuw'
+                    const stroke = isSelected
+                      ? '#C4B5FD'
+                      : isBottomTail
+                        ? '#FB7185'
+                        : isTuwExtreme
+                          ? '#FBBF24'
+                          : isTopTail
+                            ? '#34D399'
+                            : mode === 'equity'
+                              ? '#7DD3FC'
+                              : '#FDA4AF'
+                    const opacity =
+                      isSelected
+                        ? 0.96
+                        : activePathIdx != null
+                          ? 0.1
+                          : isBottomTail || isTuwExtreme
+                            ? 0.34
+                            : isTopTail
+                              ? 0.28
+                              : 0.2
+                    const ptsStr = pathPolyline(vals)
+                    return (
+                      <polyline
+                        key={`sp-${origIdx}-${tag ?? 'p'}`}
+                        data-spaghetti="true"
+                        data-path-index={String(origIdx)}
+                        data-path-tag={tag ?? undefined}
+                        data-selected={isSelected ? 'true' : undefined}
+                        points={ptsStr}
+                        fill="none"
+                        stroke={stroke}
+                        strokeWidth={isSelected ? '2.5' : isBottomTail || isTuwExtreme ? '1.3' : '1.1'}
+                        strokeOpacity={opacity}
+                        filter={isSelected ? `url(#${uid}-glow-cyan)` : undefined}
+                        className="cursor-pointer transition-opacity"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          handleTogglePath(origIdx)
+                        }}
+                      />
+                    )
+                  })}
+                </g>
+              )}
+
+              {/* 5. Crisp Glowing White Observed Historical Path (Trailing Recent Window) */}
               {realized.length >= 2 && (
                 <polyline
                   data-line={mode === 'equity' ? 'realized-path' : 'dd-realized'}
@@ -589,41 +688,65 @@ export function QuantileFanChart({
                   stroke="#F8FAFC"
                   strokeWidth="2.1"
                   filter={`url(#${uid}-glow-white)`}
+                  pointerEvents="none"
                 />
               )}
 
-              {/* 5. Pulsing Glowing Max Tolerable Drawdown Redline */}
-              {redlineDd != null && toY(redlineDd) >= padT && toY(redlineDd) <= padT + plotH && (
-                <g data-line="max-dd-redline" className={redlineBreached ? 'tb-pulse-redline' : undefined}>
-                  <rect
-                    x={padL}
-                    y={toY(redlineDd)}
-                    width={plotW}
-                    height={Math.max(0, padT + plotH - toY(redlineDd))}
-                    fill="rgba(244, 63, 94, 0.09)"
-                  />
-                  <line
-                    x1={padL}
-                    x2={showHist ? histLeft + histBarMaxW : padL + plotW}
-                    y1={toY(redlineDd)}
-                    y2={toY(redlineDd)}
-                    stroke="#F43F5E"
-                    strokeWidth="2"
-                    strokeDasharray="6 4"
-                    filter={`url(#${uid}-glow-rose)`}
-                  />
-                  <text
-                    x={padL + 8}
-                    y={Math.max(padT + 14, toY(redlineDd) - 6)}
-                    fontSize="12"
-                    fontWeight="600"
-                    fontFamily="ui-monospace, monospace"
-                    fill="#FDA4AF"
-                  >
-                    容忍红线 -{redlineDd.toFixed(0)}%
-                  </text>
-                </g>
-              )}
+              {/* 6. Pulsing Glowing Max Tolerable Drawdown Redline */}
+              {redlineDd != null && toY(redlineDd) >= padT && toY(redlineDd) <= padT + plotH && (() => {
+                const redY = toY(redlineDd)
+                const redlineLabel = `容忍红线 -${redlineDd.toFixed(0)}%`
+                const pillW = redlineDd >= 100 ? 114 : 106
+                const pillH = 20
+                const labelRightX = showHist ? padL + plotW - 6 : width - padR - 4
+                const pillX = Math.max(padL + 4, labelRightX - pillW)
+                const pillY = Math.max(padT + 2, redY - pillH - 4)
+                return (
+                  <g data-line="max-dd-redline" className={redlineBreached ? 'tb-pulse-redline' : undefined} pointerEvents="none">
+                    <rect
+                      x={padL}
+                      y={redY}
+                      width={plotW}
+                      height={Math.max(0, padT + plotH - redY)}
+                      fill="rgba(244, 63, 94, 0.09)"
+                    />
+                    <line
+                      x1={padL}
+                      x2={showHist ? histLeft + histBarMaxW : padL + plotW}
+                      y1={redY}
+                      y2={redY}
+                      stroke="#F43F5E"
+                      strokeWidth="2"
+                      strokeDasharray="6 4"
+                      filter={`url(#${uid}-glow-rose)`}
+                    />
+                    <g data-testid="dd-redline-label-pill">
+                      <rect
+                        x={pillX}
+                        y={pillY}
+                        width={pillW}
+                        height={pillH}
+                        rx={4}
+                        fill="#0A0D16"
+                        fillOpacity="0.94"
+                        stroke="rgba(244, 63, 94, 0.55)"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={pillX + pillW - 6}
+                        y={pillY + 14}
+                        textAnchor="end"
+                        fontSize="12"
+                        fontWeight="600"
+                        fontFamily="ui-monospace, monospace"
+                        fill="#FDA4AF"
+                      >
+                        {redlineLabel}
+                      </text>
+                    </g>
+                  </g>
+                )
+              })()}
 
               <line
                 x1={toX(activeStep)}
@@ -653,12 +776,12 @@ export function QuantileFanChart({
                 )
               })}
 
-              {/* 6. Aligned Terminal Side Density Histogram */}
+              {/* 7. Aligned Terminal Side Density Histogram (Honest Provenance Label!) */}
               {showHist && (
-                <g data-terminal-hist={mode} data-hist-source={usingBackend ? 'backend' : 'quantile-fallback'}>
+                <g data-terminal-hist={mode} data-hist-source={effectiveHistSource}>
                   <line x1={histLeft} x2={histLeft} y1={padT} y2={padT + plotH} stroke="rgba(148,163,184,0.22)" strokeWidth="1" />
                   <text x={histLeft + 4} y={padT - 8} fontSize="12" fill={CHART_COLORS.axisText}>
-                    {usingBackend ? '期末实测分布' : '期末分位密度'}
+                    {effectiveHistSource === 'empirical' ? '真实经验分布' : '分位数估算轮廓'}
                   </text>
                   {bins.map((b, i) => {
                     if (b.norm <= 0) return null
@@ -712,26 +835,6 @@ export function QuantileFanChart({
                   })}
                 </g>
               )}
-
-              {/* 7. Hover Hit Slices */}
-              {points.map((pt, idx) => {
-                const cx = toX(pt.step_session)
-                const sliceL = idx === 0 ? padL : (toX(points[idx - 1]!.step_session) + cx) / 2
-                const sliceR = idx === points.length - 1 ? padL + plotW : (cx + toX(points[idx + 1]!.step_session)) / 2
-                return (
-                  <rect
-                    key={`hit-${pt.step_session}`}
-                    x={sliceL}
-                    y={padT}
-                    width={Math.max(4, sliceR - sliceL)}
-                    height={plotH}
-                    fill="transparent"
-                    onMouseEnter={() => setHoverIdx(idx)}
-                    onMouseLeave={() => setHoverIdx(null)}
-                    onClick={() => setHoverIdx(idx)}
-                  />
-                )
-              })}
             </>
           )
         }}
