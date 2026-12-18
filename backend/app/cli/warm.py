@@ -20,6 +20,7 @@ from app.data import store
 DEFAULT_BASE_URL = "http://127.0.0.1:4200"
 DEFAULT_TIMEOUT_SECONDS = 120.0
 MAX_WARM_TEARSHEETS = 5
+MAX_WARM_EVENT_TIMELINES = 20
 
 # Ordered so sectors populates Memo v2 before momentum reads sectors.read_screen;
 # `status` stays last so it reports final warmed generation and as_of.
@@ -163,6 +164,7 @@ def run_warm(
     owns_client = client is None
     http = client if client is not None else httpx.Client(base_url=base, timeout=timeout)
     tearsheet_ids: list[int] = []
+    event_timeline_ids: list[int] = []
     try:
         for name, path in WARM_ENDPOINTS:
             started = time.perf_counter()
@@ -186,6 +188,33 @@ def run_warm(
                     body = resp.json()
                     as_of = body.get("as_of")
                     generation = body.get("generation")
+                elif ok and name == "events_radar":
+                    body = resp.json()
+                    pub_all = body.get("published_all") if isinstance(body, dict) else None
+                    if isinstance(pub_all, list):
+                        seen_eids: set[int] = set()
+                        for rec in pub_all:
+                            if not isinstance(rec, dict):
+                                continue
+                            else:
+                                pass
+                            eid = rec.get("event_id")
+                            if (
+                                isinstance(eid, int)
+                                and not isinstance(eid, bool)
+                                and eid > 0
+                                and eid not in seen_eids
+                            ):
+                                seen_eids.add(eid)
+                                event_timeline_ids.append(eid)
+                                if len(event_timeline_ids) >= MAX_WARM_EVENT_TIMELINES:
+                                    break
+                                else:
+                                    pass
+                            else:
+                                pass
+                    else:
+                        pass
                 elif ok and name == "strategies":
                     body = resp.json()
                     raw_items = body.get("items") if isinstance(body, dict) else None
@@ -226,6 +255,47 @@ def run_warm(
                     {
                         "screen": name,
                         "path": path,
+                        "status": 0,
+                        "bytes": 0,
+                        "ms": elapsed_ms,
+                        "ok": False,
+                        "error": str(exc),
+                    }
+                )
+
+        for eid in event_timeline_ids:
+            et_name = f"event_timeline_{eid}"
+            et_path = f"/api/events/{eid}/timeline"
+            started = time.perf_counter()
+            try:
+                resp = http.get(et_path)
+                elapsed_ms = round((time.perf_counter() - started) * 1000.0, 1)
+                ok = resp.status_code == 200
+                if ok and want_persist:
+                    _capture_snapshot_record(resp, collected_snapshots)
+                else:
+                    pass
+                if not ok:
+                    warnings.append(f"{et_name} 预热失败（HTTP {resp.status_code}）")
+                else:
+                    pass
+                results.append(
+                    {
+                        "screen": et_name,
+                        "path": et_path,
+                        "status": resp.status_code,
+                        "bytes": len(resp.content),
+                        "ms": elapsed_ms,
+                        "ok": ok,
+                    }
+                )
+            except httpx.HTTPError as exc:
+                elapsed_ms = round((time.perf_counter() - started) * 1000.0, 1)
+                warnings.append(f"{et_name} 预热异常：{exc}")
+                results.append(
+                    {
+                        "screen": et_name,
+                        "path": et_path,
                         "status": 0,
                         "bytes": 0,
                         "ms": elapsed_ms,

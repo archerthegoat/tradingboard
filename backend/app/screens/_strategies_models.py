@@ -370,6 +370,15 @@ class StrategyTrialsListResponse(BaseModel):
     trials: list[StrategyTrialModel]
 
 
+class StrategyLineageEventRefModel(BaseModel):
+    """Compact Event reference linked upstream of a Strategy."""
+
+    id: int
+    key: str
+    name: str
+    status: str
+
+
 class StrategyRecordModel(BaseModel):
     id: int
     key: str
@@ -393,6 +402,7 @@ class StrategyRecordModel(BaseModel):
     promote_block_code: str | None = None
     promote_block_reason: str | None = None
     promote_recheck_after: str | None = None
+    referenced_events: list[StrategyLineageEventRefModel] = Field(default_factory=list)
     created_at: str
     updated_at: str
 
@@ -636,6 +646,37 @@ class StrategyCombineResponse(BaseModel):
     combined_target_exposure: float
     combined_symbol_weights: dict[str, float]
     cash_weight: float
+
+
+class PinnedCombinerPresetRequest(_StrictModel):
+    """Upsert payload for a persisted multi-strategy combiner preset."""
+
+    preset_key: str = "radar_default"
+    strategy_ids: list[int] = Field(default_factory=list)
+    weighting: pc.WeightingMethod = "equal_weight"
+    rebalance: pc.RebalanceFreq = "monthly"
+    cov_window: int = Field(default=pc.DEFAULT_COV_WINDOW, ge=pc.MIN_COV_WINDOW, le=504)
+    actor: StrategyActor | None = None
+
+
+class PinnedCombinerPresetModel(BaseModel):
+    """Persisted multi-strategy combiner preset record."""
+
+    preset_key: str
+    strategy_ids: list[int] = Field(default_factory=list)
+    weighting: pc.WeightingMethod
+    rebalance: pc.RebalanceFreq
+    cov_window: int
+    actor: str
+    updated_at: str
+
+
+class PinnedCombinerPresetResponse(BaseModel):
+    """Response envelope for `GET/PUT /api/strategies/combine/preset`."""
+
+    preset_key: str
+    configured: bool
+    preset: PinnedCombinerPresetModel | None = None
 
 
 def _spec_input_to_raw_dict(inp: StrategySpecInput) -> dict[str, Any]:

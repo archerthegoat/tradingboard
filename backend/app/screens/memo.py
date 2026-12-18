@@ -70,7 +70,6 @@ _DRILLDOWN_PREFIXES: tuple[str, ...] = (
     "strategies:compare:",
     "strategies:combine:",
     "events:get:",
-    "event-timeline:",
     "simulations:",
 )
 
@@ -100,6 +99,7 @@ _PINNED_CORE_PREFIXES: tuple[str, ...] = (
     "search_index:",
     "events:list",
     "events:trials",
+    "event-timeline:",
     "strategies:list",
     "strategies:trials",
     "dossier:list",
