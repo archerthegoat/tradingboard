@@ -1,6 +1,6 @@
 import { useQueries } from '@tanstack/react-query'
-import { ArrowRight, ChevronDown, ChevronUp, FlaskConical, Lock, Pin, Radio, ShieldAlert } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { ArrowRight, Lock, Pin, Radio, ShieldAlert } from 'lucide-react'
+import { useMemo } from 'react'
 import { Link } from 'react-router'
 import {
   type StrategyRecordModel,
@@ -10,17 +10,14 @@ import {
 } from '@/api/queries'
 import { CATEGORICAL_8 } from '@/components/charts/chartTheme'
 import { ExposureArcGauge } from '@/components/charts/ExposureArcGauge'
-import { Section, Segmented, type SegmentedOption, StatusBadge } from '@/components/Primitives'
+import { Section, StatusBadge } from '@/components/Primitives'
 import { useQuickFact } from '@/components/QuickFactContext'
 import { isNum } from '@/pages/market/marketFormat'
 import {
   normalizeAllocationWeights,
   type PinnedCombinerPresetModel,
-  type RadarTopDevWatchItem,
 } from './radarContracts'
 import { type RecentSignalTrace, SignalPulseChart } from './SignalPulseChart'
-
-type ExposureLaneMode = 'promoted' | 'top_dev'
 
 function clampPct(v: number): number {
   return Math.max(0, Math.min(100, v * 100))
@@ -32,9 +29,9 @@ function fmtFracPct(v: number | null | undefined, digits = 0): string {
 }
 
 /**
- * Layer 2 Left of the v8.0 `/radar` Battle Desk:
- * - When `promotedStrategies.length === 0`, collapses cleanly into a sleek 1-line Obsidian R&D Pipeline Status Bar
- *   (`实盘策略 0 · 待揭封 OOS X · 研究中 Y → 进入量化验证`) instead of wasting 50% of the viewport on a 2022-11-30 Dev card!
+ * Promoted Strategies Monitor for Tab 1 (Radar):
+ * - When `promotedStrategies.length === 0`, collapses to a clean 1-line hairline bar linking to `/quant`
+ *   ("暂无已上线策略 · 前往量化验证查看候选 →"), dropping `topDevWatchlist` from Tab 1.
  * - When `promotedStrategies.length > 0`, displays aggregate `<ExposureArcGauge />`, merged ETF target-weight bar,
  *   optional pinned combiner preset badge, and live `<SignalPulseChart />` lanes.
  */
@@ -49,14 +46,12 @@ export function PortfolioExposureAndPulse({
   exposureDeltaPp,
   combinedSymbolWeights,
   cashWeight,
-  topDevWatchlist = [],
   isPending,
   isError,
   errorMessage,
   chainValid,
   chainErrors,
   onInspectStrategy,
-  onInspectStrategyById,
   onOpenStrategiesLab,
 }: {
   promotedStrategies: StrategyRecordModel[]
@@ -69,23 +64,16 @@ export function PortfolioExposureAndPulse({
   exposureDeltaPp?: number | null
   combinedSymbolWeights?: Record<string, number> | null
   cashWeight?: number | null
-  topDevWatchlist?: readonly RadarTopDevWatchItem[]
   isPending: boolean
   isError: boolean
   errorMessage?: string
   chainValid?: boolean
   chainErrors?: string[]
   onInspectStrategy: (key: string, version: number) => void
-  onInspectStrategyById?: (strategyId: number) => void
   onOpenStrategiesLab: () => void
 }) {
   const { openQuickFact } = useQuickFact()
-  const [userLaneChoice, setUserLaneChoice] = useState<ExposureLaneMode>('promoted')
-  const [devDrawerOpen, setDevDrawerOpen] = useState(false)
-
   const promotedCount = promotedStrategies.length
-  const devCount = topDevWatchlist.length
-  const activeLane: ExposureLaneMode = userLaneChoice === 'top_dev' && devCount === 0 ? 'promoted' : userLaneChoice
 
   const signalQueries = useQueries({
     queries: promotedStrategies.map((s) => ({
@@ -162,7 +150,7 @@ export function PortfolioExposureAndPulse({
     }
   }, [cashWeight, combinedExposurePct, combinedSymbolWeights, exposureDeltaPp, promotedStrategies, signalQueries, signalsById])
 
-  // Compact 1-Line R&D Pipeline Status Bar when 0 promoted strategies exist (v8.0 viewport reclamation!)
+  // Compact 1-Line Hairline Bar when 0 promoted strategies exist
   if (!isPending && !isError && promotedCount === 0) {
     return (
       <section aria-label="已晋升策略实时暴露监控" className="flex flex-col gap-3">
@@ -191,20 +179,19 @@ export function PortfolioExposureAndPulse({
           className="tb-plate flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs tabular-nums"
         >
           <div className="flex flex-wrap items-center gap-2.5">
-            <Lock className="h-3.5 w-3.5 shrink-0 text-info" aria-hidden="true" />
-            <span className="font-semibold text-primary">
-              实盘策略 <span className="font-mono">0</span>
-            </span>
-            <span className="text-muted">·</span>
-            <span className="text-secondary">
-              待揭封 OOS <strong className="font-mono text-info">{unreviewedDevReadyCount}</strong>
-            </span>
-            <span className="text-muted">·</span>
-            <span className="text-secondary">
-              研究中 <strong className="font-mono text-primary">{candidateCount}</strong>
-            </span>
+            <Lock className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+            <span className="font-medium text-primary">暂无已上线策略</span>
+            {(unreviewedDevReadyCount > 0 || candidateCount > 0) && (
+              <>
+                <span className="text-muted">·</span>
+                <span className="text-secondary">
+                  待揭封 OOS <strong className="font-mono text-info">{unreviewedDevReadyCount}</strong> · 研究中{' '}
+                  <strong className="font-mono text-primary">{candidateCount}</strong>
+                </span>
+              </>
+            )}
             {pinnedCombinerPreset && (
-              <StatusBadge tone="violet">
+              <StatusBadge tone="info">
                 <Pin className="h-3 w-3" aria-hidden="true" />
                 <span>
                   已钉选组合（{pinnedCombinerPreset.strategy_ids?.length ?? 0} 策略 · {pinnedCombinerPreset.weighting}）
@@ -213,54 +200,17 @@ export function PortfolioExposureAndPulse({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {devCount > 0 && (
-              <button
-                type="button"
-                aria-expanded={devDrawerOpen}
-                onClick={() => setDevDrawerOpen((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-canvas px-2.5 py-1 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
-              >
-                <FlaskConical className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
-                <span>{devDrawerOpen ? '收起 Dev 观察' : `展开 Dev 观察 (${devCount})`}</span>
-                {devDrawerOpen ? (
-                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-              </button>
-            )}
-            <Link
-              to="/quant?tab=strategies"
-              className="inline-flex shrink-0 items-center gap-1 font-medium text-info hover:underline"
-            >
-              <span>进入量化验证</span>
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
-          </div>
+          <Link
+            to="/quant?tab=strategies"
+            className="inline-flex shrink-0 items-center gap-1 font-medium text-info hover:underline"
+          >
+            <span>前往量化验证查看候选</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
         </div>
-
-        {/* Optional on-demand Dev preview + aggregate target bar ONLY when explicitly expanded */}
-        {devDrawerOpen && devCount > 0 && (
-          <div className="flex flex-col gap-3">
-            {aggregate.hasLiveAggregate && (
-              <AggregateExposureSummaryCard aggregate={aggregate} onOpenQuickFact={openQuickFact} />
-            )}
-            <TopDevWatchlistPanel
-              items={topDevWatchlist}
-              onInspectById={(id) => onInspectStrategyById?.(id)}
-              onOpenStrategiesLab={onOpenStrategiesLab}
-            />
-          </div>
-        )}
       </section>
     )
   }
-
-  const laneOptions: readonly SegmentedOption<ExposureLaneMode>[] = [
-    { value: 'promoted', label: `实盘已晋升 (${promotedCount})` },
-    ...(devCount > 0 ? [{ value: 'top_dev' as const, label: `Top Dev 观察中 (${devCount})` }] : []),
-  ]
 
   return (
     <Section
@@ -271,23 +221,14 @@ export function PortfolioExposureAndPulse({
           <span>组合目标敞口与策略脉冲</span>
         </span>
       }
-      subtitle={`已晋升生效 ${promotedCount} 项 · 样本内观察 ${devCount} 项`}
+      subtitle={`已上线生效 ${promotedCount} 项`}
       actions={
         <div className="flex flex-wrap items-center gap-2">
           {pinnedCombinerPreset && (
-            <StatusBadge tone="violet">
+            <StatusBadge tone="info">
               <Pin className="h-3 w-3" aria-hidden="true" />
               <span>已钉选配方 ({pinnedCombinerPreset.weighting})</span>
             </StatusBadge>
-          )}
-          {laneOptions.length > 1 && (
-            <Segmented
-              ariaLabel="策略暴露视角切换"
-              size="xs"
-              value={activeLane}
-              options={laneOptions}
-              onChange={setUserLaneChoice}
-            />
           )}
           <button
             type="button"
@@ -333,12 +274,6 @@ export function PortfolioExposureAndPulse({
         </div>
       ) : isPending ? (
         <div role="status" aria-busy="true" className="tb-plate h-32 animate-pulse p-4" />
-      ) : activeLane === 'top_dev' ? (
-        <TopDevWatchlistPanel
-          items={topDevWatchlist}
-          onInspectById={(id) => onInspectStrategyById?.(id)}
-          onOpenStrategiesLab={onOpenStrategiesLab}
-        />
       ) : (
         <div className="flex flex-col gap-4">
           {promotedStrategies.map((strategy, idx) => {
@@ -453,116 +388,6 @@ function AggregateExposureSummaryCard({
             </span>
           )}
         </div>
-      </div>
-    </div>
-  )
-}
-
-function TopDevWatchlistPanel({
-  items,
-  onInspectById,
-  onOpenStrategiesLab,
-}: {
-  items: readonly RadarTopDevWatchItem[]
-  onInspectById: (strategyId: number) => void
-  onOpenStrategiesLab: () => void
-}) {
-  const { openQuickFact } = useQuickFact()
-
-  return (
-    <div
-      aria-label="Top Dev 观察名单"
-      className="tb-plate flex flex-col gap-3 border-amber-500/25 p-4 text-xs"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5 text-warn">
-        <div className="flex items-center gap-2 font-semibold">
-          <FlaskConical className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>样本内试运行 · 未过OOS · 非实盘</span>
-        </div>
-        <StatusBadge tone="warn">严守零 OOS 曲线泄露</StatusBadge>
-      </div>
-
-      {items.length === 0 ? (
-        <div className="px-4 py-4 text-center text-secondary">暂无可观察的 Top Dev 候选策略</div>
-      ) : (
-        <div className="divide-y divide-border">
-          {items.map((item) => {
-            const devExp = isNum(item.dev_exposure_pct) ? Math.max(0, Math.min(100, item.dev_exposure_pct)) : null
-            return (
-              <article
-                key={item.strategy_id}
-                aria-label={`Dev 观察策略 ${item.key}`}
-                className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="truncate text-table font-semibold text-primary">{item.name}</span>
-                    <span className="font-mono text-muted">
-                      {item.key} v{item.version}
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <StatusBadge tone={item.promote_eligible ? 'info' : 'neutral'}>
-                      {item.promote_eligible ? '待人工解封 OOS' : item.block_badge || '样本内研究'}
-                    </StatusBadge>
-                    {item.oos_sealed && (
-                      <StatusBadge tone="stale">
-                        <Lock className="h-3 w-3" aria-hidden="true" />
-                        <span>OOS 封存</span>
-                      </StatusBadge>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 font-mono text-xs tabular-nums">
-                  <div className="flex flex-wrap items-center gap-4 text-secondary">
-                    <span>
-                      Dev 末日暴露 <strong className="text-primary">{devExp != null ? `${devExp.toFixed(1)}%` : '—'}</strong>
-                    </span>
-                    <span>
-                      Dev 夏普 <strong className="text-primary">{isNum(item.dev_sharpe) ? item.dev_sharpe.toFixed(2) : '—'}</strong>
-                    </span>
-                    <span>
-                      主标的{' '}
-                      {item.primary_symbol ? (
-                        <button
-                          type="button"
-                          onClick={() => openQuickFact(item.primary_symbol!)}
-                          className="font-semibold text-info hover:underline"
-                        >
-                          {item.primary_symbol}
-                        </button>
-                      ) : (
-                        <span className="text-muted">—</span>
-                      )}
-                    </span>
-                    <span className="text-muted">截断 {item.dev_cutoff_date ?? '—'}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onInspectById(item.strategy_id)}
-                    className="inline-flex items-center gap-1 font-sans font-medium text-info hover:underline"
-                  >
-                    <span>在策略流水线检视</span>
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </article>
-            )
-          })}
-        </div>
-      )}
-
-      <div className="flex items-center justify-between border-t border-border pt-2.5 text-secondary">
-        <span>仅展示样本内单点状态，禁止绘制未解封 OOS 曲线</span>
-        <button
-          type="button"
-          onClick={onOpenStrategiesLab}
-          className="inline-flex items-center gap-1 font-medium text-info hover:underline"
-        >
-          <span>全部策略</span>
-          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
       </div>
     </div>
   )
