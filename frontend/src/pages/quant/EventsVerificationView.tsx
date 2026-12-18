@@ -124,6 +124,11 @@ export function EventsVerificationView({
   const [filterKey, setFilterKey] = useState('all')
   const [searchText, setSearchText] = useState('')
   const [groupByStage, setGroupByStage] = useState(initialGroupByStage)
+  const [prevInitialGroupByStage, setPrevInitialGroupByStage] = useState(initialGroupByStage)
+  if (initialGroupByStage !== prevInitialGroupByStage) {
+    setPrevInitialGroupByStage(initialGroupByStage)
+    if (initialGroupByStage) setGroupByStage(true)
+  }
   const [showFailed, setShowFailed] = useState(false)
   const [focusedEp, setFocusedEp] = useState<number | null>(null)
 
@@ -288,7 +293,7 @@ export function EventsVerificationView({
       {/* Sticky Obsidian Glass Event Directory Sidebar */}
       <aside
         aria-label="事件列表"
-        className="tb-glass flex flex-col overflow-hidden rounded-xl lg:sticky lg:top-4 lg:max-h-[calc(100vh-108px)]"
+        className="tb-plate flex flex-col overflow-hidden rounded-xl lg:sticky lg:top-4 lg:max-h-[calc(100vh-108px)]"
       >
         <div className="flex flex-col gap-2 border-b border-border p-3">
           <div className="relative">
@@ -388,7 +393,7 @@ export function EventsVerificationView({
         </div>
 
         {!selectedEvent || !selectedGroup || !def ? (
-          <div className="tb-glass rounded-xl border-dashed p-8 text-center text-xs text-secondary">
+          <div className="tb-plate rounded-xl border-dashed p-8 text-center text-xs text-secondary">
             暂无事件规格，请通过 CLI（<code className="font-mono text-primary">tb events explore</code>）提交。
           </div>
         ) : (
@@ -434,9 +439,6 @@ export function EventsVerificationView({
                     }
                     className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent-violet/35 bg-accent-violet/10 px-2.5 text-xs font-medium text-primary transition-colors hover:border-accent-violet/65 hover:bg-accent-violet/18"
                   >
-                    <span aria-hidden="true" className="text-accent-violet">
-                      ✦
-                    </span>
                     <span>问 DeepSeek：怎么改进？</span>
                   </button>
                   {selectedGroup.versions.length > 1 && (
@@ -853,7 +855,7 @@ function EventEpisodeScatterCard({
   const oosN = points.filter((p) => p.ep.split === 'oos').length
 
   return (
-    <section aria-label="触发轮次 MFE 与 MAE 散点分布" className="tb-glass flex flex-col gap-2.5 rounded-xl p-4 text-xs">
+    <section aria-label="触发轮次 MFE 与 MAE 散点分布" className="tb-plate flex flex-col gap-2.5 rounded-xl p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Crosshair className="h-4 w-4 text-info" aria-hidden="true" />
@@ -1070,7 +1072,7 @@ function DevVsOosCard({
   const latestVerdict = event.latest_trial?.verdict as TrialVerdict | undefined
 
   return (
-    <section aria-label="双阶段对照（回测 Dev vs 封存验证 OOS）" className="tb-glass rounded-xl p-4 text-xs">
+    <section aria-label="双阶段对照（回测 Dev vs 封存验证 OOS）" className="tb-plate rounded-xl p-4 text-xs">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold text-primary">双阶段表现对照（样本内 Dev vs 封存 OOS）</h3>

@@ -16,6 +16,65 @@ export type SidecarHealthResponse = {
   active_jobs?: number
 }
 
+export type SidecarPortfolioPosition = {
+  ticker: string
+  asset_class?: string | null
+  weight_pct: number
+  sector?: string | null
+  bucket?: string | null
+  ret_1d_pct?: number | null
+  fired_trigger_count?: number
+  active_trigger_count?: number
+  has_pending_dossier?: boolean
+  catalyst_count_72h?: number
+  severity?: 'red' | 'yellow' | 'green'
+}
+
+export type SidecarPortfolioSectorWeight = {
+  sector: string
+  weight_pct: number
+  count: number
+}
+
+export type SidecarPortfolioSummary = {
+  active: boolean
+  as_of: string | null
+  stale_days?: number | null
+  cash_weight_pct: number | null
+  invested_weight_pct: number | null
+  top3_weight_pct?: number | null
+  top5_weight_pct?: number | null
+  promoted_target_exposure_pct?: number | null
+  exposure_gap_pct?: number | null
+  positions: SidecarPortfolioPosition[]
+  sector_weights?: SidecarPortfolioSectorWeight[]
+  warnings?: string[]
+}
+
+export type SidecarMorningBriefImpactRow = {
+  ticker: string
+  weight_pct: number | null
+  severity: 'red' | 'yellow' | 'green'
+  summary: string
+  catalyst_type?: string | null
+}
+
+export type SidecarMorningBriefAction = {
+  label: string
+  prompt: string
+  tool_hint?: string | null
+}
+
+export type SidecarMorningBriefStructured = {
+  source?: 'llm' | 'deterministic_fallback'
+  delta_points?: string[]
+  impact_rows?: SidecarMorningBriefImpactRow[]
+  prior_verdict_check?: string | null
+  bear_case?: string[]
+  suggested_actions?: SidecarMorningBriefAction[]
+  [key: string]: unknown
+}
+
 export type SidecarMorningBriefResponse = {
   cached: boolean
   generation: number | null
@@ -25,6 +84,7 @@ export type SidecarMorningBriefResponse = {
   model: string
   generated_at: string
   brief_md: string
+  structured?: SidecarMorningBriefStructured | null
   holdings_overlay_active: boolean
   oos_accessed: boolean
 }
@@ -373,6 +433,17 @@ export async function fetchSidecarMorningBrief(
   const base = await resolveSidecarBase(signal)
   const path = refresh ? '/ai/morning-brief?refresh=1' : '/ai/morning-brief'
   return requestSidecarJson<SidecarMorningBriefResponse>(base, path, { method: 'GET', signal })
+}
+
+/** Fetches sanitized percentage-only portfolio summary via `GET /ai/portfolio/summary` (strict GET). */
+export async function fetchSidecarPortfolioSummary(
+  signal?: AbortSignal,
+): Promise<SidecarPortfolioSummary> {
+  const base = await resolveSidecarBase(signal)
+  return requestSidecarJson<SidecarPortfolioSummary>(base, '/ai/portfolio/summary', {
+    method: 'GET',
+    signal,
+  })
 }
 
 function tryParseJson(raw: string): Record<string, unknown> | null {
@@ -749,6 +820,8 @@ const SCOPE_TO_QUERY_KEYS: Record<string, readonly (readonly string[])[]> = {
   generation: [['status'], ['status-stale']],
   morning_brief: [['ai-morning-brief']],
   ai_brief: [['ai-morning-brief']],
+  portfolio_summary: [['ai-portfolio-summary']],
+  portfolio: [['ai-portfolio-summary'], ['radar-screen']],
 }
 
 /**

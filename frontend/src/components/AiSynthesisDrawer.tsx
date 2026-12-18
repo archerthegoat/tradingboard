@@ -11,7 +11,6 @@ import {
   RotateCcw,
   Send,
   ShieldCheck,
-  Sparkles,
   Square,
   Terminal,
   WifiOff,
@@ -23,7 +22,6 @@ import {
 import {
   type FormEvent,
   type KeyboardEvent,
-  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -46,6 +44,7 @@ import {
   streamSidecarChat,
 } from '@/api/sidecar'
 import { AiActionConfirmCard } from '@/components/AiActionConfirmCard'
+import { CopilotMarkdown } from '@/components/CopilotMarkdown'
 import {
   type AiEventFocus,
   type AiStrategyFocus,
@@ -63,6 +62,7 @@ export type { SidecarHealthResponse, SidecarMorningBriefResponse }
 export type AiSynthesisDrawerProps = {
   open?: boolean
   onOpenChange?: (next: boolean) => void
+  docked?: boolean
 }
 
 type ChatTurn = {
@@ -338,109 +338,6 @@ function buildQuickChips(ctx: AiWorkspaceUiContext): readonly string[] {
   ]
 }
 
-function renderInlineMarkdown(text: string): ReactNode[] {
-  const tokens: ReactNode[] = []
-  const re = /(\[tb_data_hash:[a-f0-9]+\]|\*\*[^*]+\*\*|`[^`]+`)/gi
-  let lastIndex = 0
-  let match = re.exec(text)
-  let keyIdx = 0
-
-  while (match !== null) {
-    if (match.index > lastIndex) {
-      tokens.push(text.slice(lastIndex, match.index))
-    }
-    const token = match[0]
-    if (token.startsWith('[tb_data_hash:')) {
-      tokens.push(
-        <code
-          key={`h-${keyIdx++}`}
-          className="mx-0.5 inline-flex items-center rounded border border-sky-500/35 bg-sky-500/12 px-1.5 py-0.5 font-mono text-xs text-info"
-        >
-          {token}
-        </code>,
-      )
-    } else if (token.startsWith('**') && token.endsWith('**')) {
-      tokens.push(
-        <strong key={`b-${keyIdx++}`} className="font-semibold text-primary">
-          {token.slice(2, -2)}
-        </strong>,
-      )
-    } else if (token.startsWith('`') && token.endsWith('`')) {
-      tokens.push(
-        <code
-          key={`c-${keyIdx++}`}
-          className="rounded border border-border bg-canvas px-1 py-0.5 font-mono text-xs text-primary"
-        >
-          {token.slice(1, -1)}
-        </code>,
-      )
-    }
-    lastIndex = re.lastIndex
-    match = re.exec(text)
-  }
-
-  if (lastIndex < text.length) {
-    tokens.push(text.slice(lastIndex))
-  }
-  return tokens
-}
-
-function SafeMarkdownView({ content }: { content: string }) {
-  const lines = content.replace(/\r\n/g, '\n').split('\n')
-  const blocks: ReactNode[] = []
-  let listItems: string[] = []
-  let blockIdx = 0
-
-  const flushList = () => {
-    if (listItems.length === 0) return
-    const snapshot = [...listItems]
-    listItems = []
-    blocks.push(
-      <ul key={`ul-${blockIdx++}`} className="list-disc space-y-1 pl-5 text-table leading-relaxed text-primary">
-        {snapshot.map((item, i) => (
-          <li key={`li-${i}`}>{renderInlineMarkdown(item)}</li>
-        ))}
-      </ul>,
-    )
-  }
-
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
-    if (!line) {
-      flushList()
-      continue
-    }
-    if (/^[-*•]\s+/.test(line) || /^\d+\.\s+/.test(line)) {
-      listItems.push(line.replace(/^(?:[-*•]|\d+\.)\s+/, ''))
-      continue
-    }
-    flushList()
-    if (line.startsWith('### ')) {
-      blocks.push(
-        <h4 key={`h4-${blockIdx++}`} className="pt-1 text-table font-semibold text-primary">
-          {renderInlineMarkdown(line.slice(4))}
-        </h4>,
-      )
-    } else if (line.startsWith('## ') || line.startsWith('# ')) {
-      const stripped = line.replace(/^#{1,2}\s+/, '')
-      blocks.push(
-        <h3 key={`h3-${blockIdx++}`} className="pt-1 text-body font-semibold text-primary">
-          {renderInlineMarkdown(stripped)}
-        </h3>,
-      )
-    } else {
-      blocks.push(
-        <p key={`p-${blockIdx++}`} className="text-table leading-relaxed text-primary">
-          {renderInlineMarkdown(line)}
-        </p>,
-      )
-    }
-  }
-  flushList()
-
-  return <div className="space-y-2">{blocks}</div>
-}
-
 function formatTraceLabel(trace: SidecarToolTraceEvent): string {
   if (trace.summary && trace.summary.trim()) return trace.summary.trim()
   const base = TOOL_LABEL_MAP[trace.tool_name] ?? trace.tool_name
@@ -471,7 +368,7 @@ function ToolTraceList({ traces }: { traces: readonly SidecarToolTraceEvent[] })
                   : t.status === 'ok'
                     ? 'border-emerald-400/30 bg-emerald-500/10 text-pos hover:bg-emerald-500/16'
                     : t.status === 'proposed'
-                      ? 'border-accent-violet/35 bg-accent-violet/12 text-accent-violet'
+                      ? 'border-border-strong bg-elevated text-primary'
                       : 'border-rose-400/35 bg-rose-500/10 text-neg',
               )}
             >
@@ -480,7 +377,7 @@ function ToolTraceList({ traces }: { traces: readonly SidecarToolTraceEvent[] })
               ) : t.status === 'ok' ? (
                 <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
               ) : t.status === 'proposed' ? (
-                <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <Terminal className="h-3 w-3 shrink-0" aria-hidden="true" />
               ) : (
                 <XCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
               )}
@@ -643,7 +540,7 @@ function ReasoningBlock({ text, defaultOpen }: { text: string; defaultOpen: bool
  * Active DeepSeek Command Copilot Drawer (v8.0).
  * Wired to `AiWorkspaceContext` and isolated `src/api/sidecar.ts` (`POST /ai/chat` SSE + Ring 1 Confirm Cards).
  */
-export function AiSynthesisDrawer({ open: propOpen, onOpenChange: propOnOpenChange }: AiSynthesisDrawerProps) {
+export function AiSynthesisDrawer({ open: propOpen, onOpenChange: propOnOpenChange, docked = false }: AiSynthesisDrawerProps) {
   const ws = useAiWorkspace()
   const isOpen = propOpen ?? ws.drawerOpen
   const handleOpenChange = useCallback(
@@ -654,13 +551,13 @@ export function AiSynthesisDrawer({ open: propOpen, onOpenChange: propOnOpenChan
     [propOnOpenChange, ws],
   )
 
-  useEscHandler(AI_DRAWER_ESC_PRIORITY, isOpen, () => handleOpenChange(false))
+  useEscHandler(AI_DRAWER_ESC_PRIORITY, isOpen && !docked, () => handleOpenChange(false))
 
   if (!isOpen) return null
-  return <AiCopilotDrawerPanel onClose={() => handleOpenChange(false)} />
+  return <AiCopilotDrawerPanel docked={docked} onClose={() => handleOpenChange(false)} />
 }
 
-function AiCopilotDrawerPanel({ onClose }: { onClose: () => void }) {
+function AiCopilotDrawerPanel({ docked, onClose }: { docked: boolean; onClose: () => void }) {
   const location = useLocation()
   const ws = useAiWorkspace()
   const { symbol: quickFactSymbol, openQuickFact } = useQuickFact()
@@ -943,120 +840,112 @@ function AiCopilotDrawerPanel({ onClose }: { onClose: () => void }) {
     brief?.citation ?? (brief?.tb_data_hash ? `[tb_data_hash:${brief.tb_data_hash.slice(0, 12)}]` : null)
   const sidecarDegradedNoKey = healthState === 'online' && health !== null && !health.deepseek_configured
 
-  return (
-    <>
-      <div
-        aria-hidden="true"
-        data-testid="ai-drawer-scrim"
-        onClick={onClose}
-        className="fixed inset-0 z-[54] bg-black/65 backdrop-blur-[2px]"
-      />
-      <aside
-        role="dialog"
-        aria-modal="false"
-        aria-label="DeepSeek AI Copilot 抽屉"
-        className="fixed inset-y-0 right-0 z-[55] flex w-[580px] max-w-[95vw] flex-col border-l border-accent-violet/35 bg-elevated text-primary shadow-2xl"
-      >
-        <header className="flex flex-col gap-2.5 border-b border-border bg-surface/95 px-5 py-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-heading font-semibold tracking-tight text-primary">
-                  <Sparkles className="h-4 w-4 text-accent-violet" aria-hidden="true" />
-                  <span>AI Copilot</span>
-                </span>
-                <StatusBadge tone="violet">
-                  {health?.tools_enabled ? 'Ring 0/1 命令引擎' : 'DeepSeek Harness'}
-                </StatusBadge>
-                {holdingsOverlayActive && (
-                  <StatusBadge tone="pos" title="仅叠加本机脱敏百分比权重，零账户号/零金额/零股数">
-                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>仅脱敏百分比占比</span>
-                  </StatusBadge>
-                )}
-              </div>
+  const contextMetaParts: string[] = []
+  if (uiContext.timeRange) contextMetaParts.push(uiContext.timeRange)
+  if (uiContext.focusSymbol) contextMetaParts.push(uiContext.focusSymbol)
+  if (uiContext.focusStrategy) {
+    contextMetaParts.push(
+      uiContext.focusStrategy.name ??
+        (uiContext.focusStrategy.id
+          ? `策略 #${uiContext.focusStrategy.id}`
+          : `${uiContext.focusStrategy.key ?? '策略'}${uiContext.focusStrategy.version ? ` v${uiContext.focusStrategy.version}` : ''}`),
+    )
+  }
+  if (uiContext.focusEvent) {
+    contextMetaParts.push(
+      uiContext.focusEvent.name ??
+        (uiContext.focusEvent.id
+          ? `事件 #${uiContext.focusEvent.id}`
+          : `${uiContext.focusEvent.key ?? '事件'}${uiContext.focusEvent.version ? ` v${uiContext.focusEvent.version}` : ''}`),
+    )
+  }
+  if (uiContext.combinerState && uiContext.combinerState.ids.length > 0) {
+    contextMetaParts.push(`组合 ${uiContext.combinerState.ids.length} 策略 · ${uiContext.combinerState.weighting}`)
+  }
+  if (healthState === 'online' && health) {
+    contextMetaParts.push(mode === 'deep' ? health.deep_model : health.fast_model)
+  }
 
-              <div aria-label="当前上下文" className="flex flex-wrap items-center gap-1.5 text-xs text-secondary">
-                <span>
-                  上下文：<strong className="font-medium text-primary">{pageLabel}</strong>
-                  {uiContext.subTab && uiContext.subTab !== uiContext.page ? ` · ${uiContext.subTab}` : ''}
-                </span>
-                {uiContext.timeRange && (
-                  <span className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-xs text-muted">
-                    {uiContext.timeRange}
-                  </span>
-                )}
-                {uiContext.focusSymbol && (
-                  <span className="rounded border border-sky-400/35 bg-sky-500/12 px-1.5 py-0.5 font-mono text-xs text-info">
-                    {uiContext.focusSymbol}
-                  </span>
-                )}
-                {uiContext.focusStrategy && (
-                  <span className="rounded border border-border-strong bg-canvas px-1.5 py-0.5 font-mono text-xs text-info">
-                    {uiContext.focusStrategy.name ??
-                      (uiContext.focusStrategy.id
-                        ? `策略 #${uiContext.focusStrategy.id}`
-                        : `${uiContext.focusStrategy.key ?? '策略'}${uiContext.focusStrategy.version ? ` v${uiContext.focusStrategy.version}` : ''}`)}
-                  </span>
-                )}
-                {uiContext.focusEvent && (
-                  <span className="rounded border border-border-strong bg-canvas px-1.5 py-0.5 font-mono text-xs text-warn">
-                    {uiContext.focusEvent.name ??
-                      (uiContext.focusEvent.id
-                        ? `事件 #${uiContext.focusEvent.id}`
-                        : `${uiContext.focusEvent.key ?? '事件'}${uiContext.focusEvent.version ? ` v${uiContext.focusEvent.version}` : ''}`)}
-                  </span>
-                )}
-                {uiContext.combinerState && uiContext.combinerState.ids.length > 0 && (
-                  <span className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-xs text-secondary">
-                    组合 {uiContext.combinerState.ids.length} 策略 · {uiContext.combinerState.weighting}
-                  </span>
-                )}
-                {uiContext.chartFocus && (
-                  <span className="inline-flex items-center gap-1 rounded border border-accent-violet/35 bg-accent-violet/12 px-1.5 py-0.5 text-xs text-accent-violet">
-                    <span>聚焦图：{uiContext.chartFocus.title}</span>
-                    <button
-                      type="button"
-                      aria-label="清除聚焦图表"
-                      onClick={() => ws.setContextPatch({ chartFocus: null })}
-                      className="rounded hover:text-primary"
-                    >
-                      <X className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                  </span>
-                )}
-                {healthState === 'online' && health && (
-                  <span className="font-mono text-xs text-muted">
-                    {mode === 'deep' ? health.deep_model : health.fast_model}
-                  </span>
-                )}
-              </div>
+  return (
+    <aside
+      role="dialog"
+      aria-modal="false"
+      aria-label="DeepSeek AI Copilot 抽屉"
+      className={cn(
+        'flex flex-col bg-surface text-primary',
+        docked
+          ? 'min-h-0 flex-1'
+          : 'fixed inset-y-0 right-0 z-[55] w-[500px] max-w-[95vw] border-l border-border-strong shadow-xl',
+      )}
+    >
+      <header className="flex flex-col gap-2 border-b border-border bg-surface px-4 py-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {!docked && (
+                <span className="text-heading font-semibold tracking-tight text-primary">AI Copilot</span>
+              )}
+              <StatusBadge tone="neutral">
+                {health?.tools_enabled ? 'Ring 0/1 命令引擎' : 'DeepSeek Harness'}
+              </StatusBadge>
+              {holdingsOverlayActive && (
+                <StatusBadge tone="pos" title="仅叠加本机脱敏百分比权重，零账户号/零金额/零股数">
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>仅脱敏百分比占比</span>
+                </StatusBadge>
+              )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
-              {turns.length > 0 && (
-                <button
-                  type="button"
-                  onClick={resetConversation}
-                  aria-label="重置对话"
-                  title="清空对话并开始新会话"
-                  className="inline-flex h-8 items-center gap-1 rounded-md border border-border-strong bg-canvas px-2 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>新对话</span>
-                </button>
+            <div aria-label="当前上下文" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-xs text-secondary">
+              <span className="font-sans">
+                上下文：<strong className="font-medium text-primary">{pageLabel}</strong>
+                {uiContext.subTab && uiContext.subTab !== uiContext.page ? ` · ${uiContext.subTab}` : ''}
+              </span>
+              {contextMetaParts.length > 0 && (
+                <span className="text-secondary">· {contextMetaParts.join(' · ')}</span>
               )}
+              {uiContext.chartFocus && (
+                <span className="inline-flex items-center gap-1 font-sans text-xs text-info">
+                  <span>· 聚焦图：{uiContext.chartFocus.title}</span>
+                  <button
+                    type="button"
+                    aria-label="清除聚焦图表"
+                    onClick={() => ws.setContextPatch({ chartFocus: null })}
+                    className="rounded p-0.5 text-secondary hover:bg-hover hover:text-primary"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {turns.length > 0 && (
+              <button
+                type="button"
+                onClick={resetConversation}
+                aria-label="重置对话"
+                title="清空对话并开始新会话"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-border-strong bg-canvas px-2 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>新对话</span>
+              </button>
+            )}
+            {!docked && (
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="关闭 AI Copilot 抽屉"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-secondary transition-colors hover:bg-hover hover:text-primary"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-secondary transition-colors hover:bg-hover hover:text-primary"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
-            </div>
+            )}
           </div>
-        </header>
+        </div>
+      </header>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-table">
           {healthState === 'loading' && (
@@ -1167,7 +1056,7 @@ function AiCopilotDrawerPanel({ onClose }: { onClose: () => void }) {
                           <span className="font-mono">{brief.model}</span>
                           {brief.oos_accessed === false && <span>Dev 零 OOS 偷看</span>}
                         </div>
-                        <SafeMarkdownView content={brief.brief_md} />
+                        <CopilotMarkdown content={brief.brief_md} onSelectSymbol={openQuickFact} />
                       </div>
                     ) : (
                       <p className="text-xs text-secondary">
@@ -1182,7 +1071,7 @@ function AiCopilotDrawerPanel({ onClose }: { onClose: () => void }) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-table font-semibold text-primary">
                     {mode === 'deep' ? (
-                      <Brain className="h-4 w-4 text-accent-violet" aria-hidden="true" />
+                      <Brain className="h-4 w-4 text-secondary" aria-hidden="true" />
                     ) : (
                       <Zap className="h-4 w-4 text-info" aria-hidden="true" />
                     )}
@@ -1205,7 +1094,7 @@ function AiCopilotDrawerPanel({ onClose }: { onClose: () => void }) {
                         type="button"
                         disabled={streaming || sidecarDegradedNoKey}
                         onClick={() => sendPrompt(chip)}
-                        className="rounded-md border border-border-strong bg-canvas px-2.5 py-1.5 text-left text-xs text-secondary transition-colors hover:border-accent-violet/50 hover:bg-hover hover:text-primary disabled:opacity-50"
+                        className="rounded-md border border-border-strong bg-canvas px-2.5 py-1.5 text-left text-xs text-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-primary disabled:opacity-50"
                       >
                         {chip}
                       </button>
@@ -1219,7 +1108,7 @@ function AiCopilotDrawerPanel({ onClose }: { onClose: () => void }) {
                       if (turn.role === 'user') {
                         return (
                           <div key={turn.id} className="flex justify-end">
-                            <div className="max-w-[88%] rounded-lg border border-accent-violet/35 bg-accent-violet/14 px-3 py-2 text-table text-primary">
+                            <div className="max-w-[88%] rounded-lg border border-border-strong bg-elevated px-3 py-2 text-table text-primary">
                               {turn.content}
                             </div>
                           </div>
@@ -1271,7 +1160,7 @@ function AiCopilotDrawerPanel({ onClose }: { onClose: () => void }) {
                           )}
 
                           {turn.content ? (
-                            <SafeMarkdownView content={turn.content} />
+                            <CopilotMarkdown content={turn.content} onSelectSymbol={openQuickFact} />
                           ) : turn.streaming ? (
                             <p className="text-xs text-muted">正在等待 DeepSeek Copilot 输出结论…</p>
                           ) : null}
@@ -1318,7 +1207,7 @@ function AiCopilotDrawerPanel({ onClose }: { onClose: () => void }) {
                     className={cn(
                       'inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs transition-colors disabled:opacity-50',
                       slashFilter && item.cmd.startsWith(slashFilter)
-                        ? 'border-accent-violet/50 bg-accent-violet/15 text-primary'
+                        ? 'border-border-strong bg-hover text-primary'
                         : 'border-border bg-canvas text-secondary hover:border-border-strong hover:bg-hover hover:text-primary',
                     )}
                   >
@@ -1338,7 +1227,7 @@ function AiCopilotDrawerPanel({ onClose }: { onClose: () => void }) {
                   disabled={sidecarDegradedNoKey}
                   aria-label="向 DeepSeek Copilot 发送指令或提问"
                   placeholder={`输入问题或 /alert /watch /combine /mc /research /explain（Enter 发送，Shift+Enter 换行）…`}
-                  className="w-full resize-none rounded-lg border border-border-strong bg-canvas px-3 py-2 text-table text-primary outline-none placeholder:text-muted focus:border-accent-violet/60"
+                  className="w-full resize-none rounded-lg border border-border-strong bg-canvas px-3 py-2 text-table text-primary outline-none placeholder:text-muted focus:border-info/60"
                 />
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs text-muted">
@@ -1357,7 +1246,7 @@ function AiCopilotDrawerPanel({ onClose }: { onClose: () => void }) {
                     <button
                       type="submit"
                       disabled={!question.trim() || sidecarDegradedNoKey}
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-accent-violet px-3.5 text-xs font-medium text-canvas transition-colors hover:opacity-90 disabled:opacity-45"
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-strong bg-elevated px-3.5 text-xs font-medium text-primary transition-colors hover:bg-hover disabled:opacity-45"
                     >
                       <Send className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>发送</span>
@@ -1382,6 +1271,5 @@ function AiCopilotDrawerPanel({ onClose }: { onClose: () => void }) {
           )}
         </footer>
       </aside>
-    </>
   )
 }

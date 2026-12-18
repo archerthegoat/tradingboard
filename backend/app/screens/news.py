@@ -42,6 +42,7 @@ router = APIRouter()
 
 NewsScope = Literal["macro", "sector", "ticker"]
 NewsPillar = Literal["trend", "vol", "credit", "rates", "cross"]
+NewsProvenance = Literal["fact", "attribution_hypothesis", "mixed"]
 NewsCatalystType = Literal[
     "macro",
     "policy",
@@ -51,6 +52,80 @@ NewsCatalystType = Literal[
     "geopolitics",
     "risk",
 ]
+
+_PRIMARY_FACT_SOURCES: tuple[str, ...] = (
+    "sec",
+    "edgar",
+    "fed",
+    "fomc",
+    "bls",
+    "bea",
+    "treasury",
+    "ecb",
+    "boj",
+    "cboe",
+    "fred",
+    "reuters",
+    "bloomberg",
+    "wsj",
+    "ft",
+    "ap",
+    "cnbc",
+    "official",
+    "press release",
+    "8-k",
+    "10-k",
+    "10-q",
+)
+_ATTRIBUTION_SOURCES: tuple[str, ...] = (
+    "grok",
+    "x.com",
+    "twitter",
+    "reddit",
+    "social",
+    "opinion",
+    "commentary",
+    "blog",
+    "rumor",
+    "analyst",
+    "research",
+    "substack",
+    "seeking alpha",
+    "hypothesis",
+    "attribution",
+)
+
+
+def _derive_news_provenance(
+    catalyst_type: str,
+    source_name: str,
+    explicit: NewsProvenance | None = None,
+) -> NewsProvenance:
+    """Derive objective provenance (`fact` | `attribution_hypothesis` | `mixed`) cleanly."""
+    if explicit is not None:
+        return explicit
+    else:
+        pass
+    src = source_name.strip().lower()
+    cat = catalyst_type.strip().lower()
+    is_attribution_src = any(tok in src for tok in _ATTRIBUTION_SOURCES)
+    is_primary_src = any(tok in src for tok in _PRIMARY_FACT_SOURCES)
+
+    if is_attribution_src:
+        if cat in ("earnings", "policy", "macro"):
+            return "mixed"
+        else:
+            return "attribution_hypothesis"
+    elif cat in ("earnings", "policy", "guidance"):
+        return "fact"
+    elif cat in ("macro", "geopolitics"):
+        if is_primary_src:
+            return "fact"
+        else:
+            return "mixed"
+    else:
+        return "mixed"
+
 
 MAX_TITLE_LEN = 200
 MAX_SUMMARY_LEN = 600
@@ -183,6 +258,7 @@ class NewsBriefInput(_StrictNewsModel):
     published_at: str
     dedup_hash: str | None = None
     ttl_days: int = Field(default=MAX_TTL_DAYS, ge=1, le=MAX_TTL_DAYS)
+    provenance: NewsProvenance | None = None
 
     @field_validator("symbol")
     @classmethod
@@ -328,6 +404,7 @@ class NewsBriefItem(BaseModel):
     published_at: str
     ingested_at: str
     expires_at: str
+    provenance: NewsProvenance = "fact"
 
 
 class NewsBriefListResponse(BaseModel):
@@ -343,6 +420,7 @@ class NewsBriefIngestResponse(BaseModel):
     pruned: int
     generation: int
     dedup_hashes: list[str]
+    provenances: list[NewsProvenance] = Field(default_factory=list)
 
 
 class NewsMetricInput(_StrictNewsModel):
@@ -431,6 +509,7 @@ def _row_to_brief_item(row: sqlite3.Row) -> NewsBriefItem:
         published_at=str(row["published_at"]),
         ingested_at=str(row["ingested_at"]),
         expires_at=str(row["expires_at"]),
+        provenance=_derive_news_provenance(str(row["catalyst_type"]), str(row["source_name"])),
     )
 
 
@@ -488,9 +567,13 @@ def ingest_news_briefs(
     today_ny = now.astimezone(NEW_YORK).date().isoformat()
 
     db_rows: list[dict[str, Any]] = []
+    resolved_provenances: list[NewsProvenance] = []
     for item in briefs_in:
         dh = item.dedup_hash or compute_brief_dedup_hash(
             item.scope, item.symbol, item.published_at, item.title
+        )
+        resolved_provenances.append(
+            _derive_news_provenance(item.catalyst_type, item.source_name, item.provenance)
         )
         expires_iso = (
             (now_utc + timedelta(days=item.ttl_days))
@@ -544,6 +627,7 @@ def ingest_news_briefs(
         raise
 
     memo.invalidate(conn, "news")
+    memo.invalidate(conn, "market")
     memo.invalidate(conn, "screen_radar")
     memo.invalidate(conn, "status")
     return NewsBriefIngestResponse(
@@ -552,6 +636,7 @@ def ingest_news_briefs(
         pruned=pruned,
         generation=gen,
         dedup_hashes=hashes,
+        provenances=resolved_provenances,
     )
 
 

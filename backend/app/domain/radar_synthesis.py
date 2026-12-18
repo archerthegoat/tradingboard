@@ -32,10 +32,10 @@ VALID_FUNDING_STATES: frozenset[str] = frozenset({"ample", "tightening", "stress
 VALID_WARNING_KINDS: frozenset[str] = frozenset({"risk_warning", "bottom_fishing", "neutral"})
 
 POSTURE_LABELS: Mapping[PostureCode, str] = {
-    "offensive": "进攻偏积极",
+    "offensive": "环境偏顺风",
     "balanced": "常态均衡",
     "cautious": "谨慎防御",
-    "defensive": "高压避险",
+    "defensive": "高压防守区间",
 }
 
 _PILLAR_NAMES_ZH: Mapping[str, str] = {
@@ -470,10 +470,10 @@ def _build_headline(
         if n_bottom_fishing > 0:
             return (
                 f"宏观呈现高压承压态势（{regime_text}），同步伴随 {n_bottom_fishing} 项低位特征，"
-                "当前处于高压避险区间。"
+                "当前处于高压防守区间。"
             )
         else:
-            return f"多维度风险压力共振（{regime_text}），尾部波动显著抬升，当前处于高压避险状态。"
+            return f"多维度风险压力共振（{regime_text}），尾部波动显著抬升，当前处于高压防守区间。"
     elif posture_code == "cautious":
         if n_risk_warnings > 0:
             return (

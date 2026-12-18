@@ -1632,3 +1632,17 @@ def test_market_octant_breadth_ma50_fallback_within_5_sessions(
     br_ax6 = next(ax for ax in oct6["axes"] if ax["key"] == "breadth_ma50")
     assert br_ax6["raw_value"] is None
     assert br_ax6["stress_score"] is None
+
+
+def test_v9_radar_screen_includes_feed_freshness(
+    v8_env: tuple[TestClient, Path],
+) -> None:
+    """v9: GET /api/screens/radar exposes lightweight feed_freshness without DB migration."""
+    client, _db_file = v8_env
+    resp = client.get("/api/screens/radar")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    ff = body["feed_freshness"]
+    assert set(ff.keys()) == {"watchlist_updated_at", "news_latest_at", "news_count_72h"}
+    assert isinstance(ff["news_count_72h"], int)
+    assert ff["news_count_72h"] >= 0

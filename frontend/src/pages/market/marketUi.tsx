@@ -1,8 +1,7 @@
 import { Check, Minus, X } from 'lucide-react'
-import { type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart, SvgChartAxes, type SvgTooltipState } from '@/components/charts/ResponsiveSvgChart'
-import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
 import { StatusBadge } from '@/components/Primitives'
 import { cn } from '@/lib/utils'
 import {
@@ -74,8 +73,7 @@ export function DivergingBar({
 }
 
 /**
- * Collateral 3-State Machine badge (`State 1 常规避险` / `State 2 四杀向心清算` pulsing rose / `State 3 宏观出清`).
- * Strictly reserves stress glow & pulse animation for `state_2_centripetal`.
+ * Collateral 3-State Machine badge (`状态一 · 常规对冲有效` / `状态二 · 跨资产同步抛售（美元现金化）` / `状态三 · 宏观出清`).
  */
 export function CollateralStateBadge({
   collateral,
@@ -105,7 +103,7 @@ export function CollateralStateBadge({
       className={cn(
         'inline-flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1 text-xs tabular-nums',
         isState2
-          ? 'tb-glow-stress border-rose-400/50 bg-rose-500/12 text-primary'
+          ? 'border-rose-400/55 bg-rose-500/12 text-primary'
           : collateral.state_code === 'state_3_macro_washout'
             ? 'border-amber-400/35 bg-amber-500/10 text-primary'
             : collateral.state_code === 'state_1_normal_hedge'
@@ -169,7 +167,7 @@ export function VolTermHysteresisGauge({
       className={cn(
         'inline-flex flex-wrap items-center gap-2.5 rounded-md border px-2.5 py-1 text-xs tabular-nums',
         stressed
-          ? 'tb-glow-stress border-rose-400/40 bg-rose-500/10'
+          ? 'border-rose-400/50 bg-rose-500/10'
           : hysteresis.term_state === 'flat'
             ? 'border-amber-400/30 bg-amber-500/[0.08]'
             : 'border-border bg-canvas/80',
@@ -195,7 +193,6 @@ export function VolTermHysteresisGauge({
             style={{
               left: `${pointerPct.toFixed(1)}%`,
               backgroundColor: meta.color,
-              boxShadow: stressed ? `0 0 8px ${meta.color}` : undefined,
             }}
           />
         )}
@@ -311,7 +308,6 @@ export function TermCurveSvg({
   yDecimals?: number
   valDecimals?: number
 }) {
-  const uid = useId().replace(/:/g, '')
   const [tooltip, setTooltip] = useState<SvgTooltipState | null>(null)
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
   const primary = curves.find((c) => c.primary) ?? curves[0]
@@ -339,7 +335,6 @@ export function TermCurveSvg({
 
           return (
             <>
-              <WarRoomSvgDefs prefix={uid} />
               <SvgChartAxes
                 x1={padL}
                 x2={width - padR}
@@ -359,7 +354,6 @@ export function TermCurveSvg({
                     strokeWidth={c.primary ? 2.5 : 1.5}
                     strokeDasharray={c.dashed}
                     strokeLinejoin="round"
-                    filter={c.primary ? `url(#${uid}-glow-cyan)` : undefined}
                   />
                 ) : null
               })}

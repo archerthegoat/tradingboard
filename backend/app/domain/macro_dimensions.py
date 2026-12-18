@@ -412,7 +412,7 @@ def classify_collateral_state(
 
     if centripetal_4asset or centripetal_corr:
         state_code: CollateralStateCode = "state_2_centripetal"
-        label_zh = "状态二 · 美元向心现金化"
+        label_zh = "状态二 · 跨资产同步抛售（美元现金化）"
         tone: Tone = "neg"
         if (
             centripetal_4asset
@@ -438,7 +438,7 @@ def classify_collateral_state(
         ):
             summary_zh = (
                 f"DXY（{dxy:+.1f}%）与 US10Y（{us10y:+.1f}bp）同升，叠加 SPY（{spy:+.1f}%）"
-                f"与 GLD（{gld:+.1f}%）同跌，跨资产呈现美元向心现金化特征。"
+                f"与 GLD（{gld:+.1f}%）同跌，跨资产呈现跨资产同步抛售（美元现金化）特征。"
             )
         elif (
             spy is not None and us10y is not None and corr_gld is not None and corr_tlt is not None
@@ -449,7 +449,7 @@ def classify_collateral_state(
                 "传统避险缓冲阶段失灵。"
             )
         else:
-            summary_zh = "跨资产显现美元向心现金化特征，传统分散对冲阶段失灵。"
+            summary_zh = "跨资产显现跨资产同步抛售（美元现金化）特征，传统分散对冲阶段失灵。"
     elif washout_hit and vix is not None and hy_oas is not None and corr_tlt is not None:
         state_code = "state_3_macro_washout"
         label_zh = "状态三 · 宏观出清（债对冲恢复）"
@@ -1038,7 +1038,7 @@ def _eval_rmp_vs_qe(
             code="rmp_tail_insurance",
             us3m_chg_21d_bp=round(us3m_chg_21d_bp, 1),
             us10y_chg_21d_bp=round(us10y_chg_21d_bp, 1),
-            label_zh="短端尾部保险（RMP 特征）",
+            label_zh="短端利率下行（流动性托底）",
             explainer_zh=(
                 f"3M 收益率 21D 下行 {us3m_chg_21d_bp:+.1f}bp（≤ -8bp），但 10Y 仍保持黏性"
                 f"（{us10y_chg_21d_bp:+.1f}bp > -6bp），更接近短端准备金流动性托底而非全面 QE。"
@@ -1050,7 +1050,7 @@ def _eval_rmp_vs_qe(
             code="duration_easing",
             us3m_chg_21d_bp=round(us3m_chg_21d_bp, 1),
             us10y_chg_21d_bp=round(us10y_chg_21d_bp, 1),
-            label_zh="长端久期宽松（QE / 债市宽松特征）",
+            label_zh="长端利率下行（估值压力缓和）",
             explainer_zh=(
                 f"10Y 收益率 21D 下行 {us10y_chg_21d_bp:+.1f}bp（3M {us3m_chg_21d_bp:+.1f}bp），"
                 "长端贴现率实质回落，久期压力明显缓和。"
@@ -1854,6 +1854,22 @@ class OctantAxisReading:
 
 
 @dataclass(frozen=True, slots=True)
+class OctantSingleAxisBreach:
+    """Single axis that individually crossed the high-stress threshold (`>= 75.0`)."""
+
+    key: OctantAxisKey
+    label_zh: str
+    stress_score: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "label_zh": self.label_zh,
+            "stress_score": self.stress_score,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class OctantTelemetryResult:
     """Complete 8-axis macro stress ring telemetry with 1M shift attribution."""
 
@@ -1864,6 +1880,8 @@ class OctantTelemetryResult:
     most_worsened_axis: OctantAxisKey | None
     most_improved_axis: OctantAxisKey | None
     available_axes: int
+    single_axis_breaches: tuple[OctantSingleAxisBreach, ...] = ()
+    has_single_axis_breach: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1874,6 +1892,8 @@ class OctantTelemetryResult:
             "most_worsened_axis": self.most_worsened_axis,
             "most_improved_axis": self.most_improved_axis,
             "available_axes": self.available_axes,
+            "single_axis_breaches": [b.to_dict() for b in self.single_axis_breaches],
+            "has_single_axis_breach": self.has_single_axis_breach,
         }
 
 
@@ -1971,7 +1991,7 @@ def compute_octant_telemetry(
     """Map 8 canonical macro axes onto a unified `0..100` stress ring (`None` stays `None`)."""
     out_axes: list[OctantAxisReading] = []
     valid_scores: list[float] = []
-    high_labels: list[str] = []
+    breach_items: list[OctantSingleAxisBreach] = []
     alert_labels: list[str] = []
 
     most_worsened_axis: OctantAxisKey | None = None
@@ -1997,8 +2017,14 @@ def compute_octant_telemetry(
             valid_scores.append(score_now)
         else:
             pass
-        if band == "high":
-            high_labels.append(spec.label_zh)
+        if band == "high" and score_now is not None:
+            breach_items.append(
+                OctantSingleAxisBreach(
+                    key=key,
+                    label_zh=spec.label_zh,
+                    stress_score=score_now,
+                )
+            )
         elif band == "alert":
             alert_labels.append(spec.label_zh)
         else:
@@ -2033,29 +2059,41 @@ def compute_octant_telemetry(
             )
         )
 
+    breach_items.sort(key=lambda b: (-b.stress_score, b.key))
+    single_axis_breaches = tuple(breach_items)
+    has_single_axis_breach = len(single_axis_breaches) > 0
+
     available_axes = len(valid_scores)
     composite_score = round(sum(valid_scores) / available_axes, 1) if available_axes > 0 else None
+    composite_band: OctantBand = _octant_band(composite_score)
 
-    if available_axes == 0:
-        composite_band: OctantBand = "unknown"
+    if composite_band == "unknown" or composite_score is None:
         composite_regime_zh = "八维遥测数据暂缺"
-    elif len(high_labels) >= 2 or (composite_score is not None and composite_score >= 70.0):
-        composite_band = "high"
-        composite_regime_zh = (
-            f"多维高压共振（{len(high_labels)} 轴高压 / {len(alert_labels)} 轴警戒）"
-        )
-    elif len(high_labels) == 1:
-        composite_band = "high"
-        composite_regime_zh = f"单轴高压承压（{high_labels[0]}高压）"
-    elif len(alert_labels) >= 3:
-        composite_band = "alert"
-        composite_regime_zh = f"广谱警戒抬升（{len(alert_labels)} 轴警戒）"
-    elif len(alert_labels) >= 1:
-        composite_band = "alert"
-        composite_regime_zh = f"局部警戒观察（{' / '.join(alert_labels[:2])}）"
+    elif composite_band == "high":
+        if len(single_axis_breaches) >= 2:
+            composite_regime_zh = (
+                f"多指标同步高压（{len(single_axis_breaches)} 项高压 / {len(alert_labels)} 项警戒）"
+            )
+        else:
+            composite_regime_zh = f"多指标同步高压（综合压力 {composite_score:.1f}）"
+    elif composite_band == "alert":
+        if len(single_axis_breaches) == 1:
+            composite_regime_zh = "多项指标警戒（单轴超阈）"
+        elif len(single_axis_breaches) >= 2:
+            composite_regime_zh = f"多项指标警戒（{len(single_axis_breaches)} 项单轴超阈）"
+        elif len(alert_labels) >= 3:
+            composite_regime_zh = f"多项指标进入警戒区（{len(alert_labels)} 项警戒）"
+        elif len(alert_labels) >= 1:
+            composite_regime_zh = f"局部警戒观察（{' / '.join(alert_labels[:2])}）"
+        else:
+            composite_regime_zh = "多项指标进入警戒区"
     else:
-        composite_band = "normal"
-        composite_regime_zh = "八维宏观平稳（全轴常态绿区）"
+        if has_single_axis_breach:
+            composite_regime_zh = f"宏观压力平稳（单轴超阈：{single_axis_breaches[0].label_zh}）"
+        elif len(alert_labels) >= 1:
+            composite_regime_zh = f"宏观压力平稳（局部警戒：{' / '.join(alert_labels[:2])}）"
+        else:
+            composite_regime_zh = "宏观压力平稳（8项常态）"
 
     return OctantTelemetryResult(
         axes=tuple(out_axes),
@@ -2065,4 +2103,6 @@ def compute_octant_telemetry(
         most_worsened_axis=most_worsened_axis,
         most_improved_axis=most_improved_axis,
         available_axes=available_axes,
+        single_axis_breaches=single_axis_breaches,
+        has_single_axis_breach=has_single_axis_breach,
     )

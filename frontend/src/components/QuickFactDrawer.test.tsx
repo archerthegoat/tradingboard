@@ -109,6 +109,7 @@ const NVDA_QUICK_FACT: QuickFactResponse = {
       sentiment: 1,
       importance: 3,
       catalyst_type: 'guidance',
+      provenance: 'fact',
       source_name: 'GrokBot/Reuters',
       source_url: 'https://example.com/nvda-brief',
       published_at: '2026-12-09T09:00:00Z',
@@ -127,6 +128,7 @@ const NVDA_QUICK_FACT: QuickFactResponse = {
       sentiment: -1,
       importance: 2,
       catalyst_type: 'policy',
+      provenance: 'attribution_hypothesis',
       source_name: 'GrokBot/X',
       source_url: 'javascript:alert(1)',
       published_at: '2026-12-08T10:00:00Z',
@@ -431,8 +433,9 @@ test('v8 Global Ticker Inspector renders 3 Obsidian tabs (Tab 1 triggers + 4 pre
   const drawer = await screen.findByRole('complementary', { name: '标的速览 NVDA' })
   await waitFor(() => expect(drawer).toHaveTextContent('NVIDIA Corp.'))
 
-  // Wide Obsidian drawer (max-w-2xl), zero TradingView link, zero /valuation redirect, zero forbidden wording
-  expect(drawer.className).toContain('max-w-2xl')
+  // Precision zero-blur drawer (w-[500px]), zero TradingView link, zero /valuation redirect, zero forbidden wording
+  expect(drawer.className).toContain('w-[500px]')
+  expect(screen.queryByTestId('quick-fact-scrim')).toBeNull()
   expect(within(drawer).queryByRole('link', { name: /TradingView/i })).toBeNull()
   expect(within(drawer).queryByRole('link', { name: /估值事实|前往估值台/ })).toBeNull()
   expect(drawer.textContent ?? '').not.toMatch(FORBIDDEN_WORDING_RE)
@@ -828,14 +831,10 @@ test('RadarPage renders lean 60s Obsidian Dark cockpit without 550KB momentum fe
     </QueryClientProvider>,
   )
 
-  const pillarsStrip = await screen.findByRole('region', { name: '四支柱宏观状态条' })
-  const overview = screen.getByRole('region', { name: '实战雷达概览' })
-  expect(overview).toHaveTextContent('常态扩张')
+  const overview = await screen.findByRole('region', { name: '实战雷达概览' })
+  await waitFor(() => expect(overview).toHaveTextContent('常态扩张'))
   expect(overview).toHaveTextContent('资金充裕')
-  expect(pillarsStrip).toHaveTextContent('趋势与广度')
-  expect(pillarsStrip).toHaveTextContent('波动与尾部')
-  expect(pillarsStrip).toHaveTextContent('信用与资金')
-  expect(pillarsStrip).toHaveTextContent('利率与套息')
+  expect(within(overview).getByRole('link', { name: /查看市场归因/ })).toHaveAttribute('href', '/market')
 
   // RadarPage MUST NOT drag the 550 KB /api/screens/momentum payload on morning checks.
   expect(fetchedPaths).not.toContain('/api/screens/momentum')
@@ -927,9 +926,8 @@ test('QuickFactDrawer layers above ResearchDrawer (z-[44]/z-[45]) and cachedFall
 
   await user.click(screen.getByRole('button', { name: '打开 CYCLE_TEST' }))
   const drawer = await screen.findByRole('complementary', { name: '标的速览 CYCLE_TEST' })
-  const scrim = screen.getByTestId('quick-fact-scrim')
-
-  expect(scrim.className).toContain('z-[44]')
+  // Zero-blur contract: no dimmed backdrop-blur scrim overlay
+  expect(screen.queryByTestId('quick-fact-scrim')).toBeNull()
   expect(drawer.className).toContain('z-[45]')
 
   const techRegion = within(drawer).getByRole('region', { name: '量价技术位' })

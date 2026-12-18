@@ -12,9 +12,11 @@ export type PostcloseConfirmationModel = Schema<'PostcloseConfirmationModel'>
 export type PostcloseColumnModel = Schema<'PostcloseColumnModel'>
 export type OctantTelemetryModel = Schema<'OctantTelemetryModel'>
 export type OctantAxisModel = Schema<'OctantAxisModel'>
+export type OctantSingleAxisBreachModel = Schema<'OctantSingleAxisBreachModel'>
 export type OctantAxisKey = OctantAxisModel['key']
 export type OctantQuadrant = OctantAxisModel['quadrant']
 export type OctantBand = OctantAxisModel['band']
+export type NewsBriefItem = Schema<'NewsBriefItem'>
 export type NarrativeTimelineModel = Schema<'NarrativeTimelineModel'>
 export type NarrativeTimelinePointModel = Schema<'NarrativeTimelinePointModel'>
 export type NarrativeMilestonePinModel = Schema<'NarrativeMilestonePinModel'>
@@ -46,22 +48,22 @@ export const COLLATERAL_STATE_META: Record<
   { badge: string; shortBadge: string; tone: ObsidianBadgeTone; dot: string; pulse: boolean }
 > = {
   state_1_normal_hedge: {
-    badge: 'State 1 常规避险',
-    shortBadge: 'State 1 常规避险',
+    badge: '状态一 · 常规对冲有效',
+    shortBadge: '状态一 · 常规对冲',
     tone: 'pos',
     dot: 'bg-emerald-400',
     pulse: false,
   },
   state_2_centripetal: {
-    badge: 'State 2 四杀向心清算',
-    shortBadge: 'State 2 向心清算',
+    badge: '状态二 · 跨资产同步抛售（美元现金化）',
+    shortBadge: '状态二 · 跨资产同步抛售',
     tone: 'neg',
     dot: 'bg-rose-400',
     pulse: true,
   },
   state_3_macro_washout: {
-    badge: 'State 3 宏观出清',
-    shortBadge: 'State 3 宏观出清',
+    badge: '状态三 · 宏观出清',
+    shortBadge: '状态三 · 宏观出清',
     tone: 'warn',
     dot: 'bg-amber-400',
     pulse: false,
@@ -210,7 +212,7 @@ export function buildBreadthExtremeZones(
         start: s.start,
         end: s.end,
         fill: isOverbought ? 'rgba(244, 63, 94, 0.14)' : 'rgba(45, 212, 191, 0.14)',
-        label: s.label?.trim() || (isOverbought ? '广度>80% 过热' : '广度<20% 抄底区'),
+        label: s.label?.trim() || (isOverbought ? '广度>80% 过热' : '广度<20% 极端低位区'),
         labelColor: isOverbought ? 'rgba(251, 113, 133, 0.90)' : 'rgba(45, 212, 191, 0.92)',
       }
     })

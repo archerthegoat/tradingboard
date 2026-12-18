@@ -199,7 +199,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
   })
 
   const gatedHistory = useMemo(
-    () => (data ? data.history.filter((p) => p.gate_passed) : []),
+    () => (Array.isArray(data?.history) ? data.history.filter((p) => p.gate_passed) : []),
     [data],
   )
 
@@ -540,8 +540,8 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
     () =>
       data
         ? [
-            ...data.divergence_ratios.map((r) => ({ ...r, categoryLabel: '背离' })),
-            ...data.offense_defense.map((r) => ({ ...r, categoryLabel: '攻防' })),
+            ...(Array.isArray(data.divergence_ratios) ? data.divergence_ratios.map((r) => ({ ...r, categoryLabel: '背离' })) : []),
+            ...(Array.isArray(data.offense_defense) ? data.offense_defense.map((r) => ({ ...r, categoryLabel: '攻防' })) : []),
           ]
         : [],
     [data],
@@ -555,7 +555,7 @@ export function BreadthPage({ embedded = false }: { embedded?: boolean } = {}) {
       </section>
     )
   }
-  if (!data) return null
+  if (!data || !data.internal?.coverage || !isNum(data.internal.coverage.coverage_pct)) return null
 
   const cov = data.internal.coverage
   const Heading = embedded ? 'h2' : 'h1'

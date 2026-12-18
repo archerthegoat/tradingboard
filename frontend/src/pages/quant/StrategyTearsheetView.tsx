@@ -359,7 +359,7 @@ export function StrategyTearsheetChart({
 
   if (isPending) {
     return (
-      <section aria-label="三联同步净值 Tearsheet" className="tb-glass flex flex-col gap-2.5 rounded-xl p-4 text-xs">
+      <section aria-label="三联同步净值 Tearsheet" className="tb-plate flex flex-col gap-2.5 rounded-xl p-4 text-xs">
         <div className="flex items-center justify-between">
           <span className="text-table font-semibold text-primary">三联同步曲线（净值 · 回撤 · 暴露）</span>
           <span className="text-muted">加载时序曲线中…</span>
@@ -372,7 +372,7 @@ export function StrategyTearsheetChart({
 
   if (isError || !tearsheet || dates.length < 2) {
     return (
-      <section aria-label="三联同步净值 Tearsheet" className="tb-glass flex flex-col gap-2 rounded-xl border-dashed p-5 text-xs text-secondary">
+      <section aria-label="三联同步净值 Tearsheet" className="tb-plate flex flex-col gap-2 rounded-xl border-dashed p-5 text-xs text-secondary">
         <div className="flex items-center gap-2 text-table font-semibold text-primary">
           <Activity className="h-4 w-4 text-info" aria-hidden="true" />
           <span>三联同步曲线（净值 · 回撤 · 暴露）</span>
@@ -386,7 +386,7 @@ export function StrategyTearsheetChart({
   const crisisWindows = tearsheet.crisis_windows ?? []
 
   return (
-    <section aria-label="三联同步净值 Tearsheet" className="tb-glass flex flex-col gap-3 rounded-xl p-4 text-xs">
+    <section aria-label="三联同步净值 Tearsheet" className="tb-plate flex flex-col gap-3 rounded-xl p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-semibold text-primary">
@@ -728,7 +728,7 @@ export function MonthlyReturnHeatmap({ rows, isPending }: { rows: readonly Tears
     )
 
   return (
-    <section aria-label="月度收益日历热力图" className="tb-glass flex flex-col gap-2.5 rounded-xl p-4 text-xs">
+    <section aria-label="月度收益日历热力图" className="tb-plate flex flex-col gap-2.5 rounded-xl p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="flex items-center gap-1.5 text-table font-semibold text-primary">
@@ -980,7 +980,7 @@ export function RollingDiagnosticsStrip({ series, isPending }: { series: Tearshe
   if (!hasAny) return null
 
   return (
-    <section aria-label="滚动诊断指标带" className="tb-glass flex flex-col gap-2.5 rounded-xl p-4 text-xs">
+    <section aria-label="滚动诊断指标带" className="tb-plate flex flex-col gap-2.5 rounded-xl p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-1.5 text-table font-semibold text-primary">
           <TrendingUp className="h-4 w-4 text-info" aria-hidden="true" />
@@ -1048,7 +1048,7 @@ export function RebalanceBlotterPanel({
   return (
     <section aria-label="回撤与调仓流水归因" className="flex flex-col gap-3 text-xs">
       <div className="grid gap-3 xl:grid-cols-12">
-        <div className="tb-glass flex flex-col overflow-hidden rounded-xl xl:col-span-6">
+        <div className="tb-plate flex flex-col overflow-hidden rounded-xl xl:col-span-6">
           <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
             <span className="inline-flex items-center gap-1.5 text-table font-semibold text-primary">
               <ArrowDownRight className="h-4 w-4 text-neg" aria-hidden="true" />
@@ -1094,7 +1094,7 @@ export function RebalanceBlotterPanel({
           )}
         </div>
 
-        <div className="tb-glass flex flex-col gap-2 rounded-xl p-3.5 xl:col-span-6">
+        <div className="tb-plate flex flex-col gap-2 rounded-xl p-3.5 xl:col-span-6">
           <div className="flex items-center justify-between border-b border-border pb-2">
             <span className="text-table font-semibold text-primary">单腿收益归因与磨损瀑布</span>
             <span className="font-mono text-xs text-muted">{sortedLegs.length} 标的</span>
@@ -1155,7 +1155,7 @@ export function RebalanceBlotterPanel({
       </div>
 
       {events.length > 0 && (
-        <div className="tb-glass flex flex-col overflow-hidden rounded-xl">
+        <div className="tb-plate flex flex-col overflow-hidden rounded-xl">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 text-table font-semibold text-primary">

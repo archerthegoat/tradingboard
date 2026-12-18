@@ -4,16 +4,13 @@ import {
   ArrowUpRight,
   Bell,
   BookOpen,
-  CalendarClock,
   CheckCircle2,
-  FileText,
   HelpCircle,
   Layers,
   Newspaper,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Target,
   X,
 } from 'lucide-react'
@@ -420,7 +417,7 @@ function FairValueDumbbell({
         {geom.basePct != null && (
           <div
             title={`Base 目标 $${price(base)}`}
-            className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-accent-violet bg-elevated shadow-[0_0_10px_rgba(154,107,255,0.7)]"
+            className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-accent-violet bg-elevated"
             style={{ left: `${geom.basePct}%` }}
           />
         )}
@@ -428,7 +425,7 @@ function FairValueDumbbell({
           <div
             data-testid="dossier-current-price-marker"
             title={`现价 $${price(currentPrice)}`}
-            className="absolute h-4 w-[2.5px] -translate-x-1/2 rounded bg-info shadow-[0_0_10px_rgba(56,189,248,0.85)]"
+            className="absolute h-4 w-[2.5px] -translate-x-1/2 rounded bg-info"
             style={{ left: `${geom.currPct}%` }}
           />
         )}
@@ -834,13 +831,17 @@ const QUICK_FACT_ESC_PRIORITY = ESC_PRIORITY.INSPECTOR + 25
 export function QuickFactDrawer({
   symbol,
   onSelectSymbol,
+  onAskCopilot,
   onClose,
+  docked = false,
 }: {
   symbol: string | null
   onSelectSymbol?: (symbol: string) => void
+  onAskCopilot?: (symbol: string, prompt?: string) => void
   onClose: () => void
+  docked?: boolean
 }) {
-  useEscHandler(QUICK_FACT_ESC_PRIORITY, symbol != null, onClose)
+  useEscHandler(QUICK_FACT_ESC_PRIORITY, symbol != null && !docked, onClose)
   useReportAiContext({ focusSymbol: symbol }, Boolean(symbol))
 
   const { openCopilot } = useAiWorkspace()
@@ -968,110 +969,121 @@ export function QuickFactDrawer({
   ]
 
   const triggerCopilot = (prompt: string) => {
+    if (onAskCopilot) {
+      onAskCopilot(activeSymbol, prompt)
+      return
+    }
     openCopilot({ focusSymbol: activeSymbol, prompt })
   }
 
+  // Cap header StatusBadge pills to <= 2; demote secondary metadata to ·-separated mono text.
+  const secondaryHeaderBadge: { label: string; tone: ObsidianBadgeTone } | null = pendingReview
+    ? { label: `待复审 v${pendingReview.version}`, tone: 'info' }
+    : earningsDays != null
+      ? {
+          label: earningsDays === 0 ? '今日财报' : `财报 ${earningsDays}天`,
+          tone: earningsDays <= 7 ? 'neg' : earningsDays <= 14 ? 'warn' : 'neutral',
+        }
+      : bucketMeta
+        ? { label: bucketMeta.label, tone: bucketMeta.tone }
+        : null
+
+  const headerMetaParts: string[] = []
+  if (fact?.name) headerMetaParts.push(fact.name)
+  if (bucketMeta && secondaryHeaderBadge?.label !== bucketMeta.label) headerMetaParts.push(bucketMeta.label)
+  if (fact?.has_dossier) headerMetaParts.push('已建档')
+  if (earningsDays != null && !secondaryHeaderBadge?.label.includes('财报')) {
+    headerMetaParts.push(earningsDays === 0 ? '今日财报' : `财报 ${earningsDays}天`)
+  }
+  if (fact?.as_of) headerMetaParts.push(`截至 ${fact.as_of}`)
+  if (isCached) {
+    headerMetaParts.push(q.isPending ? '缓存预览 · 实时加载中' : q.isError ? '缓存预览 · 实时异常' : '缓存预览')
+  }
+
   return (
-    <>
-      <div
-        aria-hidden="true"
-        data-testid="quick-fact-scrim"
-        onClick={onClose}
-        className="fixed inset-0 z-[44] bg-black/65 backdrop-blur-[2px]"
-      />
-      <aside
-        aria-label={`标的速览 ${symbol}`}
-        className="fixed inset-y-0 right-0 z-[45] flex w-[672px] max-w-2xl max-w-[95vw] flex-col border-l border-border-strong bg-elevated text-primary shadow-2xl"
-      >
-        <header className="flex flex-col gap-3 border-b border-border bg-surface px-5 pt-4 pb-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-lg font-semibold tracking-tight text-primary">{activeSymbol}</span>
-                <StatusBadge tone={kind.tone}>{kind.label}</StatusBadge>
-                {bucketMeta && <StatusBadge tone={bucketMeta.tone}>{bucketMeta.label}</StatusBadge>}
-                {fact?.has_dossier && (
-                  <StatusBadge tone="info">
-                    <FileText className="h-3 w-3" aria-hidden="true" />
-                    <span>已建档</span>
-                  </StatusBadge>
-                )}
-                {pendingReview && <StatusBadge tone="violet">待复审 v{pendingReview.version}</StatusBadge>}
-                {fact?.sector_etf && (
-                  <Link
-                    to={`/market?tab=breadth_sectors&symbol=${encodeURIComponent(fact.sector_etf)}`}
-                    onClick={onClose}
-                    className="inline-flex items-center gap-1 rounded border border-border-strong bg-canvas px-2 py-0.5 font-mono text-xs text-info transition-colors hover:bg-hover"
-                  >
-                    <span>板块 {fact.sector_etf}</span>
-                    <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                  </Link>
-                )}
-                {earningsDays != null && (
-                  <StatusBadge tone={earningsDays <= 7 ? 'neg' : earningsDays <= 14 ? 'warn' : 'neutral'}>
-                    <CalendarClock className="h-3 w-3" aria-hidden="true" />
-                    <span>{earningsDays === 0 ? '今日财报' : `财报 ${earningsDays}天`}</span>
-                  </StatusBadge>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-secondary">
-                <span className="truncate">{fact?.name ?? '全局标的检视器'}</span>
-                {fact?.as_of && <span className="font-mono text-muted tabular-nums">截至 {fact.as_of}</span>}
-                {isCached && (
-                  <StatusBadge tone="warn">
-                    {q.isPending ? '缓存预览 · 实时加载中' : q.isError ? '缓存预览 · 实时异常' : '缓存预览'}
-                  </StatusBadge>
-                )}
-              </div>
+    <aside
+      aria-label={`标的速览 ${symbol}`}
+      className={cn(
+        'flex flex-col bg-surface text-primary',
+        docked
+          ? 'min-h-0 flex-1'
+          : 'fixed inset-y-0 right-0 z-[45] w-[500px] max-w-[95vw] border-l border-border-strong shadow-xl',
+      )}
+    >
+      <header className="flex flex-col gap-2.5 border-b border-border bg-surface px-4 pt-3.5 pb-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-lg font-semibold tracking-tight text-primary">{activeSymbol}</span>
+              <StatusBadge tone={kind.tone}>{kind.label}</StatusBadge>
+              {secondaryHeaderBadge && (
+                <StatusBadge tone={secondaryHeaderBadge.tone}>{secondaryHeaderBadge.label}</StatusBadge>
+              )}
+              {fact?.sector_etf && (
+                <Link
+                  to={`/market?tab=breadth_sectors&symbol=${encodeURIComponent(fact.sector_etf)}`}
+                  onClick={onClose}
+                  className="inline-flex items-center gap-1 font-mono text-xs text-info transition-colors hover:text-primary"
+                >
+                  <span>板块 {fact.sector_etf}</span>
+                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </Link>
+              )}
             </div>
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs text-secondary tabular-nums">
+              {headerMetaParts.length > 0 ? headerMetaParts.join(' · ') : '全局标的检视器'}
+            </div>
+          </div>
+          {!docked && (
             <button
               type="button"
               onClick={onClose}
               aria-label="关闭标的速览"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-secondary transition-colors hover:bg-hover hover:text-primary"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-secondary transition-colors hover:bg-hover hover:text-primary"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
-          </div>
+          )}
+        </div>
 
-          <div
-            role="tablist"
-            aria-label="标的检视器标签"
-            className="inline-flex items-center gap-1 rounded-md border border-border bg-canvas/85 p-0.5"
-          >
-            {(
-              [
-                { id: 'overview', label: '速览与提醒', badge: firedTriggerCount > 0 ? String(firedTriggerCount) : null },
-                { id: 'valuation', label: '5Y 估值河流 & 4Q 财报', badge: null },
-                { id: 'research', label: 'AI 买方研报 & 重估', badge: pendingReview ? '待审' : null },
-              ] as const
-            ).map((tab) => {
-              const selected = activeTab === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={cn(
-                    'inline-flex flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors',
-                    selected
-                      ? 'bg-hover text-primary ring-1 ring-border-strong'
-                      : 'text-secondary hover:text-primary',
-                  )}
-                >
-                  <span>{tab.label}</span>
-                  {tab.badge && (
-                    <span className="rounded bg-accent-violet/20 px-1.5 py-0.5 font-mono text-xs text-accent-violet">
-                      {tab.badge}
-                    </span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-        </header>
+        <div
+          role="tablist"
+          aria-label="标的检视器标签"
+          className="inline-flex items-center gap-1 rounded-md border border-border bg-canvas/85 p-0.5"
+        >
+          {(
+            [
+              { id: 'overview', label: '速览与提醒', badge: firedTriggerCount > 0 ? String(firedTriggerCount) : null },
+              { id: 'valuation', label: '5Y 估值河流 & 4Q 财报', badge: null },
+              { id: 'research', label: 'AI 买方研报 & 重估', badge: pendingReview ? '待审' : null },
+            ] as const
+          ).map((tab) => {
+            const selected = activeTab === tab.id
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  'inline-flex flex-1 items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors',
+                  selected
+                    ? 'bg-hover text-primary ring-1 ring-border-strong'
+                    : 'text-secondary hover:text-primary',
+                )}
+              >
+                <span>{tab.label}</span>
+                {tab.badge && (
+                  <span className="rounded border border-border-strong bg-elevated px-1.5 py-0.5 font-mono text-xs text-info">
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8 text-table">
           {q.isPending && !fact ? (
@@ -1204,7 +1216,7 @@ export function QuickFactDrawer({
 
                 <div aria-label="一键提醒预设" className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   <span className="inline-flex items-center gap-1 text-xs text-secondary">
-                    <Bell className="h-3 w-3 text-accent-violet" aria-hidden="true" />
+                    <Bell className="h-3 w-3 text-secondary" aria-hidden="true" />
                     <span>一键设提醒：</span>
                   </span>
                   {ALERT_PRESETS.map((preset) => (
@@ -1212,7 +1224,7 @@ export function QuickFactDrawer({
                       key={preset.key}
                       type="button"
                       onClick={() => triggerCopilot(preset.buildPrompt(activeSymbol))}
-                      className="inline-flex items-center gap-1 rounded-md border border-accent-violet/35 bg-accent-violet/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:border-accent-violet/65 hover:bg-accent-violet/20"
+                      className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-canvas px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-hover"
                     >
                       <span>{preset.label}</span>
                     </button>
@@ -1349,7 +1361,7 @@ export function QuickFactDrawer({
                         {bandGeom.currPct != null && (
                           <div
                             data-testid="quick-fact-current-dot"
-                            className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-sky-300 bg-primary ring-4 ring-sky-400/25 shadow-[0_0_12px_rgba(56,189,248,0.85)]"
+                            className="absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-sky-300 bg-primary ring-2 ring-sky-400/25"
                             style={{ left: `${bandGeom.currPct}%` }}
                           />
                         )}
@@ -1567,7 +1579,7 @@ export function QuickFactDrawer({
             </div>
           ) : (
             <div role="tabpanel" aria-label="AI 买方研报与重估" className="space-y-4 py-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-violet/35 bg-accent-violet/[0.08] px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-strong bg-elevated px-4 py-3">
                 <div className="min-w-0 space-y-0.5">
                   <div className="text-table font-semibold text-primary">自主买方研究与增量重估</div>
                   <p className="text-xs text-secondary">
@@ -1581,10 +1593,9 @@ export function QuickFactDrawer({
                       `/research ${activeSymbol} 请执行买方深度研究或增量重估，输出 Bear/Base/Bull 目标价区间、核心假设变动与证伪清单。`,
                     )
                   }
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-accent-violet px-3 text-xs font-medium text-canvas transition-opacity hover:opacity-90"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-strong bg-canvas px-3 text-xs font-medium text-primary transition-colors hover:bg-hover"
                 >
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>✦ 让 AI 深度研究 / 增量重估</span>
+                  <span>让 AI 深度研究 / 增量重估</span>
                 </button>
               </div>
 
@@ -1623,38 +1634,39 @@ export function QuickFactDrawer({
           )}
         </div>
 
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface/95 px-5 py-3 backdrop-blur-md">
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() =>
                 triggerCopilot(`请结合当前实时事实、5Y 估值分位与近期新闻催化，全面解读 ${activeSymbol} 的关键观察位与风险点。`)
               }
-              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-accent-violet px-3.5 text-table font-medium text-canvas transition-opacity hover:opacity-90"
+              title={`在 AI Copilot 分析 ${activeSymbol}`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border-strong bg-elevated px-3 text-xs font-medium text-primary transition-colors hover:bg-hover"
             >
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
-              <span>✦ 在 AI Copilot 分析 {activeSymbol}</span>
+              <span>问 Copilot 此标的</span>
             </button>
             {!isStockLike && (
               <Link
                 to="/market?tab=cross_asset"
                 onClick={onClose}
-                className="inline-flex h-9 items-center gap-1 rounded-md border border-border-strong bg-canvas px-3 text-xs font-medium text-info transition-colors hover:bg-hover"
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-border-strong bg-canvas px-3 text-xs font-medium text-info transition-colors hover:bg-hover"
               >
                 <span>在跨资产记分牌查看</span>
                 <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             )}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-9 items-center rounded-md border border-border-strong bg-canvas px-3.5 text-table text-secondary transition-colors hover:bg-hover hover:text-primary"
-          >
-            关闭 (Esc)
-          </button>
+          {!docked && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex h-8 items-center rounded-md border border-border-strong bg-canvas px-3 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
+            >
+              关闭 (Esc)
+            </button>
+          )}
         </footer>
       </aside>
-    </>
   )
 }

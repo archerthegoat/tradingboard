@@ -71,7 +71,7 @@ export function StrategyGateFunnel({
   const summaryPillTone = allPassed ? 'pos' : failingGates.length > 0 ? 'neg' : 'warn'
 
   return (
-    <section aria-label="策略门控漏斗与双基准审计" className="tb-glass flex flex-col gap-3 rounded-xl p-4">
+    <section aria-label="策略门控漏斗与双基准审计" className="tb-plate flex flex-col gap-3 rounded-xl p-4">
       {/* Collapsed 1-Line Gate Summary Bar (Click to expand full 8-11 gate wall) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button

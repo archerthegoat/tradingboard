@@ -313,6 +313,12 @@ class RadarBacklogCountsModel(BaseModel):
     unreviewed_dev_ready: int = 0
 
 
+class RadarFeedFreshnessModel(BaseModel):
+    watchlist_updated_at: str | None = None
+    news_latest_at: str | None = None
+    news_count_72h: int = 0
+
+
 class RadarScreenResponse(BaseModel):
     schema_version: Literal["tb.radar/1"] = "tb.radar/1"
     as_of: str | None = None
@@ -338,6 +344,7 @@ class RadarScreenResponse(BaseModel):
         default_factory=list
     )
     backlog_counts: RadarBacklogCountsModel
+    feed_freshness: RadarFeedFreshnessModel = Field(default_factory=RadarFeedFreshnessModel)
     events_radar: EnrichedEventsRadarResponse
 
 
@@ -1647,6 +1654,7 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         promoted_strategies=len(promoted_items),
         unreviewed_dev_ready=unreviewed_strat_ready + len(events_radar.waiting_oos_pool),
     )
+    feed_freshness = _build_feed_freshness(conn, since_72h_iso=since_macro_iso)
 
     return RadarScreenResponse(
         as_of=eff_as_of,
@@ -1670,7 +1678,58 @@ def _build_radar_screen_uncached(conn: sqlite3.Connection, now: datetime) -> Rad
         watchlist_overview=watchlist_overview,
         pending_dossier_reviews=pending_dossier_reviews,
         backlog_counts=backlog_counts,
+        feed_freshness=feed_freshness,
         events_radar=events_radar,
+    )
+
+
+def _build_feed_freshness(
+    conn: sqlite3.Connection,
+    *,
+    since_72h_iso: str,
+) -> RadarFeedFreshnessModel:
+    """Build lightweight read-only freshness metadata for watchlist & news feeds."""
+    wl_candidates: list[str] = []
+    for sql in (
+        "SELECT MAX(added_at) FROM watchlist",
+        "SELECT MAX(updated_at) FROM watchlist_triggers",
+    ):
+        try:
+            row = conn.execute(sql).fetchone()
+            val = str(row[0]).strip() if row is not None and row[0] else ""
+            if val:
+                wl_candidates.append(val)
+            else:
+                pass
+        except sqlite3.OperationalError:
+            pass
+    watchlist_updated_at = max(wl_candidates) if wl_candidates else None
+
+    news_latest_at: str | None = None
+    news_count_72h = 0
+    try:
+        row_latest = conn.execute("SELECT MAX(published_at) FROM news_briefs").fetchone()
+        if row_latest is not None and row_latest[0]:
+            cleaned = str(row_latest[0]).strip()
+            news_latest_at = cleaned if cleaned else None
+        else:
+            pass
+        row_cnt = conn.execute(
+            "SELECT COUNT(*) FROM news_briefs WHERE published_at >= ?",
+            (since_72h_iso,),
+        ).fetchone()
+        if row_cnt is not None and row_cnt[0] is not None:
+            news_count_72h = int(row_cnt[0])
+        else:
+            pass
+    except sqlite3.OperationalError:
+        news_latest_at = None
+        news_count_72h = 0
+
+    return RadarFeedFreshnessModel(
+        watchlist_updated_at=watchlist_updated_at,
+        news_latest_at=news_latest_at,
+        news_count_72h=news_count_72h,
     )
 
 
@@ -1680,6 +1739,7 @@ def _radar_extra_watermark(conn: sqlite3.Connection) -> str:
         "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM pinned_portfolio_presets",
         "SELECT COUNT(*), COALESCE(MAX(published_at), ''), COALESCE(MAX(reviewed_at), '') "
         "FROM valuation_dossiers",
+        "SELECT COUNT(*), COALESCE(MAX(added_at), '') FROM watchlist",
         "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM watchlist_triggers",
         "SELECT COUNT(*), COALESCE(MAX(published_at), '') FROM news_briefs",
     )

@@ -212,7 +212,9 @@ def conclude(trend: State, volatility: State, credit: State) -> Conclusion:
         pass
     t, v, c = (s != "normal" for s in (trend, volatility, credit))
     if c and t and v:
-        return Conclusion("risk_off", "全面避险", "high", f"三个渠道同时恶化；{SYNC_STRESS_CAVEAT}")
+        return Conclusion(
+            "risk_off", "多渠道同步承压", "high", f"三个渠道同时恶化；{SYNC_STRESS_CAVEAT}"
+        )
     else:
         pass
     if c:

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Open-Source Opt-In Template: macOS launchd scheduler for TradingBoard Private Sync Bridge.
+  Render placeholders before installing into ~/Library/LaunchAgents/com.tradingboard.private-bridge.plist:
+    __REPO__               Absolute path to your local TradingBoard checkout
+    __PATH__               PATH containing python3 (e.g. /opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin)
+    __STATE_DIR__          Writable state/log directory (chmod 700)
+    __BRIDGE_ENV_FILE__    Env file (chmod 600) defining TB_AGENT_TOKEN and optional lane paths:
+                             TB_API_URL, TB_IBKR_SNAPSHOT, TB_HOLDINGS_WEIGHTS_OUT,
+                             TB_HOLDINGS_SCP_TARGET, TB_TV_PLAN_FILE, TB_TV_PORTFOLIO_FILE,
+                             TB_GROK_NEWS_DIR, TB_GROK_METRICS_FILE
+    __TB_API_URL__         TradingBoard Core API base URL (e.g. http://127.0.0.1:4200)
+
+  Security & Privacy Contract:
+  - Uses ONLY TB_AGENT_TOKEN (never TB_HUMAN_TOKEN or TB_WRITE_TOKEN).
+  - sync_private_bridge.py strips ALL dollar/share/cost/NLV/PnL/account fields before emitting
+    strictly percentage-only holdings weights.
+  - Customize StartCalendarInterval hours below for your local timezone (default: Mon-Fri
+    08:15 pre-market and 17:30 post-close local time).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.tradingboard.private-bridge</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-c</string>
+        <string>set -euo pipefail; cd "__REPO__"; if [ -f "__BRIDGE_ENV_FILE__" ]; then set -a; source "__BRIDGE_ENV_FILE__"; set +a; fi; args=(--api "${TB_API_URL:-__TB_API_URL__}" --state-file "__STATE_DIR__/private_bridge_state.json"); [ -n "${TB_IBKR_SNAPSHOT:-}" ] &amp;&amp; args+=(--ibkr-snapshot "$TB_IBKR_SNAPSHOT"); [ -n "${TB_HOLDINGS_WEIGHTS_OUT:-}" ] &amp;&amp; args+=(--out "$TB_HOLDINGS_WEIGHTS_OUT"); [ -n "${TB_HOLDINGS_SCP_TARGET:-}" ] &amp;&amp; args+=(--scp-target "$TB_HOLDINGS_SCP_TARGET"); [ -n "${TB_TV_PLAN_FILE:-}" ] &amp;&amp; args+=(--tv-plan "$TB_TV_PLAN_FILE"); [ -n "${TB_TV_PORTFOLIO_FILE:-}" ] &amp;&amp; args+=(--tv-portfolio "$TB_TV_PORTFOLIO_FILE"); [ -n "${TB_GROK_NEWS_DIR:-}" ] &amp;&amp; args+=(--grok-news-dir "$TB_GROK_NEWS_DIR"); [ -n "${TB_GROK_METRICS_FILE:-}" ] &amp;&amp; args+=(--grok-metrics-file "$TB_GROK_METRICS_FILE"); exec python3 scripts/sync_private_bridge.py "${args[@]}"</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>__PATH__</string>
+        <key>TB_API_URL</key>
+        <string>__TB_API_URL__</string>
+        <key>TB_BRIDGE_STATE_FILE</key>
+        <string>__STATE_DIR__/private_bridge_state.json</string>
+    </dict>
+    <!-- Mon-Fri pre-market (08:15) and post-close (17:30) local workstation time. -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>15</integer></dict>
+        <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>30</integer></dict>
+        <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>15</integer></dict>
+        <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>30</integer></dict>
+        <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>15</integer></dict>
+        <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>30</integer></dict>
+        <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>15</integer></dict>
+        <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>30</integer></dict>
+        <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>15</integer></dict>
+        <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>30</integer></dict>
+    </array>
+    <key>StandardOutPath</key>
+    <string>__STATE_DIR__/private-bridge.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>__STATE_DIR__/private-bridge.err.log</string>
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>

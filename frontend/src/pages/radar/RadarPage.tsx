@@ -4,10 +4,10 @@ import { useNavigate } from 'react-router'
 import { eventTimelineQuery } from '@/api/queries'
 import { useReportAiContext } from '@/components/AiWorkspaceContext'
 import { DailyWarRoomVerdictCard } from './DailyWarRoomVerdictCard'
-import { PendingDossierReviewStrip } from './PendingDossierReviewStrip'
 import { PortfolioExposureAndPulse } from './PromotedStrategiesMonitor'
-import { RadarActiveEventsPanel, ResearchBacklogDisclosure } from './RadarActiveEventsPanel'
+import { RadarActiveEventsPanel } from './RadarActiveEventsPanel'
 import { useRadarBattleDeskData } from './radarContracts'
+import { TodayAiBriefCard } from './TodayAiBriefCard'
 import { WatchlistSymbolAlertsPanel } from './WatchlistSymbolAlertsPanel'
 
 export function RadarPage() {
@@ -31,7 +31,7 @@ export function RadarPage() {
   return (
     <main className="tb-warroom-bg min-h-0 flex-1 overflow-y-auto bg-canvas text-primary">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-5 p-4">
-        {/* Layer 1: Obsidian Daily War-Room Verdict Card (Hero Posture + Collateral State + vol_term 0/2 + Anchors + Catalysts) */}
+        {/* Layer 1: Compact 2-Row Macro Posture Header */}
         <DailyWarRoomVerdictCard
           dailyVerdict={desk.dailyVerdict}
           marketVerdict={desk.marketVerdict}
@@ -39,7 +39,6 @@ export function RadarPage() {
           volTermHysteresis={desk.volTermHysteresis}
           rawFundingKey={desk.rawFundingKey}
           showFundingBadge={desk.showFundingBadge}
-          macroCatalysts={desk.macroCatalysts}
           promotedCount={desk.promotedStrategies.length}
           activeEventCount={activeCount}
           allEventCount={allCount}
@@ -52,10 +51,20 @@ export function RadarPage() {
           </div>
         )}
 
-        {/* Layer 1.5: AI Pending Dossier / Delta Re-Valuation Review Strip */}
-        <PendingDossierReviewStrip reviews={desk.pendingDossierReviews} />
+        {/* Layer 2: Native Inline 「今日 AI 升维简报」 Card (non-blocking; collapses cleanly if Sidecar offline) */}
+        <TodayAiBriefCard />
 
-        {/* Layer 2: When 0 promoted strategies, collapse to sleek 1-line R&D Pipeline Status Bar so Active Events reclaim full width */}
+        {/* Layer 3: Unified Exception-First Command Desk (Holdings % × Watchlist × Triggers × News × Pending Dossiers) */}
+        <WatchlistSymbolAlertsPanel
+          alerts={desk.watchlistAlerts}
+          overview={desk.watchlistOverview}
+          pendingDossierReviews={desk.pendingDossierReviews}
+          macroCatalysts={desk.macroCatalysts}
+          feedFreshness={desk.feedFreshness}
+          combinedExposurePct={desk.combinedExposurePct}
+        />
+
+        {/* Layer 4: Live Promoted Strategies & Historical Risk/Low Feature Patterns */}
         {hasPromotedStrategies ? (
           <div className="grid items-start gap-5 xl:grid-cols-12">
             <div className="xl:col-span-6">
@@ -70,7 +79,6 @@ export function RadarPage() {
                 exposureDeltaPp={desk.exposureDeltaPp}
                 combinedSymbolWeights={desk.combinedSymbolWeights}
                 cashWeight={desk.cashWeight}
-                topDevWatchlist={desk.topDevWatchlist}
                 isPending={desk.stratPending}
                 isError={desk.stratError}
                 errorMessage={desk.stratErrorMessage}
@@ -79,7 +87,6 @@ export function RadarPage() {
                 onInspectStrategy={(k, v) =>
                   navigate(`/quant?tab=strategies&skey=${encodeURIComponent(k)}&sv=${v}&stab=signal`)
                 }
-                onInspectStrategyById={(id) => navigate(`/quant?tab=strategies&strategy=${id}`)}
                 onOpenStrategiesLab={() => navigate('/quant?tab=strategies')}
               />
             </div>
@@ -109,7 +116,6 @@ export function RadarPage() {
               exposureDeltaPp={desk.exposureDeltaPp}
               combinedSymbolWeights={desk.combinedSymbolWeights}
               cashWeight={desk.cashWeight}
-              topDevWatchlist={desk.topDevWatchlist}
               isPending={desk.stratPending}
               isError={desk.stratError}
               errorMessage={desk.stratErrorMessage}
@@ -118,7 +124,6 @@ export function RadarPage() {
               onInspectStrategy={(k, v) =>
                 navigate(`/quant?tab=strategies&skey=${encodeURIComponent(k)}&sv=${v}&stab=signal`)
               }
-              onInspectStrategyById={(id) => navigate(`/quant?tab=strategies&strategy=${id}`)}
               onOpenStrategiesLab={() => navigate('/quant?tab=strategies')}
             />
             <RadarActiveEventsPanel
@@ -133,18 +138,6 @@ export function RadarPage() {
             />
           </div>
         )}
-
-        {/* Layer 3: Watchlist Command Center & Alert Hub (replaces retired /valuation tab) */}
-        <WatchlistSymbolAlertsPanel alerts={desk.watchlistAlerts} overview={desk.watchlistOverview} />
-
-        {/* Collapsed OOS-Safe Research Backlog */}
-        <ResearchBacklogDisclosure
-          waitingOosPool={desk.eventsRadar?.waiting_oos_pool ?? []}
-          watchPool={desk.eventsRadar?.watch_pool ?? []}
-          oosStart={desk.oosStart}
-          onSelectEvent={(k, v) => navigate(`/quant?tab=events&key=${encodeURIComponent(k)}&v=${v}`)}
-          onReviewEvent={(k) => navigate(`/quant?tab=events&sub=review&key=${encodeURIComponent(k)}`)}
-        />
       </div>
     </main>
   )

@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { ShieldAlert, ShieldCheck, X } from 'lucide-react'
+import { ArrowRight, ChevronDown, ChevronRight, Clock, Lock, ShieldAlert, ShieldCheck, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   type CatalogItem,
   type EventPrompt,
   eventsQuery,
+  eventsRadarQuery,
   eventTrialsQuery,
   marketQuery,
   type StrategyRecordModel,
@@ -19,9 +20,12 @@ import {
   PageSkeleton,
   Segmented,
   type SegmentedOption,
+  StatusBadge,
 } from '@/components/Primitives'
 import { ESC_PRIORITY, useEscHandler, useHotkeysContext } from '@/lib/hotkeysStore'
 import { cn } from '@/lib/utils'
+import { CoOccurrenceMatrixCard } from '@/pages/market/CoOccurrenceMatrixCard'
+import { fmtSignedPp } from '@/pages/market/marketFormat'
 import { EventsVerificationView } from './EventsVerificationView'
 import type { EnrichedEventRecordModel, EnrichedEventsListResponse } from './quantContracts'
 import {
@@ -86,6 +90,7 @@ export function QuantPage() {
 
   const [ledgerOpenLocal, setLedgerOpenLocal] = useState(false)
   const [ledgerScopeLocal, setLedgerScopeLocal] = useState<LedgerScope | null>(null)
+  const [backlogCoOccOpen, setBacklogCoOccOpen] = useState(false)
 
   useReportAiContext({ page: 'quant', subTab: activeTab })
 
@@ -128,6 +133,7 @@ export function QuantPage() {
   const stQ = useQuery({ ...strategiesQuery, enabled: needStrategies })
   const stTrialsQ = useQuery({ ...strategyTrialsQuery, enabled: needStrategies })
   const marketQ = useQuery({ ...marketQuery, enabled: activeTab === 'events' })
+  const eventsRadarQ = useQuery({ ...eventsRadarQuery, retry: false, enabled: activeTab === 'events' && backlogCoOccOpen })
 
   const evData = evQ.data as unknown as EnrichedEventsListResponse | undefined
   const events = evData?.events ?? EMPTY_EVENTS
@@ -296,27 +302,69 @@ export function QuantPage() {
         )}
 
         {activeTab === 'events' && (
-          <EventsVerificationView
-            events={events}
-            groups={groups}
-            catalog={catalog}
-            latestVersionByKey={latestVersionByKey}
-            livePromptByKey={livePromptByKey}
-            chainValid={evTrialsQ.data?.chain_valid ?? true}
-            urlKey={resolvedUrlEventKey}
-            urlVersion={urlVer}
-            urlEtab={urlEtab}
-            initialGroupByStage={urlSub === 'review'}
-            onSelectEvent={selectEvent}
-            onInspectStrategy={inspectStrategyFromEvent}
-          />
+          <>
+            <EventsVerificationView
+              events={events}
+              groups={groups}
+              catalog={catalog}
+              latestVersionByKey={latestVersionByKey}
+              livePromptByKey={livePromptByKey}
+              chainValid={evTrialsQ.data?.chain_valid ?? true}
+              urlKey={resolvedUrlEventKey}
+              urlVersion={urlVer}
+              urlEtab={urlEtab}
+              initialGroupByStage={urlSub === 'review'}
+              onSelectEvent={selectEvent}
+              onInspectStrategy={inspectStrategyFromEvent}
+            />
+
+            <section aria-label="研究候补池与历史四柱共现对照" className="tb-plate overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={backlogCoOccOpen}
+                onClick={() => setBacklogCoOccOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-table transition-colors hover:bg-hover/60"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  {backlogCoOccOpen ? (
+                    <ChevronDown className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
+                  )}
+                  <span className="shrink-0 font-medium text-primary">研究候补池与历史四柱共现对照矩阵</span>
+                  <span className="min-w-0 truncate text-xs text-secondary">
+                    按事件对比今日四柱状态与历史触发共振，并查看待样本外验收/冻结观察池（严守 OOS 零泄漏边界）
+                  </span>
+                </div>
+                <StatusBadge tone="neutral">{backlogCoOccOpen ? '收起' : '展开'}</StatusBadge>
+              </button>
+              {backlogCoOccOpen && (
+                <div className="flex flex-col gap-4 border-t border-border p-4">
+                  <CoOccurrenceMatrixCard
+                    eventPrompts={marketQ.data?.event_prompts ?? []}
+                    publishedEvents={eventsRadarQ.data?.published_all ?? []}
+                  />
+                  <QuantResearchBacklog
+                    waitingOosPool={eventsRadarQ.data?.waiting_oos_pool ?? []}
+                    watchPool={eventsRadarQ.data?.watch_pool ?? []}
+                    oosStart={eventsRadarQ.data?.oos_start ?? PROTOCOL_V2_FINAL_OOS_START}
+                    onSelectEvent={(key, version) => selectEvent(key, version)}
+                    onReviewEvent={(key) => {
+                      const next = new URLSearchParams({ tab: 'events', sub: 'review', key })
+                      setSearchParams(next)
+                    }}
+                  />
+                </div>
+              )}
+            </section>
+          </>
         )}
       </div>
 
       {/* Demoted Slide-Over Audit Drawer for Immutable Hash-Chain Ledger */}
       {ledgerOpen && (
         <div
-          className="fixed inset-0 z-40 flex justify-end bg-black/65 backdrop-blur-xs"
+          className="fixed inset-0 z-40 flex justify-end bg-black/65"
           onClick={closeLedgerDrawer}
         >
           <div
@@ -357,5 +405,132 @@ export function QuantPage() {
         </div>
       )}
     </main>
+  )
+}
+
+type BacklogPoolItem = {
+  key: string
+  version: number
+  name: string
+  target_symbol: string
+  legacy_version?: string | null
+  events_version?: string | null
+  protocol_version?: string | null
+  recent_trigger_date?: string | null
+  triggered_today?: boolean
+  triggered_last_30d?: boolean
+  oos_peek_count?: number
+  promote_recheck_after?: string | null
+  oos_snapshot?: { trial_id: number; n_episodes: number; mean_excess_pp?: number | null } | null
+}
+
+function QuantResearchBacklog({
+  waitingOosPool,
+  watchPool,
+  oosStart,
+  onSelectEvent,
+  onReviewEvent,
+}: {
+  waitingOosPool: readonly BacklogPoolItem[]
+  watchPool: readonly BacklogPoolItem[]
+  oosStart: string
+  onSelectEvent: (k: string, v: number) => void
+  onReviewEvent: (k: string) => void
+}) {
+  if (waitingOosPool.length === 0 && watchPool.length === 0) return null
+
+  return (
+    <section aria-label="研究候补池" className="flex flex-col gap-3 border-t border-border pt-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-table font-semibold text-primary">研究候补池（严守样本外零泄漏边界）</span>
+        <span className="font-mono text-muted">
+          待样本外验收 {waitingOosPool.length} 项 · 冻结观察池 {watchPool.length} 项 · OOS ≥ {oosStart}
+        </span>
+      </div>
+
+      {waitingOosPool.length > 0 && (
+        <div aria-label="待 OOS 样本候选池" className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-secondary">
+            <Clock className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
+            <span className="font-semibold text-primary">Dev+FDR 已通过 · 待 OOS 样本（{waitingOosPool.length} 项）</span>
+            <span className="text-muted">仅展示上次入账冻结快照，零新增泄漏</span>
+          </div>
+          <div className="grid gap-2.5 lg:grid-cols-2">
+            {waitingOosPool.map((item) => (
+              <div
+                key={`${item.key}-v${item.version}`}
+                className="flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/8 p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                    <span className="text-table font-semibold text-primary">{item.name}</span>
+                    <span className="font-mono text-muted">{item.key}</span>
+                  </div>
+                  <StatusBadge tone={item.triggered_today ? 'info' : 'neutral'}>
+                    {item.triggered_today ? '今日触发' : item.triggered_last_30d ? '近30日触发' : '近30日未触发'}
+                  </StatusBadge>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-secondary tabular-nums">
+                  <span>
+                    标的 <strong className="font-mono text-primary">{item.target_symbol}</strong> · 样本外查看{' '}
+                    {item.oos_peek_count ?? 0}/3
+                    {item.promote_recheck_after ? ` · 复检解锁 ${item.promote_recheck_after}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onReviewEvent(item.key)}
+                    className="inline-flex items-center gap-1 font-medium text-info hover:underline"
+                  >
+                    <span>查看审核档案</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+                {item.oos_snapshot && (
+                  <div className="flex flex-wrap items-center gap-2 rounded border border-amber-500/25 bg-surface px-2.5 py-1.5 font-mono text-secondary">
+                    <Lock className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
+                    <span>
+                      冻结快照 #{item.oos_snapshot.trial_id}：{item.oos_snapshot.n_episodes}/2 轮 ·{' '}
+                      {fmtSignedPp(item.oos_snapshot.mean_excess_pp, 2)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {watchPool.length > 0 && (
+        <div aria-label="冻结观察池" className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-secondary">
+            <Lock className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+            <span className="font-semibold text-primary">研究观察池（未挂出 · 共 {watchPool.length} 项）</span>
+            <span className="text-muted">严禁泄露 OOS 收益</span>
+          </div>
+          <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
+            {watchPool.map((item) => (
+              <button
+                key={`${item.key}-v${item.version}`}
+                type="button"
+                onClick={() => onSelectEvent(item.key, item.version)}
+                className="tb-plate-hairline flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:border-border-strong hover:bg-hover/60"
+              >
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-primary">{item.name}</div>
+                  <div className="font-mono text-muted">
+                    {item.key} v{item.version} · {item.target_symbol}
+                    {item.recent_trigger_date ? ` · ${item.recent_trigger_date}` : ''}
+                    {item.legacy_version ? ` · ${item.legacy_version} 归档` : (item.events_version === 'v2.0' || item.protocol_version === 'v2.0') ? ' · v2.0 归档' : ''}
+                  </div>
+                </div>
+                <StatusBadge tone={item.triggered_today ? 'info' : 'neutral'}>
+                  {item.triggered_today ? '今日触发' : '观察中'}
+                </StatusBadge>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
   )
 }

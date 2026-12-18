@@ -3,7 +3,6 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { PILLAR_STATE_STYLE } from '@/api/queries'
 import { CHART_COLORS } from '@/components/charts/chartTheme'
 import { ResponsiveSvgChart, SvgChartAxes } from '@/components/charts/ResponsiveSvgChart'
-import { WarRoomSvgDefs } from '@/components/charts/warRoomSvg'
 import { type ObsidianBadgeTone, Segmented, type SegmentedOption, StatusBadge } from '@/components/Primitives'
 import { TelemetryPlate } from '@/components/TelemetryPlate'
 import { cn } from '@/lib/utils'
@@ -50,13 +49,62 @@ const PIN_KIND_SHORT: Record<NarrativeMilestonePinModel['kind'], string> = {
   hy_oas_stress: '信用承压',
   breadth_washout: '广度出清',
   breadth_thrust: '广度推力',
-  collateral_state_2: 'State 2',
+  collateral_state_2: '状态二',
+}
+
+const PIN_KIND_PRIORITY: Record<NarrativeMilestonePinModel['kind'], number> = {
+  collateral_state_2: 6,
+  vix_shock: 5,
+  hy_oas_stress: 4,
+  breadth_washout: 3,
+  breadth_thrust: 3,
+  regime_switch: 2,
+}
+
+const SPAN_PIN_CAP: Record<TimelineSpan, { maxPins: number; cooldownDays: number }> = {
+  '1Y': { maxPins: 8, cooldownDays: 21 },
+  '3Y': { maxPins: 14, cooldownDays: 35 },
+  '5Y': { maxPins: 20, cooldownDays: 45 },
+}
+
+/**
+ * Light client-side fallback cooldown dedupe so noisy feeds never clutter 1Y with dozens of overlapping dots.
+ * Keeps up to `maxPins` turning points separated by at least `cooldownDays`, prioritizing highest-severity kinds.
+ */
+function denoiseMilestonePins(
+  pins: readonly NarrativeMilestonePinModel[],
+  span: TimelineSpan,
+): NarrativeMilestonePinModel[] {
+  const { maxPins, cooldownDays } = SPAN_PIN_CAP[span]
+  if (pins.length <= maxPins) return [...pins]
+
+  const ranked = [...pins].sort((a, b) => {
+    const pa = PIN_KIND_PRIORITY[a.kind] ?? 1
+    const pb = PIN_KIND_PRIORITY[b.kind] ?? 1
+    if (pb !== pa) return pb - pa
+    return b.date.localeCompare(a.date)
+  })
+
+  const selected: NarrativeMilestonePinModel[] = []
+  const cooldownMs = cooldownDays * 86_400_000
+  for (const cand of ranked) {
+    const cMs = Date.parse(`${cand.date.slice(0, 10)}T00:00:00Z`)
+    const tooClose = selected.some((kept) => {
+      const kMs = Date.parse(`${kept.date.slice(0, 10)}T00:00:00Z`)
+      return Number.isFinite(cMs) && Number.isFinite(kMs) && Math.abs(cMs - kMs) < cooldownMs
+    })
+    if (tooClose) continue
+    selected.push(cand)
+    if (selected.length >= maxPins) break
+  }
+
+  return selected.sort((a, b) => a.date.localeCompare(b.date))
 }
 
 const TIMELINE_EXPLAINER: readonly string[] = [
-  '曲线颜色按客观宏观体制实时着色：翡翠绿=常态平稳，琥珀黄=警戒，玫红=高压压力区；背景阴影标出压力持续段落。',
-  '曲线上的里程碑徽标自动标记历史体制切换、VIX≥30 恐慌脉冲、HY_OAS≥5% 信用承压、广度冰点/推力与 State 2 向心清算日。',
-  '点击任意里程碑、拖拽时间轴滑块或点「▶ 播放」，上方「八维宏观压力罗盘」将实时平滑变形至该历史截面的八维状态。',
+  '曲线绘制标普 500（SPX）收盘轨迹，并按客观宏观体制实时着色：翡翠绿=常态平稳，琥珀黄=警戒，玫红=高压压力区；背景阴影标出压力持续段落。',
+  '曲线上的里程碑徽标自动去噪标注关键转折：体制切换、VIX≥30 恐慌脉冲、HY_OAS≥5% 信用承压、广度极端低位/推力与状态二同步抛售日。',
+  '点击任意里程碑、拖拽时间轴滑块或点「▶ 回放」，上方「八维宏观压力罗盘」将实时同步至该历史截面的八维状态。',
 ]
 
 function filterBySpan<T extends { date: string }>(items: readonly T[], anchorDate: string | null, span: TimelineSpan): T[] {
@@ -122,7 +170,7 @@ export function MacroNarrativeTimeline({
   onSelectPoint: (point: NarrativeTimelinePointModel | null) => void
 }) {
   const uid = useId().replace(/:/g, '')
-  const [span, setSpan] = useState<TimelineSpan>('5Y')
+  const [span, setSpan] = useState<TimelineSpan>('1Y')
   const [playing, setPlaying] = useState(false)
   const draggingRef = useRef(false)
 
@@ -140,8 +188,9 @@ export function MacroNarrativeTimeline({
 
   const visiblePins = useMemo(() => {
     if (!visibleStart || !visibleEnd) return []
-    return allPins.filter((p) => p.date >= visibleStart && p.date <= visibleEnd)
-  }, [allPins, visibleEnd, visibleStart])
+    const inRange = allPins.filter((p) => p.date >= visibleStart && p.date <= visibleEnd)
+    return denoiseMilestonePins(inRange, span)
+  }, [allPins, span, visibleEnd, visibleStart])
 
   const yBounds = useMemo(() => {
     const vals: number[] = []
@@ -276,21 +325,21 @@ export function MacroNarrativeTimeline({
 
   return (
     <TelemetryPlate
-      title="5Y 宏观周期叙事时间轴"
-      ariaLabel="宏观周期叙事时间轴"
+      title="SPX 宏观状态转折回放"
+      ariaLabel="SPX 宏观状态转折回放"
       subtitle={
         visibleStart && visibleEnd
-          ? `${visibleStart} → ${visibleEnd} · ${visiblePins.length} 里程碑`
-          : 'SPX 体制轨迹与历史回放'
+          ? `${visibleStart} → ${visibleEnd} · ${visiblePins.length} 转折点`
+          : 'SPX 标普500 体制轨迹与历史回放'
       }
       verdictHeadline={verdictHeadline}
       verdictTone={verdictTone}
       stressed={activePoint?.regime === 'high' || activePoint?.collateral_state === 'state_2_centripetal'}
-      explainerTitle="宏观周期叙事时间轴 · 怎么看"
+      explainerTitle="SPX 宏观状态转折回放 · 怎么看"
       explainerSteps={TIMELINE_EXPLAINER}
       chartFocus={{
         chartId: 'market-narrative-timeline',
-        title: '5Y 宏观周期叙事时间轴',
+        title: 'SPX 宏观状态转折回放',
         summaryMetrics: {
           span,
           active_date: activePoint?.date ?? null,
@@ -341,14 +390,14 @@ export function MacroNarrativeTimeline({
               height={232}
               defaultWidth={1080}
               minWidth={320}
-              ariaLabel="5Y 宏观周期叙事曲线图"
+              ariaLabel="SPX 宏观状态转折回放曲线图"
               svgProps={{
                 'data-ymin': String(yBounds.yMin),
                 'data-ymax': String(yBounds.yMax),
               }}
             >
               {({ width, height }) => {
-                const [padL, padR, padT, padB] = [60, 22, 26, 30]
+                const [padL, padR, padT, padB] = [66, 22, 32, 30]
                 const plotW = Math.max(120, width - padL - padR)
                 const plotH = Math.max(90, height - padT - padB)
                 const { yMin, yMax, tickValues } = yBounds
@@ -393,7 +442,22 @@ export function MacroNarrativeTimeline({
 
                 return (
                   <>
-                    <WarRoomSvgDefs prefix={uid} />
+                    <defs>
+                      <linearGradient id={`${uid}-spx-area`} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.14" />
+                        <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.01" />
+                      </linearGradient>
+                    </defs>
+                    <text
+                      x={padL}
+                      y={16}
+                      fontSize={12}
+                      fontWeight="600"
+                      fill="#9CA9BE"
+                      data-testid="timeline-y-axis-label"
+                    >
+                      SPX 标普500
+                    </text>
                     <SvgChartAxes
                       x1={padL}
                       x2={width - padR}
@@ -424,7 +488,7 @@ export function MacroNarrativeTimeline({
                     })}
 
                     {/* Subtle translucent obsidian area */}
-                    <path d={areaPath} fill={`url(#${uid}-grad-cyan)`} opacity={0.45} />
+                    <path d={areaPath} fill={`url(#${uid}-spx-area)`} />
 
                     {/* Regime-colored SPX segments */}
                     {visiblePoints.slice(1).map((pt, i) => {
@@ -543,7 +607,6 @@ export function MacroNarrativeTimeline({
                             fill={color}
                             stroke="#03050F"
                             strokeWidth="1.5"
-                            filter={isSelected && pin.tone === 'neg' ? `url(#${uid}-glow-rose)` : undefined}
                           />
                         </g>
                       )

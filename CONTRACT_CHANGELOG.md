@@ -174,6 +174,11 @@ for redesign while objective channel & reading facts remain stable:
 
 ## 4. Changelog
 
+### `tb.market/1` & `tb.valuation.facts/1` (Display Label Clarification · `v9.0`)
+
+- **Non-breaking display label clarification on `risk_conclusion` (`code: "risk_off"`)**:
+  - Preserved ASCII snake_case `code: "risk_off"` and backward-compatible input alias `全面避险` unchanged; clarified Chinese display label from `全面避险` to `多渠道同步承压` across `domain/risk.py`, `cli/contracts.py`, and committed golden fixtures (`tb.market.v1.schema.json`, `tb.valuation.facts.v1.schema.json`, `tb.schema.v1.payload.json`).
+
 ### `tb.strategy.{backtest,signal}/1` & `target_exposure/1` (Additive Experimental Release · `v3.3-p3`)
 
 - **Added two strictly read-only experimental CLI commands** (`PRAGMA query_only = ON`, never write to SQLite):

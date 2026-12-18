@@ -554,7 +554,7 @@ def _assert_zero_forbidden_words(result: rs.RadarSynthesisResult) -> None:
 
 def test_radar_synthesis_all_four_posture_regimes() -> None:
     """Verify deterministic transitions across offensive, balanced, cautious, and defensive."""
-    # 1. Offensive (`进攻偏积极`): all 4 pillars normal, ample funding, high exposure, no warnings.
+    # 1. Offensive (`环境偏顺风`): all 4 pillars normal, ample funding, high exposure, no warnings.
     res_off = rs.synthesize_radar_posture(
         macro_pillars=rs.MacroPillarsInput(
             trend="normal",
@@ -578,7 +578,7 @@ def test_radar_synthesis_all_four_posture_regimes() -> None:
         watchlist_alert_count=1,
     )
     assert res_off.posture_code == "offensive"
-    assert res_off.posture_label == "进攻偏积极"
+    assert res_off.posture_label == "环境偏顺风"
     assert res_off.warning_banner is None
     assert 2 <= len(res_off.drivers) <= 4
     assert any("近 72h 宏观催化" in d for d in res_off.drivers)
@@ -641,7 +641,7 @@ def test_radar_synthesis_all_four_posture_regimes() -> None:
     assert 2 <= len(res_caut.drivers) <= 4
     _assert_zero_forbidden_words(res_caut)
 
-    # 4. Defensive (`高压避险`): credit high + funding stressed + trend high.
+    # 4. Defensive (`高压防守区间`): credit high + funding stressed + trend high.
     res_def = rs.synthesize_radar_posture(
         macro_pillars=rs.MacroPillarsInput(
             trend="high",
@@ -657,7 +657,7 @@ def test_radar_synthesis_all_four_posture_regimes() -> None:
         watchlist_alert_count=4,
     )
     assert res_def.posture_code == "defensive"
-    assert res_def.posture_label == "高压避险"
+    assert res_def.posture_label == "高压防守区间"
     assert res_def.warning_banner is not None
     assert res_def.warning_banner.kind == "risk_warning"
     assert 2 <= len(res_def.drivers) <= 4

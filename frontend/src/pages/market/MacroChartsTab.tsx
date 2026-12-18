@@ -6,6 +6,7 @@ import { useLocation } from 'react-router'
 import {
   type MacroChartsRange,
   macroChartsQuery,
+  type MarketScreen,
   marketQuery,
   volatilityQuery,
 } from '@/api/queries'
@@ -165,7 +166,7 @@ function FedPivotsAndCarryStrip({ model }: { model: FedPivotsAndCarryModel }) {
           aria-label="油债增长担忧翻面"
           className={cn(
             'tb-plate-hairline flex flex-col justify-between gap-2 p-3.5 text-xs tabular-nums',
-            growth.oil_firm_and_ust_down && 'tb-glow-stress',
+            growth.oil_firm_and_ust_down && 'border-rose-500/45',
           )}
         >
           <div className="flex items-center justify-between gap-2">
@@ -194,7 +195,7 @@ function FedPivotsAndCarryStrip({ model }: { model: FedPivotsAndCarryModel }) {
           aria-label="USD/JPY 160 套息监控"
           className={cn(
             'tb-plate-hairline flex flex-col justify-between gap-2 p-3.5 text-xs tabular-nums',
-            jpy.active && 'tb-glow-stress',
+            jpy.active && 'border-rose-500/45',
           )}
         >
           <div className="flex items-center justify-between gap-2">
@@ -222,7 +223,7 @@ function FedPivotsAndCarryStrip({ model }: { model: FedPivotsAndCarryModel }) {
   )
 }
 
-export function MacroChartsTab() {
+export function MacroChartsTab({ marketDataOverride }: { marketDataOverride?: MarketScreen | null } = {}) {
   const location = useLocation()
   const [range, setRange] = useState<MacroChartsRange>('5Y')
   const [spxScale, setSpxScale] = useState<'normal' | 'log'>('log')
@@ -236,7 +237,8 @@ export function MacroChartsTab() {
   // Fetch range='MAX' ONCE and slice 3M/6M/1Y/3Y/5Y/MAX locally in JS for 0ms range clicks.
   const macroQuery = useQuery(macroChartsQuery('MAX'))
   const volQuery = useQuery(volatilityQuery)
-  const mktQuery = useQuery(marketQuery)
+  const mktQuery = useQuery({ ...marketQuery, enabled: marketDataOverride === undefined })
+  const marketData = marketDataOverride !== undefined ? marketDataOverride : mktQuery.data
   const wantPlumbing = location.hash === '#plumbing'
 
   useEffect(() => {
@@ -314,7 +316,7 @@ export function MacroChartsTab() {
 
   const data = macroQuery.data
   const plumbing = volQuery.data?.funding_credit_leverage
-  const fedPivots = data?.fed_pivots_and_carry ?? mktQuery.data?.fed_pivots_and_carry ?? null
+  const fedPivots = data?.fed_pivots_and_carry ?? marketData?.fed_pivots_and_carry ?? null
   const ycRegime = data?.yield_curve_regime ?? fedPivots?.yield_curve_regime ?? null
 
   const computed = useMemo(() => {
@@ -593,9 +595,6 @@ export function MacroChartsTab() {
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Hero 3: 60fps SVG Bezier Particle Flow Topology */}
-      <MacroPlumbingFlow macroData={data} marketData={mktQuery.data} plumbingPanel={plumbing} />
-
       {/* Fed Pivot 3-Trigger, RMP vs QE & JPY Carry Strip */}
       {fedPivots && <FedPivotsAndCarryStrip model={fedPivots} />}
 
@@ -892,7 +891,9 @@ export function MacroChartsTab() {
         </section>
       )}
 
-      <div id="plumbing">
+      {/* Plumbing Flow Topology & Detail Disclosure */}
+      <div id="plumbing" className="flex flex-col gap-5">
+        <MacroPlumbingFlow macroData={data} marketData={marketData} plumbingPanel={plumbing} />
         {plumbing && (
           <Disclosure
             ariaLabel="联储资金管道与杠杆明细"

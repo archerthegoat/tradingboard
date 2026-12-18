@@ -1127,3 +1127,80 @@ def test_v8_all_endpoints_forbidden_words_privacy_and_strict_json_compliance(
             low = text.lower()
             for bad in forbidden_words:
                 assert bad.lower() not in low, f"Forbidden word {bad!r} in {label}: {text!r}"
+
+
+def test_v9_market_screen_macro_catalysts_and_timeline_pin_denoising(
+    isolated_env,
+) -> None:
+    """v9: /api/screens/market exposes top 5 72h macro_catalysts & denoised >=21-session pins."""
+    client, db_path = isolated_env
+    # Seed 6 recent macro news briefs directly into news_briefs (read-only on /market).
+    conn = connect(db_path)
+    try:
+        rows = []
+        for idx in range(6):
+            pub = (
+                (NOW - timedelta(hours=idx + 1))
+                .isoformat(timespec="seconds")
+                .replace("+00:00", "Z")
+            )
+            ing = NOW.isoformat(timespec="seconds").replace("+00:00", "Z")
+            exp = (NOW + timedelta(days=30)).isoformat(timespec="seconds").replace("+00:00", "Z")
+            rows.append(
+                {
+                    "dedup_hash": f"{idx:064x}",
+                    "scope": "macro",
+                    "symbol": None,
+                    "pillar": "rates",
+                    "catalyst_type": "policy",
+                    "sentiment": 0,
+                    "importance": 2,
+                    "title": f"Macro Catalyst #{idx}",
+                    "summary": f"Objective summary {idx}",
+                    "tags_json": "[]",
+                    "source_name": "Federal Reserve",
+                    "source_url": None,
+                    "published_at": pub,
+                    "ingested_at": ing,
+                    "expires_at": exp,
+                }
+            )
+        store.upsert_news_briefs(conn, rows)
+        store.bump_generation(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+    resp = client.get("/api/screens/market")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+
+    # Top 5 recent 72h macro catalysts exposed on /market with provenance.
+    cats = body["macro_catalysts"]
+    assert len(cats) == 5
+    assert cats[0]["title"] == "Macro Catalyst #0"
+    assert cats[0]["provenance"] == "fact"
+
+    # Octant telemetry includes single_axis_breaches & has_single_axis_breach.
+    octant = body["octant_telemetry"]
+    assert "single_axis_breaches" in octant
+    assert isinstance(octant["has_single_axis_breach"], bool)
+
+    # _denoise_milestone_pins enforces >= 21-session cooldown per kind while preserving onset.
+    sample_dates = _nyse_days(80, date(2026, 11, 20))
+    idx_map = {d: i for i, d in enumerate(sample_dates)}
+    raw_pins = [
+        market_screen_mod.NarrativeMilestonePinModel(
+            date=sample_dates[i],
+            kind="vix_shock",
+            label_zh="VIX 恐慌脉冲",
+            detail_zh="test",
+            tone="neg",
+            spx_close=5000.0,
+        )
+        for i in (5, 10, 20, 26, 30, 50)
+    ]
+    denoised = market_screen_mod._denoise_milestone_pins(
+        raw_pins, idx_map, min_cooldown_sessions=21
+    )
+    assert [p.date for p in denoised] == [sample_dates[5], sample_dates[26], sample_dates[50]]

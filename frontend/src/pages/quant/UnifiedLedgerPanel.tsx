@@ -251,7 +251,7 @@ export function UnifiedLedgerPanel({
   return (
     <section aria-label="不可篡改账本" className="flex flex-col gap-3 text-xs">
       {/* Single Dual-Chain Integrity Bar + Scope & View Controls */}
-      <div className="tb-glass flex flex-wrap items-center justify-between gap-2.5 rounded-xl p-3.5">
+      <div className="tb-plate flex flex-wrap items-center justify-between gap-2.5 rounded-xl p-3.5">
         <div className="flex flex-wrap items-center gap-2">
           {renderChainPill('事件审计链', '事件账本哈希链状态', evQ, eventTrials.length)}
           {renderChainPill('策略审计链', '策略账本哈希链状态', stQ, strategyTrials.length)}
@@ -303,7 +303,7 @@ export function UnifiedLedgerPanel({
 
       {/* View 1: Hypothesis Family FDR Summary with Expandable Member Rows */}
       {view === 'families' && (
-        <section aria-label="假设族 FDR 汇总" className="tb-glass overflow-hidden rounded-xl">
+        <section aria-label="假设族 FDR 汇总" className="tb-plate overflow-hidden rounded-xl">
           {visibleFamilies.length === 0 ? (
             <p className="p-6 text-center text-secondary">
               {scopedFamilies.length === 0 ? '尚无假设族记录。' : `当前 ${failedFamilyCount} 个假设族未通过 FDR（已默认折叠，M 分母完整保留）。`}
@@ -390,7 +390,7 @@ export function UnifiedLedgerPanel({
 
       {/* View 2: Immutable Hash-Chain Stream (8-col table with full expandable rejection reasons) */}
       {view === 'stream' && (
-        <section aria-label="哈希链流水" className="tb-glass overflow-hidden rounded-xl">
+        <section aria-label="哈希链流水" className="tb-plate overflow-hidden rounded-xl">
           {visibleTrials.length === 0 ? (
             <p className="p-6 text-center text-secondary">
               {scopedTrials.length === 0 ? '尚无不可篡改账本流水记录。' : `全部 ${failedTrialCount} 条流水均为未达标归档已折叠（底层哈希链与 M 分母完整保留）。`}
